@@ -3,7 +3,7 @@
 // @I68 — Native Rust generator: a second compiled target, C
 //! Function values in C.  A value is a `loft_fn` — the definition it names and the closure
 //! record a capturing lambda reads — and a call through one goes to the dispatcher of its
-//! signature, `loft_call{n}`, which switches on the definition number as the interpreter's
+//! signature, `loft_call_<code>` (`Cx::sig_code`), which switches on the definition number as the interpreter's
 //! `State::fn_call_ref` does.  A dispatcher's arms are every function the unit uses as a value
 //! whose visible parameters and result have the signature's shapes.
 use super::{CType, Cx, c_name, held, passed};
@@ -21,6 +21,22 @@ impl Cx<'_> {
         sigs.len() - 1
     }
 
+    /// The code dispatcher `id` is named by (`loft_call_<code>`, its up-call `loft_up_<code>`):
+    /// each parameter's passing mode and shape, then the result's.  Named from its shapes, not
+    /// numbered by first use, so a unit that calls through a function value names the same
+    /// dispatcher whatever other units call (@PLN249 B8).
+    pub(crate) fn sig_code(&self, id: usize) -> String {
+        let sigs = self.fn_sigs.borrow();
+        let (params, ret) = &sigs[id];
+        let mut code = String::new();
+        for (c, mode) in params {
+            let _ = write!(code, "{mode}{}", self.shape_code(*c));
+        }
+        code.push('_');
+        code.push_str(&self.shape_code(*ret));
+        code
+    }
+
     /// `d` used as a value: a dispatcher arm for it, and the C value that names it.
     pub(crate) fn fn_value(&self, d: u32) -> String {
         self.fn_values.borrow_mut().insert(d);
@@ -28,8 +44,30 @@ impl Cx<'_> {
         if self.open {
             format!("loft_fn_of(cx, loft_fhost(cx, INT64_C({d})))")
         } else {
-            format!("loft_fn_of(cx, INT64_C({d}))")
+            format!("loft_fn_of(cx, {})", self.fn_number(d))
         }
+    }
+
+    /// The number a function value of `d` carries, as the unit writes it.  A split build's unit
+    /// names it by a constant the shared unit defines (`loft_fnid_<name>`): the number is the
+    /// whole program's, and a unit compiled apart from the others cannot know it (@PLN249 B8).
+    /// Its dispatcher is made with it, so the function stays named by the unit that links them,
+    /// whichever unit calls through a value of its signature.
+    pub(crate) fn fn_number(&self, d: u32) -> String {
+        if !self.split_units.get() {
+            return format!("INT64_C({d})");
+        }
+        self.fn_ids.borrow_mut().insert(d);
+        if let Some((params, ret)) = self.value_signature(d, 0) {
+            self.fn_sig(
+                params
+                    .into_iter()
+                    .map(|(c, link)| (c, u8::from(link)))
+                    .collect(),
+                ret,
+            );
+        }
+        format!("loft_fnid_{}", super::c_name(self.data, d))
     }
 
     /// Is `d` a function a value can name (rather than an integer that happens to be one)?
@@ -95,6 +133,7 @@ impl Cx<'_> {
             std::iter::once((id, s, false)).chain(with_buf.contains(&id).then_some((id, s, true)))
         });
         for (id, (params, ret), buf) in variants {
+            let code = self.sig_code(id);
             let mut list: Vec<String> = std::iter::once("loft_fn f".to_string())
                 .chain(params.iter().enumerate().map(|(i, (c, mode))| match mode {
                     2 => format!("loft_ref a{i}"),
@@ -107,7 +146,7 @@ impl Cx<'_> {
                 list.push("loft_ref rb".to_string());
             }
             // `@PLN206` — in a hosted unit, a function value the interpreter handed in names the
-            // program's function: the call goes back to the interpreter (`loft_up{id}`).
+            // program's function: the call goes back to the interpreter (`loft_up_<code>`).
             let up = upcall_shapes(params, *ret);
             if up && !buf {
                 let proto: Vec<String> = std::iter::once("loft_fn f".to_string())
@@ -120,14 +159,22 @@ impl Cx<'_> {
                     .collect();
                 let _ = writeln!(
                     out,
-                    "\n#ifdef LOFT_HOSTED\nstatic {} loft_up{id}(loft_cx *cx, {});\n#endif",
+                    "\n#ifdef LOFT_HOSTED\nstatic {} loft_up_{code}(loft_cx *cx, {});\n#endif",
                     held(self, *ret),
                     proto.join(", ")
                 );
             }
+            // A split build's dispatchers are the link's: kept with external linkage whether or
+            // not a unit of this build calls through them, so every function they name is kept
+            // too, as a unit compiled apart from the callers must keep it (@PLN249 B8).
+            let storage = if self.split_units.get() {
+                ""
+            } else {
+                "static "
+            };
             let _ = writeln!(
                 out,
-                "\nstatic {} loft_call{id}{}(loft_cx *cx, {}) {{",
+                "\n{storage}{} loft_call_{code}{}(loft_cx *cx, {}) {{",
                 held(self, *ret),
                 if buf { "b" } else { "" },
                 list.join(", ")
@@ -141,7 +188,7 @@ impl Cx<'_> {
                     .collect();
                 // A record answer the interpreter made is the caller's, as an arm's minted one.
                 let hold = *ret == CType::Ref && !buf;
-                let call = format!("loft_up{id}({})", super::cx_args(&args));
+                let call = format!("loft_up_{code}({})", super::cx_args(&args));
                 let body = if *ret == CType::Void {
                     format!("{call}; return;")
                 } else if hold {
@@ -222,10 +269,12 @@ impl Cx<'_> {
     /// table may move under the call: the unit reads it again after.
     pub(crate) fn upcall_code(&self) -> String {
         let mut out = self.fn_number_code();
-        for (id, (params, ret)) in self.fn_sigs.borrow().iter().enumerate() {
+        let sigs = self.fn_sigs.borrow().clone();
+        for (id, (params, ret)) in sigs.iter().enumerate() {
             if !upcall_shapes(params, *ret) {
                 continue;
             }
+            let code = self.sig_code(id);
             let list: Vec<String> = std::iter::once("loft_fn f".to_string())
                 .chain(
                     params
@@ -237,7 +286,7 @@ impl Cx<'_> {
             let n = params.len();
             let _ = writeln!(
                 out,
-                "\nstatic {} loft_up{id}(loft_cx *cx, {}) {{\n    unsigned char la[{} * LOFT_LA_SIZE], cl[LOFT_LA_SIZE], r[LOFT_LA_SIZE];\n    \
+                "\nstatic {} loft_up_{code}(loft_cx *cx, {}) {{\n    unsigned char la[{} * LOFT_LA_SIZE], cl[LOFT_LA_SIZE], r[LOFT_LA_SIZE];\n    \
                  memset(la, 0, sizeof la);\n    memset(cl, 0, sizeof cl);\n    memset(r, 0, sizeof r);\n    loft_la_set_ref(cx, cl, f.clos);",
                 held(self, *ret),
                 list.join(", "),
@@ -498,8 +547,9 @@ impl Cx<'_> {
             self.copy_type(tp)?;
             let _ = write!(
                 out,
-                " loft_ref hb = loft_ref_null(cx); loft_database_wrapper(cx, loft_types, &hb, {}, {tp});",
-                self.stores.size(tp)
+                " loft_ref hb = loft_ref_null(cx); loft_database_wrapper(cx, loft_types, &hb, {}, {tp_c});",
+                self.stores.size(tp),
+                tp_c = self.type_number(tp)
             );
         }
         if ret == CType::Void {

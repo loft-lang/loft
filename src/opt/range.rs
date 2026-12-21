@@ -122,10 +122,10 @@ const U32_MAX: i64 = u32::MAX as i64;
 /// `@FR-R-Range`'s type clause — the range a value carries BY ITS STATIC TYPE, or `None`
 /// where the type is not a fact about the value.  A non-nullable `Integer[lo, hi]` whose
 /// range FILLS its width — `u8`, `i8`, `u16`, `i16`, every user-written `limit(lo, hi)` — is
-/// one: since loft#1593 every store, call and literal into such a slot is refused unless
-/// provably in range (`(I-Narrow)`, `(I-Lit)`), a `?? d` fallback lands in range, and the one
-/// run-time arrival — the slot's own arithmetic stepping past the range (@C85's overflow
-/// edge) — answers the type's DEFAULT, which is in range too (`(E-Uncomp-NN)`).  So no value
+/// one: every store, call and literal into such a slot is refused unless provably in range
+/// (`@FR-I-Narrow`, `@FR-I-Lit`), a `?? d` fallback lands in range, and the one run-time
+/// arrival — the slot's own arithmetic stepping past the range (@C85's overflow edge) —
+/// answers the type's DEFAULT, which is in range too (`@FR-E-Uncomp-NN`).  So no value
 /// outside `[lo, hi]` can ever be held, whoever writes.
 ///
 /// Two specs are NOT facts and answer `None`: the two full-integer templates (the range
@@ -309,7 +309,7 @@ pub fn op_range<F: RangeFacts + ?Sized>(
         {
             match (name, args.len()) {
                 // The `*Nullable` twins are the same arithmetic with a silent null on a fault
-                // (`(E-Report)`): a result that provably fits has no fault to be silent about.
+                // (`@FR-E-Report`): a result that provably fits has no fault to be silent about.
                 ("OpAddInt" | "OpAddIntNullable", 2) => {
                     let (x, y) = (a(0)?, a(1)?);
                     fits(
@@ -434,7 +434,7 @@ fn call_range<F: RangeFacts + ?Sized>(
         None => range(data, nn, rv, e, depth),
         Some(i) => elem_range(data, nn, rv, e, i, depth),
     };
-    if depth >= CALL_DEPTH {
+    if depth >= CALL_DEPTH || out_of_sight(data, def) {
         return None;
     }
     let Value::Block(body) = def.code() else {
@@ -541,12 +541,39 @@ fn range_memo<R>(data: &Data, f: impl FnOnce(&mut RangeMemo) -> R) -> R {
     data.range_memo.with(f)
 }
 
+/// The C writer starts writing function `d`: in a per-file build, a callee of another file is
+/// out of sight until the matching [`leave_home`].
+pub(crate) fn enter_home(data: &Data, d: u32) {
+    let home = (data.per_file && (d as usize) < data.definitions.len())
+        .then(|| data.def(d).position.file.to_string());
+    range_memo(data, |m| m.homes.push(home));
+}
+
+/// The C writer is done with the function [`enter_home`] named.
+pub(crate) fn leave_home(data: &Data) {
+    range_memo(data, |m| m.homes.pop());
+}
+
+/// Is `def`'s body in a unit compiled apart from the function being written?  Only in a
+/// per-file build, and never for the standard library, whose bodies every unit has.
+fn out_of_sight(data: &Data, def: &crate::data::Definition) -> bool {
+    !def.is_stdlib()
+        && range_memo(
+            data,
+            |m| matches!(m.homes.last(), Some(Some(home)) if home.as_str() != def.position.file.as_str()),
+        )
+}
+
 /// `call_range`'s state about ONE program, kept in its `Data` (`Data::range_memo`): how many
 /// longer-body analyses it is nested in right now, and its memo for longer bodies, by (callee
 /// definition address, argument ranges) — a definition's address is the program's alone.
 #[derive(Default)]
 pub(crate) struct RangeMemo {
     long_depth: u8,
+    /// In a per-file build, the file of each function the C writer is writing, innermost
+    /// last ([`enter_home`]): a callee of another file has its body in a unit compiled apart,
+    /// so [`call_range`] reads no range from it (@PLN249 B16).
+    homes: Vec<Option<String>>,
     #[allow(clippy::type_complexity)]
     calls: HashMap<(usize, Option<u16>, Vec<Option<Range>>), Option<Range>>,
 }
@@ -858,7 +885,7 @@ pub fn range_vars(
         scan_sets(code, data, nn, &rv, &counters, &mut round);
         let mut changed = false;
         for (nr, r) in round {
-            // A parameter is never ranged by its assignments (`@FR-R-Range`, loft#2143): the
+            // A parameter is never ranged by its assignments (`@FR-R-Range`): the
             // caller's argument is one the body does not show.  Its stated seeds — the type
             // clause, a ranged variant's — were entered above and are not this fixpoint's.
             if let Some(r) = r
@@ -935,11 +962,10 @@ fn scan_sets<F: RangeFacts + ?Sized>(
 ///
 /// `root` is the whole function body and `v` the node being walked.  The seed is looked for
 /// in `root`, NOT in the loop: the parser emits `index = <start>` as the statement BEFORE the
-/// loop, so searching the loop found nothing and every counted loop went unranged — the
-/// clause read as implemented and was inert (loft#1558).  Searching the function is what
-/// makes it sound rather than merely wider: `v_seed` counts EVERY non-step `Set` to that
-/// counter anywhere in the function, so a counter written from a second place declines on
-/// `seeds != 1` instead of taking the first value it meets.
+/// loop, so searching the loop finds nothing and every counted loop would go unranged.
+/// Searching the function is what makes it sound rather than merely wider: `v_seed` counts
+/// EVERY non-step `Set` to that counter anywhere in the function, so a counter written from
+/// a second place declines on `seeds != 1` instead of taking the first value it meets.
 fn seed_counters(
     data: &Data,
     root: &Value,

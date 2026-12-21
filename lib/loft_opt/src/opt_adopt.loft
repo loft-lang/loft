@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+// @I68 — the C generator's return-buffer adoption.
 // @PLN91 strand 12 — `opt::ret_adopt::ret_adopt` (`@FR-R-RetAdopt`): a function that builds
 // its vector result in one local and delivers it into its hidden return buffer at its exits
 // builds it IN the buffer — the local is the buffer, its store witness is never minted and
@@ -39,6 +40,7 @@ fn names_as_operand(args: vector<ir::Node>, v: integer) -> boolean {
   false
 }
 
+#long "inherited"
 pub fn ret_adopt(b: ir::Bundle, d: integer) -> RetAdopt? {
   def = b.data.definitions[d]!;
   if !binds::is_loft_defined(def) || len(def.code) == 0 {
@@ -102,6 +104,8 @@ pub fn ret_adopt(b: ir::Bundle, d: integer) -> RetAdopt? {
           NdCall { def_nr, args } => {
             if def_name(b, def_nr) == "OpGetField" && len(args) > 0 && state[2]! < 0 {
               witness = loop_shape::var_of(loop_shape::unspan(args[0]));
+              // A parameter bound to a backing is a work buffer on its null road
+              // (`@FR-R-WorkBuffer`), never the result local.
               if witness >= 0 && witness < len(f.variables) && own::label_of(f.variables[witness]!).starts_with("__vdb") && var < len(f.variables) && !f.variables[var]!.argument {
                 state[2] = var;
                 state[3] = witness;

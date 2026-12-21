@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// PRESENCE: a `boolean?` that is null under `true` and `false` arms.  matching.md: an absent subject
+// falls to `_`, and where there is none the match answers null.
+fn yn(w: boolean?) -> text? { match w { true => "y", false => "n" } }
+fn main() { w: boolean? = null; println(yn(w) ?? "absent"); }
+// EXPECT: absent
+// TODAY: n on every configuration — P7-D1: an absent boolean takes the LAST arm.

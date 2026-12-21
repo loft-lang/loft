@@ -75,6 +75,7 @@ fn lru_mixed(total: integer, salt: integer) -> integer {
   }
   walk = 0;
   p = c.head;
+  #ends "p walks the next links to the tail, whose next is null"
   while p {
     walk = (walk * 31 + p.key) % 1000000007;
     p = p.next;
@@ -87,6 +88,7 @@ fn arg_n(dflt: integer) -> integer {
   an_args = arguments();
   an_n = dflt;
   an_i = 0;
+  #decreases len(an_args) - an_i
   while an_i < len(an_args) {
     if an_args[an_i]? == "--n" && an_i + 1 < len(an_args) {
       an_n = (an_args[an_i + 1]? as integer?)?;

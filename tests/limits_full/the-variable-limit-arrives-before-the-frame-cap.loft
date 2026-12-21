@@ -27,6 +27,7 @@
 // @falsified-at: none — it pins the margin between the two limits, which no earlier build
 //   had; a slot that grows, or a frame cap that falls, fails it with the frame refusal.
 
+#long "inherited"
 fn texts(p0: text, p1: text, p2: text, p3: text, p4: text, p5: text, p6: text, p7: text,
          p8: text, p9: text, p10: text, p11: text, p12: text, p13: text, p14: text, p15: text,
          p16: text, p17: text, p18: text, p19: text, p20: text, p21: text, p22: text, p23: text,
@@ -667,6 +668,7 @@ fn texts(p0: text, p1: text, p2: text, p3: text, p4: text, p5: text, p6: text, p
   t
 }
 
+#long "inherited"
 fn mixed() -> integer {
   v0 = ("s0", 0, 0.5);
   v1 = ("s1", 1, 1.5);
@@ -1270,6 +1272,7 @@ fn mixed() -> integer {
   t
 }
 
+#long "inherited"
 fn wide() -> integer {
   v0 = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26);
   v1 = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27);

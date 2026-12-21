@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — uses `n`, which uses it back: placed, it would hold a function that reaches a
+// parsed one (`n_depth`) with no body to show it.
+use n;
+
+pub fn m_part(k: integer) -> integer {
+  if k <= 1 { 0 } else { n::n_depth(k - 2) }
+}

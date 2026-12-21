@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q30 — the compiler knows an ordering test lets null through (quiet-answers.md).
+// `if x < 3` is taken for a null `x`, and after `if y < 3` the value is still `integer?`
+// (`@FR-N-Guard`): storing it into an `integer` warns.  The rules agree with each other; what
+// they agree on is that a missing value passes every "less than" test.
+fn main() {
+  x: integer? = null;
+  if x < 3 { println("taken with null"); }
+  y: integer? = 2;
+  if y < 3 { z: integer = y; println("stored {z}"); }
+}
+// WARNS: a nullable `integer?` is stored into the local `z` of the non-null type `integer`
+// EXPECT: taken with null
+// EXPECT: stored 2

@@ -308,6 +308,23 @@ fn check(
     // the vector's own (loft#2118).  A view made THROUGH the literal (`e = cur.src[1]`, a
     // slice match on it) names the literal's elements, which the copy and the move answer
     // alike, so it is no hazard (loft#2135).
+    // `@FR-H-DropOnce` — the record is claimed in the store `src` holds at the mint, and the
+    // owner is the buffer of the bind parsed last.  They are one store only where every bind
+    // of `src` stands in the function's own list before the mint: a bind inside the literal
+    // (`HV { w: { v = [9, 9]; 1 }, r: v }`), in a branch or in a loop leaves the record in a
+    // store the owner's free does not release, and the frame's own free of it runs again.
+    if crate::keys::literal_host_binds_enabled() {
+        let is_bind = |n: &Value| matches!(n.unspan(), Value::Set(x, _) if *x == p.src);
+        let mut binds = 0;
+        code.walk(&mut |n| {
+            if is_bind(n) {
+                binds += 1;
+            }
+        });
+        if binds != list[..p.mint].iter().filter(|s| is_bind(s)).count() {
+            return Err("the vector is bound after the mint or off the function's own list");
+        }
+    }
     let views = function.views_of(&[p.src, p.owner]);
     if list[p.mv + 1..]
         .iter()
@@ -474,8 +491,7 @@ impl Cx<'_> {
         if ops.consuming.contains(&d) && args.iter().any(|a| rooted_at(a, self.cur, ops)) {
             return Err("the literal is handed to an op that takes it as an owner");
         }
-        let loft_defined =
-            (d as usize) < self.data.definitions.len() && self.data.def(d).is_loft_defined();
+        let loft_defined = (d as usize) < self.data.definitions.len() && self.data.loft_defined(d);
         // `@FR-G-Arg-Rebind` — a generator or closure callee holds its heap argument past the call.
         let transient_loft_arg = |idx: usize| {
             if !loft_defined {

@@ -505,7 +505,7 @@ fn apply(
     ) -> bool {
         // The BIND is rewritten, never `t`'s null-init: walked first, the init became the
         // projection and the bind stayed a copy — a view of a loop variable declared at
-        // function scope, ahead of the loop that binds it (loft#2265: native E0425 `var_c`).
+        // function scope, ahead of the loop that binds it (loft#2265).
         if let Value::Set(x, rhs) = n.unspan_mut()
             && *x == t
             && !matches!(rhs.unspan(), Value::Null)
@@ -833,7 +833,7 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
             {
                 return;
             }
-            let owners_only = !data.def(*op).is_loft_defined() || name.starts_with("Op");
+            let owners_only = !data.loft_defined(*op) || name.starts_with("Op");
             let other = |x: u16| {
                 x != t && !steps.contains(&x) && !sources.contains(&x) && !vars.is_argument(x)
             };

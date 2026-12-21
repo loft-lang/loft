@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 5, a link follows a move (`@FR-B-Ref-Reshape`, @C191).
+// a link to a text field, a removal before it
+// EXPECT: bz c
+struct T { n: integer, t: text }
+fn show(v: vector<T>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += e.t; } r }
+fn mk3() -> vector<T> { [T { n: 1, t: "a" }, T { n: 2, t: "b" }, T { n: 3, t: "c" }] }
+fn main() { v = mk3(); q = &v[1].t; v.remove(0); q += "z"; println(show(v)); }

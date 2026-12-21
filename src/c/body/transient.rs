@@ -491,11 +491,11 @@ impl Cx<'_> {
 
 /// Hidden buffers `code` hands to a function answering a record of `groups`: such a call
 /// goes to its producer twin, so the buffer is never minted or read.
-fn dead_buffers(cx: &Cx, code: &Value, groups: &BTreeSet<u16>) -> HashSet<u16> {
+fn dead_buffers(cx: &Cx, caller: u32, code: &Value, groups: &BTreeSet<u16>) -> HashSet<u16> {
     let mut dead = HashSet::new();
     code.walk(&mut |n| {
         if let Value::Call(f, args) = n
-            && let Some(b) = producer_buffer(cx, *f, args)
+            && let Some(b) = producer_buffer(cx, caller, *f, args)
             && cx
                 .tr_var(cx.data.def(*f).returned())
                 .is_some_and(|v| matches!(v, TrVar::Rec(g) if groups.contains(&g)))
@@ -571,9 +571,10 @@ fn only_witnesses(data: &Data, n: &Value, w: u16, dead: &HashSet<u16>) -> bool {
     }
 }
 
-/// The buffer variable a call to a loft function returning a record hands it.
-fn producer_buffer(cx: &Cx, f: u32, args: &[Value]) -> Option<u16> {
-    if (f as usize) >= cx.data.definitions.len() {
+/// The buffer variable a call from `caller` to a loft function returning a record hands it.
+/// A callee whose body the caller's unit does not see is no producer (`Cx::body_seen`).
+fn producer_buffer(cx: &Cx, caller: u32, f: u32, args: &[Value]) -> Option<u16> {
+    if (f as usize) >= cx.data.definitions.len() || !cx.body_seen(caller, f) {
         return None;
     }
     let def = cx.data.def(f);
@@ -666,7 +667,7 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
             tf.vars.insert(a, tv);
         }
     }
-    tf.dead = dead_buffers(cx, def.code(), &groups);
+    tf.dead = dead_buffers(cx, key.d, def.code(), &groups);
     let witnesses = dead_witnesses(cx.data, vars, def.code(), &tf.dead);
     tf.dead.extend(witnesses);
     let mut bindings: Vec<(u16, &Value)> = Vec::new();
@@ -729,7 +730,7 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
         .filter(|(i, _)| phantom_at != Some(*i))
         .map(|(i, &a)| {
             let c = shapes[a as usize];
-            let n = var_name(vars.name(a), a);
+            let n = var_name(cx, key.d, a);
             if vars.is_store_text_link(a) {
                 format!("loft_ref {n}")
             } else if matches!(vars.tp(a).base(), Type::RefVar(_)) {
@@ -745,7 +746,7 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
         .iter()
         .enumerate()
         .filter(|(i, _)| phantom_at != Some(*i))
-        .map(|(_, &a)| var_name(vars.name(a), a))
+        .map(|(_, &a)| var_name(cx, key.d, a))
         .collect();
     let params = crate::c::cx_params(&params);
     let rtype = held(cx, ret);
@@ -802,7 +803,7 @@ pub(crate) fn site_plan(cx: &Cx, d: u32) -> Option<TrFn> {
     code.walk(&mut |n| {
         if let Value::Set(v, x) = n
             && let Value::Call(f, args) = x.unspan()
-            && let Some(b) = producer_buffer(cx, *f, args)
+            && let Some(b) = producer_buffer(cx, d, *f, args)
             && match cx.tr_var(cx.data.def(*f).returned()) {
                 Some(TrVar::Rec(_)) => true,
                 Some(TrVar::Vec(Elem::Rec(g))) => cx.tr_flat(g),
@@ -1080,7 +1081,7 @@ impl Cx<'_> {
                 return Err("a store text link".into());
             }
             let c = shapes[a as usize];
-            let n = var_name(vars.name(a), a);
+            let n = var_name(self, d, a);
             params.push(if matches!(vars.tp(a).base(), Type::RefVar(_)) {
                 format!("{} *{n}", held(self, c))
             } else {
@@ -1146,7 +1147,7 @@ impl Cx<'_> {
         let (walk_enter, walk_leave) = crate::c::walk_frame(&body);
         let (enter, leave) = match dv_root {
             Some(b) => {
-                let frame = super::var_name(self.data.def(d).variables().name(b), b);
+                let frame = super::var_name(self, d, b);
                 (
                     format!("    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n"),
                     "    cx->dv_frame = dvo;\n",

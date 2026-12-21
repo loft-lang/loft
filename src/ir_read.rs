@@ -10,7 +10,7 @@
 //! halves give a full round-trip — `native → store → native` — so the
 //! materialised store can be validated against the original with the IR's own
 //! derived `PartialEq`, the strongest oracle available (stronger than the
-//! @PLAN28 JSON re-encode comparison, and needing no JSON at all).
+//! JSON re-encode comparison, and needing no JSON at all).
 //!
 //! Scope of this slice: the two recursive enums (`Value`, 32 variants;
 //! `Type`, 24 variants) and every sub-struct reachable from them — `Block`,
@@ -273,7 +273,7 @@ pub fn read_type(stores: &Stores, slot: Record) -> Type {
             slot.field_recvec(ds::TYTUPLE_ELEMS, ds::TYPET_STRIDE),
         )),
         // @PLN25 — the `τ?` marker (a box-of-one child, like RefVar). `Type::optional`
-        // is the idempotent former (N-Idem); a real in-memory `Optional` never wraps
+        // is the idempotent former (`@FR-N-Idem`); a real in-memory `Optional` never wraps
         // Never/Null, so this reconstructs the written type exactly.
         TypeKind::Optional => Type::optional(read_type(
             stores,
@@ -414,7 +414,7 @@ fn read_keys(stores: &Stores, slot: Node) -> Vec<Key> {
 
 /// Rebuild a whole native [`Data`] from the store record `root` (the `DbRef`
 /// returned by [`crate::ir_store::materialize_data`]).  Derived indices are
-/// re-derived via [`Data::rebuild_indices`], mirroring the @PLAN28 JSON loader.
+/// re-derived via [`Data::rebuild_indices`], mirroring the JSON loader.
 #[must_use]
 pub fn read_data(stores: &Stores, root: DbRef) -> Data {
     read_data_with(stores, root, true)
@@ -752,7 +752,7 @@ pub fn image_round_trip(_data: &Data, _stores: &Stores) -> std::io::Result<(Data
 /// `attr_names` is re-derived from the restored attribute list (a derived
 /// index, never stored); `code_position` / `code_length` / `const_ref` are
 /// codegen-derived and reset (recomputed by the compile pass on load), exactly
-/// as the @PLAN28 JSON decoder does.
+/// as the JSON decoder does.
 ///
 /// # Panics
 /// If a stored `def_type` / `purity` code is out of range — only possible on a
@@ -813,15 +813,15 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         returned_not_null: r.field_bool(stores, ds::DEF_RETURNED_NOT_NULL),
         rust: r.field_str(stores, ds::DEF_RUST).to_string(),
         native: r.field_str(stores, ds::DEF_NATIVE).to_string(),
-        native_answer_tp: r.field_int(stores, ds::DEF_NATIVE_ANSWER_TP) as u16, // loft#2227
-        cap: r.field_str(stores, ds::DEF_CAP).to_string(),                      // @PLN86
-        c_symbol: r.field_str(stores, ds::DEF_C_SYMBOL).to_string(),            // @PLN24
-        c_sig: r.field_str(stores, ds::DEF_C_SIG).to_string(),                  // @PLN24
-        superseded: r.field_str(stores, ds::DEF_SUPERSEDED).to_string(),        // @PLN102 arc C
+        native_answer_tp: r.field_int(stores, ds::DEF_NATIVE_ANSWER_TP) as u16,
+        cap: r.field_str(stores, ds::DEF_CAP).to_string(),
+        c_symbol: r.field_str(stores, ds::DEF_C_SYMBOL).to_string(),
+        c_sig: r.field_str(stores, ds::DEF_C_SIG).to_string(),
+        superseded: r.field_str(stores, ds::DEF_SUPERSEDED).to_string(),
         op_code: r.field_int(stores, ds::DEF_OP_CODE) as u16,
         known_type: r.field_int(stores, ds::DEF_KNOWN_TYPE) as u16,
         pub_visible: r.field_bool(stores, ds::DEF_PUB_VISIBLE),
-        null_safe: r.field_bool(stores, ds::DEF_NULL_SAFE), // @PLN46 W2
+        null_safe: r.field_bool(stores, ds::DEF_NULL_SAFE),
         op_priority: if r.field_bool(stores, ds::DEF_OP_HOT) {
             crate::data::OP_HOT
         } else if r.field_bool(stores, ds::DEF_OP_COLD) {
@@ -829,17 +829,19 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         } else {
             crate::data::OP_NORMAL
         },
-        builtin: r.field_bool(stores, ds::DEF_BUILTIN), // @PLN165 arc E
-        operator_form: r.field_bool(stores, ds::DEF_OPERATOR_FORM), // @PLN182
+        builtin: r.field_bool(stores, ds::DEF_BUILTIN),
+        operator_form: r.field_bool(stores, ds::DEF_OPERATOR_FORM),
         returned_fact: crate::data::AliasFact::decode(r.field_str(stores, ds::DEF_RETURNED_FACT)),
         no_prefill: crate::data::NoPrefill::decode(r.field_str(stores, ds::DEF_NO_PREFILL)),
-        returned_const: r.field_bool(stores, ds::DEF_RETURNED_CONST), // @FR-Const-Foreign
-        returned_ref: r.field_bool(stores, ds::DEF_RETURNED_REF),     // @FR-B-RefType-Return
-        test_mark: r.field_bool(stores, ds::DEF_TEST_MARK),           // @FR-F-Test
-        made: r.field_bool(stores, ds::DEF_MADE),                     // C23-R7
+        returned_const: r.field_bool(stores, ds::DEF_RETURNED_CONST),
+        returned_ref: r.field_bool(stores, ds::DEF_RETURNED_REF),
+        test_mark: r.field_bool(stores, ds::DEF_TEST_MARK),
+        marks: Vec::new(),
+        loop_marks: Vec::new(),
+        made: r.field_bool(stores, ds::DEF_MADE), // C23-R7
         returned_ref_param: u16::MAX,
         returned_ref_ool: false,
-        store_facts: r.field_str(stores, ds::DEF_STORE_FACTS).to_string(), // @PLN237
+        store_facts: r.field_str(stores, ds::DEF_STORE_FACTS).to_string(),
         closure_record: r.field_int(stores, ds::DEF_CLOSURE_RECORD) as u32,
         mutated_captures: read_name_list(
             stores,
@@ -901,6 +903,7 @@ fn read_attribute(stores: &Stores, r: Record) -> Attribute {
         name_made: r.field_bool(stores, ds::ATTR_NAME_MADE),
         work_buffer: r.field_bool(stores, ds::ATTR_WORK_BUFFER),
         pub_field: r.field_bool(stores, ds::ATTR_PUB_FIELD),
+        lexeme: r.field_bool(stores, ds::ATTR_LEXEME),
         value: read_node_child(stores, r.field_vec(ds::ATTR_VALUE)),
         check: read_node_child(stores, r.field_vec(ds::ATTR_CHECK)),
         check_message: read_node_child(stores, r.field_vec(ds::ATTR_CHECK_MESSAGE)),
@@ -913,8 +916,6 @@ fn read_attribute(stores: &Stores, r: Record) -> Attribute {
             .split_whitespace()
             .map(str::to_string)
             .collect(),
-        // @PLN35 — `#lexeme` is a parse-time-only marker, not stored; defaults to false.
-        lexeme: false,
     }
 }
 
@@ -938,7 +939,7 @@ fn read_field_groups(stores: &Stores, parent: Record) -> Vec<LinkedFieldGroup> {
 /// The variable flags `Function::from_snapshot` does not take: each store field with the setter
 /// that restores it once the function is built.  A flag stored and not listed here is lost on
 /// a cached run, so a new one is added to this table and to its writer together.
-const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 11] = [
+const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 13] = [
     (ds::VAR_ARM_CONSUMED, Function::set_arm_consumed),
     (ds::VAR_WAS_LOOP_VAR, Function::served_as_loop_var),
     (ds::VAR_PLACE_BUFFER, Function::mark_place_buffer),
@@ -959,6 +960,8 @@ const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 11] = [
     (ds::VAR_CONST_VIEW, |f, v| {
         f.const_views.insert(v);
     }),
+    (ds::VAR_JOIN_MOVED, Function::set_join_moved),
+    (ds::VAR_AMP_CONTAINER_LINK, Function::set_amp_container_link),
 ];
 
 /// Read the inlined `Function` (at `base`) of a `Definition` record: `name` /
@@ -2386,7 +2389,7 @@ mod tests {
     /// assert: (1) `compare_data` bit-for-bit on the `Data`, (2) the schema
     /// equals the fresh parse's (parents cleared), and (3) installing the loaded
     /// schema into a `Stores` repopulates `types` + `names`.  This is the load
-    /// half of the @PLAN28 schema-rebuild wall, resolved by caching the schema.
+    /// half of the schema-rebuild wall, resolved by caching the schema.
     #[cfg(feature = "mmap")]
     #[test]
     fn bundle_save_open_round_trips_stdlib() {

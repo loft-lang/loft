@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/value_record.rs` transcribed (`@FR-R-ValueRecord`, `@FR-R-ValueLocal`): a
+// @PLN91 — `@FR-R-ValueRecord`, `@FR-R-ValueLocal`: the
+// bytecode compiler's value-record pass at its top (@I64), decided in the IR phase for both
+// backends (@PLN180 slices 1 and 3): a
 // small record of scalars that only travels between loft functions is carried as a TUPLE — a
 // function returning one builds `(a, b, c)` where it filled its `__retbuf`, a local bound from
 // such a call is a tuple read by `TupleGet`, and a by-value parameter of such a record is
@@ -9,7 +11,7 @@
 // (`opt_vr::plan_twinned`); this pass narrows it to the shapes it can rewrite (`ir_vr_plan`) and
 // rewrites them (`ir_vr_rewrite`).  A site that still wants a RECORD keeps calling the record
 // form, and a TWIN `<f>_tuple` returns the tuple to the carriers.  A `pub` function is first
-// split (`<f>_in`, `(R-Escape)`).
+// split (`<f>_in`, `@FR-R-Escape`).
 //
 // `LOFT_NO_IR_VALUE_RECORD=1` is the switch.
 
@@ -34,7 +36,7 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
   ir_pass_tree::def_name(b, d)
 }
 
-// ---- `(R-Escape)`: the internal copies -----------------------------------------------------
+// ---- `@FR-R-Escape`: the internal copies -----------------------------------------------------
 
 fn def_named(b: ir::Bundle, name: text) -> boolean {
   for d in b.data.definitions {
@@ -45,12 +47,13 @@ fn def_named(b: ir::Bundle, name: text) -> boolean {
   false
 }
 
-// port: value_record.rs fn add_copy — a copy of function `d` named `<d>_<suffix>`: no `pub`
+// A copy of function `d` named `<d>_<suffix>`: no `pub`
 // API, no native symbol.
 fn add_copy(b: ir::Bundle, d: integer, suffix: text, why: text) -> integer {
   base = b.data.definitions[d]!.name;
   name = "{base}_{suffix}";
   n = 1;
+  #ends "n grows each round and the definitions are finite, so a name no definition holds is reached"
   while def_named(b, name) {
     n += 1;
     name = "{base}_{suffix}{n}";
@@ -65,7 +68,7 @@ fn add_copy(b: ir::Bundle, d: integer, suffix: text, why: text) -> integer {
   t
 }
 
-// port: value_record.rs fn redirect_calls
+// Every `Call(d, …)` below `n` with a target in `to` calls that target instead.
 fn redirect_calls(n: ir::Node, to: vector<integer>) -> ir::Node {
   kids = scope_fn::children(n);
   m = n;
@@ -97,7 +100,7 @@ fn calls_any(n: ir::Node, to: vector<integer>) -> boolean {
   false
 }
 
-// port: value_record.rs fn split_public — every `pub` function the analysis admits is split:
+// Every `pub` function the analysis admits is split:
 // the API keeps its record, every loft call reaches an internal copy `<f>_in`.
 fn split_public(b: ir::Bundle, vr: opt_vr_layout::ValueRecords) -> boolean {
   public: vector<integer> = [];
@@ -137,8 +140,9 @@ fn returned_record(d: ir::Definition) -> integer {
   }
 }
 
-// port: value_record.rs fn answers_a_parameter — does `d` answer a record that may be one of
-// its visible parameters WHOLE?
+// Does `d` answer a record that may be one of its visible parameters WHOLE (`o ?? s`, `p`)?  A
+// body answering one binds it by a copy, which a tuple twin leaves owned by nothing (loft#2641,
+// loft#2646).
 pub fn answers_a_parameter(d: ir::Definition) -> boolean {
   record = returned_record(d);
   if record < 0 || (env_variable("LOFT_NO_VALUE_PARAM_DECLINE") ?? "") != "" {
@@ -156,7 +160,7 @@ pub fn answers_a_parameter(d: ir::Definition) -> boolean {
   false
 }
 
-// port: value_record.rs fn value_param_answer
+// Does `d` answer a value struct whose deps name one of its parameters?
 fn value_param_answer(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
   record = returned_record(def);
@@ -272,15 +276,18 @@ fn ro_walk(b: ir::Bundle, body: ir::Node, n: ir::Node, a: integer, lent: vector<
   }
 }
 
-// port: value_record.rs fn param_read_only, with the lent set (`[d, i, rec, …]`) — does `body`
-// only READ record parameter `a`?  `view_of` the root a view's bind projects, -1 none.
+// Does `body` only READ record parameter `a`, with the lent set (`[d, i, rec, …]`)?  `view_of`
+// the root a view's bind projects, -1 none.  A record parameter shares its caller's store
+// (`@FR-F-ParamHeap`), so handing it to a user function's record parameter reads only where that
+// parameter is lent too; a sub-record of it stored as a reference is a `&` kept past the call,
+// which a lend makes a temporary's (loft#2596).
 fn param_read_only(b: ir::Bundle, body: ir::Node, a: integer, lent: vector<integer>, view_of: integer, depth: integer, get_field: integer) -> boolean {
   s = Ro { ok: true };
   ro_walk(b, body, body, a, lent, view_of, depth, get_field, s);
   s.ok
 }
 
-// port: value_record.rs fn lendable_params — the plain record PARAMETERS a carrier can be LENT
+// The plain record PARAMETERS a carrier can be LENT
 // to as a record: no `&`, no tuple, only read by the callee, its result not depending on them.
 // `[d, i, rec, …]`.
 fn lendable_params(b: ir::Bundle) -> vector<integer> {
@@ -293,6 +300,7 @@ fn lendable_params(b: ir::Bundle) -> vector<integer> {
     for a in def.attributes {
       t = a.typedef[0] ?? ir::TyVoid;
       rec = match cgen_types::base(t) { TyReference { n } => n, _ => continue };
+      // The shape is asked of the base; a nullable parameter is not lent (`@FR-N-Shape`).
       if t is TyOptional {
         continue;
       }
@@ -302,10 +310,12 @@ fn lendable_params(b: ir::Bundle) -> vector<integer> {
       }
     }
   }
+  #decreases len(out)
   while true {
     before = len(out);
     kept: vector<integer> = [];
     i = 0;
+    #decreases len(out) - (i + 2)
     while i + 2 < len(out) {
       d = out[i]!;
       def = b.data.definitions[d]!;
@@ -345,8 +355,9 @@ struct Planned {
   plan: ir_vr_plan::Plan,
 }
 
-// port: value_record.rs fn rewrite_program — every admitted function, parameter and call site
+// Every admitted function, parameter and call site
 // rewritten; answers the functions it refuses by name.
+#long "inherited"
 pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   refused: vector<text> = [];
   if (env_variable("LOFT_NO_IR_VALUE_RECORD") ?? "0") != "0" || b.open_world {
@@ -373,9 +384,13 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     if tp < 0 {
       continue;
     }
+    // A fn-ref dispatch's arms are admitted on the C backend alone (`@FR-R-FnRefValue`): the
+    // interpreter calls them with records, so the IR keeps their signatures.
     if scope_fn::has(arms, d) {
       continue;
     }
+    // A record that owns a droppable runs its hook when released, and a tuple holds no record
+    // to run it on (`@FR-H-Drop`).
     if hooks && opt_vr_leaves::owns_droppable(b, b.data.definitions[d]!.returned[0] ?? ir::TyVoid) {
       continue;
     }
@@ -403,10 +418,11 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     }
   }
   // ADMISSION, a fixpoint that only removes.
+  #ends "each round that goes on drops the functions and pairs it refused from w.cands and w.params; it breaks when a round refuses nothing and returns when nothing is left"
   while true {
     v = ir_vr_plan::Verdict { bad_fns: [], bad_params: [], called: [], owed: [] };
     for f in functions {
-      ir_vr_plan::plan_into(b, w, vr, f, has_cand(w, f), v);
+      _ = ir_vr_plan::plan_into(b, w, vr, f, has_cand(w, f), v);
     }
     for c in w.cands {
       if !scope_fn::has(v.called, c.d) {
@@ -414,6 +430,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
       }
     }
     i = 0;
+    #decreases len(w.params) - (i + 2)
     while i + 2 < len(w.params) {
       if !scope_fn::has(v.called, w.params[i]!) {
         v.bad_params += [w.params[i]!, w.params[i + 1]!];
@@ -426,6 +443,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     w.cands = [for c in w.cands if !scope_fn::has(v.bad_fns, c.d) { c }];
     kept: vector<integer> = [];
     i = 0;
+    #decreases len(w.params) - (i + 2)
     while i + 2 < len(w.params) {
       if !pair_in(v.bad_params, w.params[i]!, w.params[i + 1]!) {
         kept += [w.params[i]!, w.params[i + 1]!, w.params[i + 2]!];
@@ -441,6 +459,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   twinned: vector<integer> = [];
   plans: vector<Planned> = [];
   twin_plans: vector<Planned> = [];
+  #ends "a fixpoint: twinned only grows, as a set of the functions owed a twin, and a round that adds none breaks"
   while true {
     plans = [];
     twin_plans = [];
@@ -469,6 +488,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     twins += [d, t];
     ps = [for x in w.params { x }];
     i = 0;
+    #decreases len(ps) - (i + 2)
     while i + 2 < len(ps) {
       if ps[i]! == d {
         w.params += [t, ps[i + 1]!, ps[i + 2]!];
@@ -477,6 +497,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     }
     ls = [for x in w.lendable { x }];
     i = 0;
+    #decreases len(ls) - (i + 2)
     while i + 2 < len(ls) {
       if ls[i]! == d {
         w.lendable += [t, ls[i + 1]!, ls[i + 2]!];
@@ -516,6 +537,7 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
 
 fn pair_in(v: vector<integer>, a: integer, b2: integer) -> boolean {
   i = 0;
+  #decreases len(v) - (i + 1)
   while i + 1 < len(v) {
     if v[i]! == a && v[i + 1]! == b2 {
       return true;

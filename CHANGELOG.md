@@ -16,6 +16,49 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A length kept in a local no longer proves an index.**  `n = len(v); … v[n - 1]` now reads as
+`τ?`, as any other variable index does, so storing it into a non-null slot warns.  Whether `n`
+still equals `len(v)` at the read depended on every function the calls in between reach, so the
+same line compiled with or without a warning depending on the order those functions were
+declared in.  Write `v[-1]` (or `v[len(v) - 2]`), test the index against `len(v)`, or add `!`
+where you know the element is there.
+
+**A file uses the libraries it names.**  A qualifier such as `json::parse(…)` in a library
+file now needs that file's own `use json;`, or a `use` of a library that itself uses `json`.
+Before, it compiled whenever another file of the program happened to load `json` first, so
+the same file compiled or not depending on the order `main` listed its `use`s.  The error
+names the line to add: `add use json; to this file`.  A script that writes no `use` at all
+still has the libraries its qualifiers name loaded for it.
+
+**The exit code says what stopped the run.**  Running, checking or testing a program now exits
+0 when it ran and every check held, 1 when it ran and failed (an `assert`, a fault, a failed
+test), 2 when the command line names nothing to run (an unknown option, a missing file), 3 when
+loft refused the program before anything ran (an error in it), and 4 when it was refused only
+because warnings are denied.  A program loft refused used to exit 1, like one that ran and
+failed: a script that checks for exactly 1 after a refusal now sees 3.  A run with several
+outcomes, such as `loft test` over a directory, exits with the most severe.  `loft --help`
+lists the codes.
+
+**A function over 100 lines says why it is one.**  Counted from its `fn` line to the `}` that
+ends it, a function longer than 100 lines without `#long "<why it is one routine>"` on the
+line above it is warned (`long-routine`), and `#long` on a function of 100 lines or fewer is
+warned as stale (`stale-long-mark`).  Both are warnings, so `LOFT_DENY_WARNINGS=1` and a
+library's own CI fail on them; a program is not warned about the libraries it uses, and a
+library is warned only once its `loft` floor is a loft that reads `#long`.  Split
+the function, or write its reason; `LOFT_NO_LONG_ROUTINE=1` silences both for a run.
+
+**A call whose result nothing reads is warned.**  A statement such as `delete(tmp);` that
+calls a function answering a value and does nothing with it is warned
+(`dropped-result`): a failed `delete` or an absent optional would otherwise pass unseen.
+Read the result, or write `_ = delete(tmp);` to drop it on purpose; `loft fix --apply`
+writes the `_ = ` for you.  As with the long functions above, a program is not warned about
+its libraries, and a library only once its `loft` floor is this loft.
+`LOFT_NO_DROPPED_RESULT=1` silences it for a run.
+
+**`_ = value` releases where `value;` does.**  A value with an `operator drop` bound to `_`
+now runs its hook at the end of the statement, as a value dropped without `_` always did;
+before, it ran at the end of the function.
+
 **Two closures over one value no longer travel in one tuple.**  `(fn() { v += [1]; },
 fn() -> integer { len(v) })`, and the same tuple built from fn locals or from calls that
 answer closures over `v`, is refused: the tuple's members are released separately, and the
@@ -256,7 +299,41 @@ writes the collection whole on only some paths, that hand-off is now refused wit
 that says what to write: declare the parameter `&`, or hand the callee a copy
 (`c = h; set(c)`).
 
+**A parameter is no longer the target of `=`.**  `fn f(n: integer) { n = n + 1; … }`, and the
+same of a text, a vector, a record, an enum or a member of a tuple destructuring
+(`(n, m) = (m, n)`), is refused: the new value looked like a write to the caller's value and
+was not one.  Give the new value a name of its own (`next = n + 1`, or `cur = start` first and
+then `cur = cur.next`), or declare the parameter `&` where the caller's value is meant to
+change.  A `const` parameter's message names the first cure only.  A compound write
+(`n += 1`, `v += [x]`) and a write to a part (`p.x = 7`) are unchanged.
+
+**A loop variable and a `match` capture are no longer the target of `=` either.**
+`for x in v { x = x * 2; … }`, `for u in units { u = respawn(u); }` and
+`match s { Circle { r } => { r = 0; } }` (an `is` capture too), of any type, are refused: the
+write looked like it changed the element or the matched value and did not.  Give the new value
+a name of its own (`y = x * 2`), or replace the element where it lives — the message names
+`v[x#index] = …` for a vector, and a link by key, `l = &units[u.name]; l = …`, for a hash, a
+sorted or an index; for a capture, write the subject's field.  A compound write (`x += 1`) and
+a write to a part (`u.hp = 0`) are unchanged, and a name the loop or the arm bound is free
+again after it ends.
+
+**A link is no longer made of a parameter, a loop variable or a capture, whole.**  `l = &p`
+(and `l: &T = p`), handing `p` to a `&` parameter (`set(p)`, through a function value too),
+calling a method whose receiver is `self: &T` (`p.reset()`) and a `-> &T` function returning
+`p` are refused where `p` is a parameter that is not `&`, a loop variable or a `match`
+capture: a link is the name that replaces what it names, and these three are never replaced.
+The message says what to write: declare the parameter `&`, link the element itself
+(`l = &v[u#index]`, or hand on `v[u#index]` in a vector), or work on a copy with a name of its
+own (`c = p; set(c)`).  A link to a part (`l = &p.inner`), handing on a `&` parameter, a
+`&const` parameter or return, and a `&` stored into a `reference<T>` field are unchanged.  A
+`&` parameter that is only linked whole (`cur = &l`) or handed on to another `&` parameter is
+no longer told to drop its `&`.
+
 ### New
+
+**`loft fmt` takes a directory.**  `loft fmt --check src` checks every `.loft` file under `src`
+and names the ones that are not in the canonical format; `--write` formats them.  Build output
+(`native-auto`, `target`) and dot directories are left alone.
 
 **The self-hosted compiler and runner execute `loft test` suites.**  The loft-written front end,
 bytecode runner, and C generator now run multi-function test files (`fn test_*`, selectors,
@@ -322,6 +399,38 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A variant's name means its own record above the enum too.**  `fn area(self: Circle)` written
+above `enum Shape { Circle { … }, … }` was taken as a method on `Shape`, so a call through the
+enum was refused; a field or a return typed `Circle` there was warned about as if it could hold
+another variant.  It now reads as it does below the enum.
+
+**A method may be declared above its enum.**  A method on an enum whose variants hold fields,
+written above the enum, was not found: `vd.take_v(4)` was not read as a call.  It now works in
+either order.
+
+**A default may pass a parameter to a function declared below it.**  `fn seq(c: integer, at:
+integer = twice(c))` was refused with "Unknown variable 'c'" when `twice` came later in the
+file, and compiled when it came first.  It now compiles in either order, for every earlier
+parameter, a method's `self` included.
+
+**Two parses in one process no longer garble the cached standard library.**  When the cached
+copy of the standard library was missing, two threads of one process that both saved it (the
+language server, a test harness) wrote it through the same temporary file.  One of them then
+stopped with an internal assertion, or the other read a damaged copy.  Each file written aside
+and renamed into place now has a name of its own.
+
+**An element a function found stays usable while another field grows.**  With
+`d = find(w, 7)` answering an element of `w.items`, the call `grow(w, d)` was refused when
+`grow` appended to a different field, `w.log`: the check could not tell which field the
+element came from, and read it as possibly any of them.  It now asks `find` itself, through
+further calls when `find` hands the question on, and refuses only when the field that grows is
+the one the element lies in.
+
+**A slice can be written whole through a `&vector` parameter.**  `fn f(v: &vector<integer>, o:
+vector<integer>) { v = o[1..3]; }` was refused as a change of type to an iterator; it now
+replaces the caller's vector with the slice's elements, and `v = v[1..]` keeps the tail of the
+vector itself.
+
 **A closure in an enum variant's payload is released with the variant.**  `F { f: fn() ->
 integer { len(v) } }` built in one function and released in another left `v` allocated.
 
@@ -338,6 +447,11 @@ vector on only some paths, the call is refused with a message that says what to 
 and then stopped the program with "a store was freed twice": the write released the record
 the field lives in.  The field now holds what was written, and the record is untouched
 (loft#2857).
+**`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
+`a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
+
+**`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
+`a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
 
 **A loop keeps the collection it walks when the body replaces it, with the changes made before.**
 `for e in db.bags["m"]!.items { … db.bags += [Bag { name: "m", … }]; … }` replaces the record

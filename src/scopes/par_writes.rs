@@ -23,23 +23,14 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
         return None;
     }
     let def = &data.definitions[worker_d_nr as usize];
-    let write_taint = visible_param_bits(def, 0);
-    // Root parameter 0 is an element of the `par` source collection, where `@C116` (`loft#247`
-    // and `#318`) already prohibits capturing closures and structs carrying them; standalone
-    // structs passed in extra slots `1..n` have no collection gate and may hold a closure.
-    let closure_taint = visible_param_bits(def, 1);
-    let links = collect_refvar_links(def, data);
-    let mut visited = HashSet::default();
     let worker_name = def.name.strip_prefix("n_").unwrap_or(&def.name).to_string();
-    walk_deep_parent_write(
-        &def.code,
-        data,
-        worker_d_nr,
-        (write_taint, closure_taint),
-        &links,
-        &mut visited,
-    )
-    .map(|chain| {
+    // @PLN249 B10 — a worker placed from its header answers as its body did.
+    let found = if let Some(fact) = super::placed_fact(data, worker_d_nr, super::FACT_PAR_WRITE) {
+        fact.and_then(|t| fact_entry(t, "W"))
+    } else {
+        worker_chain(data, worker_d_nr, &mut DeepWalk::default())
+    };
+    found.map(|chain| {
         if worker_name.starts_with("__par_") {
             chain.strip_prefix(" → ").unwrap_or(&chain).to_string()
         } else if chain == worker_name {
@@ -48,6 +39,62 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
             format!("{worker_name}{chain}")
         }
     })
+}
+
+/// The worker walk of [`worker_calls_parent_write_deep`] over `d`'s own body: the chain before
+/// the worker's name is put in front of it.
+fn worker_chain(data: &Data, d: u32, walk: &mut DeepWalk) -> Option<String> {
+    let def = &data.definitions[d as usize];
+    if matches!(def.code, Value::Null) {
+        return None;
+    }
+    let write_taint = visible_param_bits(def, 0);
+    // Root parameter 0 is an element of the `par` source collection, where `@C116` already
+    // prohibits capturing closures and structs carrying them; standalone
+    // structs passed in extra slots `1..n` have no collection gate and may hold a closure.
+    let closure_taint = visible_param_bits(def, 1);
+    let links = collect_refvar_links(def, data);
+    walk.root();
+    walk_deep_parent_write(
+        &def.code,
+        data,
+        d,
+        (write_taint, closure_taint),
+        &links,
+        walk,
+    )
+}
+
+/// A function entered with a taint: `(function, write taint, closure taint)`.
+type WalkKey = (u32, u64, u64);
+
+/// The state of one deep parent-write walk, and what walks share.
+///
+/// Within a walk a function entered once is not entered again (`visited`): every arm returns
+/// on its first found write, so a second entry of a function already left found nothing.
+/// Across walks `reaches_none` remembers each entry that found nothing and did not stop at a
+/// function still being walked (one of `stack` below it): nothing is reachable from it, so
+/// in any walk it answers nothing, and so does every function it reaches — skipping it changes
+/// neither an answer nor the chain a found write reports.  An entry that stopped at one
+/// still being walked is `partial`: reaching it again counts as stopping at the bottom.
+#[derive(Default)]
+pub(super) struct DeepWalk {
+    visited: HashSet<WalkKey>,
+    stack: Vec<WalkKey>,
+    /// The lowest place in `stack` an entry under way stopped at.
+    low: usize,
+    partial: HashSet<WalkKey>,
+    reaches_none: HashSet<WalkKey>,
+}
+
+impl DeepWalk {
+    /// Start a walk from a new root, keeping what earlier walks found.
+    fn root(&mut self) {
+        self.visited.clear();
+        self.stack.clear();
+        self.partial.clear();
+        self.low = usize::MAX;
+    }
 }
 
 /// Map each local `Type::RefVar(_)` binding (`p = &bag.n`, `_plink_1 = slot_n(bag)`, …) in `def`
@@ -145,13 +192,17 @@ fn param_can_alias_store(tp: &Type) -> bool {
 /// PRODUCTION-WIRED — `parse_parallel` turns `Some` into the @C93 `Level::Error` that refuses
 /// the program — so the fallback arm descends via `for_each_child` so no unlisted `Value`
 /// wrapper can hide a write.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per IR shape a parent write can hide in, so the fallback is the only route past them"
+)]
 fn walk_deep_parent_write(
     value: &Value,
     data: &Data,
     current_fn: u32,
     taint: (u64, u64),
     links: &RefVarLinks,
-    visited: &mut HashSet<(u32, u64, u64)>,
+    visited: &mut DeepWalk,
 ) -> Option<String> {
     let (write_taint, _) = taint;
     match value {
@@ -244,6 +295,26 @@ fn walk_deep_parent_write(
             walk_deep_parent_write(rhs, data, current_fn, taint, links, visited)
         }
         Value::Span(b) => walk_deep_parent_write(&b.1, data, current_fn, taint, links, visited),
+        // P17-R1: a written capture is a link.  A closure BUILT here whose lambda writes a
+        // capture filled from tainted state writes that state when it is called; a capture of
+        // the function's own locals is its own (`p02`).  A capture is named after the variable
+        // it is filled from.
+        Value::FnRef(d, clos, _) if *clos != u16::MAX && write_taint != 0 => {
+            if current_fn == u32::MAX || (current_fn as usize) >= data.definitions.len() {
+                return None;
+            }
+            let def = &data.definitions[current_fn as usize];
+            for name in u32::try_from(*d)
+                .map_or_else(|_| Vec::new(), |d| closure_written_at(data, d, visited))
+            {
+                if let Some(v) = (0..def.variables.count()).find(|&v| def.variables.name(v) == name)
+                    && let Some(var) = captured_param_viewed_by(def, links, v, write_taint)
+                {
+                    return Some(format!(" builds a closure that writes captured `{var}`"));
+                }
+            }
+            None
+        }
         other => {
             let mut found = None;
             other.for_each_child(&mut |c| {
@@ -254,6 +325,96 @@ fn walk_deep_parent_write(
             found
         }
     }
+}
+
+/// `@FR-C-Shared`, @C93, P17-R1 — the captures `lambda` WRITES, by name: in its own body
+/// (`mutated_captures`), through a lambda it builds over them, or every capture when its body
+/// hands a capture to a function that writes that parameter or to a function value, since
+/// the walk cannot tell which capture the callee reached.  Empty for a lambda that captures
+/// nothing or only reads.  A capture is named after the outer variable it is filled from.
+/// The fallback answers "every capture", never "none": an over-approximation can only refuse.
+#[must_use]
+pub fn closure_written_captures(data: &Data, lambda: u32) -> Vec<String> {
+    closure_written_at(data, lambda, &mut DeepWalk::default())
+}
+
+fn closure_written_at(data: &Data, lambda: u32, visited: &mut DeepWalk) -> Vec<String> {
+    let key = (lambda, u64::MAX, u64::MAX);
+    if (lambda as usize) >= data.definitions.len() || !visited.visited.insert(key) {
+        return Vec::new();
+    }
+    let def = &data.definitions[lambda as usize];
+    let rec = def.closure_record;
+    let clos_attr = def.attributes.iter().position(|a| a.name == "__closure");
+    let (Some(clos_attr), true) = (clos_attr, (rec as usize) < data.definitions.len()) else {
+        visited.visited.remove(&key);
+        return Vec::new();
+    };
+    let captures: Vec<String> = data.definitions[rec as usize]
+        .attributes
+        .iter()
+        .map(|a| a.name.clone())
+        .collect();
+    let clos_taint = 1u64 << clos_attr.min(63);
+    let links = collect_refvar_links(def, data);
+    let mut out: Vec<String> = def
+        .mutated_captures
+        .iter()
+        .filter(|n| captures.contains(n))
+        .cloned()
+        .collect();
+    let mut every = false;
+    let mut nested = Vec::new();
+    def.code.walk(&mut |node| match node {
+        Value::FnRef(d, c, _) if *c != u16::MAX => {
+            if let Ok(d) = u32::try_from(*d) {
+                nested.push(d);
+            }
+        }
+        Value::Call(f, args) if !every && (*f as usize) < data.definitions.len() => {
+            let callee = &data.definitions[*f as usize];
+            if !callee.is_loft_defined() {
+                return;
+            }
+            for (k, a) in args.iter().enumerate() {
+                if callee
+                    .attributes
+                    .get(k)
+                    .is_some_and(|at| !at.hidden && param_can_alias_store(&at.typedef))
+                    && arg_may_alias_tainted(a, def, &links, data, clos_taint)
+                {
+                    let callee_links = collect_refvar_links(callee, data);
+                    let mask = (1u64 << k.min(63), 0);
+                    if walk_deep_parent_write(&callee.code, data, *f, mask, &callee_links, visited)
+                        .is_some()
+                    {
+                        every = true;
+                    }
+                }
+            }
+        }
+        Value::CallRef(_, args)
+            if args
+                .iter()
+                .any(|a| arg_may_alias_tainted(a, def, &links, data, clos_taint)) =>
+        {
+            every = true;
+        }
+        _ => {}
+    });
+    if every {
+        visited.visited.remove(&key);
+        return captures;
+    }
+    for d in nested {
+        for n in closure_written_at(data, d, visited) {
+            if captures.contains(&n) && !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    visited.visited.remove(&key);
+    out
 }
 
 fn callref_parent_write(
@@ -452,8 +613,9 @@ fn captured_param_viewed_by(
                 .enumerate()
                 .find(|(_, a)| a.name == name)
             {
-                if !a.hidden
-                    && !a.label().starts_with("__")
+                // A lambda's closure record is hidden, and is a root only where
+                // `closure_written_at` asks what the lambda writes through it.
+                if (a.name == "__closure" || (!a.hidden && !a.label().starts_with("__")))
                     && (tainted_attrs & (1u64 << idx.min(63))) != 0
                 {
                     return Some(name.to_string());
@@ -471,6 +633,53 @@ fn captured_param_viewed_by(
     None
 }
 
+/// The taint `callee_def` starts with when called with `args` from `current_fn` under `taint`:
+/// each parameter that may alias a store an argument tainted, as a bit of the write mask and of
+/// the closure mask.
+fn callee_taint(
+    callee_def: &crate::data::Definition,
+    args: &[Value],
+    data: &Data,
+    current_fn: u32,
+    taint: (u64, u64),
+    links: &RefVarLinks,
+) -> (u64, u64) {
+    let (write_taint, closure_taint) = taint;
+    if current_fn != u32::MAX
+        && (current_fn as usize) < data.definitions.len()
+        && !callee_def.attributes.is_empty()
+    {
+        let from_def = &data.definitions[current_fn as usize];
+        let mut w_mask = 0u64;
+        let mut c_mask = 0u64;
+        for (i, attr) in callee_def.attributes.iter().enumerate() {
+            if !attr.hidden
+                && !attr.label().starts_with("__")
+                && param_can_alias_store(&attr.typedef)
+            {
+                if args
+                    .get(i)
+                    .is_some_and(|a| arg_may_alias_tainted(a, from_def, links, data, write_taint))
+                {
+                    w_mask |= 1u64 << i.min(63);
+                }
+                if args
+                    .get(i)
+                    .is_some_and(|a| arg_may_alias_tainted(a, from_def, links, data, closure_taint))
+                {
+                    c_mask |= 1u64 << i.min(63);
+                }
+            }
+        }
+        (w_mask, c_mask)
+    } else if args.is_empty() && callee_def.attributes.is_empty() {
+        // Synthetic test definitions without attributes inherit the caller's taint.
+        taint
+    } else {
+        (0, 0)
+    }
+}
+
 fn call_deep_parent_write(
     callee: u32,
     args: &[Value],
@@ -478,9 +687,9 @@ fn call_deep_parent_write(
     current_fn: u32,
     taint: (u64, u64),
     links: &RefVarLinks,
-    visited: &mut HashSet<(u32, u64, u64)>,
+    visited: &mut DeepWalk,
 ) -> Option<String> {
-    let (write_taint, closure_taint) = taint;
+    let (write_taint, _) = taint;
     if callee == u32::MAX || (callee as usize) >= data.definitions.len() {
         return None;
     }
@@ -515,51 +724,43 @@ fn call_deep_parent_write(
             }
         }
         Purity::Unknown => {
-            if matches!(callee_def.code, Value::Null) {
+            // @PLN249 B10 — a callee placed from its header answers from the chains its body
+            // gave, one per tainted parameter.
+            let placed = super::placed_fact(data, callee, super::FACT_PAR_WRITE);
+            if placed.is_none() && matches!(callee_def.code, Value::Null) {
                 None
             } else {
-                let next_taint = if current_fn != u32::MAX
-                    && (current_fn as usize) < data.definitions.len()
-                    && !callee_def.attributes.is_empty()
-                {
-                    let from_def = &data.definitions[current_fn as usize];
-                    let mut w_mask = 0u64;
-                    let mut c_mask = 0u64;
-                    for (i, attr) in callee_def.attributes.iter().enumerate() {
-                        if !attr.hidden
-                            && !attr.label().starts_with("__")
-                            && param_can_alias_store(&attr.typedef)
-                        {
-                            if args.get(i).is_some_and(|a| {
-                                arg_may_alias_tainted(a, from_def, links, data, write_taint)
-                            }) {
-                                w_mask |= 1u64 << i.min(63);
-                            }
-                            if args.get(i).is_some_and(|a| {
-                                arg_may_alias_tainted(a, from_def, links, data, closure_taint)
-                            }) {
-                                c_mask |= 1u64 << i.min(63);
-                            }
+                let next_taint = callee_taint(callee_def, args, data, current_fn, taint, links);
+                let key = (callee, next_taint.0, next_taint.1);
+                if visited.reaches_none.contains(&key) {
+                    None
+                } else if visited.visited.insert(key) {
+                    let depth = visited.stack.len();
+                    visited.stack.push(key);
+                    let outer = std::mem::replace(&mut visited.low, usize::MAX);
+                    let found = if let Some(fact) = placed {
+                        fact.and_then(|t| placed_chain(t, next_taint))
+                    } else {
+                        let callee_links = collect_refvar_links(callee_def, data);
+                        walk_deep_parent_write(
+                            &callee_def.code,
+                            data,
+                            callee,
+                            next_taint,
+                            &callee_links,
+                            visited,
+                        )
+                    };
+                    visited.stack.pop();
+                    if found.is_none() {
+                        if visited.low >= depth {
+                            visited.reaches_none.insert(key);
+                        } else {
+                            visited.partial.insert(key);
                         }
                     }
-                    (w_mask, c_mask)
-                } else if args.is_empty() && callee_def.attributes.is_empty() {
-                    // Synthetic test definitions without attributes inherit the caller's taint.
-                    taint
-                } else {
-                    (0, 0)
-                };
-                if visited.insert((callee, next_taint.0, next_taint.1)) {
-                    let callee_links = collect_refvar_links(callee_def, data);
-                    walk_deep_parent_write(
-                        &callee_def.code,
-                        data,
-                        callee,
-                        next_taint,
-                        &callee_links,
-                        visited,
-                    )
-                    .map(|chain| {
+                    visited.low = visited.low.min(outer);
+                    found.map(|chain| {
                         format!(
                             " → {}{}",
                             callee_def
@@ -570,11 +771,86 @@ fn call_deep_parent_write(
                         )
                     })
                 } else {
+                    if let Some(at) = visited.stack.iter().position(|k| *k == key) {
+                        visited.low = visited.low.min(at);
+                    } else if visited.partial.contains(&key) {
+                        visited.low = 0;
+                    }
                     None
                 }
             }
         }
     }
+}
+
+/// The deep parent-write chains of every loft function as a header carries them, the walks
+/// sharing what they found ([`DeepWalk`]): the worker
+/// walk's (`W`, [`worker_chain`]), the chain with nothing tainted (`n`), and with each
+/// parameter that can alias a store tainted alone, for writes (`w<i>`) and for closures
+/// (`c<i>`).  A found write is due to one tainted source, so a caller's taint reads the answer
+/// back from these (`placed_chain`).  Entries apart by `\u{1e}`, key and chain by `\u{1f}`.
+pub(super) fn par_write_facts(data: &Data) -> std::collections::HashMap<u32, String> {
+    let mut walk = DeepWalk::default();
+    (0..data.definitions())
+        .filter(|&d| data.has_loft_body(d))
+        .filter_map(|d| Some((d, par_write_fact(data, d, &mut walk)?)))
+        .collect()
+}
+
+fn par_write_fact(data: &Data, d: u32, deep: &mut DeepWalk) -> Option<String> {
+    let def = &data.definitions[d as usize];
+    if matches!(def.code, Value::Null) {
+        return None;
+    }
+    let mut entries: Vec<String> = Vec::new();
+    if let Some(chain) = worker_chain(data, d, deep) {
+        entries.push(format!("W\u{1f}{chain}"));
+    }
+    let links = collect_refvar_links(def, data);
+    let mut walk = |taint: (u64, u64)| {
+        deep.root();
+        walk_deep_parent_write(&def.code, data, d, taint, &links, deep)
+    };
+    if let Some(chain) = walk((0, 0)) {
+        entries.push(format!("n\u{1f}{chain}"));
+    }
+    for (i, attr) in def.attributes.iter().enumerate().take(64) {
+        if attr.hidden || attr.label().starts_with("__") || !param_can_alias_store(&attr.typedef) {
+            continue;
+        }
+        let bit = 1u64 << i;
+        if let Some(chain) = walk((bit, 0)) {
+            entries.push(format!("w{i}\u{1f}{chain}"));
+        }
+        if let Some(chain) = walk((0, bit)) {
+            entries.push(format!("c{i}\u{1f}{chain}"));
+        }
+    }
+    (!entries.is_empty()).then(|| entries.join("\u{1e}"))
+}
+
+/// The chain a placed callee's header gives for `taint`: the first tainted write parameter's,
+/// then the first tainted closure parameter's, then the untainted one.
+fn fact_entry(text: &str, key: &str) -> Option<String> {
+    text.split('\u{1e}').find_map(|e| {
+        e.split_once('\u{1f}')
+            .filter(|(k, _)| *k == key)
+            .map(|(_, c)| c.to_string())
+    })
+}
+
+fn placed_chain(text: &str, taint: (u64, u64)) -> Option<String> {
+    let get = |key: &str| fact_entry(text, key);
+    let (w, c) = taint;
+    (0..64)
+        .filter(|i| w & (1u64 << i) != 0)
+        .find_map(|i| get(&format!("w{i}")))
+        .or_else(|| {
+            (0..64)
+                .filter(|i| c & (1u64 << i) != 0)
+                .find_map(|i| get(&format!("c{i}")))
+        })
+        .or_else(|| get("n"))
 }
 
 #[cfg(test)]

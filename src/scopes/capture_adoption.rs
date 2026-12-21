@@ -64,7 +64,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
             for group in adopters.values_mut() {
                 group.retain(|&(local, record, a)| {
                     let c = function.var(crate::variables::VarName::written(
-                        &super::capture_builds::capture_name(data, record, a),
+                        &super::capture_builds::capture_name(data, function, record, a),
                     ));
                     let stays = !record_store_leaves_frame(data, function, d_nr, local)
                         && !delivered.contains(&local);
@@ -113,7 +113,7 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
         // @FR-L-CapOwn — one STORE, one owner.  Two closures over one store both adopted it,
         // and their deaths are independent: where one record escapes and the other is left
         // behind, the one left behind released the store the escaped record still holds and the
-        // caller read a released record (loft#1440).  So among the records that adopted ONE
+        // caller read a released record.  So among the records that adopted ONE
         // store, exactly one keeps it — the one that LEAVES the frame, because the frame is
         // gone by the time the question is asked; where none leaves, the first, which is the
         // single-record case unchanged.  The rest BORROW: their cascade stops there, and the
@@ -129,12 +129,11 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
                 continue;
             }
             // …unless the records CANNOT COEXIST (`@FR-L-CapOne`).  "One store, one owner"
-            // answers loft#1440,
-            // where two records are built in a straight line and both exist; records in opposite
+            // answers two records built in a straight line, where both exist; records in opposite
             // arms of one branch are the other case, and there at most one is ever built, so each
             // is the sole owner on its own run.  Demoting either leaves the run that builds it
             // with no release at all — the frame gave its free away to a record that this run
-            // never made (loft#1473).
+            // never made.
             if group_is_pairwise_exclusive(data.def(d_nr).code(), &group)
                 || group_every_record_leaves(data, function, d_nr, &group)
                 || group_leaver_is_per_run(data, function, d_nr, &group)
@@ -222,8 +221,20 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
                         .map(|(r, _)| r)
                         .collect()
                 };
+            // loft#2889 — the record locals built in a fn field of a struct this frame hands to a
+            // call: the callee may free that record and mint another at its place, so the local
+            // does not name the field's record by identity.
+            let handed: HashSet<u16> = if crate::keys::handed_build_identity() {
+                field_host_builds(data, vars, &code)
+                    .into_iter()
+                    .filter(|b| b.handed)
+                    .map(|b| b.record_local)
+                    .collect()
+            } else {
+                HashSet::default()
+            };
             patch_statement_lists(&mut code, &mut |list| {
-                ops.patch(list, data, vars, database, &plain);
+                ops.patch(list, data, vars, database, &plain, &handed);
             });
         }
         data.definitions[d as usize].code = code;
@@ -264,6 +275,7 @@ impl ReleaseOps {
         vars: &Function,
         database: &crate::database::Stores,
         plain: &HashSet<u16>,
+        handed: &HashSet<u16>,
     ) {
         let owes = list.iter().any(|op| {
             self.owed(data, vars, op).is_some() || Self::old_record(op, data, vars).is_some()
@@ -281,7 +293,7 @@ impl ReleaseOps {
                     Value::Call(c, vec![Value::Var(t)]),
                     Value::Null,
                 );
-                let placed = self.unless_own_build(t, cascade, vars);
+                let placed = self.unless_own_build(t, cascade, vars, handed);
                 // Placed once, as the free side's cascade is: a warm load restores the code
                 // this pass already patched and runs the pass over it again, and a second copy
                 // found its own build's record local emptied by the first, so it cascaded the
@@ -381,7 +393,19 @@ impl ReleaseOps {
     /// record local is emptied — the record it named is about to be cleared, and an empty one
     /// is what tells the frame's release it is the one.  Any other displaced record cascades.
     /// The record's own bytes are freed by the reset's clear either way.
-    fn unless_own_build(&self, t: u16, cascade: Value, vars: &Function) -> Value {
+    ///
+    /// A record built in a fn field of a struct the frame hands to a call (`handed`) is left
+    /// out: the callee may have freed it and minted another at the same place, which the stale
+    /// local would match, so the callee's captures would never be released.  Such a record
+    /// borrows every capture (`handed_host_records`), so its own cascade releases nothing the
+    /// frame still releases.
+    fn unless_own_build(
+        &self,
+        t: u16,
+        cascade: Value,
+        vars: &Function,
+        handed: &HashSet<u16>,
+    ) -> Value {
         if self.eq_ref == u32::MAX || self.null_ref == u32::MAX {
             return cascade;
         }
@@ -392,6 +416,7 @@ impl ReleaseOps {
         (0..vars.count())
             .filter(|&w| {
                 super::capture_builds::is_record_local(vars, w)
+                    && !handed.contains(&w)
                     && matches!(vars.tp(w).base(), Type::Reference(x, _) if *x == r)
             })
             .fold(cascade, |rest, w| {
@@ -407,7 +432,7 @@ impl ReleaseOps {
     /// capture slots hold, a frame local of the capture's name that still names that store
     /// lets go of it (`x = null`), so the local's own release, later in the sweep, frees nothing.
     /// A capture reassigned after the build only on SOME paths (`if p { c = mk(9) }`) leaves the
-    /// local sharing the record's store on the others (loft#2459's keyed `not_taken`).  A
+    /// local sharing the record's store on the others.  A
     /// BORROWED slot is skipped: there the local's release is the store's one release.
     #[expect(
         clippy::many_single_char_names,
@@ -684,7 +709,7 @@ fn strip_borrowed_displaced_releases(
 /// Parse-time cascade synthesis walks every capture slot; once capture adoption marks a
 /// shared slot as borrowed (`mark_capture_borrowed` handles the free side), strip every
 /// drop walk guarded on that slot's `OpGetDbRef(self, offset)` from the record's cascade
-/// and its `Except` variant so shared captures drop at most once (loft#1606).
+/// and its `Except` variant so shared captures drop at most once.
 ///
 /// @C180 — with `own`, the capture is a VECTOR parameter whose store the record takes over on
 /// some runs (`capture_takeover`): its walk is kept, under the test that the owner slot `own`
@@ -748,10 +773,10 @@ fn strip_borrowed_capture_walk(
 /// (`Parser::add_capture_owner_slots`)?  Its store is the caller's until a take-over moves it
 /// into the slot, so its elements' walk belongs under that slot (`strip_borrowed_capture_walk`).
 fn vector_param_with_owner_slot(data: &Data, function: &Function, record: u32, a: usize) -> bool {
-    let name = data.attr_name(record, a);
-    if data.attr(record, &format!("{name}__own")) == usize::MAX {
+    if data.attr(record, &format!("{}__own", data.attr_name(record, a))) == usize::MAX {
         return false;
     }
+    let name = super::capture_builds::capture_name(data, function, record, a);
     let v = function.var(crate::variables::VarName::written(&name));
     v != u16::MAX
         && function.is_argument(v)
@@ -933,8 +958,8 @@ fn subtree_builds_record(n: &Value, r: u16) -> bool {
 /// Can closure records `a` and `b` ever exist on the SAME run?
 ///
 /// `@FR-L-CapOne` — the coexistence condition on `@FR-L-CapOwn`'s single owner.  "One store,
-/// one owner" is a statement about records that COEXIST: loft#1440
-/// is two records built in a straight line, one escaping and one left behind, where the one left
+/// one owner" is a statement about records that COEXIST: two records built in a straight
+/// line, one escaping and one left behind, where the one left
 /// behind released the store the escaped one still held.  Records in OPPOSITE arms of one branch
 /// are the other case — at most one of them is ever built — so each is the sole owner on its own
 /// run, and demoting either to a borrow leaves that run's store with no release at all.
@@ -947,15 +972,43 @@ fn subtree_builds_record(n: &Value, r: u16) -> bool {
 /// The fallback is `false`, which is the conservative direction: an exclusive pair reported as
 /// coexisting keeps today's single-owner behaviour, while a coexisting pair reported as exclusive
 /// would double-free.
-fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> bool {
+pub(super) fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> bool {
+    builds_exclusive(body, &|n: &Value, first: bool| {
+        subtree_builds_record(n, if first { a } else { b })
+    })
+}
+
+/// [`builds_are_mutually_exclusive`] for two LAMBDAS, by definition number: can lambdas `a`
+/// and `b` never both be built on one run?  What `(L-CapOne)` asks of two records, asked
+/// before the records have locals — on pass 1, by the @C74 refusal of two closures over one
+/// written scalar, whose reason (no single owner of the cell) holds only for closures that
+/// coexist (P17-G4).
+pub(crate) fn lambdas_are_mutually_exclusive(body: &Value, a: u32, b: u32) -> bool {
+    builds_exclusive(body, &|n: &Value, first: bool| {
+        let d = if first { a } else { b };
+        let mut hit = false;
+        n.walk(&mut |m| {
+            if let Value::FnRef(x, _, _) = m.unspan()
+                && u32::try_from(*x).is_ok_and(|x| x == d)
+            {
+                hit = true;
+            }
+        });
+        hit
+    })
+}
+
+/// The walk both ask through: `builds(n, true)` is whether `n` builds the first, `(n, false)`
+/// the second.
+fn builds_exclusive(body: &Value, builds: &dyn Fn(&Value, bool) -> bool) -> bool {
     let mut found = false;
     body.walk(&mut |n| {
         if found {
             return;
         }
         if let Value::If(_, t, f) = n.unspan() {
-            let (ta, tb) = (subtree_builds_record(t, a), subtree_builds_record(t, b));
-            let (fa, fb) = (subtree_builds_record(f, a), subtree_builds_record(f, b));
+            let (ta, tb) = (builds(t, true), builds(t, false));
+            let (fa, fb) = (builds(f, true), builds(f, false));
             if (ta && fb && !tb && !fa) || (tb && fa && !ta && !fb) {
                 found = true;
                 return;
@@ -966,7 +1019,7 @@ fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> bool {
             // above says nothing — yet the arm returns, so the code after it does not run on the
             // path that built the first.  Reading only sibling arms left this pair sharing an
             // owner, and the run that delivered the demoted one read a released capture
-            // (loft#1477's `same_local` cell, visible only under `LOFT_POISON=1`).
+            // (visible only under `LOFT_POISON=1`).
             //
             // Exactly one of the two must be inside the terminating arm: two records BOTH built
             // inside it are ordinary coexisting siblings, and the arm's own termination says
@@ -975,7 +1028,7 @@ fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> bool {
                 if !expr_ends_in_return(arm) {
                     continue;
                 }
-                let (ia, ib) = (subtree_builds_record(arm, a), subtree_builds_record(arm, b));
+                let (ia, ib) = (builds(arm, true), builds(arm, false));
                 if ia != ib {
                     found = true;
                     return;
@@ -993,7 +1046,7 @@ fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> bool {
 /// (`claimed_into_delivered`).
 ///
 /// `@FR-L-CapOne`'s second admissible group.  The single owner exists because a record left
-/// BEHIND would otherwise release what the escaping one still holds (loft#1440) — but that
+/// BEHIND would otherwise release what the escaping one still holds — but that
 /// premise needs the left-behind record to be FREED, and one the return delivers on some path is
 /// exempt from the frame's sweep on all of them.  Where every member is delivered, none of them
 /// is ever released by this frame, so no cascade can run here and each may own: the run hands
@@ -1055,7 +1108,7 @@ pub(super) fn capture_store_adopters(
         // …and a displaced-record SNAPSHOT (`__disp_N`, `displaced_drop`) is a transient copy
         // released where it is taken, never an adopter: named one, it became the witness the
         // frame's conditional release reads, and the frame freed the capture under the live
-        // record (loft#1606).
+        // record.
         if !super::capture_builds::is_record_local(function, v) {
             continue;
         }
@@ -1076,10 +1129,16 @@ pub(super) fn capture_store_adopters(
             if united
                 && !builds.adopted.get(&v).is_some_and(|caps| {
                     caps.iter().any(|(c, _)| {
-                        function.name(*c) == super::capture_builds::capture_name(data, record, a)
+                        function.name(*c)
+                            == super::capture_builds::capture_name(data, function, record, a)
                     })
                 })
             {
+                continue;
+            }
+            // loft#2889 — an EXIT slot is always the record's: only the frame's release writes
+            // it (`exit_handover`), and a slot nobody wrote is null.
+            if data.attr_name(record, a).ends_with("__exit") {
                 continue;
             }
             // loft#2131, `@FR-L-CapOwn` — an OWNER slot is the record's when its capture is
@@ -1175,7 +1234,7 @@ pub(super) fn per_run_capture_owners(
     let (adopters, _) = capture_store_adopters(data, function, builds);
     for group in adopters.values() {
         let holds = |&(_, record, a): &(u16, u32, usize)| {
-            let attr = super::capture_builds::capture_name(data, record, a);
+            let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
                 || builds
                     .backing
@@ -1193,7 +1252,7 @@ pub(super) fn per_run_capture_owners(
         .values()
         .flat_map(|g| g.iter().copied())
         .filter(|&(_, record, a)| {
-            let attr = super::capture_builds::capture_name(data, record, a);
+            let attr = super::capture_builds::capture_name(data, function, record, a);
             attr == name
                 || builds
                     .backing
@@ -1281,8 +1340,7 @@ pub(super) fn owning_record_locals(
         // `@FR-L-CapOne` — every member owns where the records CANNOT COEXIST, the same condition
         // `mark_borrowed_captures` uses to leave them all owning.  The two must agree by
         // construction: a record the marking left owning while this side declined to name it
-        // would have the frame free the store out from under that run's cascade, which is
-        // loft#1473 in the other direction.
+        // would have the frame free the store out from under that run's cascade.
         let owners: Vec<usize> = if group_is_pairwise_exclusive(data.def(d_nr).code(), group)
             || group_leaver_is_per_run(data, function, d_nr, group)
         {
@@ -1301,7 +1359,7 @@ pub(super) fn owning_record_locals(
         let mut locals = Vec::new();
         for owner in owners {
             let (local, record, a) = group[owner];
-            let attr = super::capture_builds::capture_name(data, record, a);
+            let attr = super::capture_builds::capture_name(data, function, record, a);
             if attr == name
                 || arg_name.as_deref() == Some(attr.as_str())
                 || builds
@@ -1355,7 +1413,7 @@ pub(super) fn shared_slot_keeps_frame_release(
             && !group_leaver_is_per_run(data, function, d_nr, group)
             && shared_owner_slot(group, adoption_owner_index(data, function, d_nr, group))
             && group.iter().any(|&(_, record, a)| {
-                let attr = super::capture_builds::capture_name(data, record, a);
+                let attr = super::capture_builds::capture_name(data, function, record, a);
                 attr == name
                     || builds
                         .backing
@@ -1372,7 +1430,7 @@ pub(super) fn shared_slot_keeps_frame_release(
 /// treating them as one made the second borrow what the first never held.  The build walk
 /// counts assignments, so `(capture local, generation at the build)` identifies the store; a
 /// record whose build this body does not contain — a relayed capture, a rebuilt loop slot —
-/// gets a key of its own and is never grouped, which is the pre-loft#1440 behaviour.
+/// gets a key of its own and is never grouped.
 fn adopted_store_key(
     data: &Data,
     function: &Function,
@@ -1391,7 +1449,7 @@ fn adopted_store_key(
         (u32::from(record_local) << 16) | (a as u32 & 0xFFFF),
     );
     let capture = function.var(crate::variables::VarName::written(
-        &super::capture_builds::capture_name(data, record, a),
+        &super::capture_builds::capture_name(data, function, record, a),
     ));
     // `@FR-L-CapOne` — a capture the loop re-assigns still names ONE store between two of its
     // assignments, on every pass: two records built there (`h.f`, `h.g` over `v`) coexist and
@@ -1401,6 +1459,10 @@ fn adopted_store_key(
         || (builds.rebuilt_in_loop.contains(&capture) && !crate::keys::loop_capture_group())
     {
         return unique;
+    }
+    // Two captures over one ROOT (a view of it, a fn alias of it) adopted that root's store.
+    if let Some(&root) = builds.adopted_root.get(&(record_local, capture)) {
+        return root;
     }
     match builds
         .adopted
@@ -1417,17 +1479,12 @@ fn adopted_store_key(
 ///
 /// `@FR-L-CapOwn` — the record that outlives the frame is the one that must keep a store they
 /// both adopted.  The fn-ref's own spelling of "this value carries that record" is a
-/// `DepEntry::CalleeFrame` in the declared return type, which is the only route out TODAY: #318
-/// refuses returning a struct that holds a capturing closure, and a `&fn()` parameter does not
-/// compile at all (loft#1443, an ICE).  That second one is a gap rather than a decision —
-/// `(B-Ref-Intro)` admits `&τ` for every τ with none excluded (binding.md, the paragraph that
-/// closed D-bind-17) — so when it is implemented this predicate gains a second source and must
-/// be told, or an escaping closure written out through a `&` parameter loses its capture the
-/// way loft#1439 lost one.
+/// `DepEntry::CalleeFrame` in the declared return type; a record written out through a `&fn(…)`
+/// link leaves by the free's own reading ([`link_written_closure_records`]).
 ///
 /// The declared type's note is the FALLBACK only: it is published once per lambda and
 /// OVERWRITTEN, so wherever a function builds more than one it names the last one BUILT rather
-/// than the one the return delivers (loft#1444).  `returned_closure_records` reads the values
+/// than the one the return delivers.  `returned_closure_records` reads the values
 /// in RETURN POSITION instead, and the note is asked only where that finds nothing — the
 /// `return fn() { … }` written straight out, where the two agree.
 pub(super) fn record_leaves_frame(data: &Data, function: &Function, d_nr: u32, v: u16) -> bool {
@@ -1581,6 +1638,117 @@ pub(super) fn claimed_into_delivered(data: &Data, function: &Function, d_nr: u32
     out
 }
 
+/// loft#2885, `@FR-L-CapOwn` — the closure record TYPES built IN a fn field of a local struct
+/// (`W = OpChildRec(OpGetField(h, …), …)`) that this frame passes to a function.  The callee
+/// may write the field again and release the record it replaces (`@FR-L-CapOwn`'s "whichever
+/// outlives the other"): that record then ends inside the callee, while the frame still names
+/// the locals it captured, so it must borrow them.  A host the frame returns, or one that is
+/// itself an argument, is left out: its record leaves with it and takes the release over.
+pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value) -> HashSet<u32> {
+    field_host_builds(data, function, code)
+        .into_iter()
+        .filter(|b| b.handed && !b.leaves)
+        .filter_map(|b| match function.tp(b.record_local).base() {
+            Type::Reference(r, _) => Some(*r),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One closure record built in a fn field of a local struct.
+pub(crate) struct HandedBuild {
+    /// The `___clos_N` local the build fills.
+    pub(crate) record_local: u16,
+    /// The struct the field is in.
+    pub(crate) host: u16,
+    /// Does the frame pass the host to a function?
+    pub(crate) handed: bool,
+    /// The field's place, `OpGetField(host, …)`, as the build reads it.
+    pub(crate) field: Value,
+    /// The field's record type, as `OpChildRec` names it.
+    pub(crate) tp: u16,
+    /// Does the host leave the frame — its answer, or an argument?
+    pub(crate) leaves: bool,
+}
+
+/// loft#2885, loft#2889 — every closure record this frame builds IN a fn field of a struct,
+/// with whether the frame passes the struct to a function and whether it leaves the frame
+/// ([`handed_host_records`] keeps the handed hosts that stay).
+pub(crate) fn field_host_builds(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> Vec<HandedBuild> {
+    let child_rec = data.def_nr("OpChildRec");
+    let get_field = data.def_nr("OpGetField");
+    let copy_record = data.def_nr("OpCopyRecord");
+    let mut host_of: Vec<(u16, u16, Value, u16)> = Vec::new();
+    let mut handed: HashSet<u16> = HashSet::default();
+    // A struct literal nested in another is built in a temporary and copied into its field
+    // (`OpCopyRecord({…; tmp}, o.h, _)`): the copy's record lives in `o`, so the temporary is
+    // handed wherever `o` is.
+    let mut copied_into: Vec<(u16, u16)> = Vec::new();
+    let mut sources: Vec<u16> = Vec::new();
+    code.walk(&mut |n| match n.unspan() {
+        Value::Set(w, rhs) if function.label(*w).starts_with("___clos_") => {
+            if let Value::Call(d, args) = rhs.unspan()
+                && *d == child_rec
+                && let Some(Value::Call(g, gargs)) = args.first().map(Value::unspan)
+                && *g == get_field
+                && let Some(h) = gargs.first().and_then(Value::base_var)
+                && let Some(Value::Int(tp)) = args.get(1).map(Value::unspan)
+            {
+                host_of.push((*w, h, args[0].clone(), *tp as u16));
+            }
+        }
+        Value::Call(d, args) if *d == copy_record && args.len() > 1 => {
+            let src = match args[0].unspan() {
+                Value::Block(bl) => bl.operators.last().and_then(Value::base_var),
+                other => other.base_var(),
+            };
+            if let (Some(src), Some(dst)) = (src, args[1].base_var()) {
+                copied_into.push((src, dst));
+            }
+        }
+        Value::Call(d, args) if !data.def(*d).is_operator() && !data.is_drop_function(*d) => {
+            // The host itself, a `&` to it (`OpCreateStack(h)`) or a place inside it (`h.inner`):
+            // each lets the callee reach the field.
+            handed.extend(args.iter().filter_map(Value::base_var));
+        }
+        Value::Return(inner) => collect_return_sources(inner, data, &mut sources),
+        _ => {}
+    });
+    if host_of.is_empty() {
+        return Vec::new();
+    }
+    if let Some(tail) = last_non_free_result(std::slice::from_ref(code), data) {
+        collect_return_sources(tail, data, &mut sources);
+    }
+    // A host copied into a struct the frame returns leaves with it; one copied into a handed
+    // struct is handed.  Followed to a fixed point over the copies, which are few.
+    for _ in 0..copied_into.len() {
+        for &(src, dst) in &copied_into {
+            if sources.contains(&dst) && !sources.contains(&src) {
+                sources.push(src);
+            }
+            if handed.contains(&dst) {
+                handed.insert(src);
+            }
+        }
+    }
+    host_of
+        .into_iter()
+        .map(|(w, h, field, tp)| HandedBuild {
+            record_local: w,
+            host: h,
+            handed: handed.contains(&h),
+            field,
+            tp,
+            leaves: function.is_argument(h) || sources.contains(&h),
+        })
+        .collect()
+}
+
 /// Does the closure record held by local `v` itself leave the frame — the record's own STORE,
 /// handed out as a fn-ref value through the return or a `&fn(…)` link?  The frame does not
 /// free such a record.  A record whose contents were CLAIMED into a delivered struct does not
@@ -1616,7 +1784,7 @@ pub(super) fn record_store_leaves_frame(
 /// `@FR-L-CapOwn` needs "which record outlives the frame", and the declared type's
 /// `DepEntry::CalleeFrame` note cannot answer it: that note is published once per lambda and
 /// OVERWRITTEN, so wherever a function builds more than one it names the last one BUILT rather
-/// than the one the return hands out (loft#1444).  The values themselves do know — a fn-ref
+/// than the one the return hands out.  The values themselves do know — a fn-ref
 /// local carries its record in its own type's deps, and a `return fn() { … }` written straight
 /// out is a `FnRef` naming it — so this reads them instead.
 ///
@@ -1756,17 +1924,12 @@ pub(super) fn closure_records_of_source(
 
 /// The closure records a function writes OUT through a `&fn(…)` LINK.
 ///
-/// [`record_leaves_frame`]'s second source, and its own doc comment predicted it: *"a
-/// `&fn()` parameter does not compile at all (loft#1443, an ICE) … when it is implemented
-/// this predicate gains a second source and must be told, or an escaping closure written
-/// out through a `&` parameter loses its capture the way loft#1439 lost one."*  loft#1443
-/// made the write compile and did not tell it, so the record the write handed to the caller
-/// was still freed at the callee's scope exit — `OpFreeRef(___clos_N)` sits directly after
-/// the write in the IR — and the caller then called a closure over its own poison
-/// (`0xDEADBEEF`).  Silent without `LOFT_POISON=1`, because a freed arena slot still reads
-/// back the bytes it held: every cell of the loft#1443 guard passed on stale data.
+/// [`record_leaves_frame`]'s second source.  Without it the record the write handed to the
+/// caller is freed at the callee's scope exit — `OpFreeRef(___clos_N)` directly after the
+/// write — and the caller calls a closure over its own poison; silent without
+/// `LOFT_POISON=1`, because a freed arena slot still reads back the bytes it held.
 ///
-/// A write through a link IS a delivery, exactly as a `return` is: `(B-Ref-Uniform)` says a
+/// A write through a link IS a delivery, exactly as a `return` is: `@FR-B-Ref-Uniform` says a
 /// `&τ` variable is used exactly like a τ variable, and the caller holds what the callee
 /// wrote. So the reading is the one [`returned_closure_records`] already does — the records
 /// the assigned value can YIELD, on every arm it may take — asked at each `Set` whose
@@ -1871,8 +2034,7 @@ fn records_of_link_write(data: &Data, function: &Function, value: &Value, out: &
 /// One home because two callers must agree exactly. `mark_borrowed_captures` uses it to decide
 /// which captures get a verdict at all, and `capture_is_adopted` to decide whether a frame-exit
 /// free may be suppressed; a capture the first skips must not be one the second adopts, or the
-/// store is freed twice. Restating it in the second place is how loft#1308 was written the
-/// first time.
+/// store is freed twice.
 pub(super) fn capture_attr_is_cascade_relevant(data: &Data, record: u32, a: usize) -> bool {
     matches!(data.attr_type(record, a).base(), Type::Reference(_, deps) if !deps.is_empty())
 }
@@ -1894,9 +2056,10 @@ pub(super) fn owner_slot_takes(
     c: u16,
 ) -> bool {
     let name = function.name(c);
-    let a = data.attr(record, name);
+    let a = super::capture_builds::capture_slot(data, function, record, name);
     a != usize::MAX
-        && data.attr(record, &format!("{name}__own")) != usize::MAX
+        && super::capture_builds::capture_slot(data, function, record, &format!("{name}__own"))
+            != usize::MAX
         && (function.owner_witness(c).is_some()
             || !join_arm_holders(function, builds, c).is_empty())
         && !record_adopts_capture(data, function, builds, record, a)
@@ -1933,19 +2096,37 @@ pub(super) fn record_adopts_capture(
     record: u32,
     a: usize,
 ) -> bool {
+    // loft#2885 — a record built in a fn field of a struct this frame hands to a call: the
+    // callee may write the field again and release this record while the frame still names
+    // what it captured, so the record does not outlive the capture's owner and borrows —
+    // a `__cell_` the frame reads through as well.
+    if builds.handed_host.contains(&record) && crate::keys::handed_host_borrows() {
+        return false;
+    }
     // A `__cell_<T>` boxes a mutated scalar or text capture specifically for this
     // closure, making the record its sole owner regardless of how the original
     // binding was reached — provided this frame actually declares that binding.
     // A nested lambda that relays a capture outward has no local binding of that
     // name and reads the handle from its enclosing closure record; adopting there
     // would free an outer cell when the enclosing lambda returns (loft#1236).
+    // The binding is this frame's only where a statement of it ASSIGNS it: a write through the
+    // capture inside the enclosing lambda, or one in a lambda nested in it, leaves a variable of
+    // the name behind that names the enclosing record's cell (P17-D11, the relay below).
     if let Type::Reference(cell, _) = data.attr_type(record, a)
         && data.def(cell).label().starts_with("__cell_")
-        && function.var(crate::variables::VarName::written(
-            &data.attr_name(record, a),
-        )) != u16::MAX
     {
-        return true;
+        let bound = function.var(crate::variables::VarName::written(
+            &data.attr_name(record, a),
+        ));
+        if bound != u16::MAX
+            && (builds.assigned.contains(&bound)
+                || crate::env_once!(std::env::var_os("LOFT_NO_RELAY_CAPTURE_BORROW").is_some()))
+        {
+            return true;
+        }
+        if bound != u16::MAX {
+            return false;
+        }
     }
     // loft#1610 — a record confined to one loop pass outlives nothing it captured, so the frame
     // keeps every release it HAS (`@FR-L-CapOwn`'s "whichever outlives the other").  Asked after
@@ -1955,7 +2136,7 @@ pub(super) fn record_adopts_capture(
         return false;
     }
     let v = function.var(crate::variables::VarName::written(
-        &super::capture_builds::capture_name(data, record, a),
+        &super::capture_builds::capture_name(data, function, record, a),
     ));
     // An unresolvable name defaults to BORROW: an unfreed store is a leak the
     // store checker reports, while an extra free silently corrupts a caller.
@@ -2038,7 +2219,7 @@ pub(super) fn record_adopts_capture(
 /// beside `__vdb_1: ref(467) OWNS` — and the frame frees the BACKING local at scope exit.
 /// Reading only `v`'s own deps therefore answered "borrow" for a store this frame really
 /// does own and really does free, so the record declined the handover and the escaped
-/// closure read a released store (loft#1308).
+/// closure read a released store.
 ///
 /// Ownership is what is being followed, not merely a dep edge: the walk stops at an
 /// ARGUMENT, whose store belongs to the caller and outlives this frame, so a capture that

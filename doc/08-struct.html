@@ -110,7 +110,8 @@
 <pre><code><span class="kw">fn</span> <span class="fn-call">touch8</span>(w8: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) {
   w8[<span class="nm">0</span>] = <span class="nm">99</span>;
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <p>Constructing a struct: name the fields you want to set. When a variable already has the field's name, write <code>Product { name, price, stock: 50 }</code> as shorthand for <code>name: name, price: price</code>. Fields you leave out default to zero (or null for nullable fields).</p>
 <pre><code>  name = <span class="st">"Apple"</span>;
   price = <span class="nm">120</span>;
@@ -223,6 +224,9 @@
   sale = <span class="en">Product</span> { price, ..apple };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sale.price == <span class="nm">90</span> &amp;&amp; sale.name == <span class="st">"Apple"</span> &amp;&amp; sale.stock == <span class="nm">49</span>, <span class="st">"the copy with price written: {sale.price} {sale.name} {sale.stock}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.price == <span class="nm">120</span>, <span class="st">"the base keeps its price: {apple.price}"</span>);</code></pre>
+<p>What an update costs depends on whether the old value is still wanted. Stored back into its own base — <code>apple = Product { stock: apple.stock - 1, ..apple }</code>, or <code>p = step(p)</code> where <code>step</code> answers an update of its parameter — the old value ends at that statement, so the named fields are written into the record in place and nothing is copied. Anywhere else the update copies the whole record, its vectors and children included, because the base is kept. To change a record a function is handed, give it the record by <code>&amp;</code> and write its fields: that never copies.</p>
+<pre><code>  apple = <span class="en">Product</span> { stock: apple.stock - <span class="nm">1</span>, ..apple };
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(apple.stock == <span class="nm">48</span> &amp;&amp; apple.price == <span class="nm">120</span>, <span class="st">"written in place: {apple.stock} {apple.price}"</span>);</code></pre>
 <h2 id="comparing-structs">Comparing structs</h2>
 <p><code>==</code> compares what two structs hold, field by field — a plain struct and a value struct alike, with no <code>OpEq</code> to write. To ask whether two names are the SAME record, put <code>&amp;</code> on both sides.</p>
 <pre><code>  twin = <span class="en">Product</span> {name: <span class="st">"Pear"</span>, price: <span class="nm">90</span>, stock: <span class="nm">3</span> };
@@ -418,6 +422,7 @@ fn touch8(w8: vector&lt;integer&gt;) {
   w8[0] = 99;
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // Constructing a struct: name the fields you want to set.
   // When a variable already has the field's name, write 'Product { name, price, stock: 50 }'
@@ -553,6 +558,15 @@ fn main() {
   sale = Product { price, ..apple };
   assert(sale.price == 90 &amp;&amp; sale.name == "Apple" &amp;&amp; sale.stock == 49, "the copy with price written: {sale.price} {sale.name} {sale.stock}");
   assert(apple.price == 120, "the base keeps its price: {apple.price}");
+  // What an update costs depends on whether the old value is still wanted. Stored back
+  // into its own base — 'apple = Product { stock: apple.stock - 1, ..apple }', or
+  // 'p = step(p)' where 'step' answers an update of its parameter — the old value ends at
+  // that statement, so the named fields are written into the record in place and nothing
+  // is copied. Anywhere else the update copies the whole record, its vectors and children
+  // included, because the base is kept. To change a record a function is handed, give it
+  // the record by '&amp;' and write its fields: that never copies.
+  apple = Product { stock: apple.stock - 1, ..apple };
+  assert(apple.stock == 48 &amp;&amp; apple.price == 120, "written in place: {apple.stock} {apple.price}");
   // ## Comparing structs
   // '==' compares what two structs hold, field by field — a plain struct and a value
   // struct alike, with no 'OpEq' to write. To ask whether two names are the SAME

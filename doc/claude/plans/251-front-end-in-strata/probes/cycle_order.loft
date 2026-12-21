@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe cycle_order (`@FR-F-Order`, `@FR-O-Borrow-Final`): two functions that call each
+// other, `ev` declared first.  Prints `c|[1,2]`, as cycle_order_swapped does.  The lowering of
+// the group follows the declaration order: the member declared first takes `__retbuf` as its
+// hidden parameter and the other `__ref_1` (`loft introspect --show-types`), and
+// `LOFT_RETURN_DRIFT=1` names the stale read `n_ev n_od [0, 2] -> [2]`.
+struct P { xs: vector<integer> }
+
+fn ev(q: P, n: integer) -> vector<integer> { if n == 0 { q.xs } else { od(q, n - 1) } }
+
+fn od(q: P, n: integer) -> vector<integer> { if n == 0 { q.xs } else { ev(q, n - 1) } }
+
+fn main() {
+  p = P{xs: [1, 2]};
+  v = ev(p, 3);
+  println("c|{v}");
+}

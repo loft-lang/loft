@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The same with the arms the other way round: the answer must not depend on their order.
+fn yn(w: boolean?) -> text? { match w { false => "n", true => "y" } }
+fn main() { w: boolean? = null; println(yn(w) ?? "absent"); }
+// EXPECT: absent
+// TODAY: y on every configuration — P7-D1: an absent boolean answers the `true` arm when it is last.

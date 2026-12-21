@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-ValueRecord`'s program PLAN, as `src/opt/value_records/mod.rs`'s
-// `value_records(data, stores, false)` decides it for the C writer: the functions whose no-heap
+// @PLN91 strand 12 — one of the analyses the bytecode compiler and the C writer ask (@I64):
+// `@FR-R-ValueRecord`'s program PLAN for the C writer: the functions whose no-heap
 // record result, and the parameters whose record argument, travel BY VALUE.  Candidates by
 // result type; the fn-ref dispatch arms declined or grouped; then a fixpoint that only removes —
 // the presence carried, the body gate, the site gate, the parameter gate.
@@ -65,6 +65,8 @@ struct Scan {
   targets: vector<boolean>,
 }
 
+// The fn-ref dispatches of every body; a generic template is never emitted, only its instances
+// are (`@FR-G-Mono`), so its calls through a fn-ref dispatch nowhere and are not asked.
 fn scan_fnrefs(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, s: Scan) {
   for def in b.data.definitions {
     if len(def.code) == 0 || (def.code[0]! is NdNull) || def.def_type == 9 {
@@ -255,7 +257,8 @@ fn answers_a_parameter(def: ir::Definition) -> boolean {
   false
 }
 
-// `value_records(data, stores, false)`: the program's plan.
+// `value_records(data, stores, false)`: the program's plan (@PLN157 § V-aa): the functions whose
+// result type is a plain record and whose every call site reads fields off the local it binds.
 pub fn plan(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops) -> opt_vr_layout::ValueRecords {
   plan_sites(b, w, ops, false)
 }
@@ -267,6 +270,7 @@ pub fn plan_twinned(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops) -> opt_
   plan_sites(b, w, ops, (env_variable("LOFT_NO_VR_TWIN_SITES") ?? "0") == "0")
 }
 
+#long "inherited"
 fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: boolean) -> opt_vr_layout::ValueRecords {
   vr = opt_vr_layout::no_records();
   vr.asked = true;
@@ -277,7 +281,7 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
     return vr;
   }
   views_ok = view_field_on();
-  // The callee half of `(B-Disturb)` the view leaves read, built once on first need.
+  // The callee half of `@FR-B-Disturb` the view leaves read, built once on first need.
   dmap: vector<opt_vr_disturb::DPlace> = [];
   dmap_built = false;
   cand: vector<integer> = [for _ in 0..n { -1 }];
@@ -290,6 +294,8 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
     if rd < 0 || has_tuple_param(def) {
       continue;
     }
+    // A `-> S?` is a candidate as `-> S` is, carried by the nullable layout: the `?` does not
+    // select the road (`@FR-N-Road`).
     nullable = ret is TyOptional;
     if nullable && opt_vr_layout::nullable_value_record_disabled() {
       continue;
@@ -299,6 +305,7 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
     if tp < 0 {
       continue;
     }
+    // A record that owns heap is a candidate only through the view leaf (`@FR-O-ViewField`).
     heap = types::owns_heap(b.types, tp);
     if heap && !views_ok {
       continue;
@@ -337,6 +344,8 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
       s.arms[t#index] = true;
     }
   }
+  // A type's own `operator to_text` is called by the display render with the record's
+  // reference (`@FR-F-Mode`), as an arm by its dispatcher, so it keeps that signature (@C177).
   for ov in opt_names::render_overrides(b) {
     if ov.fn_nr >= 0 && ov.fn_nr < len(s.arms) {
       s.arms[ov.fn_nr] = true;
@@ -376,6 +385,9 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
       d = k#index;
       why = opt_vr_locals::value_body(b, ops, d, vr, admitted, sp);
       if why == "" && has_view_part(vr, k) {
+        // A `pub` function's result can leave the unit through a library's bridge, which cannot
+        // write a reference field: the record form stands there (`@FR-R-Escape`), as a rewrite
+        // stops at the library API (@C122).
         if b.data.definitions[d]!.pub_visible {
           why = "a view leaf would cross a library API (R-Escape)";
         } else {
@@ -409,6 +421,7 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
     admitted2 = [for k in cand { k }];
     sp2 = opt_vr_shape::surely_present_fns(b, ops, admitted2, vr.params, vr.sites);
     declined: vector<boolean> = [for _ in 0..n { false }];
+    // A tuple parameter whose uses the tuple cannot serve leaves this round (`@FR-R-ValueLocal`).
     declined_params: vector<integer> = [];
     for cdef in b.data.definitions {
       caller = cdef#index;
@@ -520,8 +533,8 @@ pub fn describe(b: ir::Bundle, vr: opt_vr_layout::ValueRecords) -> vector<text> 
 
 // The plan the C writes from (`Cx::value_records`): the program-wide plan, or an empty one when
 // a fn-ref dispatch would answer a tuple or an arm of a listed dispatch is admitted or takes a
-// tuple parameter — the C does not write that dispatch yet, and takes the plan whole or not at
-// all.
+// tuple parameter — the C does not write that dispatch yet (`@FR-R-FnRefValue`), and takes the
+// plan whole or not at all.
 pub fn c_plan(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops) -> opt_vr_layout::ValueRecords {
   // An OPEN program takes no whole-program rewrite (NATIVE.md § Optimisation tiers).
   if b.open_world {

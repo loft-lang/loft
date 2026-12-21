@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md), docs check.
+// F38: an integer divide or remainder by zero is null, printed directly or stored first, and stays null through + and *.
+// EXPECT: null null null null null
+
+fn main() {
+  d = 0;
+  g = 10 / d;
+  m = 10 % d;
+  println("{10 / d} {g} {m} {g + 5} {g * 2}");
+}

@@ -37,8 +37,8 @@ fn lazy_fetch_orders(coll: hash<TdcOrder[id]>, source: text, key_int: integer, k
 
 fn main() {
   w = TdcWorld { };
-  store_bind_lazy(w.people, "postgres://db/people");
-  store_bind_lazy(w.orders, "duckdb:orders.db");
+  _ = store_bind_lazy(w.people, "postgres://db/people");
+  _ = store_bind_lazy(w.orders, "duckdb:orders.db");
 
   p = w.people[7];
   println("person {p.nm ?? "<none>"}");

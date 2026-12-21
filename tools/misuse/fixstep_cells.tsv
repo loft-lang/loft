@@ -1,0 +1,20 @@
+cell	function	rung	answer	report	why
+ctl_approach	approach	ok	true	-	the right call: a value between now and the target
+approach_now_want_swapped	approach	5	true	-	now and target the wrong way round answer a step the other way
+approach_rate_negative	approach	5	-6.487212707001282	-	a negative rate answers a value further from the target than now is
+approach_step_negative	approach	5	0	-	a negative step answers now, as a step of no time does
+ctl_approach_step_huge	approach	ok	10	-	a long step lands on the target and does not pass it
+ctl_ease_fraction_either_order	ease_fraction	ok	true	-	rate and step answer the same either way round
+ctl_wrap_deg	wrap_deg	ok	10	-	the right call
+ctl_clock_advance	clock_advance	ok	2 50	-	the right call: two steps of 100 from 250, 50 kept
+clock_advance_negative	clock_advance	5	0 50	-	negative elapsed time answers no steps, as too little time does
+clock_step_zero	clock_advance	5	250 0	-	a clock made with a step of 0 answers a step for every unit
+clock_step_negative	clock_advance	5	250 0	-	a clock made with a negative step answers a step for every unit
+clock_rate_denominator_zero	clock_set_rate	5	2 1	-	a rate over 0 is kept as a rate over 1
+ctl_timer	timer_spend	ok	true false 6	-	the right calls: armed with 10, 4 spent, 6 left
+timer_spend_negative	timer_spend	5	false 6 0.4	-	negative time spent changes nothing
+timer_armed_negative	timer_armed	5	false 0	-	a timer armed with negative time answers as one never armed
+timer_restore_left_total_swapped	timer_restore_left	5	5 5 0	-	more left than the total is kept as the total
+bank_fraction_whole_zero	bank_fraction	5	0	-	a whole of 0 answers 0, as an empty bank does
+bank_most_whole_zero	bank_most	5	0	-	a whole of 0 answers 0, as no time does
+clock_units_from_negative_seconds	clock_units_from_seconds	5	0	-	negative seconds answer 0, as no time does

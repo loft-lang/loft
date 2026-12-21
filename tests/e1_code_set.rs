@@ -21,6 +21,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// THE GOLDEN: the frozen E1 code set + a minimal program that triggers each. Adding /
 /// renaming / removing a code must update this array (a reviewed diff).
 const CODES: &[(&str, &str)] = &[
+    // C207 — a value struct is copied at every call and every read out of a record, so an
+    // `operator drop` with no `operator copy` beside it would run once per copy.
+    (
+        "value-struct-drop-without-copy",
+        "value struct Dv { v: integer }\noperator drop(self: Dv) { print(\"d\"); }\nfn main() { d = Dv { v: 1 }; print(\"{d.v}\"); }",
+    ),
     // C179 — a write into a value exposed to the host, before its `release`: a release build
     // does not test it, so the host may read stale or moved bytes.
     (
@@ -320,6 +326,24 @@ const CODES: &[(&str, &str)] = &[
            } } } } }\n\
            print(\"{x}\");\n\
          }",
+    ),
+    (
+        "long-routine",
+        // 101 lines from the `fn` line to the `}` that ends the body.
+        "fn main() {\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n}",
+    ),
+    ("stale-long-mark", "#long \"once a table\"\nfn main() { }"),
+    (
+        "loop-without-end",
+        "fn main() { s = 1; i = 0; while i < 3 { i += s; } }",
+    ),
+    (
+        "stale-loop-mark",
+        "fn main() { n = 0;\n#ends \"three rounds\"\nfor i in 0..3 { n += i; }\nprint(\"{n}\"); }",
+    ),
+    (
+        "dropped-result",
+        "fn f() -> integer { 3 }\nfn main() { f(); }",
     ),
     (
         "too-many-parameters",
@@ -654,6 +678,14 @@ const FIX_BLOCKED: &[(&str, &str)] = &[];
 /// LATER, not a reason to have none — the notice keeps its own position and
 /// `Diagnostics::set_fix_edit` attaches the span once the default has an end.
 const EDIT_BLOCKED: &[(&str, &str)] = &[
+    (
+        "stale-long-mark",
+        "the rewrite deletes the `#long` line, a span the definition does not keep: its markers are kept as what they say, not where",
+    ),
+    (
+        "stale-loop-mark",
+        "the rewrite deletes the marker's line above the loop, a span the loop does not keep: a loop marker is kept as what it says, not where",
+    ),
     (
         "avoidable-copy",
         "the rewrite drops or moves a whole statement elsewhere in the body, which an edit at the notice's own span cannot spell",

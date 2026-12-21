@@ -1,12 +1,14 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN91 strand 12 — the C generator written in loft: generators (@F34, `src/c/body/generator.rs`).
+// @PLN91 strand 12 — the C generator written in loft: generators (@F34).
 //
 // A function returning `iterator<T>` becomes a frame struct holding every local, a creator
 // that fills the frame from the arguments, a resume function that restores the locals, jumps
 // to the label after the last `yield` and saves them again at the next one, and a release.
 // The body is written as any other; a `yield` and a `return` are the only statements that read
 // differently.  The runtime half is the generator table in `loft_rt.h`.
+// Part of the native C generator (`@I68`).
+// Part of the coroutine runtime (`@I84`).
 
 use ir;
 use lower;
@@ -14,10 +16,12 @@ use cgen::(Cx);
 use cgen_w::*;
 use cgen_fn;
 use cgen_types;
+use cgen_names;
 use cgen_text;
 use binds;
 use own;
 use loop_shape;
+use gen_facts;
 
 // The element shape of a function returning `iterator<T>`, "" for any other function and
 // "void" for a generator of nothing.
@@ -43,7 +47,7 @@ pub fn gen_yield(x: Cx, w: W, value: ir::Node, ind: integer) {
     return;
   }
   // A tuple holding a text is copied into the consumer's value member by member: the texts
-  // are the consumer's own copies, the rest moves (`(G-Own)`).
+  // are the consumer's own copies, the rest moves (`@FR-G-Own`).
   leaves: vector<text> = [];
   if is_tuple(c) {
     tuple_text_leaves("t", c, leaves);
@@ -60,7 +64,7 @@ pub fn gen_yield(x: Cx, w: W, value: ir::Node, ind: integer) {
       line(w, ind, "*({held(c)} *) out = {as_shape(w, e, c)};");
     }
   }
-  // `(G-Own)`: the consumer owns what it is handed, so the generator forgets the temps
+  // `@FR-G-Own`: the consumer owns what it is handed, so the generator forgets the temps
   // holding it before it suspends — its release and its tail then find them null.  A temp
   // declared inside the yielded value ended with its block and is skipped.
   f = x.b.data.definitions[w.index]!.variables;
@@ -198,6 +202,7 @@ fn yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<inte
   f = def.variables;
   handed_temps(b, f, value, out);
   i = 0;
+  #ends "a closure: out gains only handed temps of f not already in it, and i advances once per round"
   while i < len(out) {
     for dep in own::tp_depend(f, out[i]!) {
       if handed_temp(f, dep) {
@@ -281,6 +286,7 @@ fn handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<int
     _ => {},
   }
   tail = bare;
+  #ends "each round descends one block into its last operator; the IR is a finite tree"
   while tail is NdBlock {
     tail = match tail {
       NdBlock { block } => {
@@ -325,7 +331,7 @@ fn handed_temps(b: ir::Bundle, f: ir::Function, value: ir::Node, out: vector<int
 }
 
 // `held_type`: the static type of `v` where a handle is held — a variable, a tuple member, a
-// field of a record or an element of a vector (`(G-Hold)`); null for any other value.
+// field of a record or an element of a vector (`@FR-G-Hold`); null for any other value.
 fn held_type(x: Cx, w: W, v: ir::Node) -> ir::TypeT? {
   f = x.b.data.definitions[w.index]!.variables;
   match loop_shape::unspan(v) {
@@ -388,20 +394,11 @@ fn held_type(x: Cx, w: W, v: ir::Node) -> ir::TypeT? {
 // The type of the member of a stored tuple of `elems` whose field sits at byte `pos`, read off
 // the `__tuple<…>` definition it is stored as (its name each member's `Type::name`), or null.
 fn tuple_member_type(x: Cx, elems: vector<ir::TypeT>, pos: integer) -> ir::TypeT? {
-  names: vector<text> = [];
-  missing = false;
-  for e in elems {
-    k = lower::type_key(x.b, e);
-    if k == null {
-      missing = true;
-    } else {
-      names += [k!];
-    }
-  }
-  if missing {
+  key = lower::tuple_key(x.b, elems);
+  if key == null {
     return null;
   }
-  name = "__tuple<{names.join(",")}>";
+  name = key!;
   dn = -1;
   for def in x.b.data.definitions {
     if dn < 0 && def.name == name {
@@ -428,15 +425,11 @@ fn tuple_member_type(x: Cx, elems: vector<ir::TypeT>, pos: integer) -> ir::TypeT
 }
 
 pub fn stored_tuple_offsets(x: Cx, elems: vector<ir::TypeT>) -> vector<integer>? {
-  names: vector<text> = [];
-  for e in elems {
-    k = lower::type_key(x.b, e);
-    if k == null {
-      return null;
-    }
-    names += [k!];
+  key = lower::tuple_key(x.b, elems);
+  if key == null {
+    return null;
   }
-  name = "__tuple<{names.join(",")}>";
+  name = key!;
   dn = -1;
   for def in x.b.data.definitions {
     if dn < 0 && def.name == name {
@@ -480,6 +473,7 @@ fn peel(t: ir::TypeT) -> ir::TypeT {
 }
 
 // The generator operators, `done` false for another.
+#long "inherited"
 pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = true;
   // The next value: the iterator's element type, its null when the generator has run to its
@@ -535,6 +529,8 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
     g = cgen_fn::expr(x, w, args[0]!, ind);
     return E { code: "loft_gen_exhausted(cx, {as_ref(w, g)})", kind: K_BOOL };
   }
+  // `@FR-I-Peek` — the item the next step gives, left in the generator: a text comes back as a copy
+  // the caller owns, anything else by value.
   if name == "OpCursorPeek" && len(args) >= 2 {
     tp = held_type(x, w, args[0]!);
     if tp == null {
@@ -574,6 +570,7 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
     line(w, ind, "loft_gen_peek(cx, {g}, &{t}, (uint32_t) sizeof {t}, {kind});");
     return E { code: t, kind: kind_of(c), tup: if is_tuple(c) { c } else { "" } };
   }
+  // `@FR-I-Keep` — a generator made to keep its count, and `it#count`.
   if name == "OpCursorKeepCount" && len(args) == 1 {
     g = cgen_fn::expr(x, w, args[0]!, ind);
     return E { code: "loft_cursor_keep_count(cx, {as_ref(w, g)})", kind: K_REF };
@@ -596,6 +593,7 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
     g = cgen_fn::expr(x, w, args[0]!, ind);
     return E { code: "loft_cursor_next_pos(cx, {as_ref(w, g)})", kind: K_INT };
   }
+  // `@FR-I-Position` — the registered vector and slice walk ops.
   if name == "OpWalkBegin" && len(args) == 5 {
     flags = cgen_fn::literal(w, args[3]!, "walk flags") ?? return none();
     site = cgen_fn::literal(w, args[4]!, "walk site") ?? return none();
@@ -684,26 +682,14 @@ fn held_args(x: Cx, w: W) -> vector<text> {
   out
 }
 
-// `abandoned_stores`: the heap locals a generator stopped before its end still owns — every
-// local of a heap type or a generator handle that owns its store and that no closure adopted,
-// and every generator handle it was handed.
+// `abandoned_stores` (`gen_facts::owned_store_locals`): the heap locals a generator stopped
+// before its end still owns, as the frame struct names them — the one answer the bytecode
+// writer's image and the loft VM read too, less a link (the caller's) and a field of another
+// shape.
 fn abandoned_stores(x: Cx, w: W) -> vector<text> {
-  f = x.b.data.definitions[w.index]!.variables;
   out: vector<text> = [];
-  for v in f.variables {
-    i = v#index;
-    t = v.type_def[0] ?? ir::TyVoid;
-    generator = cgen_types::base(t) is TyIterator;
+  for i in gen_facts::owned_store_locals(x.b.data, w.index) {
     if w.links[i]! || w.shapes[i]! != "ref" {
-      continue;
-    }
-    if w.params[i]! && !generator {
-      continue;
-    }
-    if !(own::is_dbref(t) || generator) {
-      continue;
-    }
-    if !owns_store(f, i) || binds::is_captured(f, i) {
       continue;
     }
     out += [w.raw[i]!];
@@ -711,24 +697,26 @@ fn abandoned_stores(x: Cx, w: W) -> vector<text> {
   out
 }
 
-// `Function::owns_store`: no inline ref, no skip-free, and independent — no dependency, or a
-// lone dependency on itself for anything but a record.
-fn owns_store(f: ir::Function, v: integer) -> boolean {
-  var = f.variables[v]!;
-  if binds::is_inline_ref(f, v) || var.skip_free {
-    return false;
+// `gen_facts::stopped_cascade` (`@FR-H-Drop` at a stopped frame) for the frame field `name`:
+// the call of the drop routine the body runs on that local alone, written ahead of its free.
+fn stopped_cascade(x: Cx, w: W, name: text) -> text {
+  v = -1;
+  for r in w.raw {
+    if v < 0 && r == name {
+      v = r#index;
+    }
   }
-  deps = own::tp_depend(f, v);
-  record = match cgen_types::base(var.type_def[0] ?? ir::TyVoid) {
-    TyReference { n: _, dep: _ } => true,
-    TyEnum { n: _, is_ref, dep: _ } => is_ref,
-    _ => false,
-  };
-  len(deps) == 0 || (len(deps) == 1 && deps[0]! == v && !record)
+  if v < 0 {
+    return "";
+  }
+  d = gen_facts::stopped_cascade(x.b.data, w.index, v);
+  if d < 0 { "" } else { "{cgen_names::c_name(x.b, x.dups, d)}(cx, fr->{name}); " }
 }
 
-// `distinct_free_pairs` (`src/gen_facts.rs:133` `stopped_frame_release`): `(a, w)` pairs of
-// abandoned frame store fields from `Set(a, val)` and `OpFreeRefIfDistinct(a, w)`.
+// `distinct_free_pairs` (`stopped_frame_release`): `(a, w)` pairs of
+// abandoned frame store fields from `Set(a, val)` and `OpFreeRefIfDistinct(a, w)`.  Read from the
+// binds, not the guards alone: `opt::buffer_guards` removes the guard where `a` is the buffer
+// (`@PLN239` P4 S1).
 fn distinct_free_pairs(x: Cx, w: W, stores: vector<text>) -> vector<text> {
   out: vector<text> = [];
   code = x.b.data.definitions[w.index]!.code[0]!;
@@ -935,7 +923,7 @@ fn release(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
     n = ab[0]!;
     for s in stores {
       if s == n {
-        out += "        if (fr->{n}.rec != 0 && fr->{n}.store_nr != fr->{ab[1]!}.store_nr) {{ loft_free_ref(cx, fr->{n}); }} fr->{n} = loft_ref_null(cx);\n";
+        out += "        if (fr->{n}.rec != 0 && fr->{n}.store_nr != fr->{ab[1]!}.store_nr) {{ {stopped_cascade(x, w, n)}loft_free_ref(cx, fr->{n}); }} fr->{n} = loft_ref_null(cx);\n";
       }
     }
     paired += [n];
@@ -950,7 +938,7 @@ fn release(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
     if skip {
       continue;
     }
-    out += "        if (fr->{n}.rec != 0) {{ loft_free_ref(cx, fr->{n}); fr->{n} = loft_ref_null(cx); }}\n";
+    out += "        if (fr->{n}.rec != 0) {{ {stopped_cascade(x, w, n)}loft_free_ref(cx, fr->{n}); fr->{n} = loft_ref_null(cx); }}\n";
   }
   out += "    }}\n";
   for f in fields {

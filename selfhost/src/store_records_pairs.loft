@@ -2,8 +2,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/pairs.rs` transcribed: the variable-record / slot-local pair
-// relation `(Place, Place) -> vector<Combo>`.
+// @PLN237 — the store records' variable-record / slot-local pair
+// relation `(Place, Place) -> vector<Combo>`: for two places one identity test compares, the
+// combinations of what they name that occur together on the paths reaching a point
+// (doc/claude/STORE_RECORDS.md § The pair relation).  Part of the scope and dependency/lifetime
+// tracker (`@I60`).
 
 use ir;
 use binds;
@@ -789,6 +792,7 @@ pub fn pair_arm_same(r: Run, args: vector<ir::Node>, same_st: State?) -> State? 
 }
 
 // Answers `(q << 1) | (if q_named { 1 } else { 0 })`, or `null`.
+#long "inherited"
 pub fn pair_slot_end(r: Run, st: State, w: integer, sk: integer) -> integer? {
   kp = pt_store(sk);
   mine = state_pts(st, w);

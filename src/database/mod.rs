@@ -27,7 +27,7 @@ pub use rebase::StoreRebase;
 pub mod loft_file;
 mod search;
 pub mod snapshot;
-/// @PLN126 step 1 — does ordered insertion leave a finished record contiguous?
+/// @PLN126 — does ordered insertion leave a finished record contiguous?
 /// A measurement, not a gate: see the module header for how to run it.
 #[cfg(test)]
 mod spans;
@@ -49,7 +49,6 @@ pub use upgrade_map::{FieldFrom, How, Pair, Refusal, UpgradeMap};
 
 /// Store index reserved for compile-time constant data (vectors, long strings).
 /// Always allocated during `State::new()`, locked before execution begins.
-/// See `doc/claude/CONST_STORE.md` for the full design.
 pub const CONST_STORE: u16 = 1;
 
 /// Reserved store number for coroutine `DbRef` encoding (CO1.1).
@@ -547,7 +546,7 @@ pub struct Stores {
     /// the collection as it is at that step (`@FR-I-For`), as a `vector` or `sorted` walk
     /// already did.  Runtime-only, like `lazy_sources`: `clone` starts it empty.
     pub(crate) live_scratches: Vec<(DbRef, DbRef)>,
-    /// `(Col-Inline)` — the last staged entry `record_finish` copied into an inline hash, and
+    /// `@FR-Col-Inline` — the last staged entry `record_finish` copied into an inline hash, and
     /// the entry it became ([`Stores::filed`]).
     pub(crate) last_filed: Option<(DbRef, DbRef)>,
     /// `@FR-H-RefHome` — the copies [`Stores::evacuate`] made while a store is about to be
@@ -596,7 +595,7 @@ pub struct Stores {
     /// The next store [`Stores::database_named`] hands out is DEFINED (`Store::defined`):
     /// set by [`Stores::database_defined`], consumed by the allocation.
     pub(crate) want_defined: bool,
-    /// @PLN105 leak provenance — the bytecode position of the currently-executing op,
+    /// Leak provenance: the bytecode position of the currently-executing op,
     /// republished per-op by the interpreter's dispatch loop. `database_named` stamps it
     /// into each freshly-allocated store's `created_at` so a leaked store's allocation
     /// site (`LOFT_LEAK_SITES` → source line) is populated for EVERY allocation path, not
@@ -608,7 +607,7 @@ pub struct Stores {
     /// and reuses that slot instead of always growing `max`.  This eliminates the LIFO-order
     /// requirement on `free()` that the old cascade-based scan imposed.
     pub free_bits: Vec<u64>,
-    /// @PLN10 N2b — destination for the NEXT cdylib FFI text return.  Set by
+    /// Destination for the NEXT cdylib FFI text return.  Set by
     /// `n_set_bridge_dest` (emitted right before a dest-passed cdylib text call)
     /// and `take()`n by the bridge's text path (`bridge_push_str` /
     /// `push_loft_str`): when `Some`, the foreign `LoftStr` bytes are written
@@ -1205,7 +1204,7 @@ impl WorkerStores {
     }
 }
 
-/// @PLN63 RX1 — a snapshot of the execution heap for the reverse-step ring: a writable deep
+/// A snapshot of the execution heap for the reverse-step ring: a writable deep
 /// byte-copy of every store allocation, plus the store-table registers a step can move.  Built
 /// by [`Stores::snapshot_heap`] and re-applied by [`Stores::restore_heap`]; correct by
 /// construction (a byte copy, restored by copying back).
@@ -1295,7 +1294,7 @@ impl Stores {
         Ok(journal)
     }
 
-    /// @PLN63 RX1 — snapshot the execution heap for the reverse-step ring: a writable deep
+    /// Snapshot the execution heap for the reverse-step ring: a writable deep
     /// byte-copy of every store allocation plus the store-table registers execution mutates
     /// (`max`, `stack_store_at_zero`).  Returns `None` when a durable (file-backed) store is
     /// live — its on-disk state cannot be reversed, so RX refuses to snapshot it (an honest
@@ -1337,7 +1336,7 @@ impl Stores {
         Some(w)
     }
 
-    /// @PLN63 RX1 — restore a [`snapshot_heap`](Self::snapshot_heap): replace the live
+    /// Restore a [`snapshot_heap`](Self::snapshot_heap): replace the live
     /// allocations with fresh writable copies of the snapshot's bytes (the old ones drop +
     /// free), so the heap is byte-identical to when the snapshot was taken.  The snapshot is
     /// left intact (copied, not moved) so the ring entry survives.
@@ -1944,7 +1943,7 @@ impl Stores {
     /// that runs from any cwd.  Empty `source_dir` (no anchor) falls back to
     /// cwd, never to a wrong file.
     ///
-    /// There is no lexical `..` or containment filter here (loft#712): loft has
+    /// There is no lexical `..` or containment filter here: loft has
     /// no filesystem sandbox — admission is decided at load time and carries no
     /// runtime boundary checks (`SANDBOX.md`) — so `..` segments pass through
     /// to the filesystem rather than masquerading as missing or truncated data.
@@ -1974,7 +1973,7 @@ impl Stores {
                 return None;
             }
         };
-        // `norm` is in the spelling of the program's host (@PLN184 Track W), and so is the
+        // `norm` is in the spelling of the program's host, and so is the
         // anchor it joins.
         let full = if !anchored || norm.is_absolute() {
             norm.native()
@@ -2070,7 +2069,7 @@ impl Stores {
     /// marks the end. Ending a step early meant the successor was never visited, so removing
     /// consecutive elements skipped one — `for r in c[1..4] { r#remove; }` over 1..5 left
     /// `3` behind. It was invisible on an unbounded walk, where `finish` is `0` and the test
-    /// could never fire, and that is the only shape the suite covered (loft#1272).
+    /// could never fire, and that is the only shape the suite covered.
     ///
     /// The successor is read BEFORE the removal, while the tree pointers still stand, and the
     /// predecessor AFTER it, in the tree the removal left.
@@ -2459,7 +2458,7 @@ impl Stores {
             // record whose stride is not a multiple of the scalar's alignment puts every odd
             // element at a misaligned address (`Lay` in `157-scalar-hoist`: element 1's `i64`
             // lands at 34).  Minting a `&mut T` there is undefined behaviour, which is what
-            // `Store::addr_mut`'s own assert says; `Store::write` is the pair loft#1481 added
+            // `Store::addr_mut`'s own assert says; `Store::write` is the pair made
             // for exactly this — a value write through `write_unaligned`, which is what the
             // layout guarantees and what this has always been.
             self.allocations[h.store_nr as usize].write::<T>(
@@ -3297,9 +3296,7 @@ impl Stores {
             self.store_mut(&r).zero_range(r.rec, 8, u32::from(size));
             // `@FR-H-RootExtent` — a record that is not an element of the host store's root
             // collection breaks "the root's extent is the store's" while it lives, so a clear
-            // must not reset the store under it (loft#2157: an `R-ExitVector` wrapper claimed
-            // in a one-field return buffer, then the buffer's field replaced, the reset
-            // dropping the wrapper and the next claim landing on it).
+            // must not reset the store under it.
             if self
                 .root_vector_element(host.store_nr)
                 .is_some_and(|elem| elem != db_tp)
@@ -3384,30 +3381,18 @@ impl Stores {
     /// `OpDemoteRec` — `@FR-R-Demote` in one step: `r`'s record bytes go into a fresh child
     /// record of `r`'s store (its heap handles with them: the same store, nothing re-claimed),
     /// `r`'s record is zeroed, and the out-of-line field at `fld` names the child.
-    ///
-    /// `wkt`/`pp` name the tagged `__nullable<τ>` record a field that links one holds
-    /// (`@C182`; `u16::MAX` for a direct link): the child is then such a record, marked
-    /// present, and the bytes go into its payload at `pp`.
-    pub fn demote_rec(&mut self, r: &crate::keys::DbRef, fld: u16, tp: u16, wkt: u16, pp: u16) {
+    pub fn demote_rec(&mut self, r: &crate::keys::DbRef, fld: u16, tp: u16) {
         if r.store_nr == u16::MAX || r.rec == 0 || (r.store_nr as usize) >= self.allocations.len() {
             return;
         }
         let size = u32::from(self.size(tp));
-        let tagged = wkt != u16::MAX;
-        let words = self.child_rec_words(if tagged { wkt } else { tp });
+        let words = self.child_rec_words(tp);
         let c = self.allocations[r.store_nr as usize].claim(words);
-        let mut child = crate::keys::DbRef {
+        let child = crate::keys::DbRef {
             store_nr: r.store_nr,
             rec: c,
             pos: 8,
         };
-        if tagged {
-            let wsize = u32::from(self.enum_parent_size(wkt));
-            let s = &mut self.allocations[r.store_nr as usize];
-            s.zero_range(c, 8, wsize);
-            s.set_byte(c, 8, 0, 2);
-            child.pos = 8 + u32::from(pp);
-        }
         self.copy_block(r, &child, size);
         self.allocations[r.store_nr as usize].zero_range(r.rec, r.pos, size);
         self.store_mut(r)

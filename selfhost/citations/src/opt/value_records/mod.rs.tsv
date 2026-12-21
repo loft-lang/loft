@@ -1,0 +1,8 @@
+uncarried	0
+port	lib/loft_opt/src/opt_vr.loft
+port	lib/loft_opt/src/opt_vr_locals.loft
+port	lib/loft_opt/src/opt_vr_shape.loft
+registered	@FR-O-LazyBuffer	the port finds the dead buffers in its value-record facts module	lib/loft_opt/src/opt_vr_facts.loft
+registered	loft#1549	the port finds the dead buffers in its value-record facts module	lib/loft_opt/src/opt_vr_facts.loft
+registered	loft#2129	the port plans the program's own run only, never a library artifact's generation
+registered	REWRITE_REASONS.md	the port keeps no trace or decline census for this gate: the uses that refused a local are named on the Rust side only

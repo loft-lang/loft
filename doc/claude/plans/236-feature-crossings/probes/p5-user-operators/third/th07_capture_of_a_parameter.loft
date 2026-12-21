@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — P5-R1's third column, on its build (p5-user-operators.md § What waits on the build).
+// a lambda that captures a value-struct parameter and writes it writes the callee's copy (L-CapWrite over F-ParamValue).
+// EXPECT: 1 3
+value struct V { x: integer }
+fn f(p: V) -> integer { g = fn() { p.x += 1; }; g(); g(); p.x }
+fn main() { a = V { x: 1 }; r = f(a); println("{a.x} {r}"); }

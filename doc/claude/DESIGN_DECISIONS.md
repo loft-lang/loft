@@ -79,13 +79,21 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C190](DESIGN_DECISIONS_OWNERSHIP.md#c190--a-removal-proved-after-the-walks-current-element-leaves-its-loop-variable-a-view) — A removal proved after the walk's current element leaves its loop variable a view
 - [C191](DESIGN_DECISIONS_OWNERSHIP.md#c191--a-link-to-an-element-follows-it-across-an-append-in-its-frame) — A link to an element follows it across an append in its frame
 - [C192](DESIGN_DECISIONS_OWNERSHIP.md#c192--on-a-list-a-removal-through-a-link-is-the-word-remove) — On a list, a removal through a link is the word `#remove`
-- [C193](DESIGN_DECISIONS_OWNERSHIP.md#c193--an-element-handed-with-its-container-follows-it-across-the-callees-growth) — An element handed with its container follows it across the callee's growth
-- [C194](DESIGN_DECISIONS_OWNERSHIP.md#c194--a-whole-write-to-a-plain-name-rebinds-it-only--writes-its-place) — A whole write to a plain name rebinds it; only `&` writes its place
+- [C193](DESIGN_DECISIONS_OWNERSHIP.md#c193--an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal) — An element handed with its container follows it across the callee's growth or removal
+- [C194](DESIGN_DECISIONS_OWNERSHIP.md#c194--a-name-that-views-a-place-is-not-assigned-only--writes-its-place) — A name that views a place is not assigned; only `&` writes its place
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function
 - [C134](DESIGN_DECISIONS_SYNTAX.md#c134---is-always-structural-no-type-defines-its-own) — `==` is always structural; no type defines its own
 - [C176](DESIGN_DECISIONS_SYNTAX.md#c176--an-operator-definition-is-reached-only-through-its-form) — an `operator` definition is reached only through its form; `a <=> b` is `compare`'s
+- [C199](DESIGN_DECISIONS_SYNTAX.md#c199--a-deviation-from-the-coding-standard-is-a--marker-with-its-reason-read-by-the-compiler) — A deviation from the coding standard is a `#` marker with its reason, read by the compiler
+- [C201](DESIGN_DECISIONS_SYNTAX.md#c201--a-calls-result-nobody-reads-is-a-warning-_--f-drops-it-on-purpose) — A call's result nobody reads is a warning; `_ = f()` drops it on purpose
+- [C203](DESIGN_DECISIONS_SYNTAX.md#c203--a-loop-that-cannot-be-proved-to-end-says-so-with-a-checked-measure-a-counted-one-says-nothing) — A loop that cannot be proved to end says so with a checked measure; a counted one says nothing
+- [C204](DESIGN_DECISIONS_SYNTAX.md#c204--a-plain-enum-is-ordered-by-its-declaration-and-by-nothing-else) — A plain enum is ordered by its declaration, and by nothing else
+- [C205](DESIGN_DECISIONS_SYNTAX.md#c205--an-operator-that-answers-a-value-holds-its-operands-read-only) — An operator that answers a value holds its operands read-only
+- [C206](DESIGN_DECISIONS_SYNTAX.md#c206--a-number-on-the-left-of-an-operator-is-written-by-the-type-on-its-right) — A number on the left of an operator is written by the type on its right
+- [C209](DESIGN_DECISIONS_SYNTAX.md#c209--a-qualifier-names-only-a-library-its-file-reaches-through-its-uses) — A qualifier names only a library its file reaches through its `use`s
+- [C207](DESIGN_DECISIONS_VALUES.md#c207--a-value-struct-that-is-released-is-also-copied) — A value struct that is released is also copied
 
 - [C62](DESIGN_DECISIONS_SYNTAX.md#c62--no-type-annotations-in-x-shorthand-lambdas) — No type annotations in `|x|` shorthand lambdas
 - [C63](DESIGN_DECISIONS_SYNTAX.md#c63--no-nested-fn-definitions-inside-fn-bodies) — No nested `fn` definitions inside fn bodies
@@ -140,6 +148,9 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C142](DESIGN_DECISIONS_FAILURE.md#c142--a-null-inside-a--hole-renders-plain-null-never-the-reason-it-is-null) — A null inside a `{…}` hole renders plain `null`, never the reason it is null
 - [C155](DESIGN_DECISIONS_FAILURE.md#c155--a-tail-self-call-the-frame-cannot-jump-stays-a-call-with-a-warning-never-silently) — A tail self-call the frame cannot jump stays a call with a warning, never silently
 - [C196](DESIGN_DECISIONS_FAILURE.md#c196--a-fault-that-abandons-a-call-releases-what-that-call-made-at-the-calls-end-teardown-not-a-decision-about-an-owner) — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
+- [C200](DESIGN_DECISIONS_FAILURE.md#c200--the-exit-code-names-the-phase-that-stopped-the-run-several-outcomes-give-the-most-severe) — The exit code names the phase that stopped the run; several outcomes give the most severe
+- [C202](DESIGN_DECISIONS_FAILURE.md#c202--a-shipped-build-carries-no-assertion-what-it-skips-has-no-effect) — A shipped build carries no assertion; what it skips has no effect
+- [C208](DESIGN_DECISIONS_FAILURE.md#c208--exitn-ends-the-program-at-the-call-what-was-written-is-out-no-program-code-runs-after-it) — `exit(n)` ends the program at the call: what was written is out, no program code runs after it
 
 ## Backends, execution and libraries — [DESIGN_DECISIONS_PLATFORM.md](DESIGN_DECISIONS_PLATFORM.md)
 

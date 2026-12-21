@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Expression elaboration, part: format strings — a template's holes, each hole's spec and its
-// width, and the appends that render a value into the text (`@FR-F-Spec`, `@FR-F-Target`).
+// width, and the appends that render a value into the text (`@FR-F-Spec`, `@FR-F-Target`).  A
+// string literal with `{expr}` holes is feature @F35.
 // The calls and operators beside them are `el_ex_call`.
 use el_ex_base::*;
 use ir;
@@ -41,6 +42,7 @@ use opt_length;
 use el_ex_proof;
 use el_walk_replace;
 use el_ex_call;
+use el_ex_instance;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
 // builds — one with a method `lit` — or -1, the template then text.
 pub fn interpolation_target(e: el::El, t: ir::TypeT) -> integer {
@@ -74,7 +76,7 @@ pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
     return "";
   }
   if !(form == "drop" || form == "copy" || form == "lit" || form.starts_with("hole_")) {
-    write = if form == "plus" { "a + b" } else if form == "minus" { "a - b" } else if form == "times" { "a * b" } else if form == "divided_by" { "a / b" } else if form == "remainder" { "a % b" } else if form == "negate" { "-a" } else if form == "compare" { "a <=> b" } else if form == "to_text" { "x as text" } else if m < 0 { "x as …" } else { "x as {display_type_name(e, el_types::base(el::def(e, m).returned[0] ?? ir::TyVoid))}" };
+    write = el_convert::operator_form_written(e, form, m);
     return "`{form}` is an `operator` definition and is not called by name — write `{write}`";
   }
   if form == "drop" {
@@ -86,11 +88,54 @@ pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
   "`{form}` is an `operator` a format string reaches with each piece it builds, and is not called by name — write the format string"
 }
 
-// Does a bound of type variable `tv` declare the member `key`, at any arity?
+// Does a bound of type variable `tv` declare the member `key`, at any arity?  A hole over a type
+// variable renders through `to_text` only where THIS function's bound supplies it (`@FR-G-Sat`).
 fn bound_declares(e: el::El, tv: integer, key: text) -> boolean {
   for iface in el::def(e, tv).bounds {
     for c in e.b.data.definitions {
       if c.parent == iface && el_definitions::interface_method_name(c.name) == key {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// port: `Parser::append_data`'s L9 checks — a spec part that can never have an effect on the
+// value's type (`ck`, its data shape) is a compile error, one per hole.  `@FR-F-Spec-Radix`: an
+// integer renders the radixes `b`, `o`, `d`, `x`, `X`; a heap value its default and the JSON
+// form `j`; every other type only the default — `e` on an integer reached the renderer's
+// "unknown radix" abort.  `@FR-F-Spec-Exec`: `0N` zero-pads a NUMBER (a word, a record or a
+// collection has no digits for the zeros), and `.N` sets fractional digits, which only `float`
+// and `single` have.
+fn spec_checks(e: el::El, ck: ir::TypeT, f: Fmt) {
+  if e.first_pass {
+    return;
+  }
+  // (A precision arrives in two spellings: a bare `.P` sets `float`, the dotted `W.P` is one
+  // float width.)
+  has_precision = f.float || f.width is NdFloat;
+  heap = ck is TyVector || ck is TyReference || ck is TyEnum || ck is TySorted || ck is TyIndex || ck is TyHash || ck is TyRadix || ck is TyTrie;
+  radix_ok = if ck is TyInteger { f.radix == 2 || f.radix == 8 || f.radix == 10 || f.radix == 16 || f.radix == 17 } else if heap { f.radix == 10 || f.radix == -1 } else { f.radix == 10 };
+  letter = if f.radix == -1 { "j" } else if f.radix == 1 { "e" } else if f.radix == 2 { "b" } else if f.radix == 8 { "o" } else if f.radix == 16 { "x" } else { "X" };
+  if ck is TyInteger && !radix_ok {
+    el::diag_error(e, -1, "`{letter}` is not an integer format — use `x`, `X`, `b`, `o` or `d`");
+  } else if !radix_ok {
+    el::diag_error(e, -1, "`{letter}` has no effect on {el_convert::source_type_name(e, ck)}");
+  } else if f.pad == 48 && f.width != ir::NdInt { n: 0 } && (ck is TyText || ck is TyBoolean || ck is TyCharacter || heap) {
+    el::diag_error(e, -1, "Zero-padding has no effect on {el_convert::source_type_name(e, ck)}");
+  } else if has_precision && !(ck is TyFloat) && !(ck is TySingle) && !(ck is TyText) {
+    el::diag_error(e, -1, "a precision has no effect on {el_convert::source_type_name(e, ck)} — `.N` sets fractional digits, which only `float` and `single` have, or cuts a text to N characters");
+  }
+}
+
+// port: `Parser::has_bound_for_method`(TO_TEXT_KEY, tv, None) — does a bound of `tv` (else of
+// the function being read), its interfaces expanded, declare `operator to_text` at any arity?
+fn bound_renders(e: el::El, tv: integer) -> boolean {
+  direct = if len(el::def(e, tv).bounds) > 0 { el::def(e, tv).bounds } else if e.context >= 0 { el::def(e, e.context).bounds } else { [] };
+  for iface in el::expand_interface_bounds(e, direct) {
+    for c in e.b.data.definitions {
+      if c.parent == iface && el_definitions::interface_method_name(c.name) == el::op_key("to_text") {
         return true;
       }
     }
@@ -103,13 +148,14 @@ fn bound_declares(e: el::El, tv: integer, key: text) -> boolean {
 pub fn type_method(e: el::El, d: integer, name: text) -> integer {
   nm = el::def(e, d).name;
   key = "t_{len(nm)}{nm}_{name}";
-  m = el::source_nr(e, el::def(e, d).source, key);
-  if m >= 0 { m } else { el::def_nr(e, key) }
+  m = ir::kept_hook(e.b.data, el::source_nr(e, el::def(e, d).source, key), d, -1);
+  if m >= 0 { m } else { ir::kept_hook(e.b.data, el::def_nr(e, key), d, -1) }
 }
 
 // `Parser::hole_kind`: the hole kind a value of type `name` asks for, its name in the case a
 // method is written in — a word starts at a capital after a lower-case letter or a digit, or
-// at the last capital of an acronym run (`SQLIdent` -> `sql_ident`, `Name` -> `name`).
+// at the last capital of an acronym run (`SQLIdent` -> `sql_ident`, `Name` -> `name`).  A value of
+// the library's own type is a hole kind of its own, which it takes inline (@PLN124 H6).
 pub fn hole_kind(name: text) -> text {
   out = "";
   cs: vector<character> = [for c in name { c }];
@@ -138,6 +184,7 @@ pub fn hole_kind(name: text) -> text {
 // block answers the record ("Formatted object").  A hole's kind is its type's (`text`, `int`,
 // `float`, …, a struct or enum by its name); nullability is not a kind.  A format spec on such
 // a hole, a kind the target has no method for, and a `lit` of another shape are refused by name.
+// The record is the accumulator the template builds into (@PLN124).
 pub fn template_object(e: el::El, vars: el_vars::Vars, parts: vector<integer>, target: integer) -> Ex {
   rt = ir::TyReference { n: target, dep: [] };
   var = el_vars::work_format(vars, rt);
@@ -159,17 +206,15 @@ pub fn template_object(e: el::El, vars: el_vars::Vars, parts: vector<integer>, t
   if len(parts) > 1 {
     for h in parts {
       match e.p.nodes[h] {
-        SHole { e: he, spec, spec_end } => {
+        SHole { at: hat, e: he, spec, spec_end } => {
           if he == null {
-            el::refuse(e, "a hole with no value");
-            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-          }
-          if spec < spec_end {
-            el::refuse(e, "a format spec on a hole of a template that builds a value");
+            if !e.first_pass {
+              el::diag_error(e, hat, "an empty `{{}}` in a text is a format hole with nothing in it — write `{{{{}}}}` for a literal pair of braces, or put the value to show between them");
+            }
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
           x = el_ex_assign::expression(e, vars, he!);
-          if !template_hole(e, vars, target, var, x, list) {
+          if !template_hole(e, vars, target, var, x, list, spec < spec_end, hat) {
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
           after = if h#index + 1 < len(parts) - 1 { (parts[h#index + 1] ?? 1) - 1 } else { last };
@@ -206,8 +251,10 @@ fn template_lit(e: el::El, vars: el_vars::Vars, target: integer, var: integer, s
   true
 }
 
-// `format_hole`: `hole_<kind>(var, v)`, the kind the hole's type names.
-fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, x: Ex, list: vector<ir::Node>) -> boolean {
+// `format_hole`: `hole_<kind>(var, v)`, the kind the hole's type names — a call of the target's
+// method, its argument checked and converted as any call's; a kind the target defines no method
+// for is reported, the hole skipped (`@FR-F-Target-Kind`, `@FR-F-Target-Spec`).
+fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, x: Ex, list: vector<ir::Node>, had_spec: boolean, hat: integer) -> boolean {
   t = el_types::base(x.tp);
   kind = match t {
     TyText { dep: _ } => "text",
@@ -223,17 +270,22 @@ fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, 
   if e.first_pass && kind == "" {
     return true;
   }
+  tnm = el::def(e, target).name;
   if kind == "" {
-    el::refuse(e, "a hole of this type in a template that builds a value: {type_kind(t)}");
-    return false;
+    if !el_types::is_unknown(t) && !(t is TyNever) {
+      el::diag_error(e, hat, "a {el_convert::source_type_name(e, t)} cannot be interpolated into a {tnm} — a hole is a scalar or a value of a named type, handed to the type rather than rendered into it");
+    }
+    return true;
+  }
+  if had_spec && !e.first_pass {
+    el::diag_error(e, hat, "a format spec has no meaning on a {tnm} hole — the value is handed to the type, not rendered, so there is nothing for the spec to format");
   }
   d = type_method(e, target, "#hole_{kind}");
   if d < 0 || len(el::def(e, d).attributes) != 2 {
-    if e.first_pass {
-      return true;
+    if !e.first_pass {
+      el::diag_error(e, hat, "{tnm} has no `operator hole_{kind}(self: {tnm}, v: {el_convert::source_type_name(e, t)})` — declare one to accept this hole");
     }
-    el::refuse(e, "a template hole the target has no method for: hole_{kind}");
-    return false;
+    return true;
   }
   c = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: var }, x.code], [el_vars::tp(vars, var), x.tp]);
   if c == null {
@@ -249,7 +301,9 @@ fn template_hole(e: el::El, vars: el_vars::Vars, target: integer, var: integer, 
 // `__work_N` text — set to the text before the first hole, each hole's value formatted onto it
 // (`append_data`), each literal part after a hole appended — and the block answers the work
 // text, typed as text that depends on it.  A hole's format spec (`{x:>8.2}`) tunes how its value
-// renders (`hole_spec`); a spec this port does not read yet is refused by name.
+// renders (`hole_spec`); a spec this port does not read yet is refused by name.  A hole holds an
+// expression (`@FR-F-Interp`): an empty one is refused.
+#long "inherited"
 pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>) -> Ex {
   last = parts[-1];
   if len(parts) == 1 {
@@ -259,10 +313,15 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
   list: vector<ir::Node> = [el_ir::v_set(var, ir::NdText { s: text_part(e, (parts[0]) - 1) })];
   for h in parts {
     match e.p.nodes[h] {
-      SHole { e: he, spec, spec_end } => {
+      SHole { at: hat, e: he, spec, spec_end } => {
         if he == null {
-          el::refuse(e, "a hole with no value");
-          return ex(ir::NdNull, ir::TyText { dep: [] });
+          if !e.first_pass {
+            el::diag_error(e, hat, "an empty `{{}}` in a text is a format hole with nothing in it — write `{{{{}}}}` for a literal pair of braces, or put the value to show between them");
+          }
+          after0 = if h#index + 1 < len(parts) - 1 { (parts[h#index + 1] ?? 1) - 1 } else { last };
+          s0 = "{{}}" + text_part(e, after0);
+          list += [el::cl(e, if el_vars::tp(vars, var) is TyRefVar { "OpAppendStackText" } else { "OpAppendText" }, [ir::NdVar { n: var }, ir::NdText { s: s0 }])];
+          continue;
         }
         // (A `for` in a hole renders each body value: `iter_for` + `append_iter`.)
         if e.p.nodes[he!] is SFor && el_ex_loop::format_for_carried(e, vars, he!) {
@@ -297,11 +356,16 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
         // to the whole.  A format loop (`"{for x in v { x }}"`) is no slice target and keeps its
         // element-by-element rendering below.
         if hole_slice >= 0 && match el_ir::unspan(x.code) { NdIter { var: _ } => x.tp is TyIterator, _ => false } {
-          hr0 = len(e.refused);
-          hv = el_vars::create_unique(vars, "slice_hole", ir::TyVector { inner: match x.tp { TyIterator { step } => step, _ => ir::TyVoid }, dep: [] });
-          hb = el_ex_vector::slice_bind(e, vars, hv, x, hole_slice);
-          if len(e.refused) == hr0 {
-            x = ex(el_ir::v_block([hb.code, ir::NdVar { n: hv }], el_vars::tp(vars, hv), "slice_hole"), el_vars::tp(vars, hv));
+          hs_elem = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
+          if e.first_pass {
+            x = ex(ir::NdNull, ir::TyVector { inner: hs_elem, dep: [] });
+          } else {
+            hr0 = len(e.refused);
+            hv = el_vars::create_unique(vars, "__iter_vec", ir::TyVector { inner: hs_elem, dep: [] });
+            hb = el_ex_vector::slice_bind(e, vars, hv, x, hole_slice);
+            if len(e.refused) == hr0 {
+              x = ex(el_ir::v_block([hb.code, ir::NdVar { n: hv }], el_vars::tp(vars, hv), "iter_vec"), el_vars::tp(vars, hv));
+            }
           }
         }
         if match el_ir::unspan(x.code) { NdIter { var: _ } => x.tp is TyIterator, _ => false } {
@@ -321,19 +385,28 @@ pub fn string_expression(e: el::El, vars: el_vars::Vars, parts: vector<integer>)
           }
           continue;
         }
-        if !e.first_pass && match el_ir::unspan(x.code) { NdBlock { block: ivb } => ivb[0].name == "iter_vec", _ => false } {
-          el::refuse(e, "a formatted slice");
-          return ex(ir::NdNull, ir::TyText { dep: [] });
-        }
         // (A value whose type's `operator to_text` takes a spec owns it: its field-shaping front
         // pads the text, the rest reaches the operator as written.)
         f = if custom_format(e, x.tp) { owned_spec(e, vars, spec, spec_end) } else { hole_spec(e, vars, spec, spec_end) };
         if f == null {
           return ex(ir::NdNull, ir::TyText { dep: [] });
         }
+        // (`@FR-G-Mono`, `@FR-F-Spec`: a hole on a type variable keeps its spec as written — the
+        // instance whose type owns its spec hands it the spec, `resolve_pending_formats`.)
+        if spec < spec_end && !custom_format(e, x.tp) && el_types::type_var(e, el_types::base(el_types::peel_link(x.tp))) >= 0 {
+          tvf = f!;
+          tvf.spec = owned_spec_text(e, spec, spec_end);
+          f = tvf;
+        }
         tp = x.tp;
         if !e.first_pass && el_types::is_unknown(tp) {
           tp = ir::TyNever;
+        }
+        if !e.first_pass && !custom_format(e, tp) && f!.pad == 48 {
+          zbase = el_types::base(el_types::peel_link(tp));
+          if !(zbase is TyInteger || zbase is TyFloat || zbase is TySingle || zbase is TyIterator || el_types::is_unknown(tp) || tp is TyNever || el_types::type_var(e, zbase) >= 0) {
+            el::diag_error(e, e.p.nodes[h].at, "Zero-padding has no effect on {el_dispatch::source_type_name(e, el_types::peel_link(tp))}");
+          }
         }
         stack = el_vars::tp(vars, var) is TyRefVar;
         // (Registered where this hole ends — before the text after it — not at the string's end.)
@@ -423,6 +496,7 @@ pub fn plain_fmt() -> Fmt {
 // leading zero, before any `.`, makes `0` the pad; a name that is no radix letter is read as the
 // width — and a radix letter.  Null when the spec holds what this port does not read yet (a
 // width written as a longer expression), refused by name.
+#long "inherited"
 pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt? {
   f = plain_fmt();
   i = from;
@@ -537,6 +611,7 @@ struct WidthParse { at: integer, end: integer, ok: boolean }
 
 fn width_sum(e: el::El, vars: el_vars::Vars, w: WidthParse) -> ir::Node? {
   l: ir::Node? = width_product(e, vars, w);
+  #decreases w.end - w.at
   while l != null && w.ok && w.at < w.end {
     op = lex::spell(e.p.src[w.at]!);
     if op != "+" && op != "-" {
@@ -558,6 +633,7 @@ fn width_sum(e: el::El, vars: el_vars::Vars, w: WidthParse) -> ir::Node? {
 
 fn width_product(e: el::El, vars: el_vars::Vars, w: WidthParse) -> ir::Node? {
   l: ir::Node? = width_atom(e, vars, w);
+  #decreases w.end - w.at
   while l != null && w.ok && w.at < w.end {
     op = lex::spell(e.p.src[w.at]!);
     if op != "*" && op != "/" && op != "%" {
@@ -688,7 +764,7 @@ pub fn string_end(e: el::El, last: integer) -> integer {
 pub fn vector_row_def(e: el::El, tp: ir::TypeT, at: integer) {
   match el_types::base(tp) {
     TyVector { inner } => {
-      nm = el_types::elem_name(e, inner);
+      nm = if inner is TyIterator { el_types::key_name(e, inner) } else { el_types::elem_name(e, inner) };
       // The row is made wherever the element has one (`database.vector`), whatever made the
       // definition before — a literal's, a parameter's; the definition only where it is missing.
       // A nullable scalar's (`vector<float?>`) is the plain scalar's definition (`vector<float>`).
@@ -752,12 +828,48 @@ pub fn un_ref(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
 
 // `Parser::append_data` with the default output state: the format op a value of this type
 // renders through.  An untyped value (a callee the first pass has not met) renders nothing.
+pub fn check_concrete_format_spec(e: el::El, at: integer, bound: ir::TypeT, pf: Fmt) {
+  if e.first_pass {
+    return;
+  }
+  bb = el_types::base(el_types::peel_link(bound));
+  if el_types::type_var(e, bb) >= 0 || el_types::is_unknown(bound) || (bb is TyNever) || custom_format(e, bound) {
+    return;
+  }
+  tnm = el_dispatch::source_type_name(e, el_types::peel_link(bound));
+  if pf.radix != 10 {
+    rletter = if pf.radix == -1 { "j" } else if pf.radix == 1 { "e" } else if pf.radix == 2 { "b" } else if pf.radix == 8 { "o" } else if pf.radix == 16 { "x" } else { "X" };
+    if bb is TyInteger {
+      if !(pf.radix == 2 || pf.radix == 8 || pf.radix == 16 || pf.radix == 17) {
+        el::diag_error(e, at, "`{rletter}` is not an integer format — use `x`, `X`, `b`, `o` or `d`");
+      }
+    } else if bb is TyFloat || bb is TySingle {
+      if pf.radix != 1 {
+        el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
+      }
+    } else if bb is TyReference || bb is TyVector || bb is TyEnum || bb is TySorted || bb is TyIndex || bb is TyHash || bb is TyRadix || bb is TyTrie {
+      if pf.radix != -1 {
+        el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
+      }
+    } else {
+      el::diag_error(e, at, "`{rletter}` has no effect on {tnm}");
+    }
+  }
+  if pf.pad == 48 && pf.width != ir::NdInt { n: 0 } && !(bb is TyInteger || bb is TyFloat || bb is TySingle || bb is TyIterator) {
+    el::diag_error(e, at, "Zero-padding has no effect on {tnm}");
+  }
+  if (pf.float || (pf.width is NdFloat)) && !(bb is TyFloat || bb is TySingle || bb is TyText) {
+    el::diag_error(e, at, "a precision has no effect on {tnm} — `.N` sets fractional digits, which only `float` and `single` have, or cuts a text to N characters");
+  }
+}
+
 pub fn append_data(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: integer, val: ir::Node, tp: ir::TypeT) {
   append_spec(e, vars, list, var, val, tp, false, plain_fmt());
 }
 
 // `append_data` under a spec; `stack`: a `&text` accumulator (a promoted return buffer) takes the
 // `OpFormatStack…` ops.
+#long "inherited"
 pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: integer, val: ir::Node, tp: ir::TypeT, stack: boolean, f: Fmt) {
   start = if stack { "OpFormatStack" } else { "OpFormat" };
   w = ir::NdVar { n: var };
@@ -768,12 +880,27 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
   // (A type variable's value is the instance's to compose — `resolve_pending_formats` lowers it
   // at each monomorph's bound type with the hole's full spec, `@FR-G-Mono`.)
   if el_types::type_var(e, b) >= 0 {
+    // `@FR-G-Gen` (`Parser::append_data`): an UNBOUNDED type variable has no `to_text` to render
+    // through — inside a generic only the bounds may be relied on, and formatting is no
+    // exception, so the hole is refused rather than lowered to a renderer chosen off the
+    // template's view of the variable.
+    if !e.first_pass && !bound_renders(e, el_types::type_var(e, b)) {
+      tvn = el::def(e, el_types::type_var(e, b)).name;
+      tvn = tvn[0..(tvn.find("#") ?? len(tvn))];
+      el::diag_error(e, -1, "generic type {tvn} cannot be formatted — `\"{{…}}\"` needs a bound that renders it; write `<{tvn}: Printable>` (every built-in satisfies it, and a user type does by defining `operator to_text(self: {tvn}) -> text`)");
+      return;
+    }
     tv_db = (if f.note { 1 } else { 0 }) + (if f.radix < 0 { 2 } else { 0 });
     tv_kt = el::def(e, el_types::type_var(e, b)).known_type;
     list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: tv_kt }, ir::NdInt { n: tv_db }, f.width, ir::NdInt { n: f.pad }, ir::NdInt { n: f.radix }, ir::NdInt { n: f.dir }, ir::NdBoolean { b: f.plus }, ir::NdBoolean { b: f.note }, ir::NdBoolean { b: f.float }, ir::NdText { s: f.spec }])];
     return;
   }
-  if !e.first_pass && f.width != ir::NdInt { n: 0 } && (b is TyCharacter || b is TyVector || b is TyReference || b is TyEnum) {
+  spec_checks(e, el_types::peel_link(tp), f);
+  // (A type with its own `operator to_text` is no such value: its text is appended with the
+  // padding, and the operator receives the hole's width, `@FR-F-Spec`, which the scratch
+  // rendering would zero.  The DATA form, `:j`, never reaches the operator.)
+  own_text = f.radix >= 0 && own_render(e, b) >= 0;
+  if !e.first_pass && f.width != ir::NdInt { n: 0 } && !own_text && (b is TyCharacter || b is TyVector || b is TyReference || b is TyEnum) {
     wv = el_vars::work_text(vars);
     inner = f;
     inner.width = ir::NdInt { n: 0 };
@@ -790,7 +917,11 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
       list += [el::cl(e, "{start}Int", [w, val, ir::NdInt { n: f.radix }, f.width, ir::NdInt { n: f.pad }, ir::NdBoolean { b: f.plus }, ir::NdBoolean { b: f.note }, ir::NdInt { n: f.dir }])];
     },
     TyText { dep: _ } => {
-      list += [format_text_as(e, start, w, val, f)];
+      if f.float || f.width is NdFloat {
+        cut_text(e, vars, list, start, w, val, f);
+      } else {
+        list += [format_text_as(e, start, w, val, f)];
+      }
     },
     // A link to a text or integer variable is read as the value it names.
     TyRefVar { inner } => {
@@ -820,7 +951,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     // A record or a vector renders through its store type (`OpFormatDatabase`, the default
     // format); a struct with an operator `to_text` of its own is refused by name.
     TyVector { inner } => {
-      nm = el_types::elem_name(e, inner);
+      nm = if inner is TyIterator { el_types::key_name(e, inner) } else { el_types::elem_name(e, inner) };
       vk = if nm == "" { -1 } else { vector_store(e, inner, nm) };
       // A 4-byte element (`vector<i32>`) is not carried; the 1- and 2-byte ones are.
       narrow = match inner {
@@ -901,12 +1032,15 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
         return;
       }
       kt = el::def(e, n).known_type;
+      // A scalar enum is cast to text before the spec applies, so `:j` renders its name
+      // unquoted (loft#768).
       if kt == el_schema::NO_TYPE || !is_ref {
         list += [format_text_as(e, start, w, el::cl(e, "OpCastTextFromEnum", [val, ir::NdInt { n: kt }]), f)];
       } else {
         list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: kt }, ir::NdInt { n: db }])];
       }
     },
+    // A keyed collection formats as the list of its records in its own order (`@FR-Op-Conv`).
     TySorted { n: _ } => {
       list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(tp)) }, ir::NdInt { n: db }])];
     },
@@ -922,6 +1056,9 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     TyTrie { n: _ } => {
       list += [el::cl(e, "{start}Database", [w, val, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(tp)) }, ir::NdInt { n: db }])];
     },
+    TyIterator { step: _ } => {
+      list += [el::cl(e, "OpAppendText", [w, ir::NdText { s: "iterator" }])];
+    },
     TyUnknown { n: _ } => {},
     // A value already refused where its type was lost.
     TyNever => {},
@@ -932,6 +1069,46 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
 // `append_data`'s float arm (`append_data_fp`): the width and the precision (-1 for none) — a
 // dotted `W.P` literal split at its `.` as it displays (`8.0` displays `8`: precision 0), and
 // after a `.` flag the literal is the precision alone — then the pad byte, `+`, the alignment.
+// `Parser::append_cut_text` (`@FR-F-Spec-Radix`): `.P` on a text cuts its RENDERING to the first
+// `P` characters — the value rendered into a scratch text, the stdlib's `char_slice` over it —
+// then the width pads what is left.
+fn cut_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text, w: ir::Node, val: ir::Node, f: Fmt) {
+  width = f.width;
+  prec: ir::Node = ir::NdInt { n: -1 };
+  match f.width {
+    NdFloat { f: v } => {
+      parts = "{v}".split('.');
+      width = ir::NdInt { n: parts[0] as integer ?? 0 };
+      prec = ir::NdInt { n: if len(parts) > 1 { parts[1] as integer ?? 0 } else { 0 } };
+    },
+    _ => {}
+  }
+  if f.float {
+    prec = width;
+    width = ir::NdInt { n: 0 };
+  }
+  wv = el_vars::work_text(vars);
+  list += [el_ir::v_set(wv, ir::NdText { s: "" })];
+  list += [format_text_as(e, "OpFormat", ir::NdVar { n: wv }, val, plain_fmt())];
+  slice = el::def_nr(e, "t_4text_char_slice");
+  cargs: vector<ir::Node> = [];
+  visible = [ir::NdVar { n: wv }, ir::NdInt { n: 0 }, prec];
+  k = 0;
+  for ca in el::def(e, slice).attributes {
+    if el_types::base(ca.typedef[0] ?? ir::TyVoid) is TyRefVar {
+      cwv = el_vars::caller_text_buf(vars);
+      cargs += [el_ir::v_block([el_ir::v_set(cwv, ir::NdText { s: "" }), el::cl(e, "OpCreateStack", [ir::NdVar { n: cwv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [cwv] }, "text_fn_work")];
+    } else if k < len(visible) {
+      cargs += [visible[k]!];
+      k += 1;
+    }
+  }
+  outer = f;
+  outer.width = width;
+  outer.float = false;
+  list += [format_text_as(e, start, w, ir::NdCall { def_nr: slice, args: cargs }, outer)];
+}
+
 pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir::Node {
   width = f.width;
   prec: ir::Node = ir::NdInt { n: -1 };
@@ -954,16 +1131,20 @@ pub fn format_fp(e: el::El, op: text, w: ir::Node, val: ir::Node, f: Fmt) -> ir:
 // `try_bound_to_text_call` + `append_user_text_unless_null`: a type's own `operator to_text`
 // renders it — a struct's, an enum's, and a variant held as itself takes its enum's
 // (`display_owner`, `@FR-F-Render`, @C177) — handed a fresh work text for a hidden `&text`
-// buffer (`p242_to_text_work`), its answer appended unless the value is null, the value held in
+// buffer (`p242_to_text_work`), its answer appended unless the value is null — the null test
+// stands before the call, so `to_text` never runs on a null `self` (`@FR-F-FaultSafe`, @C142) —
+// the value held in
 // a `hole_subject` temp unless it is a place a test may read twice.  False when the type has no
 // such operator and the built-in rendering stands; true when it appended or refused.
+#long "inherited"
 fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text, w: ir::Node, val: ir::Node, tp: ir::TypeT, n: integer, f: Fmt) -> boolean {
   o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
   od = el::def(e, o);
-  // (An instance of a generic struct keys its members on the template, `method_family`, P5-G1.)
+  // (An instance of a generic struct keys its members on the template, `method_family`, P5-G1;
+  // the hook found is kept when it takes `o`, `@FR-Op-Hook`.)
   fam = el::method_family(e, o);
   kn = el::def(e, fam).name;
-  tts0 = el::def_nr(e, "t_{len(kn)}{kn}_#to_text");
+  tts0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(kn)}{kn}_#to_text"), o, -1);
   tts = if f.radix < 0 { -1 } else if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(kn)}{kn}_to_text") };
   if tts < 0 {
     return false;
@@ -992,10 +1173,14 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
       return false;
     }
     ity: vector<ir::TypeT> = [ir::TyReference { n: o, dep: [] }];
-    if len([for va in ttd.attributes if !va.hidden { 1 }]) == 2 {
+    nvis = len([for va in ttd.attributes if !va.hidden { 1 }]);
+    if nvis >= 2 {
       ity += [ir::TyText { dep: [] }];
     }
-    tts = el_ex_call::instance_for(e, tts, ity);
+    if nvis == 3 {
+      ity += [ir::TyInteger { spec: el_ex_base::wide_spec() }];
+    }
+    tts = el_ex_instance::instance_for(e, tts, ity);
     if tts < 0 {
       return true;
     }
@@ -1017,6 +1202,10 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
         // The user's `spec: text`: the hole's raw spec.
         targs += [ir::NdText { s: f.spec }];
       },
+      TyInteger { spec: _ } => {
+        // `@FR-F-Spec` — the third shape's `width: integer`: the hole's width, `0` for none.
+        targs += [if el_ir::unspan(f.width) is NdNull { ir::NdInt { n: 0 } } else { f.width }];
+      },
       _ => {
         el::refuse(e, "a formatted record whose `to_text` takes a spec");
         return true;
@@ -1030,7 +1219,8 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
     // (`@FR-B-Copy`), and a fresh call result has no borrow to take (P5-D7).
     hpt = (ttd.attributes[0] ?? el::attribute("", ir::TyVoid)).typedef[0] ?? ir::TyVoid;
     hcopies = match el_types::base(hpt) { TyReference { n: hvn } => e.value_structs.contains(hvn), _ => false };
-    if !hcopies && len(el_types::deps(tp)) > 0 {
+    hobj_lit = match el_ir::unspan(val) { NdBlock { block: hbl } => hbl[0].name == "Object", _ => false };
+    if !hcopies && !hobj_lit && len(el_types::deps(tp)) > 0 {
       hpt = el_types::with_deps(hpt, el_types::deps(tp));
     }
     // Named for the hole's site, not by a counter: the first pass mints no subject for a hole
@@ -1065,19 +1255,9 @@ pub fn format_text_as(e: el::El, start: text, w: ir::Node, val: ir::Node, f: Fmt
 // `owns_spec` (`@FR-F-Spec`, `@FR-Op-Mark`): a type whose `operator to_text` takes a `spec: text`
 // owns the `{x:spec}` of its holes — a struct's, an enum's, and a variant held as itself takes
 // its enum's (`display_owner`).  A `to_text(self)` without one reads the built-in grammar.
-fn custom_format(e: el::El, t: ir::TypeT) -> boolean {
-  n = match el_types::base(t) { TyReference { n: rn } => rn, TyEnum { n: en } => en, _ => -1 };
-  if n < 0 {
-    return false;
-  }
-  o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
-  od = el::def(e, o);
-  if od.def_type != el::DT_STRUCT && od.def_type != el::DT_ENUM {
-    return false;
-  }
-  tts0 = el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text");
-  tts = if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(od.name)}{od.name}_to_text") };
-  if tts < 0 || !el::def(e, tts).operator_form {
+pub fn custom_format(e: el::El, t: ir::TypeT) -> boolean {
+  tts = own_render(e, t);
+  if tts < 0 {
     return false;
   }
   for a in el::def(e, tts).attributes {
@@ -1088,12 +1268,32 @@ fn custom_format(e: el::El, t: ir::TypeT) -> boolean {
   false
 }
 
+// `render_override`: a value's own `operator to_text` — a struct's or an enum's, a variant held
+// as itself taking its enum's (`display_owner`) — or -1.
+fn own_render(e: el::El, t: ir::TypeT) -> integer {
+  n = match el_types::base(t) { TyReference { n: rn } => rn, TyEnum { n: en } => en, _ => -1 };
+  if n < 0 {
+    return -1;
+  }
+  o = if el::def(e, n).def_type == el::DT_ENUM_VALUE && el::def(e, n).parent >= 0 { el::def(e, n).parent } else { n };
+  od = el::def(e, o);
+  if od.def_type != el::DT_STRUCT && od.def_type != el::DT_ENUM {
+    return -1;
+  }
+  tts0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text"), o, -1);
+  tts = if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(od.name)}{od.name}_to_text") };
+  if tts < 0 || !el::def(e, tts).operator_form {
+    return -1;
+  }
+  tts
+}
+
 // `owned_spec_text`: the spec of a hole whose type owns it, as written — the characters from
 // its first token up to the `}` that closes the hole, read from the source line (a hole closes
 // on its own line, `@FR-F-Escape`), the character before it the `:` just read.  A float's
 // spelling (`6E2`, `0.00`) is the author's there and no token keeps it.  Where the line cannot
 // be named, the tokens spelled back stand in.
-fn owned_spec_text(e: el::El, from: integer, to: integer) -> text {
+pub fn owned_spec_text(e: el::El, from: integer, to: integer) -> text {
   if from < to && from < len(e.p.line) {
     ln = (e.p.line[from] ?? 0) - 1;
     cl = (e.p.col[from] ?? 0) - 1;
@@ -1129,7 +1329,8 @@ fn owned_spec_text(e: el::El, from: integer, to: integer) -> text {
 
 // `field_shape` with `owned_spec_text` and `spec_is_data`: the spec a type's own `to_text`
 // takes, its field-shaping front — a fill before an alignment, the alignment, a width that does
-// not start with `0` — taken off and applied to the text it answers (`@FR-F-Spec`); the rest
+// not start with `0`, since a leading `0` pads the number (`@FR-F-Spec-Zero`) — taken off and
+// applied to the text it answers (`@FR-F-Spec`); the rest
 // reaches the operator as written.  `:j` is the built-in JSON whatever the type defines
 // (`@FR-F-Mode`), so the built-in grammar reads it.
 fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt? {
@@ -1147,6 +1348,7 @@ fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt
   }
   wd = 0;
   if at < len(cs) && cs[at] != '0' {
+    #decreases len(cs) - at
     while at < len(cs) && cs[at] >= '0' && cs[at] <= '9' {
       wd = wd * 10 + (cs[at] as integer - 48);
       at += 1;
@@ -1162,12 +1364,103 @@ fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt
   }
   if wd > 0 {
     f.width = ir::NdInt { n: wd };
+  } else {
+    // `@FR-F-Spec` — a width is digits or an integer variable in scope (`{t:cols}`), a local or
+    // a capture; any other word is the type's spec.
+    nm = leading_name(rest);
+    if nm != "" && names_integer_variable(e, vars, nm) {
+      f.width = el_ex_name::name_expression(e, vars, nm, "", false).code;
+      rest = rest[size(nm)..];
+    }
   }
   f.spec = rest;
   f
 }
 
+// `Parser::resolve_pending_formats` (`@FR-G-Mono` × `@FR-F-Spec`): the spec a hole on a type
+// variable kept as written, read in the instance at `bound`.  A type that owns its spec reads
+// it as the hand-written twin does — the field-shaping front pads, the rest reaches its
+// `operator to_text`; the DATA form (`:j`, `@FR-F-Mode`) and every other type keep the
+// template's built-in reading, with no spec.
+pub fn instance_spec(e: el::El, pf0: Fmt, bound: ir::TypeT) -> Fmt {
+  pf = pf0;
+  raw = pf.spec;
+  pf.spec = "";
+  if raw != "" && custom_format(e, el_types::base(bound)) {
+    cs: vector<character> = [for c in raw { c }];
+    at = 0;
+    fill = -1;
+    fdir = 2;
+    if len(cs) >= 2 && !(cs[0] >= '0' && cs[0] <= '9') && spec_align(cs[1]) != null {
+      fill = cs[0] as integer;
+      fdir = spec_align(cs[1])!;
+      at = 2;
+    } else if len(cs) >= 1 && spec_align(cs[0]) != null {
+      fdir = spec_align(cs[0])!;
+      at = 1;
+    }
+    wd = 0;
+    if at < len(cs) && cs[at] != '0' {
+      #decreases len(cs) - at
+      while at < len(cs) && cs[at] >= '0' && cs[at] <= '9' {
+        wd = wd * 10 + (cs[at] as integer - 48);
+        at += 1;
+      }
+    }
+    rest = "";
+    for k in at..len(cs) {
+      rest += "{cs[k]}";
+    }
+    rdata = radix_for(if len(rest) > 0 && rest[0] == '#' { rest[1..] } else { rest });
+    if rdata == null || rdata! != -1 {
+      if wd > 0 {
+        pf.width = ir::NdInt { n: wd };
+      } else if el_ir::unspan(pf.width) is NdVar && leading_name(rest) != "" {
+        rest = rest[size(leading_name(rest))..];
+      } else {
+        pf.width = ir::NdInt { n: 0 };
+      }
+      pf.pad = if fill >= 0 { fill } else { 32 };
+      pf.dir = fdir;
+      pf.spec = rest;
+      pf.radix = 10;
+      pf.plus = false;
+      pf.note = false;
+      pf.float = false;
+    }
+  }
+  pf
+}
+
+// `Parser::leading_name`: the name a spec's rest opens with — up to the first character that
+// cannot continue one — or "".
+pub fn leading_name(rest: text) -> text {
+  out = "";
+  for c in rest {
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (out != "" && c >= '0' && c <= '9') {
+      out += "{c}";
+    } else {
+      break;
+    }
+  }
+  out
+}
+
+// `Parser::names_integer_variable`: a local or a capture of an integer type.
+fn names_integer_variable(e: el::El, vars: el_vars::Vars, name: text) -> boolean {
+  v = el_vars::var(vars, name);
+  if v >= 0 {
+    return el_types::base(el_vars::tp(vars, v)) is TyInteger;
+  }
+  for c in e.captures {
+    if c.name == name {
+      return el_types::base(c.tp) is TyInteger;
+    }
+  }
+  false
+}
+
 // An alignment character: `<` left (-1), `^` centre (0), `>` right (1).
-fn spec_align(c: character) -> integer? {
+pub fn spec_align(c: character) -> integer? {
   if c == '<' { -1 } else if c == '^' { 0 } else if c == '>' { 1 } else { null }
 }

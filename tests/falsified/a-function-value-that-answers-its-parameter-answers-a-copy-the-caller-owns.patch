@@ -1,0 +1,116 @@
+diff --git b/src/parser/call_args.rs a/src/parser/call_args.rs
+index 5e8b69fae6..c95bafaf3e 100644
+--- b/src/parser/call_args.rs
++++ a/src/parser/call_args.rs
+@@ -825,7 +825,6 @@ impl Parser {
+         // place the callee knows it is handing back its own store, so the borrow reading is
+         // now the right one for both arms.  See `formal/closures-history.md` D-clo-13, @PLN150.
+         let place_tail = self.tail_is_a_place(def) || self.tail_joins_with_a_place(def);
+-        let copies = self.answers_its_buffer(d_nr);
+         let kept: Vec<u16> = dep
+             .as_attr_indices()
+             .iter()
+@@ -835,9 +834,8 @@ impl Parser {
+                 Some(at) if at.hidden => false,
+                 // The caller's own record — a borrow, but only where the tail READS it.
+                 Some(at) if at.label() == "__closure" => place_tail,
+-                // A visible parameter: the caller maps it through its own argument — unless
+-                // the body is a value body, which answers a copy of it.
+-                Some(_) => !copies,
++                // A visible parameter: the caller maps it through its own argument.
++                Some(_) => true,
+                 // Past the attribute list: the same closure question in a grown spelling.
+                 None => place_tail,
+             })
+@@ -848,24 +846,6 @@ impl Parser {
+         ret.with_deps(&crate::data::Deps::attrs(kept))
+     }
+ 
+-    /// `@PLN239` P4 S7 — does `d_nr` answer, through a function value, a record the caller owns
+-    /// rather than a parameter it borrows?  A value body (`Parser::fn_value_def`) and a lambda
+-    /// answering a record into its return buffer do: `variants::fill_value_bodies` copies each
+-    /// exit that answered a parameter.  The value's type then names no parameter, so the
+-    /// caller owns and releases what it gets.  Where a lambda's exits cannot all be copied the
+-    /// run time still tells a borrowed answer (`State::release_fnref_bufs`), as it does for a
+-    /// call through a parameter declared `fn(P) -> P`, whose type names no parameter either.
+-    pub(super) fn answers_its_buffer(&self, d_nr: u32) -> bool {
+-        let def = self.data.def(d_nr);
+-        if crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some()) {
+-            return false;
+-        }
+-        def.synthetic() == Some("value_body")
+-            || def.name.starts_with("n___lambda")
+-                && def.hidden_return_buffer_attr().is_some()
+-                && matches!(def.returned().base(), Type::Reference(..))
+-    }
+-
+     /// Is this body's tail a PLACE — a slot, or a field / element / capture read out of one?
+     ///
+     /// The question [`published_ret_type`](Self::published_ret_type) asks about the closure:
+diff --git b/src/parser/place_values.rs a/src/parser/place_values.rs
+index d42b58ea08..6f4fc9645b 100644
+--- b/src/parser/place_values.rs
++++ a/src/parser/place_values.rs
+@@ -586,12 +586,7 @@ impl Parser {
+     /// so does every type a program writes; the call through it decides the form from that
+     /// type ([`Self::fnref_slot_return`]), as a call by name does from its signature.
+     pub(crate) fn fn_value_return(&self, d_nr: u32) -> Type {
+-        let ret = self.user_spelling(d_nr, self.data.def(d_nr).returned().clone());
+-        // A value body answers a copy, so the value's type names no parameter it borrows.
+-        if self.answers_its_buffer(d_nr) {
+-            return self.published_ret_type(d_nr, ret);
+-        }
+-        ret
++        self.user_spelling(d_nr, self.data.def(d_nr).returned().clone())
+     }
+ 
+     /// `ret`, `d_nr`'s return, with a tagged slot spelling read back as the `S?` it stands for.
+diff --git b/src/variants.rs a/src/variants.rs
+index 9bbb659ff3..7582b1f490 100644
+--- b/src/variants.rs
++++ a/src/variants.rs
+@@ -968,8 +968,7 @@ fn copy_body(data: &mut Data, v: u32, mask: u64) {
+ /// buffer instead (P4 S5's copy body).  A call through a function value then gets an answer
+ /// its caller owns.  A body whose exits cannot all be copied keeps its origin's body
+ /// unchanged, as the function value called before; `LOFT_VALUE_BODY=report` names each body
+-/// and its answer.  A lambda is copied the same way in its own body.  Runs on the parser's
+-/// final bodies, before any rewrite of the scope pass.
++/// and its answer.  Runs on the parser's final bodies, before any rewrite of the scope pass.
+ pub fn fill_value_bodies(data: &mut Data) {
+     let report = crate::env_once!(std::env::var("LOFT_VALUE_BODY").is_ok_and(|v| v == "report"));
+     for (t, of) in std::mem::take(&mut data.value_bodies) {
+@@ -994,34 +993,6 @@ pub fn fill_value_bodies(data: &mut Data) {
+             );
+         }
+     }
+-    // A lambda is only ever called through a value, so its own body is its value body.
+-    let lambdas: Vec<u32> = (0..data.definitions())
+-        .filter(|&d| {
+-            let def = data.def(d);
+-            matches!(def.def_type, crate::data::DefType::Function)
+-                && !def.variables.done
+-                && def.name.starts_with("n___lambda")
+-                && !crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
+-        })
+-        .collect();
+-    for d in lambdas {
+-        let mask = value_mask(data, d);
+-        if let Ok(mask) = mask {
+-            copy_body(data, d, mask);
+-        }
+-        if report
+-            && !matches!(
+-                mask,
+-                Err("the return names no parameter" | "no return buffer")
+-            )
+-        {
+-            eprintln!(
+-                "value body {}: {}",
+-                data.def(d).name,
+-                mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
+-            );
+-        }
+-    }
+ }
+ 
+ /// The parameters `f`'s return names, as the mask of a copy body that copies every exit

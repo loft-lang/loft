@@ -327,6 +327,7 @@ fn steps(n: integer) -> iterator<integer> {
 }
 fn c15() -> integer {
   t = 0;
+  #ends "steps(3) yields once per c in 0..3: three values"
   for v in steps(3) { t = t * 1000 + v; }
   t
 }
@@ -356,6 +357,7 @@ fn census_records() -> integer {
   if !cr_i { return -1 }
   cr_j = cr_i + 8;
   cr_n = 0;
+  #decreases len(cr_t) - cr_j
   while cr_j < len(cr_t) && cr_t[cr_j] >= '0' && cr_t[cr_j] <= '9' {
     cr_n = cr_n * 10 + (cr_t[cr_j] as integer - '0' as integer);
     cr_j += 1;

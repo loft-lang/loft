@@ -536,7 +536,7 @@ const LIMIT_MARK: &str = "loft limit: ";
 pub fn limit_exceeded(pos: &crate::lexer::Position, message: &str) -> ! {
     if PANIC_HOOK_INSTALLED.load(Ordering::Relaxed) {
         render_at(crate::diagnostics::Level::Error, message, pos);
-        std::process::exit(1);
+        std::process::exit(crate::exit_code::REFUSED);
     }
     panic!("{LIMIT_MARK}{message}")
 }

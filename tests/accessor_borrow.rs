@@ -130,7 +130,14 @@ fn an_accessors_returned_view_names_its_parameter() {
          about the value, and re-typing one must not drop the other\nsignature: {sig}"
     );
 
-    // The other end of the same fact: the caller must not free what it borrowed.
+    // The other end of the same fact: the caller must not free what it borrowed.  `@FR-O-Move`
+    // says how: a return that borrows a parameter is COPIED by the caller into a store of its
+    // own, so the record the caller later frees is that copy, and `b`'s store is released by
+    // `b` alone (`@FR-O-Borrow`).  Which local ends up releasing the copy is not this fact:
+    // the `?`'s default arm is fresh too, so the join is owned on both arms and the bind may
+    // move it into `it` (`@FR-H-Move`) — `OpFreeRef(it)` is then the copy's one release, not
+    // a free of `b`'s record.  Before the fix the empty dep list read as OWNED and the caller
+    // copied nothing.
     let read = text
         .split("fn n_main(")
         .nth(1)
@@ -139,9 +146,25 @@ fn an_accessors_returned_view_names_its_parameter() {
         .next()
         .unwrap_or_default()
         .to_string();
+    let code = text
+        .split("byte-code for ")
+        .find(|s| s.lines().next().unwrap_or_default().ends_with(":n_main()"))
+        .unwrap_or_default();
+    let after_call = code
+        .lines()
+        .skip_while(|l| !l.contains("fn=n_y974_get"))
+        .nth(1)
+        .unwrap_or_default();
     assert!(
-        !read.contains("OpFreeRef(it("),
-        "the caller must not free a borrowed record at scope exit (loft#974)\n{read}"
+        after_call.contains(": Copy"),
+        "the caller must copy the borrowed answer into a store of its own before it binds it \
+         (loft#974, @FR-O-Move) — what it frees at scope exit is then its copy\n\
+         op after the call: {after_call}\n{read}"
+    );
+    assert_eq!(
+        read.matches("OpFreeRef(b(").count(),
+        1,
+        "`b`'s store is released once, by `b` (@FR-O-Borrow)\n{read}"
     );
 }
 

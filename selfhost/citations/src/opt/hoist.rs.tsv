@@ -1,0 +1,22 @@
+uncarried	0
+port	lib/loft_opt/src/opt_hoist.loft
+port	lib/loft_opt/src/opt_inputs.loft
+port	lib/loft_opt/src/opt_push.loft
+port	lib/loft_opt/src/opt_view.loft
+port	selfhost/src/ir_elem_pairs.loft
+port	selfhost/src/ir_hoist.loft
+registered	@FR-R-GuardedChain	The C writer keeps the guarded chain, nested counted loops included (`nested_counted_loops`).	lib/loft_cgen/src/cgen_loop.loft
+registered	@FR-I-Range	The nested loop's end read through its prelude local is kept with the guarded chain (`nested_counted_loops`).	lib/loft_cgen/src/cgen_loop.loft
+registered	@FR-R-InPlace	The in-place set admission is asked by the write question (`in_place_set`), not by the hoist.	lib/loft_opt/src/opt_writes.loft
+registered	@FR-E-Report	The raising element read is told from its nullable twin where the C writer reads a held header (`elem_of`).	lib/loft_cgen/src/cgen_hoist.loft
+registered	@FR-R-Fill	The fill loop is ported on its own (`fill_loop`), its guarded clause and the shortest span with it.	lib/loft_opt/src/opt_fill.loft
+registered	@FR-R-TextBorrow	The discharge clause is ported with the text borrows (`borrowed_discharge_temps`).	lib/loft_opt/src/opt_text_borrow.loft
+registered	@FR-R-BoundedNest	The reduction clause is ported as the loop kernel rewrite; the struct this file declares for it has no user.	selfhost/src/scope_loop_kernel.loft
+registered	@FR-R-SplitTable	The split tables are ported on their own (`split_tables`).	lib/loft_opt/src/opt_split_table.loft
+registered	@FR-R-LazySplit	The split table leaves a `for … in T.split(c)` walk's hidden vector to the lazy split (`split_tables`).	lib/loft_opt/src/opt_split_table.loft
+registered	@FR-R-Wrapper	The split table admits nothing with the wrapper kept a call (`split_tables`).	lib/loft_opt/src/opt_split_table.loft
+registered	@FR-N-Road	The widened leaves of a nullable value-record layout are kept with the value-record facts (`widen_marks`).	lib/loft_opt/src/opt_vr_facts.loft
+registered	@FR-R-Invariant	The invariant chains are kept by the C writer's loop (`invariant_chains`).	lib/loft_cgen/src/cgen_loop.loft
+registered	@FR-O-ViewField	the port owes it: the exit-copies clause of the element pairing (asked with its views); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@FR-R-ValueRecord	the port owes it: the put-ref bind of a view declared null (`view_bind`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@FR-R-ValueLocal	the port owes it: a tuple parameter excluded from the record input roots (`tuple_param_vars`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

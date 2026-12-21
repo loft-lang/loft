@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/opt/lazy_split.rs` with the shape tests of `src/ir_shape.rs` it
+// @I64 — the analyses every backend asks.
+// @PLN91 strand 12 — `lazy_split` with the IR shape tests it
 // reads (`call_named`, `as_var`, `split_call`): `@FR-R-LazySplit`, the `for piece in
 // text.split(c)` loops whose vector is never built.  Every gate is an under-approximation: a
 // declined loop keeps the vector.
@@ -174,7 +175,7 @@ fn lazy_split_block(b: ir::Bundle, d: ir::Definition, bl: ir::Block) -> LazySpli
 // `buffer_serves_one_call`: does the hidden buffer `buf` serve ONE call and nothing else, so
 // that a rewrite which drops that call may leave the buffer unminted?  Its every mention must
 // be accounted for: the one call argument, its frees, its null declaration, and the null test
-// that guards a mint at first use.
+// that guards a mint at first use (`@FR-O-LazyBuffer`).
 pub fn buffer_serves_one_call(b: ir::Bundle, body: ir::Node, buf: integer) -> boolean {
   total = [0];
   call_args = [0];

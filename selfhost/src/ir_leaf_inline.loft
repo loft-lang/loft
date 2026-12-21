@@ -1,18 +1,19 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/leaf_inline.rs` transcribed (`@FR-R-InlineLeaf`, `@FR-R-MaskRange`,
-// `@FR-R-SingleUse`, `@FR-R-ScaleFold`): a call of a SCALAR LEAF is replaced by the leaf's
+// @PLN91 — `@FR-R-InlineLeaf`, `@FR-R-MaskRange`,
+// `@FR-R-SingleUse`, `@FR-R-ScaleFold`: a call of a SCALAR LEAF is replaced by the leaf's
 // body.  A scalar leaf is a function whose parameters, locals and result are integers, floats,
 // singles, booleans or characters (or a tuple of them as its result), whose body is a block of
 // assignments and a result built only from operators, variables and literals.  The APPENDER
 // clause admits a void leaf appending scalars to vector fields of record parameters; the READER
 // clause a scalar leaf reading scalars from `File` parameters.  Inside an inlined body three
-// reductions follow: `(R-MaskRange)` (a mask its operand's range makes redundant, a nullable
-// division of a ranged integer by a finite non-zero literal), `(R-SingleUse)` (the last
-// assignment the result reads once, first, moved into the read) and `(R-ScaleFold)` (`x / c *
+// reductions follow: `@FR-R-MaskRange` (a mask its operand's range makes redundant, a nullable
+// division of a ranged integer by a finite non-zero literal), `@FR-R-SingleUse` (the last
+// assignment the result reads once, first, moved into the read) and `@FR-R-ScaleFold` (`x / c *
 // 2^k` as `x / (c / 2^k)`).  Not in an `open_world` program, nor in one that observes function
 // entries (`loft test`'s coverage, which the passes gate never builds), nor under a profiler.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -110,7 +111,7 @@ fn scalar(t: ir::TypeT) -> boolean {
   t is TyInteger || t is TyFloat || t is TySingle || t is TyBoolean || t is TyCharacter
 }
 
-// port: leaf_inline.rs fn is_scalar_leaf — a function `@FR-R-InlineLeaf` would replace by its
+// A function `@FR-R-InlineLeaf` would replace by its
 // body: scalar parameters and result, and a body it admits.
 pub fn is_scalar_leaf(b: ir::Bundle, d: integer) -> boolean {
   if env_on("LOFT_NO_INLINE_LEAF") || d < 0 || d >= len(b.data.definitions) {
@@ -190,7 +191,8 @@ fn pure(b: ir::Bundle, v: ir::Node, assigned: vector<integer>, nodes: Nodes) -> 
   }
 }
 
-// The reader clause: `OpReadFile(f, OpCreateStack(t), n, tp)` as a statement.
+// The reader clause: `OpReadFile(f, OpCreateStack(t), n, tp)` as a statement: inlined, the read
+// sits in the caller's loop where a held cursor reaches it (`@FR-R-FileHold`).
 fn read(b: ir::Bundle, v: ir::Node, assigned: vector<integer>, nodes: Nodes) -> boolean {
   nodes.n += 1;
   u = scope_fn::unspan(v);
@@ -343,7 +345,8 @@ fn var_by_name(f: ir::Function, name: text) -> integer {
   65535
 }
 
-// port: leaf_inline.rs fn admit — the leaf a call of `d` may be replaced by.
+// The leaf a call of `d` may be replaced by.
+#long "inherited"
 fn admit(b: ir::Bundle, d: integer) -> Leaf {
   def = b.data.definitions[d]!;
   if def.def_type != 1 {
@@ -729,6 +732,7 @@ struct Reduce {
   count: integer
 }
 
+// The range of `v` as `@FR-R-Range` places it, carried statement by statement through the body.
 fn range_of(b: ir::Bundle, r: Reduce, x: Facts, v: ir::Node) -> (boolean, integer, integer) {
   rv = opt_range::empty_ranges(len(x.has));
   for h in x.has {
@@ -741,7 +745,7 @@ fn range_of(b: ir::Bundle, r: Reduce, x: Facts, v: ir::Node) -> (boolean, intege
 
 struct Counts { masks: integer, singles: integer, scales: integer }
 
-// `(R-MaskRange)` over `v` in evaluation order, `x` holding each local's range at this point.
+// `@FR-R-MaskRange` over `v` in evaluation order, `x` holding each local's range at this point.
 fn masks(b: ir::Bundle, r: Reduce, v: ir::Node, x: Facts, k: Counts) -> ir::Node {
   match v {
     NdSet { var, inner } => {
@@ -891,7 +895,7 @@ fn normal(f: float) -> boolean {
   e != 0 && e != 2047
 }
 
-// `(R-SingleUse)` on an inlined body: its last assignment, to a fresh local the result reads
+// `@FR-R-SingleUse` on an inlined body: its last assignment, to a fresh local the result reads
 // once and FIRST, goes into that read.
 fn single_use(bl: ir::Block, fresh: vector<integer>, k: Counts) -> ir::Block {
   n = len(bl.operators);
@@ -979,7 +983,7 @@ fn substitute(v: ir::Node, x: integer, e: ir::Node, s: Sub) -> ir::Node {
   ir_pass_tree::with_children(v, [for c in kids { substitute(c, x, e, s) }])
 }
 
-// `(R-ScaleFold)` over `v`, innermost first.
+// `@FR-R-ScaleFold` over `v`, innermost first.
 fn scales(r: Reduce, v: ir::Node, k: Counts) -> ir::Node {
   kids = scope_fn::children(v);
   v2 = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for c in kids { scales(r, c, k) }]) };
@@ -1124,7 +1128,7 @@ fn calls_a_leaf(n: ir::Node, caller: integer, leaf_of: vector<integer>) -> boole
   false
 }
 
-// port: leaf_inline.rs fn rewrite_program — every admitted leaf call inlined and the bodies
+// Every admitted leaf call inlined and the bodies
 // reduced; answers how many calls were inlined.
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if env_on("LOFT_NO_INLINE_LEAF") || b.open_world || profiled() {

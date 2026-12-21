@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// A page's delivery (src/c/deliver.rs `deliver_page`, src/database/descriptor.rs): on a page
+// A page's delivery (`deliver_page`, with the layout descriptor): on a page
 // (`LOFT_BROWSER`) `deliver` and `expose` hand the value to the page with its layout descriptor
 // as JSON, which the page reads the value through.  The descriptor is the unit's
 // (`loft_dlvd<tp>`, written here at compile time); only its `flat` map is the run's: every keyed
 // collection the value holds is materialised to the element array its walk yields
 // (`loft_dlk<tp>`), and the map names each one's record.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx, c_string);
@@ -16,6 +17,7 @@ use cgen_tables;
 fn closure(b: ir::Bundle, root: integer) -> vector<boolean> {
   seen: vector<boolean> = [for _ in b.types { false }];
   stack = [root];
+  #ends "each type is expanded once (seen): a round pops one entry and pushes only unseen types of b.types"
   while len(stack) > 0 {
     kt = stack[len(stack) - 1]!;
     stack = stack[0..len(stack) - 1];
@@ -201,8 +203,8 @@ fn base_wire(kt: integer) -> text {
 }
 
 // `LayoutDesc::to_json` of type `tp`'s closure, without its closing brace (the run appends the
-// `flat` map): the nodes, the names — a stored reference's target too, outside the closure —
-// and the sizes, each by type number.
+// `flat` map): the nodes, the names — a stored reference's target too, outside the closure
+// (`@FR-L-Ref`: any store) — and the sizes, each by type number.
 fn descriptor_json(b: ir::Bundle, inside: vector<boolean>) -> text {
   named: vector<boolean> = [for i in inside { i }];
   for t in inside {

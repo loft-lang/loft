@@ -1,0 +1,27 @@
+cell	function	rung	answer	report	why
+ctl_hex_to_px	hex_to_px	ok	5.196 3.000	-	the right call: column 3 of row 2
+hex_to_px_col_row_swapped	hex_to_px	5	4.330 4.500	-	`hex_to_px(2, 3)` for column 3 of row 2: row and column the wrong way round answer the centre of another hex
+ctl_px_to_hex	px_to_hex	ok	1 3	-	the right call: the centre of hex (1, 3)
+px_to_hex_x_y_swapped	px_to_hex	5	3 2	-	x and y the wrong way round answer another hex
+hex_round_given_a_world_point	hex_round	5	3 4	-	a world point read as fractional axial coordinates answers a hex two columns and a row from the one it lies in
+px_to_hex_x_overflowed	px_to_hex	4	null null	-	an x that is no number answers null for both, and null is no hex
+ctl_hex_neighbor	hex_neighbor	ok	3 2	-	the right call: south-east of (2, 3)
+hex_neighbor_col_row_swapped	hex_neighbor	5	1 3	-	row and column the wrong way round, read back the same way: the parity is taken from the column and the west neighbour is answered for the south-east one
+hex_neighbor_dir_six	hex_neighbor	5	3 4	-	a direction past 5 answers the north-east neighbour, as direction 5 does
+ctl_hex_distance	hex_distance	ok	6	-	the right call
+hex_distance_col_row_swapped	hex_distance	5	5	-	`hex_distance(0, 0, 1, 5)` for column 5 of row 1: a distance of 5 where the cells are 6 apart
+hex_distance_cols_then_rows	hex_distance	5	4	-	both columns and then both rows, `(q1, q2, r1, r2)`: the distance between two other cells
+ctl_hex_neighbor_dir	hex_neighbor_dir	ok	4	-	the right call: north-west
+hex_neighbor_dir_col_row_swapped	hex_neighbor_dir	5	1	-	row and column the wrong way round in both cells answer south-east where the step goes north-west
+hex_neighbor_dir_not_adjacent	hex_neighbor_dir	4	-1	-	-1 is no direction; documented
+ctl_hex_corner_px	hex_corner_px	ok	0.000 1.000	-	the right call: the top corner
+hex_corner_px_corner_six	hex_corner_px	5	0.866 0.500	-	a corner past 5 answers corner 5
+ctl_hex_canon_edge	hex_canon_edge	ok	1 3 1	-	the right call: the north-west edge is edge 1 of the neighbour (1, 3)
+hex_canon_edge_of_no_direction	hex_canon_edge	4	2 2 -1	-	the -1 `hex_neighbor_dir` answers for no direction is kept as the edge, and -1 is no canonical edge
+hex_canon_edge_dir_seven	hex_canon_edge	4	2 3 4	-	direction 7 answers edge 4 of the north-east neighbour, and a canonical edge is 0, 1 or 2
+ctl_cell_neighbor	cell_neighbor	ok	2 1	-	the right call: north
+cell_neighbor_given_a_hex_direction	cell_neighbor	5	2 1	-	a hex direction 5 (north-east) answers the north cell, as direction 3 does
+ctl_cell_canon_edge	cell_canon_edge	ok	1 2 0	-	the right call: the west edge is the east edge of the cell to the west
+cell_canon_edge_dir_four	cell_canon_edge	5	2 1 1	-	a direction past 3 answers the north edge, as direction 3 does
+ctl_cell_corner_px	cell_corner_px	ok	2.5 2.5	-	the right call: the south-east corner
+cell_corner_px_corner_four	cell_corner_px	5	1.5 2.5	-	a corner past 3 answers the south-west corner, as corner 3 does

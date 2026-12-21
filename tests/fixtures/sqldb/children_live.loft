@@ -374,6 +374,7 @@ fn dump(d: AnyDb, dial: Dialect, t: TableDef) -> text {
   return out;
 }
 
+#long "inherited"
 fn main() {
   path = "{directory()}/.loft/pln23_children.db";
   stale = delete(path);

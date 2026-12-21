@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// after `continue` narrows, a write then a read in the same turn.
+// EXPECT: 6 null
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn main() { for i in 0..1 { v = get(true); if v == null { continue; } a = f(v); v = null; println("{a} {f(v)}"); } }

@@ -201,6 +201,20 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     laps.lap("loop_record");
     // `@FR-R-LiftReuse` — the scalar lifts of different top-level statements share their
     // variables, on both backends.  Last: it renumbers variables the passes above name.
+    // @PLN239 P3 S5 — a lift viewer's let-go ahead of a rebind that frees nothing it displaces
+    // guards nothing; asked of `re_bind` on the closed program, so after every pass above.
+    // @PLN239 P3 S5 — a call rebind hands its local as the return buffer; ahead of the let-go
+    // cut, which reads the `re_bind` answer this changes.
+    crate::timeout::checkpoint_phase("close/rebind_buffer");
+    crate::opt::rebind_buffer::rewrite_program(data);
+    laps.lap("rebind_buffer");
+    crate::timeout::checkpoint_phase("close/viewer_let_go");
+    crate::opt::viewer_let_go::rewrite_program(data);
+    laps.lap("viewer_let_go");
+    // @PLN239 P3 S5 — a witness release where the witness holds nothing on every path.
+    crate::timeout::checkpoint_phase("close/witness_null");
+    crate::opt::witness_null::rewrite_program(data);
+    laps.lap("witness_null");
     crate::timeout::checkpoint_phase("close/lift_reuse");
     crate::opt::lift_reuse::rewrite_program(data);
     laps.lap("lift_reuse");
@@ -301,8 +315,7 @@ pub fn byte_code_from(
         }
         crate::data::checkpoint_def("codegen-bytecode", data, d_nr);
         // loft#665 piece 3 — an internal panic in codegen names the user's function rather
-        // than only a compiler source line (loft#662 reported `codegen.rs:2955`, which told
-        // the reporter nothing about their program).
+        // than only a compiler source line, which tells a reporter nothing about their program.
         let generated = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             state.def_code(d_nr, data, program_store);
         }));
@@ -1243,7 +1256,7 @@ fn encode_const(out: &mut Vec<u8>, a: &crate::data::Attribute, val: &str) -> Res
     match &a.typedef {
         // loft#654's rung, which `variables::size` and `Data::rust_type` already carry and
         // this ladder did not: a declared `size(N)` picks the width, so a `size(4)` alias
-        // (`i32` / `u32` — the `min` bias of every narrow field op since loft#1620) is
+        // (`i32` / `u32` — the `min` bias of every narrow field op) is
         // WRITTEN as four bytes by `variables::size` and would be re-assembled here as
         // eight.  `dump_attribute` carries the matching rung; the three must move together
         // or the disassembly round-trip stops being byte-identical.

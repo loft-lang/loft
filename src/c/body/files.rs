@@ -41,10 +41,11 @@ impl FnWriter<'_> {
         let (tag, val) = self.two("OpDeliver", &[tag, val], ind)?;
         Ok(E::new(
             format!(
-                "loft_deliver(cx, {}, {}, {f}, {}, {tp}, {desc}, {flat})",
+                "loft_deliver(cx, {}, {}, {f}, {}, {tp_c}, {desc}, {flat})",
                 as_int(tag)?,
                 super::c_string(&name),
-                as_ref(val)?
+                as_ref(val)?,
+                tp_c = self.cx.type_number(tp)
             ),
             K::Void,
         ))
@@ -64,7 +65,10 @@ impl FnWriter<'_> {
             .map_err(|_| "a type number out of range".to_string())?;
         let (desc, flat) = self.cx.deliver_page(tp);
         Ok(E::new(
-            format!("loft_expose(cx, {tag}, {val}, {tp}, {desc}, {flat})"),
+            format!(
+                "loft_expose(cx, {tag}, {val}, {tp_c}, {desc}, {flat})",
+                tp_c = self.cx.type_number(tp)
+            ),
             K::Void,
         ))
     }
@@ -292,7 +296,11 @@ impl FnWriter<'_> {
             ),
             _ => {
                 self.cx.ser_type(tp)?;
-                format!("loft_ser{tp}(cx, &loft_b, {}, loft_le);", as_ref(value)?)
+                format!(
+                    "loft_ser{}(cx, &loft_b, {}, loft_le);",
+                    self.cx.table_suffix(tp),
+                    as_ref(value)?
+                )
             }
         };
         self.line(ind, "{");
@@ -410,7 +418,10 @@ impl FnWriter<'_> {
             ),
             _ => {
                 self.cx.ser_type(tp)?;
-                format!("loft_de{tp}(cx, {name}, loft_le, loft_d, (size_t) loft_n);")
+                format!(
+                    "loft_de{}(cx, {name}, loft_le, loft_d, (size_t) loft_n);",
+                    self.cx.table_suffix(tp)
+                )
             }
         };
         self.line(ind, "{");

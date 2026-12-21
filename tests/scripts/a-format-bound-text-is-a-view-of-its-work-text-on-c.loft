@@ -19,6 +19,7 @@ fn per_char(s: text) -> text {
   out = "";
   i = 0;
   n = s.size();
+  #decreases n - i
   while i < n {
     c = s[i] ?? '\0';
     if c == '&' { out += "&amp;"; i += 1; }

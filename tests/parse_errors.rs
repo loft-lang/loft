@@ -563,8 +563,8 @@ fn wrong_assign() {
 
 #[test]
 fn mixed_enums() {
-    code!("enum E1 { V1 }\nenum E2 { V2 }\nfn a(v: E2) -> E2 { v }\nfn test() { a(E1.V1) }")
-        .error("expected E2, got E1 on argument 1 of call to a at mixed_enums:4:15");
+    code!("enum E1 { V1 }\nenum E2 { V2 }\nfn a(v: E2) -> E2 { v }\nfn test() { _ = a(E1.V1) }")
+        .error("expected E2, got E1 on argument 1 of call to a at mixed_enums:4:19");
 }
 
 #[test]
@@ -688,7 +688,7 @@ fn a_method_one_variant_has_says_nothing_until_called_through_the_enum() {
     // harness fails on any diagnostic the fixture does not assert, so the old warning coming
     // back goes red here.
     code!(
-        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { c = Circle { r: 2.0 }; c.area(); }"
+        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { c = Circle { r: 2.0 }; _ = c.area(); }"
     );
 }
 
@@ -699,10 +699,10 @@ fn a_call_through_the_enum_missing_a_variant_is_refused() {
     // `M-Exhaust`'s shape, on both spellings.  It compiled with a warning and answered the
     // return type's empty value at run time.
     code!(
-        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { s: Shape = Circle { r: 1.0 }; s.area(); area(s); }"
+        "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn test() { s: Shape = Circle { r: 1.0 }; _ = s.area(); _ = area(s); }"
     )
-    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:52")
-    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:61");
+    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:56")
+    .error("call of `area` on `Shape` is not exhaustive — missing: Rect; add `fn area(self: …)` for each missing variant, or a fallback `fn area(self: Shape)` that every variant without one reaches at a_call_through_the_enum_missing_a_variant_is_refused:6:69");
 }
 
 #[test]
@@ -717,9 +717,9 @@ fn nullable_receiver_implements_its_variant() {
     // STDLIB source, so a feature gated on `source != STD_SOURCE` is inert inside one
     // (TESTING.md § The `Test` struct).  The dispatcher scan is not one of those.
     code!(
-        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer },\n    Tr { t: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq?) -> integer { if self == null { 0 } else { self.s } }\nfn test() { s: Sh = Ci { r: 1 }; s.ar(); }"
+        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer },\n    Tr { t: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq?) -> integer { if self == null { 0 } else { self.s } }\nfn test() { s: Sh = Ci { r: 1 }; _ = s.ar(); }"
     )
-    .error("call of `ar` on `Sh` is not exhaustive — missing: Tr; add `fn ar(self: …)` for each missing variant, or a fallback `fn ar(self: Sh)` that every variant without one reaches at nullable_receiver_implements_its_variant:8:41");
+    .error("call of `ar` on `Sh` is not exhaustive — missing: Tr; add `fn ar(self: …)` for each missing variant, or a fallback `fn ar(self: Sh)` that every variant without one reaches at nullable_receiver_implements_its_variant:8:45");
 }
 
 #[test]
@@ -801,9 +801,9 @@ fn a_second_method_gets_its_own_missing_variant_refusal() {
     // Measured against e9f45817 (as the warning it was then): FAILS there with *"Found ''
     // Expected 'Warning: no implementation of 'per' for variant 'Sq''"*.
     code!(
-        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq) -> integer { self.s }\nfn per(self: Ci) -> integer { self.r * 2 }\nfn test() { s: Sh = Ci { r: 1 }; s.ar(); s.per(); }"
+        "enum Sh {\n    Ci { r: integer },\n    Sq { s: integer }\n}\nfn ar(self: Ci) -> integer { self.r }\nfn ar(self: Sq) -> integer { self.s }\nfn per(self: Ci) -> integer { self.r * 2 }\nfn test() { s: Sh = Ci { r: 1 }; _ = s.ar(); _ = s.per(); }"
     )
-    .error("call of `per` on `Sh` is not exhaustive — missing: Sq; add `fn per(self: …)` for each missing variant, or a fallback `fn per(self: Sh)` that every variant without one reaches at a_second_method_gets_its_own_missing_variant_refusal:8:50");
+    .error("call of `per` on `Sh` is not exhaustive — missing: Sq; add `fn per(self: …)` for each missing variant, or a fallback `fn per(self: Sh)` that every variant without one reaches at a_second_method_gets_its_own_missing_variant_refusal:8:58");
 }
 
 #[test]
@@ -826,9 +826,9 @@ fn a_dispatch_whose_definitions_return_different_types_is_refused() {
     // `val(En) -> text` read the text through the integer's frame on the interpreter and did not
     // compile on `--native`.
     code!(
-        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(f: Fi) -> integer { f.n }\nfn val(e: En) -> text { \"e{e.n}\" }\nfn test() { e: En = Fi { n: 1 }; val(e); }"
+        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(f: Fi) -> integer { f.n }\nfn val(e: En) -> text { \"e{e.n}\" }\nfn test() { e: En = Fi { n: 1 }; _ = val(e); }"
     )
-    .error("`val(En)` is decided by the runtime variant, but its definitions return different types — val(Fi) -> integer and val(En) -> text; give them one return type, or call with a value held at the variant at a_dispatch_whose_definitions_return_different_types_is_refused:7:41");
+    .error("`val(En)` is decided by the runtime variant, but its definitions return different types — val(Fi) -> integer and val(En) -> text; give them one return type, or call with a value held at the variant at a_dispatch_whose_definitions_return_different_types_is_refused:7:45");
 }
 
 #[test]
@@ -836,9 +836,9 @@ fn a_variant_dispatch_whose_implementations_return_different_types_is_refused() 
     // The same question for @F20's synthesised dispatcher, which chose between `val(self: Fi)
     // -> integer` and `val(self: Cr) -> text` under the first implementation's return type.
     code!(
-        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(self: Fi) -> integer { self.n }\nfn val(self: Cr) -> text { \"c{self.n}\" }\nfn test() { e: En = Fi { n: 1 }; e.val(); }"
+        "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn val(self: Fi) -> integer { self.n }\nfn val(self: Cr) -> text { \"c{self.n}\" }\nfn test() { e: En = Fi { n: 1 }; _ = e.val(); }"
     )
-    .error("call of `val` on `En` is decided by the runtime variant, but its implementations return different types — val(Fi) -> integer and val(Cr) -> text; give them one return type, or call it on a value held at the variant at a_variant_dispatch_whose_implementations_return_different_types_is_refused:7:42");
+    .error("call of `val` on `En` is decided by the runtime variant, but its implementations return different types — val(Fi) -> integer and val(Cr) -> text; give them one return type, or call it on a value held at the variant at a_variant_dispatch_whose_implementations_return_different_types_is_refused:7:46");
 }
 
 #[test]
@@ -846,7 +846,7 @@ fn static_overloads_may_return_different_types() {
     // The control: a static call reaches ONE definition, so overloads of a name that disagree on
     // their return type are not the dispatch question and compile without a report.
     code!(
-        "fn width(a: integer) -> integer { a }\nfn width(a: text) -> text { a }\nfn test() { width(3); width(\"x\"); }"
+        "fn width(a: integer) -> integer { a }\nfn width(a: text) -> text { a }\nfn test() { _ = width(3); _ = width(\"x\"); }"
     );
 }
 
@@ -856,9 +856,9 @@ fn index_on_a_programs_iterator_is_refused() {
     // without one.  The loop's `#index` companion exists for every loop, so reading it compiled
     // to an unset slot and the code generator panicked (*"Incorrect var x#index"*).
     code!(
-        "struct Ct { at: integer }\noperator next(self: Ct) -> integer? { if self.at > 2 { return null; } self.at += 1; self.at }\nfn test() { c = Ct { at: 0 }; for x in c { assert(x#index > 0, \"i\"); } }"
+        "struct Ct { at: integer }\noperator next(self: Ct) -> integer? { if self.at > 2 { return null; } self.at += 1; self.at }\nfn test() { c = Ct { at: 0 }; #bound 3 for x in c { assert(x#index > 0, \"i\"); } }"
     )
-    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_programs_iterator_is_refused:3:60");
+    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_programs_iterator_is_refused:3:69");
 }
 
 #[test]
@@ -866,9 +866,9 @@ fn index_on_a_generator_is_refused() {
     // The same question for a generator, whose loop panicked the code generator the same way —
     // COROUTINE.md claimed `#index` worked there.
     code!(
-        "fn gen() -> iterator<integer> { for i in 0..2 { yield i; } }\nfn test() { for x in gen() { assert(x#index > 0, \"i\"); } }"
+        "fn gen() -> iterator<integer> { for i in 0..2 { yield i; } }\nfn test() { #bound 2 for x in gen() { assert(x#index > 0, \"i\"); } }"
     )
-    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_generator_is_refused:2:46");
+    .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at index_on_a_generator_is_refused:2:55");
 }
 
 #[test]
@@ -913,7 +913,7 @@ fn direct_call_to_stub() {
         "enum Shape { Circle { r: float }, Rect { w: float, h: float } }
 fn area(self: Circle) -> float { self.r * self.r }
 fn area(self: Rect) -> float { }
-fn test() { r = Rect { w: 3.0, h: 4.0 }; r.area(); }"
+fn test() { r = Rect { w: 3.0, h: 4.0 }; _ = r.area(); }"
     )
     .warning(
         "empty body on `area` implicitly returns the default `float` at direct_call_to_stub:3:23",
@@ -1274,7 +1274,7 @@ fn missing_return_not_null() {
         "fn classify(n: integer) -> text not null {
     if n > 0 { return \"pos\" };
 }
-fn test() { classify(1); }"
+fn test() { _ = classify(1); }"
     )
     .advice(
         "`not null` is deprecated and has no effect — a type is non-null by default now at missing_return_not_null:1:43",
@@ -1722,9 +1722,25 @@ fn closure_record_multi_capture() {
 fn generator_remove_rejected() {
     code!(
         "fn gen() -> iterator<integer> { yield 1; yield 2; }
-         fn test() { for n in gen() { n#remove; } }"
+         fn test() { #bound 2 for n in gen() { n#remove; } }"
     )
-    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:48");
+    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:57");
+}
+
+/// `@FR-L-CapOwn` — a yielded lambda takes a copy of a heap value it captures, and that copy
+/// READS the generator's local: no "Variable v is never read".  The yield copy cleared the
+/// capture mark that silences the lint and counted no read of its own, so the one variable
+/// the lambdas depend on was reported unread, and deleting it as advised breaks the program.
+/// `code!` asserts the exact diagnostics: any warning fails this test.
+#[test]
+fn a_yielded_lambdas_capture_is_read() {
+    code!(
+        "fn gen() -> iterator<fn() -> integer> {
+           v = [1, 2];
+           for i in 0..2 { yield fn() -> integer { v[i]! }; }
+         }
+         fn test() { t = 0; #ends \"two\" for f in gen() { t += f(); } assert(t == 3, \"sum\"); }"
+    );
 }
 
 // ── Fix #91 — Circular init detection ────────────────────────────────────────
@@ -1771,8 +1787,8 @@ fn a_non_loop_variable_in_break_says_so() {
 /// is the plain form. A cell that only ever saw `for` would not have found that.
 #[test]
 fn a_non_loop_variable_in_continue_says_so() {
-    code!("fn test() { k = 0; while k < 3 { k#continue } }").error(
-        "`k` is not a loop variable — `k#continue` names the loop to continue by the variable that loop binds, and no enclosing loop binds `k`; write a plain `continue` at a_non_loop_variable_in_continue_says_so:1:46",
+    code!("fn test() { k = 0; #ends \"k < 3 stops holding\" while k < 3 { k#continue } }").error(
+        "`k` is not a loop variable — `k#continue` names the loop to continue by the variable that loop binds, and no enclosing loop binds `k`; write a plain `continue` at a_non_loop_variable_in_continue_says_so:1:74",
     );
 }
 
@@ -1973,9 +1989,9 @@ fn satisfaction_check_fails_missing_method() {
     code!(
         "struct Thing { x: integer }
          fn pick_first<T: Ordered>(a: T, _b: T) -> T { a }
-         fn test() { pick_first(Thing{x:1}, Thing{x:2}) }"
+         fn test() { _ = pick_first(Thing{x:1}, Thing{x:2}) }"
     )
-    .error("'Thing' does not satisfy interface 'Ordered': missing `operator compare(self: Thing, other: Thing) -> Ordering` at satisfaction_check_fails_missing_method:3:57");
+    .error("'Thing' does not satisfy interface 'Ordered': missing `operator compare(self: Thing, other: Thing) -> Ordering` at satisfaction_check_fails_missing_method:3:61");
 }
 
 /// @PLN125 A2a: an implementor whose method returns a DIFFERENT named type than
@@ -1997,11 +2013,11 @@ fn satisfaction_check_fails_on_a_different_return_type() {
          struct Conn { k: integer }
          fn sel(self: Conn) -> ConnRows { ConnRows { pad: \"p\", n: self.k } }
          fn go<D: Db>(d: D) -> integer { r = d.sel(); r.n }
-         fn test() { go(Conn{k:1}) }"
+         fn test() { _ = go(Conn{k:1}) }"
     )
     .error(
         "'Conn' does not satisfy interface 'Db': 'sel' returns 'ConnRows' but the \
-         interface declares 'Rows' at satisfaction_check_fails_on_a_different_return_type:7:36",
+         interface declares 'Rows' at satisfaction_check_fails_on_a_different_return_type:7:40",
     );
 }
 
@@ -2037,11 +2053,11 @@ fn associated_type_companion_must_satisfy_its_bound() {
          struct S1 { t: text }
          fn open(self: S1) -> Bad { Bad { z: len(self.t) } }
          fn use_it<S: Source>(s: S) -> integer { r = s.open(); r.width() }
-         fn test() { use_it(S1{t:\"x\"}) }"
+         fn test() { _ = use_it(S1{t:\"x\"}) }"
     )
     .error(
         "'S1' binds 'Source.Rows' to 'Bad', which does not satisfy the declared bound \
-         'Cursor': missing width at associated_type_companion_must_satisfy_its_bound:8:40",
+         'Cursor': missing width at associated_type_companion_must_satisfy_its_bound:8:44",
     );
 }
 
@@ -2067,11 +2083,11 @@ fn associated_type_companion_must_be_one_type() {
          fn open(self: S2) -> RowsA { RowsA { a: len(self.t) } }
          fn feed(self: S2, r: RowsB) -> integer { r.b + len(self.t) }
          fn use_it<S: Source>(s: S) -> integer { r = s.open(); r.width() }
-         fn test() { use_it(S2{t:\"x\"}) }"
+         fn test() { _ = use_it(S2{t:\"x\"}) }"
     )
     .error(
         "'S2' does not agree with itself about 'Source.Rows': 'open' and 'feed' name \
-         different types for it at associated_type_companion_must_be_one_type:13:40",
+         different types for it at associated_type_companion_must_be_one_type:13:44",
     );
 }
 
@@ -2495,6 +2511,19 @@ fn p85c_named_fn_inside_fn_emits_diagnostic() {
     );
 }
 
+/// @C63 — an `operator` is a method of its type and is defined at file scope as a `fn` is; one
+/// inside a body is refused by name rather than as a syntax error (`Expect token ;`).
+#[test]
+fn c63_operator_inside_fn_emits_diagnostic() {
+    code!(
+        "struct T { x: integer }\nfn test() {\n  operator plus(self: T, o: T) -> T { o }\n  x = 5;\n}"
+    )
+    .error(
+        "'operator' definitions must be at file scope, not inside a function or block \
+         at c63_operator_inside_fn_emits_diagnostic:3:3",
+    );
+}
+
 #[test]
 fn c61_nested_same_name_loop_rejected() {
     // C61: nested `for i { for i { } }` silently aliases the outer
@@ -2652,14 +2681,17 @@ fn l1_missing_semicolon_in_body_single_diagnostic() {
 // expectation would only pin the layout it was written for.
 #[test]
 fn a_diagnostic_names_its_own_line_whatever_follows_it() {
+    // A compound write (`+=`): the const refusal reports where the statement's source was
+    // consumed, the position these four pin; `=` on a parameter is refused at its name
+    // (`@FR-F-ParamNoAssign`).
     // Terminated on its own line — the `;` kept the cursor on line 2 by luck, which
     // is why this cell always passed and the two below did not exist.  It read 2:10 while
     // the per-route checks ran after the `;` had been consumed; asked before the routes,
     // the guard sees the same consumed source as the two unterminated layouts below.
-    code!("fn f(a: const integer) {\n  a = 42;\n}\nfn test() { f(1); }")
+    code!("fn f(a: const integer) {\n  a += 42;\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_whatever_follows_it:2:9",
+             at a_diagnostic_names_its_own_line_whatever_follows_it:2:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_whatever_follows_it:1:25",
@@ -2672,10 +2704,10 @@ fn a_diagnostic_names_its_own_line_under_a_shebang() {
     // fix every diagnostic in a bare script named the line above the one the editor shows
     // (@PLN179 finding 007 — measured on the seeder port: a bad format width on line 30
     // reported at 29).
-    code!("#!/usr/bin/env loft\nfn f(a: const integer) {\n  a = 42;\n}\nfn test() { f(1); }")
+    code!("#!/usr/bin/env loft\nfn f(a: const integer) {\n  a += 42;\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_under_a_shebang:3:9",
+             at a_diagnostic_names_its_own_line_under_a_shebang:3:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_under_a_shebang:2:25",
@@ -2684,10 +2716,10 @@ fn a_diagnostic_names_its_own_line_under_a_shebang() {
 
 #[test]
 fn a_diagnostic_names_its_own_line_with_no_terminator() {
-    code!("fn f(a: const integer) {\n  a = 42\n}\nfn test() { f(1); }")
+    code!("fn f(a: const integer) {\n  a += 42\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_with_no_terminator:2:9",
+             at a_diagnostic_names_its_own_line_with_no_terminator:2:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_with_no_terminator:1:25",
@@ -2698,10 +2730,10 @@ fn a_diagnostic_names_its_own_line_with_no_terminator() {
 fn a_diagnostic_names_its_own_line_across_blank_lines() {
     // The distance is unbounded: whatever the parser must skip to find the next token
     // is how far the caret used to drift.
-    code!("fn f(a: const integer) {\n  a = 42\n\n\n}\nfn test() { f(1); }")
+    code!("fn f(a: const integer) {\n  a += 42\n\n\n}\nfn test() { f(1); }")
         .error(
             "Cannot modify const parameter 'a'; remove 'const' or use a local copy \
-             at a_diagnostic_names_its_own_line_across_blank_lines:2:9",
+             at a_diagnostic_names_its_own_line_across_blank_lines:2:10",
         )
         .warning(
             "Parameter a is never read at a_diagnostic_names_its_own_line_across_blank_lines:1:25",
@@ -2757,7 +2789,7 @@ fn a_generator_tail_value_names_the_tail() {
 fn gtail() -> iterator<integer> {
   gsrc(1)
 }
-fn test() { for v in gtail() { assert(v == 1, \"\"); } }"
+fn test() { #ends \"gtail() runs out\" for v in gtail() { assert(v == 1, \"\"); } }"
     )
     .error(
         "a generator's body produces values only through `yield`, so this tail value is \
@@ -3283,7 +3315,7 @@ fn keyed_partial_key_removal_through_a_nullable_collection_is_error() {
 // a slice-only match with no such arm must be a static error, not a silent typed-null.
 #[test]
 fn vector_match_not_exhaustive() {
-    code!("fn f(v: vector<integer>) -> integer { match v { [a] => a, [a, b] => a + b } }\nfn test() { f([1]); }")
+    code!("fn f(v: vector<integer>) -> integer { match v { [a] => a, [a, b] => a + b } }\nfn test() { _ = f([1]); }")
         .error("match on vector is not exhaustive — a slice pattern can fail (a length no arm matches); add a '_ =>' or a bare-binding final arm, or arms that together cover every length (`[]` and `[x, ..rest]`) at vector_match_not_exhaustive:1:78");
 }
 
@@ -3644,52 +3676,36 @@ fn b_ref_reshape_removal_moving_linked_element_is_followed() {
     .result(Value::Int(99));
 }
 
-/// B-Ref-Reshape (c) — the removal is in the CALLEE, through a `&` parameter: loft#779's own
-/// repro, and @PLN130 probe 26, carried as a known-FAIL through the whole plan.  It was the
-/// cell with no diagnostic of any kind.
+/// `@FR-B-Ref-Reshape` (c) — the removal is in the CALLEE, through a `&` parameter (loft#779's
+/// repro): the element handed beside its container follows it, so the write lands.
 #[test]
-fn b_ref_reshape_callee_removal_under_amp_param_is_error() {
+fn b_ref_reshape_callee_removal_under_amp_param_follows_the_element() {
     code!(
         "struct Box { n: integer } \
          fn shift(target: &Box, all: &vector<Box>) { all.remove(0); target.n = 99; } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           shift(v[2], v); print(\"{v[1].n}\\n\"); }"
+         fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
+           shift(v[2], v); v[1].n * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_callee_removal_under_amp_param_is_error:1:1",
-    )
+    .result(Value::Int(992))
     .advice(
         "`&` on parameter `target` only slows it down here — a `&`-reference is \
          double-indirect on every access, and field mutation already propagates to \
-         the caller without it at b_ref_reshape_callee_removal_under_amp_param_is_error:1:70",
+         the caller without it at b_ref_reshape_callee_removal_under_amp_param_follows_the_element:1:70",
     );
 }
 
-/// B-Ref-Reshape (d) — the same call with the `&` DROPPED from the view parameter.
-///
-/// Refused too, and that is measured rather than assumed: a plain struct parameter aliases the
-/// caller's element exactly as a `&` one does, so this loses the same write.  loft's own
-/// `warn_redundant_amp` advice tells authors the `&` here is pointless — if only the `&`
-/// spelling were refused, taking that advice would trade a compile error for a silent lost
-/// write.  (Probe 40 cell X9 is the measurement: `fn w(t: Box) { t.n = 99 }` called as
-/// `w(v[2])` writes 99 into the caller's `v`.)
+/// `@FR-B-Ref-Reshape` (d) — the same call with the `&` DROPPED from the view parameter.  A
+/// plain struct parameter aliases the caller's element exactly as a `&` one does, so it follows
+/// the element as the `&` one does: taking `warn_redundant_amp`'s advice changes no answer.
 #[test]
-fn b_ref_reshape_callee_removal_under_plain_param_is_error() {
+fn b_ref_reshape_callee_removal_under_plain_param_follows_the_element() {
     code!(
         "struct Box { n: integer } \
          fn shift(target: Box, all: &vector<Box>) { all.remove(0); target.n = 99; } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           shift(v[2], v); print(\"{v[1].n}\\n\"); }"
+         fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
+           shift(v[2], v); v[1].n * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_callee_removal_under_plain_param_is_error:1:1",
-    );
+    .result(Value::Int(992));
 }
 
 /// B-Ref-Reshape (e) — the removal is TWO calls down.
@@ -4310,42 +4326,31 @@ fn b_ref_reshape_callee_local_removal_still_compiles() {
     .result(Value::Int(154));
 }
 
-/// loft#1554 — the CALL-SITE half of `(B-Ref-Reshape)` reads the callee's DISTURBANCE
-/// (@PLN164 C3's fact), not only a removal through a bare `&vector` parameter.  The rule names
-/// four events and exempts no parameter spelling: *"A plain PARAMETER is NOT exempt"*.  Each
-/// cell below compiled and read or wrote the element that moved, on both backends, with nothing
-/// said.  (1) a PLAIN vector container.
+/// `@FR-B-Ref-Reshape` — the CALL-SITE half reads the callee's DISTURBANCE, whatever the
+/// parameter's spelling (loft#1554 (1), a PLAIN vector container): the element follows across
+/// the removal.
 #[test]
-fn b_ref_reshape_call_site_removal_through_a_plain_vector_is_error() {
+fn b_ref_reshape_call_site_removal_through_a_plain_vector_follows_the_element() {
     code!(
         "struct Box { n: integer } \
          fn shift(target: Box, all: vector<Box>) { all.remove(0); target.n = 99; } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           shift(v[2], v); print(\"{v[1].n}\\n\"); }"
+         fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
+           shift(v[2], v); v[1].n * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_removal_through_a_plain_vector_is_error:1:1",
-    );
+    .result(Value::Int(992));
 }
 
-/// loft#1554 (2) — the container is a FIELD of a struct parameter.
+/// `@FR-B-Ref-Reshape` — the container is a FIELD of a struct parameter (loft#1554 (2)): the
+/// element follows across the removal.
 #[test]
-fn b_ref_reshape_call_site_removal_from_a_field_is_error() {
+fn b_ref_reshape_call_site_removal_from_a_field_follows_the_element() {
     code!(
         "struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } \
          fn shift(target: Box, bag: Bag) { bag.items.remove(0); target.n = 99; } \
-         fn test() { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; \
-           shift(b.items[2], b); print(\"{b.items[1].n}\\n\"); }"
+         fn test() -> integer { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; \
+           shift(b.items[2], b); b.items[1].n * 10 + len(b.items) }"
     )
-    .error(
-        "cannot pass both `b` and a reference into it to `shift` — `shift` removes from `bag`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_removal_from_a_field_is_error:1:1",
-    );
+    .result(Value::Int(992));
 }
 
 /// `@FR-B-Ref-Reshape` (@C193) — a GROWTH of a container that is a FIELD of a struct parameter:
@@ -4377,23 +4382,18 @@ fn b_ref_reshape_call_site_growth_two_frames_down_follows_the_element() {
     .result(Value::Int(993));
 }
 
-/// loft#1554 (5) — the CALL CONTEXT: inside a format string the element argument stays a
-/// NULLABLE read (`OpGetVectorNullable`), the second spelling of the projection.  Refused as a
-/// statement and as a binding before, this one printed the moved element's stale bytes.
+/// `@FR-B-Ref-Reshape` — the CALL CONTEXT: inside a format string the element argument stays
+/// a NULLABLE read (`OpGetVectorNullable`), the second spelling of the projection (loft#1554
+/// (5)).  The element follows across the removal, so the callee reads the record it was handed.
 #[test]
-fn b_ref_reshape_call_site_inside_a_format_string_is_error() {
+fn b_ref_reshape_call_site_inside_a_format_string_follows_the_element() {
     code!(
         "struct Box { n: integer } \
          fn shift(target: Box, all: &vector<Box>) -> integer { all.remove(0); target.n } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           print(\"{shift(v[2], v)}\\n\"); }"
+         fn test() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
+           r = \"{shift(v[2], v)}\"; (r as integer ?? 0) * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_inside_a_format_string_is_error:1:1",
-    );
+    .result(Value::Int(332));
 }
 
 /// loft#1554 (6) — a `?`-DISCHARGED element argument is the same projection: its present arm
@@ -4431,39 +4431,32 @@ fn b_ref_reshape_call_site_element_bound_earlier_from_a_field_runs() {
     );
 }
 
-/// loft#1554 (8) — the FIELD itself handed in as the container, beside an element of it.
+/// `@FR-B-Ref-Reshape` — the FIELD itself handed in as the container, beside an element of it
+/// (loft#1554 (8)): the element follows across the callee's removal, so the write lands on
+/// the record that moved to index 1.
 #[test]
-fn b_ref_reshape_call_site_field_passed_as_the_container_is_error() {
+fn b_ref_reshape_call_site_field_passed_as_the_container_follows_the_element() {
     code!(
         "struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } \
          fn shift(target: Box, all: vector<Box>) { all.remove(0); target.n = 99; } \
-         fn test() { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; \
-           shift(b.items[2], b.items); print(\"{b.items[1].n}\\n\"); }"
+         fn test() -> integer { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; \
+           shift(b.items[2], b.items); b.items[1].n * 10 + len(b.items) }"
     )
-    .error(
-        "cannot pass both `b` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_field_passed_as_the_container_is_error:1:1",
-    );
+    .result(Value::Int(992));
 }
 
-/// loft#1554 (9) — a reference INTO an element (a struct field of it) is a place inside the
-/// container as much as the element is.
+/// `@FR-B-Ref-Reshape` — a reference INTO an element (a struct field of it) is a place inside
+/// the container as much as the element is (loft#1554 (9)): it follows the element across the
+/// removal.
 #[test]
-fn b_ref_reshape_call_site_reference_into_an_element_is_error() {
+fn b_ref_reshape_call_site_reference_into_an_element_follows_the_element() {
     code!(
         "struct In { k: integer } struct Out { inner: In, n: integer } \
          fn shift(target: In, all: vector<Out>) { all.remove(0); target.k = 99; } \
-         fn test() { v = [Out { inner: In { k: 1 }, n: 11 }, Out { inner: In { k: 2 }, n: 22 }]; \
-           shift(v[1].inner, v); print(\"{v[0].inner.k}\\n\"); }"
+         fn test() -> integer { v = [Out { inner: In { k: 1 }, n: 11 }, Out { inner: In { k: 2 }, n: 22 }]; \
+           shift(v[1].inner, v); v[0].inner.k * 10 + len(v) }"
     )
-    .error(
-        "cannot pass both `v` and a reference into it to `shift` — `shift` removes from `all`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_reference_into_an_element_is_error:1:1",
-    );
+    .result(Value::Int(991));
 }
 
 /// loft#1554 (10) — a STRUCT-ENUM element aliases its record exactly as a struct does.
@@ -5136,8 +5129,8 @@ fn binary_minus_under_numeric_is_refused_not_bound_to_the_unary_op() {
 
 /// A closure may not replace the whole value of a captured heap PARAMETER (loft#1281).
 ///
-/// `(F-ParamRebind)` makes that rebind local to the callee and the capture has no route back
-/// to the parameter's SLOT, so before the refusal the write went to the store the closure
+/// A parameter is never the target of `=` (`(F-ParamNoAssign)`), and the capture has no route
+/// back to the parameter's SLOT, so before the refusal the write went to the store the closure
 /// record's DbRef copy names — which `(F-ParamHeap)` makes the CALLER's. `fn f(p:
 /// vector<integer>) { g = fn() { p = [7,7]; }; g(); }` left the caller's `[1,2]` as `[7,7]`
 /// on both backends with nothing reported.
@@ -6110,6 +6103,118 @@ fn an_unknown_loop_attribute_is_named_as_written() {
         .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #after, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
 }
 
+/// `@FR-F-Mark`, @C199 — a deviation marker carries its reason: one above a routine with no
+/// text is refused, naming the form to write.
+#[test]
+fn a_deviation_marker_without_its_reason_is_refused() {
+    code!("#long\nfn f() -> integer { 1 }\nfn test() { assert(f() == 1, \"f\"); }")
+        .error("`#long` says why it is one routine, as a text after it: `#long \"<why it is one routine>\"` at a_deviation_marker_without_its_reason_is_refused:1:1");
+}
+
+/// `@FR-F-Mark`, @C199 — a marker changes no answer: a marked routine and a marked loop run as
+/// unmarked ones.
+#[test]
+fn a_deviation_marker_changes_no_answer() {
+    code!(
+        "#recursive \"n falls\"\nfn d(n: integer) -> integer { if n <= 0 { 0 } else { d(n - 1) + 1 } }\nfn test() {\n  n = 0;\n  s = 1;\n  #ends \"n reaches 3\"\n  while n < 3 { n += s; }\n  assert(d(n) == 3, \"d\");\n}"
+    );
+}
+
+/// @PLN244 step 1 — the coding standard's census (`LOFT_CS_CENSUS`, `src/cs_census.rs`) names
+/// one site of each kind it counts, and a marked routine or loop (@C199) as `marked`.
+/// Every later step's warning is sized by this census, so a kind it stops seeing would
+/// under-size that step without a sound.  Two parameters on one line are two sites.
+#[test]
+fn the_coding_standard_census_names_each_kind() {
+    let long_body = "  s += 1;\n".repeat(100);
+    let src = format!(
+        "struct Box {{ items: vector<integer>, f: fn(integer) -> integer }}
+struct Walk {{ n: integer }}
+operator next(self: Walk) -> integer? {{ if self.n >= 3 {{ null }} else {{ self.n += 1; self.n }} }}
+fn even(n: integer) -> boolean {{ if n == 0 {{ true }} else {{ odd(n - 1) }} }}
+fn odd(n: integer) -> boolean {{ if n == 0 {{ false }} else {{ even(n - 1) }} }}
+#recursive \"n falls\"
+fn down(n: integer) -> integer {{ if n <= 0 {{ 0 }} else {{ down(n - 1) + 1 }} }}
+fn apply(g: fn(integer) -> integer, h: fn(integer) -> integer, x: integer) -> integer {{ h(g(x)) }}
+fn total(b: Box) -> integer {{ s = 0; for x in b.items {{ s += x; }} s }}
+fn grow(b: Box) {{ b.items += [1]; }}
+fn answer() -> integer {{ 42 }}
+fn gen(n: integer) -> iterator<integer> {{ for i in 0..n {{ yield i; }} }}
+fn long() -> integer {{
+  s = 0;
+{long_body}  s
+}}
+fn main() {{
+  b = Box {{ items: [1, 2], f: fn(x: integer) -> integer {{ x + 1 }} }};
+  grow(b);
+  answer();
+  n = 0; s = 1;
+  #ends \"n reaches 3\"
+  while n < 3 {{ n += s; }}
+  while true {{ n += 1; if n > 5 {{ break; }} }}
+  for i in 0.. {{ if i > 2 {{ break; }} }}
+  for w in Walk {{ n: 0 }} {{ n += w; }}
+  for g in gen(3) {{ n += g; }}
+  for i in 0..3 {{ n += i; }}
+  println(\"{{even(4)}} {{down(3)}} {{apply(b.f, b.f, 1)}} {{total(b)}} {{n}} {{long()}} {{count(b)}}\");
+}}
+fn count(b: Box?) -> integer {{ if b == null {{ 0 }} else {{ len(b!.items) }} }}
+enum Hue {{ Red, Green, Blue }}
+fn closed(k: integer) -> integer {{ s = 0; for i in 0..=k {{ s += i; }} for h in Red..Blue {{ s += 1; }} s }}
+"
+    );
+    let dir = std::env::temp_dir().join("loft_cs_census");
+    loft::file_access::create_dir_all(&dir).expect("probe dir");
+    let path = dir.join("kinds.loft");
+    std::io::Write::write_all(
+        &mut loft::file_access::create(&path).expect("create probe"),
+        src.as_bytes(),
+    )
+    .expect("write probe");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--check")
+        .arg(&path)
+        .env("LOFT_CS_CENSUS", "1")
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("spawn loft");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let sites: Vec<(&str, u32, &str, &str)> = err
+        .lines()
+        .filter_map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            let line = c.get(2)?.rsplit(':').next()?.parse().ok()?;
+            (c[0] == "cs").then(|| (c[1], line, c[3], *c.get(4).unwrap_or(&"")))
+        })
+        .collect();
+    let want: &[(&str, u32, &str, &str)] = &[
+        ("recursive", 4, "even", ""),
+        ("recursive", 5, "odd", ""),
+        ("recursive", 7, "down", "marked"),
+        ("calls-fn-value", 8, "apply", ""),
+        ("fn-param", 8, "apply", "g: fn(integer) -> integer"),
+        ("fn-param", 8, "apply", "h: fn(integer) -> integer"),
+        ("fn-field", 1, "Box", "f: fn(integer) -> integer"),
+        ("no-const", 9, "total", "b: Box"),
+        ("no-const", 131, "count", "b: Box?"),
+        ("long", 13, "long", "104 lines"),
+        ("dropped", 120, "main", "answer -> integer"),
+        ("while", 123, "main", "marked"),
+        ("while-true", 124, "main", ""),
+        ("for-open-range", 125, "main", ""),
+        ("for-iterator", 126, "main", ""),
+        ("for-generator", 127, "main", ""),
+    ];
+    for w in want {
+        assert!(sites.contains(w), "missing {w:?} in:\n{err}");
+    }
+    assert_eq!(
+        sites.len(),
+        want.len(),
+        "an extra site (a closed range on line 128 or 133, an enum range, `grow`'s write, a stdlib routine):\n{err}"
+    );
+}
+
 /// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of
 /// its name is refused naming the form, once, with nothing after it about the call's value.
 #[test]
@@ -6133,7 +6238,7 @@ fn operator_plus_of_the_wrong_shape() {
 #[test]
 fn operator_times_on_a_built_in_type() {
     code!("operator times(self: integer, k: text) -> integer { self + len(k) }\nfn test() { }")
-        .error("`operator times` defines `*` for a type of its own package, and `integer` is not one; a built-in type already has its arithmetic at operator_times_on_a_built_in_type:1:52");
+        .error("`operator times` defines `*` for a type of its own package, and `integer` is not one; a built-in type already has its arithmetic; a built-in `self` takes a definition only where the other operand is a struct or enum of this package at operator_times_on_a_built_in_type:1:52");
 }
 
 #[test]
@@ -6355,8 +6460,9 @@ fn f(n: N2312) -> integer {
 }
 fn h(n: N2312) -> integer { 5 }"
     )
-    .error("Expect token ; at a_match_statement_ending_in_a_value_below_needs_its_semicolon:5:43")
-    .warning("Parameter n is never read at a_match_statement_ending_in_a_value_below_needs_its_semicolon:10:28");
+    // `@FR-F-Order`: `h`'s signature is read before any body, so pass 1 meets the value arm and
+    // stops the build there, as it does with `h` declared above — no pass 2, no lints after it.
+    .error("Expect token ; at a_match_statement_ending_in_a_value_below_needs_its_semicolon:5:43");
 }
 
 // loft#2703 — `@FR-F-ParamRef` / `@FR-G-Mono`: a generic `&T` parameter still refuses a
@@ -6434,10 +6540,10 @@ fn interface_satisfaction_distinguishes_amp_self_from_plain_self() {
 fn show_r(self: &float) -> text { self = 0.0; \"{self}\" }
 fn read_it<T: Reader>(x: T) -> text { x.show_r() }"
     )
-    .expr("read_it(1.5)")
+    .expr("_ = read_it(1.5)")
     .error(
         "'float' does not satisfy interface 'Reader': 'show_r' takes '&float' where the interface \
-         declares 'float' at interface_satisfaction_distinguishes_amp_self_from_plain_self:6:17",
+         declares 'float' at interface_satisfaction_distinguishes_amp_self_from_plain_self:6:21",
     );
 
     code!(

@@ -2,11 +2,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — `src/c/show.rs`: a value of a store rendered as text, the `{v}` of a
+// @PLN91 strand 12 U-1 — a value of a store rendered as text in C, the `{v}` of a
 // record or a vector.  The unit writes one `loft_show{tp}` per type a program renders, with the
 // type's field and variant names in it; the runtime's `loft_show_*` helpers are the parts every
 // type shares.  `show_type` registers a type and every type its rendering reaches while a body
 // is written; `show_code` writes them with the unit's tables.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);
@@ -40,13 +41,13 @@ pub fn show_type(x: Cx, tp: integer) {
     PtEnumValue { value: _, fields } => show_fields(x, fields),
     PtVector { content } => show_type(x, content),
     PtChildRec { content } => { if child_is_value(x.b, content) { show_type(x, content); } },
-    PtSorted { content, keys: _ } => { cgen_tables::keys_name(x, tp); show_type(x, content); },
-    PtHash { content, fields: _ } => { cgen_tables::keys_name(x, tp); show_type(x, content); },
-    PtIndex { content, keys: _ } => { cgen_tables::keys_name(x, tp); show_type(x, content); },
-    PtOrdered { content, keys: _ } => { cgen_tables::keys_name(x, tp); show_type(x, content); },
-    PtArray { content } => { cgen_tables::keys_name(x, tp); show_type(x, content); },
-    PtRadix { content, fields: _ } => { cgen_tables::keys_name(x, tp); show_type(x, content); },
-    PtTrie { content, key: _ } => { cgen_tables::keys_name(x, tp); show_type(x, content); },
+    PtSorted { content, keys: _ } => { _ = cgen_tables::keys_name(x, tp); show_type(x, content); },
+    PtHash { content, fields: _ } => { _ = cgen_tables::keys_name(x, tp); show_type(x, content); },
+    PtIndex { content, keys: _ } => { _ = cgen_tables::keys_name(x, tp); show_type(x, content); },
+    PtOrdered { content, keys: _ } => { _ = cgen_tables::keys_name(x, tp); show_type(x, content); },
+    PtArray { content } => { _ = cgen_tables::keys_name(x, tp); show_type(x, content); },
+    PtRadix { content, fields: _ } => { _ = cgen_tables::keys_name(x, tp); show_type(x, content); },
+    PtTrie { content, key: _ } => { _ = cgen_tables::keys_name(x, tp); show_type(x, content); },
     _ => {},
   }
 }
@@ -259,6 +260,8 @@ fn override_fn_for(overrides: vector<opt_names::RenderOverride>, tp: integer) ->
   -1
 }
 
+// `@C177`, `@FR-F-Mode` — DISPLAY renders a type with its own `operator to_text` by it, at every
+// depth; DATA (`fmt & 2`, `:j`) never does.
 fn display_override_call(x: Cx, overrides: vector<opt_names::RenderOverride>, tp: integer) -> text {
   o = override_fn_for(overrides, tp);
   if o < 0 {
@@ -273,7 +276,8 @@ fn display_override_call(x: Cx, overrides: vector<opt_names::RenderOverride>, tp
         TyEnum { n: _, is_ref, dep: _ } => !is_ref,
         _ => false,
       };
-      args += [if visible == 0 && plain_enum { "*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)" } else if visible == 0 { "r" } else { "loft_lit(cx, \"\", 0)" }];
+      // `@FR-F-Spec` — a nested value hands the empty spec and width 0.
+      args += [if visible == 0 && plain_enum { "*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)" } else if visible == 0 { "r" } else if visible == 1 { "loft_lit(cx, \"\", 0)" } else { "INT64_C(0)" }];
       visible += 1;
     } else {
       work_buf = match a.typedef[0]! {
@@ -306,7 +310,7 @@ fn display_override_proto(x: Cx, overrides: vector<opt_names::RenderOverride>, t
         TyEnum { n: _, is_ref, dep: _ } => !is_ref,
         _ => false,
       };
-      params += [if visible == 0 && plain_enum { "uint8_t" } else if visible == 0 { "loft_ref" } else { "loft_str" }];
+      params += [if visible == 0 && plain_enum { "uint8_t" } else if visible == 0 { "loft_ref" } else if visible == 1 { "loft_str" } else { "int64_t" }];
       visible += 1;
     }
   }

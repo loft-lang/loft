@@ -18,7 +18,7 @@
 //! the variable are moves; any other existing value placed is a copy the rule refuses.
 //!
 //! **The liveness answer** (@FR-H-Move) — is the copied value used after the copy? — feeds
-//! `(H-Elide)` rather than deciding validity, and the census prints it beside the verdict so it
+//! `@FR-H-Elide` rather than deciding validity, and the census prints it beside the verdict so it
 //! stays tested.  The
 //! pass is per path: both arms of every `if`, a `loop` to its fixed point, `break` and `continue` to
 //! their targets, and a `return` that ends the path.  A use is a read of a variable that holds the
@@ -753,7 +753,7 @@ fn leaves(data: &Data, ops: &Ops, src: &Value) -> Vec<Leaf> {
 /// (`OpGetField({#Object … w }, …)`, `O { h: H { … } }.h`): the literal's block delivers its
 /// record into `w`, which owns it and releases it — cascade included — so the member is a member
 /// of that container, and a copy of it a second structure the cascade still releases
-/// (`(H-Copy-Refuse)`, loft#2751).  `None` for anything else: `projection_root` answers every
+/// (`@FR-H-Copy-Refuse`, loft#2751).  `None` for anything else: `projection_root` answers every
 /// projection whose base is a place, and a block that is not a literal names no container.
 fn literal_member_root(leaf: &Value, data: &Data) -> Option<u16> {
     let Value::Call(d, args) = leaf.unspan() else {
@@ -855,6 +855,16 @@ impl Pass<'_> {
             self.found = after.map_or(AtSite::Dead, AtSite::Live);
         }
         if self.is_scaffold(node) {
+            // A scaffold reads nothing, so the liveness at a site inside it is the liveness
+            // after it.  Left unvisited, such a site (a guarded release in an exit sequence)
+            // read as unreached, which a caller takes as "read": the C writer then took a
+            // deferred copy there that nothing released.  `LOFT_NO_SCAFFOLD_SITE=1` leaves it
+            // unreached.
+            if !crate::env_once!(std::env::var_os("LOFT_NO_SCAFFOLD_SITE").is_some())
+                && node.any_node(&mut |n| std::ptr::eq(n, self.target))
+            {
+                self.found = after.map_or(AtSite::Dead, AtSite::Live);
+            }
             return after;
         }
         match node {
@@ -1051,21 +1061,16 @@ pub fn copy_observed(data: &Data, t: &Type) -> bool {
     data.type_owns_droppable_anywhere(t) || copy_reach(data, t).leases
 }
 
-/// A type's own `OpCopy` hook, or `u32::MAX` — resolved the way [`Data::drop_hook_nr`] resolves
-/// `OpDrop`: through the type's own source first, so a library's private hook is found for its
-/// own type.
+/// A type's own `OpCopy` hook, or `u32::MAX` — resolved as [`Data::drop_hook_nr`] resolves
+/// `OpDrop`, by [`Data::type_hook`]: the type's own source first, so a library's private hook
+/// is found for its own type, and never a hook of another type that has the same name.
 #[must_use]
 pub fn copy_hook_nr(data: &Data, type_def: u32) -> u32 {
     if type_def == u32::MAX || type_def as usize >= data.definitions() as usize {
         return u32::MAX;
     }
-    let def = data.def(type_def);
-    let key = Data::mangle_method(def.name(), Data::COPY_KEY);
-    let nr = data.source_nr(def.source, &key);
-    if nr != u32::MAX {
-        return nr;
-    }
-    data.def_nr(&key)
+    let key = Data::mangle_method(data.def(type_def).name(), Data::COPY_KEY);
+    data.type_hook(type_def, &key)
 }
 
 /// What a copy of a value of type `t` meets inside it, at any depth.

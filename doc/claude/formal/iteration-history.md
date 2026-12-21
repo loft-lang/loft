@@ -7,7 +7,8 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **0** — D-iter-25 opened and closed 2026-12-04 (loft#2752, below).  D-iter-20, D-iter-21,
+OPEN: **0** — D-iter-26 opened and closed 2026-12-16 (below).  D-iter-25 opened and closed
+2026-12-04 (loft#2752, below).  D-iter-20, D-iter-21,
 D-iter-22, D-iter-23 and D-iter-24 opened 2026-12-01 with the
 rules under *Writes while a walk runs* and closed 2026-12-01 / 2026-12-02 (below, with their issues).  Before
 them the count was 0, and that zero was new, not the one this line used to carry. That one was
@@ -28,6 +29,26 @@ replaced it.  D-iter-9 and D-iter-10 opened and closed 2026-09-28 (loft#1710, be
 snapshot walk of a keyed kind yielded a record removed ahead of it, and accepted an append.
 D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE element whole.
 
+
+> **D-iter-26 — OPENED AND CLOSED (2026-12-16). A walk over a parameter lost its collection when
+> the callee replaced it through another parameter.**  `(I-Replace)`: the route never matters.
+> **Effect.**  Measured on main @ eb6c43efab, both backends: `f(h.r.items, h)`, where `f` walks
+> its first parameter and writes `h.r = …` in the walk, answered `null` for 60; `f(v[1], v)`
+> walking `e.items` and writing `v[1] = …` answered 10; links to `hs[i]` and `hs[j]` with
+> `i == j` answered `null`.  Nothing said so.  **Where.**  The isolation pass compares a write with
+> a walk's source by place, and inside the callee the two are different parameters; only the
+> caller sees that one argument lies inside the other.  **Fix.**  A call handing the walked
+> collection beside a place holding it, where the callee replaces that place while the walk runs,
+> is refused at the call (`Parser::report_walk_replace_cross_args`, `src/parser/walk_replace_args.rs`),
+> as a cursor handed beside its holder already was (D-iter-20); the rule text says so.  A
+> callee's hazard is carried to a caller handing both its own parameters on, and the caller's
+> locals resolve through links only — a plain bind is a copy (`@FR-B-Copy`).  A survey of the
+> consumers, the libraries and the self-hosted compiler found no call of the refused shape
+> (@PLN236 P3, D21).  Guards: the section
+> `a-collection-a-callee-walks-beside-the-place-it-replaces-is-refused` of
+> `loft-suite/rules/binding/B-Ref-Reshape/a-link-across-a-vectors-growth-or-removal-is-refused.loft`,
+> and the calls handed apart in
+> `loft-suite/rules/iteration/I-Replace/a-call-handing-a-collection-apart-from-the-place-its-callee-replaces-runs.loft`.
 
 > **D-iter-25 — OPENED AND CLOSED (2026-12-04, loft#2752). A snapshot walk refused `x#remove` and
 > an append the rules define.**  `(I-Remove)` gives `x#remove` a meaning in a walk over each keyed

@@ -2,10 +2,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `src/scopes/scan_set.rs` `scan_set` transcribed: one assignment, in Rust's order of decisions —
+// `scan_set`: one assignment, in Rust's order of decisions —
 // transition frees, ownership tracking (`owned_refs`), construction and view backings, call and
 // literal buffer pairings, dep strips, lift viewers, per-path hand-off flags, and displaced drops.
-// Unhandled binding shapes call `scope_scan::refuse` by name.
+// Unhandled binding shapes call `scope_scan::refuse` by name.  Part of the scope and
+// dependency/lifetime tracker (@I60); the transition free's residual for a self-reading borrow
+// is LIFETIME.md § Ownership-transition free.
 
 use ir;
 use scope_inline_returns;
@@ -14,6 +16,7 @@ use ir_pass_tree;
 use own;
 use binds;
 use scope_fn;
+use scope_alias_partition;
 use scope_scan;
 use scope_args;
 use scope_branches;
@@ -30,9 +33,10 @@ use opt_vr_leaves;
 use opt_lease;
 use ir_fill_loop;
 
-// port: scan_set.rs fn scan_set
-pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::Node, f: ir::Function) -> ir::Node {
-  // Did THIS bind start a new binding of a name whose earlier one has ended (`(B-Scope)`)?
+#long "inherited"
+pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir::Node, f: ir::Function) -> ir::Node {
+  value = value_in;
+  // Did THIS bind start a new binding of a name whose earlier one has ended (`@FR-B-Scope`)?
   // Read by the written-out join below (loft#2687).
   split_here = false;
   sc = scope_scan::get(s.var_scope, ov);
@@ -52,6 +56,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     }
   }
   v = scope_scan::mapped(s, ov);
+  // `v`'s own FIRST bind, though a dependent's bind registered it already (`dep_reserved`).
+  reserved_first = scope_fn::has(s.dep_reserved, v);
+  if reserved_first {
+    s.dep_reserved = [for x in s.dep_reserved if x != v { x }];
+  }
   if v != ov {
     if scope_scan::get(s.split_from, v) < 0 {
       scope_scan::put(s.split_from, v, ov);
@@ -86,6 +95,16 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       rebuilt_value = true;
     }
   }
+  // A handle view given a member's handle on one path and a frame of its own on another
+  // (`handle_views`): each path sets the flag to what it delivers (`tag_handle_leaves`).
+  hv_flag = scope_scan::get(s.handed_off, v);
+  if scope_fn::has(s.handle_views, v) && hv_flag >= 0 {
+    hk = scope_handles::handle_rhs_kinds(b, value);
+    if hk[0]! && hk[1]! {
+      value = scope_handles::tag_handle_leaves(b, value, hv_flag);
+      rebuilt_value = true;
+    }
+  }
   // A scope copy of a witnessed local is the same binding under a new id: it keeps the witness
   // and the never-free mark.
   if v != ov {
@@ -113,16 +132,23 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   }
   // `@FR-O-Complete` / `@FR-B-Copy` — a REASSIGNMENT of a heap local from a value branch is
   // written out per arm (`sink_set_into_arms`).  So is the FIRST bind of a local whose type owns
-  // a droppable (`formal/heap.md` (H-Move)), unless an arm's source outlives the loop the bind
-  // runs in (`arm_source_outlives_loop`).
-  writes_out = (scope_scan::in_scope(s, v)
+  // a droppable (`formal/heap.md` (`@FR-H-Move`)), unless an arm's source outlives the loop the bind
+  // runs in (`arm_source_outlives_loop`): that places one name on every iteration, which
+  // `@FR-H-Spent` refuses, and the lift's keep-with-the-source releases once until it does.
+  // A binding a dependent's bind registered ahead of its own (`dep_reserved`: a `??` on `t.next`
+  // reserves `t` from its temp's head null-init) is at its FIRST bind, not a reassignment: written
+  // out, each projection arm bound a view where `@FR-B-Copy` owes a copy.
+  // `LOFT_NO_RESERVED_FIRST_LIFT=1` writes it out again.
+  rebind = scope_scan::in_scope(s, v)
+      && !(reserved_first && env_variable("LOFT_NO_RESERVED_FIRST_LIFT") == null);
+  writes_out = (rebind
       || (scope_fn::has(s.multi_assigned, ov) && every_arm_tail_is_var(value))
       || (opt_vr_leaves::owns_droppable(b, t) && !scope_args::arm_source_outlives_loop(s, value, f)))
     && scope_args::is_value_branch(value)
     && !(t is TyRefVar)
     && scope_fn::is_record(t);
   // A join that starts a NEW binding of an ended name (`split_here`) is not recorded: the
-  // rewrite turns it into the author's per-arm spelling, where `(B-Scope)` makes each arm's bind
+  // rewrite turns it into the author's per-arm spelling, where `@FR-B-Scope` makes each arm's bind
   // a local of that arm (loft#2687).  Left in its value form, the rescan splits it at the
   // statement, as this scan does.  `LOFT_NO_SPLIT_JOIN_STATEMENT_SCOPE=1` records it.
   new_binding = split_here && env_variable("LOFT_NO_SPLIT_JOIN_STATEMENT_SCOPE") == null;
@@ -150,7 +176,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(ov, src));
       scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(v, src));
       if stopped == src {
-        scope_handoff::mint_handoff_flag(s, f, src);
+        _ = scope_handoff::mint_handoff_flag(s, f, src);
         if var_copy_owns(b, f, v, src) {
           scope_fn::make_independent(f, v, src);
         }
@@ -176,7 +202,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     s.built_depth -= 1;
     return out;
   }
-  // #316 — capture BEFORE put_scope below: an ownership-transition free only applies to a
+  // loft#316 — capture BEFORE put_scope below: an ownership-transition free only applies to a
   // REassignment.
   was_in_scope = scope_scan::in_scope(s, v);
   // Read before the retirement below clears it: a generator handle moved into a container
@@ -195,7 +221,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     scope_scan::set_remove(s.drop_transferred, v);
   }
   // A redundant re-init `Set(v, Null)` for an already-in-scope var is elided, except on a keyed
-  // collection where `Set(s, Null)` on a rebind clears the collection in place.
+  // collection where `Set(s, Null)` on a rebind clears the collection in place (@P302).
   if was_in_scope && value_null && !scope_fn::is_keyed(t) {
     return ir::NdInsert { items: [] };
   }
@@ -226,7 +252,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     }
   }
   // loft#1126 / @FR-O-Latest — `v = f(…, v, …)` with `v` at `f`'s hidden buffer position, where
-  // `f` mints a store of its own without an `entry_witness`.
+  // `f` mints a store of its own without an `entry_witness` (`@FR-O-Buffer`: under one, the
+  // rebind's own free is the one home).  `owned_refs` is the `@FR-O-Oracle` answer memoised per
+  // path and per loop depth; the free emitted here keeps the interpreter in step with
+  // `--native`'s entry-buffer witness (`@FR-O-NoDiverge`).
   bare_record = match t { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
   if was_in_scope && bare_record && scope_fn::proxy_says_owned(f, v)
     && scope_scan::get(s.owned_refs, v) == len(s.loops)
@@ -235,7 +264,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     transition_free = scope_drops::free_ref(s, v);
   }
   // loft#1601, @FR-G-Hold — a keyed collection rebound releases the generator frames its records
-  // hold through its type's walk (`keyed_frames_name`), not transcribed.
+  // hold through its type's walk (`keyed_frames_name`), not transcribed.  The records run no
+  // hook (`@FR-H-Drop-Not`).
   if transition_free == null && was_in_scope && scope_drops::keyed_holds_generator(b, t) && !scope_fn::names_var(value, v) && !scope_fn::names_var(value, ov) {
     self_only = true;
     for d in scope_fn::deps(f, v) {
@@ -261,7 +291,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     hv = scope_scan::get(s.handed_off, v);
     transition_free = if hv >= 0 { ir::NdIf { cond: ir::NdVar { n: hv }, t: ir::NdNull, f: gfree } } else { gfree };
   }
-  // A `??` hoist that OWNS its subject is re-bound on every pass of a loop.
+  // A `??` hoist that OWNS its subject is re-bound on every pass of a loop, and the store it
+  // displaces is released here, in the IR, so both backends hold it alike (`@FR-O-NoDiverge`).
   // `@FR-O-Buffer`, loft#2673 — not where the hoist was promoted onto the return buffer: the
   // rebind's own free, guarded by the entry witness, is the one home for the displaced store.
   // `LOFT_NO_NCC_ENTRY_GUARD=1` takes the plain free again.
@@ -308,21 +339,39 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       transition_free = scope_drops::free_ref(s, v);
     }
   }
-  // Track the LATEST assignment's ownership for this var.
+  // Track the LATEST assignment's ownership for this var, through `base()`: a nullable record
+  // local holds the same record behind a nullability marker (`@FR-L-Null`).
   if scope_fn::is_record(t) {
-    if copy_flagged_on_target(s, b, f, v, value) || var_bind_copies(b, f, v, value) || ref_rhs_owned(s, b, value) {
+    // loft#2698, `@FR-O-Witness`, `@FR-O-Owner` — a `??` every store of which a compiler temp
+    // holds is a view of that temp, which releases it; one whose temps the bind TOOK
+    // (`@FR-H-Move`) is not.  `LOFT_NO_TEMP_HELD_VIEW=1` records it as owned again.
+    held_subject = scope_witness::coalesce_subject_temp(value, f);
+    temp_held = env_variable("LOFT_NO_TEMP_HELD_VIEW") == null
+      && held_subject >= 0 && !scope_fn::is_join_moved(f, held_subject)
+      && scope_witness::held_by_compiler_temp(b, value, f);
+    if copy_flagged_on_target(s, b, f, v, value) || var_bind_copies(b, f, v, value) || (ref_rhs_owned(s, b, value) && !temp_held) {
       scope_scan::put(s.owned_refs, v, len(s.loops));
     } else {
       scope_scan::unput(s.owned_refs, v);
     }
   }
   handoff_disarm: vector<ir::Node> = [];
-  // A handle view's flag (`handle_views`) is empty.
+  // Where the hand-off IS taken and the binding's type carries a hook, the work-ref stops naming
+  // the store, so the binding is its one claimant (loft#1513).
+  // A handle view's flag says what it holds NOW (`@FR-O-Latest`): a view of a member's handle,
+  // or a frame of its own.
+  if scope_fn::has(s.handle_views, v) && scope_scan::get(s.handed_off, v) >= 0 {
+    dk = scope_handles::handle_rhs_kinds(b, value);
+    if dk[0]! != dk[1]! {
+      handoff_disarm += [scope_fn::v_set(scope_scan::get(s.handed_off, v), ir::NdBoolean { b: dk[0]! })];
+    }
+  }
   w = scope_backings::delivered_work_ref(b, value, f);
   if w >= 0 && w != v && !scope_fn::proxy_says_owned(f, v) {
     scope_scan::vlist_set(s.construction_backing, v, [w]);
   } else if w >= 0 && w != v {
-    // …and where the construction READS the binding, the reuse gives up.
+    // …and where the construction READS the binding, the reuse gives up: the right-hand side
+    // reads the record before the re-init clears it (`@FR-E-Asgn`).
     if scope_drops::drop_hook(s, b, f, v) != null || scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov) {
       handoff_disarm += [scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
     }
@@ -425,10 +474,12 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       scope_scan::tmap_drop(s.tuple_call_mint, v);
     }
   }
-  // remember the scope of the variable
+  // remember the scope of the variable, and reserve each dep's own deps too: a borrower must
+  // not outlive its source, and the source's source is a source too (`@FR-O-Borrow`).
   depend: vector<integer> = [];
   pending = scope_fn::deps(f, v);
   seen: vector<integer> = [];
+  #ends "each variable is expanded once: seen holds it, and only variables below count(f) push their deps"
   while len(pending) > 0 {
     d = pending[len(pending) - 1]!;
     pending = pending[0..len(pending) - 1];
@@ -442,6 +493,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     // loft#1135 — a loop variable reserves its own slot, in its own scope.
     if !scope_scan::in_scope(s, d) && !scope_fn::was_loop_var(f, d) {
       depend += [d];
+      s.dep_reserved += [d];
       scope_scan::put_scope(s, d);
       s.var_order += [d];
       pending += scope_fn::deps(f, d);
@@ -464,8 +516,13 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     }
   }
   unspanned = scope_fn::unspan(value);
+  // A `&` parameter is peeled for the record-KIND question and its `&`-ness carried apart, for
+  // the dep strips and the witness pairing want opposite answers for it (loft#759).  Asked bare,
+  // not through `base()`: a nullable callee's delivery is copied only where this frame frees it
+  // (loft#1337's selector), so the strips that make `v` an owner stay off it.
   publishes_through_ref = t is TyRefVar;
   record_target = binds::first_bind_shape(t);
+  #ends "record_target unwraps one TyRefVar layer each round; a type is a finite tree"
   while record_target is TyRefVar {
     match record_target {
       TyRefVar { inner } => { record_target = scope_fn::base(inner); },
@@ -474,8 +531,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   }
   record_shaped = match record_target { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
   vector_shaped = record_target is TyVector;
-  // Arms of a value branch (or a diverging `??` block) that end in buffer-delivering calls:
-  // each arm's buffer is `v`'s witness.
+  // Arms of a value branch that end in buffer-delivering calls: each arm's buffer is `v`'s
+  // witness (@PLN157 § V-af, `@FR-O-Buffer` per path under `@FR-O-Complete`).  The block a
+  // diverging `??` lowers to delivers its call's answer the same way (loft#2219).
   branch = unspanned is NdIf;
   arm_calls: vector<ir::Node> = [];
   if record_shaped && !publishes_through_ref {
@@ -516,15 +574,24 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   }
   // loft#1643 — a NULLABLE record local whose one real bind follows its null on every pass.
   nullable_first_adopt = !record_shaped && !publishes_through_ref && t is TyOptional && scope_fn::is_record(t) && scope_fn::has(s.null_led_first, ov);
+  // Both call spellings: this decision and codegen's copy-or-adopt name the same callees
+  // (loft#1245).
   if (record_shaped || vector_shaped || nullable_first_adopt) && (unspanned is NdCall || unspanned is NdCallRef) {
     fn_nr = binds::callee_of(b, scope_scan::defs(s, b), unspanned);
+    // A loft-defined callee, a `t_` method or generic monomorph among them (@PLN85
+    // generic-tuple-return-fix.md); the predicate lives in one place, so this decision and
+    // codegen's copy-or-adopt name the same callees (loft#810).
     if fn_nr != null && binds::is_loft_defined(b.data.definitions[fn_nr!]!) {
       callee = b.data.definitions[fn_nr!]!;
       adopts_fresh_store = binds::return_adopts_fresh_store(callee);
       scope_scan::oracle_guard(s, unspanned);
+      // A local bound from a callee that returns its own promoted local takes the pairing a
+      // fresh-adopting callee's result takes (@PLN164 B1, `@FR-O-Move`).
       adopts_minted = binds::adopts_minted_at_bind(b, s.own_ops, f, v, unspanned);
       // `v` holds an OWNED store (this adopts-fresh call) a later borrow or join reassignment
-      // displaces: its deps are stripped so it owns it everywhere.
+      // displaces: its deps are stripped so it owns it everywhere.  The `@FR-O-Override` veto
+      // is read alone, not `proxy_says_owned`: the strip asks whether a dep list is left, which
+      // is work to do, not an ownership answer (@PLN155 phase 1).
       if record_shaped && !publishes_through_ref && scope_fn::has(s.displaced_owned, ov) && len(scope_fn::deps(f, v)) > 0 && !scope_fn::is_skip_free(f, v) {
         for d in scope_fn::deps(f, v) {
           scope_fn::make_independent(f, v, d);
@@ -532,6 +599,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       }
       if record_shaped && !adopts_fresh_store && !publishes_through_ref && !callee.returned_ref {
         ve_base = view_elision_bind(s, b, f, v, unspanned);
+        // The copy is unobservable, so the dep stays and the local takes the collection join's
+        // route, released by identity against the argument (@PLN157 § V-g).
         if ve_base >= 0 {
           f.variables[v].view_elided = true;
           ro_orig = scope_fn::rebind_orig(f, ve_base);
@@ -580,11 +649,17 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   // @PLN130 F2 — the materialise copy of a view live across a disturbance of its container.
   collection_copy_tmp = -1;
   collection_copy_elem = 0;
+  keyed_copy_tmp = -1;
+  keyed_copy_tp = -1;
+  // (`keyed_payload_view`: also a payload binding the parser marked never-free,
+  // `Function::is_overwritten_view` — `_mv_*` / `__ncc_*` with `skip_free`.)
+  kv_label = scope_fn::fn_label(f, v);
+  keyed_view = scope_fn::is_keyed(t) && !f.variables[v]!.amp_link && (len(scope_fn::deps(f, v)) > 0 || (f.variables[v]!.skip_free && (kv_label.starts_with("_mv_") || kv_label.starts_with("__ncc_"))));
   is_loop_view = match unspanned {
     NdVar { n: src } => own::is_loop_step_view(f, src),
     _ => false
   };
-  if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector) && scope_scan::get(s.views_to_materialise, v) >= 0 {
+  if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector || keyed_view) && scope_scan::get(s.views_to_materialise, v) >= 0 {
     // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root, no
     // variable; the walk names the anchor that stands for the constant store as its container.
     mat_c = if is_loop_view || scope_fn::is_const_view(f, scope_scan::get(s.views_to_materialise, v)) {
@@ -593,21 +668,32 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       binds::projection_container_var(b, unspanned)
     };
     if mat_c != null && mat_c! >= 0 {
+      // Every dep names the container or what the container itself views (`@FR-P-Cap-View`);
+      // a loop variable may hold a parser dep on the loop's temp instead (`@FR-I-Item`).
       c_deps = scope_fn::deps(f, mat_c!);
       all_c = true;
       if !is_loop_view {
         for d in scope_fn::deps(f, v) {
-          if d != mat_c! && !scope_fn::has(c_deps, d) {
+          if d != mat_c! && !scope_fn::has(c_deps, d) && (env_variable("LOFT_NO_OTHER_BIND_DEP") != null || scope_fn::reads_var(unspanned, d)) {
             all_c = false;
           }
         }
       }
       if all_c {
+        scope_scan::vp_census_view(s, f, v);
         for d in scope_fn::deps(f, v) {
           scope_fn::make_independent(f, v, d);
         }
         if binds::owner_witness(f, v) == null || (scope_fn::is_captured(f, v) && !scope_args::is_value_branch(unspanned)) {
           f.variables[v].skip_free = false;
+        }
+        if keyed_view {
+          ktp0 = keyed_store_type_of(b, t, unspanned);
+          if ktp0 >= 0 {
+            keyed_copy_tmp = scope_scan::materialise_buffer(s, f, scope_fn::without_deps(t), v);
+            f.variables[v].skip_free = true;
+            keyed_copy_tp = ktp0;
+          }
         }
         match scope_fn::base(t) {
           TyVector { inner } => if scope_args::has_vector_wrapper(b, inner) {
@@ -633,24 +719,20 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     },
     _ => {}
   }
-  // A value BLOCK that ends in a local record hands the binding that local as an arm would.
-  local_tail = match unspanned {
-    NdBlock { block } => {
-      k = len(block[0].operators);
-      k > 0 && scope_fn::unspan(block[0].operators[k - 1]!) is NdVar && own::heap_def_nr(block[0].result[0] ?? ir::TyVoid) != null
-    },
-    _ => false
-  };
   s.first_set = if was_in_scope { scope_fn::NONE } else { v };
   // `@FR-O-Complete` — each path of a value branch gets a binding of its own, the temps living
   // where the BINDING lives.
-  // (A write place is the record the write lands in, `@FR-E-Asgn-Compound`: never lifted.)
-  if !scope_fn::is_place_temp(f, v) && (scope_args::is_value_branch(value) || local_tail) && scope_args::arm_tails_need_binding(s, b, value, v, f) {
+  if scope_args::lifts_arm_tails(s, b, value, v, f) {
     home = scope_scan::get(s.var_scope, v);
     if home < 0 {
       home = s.scope;
     }
-    value = scope_args::lift_join_arm_tails(s, b, value, home, v, f);
+    lifted = scope_args::lift_join_arm_tails(s, b, value, home, v, f);
+    // (`report_materialised_view` is owed where a lift was taken over a view the walk copies.)
+    if len(s.vp_views) > 0 && scope_scan::get(s.views_to_materialise, v) >= 0 && "{lifted}" != "{value}" {
+      scope_scan::vp_census_view(s, f, v);
+    }
+    value = lifted;
     unspanned = scope_fn::unspan(value);
     rebuilt_value = true;
   }
@@ -670,6 +752,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   built_before = captures_built_in_value(s, value);
   if len(built_before) > 0 && all_witnessed(s, built_before) {
     k = 0;
+    #decreases len(built_before) - k
     while k < len(built_before) {
       s.prefix_released += [built_before[k]!];
       k += 2;
@@ -677,6 +760,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   }
   outer_hoists = s.value_hoists;
   s.value_hoists = [];
+  // A compound write's `_place` temp reads and writes through its place (`@FR-E-Asgn-Compound`):
+  // the element call it binds addresses the live vector.
   s.place_operand = scope_fn::is_place_temp(f, v) && unspanned is NdCall;
   if rebuilt_value {
     s.built_depth += 1;
@@ -688,6 +773,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   s.place_operand = false;
   viewed = s.value_hoists;
   s.value_hoists = outer_hoists;
+  // A branch whose arm is a `?? return` chain hands `v` the chain's `_ncr_N` temp, which the scan
+  // releases at an outer scope: `v` views it as it views a hoisted lift, so its hook and free
+  // run only where it names none of them (`@FR-H-FreeTwice`).
   if ends_in_if(value) {
     for tv in branch_tail_vars(value) {
       if tv != v && scope_fn::fn_label(f, tv).starts_with("_ncr_") && scope_scan::in_scope(s, tv) && !scope_fn::has(viewed, tv) {
@@ -695,6 +783,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       }
     }
   }
+  // A slot read off a call's tuple (`t0 = f().0`) binds the call to a work ref and answers a view
+  // of it: `v` views that owner too (loft#2577).
   match unspanned {
     NdBlock { block } => if block[0].name == "nullable_slot_read" {
       for d in scope_fn::depend(block[0].result[0] ?? ir::TyVoid) {
@@ -704,6 +794,77 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       }
     },
     _ => {}
+  }
+  // @PLN239 P3 S3: a `?? return` arm's chain temp (`_ncr_N`) the value
+  // hands `v` whole moves into `v`, reset behind the bind, so `v` releases it plainly.  Only
+  // where every arm's tail is such a temp, for a record or struct-enum `v` that is neither
+  // witnessed nor captured.  `LOFT_NO_NCR_ARM_MOVE=1` keeps the view.
+  ncr_t = scope_fn::base(scope_fn::tp(f, v));
+  ncr_tails = branch_tail_vars(value);
+  all_ncr = true;
+  for nt in ncr_tails {
+    if !scope_fn::fn_label(f, nt).starts_with("_ncr_") {
+      all_ncr = false;
+    }
+  }
+  if env_variable("LOFT_NO_NCR_ARM_MOVE") == null
+    && scope_scan::get(s.owner_witness, v) < 0
+    && !scope_fn::is_captured(f, v)
+    && (ncr_t is TyReference || match ncr_t { TyEnum { is_ref } => is_ref, _ => false })
+    && all_ncr {
+    kept_views: vector<integer> = [];
+    for vt in viewed {
+      if scope_fn::fn_label(f, vt).starts_with("_ncr_") && scope_fn::has(ncr_tails, vt) {
+        s.moved_temps += [ov, vt];
+      } else {
+        kept_views += [vt];
+      }
+    }
+    viewed = kept_views;
+  }
+  // `@FR-H-Move`: the owned-join `??` a bind took moves into `v`; its
+  // subject temp and the temps holding its defaults are reset behind the bind.
+  moved_joins = moved_join_holders(value, f);
+  if len(moved_joins) > 0 {
+    unmoved: vector<integer> = [];
+    for vt in viewed {
+      if !scope_fn::has(moved_joins, vt) {
+        unmoved += [vt];
+      }
+    }
+    viewed = unmoved;
+    for mt in moved_joins {
+      if !scope_fn::has(s.moved_join_vars, mt) {
+        s.moved_join_vars += [mt];
+      }
+      if !pair_listed(s.moved_temps, ov, mt) {
+        s.moved_temps += [ov, mt];
+      }
+    }
+  }
+  // @PLN239 P3 S5 (A2): a lift an arm's tail names moves into `v`, reset
+  // behind the bind, so `v` releases it plainly.  `LOFT_NO_LIFT_VIEW_MOVE=1`.
+  lvt = scope_fn::base(scope_fn::tp(f, v));
+  if env_variable("LOFT_NO_LIFT_VIEW_MOVE") == null
+    && scope_scan::get(s.owner_witness, v) < 0
+    && !scope_fn::is_captured(f, v)
+    && len(scope_fn::depend(scope_fn::tp(f, v))) == 0
+    && !scope_fn::is_skip_free(f, v)
+    && lvt is TyReference
+    && !opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, v)) {
+    still_viewed: vector<integer> = [];
+    for lt in viewed {
+      tt = scope_fn::tp(f, lt);
+      if scope_fn::fn_label(f, lt).starts_with("__lift_")
+        && arm_tail_names_store_of(b, scanned, lt)
+        && !opt_vr_leaves::owns_droppable(b, tt)
+        && scope_fn::base(tt) is TyReference {
+        s.moved_temps += [ov, lt];
+      } else {
+        still_viewed += [lt];
+      }
+    }
+    viewed = still_viewed;
   }
   note_lift_viewers(s, v, viewed);
   s.prefix_released = s.prefix_released[0..prefix_from];
@@ -729,6 +890,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       }
     }
   }
+  // A Span around the scanned `Insert` is flattened so the bind dispatch sees the final value
+  // (`@FR-O-Move`), except where the value is a construction delivered through the call
+  // (loft#1575's `s = me(Bx { … })`): the binding adopts that work-ref's disarmed store.
   delivered = scope_backings::delivered_work_ref(b, value, f) >= 0;
   if !delivered {
     match scanned {
@@ -756,6 +920,14 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     },
     _ => {}
   }
+  if keyed_copy_tmp >= 0 {
+    set_value = ir::NdInsert {
+      items: [
+        ir::NdCall { def_nr: scope_fn::def_nr(b, "OpReplaceKeyed"), args: [set_value, ir::NdVar { n: keyed_copy_tmp }, ir::NdInt { n: keyed_copy_tp }] },
+        ir::NdVar { n: keyed_copy_tmp }
+      ]
+    };
+  }
   if collection_copy_tmp >= 0 {
     set_value = ir::NdInsert {
       items: [
@@ -765,8 +937,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     };
   }
   witness_snapshot: ir::Node? = null;
+  // Asked of the SCANNED value: the scan lifted any argument the @P290 bracket could not name
+  // into the temp the join resolves as its witness, and codegen sees only that form.
   // loft#1106 `nullable_join_first_bind` answers none while `τ?` has a buffer; loft#1248 a
-  // closure call's join and loft#2078 an unresolved one make the local an owner; loft#1257 /
+  // closure call's join and loft#2078 an unresolved one make the local an owner, whatever
+  // `@FR-O-Opaque`'s assumed borrow says; loft#1257 /
   // loft#1320 the collection twins (`callref_collection_join_base`, `callref_delivers_collection`).
   if callref_join_first_bind(s, b, t, set_value) || (!scope_fn::is_argument(f, v) && opaque_callref_record(s, b, t, set_value)) {
     for d in scope_fn::deps(f, v) {
@@ -781,6 +956,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
         ro = scope_fn::rebind_orig(f, cj_base);
         if ro >= 0 { ro } else { cj_base }
       } else {
+        // A base rebound, or a local bound from two bases: the witness is a snapshot of the base
+        // taken beside the bind (`@FR-O-Latest`), the way @PLN87's entry stash carries a
+        // rebindable parameter's.
         wit = scope_scan::snapshot_witness_for(s, v, cj_base, f);
         witness_snapshot = scope_fn::v_set(wit, ir::NdVar { n: cj_base });
         wit
@@ -792,6 +970,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
         transition_free = ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: cj_w }] };
       }
     } else if callref_delivers_collection(s, b, t, set_value) && len(scope_fn::deps(f, v)) > 0 && !scope_fn::is_skip_free(f, v) && !has_borrow_arm(s, b, f, v) {
+      // Not for a binding another path assigns a borrow: the fact is per binding and per path
+      // (`@FR-O-Complete`), and a retained buffer is recoverable where a premature free is not.
       if scope_fn::has(s.multi_assigned, v) && env_variable("LOFT_NO_CALLREF_LIFT") == null {
         home = scope_scan::get(s.var_scope, v);
         if home < 0 {
@@ -802,6 +982,8 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
         scope_scan::set_scope_of(s, tmp, home);
         scope_scan::put(s.lift_decl_depth, tmp, loop_depth_of(s, home));
         set_value = ir::NdInsert { items: [scope_fn::v_set(tmp, set_value), ir::NdVar { n: tmp }] };
+        // An append's guarded mint marks its backing never-free because the local frees what it
+        // names (loft#1486); a view of the lift frees nothing, so the backing frees its own again.
         if env_variable("LOFT_NO_LIFT_BACKING_FREE") == null {
           for d in scope_fn::deps(f, v) {
             if scope_fn::has(f.inline_refs, d) && scope_fn::is_skip_free(f, d) {
@@ -819,7 +1001,13 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   }
   prefix: vector<ir::Node> = [];
   lifts = [for l in scope_scan::list_of(s.lift_viewers, v) if l != v { l }];
-  if transition_free == null && was_in_scope && len(lifts) > 0 && scope_fn::is_record(t) && !scope_fn::reads_var(value, v) && !scope_fn::reads_var(value, ov) {
+  // @PLN239 P3 S5 — a never-free local takes no displaced free, so it lets go of no lift's store
+  // (`LOFT_NO_LIFT_VIEW_NULL_SKIP=1` lets go regardless).  No free of its own: where `v` names a
+  // lift's store it lets go of it, and anywhere else the code generator's displaced free stays
+  // (loft#2475).  The second arm, an owner whose value reads `v`: the LIFT lets go instead, so
+  // the store is released once (loft#2477).
+  if transition_free == null && was_in_scope && len(lifts) > 0 && scope_fn::is_record(t) && !scope_fn::reads_var(value, v) && !scope_fn::reads_var(value, ov)
+    && (!scope_fn::is_skip_free(f, v) || env_variable("LOFT_NO_LIFT_VIEW_NULL_SKIP") != null) {
     transition_free = ir::NdInsert { items: [for l in lifts { ir::NdIf { cond: distinct(s, v, l), t: ir::NdNull, f: scope_fn::v_set(v, ir::NdNull) } }] };
   } else if transition_free == null && was_in_scope && len(lifts) > 0 && scope_fn::is_record(t) && !scope_fn::is_skip_free(f, v) && len(scope_fn::deps(f, v)) == 0 {
     transition_free = ir::NdInsert { items: [for l in lifts { ir::NdIf { cond: distinct(s, v, l), t: ir::NdNull, f: scope_fn::v_set(l, ir::NdNull) } }] };
@@ -830,7 +1018,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     }
     transition_free = fr;
   }
-  // #316 — the ownership-transition free runs FIRST, declining while `v` names a frame
+  // loft#316 — the ownership-transition free runs FIRST, declining while `v` names a frame
   // temporary's store (`view_temps`).
   if transition_free != null {
     fr = transition_free!;
@@ -908,24 +1096,18 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   // …and the record a closure build is about to OVERWRITE gives up what it already holds
   // (loft#1388): where every capture of the build has a witness, an owner slot still naming
   // its capture's store goes back to the frame's holder (loft#2131), then the record's hook
-  // and its free.
+  // and its free.  A capture without a witness is the frame's, and the cascade and the frame
+  // would free one store between them: one decision, one home (`@FR-O-Derived`).
   built_here = captures_built_in_value(s, value);
   if len(built_here) > 0 && all_witnessed(s, built_here) {
     k = 0;
+    #decreases len(built_here) - k
     while k < len(built_here) {
       rec = built_here[k]!;
       c = built_here[k + 1]!;
-      oh = scope_scan::owner_slot_handoff(s, b, f, rec, c);
-      if oh != null {
-        back = if oh!.witness >= 0 { oh!.witness } else { oh!.temps[0]! };
-        c_v = scope_scan::mapped(s, c);
-        held = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: rec }, ir::NdInt { n: oh!.own }] };
-        live = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: rec }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: rec }] } };
-        give_back = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [held, ir::NdVar { n: c_v }] }, t: ir::NdNull, f: ir::NdInsert { items: [
-          scope_fn::v_set(back, held),
-          ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: rec }, ir::NdInt { n: oh!.own }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] }
-        ] } };
-        prefix += [ir::NdIf { cond: live, t: give_back, f: ir::NdNull }];
+      gb = scope_scan::owner_slot_give_back(s, b, f, rec, c);
+      if gb != null {
+        prefix += [gb!];
       }
       if s.pending_fkeep >= 0 && env_variable("LOFT_NO_FKEEP_REBUILD_DETACH") == null {
         fk = s.pending_fkeep;
@@ -963,7 +1145,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
       witness_ops += [ir::NdIf { cond: ir::NdVar { n: held }, t: ir::NdIf { cond: ir::NdVar { n: aflag }, t: ir::NdNull, f: ir::NdInsert { items: [ahook!, scope_fn::v_set(aflag, ir::NdBoolean { b: true })] } }, f: ir::NdNull }];
     }
   }
-  // loft#1628, `(H-Move)` — the frame's own locals a witnessed local may ALIAS: a value branch
+  // loft#1628, `@FR-H-Move` — the frame's own locals a witnessed local may ALIAS: a value branch
   // whose arm is a plain local hands that local's record over as it is.  Read at the return by
   // `return_moved_holders`.
   if scope_scan::get(s.owner_witness, v) >= 0 {
@@ -994,26 +1176,61 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     plain_release = scope_witness::release_witness(s, w, scope_drops::witness_hook(s, b, f, v, w));
     guarded_release = ir::NdIf { cond: distinct(s, w, v), t: plain_release, f: ir::NdNull };
     if kind == scope_witness::SET_MINT || kind == scope_witness::SET_MINT_READING {
+      // Released after the new value is computed, so a mint that reads the local
+      // (`c = mk(c.x)`) still reads the store it is leaving (`@FR-O-Detach`).
       transfer_lift_to_witness(s, b, set_value);
       witness_ops += [if env_variable("LOFT_NO_WITNESS_PLAIN_MINT") != null { guarded_release } else { plain_release }, scope_witness::witness_points_at(s, w, v)];
+    } else if kind == scope_witness::SET_OTHER && is_null_rebind(s, value) && env_variable("LOFT_NO_WITNESS_NULL_PLAIN") == null {
+      // A rebind to null releases the witness plainly (@PLN239 P3 S5).
+      witness_ops += [plain_release];
+    } else if kind == scope_witness::SET_OTHER && is_self_projection(b, value, v, ov) && env_variable("LOFT_NO_WITNESS_SELF_PROJECTION") == null {
+      // A projection of the local itself lands in the witness's store
+      // unless it answered null: a null test of the local (@PLN239 P3 S5).
+      witness_ops += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] }, t: ir::NdNull, f: plain_release }];
+    } else if kind == scope_witness::SET_OTHER && local_projection_apart(s, b, f, value, v, ov) {
+      // A projection of a local no value of `v` can reach names a store
+      // apart from the witness's: released plainly (@PLN239 P3 S5).
+      witness_ops += [plain_release];
+    } else if kind == scope_witness::SET_OTHER && is_param_projection(b, f, value) && env_variable("LOFT_NO_WITNESS_PARAM_PROJECTION") == null {
+      // A projection of a declared parameter names the caller's store,
+      // never the one the witness minted in this frame: released plainly (@PLN239 P3 S5).
+      witness_ops += [plain_release];
     } else if kind == scope_witness::SET_OTHER {
-      witness_ops += [guarded_release];
+      // The loop hand-over, decided first: it repoints the witness, so the
+      // release before it stays.  A `??` in a loop whose local outlives the pass: the subject
+      // temp hands the store it owns to the witness, which releases it after the displacing
+      // value is computed (loft#2699, `@FR-O-Witness`, `@FR-O-Owner`).
+      ct = -1;
       if env_variable("LOFT_NO_NCC_WITNESS_HANDOVER") == null && (scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov)) {
         ct = scope_witness::coalesce_subject_temp(value, f);
         k_lp = len(s.loops);
         vs_lp = scope_scan::get(s.var_scope, v);
-        if ct >= 0 && scope_fn::proxy_says_owned(f, ct) && k_lp > 0 && vs_lp >= 0 && vs_lp < s.loops[k_lp - 1]! {
-          same = ir::NdIf { cond: distinct(s, v, ct), t: ir::NdBoolean { b: false }, f: ir::NdBoolean { b: true } };
-          not_null = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] };
-          witness_ops += [ir::NdIf {
-            cond: ir::NdIf { cond: not_null, t: same, f: ir::NdBoolean { b: false } },
-            t: ir::NdInsert { items: [
-              scope_witness::witness_points_at(s, w, v),
-              ir::NdCall { def_nr: s.ops.init_ref_sentinel, args: [ir::NdVar { n: ct }] }
-            ] },
-            f: ir::NdNull
-          }];
+        if !(ct >= 0 && scope_fn::proxy_says_owned(f, ct) && k_lp > 0 && vs_lp >= 0 && vs_lp < s.loops[k_lp - 1]!) {
+          ct = -1;
         }
+      }
+      // A view the compiler cannot place holds the witness's store
+      // (@PLN239 P3 S6, `@FR-O-Witness`); a hook, a captured local and the hand-over keep the
+      // test.
+      holds = ct < 0
+        && env_variable("LOFT_NO_WITNESS_HOLD") == null
+        && scope_drops::witness_hook(s, b, f, v, w) == null
+        && !scope_fn::is_captured(f, v)
+        && !scope_fn::is_captured(f, w);
+      if !holds {
+        witness_ops += [guarded_release];
+      }
+      if ct >= 0 {
+        same = ir::NdIf { cond: distinct(s, v, ct), t: ir::NdBoolean { b: false }, f: ir::NdBoolean { b: true } };
+        not_null = ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: v }] };
+        witness_ops += [ir::NdIf {
+          cond: ir::NdIf { cond: not_null, t: same, f: ir::NdBoolean { b: false } },
+          t: ir::NdInsert { items: [
+            scope_witness::witness_points_at(s, w, v),
+            ir::NdCall { def_nr: s.ops.init_ref_sentinel, args: [ir::NdVar { n: ct }] }
+          ] },
+          f: ir::NdNull
+        }];
       }
     } else {
       // The witness takes the store only where no temp of the choice holds it.
@@ -1070,7 +1287,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   ir::NdInsert { items: all }
 }
 
-// port: use_analysis.rs fn join_var_arms — the variables a value hands back on each arm.
+// The variables a value hands back on each arm.
 fn join_var_arms(value: ir::Node, out: vector<integer>) {
   match scope_fn::unspan(value) {
     NdVar { n } => { out += [n]; },
@@ -1088,13 +1305,14 @@ fn join_var_arms(value: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: scan_set.rs fn transfer_lift_to_witness — a witnessed local that MINTS by reading a
+// A witnessed local that MINTS by reading a
 // field of a lifted call's result (`pv = mkw(i).x`): the lift's store goes to the witness, as a
 // consuming copy hands a lift's store to its op, and the call's buffer is unpaired.
 fn transfer_lift_to_witness(s: scope_scan::Scopes, b: ir::Bundle, set_value: ir::Node) {
   projections = own::projection_ops(b);
   root = scope_fn::unspan(set_value);
   moved = false;
+  #ends "root steps into the first argument of a projection each round; the IR is a finite tree"
   while true {
     match root {
       NdCall { def_nr, args } => if scope_fn::has(projections, def_nr) && len(args) > 0 {
@@ -1124,7 +1342,7 @@ fn transfer_lift_to_witness(s: scope_scan::Scopes, b: ir::Bundle, set_value: ir:
   }
 }
 
-// port: scan_set.rs fn unbox_work_ref — the work-ref a `tuple_unbox` block binds first, -1 for none.
+// The work-ref a `tuple_unbox` block binds first, -1 for none.
 fn unbox_work_ref(value: ir::Node) -> integer {
   match scope_fn::unspan(value) {
     NdBlock { block } => if block[0]!.name == "tuple_unbox" && len(block[0]!.operators) > 0 {
@@ -1137,7 +1355,7 @@ fn unbox_work_ref(value: ir::Node) -> integer {
   }
 }
 
-// port: scan_set.rs fn ends_in_branch
+// Does `value` end, through the tails of its blocks, in an `if`?
 fn ends_in_branch(value: ir::Node) -> boolean {
   match scope_fn::unspan(value) {
     NdIf => true,
@@ -1149,7 +1367,7 @@ fn ends_in_branch(value: ir::Node) -> boolean {
   }
 }
 
-// port: scan_set.rs fn tuple_member_backings_of — the backing each VECTOR member of a tuple
+// The backing each VECTOR member of a tuple
 // literal lives in, by member index; null where `rhs` is not a tuple literal.
 fn tuple_member_backings_of(rhs: ir::Node, f: ir::Function) -> scope_scan::TMap? {
   items: vector<ir::Node> = match scope_fn::unspan(rhs) {
@@ -1172,7 +1390,7 @@ fn tuple_member_backings_of(rhs: ir::Node, f: ir::Function) -> scope_scan::TMap?
   out
 }
 
-// port: scan_set.rs fn delivers_into_buffer — `v` at the callee's buffer position and the
+// `v` at the callee's buffer position and the
 // callee fills the buffer it is handed.
 fn delivers_into_buffer(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -> boolean {
   match scope_fn::unspan(value) {
@@ -1218,8 +1436,10 @@ fn names_hidden_attr(d: ir::Definition, nm: text) -> boolean {
   false
 }
 
-// port: scan_set.rs fn ref_rhs_ownership — `Owned` (and `Unknown`) is owned, a borrow or a join
+// `Owned` (and `Unknown`) is owned, a borrow or a join
 // is a view.
+// The owned-vs-view verdict for a record reassignment's right-hand side, read from the one
+// `@FR-O-Oracle`; `Unknown` keeps `Owned`'s answer (@PLN155 phase 2).
 fn ref_rhs_owned(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boolean {
   match scope_scan::ownership(s, b, value) {
     Owned => true,
@@ -1228,7 +1448,7 @@ fn ref_rhs_owned(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node) -> boole
   }
 }
 
-// port: scan_set.rs fn copy_flagged_on_target — a copy off a PARAMETER written in a branch arm,
+// A copy off a PARAMETER written in a branch arm,
 // which stops `v` itself, with a per-path flag to record that it ran (loft#1515).
 fn copy_flagged_on_target(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   match scope_fn::unspan(value) {
@@ -1237,7 +1457,7 @@ fn copy_flagged_on_target(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
   }
 }
 
-// port: scan_set.rs fn witnessed_copy_stops_itself — a copy off a PARAMETER into a local the
+// A copy off a PARAMETER into a local the
 // loft#1336 owner witness releases: its `__hoff_` flag records that the record is the caller's.
 fn witnessed_copy_stops_itself(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   if scope_scan::get(s.owner_witness, v) < 0 || scope_scan::get(s.handed_off, v) < 0 {
@@ -1249,7 +1469,9 @@ fn witnessed_copy_stops_itself(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Func
   }
 }
 
-// port: scan_set.rs fn var_bind_copies — `v = src` copies a record into a `v` that owns it.
+// `v = src` copies a record into a `v` that owns it: the
+// copy is a structure `v` owns (`@FR-H-Copy-Lease`), asked of `proxy_says_owned`, the `@FR-O-Proxy`
+// answer with its `@FR-O-Override` veto.
 fn var_bind_copies(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> boolean {
   src = match scope_fn::unspan(value) { NdVar { n } => n, _ => -1 };
   if src < 0 {
@@ -1265,7 +1487,8 @@ fn var_bind_copies(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) 
   !opt_lease::copy_reach(b, scope_fn::tp(f, v)).refused
 }
 
-// port: handoff.rs fn var_copy_owns
+// Does the copy into `v` own its store?  Not for a captured or never-free `v` (`@FR-L-CapHeap`): a
+// captured heap value is shared, the closure holding the store.
 fn var_copy_owns(b: ir::Bundle, f: ir::Function, v: integer, src: integer) -> boolean {
   if own::is_loop_step_view(f, src) {
     return false;
@@ -1287,8 +1510,11 @@ fn record_def(t: ir::TypeT) -> integer {
   }
 }
 
-// port: scan_set.rs fn copy_temp_held_bind_if — an OWNING record local bound more than once,
-// handed a block whose value is another variable, takes a COPY of it: `{…}; ov = r`.
+// An OWNING record local bound more than once,
+// handed a block whose value is another variable, takes a COPY of it: `{…}; ov = r`
+// (`@FR-O-Proxy` asks copy: a local with deps is a view and keeps the alias).  A witnessed local
+// and one renamed onto the hidden return buffer take it too, unless the variable is a compiler
+// temp whose fresh store they already adopt (loft#2372).
 fn copy_temp_held_bind(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, v: integer, value: ir::Node, stripped_to_owner: boolean, f: ir::Function) -> ir::Node? {
   return_buffer = scope_fn::is_argument(f, v) && names_hidden_attr(b.data.definitions[s.d_nr]!, scope_fn::name(f, v));
   t = scope_fn::tp(f, v);
@@ -1331,7 +1557,8 @@ fn copy_temp_held_bind(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, v: int
   ir::NdInsert { items: out }
 }
 
-// port: scan_set.rs fn every_arm_tail_is_var
+// An arm that is itself a `??` is no bare variable:
+// its temps are a join the run settles, so the bind keeps the value form (`@FR-O-Complete`).
 fn every_arm_tail_is_var(value: ir::Node) -> boolean {
   match scope_fn::unspan(value) {
     NdIf { t, f } => every_arm_tail_is_var(t) && every_arm_tail_is_var(f),
@@ -1347,8 +1574,9 @@ fn every_arm_tail_is_var(value: ir::Node) -> boolean {
   }
 }
 
-// port: returns.rs fn projection_root — the variable an `OpGetField` chain reads a member of,
-// with its path, as `base << 32 | offset << 16 | depth`; -1 for none.
+// The variable an `OpGetField` chain reads a member of,
+// with its path, as `base << 32 | offset << 16 | depth`; -1 for none.  Struct members lie
+// inside the record that owns them (`formal/layout.md`), so the chain's offsets add up.
 pub fn field_projection_root(expr: ir::Node, get_field: integer) -> integer {
   match scope_fn::unspan(expr) {
     NdCall { def_nr, args } => {
@@ -1380,8 +1608,9 @@ pub fn field_projection_root(expr: ir::Node, get_field: integer) -> integer {
   }
 }
 
-// port: use_analysis.rs fn view_elision_bind — the value-const parameter base a read-only
-// record local bound once from a borrowing loft call aliases, or -1.
+// The value-const parameter base a read-only record local bound once from a borrowing loft
+// call aliases, or -1: the copy the caller would make is elided where no program can observe it,
+// and the local is then a value aliasing the argument, carried in its deps (`@FR-O-Borrow`).
 fn view_elision_bind(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> integer {
   if env_variable("LOFT_NO_VIEW_ELISION") != null {
     return -1;
@@ -1409,8 +1638,10 @@ fn view_elision_bind(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
   if x != null && x!.value_const && !scope_fn::has(s.multi_assigned, base!) && !scope_fn::has(s.assigned, base!) { base! } else { -1 }
 }
 
-// port: scan_set.rs fn plain_element_read — the projection chain `value` with its silent element
-// read (`OpGetVectorNullable` / `OpVectorRefNullable`) respelled as the plain one, or `NdNull`.
+// The projection chain `value` with its silent element
+// read (`OpGetVectorNullable` / `OpVectorRefNullable`) respelled as the plain one, or `NdNull`:
+// `@FR-E-Report` makes the two an emission choice, and only the plain read is a projection the
+// `@FR-H-Materialise` copy recognises.
 fn plain_element_read(b: ir::Bundle, value: ir::Node) -> ir::Node {
   match value {
     NdSpan { pos, inner } => {
@@ -1452,8 +1683,30 @@ fn scope_in_chain(s: scope_scan::Scopes, sc: integer) -> boolean {
   sc >= 0 && sc != scope_fn::NONE && (sc == s.scope || scope_fn::has(s.stack, sc))
 }
 
-// port: scan_set.rs fn pair_adopted_literal_buffers
+// Pairs each work-ref a bind adopted with
+// the local; where the local is inner-scoped and the buffer the function's, it takes @P378(a)'s
+// answer (`witness_buffer`), so the local's free declines while the two alias.
 fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov: integer, rhs: ir::Node, at_bind: boolean, f: ir::Function) {
+  if at_bind && env_variable("LOFT_NO_LINKED_LITERAL_MOVE") == null {
+    match scope_fn::base(scope_fn::tp(f, v)) {
+      TyRefVar { inner: rvi } => {
+        rv_rec = match scope_fn::base(rvi) {
+          TyReference { n: rtd } => rtd >= 0 && rtd < len(b.data.definitions) && !b.data.definitions[rtd]!.name.starts_with("__tuple<"),
+          TyEnum { is_ref: rver } => rver,
+          _ => false
+        };
+        if rv_rec && !scope_fn::link_set_repoints(b, f, v, rhs) {
+          av0 = scope_backings::construction_work_ref(scope_fn::unspan(rhs), f);
+          if av0 >= 0 && av0 != v {
+            s.moved_local = ov;
+            s.moved_av = av0;
+            return;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   if !scope_fn::is_record(scope_fn::tp(f, v)) {
     return;
   }
@@ -1464,10 +1717,14 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
   unspanned = scope_fn::unspan(rhs);
   adopted: vector<integer> = [];
   scope_capture_builds::adopted_work_refs(b, unspanned, f, s.ops.database, adopted);
+  // `@FR-H-Move` — a work-ref an owned-join bind took is reset behind it: never paired.
+  moved_joins = moved_join_holders(rhs, f);
   for av in adopted {
-    if av == v {
+    if av == v || scope_fn::has(moved_joins, av) {
       continue;
     }
+    // A witnessed local releases its stores through its witness alone (`@FR-O-Witness`): where
+    // the witness takes the store the call delivers, the store moves and the buffer is reset.
     if scope_scan::get(s.owner_witness, v) >= 0 && env_variable("LOFT_NO_WITNESS_DELIVERED_MOVE") == null
       && scope_backings::construction_work_ref(unspanned, f) < 0
       && scope_backings::delivered_work_ref(b, unspanned, f) == av
@@ -1482,7 +1739,8 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
     if !scope_in_chain(s, av_scope) {
       continue;
     }
-    if v_scope <= av_scope {
+    linked_move = (scope_fn::has(s.linked_moves, ov) || scope_fn::has(s.linked_moves, v)) && scope_backings::construction_work_ref(unspanned, f) == av;
+    if v_scope <= av_scope && !linked_move {
       scope_scan::put_if_absent(s.literal_buffer, av, v);
     } else if (scope_fn::has(s.literal_moves, ov) || scope_fn::has(s.literal_moves, v)) && scope_backings::construction_work_ref(unspanned, f) == av {
       if at_bind {
@@ -1496,7 +1754,9 @@ fn pair_adopted_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, v: integer
   }
 }
 
-// port: scan_set.rs fn pre_arm_loop_literal_buffers (loft#2693)
+// The literal-buffer pairings (loft#2693)
+// across a loop for bindings live on entry, in scan order, so a bind that first strips a view
+// into an owner lets a later `t = Literal` copy instead of pairing a copied work-ref (loft#2334).
 pub fn pre_arm_loop_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, lp: ir::Block, f: ir::Function) {
   stripped: vector<integer> = [];
   for op in lp.operators {
@@ -1602,7 +1862,7 @@ fn set_strips_to_owner(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov: int
   callref_join_first_bind(s, b, t, unspanned) || (!scope_fn::is_argument(f, v) && opaque_callref_record(s, b, t, unspanned))
 }
 
-// port: use_analysis.rs fn callref_collection_join_base
+// The caller variable a fn-ref call answering a collection may still alias, or -1.
 fn callref_collection_join_base(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT, value: ir::Node, f: ir::Function) -> integer {
   if env_variable("LOFT_NO_JOIN_OWN") != null {
     return -1;
@@ -1624,7 +1884,9 @@ fn callref_collection_join_base(s: scope_scan::Scopes, b: ir::Bundle, t: ir::Typ
   }
 }
 
-// port: scan_set.rs fn callref_delivers_collection
+// Does binding this fn-ref call hand the binding a collection store of its own, one the callee
+// copied into the buffer minted for this call or minted outright?  A shape this cannot read keeps
+// the borrow.
 fn callref_delivers_collection(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT, value: ir::Node) -> boolean {
   bt = scope_fn::base(t);
   if !(bt is TyVector) && !scope_fn::is_keyed(bt) {
@@ -1645,7 +1907,12 @@ fn callref_delivers_collection(s: scope_scan::Scopes, b: ir::Bundle, t: ir::Type
   !(scope_scan::ownership(s, b, value) is Join)
 }
 
-// port: witness.rs fn mixed_ownership_locals (`Function::has_borrow_arm` for one `v`).
+// `Function::has_borrow_arm` for one `v`: is `v`
+// bound a borrow of foreign storage on one assignment and an owned store on another, the mix
+// one static fact cannot answer (`@FR-O-Witness`)?  A base that is the local's own literal
+// backing is no foreign borrow: counting it withholds the strip a fn-ref rebind of a vector
+// needs to free what it displaces (`@FR-O-NoDiverge`).  Read by one site, the fn-ref
+// collection-delivery strip, which leaves a mixed binding's dep in place (loft#1333).
 fn has_borrow_arm(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   if scope_fn::is_argument(f, v) {
     return false;
@@ -1700,7 +1967,7 @@ fn loop_depth_of(s: scope_scan::Scopes, home: integer) -> integer {
   k
 }
 
-// port: scan.rs fn pair_call_buffers — the `__ref_N` buffers a call hands its loft callee,
+// The `__ref_N` buffers a call hands its loft callee,
 // paired with the variable its result is bound to.
 fn pair_call_buffers(s: scope_scan::Scopes, f: ir::Function, v: integer, value: ir::Node, adopts_fresh: boolean, adopts_minted: boolean, publishes_through_ref: boolean, vector_shaped: boolean) {
   if !(adopts_fresh || adopts_minted || publishes_through_ref || vector_shaped) {
@@ -1720,6 +1987,8 @@ fn pair_call_buffers(s: scope_scan::Scopes, f: ir::Function, v: integer, value: 
         av_scope = scope_of(s, av);
         nh = scope_scan::get(s.ncc_home, v);
         v_scope = if nh >= 0 { nh } else { scope_of(s, v) };
+        // A buffer is never its own witness: `__ref_N = f(__ref_N)` captures the answer into the
+        // buffer it was handed, which gives the value its owner (loft#1013).
         if av == v {
           continue;
         }
@@ -1738,7 +2007,7 @@ fn pair_call_buffers(s: scope_scan::Scopes, f: ir::Function, v: integer, value: 
   }
 }
 
-// port: scan_set.rs fn disarm_at_release — loft#2680: `free` with each release of `v` it holds
+// loft#2680: `free` with each release of `v` it holds
 // preceded by the disarm of every work-ref in `temps` naming `v`'s store: a plain `OpFreeRef(v)`
 // by the disarms, an `OpFreeRefIfDistinct(v, w)` by the disarms under its own test.  A guard
 // around a release keeps the disarm inside it.
@@ -1769,7 +2038,7 @@ fn disarms(s: scope_scan::Scopes, v: integer, temps: vector<integer>) -> vector<
   out
 }
 
-// port: scan_set.rs fn witness_takes — does a bind of witnessed local `v` hand its witness the
+// Does a bind of witnessed local `v` hand its witness the
 // store it delivers (`witness_set_kind`'s MINT arms)?
 fn witness_takes(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
   temps: vector<integer> = [];
@@ -1777,7 +2046,7 @@ fn witness_takes(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v: integ
   k == scope_witness::SET_MINT || k == scope_witness::SET_MINT_READING
 }
 
-// port: scan_set.rs fn captures_built_in_value — `(record, capture)` of every
+// `(record, capture)` of every
 // `OpSetDbRef(rec, _, c)` in the value, flattened.
 fn captures_built_in_value(s: scope_scan::Scopes, value: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
@@ -1805,6 +2074,7 @@ fn captures_walk(s: scope_scan::Scopes, n: ir::Node, out: vector<integer>) {
 // Every capture of the flattened pairs has an owner witness.
 fn all_witnessed(s: scope_scan::Scopes, pairs: vector<integer>) -> boolean {
   k = 1;
+  #decreases len(pairs) - k
   while k < len(pairs) {
     if scope_scan::get(s.owner_witness, pairs[k]!) < 0 {
       return false;
@@ -1814,7 +2084,7 @@ fn all_witnessed(s: scope_scan::Scopes, pairs: vector<integer>) -> boolean {
   true
 }
 
-// port: use_analysis.rs fn projection_root / place_root — the root variable of a projection.
+// The root variable of a projection; -1 for none.
 fn projection_root_var(b: ir::Bundle, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdTupleGet { var } => var,
@@ -1831,21 +2101,26 @@ fn projection_root_var(b: ir::Bundle, n: ir::Node) -> integer {
   }
 }
 
-// port: scan_set.rs fn lifted_view_root
+// The variable a value views: the root of a projection, or through a call whose declaration says it
+// views a parameter, the root of that argument, to any depth.
 fn lifted_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   r = projection_root_var(b, value);
   if r >= 0 { r } else { call_view_root(b, value) }
 }
 
-// port: scan_set.rs fn call_view_root — the argument a DECLARED view answers into.
+// The argument a DECLARED view answers into.
 fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
-      if binds::is_loft_defined(d) || d.name.starts_with("Op") {
+      if (binds::is_loft_defined(d) && !d.returned_ref) || d.name.starts_with("Op") {
         return -1;
       }
-      for dep in scope_fn::depend(d.returned[0] ?? ir::TyVoid) {
+      rdeps = scope_fn::depend(d.returned[0] ?? ir::TyVoid);
+      if len(rdeps) == 0 && d.returned_ref {
+        rdeps = [0];
+      }
+      for dep in rdeps {
         if dep >= len(args) || dep >= len(d.attributes) || own::attr_label(d.attributes[dep]!).starts_with("__") {
           continue;
         }
@@ -1860,7 +2135,8 @@ fn call_view_root(b: ir::Bundle, value: ir::Node) -> integer {
   }
 }
 
-// port: use_analysis.rs fn callref_join_first_bind, asked as a yes/no.
+// Is this the first bind of a record from a fn-ref call whose owner is decided per execution
+// (`callref_join_first_bind`)?
 fn callref_join_first_bind(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT, value: ir::Node) -> boolean {
   if !scope_fn::is_record(t) || !(scope_fn::unspan(value) is NdCallRef) {
     return false;
@@ -1871,7 +2147,8 @@ fn callref_join_first_bind(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT, v
   }
 }
 
-// port: use_analysis.rs fn opaque_callref_record, asked as a yes/no.
+// Is this a record `CallRef` whose target cannot be resolved?  Its result borrows every heap
+// argument (`@FR-O-Opaque`), so a plain first bind of it is made an OWNER.
 fn opaque_callref_record(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT, value: ir::Node) -> boolean {
   if !scope_fn::is_record(t) || !(scope_fn::unspan(value) is NdCallRef) {
     return false;
@@ -1879,7 +2156,7 @@ fn opaque_callref_record(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT, val
   binds::callee_of(b, scope_scan::defs(s, b), value) == null
 }
 
-// port: scan_set.rs fn kept_displaced_free — the pre/post pair releasing what a KEPT local
+// The pre/post pair releasing what a KEPT local
 // (`buffer_witnessed`, loft#1522's veto) held before a rebind.
 fn kept_displaced_free(s: scope_scan::Scopes, b: ir::Bundle, v: integer, was_in_scope: boolean, value: ir::Node, f: ir::Function) -> scope_drops::PrePost {
   x = f.variables[v];
@@ -1927,7 +2204,8 @@ fn kept_displaced_free(s: scope_scan::Scopes, b: ir::Bundle, v: integer, was_in_
   scope_drops::PrePost { some: true, pre: pre, post: [free], waits: false }
 }
 
-// port: scan_set.rs fn note_lift_viewers
+// `v` names the store of a lift its value handed it on some path (`@FR-H-FreeTwice`): record the
+// lifts, so `v`'s frees decline where it names one, and give each lift `v`'s turn in the sweep.
 pub fn note_lift_viewers(s: scope_scan::Scopes, v: integer, lifts: vector<integer>) {
   if len(lifts) == 0 {
     return;
@@ -1963,6 +2241,21 @@ pub fn note_lift_viewers(s: scope_scan::Scopes, v: integer, lifts: vector<intege
   }
 }
 
+// Does some arm of `n` END in `t` or a projection
+// of it?  Any other tail is a value of its own; answering no keeps the lift's own release.
+fn arm_tail_names_store_of(b: ir::Bundle, n: ir::Node, t: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdIf { t: a, f: e } => arm_tail_names_store_of(b, a, t) || arm_tail_names_store_of(b, e, t),
+    NdBlock { block } => {
+      ops = block[0].operators;
+      len(ops) > 0 && arm_tail_names_store_of(b, ops[len(ops) - 1]!, t)
+    },
+    NdVar { n: x } => x == t,
+    _ => (binds::projection_container_var(b, u) ?? -1) == t
+  }
+}
+
 fn ends_in_if(v: ir::Node) -> boolean {
   match scope_fn::unspan(v) {
     NdIf => true,
@@ -1978,9 +2271,10 @@ fn ends_in_if(v: ir::Node) -> boolean {
   }
 }
 
-// port: arm_lift.rs fn sink_set_into_arms — the statement form of `Set(v, <value branch>)`:
+// The statement form of `Set(v, <value branch>)`:
 // every arm tail `t` becomes `Set(ov, t)`, or null where an arm tail is not one a plain bind can
-// take as it is.
+// take as it is.  A `??` chain's own block is sunk as a unit, bound whole, never through its
+// hoisted `__ncc_N` temp (loft#1612).
 pub fn sink_set_into_arms(b: ir::Bundle, v: integer, ov: integer, value: ir::Node, f: ir::Function, beside_any: boolean) -> ir::Node? {
   match scope_fn::unspan(value) {
     NdBlock { block } => if block[0]!.name == "ncc" || block[0]!.name == "Object" { return null; },
@@ -2019,7 +2313,7 @@ fn sinkable(b: ir::Bundle, tail: ir::Node, v: integer, ov: integer, f: ir::Funct
   }
 }
 
-// port: arm_lift.rs fn owner_block_call — the call `{ buf = call; buf }` binds, or null.
+// The call `{ buf = call; buf }` binds, or null.
 fn owner_block_call(bl: ir::Block) -> ir::Node? {
   if len(bl.operators) != 2 {
     return null;
@@ -2110,7 +2404,7 @@ fn sink(n: ir::Node, v: integer, ov: integer) -> ir::Node {
   scope_fn::v_set(ov, n)
 }
 
-// port: join_rewrite.rs fn rewrite_written_out — each reassignment the scan wrote out, written
+// Each reassignment the scan wrote out, written
 // out in the body the analyses before the scan read (keyed by its binding and the text of the
 // value the scan saw; a value the scan built itself is never recorded, `built_depth`).
 pub fn rewrite_written_out(b: ir::Bundle, code: ir::Node, f: ir::Function, wv: vector<integer>, wt: vector<text>, hit: vector<boolean>) -> ir::Node {
@@ -2151,7 +2445,9 @@ pub fn rewrite_written_out(b: ir::Bundle, code: ir::Node, f: ir::Function, wv: v
   n
 }
 
-// port: join_rewrite.rs fn branch_tail_vars
+// The variables a join's arms yield.  A `??` chain's
+// block is not read through: the binding views the chain's own temps, and its `__ncc_N` read as a
+// copied source was freed by the binding and the temp both (loft#2550).
 pub fn branch_tail_vars(n: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   tail_walk(n, out);
@@ -2183,4 +2479,229 @@ fn heap_link(t: ir::TypeT) -> boolean {
     TyRefVar { inner } => scope_fn::is_record(inner) || (scope_fn::base(inner) is TyVector) || (scope_fn::base(inner) is TyFunction) || scope_fn::is_keyed(inner) || (scope_fn::base(inner) is TyIterator) || (scope_fn::base(inner) is TyTuple),
     _ => false
   }
+}
+
+// The null a rebind to null binds (the sentinel or a bare
+// null); anything else names a store on some run.
+fn is_null_rebind(s: scope_scan::Scopes, value: ir::Node) -> boolean {
+  match scope_fn::unspan(value) {
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && def_nr == s.ops.null_ref_sentinel,
+    _ => false
+  }
+}
+
+// A projection CALL whose container is the local itself (`x = x.next`), as
+// the one projection walk reads it.
+fn is_self_projection(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -> boolean {
+  u = scope_fn::unspan(value);
+  if !(u is NdCall) {
+    return false;
+  }
+  r = binds::projection_container_var(b, u);
+  r != null && (r == v || r == ov)
+}
+
+// A projection whose container is a parameter the
+// program declared (a hidden `__…` hand-over keeps the test).
+fn is_param_projection(b: ir::Bundle, f: ir::Function, value: ir::Node) -> boolean {
+  r = binds::projection_container_var(b, scope_fn::unspan(value));
+  r != null && scope_fn::is_argument(f, r!) && !scope_fn::name(f, r!).starts_with("__")
+}
+
+// A projection rooted at a LOCAL that no value of
+// the witnessed `v` (or `ov`) can flow into (`derived_locals`).  Unmemoised here: Rust keeps the
+// reach per witnessed local (`Scopes::witness_reach_of`); the answer is the same.
+fn local_projection_apart(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, value: ir::Node, v: integer, ov: integer) -> boolean {
+  if env_variable("LOFT_NO_WITNESS_LOCAL_PROJECTION") != null {
+    return false;
+  }
+  r = binds::projection_container_var(b, scope_fn::unspan(value));
+  if r == null || r! == v || r! == ov || scope_fn::is_argument(f, r!) {
+    return false;
+  }
+  code = b.data.definitions[s.d_nr]!.code[0];
+  if code == null || has_fn_value(code!) {
+    return false;
+  }
+  !scope_fn::has(derived_locals(f, code!, [v, ov]), r!)
+}
+
+// The locals a value of `seeds` can flow into, iterated to a fixpoint over the whole body.
+fn derived_locals(f: ir::Function, code: ir::Node, seeds: vector<integer>) -> vector<integer> {
+  reach = seeds;
+  grew = true;
+  #ends "a fixpoint: reach only grows, by derived variables not in it yet, and a round that adds none ends it"
+  while grew {
+    grew = false;
+    for x in derive_add(f, code, reach) {
+      if !scope_fn::has(reach, x) {
+        reach += [x];
+        grew = true;
+      }
+    }
+  }
+  reach
+}
+
+// One pass: a `Set` / `TuplePut` whose value reads a member adds its target; a call or an
+// iteration that reads a member adds every variable it names.  Only a variable that carries a
+// store joins (`scope_alias_partition::carries_store`).
+fn derive_add(f: ir::Function, n: ir::Node, reach: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  if n is NdSet || n is NdTuplePut {
+    t = binds::var_named_here(n);
+    inner = binds::children(n)[0];
+    if t != null && !scope_fn::has(reach, t!) && scope_alias_partition::carries_store(f, t!) && inner != null && names_any(inner!, reach) {
+      out += [t!];
+    }
+  } else if (n is NdCall || n is NdIter) && names_any(n, reach) {
+    for w in named_vars(n) {
+      if scope_alias_partition::carries_store(f, w) {
+        out += [w];
+      }
+    }
+  }
+  for c in binds::children(n) {
+    out += derive_add(f, c, reach);
+  }
+  out
+}
+
+// Does `n` (itself or below) name a member of `reach`?
+fn names_any(n: ir::Node, reach: vector<integer>) -> boolean {
+  x = binds::var_named_here(n);
+  if x != null && scope_fn::has(reach, x!) {
+    return true;
+  }
+  for c in binds::children(n) {
+    if names_any(c, reach) {
+      return true;
+    }
+  }
+  false
+}
+
+// Every variable `n` (itself or below) names.
+fn named_vars(n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  x = binds::var_named_here(n);
+  if x != null {
+    out += [x!];
+  }
+  for c in binds::children(n) {
+    out += named_vars(c);
+  }
+  out
+}
+
+// A closure or a call through a fn value anywhere in `n`.
+fn has_fn_value(n: ir::Node) -> boolean {
+  if n is NdFnRef || n is NdFnRefDnr || n is NdCallRef {
+    return true;
+  }
+  for c in binds::children(n) {
+    if has_fn_value(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// The compiler temps of each owned-join `??` in `value`
+// a bind took (`is_join_moved`): the subject temp and the temps its defaults are held in.
+fn moved_join_holders(value: ir::Node, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [];
+  moved_join_walk(value, f, out);
+  out
+}
+
+fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>) {
+  match scope_fn::unspan(val) {
+    NdIf { t, f: e } => {
+      moved_join_walk(t, f, out);
+      moved_join_walk(e, f, out);
+    },
+    NdInsert { items } => if len(items) > 0 {
+      moved_join_walk(items[len(items) - 1]!, f, out);
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncc" && len(bl.operators) > 0 {
+        jt = match scope_fn::unspan(bl.operators[0]!) {
+          NdSet { var: t } => t,
+          _ => -1
+        };
+        if jt >= 0 && scope_fn::is_join_moved(f, jt) {
+          out += [jt];
+          for h in scope_inline_returns::ncc_fallback_holders(bl.operators) {
+            if scope_fn::fn_label(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
+              out += [h];
+            }
+          }
+        }
+      }
+      if len(bl.operators) > 0 {
+        moved_join_walk(bl.operators[len(bl.operators) - 1]!, f, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+// Is the pair (`a`, `x`) one of the flat pairs in `pairs`?
+fn pair_listed(pairs: vector<integer>, a: integer, x: integer) -> boolean {
+  k = 0;
+  while k + 1 < len(pairs) {
+    if pairs[k]! == a && pairs[k + 1]! == x {
+      return true;
+    }
+    k += 2;
+  }
+  false
+}
+
+fn keyed_store_type_of(b: ir::Bundle, t: ir::TypeT, unspanned: ir::Node) -> integer {
+  match unspanned {
+    NdCall { def_nr: gd, args: ga } => if gd >= 0 && gd < len(b.data.definitions) && b.data.definitions[gd]!.name == "OpGetField" && len(ga) >= 3 {
+      match scope_fn::unspan(ga[2]!) {
+        NdInt { n: ktn } => if ktn >= 0 && ktn < len(b.types) { return ktn; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  pt = match scope_fn::base(t) { TyRefVar { inner } => scope_fn::base(inner), _ => scope_fn::base(t) };
+  td = match pt {
+    TyHash { n } => n,
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    _ => -1
+  };
+  if td < 0 || td >= len(b.data.definitions) {
+    return -1;
+  }
+  content = b.data.definitions[td]!.known_type;
+  if content < 0 || content == 65535 {
+    return -1;
+  }
+  for tp in b.types {
+    if len(tp.parts) > 0 {
+      ok = match tp.parts[0]! {
+        PtHash { content: c } => (pt is TyHash) && c == content,
+        PtSorted { content: c } => (pt is TySorted) && c == content,
+        PtOrdered { content: c } => (pt is TySorted) && c == content,
+        PtIndex { content: c } => (pt is TyIndex) && c == content,
+        PtRadix { content: c } => (pt is TyRadix) && c == content,
+        PtTrie { content: c } => (pt is TyTrie) && c == content,
+        _ => false
+      };
+      if ok {
+        return tp#index;
+      }
+    }
+  }
+  -1
 }

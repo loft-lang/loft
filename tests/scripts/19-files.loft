@@ -7,11 +7,12 @@
 //   tree resolves.
 #cwd
 fn cleanup() {
-  delete("test_loft_t.txt");
-  delete("test_loft_src.txt");
-  delete("test_loft_dst.txt");
+  _ = delete("test_loft_t.txt");
+  _ = delete("test_loft_src.txt");
+  _ = delete("test_loft_dst.txt");
 }
 
+#long "inherited"
 fn main() {
   cleanup();
   // --- file() format detection ---
@@ -31,8 +32,8 @@ fn main() {
   // not depend on anything existing above the checkout.
   here = directory();
   up_abs = "{here}/../loft_712_probe.txt";
-  delete(up_abs);
-  { probe = file(up_abs); probe.write("twelve bytes"); }
+  _ = delete(up_abs);
+  { probe = file(up_abs); _ = probe.write("twelve bytes"); }
   assert(file(up_abs).size == 12, "a file above the root, named absolutely");
   assert(file("../loft_712_probe.txt").size == 12, "the SAME file named with .. agrees");
   assert(exists("../loft_712_probe.txt"), "exists() agrees with the absolute form");
@@ -136,8 +137,8 @@ fn main() {
   assert((env_variable("LOFT_TEST_NONEXISTENT_VAR_XYZ") ?? "") == "", "…and ?? \"\" is empty");
   // === mkdir and mkdir_all ===
   // Use a file inside the dir to verify existence, since delete() only removes files.
-  mkdir("test_loft_dir_xyz"); // idempotent pre-clean: ignore result
-  delete("test_loft_dir_xyz/sentinel.txt");
+  _ = mkdir("test_loft_dir_xyz"); // idempotent pre-clean: ignore result
+  _ = delete("test_loft_dir_xyz/sentinel.txt");
   assert(mkdir_all("test_loft_dir_xyz").ok(), "mkdir_all on existing dir ok");
   assert(exists("test_loft_dir_xyz"), "dir exists after mkdir");
   assert(!mkdir("test_loft_dir_xyz").ok(), "mkdir on existing dir not ok");

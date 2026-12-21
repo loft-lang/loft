@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+// @I64 — the analyses every backend asks: which definitions a program reaches.
 // @PLN91 strand 12 — the C generator in loft: which definitions a unit reaches
-// (`reachable_functions` and its walks in src/opt/names.rs), function for function.
+// (`reachable_functions` and its walks).
 //
 // A set of definitions is a vector of marks, one per definition of the program.
 
@@ -167,7 +168,7 @@ fn collect_int_fn_refs(node: ir::Node, calls: vector<boolean>) {
 }
 
 // `collect_tuple_fn_refs`: the functions a tuple literal reaches through its `fn(…)` members,
-// at any depth; a value that is no literal of the same arity is scanned whole.
+// at any depth; a value that is no literal of the same arity is scanned whole (loft#1069).
 fn collect_tuple_fn_refs(elems: vector<ir::TypeT>, inner: ir::Node, calls: vector<boolean>) {
   match unspan(inner) {
     NdTuple { items } => {
@@ -210,9 +211,13 @@ fn var_type(vars: vector<ir::Variable>, var: integer) -> ir::TypeT {
 
 // `collect_fn_ref_literals`: the function values a body names as plain numbers — a write to a
 // `fn(…)` slot, a tuple member, an argument of a `fn(…)` parameter, a returned or yielded one.
+#long "inherited"
 fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, vars: vector<ir::Variable>, calls: vector<boolean>, returns_fn: boolean) {
   match val {
     NdSet { var, inner } => {
+      // A `&fn(…)` slot is a `fn(…)` slot with its link peeled (`@FR-B-Ref-Intro` gives `&τ`
+      // for every τ, `@FR-B-Ref-Uniform` uses it as a τ): a number written through it stays
+      // reachable.
       if function_type(peel_link(var_type(vars, var))) {
         collect_int_fn_refs(inner, calls);
       }
@@ -265,6 +270,8 @@ fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, vars: ve
       }
     },
     NdCallRef { var, args } => {
+      // A call through a function value reads its parameter types from the value's own
+      // `fn(…)` type, so a function value handed to a lambda stays reachable (loft#1285).
       match var_type(vars, var) {
         TyFunction { args: params, result: _, dep: _, consts: _ } => {
           for a in args {
@@ -346,11 +353,11 @@ pub fn drop_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
   if def.def_type == ENUM_VALUE && def.parent != NONE && def.parent < len(b.data.definitions) {
     spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
   }
-  nr = named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAll");
+  nr = ir::kept_hook(b.data, named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAll"), type_def, NONE);
   if nr != NONE {
     return nr;
   }
-  named(b, def.source, "t_{def.name.size()}{def.name}_#drop")
+  ir::kept_hook(b.data, named(b, def.source, "t_{def.name.size()}{def.name}_#drop"), type_def, NONE)
 }
 
 // `@C177` — `Data::display_owner`: a variant held as itself takes its enum's display.
@@ -380,7 +387,7 @@ fn render_override(b: ir::Bundle, type_nr: integer) -> integer {
     return -1;
   }
   mangled = "t_{def.name.size()}{def.name}_#to_text";
-  found = image_def_nr(b, mangled);
+  found = ir::kept_hook(b.data, image_def_nr(b, mangled), type_nr, -1);
   if found < 0 {
     for x in defs {
       if x.name == mangled && x.source == def.source {
@@ -389,6 +396,7 @@ fn render_override(b: ir::Bundle, type_nr: integer) -> integer {
       }
     }
   }
+  found = ir::kept_hook(b.data, found, type_nr, -1);
   if found >= 0 && defs[found]!.operator_form {
     return found;
   }
@@ -416,7 +424,8 @@ pub fn reachable_functions(b: ir::Bundle, roots: vector<integer>) -> vector<bool
   overrides = render_overrides(b);
   fmt_db = image_def_nr(b, "OpFormatDatabase");
   fmt_sdb = image_def_nr(b, "OpFormatStackDatabase");
-  // A function's store instances (`<key>@st<mask>`) are reachable with it.
+  // A function's store instances (`<key>@st<mask>`) are reachable with it: a call through a
+  // function value reaches one only through its dispatch arm (@PLN167 C3).
   instances: vector<integer> = [];
   for d in defs {
     if d.name.starts_with("n_") && d.name.contains("@") {
@@ -428,6 +437,7 @@ pub fn reachable_functions(b: ir::Bundle, roots: vector<integer>) -> vector<bool
     queue += [r];
   }
   at = 0;
+  #ends "each definition is expanded once (reachable): at advances once per round, and only unreached definitions are queued"
   while at < len(queue) {
     d = queue[at]!;
     at += 1;
@@ -442,13 +452,16 @@ pub fn reachable_functions(b: ir::Bundle, roots: vector<integer>) -> vector<bool
       returns_fn = len(def.returned) > 0 && function_type(def.returned[0]);
       collect_fn_ref_literals(def.code[0], defs, def.variables.variables, calls, returns_fn);
     }
+    // `@C177` — a record rendered for display calls the `operator to_text` of each type it
+    // holds that has one (`@FR-F-Mode`), a call no node spells: every override is reachable
+    // where any record is formatted.
     if (fmt_db >= 0 && calls[fmt_db]!) || (fmt_sdb >= 0 && calls[fmt_sdb]!) {
       for ov in overrides {
         mark(calls, ov.fn_nr);
       }
     }
     // A reachable lambda's closure record can be released through a function value no local
-    // record names: its cascade is reachable with it.
+    // record names: its cascade is reachable with it (loft#1609).
     mark(calls, drop_cascade_nr(b, def.closure_record));
     for i in instances {
       inst = defs[i];
@@ -469,13 +482,7 @@ pub fn reachable_functions(b: ir::Bundle, roots: vector<integer>) -> vector<bool
 // `Definition::is_stdlib`: declared in `default/` — a directory of its file's path has that
 // name.
 pub fn is_stdlib(d: ir::Definition) -> boolean {
-  parts = d.position.file.split('/');
-  for p in parts {
-    if p == "default" && p#index + 1 < len(parts) {
-      return true;
-    }
-  }
-  false
+  ir::is_stdlib_source(d.position.file)
 }
 
 // The functions a unit writes for `root` (`emit_unit_for`): every reachable function that is
@@ -509,6 +516,12 @@ pub fn written_functions_of(b: ir::Bundle, roots: vector<integer>, extra: vector
       out += [r#index];
     }
   }
+  // The rest by where each stands in its file (`emit_unit_with`'s sort): a definition made while
+  // a body is read is numbered in the order the bodies were read, which a read ahead from
+  // another file changes; by its place in the source, a file's functions are in the same order
+  // in every build the file is in (@PLN249's gate).  The name, then the number, part the
+  // definitions made at one place.
+  rest: vector<Placed> = [];
   for r in reach {
     d = b.data.definitions[r#index]!;
     if !r || roots.contains(r#index) || d.def_type != FUNCTION || d.name.starts_with("Op") {
@@ -517,9 +530,26 @@ pub fn written_functions_of(b: ir::Bundle, roots: vector<integer>, extra: vector
     if is_stdlib(d) && cgen_natives::native_c(d.name) != null {
       continue;
     }
-    out += [r#index];
+    p = d.position;
+    // A tab sorts before every byte a path or a name holds, so a file or a name that is the
+    // start of another comes first, as Rust's string order puts it.
+    rest += [Placed {
+      key: "{p.file}\t{p.line:010}\t{p.pos:010}\t{d.name}\t{r#index:010}",
+      def: r#index
+    }];
+  }
+  rest.sort_by(fn(k: Placed) -> text { k.key });
+  for f in rest {
+    out += [f.def];
   }
   out
+}
+
+// A function a unit writes and where it stands: its file, line and column, then its name, then its
+// number (`written_functions_of`).
+struct Placed {
+  key: text,
+  def: integer
 }
 
 // The trace line of the functions a unit writes for `root` (`LOFT_TRACE_REACH`'s second line).

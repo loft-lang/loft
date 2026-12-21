@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/opt/keyed_place.rs`: `@FR-R-InPlaceLiteral`'s KEYED clause,
+// @PLN91 strand 12 — `@FR-R-InPlaceLiteral`'s KEYED clause,
 // `h[k] = R { … }` written into the record the collection claims for it.
 //
 // The plain form builds the literal in a store of its own and `OpSetKeyed` copies it in; here
@@ -107,6 +107,7 @@ fn buffer_frees(b: ir::Bundle, code: ir::Node, buf: integer) -> integer {
 
 // `site`: the `OpSetKeyed` call of function `d` with operands `args`, when it is a keyed
 // literal assignment the clause admits.
+#long "inherited"
 pub fn site(b: ir::Bundle, args: vector<ir::Node>, d: integer) -> Site {
   if len(args) < 4 {
     return no_site();

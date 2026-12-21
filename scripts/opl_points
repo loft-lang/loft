@@ -18,6 +18,7 @@ fn unescape(s: text) -> text {
   out = "";
   i = 0;
   n = s.size();
+  #ends "i reaches n"
   while i < n {
     c = s[i];
     if c == '%' {

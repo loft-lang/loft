@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error[format-unclosed-hole]: a literal `{` in a format string — `{` opens an interpolation hole, and nothing closes it

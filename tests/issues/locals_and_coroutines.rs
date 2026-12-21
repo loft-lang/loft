@@ -795,7 +795,7 @@ fn p210_native_coroutine_while_yield() {
 }
 fn run() -> integer {
     sum = 0;
-    for v in count_to(5) {
+    #ends \"count_to(5) runs out\" for v in count_to(5) {
         sum = sum + v;
     }
     sum
@@ -836,7 +836,7 @@ fn p211_coroutine_yield_text() {
 }
 fn run() -> integer {
     total = 0;
-    for s in names() { total = total + s.len(); }
+    #ends \"names() runs out\" for s in names() { total = total + s.len(); }
     total
 }"
     )
@@ -861,7 +861,7 @@ fn p211_coroutine_yield_text_while() {
 }
 fn run() -> integer {
     seen = 0;
-    for t in ticks_for_p211(3) { if t == \"tick\" { seen = seen + 1; } }
+    #ends \"ticks_for_p211(3) runs out\" for t in ticks_for_p211(3) { if t == \"tick\" { seen = seen + 1; } }
     seen
 }"
     )
@@ -895,7 +895,7 @@ fn p219_vector_for_yield_in_generator() {
 }
 fn run() -> integer {
     sum = 0;
-    for x in nums() { sum = sum + x; }
+    #ends \"nums() runs out\" for x in nums() { sum = sum + x; }
     sum
 }"
     )
@@ -915,7 +915,7 @@ fn p219_vector_for_yield_text() {
 }
 fn run() -> integer {
     total = 0;
-    for s in names() { total = total + s.len(); }
+    #ends \"names() runs out\" for s in names() { total = total + s.len(); }
     total
 }"
     )
@@ -1005,7 +1005,7 @@ fn p218_coroutine_yield_format_with_param() {
 }
 fn run() -> integer {
     total = 0;
-    for s in greet(\"world\") { total = total + s.len(); }
+    #ends \"the walk runs out\" for s in greet(\"world\") { total = total + s.len(); }
     total
 }"
     )
@@ -1030,7 +1030,7 @@ fn p218_coroutine_while_yield_format() {
 }
 fn run() -> integer {
     total = 0;
-    for s in enumerate_for_p218(\"x\", 3) { total = total + s.len(); }
+    #ends \"the walk runs out\" for s in enumerate_for_p218(\"x\", 3) { total = total + s.len(); }
     total
 }"
     )
@@ -1258,7 +1258,7 @@ fn p224_coroutine_local_int_capture() {
 }
 fn run() -> integer {
     total = 0;
-    for x in gen() { total = total + x; }
+    #ends \"gen() runs out\" for x in gen() { total = total + x; }
     total
 }"
     )
@@ -1281,7 +1281,7 @@ fn p224_coroutine_local_text_capture() {
 }
 fn run() -> integer {
     total = 0;
-    for s in gen() { total = total + s.len(); }
+    #ends \"gen() runs out\" for s in gen() { total = total + s.len(); }
     total
 }"
     )
@@ -1312,7 +1312,7 @@ fn outer(s: text) -> iterator<text> {
 }
 fn run() -> integer {
     total = 0;
-    for x in outer(\"hi\") { total = total + x.len(); }
+    #ends \"the walk runs out\" for x in outer(\"hi\") { total = total + x.len(); }
     total
 }"
     )
@@ -1640,7 +1640,7 @@ fn p226_vector_literal_in_yield_across_simple_arms() {
 }
 fn run() -> integer {
     total = 0;
-    for v in nums() { total = total + v; }
+    #ends \"nums() runs out\" for v in nums() { total = total + v; }
     total
 }"
     )
@@ -1662,7 +1662,7 @@ fn p226_vector_literal_via_local_across_simple_arms() {
 }
 fn run() -> integer {
     total = 0;
-    for v in nums() { total = total + v; }
+    #ends \"nums() runs out\" for v in nums() { total = total + v; }
     total
 }"
     )
@@ -1740,7 +1740,7 @@ fn p230_yield_in_if_block() {
 }
 fn run() -> integer {
     total = 0;
-    for v in cond() { total = total + v; }
+    #ends \"cond() runs out\" for v in cond() { total = total + v; }
     total
 }"
     )
@@ -1761,7 +1761,7 @@ fn p230_yield_in_else_branch() {
 }
 fn run() -> integer {
     total = 0;
-    for v in cond() { total = total + v; }
+    #ends \"cond() runs out\" for v in cond() { total = total + v; }
     total
 }"
     )
@@ -1784,7 +1784,7 @@ fn p230_yield_in_both_branches_with_trailing_simple() {
 }
 fn run() -> integer {
     sum = 0;
-    for v in cond() { sum = sum + v; }
+    #ends \"cond() runs out\" for v in cond() { sum = sum + v; }
     sum
 }"
     )

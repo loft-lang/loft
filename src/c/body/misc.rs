@@ -65,14 +65,14 @@ impl FnWriter<'_> {
             }
             // The place a store link names (`c = &v[1]`): its `loft_ref`.
             ("OpVarRef", [Value::Var(v)]) if self.store_links[*v as usize] => {
-                Ok(E::new(super::var_name(self.vars.name(*v), *v), K::Ref))
+                Ok(E::new(super::var_name(self.cx, self.d, *v), K::Ref))
             }
             // `@FR-B-RefType-Return` — a stack-backed `&scalar` / `&text` parameter or link
             // returned by a `-> &T` function: its C pointer.
             ("OpVarRef", [Value::Var(v)]) if self.links[*v as usize] => {
                 let lt = crate::c::LinkTarget::of(self.shapes[*v as usize])
                     .ok_or("a stack link of no pointer shape")?;
-                Ok(E::new(super::var_name(self.vars.name(*v), *v), K::Ptr(lt)))
+                Ok(E::new(super::var_name(self.cx, self.d, *v), K::Ptr(lt)))
             }
             ("OpAbsInt", [v]) => {
                 let v = self.expr(v, ind)?;
@@ -347,8 +347,9 @@ impl FnWriter<'_> {
                 self.line(
                     ind,
                     &format!(
-                        "{t} = loft_new_child_rec(cx, loft_types, {tp}, {}, {image}, {n});",
-                        as_ref(f)?
+                        "{t} = loft_new_child_rec(cx, loft_types, {tp_c}, {}, {image}, {n});",
+                        as_ref(f)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                 );
                 Ok(E::new(t, K::Ref))
@@ -362,9 +363,10 @@ impl FnWriter<'_> {
                 let (f, src) = self.two(name, &[f, src], ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_set_child_rec(cx, loft_types, {tp}, {}, {}, {free})",
+                        "loft_set_child_rec(cx, loft_types, {tp_c}, {}, {}, {free})",
                         as_ref(f)?,
-                        as_ref(src)?
+                        as_ref(src)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -400,9 +402,10 @@ impl FnWriter<'_> {
                 let (f, v) = self.two(name, &[f, v], ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_adopt_child_rec(cx, loft_types, {tp}, {}, {})",
+                        "loft_adopt_child_rec(cx, loft_types, {tp_c}, {}, {})",
                         as_ref(f)?,
-                        as_ref(v)?
+                        as_ref(v)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -421,9 +424,10 @@ impl FnWriter<'_> {
                 let (r, a) = self.two(name, &[r, a], ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_release_rec_if_distinct(cx, loft_types, {tp}, {}, {})",
+                        "loft_release_rec_if_distinct(cx, loft_types, {tp_c}, {}, {})",
                         as_ref(r)?,
-                        as_ref(a)?
+                        as_ref(a)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -435,9 +439,10 @@ impl FnWriter<'_> {
                 let (f, src) = self.two(name, &[f, src], ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_move_child_rec(cx, loft_types, {tp}, {}, {})",
+                        "loft_move_child_rec(cx, loft_types, {tp_c}, {}, {})",
                         as_ref(f)?,
-                        as_ref(src)?
+                        as_ref(src)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -453,28 +458,24 @@ impl FnWriter<'_> {
                 self.line(
                     ind,
                     &format!(
-                        "{t} = loft_child_rec_in_place(cx, loft_types, {tp}, {}, {image}, {n});",
-                        as_ref(f)?
+                        "{t} = loft_child_rec_in_place(cx, loft_types, {tp_c}, {}, {image}, {n});",
+                        as_ref(f)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                 );
                 Ok(E::new(t, K::Ref))
             }
-            ("OpDemoteRec", [r, fld, tp, wkt, pp]) => {
+            ("OpDemoteRec", [r, fld, tp]) => {
                 let fld = Self::literal(fld, "field")?;
                 let tp = u16::try_from(Self::literal(tp, "type")?)
                     .map_err(|_| "a type number out of range".to_string())?;
                 let tp = self.copyable(tp)?;
-                let wkt = u16::try_from(Self::literal(wkt, "type")?)
-                    .map_err(|_| "a type number out of range".to_string())?;
-                if wkt != u16::MAX {
-                    self.copyable(wkt)?;
-                }
-                let pp = Self::literal(pp, "field")?;
                 let r = self.expr(r, ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_demote_rec(cx, loft_types, {tp}, {}, {fld}, {wkt}, {pp})",
-                        as_ref(r)?
+                        "loft_demote_rec(cx, loft_types, {tp_c}, {}, {fld})",
+                        as_ref(r)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -490,7 +491,7 @@ impl FnWriter<'_> {
                     && self.links[*v as usize]
                 {
                     return Ok(E::new(
-                        format!("(*{})", super::var_name(self.vars.name(*v), *v)),
+                        format!("(*{})", super::var_name(self.cx, self.d, *v)),
                         K::Ref,
                     ));
                 }

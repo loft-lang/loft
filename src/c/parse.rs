@@ -206,7 +206,14 @@ impl Cx<'_> {
     pub(crate) fn parse_table(&self) -> String {
         let types = self.parse_types.borrow();
         let Some(&last) = types.last() else {
-            return String::new();
+            // A split build reads JSON in every unit (`unit_defines`): the walk's table is the
+            // runtime's copy of the type table (`loft_T`, null in a program that names no
+            // type), and no type has a parse row.
+            return if self.split_units.get() {
+                "static const loft_tdesc *loft_parse_types(loft_cx *cx) { (void) cx; return loft_T; }\n".to_string()
+            } else {
+                String::new()
+            };
         };
         let mut out = String::new();
         let mut rows = Vec::new();

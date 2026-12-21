@@ -1,0 +1,13 @@
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index ad58707766..350d0514b9 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -99,7 +99,7 @@ impl Parser {
+         // the caller's own store, minted for this call (`@FR-H-Elide`, one structure, one
+         // release).  Copying its member out instead released the member twice.
+         // `LOFT_NO_BUFFER_MEMBER_VIEW=1` admits the literal tail's empty deps only.
+-        let buffer = if crate::keys::buffer_member_view_off() {
++        let buffer = if true {
+             None
+         } else {
+             self.data

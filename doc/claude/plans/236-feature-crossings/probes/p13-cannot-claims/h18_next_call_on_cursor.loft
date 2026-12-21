@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_CONTROL.md: `next(c)` is refused, naming `c#next`.  HOLDS.
+fn main() { v = [1, 2, 3]; c = v as iterator<integer>; println("{next(c) ?? 0}"); }
+// EXPECT: error[step-written-as-call]

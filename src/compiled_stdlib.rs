@@ -146,7 +146,10 @@ fn unit(default_dir: &str) -> Option<Unit> {
                 t.push('\n');
                 t
             });
-            let tmp = out_dir.join(format!("{stem}.names.{}.part", std::process::id()));
+            let tmp = out_dir.join(format!(
+                "{stem}.names.{}.part",
+                crate::file_access::scratch_tag()
+            ));
             fa::write(&tmp, text).ok()?;
             fa::rename(&tmp, &names_file).ok()?;
             Some(Unit { so, names })

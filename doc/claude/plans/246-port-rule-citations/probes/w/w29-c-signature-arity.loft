@@ -1,0 +1,8 @@
+// @FR-F-Arity — a call passes what its callee takes; @PLN24 arc A: a `#c` binding's C signature
+// is checked against the loft declaration it binds — here the arity, each loft parameter one C
+// position (a vector one or two) — because nothing at run time can check it.
+// @falsified-at: none — plan 246 W29: the port compiled it (I: hello, then not carried; C: not carried).
+// @EXPECT_ERROR: #c "llabs": the C signature takes 1 parameter(s), the loft declaration needs 2
+fn add2(a: integer, b: integer) -> integer;
+#c "llabs" "long long(long long)"
+fn main() { println("hello"); println("r={add2(-21, 5)}"); }

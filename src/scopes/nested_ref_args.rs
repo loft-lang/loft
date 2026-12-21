@@ -102,6 +102,36 @@ fn note(out: &mut HashMap<u32, HashMap<u16, Whole>>, d: u32, p: u16, w: Whole) -
     true
 }
 
+/// [`whole_written_ref_params`] as a header carries it, per function: `p:i` for a write into
+/// the place, `p:s` for a swap.
+pub(super) fn whole_ref_facts(data: &Data) -> std::collections::HashMap<u32, String> {
+    whole_written_ref_params(data)
+        .into_iter()
+        .filter(|(_, m)| !m.is_empty())
+        .map(|(d, m)| {
+            let mut ps: Vec<(u16, Whole)> = m.into_iter().collect();
+            ps.sort_unstable();
+            let text: Vec<String> = ps
+                .iter()
+                .map(|(p, w)| format!("{p}:{}", if *w == Whole::Swap { 's' } else { 'i' }))
+                .collect();
+            (d, text.join(" "))
+        })
+        .collect()
+}
+
+fn decode_whole_ref(text: &str) -> Vec<(u16, Whole)> {
+    text.split(' ')
+        .filter_map(|e| {
+            let (p, w) = e.split_once(':')?;
+            Some((
+                p.parse().ok()?,
+                if w == "s" { Whole::Swap } else { Whole::Into },
+            ))
+        })
+        .collect()
+}
+
 /// Does a call of `callee` SWAP the record its `&` parameter `param` links — point the link at
 /// another record, so the one it named is displaced — in its body or in what it hands the
 /// parameter on to?  A function value it is handed to may.  One callee's call graph, walked
@@ -112,6 +142,14 @@ pub(super) fn swaps_ref_param(data: &Data, callee: u32, param: u16) -> bool {
     let mut todo = vec![(callee, param)];
     while let Some((d, p)) = todo.pop() {
         if !seen.insert((d, p)) || (d as usize) >= data.definitions.len() {
+            continue;
+        }
+        // @PLN249 B10 — a callee placed from its header answers as its body did, which
+        // already followed what it hands the parameter on to.
+        if let Some(swapped) = super::placed_params(data, d, super::FACT_SWAPS) {
+            if swapped.contains(&p) {
+                return true;
+            }
             continue;
         }
         let def = data.def(d);
@@ -193,6 +231,14 @@ pub(super) fn whole_written_ref_params(data: &Data) -> HashMap<u32, HashMap<u16,
             }
             _ => {}
         });
+    }
+    // @PLN249 B10 — a function placed from its header writes what its header says.
+    for &d in &data.bodied_elsewhere {
+        if let Some(Some(text)) = super::placed_fact(data, d, super::FACT_WHOLE_REF) {
+            for (p, w) in decode_whole_ref(text) {
+                note(&mut out, d, p, w);
+            }
+        }
     }
     loop {
         let mut changed = false;
@@ -489,8 +535,8 @@ fn keyed_link_refusal(
 /// record where the local was null — a record the capture, which named nothing, never
 /// releases.  The closure shares the record the local held when it was built, and which record
 /// that is after such a call is a run-time fact; refused at the call.  A write into a non-null
-/// place lands in the record the closure shares, and runs.  A struct-enum is captured as a
-/// copy and shares nothing.
+/// place lands in the record the closure shares, and runs.  A struct-enum is shared as a
+/// struct is, so it is asked the same.
 #[expect(
     clippy::too_many_arguments,
     reason = "one call argument with the facts of the call and of its frame"
@@ -514,7 +560,7 @@ fn captured_local_refusal(
         return None;
     };
     let nullable = matches!(**inner, Type::Optional(_));
-    if !matches!(inner.base(), Type::Reference(_, _)) {
+    if !matches!(inner.base(), Type::Reference(_, _) | Type::Enum(_, true, _)) {
         return None;
     }
     let (root, steps) = place_path(arg, data, function, env, 0)?;

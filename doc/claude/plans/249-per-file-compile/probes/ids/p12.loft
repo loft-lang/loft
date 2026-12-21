@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — the program loads a store image only through `ld`: it makes the upgrade drain and
+// the fill functions of `Box`'s computed defaults whether `ld` was parsed or placed
+// (`headers::Header::loads`).  Prints `0 box3`.
+use ld;
+
+fn main() {
+  b = ld::mk(3);
+  if len(arguments()) > 5 && !ld::load_into(b, "absent.store") {
+    println("no image");
+  }
+  println("{len(b.ks)} {b.name}");
+}

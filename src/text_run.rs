@@ -7,7 +7,7 @@
 //! `tb: vector<u8> = []; for k in 0..n { tb += [bytes[a + k] ?? 0]; } … text_from_bytes(tb)`
 //! — how a binary decoder (cbor's `read_value`) takes a text out of its frame — claimed the
 //! vector's wrapper and its element record, copied the run, converted it and released both:
-//! two objects per text that exist only to be read once.  `(R-ByteCopy)`'s vector clause
+//! two objects per text that exist only to be read once.  `@FR-R-ByteCopy`'s vector clause
 //! (`byte_copy.rs`, which runs first) has already put the copy behind its in-range guard `g`;
 //! this pass finishes the job where the vector is that and nothing more:
 //!
@@ -31,7 +31,7 @@
 use crate::compact::{call, int, significant, var};
 use crate::data::{Data, Value, v_if};
 
-/// The parts of one guarded run copy `(R-ByteCopy)` wrote:
+/// The parts of one guarded run copy `@FR-R-ByteCopy` wrote:
 /// `if g { OpSliceVector(t, v, lo, hi, tp) } else { the loop }`.
 struct Run {
     guard: Value,
@@ -63,7 +63,7 @@ struct Cx<'a> {
 }
 
 /// Rewrite every admitted text run in `code` (the body of `d_nr`, already through
-/// `(R-ByteCopy)`).
+/// `@FR-R-ByteCopy`).
 pub(crate) fn rewrite(data: &Data, d_nr: u32, code: &mut Value) {
     let slice = data.def_nr("OpSliceVector");
     if !code.any_node(&mut |n| matches!(n, Value::Call(d, _) if *d == slice)) {

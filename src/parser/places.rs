@@ -59,6 +59,9 @@ impl Parser {
             return;
         }
         if plus {
+            if let Some(reads) = &mut self.default_reads {
+                reads.push(vnr);
+            }
             self.vars.in_use(vnr, true);
             if self.rebuild_watch.contains(&vnr) {
                 self.rebuild_watch_hit = true;
@@ -639,7 +642,7 @@ impl Parser {
             let mut rest = Vec::with_capacity(pending.len());
             for f in pending {
                 let def = self.data.def(f);
-                let read = self.pass2_bodies.contains(&f) || (!self.default && def.is_stdlib());
+                let read = self.row_of(f) == super::rows::Row::Final;
                 let finals = &self.param_writes_final_keys;
                 let data = &self.data;
                 let open_callee = def.code().any_node(&mut |v| {
@@ -770,7 +773,26 @@ impl Parser {
         // write anywhere through `p` counts for each place `p` ever named: the refusal can
         // only fire less, never on a parameter that is written.
         let mut link_src: HashMap<u16, Vec<u16>> = HashMap::new();
+        // `@FR-B-Ref-Source` — a parameter linked WHOLE (`cur = &l`) needs its `&`: without it
+        // no link is made of it, so the `&` is a use however the link is then used.
+        let mut linked_whole: HashSet<u16> = HashSet::new();
         code.walk(&mut |n| {
+            if let Value::Set(v, rhs) = n.unspan() {
+                match rhs.unspan() {
+                    Value::Var(src) if vars.is_amp_container_link(*v) => {
+                        linked_whole.insert(*src);
+                    }
+                    Value::Call(op, args)
+                        if matches!(self.data.def(*op).name(), "OpCreateStack" | "OpVarRef")
+                            && matches!(args.first().map(Value::unspan), Some(Value::Var(_))) =>
+                    {
+                        if let Some(Value::Var(src)) = args.first().map(Value::unspan) {
+                            linked_whole.insert(*src);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if let Some((v, src)) = link_bind(&self.data, n) {
                 let srcs = link_src.entry(v).or_default();
                 if !srcs.contains(&src) {
@@ -845,10 +867,36 @@ impl Parser {
             let returned_as_place = self.data.def(self.context).returned_ref
                 && (self.data.def(self.context).returned_ref_param == a_nr as u16
                     || self.data.def_type(self.context) == crate::data::DefType::Generic);
+            // @PLN244 step 1 — a record or collection parameter never written, handed to no
+            // writing callee (the interprocedural facts are in `written`) and returned as no
+            // place, without `const` (the coding standard's census).
+            if !self.first_pass
+                && !self.default
+                && crate::cs_census::on()
+                && !a.constant
+                && !refused_already
+                && !a.name.starts_with("__")
+                && matches!(
+                    a.typedef.base(),
+                    Type::Reference(..)
+                        | Type::Vector(..)
+                        | Type::Hash(..)
+                        | Type::Sorted(..)
+                        | Type::Index(..)
+                )
+                && !written.contains(&(a_nr as u16))
+                && !lambda_written.contains(&a.name)
+                && !returned_as_place
+            {
+                let line = self.data.def(self.context).position.line;
+                let detail = format!("{}: {}", a.name, self.data.type_name_str(&a.typedef));
+                crate::cs_census::note(&mut self.data, "no-const", self.context, line, detail);
+            }
             if matches!(a.typedef, Type::RefVar(_))
                 && !a.constant
                 && !refused_already
                 && !written.contains(&(a_nr as u16))
+                && !linked_whole.contains(&(a_nr as u16))
                 && !lambda_written.contains(&a.name)
                 && !returned_as_place
             {
@@ -862,6 +910,12 @@ impl Parser {
                     a.ref_pos
                 };
                 self.lexer.to(src);
+                // @PLN236 value-or-place census: a `&` the body only reads.
+                if crate::vp_census::on() {
+                    let at = *self.lexer.pos();
+                    let tp = a.typedef.source_name(&self.data);
+                    self.vp_report_named("amp-same:read", &a.name, &at, &tp);
+                }
                 // T1.6: a `&` TUPLE parameter — downgrade to warning (DIAGNOSTICS.md
                 // `needless-reference-parameter`); other RefVar types are an error (the & serves
                 // no purpose and misleads).  Both spellings `(T-Ref-Rep)` gives a `&(…)`: the

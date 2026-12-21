@@ -316,8 +316,13 @@ pub fn classify(data: &Data, d: u32) -> Option<(&'static str, String)> {
     let name = def.name.as_str();
     // @PLN165 — a type variable's placeholder and an INSTANCE of a generic type or function
     // are the compiler's: the template stands for every instance (`Grid<T>`, `height`), and a
-    // signature names one where it uses it.
-    if data.is_type_var_placeholder(d) || def.instance_of != u32::MAX || def.is_instance() {
+    // signature names one where it uses it.  A bound's method stub (`T#g2.plus`) is the
+    // compiler's stand-in for the bound's requirement, which the interface itself declares.
+    if data.is_type_var_placeholder(d)
+        || def.instance_of != u32::MAX
+        || def.is_instance()
+        || Data::is_bound_stub_name(name)
+    {
         return None;
     }
     if def.def_type == DefType::TypeTemplate {
@@ -337,8 +342,16 @@ pub fn classify(data: &Data, d: u32) -> Option<(&'static str, String)> {
         DefType::Function | DefType::Dynamic | DefType::Generic => {
             if let Some(f) = name.strip_prefix("n_") {
                 Some(("fn", f.to_string()))
-            } else if name.starts_with("t_") {
-                Some(("method", method_name(name)))
+            } else if let Some(k) = Data::split_key(name)
+                && k.kind == crate::data::KeyKind::Method
+            {
+                // `@FR-Op-Name` — an operator is reached by its form, never as `x.plus(…)`.
+                let kind = if k.rest.starts_with('#') {
+                    "operator"
+                } else {
+                    "method"
+                };
+                Some((kind, crate::data::Definition::reader_name_of_key(name)))
             } else if name.starts_with("Op") {
                 Some(("operator", name.to_string()))
             } else {
@@ -351,16 +364,6 @@ pub fn classify(data: &Data, d: u32) -> Option<(&'static str, String)> {
         DefType::Constant => Some(("constant", name.to_string())),
         DefType::Interface => Some(("interface", name.to_string())),
         DefType::EnumValue | DefType::Vector | DefType::Unknown => None,
-    }
-}
-
-/// `t_<LEN><Type>_<method>` → `<Type>.<method>` (best-effort; falls back to the raw name).
-fn method_name(raw: &str) -> String {
-    match Data::split_key(raw) {
-        Some(key) if key.kind == crate::data::KeyKind::Method => {
-            format!("{}.{}", key.spelling, key.rest)
-        }
-        _ => raw.to_string(),
     }
 }
 

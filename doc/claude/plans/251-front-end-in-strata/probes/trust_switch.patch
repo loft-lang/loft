@@ -1,0 +1,42 @@
+diff --git a/src/parser/length_locals.rs b/src/parser/length_locals.rs
+index 55e6790f7..9d3cb5e33 100644
+--- a/src/parser/length_locals.rs
++++ b/src/parser/length_locals.rs
+@@ -423,7 +423,7 @@ fn passed_by_reference(code: &Value, data: &Data, n: u16) -> bool {
+ /// reassignment, or a write through `base`, a variable viewing it, or one it views?  Binding a
+ /// new view of it (`e = v[i]`) writes nothing.
+ fn stable_after(code: &Value, data: &Data, vars: &Function, n: u16, base: u16) -> bool {
+-    if vars.is_captured(base) {
++    if vars.is_captured(base) || std::env::var("LOFT_DBG_TRUST").as_deref() == Ok("none") {
+         return false;
+     }
+     let mut after: Vec<&Value> = Vec::new();
+@@ -465,10 +465,25 @@ fn writes_node(
+             let attrs = def.attributes();
+             // @PLN249 — a function placed from its header is no native: its header says what
+             // it writes (`callee_param_writes` reads `Data::written_elsewhere`).
+-            let callee = if data.is_native_callee(*op) {
+-                Vec::new()
++            let mode = std::env::var("LOFT_DBG_TRUST").unwrap_or_default();
++            let holds = |at: &crate::data::Attribute| {
++                !crate::data::is_scalar(&at.typedef)
++                    && !matches!(at.typedef.base(), crate::data::Type::Text(_))
++            };
++            let callee: Vec<bool> = if data.is_native_callee(*op) {
++                if mode == "decl-all" {
++                    attrs.iter().map(|at| !at.value_const && holds(at)).collect()
++                } else {
++                    Vec::new()
++                }
+             } else {
+-                crate::parser::closures::callee_param_writes(*op, data, cache)
++                match mode.as_str() {
++                    "decl" | "decl-all" => {
++                        attrs.iter().map(|at| !at.value_const && holds(at)).collect()
++                    }
++                    "anycall" => attrs.iter().map(holds).collect(),
++                    _ => crate::parser::closures::callee_param_writes(*op, data, cache),
++                }
+             };
+             args.iter().enumerate().any(|(i, a)| {
+                 let writes = (i == 0 && crate::parser::op_writes_first_arg(def.name()))

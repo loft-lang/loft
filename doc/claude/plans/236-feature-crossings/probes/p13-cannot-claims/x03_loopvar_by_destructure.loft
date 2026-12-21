@@ -1,0 +1,4 @@
+// @PLN236 P13 — a route round a refusal that holds (p13-cannot-claims.md § Routes).
+// VP-R1 on a loop variable — by a tuple destructure.  Refused.
+fn main() { v = [1, 2]; for x in v { (x, y) = (7, 8); if y > 100 { break; } } println("{v[0]} {v[1]}"); }
+// EXPECT: error: `x` is a loop variable and is not assigned

@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-N-Cast with @FR-D-NoEnumF — `T.parse(…)` asserts the text fills every field of a `T`,
+// and a bare enum field with no `= <variant>` has no default a parse could fall back on, so
+// the asserting parse is refused and the checked `text as T?` named.  Rust: objects.rs
+// `parse_type_parse` over `Data::parse_unfillable`.  The loft-in-loft port compiled the parse
+// and read the field as null (plan 246 P3, late row 3).
+enum Col { Red, Green }
+struct Rec { c: Col, n: integer }
+
+// @EXPECT_ERROR: `Rec.parse(…)` answers a `Rec` that every field of the text fills, and it cannot: record `Rec` has no default: field `c: Col` is an enum with no explicit choice
+#test
+fn test_a_parse_that_can_leave_the_enum_unfilled() {
+  r = Rec.parse("{{\"n\": 5}}");
+  assert(r.n == 5, "n={r.n}");
+}
+
+// The same assertion spelled as a cast; the checked `as Rec?` and `as Rec ?? d` are not it.
+// @EXPECT_ERROR: `as Rec` asserts the text fills every field, and it cannot: record `Rec` has no default: field `c: Col` is an enum with no explicit choice
+#test
+fn test_a_cast_that_can_leave_the_enum_unfilled() {
+  r = "{{\"n\": 5}}" as Rec;
+  assert(r.n == 5, "n={r.n}");
+}
+
+#test
+fn test_the_checked_cast_answers() {
+  r = "{{\"n\": 5}}" as Rec?;
+  assert(r == null || r.n == 5, "n={r.n}");
+}

@@ -4,7 +4,7 @@
 use graphics;
 
 fn main() {
-  graphics::gl_create_window(320, 480, "loft ime");
+  _ = graphics::gl_create_window(320, 480, "loft ime");
   graphics::gl_show_keyboard();
   latched = 0;
   i = 0;

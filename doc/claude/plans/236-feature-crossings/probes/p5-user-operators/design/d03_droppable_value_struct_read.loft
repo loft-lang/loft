@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — P5-G6, ruled @C207 (`(H-Drop-Value)`): the declaration is refused, naming its two cures.
+// a value struct with `operator drop` and no `operator copy` is refused where the drop is declared: before the
+// ruling it was refused at nearly every use (every parameter spelling but `&const`, every operator, a field or
+// element read out) and at none of them named the cure.
+// EXPECT: error[value-struct-drop-without-copy]
+value struct Dv { v: integer }
+operator drop(self: Dv) { println("d{self.v}"); }
+fn get(self: const Dv) -> integer { self.v + 1 }
+fn main() {
+  a = Dv { v: 7 };
+  println("{a.get()}");
+  println("end");
+}

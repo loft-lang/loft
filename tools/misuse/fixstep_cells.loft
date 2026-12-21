@@ -1,0 +1,42 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The fixstep library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `fixstep_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use fixstep;
+
+fn main() {
+  println("ctl_approach|{fixstep::approach(0.0, 10.0, 5.0, 0.1) > 0.0 && fixstep::approach(0.0, 10.0, 5.0, 0.1) < 10.0}");
+  println("approach_now_want_swapped|{fixstep::approach(10.0, 0.0, 5.0, 0.1) < 10.0}");
+  println("approach_rate_negative|{fixstep::approach(0.0, 10.0, -5.0, 0.1)}");
+  println("approach_step_negative|{fixstep::approach(0.0, 10.0, 5.0, -0.1)}");
+  println("ctl_approach_step_huge|{fixstep::approach(0.0, 10.0, 5.0, 1000.0)}");
+  println("ctl_ease_fraction_either_order|{fixstep::ease_fraction(5.0, 0.1) == fixstep::ease_fraction(0.1, 5.0)}");
+  println("ctl_wrap_deg|{fixstep::wrap_deg(370.0)}");
+
+  clk = fixstep::clock_new(100);
+  println("ctl_clock_advance|{fixstep::clock_advance(clk, 250)} {fixstep::clock_banked(clk)}");
+  println("clock_advance_negative|{fixstep::clock_advance(clk, -500)} {fixstep::clock_banked(clk)}");
+  still = fixstep::clock_new(0);
+  println("clock_step_zero|{fixstep::clock_advance(still, 250)} {fixstep::clock_banked(still)}");
+  back = fixstep::clock_new(-100);
+  println("clock_step_negative|{fixstep::clock_advance(back, 250)} {fixstep::clock_banked(back)}");
+  rated = fixstep::clock_new(100);
+  fixstep::clock_set_rate(rated, 1, 0);
+  println("clock_rate_denominator_zero|{fixstep::clock_advance(rated, 250)} {fixstep::clock_rate_den(rated)}");
+
+  t = fixstep::timer_armed(10);
+  println("ctl_timer|{fixstep::timer_running(t)} {fixstep::timer_spend(t, 4)} {fixstep::timer_left(t)}");
+  println("timer_spend_negative|{fixstep::timer_spend(t, -20)} {fixstep::timer_left(t)} {fixstep::timer_fraction(t)}");
+  minus = fixstep::timer_armed(-5);
+  println("timer_armed_negative|{fixstep::timer_running(minus)} {fixstep::timer_left(minus)}");
+  odd = fixstep::timer_new();
+  fixstep::timer_restore_left(odd, 10, 5);
+  println("timer_restore_left_total_swapped|{fixstep::timer_left(odd)} {fixstep::timer_total(odd)} {fixstep::timer_fraction(odd)}");
+
+  b = fixstep::bank_new();
+  println("bank_fraction_whole_zero|{fixstep::bank_fraction(b, 0)}");
+  println("bank_most_whole_zero|{fixstep::bank_most(10, 100, 0)}");
+  println("clock_units_from_negative_seconds|{fixstep::clock_units_from_seconds(-1.0)}");
+}

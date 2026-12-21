@@ -67,7 +67,7 @@ fn checked_ops(data: &Data, d: u32, depth: u8) -> usize {
 
 /// Does a call of `d` repay a ranged variant — and, in a guarded copy, the duplicated loop?
 /// The guard and the copy cost per loop and per code byte; a callee with one or two checked
-/// operators saves too little to repay them (`(R-GuardedChain)` measured the same trade:
+/// operators saves too little to repay them (`@FR-R-GuardedChain` measured the same trade:
 /// one-operator loops LOST 18–50 %).  Three or more reachable operators qualify.
 #[must_use]
 pub fn benefits(data: &Data, d: u32) -> bool {
@@ -477,7 +477,7 @@ fn prelude_fields(data: &Data, bl: &Block, lp: &Block, fields: &mut Vec<GuardFie
     let calls_user = prelude.iter().any(|op| {
         op.any_node(&mut |n| {
             matches!(n, Value::Call(c, _) if (*c as usize) < data.definitions.len()
-                && data.def(*c).is_loft_defined())
+                && data.loft_defined(*c))
         })
     });
     if calls_user {

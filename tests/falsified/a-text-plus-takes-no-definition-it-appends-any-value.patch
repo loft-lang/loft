@@ -1,0 +1,12 @@
+diff --git a/src/data.rs b/src/data.rs
+index ce58edc311..a2b08cbb38 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -8535,7 +8535,6 @@ impl Data {
+     #[must_use]
+     pub(crate) fn builtin_left_operand(&self, form: &str, params: &[&Type]) -> Option<u32> {
+         if self.source == STD_SOURCE
+-            || (form == "plus" && matches!(params.first().map(|t| t.base()), Some(Type::Text(_))))
+             || params.len() != 2
+             || !matches!(
+                 form,

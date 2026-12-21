@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The drop and copy cascades (src/parser/definitions.rs `synth_drop_cascades`,
+// The drop and copy cascades (`synth_drop_cascades`,
 // `synth_copy_cascades`, one synthesis over a `Hook`).  The drop cascades, made after the second pass
 // once every type and every `OpDrop` hook is known: each type that holds a droppable — a type
 // declaring `OpDrop`, or one holding such a type in a field or a vector's element — takes a
@@ -11,7 +11,7 @@
 // of droppables walks its elements, an enum dispatches to its present variant's.  What the port
 // does not carry — a keyed collection or a shared vector of droppables, an iterator, a linked
 // vector, an owner slot — is refused by name.  A copy cascade (`t_<LEN><Type>_OpCopyAll`) is the
-// mirror for a type declaring `OpCopy` inside it (`@FR-H-Copy-Lease`): its own hook first, then
+// mirror for a type declaring `OpCopy` inside it (`@FR-H-Copy-Lease`, formal/heap.md): its own hook first, then
 // its members' in declaration order.
 use ir;
 use el;
@@ -21,6 +21,7 @@ use el_types;
 use el_schema;
 use el_expressions;
 use el_ex_base;
+use el_ex_frame_release;
 
 // Which hook a cascade runs: its name, the cascade's suffix, and whether the members go first
 // to last (a copy) or last to first (a release).
@@ -34,10 +35,16 @@ pub fn drop_hook() -> Hook {
   Hook { own: "#drop", all: "OpDropAll", forward: false }
 }
 
+fn except_hook() -> Hook {
+  Hook { own: "#drop", all: "OpDropAllExcept", forward: false }
+}
+
 pub fn copy_hook() -> Hook {
   Hook { own: "#copy", all: "OpCopyAll", forward: true }
 }
 
+// Every type that owns a droppable through a member takes a function releasing what it owns,
+// its own hook first, then its members last to first (@PLN139 stage B).
 pub fn synth_drop_cascades(e: el::El) {
   synth_cascades(e, drop_hook());
 }
@@ -54,6 +61,7 @@ pub fn synth_copy_cascades(e: el::El) {
   // `OpCopyTail`: a vector of leasing elements takes a walk the copy of its tail calls — every
   // element from `min(len, n)` on, through its element's cascade.
   h = copy_hook();
+  #ends "one pass over the definitions: only a vector definition adds a function (once, by the source_nr check), and the walk passes over an added function"
   for d in e.b.data.definitions {
     t = d#index;
     nm = "t_{len(d.name)}{d.name}_OpCopyTail";
@@ -87,6 +95,7 @@ pub fn synth_copy_cascades(e: el::El) {
   }
 }
 
+#long "inherited"
 fn synth_cascades(e: el::El, h: Hook) {
   // A closure record that shares a captured store releases it in its drop cascade, whatever
   // hooks the program declares.
@@ -124,7 +133,10 @@ fn synth_cascades(e: el::El, h: Hook) {
   unfilled: vector<integer> = [];
   for d in e.b.data.definitions {
     t = d#index;
-    if el::source_nr(e, d.source, cascade_name(e, t, h)) >= 0 {
+    // `Parser::cascade_declared`: one the scope pass retired as releasing nothing is declared
+    // too, as a file placed from its header brings it.
+    nm = cascade_name(e, t, h);
+    if el::source_nr(e, d.source, nm) >= 0 || el::source_nr(e, d.source, "{nm}_retired") >= 0 {
       continue;
     }
     wanted = false;
@@ -159,6 +171,7 @@ fn synth_cascades(e: el::El, h: Hook) {
   keyed_tps: vector<ir::TypeT> = [];
   if generators && !h.forward {
     seen: vector<text> = [];
+    #ends "one pass over the definitions: a `__frames_` walk is added once per keyed type (`seen`), and reaching one adds nothing new"
     for d in e.b.data.definitions {
       kts: vector<ir::TypeT> = [for a in d.attributes { a.typedef[0] ?? ir::TyVoid }];
       if d.def_type == el::DT_FUNCTION {
@@ -198,6 +211,35 @@ fn synth_cascades(e: el::El, h: Hook) {
   for kw in keyed_walks {
     fill_keyed_frames(e, kw, keyed_tps[kw#index]!);
   }
+  if !h.forward {
+    at_tp = el::def(e, el::def_nr(e, "OpEqRef")).attributes[0]!.typedef[0] ?? ir::TyVoid;
+    i32_tp = ir::TyInteger { spec: el_ex_base::i32_spec() };
+    xh = except_hook();
+    except_ts: vector<integer> = [];
+    except_cs: vector<integer> = [];
+    for t in targets {
+      td = el::def(e, t);
+      if td.def_type != el::DT_STRUCT || starts_with(ir::def_label(td), "__closure_") || (len(cascade_fields(e, t, h)) == 0 && len(cascade_vectors(e, t, h)) == 0 && len(cascade_shared_vectors(e, t, h)) == 0 && len(cascade_keyed(e, t)) == 0 && len(cascade_fn_fields(e, t)) == 0) {
+        continue;
+      }
+      xnm = cascade_name(e, t, xh);
+      if el::source_nr(e, td.source, xnm) >= 0 {
+        continue;
+      }
+      e.source = td.source;
+      xc = el::add_def(e, xnm, td.position, el::DT_FUNCTION);
+      e.source = current;
+      el::set_returned(e, xc, ir::TyVoid);
+      e.b.data.definitions[xc].attributes += [el::attribute("self", self_type(e, t)), el::attribute("skip", i32_tp), el::attribute("depth", i32_tp), el::attribute("at", at_tp)];
+      except_ts += [t];
+      except_cs += [xc];
+    }
+    for xt in except_ts {
+      if !unfilled.contains(xt) {
+        fill(e, xt, except_cs[xt#index] ?? -1, h, except: true);
+      }
+    }
+  }
   for t in targets {
     if !unfilled.contains(t) {
       fill(e, t, made[t#index] ?? -1, h);
@@ -235,8 +277,8 @@ fn arm_drop_marks(e: el::El, h: Hook) {
     if hook < 0 || d.known_type == el::NO_TYPE || d.def_type != el::DT_STRUCT || starts_with(d.name, "__") {
       continue;
     }
-    own_c = el::source_nr(e, d.source, cascade_name(e, t, h));
-    tg = if own_c >= 0 { own_c } else { el::def_nr(e, cascade_name(e, t, h)) };
+    own_c = ir::kept_hook(e.b.data, el::source_nr(e, d.source, cascade_name(e, t, h)), t, -1);
+    tg = if own_c >= 0 { own_c } else { ir::kept_hook(e.b.data, el::def_nr(e, cascade_name(e, t, h)), t, -1) };
     if tg < 0 {
       tg = hook;
     }
@@ -260,7 +302,10 @@ fn arm_drop_marks(e: el::El, h: Hook) {
     void_block = match code { NdBlock { block } => (block[0]!.result[0] ?? ir::TyVoid) is TyVoid, _ => false };
     if void_block {
       bl = match code { NdBlock { block } => block[0]!, _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
-      bl.operators = [first] + bl.operators + [last];
+      // A cascade ending in the release of a child of its own type (released last for
+      // `@FR-R-TailSelf`) marks this record released before it, so the self-call stays its tail.
+      tail_self = match el_ir::unspan(el_ir::last(bl.operators)) { NdIf { cond: _, t: tc, f: _ } => match el_ir::unspan(tc) { NdCall { def_nr: cd } => cd == tg, _ => false }, _ => false };
+      bl.operators = if tail_self { [first] + bl.operators[..len(bl.operators) - 1] + [last, el_ir::last(bl.operators)] } else { [first] + bl.operators + [last] };
       e.b.data.definitions[tg].code = [ir::NdBlock { block: [bl] }];
     } else {
       e.b.data.definitions[tg].code = [el_ir::v_block([first, code, last], ir::TyVoid, "drop_once")];
@@ -331,7 +376,8 @@ fn refused_shapes(e: el::El, t: integer, h: Hook) -> boolean {
   true
 }
 
-// `cascade_keyed` (loft#1601): each laid-out keyed field whose records hold a generator.
+// `cascade_keyed` (loft#1601): each laid-out keyed field whose records hold a generator.  Only
+// their frames are released: a keyed collection's records keep their hooks (`@FR-H-Drop-Not`).
 fn cascade_keyed(e: el::El, t: integer) -> vector<integer> {
   r: vector<integer> = [];
   for a in el::def(e, t).attributes {
@@ -354,9 +400,9 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
   it_def = el::source_nr(e, el::STD_SOURCE, "iterator");
   for a in el::def(e, t).attributes {
     // A closure record's hidden OWNER slot (`<name>__own`) holds the capture's whole record
-    // where the record owns it: its drop hooks run here as a capture's do; a copy never
-    // duplicates what it owns.
-    owner_base = if ends_with(a.name, "__own") && el_ex_base::attr_nr(el::def(e, t), a.name[..len(a.name) - 5]) >= 0 { a.name[..len(a.name) - 5] } else { "" };
+    // where the record owns it: its drop hooks run here as a capture's do (`@FR-L-CapOwn`); a
+    // copy never duplicates what it owns.
+    owner_base = if ends_with(a.name, "__own") && el_ex_base::attr_nr(el::def(e, t), a.name[..size(a.name) - 5]) >= 0 { a.name[..size(a.name) - 5] } else { "" };
     owner_slot = owner_base != "";
     if (a.hidden && !(owner_slot && !h.forward)) || a.constant {
       continue;
@@ -373,7 +419,10 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
       continue;
     }
     fd = field_record(e, a.typedef[0] ?? ir::TyVoid, h);
-    if fd < 0 || fd == t || !(el_types::owns_hook(e, fd, h.own, []) || (!h.forward && fd == it_def)) {
+    // A member of the record's own type, or of a type that reaches it, is out of line (an
+    // inline one is a refused size cycle), so the cascade follows it like any other member
+    // (`@FR-H-Drop`); `field_get` reads it through its child record (`@FR-L-OutOfLine`).
+    if fd < 0 || !(el_types::owns_hook(e, fd, h.own, []) || (!h.forward && fd == it_def)) {
       continue;
     }
     if el_schema::field_position(e, el::def(e, t).known_type, a.name) == el::NO_TYPE {
@@ -384,7 +433,14 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
   r
 }
 
-// `cascade_field_target`: the record definition a field of type `t` holds, through a `?`.
+// A member holding a child of the record's own type: out of line (`@FR-L-OutOfLine`).
+fn self_child(e: el::El, t: integer, a: integer, h: Hook) -> boolean {
+  field_record(e, el::def(e, t).attributes[a]!.typedef[0] ?? ir::TyVoid, h) == t && el_schema::out_of_line(e, t, a)
+}
+
+// `cascade_field_target`: the record definition a field of type `t` holds, through a `?`.  A
+// tuple is a record stored inline (`@FR-L-Tuple`), released through its `__tuple<…>`'s cascade;
+// a `&τ` field is a link whose source frees the store (`@FR-B-Ref-Alias`), so it holds none.
 fn field_record(e: el::El, t: ir::TypeT, h: Hook) -> integer {
   match t {
     TyOptional { inner } => field_record(e, inner, h),
@@ -396,7 +452,8 @@ fn field_record(e: el::El, t: ir::TypeT, h: Hook) -> integer {
   }
 }
 
-// `cascade_vectors`: each laid-out vector field whose element holds a droppable.
+// `cascade_vectors`: each laid-out vector field whose element holds a droppable; the container's
+// death releases every element (@PLN139 stage E).
 fn cascade_vectors(e: el::El, t: integer, h: Hook) -> vector<integer> {
   r: vector<integer> = [];
   for a in el::def(e, t).attributes {
@@ -473,7 +530,7 @@ fn collection_element(e: el::El, t: integer, h: Hook) -> integer {
   }
 }
 
-// port: definitions.rs fn record_releases_members (`@FR-H-Drop`, `@FR-L-CapOwn`) — does struct or
+// `@FR-H-Drop`, `@FR-L-CapOwn`: does struct or
 // variant `t` own something its cascade releases?  For a copy, a field or a vector; for a drop
 // also a keyed or shared collection, a capture slot, or a fn field's closure record.  The one
 // test for giving the record a cascade and for an enum dispatching to it (loft#2873).
@@ -482,7 +539,8 @@ fn record_releases_members(e: el::El, t: integer, h: Hook) -> boolean {
 }
 
 // `cascade_variants`: the variants of enum `t` with a cascade of their own, in definition order.
-// A variant with nothing to release gets no arm, so a unit-only enum makes no cascade.
+// A variant with nothing to release gets no arm, so a unit-only enum makes no cascade
+// (@PLN139 stage D).
 // `LOFT_NO_VARIANT_RELEASES_MEMBERS=1` dispatches a drop only to a variant with a droppable field
 // or vector, which leaks what a variant's closure captured: the switch the store records'
 // checker is held to.
@@ -517,11 +575,28 @@ fn variant_number(e: el::El, t: integer, v: integer) -> integer {
 }
 
 // `fill_drop_cascade` / `fill_copy_cascade`: cascade `c` of type `t`.
-fn fill(e: el::El, t: integer, c: integer, h: Hook) {
-  vars = el_vars::new_vars(cascade_name(e, t, h), el::def(e, t).position.file);
+#long "inherited"
+fn fill(e: el::El, t: integer, c: integer, h: Hook, except: boolean = false) {
+  vars = el_vars::new_vars(cascade_name(e, t, if except { except_hook() } else { h }), el::def(e, t).position.file);
   sv = el_vars::add_variable(vars, "self", self_type(e, t), el_vars::Written);
   el_vars::become_argument(vars, sv);
   el_vars::set_defined(vars, sv);
+  skip_v = -1;
+  depth_v = -1;
+  at_v = -1;
+  if except {
+    i32_tp = ir::TyInteger { spec: el_ex_base::i32_spec() };
+    at_tp = el::def(e, el::def_nr(e, "OpEqRef")).attributes[0]!.typedef[0] ?? ir::TyVoid;
+    skip_v = el_vars::add_variable(vars, "skip", i32_tp, el_vars::Written);
+    el_vars::become_argument(vars, skip_v);
+    el_vars::set_defined(vars, skip_v);
+    depth_v = el_vars::add_variable(vars, "depth", i32_tp, el_vars::Written);
+    el_vars::become_argument(vars, depth_v);
+    el_vars::set_defined(vars, depth_v);
+    at_v = el_vars::add_variable(vars, "at", at_tp, el_vars::Written);
+    el_vars::become_argument(vars, at_v);
+    el_vars::set_defined(vars, at_v);
+  }
   me = ir::NdVar { n: sv };
   ops: vector<ir::Node> = [];
   // `fill_enum_cascade`: the enum's own hook, then pure dispatch on the discriminator to the
@@ -543,6 +618,8 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
     finish(e, c, vars, ops, if h.forward { "copy_cascade_enum" } else { "drop_cascade_enum" });
     return;
   }
+  // `fill_handle_release`: `self` is the slot a generator handle is kept in, and the release
+  // frees the generator it names (`@FR-G-Hold`); a slot holding the null handle frees nothing.
   if el::def(e, t).def_type == el::DT_TYPE && el::def(e, t).name == "iterator" {
     ops += [el::cl(e, "OpFreeRef", [el::cl(e, "OpGetDbRef", [me, ir::NdInt { n: 0 }])])];
     finish(e, c, vars, ops, "drop_cascade");
@@ -578,7 +655,8 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
     if field == null {
       return;
     }
-    ops += [elements_loop(e, vars, field!, n, inner, tg)];
+    voff = el_schema::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[a]!.name);
+    ops += [skip_member(e, skip_v, depth_v, voff, elements_loop(e, vars, field!, n, inner, tg, at_var: at_v))];
   }
   // A closure record's shared vector captures, read through their `DbRef` and walked where
   // present, numbered after the inline vectors (`__dc_i<inline + n>`).
@@ -592,8 +670,9 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
       if tg < 0 {
         continue;
       }
-      slot = el::cl(e, "OpGetDbRef", [me, ir::NdInt { n: el_schema::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[a]!.name) }]);
-      ops += [el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [slot]), elements_loop(e, vars, slot, len(vs) + n, inner, tg), ir::NdNull)];
+      svoff = el_schema::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[a]!.name);
+      slot = el::cl(e, "OpGetDbRef", [me, ir::NdInt { n: svoff }]);
+      ops += [skip_member(e, skip_v, depth_v, svoff, el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [slot]), elements_loop(e, vars, slot, len(vs) + n, inner, tg, at_var: at_v), ir::NdNull))];
     }
   }
   if !h.forward {
@@ -609,20 +688,32 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
       if kfield == null {
         return;
       }
-      ops += [ir::NdCall { def_nr: walk, args: [kfield!] }];
+      koff = el_schema::field_position(e, el::def(e, t).known_type, el::def(e, t).attributes[ka]!.name);
+      ops += [skip_member(e, skip_v, depth_v, koff, ir::NdCall { def_nr: walk, args: [kfield!] })];
     }
   }
-  fs = cascade_fields(e, t, h);
+  // A drop releases its members last declared first, and a child of the record's own type
+  // after every other member: the self-call is the cascade's tail, which `@FR-R-TailSelf`
+  // makes a jump, so a list of any length releases with no frame per link.
+  fs0 = cascade_fields(e, t, h);
+  fs: vector<integer> = [];
+  for k in 0..len(fs0) {
+    fs += [fs0[if h.forward { k } else { len(fs0) - 1 - k }]!];
+  }
+  if !h.forward {
+    fs = [for x in fs if !self_child(e, t, x, h) { x }] + [for x in fs if self_child(e, t, x, h) { x }];
+  }
   for k in 0..len(fs) {
-    a = fs[if h.forward { k } else { len(fs) - 1 - k }]!;
+    a = fs[k]!;
     at = el::def(e, t).attributes[a]!;
     fd = field_record(e, at.typedef[0] ?? ir::TyVoid, h);
     tg = target(e, fd, h);
     if tg < 0 {
       continue;
     }
+    foff = el_schema::field_position(e, el::def(e, t).known_type, at.name);
     field = if el_types::base(at.typedef[0] ?? ir::TyVoid) is TyTuple || el_types::base(at.typedef[0] ?? ir::TyVoid) is TyIterator {
-      el::cl(e, "OpGetField", [me, ir::NdInt { n: el_schema::field_position(e, el::def(e, t).known_type, at.name) }, ir::NdInt { n: el::def(e, fd).known_type }])
+      el::cl(e, "OpGetField", [me, ir::NdInt { n: foff }, ir::NdInt { n: el::def(e, fd).known_type }])
     } else {
       el_ex_base::field_get(e, t, a, me)
     };
@@ -639,7 +730,11 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
     if !h.forward && pointer && !starts_with(ir::def_label(el::def(e, t)), "__closure_") {
       call = el_ir::v_if(el::cl(e, "OpDistinctStore", [field!, me]), ir::NdNull, call);
     }
-    ops += [el_ir::v_if(live, call, ir::NdNull)];
+    frel = el_ir::v_if(live, call, ir::NdNull);
+    if except && !pointer {
+      frel = except_descend(e, skip_v, depth_v, at_v, foff, fd, field!, live, frel);
+    }
+    ops += [skip_member(e, skip_v, depth_v, foff, frel)];
   }
   // `push_closure_releases` (`@FR-L-CapOwn`): a fn field's closure record, built in this
   // record's store, runs its cascade before the store that holds it goes.
@@ -652,7 +747,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
       }
       off = el_schema::field_position(e, el::def(e, t).known_type, "{fa.name}__closure_rec");
       child = el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [me, ir::NdInt { n: off }, ir::NdInt { n: 0 }])]);
-      ops += [el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [child]), ir::NdCall { def_nr: tg, args: [child] }, ir::NdNull)];
+      ops += [skip_member(e, skip_v, depth_v, off, el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [child]), ir::NdCall { def_nr: tg, args: [child] }, ir::NdNull))];
     }
   }
   // `push_closure_releases`: last, a closure record releases each store it shares.
@@ -663,7 +758,8 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
       release: vector<ir::Node> = [];
       // (loft#1869: a captured function value's closure record whose lambda is a run-time fact,
       // `__fn_record`, releases what it adopted first, through the number beside it — as a
-      // function-value local's release does.  `__held_fn` only names the slot's record.)
+      // function-value local's release does.  `__held_fn` only names the slot's record, which
+      // this release frees, so it takes no release of its own (`@FR-H-FreeTwice`).)
       held = match el_types::base(el::def(e, t).attributes[a]!.typedef[0] ?? ir::TyVoid) { TyReference { n: hn } => hn, _ => -1 };
       // (An adopted closure RECORD — a captured function value's whose lambda is known —
       // releases what it adopted through its own cascade first.)
@@ -673,7 +769,7 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
           release += [ir::NdCall { def_nr: hc, args: [slot] }];
         }
       } else if held >= 0 && el::def(e, held).name == "__fn_record" && ((len(an) > 6 && ends_with(an, "__clos")) || (len(an) > 5 && ends_with(an, "__own"))) {
-        fbase = if ends_with(an, "__clos") { an[..len(an) - 6] } else { an[..len(an) - 5] };
+        fbase = if ends_with(an, "__clos") { an[..size(an) - 6] } else { an[..size(an) - 5] };
         fba = el_ex_base::attr_nr(el::def(e, t), fbase);
         doff = el_schema::field_position(e, el::def(e, t).known_type, fbase);
         if fba >= 0 && doff != el::NO_TYPE && any_closure_drop(e, h) {
@@ -703,7 +799,9 @@ fn any_closure_drop(e: el::El, h: Hook) -> boolean {
 
 // `cascade_fn_fields` (`Data::fn_field_record`): a struct's function fields whose closure record
 // has a store to release — the attribute of each.  One lambda per field
-// (`assigned_lambda_d_nr`), so the record's type is known.
+// (`assigned_lambda_d_nr`), so the record's type is known.  The record is built in the host's
+// own store, so it lives and dies with the host (`@FR-L-Escape`), and the host owns what its
+// closures adopted: its cascade releases their records (@C75).
 fn cascade_fn_fields(e: el::El, t: integer) -> vector<integer> {
   r: vector<integer> = [];
   d = el::def(e, t);
@@ -756,20 +854,60 @@ fn vector_element(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+fn except_nr(e: el::El, t: integer) -> integer {
+  key = cascade_name(e, t, except_hook());
+  own = el::source_nr(e, el::def(e, t).source, key);
+  if own >= 0 { own } else { el::def_nr(e, key) }
+}
+
+fn except_descend(e: el::El, skip_v: integer, depth_v: integer, elem_v: integer, off: integer, fd: integer, field: ir::Node, live: ir::Node, release: ir::Node) -> ir::Node {
+  inner = except_nr(e, fd);
+  if inner < 0 {
+    return release;
+  }
+  kt = el::def(e, fd).known_type;
+  sz = if kt >= 0 && kt < len(e.b.types) { e.b.types[kt]!.size } else { 0 };
+  at = ir::NdInt { n: off };
+  end = ir::NdInt { n: off + sz };
+  below = el::cl(e, "OpLtInt", [ir::NdInt { n: 1 }, ir::NdVar { n: depth_v }]);
+  from = el::cl(e, "OpLeInt", [at, ir::NdVar { n: skip_v }]);
+  before = el::cl(e, "OpLtInt", [ir::NdVar { n: skip_v }, end]);
+  within = el_ir::v_if(below, el_ir::v_if(from, before, ir::NdBoolean { b: false }), ir::NdBoolean { b: false });
+  rest = el::cl(e, "OpMinInt", [ir::NdVar { n: skip_v }, at]);
+  up = el::cl(e, "OpMinInt", [ir::NdVar { n: depth_v }, ir::NdInt { n: 1 }]);
+  part = el_ir::v_if(live, ir::NdCall { def_nr: inner, args: [field, rest, up, ir::NdVar { n: elem_v }] }, ir::NdNull);
+  el_ir::v_if(within, part, release)
+}
+
+fn skip_member(e: el::El, skip_v: integer, depth_v: integer, off: integer, release: ir::Node) -> ir::Node {
+  if skip_v < 0 {
+    return release;
+  }
+  level = el::cl(e, "OpEqInt", [ir::NdVar { n: depth_v }, ir::NdInt { n: 1 }]);
+  at = el::cl(e, "OpEqInt", [ir::NdVar { n: skip_v }, ir::NdInt { n: off }]);
+  el_ir::v_if(el_ir::v_if(level, at, ir::NdBoolean { b: false }), ir::NdNull, release)
+}
+
 // `elements_loop_from`: each element of the vector at `field` from `start` handed to `tg` where it is
 // present (`__dc_i<idx>`, `__dc_e<idx>`, the element a view that frees nothing).
-fn elements_loop(e: el::El, vars: el_vars::Vars, field: ir::Node, idx: integer, elem: ir::TypeT, tg: integer, start: ir::Node = ir::NdInt { n: 0 }) -> ir::Node {
+fn elements_loop(e: el::El, vars: el_vars::Vars, field: ir::Node, idx: integer, elem: ir::TypeT, tg: integer, start: ir::Node = ir::NdInt { n: 0 }, at_var: integer = -1) -> ir::Node {
   iv = el_vars::add_variable(vars, "__dc_i{idx}", el::def(e, el::def_nr(e, "integer")).returned[0] ?? ir::TyVoid, el_vars::Made);
   ev_tp = if el_types::base(elem) is TyIterator { ir::TyReference { n: el::source_nr(e, el::STD_SOURCE, "iterator"), dep: [] } } else { el_types::without_deps(elem) };
   ev = el_vars::add_variable(vars, "__dc_e{idx}", ev_tp, el_vars::Made);
   el_vars::set_skip_free(vars, ev, "elements_loop_from");
   i = ir::NdVar { n: iv };
   past_end = el::cl(e, "OpLeInt", [el::cl(e, "OpLengthVector", [field]), i]);
-  read = el::cl(e, "OpGetVectorNullable", [field, ir::NdInt { n: el_ex_base::element_stride(e, elem) }, i]);
+  ed = element_def(e, elem);
+  linked = ed >= 0 && el::def(e, ed).known_type != el::NO_TYPE && el::def(e, ed).known_type < len(e.b.types) && e.b.types[el::def(e, ed).known_type]!.linked;
+  read = if linked { el::cl(e, "OpVectorRefNullable", [field, i]) } else { el::cl(e, "OpGetVectorNullable", [field, ir::NdInt { n: el_ex_base::element_stride(e, elem) }, i]) };
+  rel = ir::NdCall { def_nr: tg, args: [ir::NdVar { n: ev }] };
+  if at_var >= 0 {
+    rel = el_ir::v_if(el::cl(e, "OpEqRef", [ir::NdVar { n: ev }, ir::NdVar { n: at_var }]), ir::NdNull, rel);
+  }
   body = [
     el_ir::v_if(past_end, el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull),
     el_ir::v_set(ev, read),
-    el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: ev }]), ir::NdCall { def_nr: tg, args: [ir::NdVar { n: ev }] }, ir::NdNull),
+    el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: ev }]), rel, ir::NdNull),
     el_ir::v_set(iv, el::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]))
   ];
   el_ir::v_block([el_ir::v_set(iv, start), el_ir::v_loop(body, "drop_elements")], ir::TyVoid, "drop_elements_block")
@@ -782,7 +920,7 @@ fn fill_keyed_frames(e: el::El, w: integer, tp: ir::TypeT) {
   el_vars::become_argument(vars, sv);
   el_vars::set_defined(vars, sv);
   ops: vector<ir::Node> = [];
-  if !el_ex_base::keyed_frame_release(e, vars, ir::NdVar { n: sv }, tp, ops) {
+  if !el_ex_frame_release::keyed_frame_release(e, vars, ir::NdVar { n: sv }, tp, ops) {
     ops = [];
   }
   finish(e, w, vars, ops, "drop_cascade");

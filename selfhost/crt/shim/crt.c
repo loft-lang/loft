@@ -872,17 +872,40 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
         loft_crt_cfn[idx] = f;
     }
     int64_t a[8] = { 0 };
+    /* A text argument (`t`) is its 16-byte view; C reads to the first NUL, so it gets a
+     * NUL-terminated copy that outlives the call (`c_call::dispatch`'s `CArg::TextPointer`). */
+    char *owned[8] = { 0 };
+    int64_t bytes = 0;
+    for (int64_t k = 0; k < nargs; k++) bytes += args[k] == 't' ? 16 : 8;
+    int64_t at = top - bytes;
     for (int64_t k = 0; k < nargs; k++) {
-        const uint8_t *q = loft_crt_slot_at(cx, stk, top - 8 * (nargs - k));
+        const uint8_t *q = loft_crt_slot_at(cx, stk, at);
+        if (args[k] == 't') {
+            loft_str v;
+            memcpy(&v, q, sizeof v);
+            size_t len = loft_str_is_null(cx, v) ? 0 : v.len;
+            owned[k] = (char *) malloc(len + 1);
+            if (!owned[k]) {
+                for (int64_t j = 0; j < k; j++) free(owned[j]);
+                return 0;
+            }
+            if (len) memcpy(owned[k], v.p, len);
+            owned[k][len] = 0;
+            a[k] = (int64_t) (intptr_t) owned[k];
+            at += 16;
+            continue;
+        }
         if (args[k] == 'b') { uint8_t v; memcpy(&v, q, 1); a[k] = v; }
         else if (args[k] == 'c') { uint32_t v; memcpy(&v, q, 4); a[k] = v; }
         else { memcpy(&a[k], q, 8); }
+        at += 8;
     }
     typedef int64_t (*f0)(void);
     typedef int64_t (*f8)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
     int64_t r;
     if (nargs == 0) r = ((f0) f)();
     else r = ((f8) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+    for (int64_t k = 0; k < nargs; k++) free(owned[k]);
     ok[0] = 0;
     switch (ret_bits) {
     case 0: return 0;
@@ -1823,12 +1846,11 @@ int64_t loft_crt_new_child_rec(int64_t *out, int64_t no, int64_t tp, int64_t sto
 }
 
 /* OpDemoteRec (`Stores::demote_rec`): the record's field `fld` of type `tp` demoted to a child
- * record — a tagged `wkt` record holding it at `pp` where the field links one (0xFFFF: none). */
-void loft_crt_demote_rec(int64_t tp, int64_t wkt, int64_t pp, int64_t store, int64_t rec, int64_t pos, int64_t fld) {
+ * record. */
+void loft_crt_demote_rec(int64_t tp, int64_t store, int64_t rec, int64_t pos, int64_t fld) {
     loft_cx *cx = &loft_main_cx;
-    if (!LOFT_CRT_TP_OK(tp) || (wkt != 0xFFFF && !LOFT_CRT_TP_OK(wkt))) return;
-    loft_demote_rec(cx, loft_crt_types, (uint16_t) tp, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld, (uint16_t) wkt,
-                    (uint32_t) pp);
+    if (!LOFT_CRT_TP_OK(tp)) return;
+    loft_demote_rec(cx, loft_crt_types, (uint16_t) tp, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld);
 }
 
 /* OpStoreBuf / OpStoreBufOnly (`Stores::store_buf`, `store_buf_only`): a return buffer in the
@@ -3443,9 +3465,9 @@ static void loft_crt_cell_set(loft_cx *cx, loft_ref at, loft_ref x) {
 }
 
 /* OpGetSlotRef: what the cell at field `fld` of `(s, r, p)` reads as (`slot_read`). */
-int64_t loft_crt_slot_get(int64_t *out, int64_t no, int64_t s, int64_t r, int64_t p, int64_t fld, int64_t pp) {
+int64_t loft_crt_slot_get(int64_t *out, int64_t no, int64_t s, int64_t r, int64_t p, int64_t fld) {
     loft_cx *cx = &loft_main_cx;
-    loft_crt_put_ref(cx, out, no, loft_slot_read(cx, loft_crt_cell_get(cx, loft_crt_ref(cx, s, r, p), (uint32_t) fld), (uint16_t) pp));
+    loft_crt_put_ref(cx, out, no, loft_slot_read(cx, loft_crt_cell_get(cx, loft_crt_ref(cx, s, r, p), (uint32_t) fld)));
     return 0;
 }
 
@@ -3468,39 +3490,36 @@ LOFT_STEP_FN void loft_twin_place_ref_to(int64_t to, int64_t store, int64_t rec,
 
 /* `slot_get`'s answer a part at a time (0 store, 1 record, 2 position), and written at the
  * address `to` (`OpGetSlotRef`'s arm). */
-int64_t loft_crt_slot_get_part(int64_t part, int64_t s, int64_t r, int64_t p, int64_t fld, int64_t pp) {
+int64_t loft_crt_slot_get_part(int64_t part, int64_t s, int64_t r, int64_t p, int64_t fld) {
     loft_cx *cx = &loft_main_cx;
-    return loft_crt_slot_part(cx, loft_slot_read(cx, loft_crt_cell_get(cx, loft_crt_ref(cx, s, r, p), (uint32_t) fld), (uint16_t) pp), part);
+    return loft_crt_slot_part(cx, loft_slot_read(cx, loft_crt_cell_get(cx, loft_crt_ref(cx, s, r, p), (uint32_t) fld)), part);
 }
-extern void loft_twin_slot_get_to(int64_t to, int64_t s, int64_t r, int64_t p, int64_t fld, int64_t pp);
-LOFT_STEP_FN void loft_twin_slot_get_to(int64_t to, int64_t s, int64_t r, int64_t p, int64_t fld, int64_t pp) {
+extern void loft_twin_slot_get_to(int64_t to, int64_t s, int64_t r, int64_t p, int64_t fld);
+LOFT_STEP_FN void loft_twin_slot_get_to(int64_t to, int64_t s, int64_t r, int64_t p, int64_t fld) {
     loft_cx *cx = &loft_main_cx;
-    loft_ref v = loft_slot_read(cx, loft_crt_cell_get(cx, loft_crt_ref(cx, s, r, p), (uint32_t) fld), (uint16_t) pp);
+    loft_ref v = loft_slot_read(cx, loft_crt_cell_get(cx, loft_crt_ref(cx, s, r, p), (uint32_t) fld));
     loft_twin_poke_ref(to, v.store_nr, v.rec, v.pos);
 }
 
 /* OpMoveSlotRef: `slot = slot.f` through the cell at `(s, r, p)` (`slot_move`). */
-void loft_crt_slot_move(int64_t tp, int64_t wkt, int64_t pp, int64_t s, int64_t r, int64_t p, int64_t ss, int64_t sr,
-                        int64_t sp) {
+void loft_crt_slot_move(int64_t tp, int64_t s, int64_t r, int64_t p, int64_t ss, int64_t sr, int64_t sp) {
     loft_cx *cx = &loft_main_cx;
     if (!LOFT_CRT_TP_OK(tp)) return;
     loft_ref at = loft_crt_ref(cx, s, r, p);
     loft_ref cell = loft_crt_cell_get(cx, at, 0);
-    loft_slot_move(cx, loft_crt_types, (uint16_t) tp, (uint16_t) wkt, (uint16_t) pp, &cell, loft_crt_ref(cx, ss, sr, sp));
+    loft_slot_move(cx, loft_crt_types, (uint16_t) tp, &cell, loft_crt_ref(cx, ss, sr, sp));
     loft_crt_cell_set(cx, at, cell);
 }
 
 /* OpSetSlotRef: a whole write through the cell at `(s, r, p)` (`slot_write`); the type's top bit
  * frees the source after. */
-void loft_crt_slot_set(int64_t raw, int64_t wkt, int64_t pp, int64_t s, int64_t r, int64_t p, int64_t vs, int64_t vr,
-                       int64_t vp) {
+void loft_crt_slot_set(int64_t raw, int64_t s, int64_t r, int64_t p, int64_t vs, int64_t vr, int64_t vp) {
     loft_cx *cx = &loft_main_cx;
     int64_t tp = raw & 0x3FFF;
     if (!LOFT_CRT_TP_OK(tp)) return;
     loft_ref at = loft_crt_ref(cx, s, r, p);
     loft_ref cell = loft_crt_cell_get(cx, at, 0);
-    loft_slot_write(cx, loft_crt_types, (uint16_t) tp, (uint16_t) wkt, (uint16_t) pp, &cell, loft_crt_ref(cx, vs, vr, vp),
-                    (raw & 0x8000) != 0);
+    loft_slot_write(cx, loft_crt_types, (uint16_t) tp, &cell, loft_crt_ref(cx, vs, vr, vp), (raw & 0x8000) != 0);
     loft_crt_cell_set(cx, at, cell);
 }
 

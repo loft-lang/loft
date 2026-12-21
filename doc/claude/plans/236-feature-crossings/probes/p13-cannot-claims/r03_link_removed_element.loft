@@ -1,0 +1,6 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// No doc claim: a link whose OWN element is removed names the removed object (@PLN236 C14); its write
+// lands nowhere.
+struct P { n: integer }
+fn main() { v = [P { n: 1 }, P { n: 2 }, P { n: 3 }]; c = &v[0]; v.remove(0); c.n = 5; println("{v[0].n} {v[1].n} {c.n}"); }
+// EXPECT: 2 3 5

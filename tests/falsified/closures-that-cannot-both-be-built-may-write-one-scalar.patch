@@ -1,0 +1,113 @@
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index 532e11ac7a..81db3bdef9 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -4062,8 +4062,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+         }
+     }
+ 
+-    /// @C74 — a mutated scalar may be captured by one closure on a run; a second that can
+-    /// coexist with it is refused.  Pass 1, at the end of a body that builds closures — a function's or a lambda's: the
++    /// @C74 — a mutated scalar may be captured by one closure; a second capture is refused.
++    /// Pass 1, at the end of a body that builds closures — a function's or a lambda's: the
+     /// facts its closures' storage depends on are final now.  `finalize_capture_storage` runs
+     /// first because the refusal after it consumes `parent_d`'s lambda list.  A lambda body is
+     /// such a parent as a function body is (`@FR-L-CapWrite`, P17-D12).
+@@ -4113,25 +4113,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+                             .any(|a_nr| self.data.attr_name(rec, a_nr) == *name)
+                 })
+                 .collect();
+-            // `@FR-L-CapOne` — closures that cannot both be built on one run (opposite arms, or
+-            // an arm that returns and the code after it) leave the cell one owner on each run,
+-            // which is all @C74 asks for (P17-G4).  Refused where two of them can coexist.
+-            let body = self.data.def(parent_d).code().clone();
+-            let coexist = |a: u32, b: u32| {
+-                crate::env_once!(std::env::var_os("LOFT_NO_EXCLUSIVE_CAPTURERS").is_some())
+-                    || !crate::scopes::lambdas_are_mutually_exclusive(&body, a, b)
+-            };
+-            let pair = capturing.iter().enumerate().find_map(|(i, &a)| {
+-                capturing[i + 1..]
+-                    .iter()
+-                    .find(|&&b| coexist(a, b))
+-                    .map(|&b| (a, b))
+-            });
+             let capturers = capturing.len();
+-            if let Some((_, second)) = pair {
++            if capturers >= 2 {
+                 // At the SECOND closure that captures it — the one that makes the variable
+                 // shared — not wherever the lexer stands when the function ends (loft#2089).
+-                let at = *self.data.def(second).position();
++                let at = *self.data.def(capturing[1]).position();
+                 diagnostic_at!(
+                     self.lexer,
+                     &at,
+diff --git b/src/scopes.rs a/src/scopes.rs
+index dfdc5e17a8..acad40c60c 100644
+--- b/src/scopes.rs
++++ a/src/scopes.rs
+@@ -87,7 +87,6 @@ pub(crate) use by_index::{
+     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
+ };
+ mod capture_adoption;
+-pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
+ mod capture_builds;
+ mod closure_keep;
+ mod confinement;
+diff --git b/src/scopes/capture_adoption.rs a/src/scopes/capture_adoption.rs
+index 1ad8e1447d..803fefea65 100644
+--- b/src/scopes/capture_adoption.rs
++++ a/src/scopes/capture_adoption.rs
+@@ -973,42 +973,14 @@ fn subtree_builds_record(n: &Value, r: u16) -> bool {
+ /// coexisting keeps today's single-owner behaviour, while a coexisting pair reported as exclusive
+ /// would double-free.
+ pub(super) fn builds_are_mutually_exclusive(body: &Value, a: u16, b: u16) -> bool {
+-    builds_exclusive(body, &|n: &Value, first: bool| {
+-        subtree_builds_record(n, if first { a } else { b })
+-    })
+-}
+-
+-/// [`builds_are_mutually_exclusive`] for two LAMBDAS, by definition number: can lambdas `a`
+-/// and `b` never both be built on one run?  What `(L-CapOne)` asks of two records, asked
+-/// before the records have locals — on pass 1, by the @C74 refusal of two closures over one
+-/// written scalar, whose reason (no single owner of the cell) holds only for closures that
+-/// coexist (P17-G4).
+-pub(crate) fn lambdas_are_mutually_exclusive(body: &Value, a: u32, b: u32) -> bool {
+-    builds_exclusive(body, &|n: &Value, first: bool| {
+-        let d = if first { a } else { b };
+-        let mut hit = false;
+-        n.walk(&mut |m| {
+-            if let Value::FnRef(x, _, _) = m.unspan()
+-                && u32::try_from(*x).is_ok_and(|x| x == d)
+-            {
+-                hit = true;
+-            }
+-        });
+-        hit
+-    })
+-}
+-
+-/// The walk both ask through: `builds(n, true)` is whether `n` builds the first, `(n, false)`
+-/// the second.
+-fn builds_exclusive(body: &Value, builds: &dyn Fn(&Value, bool) -> bool) -> bool {
+     let mut found = false;
+     body.walk(&mut |n| {
+         if found {
+             return;
+         }
+         if let Value::If(_, t, f) = n.unspan() {
+-            let (ta, tb) = (builds(t, true), builds(t, false));
+-            let (fa, fb) = (builds(f, true), builds(f, false));
++            let (ta, tb) = (subtree_builds_record(t, a), subtree_builds_record(t, b));
++            let (fa, fb) = (subtree_builds_record(f, a), subtree_builds_record(f, b));
+             if (ta && fb && !tb && !fa) || (tb && fa && !ta && !fb) {
+                 found = true;
+                 return;
+@@ -1028,7 +1000,7 @@ fn builds_exclusive(body: &Value, builds: &dyn Fn(&Value, bool) -> bool) -> bool
+                 if !expr_ends_in_return(arm) {
+                     continue;
+                 }
+-                let (ia, ib) = (builds(arm, true), builds(arm, false));
++                let (ia, ib) = (subtree_builds_record(arm, a), subtree_builds_record(arm, b));
+                 if ia != ib {
+                     found = true;
+                     return;

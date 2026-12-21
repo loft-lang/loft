@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: `Tri` has no method `area` — it is declared for Circle, Square only.  Give `Tri` its own `fn area(self: Tri)`, or declare a fallback `fn area(self: Shape)` for the variants without one

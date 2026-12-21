@@ -113,15 +113,12 @@ fn a_copy_of_what_the_caller_owns_is_refused() {
 
 /// A copy the compiler later SKIPS is judged by the line that wrote it.  `(H-Copy-Refuse)` reads a
 /// copy off its own line "whatever the program does after that line", and `(H-Elide)` may elide a
-/// copy only after that verdict.  Two copies had no IR left by the time the census looked:
+/// copy only after that verdict: `u = p` of a vector parameter that nothing mutates, which the
+/// borrow elision replaces by reads of `p`, had no IR left by the time the census looked — while
+/// the same bind followed by a growth kept its copy and was refused, so a LATER line decided
+/// validity.  (`p = p` on a parameter is refused before any copy, `@FR-F-ParamNoAssign`.)
 ///
-/// - `u = p` of a vector parameter that nothing mutates, which the borrow elision replaces by
-///   reads of `p` — while the same bind followed by a growth kept its copy and was refused, so a
-///   LATER line decided validity;
-/// - `p = p`, which the parser erases (#330), and which was judged only when the census's
-///   environment variable happened to be set.
-///
-/// The controls are the same two spellings on a value the function OWNS, which move.
+/// The controls are the same spellings on a value the function OWNS, which move.
 #[test]
 fn a_copy_the_compiler_skips_is_judged_by_its_own_line() {
     for (tag, body) in [
@@ -134,11 +131,6 @@ fn a_copy_the_compiler_skips_is_judged_by_its_own_line() {
             "grown_vec",
             "fn keep(p: vector<H>) { u = p; u += [mk(2)]; print(\"R{len(u)}\"); }\n\
              fn main() { v: vector<H> = [mk(1)]; keep(v); }",
-        ),
-        (
-            "self_param",
-            "fn keep(p: H) { p = p; print(\"R{p.id}\"); }\n\
-             fn main() { a = mk(1); keep(a); }",
         ),
     ] {
         for mode in ["--interpret", "--native"] {

@@ -44,6 +44,7 @@ fn test_a_block_starting_with_a_name() {
 fn test_a_while_over_two_tests() {
   t: T = A;
   n = 0;
+  #decreases 2 - n
   while t is A || t is B { n += 1; t = B { x: n }; if n > 1 { break; } }
   assert(n == 2, "two rounds: {n}");
 }

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// CLOSURES: a closure that writes a parameter (a link, P17-R1), called before the tail call hands the
+// parameter on.  A call, 5 000 deep.
+fn f(n: integer, acc: integer) -> integer { g = fn() { acc += 1; }; if n == 0 { return acc; } g(); f(n - 1, acc) }
+fn main() { println("{f(5000, 0)}"); }
+// EXPECT: 5000

@@ -4,10 +4,11 @@
 // @PLN9: cwd-relative paths — this test creates and reads scratch files in the cwd.
 #cwd
 fn cleanup() {
-  delete("test_loft_13_a.bin");
-  delete("test_loft_13_b.bin");
+  _ = delete("test_loft_13_a.bin");
+  _ = delete("test_loft_13_b.bin");
 }
 
+#long "inherited"
 fn main() {
   cleanup();
   // === Seek then overwrite ===

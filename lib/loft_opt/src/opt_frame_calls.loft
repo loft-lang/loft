@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/opt/frame_calls.rs`: which IR makes a FRAME.  The call-site line a
+// @I64 — the analyses every backend asks.
+// @PLN91 strand 12 — which IR makes a FRAME.  The call-site line a
 // compiled target records (`loft_frame_site`) and the frame's buffer guard (`@FR-R-GuardFree`)
 // ask it.
 
@@ -16,8 +17,20 @@ fn is_store_entry(name: text) -> boolean {
   name == "n_keyed_entry_ints" || name == "n_keyed_entry_text"
 }
 
+// Does `d` have a loft body — any code: a rewrite roots some bodies in a sequence, not a block.
+fn has_code(d: ir::Definition) -> boolean {
+  if len(d.code) == 0 {
+    return false;
+  }
+  match d.code[0] {
+    NdNull => false,
+    _ => true,
+  }
+}
+
 // `calls_a_frame`: does `code` make a call that can enter a frame — a user function, a method
 // or free overload with a loft body, a call through a function value, `parallel` or a `yield`?
+// A statement that makes one first records the line it calls from (loft#1753).
 pub fn calls_a_frame(b: ir::Bundle, code: ir::Node) -> boolean {
   hit = [false];
   opt_non_sentinel::walk(code, fn(n: ir::Node) {
@@ -27,7 +40,7 @@ pub fn calls_a_frame(b: ir::Bundle, code: ir::Node) -> boolean {
         name = callee.name;
         if !is_store_entry(name) {
           kind = binds::split_key_kind(name);
-          if name.starts_with("n_") || kind == binds::KEY_FREE_OVERLOAD || ((name.starts_with("t_") || kind == binds::KEY_INSTANCE) && opt_non_sentinel::has_body(callee)) {
+          if name.starts_with("n_") || kind == binds::KEY_FREE_OVERLOAD || ((name.starts_with("t_") || kind == binds::KEY_INSTANCE) && has_code(callee)) {
             hit[0] = true;
           }
         }
@@ -75,7 +88,7 @@ fn registers_buffers(b: ir::Bundle, g: GuardFree, d: integer) -> boolean {
               _ => {},
             }
           }
-          opaque = user_fn && !opt_non_sentinel::has_body(callee) && (!opt_names::is_stdlib(callee) || takes_fn);
+          opaque = user_fn && !has_code(callee) && (!opt_names::is_stdlib(callee) || takes_fn);
           if name == "OpFreeRefOrHandUp" || opaque {
             hit[0] = true;
           }
@@ -99,7 +112,7 @@ fn bodied_callees(b: ir::Bundle, d: integer) -> vector<integer> {
     opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) {
       match n {
         NdCall { def_nr, args: _ } => {
-          if opt_non_sentinel::has_body(b.data.definitions[def_nr]!) {
+          if has_code(b.data.definitions[def_nr]!) {
             out += [def_nr];
           }
         },
@@ -137,6 +150,7 @@ fn direct_callees(b: ir::Bundle, d: integer) -> vector<integer> {
 pub fn reaches_itself(b: ir::Bundle, d: integer) -> boolean {
   seen: vector<boolean> = [for _ in 0..len(b.data.definitions) { false }];
   todo = direct_callees(b, d);
+  #ends "each definition is expanded once (seen): a round pops one and pushes its direct callees, a finite call graph"
   while len(todo) > 0 {
     f = todo[len(todo) - 1];
     todo = todo[0..len(todo) - 1];
@@ -162,6 +176,7 @@ pub fn is_guard_free(b: ir::Bundle, g: GuardFree, d: integer) -> boolean {
   seen: vector<boolean> = [for _ in 0..len(b.data.definitions) { false }];
   todo = [d];
   free = true;
+  #ends "each definition is expanded once (seen): a round pops one and pushes only unseen callees, a finite call graph"
   while len(todo) > 0 && free {
     f = todo[len(todo) - 1];
     todo = todo[0..len(todo) - 1];

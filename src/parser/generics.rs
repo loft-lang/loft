@@ -24,7 +24,7 @@ impl Parser {
 
     /// Resolve a NAME the source wrote, giving the enclosing generic header first refusal.
     ///
-    /// `formal/interfaces.md` `(G-Gen)` — a header `fn f<T: I>` *introduces* `T`, so inside
+    /// `@FR-G-Gen` — a header `fn f<T: I>` *introduces* `T`, so inside
     /// it the spelling names that header's variable and not whatever the flat namespace holds
     /// under the same letter.  Two headers may both write `T` while binding different
     /// placeholders, and the second's is minted under a name no source can spell, so this is
@@ -111,12 +111,12 @@ impl Parser {
     ///
     /// `arity` is the number of arguments the use site passes, INCLUDING the receiver, or
     /// `None` where the caller has no arity to offer (a field, a bare method name). It is not
-    /// decoration: `formal/interfaces.md` (G-Sat) satisfies a bound only when a function with
+    /// decoration: `@FR-G-Sat` satisfies a bound only when a function with
     /// the interface's SIGNATURE is visible, and a name alone is not a signature. `Numeric`
     /// declares `op - (self: Self) -> Self` — UNARY negation — and a binary `a - b` in a
     /// `<T: Numeric>` body desugars to the same `OpMin`, so a name-only test said the bound
     /// covered it. The call then bound one operand too many, dropped `b`, and computed `-a`
-    /// on both backends with no diagnostic (loft#1274).
+    /// on both backends with no diagnostic.
     pub(crate) fn has_bound_for_method(
         &self,
         method: &str,
@@ -214,7 +214,7 @@ impl Parser {
     /// and nothing re-applied it once `T` was concrete — so the copied body returns
     /// a DbRef (the template compiled `T` as a `Reference` dummy) while the declared
     /// return stayed `Tuple`, and the caller read the DbRef inline as garbage
-    /// (interp) / mismatched the Rust tuple ABI (native E0308).  Both the first-pass
+    /// (interp) / mismatched the native tuple ABI.  Both the first-pass
     /// prediction and the second-pass instantiation route through HERE so the
     /// receiving variable's type agrees across passes.  Wide (>8 B) or
     /// lifetime-bearing tuples are rewritten; an 8-byte pure-value tuple and
@@ -237,6 +237,15 @@ impl Parser {
         if d == u32::MAX || self.data.def_type(d) != DefType::Generic {
             return false;
         }
+        self.shape_mentions_type_var(t)
+    }
+
+    /// Does `t`'s SHAPE mention a type variable — one a later instantiation substitutes?
+    /// Asked of the type alone, so it answers the same wherever the type is written: in a
+    /// generic's own parameter list the enclosing definition is not yet the context
+    /// (`self.context` is set once the parameters are parsed), and a question keyed on the
+    /// context read `fn(T) -> (T, integer)` there as concrete (`parse_fn_type`).
+    pub(super) fn shape_mentions_type_var(&self, t: &Type) -> bool {
         // The variables are read off the return type itself, not off `d`'s parameters: a
         // lambda written inside a template (`fn keep<T>(x: T) -> fn() -> T { fn() -> T { x } }`)
         // is a template too, but `T` belongs to the enclosing one, and a lambda whose
@@ -538,8 +547,7 @@ impl Parser {
         // `boxed_tuple_return` boxes a concrete declaration, and
         // `promote_monomorph_tuple_return` rewrites the body's tuple tails to match.  Left
         // bare, the instance handed up a stack tuple whose heap member was the ARGUMENT's own
-        // store, on both backends (QUALITY-history.md B7t; loft#1365's collection half,
-        // `formal/tuples.md` D-tup-9).
+        // store, on both backends (`@FR-F-Ret`).
         if !from_type_var {
             if !elems.iter().any(crate::data::has_lifetime_concern) {
                 return returned;
@@ -839,7 +847,7 @@ impl Parser {
         if type_nr == u32::MAX {
             format!("n_{name}")
         } else {
-            // @PLN25 E2 — this mangled name becomes a Rust function identifier in
+            // This mangled name becomes a Rust function identifier in
             // native codegen.  A concrete element type whose NAME carries angle
             // brackets / commas (synthetic wrappers — `__nullable<Row>`,
             // `__tuple<…>`) would emit `fn t_15__nullable<Row>_count(…)`, which
@@ -849,7 +857,7 @@ impl Parser {
             // `find_method_receivers` parse back stays correct.  Plain names
             // (user structs, `vector`) contain none of these and are unchanged.
             //
-            // loft#1024 — key on the CONCRETE type's own name for a collection.  A
+            // Key on the CONCRETE type's own name for a collection (`@FR-G-Mono`).  A
             // collection's type DEF is the bare `vector` / `hash` / … , which erases the
             // element: `T = vector<integer>` and `T = vector<text>` both mangled to
             // `t_6vector_idl`, and that name is the spelling of a METHOD ON `vector`.  So
@@ -859,7 +867,7 @@ impl Parser {
             // and never reached generic resolution.  Order-dependent, and the message
             // named the innocent second call site.
             //
-            // loft#1383 — an INTEGER keys on its own name for the same reason a collection
+            // An INTEGER keys on its own name for the same reason a collection
             // does: its type DEF erases the WIDTH.  Every `Integer(_)` resolves to the one
             // `integer` def, so `T = u8` and `T = u16` both mangled to `t_7integer_id` and
             // the second call was checked against the FIRST instantiation — narrow first
@@ -873,7 +881,7 @@ impl Parser {
             // Non-collection, non-integer concretes are unchanged: a struct's, a float's and
             // a text's type-def name IS their own name.
             //
-            // loft#1418 — the RANGE is not the whole of an integer's identity either, and
+            // The RANGE is not the whole of an integer's identity either, and
             // `IntegerSpec`'s own doc says so: *"Test `forced_size` to tell an alias from a
             // template; the range alone cannot."*  `i32`'s range IS the signed-32
             // template's, so `Type::name` spells both `integer` and the two collided where
@@ -884,7 +892,7 @@ impl Parser {
             let base = if Self::is_collection_type(concrete.base()) {
                 concrete.name(&self.data) // schema-key — the method-name IDENTITY `t_<LEN><Type>_`; @FR-G-Mono wants the range in it
             } else if let Type::Integer(spec) = concrete.base() {
-                // schema-key — same identity; loft#1418's forced WIDTH is part of which
+                // schema-key — same identity; the forced WIDTH is part of which
                 // instantiation this is, so the suffix stays and the two cannot collide.
                 let named = concrete.name(&self.data); // schema-key — the method-name identity, as above
                 match spec.forced_size {
@@ -1199,7 +1207,7 @@ impl Parser {
         // type variable and drops the deps it carried, and those deps are what say *this
         // result borrows argument N*: without them a `fn g<T>(x: T) -> T { x }` instance
         // reads as a fresh owner, the caller binds the raw argument store, and mutating
-        // the result mutated the argument on both backends (QUALITY-history.md B7t) — where the
+        // the result mutated the argument on both backends — where the
         // concrete twin, whose `-> Ctr["x"]` says so, is copied by the caller.  Attribute
         // indices are frame-independent and the instance copies the template's parameters
         // in order, so re-attaching is exact; `expand_deferred_par` does the same for a
@@ -1224,7 +1232,7 @@ impl Parser {
         }
         // Register the new definition.
         let d_nr = self.data.add_def(&mangled, &tmpl_pos, DefType::Function);
-        // @PLN204 — the body is the template's: 64-bit when the template's file is.
+        // The body is the template's: 64-bit when the template's file is.
         if !self.data.width32_source(self.data.def(g_nr).source) {
             self.data.mark_wide_instance(d_nr);
         }
@@ -1271,11 +1279,12 @@ impl Parser {
         }
         self.fill_monomorph_body(d_nr, g_nr, new_code, &tmpl_vars, &bindings);
         self.derive_monomorph_return_deps(d_nr, g_nr);
+        self.row_instance(d_nr, g_nr);
         // loft#1023 — a template declared BELOW its caller has not had its pass-2 body
         // parsed yet when the call instantiates, so the monomorph above was built from the
         // PASS-1 body.  Record it and re-derive once the whole file is through.
         if !self.first_pass {
-            if self.pass2_bodies.contains(&g_nr) {
+            if self.pass2_bodies.contains(&g_nr) || self.data.final_templates.contains(&g_nr) {
                 self.pass2_bodies.insert(d_nr);
             } else {
                 self.stale_monomorphs.push((d_nr, g_nr, bindings.clone()));
@@ -1492,7 +1501,7 @@ impl Parser {
     }
 
     /// `@FR-G-Mono`, `@FR-B-Copy` — a generic lambda's instance hands its caller a store of the
-    /// caller's own, as its concrete twin does (loft#2883).
+    /// caller's own, as its concrete twin does.
     ///
     /// The twin delivers a record or vector answer through its return buffer, copying a view
     /// (a capture, a parameter, an element of either, or a local bound from one) and placing a
@@ -1532,7 +1541,7 @@ impl Parser {
         // The body's own answer is its block's TAIL: the `return` around it comes later.
         if let Value::Block(bl) = &mut code
             && let Some(last) = bl.operators.last_mut()
-            && !matches!(last, Value::Return(_) | Value::Insert(_))
+            && !matches!(last.unspan(), Value::Return(_) | Value::Insert(_))
             && !Self::is_owned_local(last, vars)
         {
             let x = std::mem::replace(last, Value::Null);
@@ -1546,6 +1555,9 @@ impl Parser {
         self.data.definitions[inst as usize].code = code;
     }
 
+    /// A local of the instance's own, which its answer hands up as it is; any other answer is
+    /// copied (`@FR-B-Copy`).
+    // @FR-O-Proxy asks copy — chooses copy-vs-alias for the answer; authorises no free.
     fn is_owned_local(x: &Value, vars: &Function) -> bool {
         matches!(x.unspan(), Value::Var(v)
             if !vars.is_argument(*v) && vars.tp(*v).depend().is_empty())
@@ -1774,7 +1786,7 @@ impl Parser {
         });
     }
 
-    /// `(G-Sat-Print)`, `@FR-G-Sat-Print` — lower each marked `.to_text()` / `as text` call on a
+    /// `@FR-G-Sat-Print` — lower each marked `.to_text()` / `as text` call on a
     /// `<T: Printable>` bound whose concrete type has no 1-argument `operator to_text` (a struct,
     /// enum, vector, or 2-parameter `operator to_text(self, spec: text)`) through `append_data`
     /// with the default empty spec, matching concrete `"{x}"`.
@@ -1837,33 +1849,53 @@ impl Parser {
                 .find(|(h, _)| *h as i32 == *holder)
                 .map_or(Type::Unknown(0), |(_, t)| t.clone());
             let (append, append_value) = (*append, *append_value as u16);
-            let (mut spec, token) = (spec.clone(), token.clone());
-            let mut eff_radix = *radix;
-            // `@PLN99` × `@FR-G-Mono` — when the concrete struct defines its own `operator
-            // to_text(self, spec: text)`, a single-letter spec like `:j` that the template parsed
-            // into `state.radix` belongs in `state.spec`, matching concrete `"{c:j}"`.
-            // `@C177`, `(F-Mode)` — except the JSON radix: `:j` is the DATA form, which never
-            // reaches the override, in an instance as in concrete code.
-            if spec.is_empty()
-                && eff_radix != 10
-                && eff_radix >= 0
-                && let Type::Reference(fd, _) = concrete.base()
-                && self.data.def_type(*fd) == DefType::Struct
-            {
-                let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
-                if m != u32::MAX && self.data.def(m).operator_form() {
-                    spec = Self::radix_letter(eff_radix).to_string();
+            let mut spec = spec.clone();
+            let mut token = token.clone();
+            let (mut eff_radix, mut dir) = (*radix, *dir);
+            let (mut plus, mut note, mut float) = (*plus, *note, *float);
+            let mut width = args[2].clone();
+            // `@FR-G-Mono` × `@FR-F-Spec` — the hole kept its spec as written; when the concrete
+            // type owns its spec, the instance reads it as the hand-written twin does: the
+            // field-shaping front pads, the rest reaches the type's `operator to_text`.  The
+            // template's built-in reading stands for every other type.  `@C177`, `@FR-F-Mode` —
+            // except the DATA form, `:j`, which never reaches the override.
+            if !spec.is_empty() && self.type_owns_spec(&concrete) {
+                let shape = Self::field_shape(&spec);
+                if Self::spec_is_data(&shape.rest) {
+                    spec.clear();
+                } else {
+                    let mut rest = shape.rest;
+                    if shape.width > 0 {
+                        width = Value::Int(shape.width);
+                    } else if matches!(width.unspan(), Value::Var(_))
+                        && let Some((_, after)) = Self::leading_name(&rest)
+                    {
+                        // The template read the name as the width (`{x:cols}`).
+                        rest = after.to_string();
+                    } else {
+                        width = Value::Int(0);
+                    }
+                    if let Some(fill) = shape.fill {
+                        token = fill.to_string();
+                    } else {
+                        token = " ".to_string();
+                    }
+                    dir = shape.dir.unwrap_or(2);
+                    spec = rest;
                     eff_radix = 10;
+                    (plus, note, float) = (false, false, false);
                 }
+            } else {
+                spec.clear();
             }
             let state = OutputState {
                 radix: eff_radix,
-                width: args[2].clone(),
+                width,
                 token: &token,
-                plus: *plus,
-                note: *note,
-                dir: *dir,
-                float: *float,
+                plus,
+                note,
+                dir,
+                float,
                 spec: &spec,
             };
             let format = args[1].clone();
@@ -2051,7 +2083,7 @@ impl Parser {
     }
 
     /// `@FR-G-Mono` — size each pending `sizeof` of a fresh monomorph at the type its holder is
-    /// bound to, with the lowering a concrete `sizeof` gets (loft#2054).
+    /// bound to, with the lowering a concrete `sizeof` gets.
     pub(super) fn resolve_pending_sizeof(&mut self, code: &mut Value, bindings: &[(u32, Type)]) {
         if let Value::Call(_, args) = code.unspan()
             && args.len() == 2
@@ -2107,8 +2139,8 @@ impl Parser {
     }
 
     /// @FR-F-ParamScalar / @FR-G-Mono — a generic's `p: T` is spelled as a reference to `T`'s
-    /// placeholder, so the template lowered `p = …` as a HEAP-parameter rebind: an entry
-    /// witness, a guarded release and a detach of `p` (`rebind_local_heap_param`).  That is
+    /// placeholder, so the template lowered a rebind of `p` as a HEAP-parameter rebind: an entry
+    /// witness, a guarded release and a detach of `p`.  That is
     /// the twin's answer for a record instance and the wrong one for any other: an `integer`
     /// or `float` instance was an internal error on the witness's slot, and a `text` one wrote
     /// the borrowed argument.  An instance whose parameter is not a heap type drops the
@@ -2447,19 +2479,19 @@ impl Parser {
             self.promote_monomorph_vector_return(d_nr, g_nr, tmpl_vars, &holders);
             self.bind_monomorph_join_return(d_nr);
         }
-        // loft#845 — a `"{v}"` on a `vector<T>` was emitted against the row the TEMPLATE
+        // `@FR-G-Mono`'s schema rows: a `"{v}"` on a `vector<T>` was emitted against the row the TEMPLATE
         // could see, which is a vector over the type variable's own storage.  Substitution
         // replaces the type and leaves that row behind, so the dump walked a
         // `vector<integer>` through the wrong schema and printed `{}`.
         self.retarget_parametric_coroutine_next(d_nr);
         self.retarget_parametric_vector_format(d_nr);
-        // loft#1070 — and any TYPE ROW the template baked as a constant.  Substitution
+        // And any TYPE ROW the template baked as a constant.  Substitution
         // rewrites types, never the `const u16` schema id an op already carries, so a site
         // that was lowered while the element was still `T` kept pointing at
         // `__typevar_T`'s row.
-        // loft#1365 — and drop the tuple-member copy this instantiation does not need,
-        // BEFORE the rows are retargeted: a scalar binding contributes no row mapping, so
-        // the copy left standing would keep the type variable's own row.
+        // And drop the tuple-member copy this instantiation does not need (its concrete twin
+        // has none), BEFORE the rows are retargeted: a scalar binding contributes no row
+        // mapping, so the copy left standing would keep the type variable's own row.
         self.collapse_parametric_tuple_member_copies(d_nr);
         self.retarget_parametric_type_rows(d_nr, bindings, tmpl_vars);
         // loft#1040 — and lower any `par` clause the template could not: it needs the
@@ -2815,6 +2847,7 @@ impl Parser {
                 }
                 self.fill_monomorph_body(d_nr, g_nr, code, &tmpl_vars, &bindings);
                 self.pass2_bodies.insert(d_nr);
+                self.data.rows.walked.insert((self.first_pass, d_nr));
                 self.derive_monomorph_return_deps(d_nr, g_nr);
                 // The body is fresh, so every call it makes to ANOTHER generic has to be
                 // retargeted at that one's monomorph again.
@@ -3076,14 +3109,7 @@ impl Parser {
                             &[Value::Var(lhs), Value::Var(tmp), Value::Int(rec_tp)],
                         ),
                     ]);
-                    // A parameter's whole write, told from a clear as its concrete twin's
-                    // is (`Parser::VECTOR_REPLACE`).
-                    *node = if self.vars.is_argument(lhs) {
-                        self.data.vector_def(&mut self.lexer, &elm);
-                        crate::data::v_block(vec![write], Type::Void, Self::VECTOR_REPLACE)
-                    } else {
-                        write
-                    };
+                    *node = write;
                 }
             }
             other if crate::parser::vectors::is_keyed(other) => {

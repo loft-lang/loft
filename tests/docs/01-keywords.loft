@@ -11,6 +11,7 @@
 // helpers that make common patterns shorter. Every example is verified: most
 // with an assert naming the exact expected result, and the first with a panic
 // that would fire if the rule it shows did not hold.
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Conditionals
   // 'if' runs a block only when its condition is true. If the condition is
@@ -68,6 +69,7 @@ fn main() {
   // A range with no upper bound, 'a..', counts up until the body leaves it with
   // 'break' or 'return' — the first square above 50 is 64, found at i = 8.
   first = 0;
+  #ends "the break once i * i passes 50, at i = 8"
   for i in 1.. {
     if i * i > 50 {
       first = i;

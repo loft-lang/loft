@@ -237,9 +237,15 @@ impl Parser {
         };
         self.inject_stdlib_sort_reorder_guards();
         let fn_values = self.fn_value_calls();
-        let (reorder_map, move_map, grow_map) = self.build_vector_effect_maps(op_ids, &fn_values);
+        let (reorder_map, move_map, grow_map) =
+            self.build_vector_effect_maps(op_ids, &fn_values, None);
         let shared_at_calls = self.param_pairs_shared_at_calls();
         let opaque_callers = Self::opaque_callers(&fn_values);
+        if crate::per_file::write_dir().is_some()
+            || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        {
+            self.take_walk_effects(op_ids, &fn_values, &opaque_callers);
+        }
         let walk_tp = self.data.def(op_ids.begin).returned.clone();
 
         let def_count = self.data.definitions();
@@ -706,15 +712,29 @@ impl Parser {
             }
         }
         let mut called: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        // An integer argument of an `integer` parameter is a number, never a function: a
+        // function value's parameter has a function type.  `x!` hands its line to `n_panic`, and
+        // a line that equals a function's number would otherwise mark that function taken as a
+        // value (`@FR-R-WalkPlain`).  One set for the whole pass, cleared per caller, so it
+        // allocates only as it grows.
+        let mut numbers: std::collections::HashSet<*const Value> = std::collections::HashSet::new();
         for caller in 0..self.data.definitions() {
             if !is_user_fn(caller) {
                 continue;
             }
             crate::data::checkpoint_def("parse/walk-shared-pairs", &self.data, caller);
             let def = self.data.def(caller);
+            numbers.clear();
             def.code.walk(&mut |n| {
-                if let Value::Call(d, _) = n {
+                if let Value::Call(d, args) = n {
                     called.insert(*d);
+                    for (a, p) in args.iter().zip(&self.data.def(*d).attributes) {
+                        if matches!(a, Value::Int(_))
+                            && matches!(p.typedef.base(), Type::Integer(_))
+                        {
+                            numbers.insert(std::ptr::from_ref(a));
+                        }
+                    }
                 }
             });
             let links = collect_local_links(&def.code, &def.variables, self);
@@ -724,11 +744,13 @@ impl Parser {
             def.code.walk(&mut |n| match n {
                 // A function value is a `FnRef`, or its definition number as a plain integer
                 // (`g = f`, a field, an argument).  An integer that happens to be a
-                // function's number counts too: the refusing direction.
+                // function's number counts too, the refusing direction, except where an
+                // `integer` parameter receives it (`numbers` above).
                 Value::FnRef(_, _, _) | Value::FnRefDnr(_) | Value::Int(_) => {
                     let d = match n {
                         Value::FnRef(d, _, _) => u32::try_from(*d).ok(),
                         Value::FnRefDnr(d) => Some(u32::from(*d)),
+                        Value::Int(_) if numbers.contains(&std::ptr::from_ref(n)) => None,
                         Value::Int(d) => u32::try_from(*d).ok(),
                         _ => None,
                     };
@@ -872,6 +894,7 @@ impl Parser {
             }
             out.calls.push((d_nr, calls));
         }
+        self.placed_fn_value_calls(&mut out);
         // A function handing its own parameter to a slot its callee calls calls that slot too,
         // and one handing a value of no known function there calls what it cannot see.
         let mut changed = true;
@@ -899,6 +922,52 @@ impl Parser {
             }
         }
         out
+    }
+
+    /// A callee placed from its header answers what it does with the function values handed
+    /// to it from the header (the `c`, `p` and `o` tokens of [`FACT_WALK_EFFECTS`]).
+    fn placed_fn_value_calls(&self, out: &mut FnValueCalls) {
+        for d_nr in 0..self.data.definitions() {
+            if !matches!(self.data.def(d_nr).def_type, DefType::Function)
+                || !matches!(self.data.def(d_nr).code.unspan(), Value::Null)
+            {
+                continue;
+            }
+            let Some(Some(text)) =
+                crate::scopes::placed_fact(&self.data, d_nr, crate::scopes::FACT_WALK_EFFECTS)
+            else {
+                continue;
+            };
+            let params = self.data.def(d_nr).variables.arguments();
+            for tok in text.split(' ') {
+                let (head, rest) = tok.split_once('=').unwrap_or((tok, ""));
+                let slot = head.get(1..).and_then(|n| n.parse::<u16>().ok());
+                match (head.as_bytes().first(), slot) {
+                    (Some(b'o'), _) => {
+                        out.opaque.insert(d_nr);
+                    }
+                    (Some(b'c'), Some(k)) => {
+                        push_unique(out.calls_param.entry(d_nr).or_default(), k);
+                    }
+                    (Some(b'p'), Some(k)) => {
+                        let call = rest
+                            .split(',')
+                            .filter(|a| !a.is_empty())
+                            .map(|a| {
+                                let (pos, steps) = a.split_once(':')?;
+                                let root = *params.get(pos.parse::<usize>().ok()?)?;
+                                Some(ReplacePlace {
+                                    root,
+                                    steps: self.steps_of(steps),
+                                })
+                            })
+                            .collect();
+                        out.param_calls.entry((d_nr, k)).or_default().push(call);
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// `@FR-I-Position` — the functions whose run may call a function value whose moves no map
@@ -936,6 +1005,146 @@ impl Parser {
         out
     }
 
+    /// `@FR-R-WalkPlain` (@PLN249 B10) — what each function here reorders, moves and grows
+    /// through its parameters, as a header carries it ([`FACT_WALK_EFFECTS`]): kept to
+    /// [`FACT_STEPS`] deep, so a reader cuts it to its own depth as its own body would have been
+    /// cut.  A caller built apart seeds its maps with these for a callee placed from its
+    /// header, whose body it does not have: without them a walk over a vector the callee
+    /// moves would keep its plain index step.  Beside them, what it does with the function
+    /// values handed to it ([`FnValueCalls`]): `c<slot>` for each parameter whose function it
+    /// calls, `p<slot>=<arguments>` for each such call of its own, every argument the
+    /// parameter position and steps of the place it hands (`-`: none), and `o` when it may
+    /// call a function value whose moves no map holds ([`Self::opaque_callers`]).
+    fn take_walk_effects(
+        &mut self,
+        op_ids: WalkOpIds,
+        fn_values: &FnValueCalls,
+        opaque_callers: &std::collections::HashSet<u32>,
+    ) {
+        let maps = self.build_vector_effect_maps(op_ids, fn_values, Some(FACT_STEPS));
+        let mut texts: HashMap<u32, Vec<String>> = HashMap::default();
+        for (d, slots) in &fn_values.calls_param {
+            for k in slots {
+                texts.entry(*d).or_default().push(format!("c{k}"));
+            }
+        }
+        for ((d, k), calls) in &fn_values.param_calls {
+            let params = self.data.def(*d).variables.arguments();
+            for call in calls {
+                let args: Vec<String> = call
+                    .iter()
+                    .map(|a| {
+                        a.as_ref()
+                            .and_then(|p| {
+                                let pos = params.iter().position(|&v| v == p.root)?;
+                                Some(format!("{pos}:{}", self.steps_text(&p.steps)))
+                            })
+                            .unwrap_or_else(|| "-".to_string())
+                    })
+                    .collect();
+                texts
+                    .entry(*d)
+                    .or_default()
+                    .push(format!("p{k}={}", args.join(",")));
+            }
+        }
+        if !fn_values.off {
+            for d in opaque_callers {
+                texts.entry(*d).or_default().push("o".to_string());
+            }
+        }
+        for (letter, map) in [('r', &maps.0), ('m', &maps.1), ('g', &maps.2)] {
+            for (d, entries) in map {
+                for (slot, steps) in entries {
+                    texts
+                        .entry(*d)
+                        .or_default()
+                        .push(format!("{letter}{slot}={}", self.steps_text(steps)));
+                }
+            }
+        }
+        self.data.walk_effects = texts
+            .into_iter()
+            .map(|(d, mut ts)| {
+                ts.sort_unstable();
+                (d, ts.join(" "))
+            })
+            .collect();
+    }
+
+    /// A place's steps as a header writes them: `|`-separated, a field by its offset and the
+    /// name of the struct type it sits in, an open field by its number and its instance's
+    /// name.  A name a token cannot hold ends the place there.
+    fn steps_text(&self, steps: &[PlaceStep]) -> String {
+        let fits = |n: &str| !n.is_empty() && !n.contains([' ', '|', '=', ',']);
+        let mut out: Vec<String> = Vec::new();
+        for st in steps {
+            out.push(match st {
+                PlaceStep::Field { struct_tp, offset } if *struct_tp == u16::MAX => {
+                    format!("F{offset}")
+                }
+                PlaceStep::Field { struct_tp, offset } => {
+                    let n = &self.database.types[usize::from(*struct_tp)].name;
+                    if !fits(n) {
+                        out.push("D".to_string());
+                        break;
+                    }
+                    format!("F{offset}.{n}")
+                }
+                PlaceStep::OpenField { open, f_nr } => {
+                    let n = self.data.def(*open).name();
+                    if !fits(n) {
+                        out.push("D".to_string());
+                        break;
+                    }
+                    format!("O{f_nr}.{n}")
+                }
+                PlaceStep::Element => "E".to_string(),
+                PlaceStep::TupleMember(m) => format!("T{m}"),
+                PlaceStep::Deeper => "D".to_string(),
+            });
+        }
+        out.join("|")
+    }
+
+    /// [`Self::steps_text`] read back; a name this build does not know ends the place there.
+    fn steps_of(&self, text: &str) -> Vec<PlaceStep> {
+        let mut out = Vec::new();
+        for t in text.split('|').filter(|t| !t.is_empty()) {
+            let (head, name) = t.split_once('.').unwrap_or((t, ""));
+            let num = |h: &str| h.get(1..).and_then(|n| n.parse::<u16>().ok());
+            let step = match head.as_bytes().first() {
+                Some(b'F') if name.is_empty() => num(head).map(|offset| PlaceStep::Field {
+                    struct_tp: u16::MAX,
+                    offset,
+                }),
+                Some(b'F') => num(head).and_then(|offset| {
+                    let tp = self.database.name(name);
+                    (tp != u16::MAX).then_some(PlaceStep::Field {
+                        struct_tp: tp,
+                        offset,
+                    })
+                }),
+                Some(b'O') => num(head).and_then(|f_nr| {
+                    let open = self.data.def_nr(name);
+                    (open != u32::MAX).then_some(PlaceStep::OpenField { open, f_nr })
+                }),
+                Some(b'E') => Some(PlaceStep::Element),
+                Some(b'T') => num(head).map(PlaceStep::TupleMember),
+                _ => None,
+            };
+            if let Some(st) = step {
+                out.push(st);
+            } else {
+                out.push(PlaceStep::Deeper);
+                break;
+            }
+        }
+        out
+    }
+
+    /// `bound`: the depth the summaries keep — `None` for this compile's own walks, the
+    /// deepest place one reads.
     #[expect(
         clippy::too_many_lines,
         reason = "single fixpoint build over reorder, move, and grow maps"
@@ -944,6 +1153,7 @@ impl Parser {
         &self,
         op_ids: WalkOpIds,
         fn_values: &FnValueCalls,
+        bound: Option<usize>,
     ) -> (EffectMap, EffectMap, EffectMap) {
         let mut reorder_map: EffectMap = HashMap::default();
         let mut move_map: EffectMap = HashMap::default();
@@ -995,10 +1205,38 @@ impl Parser {
                 fn_aliases.insert(d_nr, aliases);
             }
         }
-        let Some(max_steps) = max_walk_steps else {
+        let Some(max_steps) = bound.or(max_walk_steps) else {
             return (reorder_map, move_map, grow_map);
         };
         let empty_map = HashMap::default();
+
+        // A callee placed from its header answers from the header what its body would have.
+        for d_nr in 0..self.data.definitions() {
+            if !matches!(self.data.def(d_nr).def_type, DefType::Function)
+                || !matches!(self.data.def(d_nr).code.unspan(), Value::Null)
+            {
+                continue;
+            }
+            let Some(Some(text)) =
+                crate::scopes::placed_fact(&self.data, d_nr, crate::scopes::FACT_WALK_EFFECTS)
+            else {
+                continue;
+            };
+            for tok in text.split(' ') {
+                let (head, steps) = tok.split_once('=').unwrap_or((tok, ""));
+                let Some(slot) = head.get(1..).and_then(|n| n.parse::<u16>().ok()) else {
+                    continue;
+                };
+                let steps = self.steps_of(steps);
+                let map = match head.as_bytes().first() {
+                    Some(b'r') => &mut reorder_map,
+                    Some(b'm') => &mut move_map,
+                    Some(b'g') => &mut grow_map,
+                    _ => continue,
+                };
+                record_slot_effect(d_nr, slot, steps, max_steps, map);
+            }
+        }
 
         for d_nr in 0..self.data.definitions() {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
@@ -2197,6 +2435,8 @@ impl Parser {
             super::walk_follow::spell_vector_clears(&mut lp.operators[1..], &self.data);
         }
         let decline_reason = self.walk_decline_reason(&ops[*i], kind, src_places, env, &mut grown);
+        let (decline_reason, masked) =
+            self.callee_removals_masked(&ops[*i], kind, decline_reason, src_places, env);
         // @PLN241 P1c — a walk that only a holder's growth reaches re-reads its vector
         // from a root the growth does not move, and keeps its plain step
         // (`walk_holder.rs`, `LOFT_NO_WALK_HOLDER=1` registers it as before).
@@ -2222,7 +2462,7 @@ impl Parser {
         if !holder_form
             && decline_reason == Some("move_body")
             && let Some(names) = self.followable_body_moves(
-                &ops[*i],
+                masked.as_ref().unwrap_or(&ops[*i]),
                 *iter_var,
                 vec_expr,
                 slice.map(|s| (s, *rev)),
@@ -2524,6 +2764,19 @@ impl Parser {
         }
         if !grown.is_empty() {
             return Some("holder");
+        }
+        // `@FR-R-WalkPlain` — an append to the walked vector itself keeps the walk from the plain
+        // form: the plain step reads the length once, and `(I-Position)` gives an element
+        // appended ahead in its turn.  The body cannot name the vector to append (the mutation
+        // guard refuses it), but a link bound before the loop, or a link to its holder, can
+        // (P13-D1).
+        if !crate::env_once!(std::env::var_os("LOFT_NO_WALK_GROW_DECLINE").is_some())
+            && direct_grows
+                .iter()
+                .chain(call_grows.iter())
+                .any(|gp| mp_affects_walk(gp, src_places, &self.database))
+        {
+            return Some("grow");
         }
 
         None
@@ -3042,6 +3295,96 @@ impl Parser {
             });
         }
         out
+    }
+
+    /// @PLN236 C13 step 4, P3-D39 — a forward walk whose callee moves are each a removal a
+    /// walk-followed form follows reads as a walk whose body removes there: the calls are
+    /// masked as removals for the decision, and the form makes the fix-up in the callee
+    /// (`walk_follow.rs`, `LOFT_NO_WALK_CALL_FOLLOW=1` registers it as before).  Answers the
+    /// reason to decide on and, where the mask changed it, the masked loop.
+    fn callee_removals_masked(
+        &self,
+        loop_node: &Value,
+        kind: &VecWalkKind,
+        reason: Option<&'static str>,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) -> (Option<&'static str>, Option<Value>) {
+        let VecWalkKind::Whole {
+            vec_expr,
+            rev: false,
+            ..
+        } = kind
+        else {
+            return (reason, None);
+        };
+        if !matches!(reason, Some("move_callee" | "move_body_callee")) {
+            return (reason, None);
+        }
+        let Some(masked) = self.mask_followable_calls(loop_node, vec_expr, src_places, env) else {
+            return (reason, None);
+        };
+        let mut ignored = Vec::new();
+        match self.walk_decline_reason(&masked, kind, src_places, env, &mut ignored) {
+            Some("move_body") => (Some("move_body"), Some(masked)),
+            _ => (reason, None),
+        }
+    }
+
+    /// @PLN236 C13 step 4 — `loop_node` with each call that hands the walked vector to a callee
+    /// whose one removal a walk-followed form follows (`Parser::followable_call`) written as
+    /// that removal, `OpRemoveVector(<the argument>, 0, null)`: what the decision reads in
+    /// place of the call.  `None` where no call is such a one.
+    fn mask_followable_calls(
+        &self,
+        loop_node: &Value,
+        vec_expr: &Value,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) -> Option<Value> {
+        let Value::Loop(lp) = loop_node.unspan() else {
+            return None;
+        };
+        let body = &lp.operators[1..];
+        let remove = self.data.def_nr("OpRemoveVector");
+        let mask = |n: &Value| -> Option<Value> {
+            let Value::Call(d, args) = n.unspan() else {
+                return None;
+            };
+            if self.data.def(*d).name().starts_with("Op") {
+                return None;
+            }
+            let walked: Vec<Value> = args
+                .iter()
+                .filter(|a| {
+                    self.resolve_vec_place(a, &env.links, &env.aliases)
+                        .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
+                        && self.names_exactly(a, vec_expr, body, env)
+                })
+                .map(|a| a.unspan().clone())
+                .collect();
+            let p = self.followable_call(*d, args, &walked)?;
+            Some(Value::Call(
+                remove,
+                vec![args[p].clone(), Value::Int(0), Value::Null],
+            ))
+        };
+        fn apply(n: &mut Value, mask: &dyn Fn(&Value) -> Option<Value>, hit: &mut bool) {
+            if let Some(m) = mask(n) {
+                *n.unspan_mut() = m;
+                *hit = true;
+                return;
+            }
+            n.for_each_child_mut(&mut |c| apply(c, mask, hit));
+        }
+        let mut out = loop_node.clone();
+        let mut hit = false;
+        if let Value::Loop(lp) = out.unspan_mut() {
+            for stmt in &mut lp.operators[1..] {
+                apply(stmt, &mask, &mut hit);
+            }
+        }
+        hit.then_some(out)
     }
 
     /// Is the step the plain form rewrites there, before anything is rewritten (a walk that
@@ -3827,6 +4170,22 @@ fn record_param_or_capture_effect(
         };
         (s, place.steps.clone())
     };
+    record_slot_effect(d_nr, slot, rest_steps, max_steps, out)
+}
+
+/// The depth a header's walk effects keep ([`Parser::take_walk_effects`]): deeper than any
+/// place a walk reads, so a reader's own cut is the one that bites.
+const FACT_STEPS: usize = 16;
+
+/// Record that `d_nr` changes the place `rest_steps` under its parameter or capture `slot`,
+/// cut at `max_steps`; whether it was new.
+fn record_slot_effect(
+    d_nr: u32,
+    slot: u16,
+    rest_steps: Vec<PlaceStep>,
+    max_steps: usize,
+    out: &mut EffectMap,
+) -> bool {
     // `@FR-R-WalkPlain` x `@FR-F-ParamHeap` — an effect deeper than any walked place matches
     // no walk by its steps, but it still changes a store under this parameter, and another
     // parameter may name that store.  It is kept by its root, cut at the bound, which also

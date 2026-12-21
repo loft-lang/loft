@@ -18,6 +18,7 @@ use el_vars;
 use el_types;
 use el_convert;
 use el_ex_assign;
+use el_ex_object;
 
 // `cell_value_type`: what the cell's `value` field holds — a canonical 8-byte integer without its
 // bounds (`integer` and `integer not null` share one cell), a text without its borrows, a plain
@@ -28,6 +29,7 @@ pub fn value_type(t: ir::TypeT) -> ir::TypeT {
     TyInteger { spec } => if spec.forced_size == 0 && byte_width(spec, true) == 8 { ir::TyInteger { spec: if spec.max == 4294967295 { wide_spec() } else { i32_spec() } } } else { t },
     TyText { dep: _ } => ir::TyText { dep: [] },
     TyEnum { n, is_ref: _, dep: _ } => ir::TyEnum { n: n, is_ref: false, dep: [] },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { el_types::without_deps(m) }] },
     _ => t
   }
 }
@@ -48,6 +50,11 @@ fn int_stem(spec: ir::IntegerSpec) -> text {
 pub fn cell_name(e: el::El, t: ir::TypeT) -> text {
   nullable = t is TyOptional;
   b = match t { TyOptional { inner } => inner, _ => t };
+  // (A struct-enum is a record, never a cell — `cell_struct_name` answers none: asked after
+  // `value_type`, which drops the flag, `E?` took a plain enum's cell.)
+  if match b { TyEnum { n: _, is_ref: bir } => bir, _ => false } {
+    return "";
+  }
   stem = match value_type(b) {
     TyInteger { spec } => int_stem(spec),
     TyFloat => "float",
@@ -56,9 +63,28 @@ pub fn cell_name(e: el::El, t: ir::TypeT) -> text {
     TyCharacter => "character",
     TyText { dep: _ } => "text",
     TyEnum { n, is_ref, dep: _ } => if is_ref { "" } else { "enum_{el::def(e, n).name}" },
+    // P17-R1 stage 1 — a tuple a closure writes takes a cell as a scalar does
+    // (`LOFT_NO_STACK_KIND_CELLS` keeps the closure's own copy).
+    TyTuple { elems } => if nullable || env_variable("LOFT_NO_STACK_KIND_CELLS") != null { "" } else { "tuple_{tuple_stem(e, elems)}" },
     _ => ""
   };
   if stem == "" { "" } else if nullable { "__cell_opt_{stem}" } else { "__cell_{stem}" }
+}
+
+// `stem_of`: a tuple cell's stem, its type spelled by name with every character a name may not
+// hold made `_` — `(integer, integer)` is `_integer__integer_`.
+fn tuple_stem(e: el::El, elems: vector<ir::TypeT>) -> text {
+  spelled = "({join([for m in elems { el_types::key_name(e, el_types::without_deps(m)) }], ", ")})";
+  out = "";
+  for c in spelled {
+    out += if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { "{c}" } else { "_" };
+  }
+  out
+}
+
+// Is the cell `cd`'s value a tuple — read and written as the ordinary tuple field it is?
+pub fn holds_tuple(e: el::El, cd: integer) -> boolean {
+  cd >= 0 && value_of(e, cd) is TyTuple
 }
 
 // `boxed_cell_def`: the cell a type points at, or -1 — the one home for "is this a boxed scalar?".
@@ -80,9 +106,15 @@ pub fn ensure_cell(e: el::El, t: ir::TypeT, pos: ir::Position) -> integer {
   if d >= 0 {
     return d;
   }
+  vt = value_type(t);
+  // (A tuple field inlines the `__tuple<…>` record, which has to exist before the cell is laid
+  // out — `ensure_tuple_defs`.)
+  match vt {
+    TyTuple { elems } => if el_types::tuple_def(e, elems, pos) < 0 { return -1; },
+    _ => {}
+  }
   d = el::add_made_def(e, nm, pos, el::DT_STRUCT);
   e.b.data.definitions[d].returned = [ir::TyReference { n: d, dep: [] }];
-  vt = value_type(t);
   a = el::attribute("value", vt);
   a.nullable = vt is TyOptional;
   e.b.data.definitions[d].attributes += [a];
@@ -102,7 +134,7 @@ pub fn box_in(e: el::El, owner: integer, name: text) {
 // `flip_scalars_to_box_types` (pass 2, before the body): each boxed local takes its cell's type.
 // A parameter cannot change its slot's type (the call's layout): it is promoted to a shadow
 // local `__bx_<name>` the spelling names from here on, seeded from the parameter where the body
-// opens (`promote_boxed_scalar_arg`, #685) — the seeds are answered for `seed_cells`.
+// opens (`promote_boxed_scalar_arg`, loft#685) — the seeds are answered for `seed_cells`.
 pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
   seeds: vector<ir::Node> = [];
   for n in el::def(e, e.context).scalars_to_box {
@@ -121,6 +153,17 @@ pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
       el_vars::in_use(vars, v, true);
       el_vars::set_name(vars, n.name, sh);
       vt = value_of(e, cd);
+      // A tuple parameter's cell is filled member by member from the argument (`tuple_cell_seed`).
+      if vt is TyTuple {
+        tel = match vt { TyTuple { elems } => elems, _ => [] };
+        fill = el_ex_object::tuple_field_set(e, vars, tel, ir::NdVar { n: sh }, 0, ir::NdVar { n: v }, vt, "tuple_field_set");
+        tops: vector<ir::Node> = [el_ir::v_set(sh, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: sh }, ir::NdInt { n: el::def(e, cd).known_type }])];
+        if fill != null {
+          tops += match fill! { NdBlock { block: fb } => fb[0].operators, _ => [fill!] };
+        }
+        seeds = [ir::NdInsert { items: tops }] + seeds;
+        continue;
+      }
       // One `Insert` per parameter, each put at the body's start (`boxed_cell_alloc_and_set`).
       seeds = [ir::NdInsert { items: [el_ir::v_set(sh, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: sh }, ir::NdInt { n: el::def(e, cd).known_type }]), el::cl(e, "OpSet{op_suffix(vt)}", [ir::NdVar { n: sh }, ir::NdInt { n: 0 }, ir::NdVar { n: v }])] }] + seeds;
       continue;
@@ -140,6 +183,7 @@ pub fn seed_cells(code: ir::Node, seeds: vector<ir::Node>) -> ir::Node {
     NdBlock { block } => {
       b = block[0];
       at = 0;
+      #decreases len(b.operators) - at
       while at < len(b.operators) && match el_ir::unspan(b.operators[at]!) { NdSet { var: _, inner } => inner is NdNull, _ => false } {
         at += 1;
       }
@@ -154,6 +198,8 @@ fn value_of(e: el::El, cd: integer) -> ir::TypeT {
   el::def(e, cd).attributes[0]!.typedef[0] ?? ir::TyVoid
 }
 
+// The read op of a cell's value by its type; a boolean is read as its byte, null and all
+// (@PLN17).
 fn op_suffix(t: ir::TypeT) -> text {
   match el_types::base(t) {
     TyInteger { spec: _ } => "Int",
@@ -167,9 +213,16 @@ fn op_suffix(t: ir::TypeT) -> text {
   }
 }
 
-// `auto_deref_boxed_scalar`: the cell's value read at `place`, typed as the value (its `?` kept).
+// `auto_deref_boxed_scalar`: the cell's value read at `place`, typed as the value.  A nullable
+// value is stored in-band (@C90), so the op is its dense twin's; the type keeps its `?`, so the
+// ordinary discharge rules apply to the read (loft#1408).
 pub fn read(e: el::El, place: ir::Node, cd: integer) -> Ex {
   vt = value_of(e, cd);
+  // A tuple cell is read as the field it is (`get_field(cell, value)`): a write through the read
+  // (`x.0 = …`) is the field's own assignment.
+  if vt is TyTuple {
+    return ex(field_get(e, cd, 0, place) ?? ir::NdNull, vt);
+  }
   ex(el::cl(e, "OpGet{op_suffix(vt)}", [place, ir::NdInt { n: 0 }]), vt)
 }
 
@@ -197,7 +250,10 @@ fn target_cell(e: el::El, vars: el_vars::Vars, target: integer) -> Place? {
       if e.closure_var < 0 || e.closure_rec < 0 {
         return if e.first_pass { Place { place: ir::NdNull, cd: -2, v: -1 } } else { null };
       }
-      cslot = if e.context >= 0 && attr_nr(el::def(e, e.closure_rec), "{name}__{e.context}") >= 0 { "{name}__{e.context}" } else { name };
+      // (`el_ex_closure::capture_slot`: the lambda's own alias, then its frame's own slot of a
+      // union record, `f<frame>__<name>` — `@FR-L-CapOwn`, loft#2886.)
+      cfr = if e.context >= 0 { el::lambda_frame(e, e.context) } else { -1 };
+      cslot = if e.context >= 0 && attr_nr(el::def(e, e.closure_rec), "{name}__{e.context}") >= 0 { "{name}__{e.context}" } else if cfr >= 0 && attr_nr(el::def(e, e.closure_rec), "f{cfr}__{name}") >= 0 { "f{cfr}__{name}" } else { name };
       a = attr_nr(el::def(e, e.closure_rec), cslot);
       if a < 0 {
         return null;
@@ -237,11 +293,11 @@ pub fn declared_assign(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer)
   out = assign_place(e, vars, "=", Place { place: ir::NdVar { n: v }, cd: cd, v: v }, rhs, first: true);
   // (A nullable NARROW integer cell's declaration mints the checked cast's `__dn4_N`, unused:
   // the checked narrowing's temporary, minted where the constant is not yet visible as one —
-  // src/parser/operators.rs `dn4_checked_cast`, reached from store_check.rs's checked narrowing;
+  // `dn4_checked_cast`, reached from the checked narrowing;
   // the write itself still folds the constant.  Measured on `a: u8? = 1` boxed.)
   dvt = value_of(e, cd);
   if dvt is TyOptional && match el_types::base(dvt) { TyInteger { spec: dsp } => el_types::narrow_width(dsp) > 0 || dsp.forced_size != 0, _ => false } {
-    el_vars::create_unique(vars, "_dn4", ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
+    _ = el_vars::create_unique(vars, "_dn4", ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
   }
   out
 }
@@ -252,6 +308,27 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
     return ex(ir::NdNull, ir::TyVoid);
   }
   vt = value_of(e, c.cd);
+  // A tuple cell written whole is its field written member by member (`emit_tuple_set_ops`).
+  if vt is TyTuple {
+    if op != "=" {
+      el::refuse(e, "a compound assignment to a whole tuple");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    tel = match vt { TyTuple { elems } => elems, _ => [] };
+    tset = el_ex_object::tuple_field_set(e, vars, tel, c.place, 0, x.code, x.tp, "tuple_field_set_via_assign");
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    if tset == null {
+      refuse_known(e, x.tp, "a value of another type written to a tuple cell: {type_kind(x.tp)}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    if c.v >= 0 && (first || !el_vars::was_defined(vars, c.v)) {
+      el_vars::set_defined(vars, c.v);
+      return ex(ir::NdInsert { items: [el_ir::v_set(c.v, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: c.v }, ir::NdInt { n: el::def(e, c.cd).known_type }]), tset!] }, ir::TyVoid);
+    }
+    return ex(tset!, ir::TyVoid);
+  }
   cur = read(e, c.place, c.cd);
   // In the lambda the field is written with the read's own setter (a text: `OpSetTextReplace`).
   setter = if c.v < 0 && el_types::base(vt) is TyText { "OpSetTextReplace" } else { "OpSet{op_suffix(vt)}" };
@@ -266,7 +343,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       if c.v >= 0 {
         // (`assign_var_nr`'s text arm mints its `_field_N` here too, unused — the cell's text is
         // built in a work text — and `parse_assign_inner` marks the local appended.)
-        el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
+        _ = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
         el_vars::mark_user_appended(vars, c.v, "parse_assign_inner");
         w = el_vars::work_text(vars);
         return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [ir::NdVar { n: w }]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, cur.code]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdVar { n: w }])] }, ir::TyVoid);
@@ -318,4 +395,35 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
     return ex(ir::NdInsert { items: [el_ir::v_set(c.v, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: c.v }, ir::NdInt { n: el::def(e, c.cd).known_type }]), write] }, ir::TyVoid);
   }
   ex(write, ir::TyVoid)
+}
+
+// A member write of a tuple cell (`x.0 = …`, `n.0.1 += 1`), in the function that holds it or in
+// the lambda that shares it: a place, written as the cell's field is (`place_assignment`).
+pub fn tuple_member_of_cell(e: el::El, vars: el_vars::Vars, target: integer) -> boolean {
+  cur = target;
+  steps = 0;
+  #ends "each step goes to the member's tuple, one syntax node down"
+  while e.p.nodes[cur] is STupleGet {
+    nx = match e.p.nodes[cur] { STupleGet { e: te } => te ?? -1, _ => -1 };
+    if nx < 0 {
+      return false;
+    }
+    cur = nx;
+    steps += 1;
+  }
+  if steps == 0 {
+    return false;
+  }
+  found = target_cell(e, vars, cur);
+  if found != null && found!.cd == -2 {
+    // (The first pass reads the lambda before its record exists: a tuple capture is the place.)
+    cname = match e.p.nodes[cur] { SName { name: cn } => cn, _ => "" };
+    for c in e.captures {
+      if c.name == cname && el_types::base(c.tp) is TyTuple {
+        return true;
+      }
+    }
+    return false;
+  }
+  found != null && holds_tuple(e, found!.cd)
 }

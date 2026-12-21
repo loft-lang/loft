@@ -33,6 +33,7 @@ const EXPECTED: &[(&str, &[&str])] = &[
     ("n_c16", &["v"]), // beside a parse-time return buffer of its own
     ("n_c17leaf", &["v"]),
     ("n_c20c", &["v"]),
+    ("n_c21", &["w"]),
 ];
 
 /// Per function: how many of its work-refs the transitive clause promotes onward, and how
@@ -50,6 +51,8 @@ const EXPECTED_REFS: &[(&str, usize, usize)] = &[
     // overlap, so the pool gives them ONE buffer (loft#1697) — per site it was three.
     ("n_c19", 1, 0),
     ("n_c20w", 0, 1), // its callee calls back into it with the buffer live
+    ("n_c21", 1, 0),  // c17leaf's buffer, forwarded beside its own
+    ("n_c21o", 2, 0), // both of c21's: they climb to main
 ];
 
 fn loft() -> Command {
@@ -199,6 +202,29 @@ fn a_handed_down_buffer_climbs_to_the_frame_that_loops() {
             "an unpinned function promoted a work-ref onward: {line}"
         );
     }
+}
+
+/// A caller takes a callee's buffers in ONE patch, once the callee is final: `c21` declares a
+/// buffer and forwards `c17leaf`'s, and `c21o` takes the two together, as it would with `c21`
+/// placed from a header.  Taken in instalments — the declared buffer first, the forwarded one a
+/// round later — the caller's refs are numbered by the round each was minted in, so a
+/// whole-program build and a per-file one number them differently (`@PLN249`,
+/// `work_buffer::callee_first_groups`).
+///
+/// @falsified-at: da7d4fdbda — the transitive clause in definition order: `c21o` takes `c21`'s
+/// buffers as `1 → 2 of 2`, then `2 → 3 of 3`.
+#[test]
+fn a_caller_takes_a_callees_buffers_once_it_is_final() {
+    let (_, trace) = introspect(&[]);
+    let takes: Vec<&str> = trace
+        .lines()
+        .filter(|l| l.starts_with("[work-buffer] fn=n_c21o call of n_c21 takes its buffers:"))
+        .collect();
+    assert_eq!(
+        takes,
+        ["[work-buffer] fn=n_c21o call of n_c21 takes its buffers: 1 → 3 of 3"],
+        "c21o takes c21's buffers in one patch"
+    );
 }
 
 #[test]

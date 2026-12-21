@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — what the bytecode runner (`fill_run.loft`, `state.loft`) calls that is no operator:
+// @PLN91 — what the bytecode runner (`fill_run.loft`, `state.loft`) calls that is no operator,
+// its native function registry (@I73):
 // the standard library's natives as `OpStaticCall` reaches them (`call_native`, each popping
 // its arguments from the stack store and pushing its answer, through the C runtime's
 // routines), the `par` scheduler (`par_start` / `par_return` / `par_buf`: a queue's or a
@@ -96,6 +97,8 @@ N_USER_DIRECTORY_DEST = 212;
 N_PROGRAM_DIRECTORY_DEST = 213;
 N_OS_CACHE_DIR_DEST = 214;
 N_YMD_DAYS_AGO_DEST = 215;
+N_STRUCT_TO_JSON_DEST = 230;
+N_STRUCT_TO_JSON_PRETTY_DEST = 231;
 N_EXIT = 216;
 N_PANIC = 217;
 N_LOG_ON = 218;
@@ -110,9 +113,12 @@ N_CHAR_PREDICATE = 31;
 N_FILE_MAP = 225;
 N_GET_STORE_LOCK = 226;
 
+#long "inherited"
 pub fn native_handler(name: text) -> integer {
   match name {
     "n_assert" => N_ASSERT,
+    // @C203 — a loop marker's check: `assert`'s, under a name `@FR-WF-Pure` admits.
+    "n___loop_check" => N_ASSERT,
     "n_stack_trace" => N_STACK_TRACE,
     "n_kernel_listen" => N_KERNEL + 0,
     "n_kernel_pump" => N_KERNEL + 1,
@@ -190,6 +196,8 @@ pub fn native_handler(name: text) -> integer {
     "n_read_bytes" => N_READ_BYTES,
     "n_arguments" => N_ARGUMENTS,
     "n_store_memory_dest" => N_STORE_MEMORY_DEST,
+    "n_struct_to_json_dest" => N_STRUCT_TO_JSON_DEST,
+    "n_struct_to_json_pretty_dest" => N_STRUCT_TO_JSON_PRETTY_DEST,
     "n_text_from_byte_range_dest" => N_TEXT_FROM_BYTE_RANGE_DEST,
     "n_text_from_bytes_dest" => N_TEXT_FROM_BYTES_DEST,
     "n_hash_sorted" => N_HASH_SORTED,
@@ -562,6 +570,8 @@ pub fn call_native(nh: integer, idx: integer, img: ir::RunImage, stk: integer, s
     return native_keyed_entry_text(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
   } else if nh == N_STORE_MEMORY_DEST {
     return native_store_memory_dest(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
+  } else if nh == N_STRUCT_TO_JSON_DEST || nh == N_STRUCT_TO_JSON_PRETTY_DEST {
+    return native_struct_to_json_dest(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
   } else if nh == N_JSON_PARSE {
     return native_json_parse(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
   } else if nh == N_PARSE_ERRORS_OF {
@@ -996,6 +1006,7 @@ pub fn par_start(pk: integer, img: ir::RunImage, stk: integer, regs: vector<inte
 // in released), a function reference's 20 bytes, a fold's accumulator — then the next worker
 // called (true, `regs` updated), or after the last the job's buffer pushed and its count
 // answered, a fold its result (false).
+#long "inherited"
 pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pbufs: vector<ParBuf>, io: vector<integer>, tb: vector<u8>) -> boolean {
   sp = regs[0] ?? 0;
   k = len(pjobs) - 1;
@@ -1018,6 +1029,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
     }
     h = pjobs[k]!.held;
     j = 0;
+    #decreases len(h) - (j + 2)
     while j + 2 < len(h) {
       if (kind == PAR_DISCARD || (h[j] ?? -1) != rs) && crt::store_live(h[j] ?? NULL_STORE) {
         crt::free_ref(h[j] ?? NULL_STORE, h[j + 1] ?? 0, h[j + 2] ?? 0);
@@ -1082,6 +1094,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
   if kind == PAR_QUEUE_REF {
     r = pjobs[k]!.refs;
     j = 0;
+    #decreases len(r) - (j + 2)
     while j + 2 < len(r) {
       st = r[j] ?? NULL_STORE;
       seen = false;
@@ -1111,6 +1124,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
 // The topmost buffer of a kind.
 fn par_top(pbufs: vector<ParBuf>, kind: integer) -> integer {
   i = len(pbufs) - 1;
+  #decreases i
   while i >= 0 && (pbufs[i]?.kind ?? -1) != kind {
     i -= 1;
   }
@@ -1761,6 +1775,28 @@ fn native_store_memory_dest(_nh: integer, _idx: integer, img: ir::RunImage, stk:
   sp
 }
 
+// `call_native`'s branch for `n_struct_to_json_dest` / `n_struct_to_json_pretty_dest`
+// (`struct_to_json_dispatch_dest`): the record rendered as canonical JSON — `Stores::show_json`,
+// the display walker with its json flag — into the text the destination reference names.
+fn native_struct_to_json_dest(nh: integer, _idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, _sidecar_ix: vector<integer>, _ptold: vector<boolean>, _why: vector<text>) -> integer {
+  sp = sp0;
+  crt::slot_ref(io, stk, sp - 16);
+  ds = io[0] ?? NULL_STORE;
+  dr = io[1] ?? 0;
+  dp = io[2] ?? 0;
+  sp -= 16;
+  kt = get(stk, sp - 8) ?? 0;
+  sp -= 8;
+  crt::slot_ref(io, stk, sp - 16);
+  sp -= 16;
+  ensure_table(img.types, tl);
+  hits: vector<integer> = [];
+  out = "";
+  show::render_display(img.types, kt, crt::Pos { s: io[0] ?? NULL_STORE, r: io[1] ?? 0, p: io[2] ?? 0 }, if nh == N_STRUCT_TO_JSON_PRETTY_DEST { 3 } else { 2 }, 0, [], hits, out);
+  crt::ref_text_append(ds, dr, dp, out);
+  sp
+}
+
 // `call_native`'s branch for `nh == N_JSON_PARSE`.
 fn native_json_parse(_nh: integer, _idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, _sidecar_ix: vector<integer>, ptold: vector<boolean>, _why: vector<text>) -> integer {
   sp = sp0;
@@ -1796,7 +1832,8 @@ fn native_jv(nh: integer, _idx: integer, img: ir::RunImage, stk: integer, sp0: i
 // `call_native`'s branch for `nh == N_HASH_SORTED || nh == N_HASH_UNSORTED`.
 fn native_hash_sorted(nh: integer, _idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, _sidecar_ix: vector<integer>, _ptold: vector<boolean>, _why: vector<text>) -> integer {
   sp = sp0;
-  // A hash's records as a vector, in key order or the hash's own (a scratch vector).
+  // A hash's records as a vector, in key order or the hash's own (a scratch vector): the unsorted
+  // twin, for a `par` walk or `unordered(h)`, skips the key sort (`@FR-Col-Unordered`).
   ensure_table(img.types, tl);
   htp = get(stk, sp - 8) ?? 0;
   crt::slot_ref(io, stk, sp - 24);
@@ -1814,6 +1851,7 @@ fn native_eprint(_nh: integer, stk: integer, sp0: integer, _io: vector<integer>,
   sp0 - 16
 }
 
+// `path_sep()`: the separator of a loft path, `'/'` on every platform (`@FR-Path-Sep`).
 fn native_path_sep(_nh: integer, stk: integer, sp0: integer, _io: vector<integer>, _tb: vector<u8>) -> integer {
   crt::stack_put(crt::SW_U32, stk, sp0, path_sep() as integer);
   sp0 + 8

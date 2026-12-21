@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7-Q1 — an absent subject of a match (p7-match-completeness.md § P7-Q1).
+// What `len` does: 0, with the (N-Store) warning.
+fn pick(k: integer) -> vector<integer>? { if k == 0 { null } else if k == 1 { [] } else { [7, 8] } }
+fn main() { v = pick(0); println("{len(v)}"); }
+// EXPECT: warning: a nullable

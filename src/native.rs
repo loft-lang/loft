@@ -393,6 +393,8 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("t_9JsonValue_keys", n_keys),
     ("t_9JsonValue_fields", n_fields),
     ("t_9JsonValue_has_field", n_has_field),
+    // @C203 — a loop marker's check: `assert`'s, under a name `@FR-WF-Pure` admits.
+    ("n___loop_check", n_assert),
 ];
 
 // ── lib/web natives — wasm-pack build only (TTT v3.5) ────────────────────
@@ -769,6 +771,7 @@ fn n_panic(stores: &mut Stores, stack: &mut DbRef) {
 /// `exit(code)`: halt the dispatch loop through the runtime-error path with an `Exit`
 /// kind, which `main.rs` turns into the process status in silence.  Not through
 /// `logged_in_production`: ending the program is what was asked for, in every mode.
+/// No program code runs after the halt, a release hook included (`@FR-F-Exit`, @C208).
 fn n_exit(stores: &mut Stores, stack: &mut DbRef) {
     let v_code = stores.get::<i64>(stack);
     stores.raise_runtime_error(Box::new(crate::runtime_error::RuntimeError::exit(v_code)));
@@ -3436,8 +3439,8 @@ fn n_struct_from_jsonvalue(stores: &mut Stores, stack: &mut DbRef) {
     let bytes = u32::from(stores.size(struct_kt));
     let words = bytes.div_ceil(8) + 1;
     let result = stores.database(words.max(2));
-    // @C148 — the walk's mismatches are this value's `#errors`, as the text form's are
-    // (loft#2028); `json_errors()` keeps them too.
+    // @C148 — the walk's mismatches are this value's `#errors`, as the text form's are;
+    // `json_errors()` keeps them too.
     let seen = stores.last_json_errors.len();
     populate_struct_from_jsonvalue(stores, &result, struct_kt, &src);
     let errs = stores.last_json_errors[seen..].to_vec();

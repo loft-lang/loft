@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/opt/text_borrow.rs`: `@FR-R-TextBorrow`'s walk clause.  The loop
+// @I64 — the analyses every backend asks.
+// @PLN91 strand 12 — `@FR-R-TextBorrow`'s walk clause.  The loop
 // variable of a `for p in v` walk over a `vector<text>` borrows its element where the loop's
 // body writes no store and reads `p` only as a text value.
 
@@ -183,7 +184,10 @@ pub fn text_escapes_with(b: ir::Bundle, node: ir::Node, p: integer, ok: fn(ir::N
 
 // `borrowed_text_walks`: the loop variables of function `d` that borrow their element, by
 // variable number.  `sliced` names the vectors whose pieces are slices of a text (a lazy
-// split's, a split table's aliases); `tables` the function's split tables.
+// split's, a split table's aliases); `tables` the function's split tables.  A generator
+// declines whole, as `@FR-R-LazySplit` does: a borrow cannot cross its state machine.  The
+// store condition reads the body as emitted under the `@FR-R-SplitTable` tables: a table's bind
+// and its dead buffer's mint and frees write nothing.
 pub fn borrowed_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, tables: vector<opt_split_table::SplitTable>) -> vector<boolean> {
   def = b.data.definitions[d]!;
   count = len(def.variables.variables);
@@ -244,7 +248,8 @@ pub fn borrowed_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, t
 }
 
 // `borrowed_discharge_temps`: the `?` temporaries (`__ncc_N`) of function `d` bound once from a
-// split table's piece and read only as a text value — each borrows the piece.
+// split table's piece and read only as a text value — each borrows the piece
+// (`@FR-R-TextBorrow`'s discharge clause).
 pub fn borrowed_discharge_temps(b: ir::Bundle, d: integer, tables: vector<opt_split_table::SplitTable>) -> vector<boolean> {
   def = b.data.definitions[d]!;
   count = len(def.variables.variables);

@@ -1,0 +1,13 @@
+cell	function	rung	answer	report	why
+get_before_parse	get	5	null	-	read before `parse`, an option answers as one not given
+ctl_parse	parse	ok	true x.txt true	-	the right calls
+get_unknown_name	get	5	null	-	an option that was never declared answers as one not given
+has_by_short_name	has	5	false	-	`has("v")` after `-v`: an option is named by its long name, and the short one answers as not given
+get_int_not_a_number	get_int	5	null	-	`x.txt` read as a number answers as an option not given
+ctl_parse_again_starts_over	parse	ok	true false null	-	a second `parse` forgets the first
+parse_unknown_option	parse	4	false false true	-	the result says so, and `error_msg` holds the cause
+parse_value_missing	parse	4	false false	-	the result says so
+create_name_version_swapped	create	5	1.0 app	-	name and version the wrong way round are kept as given
+option_short_long_swapped	option	4	false null null	-	short and long name the wrong way round: `--output` is refused when parsed
+required_not_given	parse	4	false false	-	the result says so
+flag_letter_declared_twice	flag	5	true true false	-	a second flag under a letter that is taken is accepted and never set

@@ -2,10 +2,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/branches.rs` transcribed: an `if` — scan both arms, reconcile what each
+// @PLN91 — an `if` — scan both arms, reconcile what each
 // owns, and establish the slots an arm assigns at the parent scope.  The per-path facts the arms
 // reconcile (`owned_refs`, the backings, the tuple mints) belong to records, vectors and tuples,
-// which `scan_set` refuses, so they stay empty here and their reconcile is a no-op.
+// which `scan_set` refuses, so they stay empty here and their reconcile is a no-op.  Part of
+// the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -15,7 +16,6 @@ use scope_backings;
 use scope_phase;
 use binds;
 
-// port: branches.rs fn leaves_as_value
 fn leaves_as_value(val: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(val) {
     NdBlock { block } => {
@@ -32,7 +32,6 @@ fn leaves_as_value(val: ir::Node, v: integer) -> boolean {
   }
 }
 
-// port: branches.rs fn returned_in
 fn returned_in(n: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(n) {
     NdReturn { inner } => if scope_phase::mentions_of(inner, v) > 0 { return true; },
@@ -46,7 +45,7 @@ fn returned_in(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: branches.rs fn binds_of — the right-hand sides of `v`'s binds.
+// The right-hand sides of `v`'s binds.
 fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
   match scope_fn::unspan(n) {
     NdSet { var, inner } => if var == v { out += [inner]; },
@@ -57,8 +56,9 @@ fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
   }
 }
 
-// port: branches.rs fn split_variable — a split variable inherits `ov`'s materialise order
-// and buffer where a bind of `ov` in the branches reads the disturbed container.
+// A split variable inherits `ov`'s materialise order
+// (`@FR-B-View`'s materialise clause) and buffer where a bind of `ov` in the branches reads the
+// disturbed container.
 pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds: vector<ir::Node>) -> integer {
   nv = scope_fn::copy_variable(f, ov);
   f.variables[nv].materialised = false;
@@ -73,6 +73,7 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
     if reads {
       f.variables[nv].materialised = true;
       scope_scan::put(s.views_to_materialise, nv, cause_c);
+      scope_scan::vp_census_copy(s, ov, nv);
       mb = scope_scan::get(s.materialise_buffers, ov);
       if mb >= 0 {
         scope_scan::put(s.materialise_buffers, nv, mb);
@@ -82,7 +83,10 @@ pub fn split_variable(s: scope_scan::Scopes, f: ir::Function, ov: integer, binds
   nv
 }
 
-// port: branches.rs fn scan_if
+// A name whose earlier binding's scope has ended and that an arm
+// binds at this `if`'s own scope is split and pre-inited here, so both arms name one variable
+// declared before the `if` (loft#1691).
+#long "inherited"
 pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> ir::Node {
   pre_inits: vector<integer> = [];
   find_first_ref_vars(s, t_val, f, pre_inits);
@@ -141,7 +145,7 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
     s.var_order += [v];
   }
   scanned_test = scope_scan::scan(s, b, test, f);
-  // #316 — ownership state is path-sensitive: scan each branch from the same pre-If state, then
+  // loft#316 — ownership state is path-sensitive: scan each branch from the same pre-If state, then
   // keep only entries BOTH branches agree on (@FR-O-Complete).
   owned_before = scope_scan::copy_ints(s.owned_refs);
   backing_before = scope_scan::vlist_copy(s.construction_backing);
@@ -267,7 +271,7 @@ fn adopt_check(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer
   }
 }
 
-// port: branches.rs fn only_bind_in_arms — the binds of `v`, a loop's not counted.
+// The binds of `v`, a loop's not counted.
 fn only_bind_find(n: ir::Node, v: integer, out: vector<ir::Node>) {
   match scope_fn::unspan(n) {
     NdSet { var, inner } => if var == v {
@@ -282,7 +286,7 @@ fn only_bind_find(n: ir::Node, v: integer, out: vector<ir::Node>) {
   }
 }
 
-// port: branches.rs fn arm_bind_backing — the backing the ONE bind of `v` inside `arm` fills,
+// The backing the ONE bind of `v` inside `arm` fills,
 // -1 when the arm binds `v` other than once or through another shape.
 fn arm_bind_backing(s: scope_scan::Scopes, arm: ir::Node, v: integer, f: ir::Function) -> integer {
   found: vector<ir::Node> = [];
@@ -305,7 +309,6 @@ fn arm_bind_find(n: ir::Node, v: integer, out: vector<ir::Node>) {
   }
 }
 
-// port: branches.rs fn confined_to_one_arm
 fn confined_to_one_arm(s: scope_scan::Scopes, v: integer, t_val: ir::Node, f_val: ir::Node, f: ir::Function) -> boolean {
   total = scope_scan::get(s.mentions, v);
   if total <= 0 || scope_fn::has(s.sunk, v) || scope_fn::is_compiler_generated(f, v) || scope_scan::get(s.var_mapping, v) >= 0 || scope_fn::has(s.var_mapping, v) {
@@ -341,7 +344,7 @@ fn confined_to_one_arm(s: scope_scan::Scopes, v: integer, t_val: ir::Node, f_val
   true
 }
 
-// port: branches.rs fn arm_opens_scope — `@FR-H-Drop`'s scope-end clause (`loft#2759`).
+// `@FR-H-Drop`'s scope-end clause (`loft#2759`).
 fn arm_opens_scope(s: scope_scan::Scopes, v: integer, arm: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(arm) {
     NdBlock => true,
@@ -350,7 +353,6 @@ fn arm_opens_scope(s: scope_scan::Scopes, v: integer, arm: ir::Node, f: ir::Func
   }
 }
 
-// port: branches.rs fn find_assigned_vars
 fn find_assigned_vars(s: scope_scan::Scopes, val: ir::Node, result: vector<integer>) {
   match scope_fn::unspan(val) {
     NdSet { var, inner } => {
@@ -391,13 +393,19 @@ fn find_assigned_vars(s: scope_scan::Scopes, val: ir::Node, result: vector<integ
   }
 }
 
-// port: branches.rs fn find_first_ref_vars
+// The store-backed locals an `if` arm binds first,
+// pre-inited at the parent scope.  A dep collected earlier in this walk is ready, its null-init
+// written first (loft#2417), and so is the local's own name among its deps, the slot this
+// pre-init declares (loft#2636).  A nested `if`'s test is walked too: a guarded match arm binds
+// in its test (`@FR-M-Once`).
 fn find_first_ref_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
   match scope_fn::unspan(val) {
     NdSet { var } => {
       r = scope_scan::mapped(s, var);
       ready = true;
-      for d in scope_fn::deps(f, r) {
+      // A vector's null-init reads no dep, so a dep still to come does not refuse it.
+      reads_no_dep = scope_fn::base(scope_fn::tp(f, r)) is TyVector && env_variable("LOFT_NO_VECTOR_PREINIT_ANY_DEP") == null;
+      for d in if reads_no_dep { [] } else { scope_fn::deps(f, r) } {
         if d != r && !scope_scan::in_scope(s, d) && !scope_fn::has(result, d) {
           ready = false;
         }
@@ -430,7 +438,6 @@ fn dead(s: scope_scan::Scopes, v: integer) -> boolean {
   sc >= 0 && sc != s.scope && !scope_fn::has(s.stack, sc)
 }
 
-// port: branches.rs fn find_split_first_vars
 fn find_split_first_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, result: vector<integer>) {
   match scope_fn::unspan(val) {
     NdSet { var: ov } => {
@@ -458,7 +465,8 @@ fn find_split_first_vars(s: scope_scan::Scopes, val: ir::Node, f: ir::Function, 
   }
 }
 
-// port: branches.rs fn needs_pre_init
+// Through `base`, a nullable local is the same slot
+// (`@FR-L-Null`); a tuple needs it when a member does (loft#2175).
 pub fn needs_pre_init(t: ir::TypeT) -> boolean {
   bt = scope_fn::base(t);
   match bt {

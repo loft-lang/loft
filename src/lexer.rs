@@ -36,10 +36,10 @@ pub enum LexItem {
     /// same number.
     Float(f64, bool),
     Single(f32),
-    /// @PLN204 — an integer literal with the `l` suffix (`123l`): 64-bit even in a file under
+    /// An integer literal with the `l` suffix (`123l`): 64-bit even in a file under
     /// the 32-bit regime, where a plain literal is an `i32`.
     Wide(u64),
-    /// @PLN204 — a decimal literal with the `d` suffix (`2.5d`): a 64-bit `float` even in a
+    /// A decimal literal with the `d` suffix (`2.5d`): a 64-bit `float` even in a
     /// file under the 32-bit regime, where a plain decimal literal is a `single`.
     Double(f64),
     /// Can be both a keyword and one or more position tokens.  Its text is the lexicon's
@@ -66,6 +66,8 @@ pub enum LiteralSubscript {
     Slice,
     /// Subscripted, of a kind the scan could not read.
     Unknown,
+    /// Not subscripted, and compared: `[…] == v`, also from inside parentheses (`([…]) < v`).
+    Compared,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -548,6 +550,9 @@ pub struct Lexer {
     pub call_forms: u32,
     /// Was the last consumed token a name, a `)` or a `]` — a place a `(` makes a call?
     after_name: bool,
+    /// `@PLN251` H2: while the header sweep reads a function's header, the names and operator
+    /// tokens consumed (`Lexer::mention_of`) — the header's half of the function's mention set.
+    pub(crate) mentions: Option<std::collections::BTreeSet<String>>,
     /// Where [`to`](Self::to) moved the reporting position away FROM, until the next
     /// token is scanned.
     ///
@@ -592,7 +597,7 @@ pub struct Lexer {
     /// what `}` must resume. One entry per open hole rather than a flag,
     /// because a hole can be opened from inside a string literal that is itself
     /// inside a hole (`"{"{y}"}"`). A flag can answer "resume which?" at depth
-    /// one and can only be wrong deeper, silently: loft#767 emitted the inner
+    /// one and can only be wrong deeper, silently: a flag emitted the inner
     /// string's own `{y}` verbatim and the program printed a plausible wrong
     /// value.
     open_strings: Vec<StrKind>,
@@ -702,8 +707,16 @@ static KEYWORDS: &[&str] = &[
     "operator",
 ];
 
+/// The tokens that reach an `operator` form without naming it (`Data::is_operator_form_name`):
+/// the arithmetic and comparison symbols and their assignments, `as` for a conversion and `for`
+/// for an iterator's `next`.
+const MENTION_TOKENS: &[&str] = &[
+    "+", "-", "*", "/", "%", "+=", "-=", "*=", "/=", "%=", "<", "<=", ">", ">=", "==", "!=", "<=>",
+    "as", "for",
+];
+
 /// True when `word` is one of loft's reserved keywords (the `KEYWORDS` table above).
-/// Used by the @PLN13 script detector to tell a real loose statement that begins with
+/// Used by the script detector to tell a real loose statement that begins with
 /// a keyword (`if x { … }`, `for i in …`, `return x`) from a MALFORMED definition whose
 /// keyword was mistyped (`funcion main()`), which must not be treated as a script.
 /// loft's reserved keywords — the completion provider offers them alongside
@@ -743,7 +756,7 @@ pub struct LexConfig {
     /// a JSON validator).  Off for all normal loft / config lexing, so loft source
     /// string semantics are unchanged.
     pub json_strings: bool,
-    /// @PLN204 — when true (loft source), `123l` and `2.5d` are the 64-bit literals the
+    /// When true (loft source), `123l` and `2.5d` are the 64-bit literals the
     /// 32-bit regime needs.  Off for JSON and configs, whose numbers take no suffix: there a
     /// letter after a number stays the next token, so `1.5d` in JSON is refused at the `d`,
     /// as every reader of it (the C runtime's included) refuses it.
@@ -869,6 +882,7 @@ impl Default for Lexer {
             parse_snapshot: std::collections::HashMap::new(),
             call_forms: 0,
             after_name: false,
+            mentions: None,
             prev_end: Position {
                 file: crate::lexer::no_file(),
                 line: 0,
@@ -920,7 +934,7 @@ impl Default for Lexer {
 /// The closest existing sibling of `path` — a `.loft` file in the same directory
 /// whose name is within the shared edit-distance cap, turning a mistyped path
 /// into a suggestion rather than a dead end.
-fn suggest_sibling_file(path: &str) -> Option<String> {
+pub fn suggest_sibling_file(path: &str) -> Option<String> {
     let p = crate::file_access::PathText::host(path);
     let want = p.file_name()?;
     // An empty parent renders as `.`, the current directory.
@@ -950,6 +964,7 @@ impl Lexer {
             parse_snapshot: std::collections::HashMap::new(),
             call_forms: 0,
             after_name: false,
+            mentions: None,
             prev_end: Position {
                 file: intern_file(filename),
                 line: 0,
@@ -1189,7 +1204,7 @@ impl Lexer {
                         // so `Formatting` mode never pairs two into an operator: `{s:=>5}` is
                         // fill `=` then `>`, not the arm arrow, and `{s:->5}`, `{s:>>5}`,
                         // `{s:<>5}`, `{s:^^5}` likewise.  Paired, the fill or the alignment
-                        // was lost with nothing said (loft#2428).  A width is read in `Code`.
+                        // was lost with nothing said.  A width is read in `Code`.
                         let may_pair = self.mode != Mode::Formatting
                             && (!c.is_ascii() || self.tok2[c as usize]);
                         let token = if let Some(&d) = self.iter.peek() {
@@ -1370,6 +1385,12 @@ impl Lexer {
 
     pub fn pos(&self) -> &Position {
         &self.position
+    }
+
+    /// The line the last consumed token ended on — a body's closing `}` once it is read.
+    #[must_use]
+    pub fn prev_end_line(&self) -> u32 {
+        self.prev_end.line
     }
 
     /// The parse of the current file stops here, short of its end.
@@ -1567,7 +1588,22 @@ impl Lexer {
         self.diagnostics.rewind(mark);
     }
 
-    /// loft#1260 — tell this lexer's diagnostics who the compilation's lints are addressed
+    /// See [`Diagnostics::drop_repeats_since`].
+    pub fn drop_repeated_diagnostics(&mut self, mark: (usize, Level)) {
+        self.diagnostics.drop_repeats_since(mark);
+    }
+
+    /// `@PLN251` O4 — see [`Diagnostics::set_walk_key`].
+    pub fn set_walk_key(&mut self, key: (u32, u32)) {
+        self.diagnostics.set_walk_key(key);
+    }
+
+    /// `@PLN251` O4 — see [`Diagnostics::order_by_walk`].
+    pub fn order_diagnostics_by_walk(&mut self) {
+        self.diagnostics.order_by_walk();
+    }
+
+    /// Tell this lexer's diagnostics who the compilation's lints are addressed
     /// to.  See [`Diagnostics::reaches_author`].
     pub fn set_lint_scope_for(&mut self, entry: &str) {
         self.diagnostics.set_lint_scope_for(entry);
@@ -1580,7 +1616,7 @@ impl Lexer {
     /// Resume the string whose `{` opened the format expression a `}` just
     /// closed. One home for that decision: it is asked from two places, and
     /// answering it differently in either is how a nested string stopped being
-    /// resumed at all (loft#767).
+    /// resumed at all.
     ///
     /// An empty stack means the `}` closed a hole nothing recorded — a plain
     /// string is the pre-existing behaviour and the safe answer.
@@ -1602,7 +1638,7 @@ impl Lexer {
     /// `parse_string` starts; that loop then sets `Mode::Code` to read its own
     /// expression, and by the time the parser reaches the nested literal the
     /// mode records where the LEXER is, not what this string is. Reading it
-    /// anyway is what made `"{"{y}"}"` come out as `{y}` (loft#767).
+    /// anyway is what made `"{"{y}"}"` come out as `{y}`.
     #[must_use]
     pub fn nested_hole_open(&self) -> bool {
         matches!(
@@ -1757,7 +1793,7 @@ impl Lexer {
         if let Some(&c) = self.iter.peek() {
             match c {
                 // `` \` `` is a backtick: the one way a backtick literal can hold one, so a
-                // block of text that quotes code can be one literal (@PLN179 finding 014).
+                // block of text that quotes code can be one literal (`@FR-F-Escape`).
                 '"' | '\'' | '\\' | '`' => res.push(c),
                 // @PLN109 JSON: `\/` is a JSON escape for `/`; loft rejects it.
                 '/' if self.json_strings => res.push('/'),
@@ -2003,7 +2039,7 @@ impl Lexer {
                     // Say it here, where the `{` is, and carry on as though the author
                     // had written `{{` — which is the fix offered.  Opening a hole that
                     // cannot close hands the rest of the line to the wrong scanner, and
-                    // that is what turned one mistake into six diagnostics (loft#989).
+                    // that is what turned one mistake into six diagnostics.
                     self.unclosed_hole();
                     res.push('{');
                     continue;
@@ -2058,7 +2094,7 @@ impl Lexer {
     /// keep describing THAT string and a following `"` or `` ` `` must still open
     /// a nested literal rather than close something. Resetting to `Code`
     /// unconditionally is what made a backtick unusable inside an interpolation
-    /// at all — even `` "{`abc`}" ``, with no hole of its own (loft#767).
+    /// at all — even `` "{`abc`}" ``, with no hole of its own.
     fn close_backtick(&mut self, res: String, pos: Position, nested: bool, resumed: bool) {
         self.backtick_strip.pop();
         if nested {
@@ -2099,10 +2135,10 @@ impl Lexer {
             } else if c == '\n' {
                 break;
             } else if c == '{' && self.interpolate_strings {
-                // A nested string interpolates like any other. Without this its
+                // A nested string interpolates like any other (`@FR-F-Interp`). Without this its
                 // `{…}` was copied out as text, so `"{"{y}"}"` printed `{y}` —
                 // no error, no warning, a plausible wrong VALUE that survived
-                // being consumed (loft#767).
+                // being consumed.
                 self.next_char();
                 if let Some('{') = self.iter.peek() {
                     res.push(c);
@@ -2756,7 +2792,7 @@ impl Lexer {
             // while the two are still adjacent, and consumed — left to the parser it was a
             // separate identifier and the reader was told a `;` was missing.
             // Not inside a format hole: a spec such as `{n:08x}` reads a width then a letter.
-            // @PLN204 — `l` is the one suffix an integer literal takes: 64-bit in a file under
+            // `l` is the one suffix an integer literal takes: 64-bit in a file under
             // the 32-bit regime, where a plain literal is an `i32`.  No format spec is `l`
             // (`d b o x X e j`), so it is read inside a `{…}` hole too.
             if self.wide_suffix(r, pos) {
@@ -2795,7 +2831,7 @@ impl Lexer {
         }
     }
 
-    /// @PLN204 — `l` after an integer literal (decimal, `0x`, `0b`, `0o`) makes it 64-bit in a
+    /// `l` after an integer literal (decimal, `0x`, `0b`, `0o`) makes it 64-bit in a
     /// file under the 32-bit regime, where a plain literal is an `i32`: `4294967295l`,
     /// `0xFF000000l`.  Not when the `l` begins a longer word.  Answers whether it was there,
     /// the literal then put as `LexItem::Wide`.
@@ -2950,6 +2986,64 @@ impl Lexer {
     /// than loft's tokens: a type's own format spec (`{dt:%Y-%m}`, `{m:0.00}`), which the
     /// tokens would respell (`0.00` is the number `0`).  A replayed token's cursor is not the
     /// scan cursor, so there the kept source answers.
+    /// `@PLN251` O1 — move the read cursor to `at`, the start of an item in a source this
+    /// lexer has read whole (`switch` keeps it), so a body is walked in mention order rather
+    /// than where the sequential read reaches it.  What is buffered for a look-ahead is
+    /// dropped, so no link may be open, and the mode is code: an item starts at the top
+    /// level.  `false`, the cursor unmoved, when the source is not kept or a link is open.
+    pub fn resume_at(&mut self, at: Position) -> bool {
+        if self.links.get() != 0 {
+            return false;
+        }
+        let name = at.file.as_str();
+        let lines: Vec<String> = if let Some(text) = self.virtual_files.get(name) {
+            text.split('\n').map(String::from).collect()
+        } else if let Some(text) = self
+            .page_files
+            .get(name)
+            .or_else(|| self.parse_snapshot.get(name))
+        {
+            text.lines().map(String::from).collect()
+        } else {
+            return false;
+        };
+        let skip = (at.line as usize).saturating_sub(1).min(lines.len());
+        let offset: usize = lines[..skip].iter().map(|l| l.len() + 1).sum();
+        let rest: Vec<IoResult<String>> = lines.into_iter().skip(skip).map(Ok).collect();
+        self.lines = Box::new(rest.into_iter());
+        self.position = Position {
+            file: at.file,
+            line: skip as u32,
+            pos: 0,
+        };
+        self.seek_return = None;
+        self.prev_end = self.position;
+        self.peek = LexResult {
+            has: LexItem::None,
+            position: self.position,
+        };
+        self.memory.clear();
+        self.replay_return = None;
+        self.link = 0;
+        self.iter = LineCursor::default();
+        self.line_at = offset;
+        self.next_line_at = offset;
+        self.mode = Mode::Code;
+        self.in_format_expr = false;
+        self.open_strings.clear();
+        self.backtick_strip.clear();
+        if let Some(Ok(line)) = self.lines.next() {
+            self.enter_line(line);
+            self.position.line += 1;
+            self.position.pos = 1;
+            while self.position.pos < at.pos && self.iter.peek().is_some() {
+                self.next_char();
+            }
+        }
+        self.cont();
+        true
+    }
+
     #[must_use]
     pub fn source_line(&self, pos: &Position) -> Option<&str> {
         if self.replay_return.is_none()
@@ -3048,7 +3142,7 @@ impl Lexer {
     /// shape: one home for four scanners, one code, one mechanical fix.  Until it
     /// existed the two halves of the same mistake got very different answers — `}` a
     /// coded error naming `}}`, `{` a bare "Formatter error" raised four diagnostics
-    /// later by a parser that could not know a `{` started it (loft#989).
+    /// later by a parser that could not know a `{` started it.
     /// An empty `{}` where a format string expects a hole: `@FR-F-Interp` says a hole holds an
     /// expression, and an empty one is almost always a literal pair of braces.  The scanner
     /// stands on the `}` (consumed after the call), one column past the `{`.
@@ -3104,7 +3198,7 @@ impl Lexer {
     ///
     /// Answers `true` — stay silent — for the one thing it does not model, a `//`
     /// comment.  The direction is the point.  A wrong `false` would refuse a legal
-    /// program; a wrong `true` only leaves the pre-loft#989 behaviour in place.
+    /// program; a wrong `true` only leaves the hole for the parser to report.
     fn hole_closes_on_this_line(&self) -> bool {
         /// What the scan is inside.  A hole nested in a string literal pushes `Code`
         /// again, which is why this is a stack and not a flag.
@@ -3217,6 +3311,20 @@ impl Lexer {
     }
 
     /// Continue the lexer to the next step.
+    /// `@PLN251` H2 (design.md § Mention order): what a token adds to the mention set of the
+    /// body or header it stands in — a name; an operator symbol, `as` or `for`, which reach an
+    /// `operator` form without naming it; `"` for a string literal, which reaches a format
+    /// target's `lit` and `hole_<kind>`.
+    #[must_use]
+    pub fn mention_of(item: &LexItem) -> Option<String> {
+        match item {
+            LexItem::Identifier(name) => Some(name.clone()),
+            LexItem::Token(t) if MENTION_TOKENS.contains(t) => Some((*t).to_string()),
+            LexItem::CString(_) => Some("\"".to_string()),
+            _ => None,
+        }
+    }
+
     pub fn cont(&mut self) {
         // Are we at the live edge (scanning fresh) rather than replaying the memory
         // buffer?  Capture it BEFORE the scan, because the scan bumps `self.link` when
@@ -3226,6 +3334,11 @@ impl Lexer {
         // duplicate, so two look-aheads that start at the same position desynced the
         // real parse (guard `link_revert_repeatable_same_region`).
         let at_edge = self.link == self.memory.len();
+        if let Some(mentions) = self.mentions.as_mut()
+            && let Some(name) = Self::mention_of(&self.peek.has)
+        {
+            mentions.insert(name);
+        }
         match &self.peek.has {
             LexItem::Token(t) => {
                 if (*t == "(" && self.after_name) || *t == "{" {
@@ -3388,6 +3501,19 @@ impl Lexer {
     ///
     /// Deliberately not [`recover_to`](Self::recover_to), whose depth walk this otherwise
     /// mirrors: recovery is allowed to cross a string, and this is not.
+    /// Does the expression about to be read start `name ??` — a default for that name?  The
+    /// lexer is restored either way.
+    pub fn peek_coalesce_of(&mut self, name: &str) -> bool {
+        if !matches!(&self.peek.has, LexItem::Identifier(n) if n == name) {
+            return false;
+        }
+        let saved = self.link();
+        self.cont();
+        let found = self.peek_token("??");
+        self.revert(saved);
+        found
+    }
+
     pub fn peek_tuple_literal(&mut self) -> bool {
         let saved = self.link();
         let mut depth: i32 = 0;
@@ -3495,7 +3621,17 @@ impl Lexer {
                             self.cont();
                             self.subscript_kind()
                         } else {
-                            LiteralSubscript::None
+                            while self.peek_token(")") {
+                                self.cont();
+                            }
+                            if ["==", "!=", "<", "<=", ">", ">="]
+                                .iter()
+                                .any(|op| self.peek_token(op))
+                            {
+                                LiteralSubscript::Compared
+                            } else {
+                                LiteralSubscript::None
+                            }
                         });
                     }
                     break;
@@ -3639,7 +3775,7 @@ impl Lexer {
         }
     }
 
-    /// @PLN204 — an `l`-suffixed integer literal (`123l`), skipped if found.
+    /// An `l`-suffixed integer literal (`123l`), skipped if found.
     pub fn has_wide(&mut self) -> Option<u64> {
         if let LexItem::Wide(n) = self.peek.has {
             self.cont();
@@ -3649,7 +3785,7 @@ impl Lexer {
         }
     }
 
-    /// @PLN204 — a `d`-suffixed decimal literal (`2.5d`), skipped if found.
+    /// A `d`-suffixed decimal literal (`2.5d`), skipped if found.
     pub fn has_double(&mut self) -> Option<f64> {
         if let LexItem::Double(n) = self.peek.has {
             self.cont();
@@ -3824,6 +3960,64 @@ mod test {
         lexer.switch(&path_s);
         test_id(&lexer, "second_pass_text");
         let _ = crate::file_access::remove_file(&path);
+    }
+
+    /// `@PLN251` O1 — a read resumed at an item gives the tokens, positions included, the
+    /// sequential read gave from that item on: over every `fn` of `default/` and `lib/`.
+    #[test]
+    fn a_read_resumed_at_a_function_reads_what_the_sequential_read_did() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let mut files: Vec<String> = Vec::new();
+        let libs = crate::file_access::read_dir(format!("{root}/lib")).unwrap_or_default();
+        for dir in std::iter::once(format!("{root}/default"))
+            .chain(libs.iter().map(|e| format!("{}/src", e.native())))
+        {
+            for entry in crate::file_access::read_dir(&dir).unwrap_or_default() {
+                if crate::file_access::extension(&entry).as_deref() == Some("loft") {
+                    files.push(entry.native());
+                }
+            }
+        }
+        files.sort();
+        assert!(files.len() > 10, "the corpus was found: {}", files.len());
+        let mut resumed = 0;
+        for path in &files {
+            let mut lexer = Lexer::default();
+            lexer.begin_parse();
+            lexer.switch(path);
+            // A bare scan does not drive the format-string modes as the parser does, so it
+            // can drift out of code mode; an item is compared only where it read in code.
+            let top = |l: &Lexer| l.mode == Mode::Code && l.open_strings.is_empty();
+            let mut seq: Vec<LexResult> = vec![lexer.peek().clone()];
+            let mut at_top: Vec<bool> = vec![top(&lexer)];
+            while lexer.scan() {
+                seq.push(lexer.peek().clone());
+                at_top.push(top(&lexer));
+            }
+            for (i, tok) in seq.iter().enumerate() {
+                if tok.has != LexItem::Token("fn") || !at_top[i] || tok.position.pos != 1 {
+                    continue;
+                }
+                assert!(
+                    lexer.resume_at(tok.position),
+                    "{path}: resume at {:?}",
+                    tok.position
+                );
+                let mut got: Vec<LexResult> = vec![lexer.peek().clone()];
+                while got.len() < 40 && lexer.scan() {
+                    got.push(lexer.peek().clone());
+                }
+                let want = &seq[i..(i + got.len()).min(seq.len())];
+                assert_eq!(
+                    got.as_slice(),
+                    want,
+                    "{path}: resumed at {:?}",
+                    tok.position
+                );
+                resumed += 1;
+            }
+        }
+        assert!(resumed > 100, "functions resumed at: {resumed}");
     }
 
     fn validate(s: &'static str, data: &[LexItem]) {

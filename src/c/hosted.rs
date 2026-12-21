@@ -707,7 +707,7 @@ pub fn build_artifact(
     let c = out_dir.join(format!("{stem}.c"));
     fa::write(&c, &unit).map_err(|e| format!("write {}: {e}", c.display()))?;
     let so = out_dir.join(crate::opt::native_key::platform_cdylib_name(stem));
-    let tmp = out_dir.join(format!("{stem}.{}.part", std::process::id()));
+    let tmp = out_dir.join(format!("{stem}.{}.part", crate::file_access::scratch_tag()));
     let links: Vec<String> = unit
         .lines()
         .filter_map(|l| l.strip_prefix("/* link: ")?.strip_suffix(" */"))

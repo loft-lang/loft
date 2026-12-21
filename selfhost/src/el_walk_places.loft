@@ -3,13 +3,11 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // `@FR-I-Position`, `@FR-I-Index`, `@FR-I-Item`, `@FR-I-Remove`, `@FR-R-WalkPlain` —
-// Place representation and plain-walk move-following helpers transcribed from:
-// - `src/variables/walk_replace.rs` (`PlaceStep`, `ReplacePlace`, `replaces`)
-// - `src/parser/walk_replace.rs` (`replace_place_of`, `collect_local_links`, `resolve_place_links`,
-//   `collect_fnref_targets`, `collect_closure_builds`)
-// - `src/parser/walk_holder.rs` (`reread_holder_views`, `follow_holder_moves`)
-// - `src/parser/walk_follow.rs` (`own_removal_by_index`, `own_keyed_removal_keep`,
-//   `follow_moves_before_the_element`, `follow_moves_in_a_plain_walk`)
+// How a walk names the place it reads (a root and its steps, `ReplacePlace`), and how a plain
+// walk follows the moves its body makes: a place's links resolved, the fn-refs and closures a
+// body builds, a holder's views read again after a move (`follow_holder_moves`), and the walk's
+// own removals and the moves before its element kept in step (`follow_moves_in_a_plain_walk`).
+// Part of the parser (`@I58`).
 
 use ir;
 use el_walk_rec::*;
@@ -19,6 +17,9 @@ use el_types;
 use el_vars;
 use own;
 use el_ex_walk;
+use ir_pass_tree;
+use scope_fn;
+use scope_pure_reuse;
 
 pub const CAPTURE_SLOT_BIT = 16384;
 
@@ -72,6 +73,8 @@ pub fn open_step(open: integer, f_nr: integer) -> PlaceStep {
   PlaceStep { kind: STEP_OPEN, struct_tp: open, offset: f_nr }
 }
 
+// Somewhere further down, past the depth a summary keeps: it ends a place and matches no step, so
+// what is left is its ROOT, which the shared-parameter test reads (`@FR-F-ParamHeap`).
 pub fn deeper_step() -> PlaceStep {
   PlaceStep { kind: STEP_DEEPER, struct_tp: 65535, offset: 0 }
 }
@@ -167,6 +170,8 @@ pub fn db_key_owner(b: ir::Bundle, ptp: integer) -> integer {
   ptp
 }
 
+// `@FR-Col-Group` — replacing any member of a linked keyed group replaces the shared record set
+// every member views: two field offsets of one group are one place.
 fn same_keyed_group_offsets(b: ir::Bundle, st: integer, wo: integer, ro: integer) -> boolean {
   if st < 0 || st == 65535 || st >= len(b.types) {
     return false;
@@ -423,7 +428,8 @@ fn walk_local_links(e: el::El, f: ir::Function, node: ir::Node, entries: &vector
   u = el_ir::unspan(node);
   match u {
     NdSet { var: lhs, inner: rhs } => {
-      if !fn_is_arg(f, lhs) && (el_types::base(fn_var_tp(f, lhs)) is TyRefVar) && !(el_ir::unspan(rhs) is NdNull) {
+      is_amp = lhs >= 0 && lhs < len(f.variables) && ((el_types::base(fn_var_tp(f, lhs)) is TyRefVar) || f.variables[lhs]!.amp_link);
+      if !fn_is_arg(f, lhs) && is_amp && !(el_ir::unspan(rhs) is NdNull) {
         upsert_link_entry(entries, lhs, replace_place_of(e, f, rhs));
       }
     },
@@ -603,6 +609,9 @@ fn walk_fnref_sets(
   }
 }
 
+// The functions each called local can hold: a local is answered only where EVERY bind of it
+// names a function (or copies a local answered so); one bound from anything else may hold any
+// function and is left out, so a call through it stays opaque (@C187's reading).
 pub fn collect_fnref_targets(code: ir::Node) -> vector<FnRefEntry> {
   called: vector<integer> = [];
   walk_called_fnvars(code, called);
@@ -611,6 +620,7 @@ pub fn collect_fnref_targets(code: ir::Node) -> vector<FnRefEntry> {
   unknown: vector<integer> = [];
   walk_fnref_sets(code, called, direct, copies, unknown);
   changed = true;
+  #ends "a fixpoint: a round goes on only when unknown or a fnref target list gains an entry, and both draw from finite sets"
   while changed {
     changed = false;
     for cp in copies {
@@ -710,90 +720,13 @@ pub fn store_sharing_params(e: el::El, d_nr: integer, p: integer) -> vector<inte
   out
 }
 
+// Can a value of type `from` hold, anywhere inside it, a stored `reference<T>` field
+// (`@FR-B-Ref-StoredRef`): a pointer into a store no dependency of its variable names.
 pub fn type_holds_stored_ref(e: el::El, from: ir::TypeT) -> boolean {
-  seen: vector<integer> = [];
-  work: vector<ir::TypeT> = [from];
-  while len(work) > 0 {
-    t = work[-1]!;
-    work = work[..len(work) - 1];
-    match t {
-      TyRefVar { inner } => { work += [inner]; continue; },
-      TyRewritten { inner } => { work += [inner]; continue; },
-      TyOptional { inner } => { work += [inner]; continue; },
-      _ => {}
-    }
-    if (el_types::base(t) is TyReference) && el_types::deps(t).contains(el_types::MARKER) {
-      return true;
-    }
-    tb = el_types::base(t);
-    match tb {
-      TyVector { inner } => { work += [inner]; },
-      TyTuple { elems } => { for m in elems { work += [m]; } },
-      TyReference { n: d } => {
-        if !seen.contains(d) {
-          seen += [d];
-          if d >= 0 && d < len(e.b.data.definitions) {
-            for a in el::def(e, d).attributes { work += [a.typedef[0] ?? ir::TyVoid]; }
-            for cd in e.b.data.definitions {
-              if cd.parent == d && cd.def_type == el::DT_ENUM_VALUE {
-                for va in cd.attributes { work += [va.typedef[0] ?? ir::TyVoid]; }
-              }
-            }
-          }
-        }
-      },
-      TyEnum { n: d, is_ref } => {
-        if is_ref && !seen.contains(d) {
-          seen += [d];
-          if d >= 0 && d < len(e.b.data.definitions) {
-            for cd in e.b.data.definitions {
-              if cd.parent == d && cd.def_type == el::DT_ENUM_VALUE {
-                for va in cd.attributes { work += [va.typedef[0] ?? ir::TyVoid]; }
-              }
-            }
-          }
-        }
-      },
-      TySorted { n: d } => {
-        if !seen.contains(d) && d >= 0 && d < len(e.b.data.definitions) {
-          seen += [d];
-          for a in el::def(e, d).attributes { work += [a.typedef[0] ?? ir::TyVoid]; }
-        }
-      },
-      TyIndex { n: d } => {
-        if !seen.contains(d) && d >= 0 && d < len(e.b.data.definitions) {
-          seen += [d];
-          for a in el::def(e, d).attributes { work += [a.typedef[0] ?? ir::TyVoid]; }
-        }
-      },
-      TyHash { n: d } => {
-        if !seen.contains(d) && d >= 0 && d < len(e.b.data.definitions) {
-          seen += [d];
-          for a in el::def(e, d).attributes { work += [a.typedef[0] ?? ir::TyVoid]; }
-        }
-      },
-      TyRadix { n: d } => {
-        if !seen.contains(d) && d >= 0 && d < len(e.b.data.definitions) {
-          seen += [d];
-          for a in el::def(e, d).attributes { work += [a.typedef[0] ?? ir::TyVoid]; }
-        }
-      },
-      TyTrie { n: d } => {
-        if !seen.contains(d) && d >= 0 && d < len(e.b.data.definitions) {
-          seen += [d];
-          for a in el::def(e, d).attributes { work += [a.typedef[0] ?? ir::TyVoid]; }
-        }
-      },
-      TyUnknown { n: _ } => return true,
-      TyFunction { args: _ } => return true,
-      TyIterator { step: _ } => return true,
-      _ => {}
-    }
-  }
-  false
+  own::type_holds_stored_ref(e.b, from)
 }
 
-// ── `walk_holder.rs` helpers ──────────────────────────────────────────────────────────────────
+// ── holder helpers ────────────────────────────────────────────────────────────────────────────
 
 pub fn collect_definitions_of(code: ir::Node, v: integer, out: &vector<ir::Node>) {
   u = el_ir::unspan(code);
@@ -1020,6 +953,8 @@ fn holder_chains(
   subs
 }
 
+// The holder form of `@FR-R-WalkPlain` (`@PLN241` P1c): a walk whose vector sits inside another
+// that grows while it runs re-reads its vector from a root that does not move, at every use.
 pub fn reread_holder_views(
   e: el::El,
   f: ir::Function,
@@ -1073,7 +1008,7 @@ fn swap_holder_index(e: el::El, expr: ir::Node, holder: integer, at_var: integer
   }
 }
 
-// ── `walk_follow.rs` helpers ──────────────────────────────────────────────────────────────────
+// ── move-following helpers ────────────────────────────────────────────────────────────────────
 
 struct FollowIds {
   valid: boolean,
@@ -1134,10 +1069,36 @@ pub fn nodes_equal_unspanned(a: ir::Node, b: ir::Node) -> boolean {
   match ua {
     NdNull => ub is NdNull,
     NdInt { n: na } => match ub { NdInt { n: nb } => na == nb, _ => false },
+    NdLong { n: na } => match ub { NdLong { n: nb } => na == nb, _ => false },
+    NdFloat { f: fa } => match ub { NdFloat { f: fb } => fa == fb, _ => false },
+    NdSingle { f: fa } => match ub { NdSingle { f: fb } => fa == fb, _ => false },
     NdBoolean { b: ba } => match ub { NdBoolean { b: bb } => ba == bb, _ => false },
     NdText { s: sa } => match ub { NdText { s: sb } => sa == sb, _ => false },
     NdVar { n: va } => match ub { NdVar { n: vb } => va == vb, _ => false },
     NdTupleGet { var: va, idx: ia } => match ub { NdTupleGet { var: vb, idx: ib } => va == vb && ia == ib, _ => false },
+    NdSet { var: va, inner: ia } => match ub { NdSet { var: vb, inner: ib } => va == vb && nodes_equal_unspanned(ia, ib), _ => false },
+    NdIf { cond: ca, t: ta, f: fa } => match ub {
+      NdIf { cond: cb, t: tb, f: fb } => nodes_equal_unspanned(ca, cb) && nodes_equal_unspanned(ta, tb) && nodes_equal_unspanned(fa, fb),
+      _ => false
+    },
+    NdInsert { items: ia } => match ub {
+      NdInsert { items: ib } => {
+        if len(ia) != len(ib) { return false; }
+        for x in ia { if !nodes_equal_unspanned(x, ib[x#index]!) { return false; } }
+        true
+      },
+      _ => false
+    },
+    NdBlock { block: ba } => match ub {
+      NdBlock { block: bb } => {
+        if len(ba) != len(bb) { return false; }
+        if len(ba) == 0 { return true; }
+        if ba[0]!.name != bb[0]!.name || len(ba[0]!.operators) != len(bb[0]!.operators) { return false; }
+        for x in ba[0]!.operators { if !nodes_equal_unspanned(x, bb[0]!.operators[x#index]!) { return false; } }
+        true
+      },
+      _ => false
+    },
     NdCall { def_nr: da, args: aa } => match ub {
       NdCall { def_nr: db, args: ab } => {
         if da != db || len(aa) != len(ab) {
@@ -1173,6 +1134,12 @@ fn root_var_of_expr(expr: ir::Node) -> integer {
   match el_ir::unspan(expr) {
     NdVar { n: v } => v,
     NdCall { args } => if len(args) > 0 { root_var_of_expr(args[0]!) } else { -1 },
+    NdBlock { block } => if len(block) > 0 && block[0]!.name == "ncr" && len(block[0]!.operators) > 0 {
+      match el_ir::unspan(block[0]!.operators[0]!) {
+        NdSet { inner: rhs } => root_var_of_expr(rhs),
+        _ => -1
+      }
+    } else { -1 },
     _ => -1
   }
 }
@@ -1254,7 +1221,108 @@ pub fn has_forward_step(header: ir::Node, index: integer, add_op: integer) -> bo
   false
 }
 
-// port: walk_follow.rs fn cursor_step — `i = i + 1` becomes `i = n`: the step reads the cursor
+fn find_slice_cursor(node: ir::Node, root_hdr: ir::Node, index: integer, add_op: integer) -> integer {
+  u = el_ir::unspan(node);
+  match u {
+    NdSet { var: x, inner: rhs } => if x == index {
+      c = match el_ir::unspan(rhs) { NdVar { n: cv } => cv, _ => -1 };
+      if c >= 0 && has_forward_step(root_hdr, c, add_op) {
+        return c;
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    got = find_slice_cursor(ch, root_hdr, index, add_op);
+    if got >= 0 {
+      return got;
+    }
+  }
+  -1
+}
+
+fn slice_cursor(header: ir::Node, index: integer, add_op: integer) -> integer {
+  find_slice_cursor(header, header, index, add_op)
+}
+
+fn is_one_on_index(node: ir::Node, index: integer, add_op: integer) -> boolean {
+  match el_ir::unspan(node) {
+    NdCall { def_nr, args } => def_nr == add_op && len(args) == 2 && match el_ir::unspan(args[0]!) { NdVar { n: v } => v == index, _ => false } && match el_ir::unspan(args[1]!) { NdInt { n: rn } => rn == 1, _ => false },
+    _ => false
+  }
+}
+
+fn replace_one_on_with_var(node: ir::Node, index: integer, next_var: integer, add_op: integer) -> ir::Node {
+  if is_one_on_index(node, index, add_op) {
+    return ir::NdVar { n: next_var };
+  }
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_one_on_with_var(inner, index, next_var, add_op) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { replace_one_on_with_var(a, index, next_var, add_op) }] },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: replace_one_on_with_var(cond, index, next_var, add_op),
+      t: replace_one_on_with_var(t, index, next_var, add_op),
+      f: replace_one_on_with_var(f, index, next_var, add_op)
+    },
+    _ => node
+  }
+}
+
+fn is_whole_last_for_cursor(node: ir::Node, index: integer, ids: FollowIds) -> boolean {
+  match el_ir::unspan(node) {
+    NdIf { cond, t, f } => {
+      t_ok = match el_ir::unspan(t) { NdBoolean { b } => b, _ => false };
+      if !t_ok { return false; }
+      c_ok = match el_ir::unspan(cond) {
+        NdCall { def_nr: cd, args: ca } => cd == ids.lt && len(ca) == 2 && is_one_on_index(ca[0]!, index, ids.add) && match el_ir::unspan(ca[1]!) { NdInt { n: zn } => zn == 0, _ => false },
+        _ => false
+      };
+      if !c_ok { return false; }
+      match el_ir::unspan(f) {
+        NdCall { def_nr: fd, args: fa } => fd == ids.le && len(fa) == 2 && is_one_on_index(fa[1]!, index, ids.add) && match el_ir::unspan(fa[0]!) { NdCall { def_nr: ld } => ld == ids.len_op, _ => false },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+fn last_reads_cursor_node(node: ir::Node, index: integer, next_var: integer, ids: FollowIds) -> ir::Node {
+  if is_whole_last_for_cursor(node, index, ids) {
+    return replace_one_on_with_var(node, index, next_var, ids.add);
+  }
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: last_reads_cursor_node(inner, index, next_var, ids) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { last_reads_cursor_node(o, index, next_var, ids) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { last_reads_cursor_node(o, index, next_var, ids) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { last_reads_cursor_node(o, index, next_var, ids) }] },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: last_reads_cursor_node(cond, index, next_var, ids),
+      t: last_reads_cursor_node(t, index, next_var, ids),
+      f: last_reads_cursor_node(f, index, next_var, ids)
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: last_reads_cursor_node(inner, index, next_var, ids) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: last_reads_cursor_node(inner, index, next_var, ids) },
+    NdReturn { inner } => ir::NdReturn { inner: last_reads_cursor_node(inner, index, next_var, ids) },
+    NdDrop { inner } => ir::NdDrop { inner: last_reads_cursor_node(inner, index, next_var, ids) },
+    NdYield { inner } => ir::NdYield { inner: last_reads_cursor_node(inner, index, next_var, ids) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { last_reads_cursor_node(a, index, next_var, ids) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { last_reads_cursor_node(a, index, next_var, ids) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { last_reads_cursor_node(o, index, next_var, ids) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { last_reads_cursor_node(o, index, next_var, ids) }] },
+    _ => node
+  }
+}
+
+// `i = i + 1` becomes `i = n`: the step reads the cursor
 // the moves kept.
 fn cursor_step(header: ir::Node, index: integer, next: integer, add_op: integer) -> ir::Node {
   if is_forward_step_node(header, index, add_op) {
@@ -1281,14 +1349,15 @@ fn cursor_step(header: ir::Node, index: integer, next: integer, add_op: integer)
   }
 }
 
-// port: walk_follow.rs enum Own — what a move does to a plain walk beyond the index
+// What a move does to a plain walk beyond the index
 // `x#index` (`@FR-I-Index`), with the variable it keeps (`-1` for none):
 // - OWN_INDEX: a registered walk steps from the table;
 // - OWN_DOWN: a plain reverse walk steps down from the index; where its body both removes and
 //   inserts, or may remove its own element twice, or clears, `gone` says the element given
 //   last was removed since the step (`@FR-I-Position`);
-// - OWN_NEXT: a plain forward walk steps to its cursor `n`, one past the index until the
-//   element itself is removed, then the index itself; `n == i` is the table's `gone`;
+// - OWN_NEXT: a plain forward walk steps to its cursor `n` (`@FR-I-Next`'s next position), one
+//   past the index until the element itself is removed, then the index itself; `n == i` is
+//   the table's `gone`;
 // - OWN_GONE: a walk whose vector is `holder[at]`: the removal of the walked vector makes `at`
 //   null, and the walk's next read of its vector is the empty one, which ends it.
 const OWN_INDEX = 0;
@@ -1296,12 +1365,12 @@ const OWN_DOWN = 1;
 const OWN_NEXT = 2;
 const OWN_GONE = 3;
 
-// port: walk_follow.rs fn one_past — `i + 1`.
+// `i + 1`.
 fn one_past(index: integer, ids: FollowIds) -> ir::Node {
   ir::NdCall { def_nr: ids.add, args: [ir::NdVar { n: index }, ir::NdInt { n: 1 }] }
 }
 
-// port: walk_follow.rs fn at_of — the position a move at `k` names, after it: a negative `k`
+// The position a move at `k` names, after it: a negative `k`
 // counts from the end, the length before the move being `len + bias`.
 fn at_of(k: integer, vector_node: ir::Node, bias: integer, ids: FollowIds) -> ir::Node {
   el_ir::v_if(
@@ -1317,7 +1386,7 @@ fn at_of(k: integer, vector_node: ir::Node, bias: integer, ids: FollowIds) -> ir
   )
 }
 
-// port: walk_follow.rs fn removes_and_inserts — whether `body` both removes from the walked
+// Whether `body` both removes from the walked
 // vector (by any spelling) and inserts into it: only then can an insert land in the gap a
 // removed element left.
 fn removes_and_inserts(body: vector<ir::Node>, vectors: vector<ir::Node>, ids: FollowIds, index: integer) -> boolean {
@@ -1348,7 +1417,7 @@ fn scan_removes_inserts(node: ir::Node, vectors: vector<ir::Node>, ids: FollowId
   }
 }
 
-// port: walk_follow.rs fn clears — does `body` clear the walked vector?  A reverse walk then
+// Does `body` clear the walked vector?  A reverse walk then
 // keeps `gone`, which the clear sets: no element is left for `x#remove`.
 fn clears(body: vector<ir::Node>, vectors: vector<ir::Node>, ids: FollowIds) -> boolean {
   for s in body {
@@ -1373,7 +1442,7 @@ fn node_clears(node: ir::Node, vectors: vector<ir::Node>, ids: FollowIds) -> boo
   false
 }
 
-// port: walk_follow.rs fn own_removal_may_repeat — can the walk's own removal `x#remove` run
+// Can the walk's own removal `x#remove` run
 // twice in one pass: it is written twice, or once inside a loop of the body?  The plain step
 // steps the index back at each, so only the walk that knows its element is gone answers the
 // second (OWN_NEXT, OWN_DOWN).
@@ -1616,6 +1685,8 @@ fn compute_loop_views(
   ok_read = match tl {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
+      // The cursor's read in either spelling, a record stored in line or a linked one stored by
+      // pointer: which one a type takes depends on declarations far from the walk (@C191).
       if (nm == "OpGetVectorNullable" || nm == "OpGetVector") && len(args) == 3 {
         has_sz = true;
         sz_node = args[1]!;
@@ -1651,16 +1722,18 @@ fn compute_loop_views(
     return no_loop_views();
   }
   walked = el_types::base(el_types::peel_link(fn_var_tp(f, vec_var)));
-  for idx in 1..len(ops) {
-    cleaned = drop_followed_moves_node(ops[idx]!, vectors, ids);
+  // C13 step 4 — a call a walk-followed form follows is a removal here.
+  marked: vector<ir::Node> = [for idx in 1..len(ops) { calls_as_removals(e, ops[idx]!, vectors, ids) }];
+  for s in marked {
+    cleaned = drop_followed_moves_node(s, vectors, ids);
     if fn_disturbance_in(e, f, cleaned, walked) {
       return no_loop_views();
     }
   }
   removed = false;
   unfollowable = false;
-  for idx in 1..len(ops) {
-    check_move_order(ops[idx]!, vectors, ids, false, removed, unfollowable);
+  for s in marked {
+    check_move_order(s, vectors, ids, false, removed, unfollowable);
   }
   if unfollowable {
     return no_loop_views();
@@ -1685,7 +1758,7 @@ fn compute_loop_views(
   }
 }
 
-// port: walk_follow.rs fn index_fixup — `if k < 0 { if k + len + bias < p { t ± 1 } } else if
+// `if k < 0 { if k + len + bias < p { t ± 1 } } else if
 // k < p (or <=) { t ± 1 }`: the position `k` names, against the length after the move, compared
 // with `place` and moving `target` (`(i, i)` for the index, `(n, n)` or `(n, i)` for a forward
 // walk's cursor).
@@ -1712,7 +1785,7 @@ fn index_fixup(k: integer, vector_node: ir::Node, bias: integer, before_op: inte
   )
 }
 
-// port: walk_follow.rs fn own_place_gone — `if (k < 0 ? k + len + 1 : k) == at { at = null }`:
+// `if (k < 0 ? k + len + 1 : k) == at { at = null }`:
 // the removal took the walked vector out of its holder (`len` is the length after it).
 fn own_place_gone(k: integer, vector_node: ir::Node, index_var: integer, ids: FollowIds) -> ir::Node {
   el_ir::v_if(
@@ -1722,7 +1795,7 @@ fn own_place_gone(k: integer, vector_node: ir::Node, index_var: integer, ids: Fo
   )
 }
 
-// port: walk_follow.rs fn removal_fixup — the fix-up beside a removal at `k` of the walked
+// The fix-up beside a removal at `k` of the walked
 // vector, run where it removed: the index, and what the walk keeps beside it (OWN_*), move
 // where the removal lay before them.
 fn removal_fixup(k: integer, vector_node: ir::Node, index_var: integer, own_kind: integer, own_var: integer, ids: FollowIds) -> ir::Node {
@@ -1766,6 +1839,36 @@ fn element_at_node(e: el::El, vector_node: ir::Node, lv: LoopViews, index_var: i
   }
 }
 
+fn node_has_any_block(node: ir::Node) -> boolean {
+  u = el_ir::unspan(node);
+  if u is NdBlock {
+    return true;
+  }
+  for ch in el_ir::children(u) {
+    if node_has_any_block(ch) {
+      return true;
+    }
+  }
+  false
+}
+
+fn live_view_node(vec_expr: ir::Node, ops: vector<ir::Node>) -> ir::Node {
+  v = match el_ir::unspan(vec_expr) { NdVar { n } => n, _ => -1 };
+  if v < 0 {
+    return ir::NdNull;
+  }
+  for s in ops {
+    if node_mentions_var(s, v) {
+      return ir::NdVar { n: v };
+    }
+  }
+  ir::NdNull
+}
+
+fn fixup_vector_node(mover: ir::Node, view_node: ir::Node) -> ir::Node {
+  if !(view_node is NdNull) && node_has_any_block(mover) { view_node } else { mover }
+}
+
 fn reaim_ops(e: el::El, vector_node: ir::Node, lv: LoopViews, index_var: integer) -> vector<ir::Node> {
   [for vw in lv.views { el_ir::v_set(vw, element_at_node(e, vector_node, lv, index_var)) }]
 }
@@ -1775,12 +1878,14 @@ fn followed_insert_node(
   f: &ir::Function,
   x: integer,
   orig_args: vector<ir::Node>,
+  view_node: ir::Node,
   index_var: integer,
   scope: integer,
   ids: FollowIds,
   lv: LoopViews,
   own_kind: integer,
-  own_var: integer
+  own_var: integer,
+  bound_var: integer = -1
 ) -> ir::Node {
   args = [for a in orig_args { a }];
   ops: vector<ir::Node> = [];
@@ -1796,7 +1901,7 @@ fn followed_insert_node(
       args[2] = ir::NdVar { n: k };
     }
   }
-  vector_node = args[0]!;
+  vector_node = fixup_vector_node(args[0]!, view_node);
   ops += [el_ir::v_set(x, ir::NdCall { def_nr: ids.insert, args: args })];
   i = index_var;
   // An insert at or before the index moves the cursor: `k <= i`, which is `k < n` while `n`
@@ -1823,6 +1928,9 @@ fn followed_insert_node(
     args: [ir::NdCall { def_nr: ids.is_null, args: [ir::NdVar { n: x }] }]
   };
   then_ops: vector<ir::Node> = [fix];
+  if bound_var >= 0 {
+    then_ops += [index_fixup(k, vector_node, -1, ids.lt, ids.add, bound_var, bound_var, ids)];
+  }
   if lv.valid {
     then_ops += [el_ir::v_block(reaim_ops(e, vector_node, lv, index_var), ir::TyVoid, "walk follow reaim")];
   }
@@ -1830,17 +1938,22 @@ fn followed_insert_node(
   ir::NdInsert { items: ops }
 }
 
+// A removal the walk follows.  The index the move is at is read once: a variable as it is, so
+// the walk's proof of a removal after the element still reads it (@C190), anything else into a
+// new local.
 fn followed_removal_node(
   e: el::El,
   f: &ir::Function,
   orig_args: vector<ir::Node>,
+  view_node: ir::Node,
   index_var: integer,
   scope: integer,
   ids: FollowIds,
   lv: LoopViews,
   own_kind: integer,
   own_var: integer,
-  kept: &boolean
+  kept: &boolean,
+  bound_var: integer = -1
 ) -> ir::Node {
   args = [for a in orig_args { a }];
   ops: vector<ir::Node> = [];
@@ -1857,7 +1970,7 @@ fn followed_removal_node(
     }
   }
   r = add_unique_var(f, "walk_removed", ir::TyBoolean, scope);
-  vector_node = args[0]!;
+  vector_node = fixup_vector_node(args[0]!, view_node);
   is_own = -1;
   if lv.valid {
     is_own = add_unique_var(f, "walk_own", ir::TyBoolean, scope);
@@ -1880,7 +1993,11 @@ fn followed_removal_node(
   }
   ops += [el_ir::v_set(r, ir::NdCall { def_nr: ids.remove, args: args })];
   fix = removal_fixup(k, vector_node, index_var, own_kind, own_var, ids);
-  ops += [el_ir::v_if(ir::NdVar { n: r }, el_ir::v_block([fix], ir::TyVoid, "walk follow"), ir::NdNull)];
+  fix_ops: vector<ir::Node> = [fix];
+  if bound_var >= 0 {
+    fix_ops += [index_fixup(k, vector_node, 1, ids.lt, ids.min_op, bound_var, bound_var, ids)];
+  }
+  ops += [el_ir::v_if(ir::NdVar { n: r }, el_ir::v_block(fix_ops, ir::TyVoid, "walk follow"), ir::NdNull)];
   if lv.valid && is_own >= 0 {
     kept_ops: vector<ir::Node> = [for vw in lv.views {
       el_ir::v_set(vw, el::cl(e, "OpGetField", [ir::NdVar { n: lv.keep }, ir::NdInt { n: 0 }, lv.kt]))
@@ -1896,12 +2013,13 @@ fn followed_removal_node(
   el_ir::v_block(ops, ir::TyBoolean, "walk follow remove")
 }
 
-fn follow_in_node(
+// `@FR-Col-Group`, `@FR-I-Position` — `OpHashRemove(v, rec, tp)` of the walked vector.
+fn followed_hash_removal_node(
   e: el::El,
   f: &ir::Function,
-  node: ir::Node,
+  orig_args: vector<ir::Node>,
+  view_node: ir::Node,
   index_var: integer,
-  vectors: vector<ir::Node>,
   scope: integer,
   ids: FollowIds,
   lv: LoopViews,
@@ -1909,13 +2027,125 @@ fn follow_in_node(
   own_var: integer,
   kept: &boolean
 ) -> ir::Node {
+  args = [for a in orig_args { a }];
+  i = ir::NdVar { n: index_var };
+  vector_node = fixup_vector_node(args[0]!, view_node);
+  int_tp = fn_var_tp(f, index_var);
+  rec_tp = match el_ir::unspan(args[1]!) {
+    NdVar { n: v } => el_types::without_deps(fn_var_tp(f, v)),
+    _ => ir::TyReference { n: 0, dep: [] }
+  };
+  rv = root_var_of_expr(vector_node);
+  cur_tp = if rv >= 0 { el_types::with_deps(rec_tp, [rv]) } else { rec_tp };
+  hl = add_unique_var(f, "walk_hash_len", int_tp, scope);
+  cur = add_unique_var(f, "_ref_walk_cur", cur_tp, scope);
+  is_own = add_unique_var(f, "walk_own", ir::TyBoolean, scope);
+  r = add_unique_var(f, "walk_removed", ir::TyBoolean, scope);
+  k = add_unique_var(f, "walk_move_at", int_tp, scope);
+  vref = el::def_nr(e, "OpVectorRefNullable");
+  eq_ref = el::def_nr(e, "OpEqRef");
+  below = ir::NdCall { def_nr: ids.add, args: [i, ir::NdInt { n: -1 }] };
+  ops: vector<ir::Node> = [
+    el_ir::v_set(hl, ir::NdCall { def_nr: ids.len_op, args: [vector_node] }),
+    el_ir::v_set(
+      cur,
+      ir::NdCall {
+        def_nr: vref,
+        args: [
+          vector_node,
+          el_ir::v_if(ir::NdCall { def_nr: ids.lt, args: [i, ir::NdInt { n: 0 }] }, ir::NdVar { n: hl }, i)
+        ]
+      }
+    ),
+    el_ir::v_set(
+      is_own,
+      el_ir::v_if(
+        ir::NdCall { def_nr: ids.is_null, args: [ir::NdVar { n: cur }] },
+        ir::NdBoolean { b: false },
+        ir::NdCall { def_nr: eq_ref, args: [ir::NdVar { n: cur }, args[1]!] }
+      )
+    )
+  ];
+  if lv.valid {
+    read = element_at_node(e, vector_node, lv, index_var);
+    keep_v = ir::NdVar { n: lv.keep };
+    copy_ops: vector<ir::Node> = [
+      el::cl(e, "OpFreeRef", [keep_v]),
+      el::cl(e, "OpDatabase", [keep_v, lv.kt]),
+      el::cl(e, "OpCopyRecord", [read, keep_v, lv.kt])
+    ];
+    ops += [el_ir::v_if(ir::NdVar { n: is_own }, el_ir::v_block(copy_ops, ir::TyVoid, "walk follow"), ir::NdNull)];
+    kept = true;
+  }
+  ops += [ir::NdCall { def_nr: ids.hash_remove, args: args }];
+  ops += [el_ir::v_set(r, ir::NdCall { def_nr: ids.lt, args: [ir::NdCall { def_nr: ids.len_op, args: [vector_node] }, ir::NdVar { n: hl }] })];
+  moved_down = el_ir::v_if(
+    ir::NdCall { def_nr: ids.lt, args: [ir::NdInt { n: 0 }, i] },
+    ir::NdCall {
+      def_nr: eq_ref,
+      args: [
+        ir::NdCall { def_nr: vref, args: [vector_node, below] },
+        ir::NdVar { n: cur }
+      ]
+    },
+    ir::NdBoolean { b: false }
+  );
+  ops += [el_ir::v_set(
+    k,
+    el_ir::v_if(
+      ir::NdVar { n: is_own },
+      i,
+      el_ir::v_if(
+        ir::NdCall { def_nr: ids.is_null, args: [ir::NdVar { n: cur }] },
+        el_ir::v_if(ir::NdCall { def_nr: ids.lt, args: [i, ir::NdInt { n: 0 }] }, ir::NdVar { n: hl }, below),
+        el_ir::v_if(moved_down, below, ir::NdVar { n: hl })
+      )
+    )
+  )];
+  fix = removal_fixup(k, vector_node, index_var, own_kind, own_var, ids);
+  ops += [el_ir::v_if(ir::NdVar { n: r }, el_ir::v_block([fix], ir::TyVoid, "walk follow"), ir::NdNull)];
+  if lv.valid {
+    kept_ops: vector<ir::Node> = [for vw in lv.views {
+      el_ir::v_set(vw, el::cl(e, "OpGetField", [ir::NdVar { n: lv.keep }, ir::NdInt { n: 0 }, lv.kt]))
+    }];
+    reaim = reaim_ops(e, vector_node, lv, index_var);
+    ops += [el_ir::v_block([el_ir::v_if(
+      ir::NdVar { n: is_own },
+      el_ir::v_block(kept_ops, ir::TyVoid, "walk follow"),
+      el_ir::v_block(reaim, ir::TyVoid, "walk follow")
+    )], ir::TyVoid, "walk follow reaim")];
+  }
+  el_ir::v_block(ops, ir::TyVoid, "walk follow remove")
+}
+
+#long "inherited"
+fn follow_in_node(
+  e: el::El,
+  f: &ir::Function,
+  node: ir::Node,
+  view_node: ir::Node,
+  index_var: integer,
+  vectors: vector<ir::Node>,
+  scope: integer,
+  ids: FollowIds,
+  lv: LoopViews,
+  own_kind: integer,
+  own_var: integer,
+  kept: &boolean,
+  bound_var: integer = -1
+) -> ir::Node {
+  // C13 step 4 — a callee's removal, followed in its walk-followed form.
+  fc = followed_call_node(e, f, node, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var);
+  if fc != null {
+    return fc!;
+  }
   u = el_ir::unspan(node);
   match u {
     NdSet { var: x, inner: rhs } => {
       match el_ir::unspan(rhs) {
         NdCall { def_nr, args } => {
           if def_nr == ids.insert && len(args) > 0 && contains_node_unspanned(vectors, args[0]!) {
-            repl = followed_insert_node(e, f, x, args, index_var, scope, ids, lv, own_kind, own_var);
+            repl = followed_insert_node(e, f, x, args, view_node, index_var, scope, ids, lv, own_kind, own_var, bound_var);
             return match node { NdSpan { pos } => ir::NdSpan { pos: pos, inner: repl }, _ => repl };
           }
         },
@@ -1925,32 +2155,32 @@ fn follow_in_node(
     _ => {}
   }
   rec = match node {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: follow_in_node(e, f, inner, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: follow_in_node(e, f, inner, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) },
     NdBlock { block } => {
       bl = block[0]!;
-      bl.operators = [for o in bl.operators { follow_in_node(e, f, o, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) }];
+      bl.operators = [for o in bl.operators { follow_in_node(e, f, o, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) }];
       ir::NdBlock { block: [bl] }
     },
     NdLoop { block } => {
       bl = block[0]!;
-      bl.operators = [for o in bl.operators { follow_in_node(e, f, o, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) }];
+      bl.operators = [for o in bl.operators { follow_in_node(e, f, o, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) }];
       ir::NdLoop { block: [bl] }
     },
-    NdInsert { items } => ir::NdInsert { items: [for o in items { follow_in_node(e, f, o, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) }] },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { follow_in_node(e, f, o, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) }] },
     NdIf { cond, t, f: fb } => ir::NdIf {
-      cond: follow_in_node(e, f, cond, index_var, vectors, scope, ids, lv, own_kind, own_var, kept),
-      t: follow_in_node(e, f, t, index_var, vectors, scope, ids, lv, own_kind, own_var, kept),
-      f: follow_in_node(e, f, fb, index_var, vectors, scope, ids, lv, own_kind, own_var, kept)
+      cond: follow_in_node(e, f, cond, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var),
+      t: follow_in_node(e, f, t, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var),
+      f: follow_in_node(e, f, fb, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var)
     },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: follow_in_node(e, f, inner, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: follow_in_node(e, f, inner, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) },
-    NdReturn { inner } => ir::NdReturn { inner: follow_in_node(e, f, inner, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) },
-    NdDrop { inner } => ir::NdDrop { inner: follow_in_node(e, f, inner, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) },
-    NdYield { inner } => ir::NdYield { inner: follow_in_node(e, f, inner, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) },
-    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { follow_in_node(e, f, a, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) }] },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { follow_in_node(e, f, a, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) }] },
-    NdTuple { items } => ir::NdTuple { items: [for o in items { follow_in_node(e, f, o, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { follow_in_node(e, f, o, index_var, vectors, scope, ids, lv, own_kind, own_var, kept) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: follow_in_node(e, f, inner, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: follow_in_node(e, f, inner, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) },
+    NdReturn { inner } => ir::NdReturn { inner: follow_in_node(e, f, inner, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) },
+    NdDrop { inner } => ir::NdDrop { inner: follow_in_node(e, f, inner, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) },
+    NdYield { inner } => ir::NdYield { inner: follow_in_node(e, f, inner, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { follow_in_node(e, f, a, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { follow_in_node(e, f, a, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { follow_in_node(e, f, o, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { follow_in_node(e, f, o, view_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var) }] },
     _ => node
   };
   call = el_ir::unspan(rec);
@@ -1965,11 +2195,18 @@ fn follow_in_node(
         }
         c_ops: vector<ir::Node> = [call, el_ir::v_set(index_var, ir::NdInt { n: -1 })];
         c_ops += [if own_kind == OWN_NEXT { el_ir::v_set(own_var, ir::NdInt { n: 0 }) } else { el_ir::v_set(own_var, ir::NdBoolean { b: true }) }];
+        if bound_var >= 0 {
+          c_ops += [el_ir::v_set(bound_var, ir::NdInt { n: 0 })];
+        }
         repl = el_ir::v_block(c_ops, ir::TyVoid, "walk follow");
         return match rec { NdSpan { pos } => ir::NdSpan { pos: pos, inner: repl }, _ => repl };
       }
       if def_nr == ids.remove && len(args) > 0 && contains_node_unspanned(vectors, args[0]!) {
-        repl = followed_removal_node(e, f, args, index_var, scope, ids, lv, own_kind, own_var, kept);
+        repl = followed_removal_node(e, f, args, view_node, index_var, scope, ids, lv, own_kind, own_var, kept, bound_var);
+        return match rec { NdSpan { pos } => ir::NdSpan { pos: pos, inner: repl }, _ => repl };
+      }
+      if def_nr == ids.hash_remove && (own_kind == OWN_NEXT || own_kind == OWN_DOWN || own_kind == OWN_INDEX) && bound_var < 0 && len(args) >= 2 && contains_node_unspanned(vectors, args[0]!) {
+        repl = followed_hash_removal_node(e, f, args, view_node, index_var, scope, ids, lv, own_kind, own_var, kept);
         return match rec { NdSpan { pos } => ir::NdSpan { pos: pos, inner: repl }, _ => repl };
       }
       // `x#remove` is `OpRemove` on the walk's own index.  Forward it steps the index back to
@@ -1994,6 +2231,9 @@ fn follow_in_node(
             el_ir::v_set(own_var, one_past(index_var, ids)),
             el_ir::v_set(index_var, ir::NdVar { n: at })
           ];
+          if bound_var >= 0 {
+            o_ops += [el_ir::v_set(bound_var, ir::NdCall { def_nr: ids.min_op, args: [ir::NdVar { n: bound_var }, ir::NdInt { n: 1 }] })];
+          }
           repl = el_ir::v_if(present, el_ir::v_block(o_ops, ir::TyVoid, "walk follow"), ir::NdNull);
           return match rec { NdSpan { pos } => ir::NdSpan { pos: pos, inner: repl }, _ => repl };
         }
@@ -2009,6 +2249,10 @@ fn follow_in_node(
   rec
 }
 
+// A move before a walk's element is followed where it is made (@PLN236 C13 step 4): the fix-up
+// is written beside each move the compiler can see on the walked vector, so `x#index` names `x`
+// again.  A move it cannot see — a callee handed the vector — leaves the index as it is; its
+// second form waits on the variant registry (@PLN239 P4).
 pub fn follow_moves_before_the_element(
   e: el::El,
   f: &ir::Function,
@@ -2030,10 +2274,11 @@ pub fn follow_moves_before_the_element(
     return ops;
   }
   lv = compute_loop_views(e, f, ops, vec_expr, vectors, ids, scope);
+  vw_node = live_view_node(vec_expr, ops);
   kept = false;
   out: vector<ir::Node> = [ops[0]!];
   for idx in 1..len(ops) {
-    out += [follow_in_node(e, f, ops[idx]!, index_var, vectors, scope, ids, lv, OWN_INDEX, -1, kept)];
+    out += [follow_in_node(e, f, ops[idx]!, vw_node, index_var, vectors, scope, ids, lv, OWN_INDEX, -1, kept)];
   }
   if lv.valid && kept {
     with_keep: vector<ir::Node> = [out[0]!, el_ir::v_set(lv.keep, ir::NdNull)];
@@ -2053,6 +2298,9 @@ pub fn follow_moves_in_a_plain_walk(
   vec_expr: ir::Node,
   vectors: vector<ir::Node>,
   rev: boolean,
+  is_slice: boolean,
+  lo_var: integer,
+  hi_var: integer,
   scope: integer,
   applied: &boolean,
   init_out: &vector<ir::Node>
@@ -2063,11 +2311,13 @@ pub fn follow_moves_in_a_plain_walk(
     return null;
   }
   lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
-  if len(lp_ops) == 0 || (!rev && !has_forward_step(lp_ops[0]!, index_var, ids.add)) {
+  scur = if is_slice && !rev && len(lp_ops) > 0 { slice_cursor(lp_ops[0]!, index_var, ids.add) } else { -1 };
+  if len(lp_ops) == 0 || (is_slice && !rev && scur < 0) || (!rev && !is_slice && !has_forward_step(lp_ops[0]!, index_var, ids.add)) {
     applied = false;
     return null;
   }
   lv = compute_loop_views(e, f, lp_ops, vec_expr, vectors, ids, scope);
+  vw_node = live_view_node(vec_expr, lp_ops);
   header = lp_ops[0]!;
   body = lp_ops[1..len(lp_ops)];
   own_kind = OWN_DOWN;
@@ -2079,6 +2329,10 @@ pub fn follow_moves_in_a_plain_walk(
     } else {
       init_out = [];
     }
+  } else if scur >= 0 {
+    own_kind = OWN_NEXT;
+    own_var = scur;
+    init_out = [];
   } else {
     own_kind = OWN_NEXT;
     own_var = add_unique_var(f, "walk_next", fn_var_tp(f, index_var), scope);
@@ -2086,17 +2340,19 @@ pub fn follow_moves_in_a_plain_walk(
     header = nxt_hdr;
     init_out = [el_ir::v_set(own_var, one_past(index_var, ids))];
   }
+  bound_var = if is_slice { if rev { lo_var } else { hi_var } } else { -1 };
   kept = false;
   new_ops: vector<ir::Node> = [header];
   for idx in 1..len(lp_ops) {
-    new_ops += [follow_in_node(e, f, lp_ops[idx]!, index_var, vectors, scope, ids, lv, own_kind, own_var, kept)];
+    stmt_i = if own_kind == OWN_NEXT { last_reads_cursor_node(lp_ops[idx]!, index_var, own_var, ids) } else { lp_ops[idx]! };
+    new_ops += [follow_in_node(e, f, stmt_i, vw_node, index_var, vectors, scope, ids, lv, own_kind, own_var, kept, bound_var)];
   }
   // Each pass opens with what it keeps: `gone` cleared, the cursor one past the index, the
   // keep record emptied — in that order, as each goes in at the pass's start.
   if lv.valid && kept {
     new_ops = insert_after_step(new_ops, el_ir::v_set(lv.keep, ir::NdNull));
   }
-  if own_kind == OWN_NEXT {
+  if own_kind == OWN_NEXT && scur < 0 {
     new_ops = insert_after_step(new_ops, el_ir::v_set(own_var, one_past(index_var, ids)));
   }
   if own_kind == OWN_DOWN && own_var >= 0 {
@@ -2141,6 +2397,9 @@ fn has_iter_next_block(node: ir::Node) -> boolean {
   false
 }
 
+// `@FR-I-Position`, `@FR-R-WalkPlain` — the holder's element moves (`@PLN241` P1c): a walk over
+// `holder[k]…` whose body inserts into or removes from `holder` reads its vector at `holder[at]` at
+// each use, `at` moved beside each such write.
 pub fn follow_holder_moves(
   e: el::El,
   f: &ir::Function,
@@ -2196,7 +2455,7 @@ pub fn follow_holder_moves(
   new_ops: vector<ir::Node> = [lp_ops[0]!];
   holder_vecs: vector<ir::Node> = [ir::NdVar { n: holder }];
   for idx in 1..len(lp_ops) {
-    new_ops += [follow_in_node(e, f, lp_ops[idx]!, at_var, holder_vecs, fn_scope, ids, no_loop_views(), OWN_GONE, -1, kept)];
+    new_ops += [follow_in_node(e, f, lp_ops[idx]!, ir::NdNull, at_var, holder_vecs, fn_scope, ids, no_loop_views(), OWN_GONE, -1, kept)];
   }
   rewritten = replace_loop_operators(loop_node, new_ops);
   for s in swapped_subs {
@@ -2226,11 +2485,11 @@ fn scan_own_vec_remove(node: ir::Node, op_remove: integer, index_var: integer, v
   u = el_ir::unspan(node);
   if is_own_vec_remove(u, op_remove, index_var) {
     removed = true;
-  } else {
-    match u {
-      NdVar { n: v } => if removed && views.contains(v) { read_after = true; },
-      _ => {}
-    }
+    return;
+  }
+  match u {
+    NdVar { n: v } => if removed && (v == index_var || views.contains(v)) { read_after = true; },
+    _ => {}
   }
   for ch in el_ir::children(u) {
     scan_own_vec_remove(ch, op_remove, index_var, views, removed, read_after);
@@ -2282,7 +2541,7 @@ pub fn own_removal_by_index(e: el::El, loop_node: ir::Node, index_var: integer) 
   if op_remove < 0 || by_index < 0 {
     return null;
   }
-  lp_ops = match loop_node { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
+  lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
   if len(lp_ops) == 0 {
     return null;
   }
@@ -2476,4 +2735,398 @@ pub fn own_keyed_removal_keep(e: el::El, f: &ir::Function, loop_node: ir::Node, 
     new_ops += [wrap_own_keyed_remove(lp_ops[idx]!, hash_remove, op_remove, cur, step_hdr, copy_ops, reaim)];
   }
   replace_loop_operators(loop_node, new_ops)
+}
+
+// ── A removal a callee makes, followed (@PLN236 C13 steps 4 and 5, P3-D39) ──
+
+// `LOFT_NO_WALK_CALL_FOLLOW=1` leaves a callee's removal to the walk table, as before.
+fn call_follow_enabled() -> boolean {
+  (env_variable("LOFT_NO_WALK_CALL_FOLLOW") ?? "") == ""
+}
+
+// The moves a walk-followed form must not make besides its one removal: every operator that
+// inserts, removes, clears or reorders.
+fn is_move_op(nm: text) -> boolean {
+  nm == "OpRemoveVector" || nm == "OpInsertVector" || nm == "OpClearVector" || nm == "OpRemove" || nm == "OpHashRemove" || nm == "OpKeepRange" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpSortVector" || nm == "OpReverseVector" || nm == "OpClear" || nm == "OpClearKeyed" || nm == "OpSetKeyed"
+}
+
+fn is_var_of(a: ir::Node, p: integer) -> boolean {
+  match el_ir::unspan(a) { NdVar { n } => n == p, _ => false }
+}
+
+struct OnceCount {
+  uses: integer,
+  allowed: integer,
+  removals: integer,
+  bad: boolean
+}
+
+fn count_removals(e: el::El, node: ir::Node, p: integer, c: &OnceCount) {
+  u = el_ir::unspan(node);
+  match u {
+    NdVar { n } => if n == p { c.uses += 1; },
+    NdLoop => { c.bad = true; },
+    NdCallRef => { c.bad = true; },
+    NdYield => { c.bad = true; },
+    NdSet { var } => if var == p { c.bad = true; },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if is_move_op(nm) {
+        if nm == "OpRemoveVector" && len(args) > 0 && is_var_of(args[0]!, p) {
+          c.removals += 1;
+          c.allowed += 1;
+        } else {
+          c.bad = true;
+        }
+        for a in args {
+          if a#index > 0 && is_var_of(a, p) {
+            c.allowed += 1;
+          }
+        }
+      } else {
+        here = 0;
+        for a in args {
+          if is_var_of(a, p) {
+            here += 1;
+          }
+        }
+        if nm.starts_with("Op") {
+          if nm.starts_with("OpGet") || nm.starts_with("OpLength") || nm.starts_with("OpVectorRef") {
+            c.allowed += here;
+          } else if here > 0 {
+            c.bad = true;
+          }
+        } else if here > 0 {
+          c.bad = true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in el_ir::children(u) {
+    count_removals(e, ch, p, c);
+  }
+}
+
+// Does `code`, the body of a callee handed the walked vector at parameter `p`, remove from `p`
+// exactly once and otherwise only read it — no loop, no function value, no `yield`, no other
+// move of any vector, `p` handed to no call and bound to nothing?  A `p` anywhere but a read
+// or the removal counts against the match of `uses` and `allowed`: an unnamed shape declines.
+fn removes_once(e: el::El, code: ir::Node, p: integer) -> boolean {
+  c = OnceCount { uses: 0, allowed: 0, removals: 0, bad: false };
+  count_removals(e, code, p, c);
+  !c.bad && c.removals == 1 && c.uses == c.allowed
+}
+
+// `@FR-I-Position`, `@FR-I-Item` (C13 step 4, P3-D39) — the parameter at which this call
+// hands the walked vector (one of `vectors`) to a callee whose removal from it a walk-followed
+// form can follow, or -1.  The callee is a function of this program with a body, not the
+// caller itself, with no hidden parameter and an answer that borrows nothing; the vector goes
+// to one parameter of vector type and every other argument holds no store; the body removes
+// from it once (`removes_once`).
+pub fn followable_call(e: el::El, d: integer, args: vector<ir::Node>, vectors: vector<ir::Node>) -> integer {
+  if !call_follow_enabled() || d < 0 || d == e.context || d >= len(e.b.data.definitions) {
+    return -1;
+  }
+  def = el::def(e, d);
+  if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) || d < e.base_def_count {
+    return -1;
+  }
+  if len(el_types::deps(def.returned[0] ?? ir::TyVoid)) > 0 || len(args) != len(def.attributes) || def.name.contains("@") {
+    return -1;
+  }
+  for a in def.attributes {
+    if a.hidden || a.name_made || a.name.starts_with("__") {
+      return -1;
+    }
+  }
+  handed = -1;
+  for a in args {
+    i = a#index;
+    if names_walked(a, vectors) {
+      if handed >= 0 {
+        return -1;
+      }
+      handed = i;
+    } else {
+      at = def.attributes[i]!.typedef[0] ?? ir::TyVoid;
+      if scope_fn::holds_dbref(at) || (el_types::base(at) is TyRefVar) {
+        return -1;
+      }
+    }
+  }
+  if handed < 0 || !(el_types::base(def.attributes[handed]!.typedef[0] ?? ir::TyVoid) is TyVector) {
+    return -1;
+  }
+  if removes_once(e, def.code[0]!, handed) { handed } else { -1 }
+}
+
+// `stmt` with each call `followable_call` admits written as the removal it makes,
+// `OpRemoveVector(<the walked vector>, 0, null)`: what the move order and the disturbance check
+// read in place of the call.
+fn calls_as_removals(e: el::El, node: ir::Node, vectors: vector<ir::Node>, ids: FollowIds) -> ir::Node {
+  match el_ir::unspan(node) {
+    NdCall { def_nr, args } => {
+      p = followable_call(e, def_nr, args, vectors);
+      if p >= 0 {
+        return el_ir::respan(node, ir::NdCall { def_nr: ids.remove, args: [args[p]!, ir::NdInt { n: 0 }, ir::NdNull] });
+      }
+    },
+    _ => {}
+  }
+  ir_pass_tree::with_children(node, [for c in el_ir::children(node) { calls_as_removals(e, c, vectors, ids) }])
+}
+
+// A walk-followed form's removal site: the vector parameter, the index and cursor parameters,
+// and where the walk keeps its element the keep slot (`&R?`), the own flag (`&boolean`), the
+// element's type number, size and type.
+struct FormSite {
+  pv: integer,
+  at: integer,
+  next: integer,
+  scope: integer,
+  index_tp: ir::TypeT,
+  has_keep: boolean,
+  slot: integer,
+  own: integer,
+  kt: ir::Node,
+  has_size: boolean,
+  size: ir::Node,
+  keep_tp: ir::TypeT
+}
+
+// `Function::work_refs_p2` on a form's table: the next `__ref_p2_N`, skipped at the end of its
+// scope — the keep it installs is the caller's.
+fn form_work_ref(f: &ir::Function, tp: ir::TypeT) -> integer {
+  top = 0;
+  for x in f.variables {
+    if x.name.starts_with("__ref_p2_") {
+      k = (x.name[9..] as integer?) ?? 0;
+      if k > top {
+        top = k;
+      }
+    }
+  }
+  nr = len(f.variables);
+  vr = el_vars::fresh_variable("__ref_p2_{top + 1}", tp);
+  vr.made = true;
+  vr.skip_free = true;
+  f.variables += [vr];
+  f.names += [ir::NameNr { name: "__ref_p2_{top + 1}", nr: nr, made: true }];
+  nr
+}
+
+// `own = (at_k, from the end where negative) == index; if own { <the element copied into the
+// keep> }`.  The keep is the caller's, null at the call: a fresh record is installed in it as a
+// whole write into an empty `&R?` place is (`param_install`).
+fn form_own_and_keep(e: el::El, f: &ir::Function, fs: FormSite, at_k: integer, vector_node: ir::Node, ids: FollowIds) -> ir::Node {
+  index = ir::NdVar { n: fs.at };
+  len_call = ir::NdCall { def_nr: ids.len_op, args: [vector_node] };
+  pos = el_ir::v_if(
+    ir::NdCall { def_nr: ids.lt, args: [ir::NdVar { n: at_k }, ir::NdInt { n: 0 }] },
+    ir::NdCall { def_nr: ids.add, args: [ir::NdVar { n: at_k }, len_call] },
+    ir::NdVar { n: at_k }
+  );
+  read = if fs.has_size {
+    el::cl(e, "OpGetVectorNullable", [vector_node, fs.size, index])
+  } else {
+    el::cl(e, "OpVectorRefNullable", [vector_node, index])
+  };
+  work = form_work_ref(f, fs.keep_tp);
+  fresh = el_ir::v_block([
+    el_ir::v_set(work, ir::NdNull),
+    el::cl(e, "OpDatabase", [ir::NdVar { n: work }, fs.kt]),
+    ir::NdVar { n: work }
+  ], fs.keep_tp, "param_install");
+  empty = ir::NdCall { def_nr: ids.not_op, args: [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: fs.slot }])] };
+  el_ir::v_block([
+    el_ir::v_set(fs.own, ir::NdCall { def_nr: ids.eq, args: [pos, index] }),
+    el_ir::v_if(
+      ir::NdVar { n: fs.own },
+      el_ir::v_block([
+        el_ir::v_if(empty, el_ir::v_set(fs.slot, fresh), ir::NdNull),
+        el::cl(e, "OpCopyRecord", [read, ir::NdVar { n: fs.slot }, fs.kt])
+      ], ir::TyVoid, "walk follow"),
+      ir::NdNull
+    )
+  ], ir::TyVoid, "walk follow")
+}
+
+// `node`, where it is the form's removal from the walked parameter, as the walk's own removal
+// is followed: the own flag and the keep where the walk keeps its element, the removal, the
+// fix-up of the index and the cursor where it removed, then its answer.
+fn form_rewrite(e: el::El, f: &ir::Function, node: ir::Node, fs: FormSite, ids: FollowIds) -> ir::Node {
+  match el_ir::unspan(node) {
+    NdCall { def_nr, args } => {
+      if def_nr == ids.remove && len(args) > 2 && names_walked(args[0]!, [ir::NdVar { n: fs.pv }]) {
+        rargs = [for a in args { a }];
+        vector_node = args[0]!;
+        ops: vector<ir::Node> = [];
+        at_k = match el_ir::unspan(args[2]!) { NdVar { n } => n, _ => -1 };
+        if at_k < 0 {
+          at_k = add_unique_var(f, "walk_move_at", fs.index_tp, fs.scope);
+          ops += [el_ir::v_set(at_k, args[2]!)];
+          rargs[2] = ir::NdVar { n: at_k };
+        }
+        if fs.has_keep {
+          ops += [form_own_and_keep(e, f, fs, at_k, vector_node, ids)];
+        }
+        removed = add_unique_var(f, "walk_removed", ir::TyBoolean, fs.scope);
+        ops += [el_ir::v_set(removed, ir::NdCall { def_nr: ids.remove, args: rargs })];
+        ops += [el_ir::v_if(
+          ir::NdVar { n: removed },
+          el_ir::v_block([removal_fixup(at_k, vector_node, fs.at, OWN_NEXT, fs.next, ids)], ir::TyVoid, "walk follow"),
+          ir::NdNull
+        )];
+        ops += [ir::NdVar { n: removed }];
+        return el_ir::respan(node, el_ir::v_block(ops, ir::TyBoolean, "walk follow remove"));
+      }
+    },
+    _ => {}
+  }
+  ir_pass_tree::with_children(node, [for c in el_ir::children(node) { form_rewrite(e, f, c, fs, ids) }])
+}
+
+// The walk-followed form of `callee` for parameter `param`: a twin that takes the walk's index
+// and cursor by `&` after its parameters — and, where the walk keeps its loop variable's
+// element, the keep and an own flag — and makes beside its one removal from `param` the fix-up
+// the walk's own body would make there (`removal_fixup`), copying the element into the keep
+// first where the removal takes it (C14).  One form per callee, parameter and keep shape.
+fn walk_followed_form(e: el::El, callee: integer, param: integer, index_tp: ir::TypeT, lv: LoopViews, keep_tp: ir::TypeT, ids: FollowIds) -> integer {
+  orig = el::def(e, callee);
+  kmark = if lv.valid { "k" } else { "" };
+  name = "{orig.name}@wf{kmark}{param}";
+  known = el::source_nr(e, orig.source, el::made_key(name, orig.made));
+  if known >= 0 {
+    return known;
+  }
+  saved_src = e.source;
+  saved_made = e.minting_made;
+  e.source = orig.source;
+  e.minting_made = orig.made;
+  form = el::add_def(e, name, ir::Position { ..orig.position }, el::DT_FUNCTION);
+  e.source = saved_src;
+  e.minting_made = saved_made;
+  twin = ir::Definition { ..el::def(e, callee) };
+  twin.name = name;
+  twin.variables.name = name;
+  twin.parent = el::NONE;
+  twin.pub_visible = false;
+  twin.synthetic = "a walk-followed form (@PLN236 C13 step 4)";
+  e.b.data.definitions[form] = twin;
+  // (The body and the table are copies, read after `add_def`: `orig` names the definitions
+  // as they were before the form was added.)
+  e.b.data.definitions[form].code = [el_ir::clone_node(el::def(e, callee).code[0]!)];
+  fv = scope_fn::copy_function(el::def(e, callee).variables);
+  fv.name = name;
+  e.b.data.definitions[form].variables = fv;
+  count = len(el::def(e, form).attributes);
+  ref_int = ir::TyRefVar { inner: index_tp };
+  at = scope_pure_reuse::insert_param(e.b, form, count, ref_int);
+  next = scope_pure_reuse::insert_param(e.b, form, count + 1, ref_int);
+  slot = -1;
+  own_p = -1;
+  if lv.valid {
+    opt_tp = if (keep_tp is TyOptional) { keep_tp } else { ir::TyOptional { inner: keep_tp } };
+    slot = scope_pure_reuse::insert_param(e.b, form, count + 2, ir::TyRefVar { inner: opt_tp });
+    own_p = scope_pure_reuse::insert_param(e.b, form, count + 3, ir::TyRefVar { inner: ir::TyBoolean });
+  }
+  code = el_ir::clone_node(el::def(e, form).code[0] ?? ir::NdNull);
+  scope = match el_ir::unspan(code) { NdBlock { block } => if len(block) > 0 { block[0]!.scope } else { 0 }, _ => 0 };
+  fs = FormSite {
+    pv: param,
+    at: at,
+    next: next,
+    scope: scope,
+    index_tp: index_tp,
+    has_keep: lv.valid,
+    slot: slot,
+    own: own_p,
+    kt: lv.kt,
+    has_size: lv.has_size,
+    size: lv.size_node,
+    keep_tp: keep_tp
+  };
+  fvars = scope_fn::copy_function(el::def(e, form).variables);
+  code = form_rewrite(e, fvars, code, fs, ids);
+  e.b.data.definitions[form].variables = fvars;
+  e.b.data.definitions[form].code = [code];
+  form
+}
+
+// The call `node` to a callee `followable_call` admits, as its walk-followed form: handed the
+// walk's index and cursor by `&` (and the keep and an own flag where the walk follows its loop
+// variables), and followed by the loop variables read again — at the keep where the callee
+// removed their element, at `x#index` otherwise — in the block the scope pass knows a followed
+// removal by (`walk follow remove` holding `walk follow reaim`).  Null leaves the call as it is.
+fn followed_call_node(
+  e: el::El,
+  f: &ir::Function,
+  node: ir::Node,
+  view_node: ir::Node,
+  index_var: integer,
+  vectors: vector<ir::Node>,
+  scope: integer,
+  ids: FollowIds,
+  lv: LoopViews,
+  own_kind: integer,
+  own_var: integer,
+  kept: &boolean,
+  bound_var: integer
+) -> ir::Node? {
+  if own_kind != OWN_NEXT || bound_var >= 0 {
+    return null;
+  }
+  callee = -1;
+  cargs: vector<ir::Node> = [];
+  match el_ir::unspan(node) {
+    NdCall { def_nr, args } => {
+      callee = def_nr;
+      cargs = [for a in args { a }];
+    },
+    _ => return null
+  }
+  p = followable_call(e, callee, cargs, vectors);
+  if p < 0 {
+    return null;
+  }
+  vector_node = fixup_vector_node(cargs[p]!, view_node);
+  index_tp = fn_var_tp(f, index_var);
+  keep_tp = if lv.valid { el_types::without_deps(fn_var_tp(f, lv.keep)) } else { ir::TyVoid };
+  form = walk_followed_form(e, callee, p, index_tp, lv, keep_tp, ids);
+  cargs += [ir::NdCall { def_nr: ids.create_stack, args: [ir::NdVar { n: index_var }] }];
+  cargs += [ir::NdCall { def_nr: ids.create_stack, args: [ir::NdVar { n: own_var }] }];
+  result = el::def(e, callee).returned[0] ?? ir::TyVoid;
+  ops: vector<ir::Node> = [];
+  own = -1;
+  if lv.valid {
+    own = add_unique_var(f, "walk_own", ir::TyBoolean, scope);
+    ops += [el_ir::v_set(own, ir::NdBoolean { b: false })];
+    cargs += [ir::NdCall { def_nr: ids.create_stack, args: [ir::NdVar { n: lv.keep }] }];
+    cargs += [ir::NdCall { def_nr: ids.create_stack, args: [ir::NdVar { n: own }] }];
+    kept = true;
+  }
+  call = ir::NdCall { def_nr: form, args: cargs };
+  answer = -1;
+  if (result is TyVoid) {
+    ops += [call];
+  } else {
+    answer = add_unique_var(f, "walk_answer", result, scope);
+    ops += [el_ir::v_set(answer, call)];
+  }
+  if lv.valid {
+    kept_ops: vector<ir::Node> = [for vw in lv.views {
+      el_ir::v_set(vw, el::cl(e, "OpGetField", [ir::NdVar { n: lv.keep }, ir::NdInt { n: 0 }, lv.kt]))
+    }];
+    reaim = reaim_ops(e, vector_node, lv, index_var);
+    ops += [el_ir::v_block([el_ir::v_if(
+      ir::NdVar { n: own },
+      el_ir::v_block(kept_ops, ir::TyVoid, "walk follow"),
+      el_ir::v_block(reaim, ir::TyVoid, "walk follow")
+    )], ir::TyVoid, "walk follow reaim")];
+  }
+  if answer >= 0 {
+    ops += [ir::NdVar { n: answer }];
+  }
+  el_ir::respan(node, el_ir::v_block(ops, result, "walk follow remove"))
 }

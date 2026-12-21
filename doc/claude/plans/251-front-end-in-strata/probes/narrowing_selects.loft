@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN251 probe — which narrowings of a nullable choose between `h(x: integer)` and
+// `h(x: integer?)` today (@FR-F-Recv, @FR-N-Index, @FR-Disp-Specific).  Measured, the same on
+// --interpret and --native:
+//   n|opt|plain|plain|plain|plain|opt|plain|plain
+// a nullable local, the same local under `if a != null`, a bind of `a!`, `a!`, `a ?? 0`, an
+// element by a variable index, by a constant index, and by an index guarded with `i < len(w)`.
+// Under ruling R1 (design.md) the two definitions are one, refused where the second is declared.
+fn h(x: integer) -> text { "plain" }
+fn h(x: integer?) -> text { "opt" }
+fn mk() -> integer? { 5 }
+fn main() {
+  a = mk();
+  r = "n|{h(a)}";
+  if a != null { r += "|{h(a)}"; }
+  b = a!;
+  r += "|{h(b)}|{h(a!)}|{h(a ?? 0)}";
+  w = [1, 2, 3];
+  i = 1;
+  for e in w { if e == 2 { i = e; } }
+  r += "|{h(w[i])}|{h(w[0])}";
+  if i < len(w) { r += "|{h(w[i])}"; }
+  println(r);
+}

@@ -407,7 +407,7 @@ impl<'a> FnWriter<'a> {
         let bytes = out.as_bytes();
         let ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
         let named = |v: u16| {
-            let n = super::var_name(self.vars.name(v), v);
+            let n = super::var_name(self.cx, self.d, v);
             out.match_indices(&n).any(|(at, _)| {
                 let next = bytes.get(at + n.len()).copied().unwrap_or(b' ');
                 let prev = at.checked_sub(1).map_or(b' ', |p| bytes[p]);
@@ -463,7 +463,7 @@ impl<'a> FnWriter<'a> {
             .vars
             .arguments()
             .iter()
-            .map(|&a| super::var_name(self.vars.name(a), a))
+            .map(|&a| super::var_name(self.cx, self.d, a))
             .collect();
         let test = self.expr(cond, ind)?;
         let test = super::as_cond(test)?;

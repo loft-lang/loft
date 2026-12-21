@@ -537,7 +537,7 @@ fn callee_writes_existing(
     }
     let def = data.def(d);
     // The callee's own hidden return buffer is a record that does not exist before the call —
-    // minted from its sentinel, or the CALLER's owned local under `(R-Rebind)`, never a
+    // minted from its sentinel, or the CALLER's owned local under `@FR-R-Rebind`, never a
     // parameter's record — so its mint and every write into it are writes of a FRESH record.
     let own = own_return_buffer(def);
     let mut inner_fresh: HashSet<u16> = own.into_iter().collect();
@@ -688,7 +688,7 @@ const TEXT_SET_OPS: [&str; 2] = ["OpSetText", "OpSetTextReplace"];
 
 /// Can a value of type `t` hold — as itself, a field, an inline sub-record or a collection's
 /// element, transitively — a record of SCHEMA type `tp`?  The write walk is keyed by schema
-/// number; `hoist::type_reaches` asks the same of a DEFINITION, for the loop hoist, and the
+/// number; `typedef::type_reaches` asks the same of a DEFINITION, for the loop hoist, and the
 /// two answer alike where both can be asked.  A scalar or a text holds none, and a
 /// vector or keyed collection holds what its element holds.  Every shape not named here (a
 /// generic `reference` or `vector`, a tuple, a function, a type with no schema number) answers
@@ -820,7 +820,7 @@ pub(crate) fn without_terminal_copies(ops: &[Value], data: &Data) -> Vec<Value> 
 /// parent record's inline sub-record, an element view of the container the argument came
 /// from — must be seen by `p`, and a tuple read at the call cannot see it.  The write set is
 /// keyed by record type, so any write of that type anywhere in the body declines; the one
-/// exemption is a RETURN BUFFER (`retbuf_only_writer`), because `(R-Rebind)` hands a callee
+/// exemption is a RETURN BUFFER (`retbuf_only_writer`), because `@FR-R-Rebind` hands a callee
 /// the caller's own record as its buffer only where the callee stages every read of the
 /// parameter ahead of its first write, which the tuple's read at the call equals.  A body
 /// this analysis cannot type declines.
@@ -855,6 +855,7 @@ pub(crate) fn tuple_param_candidates(
         if def.code().any_node(&mut |n| matches!(n, Value::Yield(_))) {
             continue;
         }
+        fx.set_home(data, d_nr);
         // A function the release machinery calls — a type's `OpDrop` hook or cascade — is
         // handed the record being released, by no call site this pass rewrites: its
         // parameters stay records.  (The `OpCopy` hook, which the copy machinery calls the
@@ -921,7 +922,7 @@ pub(crate) fn tuple_param_candidates(
                 }
                 let mut set = WriteSet::default();
                 // The frame's own return buffer is a record no parameter views: minted from
-                // its sentinel, or the caller's owned local under `(R-Rebind)`.  Seeded
+                // its sentinel, or the caller's owned local under `@FR-R-Rebind`.  Seeded
                 // FRESH, so its mint and every write into it contribute nothing.
                 let mut fresh: HashSet<u16> = def
                     .hidden_return_buffer_attr()
@@ -1171,7 +1172,7 @@ pub(crate) fn leaf_root(
                 return Some((*v, crate::use_analysis::ANY_FIELD));
             }
             // A local that OWNS what it holds is not a route to a parameter's place, even
-            // where its assignment names one: a materialised view (`(B-View)`'s copy, which
+            // where its assignment names one: a materialised view (`@FR-B-View`'s copy, which
             // is what a container grown under the binding produces) holds a COPY of the
             // element, and a leaf naming the container would answer the container's own
             // element instead of the copy the record form answers.  The ownership oracle

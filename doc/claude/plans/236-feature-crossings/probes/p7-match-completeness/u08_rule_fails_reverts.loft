@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (P-Rule) with (P-Atomic): the rule answers null after the first element matched; `pos` stays.
+enum Tok { Kw { k: integer }, Num { n: integer }, End }
+struct Cur { toks: vector<Tok>, pos: integer }
+fn number(c: Cur) -> integer? { match c { [Num { n }] => n, _ => null } }
+fn main() { c = Cur { toks: [Kw { k: 7 }, End], pos: 0 }; r = match c { [Kw { k }, v: number] => "{k} {v}", _ => "no" }; println("{r} {c.pos}"); }
+// EXPECT: no 0

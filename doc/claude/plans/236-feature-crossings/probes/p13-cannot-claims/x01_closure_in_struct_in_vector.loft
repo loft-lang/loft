@@ -1,0 +1,6 @@
+// @PLN236 P13 — a route round a refusal that holds (p13-cannot-claims.md § Routes).
+// h04 (a collection cannot hold a capturing closure) — inside a struct element.  Refused, by the
+// rule for a closure held in a variable.
+struct H { f: fn(integer) -> integer }
+fn main() { k = 2; f = fn(x: integer) -> integer { x + k }; hs = [H { f: f }]; println("{len(hs)}"); }
+// EXPECT: error: a closure held in a variable cannot be stored in a struct field

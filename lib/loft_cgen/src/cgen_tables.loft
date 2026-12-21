@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 U-1 — the unit's type tables (`src/c/mod.rs`: `copy_type`, `describe_type`,
+// @PLN91 strand 12 U-1 — the unit's type tables (`copy_type`, `describe_type`,
 // `name_types`, `default_image`, `enum_names`, `keys_of`, and the writers `copy_table`,
 // `field_rows`, the key, enum-name and default tables of `typedefs`).  A body registers what it
 // names while it is written; the unit writes the tables after the last body.  The rows come
@@ -236,6 +236,7 @@ fn copy_table(x: Cx) -> text {
       "{tdesc_kind(r.kind)}, {r.size}, {r.elem}, 0, 0, 0"
     };
     keys = if keyed_row(x.b.types[tp]!.parts[0]!) { keys_of(x, tp) } else { "0, 0" };
+    // `@FR-H-Handle`: 2 for the `File` record, 1 for a type that can hold one.
     file = if x.b.types[tp]!.name == "File" { 2 } else if holds_file(x.b.types, tp, []) { 1 } else { 0 };
     owns = if r.owns_heap { 1 } else { 0 };
     linked = if r.linked { 1 } else { 0 };
@@ -272,6 +273,10 @@ pub fn typedefs(x: Cx, names: text) -> text {
     quoted = [for v in vals { c_string(v) }].join(", ");
     out += "static const char *const loft_enum{e#index}[] = {{ \"\", {quoted} }};\n";
   }
+  // In the order of the lines, not of the type numbers: a type's number follows the order the
+  // build met it in, and a file built alone meets its types in another order than the whole
+  // program (@PLN249's gate).
+  dflts: vector<text> = [];
   for d in x.tables.defaults {
     if !d {
       continue;
@@ -279,10 +284,16 @@ pub fn typedefs(x: Cx, names: text) -> text {
     bytes = types::default_image(x.b.types, d#index);
     count = if len(bytes) > 0 { len(bytes) } else { 1 };
     list = if len(bytes) == 0 { "0" } else { [for v in bytes { "{v as integer}" }].join(", ") };
-    out += "static const uint8_t loft_dflt_{type_ident(x, d#index)}[{count}] = {{ {list} }};\n";
+    dflts += ["static const uint8_t loft_dflt_{type_ident(x, d#index)}[{count}] = {{ {list} }};"];
   }
   if x.tables.default_none {
-    out += "static const uint8_t loft_dflt65535[1] = {{ 0 }};\n";
+    // (The name `default_name` gives it — `loft_dflt_<ident>` of `u16::MAX`, as Rust's
+    // `default_image` names every type.)
+    dflts += ["static const uint8_t loft_dflt_{type_ident(x, 65535)}[1] = {{ 0 }};"];
+  }
+  dflts.sort();
+  for dl in dflts {
+    out += "{dl}\n";
   }
   // `@FR-R-Apart` instance 2: each record of fixed-length float vectors as its value.
   out += cgen_apart::value_typedefs(x);
@@ -290,6 +301,7 @@ pub fn typedefs(x: Cx, names: text) -> text {
   // The tuple structs, in the order the unit first named them; a member that is a tuple is
   // numbered by its holder's typedef if nothing named it before.
   done = 0;
+  #ends "done advances once per round; tuple_id adds a shape to x.tuples only when it is not there yet, and shapes nest finitely"
   while done < len(x.tuples) {
     shape = x.tuples[done]!;
     fields: vector<text> = [];
@@ -331,7 +343,7 @@ pub fn typedefs(x: Cx, names: text) -> text {
   out + cgen_show::show_code(x) + deliver_code(x) + cgen_eq::eq_code(x) + cgen_ser::ser_code(x) + cgen_unicode::unicode_code(x) + const_code(x)
 }
 
-// ── `deliver(tag, value)` (`deliver.rs`): one `loft_dlv{tp}` walker per type the value reaches;
+// ── `deliver(tag, value)`: one `loft_dlv{tp}` walker per type the value reaches;
 // a store-internal kind answers its refusal when it is reached, as the descriptor walk does ──
 
 // `LayoutField::is_data`: the enum discriminant, an absent field and a `#` synthetic are not.
@@ -344,10 +356,10 @@ pub fn deliver_type(x: Cx, tp: integer) -> text {
   if tp >= 0 && tp < len(x.b.types) && !x.delivers[tp]! {
     x.delivers[tp] = true;
     match x.b.types[tp]!.parts[0] {
-      PtStruct { fields } => for f in fields { if deliver_is_data(f) { deliver_type(x, f.content); } },
-      PtEnumValue { value: _, fields } => for f in fields { if deliver_is_data(f) { deliver_type(x, f.content); } },
-      PtVector { content } => { deliver_type(x, content); },
-      PtArray { content } => { deliver_type(x, content); },
+      PtStruct { fields } => for f in fields { if deliver_is_data(f) { _ = deliver_type(x, f.content); } },
+      PtEnumValue { value: _, fields } => for f in fields { if deliver_is_data(f) { _ = deliver_type(x, f.content); } },
+      PtVector { content } => { _ = deliver_type(x, content); },
+      PtArray { content } => { _ = deliver_type(x, content); },
       _ => {},
     }
   }

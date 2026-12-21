@@ -59,7 +59,7 @@
 //!
 //! A function this fragment cannot carry has no entry, so the runner runs its loft body: slower,
 //! never wrong.  The fragment says which and why in its header.
-use super::{RUNTIME_END, c_name, emit_unit_for, tidy};
+use super::{RUNTIME_END, UnitShape, c_name, emit_unit_shaped, tidy};
 use crate::data::{Data, Type};
 use crate::database::Stores;
 use crate::native_gate::BridgeAttrKind;
@@ -177,7 +177,11 @@ pub fn emit_bodies(
         return Ok(out);
     }
     let roots: Vec<u32> = carried.iter().map(|(d, _, _)| *d).collect();
-    let unit = emit_unit_for(data, stores, &roots, false)?;
+    let shape = UnitShape {
+        fragment: true,
+        ..UnitShape::default()
+    };
+    let unit = emit_unit_shaped(data, stores, &roots, &shape)?;
     let at = unit.find(RUNTIME_END).map_or(0, |a| a + RUNTIME_END.len());
     let mut written = unit[at..].to_string();
     // The unit's table binding is a program's start-up; the shim binds its own.

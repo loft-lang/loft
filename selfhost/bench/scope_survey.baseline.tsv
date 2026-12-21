@@ -161,8 +161,7 @@ scope	unscoped	loft-suite/rules/calls/F-Package/f_package_core_lib.loft
 scope	differ	loft-suite/rules/calls/F-Package/f_package_relay_lib.loft
 scope	unscoped	loft-suite/rules/calls/F-ParamGrow/1251-a-heap-parameter-is-shared-not-copied.loft
 scope	unscoped	loft-suite/rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-the-frame-releases-it.loft
-scope	unscoped	loft-suite/rules/calls/F-ParamRebind/a-rebind-built-apart-leaves-the-callers-store.loft
-scope	unscoped	loft-suite/rules/calls/F-ParamRebind/a-whole-write-through-a-link-to-a-plain-parameter-rebinds-the-callees-name-only.loft
+scope	unscoped	loft-suite/rules/binding/B-Copy/a-rebind-built-apart-leaves-the-callers-store.loft
 scope	unscoped	loft-suite/rules/calls/F-ParamRef/a-slot-parameter-writes-the-field-it-is-handed.loft
 scope	unscoped	loft-suite/rules/calls/F-ParamRef/a-whole-value-write-through-a-ref-parameter-replaces-the-callers.loft
 scope	unscoped	loft-suite/rules/calls/F-ParamScalar/a-compound-write-to-a-tuple-parameters-member-is-the-callees-copy.loft
@@ -3957,13 +3956,9 @@ scope-functions	agree	loft-suite/rules/calls/F-ParamHeap/a-heap-argument-shares-
 scope-functions	agree	loft-suite/rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-the-frame-releases-it.loft::vector<In>
 scope-functions	agree	loft-suite/rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-the-frame-releases-it.loft::vector<Tok>
 scope-functions	agree	loft-suite/rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-the-frame-releases-it.loft::vector<Tok?>
-scope-functions	agree	loft-suite/rules/calls/F-ParamRebind/a-rebind-built-apart-leaves-the-callers-store.loft::Blk
-scope-functions	agree	loft-suite/rules/calls/F-ParamRebind/a-rebind-built-apart-leaves-the-callers-store.loft::Box
-scope-functions	agree	loft-suite/rules/calls/F-ParamRebind/a-rebind-built-apart-leaves-the-callers-store.loft::vector<Blk>
-scope-functions	agree	loft-suite/rules/calls/F-ParamRebind/a-whole-write-through-a-link-to-a-plain-parameter-rebinds-the-callees-name-only.loft::N
-scope-functions	agree	loft-suite/rules/calls/F-ParamRebind/a-whole-write-through-a-link-to-a-plain-parameter-rebinds-the-callees-name-only.loft::S2N
-scope-functions	agree	loft-suite/rules/calls/F-ParamRebind/a-whole-write-through-a-link-to-a-plain-parameter-rebinds-the-callees-name-only.loft::n_test_a_null_argument
-scope-functions	agree	loft-suite/rules/calls/F-ParamRebind/a-whole-write-through-a-link-to-a-plain-parameter-rebinds-the-callees-name-only.loft::n_test_written_twice
+scope-functions	agree	loft-suite/rules/binding/B-Copy/a-rebind-built-apart-leaves-the-callers-store.loft::Blk
+scope-functions	agree	loft-suite/rules/binding/B-Copy/a-rebind-built-apart-leaves-the-callers-store.loft::Box
+scope-functions	agree	loft-suite/rules/binding/B-Copy/a-rebind-built-apart-leaves-the-callers-store.loft::vector<Blk>
 scope-functions	agree	loft-suite/rules/calls/F-ParamRef/a-slot-parameter-writes-the-field-it-is-handed.loft::Tree
 scope-functions	agree	loft-suite/rules/calls/F-ParamRef/a-slot-parameter-writes-the-field-it-is-handed.loft::n_clear
 scope-functions	agree	loft-suite/rules/calls/F-ParamRef/a-slot-parameter-writes-the-field-it-is-handed.loft::n_forward

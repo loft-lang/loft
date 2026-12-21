@@ -44,6 +44,11 @@ step's reason and seconds, and reports what needs a release build or a runner as
 dispatch it needs (`--dispatch` sends them once the branch is pushed).  `--dry-run` shows
 the plan.  A join runs no test binaries unless `--tests`: the gate runs them on the sha.
 
+The survey needs the whole history: in a shallow clone (`.git/shallow` exists) the branch-off
+points are lost and it fails on the root commit.  `git fetch --unshallow origin` first.  A squash
+whose body is prose rather than a `* <subject>` list hides what it carried, so its commits read
+as `NEW`/`PARTIAL`: survey against a base that merged those branches, or match subjects by hand.
+
 A SRC is a ref or `name=<sha>`; with none, every `origin/*` branch that moved in the last two
 days and has commits this tree lacks.  The survey classes each commit by the ladder below, in
 this order: `DERIVED` (it touches only derived artefacts), `DUP` (an earlier source carries its

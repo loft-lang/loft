@@ -1,0 +1,327 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The gpu library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `gpu_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No GPU is
+// opened: every device is on `gpu_record`, the backend that draws nothing and writes down each
+// call it receives.  Most calls answer nothing, so a cell's answer is what the backend received
+// (`nothing` when the call never arrived) and, after ` ; `, what `dev.refusals()` gained.
+use gpu;
+use gpu_record;
+
+// Two inputs per vertex, a block of a matrix and a vector, one texture.
+fn view() -> gpu::Program {
+  gpu::Program {
+    vertex: [gpu::F3, gpu::F2],
+    instance: [],
+    block: [gpu::MAT4, gpu::F4],
+    textures: 1,
+    sources: [gpu::source("record", "v", "f")],
+  }
+}
+
+// One input per vertex and two per copy; a block of one pair; no texture.
+fn copies() -> gpu::Program {
+  gpu::Program {
+    vertex: [gpu::F3],
+    instance: [gpu::F4, gpu::F2],
+    block: [gpu::F2],
+    textures: 0,
+    sources: [gpu::source("record", "v", "f")],
+  }
+}
+
+// One input per vertex, no texture, and the block given.
+fn plain(block: vector<integer>, source: gpu::Source) -> gpu::Program {
+  gpu::Program { vertex: [gpu::F3], instance: [], block: block, textures: 0, sources: [source] }
+}
+
+fn made(there: boolean) -> text {
+  if there { "made" } else { "null" }
+}
+
+// What the backend received after `mark`, its lines joined by " / ".
+fn since(mark: text) -> text {
+  rest = gpu_record::log()[mark.size()..];
+  out = "";
+  for l in rest.split('\n') {
+    if len(l.trim()) > 0 {
+      if len(out) > 0 { out += " / "; }
+      out += l.trim();
+    }
+  }
+  if len(out) == 0 { "nothing" } else { out }
+}
+
+// What the backend received after `mark`, and the newest refusal when `dev` lists more than `had`.
+fn seen(dev: const gpu::Device, mark: text, had: integer) -> text {
+  r = dev.refusals();
+  "{since(mark)} ; {if len(r) > had { r[-1] } else { "no refusal" }}"
+}
+
+// The floats of a block that are not zero, each with its place.
+fn held(u: const gpu::Block) -> text {
+  out = "";
+  for f in u.floats() {
+    if f != 0.0f {
+      if len(out) > 0 { out += " "; }
+      out += "{f#index}={f}";
+    }
+  }
+  if len(out) == 0 { "all zero" } else { out }
+}
+
+// A device opened, sized and closed, and what is asked of it after.
+fn opening() {
+  gpu_record::reset();
+  dev = gpu::open(gpu_record::table(), 64, 48, "cells")!;
+  println("ctl_open|{dev.width()} {dev.height()} {dev.backend()} {dev.poll()}");
+  println("open_no_table|{made(gpu::open(0, 64, 48, "none") != null)}");
+  mesh = dev.buffer([0.0f, 0.0f, 0.0f]);
+  zero = gpu::open(gpu_record::table(), 0, 0, "zero")!;
+  println("open_size_zero|{zero.width()} {zero.height()} {zero.poll()}");
+  mark = gpu_record::log();
+  mesh.update([1.0f, 2.0f]);
+  println("ctl_update|{since(mark)} ; {mesh.floats()}");
+  dev.close();
+  println("ctl_close|{dev.poll()} {gpu_record::live()}");
+  println("width_after_close|{dev.width()} {dev.height()}");
+  mark = gpu_record::log();
+  dev.begin_window(gpu::CLEAR, 0xFF102030);
+  println("begin_window_after_close|{seen(dev, mark, 0)}");
+  dev.end();
+  late = dev.buffer([0.0f, 0.0f, 0.0f]);
+  println("buffer_after_close|{late.floats()} {gpu_record::live()}");
+  mark = gpu_record::log();
+  mesh.update([1.0f, 2.0f, 3.0f, 4.0f, 5.0f]);
+  println("update_after_close|{since(mark)} ; {mesh.floats()}");
+}
+
+// Textures and targets: their sizes and the pixels handed to them.
+fn images() {
+  gpu_record::reset();
+  dev = gpu::open(gpu_record::table(), 64, 48, "cells")!;
+  mark = gpu_record::log();
+  t = dev.texture(8, 4);
+  println("ctl_texture|{t.width()} {t.height()} ; {since(mark)}");
+  mark = gpu_record::log();
+  none = dev.texture(0, 0);
+  println("texture_size_zero|{none.width()} {none.height()} ; {since(mark)}");
+  mark = gpu_record::log();
+  deep = dev.depth_texture(-8, 4);
+  println("depth_texture_size_negative|{deep.width()} {deep.height()} ; {since(mark)}");
+  px: vector<u32> = [for i in 0..32 { (0xFF000000 + i) as u32 }];
+  one: vector<u32> = [0xFF112233 as u32];
+  mark = gpu_record::log();
+  whole = dev.texture_from(px, 8, 4);
+  println("ctl_texture_from|{whole.width()} {whole.height()} ; {since(mark)}");
+  mark = gpu_record::log();
+  few = dev.texture_from(one, 8, 8);
+  println("texture_from_too_few_pixels|{few.width()} {few.height()} ; {since(mark)}");
+  mark = gpu_record::log();
+  t.put(0, 0, px, 8, 4);
+  println("ctl_put|{seen(dev, mark, 0)}");
+  mark = gpu_record::log();
+  t.put(0, 0, one, 2, 2);
+  println("put_too_few_pixels|{seen(dev, mark, 0)}");
+  mark = gpu_record::log();
+  t.put_rgb565(0, 0, [63488 as i32, 2016 as i32], 2, 1);
+  println("ctl_put_rgb565|{seen(dev, mark, 0)}");
+  mark = gpu_record::log();
+  t.put_rgb565(0, 0, [0xFF0000 as i32, 0x00FF00 as i32], 2, 1);
+  println("put_rgb565_given_rgb888|{seen(dev, mark, 0)}");
+  colour = dev.texture(8, 8);
+  depth = dev.depth_texture(8, 8);
+  mark = gpu_record::log();
+  both = dev.target(colour, depth);
+  println("ctl_target|{both.width()} {both.height()} {both.kind()} ; {since(mark)}");
+  mark = gpu_record::log();
+  turned = dev.target(depth, colour);
+  println("target_colour_depth_swapped|{turned.kind()} ; {since(mark)}");
+}
+
+// What a pipeline is built from.
+fn shaders() {
+  gpu_record::reset();
+  dev = gpu::open(gpu_record::table(), 64, 48, "cells")!;
+  println("ctl_blend|{gpu::blend(gpu::SRC_ALPHA, gpu::ONE_MINUS_SRC_ALPHA)}");
+  println("blend_factors_swapped|{gpu::blend(gpu::ONE_MINUS_SRC_ALPHA, gpu::SRC_ALPHA)}");
+  record = gpu::source("record", "vertex text", "fragment text");
+  mark = gpu_record::log();
+  println("ctl_pipeline|{made(dev.pipeline(plain([gpu::F2], record), gpu::State {}) != null)} ; {since(mark)}");
+  mark = gpu_record::log();
+  println("pipeline_block_f3|{made(dev.pipeline(plain([gpu::F3], record), gpu::State {}) != null)} ; {since(mark)}");
+  mark = gpu_record::log();
+  turned = gpu::source("record", "fragment text", "vertex text");
+  println("source_vertex_fragment_swapped|{made(dev.pipeline(plain([gpu::F2], turned), gpu::State {}) != null)} ; {since(mark)}");
+  mark = gpu_record::log();
+  factor = gpu::State { blend: gpu::SRC_ALPHA };
+  println("pipeline_blend_given_a_factor|{made(dev.pipeline(plain([gpu::F2], record), factor) != null)} ; {since(mark)}");
+}
+
+// A uniform block: its fields by position and by kind, and whose block it is.
+fn blocks() {
+  gpu_record::reset();
+  dev = gpu::open(gpu_record::table(), 64, 48, "cells")!;
+  record = gpu::source("record", "v", "f");
+  pipe = dev.pipeline(plain([gpu::f4s(2), gpu::f4s(2), gpu::F2, gpu::F4], record), gpu::State {})!;
+  other = dev.pipeline(plain([gpu::MAT4, gpu::F4, gpu::F4], record), gpu::State {})!;
+  dev.begin_window(gpu::CLEAR, 0xFF102030);
+  dev.bind(pipe);
+  u = pipe.block();
+  u.f2(2, 32.0, 16.0);
+  mark = gpu_record::log();
+  dev.uniforms(u);
+  println("ctl_f2|{held(u)} ; {seen(dev, mark, 0)}");
+  u = pipe.block();
+  u.f2(3, 32.0, 16.0);
+  mark = gpu_record::log();
+  dev.uniforms(u);
+  println("f2_on_an_f4_field|{held(u)} ; {seen(dev, mark, 0)}");
+  u = pipe.block();
+  u.f4(4, 1.0, 2.0, 3.0, 4.0);
+  mark = gpu_record::log();
+  dev.uniforms(u);
+  println("f4_field_past_the_end|{held(u)} ; {seen(dev, mark, 1)}");
+  u = pipe.block();
+  u.f4_at(1, 0, 1.0, 2.0, 3.0, 4.0);
+  mark = gpu_record::log();
+  dev.uniforms(u);
+  println("ctl_f4_at|{held(u)} ; {seen(dev, mark, 2)}");
+  u = pipe.block();
+  u.f4_at(0, 1, 1.0, 2.0, 3.0, 4.0);
+  mark = gpu_record::log();
+  dev.uniforms(u);
+  println("f4_at_field_index_swapped|{held(u)} ; {seen(dev, mark, 2)}");
+  theirs = other.block();
+  theirs.f4(2, 9.0, 8.0, 7.0, 6.0);
+  mark = gpu_record::log();
+  dev.uniforms(theirs);
+  println("uniforms_block_of_another_pipeline_same_size|{held(theirs)} ; {seen(dev, mark, 2)}");
+  dev.end();
+}
+
+// A pass: the calls in and out of their order, and the numbers a draw is given.
+fn passes() {
+  gpu_record::reset();
+  dev = gpu::open(gpu_record::table(), 64, 48, "cells")!;
+  mesh = dev.buffer([for _ in 0..15 { 0.0f }]);
+  atlas = dev.texture(8, 8);
+  pipe = dev.pipeline(view(), gpu::State {})!;
+  into_colour = dev.pipeline(view(), gpu::State { into: gpu::INTO_COLOUR })!;
+  per_copy = dev.pipeline(copies(), gpu::State {})!;
+  values = dev.buffer([for _ in 0..12 { 0.0f }]);
+  u = pipe.block();
+  mark = gpu_record::log();
+  dev.begin_window(gpu::CLEAR, 0xFF102030);
+  dev.bind(pipe);
+  dev.uniforms(u);
+  dev.sample(0, atlas);
+  dev.vertices(mesh);
+  dev.draw(0, 3);
+  dev.end();
+  dev.present();
+  println("ctl_frame|{seen(dev, mark, 0)}");
+  mark = gpu_record::log();
+  dev.draw(0, 3);
+  println("draw_outside_a_pass|{seen(dev, mark, 0)}");
+  mark = gpu_record::log();
+  dev.begin_window(0xFF102030, gpu::CLEAR);
+  println("begin_window_load_colour_swapped|{seen(dev, mark, 1)}");
+  mark = gpu_record::log();
+  dev.begin_window(gpu::KEEP, 0);
+  println("begin_twice|{seen(dev, mark, 1)}");
+  mark = gpu_record::log();
+  dev.present();
+  println("present_inside_a_pass|{seen(dev, mark, 2)}");
+  mark = gpu_record::log();
+  dev.bind(into_colour);
+  println("bind_pipeline_of_another_target|{seen(dev, mark, 3)}");
+  dev.bind(pipe);
+  dev.uniforms(u);
+  dev.sample(0, atlas);
+  mark = gpu_record::log();
+  dev.draw(0, 3);
+  println("draw_without_vertices|{seen(dev, mark, 4)}");
+  dev.vertices(mesh);
+  mark = gpu_record::log();
+  dev.draw(3, 0);
+  println("draw_first_count_swapped|{seen(dev, mark, 5)}");
+  mark = gpu_record::log();
+  dev.viewport(0, 0, -32, -16);
+  println("viewport_size_negative|{seen(dev, mark, 5)}");
+  mark = gpu_record::log();
+  dev.scissor(0, 0, -10, -5);
+  println("scissor_size_negative|{seen(dev, mark, 5)}");
+  dev.end();
+  dev.begin_window(gpu::KEEP, 0);
+  dev.bind(per_copy);
+  dev.uniforms(per_copy.block());
+  dev.vertices(mesh);
+  dev.instances(values, 0);
+  mark = gpu_record::log();
+  dev.draw_copies(3, 2);
+  println("ctl_draw_copies|{seen(dev, mark, 5)}");
+  mark = gpu_record::log();
+  dev.draw_copies(2, 3);
+  println("draw_copies_count_copies_swapped|{seen(dev, mark, 5)}");
+  mark = gpu_record::log();
+  dev.draw_copies(3, 0);
+  println("draw_copies_no_copies|{seen(dev, mark, 5)}");
+  dev.end();
+}
+
+// How many refusals a device lists.
+fn refused() {
+  gpu_record::reset();
+  dev = gpu::open(gpu_record::table(), 64, 48, "cells")!;
+  for _ in 0..3 { dev.end(); }
+  println("ctl_refusals|{len(dev.refusals())}");
+  for _ in 0..70 { dev.end(); }
+  println("refusals_past_64|{len(dev.refusals())}");
+}
+
+// Two devices, and the objects of one handed to the other.
+fn two_devices() {
+  gpu_record::reset();
+  a = gpu::open(gpu_record::table(), 64, 48, "a")!;
+  b = gpu::open(gpu_record::table(), 32, 24, "b")!;
+  record = gpu::source("record", "v", "f");
+  mesh = a.buffer([for _ in 0..9 { 0.0f }]);
+  pipe = a.pipeline(plain([], record), gpu::State {})!;
+  own_mesh = b.buffer([for _ in 0..9 { 0.0f }]);
+  own_pipe = b.pipeline(plain([], record), gpu::State {})!;
+  mark = gpu_record::log();
+  b.begin_window(gpu::KEEP, 0);
+  b.bind(own_pipe);
+  b.vertices(own_mesh);
+  b.draw(0, 3);
+  b.end();
+  println("ctl_two_devices|{seen(b, mark, 0)}");
+  mark = gpu_record::log();
+  b.begin_window(gpu::KEEP, 0);
+  b.bind(pipe);
+  b.vertices(mesh);
+  b.draw(0, 3);
+  b.end();
+  println("draw_with_objects_of_another_device|{seen(b, mark, 0)}");
+  a.close();
+  mark = gpu_record::log();
+  b.begin_window(gpu::KEEP, 0);
+  b.bind(pipe);
+  b.vertices(mesh);
+  b.draw(0, 3);
+  b.end();
+  println("draw_with_objects_of_a_closed_device|{seen(b, mark, 0)}");
+}
+
+fn main() {
+  opening();
+  images();
+  shaders();
+  blocks();
+  passes();
+  refused();
+  two_devices();
+}

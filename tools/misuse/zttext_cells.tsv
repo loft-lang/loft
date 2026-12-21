@@ -1,0 +1,26 @@
+cell	function	rung	answer	report	why
+ctl_insert	insert_text	ok	hello, world	-	the right call
+insert_past_end	insert_text	5	hello world!	-	an offset past the end is taken as the end
+insert_negative	insert_text	5	!ld!hello world	-	`insert_text(d, -3, "!", 0)`: a document that holds text nobody wrote
+insert_result_dropped	insert_text	5	hello world	-	an edit answers a new document: called as a statement it changes nothing, and the compiler says nothing; documented
+ctl_delete	delete_range	ok	world	-	the right call
+delete_range_reversed	delete_range	5	hello world	-	a reversed range deletes nothing, as an empty range does
+delete_past_end	delete_range	5	hello 	-	an end past the document is taken as its end
+ctl_range	materialise_range	ok	hello	-	the right call
+range_reversed	materialise_range	5	[]	-	a reversed range answers "", as an empty range does
+range_past_end	materialise_range	5	[world]	-	an end past the document is taken as its end
+ctl_set_style	set_style	ok	[7,7,0,0,0,0,0,0,0,0,0]	-	the right call
+set_style_reversed	set_style	5	[0,0,0,0,0,0,0,0,0,0,0]	-	a reversed range styles nothing, as an empty range does
+ctl_word_at	word_at	ok	6 11	-	the right call
+word_at_past_end	word_at	5	6 11	-	an offset past the end answers the last word
+ctl_layout	flow_layout	ok	2 2	-	the right call: two lines of one word
+ctl_box_at	box_at	ok	0	-	the right call
+box_at_outside	box_at	4	-1	-	-1 is no box
+box_at_x_y_swapped	box_at	5	-1 1	-	x and y the wrong way round answer another box, or none
+ctl_sel	sel	ok	2	-	the right call
+sel_reversed	sel	5	0	-	a reversed range selects nothing, as an empty range does
+layout_width_zero	flow_layout	5	2	-	a column of no width is laid out as the narrowest one
+layout_width_negative	flow_layout	5	2	-	a column of negative width is laid out as the narrowest one
+ctl_paginate	paginate	ok	2	-	the right call
+paginate_height_zero	paginate	5	2	-	a page of no height answers a page a line
+paginate_height_negative	paginate	5	2	-	a page of negative height answers a page a line

@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN250 probe h6 (`@FR-F-Order`), its twin: the same items declared above `f`.  Prints `7`.
+fn mk() -> vector<integer> { [1, 2] }
+fn mk_i() -> integer { 7 }
+fn mk_t() -> text { "ab" }
+fn mk_s() -> S? { S { v: 5 } }
+fn mk_h() -> hash<S[v]> { [S { v: 3 }] }
+struct S { v: integer }
+fn f() -> integer {
+  ds = [];
+  ds += [mk_i()];
+  ds[0]!
+}
+fn main() { println("{f()}"); }

@@ -5,10 +5,10 @@
 //! that store over.
 //!
 //! `fn mk(p: const P) -> fn() -> integer { fn() -> integer { p.x } }` shares the caller's
-//! record (`(L-CapHeap)`): the closure record's slot for `p` only borrows it, so its cascade
+//! record (`@FR-L-CapHeap`): the closure record's slot for `p` only borrows it, so its cascade
 //! never releases it.  Where the closure outlives the argument's owner — kept in a local of an
 //! outer scope (`if i == 1 { f = g; }` in a loop), or returned — the owner's release freed the
-//! store the closure still read, or (a loop record reused in place, `(R-LoopRecord)`) the next
+//! store the closure still read, or (a loop record reused in place, `@FR-R-LoopRecord`) the next
 //! pass wrote over it (loft#2747).
 //!
 //! So at each release of an owner `O` handed to such a factory, and at the end of each pass of
@@ -1117,12 +1117,18 @@ fn store_owner(vars: &crate::variables::Function, v: u16) -> u16 {
     }
 }
 
-/// The parameters of `f` its answered closure captures with an owner slot (`p` beside
-/// `p__own` in the closure record its callee-frame note names): what a call's answer holds of
-/// its arguments, for the store records.
-pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
-    if f as usize >= data.definitions.len() {
-        return Vec::new();
+/// The closure records `f`'s answer holds a frame of (`Deps::callee_frame1`): the record type
+/// of each local a callee-frame note of its returned function type names.  A factory placed
+/// from its header (@PLN249) answers as its body did.
+pub(crate) fn frame_records(data: &Data, f: u32) -> Vec<u32> {
+    if let Some(fact) = crate::scopes::placed_fact(data, f, crate::scopes::FACT_FRAME_RECORDS) {
+        return fact
+            .map(|t| {
+                t.split(' ')
+                    .filter_map(|r| r.strip_prefix('#')?.parse().ok())
+                    .collect()
+            })
+            .unwrap_or_default();
     }
     let def = data.def(f);
     if !def.is_loft_defined() || matches!(def.code.unspan(), Value::Null) {
@@ -1139,9 +1145,24 @@ pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
         if w >= def.variables.count() {
             continue;
         }
-        let Type::Reference(record, _) = def.variables.tp(w).base() else {
-            continue;
-        };
+        if let Type::Reference(record, _) = def.variables.tp(w).base() {
+            out.push(*record);
+        }
+    }
+    out
+}
+
+/// The parameters of `f` its answered closure captures with an owner slot (`p` beside
+/// `p__own` in the closure record its callee-frame note names): what a call's answer holds of
+/// its arguments, for the store records.
+pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
+    if f as usize >= data.definitions.len() {
+        return Vec::new();
+    }
+    let def = data.def(f);
+    let mut out = Vec::new();
+    for record in frame_records(data, f) {
+        let record = &record;
         for (param, a) in def.attributes().iter().enumerate() {
             if !a.hidden
                 && data.attr(*record, &a.name) != usize::MAX
@@ -1162,24 +1183,8 @@ fn factory_captures(data: &Data, database: &crate::database::Stores, f: u32) -> 
         return Vec::new();
     }
     let def = data.def(f);
-    if !def.is_loft_defined() || matches!(def.code.unspan(), Value::Null) {
-        return Vec::new();
-    }
-    let Type::Function(_, _, deps, _) = def.returned().base() else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
-    for e in deps.entries() {
-        let DepEntry::CalleeFrame(w) = e else {
-            continue;
-        };
-        if w >= def.variables.count() {
-            continue;
-        }
-        let Type::Reference(record, _) = def.variables.tp(w).base() else {
-            continue;
-        };
-        let record = *record;
+    for record in frame_records(data, f) {
         let Some(lambda) =
             (0..data.definitions()).find(|&l| data.def(l).closure_record() == record)
         else {

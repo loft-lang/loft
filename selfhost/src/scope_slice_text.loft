@@ -2,18 +2,19 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/slice_text.rs` transcribed: `@FR-R-SliceArg`'s range clause,
+// @PLN91 — `@FR-R-SliceArg`'s range clause,
 // `text_from_bytes(v[lo..hi])` is the slice's bound statements and
 // `text_from_byte_range(v, lo, hi)`, so neither backend builds the slice.  The slice block's
 // test (`admit`, `split`, `outside_mentions`) is shared with `@FR-R-SliceInto`
 // (`scope_slice_into`).  Run by `check` on the settled body, after `vec_copy`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
 use binds;
 use ir_pass_tree;
 
-// port: slice_text.rs struct BlockOps — the operators a slice value's block is made of.
+// The operators a slice value's block is made of.
 pub struct BlockOps {
   slice: vector<integer>,
   keep: vector<integer>,
@@ -21,7 +22,6 @@ pub struct BlockOps {
   get_field: integer
 }
 
-// port: slice_text.rs fn BlockOps::new
 pub fn block_ops(b: ir::Bundle) -> BlockOps {
   BlockOps {
     slice: [scope_fn::def_nr(b, "OpSliceView"), scope_fn::def_nr(b, "OpSliceVector")],
@@ -39,7 +39,7 @@ struct Ops {
   block: BlockOps
 }
 
-// port: slice_text.rs struct Site — one admitted site: the temporary `T`, its store `W`.
+// One admitted site: the temporary `T`, its store `W`.
 pub struct Site {
   tmp: integer,
   store: integer
@@ -51,7 +51,8 @@ pub struct Admit {
   site: Site
 }
 
-// port: slice_text.rs fn rewrite — every admitted `text_from_bytes(<slice block>)` of `d`.
+// Every admitted `text_from_bytes(<slice block>)` of `d`.
+// Both backends run the rewritten IR (`@FR-R-Phase`).
 pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
   if (env_variable("LOFT_NO_SLICE_TEXT") ?? "0") != "0" || !binds::is_loft_defined(d) {
     return code;
@@ -135,7 +136,7 @@ fn site_in(sites: vector<Site>, tmp: integer) -> boolean {
   false
 }
 
-// port: slice_text.rs fn first_assignments — the variables an assignment host DECLARES.
+// The variables an assignment host DECLARES.
 fn first_assignments(n: ir::Node, o: Ops, set_before: vector<integer>, declares: vector<integer>) {
   match n {
     NdSpan { inner } => {
@@ -157,7 +158,7 @@ fn first_assignments(n: ir::Node, o: Ops, set_before: vector<integer>, declares:
   }
 }
 
-// port: slice_text.rs fn declare_before — a rewritten assignment that was its variable's
+// A rewritten assignment that was its variable's
 // declaration is declared `x = ""` in front of its statement block.
 fn declare_before(n: ir::Node, declares: vector<integer>, o: Ops) -> ir::Node {
   if len(declares) == 0 {
@@ -217,7 +218,7 @@ fn declared_target(op: ir::Node, declares: vector<integer>, o: Ops) -> integer {
   }
 }
 
-// port: slice_text.rs fn host — the assignment `x = text_from_bytes(<slice>)`, or the append
+// The assignment `x = text_from_bytes(<slice>)`, or the append
 // `OpAppendText(w, text_from_bytes(<slice>))` into a plain variable: the slice block.
 fn host(n: ir::Node, o: Ops) -> ir::Block? {
   match n {
@@ -231,7 +232,7 @@ fn host(n: ir::Node, o: Ops) -> ir::Block? {
   }
 }
 
-// port: slice_text.rs fn rebuilt — the host with its call replaced by `range`.
+// The host with its call replaced by `range`.
 fn rebuilt(n: ir::Node, range: ir::Node, o: Ops) -> ir::Node {
   match n {
     NdSet { var } => ir::NdSet { var: var, inner: range },
@@ -240,7 +241,7 @@ fn rebuilt(n: ir::Node, range: ir::Node, o: Ops) -> ir::Node {
   }
 }
 
-// port: slice_text.rs fn slice_call
+// The slice block of `text_from_bytes(<block>)`, when `v` is that call.
 fn slice_call(v: ir::Node, o: Ops) -> ir::Block? {
   match scope_fn::unspan(v) {
     NdCall { def_nr, args } => if def_nr == o.from_bytes && len(args) == 1 { slice_block(args[0]!) } else { null },
@@ -248,7 +249,7 @@ fn slice_call(v: ir::Node, o: Ops) -> ir::Block? {
   }
 }
 
-// port: slice_text.rs fn slice_block — the block a slice value is lowered to.
+// The block a slice value is lowered to.
 pub fn slice_block(v: ir::Node) -> ir::Block? {
   match scope_fn::unspan(v) {
     NdBlock { block } => block[0]!,
@@ -256,7 +257,7 @@ pub fn slice_block(v: ir::Node) -> ir::Block? {
   }
 }
 
-// port: slice_text.rs fn flat — the statements with every `Insert` opened, in order.
+// The statements with every `Insert` opened, in order.
 fn flat(ops: vector<ir::Node>, out: vector<ir::Node>) {
   for op in ops {
     match scope_fn::unspan(op) {
@@ -266,7 +267,7 @@ fn flat(ops: vector<ir::Node>, out: vector<ir::Node>) {
   }
 }
 
-// port: slice_text.rs fn names — a `Var` of `owned` anywhere in `v`.
+// A `Var` of `owned` anywhere in `v`.
 fn names(v: ir::Node, owned: vector<integer>) -> boolean {
   match v {
     NdVar { n: x } => if scope_fn::has(owned, x) { return true; },
@@ -300,7 +301,7 @@ fn refused(why: text) -> Admit {
   Admit { why: why, site: Site { tmp: -1, store: -1 } }
 }
 
-// port: slice_text.rs fn admit — is `bl` exactly a slice value?
+// Is `bl` exactly a slice value?
 pub fn admit(bl: ir::Block, f: ir::Function, o: BlockOps) -> Admit {
   k = len(bl.operators);
   if k == 0 {
@@ -359,7 +360,7 @@ pub fn admit(bl: ir::Block, f: ir::Function, o: BlockOps) -> Admit {
   Admit { why: "", site: Site { tmp: tmp, store: store } }
 }
 
-// port: slice_text.rs fn split — the bound statements and the slice's operands after its
+// The bound statements and the slice's operands after its
 // destination: the source, the bounds and the element type.
 pub struct Split {
   prelude: vector<ir::Node>,
@@ -399,7 +400,7 @@ pub fn split(bl: ir::Block, s: Site, o: BlockOps) -> Split {
   out
 }
 
-// port: slice_text.rs fn outside_mentions — outside its block, `W` is only declared null and
+// Outside its block, `W` is only declared null and
 // freed, and `T` never named; "" when so, else why not.
 pub fn outside_mentions(code: ir::Node, s: Site, o: BlockOps) -> text {
   c = [0, 0, 0, 0, 0, 0];

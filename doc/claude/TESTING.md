@@ -919,7 +919,16 @@ passes too, and leaves the list (`--write`).  Suite chapters run directly throug
 self-hosted CLI wrapper (`selfhost/bench/lil_loft.py`):
 `loft-suite run --loft selfhost/bench/lil_loft.py --mode both-c`.  The holdouts that predate
 the rule live in `selfhost/bench/loft_in_loft.fails.tsv`, enforced as a shrink-only ceiling by
-`tests/doc_hygiene.rs`.
+`tests/doc_hygiene.rs`.  The Rust ORACLE both halves are compared with is `target/release/loft`
+unless `--loft <binary>` names another: after a front-end change, pass the binary that has it
+(`--loft target/debug/loft`), or a new diagnostic or check reads as a self-host defect.
+
+**What the port cites is held against the Rust it answers for** (@PLN246):
+`scripts/port_citations.py check` (the same hygiene test runs it) reads one register per Rust
+file in `selfhost/citations/` — the port files that answer for it, the citations they do not
+carry with a reason, and the pinned count still to judge — or its line in `NONE.tsv`.  A new
+Rust file gets a register or a line; a pin only falls (`table` ranks them, `file <rust>` lists
+one).
 
 **The verdict cache** (`selfhost/bench/verdict_cache.py`) answers a program whose stages saw
 the same inputs before.  By default every record is keyed on the Rust binary, so a Rust rebuild
@@ -952,6 +961,17 @@ The following behaviours differ from what one might naively expect:
 | `empty = []` is a compile error (`Variable 'empty' has unknown type`) | Give it a type: `empty: vector<integer> = [];` |
 | `#index` in `for i in 10..14` is the loop variable (10–13), not a 0-based count | Use `#count` for 0-based counting |
 | An omitted integer struct field is `0`, not null | Assert `== 0`; `== null` is a `redundant-null-check` warning |
+
+### The order twin — the same answer in every declaration order
+
+`scripts/order_twin.py` runs each program of `tests/scripts` beside twins whose functions are
+declared in another order: reversed over every slot (`all`), and reversed inside each run of
+adjacent functions (`runs`).  It compares, by name, what `@FR-F-Order` says no order changes:
+the output and exit code on both backends, the diagnostics, and each function's final-walk
+state and ownership rows.  A difference is `refused`, `value`, `diagnostic` or `lowering`.
+`index/order_twin.tsv` is the ratchet: per kind the count may fall and may not rise, and no
+program gains a row.  `--write` records it; `--list FILE…` prints rows without the ratchet.
+@PLN251's probes run first as controls, and one that reads the wrong kind fails the run.
 
 ---
 

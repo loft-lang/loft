@@ -14,6 +14,16 @@
 #                       the rules live once, in DOC_QUALITY.md.
 #   S1  exact-dup     — two `pub fn`s with the SAME name AND the same param types
 #                       (legit overloads — same name, DIFFERENT types — are not dups)
+#   S4  swap          — a `pub fn` with two ADJACENT parameters of one primitive type after
+#                       its receiver: the call compiles with them the wrong way round
+#   S4f flag          — a `pub fn` with a `boolean` parameter after its first: a bare `true`
+#                       at the call site says nothing
+#
+# S4 is a census, not a list of defects: a signature it names is one a caller can get wrong
+# without a word from the compiler.  Each target's count is accepted into the baseline and
+# may only shrink; the cures are in API_SURFACE.md § Open work.  Two further counts are
+# printed and never gate: a receiver and the parameter after it of one type (`line.search(
+# pattern)` reads in order), and a nullable result.
 #
 # It also lists overload sets as info, so a human can eyeball them for the
 # asymmetric-overload check (Phase 2). This is the general instrument — it runs
@@ -175,9 +185,74 @@ def enumerate_api(path):
     return items
 
 
+# The types two of which, side by side, a caller can swap unnoticed (S4).
+SWAP_TYPES = {"integer", "float", "single", "text", "boolean", "character", "long", "i64"}
+
+
+def params(sig):
+    """The parameters of a signature as `(name, type)`, the type without its default, its
+    `const` / `&` and its `?`: `(self: text, limit: integer = 0)` ->
+    [('self', 'text'), ('limit', 'integer')].  Parentheses inside a type are balanced
+    (`f: fn(integer) -> integer`)."""
+    start = sig.find("(")
+    if start < 0:
+        return []
+    depth, end = 0, len(sig)
+    for i in range(start, len(sig)):
+        if sig[i] == "(":
+            depth += 1
+        elif sig[i] == ")":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+    out, cur, depth = [], "", 0
+    for ch in sig[start + 1:end] + ",":
+        if ch in "<([":
+            depth += 1
+        elif ch in ">)]":
+            depth -= 1
+        if ch == "," and depth == 0:
+            if ":" in cur:
+                name, tp = cur.split(":", 1)
+                tp = tp.split("=")[0].strip()
+                tp = re.sub(r'^(const\s+|&\s*)+', '', tp).rstrip("?").strip()
+                out.append((name.strip().lstrip("&").strip(), re.sub(r'\s+', '', tp)))
+            cur = ""
+        else:
+            cur += ch
+    return out
+
+
+def result_type(sig):
+    """The declared result of a signature, without the effect that may follow it
+    (`-> text?fs#read` -> `text?`); '' when it has none."""
+    m = re.search(r'\)\s*->\s*(.+)$', sig)
+    if not m:
+        return ""
+    return re.sub(r'\s*\w+#\w+\s*$', '', m.group(1)).strip()
+
+
+def census(items):
+    """The two counts that never gate: `pub fn`s whose receiver and next parameter share a
+    type S4 would name, and `pub fn`s with a nullable result."""
+    receiver = nullable = 0
+    for it in items:
+        if it["kind"] != "fn":
+            continue
+        ps = params(it["sig"])
+        if len(ps) > 1 and ps[0][0] == "self" and ps[0][1] == ps[1][1] and ps[0][1] in SWAP_TYPES:
+            receiver += 1
+        if result_type(it["sig"]).endswith("?"):
+            nullable += 1
+    return receiver, nullable
+
+
 BASELINE = ".api_lint_baseline"
 
-CHECK_LABEL = {"S3": "missing-doc", "S3q": "doc-quality", "S1": "exact-dup"}
+CHECK_LABEL = {"S3": "missing-doc", "S3q": "doc-quality", "S1": "exact-dup",
+               "S4": "swap", "S4f": "flag"}
+CHECKS = ("S3", "S3q", "S1", "S4", "S4f")
 
 
 def compute_findings(items):
@@ -211,6 +286,23 @@ def compute_findings(items):
             findings.append({"check": "S1", "key": f"S1\t{name}({','.join(types)})",
                              "where": "; ".join(f"{x['file']}:{x['line']}" for x in v),
                              "msg": f"{name}({', '.join(types)}) defined {len(v)}×"})
+    for it in fns:                                     # S4 swap, S4f flag
+        ps = params(it["sig"])
+        rest = ps[1:] if ps and ps[0][0] == "self" else ps
+        sig = f"{it['name']}({','.join(t for _, t in ps)})"
+        shown = ", ".join(f"{n}: {t}" for n, t in ps)
+        pairs = [(a[0], b[0]) for a, b in zip(rest, rest[1:])
+                 if a[1] == b[1] and a[1] in SWAP_TYPES]
+        if pairs:
+            names = "; ".join(f"`{a}`, `{b}`" for a, b in pairs)
+            findings.append({"check": "S4", "key": f"S4\t{it['file']}\t{sig}",
+                             "where": f"{it['file']}:{it['line']}",
+                             "msg": f"{it['name']}({shown}) — {names} swap unnoticed"})
+        flags = [n for n, t in rest[1:] if t == "boolean"]
+        if flags:
+            findings.append({"check": "S4f", "key": f"S4f\t{it['file']}\t{sig}",
+                             "where": f"{it['file']}:{it['line']}",
+                             "msg": f"{it['name']}({shown}) — a bare `{flags[0]}` at the call"})
     return findings
 
 
@@ -262,14 +354,17 @@ def main():
         return 0
 
     def tally(group):
-        return {c: sum(1 for f in group if f["check"] == c) for c in ("S3", "S3q", "S1")}
+        return {c: sum(1 for f in group if f["check"] == c) for c in CHECKS}
 
     if mode == "count":
         t, tb = tally(active), tally(findings)
-        for c in ("S3", "S3q", "S1"):
+        for c in CHECKS:
             base = tb[c] - t[c]
             extra = f"  ({base} baselined)" if base else ""
-            print(f"  {c} {CHECK_LABEL[c]:<12} {t[c]}{extra}")
+            print(f"  {c:<3} {CHECK_LABEL[c]:<12} {t[c]}{extra}")
+        receiver, nullable = census(items)
+        print(f"  [info] receiver and next parameter of one type: {receiver}; "
+              f"nullable result: {nullable}")
         print(f"== {len(active)} active [auto] finding(s); {len(baseline)} baselined ==")
         return 1 if active else 0
 
@@ -278,7 +373,7 @@ def main():
     print(f"== api_lint: {len(items)} public items ({fns} fn, {len(items)-fns} struct/enum) "
           f"across {len(files)} file(s) ==")
     shown = active if mode == "check" else findings
-    for c in ("S3", "S3q", "S1"):
+    for c in CHECKS:
         group = sorted((f for f in shown if f["check"] == c), key=lambda x: x["where"])
         print(f"\n[{c}] {CHECK_LABEL[c]}: {len(group)}")
         for f in group:

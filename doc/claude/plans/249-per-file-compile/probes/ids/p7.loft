@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — a function that discharges an element of a placed accessor's answer
+// (`h::def(st, d).attributes[0]!.typedef[0] ?? TyVoid`) answers a view of its first parameter,
+// placed or parsed: the accessor's return names `st`, and so does the caller's.
+// Prints `32 0`.
+use h;
+
+fn value_of(st: h::Store, d: integer) -> h::Ty {
+  h::def(st, d).attributes[0]!.typedef[0] ?? h::TyVoid
+}
+
+fn bits(t: h::Ty) -> integer {
+  match t {
+    TyInt { bits } => bits,
+    _ => 0
+  }
+}
+
+fn main() {
+  st = h::Store { b: h::Bundle { data: h::Data { definitions: [
+    h::Def { name: "a", attributes: [h::Attr { name: "x", typedef: [h::TyInt { bits: 32 }] }] },
+    h::Def { name: "b", attributes: [h::Attr { name: "y", typedef: [] }] }
+  ] } } };
+  println("{bits(value_of(st, 0))} {bits(value_of(st, 1))}");
+}

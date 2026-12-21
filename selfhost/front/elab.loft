@@ -14,7 +14,9 @@ use syntax;
 use el;
 use el_definitions;
 use el_expressions;
-use el_ex_call;
+use el_ex_instance;
+use el_ex_match;
+use el_loop_walk;
 use report;
 use load;
 use el_buffers;
@@ -25,7 +27,9 @@ use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
 use el_refhome;
+use el_closure_flow;
 use el_contract;
+use scope_by_index;
 
 fn main() {
   files = arguments();
@@ -124,26 +128,29 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree ?? 0);
-  el_definitions::resolve_adopted_stubs(e);
-  el_definitions::reserve_late_return_buffers(e);
+  el_definitions::first_pass_walks(e, tree ?? 0);
+  el_definitions::between_passes(e);
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree ?? 0);
   el_definitions::finish_deferred_imports(e);
+  el_loop_walk::decide(e);
   // `resolve_deferred_unknowns`: the instances made above their template are filled now.
-  el_ex_call::rebuild_stale(e);
+  el_ex_instance::rebuild_stale(e);
   // After the second pass, on the settled IR (`Parser::after_pass2`): the text-return
   // promotion, then the work buffers.
+  el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
+  scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   // Then `synth_drop_cascades`: the layout-upgrade drain first, then the drop cascades.
   el_refhome::check_stored_reference_homes(e);
+  el_closure_flow::check_closure_keeps(e);
+  el_refhome::check_later_fresh_binds(e);
   // `synth_drop_cascades` makes the copy cascades first (`synth_copy_cascades`).
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);

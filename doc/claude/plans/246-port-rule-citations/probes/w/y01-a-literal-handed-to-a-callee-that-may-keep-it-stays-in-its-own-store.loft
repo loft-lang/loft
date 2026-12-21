@@ -1,0 +1,79 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-G-Arg-Rebind with @FR-R-MoveLast — a record literal whose vector field takes an owned
+// local at its last use is built in that local's store only where every loft callee it is
+// handed borrows it for the call alone.  A generator (its frame holds the argument), a closure
+// and a function whose answer names the argument may keep it, so the literal keeps its own
+// store there.  Rust: literal_host.rs `Cx::call`'s `transient_loft_arg` declines the placement
+// ("the literal is an argument the op may keep", `LOFT_TRACE_PLACE=1`).  The loft-in-loft port
+// admitted every argument of a loft-defined call and placed the literal in `gen` and `hd`
+// (plan 246 P3, literal_host.rs:479).
+// Hand: classify(n) = [Tok{k: 3}, …, Tok{k: 3n}].  gen(4): 3+6+9+12 = 30.  hd(5): head answers
+// Tok{k: 3}; 3 + len 5 = 8.  clo(3): the closure sums 3+6+9 and adds x = 100: 118.
+//
+// CHANNEL: the asserts hold on both trees — the placement is not observable on these shapes;
+// the difference is the IR, read with `make lil-diff P=<this file>` (channel `image:ir`: no
+// `OpPlaceRecord` in `n_gen` / `n_hd`, as the Rust image has none).
+struct Tok { k: integer }
+struct Cur { src: vector<Tok>, pos: integer }
+
+fn classify(n: integer) -> vector<Tok> {
+  out: vector<Tok> = [];
+  for i in 1..n + 1 {
+    out += [Tok { k: i * 3 }];
+  }
+  out
+}
+
+fn walk(c: Cur) -> iterator<integer> {
+  for t in c.src {
+    yield t.k;
+  }
+}
+
+fn head(c: Cur) -> Tok {
+  c.src[0]
+}
+
+fn adder(c: Cur) -> fn(integer) -> integer {
+  fn(x: integer) -> integer {
+    s = x;
+    for t in c.src {
+      s += t.k;
+    }
+    s
+  }
+}
+
+fn gen(n: integer) -> integer {
+  toks = classify(n);
+  cur = Cur { src: toks, pos: 0 };
+  s = 0;
+  #ends "the generator ends with the vector"
+  for k in walk(cur) {
+    s += k;
+  }
+  s
+}
+
+fn hd(n: integer) -> integer {
+  toks = classify(n);
+  cur = Cur { src: toks, pos: 0 };
+  h = head(cur);
+  h.k + len(cur.src)
+}
+
+fn clo(n: integer) -> integer {
+  toks = classify(n);
+  cur = Cur { src: toks, pos: 0 };
+  f = adder(cur);
+  f(100)
+}
+
+#test
+fn test_a_literal_a_callee_may_keep_answers_as_built_apart() {
+  assert(gen(4) == 30, "gen={gen(4)}");
+  assert(hd(5) == 8, "hd={hd(5)}");
+  assert(clo(3) == 118, "clo={clo(3)}");
+}

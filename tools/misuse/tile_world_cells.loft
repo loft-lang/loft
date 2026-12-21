@@ -1,0 +1,160 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The tile_world library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `tile_world_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use tile_world;
+
+const FLOOR = 1;
+const WALL = 2;
+const BOX = 5;
+const LAMP = 6;
+const DOOR = 3;
+const FENCE = 4;
+
+fn kinds(w: tile_world::World) {
+  tile_world::terrain_kind(w, FLOOR, true, false, false, ".");
+  tile_world::terrain_kind(w, WALL, false, true, false, "#");
+  tile_world::thing_kind(w, BOX, 2, true, false, false, "b");
+  tile_world::thing_kind(w, LAMP, 0, false, false, true, "*");
+  tile_world::edge_kind(w, DOOR, true, false, "+");
+  tile_world::edge_kind(w, FENCE, false, true, "|");
+}
+
+// A room x 0 .. 4, y 0 .. 2 on layer 0, walled round.
+fn room() -> tile_world::World {
+  w = tile_world::world();
+  kinds(w);
+  tile_world::fill(w, -1, -1, 5, 3, 0, WALL);
+  tile_world::fill(w, 0, 0, 4, 2, 0, FLOOR);
+  w
+}
+
+// How many cells of x -8 ..= 8, y -8 ..= 8 on layer z were set.
+fn set_cells(w: const tile_world::World, z: integer) -> integer {
+  n = 0;
+  for y in -8..=8 {
+    for x in -8..=8 {
+      if tile_world::is_set(w, x, y, z) { n += 1; }
+    }
+  }
+  n
+}
+
+fn main() {
+  // Terrain.
+  w = room();
+  tile_world::set_terrain(w, 3, 1, 0, WALL, 7);
+  println("ctl_set_terrain|{tile_world::terrain(w, 3, 1, 0)} {tile_world::tile(w, 3, 1, 0)}");
+  a = tile_world::world();
+  tile_world::set_terrain(a, 3, 1, FLOOR, 0);
+  println("set_terrain_layer_kind_swapped|{tile_world::terrain(a, 3, 1, 0)} {tile_world::is_set(a, 3, 1, 1)}");
+  tile_world::set_terrain(a, 1, 0, 0, 16);
+  println("set_terrain_kind_16|{tile_world::terrain(a, 1, 0, 0)} {tile_world::is_set(a, 1, 0, 0)}");
+  tile_world::set_terrain(a, 4, 0, 0, 300, WALL);
+  println("set_terrain_kind_tile_swapped|{tile_world::terrain(a, 4, 0, 0)} {tile_world::tile(a, 4, 0, 0)}");
+  short: vector<integer> = [1, 2];
+  before = tile_world::changes(a);
+  tile_world::set_terrain(a, short[9], 1, 0, FLOOR);
+  println("set_terrain_null_coordinate|{tile_world::terrain(a, short[9], 1, 0)} {tile_world::changes(a) - before}");
+  f = tile_world::world();
+  tile_world::fill(f, 0, 0, 4, 2, 0, FLOOR);
+  println("ctl_fill|{set_cells(f, 0)}");
+  f2 = tile_world::world();
+  tile_world::fill(f2, 4, 2, 0, 0, 0, FLOOR);
+  println("fill_corners_reversed|{set_cells(f2, 0)}");
+  f3 = tile_world::world();
+  tile_world::fill(f3, 0, 1, 2, 4, 0, FLOOR);
+  println("fill_ranges_not_corners|{set_cells(f3, 0)}");
+
+  // Kinds.
+  println("ctl_terrain_kind|{tile_world::passable(w, 0, 0, 0)} {tile_world::opaque(w, -1, 0, 0)}");
+  k = tile_world::world();
+  tile_world::terrain_kind(k, FLOOR, true, false);
+  tile_world::terrain_kind(k, WALL, true, false);
+  tile_world::set_terrain(k, 0, 0, 0, WALL);
+  println("terrain_kind_walk_opaque_swapped|{tile_world::passable(k, 0, 0, 0)} {tile_world::opaque(k, 0, 0, 0)}");
+  tile_world::terrain_kind(k, 19, true, false);
+  tile_world::set_terrain(k, 1, 0, 0, 19);
+  println("terrain_kind_past_15|{tile_world::walkable_kind(k, 19)} {tile_world::passable(k, 1, 0, 0)}");
+  tile_world::place(w, 1, 1, 0, BOX);
+  tile_world::place(w, 2, 1, 0, LAMP);
+  println("ctl_thing_kind|{tile_world::height(w, 1, 1, 0)} {tile_world::passable(w, 1, 1, 0)} {tile_world::passable(w, 2, 1, 0)}");
+  tile_world::set_terrain(k, 2, 0, 0, FLOOR);
+  tile_world::thing_kind(k, LAMP, 0, true);
+  tile_world::place(k, 2, 0, 0, LAMP);
+  println("thing_kind_blocks_read_as_walk|{tile_world::passable(k, 2, 0, 0)}");
+  tile_world::thing_kind(k, 2, BOX, true);
+  tile_world::place(k, 3, 0, 0, BOX);
+  println("thing_kind_thing_height_swapped|{tile_world::height(k, 3, 0, 0)}");
+  n = tile_world::world();
+  tile_world::fill(n, 0, 0, 4, 0, 0, FLOOR);
+  println("passable_before_kinds|{tile_world::passable(n, 1, 0, 0)} {len(tile_world::shortest_path(n, 0, 0, 4, 0, 0))}");
+
+  // Things.
+  tile_world::place(w, 3, 2, 0, BOX);
+  tile_world::place(w, 3, 2, 0, LAMP);
+  println("ctl_place|{tile_world::top(w, 3, 2, 0)} {len(tile_world::things(w, 3, 2, 0))} {tile_world::height(w, 3, 2, 0)} {tile_world::take(w, 3, 2, 0)}");
+  println("take_from_empty_cell|{tile_world::take(w, 4, 2, 0)}");
+  tile_world::place(w, 2, 2, 0, 0);
+  println("place_thing_zero|{tile_world::top(w, 2, 2, 0)} {len(tile_world::things(w, 2, 2, 0))}");
+
+  // Edges, rise and ceiling.
+  e = room();
+  tile_world::set_edge(e, 1, 1, 0, tile_world::NORTH, FENCE);
+  println("ctl_set_edge|{tile_world::edge(e, 1, 1, 0, tile_world::NORTH)} {tile_world::edge(e, 1, 0, 0, tile_world::SOUTH)} {tile_world::crossable(e, 1, 1, 0, 0, -1)}");
+  tile_world::set_edge(e, 2, 2, 0, tile_world::EAST, FENCE);
+  tile_world::set_edge(e, 2, 2, 0, FENCE, tile_world::NORTH);
+  println("set_edge_side_kind_swapped|{tile_world::edge(e, 2, 2, 0, tile_world::NORTH)} {tile_world::edge(e, 2, 2, 0, tile_world::EAST)}");
+  println("crossable_cell_not_step|{tile_world::crossable(e, 1, 1, 0, 1, 0)}");
+  tile_world::set_rise(e, 2, 0, 0, 3);
+  println("ctl_set_rise|{tile_world::rise(e, 2, 0, 0)} {tile_world::height(e, 2, 0, 0)}");
+  tile_world::set_rise(e, 3, 0, 0, -1);
+  println("set_rise_negative|{tile_world::rise(e, 3, 0, 0)}");
+  tile_world::set_ceiling(e, 2, 0, 0, 4);
+  println("ctl_set_ceiling|{tile_world::ceiling(e, 2, 0, 0)}");
+  tile_world::set_ceiling(e, 2, 0, 0, 20);
+  println("set_ceiling_past_15|{tile_world::ceiling(e, 2, 0, 0)}");
+
+  // Ground.
+  g = tile_world::world();
+  tile_world::set_ground(g, 0, FLOOR, 9);
+  println("ctl_set_ground|{tile_world::ground(g, 0)} {tile_world::ground_tile(g, 0)} {tile_world::terrain(g, 100, 100, 0)} {tile_world::ground_layers(g)}");
+  g2 = tile_world::world();
+  tile_world::set_ground(g2, 0, 16);
+  println("set_ground_kind_16|{tile_world::ground(g2, 0)} {tile_world::ground_layers(g2)}");
+
+  // Routines.
+  r = room();
+  p = tile_world::shortest_path(r, 0, 0, 4, 2, 0);
+  println("ctl_shortest_path|{len(p)} {p[5].0} {p[5].1}");
+  println("shortest_path_ranges_not_cells|{len(tile_world::shortest_path(r, 0, 4, 0, 2, 0))}");
+  println("ctl_shades|{tile_world::shades(r, 0, 0, 2, 0, 0, [(0, 0)], [], false)}");
+  println("shades_box_reversed|{tile_world::shades(r, 2, 0, 0, 0, 0, [(0, 0)], [], false)}");
+
+  // Stamps.
+  s = tile_world::copy(r, 0, 0, 4, 2, 0, 0);
+  b = tile_world::stamp_box(s);
+  t = tile_world::world();
+  tile_world::paste(t, s, 10, 10, 0);
+  println("ctl_copy_paste|{tile_world::chunk_count(s)} {b.0} {b.1} {b.2} {b.3} {tile_world::terrain(t, 14, 12, 0)}");
+  s2 = tile_world::copy(r, 0, 0, 0, 4, 2, 0);
+  b2 = tile_world::stamp_box(s2);
+  println("copy_corner_triples|{tile_world::chunk_count(s2)} {b2.0} {b2.1} {b2.2} {b2.3}");
+  t2 = tile_world::world();
+  tile_world::set_terrain(t2, 0, 0, 0, WALL);
+  tile_world::paste(s, t2, 2, 1, 0);
+  println("paste_world_stamp_swapped|{tile_world::terrain(t2, 2, 1, 0)} {tile_world::terrain(s, 2, 1, 0)}");
+  tile_world::paste(r, r, 1, 0, 0);
+  println("paste_into_itself|{tile_world::terrain(r, 1, 0, 0)} {tile_world::terrain(r, 3, 1, 0)} {tile_world::terrain(r, 20, 1, 0)}");
+
+  // Changes.
+  c = tile_world::world();
+  kinds(c);
+  since = tile_world::changes(c);
+  tile_world::set_terrain(c, 1, 1, 0, FLOOR);
+  println("ctl_changed_since|{tile_world::changed_since(c, 0, 0, 4, 2, 0, 0, since)}");
+  println("changed_since_corner_triples|{tile_world::changed_since(c, 0, 0, 0, 4, 2, 0, since)}");
+  println("changed_since_count_of_another_world|{tile_world::changed_since(c, 0, 0, 4, 2, 0, 0, tile_world::changes(w))}");
+}

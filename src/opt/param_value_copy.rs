@@ -281,6 +281,7 @@ pub fn rewrite_program(data: &mut Data) {
 fn settle_undone(data: &mut Data, undone: Vec<(u32, Value, Vec<(u16, u16)>)>, trace: bool) {
     let mut fx = crate::opt::facts::Facts::fresh();
     for (d, original, dropped) in undone {
+        fx.set_home(data, d);
         let writes = fx.fresh_guard(|fx| call_writes_store(d, data, fx, None));
         let def = data.def(d);
         let names: Vec<String> = dropped

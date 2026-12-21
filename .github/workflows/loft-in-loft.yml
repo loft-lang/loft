@@ -118,9 +118,11 @@ jobs:
           chmod +x target/lil-bin/loft target/lil-bin/run_front target/lil-bin/cgen
           find target/lil-bin/stages -type f -exec chmod +x {} +
       - name: Corpus programs (shard ${{ matrix.shard }}/4) through both halves
+        # The stage binaries, not the `run_front` shim: each program is elaborated once for both
+        # halves (the shim elaborates it once per half, a sixth of a shard's time).
         run: |
           set -o pipefail
-          LOFT_LIL_RUNNER="$PWD/target/lil-bin/run_front" \
+          LOFT_LIL_STAGES="$PWD/target/lil-bin/stages" \
           LOFT_LIL_CGEN="$PWD/target/lil-bin/cgen" \
             python3 selfhost/bench/lil_check.py --loft "$PWD/target/lil-bin/loft" \
             --jobs 4 --shard ${{ matrix.shard }}/4 | tee target/loft-in-loft-${{ matrix.shard }}.txt

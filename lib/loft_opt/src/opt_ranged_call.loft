@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/opt/ranged_call.rs`: `@FR-R-RangedCall`'s facts.  Whether a call of a
+// @I64 — the analyses every backend asks.
+// @PLN91 strand 12 — `@FR-R-RangedCall`'s facts.  Whether a call of a
 // function repays a ranged variant (the gain test), whether a call's integer arguments are
 // proven within `[-L, L]`, and the facts a ranged variant's body runs under.  The guarded copy
 // (`guard_plan`) is carried for its variable clause; a hoisted record field is not a leaf yet.
@@ -80,7 +81,8 @@ fn checked_ops(b: ir::Bundle, d: integer, depth: integer) -> integer {
   count
 }
 
-// `benefits`: does a call of `d` repay a ranged variant?
+// `benefits`: does a call of `d` repay a ranged variant?  A callee with one or two checked
+// operators saves too little to repay the guard and the copy (`@FR-R-GuardedChain`'s trade).
 pub fn benefits(b: ir::Bundle, d: integer) -> boolean {
   checked_ops(b, d, 0) >= MIN_CHECKED_OPS
 }
@@ -226,8 +228,9 @@ fn int_read(b: ir::Bundle, n: ir::Node, off: &integer) -> integer {
   }
 }
 
-// `prelude_fields`: the integer fields the block's prelude reads and its loop does not join
-// the guard's fields, unless the prelude calls a function.
+// `prelude_fields`: the integer fields the block's prelude reads — a non-literal range end is
+// taken into a local before the loop (`@FR-I-Range`) — and its loop does not join the guard's
+// fields, unless the prelude calls a function.
 fn prelude_fields(b: ir::Bundle, block: ir::Node, fields: vector<GuardField>) {
   ops = match loop_shape::unspan(block) {
     NdBlock { block: bl } => bl[0].operators,

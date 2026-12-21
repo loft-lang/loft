@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// FACT: a divisor proven not zero, zero written through a link.  The division is no longer proven.
+// EXPECT: null
+// WARNS: 1
+fn main() { d = 2; l = &d; if d == 0 { return; } l = 0; q: integer = 10 / d; println("{q}"); }

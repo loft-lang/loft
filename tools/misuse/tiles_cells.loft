@@ -1,0 +1,160 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The tiles library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `tiles_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No window:
+// a surface is pixels in memory, read back with `pixels`.  The fixture sheet is 4x2 pixels,
+// two 2x2 tiles side by side:
+//   tile 0:  R G      tile 1:  W W
+//            B .               W W      (. transparent)
+// In RGB565, R = 63488, G = 2016, B = 31, W = 65535, and a fresh surface is 0.
+// `pixels` with a size smaller than its surface has no cell: it writes past the vector it
+// answers.
+use imaging;
+use tiles;
+
+fn px(r: integer, g: integer, b: integer, a: integer) -> vector<u8> {
+  [(r & 255) as u8, (g & 255) as u8, (b & 255) as u8, (a & 255) as u8]
+}
+
+// Row 0: R G W W; row 1: B . W W.
+fn fixture_bytes() -> vector<u8> {
+  bytes: vector<u8> = [];
+  bytes += px(255, 0, 0, 255);
+  bytes += px(0, 255, 0, 255);
+  bytes += px(255, 255, 255, 255);
+  bytes += px(255, 255, 255, 255);
+  bytes += px(0, 0, 255, 255);
+  bytes += px(0, 0, 0, 0);
+  bytes += px(255, 255, 255, 255);
+  bytes += px(255, 255, 255, 255);
+  bytes
+}
+
+fn show(v: const vector<u32>) -> text {
+  t = "";
+  for p in v { t += "{p},"; }
+  t
+}
+
+// Tile `tile` of `sh` drawn at (x, y) on a fresh 4x3 surface, read back.
+fn drawn(sh: integer, tile: integer, x: integer, y: integer) -> text {
+  s = tiles::surface(4, 3) ?? 0;
+  tiles::draw(s, sh, tile, x, y);
+  out = show(tiles::pixels(s, 4, 3));
+  tiles::free_surface(s);
+  out
+}
+
+fn handles() {
+  // the first two surfaces and the first two sheets: each pair is numbered 1 and 2
+  s1 = tiles::surface(2, 2) ?? 0;
+  s2 = tiles::surface(2, 2) ?? 0;
+  white = tiles::sheet(px(255, 255, 255, 255), 1, 1, 1, 1) ?? 0;
+  sh = tiles::sheet(fixture_bytes(), 4, 2, 2, 2) ?? 0;
+  tiles::draw(s1, sh, 0, 0, 0);
+  println("ctl_draw_handles|{show(tiles::pixels(s1, 2, 2))} {show(tiles::pixels(s2, 2, 2))}");
+  tiles::clear(s1, 0 as u32);
+  tiles::draw(sh, s1, 0, 0, 0);
+  println("draw_surface_sheet_swapped|{show(tiles::pixels(s1, 2, 2))} {show(tiles::pixels(s2, 2, 2))}");
+  println("ctl_tile_count|{tiles::tile_count(sh)} {tiles::colour_count(sh)}");
+  tiles::free_sheet(sh);
+  println("tile_count_freed_sheet|{tiles::tile_count(sh)}");
+  other = tiles::sheet(px(0, 0, 255, 255), 1, 1, 1, 1) ?? 0;
+  println("tile_count_handle_of_a_freed_sheet|{tiles::tile_count(sh)} {other == sh}");
+  tiles::free_sheet(white);
+  tiles::free_sheet(other);
+  tiles::free_surface(s1);
+  tiles::free_surface(s2);
+  tiles::clear(0, tiles::rgb(255, 255, 255));
+  println("pixels_no_surface|{show(tiles::pixels(0, 2, 2))}");
+}
+
+fn sheets() {
+  println("ctl_rgb|{tiles::rgb(255, 0, 0)}");
+  println("rgb_channel_past_255|{tiles::rgb(256, 0, 0)}");
+  bytes = fixture_bytes();
+  sh = tiles::sheet(bytes, 4, 2, 2, 2) ?? 0;
+  println("ctl_sheet|{tiles::tile_count(sh)} {drawn(sh, 0, 1, 1)}");
+  tall = tiles::sheet(bytes, 2, 4, 2, 2) ?? 0;
+  println("sheet_width_height_swapped|{tiles::tile_count(tall)} {drawn(tall, 0, 1, 1)}");
+  println("sheet_tile_larger_than_sheet|{tiles::sheet(bytes, 4, 2, 8, 8)}");
+  println("sheet_too_few_bytes|{tiles::sheet(bytes, 8, 2, 2, 2)}");
+  println("sheet_from_png_no_such_file|{tiles::sheet_from_png("nope.png", 2, 2)}");
+  println("sheet_from_image_never_loaded|{tiles::sheet_from_image(imaging::Image { }, 2, 2)}");
+  println("draw_no_such_tile|{drawn(sh, 7, 1, 1)}");
+  println("ctl_draw|{drawn(sh, 0, 2, 0)}");
+  println("draw_x_y_swapped|{drawn(sh, 0, 0, 2)}");
+  a = tiles::surface(2, 2) ?? 0;
+  tiles::draw(a, sh, 0, 0, 0, true, false);
+  println("ctl_draw_flip|{show(tiles::pixels(a, 2, 2))}");
+  tiles::clear(a, 0 as u32);
+  tiles::draw(a, sh, 0, 0, 0, false, true);
+  println("draw_flips_swapped|{show(tiles::pixels(a, 2, 2))}");
+  b = tiles::surface(2, 2) ?? 0;
+  tiles::draw(b, sh, 1, 0, 0, false, false, false, tiles::SHADES - 1);
+  println("ctl_draw_shade|{show(tiles::pixels(b, 2, 2))}");
+  tiles::clear(b, 0 as u32);
+  tiles::draw(b, sh, 1, 0, 0, false, false, false, 99);
+  println("draw_shade_past_the_darkest|{show(tiles::pixels(b, 2, 2))}");
+}
+
+fn surfaces() {
+  white = tiles::rgb(255, 255, 255);
+  println("surface_width_zero|{tiles::surface(0, 4)}");
+  s = tiles::surface(4, 3) ?? 0;
+  tiles::rect(s, 1, 1, 2, 1, white);
+  println("ctl_rect|{show(tiles::pixels(s, 4, 3))}");
+  println("pixels_too_wide|{show(tiles::pixels(s, 5, 3))}");
+  tiles::clear(s, 0 as u32);
+  tiles::rect(s, 3, 2, -2, -1, white);
+  println("rect_negative_size|{show(tiles::pixels(s, 4, 3))}");
+  // an opaque red as `canvas` packs it, 0xFFFF0000
+  tiles::clear(s, 4294901760 as u32);
+  println("clear_colour_of_another_layout|{show(tiles::pixels(s, 4, 3))}");
+  tiles::clear(s, 0 as u32);
+  tiles::camera(s, 0.0);
+  tiles::rect(s, 1, 1, 2, 1, white);
+  println("camera_zoom_zero|{show(tiles::pixels(s, 4, 3))}");
+  t = tiles::surface(2, 1) ?? 0;
+  tiles::rect(t, 0, 0, 1, 1, white);
+  println("ctl_present|{show(tiles::present(t, 2, 1, 2))}");
+  println("present_size_of_another_surface|{show(tiles::present(t, 1, 1, 2))}");
+  println("present_scale_zero|{len(tiles::present(t, 2, 1, 0))}");
+}
+
+fn layers() {
+  sh = tiles::sheet(fixture_bytes(), 4, 2, 2, 2) ?? 0;
+  cells = [tiles::cell(0), tiles::cell(1), 0, tiles::cell(1), 0, 0];
+  l = tiles::layer(cells, 3, 2) ?? 0;
+  println("ctl_layer|{tiles::get_cell(l, 0, 1)}");
+  println("layer_cell_count_wrong|{tiles::layer(cells, 4, 2)}");
+  turned = tiles::layer(cells, 2, 3) ?? 0;
+  println("layer_cols_rows_swapped|{tiles::get_cell(turned, 0, 1)}");
+  println("get_cell_off_the_map|{tiles::get_cell(l, 3, 0)}");
+  tiles::set_cell(l, 3, 0, tiles::cell(0));
+  println("set_cell_off_the_map|{tiles::get_cell(l, 0, 1)}");
+  s = tiles::surface(4, 2) ?? 0;
+  pair = tiles::layer([tiles::cell(0), tiles::cell(1)], 2, 1) ?? 0;
+  tiles::draw_layer(s, pair, sh);
+  println("ctl_draw_layer|{show(tiles::pixels(s, 4, 2))}");
+  tiles::clear(s, 0 as u32);
+  // tile numbers given where cells are asked
+  tiles::set_cell(pair, 0, 0, 0);
+  tiles::set_cell(pair, 1, 0, 1);
+  tiles::draw_layer(s, pair, sh);
+  println("set_cell_tile_number_for_cell|{show(tiles::pixels(s, 4, 2))}");
+  println("ctl_from_tiled|{tiles::from_tiled(3)}");
+  csv = tiles::layer_from_tiled_csv("1,2,0,2,0,0", 3, 2) ?? 0;
+  println("ctl_layer_from_tiled_csv|{tiles::get_cell(csv, 0, 1)}");
+  words = tiles::layer_from_tiled_csv("a,b,c,d,e,f", 3, 2);
+  println("layer_from_tiled_csv_not_numbers|{words != null} {tiles::get_cell(words ?? 0, 0, 1)}");
+}
+
+fn main() {
+  handles();
+  sheets();
+  surfaces();
+  layers();
+}

@@ -141,10 +141,18 @@ fn corpus_entry_names(entry: &Path, src: &str) -> Result<Vec<String>, String> {
         // The runner reports the file's errors (or its `@EXPECT_ERROR`) itself.
         return Ok(vec!["main".to_string()]);
     }
-    Ok((start..p.data.definitions())
-        .map(|d| p.data.def(d))
-        .filter(|d| d.is_corpus_entry_point())
-        .map(|d| d.name().strip_prefix("n_").unwrap_or(d.name()).to_string())
+    // `@FR-F-Test`: a file that marks tests runs the marked ones only (`Data::narrow_to_tests`,
+    // the rule `tests/wrap.rs` narrows the interpreter's half by).
+    let mut nrs: Vec<u32> = (start..p.data.definitions())
+        .filter(|&d| p.data.def(d).is_corpus_entry_point())
+        .collect();
+    p.data.narrow_to_tests(&mut nrs);
+    Ok(nrs
+        .into_iter()
+        .map(|d| {
+            let name = p.data.def(d).name();
+            name.strip_prefix("n_").unwrap_or(name).to_string()
+        })
         .collect())
 }
 
@@ -684,6 +692,7 @@ fn pool_tests_declare_their_lanes_to_nextest() {
         "records_clean_on_generated_fuzz_corpus",
         "the_zero_on_claim_census_only_shrinks",
         "features_examples_interpret",
+        "corpus_store_codec_round_trips",
     ] {
         assert!(
             filter.contains(needle),
@@ -4740,11 +4749,11 @@ fn a_shipped_c_library_travels_with_the_program() -> std::io::Result<()> {
 
 /// loft#1311 — a FN-LEVEL `@EXPECT_FAIL` excuses one function, not the whole file.
 ///
-/// The documented `// @EXPECT_FAIL: <reason>` form under a declaration names that one
+/// The documented `// @EXPECT_FAIL: <message>` form under a declaration names that one
 /// function: the script corpus must not drop the file for it, and `loft --tests <file>
-/// --native` must skip the excused function while every sibling still runs and passes.
-/// The control is the same file with a sibling broken, which must fail — so a run that
-/// skipped the whole file cannot pass.
+/// --native` runs the excused function, whose failure naming the message is its pass, while
+/// every sibling still runs and passes.  The control is the same file with a sibling broken,
+/// which must fail — so a run that skipped the whole file cannot pass.
 #[test]
 fn a_fn_level_expect_fail_keeps_its_siblings_in_the_native_suite() -> std::io::Result<()> {
     let _guard = native_suite_lock()
@@ -4754,7 +4763,7 @@ fn a_fn_level_expect_fail_keeps_its_siblings_in_the_native_suite() -> std::io::R
     let src = "\
 fn test_1311_sibling_before() { assert(1 == 1, \"before\"); }
 
-// @EXPECT_FAIL: deliberately broken
+// @EXPECT_FAIL: deliberate
 fn test_1311_excused() { assert(false, \"deliberate\"); }
 
 fn test_1311_sibling_after() { assert(2 == 2, \"after\"); }
@@ -4764,7 +4773,7 @@ fn test_1311_sibling_after() { assert(2 == 2, \"after\"); }
     let (fns, file_level) = common::expect_fail_fns(src);
     assert!(
         fns.contains("test_1311_excused"),
-        "the documented `@EXPECT_FAIL: <reason>` form must name its fn; got {fns:?}"
+        "the documented `@EXPECT_FAIL: <message>` form must name its fn; got {fns:?}"
     );
     assert!(
         !file_level,
@@ -4796,8 +4805,8 @@ fn test_1311_sibling_after() { assert(2 == 2, \"after\"); }
     };
     let (ok, report) = run("fn_level.loft", src)?;
     assert!(
-        ok && report.contains("2 passed") && report.contains("1 skipped"),
-        "the excused fn must be skipped and both siblings must run and pass:\n{report}"
+        ok && report.contains("3 passed") && !report.contains("skipped"),
+        "the excused fn must fail as expected and both siblings must run and pass:\n{report}"
     );
     let (ok, report) = run(
         "fn_level_broken.loft",

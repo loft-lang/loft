@@ -189,10 +189,37 @@ static size_t loft_chars(loft_cx *cx, loft_str s) {
     return n;
 }
 
+/* ops::format_block — @FR-F-Spec-Block: a text of more than one line pads as a block, as wide
+ * as its widest line; the alignment places the block and every line fills to the field. */
+static void loft_format_block(loft_cx *cx, loft_text *s, loft_str val, size_t width, int dir, uint8_t token) {
+    size_t body = val.len;
+    if (body > 0 && val.p[body - 1] == '\n') body--;
+    size_t block = 0, line = 0;
+    for (size_t i = 0; i <= body; i++) {
+        if (i == body || val.p[i] == '\n') { if (line > block) block = line; line = 0; }
+        else if (((unsigned char) val.p[i] & 0xC0) != 0x80) line++;
+    }
+    if (width <= block) { loft_text_append(cx, s, val); return; }
+    size_t pad = width - block;
+    size_t left = dir < 0 ? 0 : dir > 0 ? pad : pad / 2;
+    size_t start = 0;
+    for (size_t i = 0; i <= body; i++) {
+        if (i < body && val.p[i] != '\n') continue;
+        if (start > 0) loft_push_char(cx, s, '\n');
+        loft_str l = { val.p + start, i - start };
+        for (size_t k = 0; k < left; k++) loft_push_char(cx, s, (char) token);
+        loft_text_append(cx, s, l);
+        for (size_t k = left + loft_chars(cx, l); k < width; k++) loft_push_char(cx, s, (char) token);
+        start = i + 1;
+    }
+    if (body < val.len) loft_push_char(cx, s, '\n');
+}
+
 /* ops::format_text */
 static void loft_format_text(loft_cx *cx, loft_text *s, loft_str val, int64_t width, int dir, uint8_t token) {
     if (loft_str_is_null(cx, val)) val = loft_lit(cx, "null", 4);
     if (dir == 2) dir = -1;
+    if (width > 0 && val.len > 0 && memchr(val.p, '\n', val.len)) { loft_format_block(cx, s, val, (size_t) width, dir, token); return; }
     size_t tokens = width > 0 ? (size_t) width : 0;
     size_t chars = loft_chars(cx, val);
     tokens = chars >= tokens ? 0 : tokens - chars;
@@ -340,12 +367,20 @@ static void loft_format_int32(loft_cx *cx, loft_text *s, int32_t val, uint8_t ra
     loft_pad_rendered(cx, s, start, sign, width, dir, token);
 }
 
+/* A view's bytes written to `f`.  The null text is a view with no pointer (`@FR-L-Null-Text`)
+ * and the C library declares the pointer of `fwrite`, `memchr` and `memcpy` never null whatever
+ * the length, so a text of no bytes — the null one, or the empty one — is not handed to them. */
+static void loft_fput(loft_cx *cx, loft_str s, FILE *f) {
+    if (s.len) fwrite(s.p, 1, s.len, f);
+}
+
 /* print (codegen_runtime::host_print): a reader that stopped reading ends the program quietly
  * with 0 — `prog | head` is the ordinary end of a pipeline, not a fault.  A POSIX host ignores
  * SIGPIPE (`loft_start`), so the closed pipe arrives here as EPIPE.  A text holding a newline is
  * flushed, as Rust's line-writing stdout flushes it: a reader on a pipe sees each line when it is
  * printed, not when a block fills or the program ends. */
 static void loft_print(loft_cx *cx, loft_str s) {
+    if (s.len == 0) return;
 #if defined(EPIPE)
     if (fwrite(s.p, 1, s.len, stdout) < s.len && errno == EPIPE) LOFT_EXIT(0);
     if (memchr(s.p, '\n', s.len) && fflush(stdout) != 0 && errno == EPIPE) LOFT_EXIT(0);
@@ -556,7 +591,7 @@ static uint8_t loft_c_library_available(loft_cx *cx, loft_str name) {
 
 /* eprint (platform::host_eprint): the text to standard error, unbuffered as Rust's is. */
 static void loft_eprint(loft_cx *cx, loft_str s) {
-    fwrite(s.p, 1, s.len, stderr);
+    loft_fput(cx, s, stderr);
 }
 
 /* The run's exit status: 1 once a fault was fatal, or surfaced under `--dev-soft-halt`. */
@@ -839,7 +874,7 @@ static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str fi
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: assertion failed: ", stderr);
-    fwrite(message.p, 1, message.len, stderr);
+    loft_fput(cx, message, stderr);
     fputc('\n', stderr);
     if (!cx->in_test) loft_fault_where(cx, file, line);
     cx->fail_msg.len = 0;
@@ -1067,7 +1102,7 @@ static void loft_fault_where(loft_cx *cx, loft_str file, int64_t line) {
                 if (text.len && text.p[text.len - 1] == '\r') text.len--;
                 if (c != EOF || text.len) {
                     fprintf(stderr, "%*s |\n%lld | ", digits, "", (long long) line);
-                    fwrite(text.p, 1, text.len, stderr);
+                    loft_fput(cx, loft_view(cx, &text), stderr);
                     fprintf(stderr, "\n%*s | ^\n", digits, "");
                 }
             }
@@ -1086,7 +1121,7 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: panic: ", stderr);
-    fwrite(message.p, 1, message.len, stderr);
+    loft_fput(cx, message, stderr);
     fputc('\n', stderr);
     if (!cx->in_test) loft_fault_where(cx, file, line);
     cx->fail_msg.len = 0;
@@ -1101,6 +1136,9 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
  * byte as its status; under the test runner it ends the test as a failure, named as the
  * interpreter names it (`RuntimeErrorKind::Exit`, `exit(<code>)`) on the `error:` line the
  * runner reads a native test's reason from (`test_runner::native_failure`). */
+/* `exit(code)` (`@FR-F-Exit`, @C208): what was printed is flushed and the process ends with the
+ * code's low byte; no program code runs after it, a release hook included.  Under a test it ends
+ * the test as a failure naming the code. */
 static void loft_exit(loft_cx *cx, int64_t code) {
     if (cx->in_test) {
         char m[48];
@@ -2058,6 +2096,18 @@ static void loft_double_free_report(loft_cx *cx) {
 }
 #endif
 
+/* `Stores::release_file_leases` (loft_io.h, which sets it): a store that is freed, or made again
+ * in place, returns the leases its records hold.  A tentative definition, so a unit without the
+ * file layer — the allocator and keyed harnesses — leaves it null. */
+LOFT_STATE void (*loft_release_file_leases_hook)(loft_cx *cx, uint16_t nr);
+
+/* The descriptors `File` records hold: up where a record keeps one it opened
+ * (`loft_file_get`), down where a record lets one go (`loft_file_close`) — from any worker, so
+ * always through `LOFT_PUB_ADD`.  One still held at
+ * exit is a death that did not release it — `open File handles×N` in the leak report, as
+ * `Stores::open_file_handles_entry` reports the interpreter's (`@FR-H-Handle`, `@FR-H-FreeAll`). */
+LOFT_STATE loft_word loft_fh_live LOFT_INIT(0);
+
 static void loft_database(loft_cx *cx, loft_ref *var, uint32_t bytes) {
     uint32_t nr;
     uint32_t *kept = 0, nkept = 0;
@@ -2080,6 +2130,10 @@ static void loft_database(loft_cx *cx, loft_ref *var, uint32_t bytes) {
         if (!s->pinned) loft_st_release_foreign(cx, s);
 #endif
         if (s->live) kept = loft_st_kept_positions(cx, s, &nkept);
+        /* `@FR-H-Handle` — a LIVE store made again in place loses every record it held, so
+         * the `File`s among them close their descriptors first (a `File` re-made by each pass
+         * of a loop kept one per pass); a freed store released them at its free. */
+        if (s->live && loft_release_file_leases_hook) loft_release_file_leases_hook(cx, nr);
         loft_st_init(cx, s);
         s->live = 1;
     } else {
@@ -2178,11 +2232,6 @@ typedef struct loft_evac { loft_ref old; uint16_t holder; loft_ref copy; } loft_
 
 /* OpFreeRef: the whole store goes, everything the root owned with it. */
 static void loft_gen_free(loft_cx *cx, loft_ref g);
-
-/* `Stores::release_file_leases` (loft_io.h, which sets it): a store that is freed returns the
- * leases its records hold.  A tentative definition, so a unit without the file layer — the
- * allocator and keyed harnesses — leaves it null. */
-LOFT_STATE void (*loft_release_file_leases_hook)(loft_cx *cx, uint16_t nr);
 
 /* `@FR-R-Transient`: the arena a transient value lives in — a value built, read and dropped
  * without being stored, held outside every store.  One block per thread, then a chain of
@@ -6001,6 +6050,9 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
         if (elem != 0xFFFF && (by_ref || T[elem].owns_heap)) {
             uint32_t size = by_ref ? 4 : T[elem].size;
             if (one_field && s->nplaced == 0) {
+                /* `@FR-H-Handle` — the `File`s the elements hold die with the reset: their
+                 * descriptors close first, as `Stores::clear_vector_release` releases them. */
+                if (loft_release_file_leases_hook) loft_release_file_leases_hook(cx, v.store_nr);
                 uint32_t reached = loft_vec_reached(cx, v, size);
                 loft_walk_cleared(cx, v, 1);
                 /* `@FR-H-Removed`: a record a stored reference named is removed with the rest,
@@ -7407,14 +7459,6 @@ static void loft_show_tail(loft_cx *cx, loft_text *s, loft_show1_fn f, loft_ref 
     loft_rr_tail_save(cx);
 }
 
-/* `@C182`, C18 step 5b — a LINKED tagged child: its payload, at `pp`, when the tag byte says
- * present; `null` when absent. */
-static void loft_show_tail_tagged(loft_cx *cx, loft_text *s, loft_show1_fn f, loft_ref r, uint32_t pp, int ind) {
-    if (r.rec != 0 && *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos) == 0) r.rec = 0;
-    else r.pos += pp;
-    loft_show_tail(cx, s, f, r, ind);
-}
-
 static void loft_show_run(loft_cx *cx, loft_text *s, loft_show1_fn f, loft_ref r, int fmt, int ind) {
     size_t mark = cx->nclosers;
     loft_rr_saved saved = { 0, 0, 0, 0 };
@@ -8242,6 +8286,7 @@ static unsigned __stdcall loft_timeout_watch(void *arg) {
 #if defined(_WIN32)
 #include <wchar.h>
 __declspec(dllimport) int __stdcall MoveFileExW(const wchar_t *from, const wchar_t *to, unsigned long flags);
+__declspec(dllimport) unsigned long __stdcall GetFullPathNameW(const wchar_t *name, unsigned long len, wchar_t *buf, wchar_t **file);
 __declspec(dllimport) unsigned long __stdcall GetLastError(void);
 /* `@FR-Path-Utf8` on Windows — a path is UTF-8 in loft and UTF-16 to the OS, as Rust's `OsStr`
  * hands it to the interpreter's calls: every call here that names a path takes the WIDE form
@@ -8270,6 +8315,29 @@ static wchar_t *loft_wpath(const char *s) {
         }
     }
     w[o] = 0;
+    /* A path past the 248 units a directory may take (`MAX_PATH` less a file name) reaches the
+     * OS only as `\\?\` and its full form, the spelling that lifts the limit — what Rust's std
+     * does for the interpreter, so a long path names the same file on both backends.  The full
+     * form resolves `.`, `..` and `/` as the OS would; a `\\server\share` path takes `\\?\UNC\`. */
+    if (o >= 248 && !(w[0] == L'\\' && w[1] == L'\\' && w[2] == L'?' && w[3] == L'\\')) {
+        unsigned long need = GetFullPathNameW(w, 0, 0, 0);
+        wchar_t *full = need ? (wchar_t *) malloc((size_t) need * sizeof(wchar_t)) : 0;
+        unsigned long got = full ? GetFullPathNameW(w, need, full, 0) : 0;
+        if (got > 0 && got < need) {
+            int unc = full[0] == L'\\' && full[1] == L'\\';
+            const wchar_t *head = unc ? L"\\\\?\\UNC\\" : L"\\\\?\\";
+            const wchar_t *rest = unc ? full + 2 : full;
+            size_t hn = wcslen(head), rn = wcslen(rest);
+            wchar_t *lp = (wchar_t *) malloc((hn + rn + 1) * sizeof(wchar_t));
+            if (!lp) { fputs("loft: out of memory\n", stderr); abort(); }
+            memcpy(lp, head, hn * sizeof(wchar_t));
+            memcpy(lp + hn, rest, (rn + 1) * sizeof(wchar_t));
+            free(full);
+            free(w);
+            return lp;
+        }
+        free(full);
+    }
     return w;
 }
 static int loft_rename(loft_cx *cx, const char *from, const char *to) {

@@ -37,7 +37,13 @@ pub(super) fn value_struct_copy(data: &mut Data, fresh: &[u32]) {
         conv_bool_from_ref: op_conv_bool_from_ref,
     };
     for &d_nr in fresh {
-        if !matches!(data.def(d_nr).def_type, DefType::Function) {
+        // A cascade's element binds are walk positions over the record's own members, which it
+        // releases (or fills) where they live; a copy made one a second value, released by the
+        // cascade's call and again at the copy's scope end (`@FR-H-DropOnce`).
+        // `LOFT_NO_CASCADE_IN_PLACE=1` copies them as any other bind.
+        if !matches!(data.def(d_nr).def_type, DefType::Function)
+            || (data.is_synthesized_cascade(d_nr) && !crate::keys::cascade_in_place_off())
+        {
             continue;
         }
         let mut code = data.definitions[d_nr as usize].code.clone();
@@ -387,7 +393,7 @@ fn vs_copy_walk(
                 // source "does nothing at all" (its own documented behaviour), so the
                 // destination was left ALLOCATED and zeroed and every downstream null test
                 // answered present.  A `??` on the copied view then never ran its default and an
-                // absent value read back as a zero record, on both backends (loft#1472).
+                // absent value read back as a zero record, on both backends.
                 //
                 // A copy of an absent value is absent (`@FR-B-Copy` over `@FR-L-Null`), so the
                 // allocate-and-copy moves under a presence test.  The source is bound to its own

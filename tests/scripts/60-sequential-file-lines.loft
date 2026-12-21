@@ -17,15 +17,15 @@
 // @PLN9: cwd-relative paths — this test does cwd-relative file I/O.
 #cwd
 fn cleanup() {
-  delete("test_loft_348_a.txt"); delete("test_loft_348_b.txt");
+  _ = delete("test_loft_348_a.txt"); _ = delete("test_loft_348_b.txt");
 }
 
 fn main() {
   cleanup();
   fa = file("test_loft_348_a.txt");
-  fa.write("l1\nl2\n");
+  _ = fa.write("l1\nl2\n");
   fb = file("test_loft_348_b.txt");
-  fb.write("m1\nm2\nm3\n");
+  _ = fb.write("m1\nm2\nm3\n");
 
   // Straight-line calls (worked even pre-fix; pins the easy half).
   sa = file("test_loft_348_a.txt").lines();

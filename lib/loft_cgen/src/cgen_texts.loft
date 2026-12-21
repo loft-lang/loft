@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the text facts a function's writer is set up with (`FnWriter::new` in
-// `src/c/body.rs`): `borrowed_texts`, `literal_views`, `view_bind` and `work_view_bind`, over
+// @PLN91 strand 12 — the text facts a function's writer is set up with (`FnWriter::new`):
+// `borrowed_texts`, `literal_views`, `view_bind` and `work_view_bind`, over
 // the analyses `opt_lazy_split`, `opt_split_table`, `opt_text_borrow` and
 // `opt_store_text_borrow`.
 
@@ -117,6 +117,7 @@ fn work_view_bind(def: ir::Definition, borrowed: vector<boolean>, v: ir::Node) -
 // `borrowed_texts`: the text locals of function `d` the C holds as a `loft_str` view rather
 // than an owned copy.  A local is kept only when EVERY bind of it is a shape the view form
 // writes without a temporary.
+#long "inherited"
 pub fn borrowed_texts(b: ir::Bundle, d: integer) -> Texts {
   def = b.data.definitions[d]!;
   vars = def.variables.variables;

@@ -46,6 +46,7 @@ fn fv_same(a: const vector<u8>, b: const vector<u8>) -> boolean {
 fn fv_head(p: text) -> vector<u8> { m = file_map(p) ?? []; s = m[0..5]; s }
 fn fv_word(p: text) -> text { m = file_map(p) ?? []; s = m[7..14]; text_from_bytes(s) }
 
+#long "inherited"
 fn main() {
   // A name of this run's own: the wrap, native and foreign_store suites run this file at
   // once, and a fixed name let one run's write land on another's mapping.

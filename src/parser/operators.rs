@@ -18,7 +18,7 @@ fn int_literal(n: i64) -> Value {
 }
 
 impl Parser {
-    /// loft#2765, `@FR-H-Drop`, binding.md B-Copy — does `code` project a member straight out
+    /// `@FR-H-Drop`, binding.md B-Copy — does `code` project a member straight out
     /// of a struct-literal temp (`Q { g: G { … } }.g`)?  The literal's block delivers its record
     /// into a work-ref that releases it whole; a member bound out of it is a member of a
     /// container (heap.md H-Copy-Refuse lists `mk().h`), so the bind COPIES it — the terminal
@@ -35,7 +35,7 @@ impl Parser {
                         Some(Value::Block(bl)) if bl.name == "Object"))
     }
 
-    /// `(H-Elide)` / @PLN163 P6 — a READ THROUGH a member of a call result as a VIEW: when `proj`
+    /// `@FR-H-Elide` / @PLN163 P6 — a READ THROUGH a member of a call result as a VIEW: when `proj`
     /// projects a member (of type `d_nr`, owning a droppable) straight out of a user function's
     /// fresh record, bind that record to a work-ref that adopts it and read the member where it
     /// lives, answering the view block and its type.  The record is released once, whole, at the
@@ -43,10 +43,9 @@ impl Parser {
     /// whose release had to be handed from the record to the copy.  `None` for any other shape,
     /// which keeps whatever lowering it had.  Asked for a projection a chain reads on
     /// (`mk_s(130).h.id`) and for one handed to a call as an argument (`take(mk().h)`) — an
-    /// argument binds without copying (`(F-ParamHeap)`); never for one BOUND to a name, which is a
+    /// argument binds without copying (`@FR-F-ParamHeap`); never for one BOUND to a name, which is a
     /// written copy the rules refuse or lease.  A member of a struct-literal temp
-    /// (`take(O { … }.h)`) is read through the work-ref the literal already delivers into
-    /// (loft#2751).
+    /// (`take(O { … }.h)`) is read through the work-ref the literal already delivers into.
     pub(crate) fn call_member_view(&mut self, proj: &Value, d_nr: u32) -> Option<(Value, Type)> {
         if self.first_pass {
             return None;
@@ -61,13 +60,13 @@ impl Parser {
         ) {
             return None;
         }
-        // loft#2751 — a member of a STRUCT-LITERAL temp (`take(O { h: H { … } }.h)`) is the
+        // A member of a STRUCT-LITERAL temp (`take(O { h: H { … } }.h)`) is the
         // same shape one step earlier: the literal's block already delivers its record into a
         // work-ref that owns it and releases it, whole, at that work-ref's scope end (the block's
         // type names it).  So the member is read where it lives, through that owner, and the
         // copy that made a second `H` — released by the copy AND by the literal's cascade — is
-        // not made (`@FR-H-Drop`, `(H-Lease)`: one structure, one release).  A member that owns
-        // no droppable is read the same way (loft#2765): only a BIND copies it out
+        // not made (`@FR-H-Drop`, `@FR-H-Lease`: one structure, one release).  A member that owns
+        // no droppable is read the same way: only a BIND copies it out
         // (`projects_a_literal_temp`), so handing it on stays the alias it always was.
         if let Some(Value::Block(bl)) = pargs.first().map(Value::unspan)
             && bl.name == "Object"
@@ -85,23 +84,55 @@ impl Parser {
         if !droppable {
             return None;
         }
+        // A member of a `!`-unwrapped call (`mk(b)!.h`): the `ncr` block binds the call's answer
+        // to a temp of its own, released where the statement's block ends, before the read.  The
+        // temp becomes the holder, so the record lives until the holder's end; the absence test
+        // still runs before the member is read.  `LOFT_NO_UNWRAP_MEMBER_VIEW=1` keeps the copy.
+        if let Some(Value::Block(bl)) = pargs.first().map(Value::unspan)
+            && bl.name == "ncr"
+            && let [Value::Set(tmp, rhs), _, tail] = bl.operators.as_slice()
+            && matches!(tail.unspan(), Value::Var(t) if t == tmp)
+            && let Value::Call(fd, _) = rhs.unspan()
+            && let Some(rec) = self.fresh_call_record(*fd)
+            && !crate::keys::unwrap_member_view_off()
+        {
+            let (pd, tmp) = (*pd, *tmp);
+            let mut pargs = pargs.clone();
+            let holder = self.vars.work_refs_p2(
+                &Type::Reference(rec, crate::data::Deps::none()),
+                &mut self.lexer,
+            );
+            self.vars.mark_inline_ref(holder);
+            crate::parser::collections::rename_var(&mut pargs[0], tmp, holder);
+            let tp = Type::Reference(d_nr, crate::data::Deps::frame1(holder));
+            return Some((
+                v_block(vec![Value::Call(pd, pargs)], tp.clone(), "inline ref view"),
+                tp,
+            ));
+        }
         let Some(Value::Call(fd, _)) = pargs.first().map(Value::unspan) else {
             return None;
         };
-        let call_tp = self.data.def(*fd).returned().clone();
-        // A NULLABLE record (`-> S?`) keeps the copy: that lowering tests for absence before it
-        // reads the member, and a view would project out of a record that may not exist.
-        if matches!(call_tp, Type::Optional(_)) {
+        // A NULLABLE record (`-> S?`) read without `!` keeps the copy: that lowering tests for
+        // absence before it reads the member, and a view would project out of a record that may
+        // not exist.
+        if matches!(self.data.def(*fd).returned(), Type::Optional(_)) {
             return None;
         }
-        if self.data.def(*fd).name().starts_with("Op")
-            || !matches!(call_tp.base(), Type::Reference(_, rd) if rd.is_empty())
-        {
-            return None;
-        }
+        // A FRESH record (`fresh_call_record`): a returned local, delivered through the
+        // callee's hidden return buffer, is as fresh as a literal tail's.  Copying its member
+        // out instead released the member twice.
+        let rec = self.fresh_call_record(*fd)?;
         let pd = *pd;
         let mut pargs = pargs.clone();
-        let holder = self.vars.work_refs(&call_tp, &mut self.lexer);
+        // The holder owns the fresh record, so it carries no deps; a pass-2-only site, so the
+        // pass-2 sequence (`work_refs_p2`, loft#848), and its name is an owner's, not a
+        // buffer's, so the bind adopts the store the callee minted
+        // (`binds_the_callees_minted_store`) instead of copying it out and back.
+        let holder = self.vars.work_refs_p2(
+            &Type::Reference(rec, crate::data::Deps::none()),
+            &mut self.lexer,
+        );
         self.vars.mark_inline_ref(holder);
         let call = std::mem::replace(&mut pargs[0], Value::Var(holder));
         let tp = Type::Reference(d_nr, crate::data::Deps::frame1(holder));
@@ -113,6 +144,34 @@ impl Parser {
             ),
             tp,
         ))
+    }
+
+    /// The record a call to user function `fd` answers FRESH — present or absent (`-> S?`), its
+    /// deps naming no parameter, at most the callee's hidden return buffer, which a returned
+    /// local is delivered through: the caller's own store (`@FR-H-Elide`).  `None` for an
+    /// operator, a non-record answer, or one that borrows a parameter.
+    fn fresh_call_record(&self, fd: u32) -> Option<u32> {
+        let def = self.data.def(fd);
+        if def.name().starts_with("Op") {
+            return None;
+        }
+        // `LOFT_NO_BUFFER_MEMBER_VIEW=1` admits the literal tail's empty deps only.
+        let buffer = if crate::keys::buffer_member_view_off() {
+            None
+        } else {
+            def.hidden_return_buffer_attr()
+                .and_then(|a| u16::try_from(a).ok())
+        };
+        match def.returned().base() {
+            Type::Reference(rec, rd)
+                if rd
+                    .entries()
+                    .all(|e| matches!(e, crate::data::DepEntry::Attr(a) if Some(a) == buffer)) =>
+            {
+                Some(*rec)
+            }
+            _ => None,
+        }
     }
 
     /// Whether a DIRECT write (`nr = …` / `nr += …`) with operator `op` to binding
@@ -176,7 +235,7 @@ impl Parser {
     /// binding and not of the route.  Held inside a route, the guard is only as complete as
     /// that route's target-shape test, and the shapes it declines fall through unchecked.
     pub(crate) fn guard_const_write(&mut self, nr: u16, op: &str) {
-        if !self.const_write_blocked(nr, op) {
+        if !self.const_write_blocked(nr, op) || self.binder_assign_refused(nr, op) {
             return;
         }
         self.report_const_write(nr);
@@ -185,7 +244,7 @@ impl Parser {
     /// The refusal of a write through `nr` that `const` forbids — the one wording both write
     /// guards (`guard_const_write`, `validate_write`) report.
     ///
-    /// A VIEW of a value-const value (loft#1540, `mark_const_view`) says so and names the value:
+    /// A VIEW of a value-const value (`@FR-Const-Value`, `mark_const_view`) says so and names the value:
     /// the author wrote `const` on that, not on the view, and "const variable 'f'" would point at
     /// a declaration that does not exist.
     pub(crate) fn report_const_write(&mut self, nr: u16) {
@@ -220,6 +279,17 @@ impl Parser {
         // `__tp_` local, and the promoted local is not marked an argument, so reporting
         // against it demotes "const parameter" to "const variable".
         let report = self.vars.const_report_var(nr);
+        // `@FR-Op-Const` (@C205) — the author wrote no `const`: the operator's operand is read-only.
+        if self.const_operands.contains(&(self.context, report)) {
+            let name = self.vars.name(report).to_string();
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "Cannot modify '{name}': an operator's operands are read-only — bind a copy \
+                 (`r = {name}`), write the copy and answer it"
+            );
+            return;
+        }
         diagnostic!(
             self.lexer,
             Level::Error,
@@ -294,7 +364,7 @@ impl Parser {
         // is a place too: its compound reads into the work text and writes it back through
         // the deferred field write, as a plain field's does through `OpSetText`.  Without it
         // the append ran on a work text nothing had read or would write back — a panic on the
-        // interpreter and E0425 on `--native` for `b.name += "x"` in a `Bag<T>` template.
+        // interpreter and a native compile error for `b.name += "x"` in a `Bag<T>` template.
         if op != "="
             && let Value::Block(bl) = to.unspan()
             && bl.name == Self::TV_FIELD
@@ -424,7 +494,7 @@ impl Parser {
         var_nr: u16,
         snapshot_len: usize,
     ) -> bool {
-        // @PLN25 / loft#909 — whether the target needs a record-pointer BACKING is a
+        // @PLN25 / `@FR-N-Shape` — whether the target needs a record-pointer BACKING is a
         // question about its storage, and `Optional(τ)` shares τ's storage exactly.  Peel
         // the marker for that question; every nullability check downstream reads the
         // unpeeled type, because those ARE about nullability.
@@ -433,14 +503,14 @@ impl Parser {
         // literal: `v: vector<integer>? = [1, 2]` was rescued by its elements, whose own
         // `build_vector_list` allocates the backing, while `[]` has no element to do it —
         // so nothing ever defined `v` and it reached codegen with no stack slot at all
-        // (*"Incorrect var v[65535]"*, an internal compiler error on both backends).  That
-        // is the loft#909 shape from the other side: there a nullable FIELD took the temp
-        // path and the EMPTY literal was what rescued it.
+        // (*"Incorrect var v[65535]"*, an internal compiler error on both backends).  A
+        // nullable FIELD is the same shape from the other side: it took the temp path and
+        // the EMPTY literal was what rescued it.
         let f_storage = f_type.base();
         if let (Value::Insert(ls), Type::Vector(tp, _)) = (code, f_storage) {
             // The const guard is `parse_assign_op_inner`'s, run before it routed here.
             if op == "=" {
-                // Self-concat reassign `v = v + [...]` (sibling of @P390's
+                // Self-concat reassign `v = v + [...]` (sibling of the
                 // self-slice `v = v[a..b]`): `parse_append_vector` emitted a
                 // leading identity `Set(v, Var(v))` because the concat's
                 // accumulator IS the reassignment target.  The `vector_db` splice
@@ -453,7 +523,7 @@ impl Parser {
                 // `v += [...]` does.  The discriminator is the IR shape
                 // `Set(var_nr, Var(var_nr))` (absent for `u = v + [9]` →
                 // `Set(u, Var(v))` and `v = a + b` → `Set(v, Var(a))`), identical
-                // on both parser passes — pass-stable, no @P384 alloc divergence.
+                // on both parser passes — pass-stable, no alloc divergence.
                 let self_ref = ls.first().is_some_and(|first| {
                     matches!(first.unspan(), Value::Set(s, rhs)
                         if *s == var_nr
@@ -469,14 +539,14 @@ impl Parser {
                     // `OpAppendVector(v, <operand mentioning v>)` which would read
                     // v AFTER the `vector_db` clear below empties it → v's OLD
                     // contents are lost (the trailing read sees the freshly-copied
-                    // prefix instead).  Sibling of @P390's self-slice.  Materialise
+                    // prefix instead).  Sibling of the self-slice.  Materialise
                     // each such operand's OLD value into a fresh temp BEFORE the
                     // clear (deep copy while v still holds its contents), then
                     // rewrite the operand to read the temp.  The first-operand
                     // deep-copy (`OpAppendVector(v, Var(a))`, a != v) never matches;
                     // the self-concat first-operand case is the `self_ref` branch
                     // above.  Pass-2 work (vector_db / create_unique are pass-2),
-                    // matching the @P390 / @P287 temp precedent.
+                    // matching the self-slice's temp.
                     let mut prefix: Vec<Value> = Vec::new();
                     if !self.first_pass {
                         let append_nr = self.data.def_nr("OpAppendVector");
@@ -535,7 +605,7 @@ impl Parser {
                         matches!(first.unspan(), Value::Set(s, rhs) if *s == var_nr
                             && (matches!(rhs.unspan(), Value::Call(d, _)
                                 if self.data.def(*d).name().starts_with("n_")
-                                    && *self.data.def(*d).code() != Value::Null
+                                    && !self.data.is_native_callee(*d)
                                     && !self.data.def(*d).returns_borrowed_view())
                                 || matches!(rhs.unspan(), Value::Block(bl) if bl.name == "iter_vec")))
                     });
@@ -556,7 +626,7 @@ impl Parser {
                         // The empty-literal `v = []` reassign is handled by the
                         // `ls.is_empty()` clear below; a rebind param gets a fresh backing
                         // (`db_ops` non-empty), so neither reaches here.
-                        // loft#1371 — a `&`-LINKED vector LOCAL (`pe = &e`) is the same
+                        // `@FR-B-Ref-Write` — a `&`-LINKED vector LOCAL (`pe = &e`) is the same
                         // question one step out: a fresh backing would re-point the link,
                         // so the whole-value write must clear the SHARED store and refill
                         // it in place.  `vector_db` DOES allocate for a local, so this arm
@@ -603,7 +673,7 @@ impl Parser {
 
     /// `@FR-L-CapRebind` — may a closure record built earlier on this pass hold the store vector
     /// local `v` names, so a rebind that reads `v` must move it to a fresh store rather than
-    /// work in place (loft#2459)?  Off under `LOFT_NO_CAPREBIND_MINT`.
+    /// work in place?  Off under `LOFT_NO_CAPREBIND_MINT`.
     pub(crate) fn capture_record_holds(&self, v: u16) -> bool {
         !self.first_pass
             && crate::keys::caprebind_mint()
@@ -617,7 +687,7 @@ impl Parser {
     /// `@FR-L-CapRebind` — `v = v + [...]` where a closure record built over `v` holds `v`'s
     /// store.  A rebind is not a mutation-through, so the in-place append the self-concat
     /// otherwise takes would reach the record: `v` takes a fresh store instead, its old value
-    /// copied out first (loft#2459).  `false`, changing nothing, where no record holds it.
+    /// copied out first.  `false`, changing nothing, where no record holds it.
     fn concat_into_a_held_store(
         &mut self,
         ls: &mut Vec<Value>,
@@ -711,7 +781,7 @@ impl Parser {
     /// - `use_analysis::call_return_frees_source` — the bracket-licensed answer, for
     ///   a site that emits one (`expressions.rs`'s collection bind).
     ///
-    /// loft#1647 folded the conservative clause into THIS predicate instead, which
+    /// Folding the conservative clause into THIS predicate instead
     /// fixed the sites that asked no ownership question and silently vetoed the one
     /// site that asked the better one: its `&&` could no longer be reached for a
     /// borrowing callee, so the bracket never licensed the free and the minting arm
@@ -733,9 +803,11 @@ impl Parser {
             Value::Call(fn_nr, args) => {
                 let def = &self.data.def(*fn_nr);
                 // User function with code (not a built-in op)
+                // A body placed from its file's header (@PLN249) is one too: it holds no code
+                // here, and `Data::has_loft_body` is the spelling that knows.
                 def.name().starts_with("n_")
                     && !def.returned_ref
-                    && *def.code() != Value::Null
+                    && (*def.code() != Value::Null || self.data.bodied_elsewhere.contains(fn_nr))
                     && !self.answers_caller_buffer(*fn_nr, args)
             }
             // Struct constructor blocks allocate a store too — when assigned
@@ -859,7 +931,7 @@ impl Parser {
             // the conservative never-free stood: `x = match k { 0 => { mk(1) }, _ => { mk(2)
             // } }` on a keyed local copied the taken arm's fresh store out and abandoned it,
             // one per evaluation, where the `if … else if …` spelling of the same program
-            // freed it (loft#1154's fix reached the `if`, not the `match`).
+            // freed it.
             Value::Block(bl) => {
                 if let Some(last) = bl.operators.last() {
                     Self::join_arms(last, out);
@@ -875,7 +947,7 @@ impl Parser {
     /// a join whose arms disagree about ownership is classified conservatively as a
     /// view, and that is correct *"because the OWNED arm is materialised into the
     /// return buffer whose own lifetime frees it"*.  The materialisation was the half
-    /// that did not exist — for `??` (loft#1013) and then for a plain `if`, an
+    /// that did not exist — for `??` and then for a plain `if`, an
     /// `else if` chain and every `match` form (loft#1019).  Without it the fresh store
     /// the owning arm allocated is owned by no frame at all, while the consumer reads
     /// the join as a borrow and frees nothing: one leaked record per evaluation,
@@ -903,8 +975,8 @@ impl Parser {
         // `is_loft_defined`, not `is_struct_returning_call`'s `n_` test: a METHOD is
         // stored as `t_<LEN><Type>_<method>` and allocates exactly as a free function
         // does, so a name-shaped gate would leave `bx.make()` leaking while `mk()` was
-        // cured — the same NAME-vs-SHAPE mistake loft#1017 was.
-        if !def.is_loft_defined()
+        // cured — a NAME-vs-SHAPE mistake.
+        if !self.data.loft_defined(*d_nr)
             // A callee answering a borrowed VIEW of its arguments allocated nothing,
             // and this frame may free none of what it points at.
             || def.returns_borrowed_view()
@@ -917,8 +989,8 @@ impl Parser {
         // The callee's own hidden return buffer where it has one; otherwise a fresh
         // work-ref of this frame.  A callee that can answer NULL is not NRVO-promoted and
         // carries no buffer at all (`fn pick(n) -> Cell?`), so asking only for the buffer
-        // left exactly those calls owner-less — the shape loft#1506's record view-model
-        // then leaked, because a borrowing result no longer adopted them.  Either way the
+        // left exactly those calls owner-less, leaked once a borrowing result no longer
+        // adopted them.  Either way the
         // store ends up in a variable `get_free_vars` releases at scope exit.
         let buf = args
             .iter()
@@ -1028,8 +1100,8 @@ impl Parser {
     /// own reason:
     ///
     /// - a **collection** null is the store_nr sentinel, which `OpVectorIsNull` reads;
-    ///   `eq_ref`'s `rec == 0` would also match an empty `[]` (loft#917 covers every
-    ///   keyed kind, not just `vector`).
+    ///   `eq_ref`'s `rec == 0` would also match an empty `[]` — for every keyed kind,
+    ///   not just `vector`.
     /// - a **float/single** null is the NaN sentinel, and NaN compares unequal to
     ///   everything including itself, so equality can only ever answer false.  Test
     ///   VALIDITY instead — `convert(float, bool)` is `!is_nan` — and read it the right
@@ -1048,7 +1120,7 @@ impl Parser {
     /// STRUCT, so the reference branch used to win and the monomorph kept `OpRefIsNull`
     /// over an `integer` slot (loft#1020).  [`Parser::rewrite_generic_type_defaults`]
     /// re-asks it once `T` is real.  Answering it anywhere else would mint a sixth
-    /// spelling of `τ`'s null, which is the defect loft#1014 was.
+    /// spelling of `τ`'s null.
     /// *"is this collection ABSENT?"* — the ONE lowering both spellings of the question
     /// share: [`null_test`](Parser::null_test)'s `c == null` and
     /// [`coalesce_not_null`](Parser::coalesce_not_null)'s `c ?? d`.
@@ -1069,7 +1141,7 @@ impl Parser {
     /// `OpConvBoolFromRef`'s `rec != 0` reads only that last case, which is why the
     /// coalesce used to call every null collection FIELD present: a field read is a
     /// sub-reference whose `rec` is the HOLDER's record, so the default was unreachable
-    /// and a `hash` / `index` then dereferenced the absent record (loft#1120).
+    /// and a `hash` / `index` then dereferenced the absent record.
     fn collection_is_null(&mut self, operand: &Value) -> Value {
         self.cl("OpVectorIsNull", std::slice::from_ref(operand))
     }
@@ -1078,7 +1150,7 @@ impl Parser {
         // @FR-B-Ref-Uniform — a `&τ?` asks the null question its `τ?` asks: the link is the
         // route, never the shape, and every arm below reads the shape.  Unpeeled, a `&S?`
         // missed the struct arm and fell to a compare of a truthiness bit against the boolean
-        // null, which never matched, and a `&Shape?` was refused outright (loft#2144).  The
+        // null, which never matched, and a `&Shape?` was refused outright.  The
         // operand needs no change: reading a link variable reads its referent.
         let mut tp = tp;
         while let Type::RefVar(inner) = tp {
@@ -1182,7 +1254,7 @@ impl Parser {
             let has_value = self.cl("OpConvBoolFromEnum", &[operand]);
             self.cl("OpNot", &[has_value])
         } else if let Type::Enum(e_def, _, _) = tp.base() {
-            // loft#1065 — read through `base()`, so `Shape?` asks the same question
+            // `@FR-N-Shape` — read through `base()`, so `Shape?` asks the same question
             // `Shape` does.  Matching the bare spelling alone left a nullable struct-enum
             // with no test at all: `s == null` was refused outright ("No matching
             // operator '==' on 'Shape?' and 'null'") while the same test on the bare type
@@ -1217,7 +1289,7 @@ impl Parser {
                 // bound from a call that returns an element (`b = head(v)`) has the same
                 // deps and holds a whole HANDLE, `nullref` when the callee answered absent.
                 // Read through that handle the word says "present" — `head([])` answered a
-                // value, and since loft#1529 read a returned element through to `nullref`,
+                // value, and once a returned element read through to `nullref`,
                 // `head([null])` did too.  So the handle's own null is asked first and the
                 // slot word only of a handle that exists; each shape answers exactly.
                 let null_handle = self.cl("OpRefIsNull", std::slice::from_ref(&operand));
@@ -1299,7 +1371,7 @@ impl Parser {
     /// two collide and rows written earlier read back empty or zeroed.  Silent on both
     /// backends; `LOFT_STRICT_STORES=1` is the witness.
     ///
-    /// Same mechanism as the @P313 carve-out on the `Block "Object"` leg below, reached
+    /// Same mechanism as `copy_ref`'s carve-out for a `Block "Object"` source, reached
     /// through a call instead of a literal: a source that carries its own scope free
     /// must not also be freed by the copy.  A callee with no hidden buffer allocates its
     /// own store and the caller has no free for it — that is the case the bit exists
@@ -1372,19 +1444,19 @@ impl Parser {
     }
 
     pub(crate) fn copy_ref(&mut self, to: &Value, code: &Value, f_type: &Type) -> Value {
-        // @FR-N-Store's fifth position (loft#1404).  `(N-Store)` names *"a field, a collection
-        // element"* among the slots a bare `null` may not enter, and the four positions
-        // loft#1313 wired all ask — the ASSIGNMENT TARGET asked only for a SCALAR target, so
+        // @FR-N-Store's fifth position.  `(N-Store)` names *"a field, a collection
+        // element"* among the slots a bare `null` may not enter, and the four other
+        // positions all ask — the ASSIGNMENT TARGET asked only for a SCALAR target, so
         // the heap half passed in silence.
         //
         // It is asked HERE and not at the parse site, because `x = null` at a heap target
         // spells FIVE different things and only the lowering tells them apart.  Measured, all
         // six on both backends:
         //
-        //   * `c[key] = null` on a keyed collection  → `OpHashRemove` — `(Col-Remove)`'s
+        //   * `c[key] = null` on a keyed collection  → `OpHashRemove` — the
         //     documented by-key delete;
         //   * `s.coll = null` on a collection field  → `OpClearVector` / `OpClearKeyed` — that
-        //     field's clear, the same thing `s.coll = []` does (@P307);
+        //     field's clear, the same thing `s.coll = []` does;
         //   * `n.next = null` on a `reference<T>` POINTER field (#328's share marker) →
         //     `OpSetDbRef(…, OpNullRefSentinel())` — the store LANDS and the slot holds null;
         //   * `s.rec = null` on a dense record field, and `v[i] = null` on a vector element →
@@ -1440,14 +1512,14 @@ impl Parser {
         // __ref_N work-ref store the callee allocated to build its return value
         // leaks on every call in a loop.
         //
-        // @P313: do NOT set 0x8000 for an inline struct-literal `Block "Object"`
+        // Do NOT set 0x8000 for an inline struct-literal `Block "Object"`
         // source.  Unlike a call's unowned return temporary, the literal's
         // work-ref ALREADY carries its own scope `OpFreeRef`, so the free-source
         // bit double-frees it: the store is released while still owned, then
         // recycled by the next iteration's OpDatabase, corrupting the
         // nested-vector backings of every element written before it (silent
         // data loss on `vec[i] = Struct{…}`; use-after-free SIGSEGV under
-        // churn).  Same shape as the @P311 OpSetKeyed fix, here on the
+        // churn).  Same shape as `OpSetKeyed`'s source, here on the
         // whole-value element-set path.
         #[cfg(not(feature = "wasm"))]
         let tp_val =
@@ -1458,8 +1530,8 @@ impl Parser {
             };
         #[cfg(feature = "wasm")]
         let tp_val = i32::from(tp);
-        // loft#1877 — the closure records the overwrite displaces release what they adopted,
-        // between the right-hand side (argument one) and the copy.
+        // `@FR-L-CapOwn` — the closure records the overwrite displaces release what they
+        // adopted, between the right-hand side (argument one) and the copy.
         let place = self.release_displaced_closures(to, f_type);
         let (code, tp_val) = self.stage_source_inside_place(to, code, d_nr, tp, tp_val);
         self.cl("OpCopyRecord", &[code, place, Value::Int(tp_val)])
@@ -1469,11 +1541,10 @@ impl Parser {
     /// copy releases what the place owns before it writes, so a source that may lie INSIDE the
     /// place — one that reads through it (`c.tp = match c.tp { Opt { inner } => inner, _ =>
     /// c.tp }`, `v[0] = match v[0] { … }`), or a call whose result borrows a parameter reading
-    /// its root — would be read after its record was released, and the place took neither value
-    /// (loft#2391).  Such a
-    /// source is copied into a record of its own first, as `__p154_rhs` stages a vector field's.
-    /// A construction needs no stage.  Answers the source and the copy's type argument: a call's
-    /// give-away flag moves to the stage's own copy, the one that reads the call's answer.
+    /// its root — would be read after its record was released, and the place took neither value.
+    /// Such a source is copied into a record of its own first, as `__p154_rhs` stages a vector
+    /// field's.  A construction needs no stage.  Answers the source and the copy's type
+    /// argument: a call's give-away flag moves to the stage's own copy, the one that reads the call's answer.
     ///
     /// Pass 2 only, from the `__ref_p2_N` sequence: the decision reads deps, which pass 1 has not
     /// finished, and a pass-1 mint would shift every later `__ref_N`.
@@ -1496,7 +1567,7 @@ impl Parser {
         // place.
         // Any other source lies inside the place only by reading THROUGH it: a projection whose
         // base is the place itself.  A sibling (`v[1] = v[0]`) is disjoint, and the place itself
-        // (`c.tp = c.tp`) is the copy's identity no-op (`(H-CopySelf)`).
+        // (`c.tp = c.tp`) is the copy's identity no-op (`@FR-H-CopySelf`).
         let through = |n: &Value| {
             matches!(n.unspan(), Value::Call(_, args)
                 if args.first().is_some_and(|a| same_expression(a, to)))
@@ -1515,7 +1586,7 @@ impl Parser {
         if !views_root {
             return (code.clone(), tp_val);
         }
-        // A call's answer bound to a local of its own is already a copy (`(H-Copy)`), owned and
+        // A call's answer bound to a local of its own is already a copy (`@FR-H-Copy`), owned and
         // released by that local — absent where the call answers null.
         if matches!(code.unspan(), Value::Call(d, _) if !self.data.def(*d).name().starts_with("Op"))
         {
@@ -1622,6 +1693,22 @@ impl Parser {
             types[0].peel_link(),
             Type::Reference(_, _) | Type::Enum(_, _, _)
         ) {
+            // `@FR-Op-Home` (@C206), `@FR-Op-Left` — a built-in on the left reaches the one
+            // definition the source of the right operand's type wrote for the pair; the right
+            // operand's type only says where to look, and nothing is commuted.
+            if matches!(
+                types[1].peel_link(),
+                Type::Reference(_, _) | Type::Enum(_, _, _)
+            ) {
+                let (l, r) = (
+                    Self::operand_unlinked(&types[0]),
+                    Self::operand_unlinked(&types[1]),
+                );
+                let d = self.data.builtin_left_operator(form, &l, &r);
+                if d != u32::MAX {
+                    return Some(d);
+                }
+            }
             return None;
         }
         let mut peeled: Vec<Type> = types.iter().map(Self::operand_unlinked).collect();
@@ -1924,7 +2011,7 @@ impl Parser {
     }
 
     /// The `operator` form an arithmetic symbol backs, for the forms built so far.
-    fn arith_form(op: &str) -> Option<&'static str> {
+    pub(super) fn arith_form(op: &str) -> Option<&'static str> {
         match op {
             "+" => Some("plus"),
             "-" => Some("minus"),
@@ -1978,8 +2065,8 @@ impl Parser {
         tp
     }
 
-    /// `@FR-F-Recv` — a TEMPLATE `operator` member (`operator plus<U>(self: W, o: U)`) is reached
-    /// the way the call `a.plus(b)` reaches it: instantiated at the operand types (loft#1826).
+    /// `@FR-Op-Left` — a TEMPLATE `operator` member (`operator plus<U>(self: W, o: U)`) is
+    /// reached the way the call `a.plus(b)` reaches it: instantiated at the operand types.
     /// `Err(predicted)` on the first pass, where the prediction is the whole answer.
     pub(crate) fn operator_instance(
         &mut self,
@@ -2052,6 +2139,34 @@ impl Parser {
         Type::Boolean
     }
 
+    /// `@FR-Op-EnumNum`, `@C204` — `code <=> right` for two values of one plain enum: the
+    /// integer comparison of their variant numbers, written into `code`.  `None` when the
+    /// stdlib lacks either operator, and `code` is left as it was.
+    fn compare_variant_numbers(&mut self, code: &mut Value, right: &Value) -> Option<Type> {
+        let to_int = self.data.def_nr("OpConvIntFromEnum");
+        let int_cmp = self
+            .data
+            .find_op_method(u16::MAX, "compare", &crate::data::I32);
+        if to_int == u32::MAX || int_cmp == u32::MAX {
+            return None;
+        }
+        let int = self.data.def(int_cmp).attributes[0].typedef.clone();
+        let left = Value::Call(to_int, vec![code.clone()]);
+        let right = Value::Call(to_int, vec![right.clone()]);
+        let mut call = Value::Null;
+        let tp = self.call_nr(
+            &mut call,
+            int_cmp,
+            &[left, right],
+            &[int.clone(), int],
+            true,
+            &[],
+            None,
+        );
+        *code = call;
+        Some(tp)
+    }
+
     /// `@FR-Op-Order` (@PLN236 C9) — `a <=> b` is ONE call of the left operand's `operator
     /// compare`, answering its `Ordering`: the form of `compare`, which is not called by name
     /// (`@FR-Op-Name`).  A program type's member is found as `<` finds it (`operator_compare`,
@@ -2099,15 +2214,40 @@ impl Parser {
         let member = self.operator_compare(&[left_tp.clone(), right_tp.clone()], "<=>");
         let refused = member == Some(u32::MAX);
         let cmp = member.unwrap_or_else(|| self.data.find_op_method(u16::MAX, "compare", &left_tp));
+        // `@FR-Op-EnumNum`, `@FR-Op-Order`, `@C204` — a plain enum's order is its declaration:
+        // `a <=> b` is the comparison of the two variant numbers.
+        if cmp == u32::MAX
+            && !refused
+            && crate::keys::enum_declared_order_enabled()
+            && let (Type::Enum(l, false, _), Type::Enum(r, false, _)) =
+                (left_tp.base(), right_tp.base())
+            && l == r
+            && let Some(tp) = self.compare_variant_numbers(code, &right)
+        {
+            return if tp.is_unknown() { answer } else { tp };
+        }
         if cmp == u32::MAX {
             if !self.first_pass && !refused {
                 let t = left_tp.base().source_name(&self.data);
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "`<=>` compares by `operator compare`, and `{t}` has none: declare \
-                     `operator compare(self: {t}, other: {t}) -> Ordering`"
-                );
+                if matches!(left_tp.base(), Type::Enum(_, false, _))
+                    && crate::keys::enum_declared_order_enabled()
+                {
+                    // `@FR-Op-EnumNum` — a plain enum's order is its own declaration's.
+                    let u = right_tp.base().source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`<=>` orders `{t}` by its declaration, against another `{t}`; the right \
+                         side is `{u}`"
+                    );
+                } else {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`<=>` compares by `operator compare`, and `{t}` has none: declare \
+                         `operator compare(self: {t}, other: {t}) -> Ordering`"
+                    );
+                }
             }
             *code = Value::Null;
             return answer;
@@ -2135,13 +2275,13 @@ impl Parser {
     /** Mutate current code when it reads a value into writing it. This is needed for assignments.
      */
     ///
-    /// `(E-Asgn-Compound)` step 4 — `place op= e` computes `v₁ op v₂` by `(E-Op)`, so the
+    /// `@FR-E-Asgn-Compound` step 4 — `place op= e` computes `v₁ op v₂` by `@FR-E-Op`, so the
     /// operator is resolved on the PLACE's type and the RIGHT side's own type `src_tp`, exactly
     /// as the plain `place op e` is.  Typing both operands as the place's type claimed the
     /// right side was something it is not: `p.f += 1` on a `float` field handed `OpAddFloat`
     /// the integer's bits (`1.5` unchanged on the interpreter, rustc refusing the native
-    /// source), and `a -= 1` over `OpMin(self: V, o: integer)` looked for `OpMin(V, V)`
-    /// (loft#1819).  Answers the composed value and its type; the caller judges the type
+    /// source), and `a -= 1` over `OpMin(self: V, o: integer)` looked for `OpMin(V, V)`.
+    /// Answers the composed value and its type; the caller judges the type
     /// against the place.
     /// Is `v` a comparison (`==`, `<`, …) or a short-circuit `&&` / `||` (`if a { b } else
     /// { false }`, `if a { true } else { b }`) — the operators a `??` binds looser than?
@@ -2268,7 +2408,7 @@ impl Parser {
             "%" => "%=",
             other => other,
         };
-        // @PLN204 — `a ⊕= b` under the 32-bit regime is the 32-bit operation `a ⊕ b` is.
+        // `@FR-W-Op` — `a ⊕= b` under the 32-bit regime is the 32-bit operation `a ⊕ b` is.
         let regime32 = self.data.width32()
             && matches!(
                 op,
@@ -2311,7 +2451,7 @@ impl Parser {
         code: Value,
         _op: &str,
     ) -> Value {
-        // @PLN130 F4's key-write question used to be asked HERE, and that was the defect:
+        // The key-write question used to be asked HERE, and that was the defect:
         // this seam is one ROUTE, not the place a write is decided.  `assign_text` builds
         // `OpSetText` without ever arriving, so a `text` key — the only kind of key a `trie`
         // has — was never asked about and re-keyed a record in silence.  The question now
@@ -2322,8 +2462,8 @@ impl Parser {
             "OpGetInt" => {
                 // f#next = pos: seek the file AND update the stored field.  The position is
                 // evaluated ONCE: a seek on a file with no handle open moves `#next` itself, so
-                // `f#next = f#next + n` evaluated twice stepped `n` twice (loft#2568's copy of an
-                // opened record has no handle either).  A literal or a variable reads the same
+                // `f#next = f#next + n` evaluated twice stepped `n` twice (a copy of an opened
+                // record has no handle either).  A literal or a variable reads the same
                 // twice and is left as it is.
                 if args[1] == Value::Int(16)
                     && let Value::Var(v_nr) = &args[0]
@@ -2437,7 +2577,7 @@ impl Parser {
     /// Is the next token one that cannot begin a value — a separator, a closer, the end of
     /// the input, a binary-only operator or the postfix `?`?  Asked where a value is REQUIRED
     /// (the right of an operator or of an assignment), so a missing one is named instead of
-    /// read as nothing: `k = or true` once compiled to `null or true` (loft#2543), and
+    /// read as nothing (`@FR-G-Prec`): `k = or true` once compiled to `null or true`, and
     /// `n * * 4` was refused as a missing argument of `OpMulInt`.  Of the binary operators
     /// only `-` (negation), `&` (a link) and `|` (a lambda) also open an operand.
     pub(crate) fn operand_absent(&mut self) -> bool {
@@ -2457,9 +2597,15 @@ impl Parser {
                 .is_some_and(|(_, op)| !matches!(op, "-" | "&" | "|" | "||"))
     }
 
-    /// @PLN188 — the binary operator the next token is, and its level in `OPERATORS`, by one
+    /// The binary operator the next token is, and its level in `OPERATORS`, by one
     /// lookup on the token's text.  Matches exactly what `has_token` matches (a
     /// `LexItem::Token`, keywords included).
+    /// Is the next token a comparison (`==` … `<=>`, `OPERATORS`' level 3)?  A name read just
+    /// before one is that comparison's left operand, not the value of the whole expression.
+    pub(crate) fn next_is_comparison(&self) -> bool {
+        matches!(self.peek_binary_operator(), Some((3, _)))
+    }
+
     pub(crate) fn peek_binary_operator(&self) -> Option<(usize, &'static str)> {
         let crate::lexer::LexItem::Token(t) = &self.lexer.peek().has else {
             return None;
@@ -2470,10 +2616,10 @@ impl Parser {
             .find_map(|(level, ops)| ops.iter().find(|op| *op == t).map(|op| (level, *op)))
     }
 
-    /// The binary operators of one expression (`formal/grammar.md` `(G-Prec)` / `(G-Assoc)`),
+    /// The binary operators of one expression (`formal/grammar.md` `@FR-G-Prec` / `@FR-G-Assoc`),
     /// starting at level `precedence`: everything looser than that is left to the caller.
     ///
-    /// Precedence climbing (@PLN188): the operand first, then a RUN per level an operator
+    /// Precedence climbing: the operand first, then a RUN per level an operator
     /// stands at — [`Self::level_run`] consumes every consecutive operator of its level (each
     /// right operand parsed one level tighter, or at its own level for the right-associative
     /// `**` and `??`), so when it returns the next operator is LOOSER, a tighter one having gone
@@ -2561,7 +2707,7 @@ impl Parser {
         // `(&a)`, a call receiver) consumes it too — that is what makes the `&`
         // arriving later a sub-expression use rather than the whole RHS.
         let at_head = std::mem::take(&mut self.amp_head);
-        // @PLN46/@PLN25 — `expr_not_null` says "the field access JUST parsed is non-null", for
+        // @PLN25 — `expr_not_null` says "the field access JUST parsed is non-null", for
         // the operator right after that access; a new operand is never that access.  Without
         // this reset the marker a `d.items` read left set rode into the next operand — a call
         // argument `h(d.items, k ?? 7)`, a tuple element, `d.items += [k ?? 7]` — and the `??`
@@ -2722,6 +2868,20 @@ impl Parser {
                              or call result)"
                     );
                     self.amp_pending = false;
+                } else if crate::vp_census::on() {
+                    // @PLN236 value-or-place census: a link made of a binder, a `&` stored.
+                    let source = match code.unspan() {
+                        Value::Var(v) => *v,
+                        _ => u16::MAX,
+                    };
+                    if at_head == AmpHead::StoredRefField {
+                        self.vp_report("amp-store", source, "reference field");
+                    }
+                    if let Some(binder) = self.vp_binder(source)
+                        && binder != "linkparam"
+                    {
+                        self.vp_report(&format!("link-of:{binder}"), source, "bind");
+                    }
                 }
             }
             return t;
@@ -3042,7 +3202,7 @@ impl Parser {
                 }
                 return current_type;
             }
-            // @PLN187 — the left operand's abstract alias; checked against the right's below.
+            // The left operand's abstract alias; checked against the right's below.
             let left_fact = std::mem::take(&mut self.operand_fact);
             // `@FR-E-Eq` — a recorded `&<operand>` is the LEFT side of `&a == &b` only when it
             // spans this whole operand, from `operand_pos` to the operator.
@@ -3093,8 +3253,10 @@ impl Parser {
                 }
             }
             // Unwrap RefVar(Text) for the + text concatenation check
+            // `@FR-Op-Left` — a `&vector` on the left joins as the vector it names (`walls +
+            // [w]`, `@FR-Col-Concat`); the RefVar arm of the dispatch below reads it in place.
             let eff_type_for_plus = if let Type::RefVar(inner) = &current_type {
-                if matches!(**inner, Type::Text(_)) {
+                if matches!(**inner, Type::Text(_) | Type::Vector(_, _)) {
                     *inner.clone()
                 } else {
                     current_type.clone()
@@ -3142,7 +3304,7 @@ impl Parser {
                 }
                 // @FR-E-Concat — a character joins only with text or another character; with an
                 // integer it is arithmetic on the code point, on either side (`1 + 'a'` already
-                // was), so `'a' + 1` is 98 and not "a1" (loft#2046).
+                // was), so `'a' + 1` is 98 and not "a1".
                 if eff_type_for_plus == Type::Character && ls.is_empty() {
                     match tp.base() {
                         Type::Text(_) | Type::Character | Type::Unknown(_) => {}
@@ -3222,7 +3384,7 @@ impl Parser {
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
     fn parse_part_inner(&mut self, var_tp: &Type, code: &mut Value, parent_tp: &mut Type) -> Type {
-        // @PLN187 — the operand's abstract alias, settled after its primary and each postfix
+        // The operand's abstract alias, settled after its primary and each postfix
         // step (`parser::abstract_alias`).
         self.operand_fact = crate::data::AliasFact::Plain;
         self.produced = None;
@@ -3278,7 +3440,7 @@ impl Parser {
             } else {
                 crate::parser::abstract_alias::Step::Member
             };
-            // @PLN187 — the member a `.` step names, read ahead: `.0` picks a tuple member's fact.
+            // The member a `.` step names, read ahead: `.0` picks a tuple member's fact.
             if self.abstract_on() && self.lexer.peek_token(".") {
                 let saved = self.lexer.link();
                 self.lexer.cont();
@@ -3332,8 +3494,7 @@ impl Parser {
             {
                 // Name it, like every sibling site does (`objects.rs` reports `Unknown
                 // variable 'x' — did you mean 'y'?`).  A bare "Unknown variable" leaves
-                // the reader to find which of the line's names is the unresolved one
-                // (loft#934).
+                // the reader to find which of the line's names is the unresolved one.
                 let name = self.vars.name(*nr).to_string();
                 // loft#1008 — a METHOD (`t_<len><Type>_<name>`) has no definition under its
                 // bare name, so naming one where a VALUE is wanted reported that the file's
@@ -3370,7 +3531,7 @@ impl Parser {
                 // never the slot.  Recorded in the slot's spelling, a write's right side took
                 // the holder for its expected type: `h.root.left = Node { … }` under
                 // `root: Node?` built the literal as a tagged `__nullable<Node>` and copied the
-                // tag word into the child's `key` (loft#2609), and the group questions
+                // tag word into the child's `key`, and the group questions
                 // `field_site` asks of the holder named the synthetic enum.
                 *parent_tp = self
                     .tagged_pointer_type(&t)
@@ -3379,7 +3540,7 @@ impl Parser {
                 // index, or `h[k].t` once `@FR-Col-Lookup` and `(N-Prop)` are both in — is
                 // `Optional(Tuple)`, and the bare spelling declined it.  `.0` then fell to the
                 // FIELD path, where `0` is not an identifier, and the author was told *"Expect
-                // a field name"* about a tuple index that is spelled correctly (loft#1461).
+                // a field name"* about a tuple index that is spelled correctly.
                 //
                 // The read WORKS rather than being refused, and that is `@FR-T-Absent`'s call,
                 // not a convenience: an absent tuple IS a present tuple of null members, so
@@ -3570,8 +3731,8 @@ impl Parser {
                         // loop variable's element while the same source over a plain local
                         // was refused, and `t.name` reported *"Unknown field
                         // `__tuple<integer,text>`.name"* — a type the author cannot write,
-                        // about a member kind a tuple does not have (loft#1498's class:
-                        // `Data::def_is_authored`).  The two sibling sites — the stack
+                        // about a member kind a tuple does not have (the class
+                        // `Data::def_is_authored` answers).  The two sibling sites — the stack
                         // tuple and `parse_ref_tuple_elem` — already answer this question
                         // exactly this way; this one asked it as a GUARD on the next token
                         // instead, so its non-literal case had no answer at all.
@@ -3607,7 +3768,7 @@ impl Parser {
                         || self.projects_a_literal_temp(code))
                 {
                     let d_nr = *d_nr;
-                    // `(H-Elide)` / @PLN163 P6 — a READ THROUGH a member of a call result
+                    // `@FR-H-Elide` / @PLN163 P6 — a READ THROUGH a member of a call result
                     // (`mk_s(130).h.id`) is a VIEW: the CALL's record is bound to a work-ref that
                     // adopts its fresh store, and the chain reads the member where it lives.  The
                     // record is released once, whole, at the work-ref's scope end.  Copying the
@@ -3679,8 +3840,8 @@ impl Parser {
                                 Type::Reference(d_nr, block_deps.clone()),
                                 "inline ref copy",
                             );
-                            // @PLN130 — parser-emitted materialisation of a projection into a
-                            // store `w` owns; see `ParserMaterialise`.
+                            // Parser-emitted materialisation of a projection into a store `w`
+                            // owns; see `ParserMaterialise`.
                             crate::copy_manifest::record(
                                 &self.data,
                                 self.context,
@@ -3860,9 +4021,11 @@ impl Parser {
         }
         // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
         // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
+        // A capture is a field of the closure record: on pass 1 its name is a placeholder
+        // variable, which steps here as its pass-2 field read does (`@FR-I-Cursor`).
         if self.lexer.peek_token("#")
             && self.lexer.peek_glued()
-            && !matches!(code.unspan(), Value::Var(_))
+            && !matches!(code.unspan(), Value::Var(v) if !self.vars.is_capture_placeholder(*v))
         {
             let link = self.lexer.link();
             self.lexer.has_token("#");
@@ -3931,7 +4094,7 @@ impl Parser {
     /// stack tuple and the `Reference(__tuple<…>)` a stored one names — or `None` when `t` is
     /// not one.
     ///
-    /// `(N-Index)` is the route that builds the type: `v[i]` on a `vector<(τ, τ)>` is
+    /// `@FR-N-Index` is the route that builds the type: `v[i]` on a `vector<(τ, τ)>` is
     /// `(τ, τ)?`, which the type parser refuses to SPELL (`types-history.md` D-Opt-NoNull) and
     /// the index produces anyway.  Every discharge of it works — `??`, `?`, and a chained
     /// `t?.0` — and only the undischarged reads had no answer: a member read and a destructure,
@@ -3992,7 +4155,7 @@ impl Parser {
     /// literal — rather than an ELEMENT READ, whose value may not be there?
     ///
     /// The type alone cannot separate the two, and that is measured rather than assumed:
-    /// `(N-Index)` trusts a CONSTANT index by contract, so `v[0]` is typed `(τ₁, …, τₙ)` with no
+    /// `@FR-N-Index` trusts a CONSTANT index by contract, so `v[0]` is typed `(τ₁, …, τₙ)` with no
     /// `?` even though the read can still miss at run time — `823-element-bind-ownership.loft`
     /// asserts exactly that ("an out-of-range tuple element is absent"), and nine shipped
     /// scripts discharge such a read.  Only a VARIABLE index carries the `?` that
@@ -4012,7 +4175,7 @@ impl Parser {
     /// instantiated at a tuple, whose type carries the `?` that
     /// [`is_existing_tuple`](Parser::is_existing_tuple) already reads.  Admitting only the two
     /// spellings above let `mk()?` and `mk() ?? d` compile on a `-> (integer, text)` while the
-    /// same discharge of its result held in a local was refused (loft#2076).  An OPERATOR call
+    /// same discharge of its result held in a local was refused.  An OPERATOR call
     /// is not held: it is the element read itself, the shape the refusal must not reach.
     /// Everything else — the `tuple_unbox` block an element read arrives as, a `??` chain, a
     /// branch — answers no, which can only leave a discharge admitted, never refuse one.
@@ -4118,8 +4281,7 @@ impl Parser {
     /// record-backed `__tuple<…>`, `&(…)` reference tuple) each used to answer for
     /// themselves.  Consuming the offending name is the half that was missing everywhere: a
     /// member left in the stream reaches the statement parser, which reports `Expect token ;`
-    /// about a statement whose real fault has already been named — the cascade loft#868
-    /// removed from the unknown-receiver path, still standing here.
+    /// about a statement whose real fault has already been named.
     fn tuple_member_not_a_literal(&mut self, code: &mut Value) {
         diagnostic!(
             self.lexer,
@@ -4230,10 +4392,10 @@ impl Parser {
         // getter is null-tolerant (returns the type's null sentinel on a
         // `rec == 0` DbRef per the Store-accessor guards); the inner
         // `OpGetVector` is the one that raises.  Recurse into the first arg
-        // to swap the inner op.  @P356: this list previously covered only
-        // the integer wrappers, so `tv[i] ?? fb` over a non-integer vector
-        // (text / float / single / enum / char / nested collection / ref)
-        // kept the RAISING `OpGetVector` and still halted on OOB.
+        // to swap the inner op.  Every element getter is listed, so
+        // `tv[i] ?? fb` over any element type (text / float / single / enum /
+        // char / nested collection / ref) is a guarded read that takes the
+        // silent op (`@FR-E-Report`).
         let outer_name = data.def(*def_nr).original_name();
         if matches!(
             outer_name.as_str(),
@@ -4246,7 +4408,7 @@ impl Parser {
                 | "GetSingle"
                 | "GetFloat"
                 | "GetEnum"
-                // @PLN17: byte-stored boolean field/element read (single-level
+                // A byte-stored boolean field/element read (single-level
                 // wrap of OpGetVector), so the inner OpGetVector swaps to its
                 // mutable form for `v[i] = bool` — same as GetEnum.
                 | "GetBoolean"
@@ -4386,13 +4548,12 @@ impl Parser {
         // @PLN25 slice (b): a `??` discharges null, so its RESULT is the non-null base. Peel
         // any `Optional` from the LHS type here so the null-check builder + the result type
         // see the base (e.g. `Optional<text>` routes exactly as plain `text` did pre-marker).
-        // loft#1372 — through a `&` LINK first.  `@FR-C-Ref`: a `&τ` reads through to its
+        // Through a `&` LINK first.  `@FR-C-Ref`: a `&τ` reads through to its
         // referent, so a `??` on a linked slot is a read of the SLOT and its result is the
         // slot's non-null base.  `base()` peels only `Optional`, so for a `&τ?` it was the
         // identity: the coalesce typed its own result `&integer?`, against which EVERY
         // default is a mismatch, and `p ?? 0` inside a `&integer?` parameter was reported as
-        // the author's error.  That refusal is half of why @FR-B-Ref-Intro's `&τ` for every
-        // τ had to be declined (D-bind-17).
+        // the author's error.
         // `@FR-T-Absent` — the `?` half's rule, for the same reason: `??` discharges an
         // absence, a tuple a program writes down EXISTS, and `(null, null)` is such a tuple
         // rather than an absent one.  Reported and then ALLOWED TO PROCEED, unlike `?`: the
@@ -4501,11 +4662,10 @@ impl Parser {
             // substitution keeps while it rewrites the type around it.
             return v_block(vec![src.clone()], tp.clone(), Self::TV_NULLCHECK);
         }
-        // @PLAN52 cluster IV-Tuple (2026-05-30): Tuple values are not heap-DbRef
-        // and have no `.rec != 0` discriminant; testing the WHOLE tuple as a
-        // DbRef (the default `convert(Tuple, Boolean)` path) produces wrong
-        // codegen (native E0308: `expected bool, found tuple`) and silent
-        // corruption on interpret (treating bytes as a DbRef tag).
+        // Tuple values are not heap-DbRef and have no `.rec != 0` discriminant;
+        // testing the WHOLE tuple as a DbRef (the default `convert(Tuple, Boolean)`
+        // path) produces wrong native code (a tuple where a boolean belongs) and
+        // silent corruption on interpret (treating bytes as a DbRef tag).
         //
         // `@FR-T-Absent` says which members decide it: **a tuple is absent when EVERY
         // member is null**, `optional((τ₁, …, τₙ)) ≡ (τ₁?, …, τₙ?)`.  So this is an OR of
@@ -4542,8 +4702,8 @@ impl Parser {
                 // spelling, and the recursion hands `TupleGet` back into this function
                 // where the `Value::Var` guard rejects it.  The question then fell through
                 // to the generic path, which returns the operand unconverted — `if __ncc_1.0`
-                // with a TUPLE where a boolean belongs, which native refuses (E0308) and the
-                // interpreter reads as raw bytes (loft#1425).  Bind the inner tuple and ask
+                // with a TUPLE where a boolean belongs, which native refuses and the
+                // interpreter reads as raw bytes.  Bind the inner tuple and ask
                 // the same question of THAT, so the sentinel is found however deep it is.
                 //
                 // PEELED, and that is load-bearing: the arms below match some types in their
@@ -4678,11 +4838,11 @@ impl Parser {
             // hand-written variant list below never named: they fell through to the generic
             // `convert`, which has no `OpConv*FromX -> Boolean` for a collection and hands
             // back the bare handle — so the interpreter tested twelve pointer bytes as a
-            // boolean and `--native` would not compile the `if` at all (loft#1120).
+            // boolean and `--native` would not compile the `if` at all.
             let is_null = self.collection_is_null(src);
             self.cl("OpNot", &[is_null])
         } else if matches!(tp, Type::Reference(_, _) | Type::Enum(_, true, _)) {
-            // @PLAN52 cluster IV interpret (2026-05-30): a heap-DbRef type registers no
+            // value-block-borrow-cleanup cluster IV: a heap-DbRef type registers no
             // `OpConv*FromX → Boolean`, so the generic `convert(Reference, Boolean)` hands
             // back the bare Var and the interpreter's `GotoFalseWord` tests the FIRST BYTE
             // of a twelve-byte pointer.  `OpConvBoolFromRef` asks `rec != 0` instead.
@@ -4708,7 +4868,7 @@ impl Parser {
                 Value::Call(conv_nr, vec![src.clone()])
             }
         } else if matches!(tp, Type::Boolean) {
-            // @PLN17: the null-check is "is NOT null" (v_if true → keep lhs).
+            // @PLN17 — the null-check is "is NOT null" (v_if true → keep lhs).
             // For a boolean that is `src != null` (raw `!= 255`), NOT the
             // value's truthiness — so `false ?? x` keeps `false`.
             let null_b = self.cl("OpConvBoolFromNull", &[]);
@@ -4806,7 +4966,7 @@ impl Parser {
         // members, a boolean by its 255 sentinel (`false ?? return` keeps `false`), a type
         // variable deferred to the monomorph.  A boolean conversion of its own here read a
         // struct-enum's record reference as a plain enum's byte: the absent side taken for
-        // a present value on the interpreter, uncompilable Rust on native (loft#2213).
+        // a present value on the interpreter, uncompilable code on native.
         let not_null = self.coalesce_not_null(&Value::Var(tmp), lhs_type);
         let is_null = self.cl("OpNot", &[not_null]);
         let if_ret = v_if(is_null, ret_stmt, Value::Null);
@@ -4826,7 +4986,7 @@ impl Parser {
         ) && matches!(code.unspan(), Value::Call(d, _)
                 if !self.data.def(*d).name().starts_with("Op")
                     && !self.data.def(*d).returned_ref
-                    && (self.data.def(*d).is_loft_defined() || *d == self.context))
+                    && (self.data.loft_defined(*d) || *d == self.context))
             && !crate::env_once!(std::env::var_os("LOFT_NO_NCR_CALL_OWNS").is_some())
         {
             lhs_type.without_deps()
@@ -4902,7 +5062,7 @@ impl Parser {
     ///
     /// The two spellings are one mechanism and produce one shape, so nothing downstream
     /// can tell them apart by reading the IR — and on an assignment place they do not
-    /// mean the same thing (loft#1205).  The postfix form is the one carrying a pending
+    /// mean the same thing (`@FR-E-Asgn-Discharge`).  The postfix form is the one carrying a pending
     /// default: the caller supplies it from the type rather than from the source text.
     ///
     /// The flag is set on the way OUT, so a `?` nested inside the default (`v[i?] ?? 0`)
@@ -4989,7 +5149,7 @@ impl Parser {
         // vector default types Unknown and collapses to `null` (the P365 family),
         // which downstream classifies the ncc `if` as a null-arm shape — the
         // return delivery then skips materialisation and native emits `()`.
-        // loft#1208 — a POSTFIX `x?` supplies its own default, and `(N-Default)` says exactly
+        // A POSTFIX `x?` supplies its own default, and `@FR-N-Default` says exactly
         // which one: `construct_default(τ)` for the SUBJECT's τ.  `var_tp` is the type the
         // enclosing context wants from the whole postfix CHAIN — `integer` in `e = v?[0]`,
         // because `?` binds tighter than `[]` and the chain continues after it
@@ -5048,7 +5208,7 @@ impl Parser {
             rhs = pending;
             pending_tp
         } else {
-            // loft#1612, `@FR-G-Assoc` — `??` is RIGHT-associative, so its RHS parses at its
+            // `@FR-G-Assoc` — `??` is RIGHT-associative, so its RHS parses at its
             // OWN level and a following `?? d` is consumed there.  `??` is associative as a
             // VALUE (either grouping answers the first present operand, in the same order,
             // short-circuiting the same way), so this changes no program's meaning; what it
@@ -5223,10 +5383,10 @@ impl Parser {
 
         // @P316 — pick the coalesce result type.  When the value and default are
         // integers of DIFFERENT specs (e.g. a narrow `u8` element + an
-        // `integer`/`i64` default), native can't unify the `if` branches — it emits
-        // `(if … {u8} else {0_i64}) as u8` → E0308 (`convert` leniently accepts any
-        // Integer→Integer without actually re-typing, so the branches keep their
-        // own native widths).  Widen BOTH branches to `i64` so they share a native
+        // `integer`/`i64` default), native can't unify the `if` branches
+        // (`convert` leniently accepts any Integer→Integer without actually
+        // re-typing, so the branches keep their own native widths).  Widen BOTH
+        // branches to `i64` so they share a native
         // type; the result is `i64` (matching the surrounding integer arithmetic).
         // Matching-width integers and non-integer types keep the original
         // behaviour (bring the default to the value's type; result = value's type).
@@ -5236,7 +5396,7 @@ impl Parser {
             // A CONSTANT integer default that provably fits the value's narrow type
             // coerces to that type instead of widening: a literal emits at the
             // target width, so the `if` branches still share a native type and the
-            // E0308 @P316 guards against (a wider-width *variable* default) cannot
+            // type mismatch a wider-width *variable* default would cause cannot
             // arise.  Keeping the result narrow lets `vec_of_u8[i] ?? 0` stay `u8`
             // — no `as u8` cast and no spurious narrowing error at a later
             // `out += [x]`.  A non-const or non-fitting default still widens.
@@ -5263,7 +5423,7 @@ impl Parser {
             // the result as a FULL-WIDTH integer (`forced_size: None`) carrying N's RANGE:
             // the range makes a later `u8` field / return / local accept it without a cast
             // (is_narrowing_int = false, exactly like an `integer limit(0,255)` value),
-            // while the full width keeps the branches the same native type (no @P316 E0308).
+            // while the full width keeps the branches the same native type.
             Type::Integer(IntegerSpec {
                 forced_size: None,
                 ..*nspec
@@ -5325,7 +5485,7 @@ impl Parser {
             // itself, joins the two to the enum, as `if`/`else` joins them: `mc(i) ??
             // Shape::Square {…}` is a `Shape`.  Typed as the value's own variant, the default
             // was asked to convert between two siblings, which nothing licenses, and a
-            // correct discharge was refused (loft#1720 — the workaround that issue names).
+            // correct discharge was refused.
             // `unrewritten`: a struct-literal default carries the built-in-place marker on
             // pass 1, and both passes must pick the same type.
             joined
@@ -5352,7 +5512,7 @@ impl Parser {
             // coalesce that the interpreter reinterprets one representation as the other:
             // SIGSEGV (`ref? ?? int` — int used as a DbRef pointer) or silent corruption
             // (`int? ?? float` — float bits read as int; `int? ?? text` — pointer as int);
-            // `--native` rejected it at rustc (E0308), a backend divergence. Rejecting it
+            // `--native` rejected it, a backend divergence. Rejecting it
             // here in the parser closes ALL of that on BOTH backends. Falsified over the
             // whole corpus/scripts/libs: zero valid `??` fires this (widen-int, `float?`←int
             // widening, `?? null`, `?? []`, checked-narrow all `convert` cleanly above).
@@ -5435,14 +5595,14 @@ impl Parser {
             // Non-trivial expression: materialise into a temp to avoid double
             // evaluation (L6 fix).
             //
-            // @PLAN52 cluster I iteration 2 (2026-05-30): name `__ncc_N`
+            // value-block-borrow-cleanup cluster I: name `__ncc_N`
             // (double-underscore, matching loft's hoisted-temp convention)
             // and mark `skip_free` for text.  The skip_free flag suppresses
             // `OpFreeText(_ncc_N)` at block-scope exit (interpret side, see
             // `src/scopes.rs::get_free_vars`), so the present-path Str's
             // backing String outlives the block.
             let tmp = self.create_unique("_ncc", lhs_type);
-            // @PLAN52 cluster IV interpret (2026-05-30, iteration 3): extend
+            // value-block-borrow-cleanup cluster IV: extend
             // skip_free from Text to ALL heap-DbRef LHS types.  Same
             // mechanism: the scope-exit free op (`OpFreeText` for text,
             // `OpFreeRef` for heap-DbRef per `src/scopes.rs::get_free_vars`
@@ -5461,16 +5621,16 @@ impl Parser {
             // PROXY: what "owned" means here is that no one else's store is reached
             // through this value.  A dep naming THIS FRAME's own hidden return buffer
             // satisfies that — the buffer is the caller's, minted for this very call
-            // — so emptiness is too strong a test.  loft#938's dep translation made
-            // that visible: once `mkv()`'s nullable result correctly names the
+            // — so emptiness is too strong a test.  Once `mkv()`'s nullable result
+            // correctly names the
             // `__ref_N` it is delivered into, `dep.is_empty()` flipped false, the
             // subject was misread as borrowed, and the `??` handed its store off to
             // nobody — `return mkv() ?? [1]` answered length 0 on `--native`
             // (`562-ncc-owned-subject-consumers.loft`, native-only, both switches on).
             //
             // Ask the question the proxy stood for: every dep is one of our own
-            // caller-minted buffers.  Same predicate `is_struct_returning_call` uses
-            // for loft#953, and the same hidden-vs-visible rule as
+            // caller-minted buffers.  Same predicate `is_struct_returning_call` uses,
+            // and the same hidden-vs-visible rule as
             // `Definition::returns_borrowed_view` — a hidden attr is not a borrow.
             // A PROJECTION subject (`pick(5).d ?? [9]`, `t.0`) is not owned whatever its deps
             // name: the vector lies in the record it is read from, whose own owner (the call's
@@ -5688,7 +5848,7 @@ impl Parser {
             {
                 true
             }
-            Value::Call(d, _) => self.data.def(*d).is_loft_defined(),
+            Value::Call(d, _) => self.data.loft_defined(*d),
             Value::CallRef(_, _) => true,
             Value::If(_, a, b)
                 if !crate::env_once!(std::env::var_os("LOFT_NO_NCC_BRANCH_SUBJECT").is_some()) =>
@@ -5877,8 +6037,9 @@ impl Parser {
             // `has_default` admitted the type and the builder cannot form its value — the two
             // disagree, which is a compiler defect, but the SILENT recovery it used to take is
             // the worse half: it typed the value as the non-null base and left the absent value
-            // in it, so `v[j]?` answered `null` from a slot typed `(integer, integer)`
-            // (loft#1424).  Report instead, and name the discharge that always works.
+            // in it, so `v[j]?` answered `null` from a slot typed `(integer, integer)`, where
+            // `@FR-N-Default` types `e?` non-null.  Report instead, and name the discharge that
+            // always works.
             if !self.first_pass {
                 let spelled = base.source_name(&self.data);
                 diagnostic!(
@@ -6003,7 +6164,7 @@ impl Parser {
             }
             // `character`'s default `'\0'` is codepoint 0 wrapped in the char-typed
             // conversion (`OpConvCharacterFromInt`) — a bare `Int(0)` is a plain `i32`
-            // that native rejects in the distinct `character` slot (E0308).  This is
+            // that native rejects in the distinct `character` slot.  This is
             // exactly the value the `'\0'` literal emits.
             Type::Character => Some((
                 self.cl("OpConvCharacterFromInt", &[Value::Int(0)]),
@@ -6025,7 +6186,7 @@ impl Parser {
             // the tuple fell to `_ => None` and the caller's "should not happen" recovery typed
             // the ABSENT value as the non-null base: `v[j]?` on an out-of-range index answered
             // `null` from a slot typed `(integer, integer)`, where the struct twin `s[j]?.a`
-            // answers its `0` (loft#1424, both backends).
+            // answers its `0` (both backends).
             Type::Tuple(elems) => {
                 let mut values = Vec::with_capacity(elems.len());
                 for e in elems.clone() {
@@ -6035,21 +6196,21 @@ impl Parser {
                 Some((Value::Tuple(values), tp.clone()))
             }
             // The STORED spelling of the same tuple — `Reference(__tuple<…>)`, the boxed
-            // monomorph return a generic `-> T?` at a tuple delivers (loft#1451).  `(N-Default)`
+            // monomorph return a generic `-> T?` at a tuple delivers (loft#1451).  `@FR-N-Default`
             // is stated on the TYPE, not on where it happens to live, so it defaults member-wise
             // exactly as the stack form above does; the two are one notion, one spelling apart,
             // and the coalesce already unboxes a stack default against a stored left-hand side.
             //
             // Without this arm the stored form fell to `_ => None` and the caller reported
             // *"`?` cannot build a default for `__tuple<integer,integer>`"* — correct as far as
-            // it went, since loft#1424 replaced a SILENT recovery there with a report, but the
+            // it went, since the caller reports there rather than recovering silently, but the
             // answer is that this tuple has a default rather than that it has none.
             //
             // It cannot reach the record arm below instead: `def_type` sees a struct, but
             // `__tuple<integer,integer>` is not a name any loft source can spell, so the
             // `S {}` sub-parse builds nothing and hands back a value typed as neither — which
             // surfaced as a default *"of type `boolean`"* for a program containing no boolean.
-            // Member-wise here is the answer `(N-Default)` gives, and it is the RULE that
+            // Member-wise here is the answer `@FR-N-Default` gives, and it is the RULE that
             // picks it, not agreement with the sibling spelling: an arm anchored on what the
             // other spelling happens to answer moves when that one does.
             Type::Reference(_, _) if Self::record_tuple_def(&self.data, tp).is_some() => {
@@ -6083,7 +6244,7 @@ impl Parser {
                 Some((v, t))
             }
             // A TYPE VARIABLE has no default of its own.  `construct_default` is a
-            // function of the CONCRETE type (types.md `(D-Scalar)` … `(D-Rec)`), and
+            // function of the CONCRETE type (`@FR-D-Scalar` … `@FR-D-Rec`), and
             // inside a template `T` is an attribute-less placeholder STRUCT — which the
             // record arm below defaults, perfectly happily, to an empty record of the
             // placeholder's own store type.  That is what shipped: `g<T>(v, a: T? = null)
@@ -6140,7 +6301,7 @@ impl Parser {
                 }
                 Some((v, t))
             }
-            // A struct-enum VARIANT defaults like a record (`(D-Rec)`): the variant with every
+            // A struct-enum VARIANT defaults like a record (`@FR-D-Rec`): the variant with every
             // field defaulted, the value `emit_variant_value` builds for an enum's first variant.
             Type::Reference(d_nr, _)
                 if self.data.def_type(*d_nr) == crate::data::DefType::EnumValue =>
@@ -6361,14 +6522,50 @@ impl Parser {
                 // `is_narrowing_int` entirely, laundering BOTH dimensions
                 // (`integer? as u8` skipped the range check AND the null check).
                 //
-                // @PLAN48 P2: an explicit `as <narrow-int>` is the sanctioned way to narrow
+                // An explicit `as <narrow-int>` is the sanctioned way to narrow
                 // `integer` → `i32`/`u8`/…, so the implicit-narrowing diagnostic in `convert`
                 // does NOT fire on an explicit cast.  `as τ?` is the single CHECKED form: it
                 // lowers to a range guard yielding the value or the null sentinel, and (below)
                 // types as `Optional<τ>` so the laundering stays closed downstream.
+                // `@FR-Op-Conv` with `@FR-I-Narrow` (C26) — a narrowed integer has no `to_` name,
+                // so `x as σ` of a user type into a narrowed integer σ (a regime file's
+                // `integer`, an `i32`, a `u8`, a `limit`) is its conversion to the 64-bit
+                // integer, narrowed as any 64-bit integer is: `as σ` is refused where the value
+                // may not fit, and `as σ?` and `as σ ?? v` are the checked forms.  The receiver
+                // is this file's integer, so a 64-bit callee's plain `integer` answer crosses at
+                // this file's width first (`@FR-W-Call`), as any call's does.
+                // `LOFT_NO_CONVERSION_NARROW=1` leaves the cast without a conversion.
+                if matches!(tp.base(), Type::Integer(_))
+                    && self.data.conversion_name(tp.base()).is_none()
+                    && matches!(ctp.base(), Type::Reference(..) | Type::Enum(..))
+                    && !crate::keys::conversion_narrow_off()
+                    && {
+                        // An explicit cast, as the conversion below is: not an implicit store.
+                        let outer_cast = self.in_explicit_cast;
+                        self.in_explicit_cast = true;
+                        let made = self.operator_conversion(code, ctp, &crate::data::I64);
+                        self.in_explicit_cast = outer_cast;
+                        made == Some(true)
+                    }
+                {
+                    let answer = self
+                        .conv_owned_result
+                        .take()
+                        .unwrap_or_else(|| crate::data::I64.clone());
+                    *ctp = self.width32_call_result(code, answer);
+                }
                 let src_base = ctp.base().clone();
                 let src_may_be_null = matches!(ctp, Type::Optional(_) | Type::Null);
-                let narrowing = Self::is_narrowing_int(&src_base, &tp);
+                // `@FR-I-Narrow-Opt` — the CHECKED forms (`as τ?`, `as τ ?? v`) ask the storage
+                // width too, the one pair range containment cannot see: `integer` → `i32`
+                // (`is_narrowing_int_store`), so `5000000000 as i32?` is null.  A bare `as i32`
+                // keeps the range test alone: it is the spellable cure other diagnostics name.
+                // `LOFT_NO_CHECKED_I32_CAST=1` checks the range alone in every form.
+                let checked_form = nullable_cast || self.lexer.peek_token("??");
+                let narrowing = Self::is_narrowing_int(&src_base, &tp)
+                    || (checked_form
+                        && !crate::keys::checked_i32_cast_off()
+                        && Self::is_narrowing_int_store(&src_base, &tp));
                 // `@FR-Op-Conv` — `x as text` of a non-text value FORMATS it, as `"{x}"` does,
                 // and a formatted text is never null (an absent value renders `null`), so the
                 // nullness refusal below has nothing to guard there.
@@ -6684,7 +6881,7 @@ impl Parser {
                 //    the checked `as τ?` (value or null) or the assert-or-default `as τ ?? d`. A
                 //    `?? d` immediately after IS that form — allowed, and typed `τ?` so the `??`
                 //    discharges it (mirrors the DN4 narrowing `coalesced` rule above).
-                // loft#2079 — `text as T` asserts the parse produces a T; a field it can leave
+                // `@FR-D-NoEnumF` — `text as T` asserts the parse produces a T; a field it can leave
                 // without a value (a bare enum with no default) makes that unprovable, so the
                 // asserting cast is refused and the checked `as T?` named — it answers null.
                 if !self.first_pass
@@ -6807,7 +7004,7 @@ impl Parser {
                 }
                 // @C131, the text half — a text parsed `as E` for a plain enum.  A literal that
                 // names no variant is a provable miss and is refused; otherwise a text that names
-                // none answers E's DEFAULT, its first-declared variant (`(D-Enum)`), never null,
+                // none answers E's DEFAULT, its first-declared variant (`@FR-D-Enum`), never null,
                 // and the cast WARNS unless it is checked: `as E?` (null on a miss) or a `??`
                 // straight after it, which discharges the checked form.
                 if let Type::Enum(e_nr, false, _) = rt.base().clone()
@@ -6870,8 +7067,8 @@ impl Parser {
                     }
                 }
                 // @C131 — `as V?` is the CHECKED variant cast: null on a miss, so its type is
-                // `V?`, and a non-null destination needs a discharge (loft#2186) — typed `V`, a
-                // non-null `V` held null and a record update took it as a present base.
+                // `V?`, and a non-null destination needs a discharge — typed `V`, a non-null `V`
+                // would hold null and a record update would take it as a present base.
                 if nullable_cast
                     && !matches!(rt, Type::Optional(_))
                     && self.variant_cast_disc(ctp, &rt).is_some()
@@ -6881,7 +7078,7 @@ impl Parser {
                 // @C131 — an enum value cast to one of its variants (`s as Circle`).  Where the
                 // miss is provable the cast is refused (a known `Rect` has no `as Circle`, above);
                 // where it is not, a miss answers the variant with every field at its default
-                // (`(D-Rec)`) — never null, so the result stays non-null — and the cast WARNS,
+                // (`@FR-D-Rec`) — never null, so the result stays non-null — and the cast WARNS,
                 // as a division by a constant zero does, unless it is checked directly: inside
                 // `if s is Circle { … }`, or spelled `as Circle?` for null on a miss.
                 if !nullable_cast && let Some(disc) = self.variant_cast_disc(ctp, &rt) {
@@ -7030,10 +7227,25 @@ impl Parser {
             );
             let wide = self.wide_operand_expected(ctp);
             let outer_expected = wide.map(|w| std::mem::replace(&mut self.expected, w));
-            let second_type =
+            let rhs_bracket = self.lexer.peek_token("[");
+            let mut second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, precedence + 1);
             if let Some(e) = outer_expected {
                 self.expected = e;
+            }
+            // `@FR-E-Eq` — `v == []`: an empty literal names no element type, so it takes the
+            // vector it is compared with, as an empty `if` arm takes its sibling's (loft#2407).
+            if is_eq
+                && rhs_bracket
+                && matches!(ctp.base(), Type::Vector(..))
+                && match second_code.unspan() {
+                    Value::Null => true,
+                    Value::Insert(items) => matches!(items.as_slice(), [Value::Null]),
+                    _ => false,
+                }
+            {
+                second_code = self.empty_vector_value(ctp);
+                second_type = ctp.without_deps();
             }
             self.eq_rhs_at = outer_rhs;
             self.known_var_or_type(&second_code, &second_pos);
@@ -7073,7 +7285,7 @@ impl Parser {
                         "Redundant null check — '{lhs_not_null_name}' is 'not null', so this is {always} unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read)",
                     );
                     // CONDITIONAL, not mechanical.  A non-null slot CAN observably hold null:
-                    // `formal/types.md` @C85 writes the reserved sentinel there on an integer
+                    // @C85 writes the reserved sentinel there on an integer
                     // overflow (and names a `float` holding `NaN` as the parallel), and @C80
                     // answers an out-of-range read with null while the index expression stays
                     // typed non-null.  So `s.a == null` on a non-null `integer` field is TRUE
@@ -7152,7 +7364,7 @@ impl Parser {
             // asks the question its `τ?` asks, so the link is peeled once here.  Unpeeled, a
             // `&S?` missed `ref_null` and fell to the generic `==` this block exists to keep it
             // from (@PLN99 A5's always-false compare, through the link), and a `&Shape?` was
-            // refused outright (loft#2144).  `Type::Null` is never wrapped, so the null side
+            // refused outright.  `Type::Null` is never wrapped, so the null side
             // reads the same either way.
             // Borrowed, not cloned: this runs for every `==` the parser sees.
             fn unlink(tp: &Type) -> &Type {
@@ -7271,12 +7483,12 @@ impl Parser {
                      if that is really what you mean)"
                 );
             }
-            // loft#1020 — the operand is still a TYPE VARIABLE, so which null test it
+            // `@FR-G-Mono` — the operand is still a TYPE VARIABLE, so which null test it
             // wants is not decidable here.  Inside a template `T?` is
             // `Optional(Reference(<type var>))` and the placeholder is a STRUCT, so
             // `ref_null` below would win and the monomorph would keep `OpRefIsNull` over
             // whatever `T` became — a 12-byte DbRef read out of an 8-byte `integer` slot
-            // (interpreter panic, `--native` E0610 on `.store_nr` of an `i64`).
+            // (an interpreter panic, a native program that does not compile).
             //
             // Stamp the site instead and let `rewrite_generic_type_defaults` re-ask
             // `null_test` once `T` is real, exactly as loft#1016 does for the DEFAULT of
@@ -7326,7 +7538,7 @@ impl Parser {
                     // is `!= null`'s polarity and the opposite of `== null`'s.  Left bare, a
                     // guard `if e == null { return … }` proved nothing after it (a struct-enum
                     // `e == Owned` was refused there) and its null branch proved `e` PRESENT
-                    // (`y = f` there typed `y` non-null, then warned on the store), loft#2303.
+                    // (`y = f` there typed `y` non-null, then warned on the store).
                     // The negation states the polarity in the shape the negation arm reads.
                     *code = if operator == "==" {
                         self.cl("OpNot", &[n_code])
@@ -7397,8 +7609,17 @@ impl Parser {
             };
             let wide = self.wide_operand_expected(ctp);
             let outer_expected = wide.map(|w| std::mem::replace(&mut self.expected, w));
+            // `@FR-Op-Order` — the `Ordering` `<=>` answers is no type of its operands: a bare
+            // variant starting its right operand is read as its own enum's, and `@FR-Op-EnumNum`
+            // judges the pair (a variant of another enum is refused there, naming both).
+            let rhs_at = *self.lexer.peek_pos();
+            let outer_cmp =
+                (operator == "<=>").then(|| self.cmp_rhs_at.replace((rhs_at.line, rhs_at.pos)));
             let second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, rhs_precedence);
+            if let Some(o) = outer_cmp {
+                self.cmp_rhs_at = o;
+            }
             if let Some(e) = outer_expected {
                 self.expected = e;
             }
@@ -7460,7 +7681,7 @@ impl Parser {
             let operand_nullable = user_member.is_none()
                 && crate::keys::nprop_enabled()
                 && (matches!(*ctp, Type::Optional(_)) || matches!(second_type, Type::Optional(_)));
-            // @PLN204 — under the 32-bit regime an integer operation on two 32-bit operands is
+            // Under the 32-bit regime an integer operation on two 32-bit operands is
             // a 32-bit operation: its result is an `i32`, and a value leaving that range reads
             // null (`OpNarrow32`).  An `i64` operand (or a plain `integer` from a 64-bit file)
             // keeps the operation 64-bit.  Enforces `@FR-W-Op`.
@@ -7593,7 +7814,7 @@ impl Parser {
         None
     }
 
-    /// @PLN204 — is `tp` an integer that fits 32 bits by its declaration
+    /// Is `tp` an integer that fits 32 bits by its declaration
     /// ([`crate::narrow::IntegerSpec::is_width32`]), nullable or not?
     pub(crate) fn width32_int(tp: &Type) -> bool {
         matches!(tp.base(), Type::Integer(spec) if spec.is_width32())
@@ -7838,6 +8059,10 @@ impl Parser {
     /// by default.  Scalar `&` (always load-bearing) and never-read params (already
     /// covered by `test_used`) are not flagged.  Stdlib exempt; silenceable via
     /// `LOFT_NO_WARN_RUNTIME`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the `&` parameters, each use that keeps the `&` ruled out in turn"
+    )]
     pub(crate) fn warn_redundant_amp(&mut self) {
         if self.default || self.context == u32::MAX {
             return;
@@ -7865,9 +8090,11 @@ impl Parser {
                 continue;
             }
             let var = self.vars.var(a.var_name());
+            let collection = self.vp_amp_collection(var); // @PLN236 census: counted only
             if var == u16::MAX
                 || self.vars.uses(var) == 0
-                || !matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _)))
+                || !(collection
+                    || matches!(self.vars.tp(var), Type::RefVar(inner) if matches!(**inner, Type::Reference(_, _))))
                 || (self.data.def(self.context).returned_ref
                     && (self.data.def(self.context).returned_ref_param == var
                         || self.data.def_type(self.context) == crate::data::DefType::Generic))
@@ -7893,7 +8120,7 @@ impl Parser {
             // someone else's write-back is exactly the shape a body-local walk reads as
             // redundant.  Taking the advice there silently LOSES the write-back, which makes
             // it the worst kind of false positive: it fired only on the correct spelling and
-            // said nothing about the broken one (loft#1286).
+            // said nothing about the broken one (`@FR-F-ParamRef`: a forwarder needs its `&`).
             //
             // `callee_param_reassigns` is the interprocedural half, and it asks about
             // REASSIGNMENT rather than about writes — its sibling `callee_param_writes` would
@@ -7904,8 +8131,7 @@ impl Parser {
             // whole write, so `callee_param_whole_writes` — not `callee_param_reassigns`, which
             // asks what a callee displaces — answers for the callees.
             let mut reassigned = false;
-            let mut cache: std::collections::HashMap<u32, Vec<bool>> =
-                std::collections::HashMap::new();
+            let mut cache = std::collections::HashMap::<u32, Vec<bool>>::new();
             let body = &self.data.definitions[self.context as usize].code;
             let data = &self.data;
             body.walk(&mut |node| {
@@ -7928,7 +8154,7 @@ impl Parser {
             if !reassigned {
                 body.walk(&mut |node| {
                     if let Value::Call(fn_nr, args) = node.unspan()
-                        && *data.def(*fn_nr).code() != Value::Null
+                        && !data.is_native_callee(*fn_nr)
                     {
                         let callee = crate::parser::closures::callee_param_whole_writes(
                             *fn_nr, data, &mut cache,
@@ -7944,10 +8170,34 @@ impl Parser {
                     }
                 });
             }
+            // `@FR-B-Ref-Source` — a parameter linked whole or handed on to a `&` parameter
+            // keeps its `&`: dropped, the link or the hand-off is refused.
+            if !reassigned {
+                reassigned = !crate::parser::closures::whole_var_links(body, data, var).is_empty();
+            }
+            if !reassigned {
+                body.walk(&mut |node| {
+                    if let Value::Call(fn_nr, args) = node.unspan() {
+                        let params = data.def(*fn_nr).attributes();
+                        for (i, arg) in args.iter().enumerate() {
+                            if matches!(arg.unspan(), Value::Var(v) if *v == var)
+                                && params
+                                    .get(i)
+                                    .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+                            {
+                                reassigned = true;
+                            }
+                        }
+                    }
+                });
+            }
             if reassigned {
                 continue;
             }
             self.lexer.to(self.vars.var_source(var));
+            if self.vp_amp_same(var, collection) {
+                continue;
+            }
             diagnostic!(
                 self.lexer,
                 Level::Advice,
@@ -8126,8 +8376,8 @@ impl Parser {
             return;
         }
         let msg = match kind {
-            // @P368 — wording: not "integer" (the same `/` warning covers float
-            // and single division too).
+            // Not "integer division": the same `/` warning covers float and single
+            // division too.
             FaultKind::Div => {
                 "division may produce null on divide-by-zero with no defensive check; \
                  consider `a / b ?? 0` or wrap in `if b != 0 { ... }`"
@@ -8276,12 +8526,12 @@ fn is_easy_proof(kind: FaultKind, args: &[Value], ctx: &WarnCtx, data: &Data) ->
             _ => None,
         }
     }
-    // @P368 — a literal divisor is statically known; only a *non-zero* literal
+    // A literal divisor is statically known; only a *non-zero* literal
     // makes divide-by-zero impossible.  Covers float / single literals too
-    // (`x / 2.0`, `x / 0.75`), which `lit_int` missed — so the divide-by-zero
-    // warning no longer fires on a statically-safe float division.
+    // (`x / 2.0`, `x / 0.75`), which `lit_int` misses — so the divide-by-zero
+    // warning does not fire on a statically-safe float division.
     //
-    // @P368 follow-up — when the dividend is float / single and the divisor
+    // When the dividend is float / single and the divisor
     // is an integer literal (`x / 3` with `x: float`), the parser wraps the
     // literal in an `OpConvFloatFromInt` / `OpConvSingleFromInt` cast so the
     // types match.  Without seeing through that cast, `lit_nonzero` on the

@@ -111,6 +111,8 @@ impl Parser {
                 && let Value::Var(v) = arg.unspan()
             {
                 self.note_handed_local(*v);
+                // `@FR-N-Guard` — pass 1's record of what a loop body writes.
+                self.end_proofs_of(*v);
             }
         }
     }

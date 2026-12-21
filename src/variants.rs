@@ -59,6 +59,14 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         at += 1;
         let mut decisions: Vec<Option<Moved>> = Vec::new();
         {
+            // The deciding walk only reads `data`, so the caller's body cannot change under
+            // it: its definitions are walked once here instead of once per call site that
+            // asks `ownership_of` (`decide_copy`), which made the pass quadratic in the
+            // statements of one function.  No body changes under it either, so each callee's
+            // return class is derived once for the walk (`ownership_memo_scope`) rather than
+            // once per call site asking `bracketed_ref_args` or `ownership_of`.
+            let _defs = crate::use_analysis::defs_memo_scope(data, caller);
+            let _own = crate::use_analysis::ownership_memo_scope(data);
             let function = &data.def(caller).variables;
             let kept = loop_kept(data, caller);
             let cx = SiteCx {
@@ -66,6 +74,7 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
                 caller,
                 function,
                 loop_kept: &kept,
+                mixed: std::cell::OnceCell::new(),
             };
             sites(&cx, data.def(caller).code(), &mut decisions);
         }
@@ -115,6 +124,8 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
 /// The block a bound move places after its statement: the local it handed the callee lets
 /// its store go with a null, which releases nothing.  The store records read it as the store
 /// handed on, as they read the escape move's (`capture_takeover::ESCAPE_MOVE`).
+/// The refusal of a local whose binds mix ownership ([`SiteCx::mixes_ownership`]).
+const MIXED: &str = "a bind of the local views other storage (@FR-O-Witness)";
 pub(crate) const LET_GO: &str = "bound move let-go";
 
 /// A call that takes a moved variant: the callee, the mask of the parameters moved, and the
@@ -199,6 +210,26 @@ struct SiteCx<'a> {
     function: &'a Function,
     /// The records a loop of the caller may keep across its passes ([`loop_kept`]).
     loop_kept: &'a HashSet<u16>,
+    /// The caller's locals whose binds mix ownership, read once, by the first site that asks
+    /// ([`SiteCx::mixes_ownership`]).
+    mixed: std::cell::OnceCell<HashSet<u16>>,
+}
+
+impl SiteCx<'_> {
+    /// `@FR-O-Witness` — some bind of `v` hands it a store of its own and another a view of
+    /// other storage, so its store is not always the frame's to hand over: a callee that took
+    /// it would free a view (another place's record), or a store the local's witness releases
+    /// again.  The move is declined; the shared body's after-call test is right for both.
+    fn mixes_ownership(&self, v: u16) -> bool {
+        !crate::keys::witness_move_decline_off()
+            && self
+                .mixed
+                .get_or_init(|| {
+                    let code = self.data.def(self.caller).code();
+                    crate::scopes::witnessed_mix_locals(code, self.function, self.data, self.caller)
+                })
+                .contains(&v)
+    }
 }
 
 fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
@@ -221,7 +252,7 @@ fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
         let stored_back = matches!(val.unspan(), Value::Call(_, args)
             if args.iter().any(|a| matches!(a.unspan(), Value::Var(x) if x == v)));
         let d = if stored_back || !matches!(val.unspan(), Value::Call(..)) {
-            decide(data, caller, function, *v, val)
+            decide(cx, *v, val)
                 .map(|(callee, mask)| Moved {
                     callee,
                     mask,
@@ -279,7 +310,7 @@ fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
         for a in args {
             if let Value::Call(f, _) = a.unspan() {
                 let d = decide_copy(data, caller, function, None, a.unspan(), false);
-                if report() && movable_callee(data, *f) {
+                if report() && movable_callee(data, caller, *f) {
                     let why = d.as_ref().map_or_else(|w| *w, |_| "copied");
                     eprintln!(
                         "moved-variant\t{}\t(argument of {})\t{}\t{why}",
@@ -423,17 +454,12 @@ fn is_fn_ref(tp: &Type) -> bool {
 /// ([`answers_param_whole`]).  Everything else stays shared, which is right whatever the call.
 const REBIND_SITE: &str = "@FR-R-Rebind's site: the local's record can be the buffer";
 
-fn decide(
-    data: &Data,
-    caller: u32,
-    function: &Function,
-    v: u16,
-    val: &Value,
-) -> Result<(u32, u64), &'static str> {
+fn decide(cx: &SiteCx, v: u16, val: &Value) -> Result<(u32, u64), &'static str> {
+    let (data, caller, function) = (cx.data, cx.caller, cx.function);
     let Value::Call(f, args) = val.unspan() else {
         return Err("not a call");
     };
-    if !movable_callee(data, *f) {
+    if !movable_callee(data, caller, *f) {
         return Err("not a user function");
     }
     let fn_ref = is_fn_ref(function.tp(v));
@@ -465,12 +491,15 @@ fn decide(
         return Err(REBIND_SITE);
     }
     // A fn-ref another local of the frame may share (`g = f`, a closure record the frame
-    // built) is P5's (`(L-CapKeep)`): the move is taken only where `v` is the closure's one name.
+    // built) is P5's (`@FR-L-CapKeep`): the move is taken only where `v` is the closure's one name.
     if fn_ref && fnref_shared(function, v) {
         return Err("another name of the frame may hold the closure");
     }
     if !owns_store(function, v, fn_ref) {
         return Err("the local does not own its store");
+    }
+    if cx.mixes_ownership(v) {
+        return Err(MIXED);
     }
     // A fn-ref local handed to such a callee is left as a record local is, once it owns its
     // closure.
@@ -577,7 +606,7 @@ fn handed_at(
 /// so the callee may free it or hand it up as the answer; the caller then lets `t` go and binds
 /// the answer as a store it owns, with no run-time test of whether the answer is `t`'s
 /// (`OpBindOrCopy`).  Declined: a type that owns a droppable, whose hook the callee's exit
-/// would run before the caller's later statements (`(H-Drop)`: at `t`'s block end); a view of
+/// would run before the caller's later statements (`@FR-H-Drop`: at `t`'s block end); a view of
 /// `t` held by another local; and the store-back's own refusals.
 fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &'static str> {
     let (data, caller, function) = (cx.data, cx.caller, cx.function);
@@ -589,6 +618,9 @@ fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &
     };
     if function.is_argument(u) || function.is_compiler_generated(u) {
         return Err("not an author's local");
+    }
+    if !in_reach(data, caller, *f) {
+        return Err("the callee's body is in another unit");
     }
     let mut handed = args.iter().filter_map(|a| match a.unspan() {
         Value::Var(t)
@@ -606,6 +638,9 @@ fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &
     };
     if !owns_store(function, t, false) {
         return Err("the local does not own its store");
+    }
+    if cx.mixes_ownership(t) {
+        return Err(MIXED);
     }
     // `@FR-R-LoopRecord` keeps a record a loop declares afresh on every pass, minted once and
     // refilled: the moved parameter would own it from the call on and free it, so every pass
@@ -743,7 +778,7 @@ fn decide_copy(
     if v.is_some_and(|v| function.is_skip_free(v)) {
         return Err("a borrow the bind never frees");
     }
-    if !movable_callee(data, *f) {
+    if !movable_callee(data, caller, *f) {
         return Err("not a user function");
     }
     // A fn-ref answer is no parameter's copy, and its deps carry callee-frame notes (a
@@ -834,7 +869,14 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         &name,
         "a parameter answered by a copy (@PLN239 P4 S5)",
     );
-    let w = retbuf_var(data, v).expect("decide_copy asked for a buffer");
+    copy_body(data, v, mask);
+    v
+}
+
+/// Rewrite `v`'s body so each exit answering a parameter in `mask` as itself answers a copy
+/// of it in the return buffer, and its return names those parameters no more.
+fn copy_body(data: &mut Data, v: u32, mask: u64) {
+    let w = retbuf_var(data, v).expect("a copy body answers in its return buffer");
     let masked = masked_params(data, v, mask);
     // `@FR-O-Move`: a struct-enum answer is a record too, so an exit answering a view of a
     // copied parameter (`return c.shape`) is copied as a record answer's is; left as it was,
@@ -922,7 +964,193 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     }
     def.code = code;
     def.returned = new_returned;
-    v
+}
+
+/// `@PLN239` P4 S7 — give each value body the parser named (`Parser::fn_value_def`) its
+/// origin's body, every exit that answered a parameter answering a copy of it in the return
+/// buffer instead (P4 S5's copy body).  A call through a function value then gets an answer
+/// its caller owns.  A body whose exits cannot all be copied keeps its origin's body
+/// unchanged, as the function value called before; `LOFT_VALUE_BODY=report` names each body
+/// and its answer.  A lambda is copied the same way in its own body.  Runs on the parser's
+/// final bodies, before any rewrite of the scope pass.
+pub fn fill_value_bodies(data: &mut Data) {
+    let report = crate::env_once!(std::env::var("LOFT_VALUE_BODY").is_ok_and(|v| v == "report"));
+    for (t, of) in std::mem::take(&mut data.value_bodies) {
+        if data.def(t).variables.done {
+            continue;
+        }
+        if answers_a_vector(data, t) && !crate::parser::vector_value_body_off() {
+            vector_forwarder(data, t, of);
+            if report {
+                eprintln!("value body {}: forwards a vector", data.def(of).name);
+            }
+            continue;
+        }
+        if data.def(of).variables.done {
+            continue;
+        }
+        data.refill_ir_twin(
+            of,
+            t,
+            crate::twins::Assumption::Variant("value body"),
+            "a function value answers in its return buffer (@PLN239 P4 S7)",
+        );
+        let mask = value_mask(data, t);
+        if let Ok(mask) = mask {
+            copy_body(data, t, mask);
+        }
+        if report {
+            eprintln!(
+                "value body {}: {}",
+                data.def(of).name,
+                mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
+            );
+        }
+    }
+    // A lambda is only ever called through a value, so its own body is its value body.
+    let lambdas: Vec<u32> = (0..data.definitions())
+        .filter(|&d| {
+            let def = data.def(d);
+            matches!(def.def_type, crate::data::DefType::Function)
+                && !def.variables.done
+                && def.name.starts_with("n___lambda")
+                && !crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
+        })
+        .collect();
+    for d in lambdas {
+        if answers_a_vector(data, d)
+            && returns_a_parameter(data, d)
+            && !crate::parser::vector_value_body_off()
+        {
+            let name = format!("{}@vo", data.def(d).name);
+            let origin = data.add_ir_twin(
+                d,
+                crate::twins::Assumption::Variant("value origin"),
+                &name,
+                "a lambda answering a vector its parameter may hold (@PLN239 P4 S7)",
+            );
+            vector_forwarder(data, d, origin);
+            if report {
+                eprintln!("value body {}: forwards a vector", data.def(d).name);
+            }
+            continue;
+        }
+        let mask = value_mask(data, d);
+        if let Ok(mask) = mask {
+            copy_body(data, d, mask);
+        }
+        if report
+            && !matches!(
+                mask,
+                Err("the return names no parameter" | "no return buffer")
+            )
+        {
+            eprintln!(
+                "value body {}: {}",
+                data.def(d).name,
+                mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
+            );
+        }
+    }
+}
+
+/// Does `f` answer a vector in a return buffer of its own?
+fn answers_a_vector(data: &Data, f: u32) -> bool {
+    matches!(data.def(f).returned().base(), Type::Vector(..)) && retbuf_var(data, f).is_some()
+}
+
+/// Does `f`'s return name a parameter its caller hands it (not a hidden buffer)?
+fn returns_a_parameter(data: &Data, f: u32) -> bool {
+    let def = data.def(f);
+    def.returned().depend().iter().any(|&d| {
+        d != u16::MAX
+            && def
+                .attributes
+                .get(usize::from(d))
+                .is_some_and(|a| !a.hidden)
+    })
+}
+
+/// `@FR-O-Opaque`, `@PLN239` P4 S7 — the body of a function value whose VECTOR answer may be a
+/// parameter's store: it calls `callee` with a buffer of its own, copies the answer into its
+/// return buffer and answers that, so a call through the value always answers the buffer its
+/// caller made.  `callee` never sees the return buffer, so the copy never reads the store it
+/// writes; the own buffer is a local the scope pass frees whichever store the answer was.
+/// Nothing is decided at run time: one copy per call, on the values whose answer may borrow.
+fn vector_forwarder(data: &mut Data, f: u32, callee: u32) {
+    let clear = data.def_nr("OpClearVector");
+    let append = data.def_nr("OpAppendVector");
+    let Some(w) = retbuf_var(data, f) else {
+        return;
+    };
+    let def = &mut data.definitions[f as usize];
+    let Some(buf) = def.hidden_return_buffer_attr() else {
+        return;
+    };
+    let scope = match &def.code {
+        Value::Block(bl) => bl.scope,
+        _ => u16::MAX,
+    };
+    let tp = def.variables.tp(w).without_deps();
+    let own = def.variables.add_unique("vown", &tp, scope);
+    let args: Vec<Value> = (0..def.attributes.len())
+        .map(|i| {
+            if i == buf {
+                Value::Var(own)
+            } else {
+                Value::Var(def.variables.var(def.attributes[i].var_name()))
+            }
+        })
+        .collect();
+    let returned = def.returned.with_deps(&crate::data::Deps::attrs(vec![
+        u16::try_from(buf).unwrap_or(u16::MAX),
+    ]));
+    def.code = crate::data::v_block(
+        vec![
+            crate::data::v_set(own, Value::Null),
+            Value::Call(clear, vec![Value::Var(w)]),
+            Value::Call(
+                append,
+                vec![Value::Var(w), Value::Call(callee, args), Value::Int(0)],
+            ),
+            Value::Return(Box::new(Value::Var(w))),
+        ],
+        // The body's result names the buffer by its VARIABLE; the return, by its attribute.
+        returned.with_deps(&crate::data::Deps::frame1(w)),
+        "vector_value_body",
+    );
+    def.returned = returned;
+}
+
+/// The parameters `f`'s return names, as the mask of a copy body that copies every exit
+/// answering one of them — or why such a body cannot be made.
+fn value_mask(data: &Data, f: u32) -> Result<u64, &'static str> {
+    if crate::keys::copy_variant_off() {
+        return Err("LOFT_NO_COPY_VARIANT");
+    }
+    if retbuf_var(data, f).is_none() {
+        return Err("no return buffer");
+    }
+    let attrs = data.def(f).attributes();
+    let mut mask = 0u64;
+    for d in data.def(f).returned().depend() {
+        if d == u16::MAX || attrs.get(usize::from(d)).is_none_or(|a| a.hidden) {
+            continue;
+        }
+        if d >= 64 || copied_record(&attrs[usize::from(d)].typedef).is_none() {
+            return Err("the answered parameter is not a record");
+        }
+        mask |= 1u64 << d;
+    }
+    if mask == 0 {
+        return Err("the return names no parameter");
+    }
+    for i in 0..64 {
+        if mask & (1u64 << i) != 0 {
+            answers_params_whole(data, f, i, mask, true)?;
+        }
+    }
+    Ok(mask)
 }
 
 /// The variable of `f`'s hidden return buffer, when it has one.
@@ -957,7 +1185,7 @@ impl CopyOps {
     /// caller's buffer and mints one per call (`w = null; OpDatabase(w)`); with S6b's copy
     /// on, the literal's guarded mint (`if present null else OpDatabase(w)`) reuses a buffer the
     /// caller made live, so the caller's identity guard has one answer
-    /// (`opt::buffer_guards::answers_live_buffer`).  A live buffer arrives cleared
+    /// (`live_buffer::answers_live_buffer`).  A live buffer arrives cleared
     /// (`@FR-H-ClearRelease`), as a literal written into it expects.
     fn mint(&self, w: u16, kt: &Value) -> Vec<Value> {
         let db = Value::Call(self.db, vec![Value::Var(w), kt.clone()]);
@@ -1086,9 +1314,11 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
 
 /// A function of this compilation with a body of its own that a variant can copy: not native,
 /// not an operator, not a template, a closure body, a place-returning function or a variant.
-fn movable_callee(data: &Data, f: u32) -> bool {
+/// And one [`in_reach`] of `caller`.
+fn movable_callee(data: &Data, caller: u32, f: u32) -> bool {
     let def = data.def(f);
-    matches!(def.def_type, DefType::Function)
+    in_reach(data, caller, f)
+        && matches!(def.def_type, DefType::Function)
         && !def.variables.done
         && !matches!(def.code, Value::Null)
         && def.rust.is_empty()
@@ -1099,6 +1329,15 @@ fn movable_callee(data: &Data, f: u32) -> bool {
         && !def.returned_ref
         && !def.name.contains('@')
         && !def.code.any_node(&mut |n| matches!(n, Value::Yield(_)))
+}
+
+/// Can `caller` take a variant of `f`?  Always, but in a per-file build only one of its own
+/// file or of the standard library: a variant is written beside its callee's body, and a
+/// callee of another file has its body in a unit compiled apart, which a call from here must
+/// not change (@PLN249 B16).
+fn in_reach(data: &Data, caller: u32, f: u32) -> bool {
+    let def = data.def(f);
+    !data.per_file || def.is_stdlib() || def.position.file == data.def(caller).position.file
 }
 
 /// Does every exit of `f` answer parameter `i` as itself, or a value that does not borrow it?
@@ -1343,7 +1582,7 @@ fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: b
         {
             whole
         }
-        Value::Call(g, _) if !is_projection(data, *g) && data.def(*g).is_loft_defined() => {
+        Value::Call(g, _) if !is_projection(data, *g) && data.loft_defined(*g) => {
             *g != f && !crate::use_analysis::may_return_a_borrow(data, *g)
         }
         _ => match crate::use_analysis::ownership_of(data, f, val) {
@@ -1378,11 +1617,11 @@ fn answers_param_whole_in(
     }) {
         return Err("the return may answer another parameter");
     }
-    // `(F-ParamRebind)`: the parser lowers a rebind of a parameter so that its entry store is
-    // never freed (an entry witness guards the release), which in a body owning that store
-    // keeps it forever.  A callee that writes the parameter's slot stays shared.
+    // A parameter is never the target of `=` (`@FR-F-ParamNoAssign`); a callee whose body still
+    // writes the parameter's slot (`writes_slot_here`, a lowering of the compiler's) stays
+    // shared.
     // A call through a fn-ref counts as a write of every slot (a closure may write what it
-    // captured, `(L-CapWrite)`); a parameter no closure of the callee captured is not reached
+    // captured, `@FR-L-CapWrite`); a parameter no closure of the callee captured is not reached
     // that way.  Asked for a fn-ref parameter only, so a record's decision is unchanged.
     let uncaptured = fn_ref && !def.variables.is_captured(p);
     if def.code.any_node(&mut |n| {

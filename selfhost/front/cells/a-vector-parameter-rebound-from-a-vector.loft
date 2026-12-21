@@ -1,41 +1,52 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Gate E cell: each whole rebind of a vector parameter from a vector — twice, in a branch, in a loop, of records, of texts, a nullable one (OpReplaceVector) — allocates; the callers keep theirs.
-// @FR-F-ParamRebind: each whole rebind of a vector parameter (twice, in a branch, in a loop, records, texts, nullable) stays local.
-// Prints: 10 33 3 91 [1,2] [30,40,50] / 72 [{x:5,y:6}] 3 bb 30
+// Gate E cell: each whole rebind from a vector of a local bound to a vector parameter — twice, in a branch, in a loop, of records, of texts, a nullable one (OpReplaceVector) — allocates; the callers keep theirs.
+// @FR-F-ParamNoAssign, @FR-B-Copy: the parameter is not assigned; each rebind of the local bound to it (twice, in a branch, in a loop, records, texts, nullable) stays local.
+// Prints: 15 33 3 91 [1,2] [30,40,50] / 73 [{x:5,y:6}] 4 abb 30
 struct Pt { x: integer, y: integer }
 
 fn twice(v: vector<integer>, o: vector<integer>, q: vector<integer>) -> integer {
-  v = o;
-  v = q;
-  v[0] + len(v)
+  l = v;
+  k = len(l);
+  l = o;
+  m = len(l);
+  l = q;
+  k + m + l[0] + len(l)
 }
 
 fn branch(v: vector<integer>, o: vector<integer>, c: boolean) -> integer {
-  if c { v = o; }
-  v[0] + len(v)
+  l = v;
+  if c { l = o; }
+  l[0] + len(l)
 }
 
 fn looped(v: vector<integer>, w: vector<integer>) -> integer {
+  l = v;
   s = 0;
-  for i in 0..3 { s = s + (v[i] ?? -1); v = w; }
+  for i in 0..3 { s = s + (l[i] ?? -1); l = w; }
   s
 }
 
 fn recs(v: vector<Pt>, o: vector<Pt>) -> integer {
-  v = o;
-  v[0].x + len(v)
+  l = v;
+  k = len(l);
+  l = o;
+  k + l[0].x + len(l)
 }
 
 fn opt(v: vector<integer>?, o: vector<integer>) -> integer {
-  v = o;
-  len(v)
+  l = v;
+  k = if l { 1 } else { 0 };
+  l = o;
+  k + len(l)
 }
 
 fn texts(v: vector<text>, o: vector<text>) -> text {
-  v = o;
-  v[0]
+  l = v;
+  k = l[0];
+  l = o;
+  "{k}{l[0]}"
 }
 
 fn local(o: vector<integer>) -> integer {

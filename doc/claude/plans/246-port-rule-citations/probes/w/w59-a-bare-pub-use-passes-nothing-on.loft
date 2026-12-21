@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Surface with @C98 — a bare `use lib;` binds only the `lib::` qualifier, and a qualifier
+// is not a name an importer can receive, so a library's `pub use lib;` passes nothing on and is
+// refused, naming the two spellings that do.  Rust: `refuse_bare_pub_use`
+// (src/parser/imports.rs).  The loft-in-loft port accepted it and answered `r=6` (plan 246 W59).
+// @EXPECT_ERROR: `pub use w59_core_lib;` passes nothing on
+use w59_relay_lib;
+
+fn main() {
+  println("r={w59_relay_lib::rf()}");
+}

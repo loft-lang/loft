@@ -56,9 +56,16 @@ Home · Language: vs Rust · Keywords · … · Library: Types · Math · … [s
 
 ### Search
 
-`doc/search-index.js` is regenerated on every `gendoc` run. It contains a `SEARCH_INDEX` array with entries for every stdlib section, stdlib item (function, type, struct, enum), and language topic.
+`doc/search-index.js` is regenerated on every `gendoc` run (`generate_search_index`). Its `SEARCH_INDEX` array covers the distribution, not only the bundled stdlib:
 
-`doc/search.js` is a static file. It reads `SEARCH_INDEX` and filters it on the search input, showing up to 10 results in a dropdown.
+- every stdlib section, and every stdlib item (function, type, struct, enum, interface, constant);
+- every registry package at its best version: the package itself (its `lib-<pkg>.html`), its guide when it ships one (`lib-<pkg>-guide.html` — a page the build did not write is never offered), and every item of its public `api`, named `pkg::name`.
+
+A package item is qualified because a bare `render` would collide across packages with nothing in the result to tell them apart; the match is a substring test, so the qualifier tells the results apart without narrowing what finds them.  Language topic pages are not in the index.
+
+The index is generated after the stdlib section pages and their table of contents, so every section URL it writes is the final one: the index is read at page load, and a stale URL is a broken link nobody is told about.
+
+`doc/search.js` is a static file. It reads `SEARCH_INDEX` and keeps the entries whose name contains the input, case ignored, showing up to 10 results in a dropdown.
 
 ### Index page
 

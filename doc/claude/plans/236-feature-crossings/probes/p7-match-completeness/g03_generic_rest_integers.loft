@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// GENERIC: the same, T an integer.
+fn n<T>(v: vector<T>) -> integer { match v { [] => 0, [_, ..rest] => 1 + len(rest) } }
+fn main() { println("{n([1, 2])}"); }
+// EXPECT: 2
+// TODAY: the interpreter answers 2; `--native` and `--ship` refuse it (`an integer expected, a Ref found`) — P7-D3.

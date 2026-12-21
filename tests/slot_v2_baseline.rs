@@ -393,7 +393,7 @@ fn p04_router(dummy: integer, tools: P04Tools) -> P04Ui {
 }
 fn test() {
     ft = P04Tools { ft_cur: 0 };
-    p04_router(99, ft);
+    _ = p04_router(99, ft);
     assert(ft.ft_cur == 2, \"captured was {ft.ft_cur} (expected 2)\");
 }"
     )
@@ -427,7 +427,7 @@ fn p185_late_local_after_inner_loop() {
         for i in 0..3 {
             body += \"{i}\";
         }
-        key = path[(path.find(\"/\") ?? 0) + 1..path.len() - 5];
+        key = path[(path.find(\"/\") ?? 0) + 1..size(path) - 5];
         out += `
           {key}
         `;

@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN250 probe cyc (`@FR-F-Order`): two files that use each other, entered through `ma`.  Prints `22 42 24 44`.  Run from this directory.
+use ma;
+use mb;
+fn main() {
+  a = ma::As { xs: [1, 2] };
+  b = mb::Bs { ys: [3, 4] };
+  println("{mb::from_a(a)} {mb::concat_a(a)} {ma::from_b(b)} {ma::concat_b(b)}");
+}

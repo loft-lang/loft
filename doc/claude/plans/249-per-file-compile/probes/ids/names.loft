@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — every definition of a program image, one line each: `file|kind|name`.
+//   loft --emit-image p.store p.loft
+//   loft --lib lib/loft_ir/src doc/claude/plans/249-per-file-compile/probes/ids/names.loft p.store
+use loft_ir;
+use ir;
+use load;
+fn main(args: vector<text>) {
+  for a in args {
+    if !a.ends_with(".store") { continue; }
+    loaded = load::load(a);
+    if !loaded { println("no image {a}"); continue; }
+    b = loaded!;
+    for d in b.data.definitions {
+      println("{d.position.file}|{d.def_type}|{d.name}");
+    }
+  }
+}

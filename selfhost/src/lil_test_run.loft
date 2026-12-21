@@ -2,6 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
+// @F89 — the test runner: a file's `test_*` (or `#test`) functions, each run and scored.
+//
 // @PLN91 — multi-function self-hosted test runner (`doc/claude/plans/91-self-host/test-runner.md`
 // Sub-arcs A & B): compiles `.loft` test files purely in loft from a single standard-library image
 // (`std.store`, zero per-test host `loft` calls), desugaring beginner/comparison scripts
@@ -15,8 +17,12 @@
 use lex;
 use syntax;
 use el;
+use el_rows;
 use el_definitions;
-use el_ex_call;
+use el_ex_instance;
+use el_ex_closure;
+use el_ex_match;
+use el_loop_walk;
 use el_buffers;
 use el_store_text;
 use el_tret;
@@ -25,12 +31,14 @@ use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
 use el_refhome;
+use el_closure_flow;
 use ir;
 use load;
 use binds;
 use front_bundle;
 use scope;
 use scope_check;
+use scope_by_index;
 use store_records;
 use ir_passes;
 use native_table;
@@ -71,6 +79,9 @@ pub struct FileReport {
   pub ignored: integer,
   pub stop_code: integer,
   pub stop_reason: text,
+  // The exit code this file's failure gives the run (@C200): 3 refused, 4 warnings denied,
+  // 1 otherwise; read only when the file failed.
+  pub exit: integer = 1,
   pub is_script: boolean,
   pub diag_lines: vector<text>,
   pub diag_done: boolean,
@@ -186,7 +197,7 @@ fn resolve_libs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_tes
   ResolvedLibs { lib_dirs: lib_dirs, flag_lib_dirs: flag_dirs }
 }
 
-// `src/test_runner.rs::leading_use_region` (`loft#925`): verbatim optional top-of-file `#directive`
+// `leading_use_region` (`loft#925`): verbatim optional top-of-file `#directive`
 // plus complete `;`-terminated `use` statements, or `""` when the file must parse on its own.
 pub fn leading_use_region(source: text) -> text {
   region = "";
@@ -230,23 +241,27 @@ pub fn leading_use_region(source: text) -> text {
 fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
+  el_rows::start_unit(e);
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree);
-  el_definitions::resolve_adopted_stubs(e);
-  el_definitions::reserve_late_return_buffers(e);
+  el_definitions::first_pass_walks(e, tree);
+  el_definitions::between_passes(e);
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
-  el_ex_call::rebuild_stale(e);
+  el_loop_walk::decide(e);
+  el_ex_instance::rebuild_stale(e);
+  el_ex_closure::check_closure_keeps(e);
+  el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
+  scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
+  el_closure_flow::check_closure_keeps(e);
   el_refhome::check_later_fresh_binds(e);
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
@@ -324,8 +339,10 @@ fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f:
   bases[idx]!.el
 }
 
-// `src/test_runner.rs:1758-1812`: callable `MAIN_SOURCE` functions, narrowed to `test_*` when any
-// `test_*` exists unless a `::selector` overrides the set — or narrowed to `n_main` when `is_script`.
+// The functions a file runs: callable `MAIN_SOURCE` functions, narrowed to `test_*` when any
+// `test_*` exists unless a `::selector` overrides the set.  A script runs its `main` alone: that is
+// the corpus harness's rule (`tests/wrap.rs`, TESTING.md § `tests/wrap.rs`), where `main` is the
+// program, and deliberately not the rule for a test file.
 pub fn discover_tests_mode(b: ir::Bundle, has_user_args: boolean, sel: lil_test_ann::Selector, is_script: boolean) -> vector<integer> {
   if is_script && !sel.has_filter {
     main_nr = -1;
@@ -383,7 +400,7 @@ fn env_store_limit() -> integer {
   if ev == "" { 0 } else { ev.trim() as integer ?? 0 }
 }
 
-// Normalize `.` and `..` segments in an absolute POSIX path (`src/file_access.rs::plain_canonical_str`).
+// Normalize `.` and `..` segments in an absolute POSIX path (`plain_canonical_str`).
 fn normalize_abs_path(p: text) -> text {
   segs: vector<text> = [];
   for part in p.split('/') {
@@ -420,8 +437,10 @@ pub fn canonical_path(p: text) -> text {
 
 // Compile `f` through the loft front end (`script` -> `el` -> `scope_check` -> `ir_passes` ->
 // `post_scope_lints` -> `sandbox` -> `store_records`) across up to `MAX_PEEL` error-peeling rounds
-// (`loft#1242`), evaluating `@EXPECT_ERROR` / `@EXPECT_WARNING` / `--deny-warnings` claims and
+// (`loft#1242`) — the lints the one family a program run takes too (loft#985), gated on an error
+// inside it (loft#883) — evaluating `@EXPECT_ERROR` / `@EXPECT_WARNING` / `--deny-warnings` claims and
 // returning the closed `ir::Bundle` when runtime execution should proceed.
+#long "inherited"
 pub fn compile_bundle_with_diags(
   base: ir::Bundle,
   std: ir::Bundle,
@@ -465,6 +484,7 @@ pub fn compile_bundle_with_diags(
   wants_diag = len(ann.expect_errors) > 0 || len(ann.expect_errors_fn) > 0;
 
   depth = 0;
+  #decreases lil_test_diag::MAX_PEEL - depth
   while depth <= lil_test_diag::MAX_PEEL {
     seeded = if sb_cfg.active { null } else { maybe_seed_from_base(base, upto, types_upto, f, active_src, libs, bases) };
     p = syntax::prepare(lex::lex(active_src));
@@ -512,6 +532,8 @@ pub fn compile_bundle_with_diags(
     finish_elab_passes(e, tree ?? 0, upto);
     cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
     el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
+    // @C106 — the `#c` arity gate, between the parse and the scope pass (`main`, `loft --tests`).
+    post_scope_lints::c_binding_call_unsupported(e, e.b);
 
     if !diagnostics::has_errors(e.diags) && len(e.refused) > 0 {
       rep.stop_code = 4;
@@ -523,27 +545,43 @@ pub fn compile_bundle_with_diags(
     cur_bundle: ir::Bundle? = null;
     if !diagnostics::has_errors(e.diags) {
       b = front_bundle::graft(base, e.b);
-      port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
-      sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
-      if len(sr) > 0 {
-        rep.stop_code = 5;
-        rep.stop_reason = "unscoped: {sr[0] ?? ""}";
-        return null;
+      b_lint = front_bundle::lint_snapshot(b);
+      post_scope_lints::run_post_scope_lints(e, b_lint, tree ?? 0);
+      if !diagnostics::has_errors(e.diags) {
+        port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
+        sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
+        if len(sr) > 0 {
+          rep.stop_code = 5;
+          rep.stop_reason = "unscoped: {sr[0] ?? ""}";
+          return null;
+        }
+        pr = ir_passes::close_program(b);
+        if len(pr) > 0 {
+          rep.stop_code = 6;
+          rep.stop_reason = "unpassed: {pr[0] ?? ""}";
+          return null;
+        }
+        store_records::observe(b, upto);
+        sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
+        if sb_res.checked_file {
+          rep.sandbox_checked = true;
+        }
+        sb_errs = sb_res.errors;
+        cur_bundle = b;
+      } else if sb_cfg.active {
+        sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
+        if sb_res.checked_file {
+          rep.sandbox_checked = true;
+        }
+        sb_errs = sb_res.errors;
       }
-      pr = ir_passes::close_program(b);
-      if len(pr) > 0 {
-        rep.stop_code = 6;
-        rep.stop_reason = "unpassed: {pr[0] ?? ""}";
-        return null;
-      }
-      post_scope_lints::run_post_scope_lints(e, b, tree ?? 0);
-      store_records::observe(b, upto);
-      sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);
+    } else if sb_cfg.active {
+      b_sb = front_bundle::graft(base, e.b);
+      sb_res = sandbox::run_admission(e, b_sb, tree ?? 0, sb_cfg, cap_info);
       if sb_res.checked_file {
         rep.sandbox_checked = true;
       }
       sb_errs = sb_res.errors;
-      cur_bundle = b;
     }
 
     if des.ok {
@@ -590,6 +628,9 @@ pub fn compile_bundle_with_diags(
     deny_warnings
   );
   rep.diag_lines = verdict.print_lines;
+  if !verdict.ok {
+    rep.exit = verdict.exit;
+  }
   for cfn in verdict.credited_fns {
     rep.passed += 1;
     rep.outcomes += [TestOutcome { fn_name: cfn, passed: true, ignored: false, message: "" }];
@@ -633,6 +674,7 @@ fn compile_into(img: ir::RunImage, base: ir::Bundle, std: ir::Bundle, f: text, s
 
 fn strip_dot_slash(p: text) -> text {
   cur = p;
+  #decreases len(cur)
   while cur.starts_with("./") {
     cur = cur[2..cur.size()];
   }
@@ -687,6 +729,7 @@ fn display_cov_fn_name(raw: text) -> text {
   if raw.starts_with("t_") {
     i = 2;
     n = 0;
+    #decreases raw.size() - i
     while i < raw.size() {
       b = raw.byte_at(i);
       if b < 48 || b > 57 {
@@ -704,6 +747,12 @@ fn display_cov_fn_name(raw: text) -> text {
   raw
 }
 
+#long "inherited"
+// Run each of the file's tests from the one compiled image, each on a fresh `State` (loft#1865),
+// and score it.  A test that stops on a fault fails, unless `@EXPECT_FAIL` names it: development
+// halts where a production run would go on (@C66).  With `leak_check`, a test that returns
+// nothing and leaves a store behind fails too (`@FR-H-FreeAll`); one that returns a value hands
+// it to a caller this runner is not, so it is not asked (loft#1010).
 fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, sel: lil_test_ann::Selector, ann: lil_test_ann::Annotations, leak_check: boolean, rep: FileReport) -> FileReport {
   test_defs = discover_tests_mode(b, len(ann.user_args) > 0, sel, rep.is_script);
   if sel.has_filter && len(test_defs) == 0 && len(rep.outcomes) == 0 {
@@ -918,6 +967,7 @@ pub fn run_pure_program(std_path: text, prog_path: text, cli_libs: vector<text>,
   crt::set_store_limit(slim);
   crt::enter_source_dir(anchor_dir, !b.cwd);
   s = state::new_state(img, 1 << 16);
+  fill_run::install_overrides(b, s);
   log_cfg = debug_log::from_env();
   ok = if log_cfg.active {
     dbg_st = bgen_image::stream_debug(b, img.natives, true);
@@ -964,6 +1014,9 @@ pub fn run_pure_introspect(std_path: text, prog_path: text, cli_libs: vector<tex
     return if rep.stop_code != 0 { rep.stop_code } else { 1 };
   }
   b = compiled!;
+  for dl in rep.diag_lines {
+    eprintln(dl);
+  }
   img = ir::empty_run_image();
   nats = native_table::of(b);
   st = bgen_image::stream_debug(b, nats, true);
@@ -1004,6 +1057,9 @@ pub fn run_pure_dump(std_path: text, prog_path: text, cli_libs: vector<text>, cl
     return if rep.stop_code != 0 { rep.stop_code } else { 1 };
   }
   b = compiled!;
+  for dl in rep.diag_lines {
+    eprintln(dl);
+  }
   img = ir::empty_run_image();
   nats = native_table::of(b);
   st = bgen_image::stream_debug(b, nats, true);
@@ -1167,6 +1223,8 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
   total_pass = 0;
   total_fail = 0;
   files_failed = 0;
+  // @C200 — the highest-ranked outcome of the run, as `loft::exit_code::worst` ranks them.
+  worst = 0;
   first_stop = 0;
   sb_seen = false;
   sb_files = 0;
@@ -1193,6 +1251,7 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
     total_fail += rep.failed;
     if rep.failed > 0 || rep.stop_code != 0 {
       files_failed += 1;
+      worst = worse_exit(worst, rep.exit);
       if rep.stop_code >= 2 && first_stop == 0 {
         first_stop = rep.stop_code;
       }
@@ -1224,7 +1283,17 @@ pub fn run_pure_batch_full(std_path: text, inputs: vector<text>, cli_libs: vecto
   if len(specs) == 1 && first_stop >= 2 {
     return first_stop;
   }
-  if files_failed > 0 { 1 } else { 0 }
+  if files_failed > 0 { worse_exit(worst, 1) } else { 0 }
+}
+
+// The code a run with outcomes `a` and `b` exits with (@C200,
+// @F48).
+fn exit_rank(code: integer) -> integer {
+  if code == 0 { 0 } else if code == 101 { 6 } else if code == 3 { 5 } else if code == 4 { 4 } else if code == 124 { 3 } else if code == 2 { 2 } else { 1 }
+}
+
+fn worse_exit(a: integer, b: integer) -> integer {
+  if exit_rank(b) > exit_rank(a) { b } else { a }
 }
 
 pub fn run_pure_batch_opts(std_path: text, inputs: vector<text>, cli_libs: vector<text>, cli_project: text, leak_check: boolean, no_warnings: boolean, deny_warnings: boolean) -> integer {

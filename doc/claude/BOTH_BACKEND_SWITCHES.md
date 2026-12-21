@@ -66,6 +66,13 @@ the source is ZEROED so the next turn's clear and the callee's refill find an em
 tmp`) a deep copy — with it off, `y` is given up to `x`, the stores exchanged.  It is the first
 bisect step for a wrong or emptied vector after such a rebind; `LOFT_TRACE_PLACE=1` names each
 decision (`[take-local]`).
+**`LOFT_NO_CHILD_LITERAL_MOVE=1`** (`@FR-H-DropOnce` over `@FR-L-OutOfLine`, parse time, BOTH
+backends) keeps a record literal built in a store of its own when it is written into an
+out-of-line field (`n.next = N { … }`, a cycle member's literal): the field gets a copy and the
+literal's store lives to the function's end, so its hooks run a second time there.  With it off,
+the literal is moved into the child record (`OpSetChildRec` with `COPY_FREE_SOURCE`) and its work
+variable reset.  The bisect step for a drop hook that runs twice on a recursive type; a
+correctness switch, the falsifier of the `2890-…` cell.
 **`LOFT_NO_REBIND_DETACH=1`** (`@FR-O-Detach`, parse time, BOTH backends) re-initialises a
 record literal's construction temporary in place again when the literal rebinds a local that
 views (`x = v[i]` before it, `x = S { …, f: x }` in a loop the local was bound outside of) —
@@ -82,11 +89,6 @@ collection that is a field of a local record as the place it is — with it off
 before the record is released.  The bisect step for a keyed result that reads wrong or a store
 freed twice after such a return; the store records report the switched build
 (`store-use-after-end`).
-**`LOFT_NO_ENDED_CAPTURE_SCOPE=1`** (`@FR-B-Scope`, parse time, BOTH backends) offers a lambda
-the locals whose block ended before it, so a closure written after a loop shares the loop body's
-local — with it off (`Parser::enter_capture_scope`), such a name does not exist in the lambda:
-an assignment there binds a local of the lambda's own and a read is refused.  The bisect step
-for a closure after a block that reads or writes that block's local.
 **`LOFT_AMP_FIELD_ONLY=1`** (`@FR-B-Ref-Write`, parse time, BOTH backends) copies a record written
 whole through a `&` parameter or link only where the value is a field read or a bare variable —
 with it off (`Parser::amp_rhs_is_place`), an element read is copied too, bare or
@@ -107,23 +109,6 @@ record tail's copy into the return buffer whenever the function's whole last STA
 the buffer local — with it off (`Parser::delivered_leaf_reads`), only a delivered leaf that
 reads it declines, so a tail after an early `return` of that local is copied into the buffer.
 The bisect step for a nullable-record function that answers an empty record from its tail.
-**`LOFT_LOOP_LOCAL_CAPTURE_UNCONFINES=1`** (`@FR-L-CapOwn`, the scope pass, BOTH backends) reads a
-scalar capture, or a local the loop body binds, as a capture the loop REBINDS, so a closure
-built as an argument in that loop is not confined to the pass — with it off
-(`closure_keep::capture_set_in`), only a store-holding capture set both in the loop and outside
-it unconfines the record, and a confined record borrows the function-scope stores it captures.
-The bisect step for a closure built in a loop that frees an outer collection it captured.
-**`LOFT_NO_REBOUND_CAPTURES=1`** (`@FR-L-CapKeep`, after the scope pass, BOTH backends) leaves
-a closure built in a loop over a local the loop re-assigns with the releases the scope pass
-placed alone — with it off (`scopes/rebound_captures.rs`), the re-mint of a backing a record
-holds mints fresh, a rebuild frees the capture no other name holds, and the frame's end leaves a
-returned record its capture, each by store identity.  Not an optimisation: it is the bisect step
-for a stale or freed capture in that shape, and the A/B its emission diff is taken with.
-**`LOFT_NO_OWNER_HANDOVER=1`** (`@FR-L-CapOne`, after the scope pass, BOTH backends) leaves a
-closure record that owns a capture through its owner slot (`<capture>__own`) releasing it at its
-cascade — with it off (`scopes/owner_handover.rs`), a record released while another live record
-captures the same store hands the ownership over.  The bisect step for a closure that reads a
-store an earlier sibling closure released.
 **`LOFT_NO_EXIT_RECORD=1`** (`(R-ExitVector)`'s record clause, the scope pass right after it,
 BOTH backends) keeps a local RECORD returned inside the exit literal (`lb = ListBox { … };
 Panel { list: lb, … }`) in a store of its own, deep-copied into the return buffer's field —
@@ -158,6 +143,14 @@ vector by a handle move (`OpMoveVector`) and the literal's exit free becomes
 `OpFreeRefIfDistinct(cur, owner)` before the owner's own.  It is the first bisect step for an
 EMPTY vector field of a local literal, or a vector local that reads empty after one;
 `LOFT_TRACE_PLACE=1` names each admission and decline (`[literal-host]`).
+**`LOFT_NO_LITERAL_HOST_BINDS=1`** (`@FR-H-DropOnce`, the same clause) admits a vector local
+bound after the literal's mint or off the function's own list (`HV { w: { v = [9, 9]; 1 }, r: v }`,
+a bind in a branch or a loop): the record is claimed in a store the owner's free does not
+release, and the run ends "a store was freed twice".  **`LOFT_NO_MOVE_ONE_BUILD=1`**
+(`@FR-H-DropOnce`, `(R-MoveLast)`'s build-into clauses, scope pass, BOTH backends) moves a
+vector local bound more than once into a literal's field or a field written whole as if its
+last buffer were its only build: a second bind appends to the first build, or the field keeps
+the first build.
 **`LOFT_NO_RETURN_FIELD=1`** (`(R-ReturnField)`, `@FR-R-ReturnField`, decided in the scope
 pass after the exit vector, BOTH backends) keeps the parser's copy at an exit that returns a
 FIELD of an owned record local (`p = mk(n); return p.a`, or `v = p.a; return v`): the return
@@ -321,6 +314,10 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   that another bind hands a borrow the copy does not reach (a stored reference read,
   `s = a.next`) out of the owner witness (`scopes::witness`): the local frees the record it
   borrows.  `LOFT_STRICT_STORES=1` and `LOFT_OWN_ORACLE=check-records` report it.
+- **`LOFT_NO_WITNESS_MOVE_DECLINE=1`** (variant pass, BOTH backends) lets a local whose binds
+  mix ownership be moved into a callee that may answer it (`variants::SiteCx::mixes_ownership`):
+  the callee frees `h`'s record on a run where the local viewed it, or a store its witness
+  releases again.  `LOFT_STRICT_STORES=1` and `LOFT_OWN_ORACLE=check-records` report it.
 - **`LOFT_NO_LINK_ARG_WRITE_BACK=1`** (scope pass, BOTH backends) leaves a record `&` link
   handed to a `&` parameter re-pointed by the callee's whole-value write
   (`scopes::args`): the link follows the new record and its source keeps the old value, where
@@ -347,6 +344,10 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_PAYLOAD_VIEW_FRAME=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) closes a `match`
   payload binding's view with its arm, so a bind of an element read through it
   (`bl = match code { V { block } => block[0], … }`) names no root of its own.
+- **`LOFT_NO_SKIPPED_PATH_JOIN=1`** (`@FR-B-View`, `@FR-B-Disturb`, scope pass, BOTH backends)
+  leaves the view walk's state after a loop at the body's end, and a plain bind after an `if` at
+  the then-arm's, so a view the body or an arm rebinds is closed on the path that skipped it:
+  `c = h.v[0] ?? d; while k > 0 { c = f(c) } h.v[0] = x; c` reads `x` with the loop not run.
 - **`LOFT_NO_LEADING_VALUE_WALK=1`** (`@FR-B-Copy`, `@FR-B-Disturb`, `@FR-I-Replace`, scope
   pass, BOTH backends) reads a statement whose operands hold a value `if`, `match` or block as
   one step, so the views bound inside that value are never opened: a projection bound in an arm
@@ -359,6 +360,11 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   tag read of a linked `__nullable<S>` child (`@C182`) and a `match` payload binding.  The two
   reach the payload bind each on its own: a view of the subject reassigned while the bind is
   live reads a freed store only with both set.
+- **`LOFT_NO_DISCHARGED_PLACE=1`** (`@FR-B-View`, `@FR-B-Disturb`, scope pass and the copy's
+  lowering, BOTH backends) leaves a `!` unwrap on a step of a path (`d[i]!.code[0]`,
+  `h[k]!.f`, `w.o!.f`) naming no place (`use_analysis::projection_walk_depth`), so a view bound
+  through it, or a write made through it, never meets the other: `c = d[i]!.code[0] ?? x;
+  d[i].code[0] = y; c` reads `y`.
 
 ## Lowering: branches, locals and counted loops
 
@@ -448,6 +454,21 @@ A local that outlives a loop pass, rebound in it from a `??` that reads it
 the temp hands it to the witness and is reset (`@FR-O-Witness`, loft#2699); <!-- doc-lint: ok -->
 **`LOFT_NO_NCC_WITNESS_HANDOVER=1`** leaves it the temp's, which frees it at its re-entry before
 the next pass reads the local.  Guards `loft-suite/rules/ownership/O-Witness/2699-…`.
+"Outlives the pass" is read from the shallowest bind before the rebind, not the first: a local
+first bound in an earlier sibling loop and bound again before this one is witnessed too;
+**`LOFT_NO_COALESCE_SHALLOW_BIND=1`** reads the first bind's depth, and that local reads a
+released store.  Guards `loft-suite/rules/ownership/O-Witness/a-coalesce-rebind-in-a-loop-after-a-sibling-loops-bind-is-witnessed.loft`.
+A vector local first bound inside an `if` is pre-inited at the `if` whatever its deps: its
+null-init reads none (`@FR-B-Scope`, `scopes::branches::find_first_ref_vars`), where a later
+`x = alt(x) ?? x` gives it a dep on a temp declared after the `if`;
+**`LOFT_NO_VECTOR_PREINIT_ANY_DEP=1`** refuses it until its deps are in scope, so the local is
+homed in the first arm and the binds after the `if` name a fresh variable no path bound.  Guards
+`loft-suite/rules/binding/B-Scope/a-vector-first-bound-in-a-join-and-rebound-from-itself-is-one-local.loft`.
+A capture's type inside a lambda keeps its shape and no deps: the enclosing function's dep
+numbers name unrelated locals of the lambda (`@FR-L-CapScalar`, `@FR-L-CapHeap`;
+`Parser::enter_capture_scope`).  **`LOFT_NO_CAPTURE_DEP_STRIP=1`** keeps them; no emitted
+code reads them, so the switch shows only in `LOFT_STATE_TRACE`.  Guards
+`tests/state_trace.rs::a_capture_borrows_no_local_of_the_lambda`.
 A witnessed local bound from a value block that hands out a view (`x = match f(…) { V { c } =>
 c, … }`, `x = if k { b.f } else { … }`) joins what each tail views into its deps, so the `match`
 subject temp holding the call's answer lives as long as the local (`@FR-O-Witness`,
@@ -459,28 +480,18 @@ lifts a `g#next` subject as a borrowed one (`@FR-G-Own`); **`LOFT_NO_NCC_BOUND_S
 nested first bind's `??` temps at the function's end (`@FR-H-Drop`); **`LOFT_NO_NCC_TUPLE_VIEW=1`**
 leaves a tuple subject's heap members owning; **`LOFT_NO_UNRESOLVED_PASS1_VIEW=1`** reads a pass-1
 bind through an unresolved receiver as an owner, so a literal rebuilds in a viewed store
-(`@FR-O-Borrow-Final`).
+(`@FR-O-Borrow-Final`); **`LOFT_NO_UNRESOLVED_BIND=1`** lets pass 1 rename the return buffer
+onto a local bound where it read a call to a function declared below, or a `match` over a value
+it could not type, so pass 2 binds the buffer to a store the caller then reads after its end
+(guards `loft-suite/rules/ownership/O-Borrow-Final/2912-…`).
 A discarded call whose result owns a store is bound to a temporary the scope frees, also where
 an argument was lifted ahead of it (`pick(q, [i, 2]);`, the `Insert` that lift makes arrives in
 the statement's `Span`) (`@FR-O-Derived`, loft#2677); **`LOFT_NO_DROP_SPAN_PEEL=1`** leaves the <!-- doc-lint: ok -->
 span in place, and the record the callee minted is owned by nobody, one per evaluation.
 Guards `loft-suite/rules/ownership/O-Derived/`.
-A plain heap parameter handed to a `&` callee whose write-back body settles after the call site
-is parsed — an interface `&Self` method in a bounded generic, or a `&` callee declared below its
-caller — receives its entry witness in `scopes::check` (`@FR-F-ParamRebind`, `@FR-G-Mono`,
-loft#2702); **`LOFT_NO_AMP_PARAM_WITNESS=1`** leaves the parameter unwitnessed, so the callee's <!-- doc-lint: ok -->
-write-back releases the caller's store and the rebound store has no exit free.  The witness is
-minted only where the callee REBINDS the parameter: under @C185 a whole write through a `&`
-record parameter is written into its record, so it is reached only with
-`LOFT_NO_PARAM_WRITE_INTO=1` (`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
-under that switch).
-A plain heap parameter handed to a `&` parameter its callee writes whole is copied into a local
-of the forwarder's own at the statement that holds the first such hand-off, and every later use
-names the copy (`@FR-F-ParamRebind`, @C188); **`LOFT_NO_PARAM_HANDOFF_COPY=1`** hands the <!-- doc-lint: ok -->
-parameter itself, so the callee's write lands in the caller's record, and drops the refusals of
-the hand-offs a copy cannot answer.  Guards
-`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft` and
-`loft-suite/rules/calls/F-ParamRebind/a-plain-parameter-*`.
+A whole write through a `&` record parameter is written INTO the record its link names, so the
+caller's binding keeps its store (`@FR-F-ParamRef`, @C185); **`LOFT_NO_PARAM_WRITE_INTO=1`** swaps <!-- doc-lint: ok -->
+the parameter's handle for the new record instead.
 An element and its container handed to a call through a function value — a local holding a
 function, a lambda, a function parameter, a closure capturing the container — are refused where
 the call by name would be, and a value that may hold any function is taken to grow or remove
@@ -498,26 +509,22 @@ the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it 
 **`LOFT_NO_NESTED_CAPTURE_VIEW=1`** leaves such a capture naming no place, and `b.e = inner` <!-- doc-lint: ok -->
 copies the record the write has just released (`null`).  Guards
 `loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft`.
-A whole write of a record to a loop variable — a call's result, another variable, an element of
-another collection — is copied into a work reference the function owns, and the variable keeps
-the view of its element (`@FR-I-Item`, `@FR-B-Copy`, @C194); **`LOFT_NO_LOOP_REBIND_APART=1`** <!-- doc-lint: ok -->
-binds the value to the variable directly, which makes it an owner: the loop's free of it releases
-the walked store (a store freed twice), and `e = u[0]` writes `u`'s record.  Guards
-`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-call-or-a-variable-gets-a-record-of-its-own.loft`.
 A statement that discards a fresh value whose type owns a droppable — `make(1);`, `D { n: 3 };`,
 an `if`, `match` or `??` choosing between fresh values — binds it to a hidden local in a block of
 its own, so its hook runs at the end of that statement (`@FR-H-Drop`);
 **`LOFT_NO_DISCARD_SCOPE=1`** keeps the plain `drop`: the value then lives to the end of the <!-- doc-lint: ok -->
 enclosing block, or to the function's end for a literal's work reference.  Guards
 `loft-suite/rules/heap/H-Drop/2861-a-discarded-value-runs-its-hook-at-the-end-of-its-statement.loft`.
-A value that may be absent rebound to such a variable is copied only when present, and an absent
-one binds the variable null; a variable walking a `vector<S?>` takes a tagged `__nullable<S>`
-record of its own, present or absent (`@FR-L-Null-Tag`); **`LOFT_NO_LOOP_REBIND_ABSENT=1`** binds <!-- doc-lint: ok -->
-both directly: an `S` variable rebound to a call answering `S?` leaks each record, a variable
-walking a `vector<S?>` so rebound frees a store twice, and a dense `S` written to it is refused as
-a type change.  Guards
-`loft-suite/rules/iteration/I-Item/a-loop-variable-rebound-to-a-value-that-may-be-absent-gets-a-record-of-its-own-or-null.loft`
-and `a-loop-variable-over-a-vector-of-optional-records-takes-a-dense-record.loft` beside it.
+A fresh value whose type owns a droppable and which the program only READS — `len(mk())`,
+`mk().h.n`, `for x in mk() { … }`, an `if` or `while` test — is bound to a hidden local in a
+block around the expression, so its hook runs when that expression ends (`@FR-H-Drop`).  A value
+handed on is not: a bind, a field store, an append, a copy that takes its source over, a return,
+and a projection whose result is kept (`e = mk()[1]`).  Nor is the operand of a call whose
+answer can hold it — a place return (`-> &T`), a closure that may capture it, an answer typed as
+depending on a parameter — where that answer is kept; **`LOFT_NO_READ_KEEPER=1`** reads such an <!-- doc-lint: ok -->
+operand as only read.  **`LOFT_NO_READ_SCOPE=1`** leaves the <!-- doc-lint: ok -->
+value to the end of the function.  Guards
+`loft-suite/rules/heap/H-Drop/2917-a-value-only-read-dies-at-the-end-of-its-expression.loft`.
 A record update reads a `&` name as the record it links and writes through it
 (`@FR-C-Ref`, `@FR-B-Ref-Write`, @C194): `u = Unit { hp: u.hp + 1, ..u }` with `u: &Unit` updates
 the caller's record, and an update bound to a `&` parameter is built apart and copied into the
@@ -545,10 +552,14 @@ and `…/a-growth-ends-the-places-one-element-read-below-its-container.loft`.
 **A link followed across an append in its frame (`@FR-B-Ref-Reshape`, @C191, default-ON, both
 backends, parser rewrite):** a `&` element link bound by a pure projection is bound again by
 that projection after an append the view walk can follow (`scopes::link_reaim`).
-**`LOFT_NO_LINK_REAIM=1`** writes no re-bind, so `e = &v[1]; v += [x]; e.n = 20` is refused
-again.  It is the first bisect step for a link that names the wrong element after an append,
-or a refusal across an append that the rule says is followed.  Guards
-`loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft`.
+**`LOFT_NO_LINK_REAIM=1`** writes no re-bind and no fix-up, so `e = &v[1]; v += [x]; e.n = 20`
+is refused again, and so are the same link across `v.insert(0, x)` and `v.remove(0)`, a link to
+a vector or text field of an element or to a text element, and every move in a loop under the
+bind.  It is the first bisect step for a link that names the wrong element after an append, an
+insert or a removal, a kept copy that took a write meant for the vector or the other way round,
+or a refusal across one that the rule says is followed.  Guards
+`loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft`
+and `…/a-link-follows-its-element-across-a-removal-or-an-insert-in-its-block.loft`.
 
 **An element handed with its container follows it across the callee's growth
 (`@FR-B-Ref-Reshape`, @C193, default-ON, both backends, parser rewrite):** a call that hands a
@@ -560,7 +571,7 @@ is refused again; it is the first bisect step for a write through an element tha
 wrong element, or is lost, after a call that grows its container.  **`LOFT_BY_INDEX=report`**
 prints one line per hazard call, `by-index<TAB>caller<TAB>callee<TAB>taken` or the reason it
 was declined, and `withdrawn` for a form whose body stays refused.  Guards
-`loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth.loft`
+`loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth-or-removal.loft`
 and `…/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused.loft`.
 
 **A removal proved after the walk's current element (`@FR-I-Item`, @C190, default-ON, both
@@ -697,7 +708,7 @@ slice of bytes.  `LOFT_TRACE_SLICE_TEXT=1` names each site taken and each kept w
 keeps `t = T { … }; v += [t]` as a record minted for `t`, copied into the element and freed —
 with it off, the literal is built in the element, as `v += [T { … }]` is — and is the first
 bisect step for a wrong field in an element appended from a bound literal.
-`LOFT_TRACE_LITERAL_APPEND=1` names each rewrite.  **`LOFT_NO_RET_ARM_COPY=1`** (`@FR-O-Complete`, default-ON, parse time, BOTH backends) copies a tail branch that can `return` from inside an arm WHOLE through a `_ret_src_N` local again, where each arm is otherwise copied into the return buffer where it ends: the first bisect step for a record freed twice, or left unfreed, at the exit of a function whose tail `match` has an early `return`.  **`LOFT_NO_NESTED_RETURN_DELIVERY=1`** (`@FR-F-Return`, default-ON, parse time, BOTH backends) delivers only a vector `return` that stands as a statement into the caller's buffer again, where a `return` inside an expression — a bind's value (`h = { if c { return []; } … }`, `h = x ?? return []`), a call's or a tuple's operand — is delivered the same way: the first bisect step for a vector store left unfreed by an early return from inside an expression.  **`LOFT_NO_LIFT_CALL_VIEW=1`** (`@FR-B-View`, default-ON, scope pass, BOTH backends) leaves a local bound from a declared view of a call's result (`json_parse(t).field("a")`, a `-> T[self]` native) typed an owner, beside the lifted temporary that holds the call's answer: the first bisect step for a store freed twice at such a bind.  **`LOFT_NO_ARGUMENT_CLOSURE_CONFINED=1`** (`@FR-L-CapOwn`, default-ON, scope pass, BOTH backends) lets a closure built as a call's argument inside a loop adopt what it captured, where it otherwise borrows (the callee only calls it, so its record ends with the statement): the first bisect step for a captured vector or record freed twice in a loop that passes a lambda.  **`LOFT_NO_RELAY_CAPTURE_BORROW=1`** (`@FR-L-CapOwn`, default-ON, scope pass, BOTH backends) lets a record that a nested lambda builds adopt a capture its enclosing lambda relays out of its own closure (asking the variable a write through the capture leaves behind, which the enclosing lambda never binds), where it otherwise borrows: the first bisect step for a captured store freed twice when a lambda that writes its capture builds an inner lambda over it.  **`LOFT_NO_ARGUMENT_BUILD_SHARE=1`** (`@FR-L-CapKeep`, default-ON, scope pass, BOTH backends) leaves a fn-ref set from a call whose argument builds a closure (`g = pass(fn(x) {…})`) out of the store-identity release that `g = pass(f)` takes, so the record the argument built and the fn-ref the callee hands back both release it: the first bisect step for a closure record freed twice where a callee returns the lambda it was given.  **`LOFT_NO_RETURNED_CLOSURE_CONFINED=1`** (`@FR-L-CapOwn`, default-ON, scope pass, BOTH backends) reads a fn-ref, or a closure built in the argument, that a loop pass hands to a callee returning it to a holder of the pass (`g = pass(f)`) as a value read, so its record adopts what it captured from outside the loop where it otherwise borrows: the first bisect step for a captured store freed twice in a loop that passes a lambda through a callee that hands it back.
+`LOFT_TRACE_LITERAL_APPEND=1` names each rewrite.  **`LOFT_NO_RET_ARM_COPY=1`** (`@FR-O-Complete`, default-ON, parse time, BOTH backends) copies a tail branch that can `return` from inside an arm WHOLE through a `_ret_src_N` local again, where each arm is otherwise copied into the return buffer where it ends: the first bisect step for a record freed twice, or left unfreed, at the exit of a function whose tail `match` has an early `return`.  **`LOFT_NO_NESTED_RETURN_DELIVERY=1`** (`@FR-F-Return`, default-ON, parse time, BOTH backends) delivers only a vector `return` that stands as a statement into the caller's buffer again, where a `return` inside an expression — a bind's value (`h = { if c { return []; } … }`, `h = x ?? return []`), a call's or a tuple's operand — is delivered the same way: the first bisect step for a vector store left unfreed by an early return from inside an expression.  **`LOFT_NO_LIFT_CALL_VIEW=1`** (`@FR-B-View`, default-ON, scope pass, BOTH backends) leaves a local bound from a declared view of a call's result (`json_parse(t).field("a")`, a `-> T[self]` native) typed an owner, beside the lifted temporary that holds the call's answer: the first bisect step for a store freed twice at such a bind.  **`LOFT_NO_ARGUMENT_CLOSURE_CONFINED=1`** (`@FR-L-CapOwn`, default-ON, scope pass, BOTH backends) lets a closure built as a call's argument inside a loop adopt what it captured, where it otherwise borrows (the callee only calls it, so its record ends with the statement): the first bisect step for a captured vector or record freed twice in a loop that passes a lambda.  **`LOFT_NO_RELAY_CAPTURE_BORROW=1`** (`@FR-L-CapOwn`, default-ON, scope pass, BOTH backends) lets a record that a nested lambda builds adopt a capture its enclosing lambda relays out of its own closure (asking the variable a write through the capture leaves behind, which the enclosing lambda never binds), where it otherwise borrows: the first bisect step for a captured store freed twice when a lambda that writes its capture builds an inner lambda over it. A scalar's `__cell_` capture asks the same (guard: `loft-suite/rules/closures/L-CapOwn/a-closure-nested-in-a-closure-borrows-the-scalar-cell-it-relays.loft`).  **`LOFT_NO_LAMBDA_CLOSURE_PARENT=1`** (`@FR-L-CapWrite`, default-ON, parse time, BOTH backends) treats a lambda's body as no parent of the closures built in it again: its locals a nested closure writes are not boxed in cells on pass 2, and the end-of-body steps that settle its closures' storage (and refuse two closures writing one scalar) do not run — the first bisect step for a lambda whose nested closures answer differently from the same lines in a function (guard: `loft-suite/rules/closures/L-CapWrite/a-lambdas-own-scalar-a-closure-nested-in-it-writes-is-a-cell.loft`).  **`LOFT_NO_OWN_CAPTURE_COUNT=1`** (`@FR-L-CapWrite`, default-ON, parse time, BOTH backends) counts the closures over a written scalar by the record a fn field's closures share again, so two counters over a variable each, kept in one struct type, are refused as two closures over each: the first bisect step for a @C74 refusal that names a variable no two closures capture (guard: `loft-suite/rules/closures/L-CapWrite/two-counters-kept-in-one-struct-type-are-two-closures-over-a-variable-each.loft`).  **`LOFT_NO_EXCLUSIVE_CAPTURERS=1`** (`@FR-L-CapOne`, default-ON, parse time, BOTH backends) refuses two closures over a written scalar however they are built, where closures that cannot both be built on one run are otherwise admitted (guard: `loft-suite/rules/closures/L-CapWrite/closures-that-cannot-both-be-built-may-write-one-scalar.loft`).  **`LOFT_NO_KEPT_PARAM_FIELD=1`** (`@FR-L-Escape`, default-ON, parse time, BOTH backends) refuses a fn parameter written into a field that can hold a closure, where it otherwise keeps the function's number as a named function does (guard: `loft-suite/rules/closures/L-Escape/a-function-parameter-kept-in-a-field-compiles-whatever-the-callers-build.loft`).  **`LOFT_NO_ARM_VARIANT_PROOF=1`** (`@FR-N-Guard`, default-ON, parse time, BOTH backends) leaves a match arm's subject unproven, so a field only the arm's variants declare is read through the tag guard and warns: the first bisect step for a wrong field read inside a match arm (guard: `loft-suite/rules/types/N-Guard/a-match-arm-proves-its-subject-holds-the-variants-its-patterns-name.loft`).  **`LOFT_NO_PLACE_PROOF_END=1`** (`@FR-N-Guard`, default-ON, parse time, BOTH backends) ends a proof only at a write to the name it was made for, where a write by any other name of the place — a `&` link to it, the name a link names, a second `&` parameter of the same type — otherwise ends it too: the first bisect step for a narrowing warning that appeared after a write through a link, or one that is missing (guard: `loft-suite/rules/types/N-Guard/a-write-by-any-name-of-the-place-ends-the-proof.loft`).  **`LOFT_NO_PAR_INPUT_WRITE=1`** (`@FR-C-ParInput`, default-ON, parse time, BOTH backends) admits a `par` body that writes the source or a context argument its workers read again, which then answers as `(C-Par)` runs it — every worker before the body — and not as the sequential loop: the first bisect step for a `par` loop refused where it was accepted before (guard: `loft-suite/rules/concurrency/C-ParInput/a-par-body-writes-nothing-its-workers-read.loft`).  **`LOFT_NO_STACK_KIND_CELLS=1`** (`@FR-L-CapWrite`, default-ON, parse time, BOTH backends) leaves a tuple a closure writes as the closure's own copy, where it otherwise takes a cell as a scalar does: the first bisect step for a tuple capture that answers differently inside and outside its closure (guard: `loft-suite/rules/closures/L-CapWrite/a-tuple-a-closure-writes-is-a-link-to-the-outer-variable.loft`).  **`LOFT_NO_STOPPED_FRAME_CASCADE=1`** (`@FR-G-Hold`, `@FR-L-CapOwn`, default-ON, run time and the C writer, BOTH backends) releases a generator frame stopped before its end by the locals' ownership flags again, freeing each one's store plainly: the frame then releases what its body's own end releases — the locals that end frees, each after the drop routine the body runs on it (`gen_facts::stopped_cascade`, a closure record's cascade releasing what it adopted, a value's `operator drop`), and only where the local's scope holds every yield.  The first bisect step for a store left allocated, or a hook run twice or never, when a consumer stops a generator early (guards: `loft-suite/rules/closures/L-CapOwn/a-generator-stopped-before-its-end-releases-what-its-closures-adopted.loft`, `loft-suite/rules/coroutines/G-Hold/a-generator-stopped-before-its-end-releases-each-heap-local-its-end-releases-once.loft`).  **`LOFT_NO_ARGUMENT_BUILD_SHARE=1`** (`@FR-L-CapKeep`, default-ON, scope pass, BOTH backends) leaves a fn-ref set from a call whose argument builds a closure (`g = pass(fn(x) {…})`) out of the store-identity release that `g = pass(f)` takes, so the record the argument built and the fn-ref the callee hands back both release it: the first bisect step for a closure record freed twice where a callee returns the lambda it was given.  **`LOFT_NO_BRANCH_JOIN_SHARE=1`** (`@FR-L-CapKeep`, default-ON, scope pass, BOTH backends) leaves a fn-ref set from a value branch (`pick = if c { fwd } else { inner }`, a `match`, a nested branch) out of the store-identity release that `pick = fwd` takes, so the branch's binding and the arm it read both release the record: the first bisect step for a closure record freed twice where a branch chose an existing fn-ref (loft#2923).  **`LOFT_NO_CAPTURE_STORE_CLOSURE=1`** (`@FR-L-CapHeap`, default-ON, scope pass, BOTH backends) compares an arm of a join a closure record captured against the captured fn-ref ITSELF instead of its closure half (`OpFnRefClosure`), the store it holds: the C backend then refuses the program ("a reference expected, a Fn found") and the interpreter reads the fn-ref as a store (loft#2925).  **`LOFT_NO_RETURNED_CLOSURE_CONFINED=1`** (`@FR-L-CapOwn`, default-ON, scope pass, BOTH backends) reads a fn-ref, or a closure built in the argument, that a loop pass hands to a callee returning it to a holder of the pass (`g = pass(f)`) as a value read, so its record adopts what it captured from outside the loop where it otherwise borrows: the first bisect step for a captured store freed twice in a loop that passes a lambda through a callee that hands it back. <!-- doc-lint: ok -->
 
 **`LOFT_NO_PROMOTED_RETURN_IDENTITY_FREE=1`** (`@FR-O-Buffer`, default-ON, scope pass, BOTH
 backends) withholds again, at an exit, the free of a local the returned argument names in its
@@ -743,25 +754,18 @@ leaf that projects a store into its one `__ret_copy`.  The records report it as 
 and a second free; guard
 `loft-suite/rules/calls/F-Ret/a-generic-returning-a-field-of-its-own-record-hands-up-a-copy.loft`.
 
-**A rebound by-value parameter's store is released after its new value (`@FR-O-Detach`,
-`@FR-F-ParamRebind`, BOTH backends, parse time):** `cur = cur.next` on a heap parameter that
-already holds a store of its own hoists the value, keeps the old store in a keep, detaches,
-copies, and only then releases the keep (`OpFreeRefIfDistinct(keep, w)`; the owner form,
-`opt::param_rebind`, frees its witness at the same place).  **`LOFT_NO_DEFERRED_REBIND_FREE=1`**
-frees before the copy — the copy then reads the freed store, a use after free that
-`LOFT_POISON=1` shows and the store records report (`store-use-after-end`, "read by a copy").
-The hoisted value's temporary takes the deps of the value, not the parameter's, so it frees what
-the value made and leaves alone what it views; **`LOFT_NO_HOIST_VALUE_DEPS=1`** gives it the
-parameter's — `cur = cur.next!` on `cur: L` freed twice, `cur = bump(cur.next)` leaked.
-Guards `loft-suite/rules/calls/F-ParamRebind/`.
-
 **A value-struct parameter is the argument's value (@C198, `@FR-F-ParamValue`, BOTH backends):**
 the parser gives each plain value-struct parameter (`self` and `V?` included) a shadow `__tp_<n>`
 seeded with a copy; `opt::param_value_copy` drops the copy where no call can write a store and
 the shadow is only read.  **`LOFT_NO_PARAM_VALUE_COPY=1`** (both runners and loft-in-loft) makes
 no shadow: a callee's write lands in the caller's value.  **`LOFT_KEEP_PARAM_VALUE_COPY=1`** keeps
 every copy; **`LOFT_TRACE_PARAM_VALUE_COPY=1`** prints each function's verdict and why.
-Guards `loft-suite/rules/calls/F-ParamValue/`.
+Guards `loft-suite/rules/calls/F-ParamValue/`.  A value-struct capture no closure writes is copied
+at the build only where a write can follow it (`@FR-L-CapScalar`, `rules/closures/L-CapScalar/`):
+**`LOFT_NO_VALUE_CAPTURE_COPY=1`** shares every one, **`LOFT_NO_VALUE_CAPTURE_SHARE=1`** copies all.
+A struct-enum capture is shared as a struct is (`@FR-L-CapHeap`,
+`rules/closures/L-CapHeap/a-captured-struct-enum-is-shared-as-a-struct-is.loft`):
+**`LOFT_NO_ENUM_CAPTURE_SHARE=1`** copies it into the record at the build instead.
 
 ## Lowering: adopting and minting call buffers
 
@@ -770,41 +774,8 @@ The switches over a call's result buffer — minted, adopted, handed back — ar
 
 ## Lowering: slices
 
-**`LOFT_NO_SLICE_COPY=1`** (@PLN174 F4a, `(Slice-Value)`'s block-copy form, default-ON, parse
-time, BOTH backends) keeps the per-element loop for a SCALAR-element slice bound to a local
-(`s = v[a..b]`, `s += v[a..b]`, and every vector-typed position the coercion serves) — with
-it off the span is copied in ONE block (`OpSliceVector`, `Stores::vector_slice`) — the first bisect
-step for a wrong slice of a scalar vector.  A heap, struct, type-variable or linked element
-keeps the loop either way.  **`LOFT_TRACE_ITERVEC=1`** names an iterator that meets a
-vector-typed position and is NOT materialised, with the value's shape — the instrument for
-"expected vector, got iterator" surviving at a site the coercion should serve.
-
-**`LOFT_NO_FOREIGN_VIEW=1`** (@PLN174 F4b, `(Slice-Value)`'s view clause, default-ON, RUNTIME,
-both backends) copies a slice of a FOREIGN store (a mapped file, a
-library's buffer) where a bind into the local's own store takes a VIEW of the bytes
-(`OpSliceView` → `Stores::vector_slice_view`; under the switch the same op copies) — the
-first bisect step for a wrong byte, a leak or a refused write out of a slice of `file_map`'s
-result, and the A/B `tests/foreign_store.rs` runs both cell files under.  The one observable
-difference between the forms is that the copy takes a write and the view refuses it.  The
-same switch covers a `#native` bridge's whole vector answer bound to a local
-(`OpAdoptVector` → `Stores::vector_adopt`, which views a foreign answer and copies under the
-switch).  No test exercises that half: its A/B ran on a package's own Rust native library,
-which is refused (@PLN225).
-
-**`LOFT_NO_SLICE_INTO=1`** (`@FR-R-SliceInto`, default-ON, scope pass, BOTH backends) keeps a
-scalar slice appended to a PLACE — a literal's field `R { f: v[a..b] }`, `x.f += v[a..b]` — as a
-slice built in a store of its own and then appended; with it on, the span is appended onto the
-place in one block, `OpSliceVector(P, v, lo, hi, tp)` after the slice's bound statements, the
-form a local place takes at parse time.  It also turns off the C's transient clause, which
-reads that form.  The first bisect step for a wrong or missing span in a vector field.
-`LOFT_TRACE_SLICE_INTO=1` names each site taken and each kept with why.
-
-**`LOFT_NO_RETBUF_ADOPT=1`** (`@FR-R-RetAdopt`, default-ON, every backend: the interpreter's
-generator and both compiled writers apply `opt::ret_adopt`'s one decision) makes a
-vector-returning function keep its delivery copies — with it on, a shape-A result local ADOPTS
-the hidden return buffer: built where it must end up, the exits deliver nothing, the backing
-reused across calls.  The bisect step for a wrong vector return, a leak at a vector-returning
-call, or values accumulating across calls.  `LOFT_TRACE_ADOPT=1` names the declining gate.
+The switches over a slice and a vector result's delivery are in
+[BOTH_BACKEND_SLICE_SWITCHES.md](BOTH_BACKEND_SLICE_SWITCHES.md).
 
 ## Lowering: store guards with one answer
 
@@ -815,178 +786,28 @@ The switches over a run-time store guard a pass proves has one answer are in
 
 The switches of a field stored out of line, a child record (@C159, `@FR-L-OutOfLine`):
 [BOTH_BACKEND_LAYOUT_SWITCHES.md](BOTH_BACKEND_LAYOUT_SWITCHES.md).
-
 ## Lowering: `??` chains and nested literals
 
-**A `??` chain is RIGHT-associated (loft#1612, `@FR-G-Assoc`, `@FR-B-Copy`, default-ON, both
-backends, parse time):** `x ?? y ?? d` parses as `x ?? (y ?? d)`, so every operand is an ARM of a
-plain `if` and an arm's bind is the copy `(B-Copy)` describes.  Left-associated, `(x ?? y) ?? d`
-has a subject that is not a variable, which is hoisted into a `__ncc_N` temp that VIEWS the
-operand it chose — so the destination shared that operand's store (a record on the interpreter, a
-vector and a call-first chain on both).  Either grouping answers the same operand in the same
-order, so no program's value moves with it.  **`LOFT_COALESCE_LEFT_ASSOC=1`** parses the old form
-and is the first bisect step for a wrong value, a leak or a double release out of a chain of three
-or more operands.  A chain the AUTHOR parenthesised still hands the parser a hoisted subject, and
-is right-associated in the SCOPES pass instead (**`LOFT_NO_COALESCE_REASSOC=1`** keeps loft#1591's
-destination gate, the bisect step for that spelling).  A hoist that holds a whole LOCAL rather
-than a projection — `(e as B?) ?? d`, `(if c { s } else { null }) ?? d` — is read by the arm lift
-as that local, so the destination copies it as `(B-Copy)` says
-(`loft-suite/rules/binding/B-Copy/1752-a-coalesce-over-a-whole-local-copies.loft`); a projection subject
-keeps the view.  Beside them,
-**`LOFT_NO_CHAIN_ARM_SINK=1`** stops a chain BLOCK being a sunk ARM of a branch — with it off,
-`x: H = if c { s.h ?? b } else { mk(3) }` writes the chain out as a statement of its own, but ONLY
-where every arm of that chain is owned, since an arm that views a place the program can still
-reach owes the destination a copy the written-out `Set` cannot make — and is the bisect step for a
-double release, a leak or an aliased record out of a branch with a `??` chain in one of its arms.
-The destination of such a branch VIEWS each arm's chain temp (`@FR-H-FreeTwice`,
-default-ON, scope pass, both backends): a `?? d` chain written out whole leaves the
-destination's dependency on its `__ncc_N`, and a `?? return` chain's `_ncr_N`, released at an
-outer scope, makes the destination's drop and free run only where it names another store.
-**`LOFT_NO_CHAIN_ARM_VIEW=1`** reads the destination as an owner beside the temp again, and is
-the bisect step for a record released twice out of `r = if c { f() ?? d } else { … }`
-(`loft-suite/rules/heap/H-FreeTwice/2550-a-coalesce-arm-of-a-bound-branch-is-released-once.loft`).  When a closure captures that destination, its record takes the destination's release over from the build on, and the temp is let go with a null right after the build stores the destination, so every exit releases the temp plainly — the store before the build, nothing after it (`scopes::capture_builds::lift_viewed_capture`, `insert_lift_let_go`, `@FR-L-CapOwn`); **`LOFT_NO_LIFT_VIEW_CAPTURE=1`** frees it there again, the record's cascade and the temp each releasing it (`…/H-FreeTwice/2756-a-coalesce-return-arm-a-closure-captures-is-released-once.loft`).  The one-arm adoption is the same release: a captured local that adopted a literal's work-ref outside a join (`r = { …; G { … } }`, `r = id(G { … })`) has its record release that store, and the work-ref frees only where it holds another (`scopes::capture_builds::captured_adopter_released`, read by `pair_literal_buffers`); **`LOFT_NO_CAPTURED_ADOPTER_PAIR=1`** keeps the work-ref's plain free, the record's cascade and the work-ref each releasing it (`…/H-FreeTwice/2766-a-captured-adopter-of-a-literal-is-released-once.loft`).  A join's stores include those an arm answers through its tail: an arm that is itself a `??` (`b = if p { f() ?? g() } else { h() }`) ends in a branch whose default arm ends in its owner, and the capture's record may hold that owner's store, so the owner is released only where it holds another (`scopes::capture_builds::branch_arm_stores`, read by `join_capture_witness`); **`LOFT_NO_ARM_TAIL_STORES=1`** stops at the arm's block, the owner and the record each releasing the store (`…/H-FreeTwice/2877-a-coalesce-default-inside-a-branch-arm-a-closure-captures-is-released-once.loft`).
-Three more decide who runs the HOOK of such a value (`@FR-H-Drop`, default-ON, both backends).
-**`LOFT_NO_NCR_ARM_MOVE=1`** joins the bind on a `?? return` chain's `_ncr_N` again, so the
-binding takes a deep copy and the copy and the temp each run the type's `OpDrop`.
-**`LOFT_NO_VIEW_WITNESS_BUFFER_HOOK=1`** lets a literal's buffer skip its hook for a witness that
-only views the chain's temp and releases nothing, so `r = f() ?? S { .. }` in a block or a loop
-body runs the literal's hook nowhere.  **`LOFT_NO_RETURNED_HOOK_GUARD=1`** leaves a hook bare
-where the return site made its free conditional on the store not being the one returned, so a
-temp whose record the returned local took runs the hook the caller runs again.  **`LOFT_NO_BUFFER_HOOK_SCOPE=1`** lets a call's vector buffer run its hook at the function's
-end over a binding whose own block has ended (`if c { w = mkv(); }`): that binding ran the hook
-at its block's end and emptied the vector, so the second run releases nothing, and it names a
-local outside its block.  Each is the
-bisect step for a hook that ran twice or not at all out of a `??` chain beside a plain record
-(`loft-suite/rules/heap/H-Drop/2552-a-chain-arm-beside-a-plain-record-runs-each-hook-once.loft`).
-**`LOFT_NO_NCC_PROJECTION_VIEW=1`** takes a `??` subject that is a projection of a call's
-answer (`pick(5).d ?? [9]`) for an owned vector again whenever its type names only the call's
-buffer, so the temp frees the field after the call's lift released the record: the bisect step
-for a store freed twice out of a vector field read through `??` in place (`@FR-H-FreeTwice`,
-`loft-suite/rules/heap/H-FreeTwice/a-vector-field-of-a-calls-answer-read-through-coalesce-is-freed-once.loft`).
+The switches over a `??` chain — its grouping, its subject and arm temps, a default copied into
+the local it binds — and over nested literals are in
+[BOTH_BACKEND_COALESCE_SWITCHES.md](BOTH_BACKEND_COALESCE_SWITCHES.md).
 
-**A return copy reads a call's answer once and tests it (`@FR-N-Road`, default-ON, parse time,
-both backends).**  A `-> S?` whose value is a call — a tail call, a block ending in one or in the
-work ref a join gave it, a `??` of calls — copies the answer into its buffer only where the
-answer is there.  **`LOFT_NO_RET_CALL_TEST=1`** copies it untested, so a callee's `null` becomes a
-record of defaults (for an enum with fields, a record whose tag is 0): the bisect step for a
-`-> S?` that answers a record for a miss (`loft-suite/rules/types/N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is.loft`).
+## Closures and captures
 
-**A writable `-> &S?` of a record off every size cycle hands back its tagged slot (`@C182`,
-`@FR-B-RefType-Return`, default-ON, parse time, both backends)**: the signature decides it
-(`Parser::tagged_slot_form`, made between the passes and repeated where pass 2 parses the
-definition), so `pin(h) = S { … }` fills an absent slot and `pin(h) = null` empties it, and a
-call through a `fn(…) -> &S?` value decides the same from its type (`fnref_slot_return`).
-**`LOFT_NO_SLOT_PLACE_RETURN=1`** reads the slot through its tag in the callee, as before: an
-absent slot takes no write
-(`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-fills-and-empties-its-slot.loft`).
-**`LOFT_NO_SLOT_EXIT_CHECK=1`** admits every exit of a writable `-> &τ?`, the refusal of a place
-that may be missing included (`Parser::missing_place_exit`;
-`…/a-writable-place-return-of-a-place-that-may-be-missing-is-refused.loft`).
+Which switch turns off a rewrite of a closure's captures — the scope a lambda sees, a closure
+built in a loop, a record's owner slots and their release, a parameter handed to a record — is in
+[BOTH_BACKEND_CLOSURE_SWITCHES.md](BOTH_BACKEND_CLOSURE_SWITCHES.md).
 
-**A function value of an out-of-line place return calls a twin that takes the step to the
-record (`@FR-B-RefType-Return`, `@FR-L-OutOfLine`, default-ON, parse time, both backends)**:
-`g = rkid; g(t).key` reads the child, as `rkid(t).key` does (`Parser::fn_value_def`, the twin
-`__pv_rkid`).  **`LOFT_NO_PLACE_VALUE_TWIN=1`** hands the value the callee itself, and its slot
-is read as the record
-(`loft-suite/rules/binding/B-RefType-Return/a-place-return-through-a-function-value-names-the-child.loft`).
+## Lowering: a write through a shared name
 
-**A whole write through a link to a tagged slot is written as the slot is (`@FR-B-Ref-Uniform`,
-`@FR-B-Ref-Write`, default-ON, parse time, both backends)**: `r = &p.inner; r = I { … }` / `r =
-null` set or clear the slot's tag, and the write leaves the link's type alone.
-**`LOFT_NO_TAGGED_LINK_WRITE=1`** re-types the link to the value and copies the record where the
-slot was meant, losing the write
-(`loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-nullable-slot-fills-and-empties-it.loft`).
+The switches of a write to a name that stands for a place — a concatenation into a `&vector`,
+a compound write, `=` on a parameter — and of the order a write reduces its place against its
+right side: [BOTH_BACKEND_PLACE_SWITCHES.md](BOTH_BACKEND_PLACE_SWITCHES.md).
 
-**A link to a struct-enum slot is read and emptied through its tag (`@FR-B-Ref-Uniform`,
-`(L-Null)`, default-ON, parse time, both backends)**: `r = &h.e` with `e: E?`, a link to a
-`vector<E?>` element and a `&E?` parameter hold the slot's record, so a read asks the tag word
-and `r = null` clears it.  **`LOFT_NO_LINK_ENUM_SLOT=1`** reads the link as a handle (an absent
-slot answers as a record of zeroes) and copies the null, which leaves the slot present.
-**`LOFT_NO_MAYBE_SOURCE_OWNS=1`** names a call written into an `E?` slot through a source that
-may be absent as a borrow, which leaks its record once per write
-(`loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-struct-enum-slot-reads-and-empties-it.loft`).
+## Operators
 
-**A writable place return of a struct-enum slot hands back the slot (`@FR-B-RefType-Return`,
-@C182, `(L-Null)`, default-ON, parse time, both backends)**: `fn pl(h: H) -> &E? { h.e }` returns
-the slot's record, decided from the signature, and the caller asks its tag word, so `pl(h) =
-E { … }` fills an absent slot and `pl(h) = null` clears it.  **`LOFT_NO_ENUM_SLOT_RETURN=1`**
-reads the slot through its tag in the callee, which refuses every such exit as a field that is
-never null
-(`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-struct-enum-slot-fills-and-empties-it.loft`).
-
-**A format hole's subject held aside borrows what it views (`@FR-O-Borrow-Final`, default-ON,
-parse time, both backends)**: `"{v[0]!}"` over a type with its own `operator to_text` holds its
-subject in a temp typed with the subject's borrows, so the temp releases nothing of `v`.
-**`LOFT_NO_HOLE_SUBJECT_BORROWS=1`** types it by the operator's parameter alone: the temp frees
-`v`'s store at the end of the statement
-(`loft-suite/rules/ownership/O-Borrow-Final/a-format-holes-subject-held-aside-borrows-what-it-views.loft`).
-
-**A nullable field of a type on a size cycle is out of line wherever it sits (`@FR-L-OutOfLine`,
-@PLN236 C18 step 5, default-ON, layout, both backends)**: `h.u: Tree?` in a `Holder` that lies
-on no cycle is a child record, so a link, a `-> &Tree?` place return and a link of one fill and
-empty it.  **`LOFT_NO_HOLDER_OUT_OF_LINE=1`** keeps it a tagged in-line record, through which a
-fill or a `null` is lost
-(`loft-suite/rules/layout/L-OutOfLine/a-holders-field-of-a-recursive-type-is-a-child-wherever-it-sits.loft`).
-
-**A generic enum's variant binds a type variable through its enum (`@FR-G-Type`, `@FR-C-Var`,
-default-ON, parse time, both backends)**: `o = Yes { v: 5 }; has(o)` binds `has<T>(o: Opt<T>)`'s
-`T` to `integer`, and `has(No)` is refused naming `T`.  **`LOFT_NO_VARIANT_TYPE_BIND=1`** matches
-the variant as itself again and hands an unbound call the template, which refuses `has(o)` and
-reports `has(No)` as an unknown definition
-(`loft-suite/rules/interfaces/G-Type/a-generic-enums-variant-literal-names-its-type-argument.loft`).
-
-**A `-> &(…)` is the `__tuple<…>` record whatever its members (`@FR-B-RefType-Return`,
-`@FR-T-Ref-Rep`, default-ON, parse time, both backends)**, and in such a function a struct's tuple
-field is read with its address.  **`LOFT_NO_TUPLE_PLACE_RETURN=1`** declares an all-scalar one a
-stack tuple again, which refuses `fn pair(h: Holder) -> &(integer, integer) { h.p }`
-(`loft-suite/rules/binding/B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members.loft`).
-
-**A variant on the left of an operator reads as its enum (`@FR-Op-Left`, `@FR-C-Var`,
-default-ON, parse time, both backends)** where the variant declares no operator of its own:
-`a = Num { v: 2 }; a + b` takes `Expr`'s `plus`.  **`LOFT_NO_VARIANT_OPERATOR=1`** asks the
-variant alone again, which refuses the program — the bisect step for an operator call that
-resolves to an enum's member where a variant's was meant
-(`loft-suite/rules/operators/Op-Left/a-variant-on-the-left-takes-its-enums-operator.loft`).
-
-**A `-> vector<T>?` whose tail is `null` delivers into its buffer (`@FR-N-Road`, `@FR-O-Buffer`,
-default-ON, parse time, both backends)**, as every other vector return does: its early
-`return [lit]` fills the caller's buffer and its signature names the buffer, so a caller declared
-above it and one below lower the call alike.  **`LOFT_NO_NULL_TAIL_DELIVERY=1`** returns the
-frame's own store again, and **`LOFT_NO_NCR_COLLAPSE=1`** leaves `x = f() ?? return null; x` on
-the call's own work ref instead of handing it the buffer: the bisect steps for a store left per
-call by a function that hands a nullable vector on
-(`loft-suite/rules/ownership/O-Buffer/a-nullable-vector-answered-by-an-early-return-is-delivered-into-the-buffer.loft`).
-
-**A nested literal is written into its field (@PLN164 C6, `@FR-R-InPlaceLiteral`, default-ON,
-both backends, parse time):** `sc.ops += [Op { paint: Paint { … } }]` writes `Paint`'s fields
-into the element's `paint` field instead of building a store of its own and copying it —
-only where the outer record is fresh (an appended element, a construction temporary), so
-nothing can read the place while it is written (parse row −6–7 %).
-**`LOFT_NO_NESTED_IN_PLACE=1`** builds and copies again, and is the first bisect step for a
-wrong field, a leak or a double free in a record built from a nested literal.
-**`LOFT_NO_APPEND_STAGING=1`** (loft#1548, `(E-Asgn-Compound)`) lets an appended literal's
-field expressions run between the element's mint and its finish again — with it off, a field
-that reads or grows its own container (`s.qs += [Q { b: g(s) }]`) is evaluated first; it is
-the bisect step for a lost or overwritten element out of such an append.
-
-**A literal assigned to the record it reads reads the old record (`@FR-E-Record`, `@FR-B-Copy`,
-default-ON, parse time, both backends):** a field that reads a PART of the target (`a = T {
-left: a.right, right: a.left }`, `o = O { a: o.b, b: o.a }`) is copied into a temp of its own
-before the build re-initialises the place; a read of the target place whole moves into the new
-record (`@FR-R-Demote`'s place clause).  **`LOFT_NO_PART_READ_COPY=1`** stages the read as a view
-of the place again, which the re-init frees or zeroes, and is the first bisect step for a lost
-child or a zero field out of such a rebuild
-(`loft-suite/rules/operational/E-Record/a-literal-assigned-to-the-record-it-reads-reads-the-old-record.loft`).
-
-**`LOFT_NO_LIFT_CALL_VIEW=1`** (`@FR-B-RefType-Return`, `@FR-H-FreeTwice`, default-ON, scope pass,
-BOTH backends) omits `returned_ref` user accessors (`make_holder().view_pool()`) from
-`call_view_root`, leaving a single-bind local or `_par_ex` slot without its dep on `__lift_N` so
-both release the store; it is the bisect step for a view bound directly to a lifted temporary's
-place-returning call.  **`LOFT_NO_LITERAL_MEMBER_VIEW=1`** (`@FR-H-Drop`, `@FR-H-Copy-Refuse`, parse time, BOTH backends) copies a droppable member of a struct-literal temp out again where it is handed to a call or read through (`take(O { h: H { … } }.h)`, `O { … }.h.id`) — with it off, that member is read where it lives, through the work-ref the literal delivers into (`Parser::call_member_view`), and a copy of it placed in a new structure is refused as a member of the container (`lease::literal_member_root`) — and is the bisect step for a hook run twice out of such a temp.  **`LOFT_NO_LITERAL_MEMBER_COPY=1`** (`@FR-H-Drop`, binding.md B-Copy, parse time, BOTH backends) binds a member that owns no droppable out of a struct-literal temp as an alias again (`r = Q { g: G { … } }.g`): the binding takes the literal's record for its own and it and the literal's work-ref each free the store; with the cure the bind copies the member (`Parser::projects_a_literal_temp`) and a member handed on is read through the work-ref (`…/H-Drop/2765-a-member-of-a-struct-literal-temp-bound-is-released-once.loft`).
-
-**`LOFT_NO_TUPLE_PAR_EX=1`** (`@FR-O-Borrow`, `@FR-C-Det`, default-ON, parse time, BOTH backends)
-skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
-frame `_par_ex` slot, leaving minted tuple member copies as unrooted call temporaries.
+The switches of what an operator form reaches on a type, and which types meet an operator bound:
+[BOTH_BACKEND_OPERATOR_SWITCHES.md](BOTH_BACKEND_OPERATOR_SWITCHES.md).
 
 ## Walks
 
@@ -999,3 +820,14 @@ reach it — `LOFT_NO_WALK_PLAIN`, the apart measures, the holder form, the fix-
 The runtime switches — repeat fills and self-appends, keyed collections, store claims and
 clears, the free tree — and the test ledger (`LOFT_LEDGER`) are in
 [BOTH_BACKEND_RUNTIME_SWITCHES.md](BOTH_BACKEND_RUNTIME_SWITCHES.md).
+
+## Parse order: the header sweep
+
+Pass 1 reads a program in two walks (`@FR-F-Order`, `src/parser/header_sweep.rs`): the header
+sweep declares every item of every file the program reaches and steps over each function body,
+and the body sweep reads each body into the definition the header sweep made.  The standard
+library is read in one walk.  **`LOFT_NO_HEADER_SWEEP=1`** reads every file in one walk, items in
+file order, on both the Rust side and loft in loft: a program that answers differently with it
+answers differently by the order its items are declared in.  Guards
+`loft-suite/rules/calls/F-Order/` (each shape in both orders, and a `use` cycle entered from
+either file).

@@ -294,11 +294,9 @@ pub fn write_lockfile(path: &Path, lock: &LockFile) -> io::Result<()> {
     // The scratch name carries the pid and a counter: two installs writing one lockfile at
     // once shared `loft.lock.tmp`, and the first rename took the second writer's file away
     // (`registry_index::replace_atomically` is the same idiom, loft#1045).
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let serialised = serialise(lock);
     let tmp_path =
-        file_access::with_extension(path, &format!("lock.tmp{}-{n}", std::process::id()));
+        file_access::with_extension(path, &format!("lock.tmp{}", file_access::scratch_tag()));
     file_access::write(&tmp_path, serialised.as_bytes())?;
     file_access::rename(&tmp_path, path).inspect_err(|_| {
         let _ = file_access::remove_file(&tmp_path);

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-DecodeView` (`@C141`), instance 1, as `src/lower/decode_view.rs`
+// @PLN91 strand 12 — `@FR-R-DecodeView` (`@C141`), instance 1, as the lowering
 // plans it: a text or byte-string field of a decoded enum value holds a SPAN of the byte frame
 // it was decoded from, inside the region of functions that decode the frame and read the result.
 //
@@ -20,6 +20,7 @@
 //
 // `LOFT_NO_DECODE_VIEW=1` keeps every field owned; `LOFT_TRACE_DECODE_VIEW=1` names each root
 // admitted and each one declined.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use loop_shape;
@@ -786,7 +787,8 @@ fn small(n: integer?) -> integer {
   if n == null || n < 0 || n > 65535 { -1 } else { n }
 }
 
-// `args[0]` is a variable whose vector's elements hold nothing.
+// `args[0]` is a variable whose vector's elements hold nothing (`@FR-N-Shape`: the type is peeled
+// before its shape is read).
 fn element_of_a_vector_holding_nothing(b: ir::Bundle, c: vector<boolean>, d: integer, args: vector<ir::Node>) -> boolean {
   if len(args) == 0 {
     return false;
@@ -869,7 +871,7 @@ pub fn view_of(p: DvPlan, b: ir::Bundle, d: integer, rec: ir::Node) -> integer {
   if t < 0 { -1 } else { view_type(p, t) }
 }
 
-// A text run's guarded read, as `(R-TextRun)` writes it (`text_run`): the value of a text field
+// A text run's guarded read, as `@FR-R-TextRun` writes it (`text_run`): the value of a text field
 // set `{ if g { w = text_from_byte_range(b, lo, hi) } else { … }; w }`.
 pub struct TextRun {
   pub ok: boolean,
@@ -1066,6 +1068,8 @@ fn call(s: Scan, d: integer, args: vector<ir::Node>) {
   if name == "OpSliceVector" && n == 5 && is_frame(s, args[1]!) {
     s.sites += 1;
     dst = args[0]!;
+    // `dst` may be a byte-string field written directly (`@FR-R-SliceInto`): walk its record, not
+    // the field read.
     if call_name(s.b, dst) == "OpGetField" && len(call_args(dst)) == 3 {
       walk(s, call_args(dst)[0]!);
     } else {
@@ -1273,6 +1277,7 @@ fn region_of(b: ir::Bundle, c: vector<boolean>, p: DvPlan, root: integer, bv: in
   set_put(r.frame, root, bv);
   scanned: vector<VarSet> = [];
   queue: vector<integer> = [root];
+  #ends "a definition is queued again only when its frame set changed since its last scan; frame sets only gain parameters (set_put), so the scans are finite"
   while len(queue) > 0 {
     g = queue[len(queue) - 1]!;
     queue = queue[0..len(queue) - 1];

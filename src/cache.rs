@@ -72,7 +72,7 @@ use sha2::{Digest, Sha256};
 /// without them mints a second placeholder for a `<T>` the stdlib already has.
 ///
 /// 15 — `Variable` carries `user_named` (stride 42 → 43, loft#1834): a warm load without it
-/// reads a user's `_`-prefixed parameter as a compiler temporary, and loses F-ParamRebind.
+/// reads a user's `_`-prefixed parameter as a compiler temporary.
 ///
 /// 16 — `Variable` carries `user_appended` and `copy_bound` (stride 43 → 45, loft#1840): a
 /// warm load without them reads a copy the program appended to as unwritten, and loses its
@@ -250,9 +250,25 @@ fn exe_identity_of(release: bool, mtime: &dyn Fn() -> String) -> u64 {
 /// Whether the whole-program startup cache is active for
 /// this run: **on**, for an installed `loft` and a development build alike, unless
 /// `LOFT_NO_CACHE` is set — see [`cache_decision`] for the policy.
+///
+/// The value-or-place census (`LOFT_VP_CENSUS`, the compiler's `vp_census`) turns it off as
+/// well: it reports from the parse, and a warm load replaced by a bundle a census run wrote
+/// would be silent, a count of zero no one could tell from a program with no site.  Read here
+/// by name: a runtime module names no compiler module.
+///
+/// A run that reads or writes file headers (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`,
+/// `LOFT_CHECK_HEADERS`, @PLN249) turns it off too: the headers are inputs of the parse the
+/// key does not hold, and writing or checking them is the parse's own work.
 #[must_use]
 pub fn program_cache_enabled() -> bool {
-    cache_decision(std::env::var_os("LOFT_NO_CACHE").is_some_and(|v| !v.is_empty()))
+    cache_decision(
+        std::env::var_os("LOFT_NO_CACHE").is_some_and(|v| !v.is_empty())
+            || std::env::var_os("LOFT_VP_CENSUS").is_some()
+            || crate::per_file::asked()
+            || ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
+                .iter()
+                .any(|v| std::env::var_os(v).is_some()),
+    )
 }
 
 /// Whether the user has armed a compiler diagnostic for this run.
@@ -635,7 +651,10 @@ fn stdlib_fingerprint_at(
     if let Some(parent) = stamp.parent() {
         let _ = crate::file_access::create_dir_all(parent);
     }
-    let tmp = crate::file_access::with_extension(stamp, &format!("tmp{}", std::process::id()));
+    let tmp = crate::file_access::with_extension(
+        stamp,
+        &format!("tmp{}", crate::file_access::scratch_tag()),
+    );
     if crate::file_access::write(&tmp, content).is_ok()
         && crate::file_access::rename(&tmp, stamp).is_err()
     {
@@ -829,7 +848,7 @@ fn stamped_content_fp(path: &std::path::Path) -> u64 {
     let fp = digest();
     if fp != 0 && crate::file_access::create_dir_all(&dir).is_ok() {
         // Written aside and renamed, so a concurrent run reads a whole stamp or none.
-        let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
+        let tmp = dir.join(format!("{name}.{}.tmp", crate::file_access::scratch_tag()));
         if crate::file_access::write(&tmp, format!("{seen} {fp:016x}")).is_ok() {
             let _ = crate::file_access::rename(&tmp, &stamp);
         }

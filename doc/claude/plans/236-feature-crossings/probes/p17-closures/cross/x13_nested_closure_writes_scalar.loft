@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapOwn) for a relayed cell: a nested closure writes a captured scalar (P17-D11); run under LOFT_POISON=1.
+// EXPECT: 6 6
+fn main() { n = 5; k = fn() -> integer { g = fn() { n += 1 }; g(); n }; d = k(); println("{d} {n}"); }

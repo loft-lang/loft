@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// A generator with a `&` parameter, the one way a consumer could write a proven name between two
+// steps.  Refused, so no proof crosses a `yield` on a name another frame can write.
+// EXPECT: error: a generator cannot take the `&` parameter `x`
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn steps(x: &integer?) -> iterator<integer> { if x != null { yield 0; yield f(x); x = 7; } }
+fn main() { a = get(true); for s in steps(a) { println("{s}"); } }

@@ -338,6 +338,7 @@ fn run_case(scenario: text, plane_pos: Vec3, plane_vel: Vec3, wall: AABB,
   }
 }
 
+#long "inherited"
 fn main() {
   println("");
   println("@PLAN50 server bounce-forecast feasibility test");

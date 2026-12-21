@@ -1,16 +1,18 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — the reimplementation contract's per-function facts (src/parser/contract.rs): how a
+// @PLN91 — the reimplementation contract's per-function facts: how a
 // function behaves as its callers and the later passes see it, beyond its code, asked of each
 // function by the predicate this front end acts on.  `LOFT_REPORT_CONTRACT=1` prints one
 // `[contract]` line per program function in the Rust line's format, and `elab_gate.py` /
 // `elab_probe.py` compare the two.  A fact this port does not derive yet prints `?`: a gap the
 // comparison shows, never a value guessed.
+// Part of the parser (`@I58`).
 use ir;
 use el;
 use el_types;
 use el_ex_call;
+use el_ex_instance;
 use el_expressions;
 use own;
 use binds;
@@ -18,6 +20,7 @@ use opt_split_table;
 use opt_names;
 use el_ir;
 use el_ex_base;
+use el_buffer_exits;
 
 // One `[contract]` line per function from definition `from` on.
 pub fn report(e: el::El, from: integer) -> text {
@@ -40,7 +43,7 @@ pub fn report(e: el::El, from: integer) -> text {
         rebinds += if rebinds == "" { a.name } else { ",{a.name}" };
       }
     }
-    r += "[contract] fn={d.name} buffer={buffer} bufferless_text={bit(bufferless_text(d))} borrowed_view={bit(own::returns_borrowed_view(d))} fnref_return={bit(fnref_return(d))} adopts_fresh={bit(binds::return_adopts_fresh_store(d))} store_text_instance={bit(starts_with(d.name, "n_") && d.name.contains("@"))} one_of_several={bit(own::returns_one_of_several_args(e.b, d#index))} forwards_foreign={bit(callee_forwards_foreign_store(e, d))} buffer_exits={exits_word(el_ex_base::callee_buffer_exits(e, d#index, []))} wrapper={wrapper} rebinds={if rebinds == "" { "-" } else { rebinds }}\n";
+    r += "[contract] fn={d.name} buffer={buffer} bufferless_text={bit(bufferless_text(d))} borrowed_view={bit(own::returns_borrowed_view(d))} fnref_return={bit(fnref_return(d))} adopts_fresh={bit(binds::return_adopts_fresh_store(d))} store_text_instance={bit(starts_with(d.name, "n_") && d.name.contains("@"))} one_of_several={bit(own::returns_one_of_several_args(e.b, d#index))} forwards_foreign={bit(callee_forwards_foreign_store(e, d))} buffer_exits={exits_word(el_buffer_exits::callee_buffer_exits(e, d#index, []))} wrapper={wrapper} rebinds={if rebinds == "" { "-" } else { rebinds }}\n";
   }
   r
 }
@@ -91,9 +94,10 @@ fn bit(b: boolean) -> integer {
 }
 
 // `Definition::returns_bufferless_text`: a loft body answering a text (or `text?`) with no hidden
-// `&text` work buffer.
+// `&text` work buffer.  The Block body decides, not a native body: a native library's function
+// inlined into a consumer build (@C71) has both, and is still an ordinary text function.
 fn bufferless_text(d: ir::Definition) -> boolean {
-  el_types::base(d.returned[0] ?? ir::TyVoid) is TyText && (d.code[0] ?? ir::NdNull) is NdBlock && !starts_with(d.name, "Op") && el_ex_call::text_work_buffers(d) == 0
+  el_types::base(d.returned[0] ?? ir::TyVoid) is TyText && (d.code[0] ?? ir::NdNull) is NdBlock && !starts_with(d.name, "Op") && el_ex_instance::text_work_buffers(d) == 0
 }
 
 // `Definition::has_fnref_return_site`: some return site — a `return` value or the body's tail —

@@ -7,6 +7,7 @@
 
 fn c11_first_square_above(limit: integer) -> integer {
   i = 0;
+  #decreases 1000 - i
   while i < 1000 {
     i += 1;
     if i * i > limit { break i; }

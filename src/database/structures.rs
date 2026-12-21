@@ -303,7 +303,7 @@ impl Stores {
     /// [`Self::record_new`] claims a linked element (its owner at offset 4), with the id
     /// written into the slot, and the RECORD is what is answered.  Answered as the slot, the
     /// caller wrote the element's fields over the 4-byte id: `[1,2,3]` + `insert(1, …)` read
-    /// back `1,4294967298,null,3,` (loft#1670).  `size` is the slot width
+    /// back `1,4294967298,null,3,`.  `size` is the slot width
     /// (`Parser::element_store_size`, 4 for a linked element).  An out-of-range index answers
     /// the absent element, and nothing is claimed.
     pub fn insert_vector_element(
@@ -599,7 +599,7 @@ impl Stores {
     }
 
     /// Where `rec` lives after `record_finish` filed it: the inline hash entry its staged bytes
-    /// were copied into (`(Col-Inline)`), or `rec` itself.
+    /// were copied into (`@FR-Col-Inline`), or `rec` itself.
     #[must_use]
     pub fn filed(&self, rec: &DbRef) -> DbRef {
         match self.last_filed {
@@ -629,7 +629,7 @@ impl Stores {
     /// [`Self::keyed_entry_long`] with the field's offset and element type handed in as the
     /// emitter resolved them ([`Self::keyed_field_consts`]), and `key_pos` — the byte position
     /// of an 8-byte integer key, `u32::MAX` for a narrower one.  An inline table
-    /// (`(Col-Inline)`) answers from one checked walk inlined here; everything else is
+    /// (`@FR-Col-Inline`) answers from one checked walk inlined here; everything else is
     /// [`Self::keyed_entry_long_slow`].
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
@@ -826,7 +826,7 @@ impl Stores {
         // The top-level (`field == u16::MAX`) case is the parent itself; see `sub_record_type`.
         let tp = self.sub_record_type(parent_tp, field);
         let d = self.field_ref(data, parent_tp, field);
-        // loft#1226 — does this field SHARE its records with a sibling?  A member of a linked
+        // Does this field SHARE its records with a sibling?  A member of a linked
         // group does (@FR-Col-Group: several routes to ONE record set), and a displaced record
         // is then still held by the other member, so a dedup here must UNLINK ONLY.
         //
@@ -947,11 +947,11 @@ impl Stores {
     ///
     /// Displacement is decided per member, inside each member's insert, and inside a group
     /// every one of those only UNLINKS (`secondary`), because a vector member may still hold
-    /// the record (loft#1226).  Nothing took it out of the members where its key did NOT
+    /// the record.  Nothing took it out of the members where its key did NOT
     /// collide, and nothing asked whether any member still held it — so members keyed on
     /// different fields disagreed about the record set (`hash<B[bar]>` + `index<B[note]>`
     /// kept `1:x` in the index after `1:y` replaced it in the hash), and a group with no
-    /// vector member stranded the record and its heap on every repeated key (loft#1576).
+    /// vector member stranded the record and its heap on every repeated key.
     ///
     /// Each keyed member is asked for the record under the record's OWN key and unlinks it
     /// only where the answer IS that record: the member where the key collided now answers
@@ -1045,7 +1045,7 @@ impl Stores {
     /// the commonest shape there is.  Measured: `d = &a.vp_look; d += [r]` reached `vp_look`
     /// alone while the direct `a.vp_look += [r]` reached both, so a caller using the linked test
     /// to decide whether the field spelling buys anything got the wrong answer at exactly the
-    /// member whose spelling needs it (loft#1664).
+    /// member whose spelling needs it.
     ///
     /// So both directions are asked: this field lists siblings, or some sibling lists this
     /// field.  The `u16::MAX` marker is not a field number and never matches one.
@@ -1096,8 +1096,9 @@ impl Stores {
             .map(|f| f.content)
     }
 
-    /// loft#1152 — insert every record the vector `primary` holds into the group member
-    /// `view`, whose collection type is `view_tp`.
+    /// Insert every record the vector `primary` holds into the group member
+    /// `view`, whose collection type is `view_tp` — a whole-vector write reaches every member
+    /// (`@FR-Col-Group`).
     ///
     /// `Stores::record_finish` is the chokepoint that maintains a linked group: it walks the
     /// field's `other_indexes` and inserts the record into every sibling, so every route that
@@ -1252,7 +1253,7 @@ impl Stores {
         }
     }
 
-    /// loft#1159 — the FIELD INDEX of the field at byte offset `byte_off` in the struct or
+    /// The FIELD INDEX of the field at byte offset `byte_off` in the struct or
     /// enum-value type `struct_tp`, or `None` when no field sits there.
     ///
     /// A field ref names a byte POSITION, while every group question — `other_indexes`, the
@@ -1389,7 +1390,7 @@ impl Stores {
         (f.other_indexes.first() != Some(&u16::MAX)).then_some(elem)
     }
 
-    /// loft#898 — the members of the linked collection group the keyed field at
+    /// `@FR-Col-Group` — the members of the linked collection group the keyed field at
     /// `byte_off` belongs to, as `(byte_off, collection_tp, is_view)` per member,
     /// INCLUDING the field itself. Empty when the field is not in a group.
     ///
@@ -1842,59 +1843,28 @@ impl Stores {
     }
 
     /// `@FR-F-ParamRef` (@PLN219) — what a slot cell's content reads as: the child a tagged
-    /// field address holds ([`crate::keys::SLOT_FIELD_BIT`]), else the content itself.
-    ///
-    /// `pp` is `u16::MAX` for a field that links its content directly (a struct-enum's), and
-    /// the payload's position for one that links a TAGGED `__nullable<τ>` record (`@C182`, C18
-    /// step 5b): such a child reads null when it is absent or marked absent, else its payload.
+    /// field address holds ([`crate::keys::SLOT_FIELD_BIT`]), else the content itself.  A
+    /// field links its content directly: a recursive `τ?` slot is the link word (`@C182`).
     #[must_use]
-    pub fn slot_read(&self, content: &DbRef, pp: u16) -> DbRef {
+    pub fn slot_read(&self, content: &DbRef) -> DbRef {
         if crate::keys::slot_is_field(content) {
-            let child = self.ref_from_child_rec(&crate::keys::slot_field(content));
-            if pp == u16::MAX {
-                child
-            } else {
-                self.tagged_payload(&child, pp)
-            }
+            self.ref_from_child_rec(&crate::keys::slot_field(content))
         } else {
             *content
         }
     }
 
-    /// `@C182`, C18 step 5b — the payload of the tagged record `w` (its payload at `pp`), or
-    /// null when `w` is null or its tag says absent (0).
-    #[must_use]
-    pub fn tagged_payload(&self, w: &DbRef, pp: u16) -> DbRef {
-        if w.store_nr == u16::MAX || w.rec == 0 || self.store(w).get_byte(w.rec, w.pos, 0) == 0 {
-            return DbRef::NULL;
-        }
-        DbRef {
-            store_nr: w.store_nr,
-            rec: w.rec,
-            pos: w.pos + u32::from(pp),
-        }
-    }
-
     /// `OpMoveSlotRef` — `slot = slot.f` through a slot cell: the move (`move_child_rec`) when the
     /// cell names a field, else the cell takes the child's view (the variable's write-back).
-    ///
-    /// `wkt`/`pp` name a TAGGED link's `__nullable<τ>` record and its payload position
-    /// (`u16::MAX` for a direct link): the field then takes the tagged record by number, and a
-    /// variable views its payload (null where it is absent or marked absent).
-    pub fn slot_move(&mut self, cell: &mut DbRef, src: &DbRef, tp: u16, wkt: u16, pp: u16) {
+    pub fn slot_move(&mut self, cell: &mut DbRef, src: &DbRef, tp: u16) {
         if crate::keys::slot_is_field(cell) {
             let field = crate::keys::slot_field(cell);
-            self.move_child_rec(&field, src, if wkt == u16::MAX { tp } else { wkt });
+            self.move_child_rec(&field, src, tp);
         } else {
             // The variable's write-back: it views its own child now, and the store it held is
             // released where the child is not in it — a drain's last step reads null.
             let old = *cell;
-            let child = self.ref_from_child_rec(src);
-            *cell = if pp == u16::MAX {
-                child
-            } else {
-                self.tagged_payload(&child, pp)
-            };
+            *cell = self.ref_from_child_rec(src);
             self.free_displaced(&old, cell);
         }
     }
@@ -1904,96 +1874,12 @@ impl Stores {
     /// giving up an owned value's store), and the cell keeps naming the field; any other cell
     /// takes the value, as the write-back to a variable does.  The free bit is then not used:
     /// the value moved into the caller's variable.
-    ///
-    /// `wkt`/`pp` as for [`Self::slot_move`]: a cell naming a TAGGED link writes the tagged
-    /// record ([`Self::set_tagged_child`]).
-    pub fn slot_write(&mut self, cell: &mut DbRef, data: &DbRef, raw_tp: u16, wkt: u16, pp: u16) {
+    pub fn slot_write(&mut self, cell: &mut DbRef, data: &DbRef, raw_tp: u16) {
         if crate::keys::slot_is_field(cell) {
             let field = crate::keys::slot_field(cell);
-            if wkt == u16::MAX {
-                self.set_child_rec(&field, data, raw_tp);
-            } else {
-                self.set_tagged_child(&field, data, raw_tp, wkt, pp);
-            }
+            self.set_child_rec(&field, data, raw_tp);
         } else {
             *cell = *data;
-        }
-    }
-
-    /// `@C182`, C18 step 5b — a whole write of the `tp` value `data` into the field `field`
-    /// that links a tagged `__nullable<τ>` record (`wkt`, payload at `pp`).  A null is the
-    /// field's own null (`t.left = null`, [`Self::set_child_rec`]): it releases what the
-    /// payload held and the record itself, and empties the link, so a stored reference to the
-    /// payload reads null (`@FR-H-Removed`) whichever channel wrote it; a value is copied
-    /// into the payload of the record the field holds — given one, marked absent, when the link
-    /// is empty — through a fresh record first, because the value may lie inside the payload
-    /// it replaces.  The payload the record already holds, written back, is left as it is.
-    pub fn set_tagged_child(
-        &mut self,
-        field: &DbRef,
-        data: &DbRef,
-        raw_tp: u16,
-        wkt: u16,
-        pp: u16,
-    ) {
-        let free_source = raw_tp & crate::keys::COPY_FREE_SOURCE != 0;
-        let tp = raw_tp & crate::keys::COPY_TP_MASK;
-        let present = data.store_nr != u16::MAX && data.rec != 0;
-        if field.store_nr == u16::MAX || field.rec == 0 {
-            if free_source && present {
-                self.release_copy_source(data, field);
-            }
-            return;
-        }
-        let old = self.store(field).get_u32_raw(field.rec, field.pos);
-        let w = DbRef {
-            store_nr: field.store_nr,
-            rec: old,
-            pos: 8,
-        };
-        let held = old != 0 && self.store(&w).get_byte(old, 8, 0) != 0;
-        let payload = DbRef {
-            store_nr: field.store_nr,
-            rec: old,
-            pos: 8 + u32::from(pp),
-        };
-        let size = u32::from(self.enum_parent_size(tp));
-        if !present {
-            if old != 0 {
-                if held {
-                    self.remove_claims(&payload, tp);
-                }
-                self.store_mut(field).set_u32_raw(field.rec, field.pos, 0);
-                self.store_mut(field).delete(old);
-            }
-            return;
-        }
-        if held && *data == payload {
-            return;
-        }
-        let words = self.child_rec_words(tp);
-        let fresh = self.allocations[field.store_nr as usize].claim(words);
-        let fresh_db = DbRef {
-            store_nr: field.store_nr,
-            rec: fresh,
-            pos: 8,
-        };
-        self.copy_block(data, &fresh_db, size);
-        self.copy_claims(data, &fresh_db, tp);
-        let w = if old == 0 {
-            self.new_child_rec(field, wkt)
-        } else {
-            if held {
-                self.remove_claims(&payload, tp);
-            }
-            w
-        };
-        self.store_mut(field)
-            .copy_block(fresh, 8, w.rec, 8 + pp as isize, size as isize);
-        self.store_mut(field).delete(fresh);
-        self.store_mut(field).set_byte(w.rec, 8, 0, 2);
-        if free_source {
-            self.release_copy_source(data, field);
         }
     }
 
@@ -2307,7 +2193,7 @@ impl Stores {
     /// struct's fields their type's defaults (a nullable field its null, which zero bytes are
     /// not for an `integer?` or a `float?`, loft#2414), after a zero fill of the rest; a
     /// struct-enum all-zero, its discriminant 0 the only null encoding a fresh slot has.  The
-    /// field arm of `(R-CompleteWrite)` writes the same.  An existing destination keeps what it
+    /// field arm of `@FR-R-CompleteWrite` writes the same.  An existing destination keeps what it
     /// held (`vec[i] = <runtime-null>` into a non-nullable element, which has no null to write).
     /// Both backends' copy calls this from their null-source branch; the C writer emits the
     /// same default image (`FnWriter::fresh_default_arm`).
@@ -2539,7 +2425,7 @@ impl Stores {
     /// local's store becomes a VIEW of the span — the same bytes under the same header
     /// contract, no copy, read-only like its source, alive for as long as the local is bound
     /// because the span shares the owner — and otherwise the span is copied exactly as
-    /// [`Stores::vector_slice`] copies it.  `(Slice-Value)`'s view clause.  The parser emits
+    /// [`Stores::vector_slice`] copies it.  `@FR-Slice-Value`'s view clause.  The parser emits
     /// this only for a bind whose backing is the local's OWN store, because the view LOCKS
     /// that store; an append, an argument or a field keeps the copy.  A store already
     /// serving a view is released first (a rebind), and one locked for any other reason
@@ -2832,7 +2718,7 @@ impl Stores {
         fresh
     }
 
-    /// loft#2227, `@FR-F-Ret` — a call's answer is FRESH.  A bridge call PINNED to an argument's
+    /// `@FR-F-Ret` — a call's answer is FRESH.  A bridge call PINNED to an argument's
     /// store (`bridge_args`) builds its heap answer in that store, because the cdylib reads its
     /// arguments and writes its answer through the ONE store handle it is given.  Left there,
     /// the answer is a second owner of the argument's store: the caller's temporary frees the
@@ -3362,8 +3248,8 @@ impl Stores {
     /// `value_at` is where the value is expected in the text, `at` the offset an error in
     /// it reports (its field's key, [`Self::walk_parsed_into`]).  Every value that does
     /// not fit lands in `failed`, in document order, and leaves its slot as the defaults
-    /// wrote it; the values around it are read and written as if it fit (@C148,
-    /// loft#2028: `#errors` names every mismatch, in both parse forms).  A document that
+    /// wrote it; the values around it are read and written as if it fit (@C148:
+    /// `#errors` names every mismatch, in both parse forms).  A document that
     /// is not well-formed is refused whole (`Err`), wherever the fault is.
     #[allow(clippy::too_many_arguments)] // the walk's dispatch, as `walk_parsed_into`
     pub(super) fn read_into(
@@ -3934,7 +3820,7 @@ impl Stores {
                     // In a DECLARED field the unknown tag is a value that did not fit: the
                     // field takes what an absent value takes there — its default, or no value
                     // at all, which a checked parse answers null for — and the read lists it
-                    // under `#errors` (@C148, loft#2079).  An element keeps the null code.
+                    // under `#errors` (@C148).  An element keeps the null code.
                     if v == 0 && field != u16::MAX && rec_tp != u16::MAX {
                         self.write_absent_at(tp, rec_tp, field, to);
                         return Err(mismatch());
@@ -4370,10 +4256,10 @@ impl Stores {
     /// "what does an absent field hold?" is the DECLARATION's question, not the type's.
     ///
     /// A field that DECLARES a default answers with it (loft#876).  Otherwise the type's
-    /// absent value stands, which per [`formal/layout.md`] `(L-Null)` is the null sentinel
+    /// absent value stands, which per [`formal/layout.md`] `@FR-L-Null` is the null sentinel
     /// inside the slot's own bytes when the slot is nullable, and the type's zero when it
-    /// is not — a null written into a non-null slot is a value `(N-Decl)` says it cannot
-    /// hold (loft#870).
+    /// is not — a null written into a non-null slot is a value `@FR-N-Decl` says it cannot
+    /// hold.
     ///
     /// `tp` is the slot's content type; `rec_tp` and `field` name the declaration to
     /// consult.  A target that is not a declared field — a top-level cast target, a
@@ -4402,7 +4288,7 @@ impl Stores {
             return;
         }
         // `@FR-D-NoEnumF`: a non-null enum field has no zero to take — its 0 IS its null — so a
-        // parse that leaves one without a value has not produced the record (loft#2079).  The
+        // parse that leaves one without a value has not produced the record.  The
         // checked cast reads this and answers null; the asserting forms are refused at compile
         // time for a type where it can happen (`Data::parse_unfillable`).
         if !nullable
@@ -4704,7 +4590,7 @@ impl Stores {
     /// sentinel. Writing that into a field declared non-null puts a null in a slot
     /// DN1 says cannot hold one: the reader answers `null`, the declared type says
     /// otherwise, and `redundant-coalesce` then advises deleting the guard that is
-    /// doing the work (loft#870).
+    /// doing the work (`@FR-N-Decl`).
     ///
     /// Every other type either has no sentinel to choose (`text`, `boolean`,
     /// `character`, a collection header — all already zero) or carries its own
@@ -4835,7 +4721,7 @@ impl Stores {
         match shape {
             // A struct-enum's slot is its largest variant, and its null is tested on more than
             // the tag (`OpGetInt4(field, 0) == 0`), so the whole slot is written; a plain enum
-            // is its one byte (loft#2189, `@FR-H-Claim`).
+            // is its one byte (`@FR-H-Claim`).
             Shape::Enum => {
                 let size = u32::from(self.types[tp as usize].size);
                 if size > 1 && size != u32::from(u16::MAX) {

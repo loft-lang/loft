@@ -1,0 +1,7 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_DATA.md § Write `&`: an element and its container handed to a function that removes from it
+// is rejected.  STALE.  The element follows (C13, @C193): the callee reads 3, `v` holds two.
+struct P { n: integer }
+fn shift(p: P, v: vector<P>) -> integer { v.remove(0); p.n }
+fn main() { v = [P { n: 1 }, P { n: 2 }, P { n: 3 }]; println("{shift(v[2], v)} {len(v)}"); }
+// EXPECT: 3 2

@@ -798,7 +798,7 @@ pub(crate) fn run_tests(
     // `LOFT_LEAK_CHECK=1` — a function that returns CLEANLY but leaves a store behind FAILS
     // (`@FR-H-FreeAll`: every store is freed exactly once by exit).  The corpus runner in
     // `tests/wrap.rs` gates the language corpus on this, and the suite that
-    // runs the corpus through this runner instead (@PLN193) must not be weaker than the
+    // runs the corpus through this runner instead must not be weaker than the
     // harness it replaces.  Armed, not default: every library testbed runs `loft test`, and
     // a gate that turns a published library's CI red overnight is a breaking change
     // (COMPATIBILITY.md), so the default stays as it was and the suite arms it.  A
@@ -888,6 +888,8 @@ pub(crate) fn run_tests(
         fns: &[(u32, String)],
         abs_file: &str,
         leak_check: bool,
+        expected: &dyn Fn(&str) -> Vec<String>,
+        per_file: Option<&crate::per_file_build::Prepared>,
     ) -> Vec<(String, Result<(), String>)> {
         let all = |msg: String| -> Vec<(String, Result<(), String>)> {
             fns.iter()
@@ -895,16 +897,21 @@ pub(crate) fn run_tests(
                 .collect()
         };
         let has_main = fns.iter().any(|(_, n)| n == "main");
-        let none = |_: &str| Vec::new();
         let ids: Vec<u32> = fns.iter().map(|(d, _)| *d).collect();
         let unit = if has_main {
-            loft::c::emit_program(data, db, &none)
+            loft::c::emit_program(data, db, expected)
         } else {
-            loft::c::emit_tests_of(data, db, &ids, &none)
+            loft::c::emit_tests_of(data, db, &ids, expected)
         };
         let c = match unit {
             Ok(c) => c,
             Err(r) => return all(format!("the C backend does not carry this test yet: {r}")),
+        };
+        // A file built file by file links its unit beside its library files' stored units.
+        let c = match per_file.map(|pf| crate::per_file_build::splice(&c, data, pf, abs_file)) {
+            None => c,
+            Some(Ok(c)) => c,
+            Some(Err(why)) => return all(why),
         };
         let dir = std::path::Path::new(abs_file)
             .parent()
@@ -981,9 +988,9 @@ pub(crate) fn run_tests(
     /// answers ONE expectation — the rule the corpus harness (`tests/wrap.rs`
     /// `check_diagnostics`) has always kept.  Answering each expectation from every diagnostic
     /// of the file let two cells expecting one message both pass on a single report, so a
-    /// guard whose cells share a rule's one message only ever checked that SOME cell fired
-    /// (loft#1727); before that the per-function check settled for "does the file have some
-    /// error?" (loft#1261).  Claims are `(owner, substring)` with `owner` `None` for a
+    /// guard whose cells share a rule's one message only ever checked that SOME cell fired;
+    /// before that the per-function check settled for "does the file have some
+    /// error?".  Claims are `(owner, substring)` with `owner` `None` for a
     /// file-level one; the longest substring is assigned first, so a short expectation cannot
     /// take the one diagnostic a more specific one needs (`u_eq` beside `u_eq_right`).
     ///
@@ -1105,7 +1112,7 @@ pub(crate) fn run_tests(
     } else {
         std::panic::set_hook(prev_hook);
         println!("loft: --tests path '{path_part}' does not exist");
-        return 1;
+        return loft::exit_code::USAGE;
     }
 
     if dirs.is_empty() {
@@ -1141,6 +1148,9 @@ pub(crate) fn run_tests(
 
     let mut total_pass = 0u32;
     let mut total_fail = 0u32;
+    // @C200 — the highest-ranked outcome a file reached: a refusal or denied warnings; a
+    // failed run is the floor every other failure takes.
+    let mut worst = loft::exit_code::OK;
     let mut total_files = 0u32;
     // Tests counted as PASSED on the reported backend that never actually ran on
     // it (`@EXPECT_FAIL` / `@IGNORE` under `--native`, or a file with no
@@ -1247,27 +1257,67 @@ pub(crate) fn run_tests(
             let mut sandbox_counted_for_file = false;
             let file_short_name = file_name_of(&abs_file);
             let mut final_round: Option<(Parser, u32, bool)> = None;
+            // The directories this file's libraries are found in: the run's, the project's and
+            // the ones its annotations add.
+            let mut file_lib_dirs = lib_dirs.to_vec();
+            if let Some(ref pl) = project_lib {
+                file_lib_dirs.insert(0, pl.clone());
+            }
+            for extra in &ann.extra_lib_dirs {
+                file_lib_dirs.push(extra.clone());
+            }
+            if let Some(ref proj) = ann.project {
+                file_lib_dirs.insert(
+                    0,
+                    std::path::Path::new(proj)
+                        .join("lib")
+                        .to_str()
+                        .unwrap_or("")
+                        .to_string(),
+                );
+            }
+            // @PLN249 — on the C backend a test file is built file by file as a program is
+            // (`LOFT_PER_FILE`): its library files' headers and units are brought up to date
+            // first, then the file is parsed with them placed and its unit linked beside theirs.
+            let per_file = if native_c && loft::per_file::asked() {
+                match crate::per_file_build::prepare(
+                    &abs_file,
+                    &file_lib_dirs,
+                    &stdlib_dir_of(default_dir),
+                ) {
+                    Ok(prepared) => Some(prepared),
+                    Err(why) => {
+                        println!("  FAIL  {display_name}  ({why})");
+                        dir_fail += 1;
+                        total_files += 1;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            match &per_file {
+                // A test file has no `main` to name the program's files from: they are named
+                // from the roots its library processes are handed, so a function's C name is
+                // the same in its own unit and in this file's.
+                Some(prepared) => {
+                    loft::per_file::set(
+                        prepared.hdr.to_string_lossy().to_string(),
+                        crate::per_file_build::link_seed(prepared),
+                    );
+                    loft::source_name::set_program_roots(prepared.roots());
+                }
+                None => loft::per_file::clear(),
+            }
 
             for depth in 0..=MAX_PEEL {
                 let mut p = Parser::new();
-                p.lib_dirs = lib_dirs.to_vec();
+                p.lib_dirs.clone_from(&file_lib_dirs);
                 // `@C173` — a `--lib` given to `loft test` outranks a pin, as in a run.
                 p.flag_lib_dirs = flag_lib_dirs.to_vec();
-                if let Some(ref pl) = project_lib {
-                    p.lib_dirs.insert(0, pl.clone());
-                }
-                for extra in &ann.extra_lib_dirs {
-                    p.lib_dirs.push(extra.clone());
-                }
-                if let Some(ref proj) = ann.project {
-                    p.lib_dirs.insert(
-                        0,
-                        std::path::Path::new(proj)
-                            .join("lib")
-                            .to_str()
-                            .unwrap_or("")
-                            .to_string(),
-                    );
+                if let Some(prepared) = &per_file {
+                    p.headers_dir = Some(prepared.hdr.to_string_lossy().to_string());
+                    p.data.per_file = true;
                 }
                 // @PLN86 / #631 — apply the package's `[sandbox]` policy so admission runs
                 // here too.
@@ -1285,6 +1335,7 @@ pub(crate) fn run_tests(
                 let active_text = current_src.as_deref().unwrap_or(&source);
                 if !no_base
                     && !sandboxed
+                    && per_file.is_none()
                     && let Some(region) = leading_use_region(active_text)
                 {
                     let key = (p.lib_dirs.clone(), region);
@@ -1363,6 +1414,14 @@ pub(crate) fn run_tests(
                     break;
                 }
 
+                // @C106 — the `#c` arity gate runs between the parse and the scope pass, as on
+                // the program path (`main`): an over-ceiling binding is refused where it is
+                // declared whichever command loads the file.
+                loft::use_analysis::c_binding_call_unsupported(
+                    &p.data,
+                    &mut p.diagnostics,
+                    &abs_file,
+                );
                 // Scope analysis — wrap in catch_unwind so a panic here doesn't
                 // kill the entire runner (loft#985, loft#883).
                 let has_errors = p.diagnostics.level() >= loft::diagnostics::Level::Error;
@@ -1567,6 +1626,7 @@ pub(crate) fn run_tests(
                     }
                 }
                 println!("  FAIL  {display_name}  (parse errors)");
+                worst = loft::exit_code::worst(worst, loft::exit_code::REFUSED);
                 dir_fail += 1;
                 total_files += 1;
                 continue;
@@ -1581,9 +1641,7 @@ pub(crate) fn run_tests(
             // …and EVERY substring must match one, the same bar `@EXPECT_WARNING` below
             // already holds itself to.  While one matching error satisfied all of them, a
             // file with three annotations and one live diagnostic passed, so an
-            // expectation could be reworded out of existence and nothing would say so —
-            // the `loft test` side of loft#929, where the same shape left 56 of the
-            // harness's 167 annotations inert.
+            // expectation could be reworded out of existence and nothing would say so.
             let mut never_emitted: Vec<String> = unanswered_errors
                 .iter()
                 .filter(|(owner, _)| owner.is_none())
@@ -1651,7 +1709,7 @@ pub(crate) fn run_tests(
             // instead let an unrelated warning through a library's `--deny-warnings` CI
             // unseen: `regex`'s test pinned two `shadowed-by-method` warnings, and the
             // `both-receiver-deprecated` warning on its own source printed nothing and failed
-            // nothing (@C123).
+            // nothing.
             let claimed = |w: &String| {
                 ann.expect_warnings.iter().any(|s| w.contains(s.as_str()))
                     || ann
@@ -1680,6 +1738,7 @@ pub(crate) fn run_tests(
                     "  FAIL  {display_name}  (--deny-warnings: {} unexpected warning(s))",
                     unexpected_warnings.len()
                 );
+                worst = loft::exit_code::worst(worst, loft::exit_code::WARNINGS_DENIED);
                 dir_fail += 1;
                 total_files += 1;
                 continue;
@@ -1866,6 +1925,11 @@ pub(crate) fn run_tests(
                 // ── Native mode: generate Rust, compile, run ──────────────
                 // Native codegen requires byte_code compilation first.
                 let mut native_data = clean_data.clone();
+                // A file built file by file has library files placed from their headers, whose
+                // bodies no rewrite here can see: the program is open, as a `--native` run's is.
+                if per_file.is_some() {
+                    native_data.open_world = true;
+                }
                 let mut native_state = State::new(clean_db.clone());
                 compile::byte_code(&mut native_state, &mut native_data);
                 // loft#907 — a `#native` symbol its library implements under
@@ -1877,8 +1941,9 @@ pub(crate) fn run_tests(
                 loft::interp::extensions::load_all(&mut native_state, pending_native.clone());
                 loft::interp::extensions::resolve_native_impl_symbols(&mut native_data);
                 let native_db = native_state.database;
-                // Filter to functions that can run natively (skip @IGNORE,
-                // @EXPECT_ERROR, and @EXPECT_FAIL — native can't catch panics).
+                // Filter to functions that can run natively: skip @IGNORE and @EXPECT_ERROR.
+                // An @EXPECT_FAIL test runs on the C backend, whose test main passes it only
+                // when it fails with one of its expected messages (`c::emit_tests_of`).
                 let mut native_fns: Vec<(u32, String)> = Vec::new();
                 for (d_nr, fn_name) in &test_fns {
                     if ann.ignore_fn.contains(fn_name.as_str()) {
@@ -1894,7 +1959,7 @@ pub(crate) fn run_tests(
                     }
                     let should_fail = ann.expect_fail_fn.contains_key(fn_name.as_str())
                         || !ann.expect_fail_file.is_empty();
-                    if should_fail {
+                    if should_fail && !native_c {
                         file_result.tests.push((
                             fn_name.clone(),
                             true,
@@ -1914,10 +1979,25 @@ pub(crate) fn run_tests(
                         ));
                     }
                 } else if native_c {
-                    for (fn_name, outcome) in
-                        c_file_tests(&native_data, &native_db, &native_fns, &abs_file, leak_check)
-                    {
-                        let passed = outcome.is_ok();
+                    let expected = |name: &str| ann.expected_failure(name);
+                    for (fn_name, outcome) in c_file_tests(
+                        &native_data,
+                        &native_db,
+                        &native_fns,
+                        &abs_file,
+                        leak_check,
+                        &expected,
+                        per_file.as_ref(),
+                    ) {
+                        // A test expected to fail also passes when the C backend refuses to
+                        // build it with one of its expected messages: the refusal is its failure.
+                        let passed = match &outcome {
+                            Ok(()) => true,
+                            Err(msg) => {
+                                !expected(&fn_name).is_empty()
+                                    && matches_expect_fail(&ann, &fn_name, msg)
+                            }
+                        };
                         file_result.tests.push((fn_name, passed, outcome.err()));
                         if passed {
                             dir_pass += 1;
@@ -2462,6 +2542,8 @@ pub(crate) fn run_tests(
             "test result: FAILED. {total_fail} failed; {total_pass} passed; {total} total; {total_files} file{}  {scope}",
             if total_files == 1 { "" } else { "s" }
         );
-        1
+        // @C200 — a refused file outranks one that ran and failed: the code names the
+        // highest-ranked outcome of the run.
+        loft::exit_code::worst(worst, loft::exit_code::RAN_AND_FAILED)
     }
 }

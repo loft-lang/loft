@@ -2,10 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `src/c/body.rs`'s writer state: one function's writer (`FnWriter`, here
+// @PLN91 strand 12 — the function writer's state: one function's writer (`FnWriter`, here
 // `W`) with the records its rules keep, a C expression and its kind (`E`, `K`), and the leaf
 // routines over them — a shape's C type and null, a line, a temporary, the conversions
-// (`as_int` …), the range proof's questions.  The unit's context (`Cx`) is `src/c/mod.rs`'s,
+// (`as_int` …), the range proof's questions.  The unit's context (`Cx`) is
 // in `cgen.loft`.
 
 use ir;
@@ -269,7 +269,8 @@ pub struct W {
   names: vector<text>,
   params: vector<boolean>,
   // Each parameter's declaration by variable ("" for a local), for a `parallel` arm that reads
-  // one; the arms' functions written so far (`FnWriter::arm_fns`).
+  // one; the arms' functions written so far (`FnWriter::arm_fns`), each `parallel` arm a
+  // function of its own that the site runs on threads at once (`@FR-C-Arms`).
   param_decls: vector<text>,
   arm_fns: vector<ArmFn>,
   // The function's facts as `opt_range` reads them.
@@ -374,6 +375,8 @@ pub struct W {
   // them (or, in a helper, to the function) — it is then neither declared nor bound here.
   cold: vector<ColdArm>,
   undeclared: vector<boolean>,
+  // Each variable's rank among the variables C writes, -1 for one it never writes (`c_ranks`).
+  ranks: vector<integer>,
   // The bind being written is of a local that owns its tuple's texts (`frees_old_tuple`).
   frees_old_tuple: boolean,
   // `@FR-R-RecPtr`: the record views whose address is held, innermost last.
@@ -385,7 +388,9 @@ pub struct W {
   windows: vector<Window>,
   text_windows: vector<TextWindow>,
   file_holds: vector<FileHold>,
-  // The function's length locals, `[n0, v0, …]`, and whether they were asked yet.
+  // The function's length locals, `[n0, v0, …]` — the locals `@FR-N-Index` trusts as a
+  // vector's length, shared with `@FR-R-InRange`, which `@FR-R-Base`'s counter clause reads —
+  // and whether they were asked yet.
   length_locals: vector<integer>,
   length_asked: boolean,
   grid_facts: vector<GridFact>,
@@ -523,7 +528,8 @@ pub fn cx_params(params: vector<text>) -> text {
 }
 
 // A function epilogue's place in the body while it is being written (`EPILOGUE_MARK`): a line
-// no C statement can be, replaced by the frees when the function is assembled.
+// no C statement can be, replaced by the frees when the function is assembled — a `return`
+// inside a loop comes before temporaries a later statement of that loop declares (loft#2313).
 EPILOGUE_MARK = "@@loft-epilogue@@";
 
 // A text variable this function holds as a `loft_text` (`text_held`): a local that is no view.
@@ -567,7 +573,7 @@ fn epilogue(w: W, ind: integer) {
   for t in w.split_tabs {
     line(w, ind, "loft_stab_free(cx, &st{t.var});");
   }
-  // `(R-Transient)`: a site that marked the arena gives the mark back when it returns — the
+  // `@FR-R-Transient`: a site that marked the arena gives the mark back when it returns — the
   // root's free, which the IR spells as its backing store's (`tr_frame_marked`).  A twin's
   // answer is built after its own mark, so a twin keeps it.
   if w.tr.any && !w.tr.builds && cgen_transient::has_roots(w.tr) {
@@ -633,7 +639,7 @@ pub struct Written {
   pub ret: text,
   pub list: text,
   pub storage: text,
-  // `(R-CSplit)`: the body is over its budget — written whole, its MSVC parts not carried.
+  // `@FR-R-CSplit`: the body is over its budget — written whole, its MSVC parts not carried.
   pub split: boolean,
   // `@FR-R-Transient`: the body without its frame wrapper, which a transient twin is.
   pub inner: text,
@@ -660,7 +666,7 @@ fn refuse(w: W, why: text) {
 pub fn number_refused(x: Cx, w: W) {
   for t in w.temps {
     if t#index >= w.numbered_temps && t#index < w.why_temps && is_tuple(t.shape) {
-      tuple_id(x, t.shape);
+      _ = tuple_id(x, t.shape);
     }
   }
   n = if w.why_body < len(w.lines) { w.why_body } else { len(w.lines) };
@@ -668,7 +674,7 @@ pub fn number_refused(x: Cx, w: W) {
   for i in from..n {
     ln = w.lines[i]!;
     if ln.contains("loft_tup@") || ln.contains("lt_@") {
-      resolve_tuples(x, ln);
+      _ = resolve_tuples(x, ln);
     }
   }
 }
@@ -698,11 +704,18 @@ pub fn c_string(s: text) -> text {
   out + "\""
 }
 
-// A C-safe name for variable `v` (`var_name`): its number first, so two loft names that
-// sanitise alike stay apart; every character that is no ASCII letter or digit an underscore.
-fn var_name(name: text, v: integer) -> text {
+// A C-safe name for variable `v` (`var_name`): its rank `r` among the variables C writes
+// first (`cgen_fn::c_ranks`), so two loft names that sanitise alike stay apart; every character
+// that is no ASCII letter or digit an underscore.  A work text only a call through a function
+// value names has no rank (`r` < 0) and is spelled `vf<v>_…`; a name a pass gave its own number
+// (`_walk_len_<v>`) is renumbered with its rank (@PLN249 Q14).
+fn var_name(name: text, v: integer, r: integer) -> text {
+  own = name;
+  if r >= 0 && r != v && own.ends_with("_{v}") {
+    own = "{own[0..len(own) - len("_{v}")]}_{r}";
+  }
   clean = "";
-  for ch in name {
+  for ch in own {
     code = ch as integer;
     letter = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
     if letter {
@@ -711,7 +724,7 @@ fn var_name(name: text, v: integer) -> text {
       clean += "_";
     }
   }
-  "v{v}_{clean}"
+  if r < 0 { "vf{v}_{clean}" } else { "v{r}_{clean}" }
 }
 
 // Is `shape` a tuple's — `tuple(member,…)`, as `cgen_types::ctype` spells it?
@@ -790,7 +803,7 @@ fn tuple_id(x: Cx, shape: text) -> integer {
   }
   for m in tuple_members(shape) {
     if is_tuple(m) {
-      tuple_id(x, m);
+      _ = tuple_id(x, m);
     }
   }
   x.tuples += [shape];
@@ -804,7 +817,7 @@ pub fn number_pending(x: Cx, w: W) {
   // A temporary's shape is asked as it is made, before the line that writes it.
   for t in w.temps {
     if t#index >= w.numbered_temps && is_tuple(t.shape) {
-      tuple_id(x, t.shape);
+      _ = tuple_id(x, t.shape);
     }
   }
   w.numbered_temps = len(w.temps);
@@ -813,7 +826,7 @@ pub fn number_pending(x: Cx, w: W) {
   for i in from..n {
     ln = w.lines[i]!;
     if ln.contains("loft_tup@") || ln.contains("lt_@") {
-      resolve_tuples(x, ln);
+      _ = resolve_tuples(x, ln);
     }
   }
   w.numbered = n;
@@ -899,19 +912,26 @@ pub fn resolve_tuples(x: Cx, code: text) -> text {
 fn tuple_code(x: Cx, shape: text) -> text {
   out = "";
   for m in tuple_members(shape) {
-    if is_tuple(m) {
-      inner = tuple_code(x, m);
-      out += "T{inner.size()}{inner}";
-    } else if m.starts_with("tr") && m != "trvec" {
-      ident = type_ident(x, m[2..m.size()] as integer ?? -1);
-      out += "R{ident.size()}{ident}";
-    } else if is_ptr(m) {
-      out += "p";
-    } else {
-      out += if m == "int" { "l" } else if m == "int32" { "i" } else if m == "bool" { "b" } else if m == "text" { "t" } else if m == "ref" { "r" } else if m == "enum" { "e" } else if m == "float" { "d" } else if m == "single" { "f" } else if m == "char" { "c" } else if m == "fn" { "n" } else if m == "trvec" { "v" } else { "z" };
-    }
+    out += shape_code(x, m);
   }
   out
+}
+
+// `Cx::shape_code`: one shape as a name spells it — a letter, or a tuple or a transient record
+// with its part's length before the part, so a run of shapes reads back one way.
+pub fn shape_code(x: Cx, m: text) -> text {
+  if is_tuple(m) {
+    inner = tuple_code(x, m);
+    return "T{inner.size()}{inner}";
+  }
+  if m.starts_with("tr") && m != "trvec" {
+    ident = type_ident(x, m[2..m.size()] as integer ?? -1);
+    return "R{ident.size()}{ident}";
+  }
+  if is_ptr(m) {
+    return "p";
+  }
+  if m == "int" { "l" } else if m == "int32" { "i" } else if m == "bool" { "b" } else if m == "text" { "t" } else if m == "ref" { "r" } else if m == "enum" { "e" } else if m == "float" { "d" } else if m == "single" { "f" } else if m == "char" { "c" } else if m == "fn" { "n" } else if m == "trvec" { "v" } else { "z" }
 }
 
 // `Cx::name_tuples` (@PLN229 B0): `code` with every tuple struct named from its members' shapes
@@ -1196,7 +1216,7 @@ fn sticky_flag(w: W, v: integer) -> text {
   ""
 }
 
-// `range_proves`: does `(R-Range)` prove the integer operator `name` over `args` cannot fault,
+// `range_proves`: does `@FR-R-Range` prove the integer operator `name` over `args` cannot fault,
 // under the facts the code being written runs under?
 fn range_proves(x: Cx, w: W, name: text, args: vector<ir::Node>) -> boolean {
   if opt_range::plain_form(name, len(args)) == "" || (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {
@@ -1262,7 +1282,7 @@ fn as_int(w: W, e: E) -> text {
   }
 }
 
-// @PLN204 — a value as a 32-bit integer: a 32-bit one as it is, any other narrowed
+// WIDTH32.md — a value as a 32-bit integer: a 32-bit one as it is, any other narrowed
 // (`loft_n32`, a value that does not fit reading null).
 fn as_int32(w: W, e: E) -> text {
   if e.kind == K_INT32 { e.code } else { "loft_n32(cx, {as_int(w, e)})" }

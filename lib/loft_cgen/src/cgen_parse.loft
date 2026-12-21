@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN91 strand 12 — the C generator written in loft: `T.parse(text)` (`src/c/parse.rs`).
+// @PLN91 strand 12 — the C generator written in loft: `T.parse(text)`.
 //
 // `Stores::record_from_text` in C.  The runtime's walk (`loft_parse.h`) reads what each type
 // accepts and what an absent value leaves from `loft_ptypes`, a row per type the parse reaches,
 // written here from the program's own type table: a record's fields with their names,
 // nullability and declared defaults, an enum's variants, a narrow integer's encoding, a
 // collection's content.
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);
@@ -45,7 +46,7 @@ pub fn parse_type(x: Cx, w: W, tp: integer) {
       }
     },
     PtEnum { values } => {
-      cgen_tables::enum_name(x, tp);
+      _ = cgen_tables::enum_name(x, tp);
       for v in values {
         if v.nr != 65535 && w.why == "" {
           parse_type(x, w, v.nr);
@@ -66,7 +67,7 @@ pub fn parse_type(x: Cx, w: W, tp: integer) {
 }
 
 fn parse_keyed(x: Cx, w: W, tp: integer, content: integer) {
-  cgen_tables::keys_name(x, tp);
+  _ = cgen_tables::keys_name(x, tp);
   cgen_tables::name_types(x);
   cgen_tables::describe_type(x, content);
   parse_type(x, w, content);
@@ -80,14 +81,15 @@ fn parse_record(x: Cx, w: W, tp: integer, fields: vector<ir::DbField>) {
     if len(f.other_indexes) == 0 {
       continue;
     }
-    cgen_ref::member_row(x, w, f.position, f.content);
+    _ = cgen_ref::member_row(x, w, f.position, f.content);
     if w.why != "" {
       return;
     }
     siblings = cgen_ref::group_siblings(x, tp, f#index);
     k = 0;
+    #decreases len(siblings) - (k + 1)
     while k + 1 < len(siblings) {
-      cgen_ref::member_row(x, w, siblings[k]!, siblings[k + 1]!);
+      _ = cgen_ref::member_row(x, w, siblings[k]!, siblings[k + 1]!);
       if w.why != "" {
         return;
       }
@@ -95,7 +97,7 @@ fn parse_record(x: Cx, w: W, tp: integer, fields: vector<ir::DbField>) {
     }
   }
   if !ptypes::zero_default(x.b.types, tp, []) {
-    cgen_tables::default_name(x, tp);
+    _ = cgen_tables::default_name(x, tp);
   }
   for f in fields {
     parse_type(x, w, f.content);
@@ -143,6 +145,7 @@ fn parse_group(x: Cx, out: &text, tp: integer, f: ir::DbField, i: integer) -> te
   }
   rows: vector<text> = [];
   k = 0;
+  #decreases len(members) - (k + 1)
   while k + 1 < len(members) {
     row = cgen_ref::member_text(x, members[k]!, members[k + 1]!);
     if row == "" {
@@ -227,7 +230,8 @@ fn record_row(x: Cx, out: &text, tp: integer, fields: vector<ir::DbField>) -> te
 }
 
 // A synthetic `__nullable<S>`: its `Some` variant's value and the type and position of that
-// variant's `payload` field, which a present object is read into; nothing for another enum.
+// variant's `payload` field, which a present object is read into (`walk_parsed_into`'s `@PLN25` E2
+// arm); nothing for another enum.
 fn nullable_some(x: Cx, tp: integer, values: vector<ir::EnumPair>) -> text {
   if !x.b.types[tp].name.starts_with("__nullable<") {
     return "";

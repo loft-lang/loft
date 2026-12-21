@@ -12,6 +12,12 @@ use store_records_types::*;
 
 // ── Environment switches ──
 
+// `LOFT_RECORDS_NO_HELPER_LINK=1` (`store_records::helper_links`): a callee that links an
+// argument's own record into another argument carries no link to its caller (loft#2859).
+pub fn helper_links() -> boolean {
+  !env_on("LOFT_RECORDS_NO_HELPER_LINK")
+}
+
 pub fn env_on(name: text) -> boolean {
   len(env_variable(name)) > 0
 }
@@ -52,6 +58,7 @@ pub fn identity_test_no_use() -> boolean {
   !env_on("LOFT_RECORDS_NO_IDENTITY_TEST_NO_USE")
 }
 
+// Do the records follow the drop lease (`@PLN228` P9)?
 pub fn lease_on() -> boolean {
   !env_on("LOFT_RECORDS_NO_LEASE")
 }
@@ -203,6 +210,7 @@ pub fn root_var(n: ir::Node?, get_field: integer) -> integer? {
     return null;
   }
   cur = binds::unspan_node(n!);
+  #ends "cur steps into the first argument of a field read each round; the IR is a finite tree"
   while true {
     match cur {
       NdVar { n: v } => return v,
@@ -253,7 +261,7 @@ pub fn var_name(r: Run, v: integer) -> text {
   "#{v}"
 }
 
-// port: store_records.rs fn Run::var_label (`@FR-B-Name`) — the label of the variable `var_name`
+// `@FR-B-Name`: the label of the variable `var_name`
 // names (a followed tuple member's holder for a member key): what a test of a compiler prefix
 // reads, empty for a name the program wrote and for the placeholder keys.
 pub fn run_label(r: Run, v: integer) -> text {
@@ -860,7 +868,7 @@ pub fn uncover_all(st: State, pts: vector<Pt>) {
 
 // ── `Run` recording & basic state reads/writes ──
 
-// port: store_records.rs fn site_at — the site of the store a call's answer holds for callee `d`
+// The site of the store a call's answer holds for callee `d`
 // (`held_by_answer`), a key of its own beside the call's answer site.
 pub fn add_held_site(r: Run, nid: integer, d: integer) -> integer {
   if nid >= 0 && nid < len(r.held_site_of) && r.held_site_of[nid]! >= 0 {
@@ -890,7 +898,8 @@ pub fn add_site(r: Run, nid: integer, origin_kind: integer, origin_nr: integer) 
     ends: [],
     has_advances: false,
     advances: 0,
-    closure_tp: -1
+    closure_tp: -1,
+    yields: []
   }];
   if nid >= 0 && nid < len(r.site_of) {
     r.site_of[nid] = s;
@@ -898,7 +907,28 @@ pub fn add_site(r: Run, nid: integer, origin_kind: integer, origin_nr: integer) 
   s
 }
 
+// Is `d` a generator: a loft function with a body answering a handle?  Its call answers a frame
+// of its own (`@FR-G-Hold`, `Run::is_generator`).
+pub fn is_generator(r: Run, d: integer) -> boolean {
+  if d < 0 || d >= len(r.b.data.definitions) {
+    return false;
+  }
+  def = r.b.data.definitions[d]!;
+  binds::is_loft_defined(def)
+    && !(binds::unspan_node(def.code[0] ?? ir::NdNull) is NdNull)
+    && binds::base(def.returned[0] ?? ir::TyVoid) is TyIterator
+}
+
 pub fn add_finding(r: Run, kind: text, site: integer, detail: text) {
+  // A generator's frame is followed to its releases, but not through a hand-on into a field, an
+  // element, a tuple or another generator, whose cascade releases it: a frame still live at an
+  // exit is no leak the records can judge (`Run::find`).
+  if kind == "leak" && site >= 0 && site < len(r.sites) {
+    sr = r.sites[site]!;
+    if sr.origin_kind == OR_CALL && is_generator(r, sr.origin_nr) {
+      return;
+    }
+  }
   for f in r.findings {
     if f.kind == kind && f.site == site && f.detail == detail {
       return;
@@ -987,7 +1017,11 @@ fn walk_drop_offsets(b: ir::Bundle, n: ir::Node, free_ref: integer, get_dbref: i
       if (def_nr == free_ref || nm.ends_with("_#drop") || nm.ends_with("_OpDropAll")) && len(args) > 0 {
         match binds::unspan_node(args[0]!) {
           NdCall { def_nr: gd, args: ga } => {
-            if gd == get_dbref && len(ga) >= 2 {
+            // A captured generator handle is released by the iterator's own cascade on the
+            // field (`t_8iterator_OpDropAll(OpGetField(self, off, _))`, `@FR-G-Hold`): the same
+            // slot free, spelled through the handle's field rather than a stored reference.
+            if len(ga) >= 2 && (gd == get_dbref
+                || (nm == "t_8iterator_OpDropAll" && gd >= 0 && gd < len(b.data.definitions) && b.data.definitions[gd]!.name == "OpGetField")) {
               off = const_offset(ga, 1);
               if off != null {
                 out += [off!];
@@ -1024,9 +1058,54 @@ fn walk_drop_offsets(b: ir::Bundle, n: ir::Node, free_ref: integer, get_dbref: i
   }
 }
 
-// `Run::cascade_frees(k)` (`ends.rs:465-509`): `null` when `k`'s site holds no `__closure_`
+// `Run::cascade_frees(k)`: `null` when `k`'s site holds no `__closure_`
 // variable (or two closure types disagree), `[]` when its `_OpDropAll` was retired or absent,
 // else the sorted capture slot offsets its `_OpDropAll` frees.
+// The slots the cascade of closure record type `d` frees:
+// the offsets its live `_OpDropAll` releases, none for a retired cascade.
+pub fn type_cascade_frees(r: Run, d: integer) -> vector<integer> {
+  nm = ir::def_label(r.b.data.definitions[d]!);
+  dd = scope_fn::def_nr(r.b, "t_{len(nm)}{nm}_OpDropAll");
+  if dd >= 0 && len(r.b.data.definitions[dd]!.code) > 0 {
+    drop_all_offsets(r.b, r.b.data.definitions[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref)
+  } else {
+    []
+  }
+}
+
+// `@FR-L-CapOwn` (loft#2889): is
+// `OpSetDbRef(place, off, _)` a write into a slot the cascade of the fn field's record frees, the
+// record read in place (`OpRefFromChildRec(OpGetField(h, pos, tp))`)?  That record takes the
+// store over: it leaves or is dropped with the host, and its cascade releases the slot once.
+pub fn owning_field_record_slot(r: Run, place: ir::Node, off: integer?) -> boolean {
+  if off == null {
+    return false;
+  }
+  tp = match scope_fn::unspan(place) {
+    NdCall { def_nr: rf, args: ra } => if rf >= 0 && r.b.data.definitions[rf]!.name == "OpRefFromChildRec" && len(ra) > 0 {
+      match scope_fn::unspan(ra[0]!) {
+        NdCall { def_nr: gf, args: ga } => if gf >= 0 && r.b.data.definitions[gf]!.name == "OpGetField" && len(ga) > 2 {
+          match scope_fn::unspan(ga[2]!) {
+            NdInt { n } => n,
+            _ => -1
+          }
+        } else { -1 },
+        _ => -1
+      }
+    } else { -1 },
+    _ => -1
+  };
+  if tp < 0 {
+    return false;
+  }
+  for df in r.b.data.definitions {
+    if df.known_type == tp && ir::def_label(df).starts_with("__closure_") && type_cascade_frees(r, df#index).contains(off!) {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
   site = skey_site(sk);
   if site < 0 || site >= len(r.sites) {
@@ -1050,13 +1129,7 @@ pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
     if !nm.starts_with("__closure_") {
       continue;
     }
-    drop_nm = "t_{len(nm)}{nm}_OpDropAll";
-    dd = scope_fn::def_nr(r.b, drop_nm);
-    offs: vector<integer> = if dd >= 0 && len(r.b.data.definitions[dd]!.code) > 0 {
-      drop_all_offsets(r.b, r.b.data.definitions[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref)
-    } else {
-      []
-    };
+    offs = type_cascade_frees(r, cd);
     if has_out && !iset_eq(out, offs) {
       return null;
     }
@@ -1287,6 +1360,7 @@ pub fn clone_state(s: State) -> State {
   fc: vector<VarPts> = [for e in s.field_captures { VarPts { v: e.v, pts: [for p in e.pts { p }] } }];
   flags: vector<FlagEntry> = [for fl in s.flags { FlagEntry { v: fl.v, val: fl.val } }];
   points: vector<VarPts> = [for e in s.points { VarPts { v: e.v, pts: [for p in e.pts { p }] } }];
+  linked: vector<VarPts> = [for e in s.linked { VarPts { v: e.v, pts: [for p in e.pts { p }] } }];
   mints: vector<MintEntry> = [for m in s.mints { MintEntry { site: m.site, count: m.count } }];
   lc: vector<LeaseEntry> = [for le in s.lease_copied { LeaseEntry { sk: le.sk, copy_var: le.copy_var } }];
   rel: vector<PairEntry> = [];
@@ -1300,8 +1374,10 @@ pub fn clone_state(s: State) -> State {
     slots: slots,
     slot_src: slot_src,
     field_captures: fc,
+    stale_records: [for x in s.stale_records { x }],
     flags: flags,
     points: points,
+    linked: linked,
     nonnull: [for x in s.nonnull { x }],
     mints: mints,
     copies: [for x in s.copies { x }],
@@ -1310,6 +1386,7 @@ pub fn clone_state(s: State) -> State {
     dropped: [for x in s.dropped { x }],
     dropped_unless: [for x in s.dropped_unless { x }],
     dropped_must: [for x in s.dropped_must { x }],
+    placeholders: [for x in s.placeholders { x }],
     lease_copied: lc,
     tagged: [for x in s.tagged { x }],
     rel: rel,
@@ -1324,6 +1401,7 @@ pub fn empty_state(shapes: Shapes) -> State {
     slots: [],
     slot_src: [],
     field_captures: [],
+    stale_records: [],
     flags: [],
     points: [],
     nonnull: [],
@@ -1334,6 +1412,7 @@ pub fn empty_state(shapes: Shapes) -> State {
     dropped: [],
     dropped_unless: [],
     dropped_must: [],
+    placeholders: [],
     lease_copied: [],
     tagged: [],
     rel: [],
@@ -1354,6 +1433,16 @@ fn fa_dec(arm: text, rec: integer, base: integer, src: integer) -> FirstArmDec {
   FirstArmDec { arm: arm, rec: rec, base: base, src: src }
 }
 
+// The arm a FIRST bind `v = value` takes, by the arm names the bind trace prints, for the records
+// to give each its store meaning.  A `text?` local takes the text arm as `text` does (@PLN25).
+// A whole heap record bound from a variable copies into a record of `v`'s own (F3), `S?` too, as
+// it is the same storage (`@FR-L-Null`), and a `&S` source is read as its `S` (`@FR-C-Ref`).  A
+// closure call whose answer may borrow joins: copied when the answer is the witness's store,
+// adopted when the closure minted it (F6, loft#1248).  A call to a loft-defined function —
+// through a `CallRef` that reaches a definition too (loft#1245), a method or a monomorph
+// (loft#810) — joins per run on a runtime join answer (F9a, @PLN85), adopts a fresh answer, also
+// where the view is elided (F9b, @PLN157 § V-g), and copies any other (F9c).
+#long "inherited"
 pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
   f = r.b.data.definitions[r.d_nr]!.variables;
   if v < 0 || v >= len(f.variables) {
@@ -1534,6 +1623,10 @@ pub struct SrReBind {
   pub exchange: boolean,
 }
 
+// A reassignment's facts and arm for the records (`binds::re_bind_of`), with the exchange: a
+// call's answer that gives itself up is exchanged into the store `v` keeps, in place of the free
+// that went first and a copy after it (`@FR-H-SwapRebind`).  A nullable local stashed only for
+// the null it may hold counts as a free that goes first, as its dense twin's does (@PLN160).
 pub fn sr_re_bind(r: Run, v: integer, value: ir::Node) -> SrReBind {
   rb0 = binds::re_bind_of(r.b, r.ops.own_ops, r.defs, r.d_nr, v, value);
   f = r.b.data.definitions[r.d_nr]!.variables;
@@ -1609,6 +1702,7 @@ pub fn is_walk_hold_var(f: ir::Function, x: integer) -> boolean {
 pub fn has_walk_replaced(b: ir::Bundle, d: integer, p: integer) -> boolean {
   wr = b.data.walk_replaced;
   i = 0;
+  #decreases len(wr) - (i + 1)
   while i + 1 < len(wr) {
     if wr[i]! == d && wr[i + 1]! == p {
       return true;
@@ -1632,7 +1726,7 @@ pub fn is_projection_call(b: ir::Bundle, d: integer) -> boolean {
     || nm == "OpVectorRefNullable"
 }
 
-// ── Callee `&` write-back queries (`call.rs:1966..2209`) ──
+// ── Callee `&` write-back queries ──
 
 pub const WB_NONE = 0;
 pub const WB_ALWAYS = 1;
@@ -1640,6 +1734,8 @@ pub const WB_MAYBE = 2;
 pub const WB_NULL_ALWAYS = 3;
 pub const WB_NULL_MAYBE = 4;
 
+// Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag`, the cell a `&`
+// parameter of an out-of-line field points at (`@PLN219`)?
 pub fn is_slot_cell(b: ir::Bundle, d_nr: integer, w: integer) -> boolean {
   if d_nr < 0 || d_nr >= len(b.data.definitions) || len(b.data.definitions[d_nr]!.code) == 0 {
     return false;

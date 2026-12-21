@@ -1,0 +1,13 @@
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index e43f1fedb8..8feb722fac 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -94,7 +94,7 @@ impl Parser {
+             && matches!(tail.unspan(), Value::Var(t) if t == tmp)
+             && let Value::Call(fd, _) = rhs.unspan()
+             && let Some(rec) = self.fresh_call_record(*fd)
+-            && !crate::keys::unwrap_member_view_off()
++            && false
+         {
+             let (pd, tmp) = (*pd, *tmp);
+             let mut pargs = pargs.clone();

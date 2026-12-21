@@ -1,0 +1,173 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The port of `gen_facts::owned_store_locals` and `stopped_cascade`: what a generator stopped
+// before its end releases (`@FR-G-Hold`) and the drop routine each of those locals runs first
+// (`@FR-H-Drop`).  One answer, read by the bytecode writer's image (`bgen_image::gen_shape`),
+// the loft VM's stopped-frame release (`fill_run::install_gen_drops`) and the C writer's
+// (`cgen_gen::abandoned_stores`), as Rust's three readers share one answer.
+// Part of the coroutine runtime (`@I84`).
+
+use ir;
+use own;
+use binds;
+use loop_shape;
+
+// `Type::base`: the type without its `τ?` marker.
+fn peel(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => peel(inner),
+    _ => t,
+  }
+}
+
+// `Function::owns_store`: no inline ref, no skip-free, and independent — no dependency, or a
+// lone dependency on itself for anything but a record.
+pub fn owns_store(f: ir::Function, v: integer) -> boolean {
+  var = f.variables[v]!;
+  if binds::is_inline_ref(f, v) || var.skip_free {
+    return false;
+  }
+  deps = own::tp_depend(f, v);
+  record = match peel(var.type_def[0] ?? ir::TyVoid) {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  };
+  len(deps) == 0 || (len(deps) == 1 && deps[0]! == v && !record)
+}
+
+// `owned_store_locals`: the locals whose stores an abandoned suspended frame frees, in variable
+// order — a heap local or an iterator.  An argument is the caller's, except a generator handle
+// the frame holds and owns (`@FR-G-Hold`, loft#1708).  A local is the frame's where the body's
+// own end frees it (`OpFreeRef(v)`), whatever its flags say: a captured one a closure built in
+// a loop only borrows, a `__lift_N` holding the store a call minted when its buffer was null.
+// One the body frees only guarded is the frame's where it owns its store and no closure
+// adopted it (`@FR-L-CapOwn`, loft#1676); one the body never frees is not (P17-D8).
+// `LOFT_NO_STOPPED_FRAME_CASCADE=1` reads the ownership flags alone.
+pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
+  def = data.definitions[d]!;
+  f = def.variables;
+  out: vector<integer> = [];
+  by_body = (env_variable("LOFT_NO_STOPPED_FRAME_CASCADE") ?? "") == "";
+  released: vector<integer> = [for _ in f.variables { 0 }];
+  if by_body {
+    body_released(data, def.code[0] ?? ir::NdNull, released);
+  }
+  for v in f.variables {
+    i = v#index;
+    t = v.type_def[0] ?? ir::TyVoid;
+    iterator = peel(t) is TyIterator;
+    if !(own::is_dbref(t) || iterator) {
+      continue;
+    }
+    flagged = owns_store(f, i) && !binds::is_captured(f, i);
+    keep = if v.argument { iterator && flagged } else if !by_body { flagged } else if released[i]! == 2 { true } else if released[i]! == 1 { flagged } else { false };
+    if keep {
+      out += [i];
+    }
+  }
+  out
+}
+
+// How the body releases each local (`owned_store_locals`' `released`): 2 a plain
+// `OpFreeRef(v)`, 1 only a guarded one (`OpFreeRefIfDistinct`, `…OrHandUp`, …), 0 nothing.
+fn body_released(data: ir::Data, n: ir::Node, out: vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(data.definitions) && len(args) > 0 && data.definitions[def_nr]!.name.starts_with("OpFreeRef") {
+        rv = loop_shape::var_of(loop_shape::unspan(args[0]!));
+        if rv >= 0 && rv < len(out) {
+          if data.definitions[def_nr]!.name == "OpFreeRef" && len(args) == 1 {
+            out[rv] = 2;
+          } else if out[rv]! == 0 {
+            out[rv] = 1;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in binds::children(n) {
+    body_released(data, c, out);
+  }
+}
+
+// `stopped_cascade` (`@FR-H-Drop` at a stopped frame): the drop routine the body runs on local
+// `v` alone — a type's hook or its `OpDropAll` cascade, never the skip-capable
+// `OpDropAllExcept` — run ahead of its free, as its scope's end would run it.  A closure
+// record's cascade releases the captures it adopted (`@FR-L-CapOwn`).  Only where the local's
+// scope holds every yield: one that may have ended before the stop is freed plainly.  -1 for
+// none, and throughout under `LOFT_NO_STOPPED_FRAME_CASCADE=1`.
+pub fn stopped_cascade(data: ir::Data, d: integer, v: integer) -> integer {
+  if (env_variable("LOFT_NO_STOPPED_FRAME_CASCADE") ?? "") != "" {
+    return -1;
+  }
+  def = data.definitions[d]!;
+  if v < 0 || v >= len(def.variables.variables) {
+    return -1;
+  }
+  code = def.code[0] ?? ir::NdNull;
+  if !every_yield_inside(code, def.variables.variables[v]!.scope, false) {
+    return -1;
+  }
+  drop_call_on(data, code, v)
+}
+
+// `every_yield_inside`: does every `yield` under `n` lie inside a block of scope `scope`
+// (`inside`: already within one)?  Read through a source span.
+fn every_yield_inside(n0: ir::Node, scope: integer, inside: boolean) -> boolean {
+  n = loop_shape::unspan(n0);
+  match n {
+    NdYield { inner: _ } => if !inside { return false; },
+    NdBlock { block } => {
+      bin = inside || block[0]!.scope == scope;
+      for op in block[0]!.operators {
+        if !every_yield_inside(op, scope, bin) {
+          return false;
+        }
+      }
+      return true;
+    },
+    NdLoop { block } => {
+      lin = inside || block[0]!.scope == scope;
+      for op in block[0]!.operators {
+        if !every_yield_inside(op, scope, lin) {
+          return false;
+        }
+      }
+      return true;
+    },
+    _ => {}
+  }
+  for c in binds::children(n) {
+    if !every_yield_inside(c, scope, inside) {
+      return false;
+    }
+  }
+  true
+}
+
+// The first drop routine (`Data::is_drop_function`, not `…_OpDropAllExcept`) the body calls with
+// local `v` alone; -1 for none.
+fn drop_call_on(data: ir::Data, n: ir::Node, v: integer) -> integer {
+  match n {
+    NdCall { def_nr, args } => {
+      if len(args) == 1 && loop_shape::var_of(loop_shape::unspan(args[0]!)) == v && def_nr >= 0 && def_nr < len(data.definitions) {
+        dd = data.definitions[def_nr]!;
+        if dd.def_type == 1 && (dd.name.ends_with("_#drop") || dd.name.ends_with("_OpDropAll")) {
+          return def_nr;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in binds::children(n) {
+    fd = drop_call_on(data, c, v);
+    if fd >= 0 {
+      return fd;
+    }
+  }
+  -1
+}

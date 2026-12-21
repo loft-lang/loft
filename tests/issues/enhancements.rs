@@ -57,10 +57,10 @@ at enhancement_ref_vector_readonly_loop_still_flags:2:20",
     );
 }
 
-/// `@FR-B-Ref-Write` — a `&` parameter only READ through a local link (and a link to that
-/// link) is still never modified, so the needless-`&` refusal still holds.  The control for the
-/// fix that carries a write on a link back to its source (`a-write-through-a-link-modifies-the-
-/// amp-parameter`): the link's own bind is a `Set` too, and counting it would silence this.
+/// `@FR-B-Ref-Source` — a `&` parameter linked WHOLE (`c = &p`) needs its `&`: without it no
+/// link can be made of it, so the link is a use however it is then used, and a link only read
+/// (`d = &c; d * 2`) draws no needless-`&` refusal.  A `&` parameter read directly, with no
+/// link made of it, still does (`@FR-B-Ref-Write`).
 #[test]
 fn a_link_only_read_leaves_the_amp_parameter_unmodified() {
     code!(
@@ -68,6 +68,13 @@ fn a_link_only_read_leaves_the_amp_parameter_unmodified() {
     c = &p;
     d = &c;
     d * 2
+}
+fn test() { x = 3; assert(twice(x) == 6, \"read through the link\"); }"
+    )
+    .result(loft::data::Value::Null);
+    code!(
+        "fn twice(p: &integer) -> integer {
+    p * 2
 }
 fn test() { }"
     )
@@ -962,7 +969,7 @@ fn p178_router(dummy: integer, tools: P178Tools) -> P178Ui {
 }
 fn test() {
     ft = P178Tools { ft_cur: 0 };
-    p178_router(99, ft);
+    _ = p178_router(99, ft);
     assert(ft.ft_cur == 2, \"captured was {ft.ft_cur} (expected 2)\");
 }"
     )
@@ -1912,7 +1919,7 @@ fn p185_slot_alias_on_late_local_in_nested_for() {
         for i in 0..3 {
             body += \"{i}\";
         }
-        key = path[(path.find(\"/\") ?? 0) + 1..path.len() - 5];
+        key = path[(path.find(\"/\") ?? 0) + 1..size(path) - 5];
         out += `
           {key}
         `;

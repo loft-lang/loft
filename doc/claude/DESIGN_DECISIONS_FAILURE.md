@@ -188,7 +188,7 @@ per-function lints) and per instance in `src/parser/generics.rs`, `admit_frame` 
 `tests/e1_code_set.rs` (`tail-call-not-jumped`), and in loft-suite
 `rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft`.
 **Catalogue:** `formal/rewrites.md` `(R-TailSelf)` · `formal/calls.md` `(F-ParamHeap)`,
-`(F-ParamRebind)` · COMPATIBILITY.md § The error surface is one-directional
+`(F-ParamNoAssign)` · COMPATIBILITY.md § The error surface is one-directional
 
 ## C196 — A fault that abandons a call releases what that call made, at the call's end: teardown, not a decision about an owner
 
@@ -219,3 +219,81 @@ live store), or a cheaper form needs nothing at run time.  The per-call text hol
 (`a_fault_releases_what_the_abandoned_call_made_on_both_backends`, the driver window on both
 backends) and `tests/c_emit.rs` (`a_halted_c_test_releases_the_stores_its_frames_made`, the
 test main).
+
+## C200 — The exit code names the phase that stopped the run; several outcomes give the most severe
+
+**Decision.** Running, checking or testing a program exits with a code that says which phase
+stopped it: 0 it ran and every check held; 1 it ran and failed (an `assert`, a fault, a failed
+test, a program's own `exit(n)` is its own); 2 the command line names nothing to run (an
+unknown option, a program file or tests path that is not there); 3 refused before anything ran
+(an error diagnostic, a library that does not load); 4 refused only because warnings are denied;
+124 past its time bound; 101 a defect in loft (a panic).  A run with several outcomes — a
+`loft test` over many files, `--deps` — exits with the most severe, ranked 101, 3, 4, 124, 2,
+1.  The code never carries a diagnostic: the text names what went wrong.  Other subcommands
+answer 0, 1 for "the command failed", and 2 for a command line they cannot read.
+**Why.** A script, a CI job or a harness can tell "loft refused the program" from "the program
+ran and failed" without reading the text.  With one code for both, a refusal and a failed
+assertion looked alike to every caller, and the self-hosted front end's gate filed 185 of its
+holdouts under one undifferentiated "exit 1".  A diagnostic per code fits neither the 8 bits of
+an exit status nor a run that reports several, and it would freeze every diagnostic twice.
+**Revisit when.** A caller needs a distinction the phases do not make (a refusal of one
+backend only, a missing native toolchain), or a platform reserves one of these codes.  Decided
+2026-12-12 — [record](DESIGN_DECISIONS-history.md#c200--the-exit-code-names-the-phase-that-stopped-the-run-several-outcomes-give-the-most-severe).
+**Holds at:** `@C200` — `src/exit_code.rs` (the table and `worst`), `report_parse_diagnostics`,
+the `--check` deny, the unknown-option and missing-file exits and the `--deps` total
+(`src/main.rs`), `run_tests` (`src/test_runner.rs`), `limit_exceeded`
+(`src/crash_report.rs`); the self-hosted runner's twin (`selfhost/src/lil_test_run.loft`
+`worse_exit`, `lib/loft_testkit/src/lil_test_diag.loft` `DiagVerdict.exit`); `loft --help`;
+LOFT_TEST.md; guard `tests/exit_codes.rs`
+(`the_exit_code_names_the_phase_that_stopped_the_run`).
+
+## C202 — A shipped build carries no assertion; what it skips has no effect
+
+**Decision.** A shipped build (`--ship`) never halts on an assertion and pays for none: an
+`assert`, a field's `assert`, and a call of an assertion helper (a function answering nothing
+that is assertions once they are gone, `assert_eq` and `assert_ne` among them) compile to
+nothing there when nothing they evaluate has an effect.  A condition with an effect keeps its
+evaluation and loses the halt; a helper call with an effectful argument stays.  A development
+or test run halts on a failed assertion, `--production` logs it and goes on (@C66).  An
+assertion's facts (`@FR-N-Guard`) keep their meaning for the compiler in every build: they
+change what it accepts, never which check it emits.
+**Why.** A coding standard that asks for assertions — invariants, progress checks, a loop's
+bound — must not make the code that ships slower: production is the build that values safety,
+a shipped one the build that values speed.  Removing only what has no effect keeps one program
+with one answer: a shipped build answers as the program with its assertions deleted.  Warning
+an effectful condition instead would gate correct programs on a judgment the compiler can make
+itself.
+**Revisit when.** A shipped program needs one assertion kept (a check whose failure must stop
+it), which wants a spelling of its own rather than an exception to this rule.  Decided
+2026-12-13 — [record](DESIGN_DECISIONS-history.md#c202--a-shipped-build-carries-no-assertion-what-it-skips-has-no-effect).
+**Holds at:** `@C202` — `src/parser/ship_assertions.rs` (the strip, the effect test, the
+helpers), `Parser::parse_main` (`src/parser/passes.rs`, run once when the program's parse
+ends), `unused_texts` (`src/c/body.rs`); formal/operational.md (E-Assert), formal/types.md
+(N-Guard), NATIVE.md § Optimisation tiers, STDLIB.md; guards `tests/panic_halts_both_backends.rs`
+(`a_shipped_build_carries_no_assertion`, `a_shipped_build_keeps_the_effect_of_an_assertion`).
+
+## C208 — `exit(n)` ends the program at the call: what was written is out, no program code runs after it
+
+**Decision.** `exit(n)` ends the program where it is called, in every build: the output and the
+files written before it are out in order, the status is `n` modulo 256, and no program code
+runs after it — no statement, and no `operator drop` in any frame, `par` worker or generator.
+Under `loft test` it ends the test as a failure naming the code.  `panic` and a failed `assert`
+end the same way where they halt; `--production` demotes them (@C66), never `exit`.  The rule
+is `formal/calls.md` `(F-Exit)`.
+**Why.** A program that calls `exit` has given its verdict, and every real call in the tree is a
+command-line tool giving up with `exit(1)` or `exit(2)` (45 calls over 21 library and consumer
+repositories).  Unwinding to run the release hooks (Python's `sys.exit`) needs a path through
+every frame on both backends and a way to stop `par` workers, for hooks whose only effect — a
+window or a device closed — the process's end gives anyway; no hook in the tree has an effect
+that outlives the process.  Rust's `process::exit`, Go's `os.Exit`, Java's `System.exit` (no
+`finally`) and C++'s `std::exit` (no stack destructors) end the same way, and each flushes what
+was printed.
+**Revisit when.** A library needs an effect at the program's end that the process does not give
+back — a terminal mode restored, a temporary or lock file removed: then an end-of-program hook
+(C's `atexit`, Java's shutdown hooks) is added on top, run by `exit` and by a normal end alike.
+Decided 2026-12-16 — [record](DESIGN_DECISIONS-history.md#c208--exitn-ends-the-program-at-the-call-what-was-written-is-out-no-program-code-runs-after-it).
+**Holds at:** `@C208` — `n_exit` (`src/native.rs`), `RuntimeError::exit` and `exit_program`
+(`src/runtime_error.rs`), `loft_exit` (`src/c/loft_rt.h`), `is_halt_call`
+(`src/parser/control.rs`); formal/calls.md (F-Exit), STDLIB_RUNTIME.md § `exit`; guards
+`tests/exit_codes.rs` (`an_exit_ends_the_program_where_it_is_called_on_both_backends`,
+`an_exit_in_a_test_names_its_code_on_both_backends`) and `loft-suite/rules/calls/F-Exit/`.

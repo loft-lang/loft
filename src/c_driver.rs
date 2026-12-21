@@ -1101,6 +1101,60 @@ fn run_cc(cmd: &mut Spawn) -> std::io::Result<loft::platform::process::Ran> {
     out
 }
 
+/// The object cache at `dir` exists, made private to this user, or cannot be made.
+fn cache_dir_ready(dir: &std::path::Path) -> bool {
+    let made = fa::create_dir_all(dir).is_ok();
+    if made {
+        crate::native_utils::tighten_cache_dir(dir);
+    }
+    made
+}
+
+/// At most 4 unit compiles at once unless `LOFT_C_UNITS_JOBS` says otherwise: every unit's
+/// compile parses its head (~150 MB of gcc for a small program), and a runner building many
+/// programs at once (the suite runs 8) multiplies it.  A single large build — the gate's tools —
+/// sets it to the cores it has.
+pub(crate) fn units_jobs() -> usize {
+    std::env::var("LOFT_C_UNITS_JOBS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(4)
+}
+
+/// @PLN249 B10d — each unit's size and C compile cost, by the file it holds, in the table
+/// beside the headers (`unit_times`).
+fn record_unit_times(
+    cache: Option<&std::path::Path>,
+    sizes: Vec<(String, u64)>,
+    program: &str,
+    jobs: &[SplitJob],
+) {
+    let Some(dir) = crate::unit_times::table_dir(cache) else {
+        return;
+    };
+    let mut rows: Vec<(String, crate::unit_times::Row)> = sizes
+        .into_iter()
+        .map(|(file, bytes)| {
+            let row = crate::unit_times::Row {
+                unit_bytes: Some(bytes),
+                program: program.to_string(),
+                ..crate::unit_times::Row::default()
+            };
+            (file, row)
+        })
+        .collect();
+    for job in jobs {
+        if let (Some((ms, kib, _)), Some((_, row))) =
+            (job.cost, rows.iter_mut().find(|(f, _)| *f == job.file))
+        {
+            row.cc_ms = Some(ms);
+            row.cc_kib = kib;
+        }
+    }
+    crate::unit_times::record(&dir, &rows);
+}
+
 /// A split build (`LOFT_C_UNITS=1`): each unit of `text` (`loft::c::SPLIT_UNIT`
 /// lines) compiled to an object on its own — the shared one owning the runtime's state
 /// (`LOFT_SPLIT_OWN`), every other using it (`LOFT_SPLIT_USE`) — then the objects linked into
@@ -1132,13 +1186,8 @@ fn split_build(
         .filter(|f| !f.starts_with("-flto"))
         .cloned()
         .collect();
-    let cache = cache.filter(|dir| {
-        let made = fa::create_dir_all(dir).is_ok();
-        if made {
-            crate::native_utils::tighten_cache_dir(dir);
-        }
-        made
-    });
+    let cache = cache.filter(|dir| cache_dir_ready(dir));
+    crate::build_times::since_mark("program front end", "this process");
     let units: Vec<&str> = text
         .split(loft::c::SPLIT_UNIT)
         .filter(|u| !u.is_empty())
@@ -1148,8 +1197,17 @@ fn split_build(
     let mut scratch: Vec<std::path::PathBuf> = Vec::new();
     let mut used: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
     let mut jobs: Vec<SplitJob> = Vec::new();
+    // @PLN249 B10d — each unit's file (its marker's `file <path>`, the shared unit `shared`)
+    // and its size, for the per-file table; the program is the file whose unit holds `main`.
+    let mut sizes: Vec<(String, u64)> = Vec::with_capacity(units.len());
+    let mut program = String::new();
     for (i, unit) in units.iter().enumerate() {
-        let body = unit.split_once("*/\n").map_or(*unit, |(_, b)| b);
+        let (head, body) = unit.split_once("*/\n").unwrap_or(("", unit));
+        let file = head.strip_prefix("file ").unwrap_or(head).to_string();
+        if body.contains("\nint main(") {
+            program.clone_from(&file);
+        }
+        sizes.push((file.clone(), body.len() as u64));
         let role = if i == 0 {
             "-DLOFT_SPLIT_OWN"
         } else {
@@ -1179,27 +1237,32 @@ fn split_build(
             }
         }
         let c = src_dir.join(format!("u-{key}.c"));
+        if crate::per_file_build::trace() {
+            eprintln!("per-file: compile {file}");
+        }
         fa::write(&c, body)?;
         scratch.push(c.clone());
         jobs.push(SplitJob {
             order: i,
             size: body.len(),
+            file,
             c,
             o,
             flags: unit_flags,
             cached,
+            cost: None,
         });
     }
-    // At most 4 compiles at once unless `LOFT_C_UNITS_JOBS` says otherwise: every unit's compile
-    // parses its head (~150 MB of gcc for a small program), and a runner building many
-    // programs at once (the suite runs 8) multiplies it.  A single large build — the gate's
-    // tools — sets it to the cores it has.
-    let width = std::env::var("LOFT_C_UNITS_JOBS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or(4);
-    if let Some(failed) = compile_units(cc, &mut jobs, width)? {
+    let begin = std::time::Instant::now();
+    let failed = compile_units(cc, &mut jobs, units_jobs())?;
+    crate::build_times::compiles(
+        begin,
+        units_jobs(),
+        jobs.iter().map(|j| (j.file.as_str(), j.cost)),
+        objects.len() - jobs.len().min(objects.len()),
+    );
+    record_unit_times(cache, sizes, &program, &jobs);
+    if let Some(failed) = failed {
         remove_scratch(&scratch);
         return Ok(failed);
     }
@@ -1227,7 +1290,9 @@ fn split_build(
     cmd.push_arg("-lm");
     cmd.push_args(loft::platform::c_system_link_libs());
     cmd.push_args(loft::platform::c_main_stack_args(false));
+    let begin = std::time::Instant::now();
     let out = run_cc(&mut cmd);
+    crate::build_times::link(begin, out.as_ref().ok());
     remove_scratch(&scratch);
     out
 }
@@ -1238,15 +1303,21 @@ fn split_build(
 struct SplitJob {
     order: usize,
     size: usize,
+    /// The unit's file, as its marker names it (`shared` for the shared unit).
+    file: String,
     c: std::path::PathBuf,
     o: std::path::PathBuf,
     flags: Vec<String>,
     cached: Option<std::path::PathBuf>,
+    /// What the compile cost: milliseconds, and the peak resident KiB and processor
+    /// milliseconds the reap reported.
+    cost: Option<(u64, Option<u64>, Option<u64>)>,
 }
 
 /// Compile `jobs`, `width` at a time: a pool of workers each taking the next unit, the largest
 /// first, so a long unit does not hold back a batch.  Answers the failed compile of the unit
-/// first in unit order, `None` when every one compiled.
+/// first in unit order, `None` when every one compiled; each job's `cost` says what its
+/// compile took.
 fn compile_units(
     cc: &str,
     jobs: &mut [SplitJob],
@@ -1254,21 +1325,24 @@ fn compile_units(
 ) -> std::io::Result<Option<loft::platform::process::Ran>> {
     jobs.sort_by(|a, b| b.size.cmp(&a.size).then(a.order.cmp(&b.order)));
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let results: std::sync::Mutex<Vec<(usize, std::io::Result<loft::platform::process::Ran>)>> =
+    type Done = (usize, u64, std::io::Result<loft::platform::process::Ran>);
+    let results: std::sync::Mutex<Vec<Done>> =
         std::sync::Mutex::new(Vec::with_capacity(jobs.len()));
-    let jobs = &*jobs;
+    let shared = &*jobs;
     std::thread::scope(|s| {
         for _ in 0..width.min(jobs.len()) {
             s.spawn(|| {
                 loop {
                     let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(job) = jobs.get(k) else { break };
+                    let Some(job) = shared.get(k) else { break };
                     let mut cmd = cc_spawn(cc);
                     cmd.push_args(&job.flags).push_arg("-c").push_arg(&job.c);
                     cmd.push_arg("-o").push_arg(&job.o);
+                    let start = std::time::Instant::now();
                     let r = run_cc(&mut cmd);
+                    let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
                     if let Ok(mut all) = results.lock() {
-                        all.push((job.order, r));
+                        all.push((job.order, ms, r));
                     }
                 }
             });
@@ -1280,14 +1354,18 @@ fn compile_units(
     if all.len() != jobs.len() {
         return Err(std::io::Error::other("a compile thread panicked"));
     }
-    all.sort_by_key(|(order, _)| *order);
-    for (_, r) in all {
+    all.sort_by_key(|(order, _, _)| *order);
+    let mut failed = None;
+    for (order, ms, r) in all {
         let r = r?;
-        if !r.status.success() {
-            return Ok(Some(r));
+        if let Some(job) = jobs.iter_mut().find(|j| j.order == order) {
+            job.cost = Some((ms, r.peak_kib, r.cpu_ms));
+        }
+        if failed.is_none() && !r.status.success() {
+            failed = Some(r);
         }
     }
-    Ok(None)
+    Ok(failed)
 }
 
 /// How many unit objects one cache directory keeps: the most recently USED, as the binary
@@ -1300,7 +1378,7 @@ const UNIT_CACHE_KEEP: usize = 4096;
 /// the whole one.  Best-effort: a failure costs a compile later, never a wrong link.
 fn publish_object(built: &std::path::Path, cached: &std::path::Path, dir: &std::path::Path) {
     let leaf = fa::file_name(cached).unwrap_or_default();
-    let staged = dir.join(format!(".{leaf}.{}.tmp", std::process::id()));
+    let staged = dir.join(format!(".{leaf}.{}.tmp", crate::file_access::scratch_tag()));
     if fa::copy(built, &staged).is_ok() {
         let _ = loft::platform::set_permission_bits(&staged, 0o600);
         if fa::rename(&staged, cached).is_err() {

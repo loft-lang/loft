@@ -1,0 +1,6 @@
+uncarried	0
+port	lib/loft_ir/src/ir.loft
+registered	@FR-C-Boundary	The loader runs in the host, which opens a declared library; the port carries only the declared list (ImageCLib).
+registered	loft#831	The loader runs in the host, which opens a declared library; the port carries only the declared list (ImageCLib).
+registered	loft#739	The loader runs in the host, which opens a declared library; the port carries only the declared list (ImageCLib).
+registered	@C80	The loader runs in the host, which opens a declared library; the port carries only the declared list (ImageCLib).

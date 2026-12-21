@@ -30,7 +30,7 @@ fn main() {
   // A second firm's field is a DIFFERENT binding on the same table — per
   // collection, not per store, which is what makes this shape work at all.
   globex = Firm { id: 9, name: "Globex", people: [] };
-  store_bind_lazy(globex.people, target);
+  _ = store_bind_lazy(globex.people, target);
   m = store_lazy_query(globex.people, "company_id = {globex.id}");
   println("other={m} resident={globex.people.len()} acme_unchanged={acme.people.len()}");
 
@@ -41,7 +41,7 @@ fn main() {
   // A wrapper with TWO keyed fields: the reference names its field, so the
   // query fills that collection, on both backends.
   t = TwoKeyed { a: [], b: [] };
-  store_bind_lazy(t.a, target);
+  _ = store_bind_lazy(t.a, target);
   println("ambiguous={store_lazy_query(t.a, "1=1")} why_empty={store_lazy_error(t.a) == ""}");
 
   // Both the field and its owner: a partially-loaded heap has to be sound at

@@ -115,6 +115,80 @@ fn same_lint_reaches_the_library_author_who_can_fix_it() {
     fa::remove_dir_all(&tmp).ok();
 }
 
+/// A library with a routine over the length bar, under the declared loft `floor`, run through
+/// its own tests: the length warnings' answer to "can this author write `#long`?".
+fn long_routine_run(tag: &str, floor: &str) -> String {
+    let tmp = tempdir(tag);
+    let pkg = tmp.join("longlib");
+    fa::create_dir_all(pkg.join("src")).expect("src");
+    fa::create_dir_all(pkg.join("tests")).expect("tests");
+    fa::write(
+        pkg.join("loft.toml"),
+        format!("[package]\nname = \"longlib\"\nversion = \"0.1.0\"\nloft = \"{floor}\"\n"),
+    )
+    .expect("manifest");
+    let steps: String = (0..99).map(|_| "  n += 1;\n").collect();
+    fa::write(
+        pkg.join("src/longlib.loft"),
+        format!(
+            "fn bump(n: integer) -> integer {{ n + 1 }}\n\
+             fn spin(n: integer, s: integer) -> integer {{\n  k = 0;\n  while k < n {{ k += s; }}\n  k\n}}\n\
+             pub fn total() -> integer {{\n  n = spin(1, 1);\n  bump(n);\n{steps}  n\n}}\n"
+        ),
+    )
+    .expect("lib source");
+    fa::write(
+        pkg.join("tests/t.loft"),
+        "use longlib;\nfn test_total() {\n  assert(longlib::total() == 100, \"total\");\n}\n",
+    )
+    .expect("lib test");
+    let out = loft::platform::process::harness_command(loft_bin())
+        .arg("test")
+        .current_dir(&pkg)
+        .output()
+        .expect("loft test");
+    fa::remove_dir_all(&tmp).ok();
+    diagnostics(&out).join("\n")
+}
+
+/// `@FR-F-Long`, `@FR-F-Unread` (@C201), `@FR-F-Ends`: a library whose declared floor predates
+/// the coding standard cannot write `#long` without breaking every user of that floor, and a
+/// new gate does not fail it over code it did not touch, so its own test run is not warned of a
+/// long routine, a dropped result or a loop that does not say what ends it; the same source
+/// under a floor that states the standard is warned of all three.  The pair keeps "quiet" from passing on a build that prints nothing.
+#[test]
+fn a_length_warning_reaches_a_library_only_once_its_floor_reads_the_marker() {
+    let old = long_routine_run("long-floor-old", ">=2026.10.0");
+    assert!(
+        !old.contains("long-routine"),
+        "a floor before the markers must not be warned, got:\n{old}"
+    );
+    assert!(
+        !old.contains("dropped-result"),
+        "a floor before the coding standard must not be warned of a dropped result, got:\n{old}"
+    );
+    let reads = long_routine_run(
+        "long-floor-reads",
+        &format!(">={}", loft::cs_census::MARKERS_SINCE),
+    );
+    assert!(
+        reads.contains("long-routine"),
+        "a floor that reads `#long` must be warned about a routine over the bar, got:\n{reads}"
+    );
+    assert!(
+        reads.contains("dropped-result"),
+        "a floor that states the standard must be warned of a dropped result, got:\n{reads}"
+    );
+    assert!(
+        !old.contains("loop-without-end"),
+        "a floor before the coding standard must not be warned of an unmarked loop, got:\n{old}"
+    );
+    assert!(
+        reads.contains("loop-without-end"),
+        "a floor that states the standard must be warned of an unmarked loop, got:\n{reads}"
+    );
+}
+
 /// A consumer of that package sees none of it: they cannot edit `src/mylib.loft`.
 ///
 /// Paired with the cell above over the SAME source, so "quiet" cannot be a build that

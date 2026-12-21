@@ -319,6 +319,17 @@ impl Parser {
         self.vars.set_skip_free(named);
         self.vars.mark_inline_ref(named);
         let pick = self.nullable_pick(Value::Var(named), Value::Var(named), payload_pos, struct_d);
+        // The view borrows the store `named` holds: with no deps of its own source to inherit
+        // (a literal, a block), it names `named`, so a consumer that keeps it — `==`'s
+        // temporary of a value struct — borrows rather than frees what the slot's owner frees.
+        let result_tp = if src_tp.depend().is_empty() {
+            Type::Optional(Box::new(Type::Reference(
+                struct_d,
+                crate::data::Deps::frame1(named),
+            )))
+        } else {
+            result_tp
+        };
         v_block(
             vec![v_set(named, slot_ref), pick],
             result_tp,
@@ -510,7 +521,7 @@ impl Parser {
         let first = args.first()?;
         if let Value::Call(c, _) = first.unspan()
             && !crate::use_analysis::is_projection_op(&self.data, *c)
-            && self.data.def(*c).is_loft_defined()
+            && self.data.loft_defined(*c)
         {
             let ret = self.data.def(*c).returned().clone();
             let ret = self.boxed_tuple_return(ret).without_deps();

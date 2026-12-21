@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: a `#c_twin` is a C version of a loft body, and this function has none — to bind a C symbol as the whole function, write `#c`

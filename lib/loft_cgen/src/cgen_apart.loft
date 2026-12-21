@@ -2,12 +2,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Apart` in the C as `src/c/body/apart.rs` writes it.  Instance 3: a
+// @PLN91 strand 12 — `@FR-R-Apart` in the C.  Instance 3: a
 // `vector<float>` local that never leaves its function (`opt_apart_vector::roles`) is a
 // `loft_apvec` — 64 elements inline, a spill beyond — and its companions emit nothing.
 // Instance 4: a record of record vectors (`opt_apart_records`) is one `loft_text` buffer per
 // field, `loft_apr<v>[k]` (an `__apr` twin's parameter `loft_aprp`), and the store meets it at
 // the copy of an append group (`loft_apart_write_fresh`) or a rotate (`loft_rotate_from_parts`).
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);
@@ -23,6 +24,8 @@ use cgen_tables;
 use cgen_ref;
 use cgen_hoist;
 use opt_length;
+use binds;
+use cgen;
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
   if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
@@ -140,6 +143,7 @@ pub fn vec_op(x: Cx, w: W, name: text, v: ir::Node, args: vector<ir::Node>, ind:
   if rv >= 0 && is_vec(w, rv) {
     done = true;
     i = as_int(w, cgen_fn::expr(x, w, opt_apart_vector::read_idx(v), ind));
+    // `@FR-E-Report` — the unguarded read reports an index naming no element.
     code = if opt_apart_vector::read_nullable(b, v) { "loft_apv_get(cx, &loft_apv{rv}, {i})" } else { "loft_apv_get_at(cx, &loft_apv{rv}, {i}, {cgen_fn::site(w)})" };
     return E { code: code, kind: K_FLOAT };
   }

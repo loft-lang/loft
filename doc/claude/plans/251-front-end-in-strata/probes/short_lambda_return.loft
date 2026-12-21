@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe short_lambda_return (`@FR-F-Drop`, `@FR-N-Join`): a short lambda has no declared
+// return, and its return type is read from its body — the one place a function's type comes
+// from a body.  Prints `s|["<1>","<2>"]`: `map`'s result is a `vector<text>`.  The lambda's body
+// lies inside the body that holds it, so the type is settled inside that body.
+fn main() {
+  v = [1, 2].map(|x| { "<{x}>" });
+  println("s|{v}");
+}

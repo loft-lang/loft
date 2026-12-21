@@ -221,7 +221,7 @@ pub fn eager_tuple_kinds(tp: &Type) -> Option<Vec<YieldSlot>> {
     // A yielded fn-ref rides the eager buffer as the two `i64` images the lazy `next_into`
     // path already writes (`d_nr | store_nr << 32`, then `rec | pos << 32`), so the consumer's
     // channel-2 rebuild reads both paths alike.  Buffering the closure HANDLE is sound because
-    // each yield builds a record of its own and hands it over (`(G-Own)`, loft#1676): no later
+    // each yield builds a record of its own and hands it over (`@FR-G-Own`, loft#1676): no later
     // iteration rewrites a record an earlier slot names.
     if matches!(tp.base(), Type::Function(..)) {
         return Some(vec![YieldSlot::Int, YieldSlot::Int]);
@@ -268,7 +268,7 @@ pub fn slot_count(kinds: &[YieldSlot]) -> usize {
     kinds.iter().map(|k| k.width()).sum()
 }
 
-/// Is a yield of `tp` HANDED to the consumer (`formal/coroutines.md` `(G-Own)`, @FR-G-Own) —
+/// Is a yield of `tp` HANDED to the consumer (`@FR-G-Own`) —
 /// a record, a struct-enum or a vector, which the generator yields in a store of its own, or a
 /// tuple whose reference members are all such values?  A consumer that binds such a value OWNS
 /// it.  A keyed collection is not handed over — it lives inline in its parent and has no store
@@ -295,8 +295,7 @@ pub fn yield_handed_over(tp: &Type) -> bool {
     }
 }
 
-/// The compiler temps a `yield` of `val` HANDS to the consumer — `formal/coroutines.md`
-/// `(G-Own)`, @FR-G-Own.  What an advance produces is the consumer's, so the generator forgets
+/// The compiler temps a `yield` of `val` HANDS to the consumer — `@FR-G-Own`.  What an advance produces is the consumer's, so the generator forgets
 /// every temp that holds it, before it suspends: neither the generator's tail nor its
 /// abandonment may then release what the consumer owns.
 ///

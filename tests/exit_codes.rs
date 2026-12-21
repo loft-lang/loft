@@ -104,8 +104,8 @@ fn loft_test_reports_a_compile_error_instead_of_a_scope_panic() {
 /// but wrote no `error:` line, which is where the runner reads a native test's reason from,
 /// so `--native` reported `native run failed (exit 1)`.  Axes: the code (positive, zero,
 /// negative), where the exit fires (the test itself, a function it calls), and a passing
-/// test beside them that must still pass.  No formal rule names `exit` yet: @PLN236's
-/// candidate C1, written in its P6 pass, owes it.
+/// test beside them that must still pass.  Rule: `formal/calls.md` `(F-Exit)`, its test-runner
+/// clause (`@FR-F-Exit`).
 /// @falsified-at: 7a8fcc3863 — by hand on that build: `--native` named every exit
 /// `native run failed (exit 1)`; the interpreter named them as below.
 #[test]
@@ -155,6 +155,112 @@ fn an_exit_in_a_test_names_its_code_on_both_backends() {
             all.contains("(4 failed, 1 passed)"),
             "({leg:?}) the run goes on past each exit: {all}"
         );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `formal/calls.md` `(F-Exit)` (`@FR-F-Exit`, @C208): `exit(n)` ends the program at the call, on
+/// both backends — what was written is out in order (a partial line, 20,000 file writes), the
+/// status is `n` modulo 256, and no program code runs after it: no statement and no
+/// `operator drop`, from any depth (a callee in a loop, a closure, a generator's body, a `par`
+/// worker, a release hook itself) and under `--production`, which demotes `assert` but not
+/// `exit`.  The last cell is the control: the same hooks run on a normal end, so a cell that
+/// finds no `drop` line is measuring something.  Every expected value is counted by hand.
+/// @falsified-at: b02ff7fc43 — by hand with `tests/falsified/an-exit-ends-the-test-where-it-is-called.patch`
+/// (exit returns): the interpreter's `flush` cell answered status 0 and `line-a\npartial-bnever\n`.
+#[test]
+fn an_exit_ends_the_program_where_it_is_called_on_both_backends() {
+    const HOOK: &str = "struct R { tag: text }\n\
+                        operator drop(self: R) { println(\"drop {self.tag}\"); }\n";
+    let dir = std::env::temp_dir().join(format!("loft_exit_ends_{}", std::process::id()));
+    fa::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("written.txt");
+    let file_src = format!(
+        "fn main() {{ f = file(\"{}\"); for i in 0..20000 {{ _ = f.write(\"line {{i}}\\n\"); }} exit(3); }}\n",
+        // A backslash in a loft text starts an escape: the path goes in with forward slashes.
+        file.display().to_string().replace('\\', "/")
+    );
+    let hooked = |body: &str| format!("{HOOK}{body}");
+    // (name, extra flag, program, status, stdout)
+    let cells: Vec<(&str, Option<&str>, String, i32, &str)> = vec![
+        ("flush", None,
+         "fn main() { println(\"line-a\"); print(\"partial-b\"); exit(3); println(\"never\"); }\n".into(),
+         3, "line-a\npartial-b"),
+        ("hooks at every depth", None,
+         hooked("fn inner(n: integer) { q = R { tag: \"inner\" }; if n > 2 { exit(5); } println(\"q {q.tag}\"); }\n\
+                 fn main() { r = R { tag: \"outer\" }; for i in 0..5 { inner(i); } println(\"after {r.tag}\"); }\n"),
+         5, "q inner\ndrop inner\nq inner\ndrop inner\nq inner\ndrop inner\n"),
+        ("a wide status", None, "fn main() { println(\"w\"); exit(300); }\n".into(), 44, "w\n"),
+        ("a negative status", None, "fn main() { exit(-1); }\n".into(), 255, ""),
+        ("narrowing", None,
+         "fn find(v: vector<integer>, x: integer) -> integer? { for e in v { if e == x { return e; } } null }\n\
+          fn main() { v = [10, 20, 30]; a = find(v, 20) ?? exit(2); println(\"a+1={a + 1}\"); \
+          b = find(v, 99) ?? exit(7); println(\"never {b}\"); }\n".into(),
+         7, "a+1=21\n"),
+        ("a par worker", None,
+         "fn work(x: integer) -> integer { if x == 3 { exit(8); } x * 10 }\n\
+          fn main() { v = [1, 2, 3, 4, 5, 6]; t = 0; for a in v par(b = work(a), 2) { t += b; } println(\"t {t}\"); }\n".into(),
+         8, ""),
+        ("a generator", None,
+         "fn gen(n: integer) -> iterator<integer> { for i in 0..n { if i == 2 { exit(9); } yield i; } }\n\
+          fn main() { for x in gen(5) { println(\"got {x}\"); } println(\"never\"); }\n".into(),
+         9, "got 0\ngot 1\n"),
+        ("a closure", None,
+         "fn main() { k = 11; f = fn(x: integer) -> integer { if x > 1 { exit(k); } x }; \
+          println(\"f0 {f(0)}\"); println(\"f5 {f(5)}\"); }\n".into(),
+         11, "f0 0\n"),
+        ("inside a hook", None,
+         "struct R { tag: text }\n\
+          operator drop(self: R) { println(\"drop {self.tag}\"); if self.tag == \"a\" { exit(19); } }\n\
+          fn main() { a = R { tag: \"a\" }; b = R { tag: \"b\" }; println(\"end {a.tag}{b.tag}\"); }\n".into(),
+         19, "end ab\ndrop b\ndrop a\n"),
+        ("files", None, file_src, 3, ""),
+        ("production", Some("--production"),
+         hooked("fn main() { r = R { tag: \"r1\" }; println(\"before {r.tag}\"); exit(4); }\n"),
+         4, "before r1\n"),
+        ("control: a normal end runs the hooks", None,
+         hooked("fn inner() { q = R { tag: \"inner\" }; println(\"q {q.tag}\"); }\n\
+                 fn main() { r = R { tag: \"outer\" }; inner(); println(\"end {r.tag}\"); }\n"),
+         0, "q inner\ndrop inner\nend outer\ndrop outer\n"),
+    ];
+    let path = dir.join("p.loft");
+    for backend in ["--interpret", "--native"] {
+        for (name, flag, src, status, stdout) in &cells {
+            fa::write(&path, src).expect("write program");
+            let _ = fa::remove_file(&file);
+            let mut cmd = loft::platform::process::harness_command(loft_bin());
+            if let Some(f) = flag {
+                cmd.arg(f);
+            }
+            let out = cmd
+                .arg(backend)
+                .arg(&path)
+                .env("LOFT_TIMEOUT", "120")
+                .env("LOFT_NO_CACHE", "1")
+                .current_dir(workspace_root())
+                .output()
+                .expect("failed to invoke loft binary");
+            let got = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(
+                (out.status.code(), got.as_ref()),
+                (Some(*status), *stdout),
+                "[{backend}] `{name}`: status and output\nstderr: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            if *name == "files" {
+                let text = fa::read_to_string(&file).expect("the file written before exit");
+                assert_eq!(
+                    text.lines().count(),
+                    20000,
+                    "[{backend}] every write is on disk"
+                );
+                assert_eq!(
+                    text.lines().last(),
+                    Some("line 19999"),
+                    "[{backend}] in order"
+                );
+            }
+        }
     }
     let _ = fa::remove_dir_all(&dir);
 }
@@ -1525,7 +1631,7 @@ fn a_compile_error_still_exits_nonzero_through_a_closed_pipe() {
     let status = run_with_merged_pipe(&script, &dir, 1);
     assert_eq!(
         status.code(),
-        Some(1),
+        Some(loft::exit_code::REFUSED),
         "a program that does not compile still fails, whatever the reader did; got {status:?}"
     );
     let _ = fa::remove_dir_all(&dir);
@@ -1953,6 +2059,64 @@ fn a_subcommand_answers_help_with_its_usage() {
     }
 }
 
+/// `loft fmt --check <dir>` checks every `.loft` file under the directory and names the ones
+/// that are not in the canonical format; build output and caches (`native-auto`, a dot
+/// directory) are not source and are not read.  A tree that is all canonical says nothing and
+/// exits 0: this is the command a CI step runs over a source tree.
+///
+/// @falsified-at: a3dc35cb2 — by hand on that build: a directory argument answered `cannot read
+/// <dir>: Is a directory` and named no file.
+#[test]
+fn fmt_check_walks_a_directory_and_skips_build_output() {
+    let tmp = std::env::temp_dir().join(format!("loft_fmt_dir_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tmp);
+    let tidy = "fn main() {\n  x = 1;\n}\n";
+    let untidy = "fn main() {\n      x=1;\n}\n";
+    for (file, text) in [
+        ("src/tidy.loft", tidy),
+        ("src/deep/untidy.loft", untidy),
+        ("native-auto/generated.loft", untidy),
+        (".loft/cached.loft", untidy),
+        ("src/notes.txt", untidy),
+    ] {
+        let path = tmp.join(file);
+        fa::create_dir_all(path.parent().expect("a parent")).expect("dir");
+        fa::write(&path, text).expect("write");
+    }
+    let run = |dir: &std::path::Path| {
+        loft::platform::process::harness_command(loft_bin())
+            .args(["fmt", "--check"])
+            .arg(dir)
+            .current_dir(workspace_root())
+            .output()
+            .expect("run loft")
+    };
+    let out = run(&tmp);
+    let stderr = String::from_utf8_lossy(&out.stderr).replace('\\', "/");
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "an untidy file is exit 1: {stderr}"
+    );
+    assert!(
+        stderr.contains("1 file(s) need formatting") && stderr.contains("src/deep/untidy.loft"),
+        "only the untidy source file is named: {stderr}"
+    );
+    assert!(
+        !stderr.contains("generated.loft") && !stderr.contains("cached.loft"),
+        "build output is not source: {stderr}"
+    );
+    fa::remove_file(tmp.join("src/deep/untidy.loft")).expect("remove");
+    let out = run(&tmp);
+    assert_eq!(out.status.code(), Some(0), "a canonical tree is exit 0");
+    assert!(
+        out.stderr.is_empty() && out.stdout.is_empty(),
+        "and says nothing: {:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = fa::remove_dir_all(&tmp);
+}
+
 /// loft#1801 — a binary with no `default/` beside it runs on the stdlib it embeds.
 ///
 /// Copied onto the PATH, or installed by `cargo install`, the binary used to stop with
@@ -2087,7 +2251,11 @@ fn ship_builds_the_program_and_is_refused_where_nothing_is_built() {
         assert!(stderr.contains(why), "{args:?} names why: {stderr}");
     }
     let old = run(&["--native-release"]);
-    assert_eq!(old.status.code(), Some(1), "--native-release is unknown");
+    assert_eq!(
+        old.status.code(),
+        Some(loft::exit_code::USAGE),
+        "--native-release is unknown"
+    );
     assert!(
         String::from_utf8_lossy(&old.stdout).contains("unknown option: --native-release"),
         "{}",
@@ -2165,4 +2333,219 @@ fn batch_flags_without_source_file_exit_two_instead_of_repl() {
         );
     }
     let _ = fa::remove_dir_all(&dir);
+}
+
+/// @C200 — the exit code says which phase stopped the run: 0 ran and held, 1 ran and failed, 2 a
+/// command line that names nothing to run, 3 refused before anything ran, 4 refused only by
+/// denied warnings.  A run with several outcomes exits with the highest-ranked one (a refused
+/// file over a failed one), as `loft::exit_code::worst` ranks them.  Axes: the phase (parse
+/// error, type error, assertion, clean), the backend (interpreter, C), the command (`run`,
+/// `--check`, `--tests`), one outcome or two in one run, and warnings denied or not.
+/// @falsified-at: b39c597468 — by hand on that build: a parse error, a type error and a refused
+/// test file exited 1, an unknown option 1, a missing program file 1.
+#[test]
+fn the_exit_code_names_the_phase_that_stopped_the_run() {
+    let dir = std::env::temp_dir().join(format!("loft_exit_phase_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("temp dir");
+    let src = |rel: &str, body: &str| {
+        let p = dir.join(rel);
+        if let Some(parent) = p.parent() {
+            fa::create_dir_all(parent).expect("dir");
+        }
+        fa::write(&p, body).expect("write");
+        p
+    };
+    let parse = src("parse.loft", "fn main() { x = ; }\n");
+    let typed = src("typed.loft", "fn main() { a: integer = \"t\"; }\n");
+    let assert = src("assert.loft", "fn main() { assert(false, \"boom\"); }\n");
+    let clean = src("clean.loft", "fn main() { println(\"hi\"); }\n");
+    let warn = src(
+        "warn.loft",
+        "fn f(x: integer) -> integer { y = 3; x }\nfn main() { println(\"{f(1)}\"); }\n",
+    );
+    src(
+        "mixed/fail.loft",
+        "#test\nfn test_a() { assert(false, \"x\"); }\n",
+    );
+    src("mixed/refused.loft", "#test\nfn test_b() { x = ; }\n");
+    src(
+        "failing/fail.loft",
+        "#test\nfn test_a() { assert(false, \"x\"); }\n",
+    );
+    src(
+        "warned/w.loft",
+        "#test\nfn test_ok() { y = 3; assert(true, \"x\"); }\n",
+    );
+    let code = |args: &[&std::ffi::OsStr], deny: bool| -> Option<i32> {
+        let mut cmd = loft::platform::process::harness_command(loft_bin());
+        cmd.args(args)
+            .env("LOFT_TIMEOUT", "120")
+            .env_remove("LOFT_DENY_WARNINGS")
+            .current_dir(&dir)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if deny {
+            cmd.env("LOFT_DENY_WARNINGS", "1");
+        }
+        cmd.status().expect("failed to invoke loft binary").code()
+    };
+    let os = |s: &str| std::ffi::OsString::from(s);
+    for backend in ["--interpret", "--native"] {
+        for (file, want) in [(&parse, 3), (&typed, 3), (&assert, 1), (&clean, 0)] {
+            assert_eq!(
+                code(&[os(backend).as_os_str(), file.as_os_str()], false),
+                Some(want),
+                "{backend} {}",
+                file.display()
+            );
+        }
+    }
+    let check = os("--check");
+    assert_eq!(
+        code(&[&check, warn.as_os_str()], true),
+        Some(4),
+        "--check, warnings denied"
+    );
+    assert_eq!(
+        code(&[&check, warn.as_os_str()], false),
+        Some(0),
+        "--check, warnings allowed"
+    );
+    assert_eq!(
+        code(&[&check, parse.as_os_str()], false),
+        Some(3),
+        "--check, refused"
+    );
+    let tests = os("--tests");
+    let run_dir = |d: &str, deny: bool| code(&[&tests, dir.join(d).as_os_str()], deny);
+    assert_eq!(
+        run_dir("mixed", false),
+        Some(3),
+        "a refused file outranks a failed one"
+    );
+    assert_eq!(run_dir("failing", false), Some(1), "a failed test");
+    assert_eq!(
+        run_dir("warned", true),
+        Some(4),
+        "a test file refused by denied warnings"
+    );
+    assert_eq!(
+        run_dir("warned", false),
+        Some(0),
+        "the same file, warnings allowed"
+    );
+    assert_eq!(
+        run_dir("no_such_dir", false),
+        Some(2),
+        "a tests path that is not there"
+    );
+    assert_eq!(
+        code(&[os("--no-such-option").as_os_str()], false),
+        Some(2),
+        "unknown option"
+    );
+    assert_eq!(
+        code(&[os("no_such_program.loft").as_os_str()], false),
+        Some(2),
+        "missing program"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-E-Report` — a site whose null nothing reads compiles to the plain operator and a
+/// guarded one (the operand of `??`, a value a null test follows) to its `Nullable` twin.  The
+/// listing (`tools/analyze/listing.loft`, @PLN248) reads that from the compiled program: it
+/// names each unguarded divide, remainder, index read and add or multiply, and no guarded one.
+/// What it names is held against the run: every position `--dev-soft-halt` reports for the
+/// program is a line of the listing, so a site that faults is never one the listing left out.
+///
+/// @falsified-at: 3ec3271fa with the twin test turned round (a site is a call of the
+/// `Nullable` operator): the listing names lines 6, 7 and 10 and none of the five.
+#[test]
+fn the_listing_names_every_unguarded_site_and_no_guarded_one() {
+    let tmp = std::env::temp_dir().join(format!("loft_listing_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&tmp);
+    fa::create_dir_all(&tmp).expect("dir");
+    let prog = tmp.join("sites.loft");
+    let image = tmp.join("sites.store");
+    fa::write(
+        &prog,
+        "fn main(args: vector<text>) {\n  a = len(args) + 7;\n  b = len(args);\n  \
+         v = [1, 2, 3];\n  q1 = a / b;\n  q2 = a / b ?? 0;\n  q3 = a / b;\n  \
+         if q3 == null { q3 = 0; }\n  r1 = v[a];\n  r2 = v[a] ?? 0;\n  m = a % b;\n  \
+         p = a * 3;\n  println(\"{q1} {q2} {q3} {r1} {r2} {m} {p}\");\n}\n",
+    )
+    .expect("write");
+    // No startup cache: writing the tool's entry costs minutes on a debug build, a run seconds.
+    // The listing's library runs interpreted: its native build is minutes of C compilation on a
+    // cold checkout (232 s of this test on CI), the listing itself seconds.
+    let loft = |args: &[&std::ffi::OsStr]| {
+        loft::platform::process::harness_command(loft_bin())
+            .args(args)
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_NO_NATIVE_LIBS", "1")
+            .current_dir(workspace_root())
+            .output()
+            .expect("run loft")
+    };
+    let os = std::ffi::OsStr::new;
+    let emit = loft(&[os("--emit-image"), image.as_os_str(), prog.as_os_str()]);
+    assert!(
+        emit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let listed = loft(&[
+        os("--lib"),
+        os("lib/loft_ir/src"),
+        os("tools/analyze/listing.loft"),
+        image.as_os_str(),
+    ]);
+    let listing = String::from_utf8_lossy(&listed.stdout).into_owned();
+    // `file:line:column kind` → (line, kind)
+    let sites: Vec<(String, String)> = listing
+        .lines()
+        .filter_map(|l| {
+            let (at, kind) = l.rsplit_once(' ')?;
+            let mut back = at.rsplitn(3, ':');
+            let _column = back.next()?;
+            Some((back.next()?.to_string(), kind.to_string()))
+        })
+        .collect();
+    let want = [
+        ("2", "overflow"),
+        ("5", "divide"),
+        ("9", "index"),
+        ("11", "remainder"),
+        ("12", "overflow"),
+    ];
+    assert_eq!(
+        sites
+            .iter()
+            .map(|(l, k)| (l.as_str(), k.as_str()))
+            .collect::<Vec<_>>(),
+        want,
+        "{listing}\n{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let run = loft(&[os("--dev-soft-halt"), os("--interpret"), prog.as_os_str()]);
+    let faults: Vec<String> = String::from_utf8_lossy(&run.stderr)
+        .lines()
+        .filter(|l| l.starts_with("soft-halt:"))
+        .filter_map(|l| {
+            let at = l.rsplit_once(" at ")?.1;
+            let mut back = at.rsplitn(3, ':');
+            let column = back.next()?;
+            Some(format!(":{}:{column} ", back.next()?))
+        })
+        .collect();
+    assert_eq!(faults.len(), 3, "the divide, the index and the remainder");
+    for at in &faults {
+        assert!(
+            listing.contains(at.as_str()),
+            "the run faults at {at}, which the listing does not name:\n{listing}"
+        );
+    }
+    let _ = fa::remove_dir_all(&tmp);
 }

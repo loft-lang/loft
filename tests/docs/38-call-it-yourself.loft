@@ -25,6 +25,7 @@ fn is_prime(n: integer) -> boolean {
     return false;
   }
   d = 2;
+  #decreases n - d * d
   while d * d <= n {
     if n % d == 0 {
       return false;
@@ -37,6 +38,7 @@ fn is_prime(n: integer) -> boolean {
 fn nth_prime(n: integer) -> integer {
   found = 0;
   candidate = 1;
+  #ends "found reaches n: the primes never run out, so a later candidate is always prime"
   while found < n {
     candidate += 1;
     if is_prime(candidate) {

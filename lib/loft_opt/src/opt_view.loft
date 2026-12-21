@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-RecPtr`'s verdict (`src/opt/hoist.rs`: `view_extent_verdict`,
+// @PLN91 strand 12 — `@FR-R-RecPtr`'s verdict (`view_extent_verdict`,
 // `record_view_ptr`, `param_view_ptr`, `scalar_field_uses`, `free_before_use`) and the field
 // shapes it reads (`opt::body_writes::view_field`, `sub_record`): may a record view's address
 // be taken once and serve the field reads and writes that follow?
@@ -27,7 +27,8 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 }
 
 // `view_field`: the root variable of the record `base` names through inline sub-records, with
-// the byte offset of field `fld` from that root in `off`; -1 for any other shape.
+// the byte offset of field `fld` from that root in `off`; -1 for any other shape
+// (`@FR-R-RecPtr`'s path clause).
 pub fn view_field(b: ir::Bundle, base: ir::Node, fld: ir::Node, off: &integer) -> integer {
   at = match loop_shape::unspan(fld) {
     NdInt { n } => n,
@@ -306,7 +307,8 @@ fn free_before_use(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, fr
 
 // `view_extent_verdict`: may the address of view `r` serve the statements `stmts[from..]` of
 // function `vd`?  They read or write a scalar field of it, none of them may move a store or
-// rebind the view, and no record is released before a use of it.
+// rebind the view, and no record is released before a use of it: the held address is valid
+// only while its store grows nowhere in the extent (`@FR-H-ShortRef`).
 pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, stmts: vector<ir::Node>, from: integer, r: integer, extra_use: boolean) -> boolean {
   d = b.data.definitions[vd]!;
   targets = binds::link_targets(d.variables, r);
@@ -346,6 +348,8 @@ pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
           if on_r && native && !name.starts_with("OpGet") && !opt_writes::in_place_set(name) && !compare && name != "OpCopyRecord" {
             state[0] = true;
           }
+          // A field reached through an inline sub-record serves the view only while the path
+          // clause's switch is on (`@FR-R-Switch`).
           off = 0;
           if len(args) >= 2 && fusable_access(name) && view_field(b, args[0], args[1], off) == r && (on_r || (env_variable("LOFT_NO_NESTED_FIELD") ?? "0") == "0") {
             state[1] = true;
@@ -381,7 +385,7 @@ pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
   }
   fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
   for op in stmts {
-    // `(R-RecPtr)`'s holder clause (+32): the reader holds a record's address only, so a
+    // `@FR-R-RecPtr`'s holder clause (+32): the reader holds a record's address only, so a
     // fixed-width set into any slot is in place for it.
     if op#index >= from && opt_writes::blocks_under(b, w, vd, op, tier + 32, fresh) {
       return false;
@@ -390,8 +394,8 @@ pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
   !free_before_use(b, d, stmts, from, r) && !state[0]!
 }
 
-// `hoist::flat_copy` of an `OpCopyRecord`'s operands: a record that owns no heap, read from a
-// variable and not released by the copy.
+// `hoist::flat_copy` of an `OpCopyRecord`'s operands, `@FR-R-FlatCopy`'s emitted clause: a
+// record that owns no heap, read from a variable and not released by the copy, is its bytes.
 fn flat_copy(b: ir::Bundle, args: vector<ir::Node>) -> boolean {
   if (env_variable("LOFT_NO_FLAT_COPY") ?? "0") != "0" {
     return false;
@@ -425,7 +429,8 @@ pub fn param_view_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fac
 }
 
 // `record_view_ptr`: may the address of the view statement `at` binds be taken there, for the
-// statements `stmts[at + 1..]`?
+// statements `stmts[at + 1..]`?  The bind fixes the view's place (`@FR-B-View`), so its first
+// byte is one address while the statements after it grow no store (`@FR-R-Base`'s promise).
 pub fn record_view_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, stmts: vector<ir::Node>, at: integer, extra_use: boolean) -> boolean {
   r = -1;
   bound_null = false;
@@ -483,7 +488,7 @@ pub fn mover_roots(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, fr
           if !(name == "OpPreAllocVector" && len(args) == 3 && opt_push::vector_path(b, args[0], root) != "") {
             root = -1;
             vtp = 0;
-            opt_push::mint_target(b, d, name, args, path, root, vtp);
+            _ = opt_push::mint_target(b, d, name, args, path, root, vtp);
             if path == "" {
               root = -1;
             }

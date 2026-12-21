@@ -1,0 +1,12 @@
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -3343,7 +3343,7 @@
+             ],
+         );
+         let step = self.cl("OpAddInt", &[Value::Var(rounds), Value::Int(1)]);
+-        let past = self.cl("OpLtInt", &[Value::Var(limit), Value::Var(rounds)]);
++        let past = self.cl("OpLeInt", &[Value::Var(limit), Value::Var(rounds)]);
+         let round = v_block(
+             vec![v_set(rounds, step), v_if(past, fail, Value::Null)],
+             Type::Void,

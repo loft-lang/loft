@@ -39,7 +39,7 @@ impl Scopes<'_> {
     /// that: the capture arrives as a place read rooted at `__closure`, which is an
     /// argument, so the body-shaped proof refuses it.  Measured — the concrete twin
     /// `fn once_p(x: P, f: fn(P) -> P) -> P { f(x) }` lifted on the deps proxy alone and
-    /// CORRUPTED the captured record on both backends (`formal/closures.md` D-clo-9);
+    /// CORRUPTED the captured record on both backends (`formal/closures-history.md` D-clo-9);
     /// this route declines that same shape.
     ///
     /// Every unresolved position answers `false`, which leaves the leak that was already
@@ -194,12 +194,21 @@ impl Scopes<'_> {
                 };
                 let (returned, opt) = ret.peel_optional();
                 self.pending_join_witness.set(u16::MAX);
+                if crate::parser::vectors::is_keyed(returned) {
+                    return self.keyed_value_call_lift(val, data, returned, opt);
+                }
                 return match returned {
                     Type::Reference(d, _) => {
                         Some(Self::reopt(opt, Type::Reference(*d, Deps::none())))
                     }
                     Type::Enum(d, true, _) => {
                         Some(Self::reopt(opt, Type::Enum(*d, true, Deps::none())))
+                    }
+                    // `@FR-O-Opaque`'s vector exception: every function made a value answers a
+                    // vector in the buffer the call hands it, so the answer is the caller's,
+                    // and the lift is the owner the bound spelling `r = f(v)` already has.
+                    Type::Vector(e, _) if !crate::parser::vector_value_body_off() => {
+                        Some(Self::reopt(opt, Type::Vector(e.clone(), Deps::none())))
                     }
                     _ => None,
                 };
@@ -301,22 +310,7 @@ impl Scopes<'_> {
         // A `Join` whose base the bracket can NAME is exactly *"this may be that caller
         // variable"*.  The `Reference` / `Enum` arms may still lift it, because
         // `OpBindOrCopy` settles it per execution; a collection has no such guard, so here
-        // the answer is to decline.
-        //
-        // ⚠ THIS IS A TRADE AND THE COST IS MEASURED: the MINT arm of the same closure goes
-        // back to leaking one store per call (peak 4 -> 403 at N=400), which at scale is a
-        // store-table abort.  Taken deliberately — a leak announces itself and a container
-        // silently emptied does not, which is why `silent-wrong` outranks `sev:`
-        // (`.github/LABELS.md`).  It costs only the JOIN shape: a pure mint classifies
-        // `Owned`, or `Borrowed` of a hidden buffer with no nameable base, and loft#1177's
-        // cells are all pure mints and keep their lift.
-        //
-        // The closure is a WITNESSED lift, and `OpFreeRefIfDistinct` is the right shape for
-        // it — built and measured here.  It fixes `--native` and leaves the interpreter
-        // wrong, because on that side the damage is not the free but the RE-SET: one
-        // iteration is correct, two are not, so the transition-free on `__lift_N`'s
-        // reassignment releases the borrowed store before any scope-exit free runs.  Both
-        // halves are needed, and only the decline is correct on both backends today.
+        // the owner is decided by store identity instead (the `Join` route below).
         //
         // The fn-ref variable's own type is the declared shape; the definition is
         // the authority on what it returns.
@@ -412,6 +406,28 @@ impl Scopes<'_> {
     /// the temp may legitimately hold the null sentinel, and it is the bound
     /// form — not the non-optional one — that proves this type flows correctly
     /// through slot assignment, `get_free_vars`, and both backends' codegen.
+    /// The lift of a KEYED answer of a call through an unresolved function value.  A keyed
+    /// answer has no run-time bind to decide adopt or copy, so the lift's free is guarded by
+    /// witnesses instead, as the keyed `??` lift's is: it declines where the answer is an
+    /// argument's store.  The arguments are every store the answer can share
+    /// (`use_analysis::value_call_signature`: a keyed lambda copies a capture it answers), so
+    /// a complete set makes the free right on both arms — a minted answer is released, an
+    /// argument's is left.  `None` where the set is incomplete: no lift.
+    fn keyed_value_call_lift(
+        &self,
+        val: &Value,
+        data: &Data,
+        returned: &Type,
+        opt: bool,
+    ) -> Option<Type> {
+        let bases = crate::use_analysis::value_call_witnesses(data, self.d_nr, val)?;
+        if let Some((&first, rest)) = bases.split_first() {
+            self.pending_join_witness.set(first);
+            *self.pending_extra_witnesses.borrow_mut() = rest.to_vec();
+        }
+        Some(Self::reopt(opt, returned.with_deps(&Deps::frame(bases))))
+    }
+
     pub(super) fn reopt(was_optional: bool, tp: Type) -> Type {
         if was_optional { Type::optional(tp) } else { tp }
     }
@@ -472,7 +488,7 @@ impl Scopes<'_> {
             return false;
         };
         let subject_is_user_call = match rhs.unspan() {
-            Value::Call(fn_nr, _) => data.def(*fn_nr).is_loft_defined(),
+            Value::Call(fn_nr, _) => data.loft_defined(*fn_nr),
             Value::CallRef(_, _) => true,
             _ => false,
         };
@@ -626,6 +642,16 @@ impl Scopes<'_> {
                 {
                     if !bases.contains(r) {
                         bases.push(*r);
+                    }
+                    continue;
+                }
+                // A keyed answer of an unresolved value call (`f(b) ?? []`, `f` a parameter)
+                // is minted or an argument's: its arguments are its bases.
+                if let Some(wit) = crate::use_analysis::value_call_witnesses(data, self.d_nr, a) {
+                    for w in wit {
+                        if !bases.contains(&w) {
+                            bases.push(w);
+                        }
                     }
                     continue;
                 }
@@ -886,7 +912,7 @@ impl Scopes<'_> {
             && matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(_, rhs))
                 if matches!(rhs.unspan(), Value::Call(f, _)
                     if !data.def(*f).name().starts_with("Op")
-                        && data.def(*f).is_loft_defined()
+                        && data.loft_defined(*f)
                         && data.def(*f).returns_borrowed_view()))
             && !crate::env_once!(std::env::var_os("LOFT_NO_NCR_LIFT").is_some())
         {
@@ -936,12 +962,12 @@ impl Scopes<'_> {
             *self.pending_extra_witnesses.borrow_mut() = bases[1..].to_vec();
             return Some(bl.result.with_deps(&Deps::frame(bases)));
         }
-        // @P297 — a USER struct-returning call (`n_*` with a body) passed
+        // A USER struct-returning call (`n_*` with a body) passed
         // directly as a call argument is wrapped in `Value::Span` by
         // `parse_call` (and re-wrapped by `scan`), so the argument reaching
         // here is `Span(Call(...))`.  Unspan before matching this branch or the
         // lift never fires and the call-result temporary leaks — the same
-        // pitfall `scan_set` was patched for under @P198 (`value.unspan()`).
+        // pitfall `scan_set` reads past with `value.unspan()`.
         if let Value::Call(fn_nr, _) = val.unspan() {
             let def = data.def(*fn_nr);
             // loft#879 — peel `Optional` before asking the shape question; see
@@ -990,7 +1016,7 @@ impl Scopes<'_> {
             // it is.  Unlifted, an inline `idg(q).a = 99` wrote straight through the returned
             // DbRef into the caller's own record, where the concrete twin — lifted through
             // the `__retbuf` exemption below — copies at its `Set` and stays independent
-            // (`(F-Ret)`: *the concrete twin is the oracle for the instance*).
+            // (`@FR-F-Ret`: *the concrete twin is the oracle for the instance*).
             let monomorph_returns_a_borrow =
                 (def.name.starts_with("t_") || def.is_instance()) && def.returns_borrowed_view();
             let lift_owned_return = if def.has_fnref_return_site() {
@@ -1026,7 +1052,7 @@ impl Scopes<'_> {
                                     crate::use_analysis::Own::Join { .. }
                                 ))))
             };
-            if lift_owned_return && def.code != Value::Null {
+            if lift_owned_return && data.loft_defined(*fn_nr) {
                 // The same `returns_borrowed_view()` question its struct-enum sibling below
                 // asks, and for the same reason: an EMPTY return dep (or one naming only a
                 // hidden work-ref) is a store the callee minted and the caller adopts, while
@@ -1147,7 +1173,7 @@ impl Scopes<'_> {
             // return the untyped `reference` rather than a named struct.  The
             // `JsonValue` constructors are struct-ENUMs and keep their own arm above.
             if lift_owned_return
-                && def.code == Value::Null
+                && data.is_native_callee(*fn_nr)
                 && let Type::Reference(d_nr, dep) = returned
                 && dep.is_empty()
                 && data.def_type(*d_nr) == DefType::Struct
@@ -1159,7 +1185,7 @@ impl Scopes<'_> {
                 return Some(Self::reopt(opt, Type::Reference(*d_nr, Deps::none())));
             }
         }
-        // @P393 (t9) — a loft-source fn OR `t_` method returning an OWNED vector
+        // A loft-source fn OR `t_` method returning an OWNED vector
         // BY VALUE (empty dep) is de-NRVO'd when its body builds the result with
         // >=2 distinct element-temps (`01a3f24f` in `ref_return`): the signature
         // is `n_f() -> vector<T>` / `t_..split() -> vector<text>`, with no hidden
@@ -1177,7 +1203,7 @@ impl Scopes<'_> {
         // receiver = arg0).
         if let Value::Call(fn_nr, _) = val.unspan() {
             let def = data.def(*fn_nr);
-            if def.is_loft_defined() {
+            if data.loft_defined(*fn_nr) {
                 // loft#879 — peel `Optional` for the match, restore it on the temp
                 // ([`Self::reopt`]).  The dep guards keep reading the BASE's dep,
                 // which is where a borrowed view records itself.
@@ -1235,7 +1261,7 @@ impl Scopes<'_> {
             // Native struct-enum constructors: no body (code == Null), return type
             // is a struct-enum with empty dep (allocates a new store, doesn't borrow).
             // Accessors carry dep=[0] after parser dep-inference and are skipped here.
-            if def.code == Value::Null
+            if data.is_native_callee(*fn_nr)
                 && let Type::Enum(d_nr, true, dep) = returned
                 && dep.is_empty()
             {

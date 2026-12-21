@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/pure_reuse.rs` `effect_free` transcribed: the functions whose only effect is
+// @PLN91 — `effect_free`: the functions whose only effect is
 // their result, a greatest fixed point over the call graph (`fixpoint::solve`, `Greatest`).  The
 // scope pass's port asks it for `@FR-R-PureReuse`'s sites: a call the rewrite can reuse is of an
 // effect-free function or of a wrapper of one (`site_of`), and only a key called twice in one
@@ -11,15 +11,16 @@ use ir;
 use scope_fn;
 use binds;
 
-// port: pure_reuse.rs fn candidates — a loft function `n_…` with a body.
+// A loft function `n_…` with a body.
 fn candidate(d: ir::Definition) -> boolean {
   d.def_type == 1 && d.name.starts_with("n_") && len(d.code) > 0 && !(d.code[0]! is NdNull)
 }
 
-// port: pure_reuse.rs fn effect_free — per definition, whether it is effect-free.
+// Per definition, whether it is effect-free.
 pub fn effect_free(b: ir::Bundle) -> vector<boolean> {
   free: vector<boolean> = [for d in b.data.definitions { candidate(d) }];
   changed = true;
+  #ends "a fixpoint: each round that goes on turns one more free entry false, and none turns back"
   while changed {
     changed = false;
     for d in b.data.definitions {
@@ -33,11 +34,11 @@ pub fn effect_free(b: ir::Bundle) -> vector<boolean> {
   free
 }
 
-// port: shared_call.rs fn comparison
+// `OpEq…`, `OpNe…`, `OpLt…`, `OpLe…` over a value kind, never `OpNewRecord`.
 pub fn comparison(nm: text) -> boolean {
   for p in ["OpEq", "OpNe", "OpLt", "OpLe"] {
     if nm.starts_with(p) {
-      k = nm[len(p)..];
+      k = nm[size(p)..];
       if k == "Bool" || k == "Content" || k == "Float" || k == "Int" || k == "Ref" || k == "Single" || k == "Text" {
         return true;
       }
@@ -46,7 +47,7 @@ pub fn comparison(nm: text) -> boolean {
   false
 }
 
-// port: pure_reuse.rs fn reads_only
+// Operators that only read their operands and answer a value.
 pub fn reads_only(nm: text) -> boolean {
   for p in ["OpGet", "OpLength", "OpConv", "OpCast", "OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpLt", "OpLe", "OpGt", "OpGe", "OpAnd", "OpOr", "OpXor", "OpNeg", "OpAbs", "OpShl", "OpShr", "OpLogical", "OpMathFunc"] {
     if nm.starts_with(p) {
@@ -56,7 +57,7 @@ pub fn reads_only(nm: text) -> boolean {
   comparison(nm) || nm == "OpNot" || nm == "OpRefIsNull" || nm == "OpRefAlias" || nm == "OpCreateStack" || nm == "OpGetVectorNullable" || nm == "t_6vector_len" || nm == "t_4text_len" || nm == "n_text_from_bytes" || nm == "n_text_from_byte_range"
 }
 
-// port: pure_reuse.rs fn write_target / text_write_target / own_writes — the argument
+// The argument
 // positions an operator writes, -1 for none; `own_writes` answers two.
 fn write_target(nm: text) -> integer {
   if nm == "OpCopyRecord" {
@@ -77,7 +78,7 @@ pub fn text_write_target(nm: text) -> integer {
   write_target(nm)
 }
 
-// port: pure_reuse.rs fn root — -1 for none.
+// The variable a value is rooted at, through `OpGet…` chains and block tails; -1 for none.
 pub fn root(b: ir::Bundle, v: ir::Node) -> integer {
   match scope_fn::unspan(v) {
     NdVar { n } => n,
@@ -93,7 +94,7 @@ pub fn root(b: ir::Bundle, v: ir::Node) -> integer {
   }
 }
 
-// port: pure_reuse.rs fn params — the parameters, its own return buffer excluded.
+// The parameters, its own return buffer excluded.
 fn params(d: ir::Definition) -> vector<integer> {
   rb = binds::hidden_return_buffer_attr(d) ?? -1;
   out: vector<integer> = [];
@@ -120,7 +121,7 @@ fn writes_param(b: ir::Bundle, args: vector<ir::Node>, t: integer, ps: vector<in
   r < 0 || scope_fn::has(ps, r)
 }
 
-// port: pure_reuse.rs fn body_ok
+// Is every operation of `d`'s body one whose only effect is on stores it made itself?
 fn body_ok(b: ir::Bundle, d: ir::Definition, free: vector<boolean>) -> boolean {
   ps = params(d);
   !body_bad(b, d.code[0] ?? ir::NdNull, free, ps)
@@ -217,13 +218,13 @@ fn leads_with_call_bind(code: ir::Node) -> boolean {
   }
 }
 
-// port: shared_call.rs fn vector_buffer — the hidden return buffer is a vector.
+// Is `d`'s hidden return buffer a vector?
 fn vector_buffer(b: ir::Bundle, d: ir::Definition) -> boolean {
   k = binds::hidden_return_buffer_attr(d);
   k != null && scope_fn::base(d.attributes[k!]!.typedef[0] ?? ir::TyVoid) is TyVector
 }
 
-// port: pure_reuse.rs fn significant — the body's statements that are no line marker and no
+// The body's statements that are no line marker and no
 // null init.
 fn significant(code: ir::Node) -> integer {
   match scope_fn::unspan(code) {

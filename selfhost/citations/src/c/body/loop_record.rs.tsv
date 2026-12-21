@@ -1,0 +1,4 @@
+uncarried	0
+port	lib/loft_cgen/src/cgen_fnref.loft
+registered	@FR-R-LoopRecord	Decided and applied in the IR, before the C writer sees the body; the port keeps it in its IR pass.	selfhost/src/ir_loop_record.loft
+registered	@FR-R-Apart	a record a function-value call fills is never held apart: the apart analysis declines an owner at any bind but its null init	lib/loft_opt/src/opt_apart_records.loft

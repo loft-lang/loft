@@ -46,13 +46,14 @@
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">replace_all_plain</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   old = v[<span class="nm">0</span>] ?? <span class="nm">0</span>;
-  v = [<span class="nm">7</span>, <span class="nm">7</span>];
-  old + (v[<span class="nm">0</span>] ?? <span class="nm">0</span>)
+  next = [<span class="nm">7</span>, <span class="nm">7</span>];
+  old + (next[<span class="nm">0</span>] ?? <span class="nm">0</span>)
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">replace_all</span>(v: &amp;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) {
   v = [<span class="nm">7</span>, <span class="nm">7</span>];
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <p>Create a vector with a literal and loop over it with <code>for</code>. Two special loop annotations help when you need to know where you are: <code>v#first</code>  is true only on the very first iteration — useful for skipping separators. <code>v#index</code>  holds the zero-based position of the current element.</p>
 <pre><code>  x =[<span class="nm">1</span>, <span class="nm">3</span>, <span class="nm">6</span>, <span class="nm">9</span>];
   b = <span class="st">""</span>;
@@ -119,7 +120,7 @@
   <span class="fn-call">append_one_v</span>(grown, <span class="nm">4</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(grown) == <span class="nm">4</span>, <span class="st">"…and so does an append, with no '&amp;' needed"</span>);
   kept: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">replace_all_plain</span>(kept) == <span class="nm">8</span>, <span class="st">"callee sees old[0]=1 then rebound [7, 7]"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">replace_all_plain</span>(kept) == <span class="nm">8</span>, <span class="st">"callee sees old[0]=1, then its own [7, 7]"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span> <span class="kw">and</span> kept[<span class="nm">0</span>] == <span class="nm">1</span>, <span class="st">"replacing the whole value stays inside the function"</span>);
   swapped: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="fn-call">replace_all</span>(swapped);
@@ -206,14 +207,15 @@ fn append_one_v(v: vector&lt;integer&gt;, x: integer) {
 
 fn replace_all_plain(v: vector&lt;integer&gt;) -&gt; integer {
   old = v[0] ?? 0;
-  v = [7, 7];
-  old + (v[0] ?? 0)
+  next = [7, 7];
+  old + (next[0] ?? 0)
 }
 
 fn replace_all(v: &amp;vector&lt;integer&gt;) {
   v = [7, 7];
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // Create a vector with a literal and loop over it with 'for'.
   // Two special loop annotations help when you need to know where you are:
@@ -325,7 +327,7 @@ fn main() {
   append_one_v(grown, 4);
   assert(len(grown) == 4, "…and so does an append, with no '&amp;' needed");
   kept: vector&lt;integer&gt; = [1, 2, 3];
-  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1 then rebound [7, 7]");
+  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1, then its own [7, 7]");
   assert(len(kept) == 3 and kept[0] == 1, "replacing the whole value stays inside the function");
   swapped: vector&lt;integer&gt; = [1, 2, 3];
   replace_all(swapped);

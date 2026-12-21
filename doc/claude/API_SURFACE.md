@@ -37,6 +37,7 @@ applied at the **named-API** level: F guards the *syntax*, this guards the
 | **S5** | **Names express intent, consistently; no implementation leak** | One spelling per concept (`_to_text` everywhere, never sometimes `_to_string`); the name predicts the behaviour (not C's `strcmp()==0`-means-equal). And an **implementation constraint must never name the API** — C's `creat` lost its `e` to a 6-char linker limit, permanently. |
 | **S6** | **No brittle setup, no hidden state** | A required `init()` before `use()`, a global one call sets and another reads, a constructor that returns a half-built-but-usable object — the user must reconstruct an unseen setup contract, and getting it wrong fails *silently*. |
 | **S7** | **Docs don't go stale** | A doc that's present and clean but describes behaviour the code no longer has is *silent-wrong* — the worst kind. Bind docs to code: examples run, referenced symbols resolve, rot-prone language is flagged. Spans the `.loft` API doc comments AND the HTML guide/comparison corpus. |
+| **S8** | **Extensible without editing the library** | A library that fixes its set of kinds, or that cannot take back what it made, sends its user to a copy or a fork: a game adds its own easing curve, its own detail on a building, a bigger building made of two, by changing code that is not its own. The library is extended through the form its own members use. |
 
 **S6 is the project's brittleness doctrine, with the user as the second deriver.**
 [GOALS_METHOD.md § "Don't tolerate re-derivation patterns"](GOALS_METHOD.md#dont-tolerate-re-derivation-patterns--engineer-the-class-away) defines brittleness
@@ -171,9 +172,120 @@ blocking anyone's release.
 
 ---
 
+## Open work
+
+**Hard to misuse, kind to errors.**  The bar is stated above — S1's safe default, S4 and S6 are
+its first half, and [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s "errors bound the language"
+is its second.  Two instruments measure it, and the standard library is a target like any
+library:
+
+```bash
+scripts/api_lint.py -c <target>          # S4 swap, S4f flag, and two counts that never gate
+scripts/api_lint.py --check <target>     # fails on a signature its baseline does not hold
+scripts/misuse_census.py --native --list # the stdlib's misuse cells, each with its rung
+scripts/misuse_census.py <cells.loft> --lib <library>/src --surface <library>/src
+```
+
+- **The signature census** is `api_lint.py`'s `S4` (two adjacent parameters of one primitive
+  type after the receiver) and `S4f` (a `boolean` parameter after the first).  It names a
+  signature a caller can get wrong without a word from the compiler, not a defect: a target
+  accepts today's count with `--baseline`, and `--check` then fails on a new one.  A receiver
+  and the parameter after it of one type, and a nullable result, are printed and never gate:
+  `line.search(pattern)` reads in order, and a nullable result is the language's own failure
+  value.  A `boolean` result is not counted: it flags every predicate.
+- **The misuse census** runs a target's cells — `<name>.loft`, a program that calls the
+  library wrongly on purpose and prints `cell|answer`, beside `<name>.tsv`, one row per cell
+  with the function, the rung, the answer and the text that must be reported — on the
+  interpreter and the C backend.  It fails when a cell's answer or report left its row, and
+  `--surface` lists the functions `S4` names that have no cell.  The stdlib's cells are
+  `tools/misuse/stdlib.loft`.  A cell is a call the compiler accepts, and its row records what
+  the library answers, not what it should.  A `ctl_` cell, rung `ok`, is a right call beside
+  the wrong ones: it shows the failure answer is not the only one the program gives.
+
+What is still owed:
+
+| Item | What | Done when |
+|---|---|---|
+| **The libraries' baselines** (S4) | The stdlib's count is in `.api_lint_baseline`.  A library that has none reads every `S4` signature as active, in `api_lint.py --check` and in `doc_review.py`'s `auto` column. | each published library has fixed or accepted its count in its own baseline |
+| **The stdlib's cells** (S4, S6, errors) | `scripts/misuse_census.py --list` names the flagged functions with no cell and the cells on rung 5.  `assert`, `panic` and the `log_*` family need none: the two parameters `S4` names there, `file` and `line`, are filled by the compiler.  `store_lazy_range` and `store_load_url` need a source the cells program does not have: a database, a server.  The cells cover numbers, text, vectors, files, JSON and stores read from a file; the rest of the surface has none. | every other flagged `pub fn` has a cell; no cell is on rung 5; a cell on rung 4 names why its failure value cannot be a real answer |
+| **The libraries' cells** | Each library carries its own cells file: two arguments swapped wherever their types allow it, a value outside the documented domain, an absent value, a call out of its order.  The cells of the core, game, world and graphics libraries (`loft-libs-core`, `loft-libs-game`, `loft-libs-world`, `loft-libs-graphics`) are `tools/misuse/<library>_cells.loft`, run with `--lib <library>/src --surface <library>/src` and one more `--lib` for each library it uses, until their library carries them; a cells program is not named as its library is, or `use` finds the program.  A library that plays or shows is called with no device: audio mixes into `render`, screen opens offscreen, input is fed a state, and `gpu` and everything drawn through it run on `gpu_record`.  A call that ends the process has no cell, since a cell must answer: it is cured first.  Without cells: `gpu_gl`, `gpu_metal`, `gpu_vulkan` and `gpu_host`, which need a device. | the same three conditions, per library, run by its testbed |
+| **The positional-call lint** | An advice-tier diagnostic for a call that passes two adjacent arguments of one type by position to a function of another package, cured by naming them: named arguments work at every call site.  A diagnostic code is a frozen surface, so this is the owner's call.  A failure answer a statement drops is warned (`dropped-result`, [@PLN244](plans/244-steady-state-allocation-reuse/coding-standard-build.md)). | decided; if built, its code is in [DIAGNOSTICS.md](DIAGNOSTICS.md) |
+| **The checklist rows** | [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s row for swap footguns is `[auto]`.  Its `[review]` row for brittle setup and its Goal F row for errors name the misuse census once a library carries cells. | the two rows cite the census |
+
+**Calls that end the process.**  A wrong call that takes the program down is below every
+rung, and it has no cell, since a cell must answer.  Each of these is cured in its library,
+and the cure brings the call's cell with it.  None is filed as an issue: a repro is run on a
+build of `main` before it is.  The repro of each is in
+[API_SURFACE-history.md](API_SURFACE-history.md), under the world and the graphics
+libraries.
+
+| Call | The wrong call | What happens, on both backends | Why |
+|---|---|---|---|
+| `tiles::pixels(surface, width, height)` | a `width * height` below the surface's own | a write past the vector: a segmentation fault on a large surface, and on a small one a short answer with the memory behind it overwritten | the result is sized from the caller's numbers and `tl_pixels` (`c/tiles.c`) copies the surface's |
+| `gpu::open(table, …)` | an integer that is no backend table, as when the width comes first | a segmentation fault | `gp_of` (`gpu/c/gpu.c`) casts the integer to a table pointer and reads its version.  `open_fullscreen` and `graphics::open_window_on` take the same argument and are not run |
+| `text2d::write_text(cv, s, x, y, colour, scale)` | colour and scale the wrong way round | does not return; run on the interpreter under a time bound | a `u32` colour is taken where an `integer` scale is asked, and a scale has no upper bound.  `blit_glyph` has the same two parameters and is not run |
+| `tile_world::shortest_path(…, limit)` | a `limit` of 20000 | `Vector capacity overflow`, an abort | the search grid is a square of `2 * limit + 1` a side, whatever the world holds |
+| `hex_walk::walk_floors(q, from, cell)` | a `cell` of 0.0001 | `Vector capacity overflow`, an abort | the grid is the faces' extent over `cell`, with no bound |
+| `stage`'s `view`, `layer`, `layer_ref` | an index that names none | stops with `self.st_views[idx] is null` at a line of the library | a stop is rung 2 only when its message names the cure, and this one names a field |
+
+Done for a row when the call lands on rung 1, 2 or 3 on both backends, its cell is in the
+library's cells file, and the calls named as not run have a cell too.
+
+One more is the standard library's and is no crash: a binary read past the end of a file,
+in a function that reads records in a loop into a vector, answers null on the interpreter
+and the bytes of the read before it on the C backend.  The program is in the history doc
+under the world libraries.  Done when the two backends answer the same, a cell in
+`tools/misuse/stdlib.loft` holds the answer, and a loader's `idx < len(cells)` keeps an
+absent index out.
+
+**The rungs a misuse lands on**, best first:
+
+1. refused when the program is compiled;
+2. stops with a message that names the cure;
+3. answers a failure value and reports it where the user reads it;
+4. answers a failure value and reports nothing (a caller that drops it is warned,
+   `dropped-result`; one that reads it and tests nothing is not);
+5. answers wrong, and nothing says so.
+
+A failure value on rung 3 or 4 must not be a value the function also answers when it succeeds:
+an empty text that means both "forged" and "an authentic empty message" is rung 5 for its
+caller.
+A check that answers its refusing value — a verifier's `false` — is rung 4: nothing
+verifies, and the caller's safe path is taken.
+
+**What cures a flagged signature**, cheapest first: the two parameters in one record that
+travels together (a range, a point, a key with its nonce); an enum where a flag or a text
+selects a mode; an order in which the types alternate; and, where the signature stays, the
+library's own examples calling it with named arguments.
+
+**Extensible (S8).**  The bar has three parts, each built somewhere in the hex libraries:
+
+1. **Open kinds** — a consumer adds a member in the form the library's own members use.
+   `hex_draw`'s `DetailKind` is a name, a reach and two routines; its door, window, gable and
+   chimney are built through that struct, and so is a game's lamp.
+2. **Closed under combination** — what the library makes, it takes back: two buildings merged
+   are a building.  The combination states its law, as `hex_place` does:
+   `combine_cut(a, b) == combine_cut(b, a)`, and the edge two parts share is nobody's wall.
+3. **Nesting** — a combined thing is placed inside a bigger one, and is a member there like any
+   other.
+
+A set closed by its nature stays closed: `In`, `Out`, `InOut`; a key code.  So a count of
+closed sets names candidates, as `S4` does, and a reader decides each.
+
+| Item | What | Done when |
+|---|---|---|
+| **The extension census** | `api_lint.py` counts, for a target, its closed sets — a `pub enum`, a family of three or more numbered `pub const`s under one prefix — and its seams: a function-typed field of a `pub struct`, a function-typed parameter of a `pub fn`, an interface.  Printed, never gating. | each closed set of each library and of the stdlib is read once and is either marked closed by its nature, with the reason, or has a seam |
+| **The extension cells** | A library with kinds, a combination or a placing carries a test written as its consumer writes: the `pub` surface only.  It adds a kind of its own beside the library's, combines two results and hands the result back, places one inside another, and asserts the law the library states for each.  `hex_draw`'s `tests/04-details.loft` is the first, for part 1. | every seam the census counts has a cell; parts 2 and 3 have one in the hex libraries |
+| **The same-seam rule** | A library's own members go through the seam its consumer uses.  A private path for the built-in ones leaves the public one untested. | a `[review]` row in [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md) |
+| **The checklist row** | [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md)'s API-surface block has no S8 row. | the row cites the census and the cells |
+
+---
+
 ## See also
 - [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md) — the full correct-library bar; its API-quality items are this audit applied to a library.
 - [GOALS.md](GOALS.md) — Goal F (friction-free) + Goal B (legibility), which this serves at the named-API level.
 - [DOC_QUALITY.md](DOC_QUALITY.md) — the standard a doc comment must meet (S3): present-tense why-to-use, plain language.
 - [CODE.md](CODE.md) — the naming conventions S5 enforces (`n_`/`t_<LEN><Type>_`).
 - [DOC.md](DOC.md) — `gendoc`, whose API walk the enumerator reuses.
+- [API_SURFACE-history.md](API_SURFACE-history.md) — the measurements behind the open work.
+- [COMMANDS.md](COMMANDS.md) — `api_lint.py` and `misuse_census.py` beside the other censuses.

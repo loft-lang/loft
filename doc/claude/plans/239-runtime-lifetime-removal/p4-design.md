@@ -208,6 +208,17 @@ candidate's walk lowered every `Set(dst, call)` again (`call_bind_owns_store` �
 node now: 5.4 s, the same 2867 programs byte-identical; `close_program` 390 s → 31 s, its
 largest part `value_record` (12 s).  `LOFT_TIMING` splits `loop_record` by step.
 
+*Record (2026-12-12) — the element guard, tried and backed out.*  `vectors.rs` `new_record`
+(M2-D) builds a call's answer in the element it creates (`@FR-R-ElemFirst`), then `if
+OpDistinctStore(r, e) OpCopyRecord(r, e, …)`: 209 corpus sites, 116 in bench 20's setup, all
+answering "same" at run time.  Decided in `opt::buffer_guards` by `answers_live_buffer`
+(−207), it failed 10 suite cells on C only: the C writer's value-record plan, computed after
+this pass and only there, makes the callee return a tuple and lands its fields through this
+copy (`vr_copy`), so without it the element keeps its default (I-Comp 2678 `record: [0]`, under
+`--tests`; the same tests called from `main` pass).  The guard hands the answer from the buffer
+convention to the value convention, so it stays until the IR owns the value-record plan for
+element sites.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
@@ -852,6 +863,10 @@ The sub-steps, each gated alone:
   position (`lib/loft_vm/src/native_names.loft`); nothing calls them.  `(H-Free)`'s prose states
   the discipline the compiler enforces; the marker's text is in `formal/heap-history.md`.
 - **S6f — the rule.**  `(F-ParamHeap)` gains (L)'s sentence; the q5 cells become suite cells.
+  Built with S6e (#2865): the sentence stands in `formal/calls.md`, and the cells are
+  `F-ParamHeap/a-whole-write-through-a-ref-parameter-is-seen-by-a-sibling-given-the-same-place`
+  (the record and vector cells), `B-Ref-Reshape/an-element-of-a-ref-record-handed-beside-it-…`
+  (q3c) and the `F-ParamText` cells (q14, q16).
 
 Found on the way: loft#2839 — a plain parameter handed to `&` and on to a function value that
 writes it whole changed the caller's record (@C188 read the hand-on as no write); refused now,
@@ -940,6 +955,7 @@ any definition taken as a value).  A call through a value then adopts its buffer
 closure that returns its own captured state (`return_borrows_closure`, `free_vars.rs:71`).
 Compare: the gate; the loft#1186 and @PLN150 cells.  Red: a store a call through a value
 returned owned by nobody, or freed by two frames.
+The design, measured: [p4-s7-fn-values.md](p4-s7-fn-values.md).
 
 **S8 — the reuse caches, one per sub-step (S each), under D4's gate
 ([d4-reuse-caches.md](d4-reuse-caches.md)).** (a) fn-ref buffer park (`c/body.rs:5757`/`:5774`)

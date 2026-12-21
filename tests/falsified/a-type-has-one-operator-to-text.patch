@@ -1,0 +1,13 @@
+diff --git a/src/parser/definitions.rs b/src/parser/definitions.rs
+index 47ae487986..5027316cf9 100644
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -3029,7 +3029,7 @@ impl Parser {
+                 &crate::data::Data::op_key("to_text"),
+                 1,
+             ));
+-            if first != u32::MAX && first != self.context && self.data.def(first).operator_form() {
++            if false && first != u32::MAX && first != self.context && self.data.def(first).operator_form() {
+                 diagnostic!(
+                     self.lexer,
+                     Level::Error,

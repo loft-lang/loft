@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the keyed writes `src/c/body/keyed.rs` rewrites: `@FR-R-InPlaceLiteral`'s
+// @PLN91 strand 12 — the keyed writes the C rewrites: `@FR-R-InPlaceLiteral`'s
 // keyed clause (`keyed_in_place`, `stage_literal_writes`).
 
 use ir;

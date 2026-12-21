@@ -90,8 +90,8 @@ refusal later, which breaks nothing.
 ordinary call's parameter already means: the parameter is bound to a VALUE, not to the caller's
 variable. Changing that value (`w += [2]`, `lg.n = 50`) is seen, because both sides hold it;
 pointing the caller's variable at a different value (`lg = Log { n: 50 }`) is not, because the
-frame never named the variable. That is the mirror of `(F-ParamRebind)`, which says the same of
-the callee rebinding its own parameter. The alternative — the frame
+frame never named the variable. That is the binding every parameter has (binding.md
+`(B-Bound)`): a name shared with the place it was handed, never with the caller's variable. The alternative — the frame
 tracking the caller's variable — would make a parameter an alias of a variable, which loft does
 nowhere else. And because the frame still reads the old value, the rebind must not free it: the
 release waits for the frame.
@@ -213,6 +213,15 @@ computed lazily, on demand, rather than read from a store.
                  lambdas over one local hold two copies.  A capture whose type owns a droppable
                  is refused (H-Copy-Refuse); a `&` capture keeps aliasing (B-Ref-Alias).  An
                  implementation may share the store where no difference is observable.
+               - `yield` of an EXISTING fn value that holds a closure — a local bound to a
+                 lambda, to a call's closure or to another such local (closures.md L-Escape's
+                 capturing fn local), or a fn member of a local tuple — is REFUSED, and so is a
+                 yielded lambda that captures one: its record is the generator's, and no copy
+                 of a closure record is made, so the consumer and the generator would both
+                 release it.  A capturing closure passed to a generator that yields that
+                 parameter is refused at the argument, as L-Escape refuses one a callee keeps.
+                 The cure is the lambda written at the yield, or the call that makes it.  A fn
+                 value with no closure (a named function) is a value and is yielded as one.
 ```
 
 **In words.** A generator hands out values, not windows into its own state. What `next` answers
@@ -307,7 +316,12 @@ The closed entries are in the companion [coroutines-history.md](coroutines-histo
   record returned past its generator, a drained and a broken `for`, a `match`, `yield from`, a
   loop-body yield, copies of a local, a member, a parameter, a text-holding record and a
   vector, and a tuple copied, drained and kept — values, drop traces and a clean store census
-  on both backends.
+  on both backends.  The refused fn values — a local bound to a lambda (vector, text, record
+  and scalar captures, once and in a loop, yielded twice, through a second local) or to a
+  call's closure, a tuple member, a yielded lambda capturing one, and a closure handed to a
+  generator that yields it — are
+  `G-Own/2909-a-fn-value-holding-a-kept-closure-is-not-yielded.loft`; a named function
+  yielded through a local passes there.
 - **Holding (`G-Hold`)** — `loft-suite/rules/coroutines/G-Hold/a-generator-held-in-a-field-or-an-element-is-released-once-by-its-holder.loft`:
   a vector, a struct field, a nested record, a vector field and a tuple member holding a
   generator; the round-robin scheduler; a field, an element and a local given a new generator;

@@ -55,6 +55,23 @@ and `Store::raw_bytes` refuses any other.  The allocator never reads a claimed b
 payload: a delete asks the claims whether a claimed block ends at its left edge before it
 reads a free footer there (`formal/allocator.md` `(H-FreeFooter)`).
 
+**A record is sized to its type.**  A record's payload starts after its 8-byte header, so a
+value of `size` bytes needs `1 + size.div_ceil(8)` words; `text_target` (the store a
+`T.parse` fills) claims that, with a floor of 8 words for a small struct's slack.  A fixed
+size smaller than the type puts the tail fields on the NEXT block's header, and a later
+`claim` then walks the free list into a zero-sized block and never returns.
+
+**A position-forced claim, for the store journal.**  `Store::claim` is best-fit: the
+allocator picks the position.  `Store::claim_at` claims an exact size at an exact position
+instead, carving it out of the free block that covers it (`[base, pos)` free,
+`[pos, pos + size)` claimed, `[pos + size, bend)` free; a remainder below `MIN_FREE_TREE`
+keeps a valid free header but is left untracked, as `claim_block` does).  The debugger's
+store journal (`database/journal.rs`) replays a recorded `Insert` and reverts a recorded
+`Free` with it, so forward and reverse replay are exact: positions are forced, never
+re-derived.  The range must lie wholly in free space.  Like `claim`, `delete` and `resize`,
+it moves the store's generation (the counter `LOFT_UAF_GEN` and a resuming generator compare;
+[DEBUG_STORES.md](DEBUG_STORES.md)).
+
 ### Working-set store loader + layout sidecar (`.dschema`) — @PLN97 arc G
 
 `store_persist_copy(collection, path)` writes a keyed collection's image and a
@@ -320,6 +337,18 @@ empty record on `--native`: the materialise arm allocated first and asked the
 narrow question second, so `??` saw a present value and answered with the fresh
 record's uninitialised bytes. **Use `rec == 0` for "is this readable"; reserve
 `is_null()` for "is this the absent-value sentinel" specifically.**
+
+**A record minted over the sentinel is fresh.**  `OpDatabase` (`State::alloc_record_prefill`)
+accepts a variable holding `DbRef::NULL` — the reset a caller-side `OpInitRefSentinel`
+leaves — and mints into a new store; it never indexes `allocations[u16::MAX]`.
+
+#### A scalar's null sentinel has one table
+
+The null of each scalar type is the value its `OpConv*FromNull` operator answers (`fill.rs`);
+`data::to_null` names those operators and `set_default_value_nullable` writes their values.
+Every reader that asks "is this scalar absent" reads that table and never re-derives it: a
+reader that guesses one wrong reports a real value as null (`render_frame_local` is one such
+reader, [DEBUG_FRAME.md](DEBUG_FRAME.md)).
 
 #### A null in flight is not a null in a slot
 

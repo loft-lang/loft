@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe (design.md finding 14, defects.md).  A vector field default that calls a function declared BELOW the struct.
+// Today, --interpret and --native: refused, `Tuple types require at least 2 elements`.
+// Expected: `f|1|3|9`.  A scalar default (`y: integer = base() + 1`) runs in this order.
+struct Ca { x: integer, ids: vector<integer> = mk() }
+fn mk() -> vector<integer> { [7, 8, 9] }
+fn main() {
+  c = Ca { x: 1 };
+  println("f|{c.x}|{len(c.ids)}|{c.ids[2]}");
+}

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// PAR: a slice match in a worker over a vector context argument.  12+13+14.
+fn head(a: integer, v: vector<integer>) -> integer { match v { [] => a, [x, ..rest] => a + x + len(rest) } }
+fn main() { v = [10, 20]; t = 0; for a in [1, 2, 3] par(b = head(a, v), 2) { t += b; } println("{t}"); }
+// EXPECT: 39

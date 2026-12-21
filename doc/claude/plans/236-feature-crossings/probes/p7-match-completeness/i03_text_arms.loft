@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// A match on text literals with a catch-all.
+fn kind(t: text) -> text { match t { "a" => "first", "b" => "second", _ => "other" } }
+fn main() { println(kind("c")); }
+// EXPECT: other

@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// a FIELD `s.f` is no variable: the test proves nothing (N-Guard).
+// EXPECT: 6
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+struct H { f: integer? }
+fn main() { s = H { f: get(true) }; if s.f == null { return; } println("{f(s.f)}"); }

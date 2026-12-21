@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe declared_null (`@FR-L-Null`, `@FR-Disp-Applicable`): `mk` is declared `-> S?` and
+// its body never answers null.  Prints `d|5`, with the warning that an `S?` is stored into the
+// parameter `s: S` and that "`mk` may answer null".  Typing reads the declared type: what the
+// body does reaches no type, no chosen target and no diagnostic of the caller.
+struct S { v: integer }
+
+fn mk() -> S? { S{v: 5} }
+
+fn want(s: S) -> integer { s.v }
+
+fn main() {
+  println("d|{want(mk())}");
+}

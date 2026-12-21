@@ -1,0 +1,26 @@
+diff --git a/src/c/loft_rt.h b/src/c/loft_rt.h
+index 5c123998d3..4069497a56 100644
+--- a/src/c/loft_rt.h
++++ b/src/c/loft_rt.h
+@@ -219,7 +219,7 @@ static void loft_format_block(loft_cx *cx, loft_text *s, loft_str val, size_t wi
+ static void loft_format_text(loft_cx *cx, loft_text *s, loft_str val, int64_t width, int dir, uint8_t token) {
+     if (loft_str_is_null(cx, val)) val = loft_lit(cx, "null", 4);
+     if (dir == 2) dir = -1;
+-    if (width > 0 && val.len > 0 && memchr(val.p, '\n', val.len)) { loft_format_block(cx, s, val, (size_t) width, dir, token); return; }
++    if (0 && width > 0 && val.len > 0 && memchr(val.p, '\n', val.len)) { loft_format_block(cx, s, val, (size_t) width, dir, token); return; }
+     size_t tokens = width > 0 ? (size_t) width : 0;
+     size_t chars = loft_chars(cx, val);
+     tokens = chars >= tokens ? 0 : tokens - chars;
+diff --git a/src/ops.rs b/src/ops.rs
+index 2b94ddf554..a7fd4a86e0 100644
+--- a/src/ops.rs
++++ b/src/ops.rs
+@@ -216,7 +216,7 @@ pub fn format_text(s: &mut String, val: &str, width: i64, dir: i8, token: u8) {
+     // emitted themselves, and a spec with no width at all starts that subtraction from 0.
+     // `as usize` turned those into ~1.8e19 pad characters, which is an unbounded
+     // allocation rather than a wrong string — `println("{-1:0}")` was OOM-killed.
+-    if val.contains('\n') && width > 0 {
++    if false && val.contains('\n') && width > 0 {
+         format_block(s, val, width as usize, dir, token);
+         return;
+     }

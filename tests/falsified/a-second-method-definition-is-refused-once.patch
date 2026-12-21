@@ -1,0 +1,13 @@
+diff --git a/src/data.rs b/src/data.rs
+index e975b9d2ba..57fe46a3ee 100644
+--- a/src/data.rs
++++ b/src/data.rs
+@@ -11987,7 +11987,7 @@ impl Data {
+                     self.definitions[type_nr as usize].attributes[attr_idx].typedef =
+                         Type::Routine(d_nr);
+                 }
+-            } else if existing && (new_is_optional || reported_duplicate) {
++            } else if existing && (new_is_optional || reported_duplicate && false) {
+                 // The same nullability twice, already reported above; nothing to add.
+             } else if existing && overload_label.is_some() {
+                 // An overload of the slot's method (`Disp-Key`): the slot keeps the incumbent

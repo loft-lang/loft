@@ -20,11 +20,14 @@ operator next(self: Countdown) -> integer? {
 
 fn main() {
     c = Countdown { n: 3 };
-    for x in c {
+    d = c;            // `for` steps the value it walks: walk a copy to keep `c`
+    #ends "next() answers null once n reaches 0"
+    for x in d {
         println("{x}");   // 3, then 2, then 1
     }
-    println("c.n is still {c.n}");   // c.n is still 3 — the loop walked a copy
+    println("c.n is still {c.n}");   // c.n is still 3 — the loop stepped the copy
     x = c.take();
+    #ends "take() answers null once n reaches 0"
     while x != null {
         x = c.take();     // consumes `c` itself
     }

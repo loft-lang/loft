@@ -1,0 +1,8 @@
+// @PLN236 P6-E3 — a premise of the (C-Det) question (p6-extra-crossings.md § P6-E3).
+fn add(a: integer, k: integer) -> integer { a + k }
+fn main() {
+  calls = 0;
+  tick = fn() -> integer { calls += 1; 100 };
+  for a in [1, 2, 3] par(b = add(a, tick()), 1) { println("{b}"); }
+  println("context evaluated {calls} time(s)");
+}

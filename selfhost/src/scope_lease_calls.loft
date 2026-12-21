@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `@FR-H-Copy-Lease` (`src/use_analysis.rs::lease_calls` and the `written_verdict` half
-// of `src/lease.rs` it reads): every copy of a type whose droppables declare `OpCopy` (or a type
+// @PLN91 — `@FR-H-Copy-Lease` (`lease_calls` and the `written_verdict` half
+// of the lease rules it reads): every copy of a type whose droppables declare `OpCopy` (or a type
 // with `OpCopy` and no droppable, loft#2442) runs its copy cascade on the new structure.
 
 use ir;
@@ -59,7 +59,8 @@ struct Census {
   sites_call: vector<ir::Node>
 }
 
-// port: use_analysis.rs fn lease_calls
+// Run the copy cascade on the new structure every copy of a leasing type makes, as the statement
+// right after the copy, in the IR so both backends run it (`@FR-H-Copy-Lease`).
 pub fn lease_calls(b: ir::Bundle, from: integer, settled: vector<boolean>) {
   has_any = false;
   for d in b.data.definitions {
@@ -100,12 +101,14 @@ pub fn lease_calls(b: ir::Bundle, from: integer, settled: vector<boolean>) {
   }
 }
 
-// port: lease.rs fn copy_observed
+// Does a copy of a value of type `t` owe the program anything: a droppable it owns, or a type
+// declaring `OpCopy` inside it (`@FR-H-Copy-Lease`, loft#2442)?
 fn copy_observed(b: ir::Bundle, t: ir::TypeT) -> boolean {
   opt_vr_leaves::owns_droppable(b, t) || opt_lease::copy_reach(b, t).leases
 }
 
-// port: lease.rs fn copy_cascade_nr
+// The function a copy site calls on the new structure: the type's copy cascade when its members
+// lease, else its own `OpCopy`, else none.
 fn copy_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
   if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
     return opt_names::NONE;
@@ -122,7 +125,8 @@ fn copy_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
   opt_lease::copy_hook_nr(b, type_def)
 }
 
-// port: lease.rs fn copy_tail_nr + data.rs fn collection_def_nr
+// The copy cascade's tail walk for a vector of `elem`.  It is looked up
+// in the vector type's own source, where the cascade is declared (loft#2436).
 fn collection_copy_tail_nr(b: ir::Bundle, elem: ir::TypeT) -> integer {
   want = scope_fn::without_deps(elem);
   for d in b.data.definitions {
@@ -138,7 +142,7 @@ fn collection_copy_tail_nr(b: ir::Bundle, elem: ir::TypeT) -> integer {
   opt_names::NONE
 }
 
-// port: lease.rs impl Frame::new
+// The frame facts the lease pass reads for one function body.
 fn new_frame(b: ir::Bundle, def: ir::Definition, code: ir::Node, create_stack: integer) -> Frame {
   f = def.variables;
   buffers: vector<integer> = [];
@@ -259,11 +263,13 @@ fn assigned(fr: Frame, var: integer) -> vector<Leaf> {
   out
 }
 
-// port: lease.rs fn resolve_view
+// The variable a compiler-generated view temp stands for, and whether the view goes through a
+// member of it; a variable the author wrote is its own answer.
 fn resolve_view(fr: Frame, var: integer) -> ViewRes {
   current = var;
   through_member = false;
   seen: vector<integer> = [];
+  #ends "seen gains current each round and the loop stops at a variable already seen; f has finitely many variables"
   while scope_fn::is_compiler_generated(fr.f, current) && !scope_fn::is_argument(fr.f, current) && !scope_fn::has(seen, current) {
     seen += [current];
     values = assigned(fr, current);
@@ -290,7 +296,8 @@ fn resolve_view(fr: Frame, var: integer) -> ViewRes {
   ViewRes { root: current, through_member: through_member }
 }
 
-// port: lease.rs fn stashes_member_of
+// Is `var` a compiler temp given nothing but members of the tuple `whole`, the stash a nullable
+// tuple member is copied through?
 fn stashes_member_of(fr: Frame, var: integer, whole: integer) -> boolean {
   if !scope_fn::is_compiler_generated(fr.f, var) || scope_fn::is_argument(fr.f, var) {
     return false;
@@ -321,11 +328,18 @@ fn member_container(fr: Frame, var: integer) -> integer {
     if l.kind == 1 && l.v != var && !scope_fn::fn_label(fr.f, l.v).starts_with("__vdb") {
       return l.v;
     }
+    if l.kind == 0 && scope_fn::is_compiler_generated(fr.f, l.v) && !scope_fn::is_argument(fr.f, l.v) {
+      rv = resolve_view(fr, l.v);
+      if rv.through_member && rv.root != var && !scope_fn::fn_label(fr.f, rv.root).starts_with("__vdb") {
+        return rv.root;
+      }
+    }
   }
   -1
 }
 
-// port: lease.rs fn written_verdict
+// The verdict on a copy of `src` whose value goes to `placement`, read off the line: each value
+// `src` may produce is judged, and the copy is a move only when every one is (@C121).
 fn written_verdict(b: ir::Bundle, fr: Frame, src: ir::Node, placement: integer) -> integer {
   followed: vector<integer> = [];
   for leaf in leaves(b, fr.create_stack, src) {
@@ -336,13 +350,13 @@ fn written_verdict(b: ir::Bundle, fr: Frame, src: ir::Node, placement: integer) 
   LEASE_MOVE
 }
 
-// port: lease.rs fn written_var_verdict
+// The verdict on a copy of the whole variable `var` whose value goes to `placement`.
 fn written_var_verdict(b: ir::Bundle, fr: Frame, var: integer, placement: integer) -> integer {
   followed: vector<integer> = [];
   written_leaf(b, fr, Leaf { kind: 0, v: var }, placement, followed)
 }
 
-// port: lease.rs fn written_leaf
+// The rule read off the line, for one value a copy may produce.
 fn written_leaf(b: ir::Bundle, fr: Frame, leaf: Leaf, placement: integer, followed: vector<integer>) -> integer {
   if placement == PL_READ_THROUGH || leaf.kind == 3 {
     return LEASE_MOVE;
@@ -382,7 +396,8 @@ fn written_leaf(b: ir::Bundle, fr: Frame, leaf: Leaf, placement: integer, follow
   LEASE_MOVE
 }
 
-// port: lease.rs fn whole_tuple_source
+// The tuple variable a tuple literal copies whole (every member of one tuple, in order, and nothing
+// else), or -1.
 fn whole_tuple_source(f: ir::Function, rhs: ir::Node) -> integer {
   items: vector<ir::Node> = [];
   match scope_fn::unspan(rhs) {
@@ -426,7 +441,8 @@ fn member_read(n: ir::Node) -> integer {
   -1
 }
 
-// port: use_analysis.rs fn member_of_whole_tuple
+// Is `src` one member of the whole tuple being copied, read straight or through the stash a
+// nullable member is written through?
 fn member_of_whole_tuple(cx: Census, src: ir::Node) -> boolean {
   if cx.whole_tuple < 0 {
     return false;
@@ -441,7 +457,7 @@ fn member_of_whole_tuple(cx: Census, src: ir::Node) -> boolean {
   }
 }
 
-// port: use_analysis.rs fn copied_record_def
+// The definition an `OpCopyRecord`'s type operand names.
 fn copied_record_def(b: ir::Bundle, tp: ir::Node) -> integer {
   raw = ir_pass_tree::int_of(tp);
   if raw == null {
@@ -459,7 +475,8 @@ fn copied_record_def(b: ir::Bundle, tp: ir::Node) -> integer {
   -1
 }
 
-// port: use_analysis.rs fn copied_record_releases
+// Does an `OpCopyRecord` copy a record that has a release to run, or whose copy owes the `OpCopy`
+// hook (`@FR-H-Copy-Lease`, loft#2442)?
 fn copied_record_releases(b: ir::Bundle, tp: ir::Node) -> boolean {
   raw = ir_pass_tree::int_of(tp);
   if raw == null {
@@ -477,7 +494,8 @@ fn copied_record_releases(b: ir::Bundle, tp: ir::Node) -> boolean {
   false
 }
 
-// port: use_analysis.rs fn copy_source_roots
+// Collects the root variables of every value a copy source may produce: a variable or a
+// projection's root, a block's tail, and each arm of a join.
 fn copy_source_roots(b: ir::Bundle, src: ir::Node, f: ir::Function, out: vector<integer>) {
   u = scope_fn::unspan(src);
   match u {
@@ -534,7 +552,7 @@ fn has_return_node(n: ir::Node) -> boolean {
   false
 }
 
-// port: use_analysis.rs fn tuple_returned_by_members
+// The tuple local a tuple-return block copies member by member straight from the local, or -1.
 fn tuple_returned_by_members(ops: vector<ir::Node>, copy_d: integer) -> integer {
   roots: vector<integer> = [];
   for op in ops {
@@ -563,7 +581,9 @@ fn tuple_returned_walk(n: ir::Node, copy_d: integer, roots: vector<integer>) {
   }
 }
 
-// port: use_analysis.rs Census::emit (the `lease_sites` half)
+// The `lease_sites` half of the census's emit: a move of a copy whose record leases the whole
+// value and owns no droppable gets its cascade call — a type that owns none holds no lease
+// (`@FR-H-Lease`).
 fn emit_site(b: ir::Bundle, cx: Census, node: ir::Node, dst: ir::Node, rec_d: integer, from_vars: vector<integer>, fresh_src: boolean, lease: integer) {
   if rec_d < 0 {
     return;
@@ -631,7 +651,9 @@ fn all_lifts(f: ir::Function, vars: vector<integer>) -> boolean {
   true
 }
 
-// port: use_analysis.rs Census::scan
+// The census walk over one body: every copy of a record with a release, with the verdict the
+// copy-lease rules give it (@PLN163), which the lease calls are emitted from.
+#long "inherited"
 fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
   node = scope_fn::unspan(raw_node);
   whole = -1;
@@ -711,6 +733,7 @@ fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
     NdSet { var: v, inner: rhs } => {
       src = ir_pass_tree::var_of(rhs);
       if src != null && src! != v && !scope_fn::has(scope_fn::deps(cx.fr.f, v), src!) && cx.whole_tuple != src!
+        && (!own::is_loop_step_view(cx.fr.f, src!) || len(scope_fn::deps(cx.fr.f, v)) == 0)
         && copy_observed(b, scope_fn::base(scope_fn::tp(cx.fr.f, v))) {
         hd = own::heap_def_nr(scope_fn::base(scope_fn::tp(cx.fr.f, v)));
         if hd != null {
@@ -759,7 +782,7 @@ fn is_inline_ref_copy(n: ir::Node) -> boolean {
   }
 }
 
-// port: use_analysis.rs fn insert_lease_calls
+// Insert each lease site's call as the statement after its copy, where it is not there already.
 fn insert_lease_calls(node: ir::Node, sites_node: vector<ir::Node>, sites_call: vector<ir::Node>) -> ir::Node {
   kids = [for c in scope_fn::children(node) { insert_lease_calls(c, sites_node, sites_call) }];
   rebuilt = if len(kids) > 0 { ir_pass_tree::with_children(node, kids) } else { node };

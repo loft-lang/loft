@@ -1,0 +1,45 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A call through a generic's callback `f: fn(T) -> (T, text)` that a statement DISCARDS.
+//
+// @FR-F-Ret: the callback answers the boxed `__tuple<…>` record once `T` is bound, so a
+// discarded call hands the record to the scope pass to release, as its concrete twin does
+// (`settle_boxed_callback_calls`), instead of unboxing it into a stack tuple nothing reads.
+//
+// Axes this file MOVES:  where the discarded call stands (the first statement, between two
+//                        reads of the same callback); the member type (text, a record).
+// Axes it HOLDS FIXED:   `T = integer`; a lambda argument.  The generic's own `-> (T, text)`
+//                        result handed up whole is not here: the self-hosted port refuses a
+//                        template answering a tuple shaped by `T`.
+//
+// CHANNEL: the asserts, and the run's clean exit (no store freed twice, none leaked).
+//
+// Expected: every assert holds; no output.
+
+struct P {
+  v: integer,
+  s: text,
+}
+
+fn run<T>(f: fn(T) -> (T, text), x: T) -> integer {
+  f(x);
+  7
+}
+
+fn between<T>(f: fn(T) -> (T, P), x: T) -> integer {
+  (a, b) = f(x);
+  f(x);
+  (c, d) = f(x);
+  b.v + d.v
+}
+
+fn test_a_discarded_text_tuple() {
+  got = run(fn(n: integer) -> (integer, text) { (n, "k{n}") }, 3);
+  assert(got == 7, "discarded: {got}");
+}
+
+fn test_a_discarded_record_tuple_between_reads() {
+  got = between(fn(n: integer) -> (integer, P) { (n, P { v: n * 5, s: "p" }) }, 3);
+  assert(got == 30, "15 + 15 around a discarded call: {got}");
+}

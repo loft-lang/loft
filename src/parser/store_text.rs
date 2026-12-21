@@ -12,13 +12,12 @@
 //! function whose `&text` parameter is called with the store kind gets its own INSTANCE, and
 //! the stack instance — the function as written — stays byte-identical.
 //!
-//! The instance is a clone of the function, minted after pass 2 (like `@PLN104`'s targeted
-//! promotion: once every body is parsed, and past H5's pass-1/pass-2 definition count), with
-//! the parameter marked `store_text_link` and its body rewritten to the store spelling.  The
-//! rewrite is total over a closed set: a parameter of the stack kind is WRITTEN only by `Set`
-//! and by the `Op…Stack…` write ops (`OpAppendStackText`, `OpAppendStackCharacter`,
-//! `OpClearStackText`, `OpFormatStack*`), each of which has a twin taking a text variable; every
-//! other mention is a read.
+//! The instance is a clone of the function, minted after pass 2 (once every body is parsed, and
+//! past H5's pass-1/pass-2 definition count), with the parameter marked `store_text_link` and its
+//! body rewritten to the store spelling.  The rewrite is total over a closed set: a parameter of
+//! the stack kind is WRITTEN only by `Set` and by the `Op…Stack…` write ops (`OpAppendStackText`,
+//! `OpAppendStackCharacter`, `OpClearStackText`, `OpFormatStack*`), each of which has a twin taking
+//! a text variable; every other mention is a read.
 //!
 //! Which kind a call passes is read off the argument: `OpCreateStack(x)` and a stack link or
 //! parameter are the stack kind; a place op (`OpGetField`, `OpGetVector`, `OpVarRef` of a
@@ -157,22 +156,33 @@ impl Parser {
         }
     }
 
+    /// `d` has no loft body a caller's text field could be linked through.
+    fn refuse_bodiless_text_link(&mut self, d: u32, caller: u32) {
+        let name = self.data.def(d).original_name();
+        let pos = self.data.def(caller).position;
+        diagnostic_at!(
+            self.lexer,
+            &pos,
+            Level::Error,
+            "`{name}` has no loft body to link a text field or element through, so its \
+             `&text` parameter cannot take one. Copy it into a local, pass the local and \
+             write it back (`t = o.s; {name}(t); o.s = t`)"
+        );
+    }
+
     /// Clone `d` as the instance whose parameters in `mask` are store-kind text links.
     fn mint_store_text_instance(&mut self, d: u32, mask: u64, caller: u32) -> u32 {
-        if !matches!(self.data.def(d).code, Value::Block(_)) {
-            let name = self.data.def(d).original_name();
-            let pos = self.data.def(caller).position;
-            diagnostic_at!(
-                self.lexer,
-                &pos,
-                Level::Error,
-                "`{name}` has no loft body to link a text field or element through, so its \
-                 `&text` parameter cannot take one. Copy it into a local, pass the local and \
-                 write it back (`t = o.s; {name}(t); o.s = t`)"
-            );
+        // @PLN249 B6 — a function placed from its header is copied from the body it carries.
+        let carried = self.data.bodies_elsewhere.get(&d).cloned();
+        if carried.is_none() && !matches!(self.data.def(d).code, Value::Block(_)) {
+            self.refuse_bodiless_text_link(d, caller);
             return u32::MAX;
         }
         let mut def = self.data.definitions[d as usize].clone();
+        if let Some((code, vars)) = carried {
+            def.code = code;
+            def.variables = vars;
+        }
         // `@` occurs in no other key (a dispatch stub's `n_hit__dyn_E#E` already uses `#`), so
         // the key stays unique and every name decoder cuts at it: the instance is the author's
         // function in every message, trace and profile.

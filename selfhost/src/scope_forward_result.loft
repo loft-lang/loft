@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/forward_result.rs` transcribed (`(R-ForwardResult)`): a returned local bound from
+// @PLN91 — `@FR-R-ForwardResult`: a returned local bound from
 // a call is built in the return buffer.  `buf = head(…, __ref_N); …; OpClearVector(rb);
 // OpAppendVector(rb, buf, _)` becomes `rb = head(…, rb); …` with `buf` read as `rb`, the delivery
 // pair and the hidden buffer's null guard gone.  Run by `scope_check::check` on the settled body,
-// after `(R-ExitVector)`, as `scopes::check` runs it.
+// after `@FR-R-ExitVector`, as `scopes::check` runs it.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -30,13 +31,14 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 // `peel_link()` — through `?`, `&` and `Rewritten`.
 fn peel_link(t: ir::TypeT) -> ir::TypeT {
   at = scope_fn::base(t);
+  #ends "at unwraps one TyRefVar or TyRewritten layer each round; a type is a finite tree"
   while at is TyRefVar || at is TyRewritten {
     at = match at { TyRefVar { inner } => scope_fn::base(inner), TyRewritten { inner } => scope_fn::base(inner), _ => at };
   }
   at
 }
 
-// port: forward_result.rs fn own_return_buffer — -1 for `None`.
+// The variable of `d`'s hidden return-buffer argument, or -1 when it has none.
 fn own_return_buffer(d: ir::Definition) -> integer {
   idx = binds::hidden_return_buffer_attr(d);
   if idx == null {
@@ -49,7 +51,7 @@ fn own_return_buffer(d: ir::Definition) -> integer {
   v
 }
 
-// port: forward_result.rs fn mentions — `x` as a variable or a `Set` target (`walk` visits no
+// `x` as a variable or a `Set` target (`walk` visits no
 // `Span` itself).
 fn mentions(v: ir::Node, x: integer) -> integer {
   n = 0;
@@ -113,7 +115,7 @@ fn sets_var(v: ir::Node, x: integer) -> boolean {
   false
 }
 
-// port: forward_result.rs fn is_null_guard — `if OpRefIsNull(h) { h = null } else null`.
+// `if OpRefIsNull(h) { h = null } else null`.
 fn is_null_guard(b: ir::Bundle, v: ir::Node, h: integer) -> boolean {
   match scope_fn::unspan(v) {
     NdIf { cond, t } => {
@@ -124,11 +126,13 @@ fn is_null_guard(b: ir::Bundle, v: ir::Node, h: integer) -> boolean {
   }
 }
 
-// port: forward_result.rs fn admit — the site, or null (a block that holds no candidate, or one
+// The site, or null (a block that holds no candidate, or one
 // that declines).
+#long "inherited"
 fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, rb: integer) -> Site? {
   clear = -1;
   k = 0;
+  #decreases len(ops) - (k + 1)
   while k + 1 < len(ops) {
     ca = call_args(b, ops[k]!, "OpClearVector");
     aa = call_args(b, ops[k + 1]!, "OpAppendVector");
@@ -233,7 +237,7 @@ fn admit(b: ir::Bundle, ops: vector<ir::Node>, code: ir::Node, f: ir::Function, 
   Site { local: local, buffer: h, inside: inside, guard: guard, bind: bind, clear: clear }
 }
 
-// port: forward_result.rs fn find — every statement list, a block's or a loop's, in walk order.
+// Every statement list, a block's or a loop's, in walk order.
 fn find(b: ir::Bundle, v: ir::Node, code: ir::Node, f: ir::Function, rb: integer, out: vector<Site>) {
   match v {
     NdBlock { block } => {
@@ -255,7 +259,7 @@ fn find(b: ir::Bundle, v: ir::Node, code: ir::Node, f: ir::Function, rb: integer
   }
 }
 
-// port: forward_result.rs fn is_site
+// Is `ops` the statement list `site` was admitted on?
 fn is_site(ops: vector<ir::Node>, site: Site, rb: integer) -> boolean {
   if site.bind >= len(ops) || site.clear >= len(ops) {
     return false;
@@ -291,7 +295,8 @@ fn rename(n: ir::Node, from: integer, to: integer) -> ir::Node {
   ir_pass_tree::with_children(n, nk)
 }
 
-// The statement list of an admitted site rewritten.
+// The statement list of an admitted site rewritten.  The delivery's own clear goes: the callee's
+// entry clear is the buffer's reuse contract across calls (`@FR-R-RetAdopt`).
 fn applied(ops: vector<ir::Node>, site: Site, rb: integer) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for o in ops {
@@ -341,7 +346,7 @@ fn with_last_arg(call: ir::Node, rb: integer) -> ir::Node {
 
 struct Done { v: boolean }
 
-// port: forward_result.rs fn apply — the first statement list that is the site, rewritten.
+// The first statement list that is the site, rewritten.
 fn apply(n: ir::Node, site: Site, rb: integer, done: Done) -> ir::Node {
   if done.v {
     return n;
@@ -383,7 +388,7 @@ fn has_par_or_yield(n: ir::Node) -> boolean {
   false
 }
 
-// port: forward_result.rs fn rewrite
+// Rewrite every admitted block of function `d_nr`; a no-op under the switch.
 pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
   if (env_variable("LOFT_NO_FORWARD_RESULT") ?? "0") != "0" {
     return code;

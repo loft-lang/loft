@@ -713,8 +713,11 @@ pub fn find_compatible_version_kept<'a>(
     let mut withheld: Vec<&Version> = Vec::new();
     let mut dragging: Vec<(&Version, String, String)> = Vec::new();
     for ver in pkg.versions.values() {
+        // A deprecated release is held for the lock that names it (PKG_REGISTRY.md §
+        // Deprecation): the consumer keeps it, and the install's note names the reason and
+        // the newest release.  No other holder's range lands on it.
         if yanked.contains(ver.semver.as_str())
-            || ver.deprecated.is_some()
+            || (ver.deprecated.is_some() && ver.semver != held)
             || (ver.prerelease && !allow_prerelease)
             || !satisfies(&ver.semver, constraint)
             || !floor_admits(ver)
@@ -1103,10 +1106,8 @@ pub fn index_paths() -> (PathBuf, PathBuf, PathBuf) {
 /// rename fails.  A failed rename removes the temporary rather than leaving it
 /// beside the real file.
 pub fn replace_atomically(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut tmp = path.as_os_str().to_os_string();
-    tmp.push(format!(".tmp{}-{n}", std::process::id()));
+    tmp.push(format!(".tmp{}", crate::file_access::scratch_tag()));
     let tmp = std::path::PathBuf::from(tmp);
     file_access::write(&tmp, bytes)?;
     if let Err(e) = file_access::rename(&tmp, path) {
@@ -1605,7 +1606,10 @@ fn write_trigger_sidecar_at(sidecar: &std::path::Path, stamp: (u64, u64), maps: 
     if let Some(parent) = sidecar.parent() {
         let _ = file_access::create_dir_all(parent);
     }
-    let tmp = file_access::with_extension(sidecar, &format!("tmp{}", std::process::id()));
+    let tmp = file_access::with_extension(
+        sidecar,
+        &format!("tmp{}", crate::file_access::scratch_tag()),
+    );
     if file_access::write(&tmp, crate::json::to_json_string(&doc)).is_ok()
         && file_access::rename(&tmp, sidecar).is_err()
     {
@@ -3063,6 +3067,56 @@ mod tests {
         // A range is not a pin: the held version still keeps the declared break back.
         let r = find_compatible_version(lib, ">=0.1.0", false, Some("0.1.0"));
         assert_ne!(r.best.map(|v| v.semver.as_str()), Some("0.4.0"));
+    }
+
+    /// A lock that holds a DEPRECATED release still resolves it: the release past the break
+    /// is withheld as for any holder, and the deprecated one is kept rather than leaving
+    /// nothing, so the install goes on and its note says why it will not build.  A drop-in
+    /// that is not deprecated still wins over it.
+    #[test]
+    fn a_lock_holding_a_deprecated_release_keeps_it() {
+        let parsed = parse_index(
+            r#"{"schema_version": 1, "updated": "x", "packages": {"g": {"yanked": [], "versions": {
+              "0.9.4": {"url": "u", "sha256": "s", "size": 1, "loft": ">=0.8", "published": "p",
+                        "api_compatible_with": "0.9.0", "deprecated": "Rust only"},
+              "0.9.12": {"url": "u", "sha256": "s", "size": 1, "loft": ">=0.8", "published": "p",
+                         "api_compatible_with": "0.9.0", "deprecated": "Rust only"},
+              "0.12.1": {"url": "u", "sha256": "s", "size": 1, "loft": ">=0.8", "published": "p",
+                         "api_compatible_with": "0.12.0"}}}}}"#,
+        )
+        .expect("parses");
+        let g = &parsed.packages["g"];
+        let r = find_compatible_version(g, ">=0.5", false, Some("0.9.4"));
+        assert_eq!(
+            r.best.map(|v| v.semver.as_str()),
+            Some("0.9.4"),
+            "the lock's own release"
+        );
+        assert_eq!(
+            r.withheld
+                .iter()
+                .map(|v| v.semver.as_str())
+                .collect::<Vec<_>>(),
+            vec!["0.12.1"]
+        );
+        // Another deprecated release in the line is not taken in its place.
+        assert_eq!(
+            find_compatible_version(g, ">=0.5", false, Some("0.9.0"))
+                .best
+                .map(|v| v.semver.as_str()),
+            None
+        );
+        // A buildable drop-in in the line wins over the deprecated release the lock holds.
+        let parsed = parse_index(
+            r#"{"schema_version": 1, "updated": "x", "packages": {"g": {"yanked": [], "versions": {
+              "0.9.4": {"url": "u", "sha256": "s", "size": 1, "loft": ">=0.8", "published": "p",
+                        "api_compatible_with": "0.9.0", "deprecated": "Rust only"},
+              "0.9.13": {"url": "u", "sha256": "s", "size": 1, "loft": ">=0.8", "published": "p",
+                         "api_compatible_with": "0.9.0"}}}}}"#,
+        )
+        .expect("parses");
+        let r = find_compatible_version(&parsed.packages["g"], ">=0.5", false, Some("0.9.4"));
+        assert_eq!(r.best.map(|v| v.semver.as_str()), Some("0.9.13"));
     }
 
     /// A floor raised past the held release is the same deliberate step as a pin:

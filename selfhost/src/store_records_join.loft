@@ -236,6 +236,7 @@ fn join_must_set(a: State, b: State, sa: vector<integer>, sb: vector<integer>) -
   out
 }
 
+#long "inherited"
 pub fn join_state(r: Run, a: State, b: State) -> State {
   vkeys: vector<integer> = [];
   for e in a.vars { vkeys = iset_add(vkeys, e.v); }
@@ -376,6 +377,12 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     points = vpts_put(points, e.v, if ex != null { pts_union(ex!, e.pts) } else { e.pts });
   }
 
+  linked = [for e in a.linked { e }];
+  for e in b.linked {
+    exl = vpts_get(linked, e.v);
+    linked = vpts_put(linked, e.v, if exl != null { pts_union(exl!, e.pts) } else { e.pts });
+  }
+
   lc = [for le in a.lease_copied { le }];
   for le in b.lease_copied {
     if lease_get(lc, le.sk) == null {
@@ -393,8 +400,10 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     slots: slots,
     slot_src: slot_src,
     field_captures: fc,
+    stale_records: iset_union(a.stale_records, b.stale_records),
     flags: flags,
     points: points,
+    linked: linked,
     nonnull: iset_inter(a.nonnull, b.nonnull),
     mints: [for m in a.mints { m }],
     copies: iset_inter(a.copies, b.copies),
@@ -403,6 +412,7 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     dropped: iset_union(a.dropped, b.dropped),
     dropped_unless: iset_union(a.dropped_unless, b.dropped_unless),
     dropped_must: join_must_set(a, b, a.dropped_must, b.dropped_must),
+    placeholders: join_must_set(a, b, a.placeholders, b.placeholders),
     lease_copied: lc,
     tagged: join_must_set(a, b, a.tagged, b.tagged),
     rel: store_records_pairs::join_rel(a, b),
@@ -524,7 +534,7 @@ fn vpts_vec_eq(a: vector<VarPts>, b: vector<VarPts>) -> boolean {
 
 pub fn state_eq(a: State, b: State) -> boolean {
   if !vpts_vec_eq(a.vars, b.vars) || !vpts_vec_eq(a.field_captures, b.field_captures)
-      || !vpts_vec_eq(a.points, b.points) {
+      || !vpts_vec_eq(a.points, b.points) || !vpts_vec_eq(a.linked, b.linked) {
     return false;
   }
   if len(a.stores) != len(b.stores) { return false; }
@@ -564,7 +574,8 @@ pub fn state_eq(a: State, b: State) -> boolean {
   if !iset_eq(a.nonnull, b.nonnull) || !iset_eq(a.copies, b.copies)
       || !iset_eq(a.records, b.records) || !iset_eq(a.placed, b.placed)
       || !iset_eq(a.dropped, b.dropped) || !iset_eq(a.dropped_unless, b.dropped_unless)
-      || !iset_eq(a.dropped_must, b.dropped_must) || !iset_eq(a.tagged, b.tagged) {
+      || !iset_eq(a.dropped_must, b.dropped_must) || !iset_eq(a.tagged, b.tagged)
+      || !iset_eq(a.placeholders, b.placeholders) {
     return false;
   }
   if len(a.lease_copied) != len(b.lease_copied) { return false; }

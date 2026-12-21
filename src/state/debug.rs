@@ -717,7 +717,7 @@ impl State {
             let v_nr = entry.var_nr;
             let slot = entry.slot;
             let typedef = entry.tp.clone();
-            // Argument text variables — and text views (@PLN198) — are 16-byte Str on the
+            // Argument text variables — and text views — are 16-byte Str on the
             // stack; local text variables are 24-byte String.  Match the runtime layout; the
             // ROLE reported below stays the argument flag.
             let is_arg = vars.is_argument(v_nr);

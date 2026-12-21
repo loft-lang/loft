@@ -112,7 +112,7 @@ pub(super) fn construct_move_rewrite(
                 // Equality of the whole path, not of its depth: two arms of one `if` are equally
                 // deep and never run together.  @FR-O-Latest — a binding's ownership
                 // lives at the LOOP DEPTH its assignment was taken at, which no type-level fact
-                // can carry, so the depth has to be measured here.  loft#1243.
+                // can carry, so the depth has to be measured here.
                 && db_path.get(&vdb[s]) == dest_path.get(s)
                 && container.get(s).and_then(|c| *c).is_some_and(|cvar| {
                     // The container must PRE-EXIST when the source is built. A FRESH `OpNewRecord`
@@ -123,7 +123,7 @@ pub(super) fn construct_move_rewrite(
                     }
                     // `@FR-R-MoveLast` — a container BOUND after the source's backing exists is
                     // not the record the retargeted build lands in: a rebind allocates nothing,
-                    // so the order check below read it as a parameter (loft#1741).
+                    // so the order check below read it as a parameter.
                     if let (Some(&bound), Some(&v)) = (last_bind.get(&cvar), db_order.get(&vdb[s]))
                         && bound > v
                     {
@@ -356,7 +356,7 @@ fn construct_drop(
 /// so hoisting reads the same value; any other var could be a local built between `base` and `a`
 /// → SKIP); the run contains `a`'s `OpDatabase`; `a` is genuinely allocated AFTER the source's
 /// backing (a real reorder); and nothing the run is hoisted across names `a`, a view of its
-/// store, or binds `a` (`@FR-O-Detach`, loft#2668: the run's `OpDatabase` re-initialises a
+/// store, or binds `a` (`@FR-O-Detach`: the run's `OpDatabase` re-initialises a
 /// store `a` already names). B1.4 also lifts the one-construct-per-fn cap — each safe construct is
 /// rewritten independently (a cross-construct dependency is a non-`a`, non-param run var → SKIPs
 /// that one). B1.4 (nested) walks EVERY block, so a construct inside an `if`/loop body is handled
@@ -527,7 +527,7 @@ fn try_fresh_one(
     // viewing its store, or binds `a` would read the cleared record or rebind over the build.
     // `scanned = mk(i)`, matched to its `items`, then `ops = [for x in items { x }]; scanned =
     // Ins { items: ops }` walked the cleared `items` — and grew the field it was walking
-    // (loft#2668).  The same question B1.3d asks of its own region (`touches_store`).
+    // (`@FR-O-Detach`).  The same question B1.3d asks of its own region (`touches_store`).
     let viewers: Vec<u16> = function.store_viewers(a).into_iter().collect();
     if b.operators[..ps]
         .iter()
@@ -745,6 +745,14 @@ fn try_replace_one(
     let (Some(vdb), Some(_)) = (vdb, rhs_set) else {
         return false;
     };
+    // `@FR-H-DropOnce` — the wrapper is `base`'s ONLY build: every build of `base` in the block
+    // is retargeted onto the field, so a second bind (`if c { v = [9, 9] }`, one per loop pass)
+    // appends to what the first built.
+    if crate::keys::move_one_build_enabled()
+        && b.operators.iter().filter(|op| binds_var(op, base)).count() != 1
+    {
+        return false;
+    }
     if a == base || a == vdb {
         return false; // paranoia: the destination container must be independent of the source
     }
@@ -783,12 +791,12 @@ fn try_replace_one(
     // `@FR-R-MoveLast` (the build-into clause) — a VIEW of `a`'s store is `a` under another
     // name: `l = bl.operators; ops = [for o in l { … }]; bl.operators = ops` walks `l` after
     // the moved clear has emptied it, and the field keeps only what was appended after the
-    // walk (loft#2445).  So the region names neither `a` nor any local whose deps reach its
+    // walk.  So the region names neither `a` nor any local whose deps reach its
     // store (`store_viewers`).
     // `@FR-R-MoveLast` — nor may the region BIND `a`: the build lands in the `a.field` that exists
     // at `bs`, and a rebind before the store (`m9 = mo`, a call result, an arm of an `if`) puts a
     // different record there, so the built elements were lost with no diagnostic on both
-    // backends — and on `--native` a FRESH `a` was used before its `let` (loft#1741).  An
+    // backends — and on `--native` a FRESH `a` was used before its `let`.  An
     // `OpDatabase` of `a` after `bs` is refused above; a binding by assignment allocates nothing,
     // which is how it passed as "pre-existing".
     let viewers: Vec<u16> = vars.store_viewers(a).into_iter().collect();
@@ -881,7 +889,7 @@ fn refs_var(op: &Value, v: u16) -> bool {
 
 /// Does `op` BIND `v` anywhere inside it — a `Set(v, …)`, at any depth?  `refs_var`'s twin for
 /// the other half of a variable's life: a rebind names `v` as a target id, not as a `Var` node,
-/// so a read-only walk passes over it (loft#1741).
+/// so a read-only walk passes over it (`@FR-R-MoveLast`'s build-into clause).
 fn binds_var(op: &Value, v: u16) -> bool {
     fn walk(node: &Value, v: u16, found: &mut bool) {
         if matches!(node.unspan(), Value::Set(x, _) if *x == v) {
@@ -898,7 +906,7 @@ fn binds_var(op: &Value, v: u16) -> bool {
 /// store, `Function::store_viewers`), or bind `a`?  The one question both build-into reorders
 /// ask of the statements they move a write of `a` across (B1.3c's hoisted `OpDatabase(a)`,
 /// B1.3d's moved `OpClearVector(a.field)`): such a statement read `a`'s store before the write
-/// and would read it after (`@FR-O-Detach`), or rebinds `a` over the build (loft#1741).
+/// and would read it after (`@FR-O-Detach`), or rebinds `a` over the build (`@FR-R-MoveLast`).
 fn touches_store(op: &Value, a: u16, viewers: &[u16]) -> bool {
     refs_var(op, a) || binds_var(op, a) || viewers.iter().any(|w| refs_var(op, *w))
 }

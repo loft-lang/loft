@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — D21's control against a callee-only cure — an unaliased call whose body writes into the walked parameter after the replace: (I-Position) gives the write, so a walk switched onto a copy (60) would be wrong.
+// EXPECT: 1030 9 1000
+struct R { items: vector<integer>, n: integer }
+struct Hold { r: R }
+fn f(e: vector<integer>, h: Hold) -> integer {
+  t = 0;
+  for x in e { if t == 0 { h.r = R { items: [7], n: 9 }; e[2] = 1000; } t += x; }
+  t
+}
+fn main() { h = Hold { r: R { items: [1], n: 2 } }; w = [10, 20, 30]; print("{f(w, h)} {h.r.n} {w[2]}"); }

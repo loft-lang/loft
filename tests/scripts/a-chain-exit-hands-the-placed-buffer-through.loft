@@ -316,6 +316,7 @@ fn v14(n: integer) -> Out {
   return Out { xs: xa, n: len(xb) };
 }
 
+#long "inherited"
 fn run_all() {
   rk = Rack { slots: [], items: [] };
   add_mk(rk, 1);

@@ -181,6 +181,7 @@ the scope pass), so a wrong one is seen where it is made rather than as a fault 
 | `LOFT_REPORT_CONTRACT=1` | one `[contract]` line per program function: the buffer the result is delivered through, a bufferless text answer, a result that views a parameter, a fn-ref answered, a result the caller adopts fresh, a store-text instance, one of several arguments answered, a store forwarded that it does not own, whether every exit fills the buffer, the operator a one-op wrapper forwards to, the parameters rebound with an owned store | `src/parser/contract.rs`, beside `LOFT_EMIT_PARSED` | `selfhost/src/el_contract.loft`; `?` = not derived yet |
 | `LOFT_REPORT_STATE=1` | `[state]` lines: per function its purity, result promises, 32-bit regime, closure captures; per parameter a `const` read and a default; per variable the flags the scope pass and the emitters read; on an image written after the scope pass (`LOFT_EMIT_SCOPED`), per store what it does in the source's terms (STORE_GRAPHS.md, the stores' facts) | `defs` (`selfhost/compare/defs.loft`) on the parser image | `elab`, from its own image |
 | `LOFT_TRACE_VARFLAGS=<name>\|*` | a `[varflag] <flag> <var> (var=N) in <fn> @ <rule>` line at each set of an image flag (`skip_free`, `value_const`, `inline_ref`, `captured`, `user_named`, `user_appended`, `copy_bound`) on the variables named `<name>`, or all | the setter call's `file:line`; the enclosing function is the rule | the name of the Rust rule the site mirrors |
+| `LOFT_REPORT_STDLIB=1` | nothing of its own: `report.loft`'s `ir`, `types` and `slots` reports and its `[state]` lines list the standard library's functions beside the program's, for a difference inside one of them | — | `selfhost/compare/reports.loft`, `defs`; `lil_diff.py --stdlib` ([DEBUG_LOFT_IN_LOFT.md](DEBUG_LOFT_IN_LOFT.md)) |
 
 When a `[state]` flag differs, the varflag trace names the rule to port, found in one run.
 Trace the run the image comes from: `LOFT_EMIT_PARSED=<img> loft prog.loft` with
@@ -197,6 +198,45 @@ Both are kept in both front ends for good: they are the reimplementation contrac
 function misbehaves.  They grow only when a concrete mismatch shows that a conclusion internal
 state hides is needed.  `selfhost/front/elab_probe.py one <prog>` prints the two front
 ends' lines that differ.
+
+## What one body reads of another
+
+Two switches show what the front end knows about the bodies of a program before it walks
+them, and what one walk reads of a body walked elsewhere.  Both are printed on stderr by
+the Rust front end and by the self-hosted one alike, so `lil_diff` compares them as
+channels (DEBUG_LOFT_IN_LOFT.md § The channels).
+
+- **`LOFT_TRACE_MENTIONS=1`**: when the header sweep ends, one line per function it
+  declared, `mentions <fn>`, a tab, and what its header (past its name) and body mention,
+  sorted, each once: every name, every operator symbol, `as`, `for`, and `"` for a string
+  literal; a string hole's code included and its format spec (`{v:j}`) left out.  These are
+  the edges of the mention graph a body is walked after
+  ([@PLN251 design.md § Mention order](plans/251-front-end-in-strata/design.md)).
+- **`LOFT_TRACE_ROWS=1`**: after each function's walk, one line per read of another body's
+  body-filled column whose row is not final yet, `rows <first|final> <reader> reads <body>
+  <column> at <site>`.  Every such read is a callee walked after its caller; the corpus
+  count is the ratchet `index/row_reads.tsv` (`scripts/row_reads.py`).
+  `LOFT_TRACE_ROWS=all` also reports the reads of a body that is final only because its walk
+  ended first, outside the standard library: every read another walk order could make late.
+  `scripts/late_reads.py` holds them against the mention graph's order.
+
+**The order the bodies are walked in.**  Every body walk — pass 1's body sweep and pass 2's
+final walk — reads each function's body after every body of the same file its mention set
+reaches, groups that reach each other walked as one, roots in source order
+(`src/parser/walk_order.rs`, `selfhost/src/el_walk.loft`, @PLN251 O2 and O3).
+`LOFT_TRACE_RETOWN=1` prints, on stderr, each return class a reader takes from the ownership
+oracle (`use_analysis::return_ownership`): `retown <fn> <class>`, one line per question, in
+the order asked.  Two builds' traces, each sorted and made unique, diffed, name every function
+whose class depends on the walk order; one function answering two classes in one build names a
+class read before its body was final (`@FR-O-Oracle`).
+
+`LOFT_WALK_ORDER=source` walks every body in source order instead, and
+`LOFT_WALK_ORDER=lookahead` keeps mention order for the body sweep alone: both for bisecting a
+difference down to the order.  Diagnostics still print in the
+order a source-order walk finds them (O4).  `LOFT_TRACE_WALK=1` prints each body read ahead of
+where the file puts it: `walk <f> before <g>` in the body sweep, `final <f> before <g>` in pass
+2.  `source` and `lookahead` stay until the machinery the source order needed is gone
+(@PLN251 X5).
 
 ## Inspecting a Specific Function
 

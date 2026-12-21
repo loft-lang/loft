@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// Two `&` parameters handed one variable: a guard on the first, a write through the second.
+// EXPECT: null
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn two(a: &integer?, b: &integer?) -> integer { if a == null { return -1; } b = null; r = f(a); a = r; r }
+fn main() { x = get(true); println("{two(x, x)}"); }

@@ -74,7 +74,7 @@ impl Cx<'_> {
     }
 
     /// The C function comparing two values of type `tp`.
-    pub(crate) fn eq_fn(tp: u16) -> String {
+    pub(crate) fn eq_fn(&self, tp: u16) -> String {
         match tp {
             0 | 1 => "loft_eq_long".into(),
             2 => "loft_eq_single".into(),
@@ -82,7 +82,7 @@ impl Cx<'_> {
             4 => "loft_eq_byte".into(),
             5 => "loft_eq_text".into(),
             6 => "loft_eq_u32".into(),
-            _ => format!("loft_eq{tp}"),
+            _ => format!("loft_eq{}", self.table_suffix(tp)),
         }
     }
 
@@ -91,27 +91,35 @@ impl Cx<'_> {
         !f.name.starts_with('#') && f.other_indexes().first() != Some(&u16::MAX)
     }
 
-    /// Every registered type's comparison.
-    pub(crate) fn eq_code(&self) -> String {
-        let types = self.eq_types.borrow();
+    /// The forward declaration of each comparison, so one may call any other.
+    fn eq_declarations(&self, types: &[u16]) -> String {
         let mut out = String::new();
-        for &tp in types.iter() {
+        for &tp in types {
             let _ = writeln!(
                 out,
-                "static int loft_eq{tp}(loft_cx *cx, loft_ref a, loft_ref b);"
+                "static int {}(loft_cx *cx, loft_ref a, loft_ref b);",
+                self.eq_fn(tp)
             );
         }
-        for &tp in types.iter() {
+        out
+    }
+
+    /// Every registered type's comparison.
+    pub(crate) fn eq_code(&self) -> String {
+        let types = self.table_order(&self.eq_types.borrow());
+        let mut out = self.eq_declarations(&types);
+        for &tp in &types {
             let t = &self.stores.types[tp as usize];
             let _ = writeln!(
                 out,
-                "static int loft_eq{tp}(loft_cx *cx, loft_ref a, loft_ref b) {{"
+                "static int {}(loft_cx *cx, loft_ref a, loft_ref b) {{",
+                self.eq_fn(tp)
             );
             out.push_str("    if (loft_same_place(cx, a, b)) return 1;\n");
             out.push_str("    if (a.rec == 0 || b.rec == 0) return a.rec == 0 && b.rec == 0;\n");
             match &t.parts {
                 Parts::Struct(fields) | Parts::EnumValue(_, fields) => {
-                    Self::eq_fields(&mut out, fields, "    ");
+                    self.eq_fields(&mut out, fields, "    ");
                     out.push_str("    return 1;\n");
                 }
                 Parts::Enum(values) => {
@@ -127,7 +135,7 @@ impl Cx<'_> {
                             self.stores.types.get(*vtp as usize).map(|t| &t.parts)
                         {
                             let _ = writeln!(out, "    case {}:", i + 1);
-                            Self::eq_fields(&mut out, fields, "        ");
+                            self.eq_fields(&mut out, fields, "        ");
                             out.push_str("        return 1;\n");
                         }
                     }
@@ -149,7 +157,7 @@ impl Cx<'_> {
                             Parts::Radix(..) | Parts::Trie(..) => 3,
                             _ => 0,
                         },
-                        Self::eq_fn(*elem)
+                        self.eq_fn(*elem)
                     );
                 }
                 Parts::Vector(elem) | Parts::Sorted(elem, _) => {
@@ -170,7 +178,7 @@ impl Cx<'_> {
                         out,
                         "    return loft_eq_vector(cx, a, b, {}, {}, {});",
                         self.stores.size(*elem),
-                        Self::eq_fn(*elem),
+                        self.eq_fn(*elem),
                         i32::from(nest)
                     );
                 }
@@ -178,7 +186,7 @@ impl Cx<'_> {
                     let _ = writeln!(
                         out,
                         "    return loft_eq_child(cx, a, b, {});",
-                        Self::eq_fn(*elem)
+                        self.eq_fn(*elem)
                     );
                 }
                 Parts::Byte(min, _) => {
@@ -199,7 +207,7 @@ impl Cx<'_> {
 
     /// `eq_fields`: each compared field by its own type, a variant's `enum` tag by its byte, a
     /// stored reference by the record it names.
-    fn eq_fields(out: &mut String, fields: &[Field], ind: &str) {
+    fn eq_fields(&self, out: &mut String, fields: &[Field], ind: &str) {
         for f in fields.iter().filter(|f| Self::compared(f)) {
             let (pa, pb) = (
                 format!("loft_field(cx, a, {})", f.position),
@@ -211,10 +219,10 @@ impl Cx<'_> {
                 format!(
                     "loft_eq_reference(cx, {pa}, {pb}, {}, {})",
                     f.target,
-                    Self::eq_fn(f.target)
+                    self.eq_fn(f.target)
                 )
             } else {
-                format!("{}(cx, {pa}, {pb})", Self::eq_fn(f.content))
+                format!("{}(cx, {pa}, {pb})", self.eq_fn(f.content))
             };
             let _ = writeln!(out, "{ind}if (!{test}) return 0;");
         }

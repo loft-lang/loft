@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P5 probe — operators on a program's own type: the declaration is a plain enum's order (P5-R2, p5-user-operators.md).
-// one order in every form: a range, its reverse, a descending key, `max_of`, `sort` and `<` (P5-R2; today `max_of` and `sort` are refused, F4).
+// one order in every form: a range, its reverse, a descending key, `max_of`, `sort` and `<` (P5-R2, `@C204`).
 // EXPECT: Low Mid High | High Mid Low | High | 321 | [Low,Mid,High] true
 enum Rank { Low, Mid, High }
 struct E { r: Rank, n: integer }

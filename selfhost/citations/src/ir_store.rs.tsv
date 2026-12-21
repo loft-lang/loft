@@ -1,0 +1,11 @@
+uncarried	0
+port	lib/loft_bgen/src/bgen.loft
+port	lib/loft_ir/src/ir.loft
+port	selfhost/src/sidecars.loft
+registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
+registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
+registered	@FR-S-Pair	the port writes no image file itself: it saves a bundle through the runtime builtin `store_persist_copy` (load::save), so the image and its sidecar are one write of the shared runtime
+registered	@FR-L-Ref-Slot	the port computes no layout identity to stage beside an image it writes: its bundle is saved through the runtime builtin `store_persist_copy` (load::save)
+registered	loft#2532	the port has no program cache whose manifest records the identity of the image it published
+registered	@FR-Col-Capacity	the port fills its run image in memory and never writes it to a file, where the exact reserve keeps the doubling slack out
+registered	loft#2889	the port writes the fn-ref table's closure bit in the run image's code stream	lib/loft_bgen/src/bgen_image.loft

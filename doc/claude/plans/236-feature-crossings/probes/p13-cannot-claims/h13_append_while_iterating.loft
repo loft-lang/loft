@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_CONTROL.md: appending to a collection while iterating over it is a compile error.  HOLDS.
+fn main() { v = [1, 2]; for e in v { v += [e]; } println("{len(v)}"); }
+// EXPECT: error: Cannot add elements to 'v' while it is being iterated

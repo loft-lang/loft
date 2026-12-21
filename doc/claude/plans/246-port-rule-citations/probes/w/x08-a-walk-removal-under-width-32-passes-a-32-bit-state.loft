@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-W-Count — under `#width 32` a vector walk's index is held in 32 bits, so `#remove` in the
+// walk hands the runtime the address of a 32-bit state (`loft_vec_walk_remove32`).  Rust: the
+// C backend's `walk_remove` (src/c/body/keyed.rs).  The loft-in-loft C half passed the
+// `int32_t*` where the 64-bit routine wants an `int64_t*`, and cc refused it (plan 246 P3,
+// late row 10).
+// Hand: [1..=8] without its even values is [1, 3, 5, 7]: length 4, sum 16.
+//
+// CHANNEL: the asserts.
+#width 32
+
+#test
+fn test_the_even_values_leave_in_the_walk() {
+  v: vector<integer> = [1, 2, 3, 4, 5, 6, 7, 8];
+  for x in v {
+    if x % 2 == 0 {
+      x#remove;
+    }
+  }
+  s = 0;
+  for x in v {
+    s += x;
+  }
+  assert(len(v) == 4 && s == 16 && "{v}" == "[1,3,5,7]", "len={len(v)} sum={s} v={v}");
+}

@@ -271,6 +271,9 @@ impl Parser {
         // file may hold its declarations "in any order", so this must stay re-typeable —
         // the same first-pass escape `call_op` takes for an unresolved operand.
         let subject_unresolved = self.first_pass && subject_type.is_unknown();
+        if subject_unresolved {
+            self.note_pass1_unresolved();
+        }
 
         // @PLN35 PC1 — a CURSOR subject (a struct with a `vector<T>` source field + an integer
         // `pos` field) PREFIX-consumes: route to the vector-match over its source with cursor mode
@@ -557,6 +560,7 @@ impl Parser {
 
             // accept `Library::Variant` or `EnumName::Variant` qualified patterns.
             // The `::` resolves the right-hand identifier in the named scope.
+            let qualified = self.lexer.peek_token("::");
             let Some(pattern_name) = self.pattern_path_tail(&first_ident) else {
                 if !self.first_pass {
                     diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
@@ -673,14 +677,60 @@ impl Parser {
             // for plain struct match, the pattern name must match the struct type.
             // There is no discriminant — the arm always matches.
             if is_plain_struct {
-                if variant_def_nr != e_nr && !self.first_pass {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "'{}' does not match struct type {}",
-                        pattern_name,
-                        self.data.def(e_nr).name()
-                    );
+                // `@FR-P-Point` × `@FR-F-Surface` — `lib::S { … }` names the struct the
+                // qualifier's library declares, as `lib::S { … }` does when it builds one; a bare
+                // `S` that only a bare `use lib;` provides is refused with that cure, as a written
+                // type is.
+                let named = if qualified {
+                    let source = self.data.get_source(&first_ident);
+                    let at = *self.lexer.pos();
+                    self.note_qualifier(&first_ident, source, &at);
+                    if source == u16::MAX && !self.first_pass {
+                        self.unknown_library(&first_ident);
+                    }
+                    if source != u16::MAX
+                        && source != self.data.source
+                        && !self.first_pass
+                        && let Some(msg) = self.data.qualified_refusal(
+                            source,
+                            &first_ident,
+                            &pattern_name,
+                            &self.lexer.pos().file,
+                        )
+                    {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    }
+                    if source == u16::MAX {
+                        e_nr
+                    } else {
+                        self.data.source_nr(source, &pattern_name)
+                    }
+                } else {
+                    variant_def_nr
+                };
+                if named != e_nr && !self.first_pass {
+                    let cure = if named == u32::MAX && !qualified {
+                        self.data
+                            .import_cure("Undefined type", &pattern_name, self.data.source)
+                    } else {
+                        None
+                    };
+                    if let Some(msg) = cure {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    } else {
+                        let written = if qualified {
+                            format!("{first_ident}::{pattern_name}")
+                        } else {
+                            pattern_name.clone()
+                        };
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "'{}' does not match struct type {}",
+                            written,
+                            self.data.def(e_nr).name()
+                        );
+                    }
                 }
                 let (struct_arms, exhaustive) = self.parse_match_struct_arm(
                     e_nr,
@@ -1018,6 +1068,21 @@ impl Parser {
 
             // parse optional guard clause after pattern + field bindings.
             // Field-bound variables are in scope for the guard expression.
+            // `@FR-N-Guard` × `@FR-E-Is` — the guard and the body run only where the subject
+            // holds one of the variants the arm's patterns name, as `if s is V { … }` does: a
+            // field only those variants declare is read there without asking which one
+            // (P17-N1).  A subject bound to a temp has no name the arm can read; a write to the
+            // subject ends the proof as it ends a guard's.
+            let arm_facts = self.fact_mark();
+            if preamble.is_none()
+                && is_struct
+                && valid_enum
+                && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_VARIANT_PROOF").is_some())
+            {
+                let mut discs = all_discs.clone();
+                discs.extend(multi_branches.iter().map(|(d, _, _)| *d));
+                self.prove_variant(subject_val.clone(), discs);
+            }
             let guard_opt = self.parse_optional_guard();
             // The guard alone, before the field conditions join it: it holds whichever
             // pattern matched, so it is what the body may assume.
@@ -1097,8 +1162,23 @@ impl Parser {
             let mut arm_body = Value::Null;
             let arm_expected = self.match_arm_expected(&result_type);
             let facts = self.assume_guard(user_guard.as_ref());
+            // `@FR-N-Guard` × `@FR-E-Is` — the arm runs only where the subject holds one of the
+            // variants its patterns name, as `if s is V { … }` does: a field only those variants
+            // declare is read in the arm without asking which one (P17-N1).  A subject bound to
+            // a temp has no name the body can read; a write to the subject ends the proof as it
+            // ends a guard's.
+            if preamble.is_none()
+                && is_struct
+                && valid_enum
+                && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_VARIANT_PROOF").is_some())
+            {
+                let mut discs = all_discs.clone();
+                discs.extend(multi_branches.iter().map(|(d, _, _)| *d));
+                self.prove_variant(subject_val.clone(), discs);
+            }
             let mut arm_type = self.parse_match_arm_body(&arm_expected, &mut arm_body);
             self.forget_facts(facts);
+            self.forget_facts(arm_facts);
             // @PLN85 match_return (LOFT_JOIN_OWN): if this arm yields a borrowed-view
             // vector field binding DIRECTLY (`Filled { items } => { items }`), wrap it in
             // an owned copy `{ o = []; o += items; o }` so the value ESCAPES OWNED — the
@@ -1527,10 +1607,19 @@ impl Parser {
             let fact = std::mem::take(&mut self.operand_fact);
             self.match_arm_facts.push(fact); // @PLN187
         }
-        if (bare_null && matches!(arm_code.unspan(), Value::Null))
-            || (block_arm && self.block_tail_null_literal)
-        {
+        let written_null = (bare_null && matches!(arm_code.unspan(), Value::Null))
+            || (block_arm && self.block_tail_null_literal);
+        if written_null {
             self.null_literal_arms += 1;
+        }
+        // `@FR-N-Join` on pass 1 — an arm that ends in a bare `Value::Null` the source did not
+        // write is the placeholder of an expression pass 1 cannot build yet, whatever type it
+        // was given: a method call on a struct of a module parsed later is typed by its name
+        // and leaves no IR.  Marked here, the one body every arm kind parses through, it is no
+        // `null` arm to the join, so `match s { A => b.v.contains(g), _ => false }` stays
+        // `boolean`, as the `if` twin does (`first_pass_null_arm`, loft#2305).
+        if self.first_pass && !written_null && arm_body_is_null(arm_code) {
+            mark_forward_call(arm_code);
         }
         self.vars.restore_write_state(&arm_write_state);
         self.end_pattern_arm();

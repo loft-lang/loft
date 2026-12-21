@@ -32,6 +32,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                                                                    operator to_text(self: τ) -> text,
                                                                    operator to_text(self: τ, spec: text) -> text
 
+               A plain enum is no such τ for `compare`: its order forms are its declaration's
+               ((Op-EnumNum)), and an `operator compare` on it is refused where it is written.
+               Every other form above is open to it.
+
   (Op-Def)     an `operator` definition is checked where it is written, and refused there
                unless its name is a form in (Op-Back) — a form of the table not built yet is
                refused by name, saying what it will back — its first parameter is `self` of a
@@ -39,13 +43,39 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                that compiles backs its form.
 
   (Op-Home)    the `self` type of an `operator` definition is declared in the same source as
-               the definition; on a built-in type it is refused.
+               the definition; on a built-in type it is refused, with one exception (@C206): a
+               two-operand form (`compare`, `plus`, `minus`, `times`, `divided_by`,
+               `remainder`) may take a built-in `self` (a number, a boolean, a character or a
+               text) when its other operand is a struct or enum declared in the same source —
+               `operator times(self: float, v: V2) -> V2` is what `2.0 * v` calls (Op-Left).  Only
+               the source of the right operand's type can write the pair, and the stdlib names
+               no type of a program, so no two definitions can claim it; nothing is commuted, and
+               `10.0 - v` is its own definition.  A text's `+` already appends any value
+               (F-Render), so `text + T` takes none.
 
   (Op-Shape)   `compare` takes `self` and one more parameter and answers `Ordering`; `plus`,
                `minus`, `times`, `divided_by` and `remainder` take `self` and one more parameter
                and answer a value; `negate` takes `self` alone and answers a value; `next` takes
                `self` alone and answers the item, null when the walk is done; `to_text` takes
                `self`, or `self` and `spec: text`, and answers `text`.
+
+  (Op-Const)   an operator that answers a value — `compare`, `plus`, `minus`, `times`,
+               `divided_by`, `remainder`, `negate` and every `to_t` — holds its heap operands
+               read-only: a write through one (`self.f = v`, `self.v += [x]`, `o[i] = v`) is
+               refused where it is written, naming the cure, a bind of the operand (`r = self`)
+               written and answered.  So `a + b` leaves `a` and `b` as they were, as `+` does
+               on a number.  A heap operand is one (F-ParamHeap) shares with the caller (a struct
+               that is not a value struct, a vector, a keyed collection); a value struct, a
+               scalar and a text are the operator's own values already, and a write to one is
+               admitted and stays inside the body.  Such an operand IS a `const` parameter, in
+               the definition's signature too, whatever order the operand's type is declared in:
+               it goes on to another operator's operand or a `const` parameter, a caller may
+               hand the operator a `const` value, and a hand-off to a plain record parameter is
+               refused as any `const` value's is (C124) — the helper declares the parameter
+               `const` when it only reads it.  The forms that change their receiver by
+               design are not bound by it: `next` takes an item from its source, `lit` and
+               `hole_<kind>` append to a format target, and the `copy` and `drop` hooks adjust
+               the record they are called on.  @C205.
 
   (Op-Mark)    only an `operator` definition backs a form.  A plain `fn` of the same name is
                an ordinary method; a use of the form on a type that has only such a method,
@@ -67,9 +97,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                ((H-Copy-Lease)), and `operator lit(self: T, s: text)` / `operator
                hole_<kind>(self: T, v: τ)` with each piece of a format string aimed at `T`.  None
                is called by name (Op-Name); `drop`, `copy`, `lit` and `hole_<kind>` stay free as
-               ordinary names beside them.  `fn OpDrop` and `fn OpCopy` on `self` are no hooks:
-               they are refused, naming the `operator` to write; a method `fn lit` /
-               `fn hole_<kind>` is an ordinary method (C23-R1).
+               ordinary names beside them.  `T` is the type `self` names: a type of the same
+               name in another source has only its own hooks.  `fn OpDrop` and `fn OpCopy` on
+               `self` are no hooks: they are refused, naming the `operator` to write; a method
+               `fn lit` / `fn hole_<kind>` is an ordinary method (C23-R1).  A value struct with
+               a drop has a copy as well ((H-Drop-Value)).
 
   (Op-Left)    `a ⊕ b` calls the method of the LEFT operand's type, chosen among that name's
                members by the right operand's type as the call `a.m(b)` chooses (Disp-Select).
@@ -91,8 +123,16 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                a nullable operand — and an operand of nullable type is discharged, and warned
                about, exactly as the same argument of `a.m(b)` is.
 
-  (Op-Compound) `a ⊕= b` for ⊕ in `+ - * / %` is `a = a.m(b)` for ⊕'s method m, on any place — a
-               variable, a field, an element — with the place read once.
+  (Op-Compound) `a ⊕= b` for ⊕ in `+ - * / %` composes `a.m(b)` for ⊕'s method m, with the place
+               read once, and writes the answer INTO the place `a` stands for — a local, a
+               field, an element, or the place a shared name was handed (a record parameter, a
+               loop variable, a pattern capture): it never rebinds that name, so the caller's
+               record takes the answer.  The place keeps its key fields: a record a collection
+               keys on is written under the key it holds (Col-Assign).  Through an absent name
+               it is no step: the operator is not called and the name stays absent
+               (H-WriteNull).  A place typed as one variant is not handed to a struct-enum
+               parameter written so: the answer may be another variant, which that place
+               cannot hold, and the call is refused as a `&` parameter refuses it.
 
   (Op-Eq)      `==` and `!=` are (E-Eq), structural, on every type at every depth, and no type
                defines them: `operator equals` is refused at the definition, naming the cure — a
@@ -118,8 +158,15 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   (Op-Conv)    `x as T` is one call of `operator to_t(x)` where `t` is T's name in snake case (`DateTime` →
                `date_time`; an all-capital run is one word, `HTTPRequest` → `http_request`; a
                digit stays with the word before it, `Vec2` → `vec2`), and the definition answers
-               exactly T.  T is one of the six base types or a non-generic struct or enum; a
-               generic instance and a narrowed integer have no `to_` name.  The one exception to
+               T — or T? for a conversion that can fail (`operator to_money(self: text) ->
+               Money?`), whose form is then a `Money?` (Op-Result): `"x" as Money` answers null,
+               discharged as any nullable value.  T is one of the six base types or a non-generic struct or enum; a
+               generic instance and a narrowed integer have no `to_` name.  `x as σ` into a
+               narrowed integer σ (a regime file's `integer`, an `i32`, a `u8`, a `limit`) is
+               `operator to_integer(x)`, the conversion to the 64-bit integer, crossing at the
+               file's width (W-Call), then narrowed as (I-Narrow) narrows any integer: a bare
+               `as σ` is refused where the value may not fit, `as σ?` and `as σ ?? v` are
+               checked.  A regime file declares that conversion `-> i64`.  The one exception to
                (Op-Home): a conversion INTO a type of this source may take a foreign `self`
                (`operator to_date_time(self: text) -> DateTime`), so no two packages claim one
                conversion.  `x as text` of a value that is not a text IS `"{x}"` — (F-Render), or
@@ -131,12 +178,17 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                is e's variant number — declaration order, from 1 — and `i as E` is the variant
                numbered i when 1 ≤ i ≤ n (E's n variants), `null` otherwise (0, a negative,
                past the last, a null integer).  Both backends; the order the order forms and a
-               walk over E use ((I-Enum)).
+               walk over E use ((I-Enum)).  That order is E's only one (`@C204`): `a <=> b` is
+               `(a as integer) <=> (b as integer)`, E meets `Ordered` with no definition
+               ((Op-Bound)), and an `operator compare(self: E, …)` is refused, naming `sort_by`
+               with a key and a struct holding an E as the two ways to sort otherwise.  `<=>`
+               against another type is refused.
 
   (Op-Iface)   an interface member written `operator` (`Printable`'s `operator to_text`) is met
                only by an `operator` definition; a member written `fn` by a plain method.
 
   (Op-Bound)   `Ordered`'s `op <` is met by `operator compare(self: C, other: C) -> Ordering`,
+               and by every plain enum, through its declaration ((Op-EnumNum)),
                `Addable`'s `op +` by `operator plus(self: C, other: C) -> C`, `Subtractable`'s
                binary `op -` by `operator minus(…) -> C`, and `Numeric`'s `op *` by `operator
                times(…) -> C`; a monomorph's operator at such a `C` is that one call (`<` read
@@ -160,6 +212,7 @@ saying so.  `a <=> b` is the comparison itself, the `Ordering` a field-by-field 
 | rule | site | guard |
 |---|---|---|
 | Op-Def, Op-Home, Op-Shape | `Parser::check_operator_definition` (`parser/definitions.rs`) | `tests/parse_errors.rs` (`operator_*`) |
+| Op-Const | `Parser::const_operand` (`parser/definitions.rs`) marks the operands, `Data::operator_form_answers_value` names the forms, `Parser::report_const_write` (`parser/operators.rs`) words the refusal | `loft-suite/rules/operators/Op-Const/` |
 | Op-Mark, Op-Left, Op-Back | `Parser::operator_compare`, a variant on the left read as its enum by `Parser::op_left_enum` (`parser/operators.rs`) | `tests/parse_errors.rs` (`a_plain_compare_does_not_make_less_than_work`), `loft-suite/rules/operators/Op-Order/an-operator-compare-gives-a-type-every-order-form.loft`, `loft-suite/rules/operators/Op-Left/a-variant-on-the-left-takes-its-enums-operator.loft` |
 | Op-Order, Op-Result | `Parser::order_through_compare` | the same script |
 | Op-Back (arithmetic), Op-Compound | `Parser::operator_member`, `arith_through_operator`, the arithmetic and compound sites (`parser/operators.rs`) | `loft-suite/rules/operators/Op-Back/an-operator-plus-minus-or-times-is-one-call-of-the-left-operand.loft`, `tests/parse_errors.rs` (`operator_plus_*`, `a_plain_plus_does_not_make_plus_work`) |

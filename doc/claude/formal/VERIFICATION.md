@@ -49,7 +49,7 @@ plan for the new rules — the oracle already guards each *area*; this drives it
 > `H-View`); (2) **coroutine laziness diverges** for a loop body of MORE than one statement (native eager) —
 > reclassified as a DECIDED EDGE (a rustc restriction, the maker's accepted trade-off), not a bug.
 > Everything else on the priority + runtime + static-reject rows verified ✓ on BOTH backends
-> (F-ParamRebind incl. native, `par` N-independence, null/OOB-continue, range/reduce-left/map-fresh,
+> (the parameter contract incl. native, `par` N-independence, null/OOB-continue, range/reduce-left/map-fresh,
 > and the static rejects — exhaustiveness / tuple-OOB / wildcard-not-last reject identically).
 >
 > **Graduated to standing oracle guards (nightly gate, both-backends + leak + driver-agreement):**
@@ -201,8 +201,8 @@ oracle — which is the argument for this section existing.
 
 - ✓ **F-Args** — arguments left-to-right (`add(tag("A"),tag("B"))` prints `AB`). *Guard: oracle `06`.*
 - ✓ **F-Call / F-Return / F-Rec** — `fac(5)==120`, implicit tail `add(3,4)==7`, both backends. *Guard: oracle `17`/`21`/`25`.*
-- ✓ **F-ParamScalar / F-ParamHeap / F-ParamRebind / F-Ret** — the by-type contract, all four
-  verified BOTH backends (incl. the subtle @PLN87 P2.4 rebind on native). *Guard: `oracle/25-parameter-binding.loft`.*
+- ✓ **F-ParamScalar / F-ParamHeap / F-Ret** — the by-type contract, verified BOTH backends; a
+  whole write to a parameter is refused (`F-ParamNoAssign`). *Guard: `oracle/25-parameter-binding.loft`.*
 - covered **F-ParamRef** — `&T` write-back is [binding.md](binding.md)'s ladder (L1–L6, 0 deviations,
   PR#436, its own tests). (The `&`-at-call-site is a type annotation, not an operator — no separate probe needed here.)
 

@@ -148,6 +148,7 @@ fn split_ws(s: text) -> vector<text> {
 fn parse_args_annotation(s: text, ann: Annotations) {
   tokens = split_ws(s);
   i = 0;
+  #decreases len(tokens) - i
   while i < len(tokens) {
     t = tokens[i]!;
     i += 1;
@@ -179,6 +180,7 @@ fn parse_args_annotation(s: text, ann: Annotations) {
       }
     } else {
       ann.user_args += [t];
+      #decreases len(tokens) - i
       while i < len(tokens) {
         ann.user_args += [tokens[i]!];
         i += 1;

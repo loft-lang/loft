@@ -25,7 +25,7 @@
 //! same; the expression is bound once before the `if`.  A variable and a literal is not bound:
 //! that is a counter's step, a spelling the counter rewrites read.  Checked arithmetic is admitted: an
 //! overflow is still reported, once where the program spelled it twice (the owner's ruling,
-//! formal/rewrites.md `(R-SameRead)`).
+//! formal/rewrites.md `@FR-R-SameRead`).
 //!
 //! THE GET-OR-INSERT CLAUSE — `if !c[k] { c += [T{k: k, …}] }` followed by `b = c[k]`: the
 //! assignment moves before the `if`, whose condition tests the variable, and the arm reads the

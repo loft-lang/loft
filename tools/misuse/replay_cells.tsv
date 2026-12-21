@@ -1,0 +1,11 @@
+cell	function	rung	answer	report	why
+ctl_player	player_of	ok	2 42 32	-	the right calls: two frames of 16, one note
+note_of_missing_key	note_of	5	[]	-	a note the tape does not hold answers "", as an empty note does; `missing` names another answer
+ctl_next	next	ok	true true	-	the right calls
+next_past_the_end	next	4	false 2	-	the result says so
+player_of_not_a_tape	player_of	5	0 false false	-	text that is no tape answers a player of no frames, as an empty tape does
+player_load_missing_file	player_load	5	0 false	-	a file that is not there answers a player of no frames, as an empty tape does
+ctl_player_of_empty_tape	player_of	ok	0 false	-	an empty tape holds no frames
+frame_negative_time	record	5	0 0	-	a frame of negative time is not recorded, and nothing says so
+ctl_note_after_a_frame	note	ok	7	-	a note written after a frame is kept
+recorder_to_missing_dir	recorder_to	3	1 false	cannot create a file for writing	reported on stderr; the frame is counted and no file is written

@@ -1,0 +1,7 @@
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md) — the "not run" list, run.
+// A link to a link, written; the proof was made under the name.
+// EXPECT: null
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn main() { x = get(true); l = &x; m = &l; if x == null { return; } m = null; println("{f(x)}"); }

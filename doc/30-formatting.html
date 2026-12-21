@@ -44,7 +44,8 @@
   <span class="kw">for</span> q_val <span class="kw">in</span> self.values { out += <span class="st">"[{q_val}]"</span> }
   <span class="kw">return</span> out;
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {
   name = <span class="st">"world"</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"hello {name}"</span> == <span class="st">"hello world"</span>, <span class="st">"basic interpolation"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"1 + 2 = {1 + 2}"</span> == <span class="st">"1 + 2 = 3"</span>, <span class="st">"expression in braces"</span>);</code></pre>
@@ -105,7 +106,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{10:#06b}"</span> == <span class="st">"0b1010"</span>, <span class="st">"the `0b` marker precedes the zeros"</span>);</code></pre>
 <p>A base is a property of an integer, so asking for one anywhere else is a compile error rather than a spec that quietly does nothing.  <code>{2.5:x}</code> says "<code>x</code> has no effect on float".</p>
 <h2 id="float-precision">Float precision</h2>
-<p><code>.N</code> after the colon fixes the number of decimal places.  Only <code>float</code> and <code>single</code> have decimal places, so <code>.N</code> on any other type is a compile error: <code>{7:.2}</code> says "a precision has no effect on integer".  That matters because the mistake is easy to make — a <code>price</code> you thought was a float is an integer, and <code>{price:.2}</code> would otherwise render no decimals at all.</p>
+<p><code>.N</code> after the colon fixes the number of decimal places.  Only <code>float</code> and <code>single</code> have decimal places, so <code>.N</code> on a number of another type is a compile error: <code>{7:.2}</code> says "a precision has no effect on integer".  That matters because the mistake is easy to make — a <code>price</code> you thought was a float is an integer, and <code>{price:.2}</code> would otherwise render no decimals.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{3.125:.1}"</span> == <span class="st">"3.1"</span>, <span class="st">"1 decimal place"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{3.125:.2}"</span> == <span class="st">"3.12"</span>, <span class="st">"2 decimal places"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{3.125:.0}"</span> == <span class="st">"3"</span>, <span class="st">"0 decimal places"</span>);
@@ -114,6 +115,13 @@
 <p>Combine width and precision: <code>{val:W.P}</code> where W is total width and P is decimal places.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{3.125:8.2}"</span> == <span class="st">"    3.12"</span>, <span class="st">"width 8 precision 2"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{-3.125:8.2}"</span> == <span class="st">"   -3.12"</span>, <span class="st">"negative width+precision"</span>);</code></pre>
+<h2 id="cutting-a-text">Cutting a text</h2>
+<p>On a text, <code>.N</code> is a maximum width: the text is cut to its first N characters, and a width before the dot pads what is left.</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{"</span>abcdef<span class="st">":.3}"</span> == <span class="st">"abc"</span>, <span class="st">"cut to 3 characters"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{"</span>abcdef<span class="st">":&gt;6.3}"</span> == <span class="st">"   abc"</span>, <span class="st">"cut, then padded"</span>);</code></pre>
+<h2 id="text-of-several-lines">Text of several lines</h2>
+<p>A width pads a text of several lines as a block: every line moves by the same amount and is filled out to the width, so a table keeps its shape.</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{"</span>+--+\n|ab|<span class="st">":&gt;6}"</span> == <span class="st">"  +--+\n  |ab|"</span>, <span class="st">"the block moves as a whole"</span>);</code></pre>
 <h2 id="json-format">JSON format</h2>
 <p><code>:j</code> (also spelled <code>:json</code> or <code>:J</code>) renders a struct, a vector or an enum as JSON instead of loft's own compact form: quoted keys, and nothing else changed.  See the JSON documentation page for full details.</p>
 <pre><code>  jp = <span class="en">Point</span> { x: <span class="nm">1</span>, y: <span class="nm">2</span> };
@@ -232,6 +240,7 @@ fn shape(self: Query) -&gt; text {
   return out;
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   name = "world";
   assert("hello {name}" == "hello world", "basic interpolation");
@@ -314,10 +323,10 @@ fn main() {
   // "`x` has no effect on float".
   // ## Float precision
   // `.N` after the colon fixes the number of decimal places.  Only `float` and
-  // `single` have decimal places, so `.N` on any other type is a compile error:
-  // `{7:.2}` says "a precision has no effect on integer".  That matters because
-  // the mistake is easy to make — a `price` you thought was a float is an
-  // integer, and `{price:.2}` would otherwise render no decimals at all.
+  // `single` have decimal places, so `.N` on a number of another type is a
+  // compile error: `{7:.2}` says "a precision has no effect on integer".  That
+  // matters because the mistake is easy to make — a `price` you thought was a
+  // float is an integer, and `{price:.2}` would otherwise render no decimals.
   assert("{3.125:.1}" == "3.1", "1 decimal place");
   assert("{3.125:.2}" == "3.12", "2 decimal places");
   assert("{3.125:.0}" == "3", "0 decimal places");
@@ -327,6 +336,15 @@ fn main() {
   // and P is decimal places.
   assert("{3.125:8.2}" == "    3.12", "width 8 precision 2");
   assert("{-3.125:8.2}" == "   -3.12", "negative width+precision");
+  // ## Cutting a text
+  // On a text, `.N` is a maximum width: the text is cut to its first N
+  // characters, and a width before the dot pads what is left.
+  assert("{"abcdef":.3}" == "abc", "cut to 3 characters");
+  assert("{"abcdef":&gt;6.3}" == "   abc", "cut, then padded");
+  // ## Text of several lines
+  // A width pads a text of several lines as a block: every line moves by the
+  // same amount and is filled out to the width, so a table keeps its shape.
+  assert("{"+--+\n|ab|":&gt;6}" == "  +--+\n  |ab|", "the block moves as a whole");
   // ## JSON format
   // `:j` (also spelled `:json` or `:J`) renders a struct, a vector or an enum as
   // JSON instead of loft's own compact form: quoted keys, and nothing else

@@ -251,6 +251,22 @@ fn c20c(n: integer) -> integer {
 }
 fn c20w(n: integer) -> integer { c20c(n) }
 
+// c21 — a callee that declares a buffer AND forwards its callee's: its caller takes both in
+// one patch, once `c21` is final, as it would from a header (`@PLN249`).  c21(n) is the sum of
+// c17leaf(i) for i < n — 0, 0, 1, 5, 12 for n = 0 to 4 — so c21o(10) = 2 * 18 = 36.
+fn c21(n: integer) -> integer {
+  w: vector<float> = [];
+  for i in 0..n { w += [c17leaf(i) as float]; }
+  t = 0.0;
+  for x in w { t += x; }
+  t as integer
+}
+fn c21o(m: integer) -> integer {
+  s = 0;
+  for r in 0..m { s += c21(r % 5); }
+  s
+}
+
 fn main() {
   s1 = 0;
   for r in 0..2000 { s1 += c1(r % 5); }
@@ -281,5 +297,6 @@ fn main() {
   assert(c18(3) == 12, "c18 {c18(3)}");
   assert(c19(2) == 13, "c19 {c19(2)}");
   assert(c20w(3) == 6, "c20 {c20w(3)}");
+  assert(c21o(10) == 36 && c21(4) == 12, "c21 {c21o(10)} {c21(4)}");
   println("done");
 }

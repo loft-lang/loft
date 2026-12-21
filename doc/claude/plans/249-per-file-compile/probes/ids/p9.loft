@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — a closure captures `d`, a discharged element of a parameter's vector, and hands it
+// to a placed function that only reads it: the record borrows `d` whether `g` was parsed or
+// placed.  Prints `2`.
+use g;
+
+fn count(b: g::Bundle, at: integer) -> integer {
+  d = b.data.defs[at]!;
+  hits = [0];
+  g::walk([0, 1, 5], fn(n: integer) {
+    if g::has_code(d, n) {
+      hits[0] = hits[0]! + 1;
+    }
+  });
+  hits[0]!
+}
+
+fn main() {
+  b = g::Bundle { data: g::Data { defs: [g::Def { name: "a", code: [3, 4] }] }, tag: 1 };
+  println("{count(b, 0)}");
+}

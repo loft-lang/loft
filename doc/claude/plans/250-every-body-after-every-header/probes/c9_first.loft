@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN250 probe c9 (`@FR-F-Order`), its twin: the same items declared above `f`.  Prints `42`.
+struct P { xs: vector<integer>, t: text, rs: vector<R> }
+struct R { v: integer }
+fn f(p: P) -> integer {
+  ds = [];
+  ds = p.xs + p.xs;
+  len(ds) * 10 + ds[3]!
+}
+fn main() { println("{f(P { xs: [1, 2], t: \"ab\", rs: [R { v: 7 }] })}"); }

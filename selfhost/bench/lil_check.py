@@ -40,6 +40,10 @@ holdouts (`<program>\\t<interpreter>\\t<compiler>`):
 
 Tools are cached by content digest under `target/selfhost-tools/` (`LOFT_NO_TOOL_CACHE=1`
 rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with explicit binaries.
+`LOFT_LIL_STAGES=<dir>` hands the three stage binaries `--build-tool runner` writes under its
+`stages/` (`lil_elab/lil_elab`, `lil_middle/lil_middle`, `lil_vm/lil_vm`): each program is then
+elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
+override turns the verdict cache off: it keys a record by the tools it built itself.
 """
 import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile
 import scratch  # noqa: E402
@@ -1382,6 +1386,45 @@ def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheabl
     )
 
 
+def _package_with_deps(f):
+    """The directory of the `loft.toml` that owns `f` when it declares `[dependencies]`, else None."""
+    d = os.path.dirname(os.path.abspath(f))
+    while True:
+        toml = os.path.join(d, "loft.toml")
+        if os.path.isfile(toml):
+            with open(toml, encoding="utf-8") as fh:
+                section, deps = "", False
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith("["):
+                        section = line
+                    elif section == "[dependencies]" and line and not line.startswith("#"):
+                        deps = True
+            return d if deps else None
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def _fetch_package_deps(paths, loft, env, timeout):
+    """Fetch the registry dependencies of every package a target belongs to, before any stage runs.
+
+    The self-hosted elaborator reads a declared dependency from the registry cache and does not
+    fetch it; the Rust `loft` does, on its first run of the package.  The stage path elaborates
+    every program (`_prewarm_batches`, stage 1) before Rust runs it, so on a fresh cache a
+    program whose package uses a registry library failed on the loft side alone.  One
+    `loft --check` per package fetches what its `loft.lock` pins; a refusal is left to the check
+    of the program itself."""
+    first = {}
+    for f in paths:
+        pkg = _package_with_deps(f)
+        if pkg and pkg not in first:
+            first[pkg] = f
+    for f in first.values():
+        _proc([loft, "--check", f], env, timeout, cwd=os.path.dirname(f))
+
+
 def parse_shard(spec):
     k_str, sep, n_str = spec.partition("/")
     if sep != "/":
@@ -1530,6 +1573,8 @@ def main():
                     help="update loft_in_loft.fails.tsv (prune newly passing programs and refresh reasons); "
                          "builds the stage tools at -O3 unless LOFT_LIL_STAGE_TOOL_BUILD says otherwise")
     o = ap.parse_args()
+    # Helpers run the binary from other directories (a program's own, a scratch one).
+    o.loft = os.path.abspath(o.loft)
     if o.no_verdict_cache:
         os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
     if o.keep_stages:
@@ -1555,6 +1600,9 @@ def main():
         sys.exit("--discover cannot be combined with candidate files")
     shard = parse_shard(o.shard) if o.shard else None
     suite = os.path.realpath(run_image_survey.pinned_suite(ROOT))
+    stale = scratch.loft_not_of_tree(ROOT, o.loft)
+    if stale:
+        print(f"lil_check: warning: {stale}; every program reads its Rust side through it", file=sys.stderr)
     env = scratch.shared_native_env(ROOT, o.loft, {**os.environ, "LOFT_NO_WARNINGS": "1"})
     if o.build_tool:
         default_out = os.path.join(ROOT, "target", "selfhost-tools", "lil-cli") if o.build_tool == "cli" else scratch.run_dir("loft-lil-tool-")
@@ -1597,12 +1645,19 @@ def main():
     tmp = scratch.run_dir("loft-lil-")
     try:
         pre_runner, pre_cgen = os.environ.get("LOFT_LIL_RUNNER"), os.environ.get("LOFT_LIL_CGEN")
-        if pre_runner:
+        pre_stages = os.environ.get("LOFT_LIL_STAGES")
+        if pre_runner or pre_stages:
             os.environ["LOFT_NO_VERDICT_CACHE"] = "1"
+        given = None
+        if pre_stages and not pre_runner:
+            given = tuple(os.path.join(pre_stages, n, n) for n in ("lil_elab", "lil_middle", "lil_vm"))
+            missing = [g for g in given if not os.access(g, os.X_OK)]
+            if missing:
+                sys.exit(f"LOFT_LIL_STAGES: no executable {missing[0]}")
         with cf.ThreadPoolExecutor(int(os.environ.get("LOFT_LIL_BUILD_JOBS", "2"))) as ex:
-            fs = None if pre_runner else ex.submit(scratch.stage_tools, ROOT, o.loft, env, timeout=3600)
+            fs = None if (pre_runner or given) else ex.submit(scratch.stage_tools, ROOT, o.loft, env, timeout=3600)
             fc = None if pre_cgen else ex.submit(build_cgen, o.loft, None, env)
-            stages = None if pre_runner else fs.result()
+            stages = None if pre_runner else (given or fs.result())
             runner = pre_runner or ""
             cgen = pre_cgen or fc.result()
         std = os.path.join(tmp, "std.store")
@@ -1611,6 +1666,7 @@ def main():
         if verdict_cache.keep_stages():
             verdict_cache.set_std_digest(verdict_cache.image_pair_sha(std))
         target_paths = {n: (explicit_paths.get(n) or os.path.abspath(path_of(n, suite))) for n in names}
+        _fetch_package_deps(target_paths.values(), o.loft, env, o.timeout)
         oracle_phase = None
         if verdict_cache.keep_stages() and verdict_cache.enabled():
             oracle_phase = _take_oracle_sigs(
@@ -1673,6 +1729,8 @@ def main():
     for n in unexpected:
         fr, co = results[n]
         print(f"FAIL\t{n}\tinterpreter: {fr}\tcompiler: {co}")
+    if unexpected:
+        print(f"where the two implementations part: make lil-diff P={unexpected[0]}  (DEBUG_LOFT_IN_LOFT.md)")
     for n in fixed:
         old_fr, old_co = known_fails[n]
         print(f"FIXED\t{n}\twas interpreter: {old_fr}\tcompiler: {old_co}")
@@ -1700,6 +1758,11 @@ def main():
     extra = f", {len(skipped)} skipped" if skipped else ""
     print(f"{len(passing)} of {len(names)} program(s) pass both halves{suffix}; "
           f"{len(unexpected)} unexpected failure(s), {len(held)} known failing, {len(fixed)} newly fixed{extra}")
+    if stale and unexpected:
+        # Said again beside the count it may explain: a compiler source newer than the binary
+        # makes nearly every program read "unit differs", and the first warning is long scrolled away.
+        print(f"lil_check: these verdicts read the Rust side through a binary that may not be this "
+              f"tree's: {stale}")
     if audit and audit[1]:
         print(f"{len(audit[1])} cached verdict(s) differ from a fresh check: the cache is not to be trusted")
         return 1

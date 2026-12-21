@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// a guard before a while loop whose condition re-reads v after the body wrote it.
+// EXPECT: 6
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn main() { v = get(true); if v == null { return; } n = 0; while n < 1 { n = f(v); v = null; } println("{n}"); }

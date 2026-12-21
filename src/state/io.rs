@@ -150,7 +150,7 @@ impl State {
             &self.database.types[db_tp as usize].parts,
             Parts::Struct(_) | Parts::EnumValue(_, _)
         ) {
-            // @PLN85 p9: like the Vector arm, a struct's RECORD DbRef is stored in
+            // Like the Vector arm, a struct's RECORD DbRef is stored in
             // the slot `val` refs — deref it and serialise the RECORD's fields.
             // Serialising `val` directly read the DbRef bytes AS fields and wrote
             // them (garbage) to the file; the read then filled the reader's record
@@ -324,7 +324,8 @@ impl State {
     ) {
         // `data` holds the bytes the read GOT.  Fewer than asked for, or fewer than the
         // type's width (`#read(4) as integer`), leave the target as the read declared it —
-        // null — as on `--native` (loft#1861: the zero-padded buffer was decoded as a value).
+        // null — as on `--native` (STDLIB_FILES.md § `f#read(n) as T`: the zero-padded buffer
+        // is never decoded as a value).
         let actual = data.len();
         let is_text = self.database.is_text_type(db_tp);
         if !is_text && actual < self.database.binary_size(db_tp) {
@@ -412,7 +413,7 @@ impl State {
                 &self.database.types[db_tp as usize].parts,
                 Parts::Struct(_) | Parts::EnumValue(_, _)
             ) {
-                // @PLN85 p9: like the Vector arm, a struct's RECORD DbRef is
+                // Like the Vector arm, a struct's RECORD DbRef is
                 // stored in the slot `val` refs — deref it and fill the record.
                 // Writing into `val` directly filled the eval-stack slot, so the
                 // record was never populated and the delivered value was the slot
@@ -453,9 +454,9 @@ impl State {
         // A count below zero (or null) reads nothing; no count is narrowed, so 2^32 + k asks for
         // 2^32 + k bytes and gets what the file holds.
         let n = usize::try_from(bytes).unwrap_or(0);
-        // STDLIB_FILES § `f#read(n) as T`: a count below T's storage width answers null and
-        // the position does not move — it reads as a short read, which takes no byte
-        // (loft#2119).  Text has no width.
+        // STDLIB_FILES.md § `f#read(n) as T`: a count below T's storage width answers null and
+        // the position does not move — it reads as a short read, which takes no byte.  Text
+        // has no width.
         let narrow = !self.database.is_text_type(db_tp) && n < self.database.binary_size(db_tp);
         #[cfg(host_fs)]
         {
@@ -475,7 +476,7 @@ impl State {
             if let Some(data) = read {
                 let actual = data.len();
                 // A SHORT binary read answers null and `#next` stays where it was, as the
-                // non-host read below does (loft#2119); text takes what arrived.
+                // non-host read below does; text takes what arrived.
                 if self.database.is_text_type(db_tp) || actual >= n {
                     self.database.store_mut(&file).set_long(
                         file.rec,
@@ -872,7 +873,7 @@ impl State {
                 val.pos
             );
         }
-        // `@C177`, `(F-Mode)` — a DISPLAY render (no `:j`) writes a type's own
+        // `@C177`, `@FR-F-Mode` — a DISPLAY render (no `:j`) writes a type's own
         // `operator to_text` at every depth; DATA never does.
         let table = if format & 2 == 0 {
             self.display_overrides().to_vec()
@@ -946,10 +947,12 @@ impl State {
         let visible = self.data_ptr.get().map_or(1, |d| {
             d.def(o).attributes().iter().filter(|a| !a.hidden).count()
         });
-        let args: Vec<crate::host_abi::LibArg> = if visible > 1 {
-            vec![this, spec]
-        } else {
-            vec![this]
+        // `@FR-F-Spec` — a nested value has no hole of its own: the empty spec, and width 0
+        // for a `to_text(self, spec, width)`.
+        let args: Vec<crate::host_abi::LibArg> = match visible {
+            1 => vec![this],
+            2 => vec![this, spec],
+            _ => vec![this, spec, crate::host_abi::LibArg::ZERO],
         };
         let none = DbRef {
             store_nr: 0,
@@ -984,7 +987,7 @@ impl State {
 
     /// Allocate a fresh `db_tp` record into variable slot `var`, reusing the slot's
     /// current store in place (`clear` + `claim`) or a fresh store when the slot is
-    /// null/sentinel. The core of `OpDatabase`; also used by `bind_or_copy` (@PLN85).
+    /// null/sentinel. The core of `OpDatabase`; also used by `bind_or_copy`.
     fn alloc_record_at(&mut self, var: u16, db_tp: u16, code_pos: u32) {
         self.alloc_record_prefill(var, db_tp, code_pos, true);
     }
@@ -1388,9 +1391,8 @@ impl State {
         let trace_iter = std::env::var("LOFT_ITERATE_TRACE").is_ok();
         match on & 63 {
             1 => {
-                // index points to the record position inside the store.  The cursor
-                // derivation is shared with the native runtime (loft#691) — the two
-                // had their own copies and drifted apart.
+                // index points to the record position inside the store; the cursors come from
+                // `btree::range_cursors`.
                 let (s_cur, f_cur) =
                     btree::range_cursors(&data, all, &keys, &from, &till, ex, reverse);
                 start = s_cur;
@@ -1422,7 +1424,7 @@ impl State {
                     all[data.store_nr as usize].get_u32_raw(sorted_rec, 4)
                 };
                 if reverse {
-                    // loft#691 — `start` is the cursor `vector_step_rev` pre-decrements
+                    // `@FR-Slice-KeyedIter` — `start` is the cursor `vector_step_rev` pre-decrements
                     // from, so it is one PAST the first element to visit (`>= vec_len` is
                     // its not-started sentinel), and `finish` is the LOWEST position to
                     // visit.  Both were off: the `+ !ex` made an inclusive upper bound
@@ -1472,11 +1474,9 @@ impl State {
                 // exact same cursor setup — only step()'s yield store differs, and its
                 // from/till are always empty, so it takes the unbounded answer.
                 //
-                // The derivation is shared with the native runtime (loft#904), the way
-                // `btree::range_cursors` is for an index: each backend had its own copy of
-                // the bounded arms, in SLOT INDICES where the stepper walks BYTE OFFSETS,
-                // and the two had already drifted apart — invisibly, because neither was
-                // ever consumed.
+                // The derivation is one function, the way `btree::range_cursors` is for an
+                // index: the bounded arms are in the BYTE OFFSETS the stepper walks, not in
+                // slot indices.
                 let (s_cur, f_cur) =
                     vector::ordered_range_cursors(&data, all, &keys, &from, &till, ex, reverse);
                 start = s_cur;
@@ -1603,7 +1603,7 @@ impl State {
                         // (pos >= length is treated as past-the-end in vector_step_rev).
                         vector::vector_step_rev(&data, &mut pos, &self.database.allocations);
                         self.put_var(state_var - 8, pos as u32);
-                        // loft#691 — stop once the cursor drops below the lowest in-range
+                        // `@FR-Slice-KeyedIter` — stop once the cursor drops below the lowest in-range
                         // position, the mirror of the forward `pos >= finish` below.
                         // Without it a reverse range ignored its lower bound entirely and
                         // ran on to the first element.  `finish == 0` (no lower bound)
@@ -1648,7 +1648,7 @@ impl State {
                     // walks in, and 0 means no bound (it is below every valid position,
                     // so it never trips) — which is what an unbounded walk and every
                     // `on = 4` scratch return.  Nothing consulted it here at all, so a
-                    // bounded range ran past its end (loft#904).
+                    // bounded range ran past its end (`@FR-Slice-KeyedIter`).
                     let past = finish != 0
                         && new_pos != i32::MAX as u32
                         && if reverse {
@@ -1940,9 +1940,9 @@ impl State {
                 // `get_var` adds no step, so thread `stack_step(12)` for the finish read:
                 // `-(stack_step(12) + 4)` = −16 unaligned, −20 aligned.
                 let finish = self.get_var::<u32>(state_var - (self.stack_step(12) + 4) as u16);
-                // The removal and the cursor it leaves behind are one decision, shared with
-                // the native runtime (loft#1272) — `tp` is the Index TYPE, which the shared
-                // side turns into the fields offset tree navigation needs.
+                // The removal and the cursor it leaves behind are one decision — `tp` is the
+                // Index TYPE, which `remove_during_tree_iteration` turns into the fields offset
+                // tree navigation needs.
                 match self
                     .database
                     .remove_during_tree_iteration(&data, tp, cur, finish, reverse)
@@ -2076,7 +2076,7 @@ impl State {
             self.database.copy_null_into(&to, raw_tp);
             return;
         }
-        // @FR-L-Null, the DESTINATION half of the same question (loft#1374's boundary).  A
+        // @FR-L-Null, the DESTINATION half of the same question.  A
         // read naming no record answers `nullref`, so an out-of-range element write
         // (`w.es[9] = e` on a one-element vector) hands this a null PLACE.  There is nothing
         // to write into, so the write is dropped — which is what the language already says
@@ -2314,7 +2314,7 @@ impl State {
         // @FR-L-Null), whose `rec` is 0 as well, so this test is total over every source a
         // call can hand back; reading the `store_nr` alone left `k = v[oob]` deep-copying
         // from a record that was not there, so `k` came back holding the pre-allocated
-        // record's uninitialised bytes instead of null (loft#823).
+        // record's uninitialised bytes instead of null.
         if src.rec == 0 {
             // Null return: reclaim the pre-allocated destination record and bind
             // the null sentinel so `v == null` holds.
@@ -2323,7 +2323,7 @@ impl State {
             // `OpRefIsNull` tests for (`store_nr == u16::MAX`).  `Stores::null()` is not
             // it: that ALLOCATES a store and hands back a ref into it, so the slot read as
             // present to `== null` while rendering as null, and one store leaked per null
-            // result (loft#1346, the interpreter's nullable-record reassign copy).
+            // result (the interpreter's nullable-record reassign copy).
             let dst = self.get_var::<DbRef>(pos);
             if dst.store_nr != u16::MAX {
                 self.database.free(&dst);
@@ -2533,7 +2533,7 @@ impl State {
 
     /// `coll[key] = value` insert-or-replace into a keyed collection.
     /// `OpSetKeyed(coll, value, tp, no_keys)` + the subscript's keys on the
-    /// stack (loft#1716, `Col-Assign`): `tp`'s `0x8000` bit frees `value`'s store after the
+    /// stack (`@FR-Col-Assign`): `tp`'s `0x8000` bit frees `value`'s store after the
     /// deep copy (caller temp).
     pub fn set_keyed(&mut self) {
         let raw_tp = self.code::<u16>();

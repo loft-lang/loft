@@ -47,8 +47,8 @@ pub(super) fn is_argument_text_view(expr: &Value, function: &Function, data: &Da
 /// and needs a separate design pass.
 pub(super) fn is_value_return_type(tp: &Type) -> bool {
     // Peel `Optional`: scalar optionals (`float?`, `integer?`, …) use sentinel-carrying
-    // scalar value returns, and flat or nested pure-value tuples (`-> (float, integer)`,
-    // loft#816 / loft#817) use native tuple returns hoisted via `Set(__ret_N, <tuple>)`
+    // scalar value returns, and flat or nested pure-value tuples (`-> (float, integer)`)
+    // use native tuple returns hoisted via `Set(__ret_N, <tuple>)`
     // (`emit_tuple_var_pop_put` / `emit_tuple_var_push_recursive`).  Elements with a
     // heap lifetime (text, vector, record) either lower to boxed `Reference` upstream
     // or take the tuple-of-text return path rather than plain `Set` hoisting, so stop

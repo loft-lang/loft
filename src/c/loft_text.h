@@ -128,23 +128,33 @@ static void loft_keep_end(loft_cx *cx) {
 }
 
 /* A text buffer of at least `cap` bytes, its real size in `*got`: a pooled one of that class, a
- * kept block past the classes, else a new one. */
-static char *loft_tp_take(loft_cx *cx, size_t cap, size_t *got) {
+ * kept block past the classes, else a new one.  Split as `loft_push` is: the pool's hit is the
+ * small function every text build inlines, the rest one function out of line, since inlined
+ * whole the take is too large to inline at all (trim_lower +3 % instructions, plans/244 § The
+ * closing pass). */
+LOFT_NOINLINE static char *loft_tp_take_slow(loft_cx *cx, size_t cap, size_t *got) {
     *got = cap;
+    /* No context (a component built without the program's runtime): no pool. */
+    if (cx && cap > 4096 && loft_tp_class(cx, cap) < 0) return (char *) loft_keep_take(cx, cap, got);
+    char *p = (char *) malloc(cap);
+    if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
+    return p;
+}
+static char *loft_tp_take(loft_cx *cx, size_t cap, size_t *got) {
 #ifdef LOFT_TP_OFF
+    *got = cap;
     char *m = (char *) malloc(cap);
     if (!m) { fputs("loft: out of memory\n", stderr); abort(); }
     return m;
 #endif
-    /* No context (a component built without the program's runtime): no pool. */
     if (cx) {
         int c = loft_tp_class(cx, cap);
-        if (c >= 0 && cx->tp_n[c]) return cx->tp_blocks[c][--cx->tp_n[c]];
-        if (c < 0 && cap > 4096) return (char *) loft_keep_take(cx, cap, got);
+        if (c >= 0 && cx->tp_n[c]) {
+            *got = cap;
+            return cx->tp_blocks[c][--cx->tp_n[c]];
+        }
     }
-    char *p = (char *) malloc(cap);
-    if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
-    return p;
+    return loft_tp_take_slow(cx, cap, got);
 }
 /* plans/244 C2 for the small classes — a class's pool is as deep as the most blocks the program
  * gives back at once: a give that finds it full deepens it, so a recursion that holds more texts
@@ -163,25 +173,35 @@ static int loft_tp_deepen(loft_cx *cx, int c) {
     cx->tp_cap[c] = (unsigned) cap;
     return 1;
 }
+/* A text buffer back: to its class's pool, deepened when full; past the classes to the kept
+ * blocks; else to the OS heap.  The pool's hit inlines, the rest is out of line (as the take). */
+LOFT_NOINLINE static void loft_tp_give_slow(loft_cx *cx, char *p, size_t cap) {
+    if (cx) {
+        int c = loft_tp_class(cx, cap);
+        if (c >= 0 && loft_tp_deepen(cx, c)) {
+            cx->tp_blocks[c][cx->tp_n[c]++] = p;
+            return;
+        }
+        if (c < 0 && cap > 4096) {
+            loft_keep_give(cx, p, cap);
+            return;
+        }
+    }
+    free(p);
+}
 static void loft_tp_give(loft_cx *cx, char *p, size_t cap) {
 #ifdef LOFT_TP_OFF
     free(p);
     return;
 #endif
-    if (!cx) {
-        free(p);
-        return;
+    if (cx) {
+        int c = loft_tp_class(cx, cap);
+        if (c >= 0 && cx->tp_n[c] < cx->tp_cap[c]) {
+            cx->tp_blocks[c][cx->tp_n[c]++] = p;
+            return;
+        }
     }
-    int c = loft_tp_class(cx, cap);
-    if (c >= 0 && (cx->tp_n[c] < cx->tp_cap[c] || loft_tp_deepen(cx, c))) {
-        cx->tp_blocks[c][cx->tp_n[c]++] = p;
-        return;
-    }
-    if (c < 0 && cap > 4096) {
-        loft_keep_give(cx, p, cap);
-        return;
-    }
-    free(p);
+    loft_tp_give_slow(cx, p, cap);
 }
 static void loft_reserve(loft_cx *cx, loft_text *t, size_t extra) {
     size_t need = t->len + extra;

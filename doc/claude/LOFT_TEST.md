@@ -78,7 +78,9 @@ The runner:
    `LOFT_TEST_RECOMPILE=1` recompiles per test instead (an A/B switch); a `LOFT_LOG` dump
    always does.
 5. Reports per-file and per-directory summaries.
-6. Exits with code 0 if all tests pass, 1 if any fail.
+6. Exits 0 when every test passes; otherwise with the highest-ranked outcome of the run
+   (@C200): 3 when a file was refused (an error in it), 4 when one was refused only by
+   denied warnings, 1 when tests ran and failed.  `loft --help` lists the codes.
 
 ### Native mode (`--tests --native`)
 
@@ -92,7 +94,8 @@ When `--native` is combined with `--tests`, each file is written as ONE C unit
 (`c::emit_tests_of`, or the program itself when the file has a `fn main()`), compiled once by
 the host's C compiler, and run once per test with that test's name, so each test starts from
 fresh stores as it does on the interpreter.  A test passes when its run exits 0 and leaves no
-store unfreed.
+store unfreed; an `@EXPECT_FAIL` test passes only when it fails with one of its expected
+messages, as on the interpreter.
 
 **Binary cache:** the compiled unit is kept under the file's `.loft/cache/`, keyed by its
 content (the C, the compiler and its flags, the libraries it links); an unchanged file does
@@ -100,7 +103,6 @@ not recompile.  The route through the retired rustc writer is in
 [LOFT_TEST-history.md](LOFT_TEST-history.md).
 
 **Limitations:**
-- `@EXPECT_FAIL` tests are skipped (native can't catch panics for matching).
 - `@EXPECT_ERROR` files are skipped (can't compile intentionally broken code).
 
 ### Output format

@@ -49,7 +49,8 @@ fn test_k2_a_reference_parameter() {
 }
 
 // k3: a by-value parameter written inside the arm, read there after the write.
-fn twice(n: integer, log: &text) -> boolean {
+fn twice(n_in: integer, log: &text) -> boolean {
+  n = n_in;
   if n > 100 {
     n = n - 100;
     log = "{n} left";

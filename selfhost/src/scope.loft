@@ -4,10 +4,10 @@
 // @PLN91 — the scope pass in loft (`src/scopes/`), its first slices: what a function of scalar
 // values, texts and references needs to run.  Each block gets its scope number in the order the
 // scan phase enters them (`enter_scope`: the body 1, then each nested block as it is reached), and
-// a body that answers a value answers it through a `return` (`returns.rs`).  The exit sweep frees
+// a body that answers a value answers it through a `return`.  The exit sweep frees
 // each block's texts and references where it ends and before a return (`sweep`,
 // doc/claude/plans/91-self-host/scope-frees.md).  Each local then gets its live interval
-// (`variables/intervals.rs`) and its frame slot (`variables/slots_v2.rs`).  What the slices do not
+// and its frame slot (the stack slot allocator @I61).  What the slices do not
 // carry yet — a collection, a `&` variable, a function answering a text or a reference — is
 // refused by name.
 
@@ -15,6 +15,7 @@ use ir;
 use frame;
 use lower;
 use scope_wrapper;
+use own;
 
 // The scope pass over every function of the program; a refusal names its function and reason.
 pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
@@ -34,8 +35,8 @@ pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
       refused += ["{d.name}: {why}"];
       continue;
     }
-    // Every argument lives in scope 0, the frame's, which no exit frees (`phase.rs`: the
-    // arguments' scope is set before the scan); a return buffer is one.
+    // Every argument lives in scope 0, the frame's, which no exit frees (the arguments' scope
+    // is set before the scan); a return buffer is one.
     for v in d.variables.variables {
       if v.argument {
         d.variables.variables[v#index].scope = 0;
@@ -86,7 +87,7 @@ fn unsupported(f: ir::Function) -> text {
       k = free_kind(t);
       // A reference the compiler made — an argument's lifted copy, a work ref, an element or
       // a coalesce temporary — is allocated and released by passes this slice does not carry
-      // (`args.rs`'s argument lift allocates it with `OpDatabase`); only a reference the
+      // (the argument lift allocates it with `OpDatabase`); only a reference the
       // program names is laid out.
       if k == "reference" && !v.user_named {
         k = "a compiler-made reference";
@@ -269,8 +270,8 @@ fn tail_return(body: ir::Node) -> ir::Node {
       }
       last = bl.operators[k - 1]!;
       inner = match last { NdSpan { inner } => inner, _ => last };
-      // The return wraps the tail as it stands, its span inside (`insert_free.rs`:
-      // `Return(Box::new(o.clone()))`); a span outside the return prints a level the Rust
+      // The return wraps the tail as it stands, its span inside
+      // (`Return(Box::new(o.clone()))`); a span outside the return prints a level the Rust
       // image does not have wherever no line marker stands before it (a lambda's body).
       if !(inner is NdReturn) {
         bl.operators[k - 1] = ir::NdReturn { inner: last };
@@ -400,6 +401,12 @@ fn collect_link_edges(n: ir::Node, f: ir::Function, ops: Ops, links: &vector<int
   }
 }
 
+// A `&` link's place lives as long as the link: its target's slot is not handed on while it lives
+// (`@FR-B-Ref-Lvalue`).  A heap link names its place in its deps (`@FR-O-Borrow`), a scalar link
+// carries none, so the edges are read from the code (`OpCreateStack(v)`, `OpVarRef(l)`) and each
+// target's interval is stretched over its links', to a fixed point along a chain of links: a link
+// copied from a link holds the place behind both (`@FR-O-Borrow-Scalar`), so no later local takes
+// a scalar's slot while a link still reads it.
 fn extend_links_to_their_targets(code: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
   nv = len(f.variables);
   if nv == 0 {
@@ -449,6 +456,9 @@ fn extend_links_to_their_targets(code: ir::Node, f: ir::Function, ops: Ops, iv: 
   }
 }
 
+// A promoted buffer's entry witness lives as long as the buffer: the interpreter reads it at
+// every rebind of the buffer, so a slot handed on after the snapshot would answer another
+// variable's store (`@FR-O-Buffer`).
 fn extend_entry_witnesses(f: ir::Function, iv: Intervals) {
   nv = len(f.variables);
   for w in 0..nv {
@@ -475,6 +485,7 @@ fn base(t: ir::TypeT) -> ir::TypeT {
   match t { TyOptional { inner } => base(inner), _ => t }
 }
 
+#long "inherited"
 fn walk(n: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
   match n {
     NdVar { n: v } => {
@@ -483,7 +494,8 @@ fn walk(n: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
     },
     NdSet { var, inner } => {
       // A text or an owned reference is pre-initialised before its value runs, so it takes its
-      // first definition first; any other value after it.
+      // first definition first; any other value after it.  Through `base()`, a nullable one too:
+      // `S?` is the same storage behind a nullability marker (`@FR-L-Null`).
       t = base(f.variables[var]!.type_def[0] ?? ir::TyVoid);
       early = match t { TyText => true, TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
       if early && iv.first_def[var]! == NO_DEF {
@@ -624,7 +636,7 @@ fn walk(n: ir::Node, f: ir::Function, ops: Ops, iv: Intervals) {
   }
 }
 
-// A variable a call borrows (`OpCreateStack(v)`) lives until the call runs
+// A variable a call borrows (`OpCreateStack(v)`) lives until the call runs (loft#745)
 // (`extend_borrowed_args`): through the wrappers a `&` argument is built in, not into another
 // call's arguments.
 fn borrowed(n: ir::Node, ops: Ops, iv: Intervals) {
@@ -899,7 +911,9 @@ pub fn local_start(f: ir::Function) -> integer {
   at + frame::stepped(4)
 }
 
-// `variables::align`.
+// `variables::align`: a stack tuple aligns to the strongest of its own elements' STACK
+// alignments, recursing here rather than through the record table, where a text is weaker
+// (@PLN114).
 fn align(t: ir::TypeT) -> integer {
   match t {
     TyOptional { inner } => align(inner),
@@ -934,7 +948,9 @@ fn align(t: ir::TypeT) -> integer {
   }
 }
 
-// `slots_v2::slot_kind`: a slot a free releases, or one held in place.
+// `slots_v2::slot_kind`: a slot a free releases, or one held in place.  A `τ?` shares `τ`'s
+// storage, so it carries `τ`'s kind (@PLN25): a nullable heap local classed as held in place
+// would lose its free and the interval it extends.
 fn ref_slot(t: ir::TypeT) -> boolean {
   match t {
     TyOptional { inner } => ref_slot(inner),
@@ -957,7 +973,10 @@ struct Iv { var_nr: integer, ls: integer, le: integer, size: integer, align: int
 
 // `slots_v2::assign_slots_v2`: each local, in order of its first definition, at the lowest
 // aligned offset no live local of another kind or size overlaps, and that does not straddle a
-// loop the other is wholly inside or outside of.  A range loop's variable takes its index's slot.
+// loop the other is wholly inside or outside of.  A range loop's variable takes its index's slot
+// and gets no interval of its own (@FR-R-LoopSlot).  The algorithm is SPEC.md § 2
+// (doc/claude/plans/finished/04-slot-assignment-redesign/).
+#long "inherited"
 pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, start: integer) {
   kept: vector<Alias> = [];
   for a in aliases {
@@ -1015,6 +1034,7 @@ pub fn assign_slots(f: ir::Function, iv: Intervals, aliases: vector<Alias>, star
     idx = x#index;
     pos = round_up(start, x.align);
     searching = true;
+    #ends "each round that searches again moves pos to the end of a slot it overlaps, so pos only grows until it clears every placed slot"
     while searching {
       searching = false;
       for p in sorted[..idx] {
@@ -1120,7 +1140,7 @@ pub fn slots_report(b: ir::Bundle) -> vector<text> {
 }
 
 // The exit sweep (scope-frees.md rules 1-5): each block frees its own text and reference locals
-// where it ends, in the reverse of the order they entered its scope (`free_vars.rs`, the pass's
+// where it ends, in the reverse of the order they entered its scope (the pass's
 // `var_order` popped), and a return first frees every enclosing scope's, innermost first.  It
 // walks the numbered body in the numbering's order, so a local enters where it is first
 // assigned.  What it does not carry it names in `why` and the function is refused.
@@ -1186,7 +1206,7 @@ fn exits(n: ir::Node) -> boolean {
 }
 
 // A returned value that goes back as it stands, after the frees: a variable, `null` or a text
-// literal, as written — not under a span (`free_vars.rs`: `Value::Null | Value::Var(_) |
+// literal, as written — not under a span (`Value::Null | Value::Var(_) |
 // Value::Text(_)` on the scanned expression).  Anything else, a constant included, is bound to
 // `__ret_N` before the frees run.
 fn plain(n: ir::Node, f: ir::Function) -> boolean {
@@ -1211,7 +1231,7 @@ fn sweep_block(bl: ir::Block, s: Sweep, f: ir::Function, is_loop: boolean) -> ir
   for op in bl.operators {
     for x in sweep_stmt(op, s, f) {
       // A statement that is an `Insert` is spliced into the block, its items in order
-      // (`convert.rs`: the block's rebuilt operator list); a span around it keeps it whole.
+      // (the block's rebuilt operator list); a span around it keeps it whole.
       match x {
         NdInsert { items } => {
           for i in items {
@@ -1269,7 +1289,7 @@ fn sweep_stmt(n: ir::Node, s: Sweep, f: ir::Function) -> vector<ir::Node> {
       out: vector<ir::Node> = [];
       ret = v;
       if !plain(v, f) {
-        // The value is bound before the frees run (`free_vars.rs`, `ret_temp_counter`).
+        // The value is bound before the frees run (`ret_temp_counter`).
         s.rets += 1;
         x = temp_variable("__ret_{s.rets}", s.returned, s.chain[len(s.chain) - 1] ?? 1);
         tmp = len(f.variables);

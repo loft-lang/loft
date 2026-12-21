@@ -1,0 +1,9 @@
+uncarried	0
+port	selfhost/src/scope_phase.loft
+port	selfhost/src/scope_scan_set.loft
+port	selfhost/src/scope_witness.loft
+registered	loft#854	a cost gate for the whole-function walk; the port asks the question per local (`has_borrow_arm`) when the strip reads it, so it has no such walk to gate
+registered	formal/ownership.md	the D-own-16 flag road runs only without a nullable return buffer, and the port has only the buffer road
+registered	@FR-N-Road	the port has only the buffer road, so `nullable_locals_that_displace` has no twin; the rule's lowering is kept in the free-vars pass	selfhost/src/scope_free_vars.loft
+registered	tests/nullable_ret_buffer.rs	the guard falsifies the buffer-less road, which the port does not have
+registered	tests/frontend_counts.rs	the guard pins the Rust front end's allocation count; it does not measure the port

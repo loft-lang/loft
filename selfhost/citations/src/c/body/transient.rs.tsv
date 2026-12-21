@@ -1,0 +1,5 @@
+uncarried	0
+port	lib/loft_cgen/src/cgen_transient.loft
+port	lib/loft_opt/src/opt_transient.loft
+registered	@FR-R-BufferReturn	The port answers which parameter a function's exits answer in the function writer, not in its transient files.	lib/loft_cgen/src/cgen_fn.loft
+registered	@FR-R-Cold	The port keeps the cold-exit helpers with the outlined arms, not in its transient files.	lib/loft_cgen/src/cgen_w.loft

@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_OPERATORS.md: a bare `s as integer` is refused (`text-parse-may-fail`).  HOLDS.
+fn main() { s = "12"; n = s as integer; println("{n}"); }
+// EXPECT: error[text-parse-may-fail]

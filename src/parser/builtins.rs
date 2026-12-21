@@ -270,6 +270,9 @@ impl Parser {
         arg_val: Option<&mut Value>,
         arg_tp: Option<&Type>,
     ) {
+        if let Some(v) = arg_val.as_deref() {
+            self.record_worker_carrier(worker_name, param_name, v);
+        }
         if matches!(tp.base(), Type::RefVar(_)) {
             diagnostic!(
                 self.lexer,
@@ -442,8 +445,7 @@ impl Parser {
         // Deciding them against the type variable and letting substitution rewrite the
         // types underneath is what left the route behind: the result buffer was read with
         // the REFERENCE accessor and cast to the monomorph's scalar, so `--native` failed
-        // to compile while `--interpret` answered correctly — the divergence
-        // `formal/operational.md` D-op-1 forbids.
+        // to compile while `--interpret` answered correctly.
         //
         // The return type is already right for both passes: `predict_generic_return_type`
         // substitutes the worker's variable with the ELEMENT type, which inside a template
@@ -492,16 +494,16 @@ impl Parser {
                         && !self.data.def(d_nr).attributes()[a].hidden
                 })
                 .collect();
-            // loft#1060 — the first argument must BE the loop element, and the worker's
-            // first parameter must accept it.  Both were unchecked, and each on its own
-            // produces a wrong answer with nothing said:
+            // The first argument must BE the loop element, and the worker's first
+            // parameter must accept it.  Both were unchecked, and each on its own produces a
+            // wrong answer with nothing said:
             //
             //   par(b = dbl(other), 2)       ran dbl(a)   — the element, not `other`
             //   par(b = takes_int(a.n), 2)   ran takes_int(a) and read the record's FIRST
             //                                8 bytes as the integer: a `Sq{tag, n}` element
             //                                answered `tag * 100`, never touching `n`
             //
-            // The type half is the sharper one: `formal/concurrency.md` (C-Det) makes the
+            // The type half is the sharper one: `@FR-C-Det` makes the
             // par form observably equal to the sequential `for a in src { b := worker(a) }`,
             // and the sequential form REFUSES `takes_int(a)` on a struct element —
             // "expected integer, got Sq on argument 1".  So the par path was accepting a
@@ -549,17 +551,16 @@ impl Parser {
                     );
                 } else {
                     // A TUPLE element reaches its worker in the synthetic boxed spelling the par
-                    // lowering promotes it to (loft#808, `__tuple<integer,integer>`), so the two
-                    // names differ while the type does not.  Built with the same `format!` every
-                    // other site resolves that def by, rather than a second spelling to keep in
-                    // step.
+                    // lowering promotes it to (`__tuple<integer,integer>`, `@FR-T-Record`), so
+                    // the two names differ while the type does not.  Built with the same
+                    // `format!` every other site resolves that def by, rather than a second
+                    // spelling to keep in step.
                     let boxes_the_same_tuple = |data: &crate::data::Data, t: &Type, r: &Type| {
                         let (Type::Tuple(elems), Type::Reference(d, _)) = (t.base(), r.base())
                         else {
                             return false;
                         };
-                        let inner: Vec<String> = elems.iter().map(|e| e.name(data)).collect(); // schema-key — the `__tuple<…>` SCHEMA KEY this compares against
-                        data.def(*d).name() == format!("__tuple<{}>", inner.join(","))
+                        data.def(*d).name() == data.tuple_key(elems)
                     };
                     // Either side may carry the boxed spelling: the ELEMENT does when the source
                     // is a `vector<(integer, integer)>` (the collection stores the synthetic

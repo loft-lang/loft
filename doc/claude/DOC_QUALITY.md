@@ -41,8 +41,9 @@ Two reader groups must always be able to follow the text:
 - **Always — no exception:** code comments, commit messages, PR text, and any
   **user-facing** or **on-ramp** documentation (install guide, first-program
   walkthrough, library usage).  Commits and PR text are public: they describe and
-  explain what is in the change, not how it was made
-  ([DEVELOPMENT.md § Commit message style](DEVELOPMENT.md#commit-message-style)). This is where these two reader groups actually land, and it is exactly
+  explain what is in the change, not how it was made or what we checked
+  ([DEVELOPMENT.md § Commit message style](DEVELOPMENT.md#commit-message-style),
+  [§ Writing the PR text](DEVELOPMENT.md#writing-the-pr-text)). This is where these two reader groups actually land, and it is exactly
   [Goal B — "legible on contact"](GOALS_RELEASE.md#goal-b--release--legibility). A clean
   on-ramp that only a senior native speaker can read fails Goal B.
 - **Maintainer-facing design docs** (most of `doc/claude/`, e.g. `GOALS.md`,

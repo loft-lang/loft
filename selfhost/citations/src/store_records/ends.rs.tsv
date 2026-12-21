@@ -1,0 +1,7 @@
+uncarried	0
+port	selfhost/src/store_records_ends.loft
+port	selfhost/src/store_records_state.loft
+registered	loft#2873	the port keeps the call answer that holds a store its callee made (held_by_answer) in its call file	selfhost/src/store_records_call.loft
+registered	@C180	the port owes it: the store records' factory filter on a fn-ref's release; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@FR-G-Mono	the port owes it: the store records' `answer_claims_made`; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2883	the port owes it: the store records' `answer_claims_made`; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

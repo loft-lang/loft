@@ -480,6 +480,16 @@ fn defined_name(l: &str) -> Option<(&str, bool)> {
 /// the whole text is what names them.  Repeated until nothing changes, since a function dropped
 /// may have been its callee's last caller.
 pub(crate) fn drop_unnamed(program: &str, runtime_end: &str) -> String {
+    drop_unnamed_keeping(program, runtime_end, &std::collections::HashSet::new())
+}
+
+/// [`drop_unnamed`], keeping the functions named in `keep` whether or not anything here names
+/// them: a per-file build's unit is called by files this build does not see (@PLN249 B10a).
+pub(crate) fn drop_unnamed_keeping(
+    program: &str,
+    runtime_end: &str,
+    keep: &std::collections::HashSet<String>,
+) -> String {
     let Some(at) = program.find(runtime_end).map(|a| a + runtime_end.len()) else {
         return program.to_string();
     };
@@ -512,6 +522,7 @@ pub(crate) fn drop_unnamed(program: &str, runtime_end: &str) -> String {
         }
         let unused = |name: &str| {
             name != "main"
+                && !keep.contains(name)
                 && counts.get(name).copied().unwrap_or(0)
                     <= decls.get(name).copied().unwrap_or(0) + own.get(name).copied().unwrap_or(0)
         };

@@ -41,7 +41,7 @@ fn shown(v: vector<text>) -> text {
 
 fn read_as(content: text) -> vector<text> {
   f = file("test_loft_lines_kernel.txt");
-  f.write(content);
+  _ = f.write(content);
   file("test_loft_lines_kernel.txt").lines()
 }
 
@@ -69,5 +69,5 @@ fn main() {
   total = 0;
   for _r in 0..20 { total += len(read_as(big)); }
   assert(total == 4000, "repeated reads: {total}");
-  delete("test_loft_lines_kernel.txt");
+  _ = delete("test_loft_lines_kernel.txt");
 }

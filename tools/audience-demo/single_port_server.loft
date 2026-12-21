@@ -29,7 +29,7 @@
 // Implementation note: lib/server's multi-client `srv.run(on_event)`
 // is a blocking event pump that doesn't expose HTTP requests, so this
 // program drives the loop manually using the non-blocking single-
-// client primitives (`srv.next()` + `WebSocket.next()`).  Each
+// client primitives (`srv#next` + a `WebSocket`'s `#next`).  Each
 // connection is either an HTTP request (served + closed) or a WS
 // upgrade (registered into the pool).  The pool is polled every
 // loop iteration with a 2 ms idle sleep when there's no work.
@@ -222,7 +222,12 @@ fn world_save(world: World) {
     // Snapshot semantics: each save replaces the previous file.  Make
     // the truncation explicit so the sequence keeps working once `+=`
     // is append-only (rather than truncating on first reopen).
-    f.set_file_size(0);
+    // The first save finds no file: `NotFound`, and the writes below create it.
+    t = f.set_file_size(0);
+    if !t.ok() && t != FileResult.NotFound {
+      println("single-port: [snapshot NOT saved] cannot truncate {WORLD_FILE}: {t}");
+      return;
+    }
     f += (WORLD_FILE_MAGIC   as u32? ?? 0);
     f += (WORLD_FILE_VERSION as u32? ?? 0);
     f += (world.tick as u32? ?? 0);
@@ -233,7 +238,10 @@ fn world_save(world: World) {
       f += c.color;
       f += c.birth_tick;
     }
-    f.sync();
+    if !f.sync() {
+      println("single-port: [snapshot NOT saved] cannot write {WORLD_FILE}");
+      return;
+    }
   }
   world.dirty = false;
   world.last_save_us = ticks();
@@ -303,7 +311,7 @@ fn world_load(world: World) {
 // loft work and no manual liveness bookkeeping (dead sockets are pruned by
 // the pump on their next failed send / poll).
 fn broadcast(world: World, msg: text) {
-  world.srv.broadcast(msg);
+  _ = world.srv.broadcast(msg);
 }
 
 // Queue a full-world replay for player `cid`: append the current cell keys
@@ -324,12 +332,13 @@ fn queue_replay(world: World, cid: integer) {
 fn advance_replays(world: World) {
   for p in world.players {
     budget = REPLAY_BUDGET;
+    #decreases len(p.replay_keys) - p.replay_pos
     while p.replay_pos < len(p.replay_keys) && budget > 0 {
       rk = p.replay_keys[p.replay_pos];
       p.replay_pos = p.replay_pos + 1;
       cell = world.cells[rk];
       if cell != null {
-        world.srv.send_to(p.cid, delta_frame(cell.x, cell.y, cell.color));
+        _ = world.srv.send_to(p.cid, delta_frame(cell.x, cell.y, cell.color));
         budget = budget - 1;
       }
     }
@@ -435,6 +444,7 @@ fn decay_sweep(world: World, base: integer, lease: integer, window: integer) {
   }
 }
 
+#long "inherited"
 fn main() {
   srv = server::listen(PORT);
   if !srv.bound() {
@@ -468,6 +478,7 @@ fn main() {
   world.last_tick_us = ticks();    // reset the cadence clock to "now" after
                                    // load so a tick doesn't fire mid-init
 
+  #endless "the server's main loop: serves until the process is stopped"
   while true {
     work = 0;
 
@@ -476,6 +487,7 @@ fn main() {
     //    so connect latency stays low even with many phones).  HTTP requests
     //    arrive as `ev.http` (serve the page); WS clients as connect +
     //    message events.
+    #ends "drains the events already queued: the first empty poll_event (null) breaks"
     while true {
       ev = srv.poll_event();
       if ev == null { break; }

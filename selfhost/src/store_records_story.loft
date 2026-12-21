@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN237 — `Graph` primitives, `Story` store-fact accumulation & formatting, debugging
-// path rendering, and heap-graph vetoes (`src/store_records/shapes.rs` second half).
+// path rendering, and heap-graph vetoes.
 
 use ir;
 use binds;
@@ -15,6 +15,7 @@ use store_records_state::*;
 fn names_pos(names: vector<VarTgt>, x: integer) -> integer {
   lo = 0;
   hi = len(names);
+  #decreases hi - lo
   while lo < hi {
     mid = (lo + hi) >> 1;
     v = names[mid]!.v;
@@ -378,6 +379,7 @@ pub fn g_reach(g: Graph, roots: vector<integer>) -> vector<integer> {
   seen: vector<integer> = [];
   todo = [for rt in roots { rt }];
   ti = 0;
+  #ends "each node is expanded once (seen marks it), and ti steps through todo"
   while ti < len(todo) {
     t = todo[ti]!;
     ti += 1;
@@ -608,6 +610,9 @@ pub fn origin_of(r: Run, site: integer) -> text {
     }
     return "new";
   }
+  if sr.origin_kind == OR_VALUE_CALL {
+    return var_name(r, sr.origin_nr);
+  }
   if sr.origin_kind == OR_COPY {
     return "copy";
   }
@@ -815,7 +820,7 @@ struct StoryRow {
 
 pub fn story_lines(r: Run) -> vector<text> {
   for ml in r.shape.minted {
-    ensure_story(r, ml.site, VMAX);
+    _ = ensure_story(r, ml.site, VMAX);
   }
   rows: vector<StoryRow> = [];
   for s in r.shape.stories {

@@ -11,6 +11,7 @@ use super::disturbance::{disturbance_site, disturbance_via, report_materialised_
 use super::free_vars::Delivered;
 use super::handoff::{collect_drop_transferred, drop_bearing_source};
 use super::insert_free::scope_free_op_var;
+use super::scan_set::release_moved_subject_on_default;
 use super::witness::witness_points_at;
 use super::{Adopts, BindShape};
 use crate::data::{Block, Data, Type, Value, v_set};
@@ -143,7 +144,6 @@ impl Scopes<'_> {
         c: u16,
     ) -> Option<Value> {
         let (own, holders) = self.owner_slot_handoff(function, data, rec, c)?;
-        let back = holders.back();
         let c_v = *self.var_mapping.get(&c).unwrap_or(&c);
         let held = Value::Call(
             data.def_nr("OpGetDbRef"),
@@ -154,6 +154,7 @@ impl Scopes<'_> {
             Value::Boolean(false),
             Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(rec)]),
         );
+        let back = holders.back();
         let give_back = crate::data::v_if(
             Value::Call(
                 data.def_nr("OpDistinctStore"),
@@ -320,13 +321,30 @@ impl Scopes<'_> {
             // store the callee had already freed or handed up.  The local is in scope here, so
             // it starts no binding; it is spelled as this pass now names it (`(B-Scope)`'s
             // split), or the null lands on another binding of the same name.
+            // `@FR-O-Witness`, `@FR-O-Owner` — a local with an owner witness holds its store in
+            // that witness too, so the witness lets it go as well, back to the sentinel and with
+            // no release: left pointing at the moved store, it released the store the callee
+            // had handed on (`y = w(x)` answering `x`'s store) at `x`'s next bind.
+            // `LOFT_NO_LET_GO_WITNESS=1` leaves the witness as it was.
             Value::Block(b) if b.name == crate::variants::LET_GO => {
                 let mut out = (**b).clone();
+                let mut witnesses = Vec::new();
                 for op in &mut out.operators {
-                    if let Value::Set(ov, _) = op
-                        && let Some(&v) = self.var_mapping.get(ov)
-                    {
-                        *ov = v;
+                    if let Value::Set(ov, _) = op {
+                        if let Some(&v) = self.var_mapping.get(ov) {
+                            *ov = v;
+                        }
+                        if let Some(&w) = self.owner_witness.get(ov) {
+                            witnesses.push(w);
+                        }
+                    }
+                }
+                if !crate::env_once!(std::env::var_os("LOFT_NO_LET_GO_WITNESS").is_some()) {
+                    for w in witnesses {
+                        out.operators.push(v_set(
+                            w,
+                            Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
+                        ));
                     }
                 }
                 Value::Block(Box::new(out))
@@ -356,6 +374,7 @@ impl Scopes<'_> {
                         disturbance_site(data, self.d_nr, &cause),
                         self.copy_is_observable(v),
                         function.var_source(v),
+                        function.was_loop_var(v),
                     );
                 }
                 Value::Null
@@ -445,8 +464,9 @@ impl Scopes<'_> {
                 if let Some((_, av)) = self.moved_buffer.take_if(|(local, _)| *local == *ov) {
                     resets.push(av);
                 }
+                let mapped = self.var_mapping.get(ov).copied();
                 self.moved_temps.retain(|&(local, t)| {
-                    if local == *ov {
+                    if local == *ov || Some(local) == mapped {
                         resets.push(t);
                         false
                     } else {
@@ -456,6 +476,8 @@ impl Scopes<'_> {
                 if resets.is_empty() {
                     set
                 } else {
+                    let mut set = set;
+                    release_moved_subject_on_default(&mut set, &resets, data);
                     let mut ops = vec![set];
                     ops.extend(resets.into_iter().map(|t| {
                         Value::Call(data.def_nr("OpInitRefSentinel"), vec![Value::Var(t)])
@@ -491,6 +513,7 @@ impl Scopes<'_> {
                 // names pointing at that store on the next pass, so an exit ahead of the
                 // rebind needs the pairing before the body's statements are scanned.
                 self.pre_arm_loop_literal_buffers(lp, function, data);
+                self.pre_make_loop_arm_lifts(lp, function, data);
                 let ls = self.convert(lp, function, data, false);
                 // A local owned on entry to the loop AND at the end of its body is owned after
                 // it, whether the body ran no passes or many, so it keeps its entry — at the
@@ -592,7 +615,7 @@ impl Scopes<'_> {
                     // or (under `LOFT_NO_ADOPT_FIRST_BIND`) copies; the parser's dep on the
                     // call's buffer is not a borrow (loft's inline container `f().pts[i]` over
                     // such a callee leaked one record per call — and again with the switch
-                    // off while this asked the switched predicate, loft#1704).
+                    // off while this asked the switched predicate).
                     let adopts = bl.operators.iter().any(|op| {
                         matches!(op.unspan(), Value::Set(w, value)
                         if w == orig_ret
@@ -632,8 +655,8 @@ impl Scopes<'_> {
                 // bytes, nothing adopts the `String`.  Registered in the block, the local was
                 // the block's `ret_var` — excluded from its exit frees — and no outer scope
                 // knew it, so the interpreter never released it: one buffer per evaluation,
-                // unbounded in a loop (loft#1907).  `--native` could not name it inside a
-                // generator either, whose locals are state fields (loft#1937).
+                // unbounded in a loop.  `--native` could not name it inside a
+                // generator either, whose locals are state fields.
                 //
                 // Home it at the function body scope BEFORE the block is scanned, with its
                 // init lifted to the root (the `__blk_N` hoist's home): every pass reuses the
@@ -644,12 +667,12 @@ impl Scopes<'_> {
                 // field capture is bound in the match block and handed out by the arm's
                 // `struct_match` block inside it, so the match block's last operator is that
                 // block, not the capture — `x = match n { N { nm } => nm }; x` leaked `nm`
-                // once per call (the loft#2353 cell under valgrind).
+                // once per call.
                 // …and through the arms of an `if`: a value `match` whose arm leaves by `return`
                 // keeps its value form, an `if` chain whose leaves are the `_ncr_N` an element
                 // read binds, a literal and the leaving arm.  Read through only the last
                 // operator, that temp stayed the match block's, and its exit free ran after the
-                // block's value — the interpreter read a released text (loft#2526).
+                // block's value — the interpreter read a released text.
                 if hoisted_ref.is_none()
                     && self.scope >= 1
                     && matches!(bl.result.base(), Type::Text(_))
@@ -676,6 +699,33 @@ impl Scopes<'_> {
                         }
                     }
                 }
+                // `@FR-H-Free` — a keyed value block answering a copy made in one of its arms
+                // (a `match` arm, a `??` arm the return's copy-out reached: the block's type
+                // names the copy, `Parser::keyed_field_leaves_copy_out`) hands that copy up to
+                // the frame.  Homed at the function body scope as a text tail is above, its
+                // release is the frame's exit, not this block's.
+                // `LOFT_NO_KEYED_TAIL_HOME=1` leaves it in the block.
+                if hoisted_ref.is_none()
+                    && self.scope >= 1
+                    && crate::parser::vectors::is_keyed(bl.result.base())
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_KEYED_TAIL_HOME").is_some())
+                {
+                    for d in bl.result.depend() {
+                        let v = *self.var_mapping.get(&d).unwrap_or(&d);
+                        if (v as usize) < function.count() as usize
+                            && !self.var_scope.contains_key(&v)
+                            && !function.is_argument(v)
+                            && !function.is_skip_free(v)
+                            && crate::parser::vectors::is_keyed(function.tp(v).base())
+                        {
+                            self.var_scope.insert(v, 1);
+                            self.var_order.push(v);
+                            // Null at the body's entry: an arm that does not run leaves its
+                            // copy unwritten, and the return's release reads it.
+                            self.entry_inits.push(v);
+                        }
+                    }
+                }
                 // The function body block (scope 0 → 1) with a non-void
                 // result needs is_return=true so frees land between the
                 // tail expression and the Return, not after it.
@@ -688,12 +738,19 @@ impl Scopes<'_> {
                 let outer_scope = self.scope;
                 let lift_watermark = self.lift_vars.len();
                 let scope = self.enter_scope();
+                let is_read = bl.name == "read";
+                if is_read {
+                    self.read_blocks.push(scope);
+                }
                 // Move hoisted var from outer scope (0) to body scope so
                 // get_free_vars at body exit can find and free it.
                 if let Some(w) = hoisted_ref {
                     self.var_scope.insert(w, scope);
                 }
                 let mut ls = self.convert(bl, function, data, is_body_return);
+                if is_read {
+                    self.read_blocks.pop();
+                }
                 self.exit_scope();
                 // loft#722 — a lift temp minted INSIDE a value-producing block must
                 // outlive the block, because the block's result can be a borrow INTO
@@ -744,9 +801,21 @@ impl Scopes<'_> {
                     // `File` stores in the file suite) — the block, not the outer
                     // scope, is the right owner when the result does not point into
                     // the temp.
-                    let borrowed = Self::result_borrow_roots(&ls, data);
-                    let hoisted: Vec<u16> =
-                        fresh.into_iter().filter(|v| borrowed.contains(v)).collect();
+                    // A `read` block (one full expression) whose value holds no store borrows
+                    // nothing: what it read dies at its end, which is the read clause.
+                    let borrowed = if is_read && crate::data::is_scalar(&bl.result) {
+                        HashSet::default()
+                    } else {
+                        Self::result_borrow_roots(&ls, data)
+                    };
+                    // A `??` temp whose home lies further out (a `read` block's) is carried
+                    // out whether or not this block's result borrows it.
+                    let hoisted: Vec<u16> = fresh
+                        .into_iter()
+                        .filter(|v| {
+                            borrowed.contains(v) || self.ncc_home.get(v).is_some_and(|h| *h < scope)
+                        })
+                        .collect();
                     for v in &hoisted {
                         self.var_scope.insert(*v, outer_scope);
                     }
@@ -898,9 +967,9 @@ impl Scopes<'_> {
                         return Value::Null;
                     }
                     let c_v = *self.var_mapping.get(c).unwrap_or(c);
-                    let back = holders.back();
                     let held =
                         Value::Call(*get, vec![Value::Var(rec_v), Value::Int(i32::from(own))]);
+                    let back = holders.back();
                     return crate::data::v_if(
                         Value::Call(
                             data.def_nr("OpDistinctStore"),
@@ -958,7 +1027,7 @@ impl Scopes<'_> {
                     ops.push(call);
                     Value::Insert(ops)
                 } else {
-                    // @PLN90 / loft#506 — run the store-back postamble AFTER the call.  For a
+                    // loft#506 — run the store-back postamble AFTER the call.  For a
                     // non-void call, capture the result into a temp so the Insert still yields
                     // the CALL's value; a scalar must NOT be inline-ref (freeing a scalar-as-ref
                     // corrupts the store), so use a plain slotted temp.
@@ -998,7 +1067,7 @@ impl Scopes<'_> {
                 // other var-carrying node (`Var`, `TupleGet`, `FnRefDnr`, … below).  A `Set`
                 // to a name whose block has ended starts a NEW binding (`@FR-B-Scope`) with a
                 // slot of its own (`scan_set` → `copy_variable`), and a call through the name
-                // must reach that binding, never the ended one (loft#1679).  `--native` names
+                // must reach that binding, never the ended one.  `--native` names
                 // its locals `var_<name>`, so both bindings share one Rust local there and a
                 // missing remap is invisible: the interpreter is where it shows.
                 let call = Value::CallRef(*self.var_mapping.get(v_nr).unwrap_or(v_nr), ls);
@@ -1019,7 +1088,7 @@ impl Scopes<'_> {
                 // the `Insert` a lifted argument made (`visit(t, []);`, the vector literal hoisted)
                 // hid the shape below, so the discarded call's owned result was never lifted
                 // and nothing freed it, one record per evaluation.  The position stays on the
-                // final value, as `scan_set`'s flatten keeps it (loft#1884).
+                // final value, as `scan_set`'s flatten keeps it.
                 // `LOFT_NO_DROP_SPAN_PEEL=1` leaves the span in place.
                 let scanned = match scanned {
                     Value::Span(b)
@@ -1152,7 +1221,7 @@ impl Scopes<'_> {
                 // split binding (`scan_set`'s `copy_variable`) gives the second binding its
                 // own slot and the index this walk copies through is the FIRST one's.  The
                 // enumeration is what keeps failing — `FnRefDnr`/`FnRef` were added one
-                // release after `Var`/`TupleGet`, `CallRef` one after those (loft#1679) —
+                // release after `Var`/`TupleGet`, `CallRef` one after those —
                 // so name the set here: dropping an arm is then a failed assertion rather
                 // than a wrong slot read on one backend.
                 debug_assert!(
@@ -1236,7 +1305,7 @@ impl Scopes<'_> {
     /// read inline: formatted, passed, a field read off it) is the STATEMENT's, as an inline
     /// call's lift is: its record dies with the statement that read it.  Registered at the
     /// function's head, the temp held it to the frame's end, after the hooks of every local
-    /// declared before it (loft#2741).  So the head registration is forgotten and the block's
+    /// declared before it.  So the head registration is forgotten and the block's
     /// own bind is the temp's first, in the `??` block's scope; the block's result borrows it,
     /// so the value-block hoist hands it to the enclosing scope, exactly as it does a lift.
     /// Each default's holder (`?? mk(5)`'s buffer) goes with it, so its first bind in the arm
@@ -1282,11 +1351,16 @@ impl Scopes<'_> {
         let holders = Self::ncc_fallback_holders(bl)
             .into_iter()
             .filter(|h| function.label(*h).starts_with("__") && !function.is_skip_free(*h));
+        // `@FR-H-Drop`'s read clause: inside a `read` block (one full expression, which the read
+        // scope makes around a statement that reads such a `??`) the record dies at that block's
+        // end, after the call that reads it — not at the end of a format string's block or of
+        // another value block between.  `LOFT_NO_READ_SCOPE=1` makes no such block.
+        let home = self.read_blocks.last().copied().unwrap_or(self.scope);
         for t in std::iter::once(t).chain(holders) {
             self.var_scope.remove(&t);
             self.var_order.retain(|x| *x != t);
             self.ncc_lifts.push(t);
-            self.ncc_home.insert(t, self.scope);
+            self.ncc_home.insert(t, home);
         }
     }
 
@@ -1573,7 +1647,7 @@ impl Scopes<'_> {
                         // on the slot is the opposite trade and is wrong for it: the
                         // slot may have no free of its own, and then neither store is
                         // released.  Measured — widening both branches leaked across
-                        // sixteen suites (loft#1201).
+                        // sixteen suites.
                         let vector_alias_only =
                             vector_shaped && !adopts_fresh_store && !publishes_through_ref;
                         if !vector_alias_only
@@ -1634,6 +1708,18 @@ impl Scopes<'_> {
         data: &Data,
     ) -> Value {
         let unspanned = value.unspan();
+        // A leaf names its store where the lift ends only if nothing rebinds it in between:
+        // it is assigned once in the function, or every write of it is inside this value but
+        // the null slot reservation the function's prologue makes before any statement runs.
+        let body = &data.def(self.d_nr).code;
+        let leaves = lift_store_leaves(unspanned, data, &HashMap::default()).filter(|ls| {
+            ls.iter().all(|&x| {
+                !self.multi_assigned.contains(&x)
+                    || writes_of(unspanned, x, data)
+                        == writes_of(body, x, data) - prologue_reservations(body, x)
+            })
+        });
+        self.lift_store_leaves.insert(tmp, leaves);
         // `@FR-H-FreeTwice`, `@FR-O-Witness` — a lifted `??` join holds the subject's store on
         // one path and its fallback's on the other.  The fallback's holder owns that store with
         // a free of its own: a literal's accumulator (`h() ?? []`, `__kvb_N`, freed at exit), a
@@ -1652,7 +1738,7 @@ impl Scopes<'_> {
         }
         if let Value::Call(fn_nr, _) = unspanned
             && (*fn_nr as usize) < data.definitions.len()
-            && data.def(*fn_nr).is_loft_defined()
+            && data.loft_defined(*fn_nr)
             && !data.def(*fn_nr).return_adopts_fresh_store()
             && crate::use_analysis::adopts_minted_at_bind(data, function, tmp, unspanned)
         {
@@ -1682,10 +1768,27 @@ impl Scopes<'_> {
     }
 
     pub(super) fn new_lift_var(&mut self, function: &mut Function, tp: &Type) -> u16 {
+        let tmp = self.alloc_lift_var(function, tp);
+        self.attach_pending_join_witness(tmp);
+        self.lift_decl_depth.insert(tmp, self.loops.len());
+        self.var_scope.insert(tmp, self.scope);
+        tmp
+    }
+
+    /// A `__lift_N` temp: null-initialised in the prologue (`lift_vars`) and in the sweep's
+    /// order (`var_order`).  The caller homes it (`var_scope`, `lift_decl_depth`).
+    pub(super) fn alloc_lift_var(&mut self, function: &mut Function, tp: &Type) -> u16 {
         self.lift_counter += 1;
         let name = format!("__lift_{}", self.lift_counter);
         let tmp = function.add_temp_var(&name, tp);
         function.mark_inline_ref(tmp);
+        self.var_order.push(tmp);
+        self.lift_vars.push(tmp);
+        tmp
+    }
+
+    /// The join witness a pending join hands the lift it binds (`pending_join_witness`).
+    pub(super) fn attach_pending_join_witness(&mut self, tmp: u16) {
         let witness = self.pending_join_witness.replace(u16::MAX);
         let extra = self.pending_extra_witnesses.take();
         if witness != u16::MAX {
@@ -1694,19 +1797,14 @@ impl Scopes<'_> {
                 self.lift_extra_witnesses.insert(tmp, extra);
             }
         }
-        self.lift_decl_depth.insert(tmp, self.loops.len());
-        self.var_scope.insert(tmp, self.scope);
-        self.var_order.push(tmp);
-        self.lift_vars.push(tmp);
-        tmp
     }
 
     /// loft#722 — the variables a block's RESULT may point INTO.
     ///
     /// `OpGetField` / `OpGetVector` / `OpGetEnum` read into their first argument's
     /// record, so a chain of them still points at the variable the chain starts
-    /// from — the same "walk the getters to the root" fact loft#666 needed for a
-    /// `match` subject. A chain rooted in a CALL produces a value of its own and
+    /// from — the same "walk the getters to the root" fact a `match` subject
+    /// needs. A chain rooted in a CALL produces a value of its own and
     /// roots nothing.
     ///
     /// The result of a `??` block is a variable assigned EARLIER in the block
@@ -1724,7 +1822,7 @@ impl Scopes<'_> {
         }
         // The result is the last op that is not a scope-exit release — a free, or the guarded
         // drop hook before it (`@FR-H-Drop`; read as the result, one hoisted temp's hook hid the
-        // result and the temps it borrows stayed behind, loft#2741); take every var it could
+        // result and the temps it borrows stayed behind); take every var it could
         // evaluate to (both arms of an `if`, etc.).
         let Some(result) = ops.iter().rev().find(|o| {
             scope_free_op_var(o, data).is_none() && super::drops::scope_hook_var(o, data).is_none()
@@ -1805,13 +1903,12 @@ impl Scopes<'_> {
 /// down the chain of TAIL blocks: `insert_free` places an enclosing scope's frees into the
 /// block that is that scope's value, so a lift hoisted twice (out of a block, then out of the
 /// block whose value it is) had its first free planted inside the inner block ahead of the read
-/// that still needed it, beside the one the outer scope then emitted (loft#2327,
-/// `@FR-O-Detach`).  Only the tail chain: a block elsewhere in the list is a statement whose
+/// that still needed it, beside the one the outer scope then emitted (`@FR-O-Detach`).  Only the tail chain: a block elsewhere in the list is a statement whose
 /// frees belong to its own scope.
 fn drop_tail_frees(ops: &mut Vec<Value>, hoisted: &[u16], data: &Data) {
     // The hoist hands the whole release to the outer scope: the free, and the drop hook's
     // guarded call before it (`@FR-H-Drop`: once, at the structure's death).  Left behind, the
-    // hook ran at the block's exit and again at the outer scope's (loft#2741).
+    // hook ran at the block's exit and again at the outer scope's.
     // `LOFT_NO_HOIST_DROP_HOOK=1` leaves the hook in the block.
     let hooks = !crate::env_once!(std::env::var_os("LOFT_NO_HOIST_DROP_HOOK").is_some());
     ops.retain(|op| {
@@ -1861,4 +1958,94 @@ fn tail_var_through_blocks(v: &Value) -> Option<u16> {
         }
         _ => None,
     }
+}
+
+/// The variables whose STORE each leaf of a lift's value is, for `get_free_vars`' guarded lift
+/// free: a variable names its own; a projection its container's (`projection_container_var`,
+/// which reads only same-store ops); a variable assigned once in an enclosing block of the
+/// value (a `??` subject temp) what its assignment names.  A choice answers each arm; a block
+/// its tail, skipping the scratch releases a `match` leaves after it.  `None` for any other
+/// leaf — a null, a call, a literal: a store the lift may hold alone.
+pub(super) fn lift_store_leaves(
+    n: &Value,
+    data: &Data,
+    local: &HashMap<u16, &Value>,
+) -> Option<Vec<u16>> {
+    match n.unspan() {
+        Value::If(_, a, b) => {
+            let mut out = lift_store_leaves(a, data, local)?;
+            out.extend(lift_store_leaves(b, data, local)?);
+            Some(out)
+        }
+        Value::Block(bl) => {
+            let mut inner = local.clone();
+            let mut twice: HashSet<u16> = HashSet::default();
+            for op in &bl.operators {
+                if let Value::Set(x, rhs) = op.unspan()
+                    && inner.insert(*x, rhs).is_some()
+                {
+                    twice.insert(*x);
+                }
+            }
+            for x in twice {
+                inner.remove(&x);
+            }
+            let tail = bl.operators.iter().rev().find(|op| {
+                !matches!(op.unspan(), Value::Line(_))
+                    && !matches!(op.unspan(), Value::Call(d, _)
+                        if matches!(data.def(*d).name(), "OpFreeText" | "OpFreeRef" | "OpFreeRefIfDistinct"))
+            })?;
+            lift_store_leaves(tail, data, &inner)
+        }
+        Value::Var(x) => match local.get(x) {
+            Some(rhs) if !matches!(rhs.unspan(), Value::Null) => {
+                lift_store_leaves(rhs, data, local)
+            }
+            _ => Some(vec![*x]),
+        },
+        Value::Call(..) => {
+            let r = crate::use_analysis::projection_container_var(data, n)?;
+            match local.get(&r) {
+                Some(rhs) => lift_store_leaves(rhs, data, local),
+                None => Some(vec![r]),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The null `Set`s of `x` in the leading run of null `Set`s that opens a function body: the
+/// slot reservations, which run before any statement does.
+fn prologue_reservations(body: &Value, x: u16) -> usize {
+    let Value::Block(bl) = body.unspan() else {
+        return 0;
+    };
+    bl.operators
+        .iter()
+        .take_while(|o| match o.unspan() {
+            Value::Set(_, r) => matches!(r.unspan(), Value::Null),
+            Value::Line(_) => true,
+            _ => false,
+        })
+        .filter(|o| matches!(o.unspan(), Value::Set(y, _) if *y == x))
+        .count()
+}
+
+/// How many times `node` writes variable `x`: a `Set` of it, or a store minted into its slot
+/// (`OpDatabase(x, …)`).
+fn writes_of(node: &Value, x: u16, data: &Data) -> usize {
+    let mut n = 0;
+    node.walk(&mut |m| match m {
+        Value::Set(y, _) if *y == x => n += 1,
+        Value::Call(d, args)
+            if data.def(*d).name() == "OpDatabase"
+                && args
+                    .first()
+                    .is_some_and(|a| matches!(a.unspan(), Value::Var(y) if *y == x)) =>
+        {
+            n += 1;
+        }
+        _ => {}
+    });
+    n
 }

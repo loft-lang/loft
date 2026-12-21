@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — a closure built in a loop that captures two vectors the frame keeps: its captures are
+// borrowed, so the scope pass retires its record's drop cascade as releasing nothing.
+use tn;
+pub fn sample() -> vector<tn::Tn> { [tn::TPair { l: tn::TLeaf { v: 3 }, r: tn::TList { items: [tn::TLeaf { v: 4 }, tn::TLeaf { v: 50 }] } }, tn::TLeaf { v: 7 }] }
+pub fn small(roots: vector<tn::Tn>, top: integer) -> integer {
+  ok = [true];
+  kept: vector<tn::Tn> = [];
+  for root in roots {
+    tn::walk(root, fn(n: tn::Tn) {
+      match n {
+        TLeaf { v } => { if v < top { kept += [n]; } else { ok[0] = false; } },
+        _ => {},
+      }
+    });
+  }
+  if ok[0] { len(kept) } else { 0 - len(kept) }
+}

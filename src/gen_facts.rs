@@ -88,30 +88,131 @@ pub fn text_local_slots(def: &Definition) -> Vec<u16> {
 
 /// The locals whose stores an abandoned suspended frame frees: a heap local or an iterator that
 /// owns its store.  An argument is the caller's — except a generator handle, which the frame
-/// holds (`(G-Hold)`, loft#1708); a local a closure record adopted is the record's to release
-/// (`@FR-L-CapOwn`, loft#1676).
+/// holds (`@FR-G-Hold`, loft#1708); a local a closure record adopted is the record's to release
+/// (`@FR-L-CapOwn`, loft#1676).  And a local the body's own end frees (`OpFreeRef(v)`) is the
+/// frame's whatever its flags say: a captured one a closure built in a loop only borrows, a
+/// `__lift_N` holding the store a call minted when its buffer was null.  A stopped frame that
+/// left them out left them allocated (P17-D8).
 #[must_use]
-pub fn owned_store_locals(def: &Definition) -> Vec<u16> {
+pub fn owned_store_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16> {
+    use crate::data::Value;
     let vars = &def.variables();
+    let by_body = !crate::env_once!(std::env::var_os("LOFT_NO_STOPPED_FRAME_CASCADE").is_some());
+    let free_ref = data.def_nr("OpFreeRef");
+    // What the body releases each local with: `Some(true)` a plain `OpFreeRef`, `Some(false)`
+    // only a guarded one (`OpFreeRefIfDistinct`, `…OrHandUp`, …), `None` nothing.
+    let mut released: std::collections::HashMap<u16, bool> = std::collections::HashMap::new();
+    def.code().walk(&mut |n| {
+        if let Value::Call(d, args) = n
+            && let Some(Value::Var(x)) = args.first().map(Value::unspan)
+            && data.def(*d).name().starts_with("OpFreeRef")
+        {
+            let plain = *d == free_ref && args.len() == 1;
+            let e = released.entry(*x).or_insert(false);
+            *e = *e || plain;
+        }
+    });
     (0..vars.count())
         .filter(|&v| {
             let tp = vars.tp(v);
-            (!vars.is_argument(v) || matches!(tp.base(), Type::Iterator(..)))
-                && (crate::data::is_dbref(tp) || matches!(tp.base(), Type::Iterator(..)))
-                && vars.owns_store(v)
-                && !vars.is_captured(v)
+            let heap = crate::data::is_dbref(tp) || matches!(tp.base(), Type::Iterator(..));
+            let flagged = vars.owns_store(v) && !vars.is_captured(v);
+            if vars.is_argument(v) {
+                return matches!(tp.base(), Type::Iterator(..)) && heap && flagged;
+            }
+            heap && if by_body {
+                // The frame's end releases it: a store a closure record adopted is that
+                // record's cascade's, which `stopped_cascade` runs.
+                match released.get(&v) {
+                    Some(true) => true,
+                    Some(false) => flagged,
+                    None => false,
+                }
+            } else {
+                flagged
+            }
         })
         .collect()
 }
 
+/// `(H-Drop)` at a stopped frame — the drop routine a local of [`owned_store_locals`] runs
+/// before its store is freed: the one the body itself runs on it (a type's hook or its
+/// `OpDropAll` cascade, called with the local alone), as its scope's end would.  A closure
+/// record's cascade releases the captures it adopted (`@FR-L-CapOwn`), which
+/// [`owned_store_locals`] leaves out for that reason; freeing the record's store alone left
+/// them allocated (P17-D8).  Read from the body, not from the type: a return buffer's end is
+/// a plain free, its value's hook run where that value was discarded or bound.  `None` where
+/// the body runs none on it — the skip-capable `OpDropAllExcept` included, whose skip only
+/// its own site knows.  `LOFT_NO_STOPPED_FRAME_CASCADE=1` answers `None` throughout.
+#[must_use]
+pub fn stopped_cascade(data: &crate::data::Data, def: &Definition, v: u16) -> Option<u32> {
+    use crate::data::Value;
+    if crate::env_once!(std::env::var_os("LOFT_NO_STOPPED_FRAME_CASCADE").is_some()) {
+        return None;
+    }
+    // A local whose scope does not hold every yield may have ended, its drop run, before the
+    // stop: a discarded value's `_discard_N` runs its hook at its statement's end, and its
+    // slot then holds a sibling scope's value.  Its routine runs only where the scope holds
+    // them all; elsewhere the release frees its store plainly, as before.
+    let scope = def.variables().scope(v);
+    if !every_yield_inside(def.code(), scope, false) {
+        return None;
+    }
+    let mut found = None;
+    def.code().walk(&mut |n| {
+        if found.is_none()
+            && let Value::Call(d, args) = n
+            && let [a] = args.as_slice()
+            && matches!(a.unspan(), Value::Var(x) if *x == v)
+            && data.is_drop_function(*d)
+            && !data.def(*d).name().ends_with("_OpDropAllExcept")
+        {
+            found = Some(*d);
+        }
+    });
+    found
+}
+
+/// Does every `yield` under `code` lie inside a block of scope `scope` (`inside`: already
+/// within one)?  A yield is a node with no scope of its own; any other node passes its
+/// children the same answer, so a yield none of whose enclosing blocks is `scope` is found.
+fn every_yield_inside(code: &crate::data::Value, scope: u16, inside: bool) -> bool {
+    use crate::data::Value;
+    let code = code.unspan();
+    match code {
+        Value::Yield(_) if !inside => false,
+        Value::Block(bl) | Value::Loop(bl) => {
+            let inside = inside || bl.scope == scope;
+            bl.operators
+                .iter()
+                .all(|op| every_yield_inside(op, scope, inside))
+        }
+        _ => {
+            let mut all = true;
+            code.for_each_child(&mut |c| all = all && every_yield_inside(c, scope, inside));
+            all
+        }
+    }
+}
+
 /// The slots of [`owned_store_locals`]: what the interpreter reads out of a suspended frame.
 #[must_use]
-pub fn owned_store_local_slots(def: &Definition) -> Vec<u16> {
-    let vars = &def.variables();
-    owned_store_locals(def)
+pub fn owned_store_local_slots(data: &crate::data::Data, def: &Definition) -> Vec<u16> {
+    owned_store_local_vars(data, def)
         .into_iter()
-        .map(|v| vars.stack(v))
-        .filter(|&slot| slot != u16::MAX)
+        .map(|(_, slot)| slot)
+        .collect()
+}
+
+/// [`owned_store_locals`] with each one's slot, for a reader that also asks a local's
+/// [`stopped_cascade`].
+#[must_use]
+pub fn owned_store_local_vars(data: &crate::data::Data, def: &Definition) -> Vec<(u16, u16)> {
+    let vars = &def.variables();
+    owned_store_locals(data, def)
+        .into_iter()
+        .map(|v| (v, vars.stack(v)))
+        .filter(|&(_, slot)| slot != u16::MAX)
         .collect()
 }
 
@@ -133,7 +234,7 @@ pub fn owned_store_local_slots(def: &Definition) -> Vec<u16> {
 pub fn stopped_frame_release(data: &crate::data::Data, d: u32) -> Vec<(u16, Option<u16>)> {
     use crate::data::Value;
     let def = data.def(d);
-    let owned = owned_store_locals(def);
+    let owned = owned_store_locals(data, def);
     let mut pairs: Vec<(u16, u16)> = Vec::new();
     if !crate::env_once!(std::env::var_os("LOFT_C_PLAIN_ABANDON_FREE").is_some()) {
         let if_distinct = data.def_nr("OpFreeRefIfDistinct");

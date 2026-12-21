@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// a narrowed v read inside a nested block and a loop after the guard.
+// EXPECT: 6 12
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn main() { v = get(true); if v == null { return; } { println("{f(v)}"); } t = 0; for i in 0..2 { t += f(v); } println("{f(v)} {t}"); }

@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — a placed callee's compound-written parameter (suite: a-place-typed-as-one-variant-…)
+// Guards `@FR-Op-Compound`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn test_a_variant_typed_local_is_refused() {
+  b = VpBox { w: 1, h: 2 };
+  vp_grow(b);
+  assert(vp_size(b) == 2, "unreached");
+}
+
+fn main() {}

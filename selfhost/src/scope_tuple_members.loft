@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/tuple_members.rs` transcribed: tuple MEMBERS that own their element — the
+// @PLN91 — tuple MEMBERS that own their element: the
 // frees a tuple local owes per member, which members a call minted (`tuple_call_mint`), the
 // claimant work-refs a member's assignments make, and a member assignment over an element the
 // tuple owns alone.  Facts keyed by member are kept as `t * 65536 + i` (`scope_scan::TMap`).
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -15,7 +16,7 @@ use binds;
 use own;
 use opt_names;
 
-// port: tuple_members.rs struct MemberFacts — what the scan knows about a tuple's members when
+// What the scan knows about a tuple's members when
 // it releases them; all empty is `MemberFacts::NONE`, the bare release.
 pub struct Facts {
   pub mints: vector<scope_scan::TMap>,
@@ -62,7 +63,7 @@ fn carries_text(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: variables/mod.rs fn tuple_owns_text — a tuple local the author named (or a parameter's
+// A tuple local the author named (or a parameter's
 // promoted copy, `__tp_<name>`) owns its text members.
 pub fn tuple_owns_text(f: ir::Function, v: integer) -> boolean {
   v < scope_fn::count(f) && !scope_fn::is_argument(f, v)
@@ -70,7 +71,7 @@ pub fn tuple_owns_text(f: ir::Function, v: integer) -> boolean {
     && scope_fn::base(scope_fn::tp(f, v)) is TyTuple
 }
 
-// port: tuple_members.rs fn tuple_text_member_frees — `@FR-T-Record`: one
+// `@FR-T-Record`: one
 // `OpFreeText(TupleGet(v, i))` per member that is text or a tuple carrying text, in reverse.
 pub fn tuple_text_member_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: integer, f: ir::Function) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
@@ -88,7 +89,7 @@ pub fn tuple_text_member_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: integ
   out
 }
 
-// port: data.rs fn owned_elements — the members that are store-backed or text, by index.
+// The members that are store-backed or text, by index.
 fn owned_elements(elems: vector<ir::TypeT>) -> vector<integer> {
   out: vector<integer> = [];
   for e in elems {
@@ -100,13 +101,15 @@ fn owned_elements(elems: vector<ir::TypeT>) -> vector<integer> {
   out
 }
 
-// port: tuple_members.rs fn tuple_owned_elem_frees — the scope-exit / pre-reassignment frees of
-// a TUPLE local's owned elements, in reverse index order (`only` >= 0: that member alone).
+// The scope-exit / pre-reassignment frees of
+// a TUPLE local's owned elements, in reverse index order (`only` >= 0: that member alone).  An
+// element with no deps is taken as owned (`@FR-O-Proxy`), vetoed by the tuple's never-free mark.
 pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: integer, f: ir::Function, facts: Facts, only: integer) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   owned = owned_elements(elems);
   free_ref = scope_fn::def_nr(b, "OpFreeRef");
   k = len(owned) - 1;
+  #decreases k
   while k >= 0 {
     idx = owned[k]!;
     k -= 1;
@@ -121,7 +124,7 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
     }
     elem = ir::NdTupleGet { var: v, idx: idx };
     if claim != -2 {
-      // loft#1511 / `(H-Drop)` — a member its own call minted runs the type's cascade before
+      // loft#1511 / `@FR-H-Drop` — a member its own call minted runs the type's cascade before
       // the free, then the call's buffer is disarmed.
       handed_off = claim >= 0 && scope_fn::has(facts.handed, claim);
       d = own::heap_def_nr(scope_fn::base(elems[idx]!));
@@ -146,8 +149,10 @@ pub fn tuple_owned_elem_frees(b: ir::Bundle, elems: vector<ir::TypeT>, v: intege
   out
 }
 
-// port: tuple_members.rs fn claimant_disarms — each claimant work-ref of member `idx` of `v` but
-// `except`, set to the sentinel where it names the store the member's free releases.
+// Each claimant work-ref of member `idx` of `v` but
+// `except`, set to the sentinel where it names the store the member's free releases.  Without
+// the disarm the claimant still names the freed store, the re-free the store records report
+// (STORE_RECORDS.md § The checks).
 fn claimant_disarms(b: ir::Bundle, claimants: vector<scope_scan::VarList>, v: integer, idx: integer, except: integer) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   if env_variable("LOFT_NO_CLAIMANT_DISARM") != null {
@@ -188,7 +193,7 @@ fn claimants_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: vector<scope
   }
 }
 
-// port: tuple_members.rs fn tuple_claimants_in — every `(tuple, member) → work-refs` claim the
+// Every `(tuple, member) → work-refs` claim the
 // assignments in `code` make.
 pub fn tuple_claimants_in(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<scope_scan::VarList> {
   out: vector<scope_scan::VarList> = [];
@@ -196,7 +201,7 @@ pub fn tuple_claimants_in(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vec
   out
 }
 
-// port: data.rs fn holds_dbref
+// Does a value of type `t` reach a store, directly or through a tuple element?
 fn holds_dbref(t: ir::TypeT) -> boolean {
   bt = scope_fn::base(t);
   if scope_fn::is_dbref(bt) {
@@ -215,7 +220,8 @@ fn holds_dbref(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: coroutine_layout.rs fn yield_handed_over
+// Is a yield of `t` handed to the consumer (`@FR-G-Own`): a record, a struct enum or a vector, or a
+// tuple whose store-backed members are all such values.  The consumer that binds it owns it.
 fn yield_handed_over(t: ir::TypeT) -> boolean {
   match scope_fn::base(t) {
     TyTuple { elems } => {
@@ -243,8 +249,9 @@ fn handed_member(e: ir::TypeT) -> boolean {
   }
 }
 
-// port: tuple_members.rs fn tuple_call_mints — the members of a tuple-literal RHS minted by
+// The members of a tuple-literal RHS minted by
 // their own initializing call: member → claimant (-1 for a sole owner).  Null for any other RHS.
+// A tuple an advance produces is the consumer's whole, every member a sole owner (`@FR-G-Own`).
 pub fn tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> scope_scan::TMap? {
   u = scope_fn::unspan(rhs);
   match u {
@@ -322,7 +329,7 @@ pub struct BranchMints {
   pub disarms: vector<ir::Node>
 }
 
-// port: tuple_members.rs fn branch_tuple_call_mints — loft#1645: `tuple_call_mints` for a value
+// loft#1645: `tuple_call_mints` for a value
 // BRANCH whose every tail is a tuple literal.  Null when a tail is not a literal.
 pub fn branch_tuple_call_mints(b: ir::Bundle, rhs: ir::Node, f: ir::Function, sentinel_nr: integer) -> BranchMints? {
   ends: vector<ir::Node> = [];
@@ -405,7 +412,7 @@ pub fn sorted_ints(v: vector<integer>) -> vector<integer> {
   out
 }
 
-// port: tuple_members.rs fn member_mint — one member's mint: a claimant work-ref (>= 0), -1
+// One member's mint: a claimant work-ref (>= 0), -1
 // for a call that adopts a fresh store (the member is the record's only name), -3 for none.
 fn member_mint(b: ir::Bundle, m: ir::Node, f: ir::Function) -> integer {
   w = scope_backings::delivered_work_ref(b, m, f);
@@ -470,7 +477,7 @@ fn written_walk(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: tuple_members.rs fn written_tuple_members_in — loft#1532: every `(tuple, member)` a
+// loft#1532: every `(tuple, member)` a
 // member assignment writes, keyed `t * 65536 + i`.
 pub fn written_tuple_members_in(code: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
@@ -478,9 +485,10 @@ pub fn written_tuple_members_in(code: ir::Node) -> vector<integer> {
   out
 }
 
-// port: backings.rs fn tuple_projection_of — `(var * 65536 + idx)` or -1.
+// `(var * 65536 + idx)` or -1.
 fn tuple_projection_of(v: ir::Node) -> integer {
   cur = scope_fn::unspan(v);
+  #ends "cur steps into the last operator of its block or insert each round; the IR is a finite tree"
   while true {
     match cur {
       NdTupleGet { var, idx } => return var * 65536 + idx,
@@ -544,6 +552,7 @@ pub fn tuphold_origins_in(code: ir::Node, f: ir::Function, parent: vector<intege
 
 fn field_arg_root(n: ir::Node, get_field: integer) -> integer {
   cur = scope_fn::unspan(n);
+  #ends "cur steps into the first argument of a field read each round; the IR is a finite tree"
   while true {
     match cur {
       NdVar { n: v } => return v,
@@ -560,6 +569,7 @@ fn field_arg_root(n: ir::Node, get_field: integer) -> integer {
 
 fn peel_tuple_node(n: ir::Node) -> ir::Node {
   cur = scope_fn::unspan(n);
+  #ends "cur steps into the last operator of its block or insert each round; the IR is a finite tree"
   while true {
     match cur {
       NdBlock { block } => {
@@ -696,9 +706,9 @@ pub fn tuple_backings_in(code: ir::Node, f: ir::Function, get_field: integer) ->
   out
 }
 
-// port: tuple_members.rs fn Scopes::member_write — loft#1532: a member assignment over an
-// element the tuple owns ALONE releases what it displaces and disarms the claimant of the value
-// written; anything else keeps the plain put.
+// loft#1532: a member assignment over an
+// element the tuple owns ALONE releases what it displaces, without its hook (`@FR-H-Drop-Not`),
+// and disarms the claimant of the value written; anything else keeps the plain put.
 pub fn member_write(s: scope_scan::Scopes, b: ir::Bundle, v: integer, idx: integer, value: ir::Node, f: ir::Function) -> ir::Node {
   put = ir::NdTuplePut { var: v, idx: idx, inner: value };
   if scope_scan::tmap_get(s.tuple_call_mint, v, idx) != -1 {

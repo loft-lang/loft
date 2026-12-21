@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-OneBody — one name has one body per receiver type, whichever spelling calls it: a
+// plain `fn doit(p: Pt)` declared after `fn doit(self: Pt)` would leave `p.doit()` and
+// `doit(p)` reaching different functions, so it is refused.  Rust: `Data::add_fn`'s
+// `shadowed_method`.  The loft-in-loft port dropped the second body in silence and ran the
+// method for both spellings (plan 246 P3, late row 5).
+struct Pt { x: integer }
+
+fn doit(self: Pt) -> integer {
+  self.x + 1
+}
+
+// @EXPECT_ERROR: Cannot redefine 'doit' (already defined at
+fn doit(p: Pt) -> integer {
+  p.x + 1000
+}
+
+#test
+fn test_both_spellings_reach_one_body() {
+  p = Pt { x: 5 };
+  assert(p.doit() == doit(p), "a={p.doit()} b={doit(p)}");
+}

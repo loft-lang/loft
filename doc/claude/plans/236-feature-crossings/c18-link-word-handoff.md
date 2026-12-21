@@ -36,19 +36,12 @@ walker reads a 0 entry as the end of the list (`format.rs::write_list` stopped a
 
 ## Left
 
-1. **The slot-cell operators' tag-row operands.**  `OpGetSlotRef`, `OpSetSlotRef`,
-   `OpMoveSlotRef` and `OpDemoteRec` still take `wkt`/`pp`, always `Data::NO_SLOT_TAG_ROWS` now.
-   Removing them changes `default/01_code.loft`, `src/fill.rs` (`make fill`), the target surface
-   (`make surface-gen`), the C runtime (`loft_slot_*`, `loft_demote_rec`) and the self-host
-   port's mirror (`selfhost/src/cgen_ref.loft`) — coordinate with the port.
-2. **Runtime arms for a tagged child** that no layout produces any more: `database/format.rs`
-   (≈2317), `c/show.rs` (≈298), `c/loft_rt.h` (≈7097), `c/loft_parse.h` (≈1179), and the IR
-   recognisers of the wrapper's payload read in `use_analysis.rs` (≈3128, 8377, 8500) and
-   `copy_view.rs` (≈581, 603, 887, 909).
-3. **The suite cell's receipt.**
-   `loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-recursive-record-fills-and-empties-its-slot.loft`
-   names `LOFT_NO_LINKED_TAG=1` in its `@falsified-at` line; the switch is gone, so the receipt
-   wants re-taking against a build that breaks the link-word write (a loft-suite change).
+Nothing.  The slot-cell operators take no tag rows, the runtime's tagged-child arms are gone
+(no program of the corpus registers a `child_rec<__nullable<…>>`), and the IR recognisers the
+first list named stay: they match the link-word read (`OpRefFromChildRec`), the null sentinel
+and `match` payload temps, which are live.  The suite cell's receipt is re-taken against a
+patch that makes a link word's fill and empty do nothing
+(`tests/falsified/a-writable-place-return-of-a-recursive-record-fills-and-empties-its-slot.patch`).
 
 ## Traps met
 

@@ -59,7 +59,8 @@
     [x, ..rest] =&gt; x + <span class="fn-call">total</span>(rest),
   }
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">direction_name</span>(<span class="en">North</span>) == <span class="st">"north"</span>, <span class="st">"simple enum match"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">direction_name</span>(<span class="en">West</span>) == <span class="st">"west"</span>, <span class="st">"west"</span>);</code></pre>
 <h2 id="match-as-expression">Match as expression</h2>
@@ -274,6 +275,7 @@ fn total(v: vector&lt;integer&gt;) -&gt; integer {
   }
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   assert(direction_name(North) == "north", "simple enum match");
   assert(direction_name(West) == "west", "west");

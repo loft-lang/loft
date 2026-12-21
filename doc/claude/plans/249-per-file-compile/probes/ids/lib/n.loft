@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — `n` and `p` use each other, so both are parsed; `m` uses `n` and `n` uses `m`.
+use p;
+use m;
+
+pub fn n_depth(k: integer) -> integer {
+  if k <= 0 { 0 } else { 1 + p::p_depth(k - 1) + m::m_part(k - 1) }
+}

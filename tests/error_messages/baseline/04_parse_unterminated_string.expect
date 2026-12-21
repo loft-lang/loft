@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 fatal: String not correctly terminated
@@ -7,16 +7,4 @@ fatal: String not correctly terminated
 2 |   s = "hello;
   |              ^
 
-error: Expect token ;
-  --> <cases>/04_parse_unterminated_string.loft:2:14
-  |
-2 |   s = "hello;
-  |              ^
-
-error: Expect token }
-  --> <cases>/04_parse_unterminated_string.loft:2:14
-  |
-2 |   s = "hello;
-  |              ^
-
-error: aborting due to 3 previous errors
+error: aborting due to 1 previous error

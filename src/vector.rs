@@ -846,8 +846,8 @@ pub fn clear_vector(db: &DbRef, stores: &mut Allocations) {
 /// caller then resolves the store a second time for the element read, because nothing
 /// tells it this function already did. The whole indexed-read chain is marked inlinable
 /// for that reason — this, [`length_vector`], `keys::store` and `Stores::store` — and it
-/// is worth ~1.7x on an indexed-read kernel (loft#885, and PERFORMANCE-history.md § Native vs
-/// Rust root cause 3b for the measurement).
+/// is worth ~1.7x on an indexed-read kernel (PERFORMANCE-history.md § Native vs Rust root
+/// cause 3b has the measurement).
 ///
 /// The `length_vector` call below is not the cost it appears to be: rustc inlines it
 /// within the rlib and drops the repeated resolution, so hoisting it by hand buys
@@ -857,10 +857,10 @@ pub fn clear_vector(db: &DbRef, stores: &mut Allocations) {
 pub fn get_vector(db: &DbRef, size: u32, from: i64, stores: &[Store]) -> DbRef {
     // Indexing into a null (absent) vector yields the null element, not an OOB
     // on stores[u16::MAX].  An out-of-range index on a real vector answers the SAME
-    // value below: `(L-Null)` gives a reference that leaves its slot ONE spelling of
+    // value below: `@FR-L-Null` gives a reference that leaves its slot ONE spelling of
     // absence, `nullref`, and an element read is the point the value is minted
     // (`DbRef::or_null`).  Answering the container's `store_nr` with `rec == 0` instead
-    // was a second spelling that only `rec`-testing consumers could read (loft#1374).
+    // was a second spelling that only `rec`-testing consumers could read.
     if db.is_null() {
         return DbRef::NULL;
     }
@@ -1412,7 +1412,7 @@ pub unsafe fn get_elem_at<T: Copy, const VERIFY: bool>(
             // SAFETY: `base` is element 0 of a live vector record in a store the loop
             // cannot grow (the emitter's growth-free proof), and `f < len` keeps the
             // address inside the record's claim; `read_unaligned` because an element
-            // offset need not be aligned for `T` (loft#1481).
+            // offset need not be aligned for `T` (`@FR-L-Align`).
             unsafe {
                 base.add(f as usize * size as usize + fld as usize)
                     .cast::<T>()
@@ -1469,7 +1469,7 @@ pub unsafe fn sum_blocks_i64<const VERIFY: bool>(
         return (acc, from);
     }
     // Element `i` is read as `get_elem_at` reads it — an unaligned load at `base + i * 8`,
-    // the file's one spelling for an element read (loft#1481) — and LLVM vectorises those
+    // the file's one spelling for an element read (`@FR-L-Align`) — and LLVM vectorises those
     // as it would a slice: `movdqu` in place of `movdqa`, the same throughput.
     let elem = |i: usize| -> i64 {
         // SAFETY: the caller's contract — `elems` elements of 8 bytes at `base`, in a store
@@ -1571,7 +1571,7 @@ pub unsafe fn elem_field_at<T: Copy, const VERIFY: bool>(
     };
     // SAFETY: as `get_elem_at` — element 0 of a live record in a store the loop cannot grow,
     // `from < len` inside the record's claim; unaligned because an element offset need not
-    // be aligned for `T` (loft#1481).
+    // be aligned for `T` (`@FR-L-Align`).
     let val = unsafe {
         base.add(from as usize * size as usize + fld as usize)
             .cast::<T>()
@@ -1594,7 +1594,7 @@ pub fn field_of<T: Copy>(db: &DbRef, fld: u32, absent: T, stores: &[Store]) -> T
 }
 
 /// One indexed element read against an already-derived [`VecHeader`]: the bounds test and
-/// the typed load, with no `DbRef` built between them (loft#885 stage 2).
+/// the typed load, with no `DbRef` built between them.
 ///
 /// [`get_vector_hoisted`] skips the store resolution and the length load; this also skips
 /// building an intermediate element `DbRef`, re-resolving the store from it, and repeating
@@ -2054,9 +2054,8 @@ fn ordered_search(
     };
     if sorted_rec == 0 || length == 0 {
         // An EMPTY collection has no slot to compare against, and `length - 1` below
-        // would wrap to u32::MAX and walk the binary search off the vector.  The
-        // `sorted_find` twin has always guarded this; here it was unreachable only
-        // while every caller was dead code (loft#904).
+        // would wrap to u32::MAX and walk the binary search off the vector, as the
+        // `sorted_find` twin guards too.
         return (0, false);
     }
     let mut found = false;
@@ -2411,7 +2410,7 @@ pub fn sort_text_vector(db: &DbRef, stores: &mut Allocations) {
         })
         .collect();
     // `@FR-E-NullArg`: the order `<` answers — a null text before every text, `""` included —
-    // asked of `<`'s own home rather than of the bytes (loft#2236).
+    // asked of `<`'s own home rather than of the bytes.
     entries.sort_by(|a, b| text_order(&a.1, &b.1));
     for (i, (off, _)) in entries.iter().enumerate() {
         store.set_u32_raw(v_rec, 8 + (i as u32) * 4, *off);
@@ -2430,8 +2429,8 @@ fn text_order(a: &str, b: &str) -> Ordering {
 }
 
 /// `@FR-E-NullArg` — the order of `<` on `float` and `single`: a null (a NaN) before every
-/// value, the rest by value, so `-0.0` and `0.0` are EQUAL and a stable sort keeps their order
-/// (loft#2236).  `partial_cmp(..).unwrap_or(Greater)` was no order at all once a null was in
+/// value, the rest by value, so `-0.0` and `0.0` are EQUAL and a stable sort keeps their order.
+/// `partial_cmp(..).unwrap_or(Greater)` was no order at all once a null was in
 /// the vector, and the sort answered whatever its comparisons happened to leave.
 fn float_order<F: PartialOrd>(a: &F, b: &F, a_null: bool, b_null: bool) -> Ordering {
     match (a_null, b_null) {

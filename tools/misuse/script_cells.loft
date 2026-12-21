@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The script library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `script_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use script;
+
+fn main() {
+  println("ctl_glob_match|{script::glob_match("*.txt", "a.txt")}");
+  println("glob_match_args_swapped|{script::glob_match("a.txt", "*.txt")}");
+  println("ctl_mkdir|{mkdir("tree")}");
+  println("ctl_write|{file("tree/a.txt").write("abc")}");
+  println("ctl_walk|{len("tree".walk_sorted())}");
+  println("walk_missing_dir|{len("no-such-dir".walk_sorted())}");
+  println("walk_a_file|{len("tree/a.txt".walk_sorted())}");
+  println("ctl_copy_to|{"tree/a.txt".copy_to("tree/b.txt")}");
+  println("copy_to_missing_source|{"tree/none.txt".copy_to("tree/c.txt")}");
+  println("copy_to_a_directory|{"tree/a.txt".copy_to("tree")}");
+}

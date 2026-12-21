@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I64 — Bytecode compiler (IR to bytecode): the analyses every backend asks
 
-//! @PLN157 P3 (loft#1426 M3) — the "provably non-sentinel" fact, and the float
+//! @PLN157 P3 — the "provably non-sentinel" fact, and the float
 //! compares it lets the emitter simplify.
 //!
 //! loft's float null is NaN, and loft's `<`/`<=`/`==` define a total order in
@@ -186,7 +186,8 @@ enum ParamState {
 /// entry: a scalar parameter (integer or float) of a loft function that is never used as a
 /// function VALUE (an `FnRef`, or its number handed to a function-typed parameter) and that has
 /// at least one direct call, where EVERY direct call in the program passes an argument proven
-/// non-sentinel.  The answer is a greatest fixpoint: every candidate is assumed proven, each
+/// non-sentinel, and that is not `pub` outside the standard library (a file built apart cannot
+/// see the calls of the files that use it).  The answer is a greatest fixpoint: every candidate is assumed proven, each
 /// round re-reads every call site under the current assumption and drops a parameter one call
 /// site does not prove, until nothing drops.  At the fixpoint every remaining parameter is
 /// handed a proven value by every call, each proof resting only on parameters that are
@@ -242,7 +243,13 @@ fn proven_params(data: &Data) -> std::sync::Arc<HashMap<u32, Vec<bool>>> {
     }
     let mut assumed: HashMap<u32, Vec<bool>> = HashMap::new();
     for d in 0..n as u32 {
-        if values.contains(&d) || !called.contains(&d) {
+        // A `pub` function's callers are not all visible either: a file that uses it may be
+        // built apart from it (@PLN249), and the fact must be the same in both builds — the
+        // one that sees the callers and the one that does not.
+        if values.contains(&d)
+            || !called.contains(&d)
+            || (data.def(d).pub_visible && !data.def(d).is_stdlib())
+        {
             continue;
         }
         if let Some(flags) = candidate_params(data, d) {
@@ -405,8 +412,14 @@ fn assigned_in(code: &Value, p: u16) -> bool {
 /// trusted for nothing), so `fn get_pixel(…) { …; data[i] ?? 0 }` answers true through the
 /// discharge and a body that can return a parameter or an arithmetic result answers false.
 /// Memoised per definition for the generation run (see [`NnMemo`]); a cycle answers false at the re-entry,
-/// which only declines.  A native (no body) answers false.
-fn callee_returns_non_sentinel(data: &Data, d_nr: u32) -> bool {
+/// which only declines.  A native (no body) answers false; a callee placed from its header
+/// answers as its header says, the answer its body gave where it was compiled (@PLN249 B16).
+pub(crate) fn callee_returns_non_sentinel(data: &Data, d_nr: u32) -> bool {
+    if let Some(placed) =
+        crate::scopes::placed_fact(data, d_nr, crate::scopes::FACT_RETURNS_NON_SENTINEL)
+    {
+        return placed.is_some();
+    }
     if let Some(known) = data
         .nn_memo
         .with(|m: &mut NnMemo| m.returns.get(&d_nr).copied())
@@ -421,7 +434,7 @@ fn callee_returns_non_sentinel(data: &Data, d_nr: u32) -> bool {
     data.nn_memo
         .with(|m: &mut NnMemo| m.returns.insert(d_nr, false));
     let vars = non_sentinel_vars(data, def.variables(), def.code());
-    // A `Loop` tail is no exit (`(R-TailSelf)`'s frame loop returns only from inside it), so
+    // A `Loop` tail is no exit (`@FR-R-TailSelf`'s frame loop returns only from inside it), so
     // the `return`s below are every exit.
     let tail = def.code().tail();
     let mut every_exit = matches!(tail.unspan(), Value::Loop(_)) || non_sentinel(data, &vars, tail);
@@ -480,7 +493,7 @@ fn non_negative_literal(v: &Value) -> bool {
 /// A PARAMETER is never such a local (`@FR-R-Range`: a parameter is never proven by
 /// shape, @C80): the caller's argument is an assignment the body does not show, so a
 /// parameter the body assigns only literals still holds whatever was passed until the
-/// first of them runs (loft#2143).
+/// first of them runs.
 ///
 /// NO self-step induction, deliberately.  An earlier cut admitted
 /// `v = v ± <proven>` (the counted-for counter's shape) on the argument

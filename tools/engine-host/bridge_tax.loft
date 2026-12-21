@@ -52,6 +52,7 @@ fn main() {
   // Timed: run for ~1 second, count calls.
   t0 = ticks();
   calls = 0;
+  #ends "a time budget: the loop stops once ticks() has advanced 1000000 past t0"
   while ticks() - t0 < 1000000 {
     acc = acc + step_entities(ents, 0.016);
     calls = calls + 1;

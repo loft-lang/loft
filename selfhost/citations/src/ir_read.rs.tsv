@@ -1,0 +1,18 @@
+uncarried	0
+port	lib/loft_ir/src/binds.loft
+registered	@I63	The port's image reader opens the store-resident IR in place.	lib/loft_ir/src/load.loft
+registered	@PLN11	The port's image reader opens a saved image and refuses a bad one.	lib/loft_ir/src/load.loft
+registered	@PLN205	The port's image reader is the separate backend that reads the image.	lib/loft_ir/src/load.loft
+registered	@PLN24	The port reads the image's records in place; the field and its plan are `ir.loft`'s.	lib/loft_ir/src/ir.loft
+registered	@PLN25	The port reads the image's records in place; the field and its plan are `ir.loft`'s.	lib/loft_ir/src/ir.loft
+registered	@PLN46	The port reads the image's records in place; the field and its plan are `ir.loft`'s.	lib/loft_ir/src/ir.loft
+registered	@PLN86	The port reads the image's records in place; the field and its plan are `ir.loft`'s.	lib/loft_ir/src/ir.loft
+registered	@PLN91	The port reads the image's records in place; the field and its plan are `ir.loft`'s.	lib/loft_ir/src/ir.loft
+registered	@PLN102	The port reads the image's records in place; the field and its plan are `ir.loft`'s.	lib/loft_ir/src/ir.loft
+registered	@FR-I-Keep	The port reads the image's records in place (`lib/loft_ir/src/ir.loft`, opened by `load.loft`) and has no reader that rebuilds them.
+registered	@FR-N-Idem	The port reads the image's records in place (`lib/loft_ir/src/ir.loft`, opened by `load.loft`) and has no reader that rebuilds them.
+registered	loft#1359	The port reads the image's records in place (`lib/loft_ir/src/ir.loft`, opened by `load.loft`) and has no reader that rebuilds them.
+registered	loft#2012	The port reads the image's records in place (`lib/loft_ir/src/ir.loft`, opened by `load.loft`) and has no reader that rebuilds them.
+registered	@FR-L-Sound	A test that the bundle the Rust writes carries the layout `ir.loft` declares; the port's `load.loft` is the reader it holds the Rust to, and has no reader of its own to test.
+registered	@FR-S-Pair	A test that the bundle the Rust writes carries the layout `ir.loft` declares; the port's `load.loft` is the reader it holds the Rust to, and has no reader of its own to test.
+registered	loft#653	A test of the Rust parser's generic instantiation kept in this file, not of the reader; the port's image reader has nothing of it.

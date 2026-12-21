@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+pub enum LxTok { LxPunct { #lexeme pub sym: text }, LxNum { pub value: integer } }
+
+pub fn lx_p(s: text) -> LxTok { LxPunct { sym: s } }
+pub fn lx_n(i: integer) -> LxTok { LxNum { value: i } }

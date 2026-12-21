@@ -21,7 +21,7 @@ fn main() {
   th = f.line_height(48.0) + 4;
   println("font {tw} x {th}");
   for frame in 0..3 {
-    w.poll();
+    _ = w.poll();
     {
       p = w.pass(rgb(0, 0, 0));
       p.image(img, 0.0, 0.0, 93.0, 93.0);

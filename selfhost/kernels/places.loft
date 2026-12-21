@@ -20,6 +20,7 @@ fn moved(n: integer) -> integer {
   t = toks(n);
   cur = Cur { src: t, pos: 0 };
   s = 0;
+  #decreases cur.src.len() - cur.pos
   while cur.pos < cur.src.len() {
     match cur.src[cur.pos] {
       A { n } => s += n,

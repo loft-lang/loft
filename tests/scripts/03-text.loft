@@ -7,6 +7,7 @@
 // @FR-E-Concat: `"abc" + 'd'` and `ca += 'x'` join a character onto a text.
 // @FR-Slice-Value: `s[a..b]`, `s[a..]`, `s[..b]` answer the substring, "" when the bounds are
 //   equal.
+#long "inherited"
 fn main() {
   // --- Concatenation ---
   assert("hello" + " world" == "hello world", "text concat");

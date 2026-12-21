@@ -48,6 +48,7 @@ pub fn after_call_paren(e: el::El, from: integer) -> ir::Position {
   i = from;
   depth = 0;
   started = false;
+  #decreases len(e.p.src) - i
   while i < len(e.p.src) {
     if e.p.src[i] is LParen {
       depth += 1;
@@ -71,7 +72,7 @@ pub fn body_and_filter(body: ir::Node, fc: ir::Node?) -> vector<ir::Node> {
   out
 }
 
-// `Parser::reads_or_computes` (`src/parser/collections.rs`).
+// `Parser::reads_or_computes`.
 pub fn reads_or_computes(name: text) -> boolean {
   for p in ["OpGet", "OpAdd", "OpMin", "OpMul", "OpDiv", "OpEq", "OpLt", "OpLe", "OpConv", "OpCast", "OpFormat", "OpAbs", "OpNot", "OpMath", "OpPow", "OpSize"] {
     if starts_with(name, p) {
@@ -191,10 +192,11 @@ fn scalar_data_type(t: ir::TypeT) -> boolean {
   }
 }
 
-// `data::type_may_hold` (`src/data.rs`).
+// `data::type_may_hold`.
 pub fn type_may_hold(e: el::El, from: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
   seen: vector<integer> = [];
   work: vector<ir::TypeT> = [from];
+  #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
   while len(work) > 0 {
     cur = work[len(work) - 1]!;
     work = work[..-1];
@@ -306,7 +308,8 @@ fn value_may_hold(e: el::El, vars: el_vars::Vars, arg: ir::Node, goals: vector<i
   }
 }
 
-// `Parser::disturbance_in` (`@FR-I-Item`).
+// `Parser::disturbance_in` (`@FR-I-Item`): may the body disturb a collection or container while a
+// loop item view is open, which would leave a view to materialise (`@FR-H-Materialise`)?
 pub fn disturbance_in(e: el::El, vars: el_vars::Vars, body: ir::Node, walked: ir::TypeT) -> boolean {
   wb = el_types::base(walked);
   concrete = wb is TyVector || keyed_kind(wb);
@@ -622,9 +625,11 @@ pub fn prepend_to_filter(fc: ir::Node, reads: vector<ir::Node>) -> ir::Node {
   ir::NdInsert { items: reads + [fc] }
 }
 
-// `Parser::item_absent`: the loop-end absence test for variable `lv` of type `tp`.
+// `Parser::item_absent`: the loop-end absence test for variable `lv` of type `tp` — the type's
+// null test, never its truthiness: a boolean's null is the three-state `255` (@C73).
 pub fn item_absent_node(e: el::El, lv: integer, tp: ir::TypeT) -> ir::Node {
   cur = tp;
+  #ends "cur loses one TyRefVar wrapper per round, and a type is a finite tree"
   while cur is TyRefVar {
     cur = match cur { TyRefVar { inner } => inner, _ => ir::TyVoid };
   }
@@ -660,7 +665,7 @@ pub fn item_absent_node(e: el::El, lv: integer, tp: ir::TypeT) -> ir::Node {
     },
     TyInteger { spec: _ } => return el::cl(e, "OpEqInt", [v, el::cl(e, "OpConvIntFromNull", [])]),
     TyBoolean => return el::cl(e, "OpEqBool", [v, el::cl(e, "OpConvBoolFromNull", [])]),
-    TyCharacter => return el::cl(e, "OpEqCharacter", [v, el::cl(e, "OpConvCharacterFromNull", [])]),
+    TyCharacter => return el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromCharacter", [v]), el::cl(e, "OpConvIntFromNull", [])]),
     TyText { dep: _ } => return el::cl(e, "OpEqText", [v, el::cl(e, "OpConvTextFromNull", [])]),
     _ => return el::cl(e, "OpEqRef", [v, el::cl(e, "OpNullRefSentinel", [])])
   }

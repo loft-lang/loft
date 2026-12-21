@@ -63,6 +63,8 @@ Every cell is hand-computed; "today" is what the guard cells assert or the probe
 | attic 85 `t5_fire` | `c = k.cb` in a callee over the caller's variable | shared | borrow | yes |
 | s2 vector element, s3 tuple member | a copy kept in a `vector<fn>` / returned tuple | corrupt / use after free (shipped) | the copy owns its state | sound |
 | s7 generator, x1 callee replacement | holder the releasing frame cannot see | right only by the count / leaks | the copy owns its state | sound |
+| loft#2928 (`probes` in the issue) | `pick = fwd; g = fn(q) { pick(q) * 2 }; pick = fwd2` | 12 41 6, then a double free (both backends); `fwd = mk(5)` rebound too reads a released closure | `pick = fwd` copies (fwd read after), so no two names hold one record; `pick = fwd2` while `g` holds the old value: P5 hand-computes it | sound; value open |
+| loft#2929 | `a = if c { fwd } else { inner }; g = fn(q) { a(q) * 2 }; g2 = fn(q) { fwd(q) * 3 }` | 12 18 6, then a double free (interpreter; the C backend refused it before #2925) | each arm's bind is a copy `a` owns, so `g` and `g2` never adopt one store | yes, and sound |
 
 Two kinds of program change their answer, both rare (the share-count census found 4 of 3,736
 corpus programs that copy a closure owning state, and only the 2273 cell among them asserts a

@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — D21 — the alias depends on run-time indices (i == j): no call-site form can see it.
+// EXPECT: 60 9
+struct R { items: vector<integer>, n: integer }
+struct Hold { r: R }
+fn f(e: vector<integer>, h: Hold) -> integer {
+  t = 0;
+  for x in e { if t == 0 { h.r = R { items: [7], n: 9 }; } t += x; }
+  t
+}
+fn pick(k: integer) -> integer { k }
+fn main() {
+  hs = [Hold { r: R { items: [10, 20, 30], n: 2 } }, Hold { r: R { items: [10, 20, 30], n: 2 } }];
+  i = pick(1); j = pick(1);
+  a = &hs[i]; b = &hs[j]; if a == null || b == null { return; } print("{f(a.r.items, b)} {hs[i].r.n}");
+}

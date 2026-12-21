@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN251 O4: under the mention walk `find`, below `caller`, is read before it.  The
+// statements of `caller` keep their line marks, so the refusal of `grow(w, d)` names the line
+// it stands on, 17, column 1, as source order does.
+struct Dc { x: integer }
+struct W { lines: vector<text>, dc: vector<Dc> }
+
+fn grow(w: W, d: Dc) -> integer {
+  w.lines += ["l"];
+  d.x * 10
+}
+
+fn caller(w: W) {
+  d = find(w, 7);
+  println("g|{grow(w, d)}");
+}
+
+fn find(w: W, xv: integer) -> Dc {
+  for d in w.dc {
+    if d.x == xv {
+      return d;
+    }
+  }
+  w.dc[0]!
+}
+
+fn main() {
+  w = W { lines: [], dc: [Dc { x: 7 }] };
+  caller(w);
+  println("r|{w.dc[0]!.x}|{len(w.dc)}|{len(w.lines)}");
+}

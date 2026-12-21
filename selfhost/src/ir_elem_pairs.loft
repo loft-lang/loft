@@ -25,6 +25,7 @@ pub const NONE = 65535;
 pub const ANY = 4294967295;
 
 // One paired temp (`ElemBind`): consumed once as the field at `field_off` of the element.
+// `from_call`: a call fills the temp, handed the element's field as its buffer (@PLN164 E-2).
 pub struct ElemBind {
   pub tmp: integer,
   pub vdb: integer,
@@ -33,7 +34,9 @@ pub struct ElemBind {
   pub from_call: boolean,
 }
 
-// One admitted element-first append (`ElemFirst`).
+// One admitted element-first append (`ElemFirst`).  `out_fld`: the collection's field number in
+// `out`'s record, `NONE` when `out` is the vector itself (@PLN164 E-2); `aliases`: the element
+// temps of the other arms of an `if` whose arms each append (@PLN164 E-2b).
 pub struct ElemFirst {
   pub out: integer,
   pub out_tp: integer,
@@ -251,6 +254,7 @@ fn closure(f: ir::Function, start: integer) -> vector<boolean> {
   n = len(f.variables);
   seen: vector<boolean> = [for _ in 0..n { false }];
   stack = [start];
+  #ends "each d is pushed once: seen marks it, and only d below n are pushed"
   while len(stack) > 0 {
     v = stack[len(stack) - 1]!;
     stack = stack[0..len(stack) - 1];
@@ -380,6 +384,7 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
 
 fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: Env, depth: integer, out: vector<VPlace>) {
   k = len(ops) - 1;
+  #decreases k
   while k >= 0 && (scope_fn::unspan(ops[k]!) is NdLine) {
     k -= 1;
   }
@@ -399,7 +404,7 @@ fn block_tail_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, env: 
   view_place_in(b, ops[k]!, f, inner, depth + 1, out);
 }
 
-// port: hoist.rs fn destination_views — the variables that may VIEW an element of `out`'s
+// The variables that may VIEW an element of `out`'s
 // collection (`@FR-B-Disturb`, loft#1553), less the locals that view only another field of a
 // destination field `dest` (-1: `out` is the vector itself).
 fn destination_views(b: ir::Bundle, body: ir::Node, f: ir::Function, out: integer, dest: integer) -> vector<boolean> {
@@ -451,8 +456,8 @@ fn sibling_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, out: integer, dest:
 
 // ---- the pairing --------------------------------------------------------------------------
 
-// port: hoist.rs fn lazy_buffer_guard — `if OpRefIsNull(buf) { buf = null }`, answered as `buf`
-// (-1 none).
+// `if OpRefIsNull(buf) { buf = null }`, a lazy hidden
+// buffer's mint (`@FR-O-LazyBuffer`) in front of the call it serves, answered as `buf` (-1 none).
 fn lazy_buffer_guard(b: ir::Bundle, stmt: ir::Node) -> integer {
   match scope_fn::unspan(stmt) {
     NdIf { cond, t, f } => {
@@ -486,8 +491,9 @@ fn only_null_set(ops: vector<ir::Node>, buf: integer) -> boolean {
   }
 }
 
-// port: hoist.rs fn fills_its_buffer — a loft-defined body with no `OpDatabase` into any
-// argument slot.
+// Does `g` fill the buffer it is handed, as
+// `@FR-R-Place`'s buffer-is-the-place clause asks: a loft-defined body with no `OpDatabase` into
+// any argument slot.
 fn fills_its_buffer(b: ir::Bundle, g: integer) -> boolean {
   if g < 0 || g >= len(b.data.definitions) {
     return false;
@@ -515,7 +521,7 @@ fn mints_into_argument(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
   false
 }
 
-// port: hoist.rs fn jumps_out — a `return`, or a `break`/`continue` aimed past the loops `v`
+// A `return`, or a `break`/`continue` aimed past the loops `v`
 // itself holds.
 pub fn jumps_out(v: ir::Node) -> boolean {
   jump_walk(v, 0)
@@ -554,7 +560,7 @@ struct Cx {
   set_counts: vector<integer>,
 }
 
-// port: hoist.rs fn element_first — pair the temps with their one consuming append.
+// Pair the temps with their one consuming append.
 pub fn element_first(b: ir::Bundle, d: integer) -> ElemFirstMap {
   def = b.data.definitions[d]!;
   f = def.variables;
@@ -711,6 +717,7 @@ fn reads_view(v: ir::Node, moved: vector<boolean>, elms: vector<integer>) -> boo
 
 // `group_at`: one append group — (reservation +) mint + field writes + finish — starting at `k`
 // of `list`; null for none.
+#long "inherited"
 fn group_at(b: ir::Bundle, cx: Cx, list: vector<ir::Node>, idx: vector<integer>, k: integer) -> AppendGroup? {
   j = idx[k]!;
   mint_k = 0;
@@ -902,6 +909,7 @@ fn sorted_appends(g: AppendGroup) -> vector<text> {
   keys = [for t in g.app_tmp { "{t:>8}:{g.app_off[t#index]!:>8}" }];
   for i in 1..len(keys) {
     j = i;
+    #decreases j
     while j > 0 && keys[j - 1]! > keys[j]! {
       t = keys[j - 1]!;
       keys[j - 1] = keys[j]!;
@@ -913,6 +921,7 @@ fn sorted_appends(g: AppendGroup) -> vector<text> {
 }
 
 // The pairs of one statement list (the body of `element_first`'s block walk).
+#long "inherited"
 fn pairs_in(b: ir::Bundle, cx: Cx, ops: vector<ir::Node>, out_map: ElemFirstMap) {
   f = cx.f;
   ci = code_idx(ops);
@@ -1095,6 +1104,7 @@ fn pairs_in(b: ir::Bundle, cx: Cx, ops: vector<ir::Node>, out_map: ElemFirstMap)
     order = [for x in bind_k { x#index }];
     for i in 1..len(order) {
       y = i;
+      #decreases y
       while y > 0 && bind_k[order[y - 1]!]! > bind_k[order[y]!]! {
         t = order[y - 1]!;
         order[y - 1] = order[y]!;
@@ -1134,7 +1144,7 @@ struct RowGroup {
   has_size: boolean,
 }
 
-// port: hoist.rs fn comprehension_rows — a vector built by a block and appended as a WHOLE
+// A vector built by a block and appended as a WHOLE
 // element of a local vector of vectors is built in that element.
 fn comprehension_rows(b: ir::Bundle, cx: Cx, body: ir::Node, out_map: ElemFirstMap) {
   found: vector<ElemFirst> = [];
@@ -1196,7 +1206,7 @@ fn rows_walk(b: ir::Bundle, cx: Cx, n: ir::Node, found: vector<ElemFirst>, comps
   }
 }
 
-// port: hoist.rs fn comprehension_block — the block a bind's value descends to, when its value
+// The block a bind's value descends to, when its value
 // is a vector declared through a `__vdb` buffer.
 fn comprehension_block(b: ir::Bundle, f: ir::Function, value: ir::Node) -> RowBlock? {
   inner = scope_fn::unspan(value);
@@ -1256,7 +1266,7 @@ fn comprehension_block(b: ir::Bundle, f: ir::Function, value: ir::Node) -> RowBl
   RowBlock { inner: inner, vec: vec, vdb: vdb, vtp: vtp }
 }
 
-// port: hoist.rs fn row_append_group — the append group that consumes the row bound to `comp`.
+// The append group that consumes the row bound to `comp`.
 fn row_append_group(b: ir::Bundle, ops: vector<ir::Node>, idx: vector<integer>, ki: integer, comp: integer, vtp: integer) -> RowGroup? {
   gi = ki + 1;
   size = 0;
@@ -1331,7 +1341,7 @@ fn decl_and_free_mentions(b: ir::Bundle, n: ir::Node, w: integer) -> integer {
   c
 }
 
-// port: hoist.rs fn admit_row — the comprehension clause's admission.
+// The comprehension clause's admission.
 fn admit_row(b: ir::Bundle, cx: Cx, bind: ir::Node, row: RowBlock, group: RowGroup, comp: integer) -> boolean {
   if !(cgen_types::base(tp(cx.f, group.out)) is TyVector) || is_argument(cx.f, group.out) {
     return false;

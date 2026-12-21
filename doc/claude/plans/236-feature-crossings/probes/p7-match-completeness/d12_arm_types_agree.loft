@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The skill: match is an expression, all arms produce the same type.  An integer arm beside a text arm is refused.
+fn n(k: integer) -> text { match k { 1 => "one", _ => 2 } }
+fn main() { println(n(1)); }
+// EXPECT: error:

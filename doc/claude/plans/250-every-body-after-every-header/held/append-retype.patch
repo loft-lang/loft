@@ -1,0 +1,21 @@
+diff --git a/selfhost/src/el_ex_place.loft b/selfhost/src/el_ex_place.loft
+index 271b6f9dc5..a5973815a9 100644
+--- a/selfhost/src/el_ex_place.loft
++++ b/selfhost/src/el_ex_place.loft
+@@ -3379,6 +3379,16 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs:
+     tapp3 = text_payload_mirror(e, vars, v, ir::NdInsert { items: parts });
+     return ex(if !e.first_pass && (stack_opt || (vt is TyOptional)) { el_ir::v_if(el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: v }]), tapp3, ir::NdNull) } else { tapp3 }, ir::TyVoid);
+   }
++  // `@FR-F-Order` (`parse_assign_op`'s `change_var(to, &append_source)`): a local whose
++  // element type no bind decided (`ds = []`) takes the appended vector's, its own backing
++  // kept — the source's base type, no borrow of it.
++  if bin == "+" && (vt is TyVector) && el_types::is_unknown(vt) && match el_types::base(el_types::peel_link(x.tp)) { TyVector { inner: axi } => !el_types::is_unknown(axi), _ => false } {
++    if !el_vars::change_var_type(e, vars, v, el_types::without_deps(el_types::base(el_types::peel_link(x.tp)))) {
++      el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
++      return ex(ir::NdNull, ir::TyVoid);
++    }
++    vt = el_vars::tp(vars, v);
++  }
+   if el_types::is_unknown(vt) {
+     // Already refused where its type was lost.
+     return ex(ir::NdNull, ir::TyVoid);

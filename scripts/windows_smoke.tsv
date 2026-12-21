@@ -41,6 +41,7 @@ doc/claude/plans/236-feature-crossings/probes/c4-declaration-order/gen.py	--help
 doc/claude/plans/236-feature-crossings/probes/cost-layer/switch_sweep.sh	--help
 doc/claude/plans/236-feature-crossings/probes/f7-tuple-by-value/run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/families-rings/fam_use.py	--help
+doc/claude/plans/236-feature-crossings/probes/p13-cannot-claims/claims.py	--help
 doc/claude/plans/236-feature-crossings/probes/p15-evaluation-order/order_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p15-evaluation-order/prec_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p17-closures/capture/capture_matrix.py	--help
@@ -66,6 +67,9 @@ doc/claude/plans/236-feature-crossings/probes/p4-record-update/view/view_matrix.
 doc/claude/plans/236-feature-crossings/probes/p5-user-operators/langs/left.py	
 doc/claude/plans/236-feature-crossings/probes/p5-user-operators/one.sh	--help
 doc/claude/plans/236-feature-crossings/probes/p5-user-operators/operand/operand_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p6-presence-narrowing/run_p6.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/absent/absent_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/present/present_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/services/hole_census.sh	--help
 doc/claude/plans/236-feature-crossings/probes/services/langs/conv.py	
 doc/claude/plans/236-feature-crossings/probes/services/langs/conv_run.sh	--help
@@ -76,6 +80,11 @@ doc/claude/plans/236-feature-crossings/probes/services/langs/hole.py
 doc/claude/plans/236-feature-crossings/probes/services/langs/hole_run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/services/langs/run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/services/langs/width.py	
+doc/claude/plans/236-feature-crossings/probes/value-or-place/census_copy.sh	--help
+doc/claude/plans/236-feature-crossings/probes/value-or-place/census_corpus.sh	--help
+doc/claude/plans/236-feature-crossings/probes/value-or-place/census_count.py	--help
+doc/claude/plans/236-feature-crossings/probes/value-or-place/census_pkg.sh	--help
+doc/claude/plans/236-feature-crossings/probes/value-or-place/census_run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/value-or-place/param_census.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
@@ -83,10 +92,31 @@ doc/claude/plans/238-dense-inline-hash/probes/densevar.py	--help
 doc/claude/plans/238-dense-inline-hash/probes/loadvar.py	--help
 doc/claude/plans/238-dense-inline-hash/probes/tagvar.py	--help
 doc/claude/plans/239-runtime-lifetime-removal/probes/p5_gate_baseline.py	--help
+doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/cs_census_run.sh	--help
+doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/cs_census_table.py	--help
+doc/claude/plans/244-steady-state-allocation-reuse/probes/cs-census/loop_mark_sweep.py	--help
+doc/claude/plans/246-port-rule-citations/probes/port_cites.py	--help
+doc/claude/plans/249-per-file-compile/probes/gen_program.py	--help
+doc/claude/plans/249-per-file-compile/probes/placed_refusals.py	--help
+doc/claude/plans/249-per-file-compile/probes/q14/run.sh	--help
+doc/claude/plans/249-per-file-compile/probes/splitdiff.py	--help
+doc/claude/plans/249-per-file-compile/probes/table_once.py	--help
+doc/claude/plans/249-per-file-compile/probes/unit_alone.py	--help
+doc/claude/plans/249-per-file-compile/probes/use_cycle/run.sh	--help
+doc/claude/plans/251-front-end-in-strata/probes/conv_matrix.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/cross_sets.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/disp_census.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/disp_rules.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/mention_census.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/null_overloads.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/order_twin.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/set_limits.py	--help
+doc/claude/plans/251-front-end-in-strata/probes/walk_order.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help
 doc/claude/presentations/par/build_par_slides.sh	--help
 scripts/after.py	--help
+scripts/analyze_listing.py	--help
 scripts/android_guards.py	--help
 scripts/audit-stale-plans.sh	--help
 scripts/bind_census.py	--help
@@ -116,6 +146,7 @@ scripts/doc-review.sh	--help
 scripts/doc_probe_sweep.sh	--help
 scripts/file-sizes.py	--help
 scripts/find_problems.sh	--help
+scripts/fmt_census.py	--help
 scripts/gate_census.sh	--help
 scripts/gen-library-catalogue.py	--help
 scripts/gen-toolchain-entry.py	--help
@@ -128,6 +159,7 @@ scripts/install_main_ci.sh	--help
 scripts/interp_gap.py	--help
 scripts/introspect_fn_diff.py	--help
 scripts/join.py	--help
+scripts/late_reads.py	--help
 scripts/lean_build.sh	--help
 scripts/lib-branch-audit.sh	--help
 scripts/lib-overlay.py	--help
@@ -135,15 +167,19 @@ scripts/lib_audit.sh	--help
 scripts/lib_warning_scan.py	--help
 scripts/licence_census.py	--help
 scripts/lint_sweep.py	--help
+scripts/loop_marks.py	--help
+scripts/misuse_census.py	--help
 scripts/native_cache_prune.py	--help
 scripts/null_text_matrix.py	--help
 scripts/nullable_road.py	--help
 scripts/op_census.py	--help
+scripts/order_twin.py	--help
 scripts/own_sweep.py	--help
 scripts/parser_state.py	--help
 scripts/pass3_check.py	--help
 scripts/perf_check.py	--help
 scripts/perf_trend.py	--help
+scripts/port_citations.py	--help
 scripts/pr_push.py	--help
 scripts/pr_watch.py	--help
 scripts/profile.sh	--help
@@ -168,6 +204,7 @@ scripts/repro-verify.sh	--help
 scripts/return_drift.py	--help
 scripts/return_matrix.py	--help
 scripts/revalidate_libs_local.sh	--help
+scripts/row_reads.py	--help
 scripts/rule_depth.py	--help
 scripts/rule_phases.py	--help
 scripts/run_scratch.py	--help
@@ -195,6 +232,7 @@ scripts/test_speed.py	--help
 scripts/thirdparty.py	--help
 scripts/timing_compare.py	--help
 scripts/try_gate.sh	--help
+scripts/unit_times.py	--help
 scripts/unreleased-work.py	--help
 scripts/unzip_keep_modes.py	--help
 scripts/user_docs_check.py	--help
@@ -222,6 +260,7 @@ selfhost/bench/cgen_survey.py	--help
 selfhost/bench/fill_speed.sh	--help
 selfhost/bench/holdout_worklist.py	--help
 selfhost/bench/lil_check.py	--help
+selfhost/bench/lil_diff.py	--help
 selfhost/bench/lil_front_driver.py	--help
 selfhost/bench/lil_loft.py	--help
 selfhost/bench/measure.py	--help

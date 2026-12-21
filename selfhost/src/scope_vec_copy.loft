@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/vec_copy.rs` transcribed (`@FR-R-VecCopy`): a `for` walk of a vector whose body
+// @PLN91 — `@FR-R-VecCopy`: a `for` walk of a vector whose body
 // pushes each element, unchanged, into an EXCLUSIVE vector is one `OpAppendVector` of the
 // source.  Run by `check` on the settled body, after `byte_copy`, as Rust's is.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -60,8 +61,9 @@ struct Site {
   index: integer
 }
 
-// port: vec_copy.rs fn rewrite — `d` is the definition, `f` its settled variables.
-pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
+// Every admitted vector copy of a settled body; `d` is the definition, `f` its settled variables.
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, code_in: ir::Node, f: ir::Function) -> ir::Node {
+  code = code_in;
   if (env_variable("LOFT_NO_VEC_COPY") ?? "") != "" {
     return code;
   }
@@ -109,7 +111,7 @@ fn find(v: ir::Node, o: Ops, d: ir::Definition, f: ir::Function, whole: ir::Node
   }
 }
 
-// port: vec_copy.rs fn replace_loop — the first walk of `src` by `index` (pre-order) is the
+// The first walk of `src` by `index` (pre-order) is the
 // append; `done[0]` says whether it was found.
 fn replace_loop(v: ir::Node, src: integer, index: integer, append: ir::Node, done: vector<boolean>) -> ir::Node {
   if done[0]! {
@@ -197,7 +199,7 @@ fn replace_in(items: vector<ir::Node>, src: integer, index: integer, append: ir:
   out
 }
 
-// port: vec_copy.rs fn sig — exactly the `n` statements but the line marks and nulls.
+// Exactly the `n` statements but the line marks and nulls.
 fn sig(ls: vector<ir::Node>, n: integer) -> vector<ir::Node>? {
   out: vector<ir::Node> = [];
   for v in ls {
@@ -237,7 +239,7 @@ fn site_place(v: ir::Node) -> ir::Node {
   set_value(sig(ops!, 3)![0]!)
 }
 
-// port: vec_copy.rs fn is_walk_of
+// Is `v` a `for` block of three statements whose first binds `src` and whose second binds `index`?
 fn is_walk_of(v: ir::Node, src: integer, index: integer) -> boolean {
   ops = for_block(v);
   if ops == null {
@@ -247,7 +249,7 @@ fn is_walk_of(v: ir::Node, src: integer, index: integer) -> boolean {
   s != null && set_of(s![0]!) == src && set_of(s![1]!) == index
 }
 
-// port: vec_copy.rs fn is_place — a variable, or a field read of one at literal offsets.
+// A variable, or a field read of one at literal offsets.
 fn is_place(v: ir::Node, o: Ops) -> boolean {
   match scope_fn::unspan(v) {
     NdVar => true,
@@ -271,7 +273,7 @@ fn int(v: ir::Node) -> integer? {
   match scope_fn::unspan(v) { NdInt { n } => n, _ => null }
 }
 
-// port: vec_copy.rs fn break_if — `if c { break } else null`'s condition, or null.
+// `if c { break } else null`'s condition, or null.
 fn break_if(v: ir::Node) -> ir::Node? {
   match scope_fn::unspan(v) {
     NdIf { cond, t, f } => {
@@ -292,7 +294,9 @@ fn break_if(v: ir::Node) -> ir::Node? {
   }
 }
 
-// port: vec_copy.rs fn match_copy
+// The admitted copy `v` is, a `for` walk of a vector pushing each element into an exclusive vector;
+// null where `v` is none.
+#long "inherited"
 fn match_copy(v: ir::Node, o: Ops, d: ir::Definition, f: ir::Function, whole: ir::Node) -> Site? {
   ops = for_block(v);
   if ops == null {
@@ -438,9 +442,11 @@ fn binds_of(n: ir::Node, t: integer, out: vector<ir::Node>) {
   }
 }
 
-// port: vec_copy.rs fn exclusive_vector — `t` holds a vector no other name reaches: a local
-// bound only from fresh literal backings (`OpGetField(__vdb, 0, …)` of a buffer never rebound but
-// by a placement), or a hidden work or return buffer.
+// `t` holds a vector no other name reaches: a local bound
+// only from fresh literal backings (`OpGetField(__vdb, 0, …)` of a buffer never rebound but by a
+// placement), or a hidden work or return buffer.  A record `@FR-R-Place` claimed for it in another
+// store is fresh (`OpPlaceRecord` claims a fresh record); `@FR-R-ByteCopy`'s vector clause asks the
+// same question.
 fn exclusive_vector(o: Ops, d: ir::Definition, f: ir::Function, whole: ir::Node, t: integer) -> boolean {
   binds: vector<ir::Node> = [];
   binds_of(whole, t, binds);
@@ -489,7 +495,7 @@ fn exclusive_vector(o: Ops, d: ir::Definition, f: ir::Function, whole: ir::Node,
   true
 }
 
-// port: vec_copy.rs fn shared_element_type — the schema type of the element both vectors hold,
+// The schema type of the element both vectors hold,
 // -1 when they differ or the element has none.
 pub fn shared_element_type(b: ir::Bundle, f: ir::Function, t: integer, src: integer) -> integer {
   tc = match scope_fn::base(scope_fn::tp(f, t)) { TyVector { inner } => inner, _ => return -1 };

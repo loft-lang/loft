@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — a par worker's context arguments, worker placed (suite: a-par-worker-refuses-…)
+// Guards `@FR-C-Det`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn main() {
+  k = 10;
+  fv = fn(y: integer) -> integer { y * 2 };
+  bag = Bag { n: 5 };
+  h = Holder { cb: fn(y: integer) -> integer { y + 1 } };
+
+  for x in [1, 2] par(r = w_int(x, true), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w_amp0(x), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w_amp(x, k), 2) { println("{r}"); }
+  for x in [1, 2] par(r = apply_fn(x, fn(y: integer) -> integer { y + k }), 2) { println("{r}"); }
+  for x in [1, 2] par(r = apply_fn(x, fv), 2) { println("{r}"); }
+  for x in [1, 2] par(r = apply_bag(x, bag, id_bag), 2) { println("{r}"); }
+  for x in [1, 2] par(r = apply_holder(x, h), 2) { println("{r}"); }
+  for x in [1, 2] par(r = w_mut_via_helper(x, bag), 2) { println("{r}"); }
+}

@@ -21,10 +21,21 @@ impl Parser {
     /// run time (C18), so the value is given a TWIN that takes the step itself — `__pv_rkid(t)
     /// = OpRefFromChildRec(rkid(t))` — and every function value of the type returns the record.
     ///
-    /// Answers `d_nr` itself for every other function, in the first pass, for a function with
-    /// a `&` parameter (the twin's call would hand it on unlowered), and under
-    /// `LOFT_NO_PLACE_VALUE_TWIN=1`.
+    /// A function that borrows a parameter for its answer is given its VALUE BODY instead
+    /// ([`Self::value_body`]).  Answers `d_nr` itself for every other function, in the first
+    /// pass, and for a function with a `&` parameter (the twin's call would hand it on
+    /// unlowered).
     pub(crate) fn fn_value_def(&mut self, d_nr: u32) -> u32 {
+        let place = self.place_value_twin(d_nr);
+        if place != d_nr {
+            return place;
+        }
+        self.value_body(d_nr)
+    }
+
+    /// The place-return twin of [`Self::fn_value_def`]; `d_nr` itself where none is wanted,
+    /// and under `LOFT_NO_PLACE_VALUE_TWIN=1`.
+    fn place_value_twin(&mut self, d_nr: u32) -> u32 {
         let def = self.data.def(d_nr);
         if self.first_pass
             || !def.returned_ref
@@ -41,13 +52,88 @@ impl Parser {
             return d_nr;
         }
         let name = format!("__pv_{}", def.name);
+        let param = def.returned_ref_param;
+        let t_nr = self.forwarding_twin(d_nr, &name, "place_value_twin", |p, call| {
+            p.cl("OpRefFromChildRec", &[call])
+        });
+        let twin = &mut self.data.definitions[t_nr as usize];
+        twin.returned_ref = true;
+        twin.returned_ref_param = param;
+        t_nr
+    }
+
+    /// `@PLN239` P4 S7 — the body a function VALUE of `d_nr` calls when `d_nr` answers a
+    /// record that borrows one of its parameters (`fn proj(h: H) -> In { h.inner }`).  A call
+    /// through a value cannot read the definition to learn that the answer is borrowed, so the
+    /// value's body answers a store the caller owns, in its return buffer: the copy a direct
+    /// caller would make is made inside.  A returned value never aliases its source
+    /// (`@FR-F-Return`), so the copy changes no answer.
+    ///
+    /// The parser names it as a body that calls `d_nr`, whose final body may not be parsed
+    /// yet; [`crate::variants::fill_value_bodies`] gives it `d_nr`'s body, its borrowing exits
+    /// copying, before the scope pass.  Answers `d_nr` itself for a lambda (its body is only
+    /// ever called through a value), for a function another load already compiled, for one
+    /// with a `&` parameter, and under `LOFT_NO_VALUE_BODY=1`.
+    fn value_body(&mut self, d_nr: u32) -> u32 {
+        let def = self.data.def(d_nr);
+        // A vector answer's value body forwards (`variants::vector_forwarder`): it calls `d_nr`
+        // and copies the answer, so it needs no body of `d_nr`'s own.
+        let vector = matches!(def.returned().base(), Type::Vector(..));
+        if vector && crate::parser::vector_value_body_off() {
+            return d_nr;
+        }
+        let borrows = def.hidden_return_buffer_attr().is_some()
+            && matches!(
+                def.returned().base(),
+                Type::Reference(..) | Type::Vector(..)
+            )
+            && def.returned().depend().into_iter().any(|d| {
+                d != u16::MAX
+                    && def
+                        .attributes
+                        .get(usize::from(d))
+                        .is_some_and(|a| !a.hidden)
+            });
+        if self.first_pass
+            || !borrows
+            || def.variables.done && !vector
+            || def.name.starts_with("n___lambda")
+            || def.closure_record() != u32::MAX
+            || def.returned_ref
+            || def
+                .attributes
+                .iter()
+                .any(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+            || crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
+        {
+            return d_nr;
+        }
+        let name = format!("__vb_{}", def.name);
         let known = self.data.def_nr(&name);
         if known != u32::MAX {
             return known;
         }
+        let t_nr = self.forwarding_twin(d_nr, &name, "value_body", |_, call| call);
+        self.data.value_bodies.push((t_nr, d_nr));
+        t_nr
+    }
+
+    /// A definition `name` with `d_nr`'s parameters and return whose body answers
+    /// `wrap(d_nr(params…))`, or the one already made under that name.
+    fn forwarding_twin(
+        &mut self,
+        d_nr: u32,
+        name: &str,
+        why: &'static str,
+        wrap: impl FnOnce(&mut Self, Value) -> Value,
+    ) -> u32 {
+        let known = self.data.def_nr(name);
+        if known != u32::MAX {
+            return known;
+        }
+        let def = self.data.def(d_nr);
         let pos = *self.lexer.pos();
         let returned = def.returned().clone();
-        let param = def.returned_ref_param;
         let params: Vec<(String, Type, bool, crate::variables::NameKind)> = def
             .attributes
             .iter()
@@ -55,8 +141,8 @@ impl Parser {
             .collect();
         let t_nr = self
             .data
-            .add_def(&name, &pos, crate::data::DefType::Function);
-        let mut tvars = crate::variables::Function::new(&name, pos.file.as_str());
+            .add_def(name, &pos, crate::data::DefType::Function);
+        let mut tvars = crate::variables::Function::new(name, pos.file.as_str());
         let mut args = Vec::with_capacity(params.len());
         for (pname, ptype, hidden, kind) in &params {
             let a = self
@@ -78,16 +164,9 @@ impl Parser {
             args.push(Value::Var(v));
         }
         self.data.set_returned(t_nr, returned.clone());
-        let twin = &mut self.data.definitions[t_nr as usize];
-        twin.returned_ref = true;
-        twin.returned_ref_param = param;
-        twin.synthetic = Some("place_value_twin");
-        let step = self.cl("OpRefFromChildRec", &[Value::Call(d_nr, args)]);
-        let body = v_block(
-            vec![Value::Return(Box::new(step))],
-            returned,
-            "place_value_twin",
-        );
+        self.data.definitions[t_nr as usize].synthetic = Some(why);
+        let step = wrap(self, Value::Call(d_nr, args));
+        let body = v_block(vec![Value::Return(Box::new(step))], returned, why);
         self.data.definitions[t_nr as usize].code = body;
         self.data.set_body(t_nr, tvars);
         self.data.def_used(t_nr);
@@ -516,7 +595,12 @@ impl Parser {
     /// so does every type a program writes; the call through it decides the form from that
     /// type ([`Self::fnref_slot_return`]), as a call by name does from its signature.
     pub(crate) fn fn_value_return(&self, d_nr: u32) -> Type {
-        self.user_spelling(d_nr, self.data.def(d_nr).returned().clone())
+        let ret = self.user_spelling(d_nr, self.data.def(d_nr).returned().clone());
+        // A value body answers a copy, so the value's type names no parameter it borrows.
+        if self.answers_its_buffer(d_nr) {
+            return self.published_ret_type(d_nr, ret);
+        }
+        ret
     }
 
     /// `ret`, `d_nr`'s return, with a tagged slot spelling read back as the `S?` it stands for.

@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Surface (loft#788) — a bare name two imports both bind is refused at its use, naming
+// both packages: the binding is first-wins, so without the refusal the line's meaning would
+// depend on the order of the `use` block.  Rust: `refuse_ambiguous_import`
+// (src/parser/imports.rs).  The loft-in-loft port took the first `use` and answered `f=111`
+// (plan 246 W60).
+// @EXPECT_ERROR: `f` is declared by more than one package here — write w60_la_lib::f or w60_lb_lib::f to say which
+use w60_la_lib::*;
+use w60_lb_lib::*;
+
+fn main() {
+  println("f={f()}");
+}

@@ -115,7 +115,8 @@ fn mint9(a: Pt) -> vector<Pt> {
 fn c9() { a = Pt { ptx: 1.0, pty: 0.0 }; r = mint9(a); println("c9 {len(r)} {sum_ptx(r)} {a.ptx}"); }
 
 // c10 — the write arrives through a `&`-bound ALIAS instead: evicted by TYPE, not by name.
-fn mint10(a: Pt) -> vector<Pt> {
+// The alias links the parameter whole, which needs its `&` (`@FR-B-Ref-Source`).
+fn mint10(a: &Pt) -> vector<Pt> {
   out: vector<Pt> = [];
   al = &a;
   for _ in 0..3 {

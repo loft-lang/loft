@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 5, a link follows a move (`@FR-B-Ref-Reshape`, @C191).
+// a droppable element, a removal at a variable position: the compiler cannot rule out its own
+// EXPECT: error: cannot remove from `v` while `c` references a place inside it
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id} "); }
+fn main() { v = [H { id: 1 }, H { id: 2 }]; k = 0; if len(v) > 5 { k = 1; } c = &v[1]; v.remove(k); c.id = 20; println("[{c.id}]"); }

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — the names the C generator writes a definition under: `c_name`,
-// `runtime_name`, `twin_name` and `is_operator` of `src/c/mod.rs`, with the identifier rule of
-// `src/opt/names.rs` (`duplicate_fn_names`, `disambiguated_fn_ident`, `rust_fn_ident`).
+// `runtime_name`, `twin_name` and `is_operator`, with the identifier rule of the function
+// names (`duplicate_fn_names`, `disambiguated_fn_ident`, `rust_fn_ident`).
 
 use ir;
 use binds;
@@ -25,7 +25,7 @@ struct SeenTable {
   names: hash<Seen[name]>,
 }
 
-// A twin of a function (`mask` in `src/c/mod.rs`): the `&` parameters handed a store place
+// A twin of a function (`mask`): the `&` parameters handed a store place
 // (bit i for parameter i), the parameters a `__nn` twin seeds, and one flag per other rule.
 pub struct Twin {
   pub d: integer,
@@ -119,15 +119,17 @@ pub fn rust_fn_ident(name: text) -> text {
 
 // The C name of function `d` (`c_name`, `disambiguated_fn_ident`): its own, or with a hash of
 // its defining file where two functions share the name.  A standard-library definition without
-// a body is the runtime's and keeps its bare name.
+// a body is the runtime's and keeps its bare name: a library may define a free function of the
+// same name (@C97), and only the functions a unit writes share its one namespace.  The pair
+// (name, defining file) is unique only while one file is read into one source (loft#1080).
 pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
   def = b.data.definitions[d]!;
   runtime_provided = !binds::has_code(def) && opt_names::is_stdlib(def);
   if !(dups[d] ?? false) || runtime_provided {
     return rust_fn_ident(def.name);
   }
-  // FNV-1a over the defining file's NAME (`source_name::name`): the same in every checkout
-  // and run.
+  // FNV-1a over the defining file's NAME (`source_name::name`, REPRODUCIBLE_OUTPUT.md): the
+  // same in every checkout and run.
   h = 2166136261;
   file = name_from(def.position.file, program_dir(main_file(b)), std_dir(b));
   for i in 0..file.size() {
@@ -275,6 +277,7 @@ pub fn program_dir(main_file: text) -> text {
 // `file` below directory `dir`: the rest after `dir/`, null when it is not below it.
 fn beneath(file: text, dir: text) -> text? {
   d = dir;
+  #decreases d.size()
   while d.ends_with("/") {
     d = d[0..d.size() - 1];
   }
@@ -298,6 +301,7 @@ pub fn name_from(file: text, main_dir: text, std_dir: text) -> text {
     return main_rest;
   }
   cur = parent_of(file);
+  #ends "cur climbs one directory per round (parent_of) until it is empty or the root; a loft.toml returns or breaks"
   while cur != "" && cur != "/" {
     if exists("{cur}/loft.toml") {
       holder = parent_of(cur);

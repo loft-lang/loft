@@ -3,17 +3,18 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // `@C184`, `@C185`, `@C186`, `@FR-F-ParamRef`, `@FR-L-CapHeap`, `@FR-L-CapOwn`, `@FR-Col-Assign` —
-// `src/scopes/nested_ref_args.rs` transcribed:
+// the `&` arguments a call is refused (`nested_ref_refusals`):
 // 1. Two `&` arguments, one place strictly inside the other, handed to a callee that writes the
 //    outer parameter whole (`@C184`).
 // 2. A closure-captured record local handed to a `&` record parameter the callee swaps or installs
 //    into a nullable slot (`@C185`).
 // 3. A link to an element of a keyed collection (`e = &h[k]`) handed to a `&` record parameter the
 //    callee writes whole (`@C186`).
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
-use scope_param_handoff;
+use scope_reshape_refusals;
 
 const WHOLE_NONE = 0;
 const WHOLE_INTO = 1;
@@ -243,6 +244,7 @@ fn whole_written_ref_params(b: ir::Bundle) -> hash<WholeEntry[key]> {
     collect_whole_in_node(b, def#index, def.variables, def.code[0]!, rows, edges);
   }
   changed = true;
+  #ends "a fixpoint: a round goes on only when whole_note raises a row to a larger value taken from another row; keys and values are finite"
   while changed {
     changed = false;
     for ed in edges {
@@ -410,6 +412,8 @@ fn place_path(b: ir::Bundle, f: ir::Function, value: ir::Node, env: vector<BindR
   }
 }
 
+// Is `inner` a place strictly inside `outer`?  The same place twice is one place
+// (`@FR-B-Ref-Alias`), not a nested pair.
 fn strictly_inside(outer: NPath, inner: NPath) -> boolean {
   if !outer.valid || !inner.valid || outer.root != inner.root || len(outer.steps) >= len(inner.steps) {
     return false;
@@ -622,7 +626,8 @@ fn captured_local_refusal(
     _ => return ""
   };
   nullable = inner is TyOptional;
-  if !(peel_opt_rewritten(inner) is TyReference) {
+  // (A struct-enum is shared as a struct is, so it is asked the same — P17-D3.)
+  if !(peel_opt_rewritten(inner) is TyReference) && !match peel_opt_rewritten(inner) { TyEnum { is_ref: ser } => ser, _ => false } {
     return "";
   }
   pp = place_path(b, f, arg, env, 0);
@@ -686,6 +691,8 @@ fn node_reads_param(n: ir::Node, pj: integer) -> boolean {
   false
 }
 
+// Is `callee`'s plain parameter `j` dead where its `&` parameter `k` is swapped: the liveness
+// condition of `@FR-B-Ref-Reshape`, so the swap's right-hand side reads `j` before the release.
 fn dead_at_swap(b: ir::Bundle, callee: integer, k: integer, j: integer) -> boolean {
   if callee < 0 || callee >= len(b.data.definitions) {
     return false;
@@ -749,6 +756,9 @@ fn path_starts_with(inner: NPath, outer: NPath) -> boolean {
   true
 }
 
+// A `&` record argument the callee may swap releases the record its place held
+// (`@FR-B-Ref-Reshape`, `@FR-F-ParamHeap`): a plain heap argument of the same call naming that
+// record, or a place inside it, would read it released, and is refused.
 fn released_sibling_refusal(
   b: ir::Bundle,
   f: ir::Function,
@@ -811,7 +821,7 @@ fn check_call_site(
   keyed_links: vector<integer>,
   builds: vector<CapBuild>,
   calls: vector<CallSpan>,
-  out: &vector<scope_param_handoff::HandoffRefusal>
+  out: &vector<scope_reshape_refusals::ReshapeRefusal>
 ) {
   callee = -1;
   params: vector<ParamInfo> = [];
@@ -850,18 +860,18 @@ fn check_call_site(
   for k in refs {
     km = keyed_link_refusal(b, f, callee, params[k]!, args[k]!, written, k, keyed_links);
     if km != "" {
-      out += [scope_param_handoff::HandoffRefusal { file: file, line: line, message: km }];
+      out += [scope_reshape_refusals::ReshapeRefusal { file: file, line: line, message: km }];
       return;
     }
     cm = captured_local_refusal(b, f, callee, params[k]!, args[k]!, written, env, k, builds, calls, call_idx);
     if cm != "" {
-      out += [scope_param_handoff::HandoffRefusal { file: file, line: line, message: cm }];
+      out += [scope_reshape_refusals::ReshapeRefusal { file: file, line: line, message: cm }];
       return;
     }
   }
   sm = released_sibling_refusal(b, f, callee, params, args, refs, written, env);
   if sm != "" {
-    out += [scope_param_handoff::HandoffRefusal { file: file, line: line, message: sm }];
+    out += [scope_reshape_refusals::ReshapeRefusal { file: file, line: line, message: sm }];
     return;
   }
   if len(refs) < 2 {
@@ -886,7 +896,7 @@ fn check_call_site(
       if strictly_inside(outer, inner) && (whole == WHOLE_SWAP || suffix_has_elem_or_child(outer, inner)) {
         j = refs[b_idx]!;
         root_nm = scope_fn::name(f, outer.root);
-        out += [scope_param_handoff::HandoffRefusal {
+        out += [scope_reshape_refusals::ReshapeRefusal {
           file: file,
           line: line,
           message: nested_refusal_message(b, callee, root_nm, params[k]!.name, params[j]!.name)
@@ -909,7 +919,7 @@ fn walk_lined_calls(
   keyed_links: vector<integer>,
   builds: vector<CapBuild>,
   calls: vector<CallSpan>,
-  out: &vector<scope_param_handoff::HandoffRefusal>
+  out: &vector<scope_reshape_refusals::ReshapeRefusal>
 ) {
   cur_line = line;
   match node {
@@ -973,8 +983,8 @@ fn walk_lined_calls(
   }
 }
 
-pub fn nested_ref_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_param_handoff::HandoffRefusal> {
-  out: vector<scope_param_handoff::HandoffRefusal> = [];
+pub fn nested_ref_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusals::ReshapeRefusal> {
+  out: vector<scope_reshape_refusals::ReshapeRefusal> = [];
   if !enabled() {
     return out;
   }

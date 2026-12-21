@@ -1,0 +1,1015 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A struct's declaration: its fields, their types, defaults, computed values and
+// asserts, and the default values a function's parameters take (`parse_struct`,
+// `parse_fields`, `param_default`).
+// Part of `el_definitions` (@I58).
+use el_rows;
+use ir;
+use el_vp_census;
+use lex::*;
+use syntax::*;
+use el;
+use el_vars;
+use el_types;
+use scope_fn;
+use scope_capture_adoption;
+use el_retpromo;
+use el_expressions;
+use el_ex_object;
+use el_ex_member;
+use el_ex_generic;
+use el_ex_closure;
+use el_ex_base;
+use consts;
+use el_ex_assign;
+use el_dispatch;
+use el_op_def;
+use el_schema;
+use el_cell;
+use el_trace;
+use el_ex_deliver;
+use el_ex_tuple;
+use el_ex_link;
+use el_walk_replace;
+use el_ir;
+use own;
+use el_def_package;
+use diagnostics;
+use el_keys;
+use el_head_cells;
+use el_convert;
+use el_diag;
+use el_ex_instance;
+use el_ex_literal;
+use el_ex_null;
+use el_length;
+use el_definitions;
+use el_def_types;
+
+#long "inherited"
+pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vector<integer>, fields: vector<integer>) {
+  // (A `value struct` is a struct as any other in the parsed image, marked a value kind once its
+  // definition is confirmed (@PLN101): its register treatment is a later pass's.)
+  if len(tvars) > 0 {
+    if value {
+      el::refuse(e, "a value struct or a struct template");
+      return;
+    }
+    if e.first_pass {
+      tnt = el::name_tok(e, at, name);
+      hd = tnt + 1;
+      depth = 0;
+      #decreases len(e.p.src) - hd
+      while hd < len(e.p.src) {
+        if e.p.src[hd] is Lt {
+          depth += 1;
+        } else if e.p.src[hd] is Gt {
+          depth -= 1;
+          if depth == 0 {
+            break;
+          }
+        }
+        hd += 1;
+      }
+      tpos = el::pos_at(e, hd + 1);
+      td = if el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
+      if td >= 0 && el::def(e, td).def_type == el::DT_UNKNOWN && el::def(e, td).source != el::STD_SOURCE {
+        e.b.data.definitions[td].def_type = el::DT_STRUCT;
+        e.b.data.definitions[td].position = tpos;
+        e.adopted += [td];
+      } else if td >= 0 {
+        el::refuse(e, "a struct over an existing name");
+        return;
+      } else {
+        td = el::add_def(e, name, tpos, el::DT_STRUCT);
+      }
+      el::set_returned(e, td, ir::TyReference { n: td, dep: [] });
+      saved_tv = e.type_vars;
+      bound = true;
+      params: vector<integer> = [];
+      for tv in tvars {
+        match e.p.nodes[tv] {
+          STVar { name: tvn, bounds: tvb } => {
+            th = el_definitions::header_var(e, tvn, tvb, tpos);
+            if th < 0 {
+              bound = false;
+            } else {
+              if len(tvb) > 0 {
+                _ = el_definitions::bound_stubs(e, th, tpos);
+              }
+              e.type_vars += [el::TypeVar { spelling: tvn, holder: th }];
+              params += [th];
+            }
+          },
+          _ => {}
+        }
+      }
+      e.b.data.definitions[td].def_type = el::DT_TYPE_TEMPLATE;
+      if len(params) == len(tvars) {
+        e.b.data.definitions[td].type_params = params;
+      }
+      if bound {
+        parse_fields(e, td, fields);
+        if el_def_types::template_is_regular(e, td, fields, [], false, at) {
+          el_types::refresh_instances(e, td);
+        }
+      } else {
+        el::refuse(e, "a value struct or a struct template");
+      }
+      e.type_vars = saved_tv;
+      return;
+    }
+    td = el::def_nr(e, name);
+    if td < 0 || el::def(e, td).def_type != el::DT_TYPE_TEMPLATE || len(el::def(e, td).type_params) != len(tvars) || e.refused_type_templates.contains(td) {
+      return;
+    }
+    saved_tv = e.type_vars;
+    tparams = el::def(e, td).type_params;
+    for tv in tvars {
+      match e.p.nodes[tv] {
+        STVar { name: tvn } => {
+          e.type_vars += [el::TypeVar { spelling: tvn, holder: tparams[tv#index]! }];
+        },
+        _ => {}
+      }
+    }
+    parse_fields(e, td, fields);
+    el_types::refresh_instances(e, td);
+    e.type_vars = saved_tv;
+    return;
+  }
+  nt = el::name_tok(e, at, name);
+  // A struct of the program's own shadows a standard-library or imported one of the same name
+  // (@PLN22 Phase 2): it is a new definition, not a clash.
+  d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
+  if e.first_pass {
+    // A stub this file claimed for the name (`claim_declared_type_names`) is adopted — and so is
+    // one a module this file imports left by constructing the type above it (loft#797,
+    // loft#801: the stub keeps its number and its source).
+    if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source != el::STD_SOURCE {
+      e.b.data.definitions[d].def_type = el::DT_STRUCT;
+      e.b.data.definitions[d].position = el::pos_at(e, nt + 1);
+      e.adopted += [d];
+    } else if d >= 0 {
+      el::refuse(e, "a struct over an existing name");
+      return;
+    } else {
+      d = el::add_def(e, name, el::pos_at(e, nt + 1), el::DT_STRUCT);
+    }
+    el::set_returned(e, d, ir::TyReference { n: d, dep: [] });
+  }
+  if d < 0 {
+    return;
+  }
+  if value {
+    e.b.data.definitions[d].value_struct = true;
+    if !e.value_structs.contains(d) {
+      e.value_structs += [d];
+    }
+  }
+  parse_fields(e, d, fields);
+  if !e.first_pass {
+    el_schema::lay_out_late(e, d);
+  }
+}
+
+// `Parser::parse_field` for each field of struct or struct variant `d`, on the first pass: an
+// attribute of its declared type, mutable, nullable only when the type is `τ?` (an integer
+// field's spec records it).  A field modifier, a default and a capture are refused by name.
+#long "inherited"
+pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
+  ctx = e.context;
+  e.context = d;
+  for f in fields {
+    match e.p.nodes[f] {
+      SFieldDecl { public, lexeme, fixed, name: fname, mods } => {
+        tn = field_type_node(e, mods);
+        if tn == null {
+          el::refuse(e, "a struct field with a modifier, a default or a capture");
+          continue;
+        }
+        if lexeme && !e.lexeme_fields.contains("{d}:{fname}") {
+          e.lexeme_fields += ["{d}:{fname}"];
+        }
+        t = el_types::parse_type(e, tn!);
+        if t == null {
+          continue;
+        }
+        fi = field_init_node(e, mods);
+        dv: ir::Node? = null;
+        if fi != null {
+          // `parse_stored_default`: a vector literal is no default a construction site can
+          // replay, so it is hoisted into a function of its own, `n___dflt_<Struct>_<field>`,
+          // minted here on the first pass and re-read into it on the second; the stored default
+          // is the call (`default_value_fn`).  A template's field is not hoisted.
+          // (A default reading `$` that no construction site can replay — anything but plain
+          // arithmetic over the record's fields — is a function OF THE RECORD
+          // (`@FR-F-Default-Field`) in Rust,
+          // `t_<n><S>___dflt_<S>_<field>` (its `self` is `$`): registered here on the first pass,
+          // the default itself not carried.)
+          if reads_dollar(e, fi!) && dollar_hoists(e, fi!, t!) && len(e.type_vars) == 0 {
+            sn = el::def(e, d).name;
+            prev_dr = e.dollar_record;
+            e.dollar_record = d;
+            dv = hoisted_default(e, "__dflt_{sn}_{fname}", tn!, fi!, pre_args: [el_definitions::Argument { name: "self", typedef: ir::TyReference { n: d, dep: [] }, constant: false, dflt: ir::NdNull }], call_args: [ir::NdVar { n: 0 }]);
+            e.dollar_record = prev_dr;
+          } else if hoists_default(e, fi!, t!) && len(e.type_vars) == 0 {
+            dv = hoisted_default(e, "__dflt_{el::def(e, d).name}_{fname}", tn!, fi!);
+          } else {
+            dv = field_default_value(e, fi!, t!);
+          }
+          if dv == null {
+            continue;
+          }
+        }
+        if !e.first_pass {
+          el_diag::reject_duplicate_index(e, d, fname, t!, e.p.nodes[f].at);
+          // The second pass converts the default to the field (`set_attr_value`).
+          cvx = field_computed(e, mods);
+          ivx = field_init_expr(e, mods);
+          if ivx != null {
+            dv = computed_value(e, ivx!, t!);
+            if dv == null {
+              el::refuse(e, "an init field's expression of this kind");
+              continue;
+            }
+          }
+          if cvx != null {
+            dv = computed_value(e, cvx!, t!);
+            if dv == null {
+              el::refuse(e, "a computed field's expression of this kind");
+              continue;
+            }
+          }
+          for a in el::def(e, d).attributes {
+            if a.name == fname {
+              if el_types::any_unresolved([a.typedef[0] ?? ir::TyVoid]) && !el_types::any_unresolved([t!]) {
+                tp2 = t!;
+                null2 = tp2 is TyOptional || el_types::is_pointer(tp2);
+                match tp2 {
+                  TyInteger { spec: sp2 } => {
+                    sp2.not_null = !null2;
+                    tp2 = ir::TyInteger { spec: sp2 };
+                  },
+                  _ => {}
+                }
+                e.b.data.definitions[d].attributes[a#index].typedef = [tp2];
+                e.b.data.definitions[d].attributes[a#index].nullable = null2;
+              }
+              if cvx != null {
+                e.b.data.definitions[d].attributes[a#index].constant = true;
+              }
+              if ivx != null {
+                e.b.data.definitions[d].attributes[a#index].init = true;
+              }
+              if dv != null {
+                e.b.data.definitions[d].attributes[a#index].value = [dv!];
+              }
+              if field_value_const(e, mods) {
+                e.b.data.definitions[d].attributes[a#index].value_const = true;
+              }
+              // `parse_field_assert`: the check read in the struct's context, a bare field name
+              // its field of the record `$` (`Var(0)`); its message, where one is given.
+              fam = field_assert(e, mods);
+              if fam != null {
+                match e.p.nodes[fam!] {
+                  SFieldMod { a: fca, b: fcb } => {
+                    if fca != null {
+                      cvars = field_table(e);
+                      e.b.data.definitions[d].attributes[a#index].check = [el_ex_assign::expression(e, cvars, fca!).code];
+                      if fcb != null {
+                        e.b.data.definitions[d].attributes[a#index].check_message = [el_ex_assign::expression(e, cvars, fcb!).code];
+                      }
+                    }
+                  },
+                  _ => {}
+                }
+              }
+            }
+          }
+          continue;
+        }
+        tp = t!;
+        // A field is nullable as it is declared, of every kind (loft#995): `τ?` is, `τ` is not —
+        // and a pointer field (`reference<T>`, the marker dep) holds null whatever it is spelled.
+        nullable = tp is TyOptional || el_types::is_pointer(tp);
+        match tp {
+          TyInteger { spec } => {
+            spec.not_null = !nullable;
+            tp = ir::TyInteger { spec: spec };
+          },
+          _ => {}
+        }
+        for a in el::def(e, d).attributes {
+          if a.name == fname {
+            el::refuse(e, "a duplicate struct field");
+          }
+        }
+        a = el::attribute(fname, tp);
+        if dv != null {
+          a.value = [dv!];
+        }
+        a.nullable = nullable;
+        // A `pub` field is readable and writable wherever its type is visible (`@FR-F-Visible`).
+        a.pub_field = public;
+        // `Parser::mark_const_field` (src/parser/definitions.rs ~7615): a `const` field that is not
+        // computed is write-once at construction (@PLN40), and the image says so
+        // (`Attribute::const_field`) for the passes and backends that read it.  A computed (virtual) field is refused above.
+        a.const_field = fixed;
+        a.value_const = field_value_const(e, mods);
+        // (A computed field holds no slot: its value is its expression, read on the second pass.)
+        if field_computed(e, mods) != null {
+          a.constant = true;
+        }
+        if field_init_expr(e, mods) != null {
+          a.init = true;
+        }
+        a.fact = el_definitions::alias_fact(e, tn!);
+        // The alias an integer field is named by (`u8`, `i32`), whose `size(n)` routes its slot.
+        if tp is TyInteger {
+          match e.p.nodes[tn!] {
+            STy { name: tname } => {
+              if tname != "integer" {
+                a.alias_d_nr = el::def_nr(e, tname);
+              }
+            },
+            _ => {}
+          }
+        }
+        e.b.data.definitions[d].attributes += [a];
+      },
+      _ => {}
+    }
+  }
+  e.context = ctx;
+}
+
+// A field declaration's one type, when it is nothing but a type and maybe a `= default`.
+// (A `const` item beside the type — `v: const vector<integer>` — is `parse_field`'s
+// `value_const`, read by `field_value_const`; any other item is not carried.  The type's
+// `group#right` capability links (`hp: integer stats#update`) are `parse_field_links`', kept on
+// the parser for the sandbox's admission walk (`member_access`), none of them in the image.)
+fn field_type_node(e: el::El, mods: vector<integer>) -> integer? {
+  ty: integer? = null;
+  for m in mods {
+    match e.p.nodes[m] {
+      SFieldType { tp } => {
+        if ty != null {
+          return null;
+        }
+        ty = tp;
+      },
+      SFieldMod { kind } => {
+        if kind != "const" && kind != "computed" && kind != "virtual" && kind != "init" && kind != "assert" && kind != "CHECK" {
+          return null;
+        }
+      },
+      _ => {
+        return null;
+      }
+    }
+  }
+  ty
+}
+
+// The expression of a `computed(…)` / `virtual(…)` field (`parse_field_default`'s
+// `is_computed`), or null.
+fn field_computed(e: el::El, mods: vector<integer>) -> integer? {
+  for m in mods {
+    match e.p.nodes[m] {
+      SFieldMod { kind, a } => if kind == "computed" || kind == "virtual" { return a; },
+      _ => {}
+    }
+  }
+  null
+}
+
+// The `assert(check, message?)` of a field (`parse_field_assert`), or null.  (A legacy
+// `CHECK(…)` is parsed and discarded, as `parse_field` does.)
+fn field_assert(e: el::El, mods: vector<integer>) -> integer? {
+  for m in mods {
+    match e.p.nodes[m] {
+      SFieldMod { kind } => if kind == "assert" { return m; },
+      _ => {}
+    }
+  }
+  null
+}
+
+// The expression of an `init(…)` field (`parse_field_default`'s `is_init`: the attribute's
+// `init`, its value replayed at each construction as a stored default is), or null.
+fn field_init_expr(e: el::El, mods: vector<integer>) -> integer? {
+  for m in mods {
+    match e.p.nodes[m] {
+      SFieldMod { kind, a } => if kind == "init" { return a; },
+      _ => {}
+    }
+  }
+  null
+}
+
+// `Parser::parse_field`'s table: a field's default is read in a table of its own, `Var(0)` the
+// record `$` reads, so a default's work ref is numbered by the field alone.
+fn field_table(e: el::El) -> el_vars::Vars {
+  vars = el_vars::new_vars("__default", e.file);
+  _ = el_vars::add_variable(vars, "$", ir::TyReference { n: e.context, dep: [] });
+  vars
+}
+
+// `parse_field_default`'s computed value: the expression read with `$` the record being declared
+// (`Var(0)`, `parse_var`), converted to the field's type; stored as the field's value, which a
+// read replays with the receiver in `$`'s place (`replace_record_ref`).
+fn computed_value(e: el::El, cx: integer, ft: ir::TypeT) -> ir::Node? {
+  vars = field_table(e);
+  x = el_ex_assign::expression(e, vars, cx);
+  if el_types::is_unknown(x.tp) {
+    return null;
+  }
+  el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false)
+}
+
+// A `const` before the field's type (`v: const T`): the field's contents are read-only, deep —
+// apart from the `const` before its name, which freezes the slot (@PLN40 Phase 2).
+fn field_value_const(e: el::El, mods: vector<integer>) -> boolean {
+  for m in mods {
+    match e.p.nodes[m] {
+      SFieldMod { kind } => if kind == "const" { return true; },
+      _ => {}
+    }
+  }
+  false
+}
+
+// The `= default` of a field declaration, or null.
+fn field_init_node(e: el::El, mods: vector<integer>) -> integer? {
+  for m in mods {
+    match e.p.nodes[m] {
+      SFieldType { init } => {
+        return init;
+      },
+      _ => {}
+    }
+  }
+  null
+}
+
+// `default_replayable_in_place`, read off the syntax for the kinds carried: a vector literal for
+// a vector field, a text with a hole for a text field, a struct literal or a call for a field of
+// a plain struct — none of them reading `$` (that one is a method of the record: not carried).
+// A default is replayed where it stands or lowered into a function of its own, and neither
+// changes what it answers (`@FR-F-Default`, `@FR-F-Default-Field`): what decides is whether it
+// builds a value no replay site can build in place.
+pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
+  if reads_dollar(e, init) {
+    return false;
+  }
+  if e.p.nodes[init] is SVecLit && t is TyVector {
+    return true;
+  }
+  // (A tuple default that builds a value — a member with a text hole, a branch, a match, a call
+  // answering the tuple — is hoisted; a tuple of plain values is replayed in place.)
+  if el_types::base(t) is TyTuple && (builds_tuple_member(e, init) || e.p.nodes[init] is SCall || e.p.nodes[init] is SIf || e.p.nodes[init] is SMatch) {
+    return true;
+  }
+  // (A `??` holds its subject in a temporary, which no construction site can replay: Rust
+  // hoists it — `e: u8 = (early(12) as u8?) ?? 0`.)
+  if has_coalesce(e, init) {
+    return true;
+  }
+  // (`takes_checked_narrow`: a nullable narrow integer field — `u8?`, `i32?` — takes its default
+  // through the checked narrowing (`@FR-I-Narrow-Opt`), which only a function of its own carries; any value but
+  // `null`, a literal included — read off the syntax, so a call to a function declared below is
+  // hoisted as one above is (`@FR-F-Order`).  An `integer?` field narrows nothing.)
+  match t {
+    TyOptional { inner: ni } => match el_types::base(ni) {
+      TyInteger { spec: nsp } => {
+        if (el_types::narrow_width(nsp) > 0 || nsp.forced_size != 0 || el_types::elem_name(e, el_types::base(ni)) != "integer") && !(e.p.nodes[init] is SNull) {
+          return true;
+        }
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  if t is TyText {
+    return match e.p.nodes[init] { SString { parts } => len([for p in parts if e.p.nodes[p] is SHole { 1 }]) > 0, _ => false };
+  }
+  match t {
+    TyReference { n: sd, dep } => len(dep) == 0 && el::def(e, sd).def_type == el::DT_STRUCT && (e.p.nodes[init] is SStructLit || e.p.nodes[init] is SCall),
+    // (A struct enum's variant literal WITH fields builds at the variant's offsets, so it is
+    // hoisted as a nested struct's is — `default_replayable_in_place`'s `struct_typed` `Object`;
+    // a unit variant's `EnumUnitLit` replays in place.)
+    TyEnum { n: _, is_ref } => is_ref && e.p.nodes[init] is SStructLit,
+    _ => false
+  }
+}
+
+// `@FR-F-Order` — does the syntax under `n` call, by name, a function no definition holds yet:
+// one declared below?  (`params`: the earlier parameters, which a call by name may also reach.)
+// Rust's first-pass reading of such a default lost the call — a name it could not resolve, or a
+// tree that built nothing — so it hoists the default with every earlier parameter.
+pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean {
+  match e.p.nodes[n] {
+    SCall { f } => {
+      if f != null {
+        match e.p.nodes[f!] {
+          SName { name: cn, member } => {
+            if member == "" && !params.contains(cn) && el::def_nr(e, "n_{cn}") < 0 {
+              return true;
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if calls_undeclared(e, c, params) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does the syntax under `n` spell one of `names` as a bare name?
+pub fn names_any(e: el::El, n: integer, names: vector<text>) -> boolean {
+  match e.p.nodes[n] {
+    SName { name: nm, member } => { if member == "" && names.contains(nm) { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if names_any(e, c, names) {
+      return true;
+    }
+  }
+  false
+}
+
+// The first token of an expression: a binary's left operand, a member's object, down to `$`.
+pub fn leftmost_token(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SDollar { at } => at,
+    SBin { l } => leftmost_token(e, l),
+    // (A unary operator is its own first token: `-100` stands at its `-`.)
+    SUnary { at: ua } => ua,
+    SMember { e: me } => if me != null { leftmost_token(e, me!) } else { el_ex_null::node_start(e, n) },
+    _ => el_ex_null::node_start(e, n)
+  }
+}
+
+// Does a `$`-reading default build a value no construction site replays in place?  A text
+// (other than a field read), a vector, a record literal, a branch, a match or a `??` does; plain
+// arithmetic, a scalar call (`len($.name)`) and a tuple of plain values (`($.n, 2)`) do not.
+fn dollar_hoists(e: el::El, init: integer, t: ir::TypeT) -> boolean {
+  if builds_value(e, init) || has_coalesce(e, init) {
+    return true;
+  }
+  el_types::base(t) is TyText && !(e.p.nodes[init] is SMember || e.p.nodes[init] is SName || e.p.nodes[init] is SDollar)
+}
+
+// A tuple literal one of whose members builds a value (`("v{k}", k)`).
+fn builds_tuple_member(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    STupleLit { at: _ } => {
+      for c in el_length::children(e, n) {
+        if builds_value(e, c) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+pub fn builds_value(e: el::El, n: integer) -> boolean {
+  if e.p.nodes[n] is SIf || e.p.nodes[n] is SMatch || e.p.nodes[n] is SVecLit || e.p.nodes[n] is SStructLit || e.p.nodes[n] is SComprehension || e.p.nodes[n] is SBlock {
+    return true;
+  }
+  // (A text with a hole builds one; a plain text literal is a constant.)
+  match e.p.nodes[n] {
+    SString { parts } => { if len([for p in parts if e.p.nodes[p] is SHole { 1 }]) > 0 { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if builds_value(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-F-Default` — does the syntax under `n` read a field (`t.k`; a tuple's `.0` is no field)?
+// A call site replays the first pass's reading of a parameter default, where no struct is laid
+// out, so Rust lowers one that read a field (`Parser::unplaced_fields`).
+pub fn reads_field(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SMember { name: fname, call } => {
+      if !call && fname != "" && !is_numeric(fname[0..1]) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if reads_field(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn has_coalesce(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SBin { op: cop } => { if cop == "??" { return true; } },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if has_coalesce(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn reads_dollar(e: el::El, n: integer) -> boolean {
+  if e.p.nodes[n] is SDollar {
+    return true;
+  }
+  for c in el_length::children(e, n) {
+    if reads_dollar(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// `default_value_fn`: the default at syntax node `init` as the body of a function `name` that
+// answers the type at `tn` — a definition of its own, parsed as any function's body is (its tail
+// delivered through its hidden buffer).  Answers the call that stands for the default: every
+// temporary the default needs is numbered in that function's own variables, so none crosses into
+// the frame that replays it (`@FR-F-Default-Field`).
+pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<el_definitions::Argument> = [], call_args: vector<ir::Node> = []) -> ir::Node? {
+  // (An `if` or a `match` default stands at its keyword.)
+  at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, _ => leftmost_token(e, init) };
+  // (The default is no statement of a block in Rust, so it carries no line marker: the
+  // synthetic statement stands at token 0, which gives none.)
+  e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
+  stmt = len(e.p.nodes) - 1;
+  e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
+  body = len(e.p.nodes) - 1;
+  ctx = e.context;
+  tvs = e.type_vars;
+  e.type_vars = [];
+  // Rust reads the default once in place before it hoists it, and the definitions that read
+  // minted stay: a vector literal whose element no earlier site put in a vector makes
+  // `vector<E>` and `main_vector<E>` at its `]`, BEFORE the function.
+  if e.first_pass {
+    match e.p.nodes[init] {
+      SVecLit { at: lat } => {
+        match el_types::parse_type(e, tn) {
+          TyVector { inner: vin } => {
+            vnm = el_types::elem_name(e, vin);
+            if vnm != "" && el_schema::wants_vector_def(e, vnm) {
+              el_schema::make_vector_def(e, vin, vnm, el::pos_at(e, el_ex_base::closing_bracket(e, lat)), true);
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  // (No statement inside it opens a new line: the line counter stands past every line while
+  // the body is read.)
+  line = e.line;
+  e.line = 1073741824;
+  key = el_definitions::parse_function(e, at, name, [], tn, body, pre_args: pre_args, made: true);
+  e.line = line;
+  e.context = ctx;
+  e.type_vars = tvs;
+  d = if key == "" { -1 } else { el::made_nr(e, key) };
+  if d < 0 {
+    el::refuse(e, "a field default hoisted into a function that could not be made");
+    return null;
+  }
+  ir::NdCall { def_nr: d, args: call_args }
+}
+
+// `parse_stored_default`: a field's `= value` read in the struct's context, with no frame of its
+// own, and on the second pass converted to the field's type (`convert`).  A plain scalar or a
+// literal text that names no slot is carried; anything else is refused by name.
+// `leading_null_guards`: the parameters the body's entry statements null-guard, up to the first
+// statement that is no guard (line markers skipped).
+pub fn leading_null_guards(e: el::El, body: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match el_ir::unspan(body) {
+    NdBlock { block } => {
+      for st in block[0].operators {
+        g = null_guard_param(e, st);
+        if g >= 0 {
+          out += [g];
+        } else if !(el_ir::unspan(st) is NdLine) && !(el_ir::unspan(st) is NdNull) {
+          return out;
+        }
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+// `null_guard_param`: `if p == null { … return … }` (either side, `p` maybe through an `OpConv…`,
+// `null` a literal or an `…FromNull`) — the parameter `p`, or -1.
+fn null_guard_param(e: el::El, st: ir::Node) -> integer {
+  match el_ir::unspan(st) {
+    NdIf { cond, t, f: _ } => {
+      if !el_ex_instance::has_return(t) {
+        return -1;
+      }
+      match el_ir::unspan(cond) {
+        NdCall { def_nr, args } => {
+          if len(args) != 2 || !starts_with(el::def(e, def_nr).name, "OpEq") {
+            return -1;
+          }
+          a0 = guard_var(e, args[0]!);
+          if a0 >= 0 && null_literal(e, args[1]!) {
+            return a0;
+          }
+          a1 = guard_var(e, args[1]!);
+          if a1 >= 0 && null_literal(e, args[0]!) {
+            return a1;
+          }
+          -1
+        },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+fn guard_var(e: el::El, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdVar { n: gv } => gv,
+    NdCall { def_nr, args } => if len(args) == 1 && starts_with(el::def(e, def_nr).name, "OpConv") { match el_ir::unspan(args[0]!) { NdVar { n: gv2 } => gv2, _ => -1 } } else { -1 },
+    _ => -1
+  }
+}
+
+fn null_literal(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && ends_with(el::def(e, def_nr).name, "FromNull"),
+    _ => false
+  }
+}
+
+// `parse_stored_default`: a field's `= expr`, read against the field's declared type
+// (`argument_hint`, `@FR-T-Chk`) — a bare variant resolves in the field's enum first (@PLN22
+// Phase 1), and a short lambda is typed by the field's `fn(…)` as the same lambda passed as an
+// argument is — then converted to it, a value it does not take reported as `expected …, got …`.
+fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
+  vars = field_table(e);
+  match el_types::base(ft) {
+    TyEnum { n: fen, is_ref: fer } => if !fer { vars.enum_hint = fen; },
+    TyFunction { } => if e.p.nodes[init] is SLambda {
+      vars.lambda_node = init;
+      vars.lambda_hint = el_types::base(ft);
+    },
+    _ => {}
+  }
+  vars.enum_hint = match el_types::peel_link(ft) { TyEnum { n: fen } => fen, _ => el_types::struct_enum_def(ft) };
+  x = el_ex_assign::expression(e, vars, init);
+  vars.enum_hint = -1;
+  if x.tp is TyNull {
+    return ir::NdNull;
+  }
+  if el_types::is_unknown(x.tp) {
+    // An untyped `[]` (a collection field's empty default, Rust's `__dflt_<S>_<f>` builder) is
+    // not carried.
+    if !e.first_pass {
+      el::refuse(e, "a field default of this kind: an untyped value");
+    }
+    return if e.first_pass { ir::NdNull } else { null };
+  }
+  plain_enum = match el_types::base(x.tp) { TyEnum { is_ref } => !is_ref, _ => false };
+  // (A struct enum's unit variant, `EnumUnitLit`, replays in place: it builds in a work ref of
+  // its own, never through the record.)
+  unit_variant = match el_ir::unspan(x.code) { NdBlock { block: ub } => ub[0].name == "EnumUnitLit", _ => false } || (e.first_pass && el_types::struct_enum_def(el_types::base(x.tp)) >= 0 && e.p.nodes[init] is SName);
+  // (A lambda with no capture is the function itself — its definition's number, `Int(d)` — a
+  // value replayed in place.)
+  fn_value = el_types::base(x.tp) is TyFunction && el_ir::unspan(x.code) is NdInt;
+  plain = el_convert::plain_scalar(el_types::base(x.tp)) || plain_enum || unit_variant || fn_value || (el_types::base(x.tp) is TyText && el_ir::unspan(x.code) is NdText);
+  // (`Var(0)` is the record `$` reads, which the construction site supplies.)
+  slot = false;
+  for v in 1..len(vars.vars) {
+    if el_ir::reads_var(x.code, v) {
+      slot = true;
+    }
+  }
+  // A tuple field's default (`t: (float, integer) = ($.n, 2)`): a literal of plain members,
+  // each stored into its member as a field default is into its field (`@FR-C-Tuple` over
+  // `@FR-C-Num`), replayed in place by the construction.
+  if !slot && el_types::base(ft) is TyTuple && el_types::base(x.tp) is TyTuple && el_ir::unspan(x.code) is NdTuple {
+    return tuple_default_value(e, vars, init, ft, x);
+  }
+  if !plain || (slot && !unit_variant) {
+    el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
+    // (The first pass still registers the field: a refused default is no reason to drop it.)
+    return if e.first_pass { ir::NdNull } else { null };
+  }
+  if e.first_pass {
+    return x.code;
+  }
+  // (The unit variant's block is stored as built: each construction re-homes it.)
+  if unit_variant {
+    return x.code;
+  }
+  if fn_value && el_types::base(ft) is TyFunction && el_types::is_equal(e, el_types::base(x.tp), el_types::base(ft)) {
+    return x.code;
+  }
+  // A literal text into a text field is the store as it is (`validate_convert`'s `is_equal`):
+  // `convert` answers for plain scalars only.
+  if el_types::base(x.tp) is TyText && el_types::base(ft) is TyText {
+    return x.code;
+  }
+  // A default is a store into the field, so it meets the field's conversion (`@FR-C-Num`); one
+  // it does not take is the program's error (`validate_convert`, "on default value").
+  cv = el_convert::convert(e, vars, x.code, x.tp, el_types::base(ft), false);
+  if cv == null {
+    el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_ex_base::display_type_name(e, ft)}, got {el_ex_base::display_type_name(e, x.tp)} on default value");
+  }
+  cv
+}
+
+// `field_default_value`'s tuple arm: a tuple literal of plain members — scalars, plain enums,
+// literal texts — each converted to the field's member type on the second pass.
+fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::TypeT, x: el_ex_base::Ex) -> ir::Node? {
+  want = match el_types::base(ft) { TyTuple { elems: wes } => wes, _ => [] };
+  have = match el_types::base(x.tp) { TyTuple { elems: hes } => hes, _ => [] };
+  items = match el_ir::unspan(x.code) { NdTuple { items: tis } => tis, _ => [] };
+  for hm in have {
+    hb = el_types::base(hm);
+    lit_text = hb is TyText && hm#index < len(items) && el_ir::unspan(items[hm#index]!) is NdText;
+    if !(el_convert::plain_scalar(hb) || el_convert::plain_enum(hb) || lit_text) {
+      el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
+      return if e.first_pass { ir::NdNull } else { null };
+    }
+  }
+  if e.first_pass {
+    return x.code;
+  }
+  mismatch = "expected {el_ex_base::display_type_name(e, ft)}, got {el_ex_base::display_type_name(e, x.tp)} on default value";
+  if len(want) != len(have) || len(want) != len(items) {
+    el::diag_error(e, el_ex_null::node_start(e, init), mismatch);
+    return null;
+  }
+  out: vector<ir::Node> = [];
+  for it in items {
+    wt = el_types::base(want[it#index]!);
+    ht = have[it#index]!;
+    if wt is TyText && el_types::base(ht) is TyText {
+      out += [it];
+      continue;
+    }
+    cm = el_convert::convert(e, vars, it, ht, wt, false);
+    if cm == null {
+      el::diag_error(e, el_ex_null::node_start(e, init), mismatch);
+      return null;
+    }
+    out += [cm!];
+  }
+  ir::NdTuple { items: out }
+}
+
+// `parse_arguments`' `= default` for a constant: a plain scalar, a literal text or `null`, read
+// with no frame and converted to the parameter's type.  A default that builds a value, reads
+// another parameter or calls (Rust hoists those into a `__dflt` function) is refused by name.
+pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<el_definitions::Argument> = [], fn_nm: text = "__default") -> ir::Node? {
+  vars = el_vars::new_vars(fn_nm, e.file);
+  for ea in arguments {
+    ev = el_vars::add_variable(vars, ea.name, ea.typedef, el_vars::kind_of(ea.name_made));
+    el_vars::become_argument(vars, ev);
+  }
+  base_vars = len(vars.vars);
+  // A lambda default is typed by its parameter's function type, as the same lambda passed as
+  // the argument is (`@FR-F-Default`).
+  if el_types::base(pt) is TyFunction && e.p.nodes[init] is SLambda {
+    vars.lambda_node = init;
+    vars.lambda_hint = el_types::base(pt);
+  }
+  // …and a bare variant default resolves in its parameter's enum, as the same variant passed as
+  // the argument does (`argument_hint`, `@FR-T-Chk-Var`): `fn f(p: B = X)`.
+  vars.enum_hint = el_types::enum_context(e, pt);
+  x = el_ex_assign::expression(e, vars, init);
+  vars.enum_hint = -1;
+  // A `null` default is the parameter's absent value, held in band (@C80), for any type.
+  if x.tp is TyNull {
+    return ir::NdNull;
+  }
+  plain_enum = match el_types::base(x.tp) { TyEnum { is_ref } => !is_ref, _ => false };
+  constant = match el_ir::unspan(x.code) {
+    NdInt { n: _ } => true,
+    NdLong { n: _ } => true,
+    NdFloat { f: _ } => true,
+    NdSingle { f: _ } => true,
+    NdBoolean { b: _ } => true,
+    NdText { s: _ } => true,
+    NdEnum { ord: _ } => plain_enum,
+    _ => false
+  };
+  // `default_replayable_in_place`: arithmetic and calls over literals are replayed at each call
+  // site as they stand — a plain scalar's expression that names no variable and builds nothing.
+  replayed = (el_convert::plain_scalar(el_types::base(x.tp)) || el_types::base(x.tp) is TyTuple) && !(x.tp is TyOptional) && flat_expression(el_ir::unspan(x.code), base_vars);
+  if !(constant || replayed) || len(vars.vars) > base_vars {
+    el::refuse(e, "a parameter default other than a constant");
+    return null;
+  }
+  if e.first_pass {
+    return x.code;
+  }
+  // A text default is the text itself (`convert` of text to text is no conversion).
+  if el_types::base(x.tp) is TyText && el_types::base(pt) is TyText {
+    return x.code;
+  }
+  if el_types::base(x.tp) is TyFunction && el_types::base(pt) is TyFunction && el_types::is_equal(e, el_types::base(x.tp), el_types::base(pt)) {
+    return x.code;
+  }
+  if el_types::base(x.tp) is TyTuple && el_types::base(pt) is TyTuple {
+    tc = el_convert::convert_store(e, vars, x.code, x.tp, el_types::base(pt));
+    if tc == null {
+      el::refuse(e, "a parameter default its parameter's type does not take");
+    }
+    return tc;
+  }
+  c = el_convert::convert(e, vars, x.code, x.tp, pt, false);
+  if c == null {
+    el::refuse(e, "a parameter default its parameter's type does not take");
+  }
+  c
+}
+
+// A value of literals and calls alone: no block, no branch, no local beyond `param_count`.
+fn flat_expression(n: ir::Node, param_count: integer = 0) -> boolean {
+  match n {
+    NdInt { n: _ } => true,
+    NdLong { n: _ } => true,
+    NdFloat { f: _ } => true,
+    NdSingle { f: _ } => true,
+    NdBoolean { b: _ } => true,
+    NdText { s: _ } => true,
+    NdVar { n: fv } => fv >= 0 && fv < param_count,
+    NdTuple { items } => {
+      for it in items {
+        if !flat_expression(it, param_count) {
+          return false;
+        }
+      }
+      true
+    },
+    NdSpan { inner } => flat_expression(inner, param_count),
+    NdCall { def_nr: _, args } => {
+      for a in args {
+        if !flat_expression(a, param_count) {
+          return false;
+        }
+      }
+      true
+    },
+    // (`default_replayable_in_place`'s `If` arm: a `&&` / `||` over replayable operands.)
+    NdIf { cond, t, f } => flat_expression(cond, param_count) && flat_expression(t, param_count) && flat_expression(f, param_count),
+    _ => false
+  }
+}
+
+// A constant text expression's value: a literal, a text constant's, or `+` of two such; null
+// for anything else.
+pub fn fold_text(e: el::El, n: integer) -> text? {
+  match e.p.nodes[n] {
+    SText { s: ts } => ts,
+    SString { parts } => if len(parts) == 1 { fold_text(e, parts[0]!) } else { null },
+    SName { name: nm, member: mb } => {
+      if mb != "" {
+        return null;
+      }
+      cd = el::def_nr(e, nm);
+      if cd < 0 || el::def(e, cd).def_type != el::DT_CONSTANT {
+        return null;
+      }
+      match el_ir::unspan(el::def(e, cd).code[0] ?? ir::NdNull) { NdText { s: cs } => cs, _ => null }
+    },
+    SBin { op, l, r } => {
+      if op != "+" {
+        return null;
+      }
+      a = fold_text(e, l);
+      b = fold_text(e, r);
+      if a == null || b == null { null } else { "{a!}{b!}" }
+    },
+    _ => null
+  }
+}

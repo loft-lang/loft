@@ -1,0 +1,30 @@
+cell	function	rung	answer	report	why
+ctl_head_step	head_step	ok	0 6	-	the right call: heading 3 is 90 degrees, due north
+head_step_given_degrees	head_step	5	-2 0	-	90 degrees given as a heading is taken modulo 12 as heading 6: the step due west is answered for the one due north
+ctl_head_of_step	head_of_step	ok	2	-	the right call
+head_of_step_dk_dm_swapped	head_of_step	4	-1	-	-1 is no heading; documented
+ctl_rot60	rot60_k	ok	0 6	-	the right call: the doubled step (3, 3) turned 60 degrees
+rot60_given_a_cell	rot60_k	5	0 2	-	the cell (1, 1) given for its doubled centre (3, 3) is turned as the lattice point (1, 1): (0, 2) is answered where the centre turns to (0, 6)
+ctl_vec_dot_4	vec_dot_4	ok	6	-	the right call: two edge steps 60 degrees apart
+vec_dot_4_ks_then_ms	vec_dot_4	5	3	-	both k and then both m, `(ak, bk, am, bm)`: the product of two other vectors
+ctl_sign_root3	sign_root3	ok	-1	-	the right call: 3 - 2 * sqrt(3) is negative
+sign_root3_swapped	sign_root3	5	1	-	the whole part and the sqrt(3) part the wrong way round answer the opposite sign
+ctl_form_heading	form_heading	ok	8	-	the right call: the third side of a triangle
+form_heading_past_the_last_side	form_heading	5	0	-	a side past the last answers heading 0, as the first side does
+ctl_form_fill	form_fill	ok	6 true	-	the right call: a triangle of side 2 is 6 cells
+form_fill_col_row_swapped	form_fill	5	5 false	-	row and column of the anchor the wrong way round: the triangle is filled elsewhere and cut to 5 cells by the window
+form_fill_window_too_small	form_fill	5	4	-	a window smaller than the form answers the 4 cells that fit, as a smaller form does
+form_fill_walked_clockwise	form_fill	4	-1	-	a form walked clockwise is refused with -1, which is no cell count; documented
+ctl_hexagon_cells	hexagon_cells	ok	19	-	the right call
+hexagon_cells_negative	hexagon_cells	5	19	-	a radius of -3 answers 19 cells, as a radius of 2 does
+ctl_rhombus_cells	rhombus_cells	ok	12	-	the right call
+rhombus_cells_negative	rhombus_cells	4	-6	-	a negative side answers a negative number of cells
+ctl_form_text	form_read	ok	3 house	-	the right calls: written and read back
+form_read_name_with_a_space	form_read_name	5	my	-	a name of two words is written as given and read back as its first word; documented
+form_read_of_a_name_with_a_space	form_read	4	0	-	the text `form_write` made of a name of two words is refused: a form of no sides; documented
+ctl_plan_holds	plan_holds	ok	false	-	the right call: the cell (2, 0), given as its doubled (4, 0), is outside
+plan_holds_given_a_cell	plan_holds	5	true	-	the cell (2, 0) given for its doubled (4, 0) is answered as inside
+ctl_plan_new	plan_new	ok	0.500 0.866	-	the right call: one step of 60 degrees
+plan_new_rot_given_degrees	plan_new	5	1.000 0.000	-	60 is taken as 60 steps, ten full turns: the plan is not turned
+ctl_plan_side_point	plan_side_point	ok	3.464 0.000	-	the right call: the middle of side 0
+plan_side_point_side_four	plan_side_point	5	0.000 -1.732	-	a side past 3 answers the middle of side 3

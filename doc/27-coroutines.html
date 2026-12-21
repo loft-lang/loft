@@ -78,6 +78,7 @@
   yield factor * <span class="nm">10</span>;
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">forwards_with_argument</span>() -&gt; iterator&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; {
+  #ends <span class="st">"scaled_by(4) yields exactly two values"</span>
   <span class="kw">for</span> v <span class="kw">in</span> <span class="fn-call">scaled_by</span>(<span class="nm">4</span>) {
     yield v;
   }
@@ -93,15 +94,18 @@
     <span class="kw">if</span> x &gt; <span class="nm">0</span> { yield x; <span class="kw">break</span>; }
   }
 }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="iterating-with-a-for-loop">Iterating with a for loop</h2>
 <pre><code>  total = <span class="nm">0</span>;
+  #ends <span class="st">"count_up(1, 6) yields once per i in 1..6: five values"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">count_up</span>(<span class="nm">1</span>, <span class="nm">6</span>) {
     total += n;
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(total == <span class="nm">15</span>, <span class="st">"sum 1..5: {total}"</span>);</code></pre>
 <p>Squares via for loop with index tracking.</p>
 <pre><code>  idx = <span class="nm">0</span>;
+  #ends <span class="st">"squares(4) yields once per i in 1..=4: four values"</span>
   <span class="kw">for</span> s <span class="kw">in</span> <span class="fn-call">squares</span>(<span class="nm">4</span>) {
     idx += <span class="nm">1</span>;
     <span class="kw">if</span> idx == <span class="nm">1</span> { <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(s == <span class="nm">1</span>, <span class="st">"sq1: {s}"</span>); }
@@ -114,6 +118,7 @@
 <p><code>counted</code> is asked for a thousand values and the loop breaks after six. Its step counter shows the body ran six times, not a thousand — the work for the values nobody asked for was never done.</p>
 <pre><code>  trace = <span class="en">Trace</span> { steps: <span class="nm">0</span> };
   seen = <span class="nm">0</span>;
+  #ends <span class="st">"the break once seen passes 5; counted(1000, trace) stops after 1000 values anyway"</span>
   <span class="kw">for</span> _ <span class="kw">in</span> <span class="fn-call">counted</span>(<span class="nm">1000</span>, trace) {
     seen += <span class="nm">1</span>;
     <span class="kw">if</span> seen &gt; <span class="nm">5</span> { <span class="kw">break</span>; }
@@ -134,18 +139,21 @@
 <h2 id="generators-with-parameters">Generators with parameters</h2>
 <p><code>len_twice</code> takes a text parameter and yields its length twice. The text value is preserved across the yield.</p>
 <pre><code>  lt_total = <span class="nm">0</span>;
+  #ends <span class="st">"len_twice yields exactly two values"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">len_twice</span>(<span class="st">"hello"</span>) {
     lt_total += n;
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(lt_total == <span class="nm">10</span>, <span class="st">"len_twice: {lt_total}"</span>);</code></pre>
 <h2 id="delegation-with-yield-from">Delegation with yield from</h2>
 <pre><code>  yf_total = <span class="nm">0</span>;
+  #ends <span class="st">"outer_combined yields four values: 1, inner_vals' two, 2"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">outer_combined</span>() {
     yf_total += n;
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(yf_total == <span class="nm">33</span>, <span class="st">"yield from: 1+10+20+2={yf_total}"</span>);</code></pre>
 <p>A forwarding loop — <code>for v in sub(arg) { yield v; }</code> — means the same thing as <code>yield from sub(arg)</code>; both work on both backends.</p>
 <pre><code>  fwd_total = <span class="nm">0</span>;
+  #ends <span class="st">"forwards_with_argument passes on scaled_by(4)'s two values"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">forwards_with_argument</span>() {
     fwd_total += n;
   }
@@ -153,6 +161,7 @@
 <h2 id="early-termination-with-break">Early termination with break</h2>
 <p>Stop after the first 5 values from a 1000-element generator.</p>
 <pre><code>  limit_total = <span class="nm">0</span>;
+  #ends <span class="st">"the break once n passes 5; large_range(1000) stops after 1000 values anyway"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">large_range</span>(<span class="nm">1000</span>) {
     <span class="kw">if</span> n &gt; <span class="nm">5</span> { <span class="kw">break</span>; }
     limit_total += n;
@@ -169,6 +178,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(second_pass == <span class="nm">0</span>, <span class="st">"the same generator a second time is empty: {second_pass}"</span>);</code></pre>
 <p>And a generator has no <code>return</code>: values leave it only through <code>yield</code>, so <code>return</code>, <code>return value</code> and a body ending in a value are all refused at compile time.  <code>break</code> is how a body ends early — <code>first_positive</code> yields the first positive element and stops there.</p>
 <pre><code>  fp_seq = <span class="nm">0</span>;
+  #ends <span class="st">"first_positive yields at most one value: it breaks after its first yield"</span>
   <span class="kw">for</span> n <span class="kw">in</span> <span class="fn-call">first_positive</span>([-<span class="nm">1</span>, <span class="nm">5</span>, <span class="nm">9</span>]) { fp_seq = fp_seq * <span class="nm">10</span> + n; }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(fp_seq == <span class="nm">5</span>, <span class="st">"first_positive stops after its one value: {fp_seq}"</span>);
 }</code></pre>
@@ -269,6 +279,7 @@ fn scaled_by(factor: integer) -&gt; iterator&lt;integer&gt; {
 }
 
 fn forwards_with_argument() -&gt; iterator&lt;integer&gt; {
+  #ends "scaled_by(4) yields exactly two values"
   for v in scaled_by(4) {
     yield v;
   }
@@ -288,9 +299,11 @@ fn first_positive(v: vector&lt;integer&gt;) -&gt; iterator&lt;integer&gt; {
   }
 }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Iterating with a for loop
   total = 0;
+  #ends "count_up(1, 6) yields once per i in 1..6: five values"
   for n in count_up(1, 6) {
     total += n;
   }
@@ -298,6 +311,7 @@ fn main() {
 
   // Squares via for loop with index tracking.
   idx = 0;
+  #ends "squares(4) yields once per i in 1..=4: four values"
   for s in squares(4) {
     idx += 1;
     if idx == 1 { assert(s == 1, "sq1: {s}"); }
@@ -313,6 +327,7 @@ fn main() {
   // for the values nobody asked for was never done.
   trace = Trace { steps: 0 };
   seen = 0;
+  #ends "the break once seen passes 5; counted(1000, trace) stops after 1000 values anyway"
   for _ in counted(1000, trace) {
     seen += 1;
     if seen &gt; 5 { break; }
@@ -341,6 +356,7 @@ fn main() {
   // 'len_twice' takes a text parameter and yields its length twice.
   // The text value is preserved across the yield.
   lt_total = 0;
+  #ends "len_twice yields exactly two values"
   for n in len_twice("hello") {
     lt_total += n;
   }
@@ -348,6 +364,7 @@ fn main() {
 
   // ## Delegation with yield from
   yf_total = 0;
+  #ends "outer_combined yields four values: 1, inner_vals' two, 2"
   for n in outer_combined() {
     yf_total += n;
   }
@@ -356,6 +373,7 @@ fn main() {
   // A forwarding loop — 'for v in sub(arg) { yield v; }' — means the same thing as
   // 'yield from sub(arg)'; both work on both backends.
   fwd_total = 0;
+  #ends "forwards_with_argument passes on scaled_by(4)'s two values"
   for n in forwards_with_argument() {
     fwd_total += n;
   }
@@ -364,6 +382,7 @@ fn main() {
   // ## Early termination with break
   // Stop after the first 5 values from a 1000-element generator.
   limit_total = 0;
+  #ends "the break once n passes 5; large_range(1000) stops after 1000 values anyway"
   for n in large_range(1000) {
     if n &gt; 5 { break; }
     limit_total += n;
@@ -388,6 +407,7 @@ fn main() {
   // compile time.  'break' is how a body ends early — 'first_positive' yields
   // the first positive element and stops there.
   fp_seq = 0;
+  #ends "first_positive yields at most one value: it breaks after its first yield"
   for n in first_positive([-1, 5, 9]) { fp_seq = fp_seq * 10 + n; }
   assert(fp_seq == 5, "first_positive stops after its one value: {fp_seq}");
 }

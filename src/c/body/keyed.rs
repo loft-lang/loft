@@ -107,7 +107,7 @@ impl FnWriter<'_> {
 
     /// `OpFinishRecord` in a keyed collection: the record goes to its key's place
     /// (`@FR-Col-Insert`: an equal key's element is replaced).
-    /// `hh`: the table handle the place shares (`(R-TableHandle)`), if any.
+    /// `hh`: the table handle the place shares (`@FR-R-TableHandle`), if any.
     pub(super) fn keyed_finish(
         &mut self,
         c: &str,
@@ -126,10 +126,12 @@ impl FnWriter<'_> {
                     self.cx.describe_type(elem);
                     match hh {
                         Some(h) => format!(
-                            "(void) loft_hh_insert(cx, &{h}, loft_types, {elem}, {c}, {rec}, {keys}, {n}, 0)"
+                            "(void) loft_hh_insert(cx, &{h}, loft_types, {elem_c}, {c}, {rec}, {keys}, {n}, 0)",
+                            elem_c = self.cx.type_number(elem),
                         ),
                         None => format!(
-                            "(void) loft_hash_insert(cx, loft_types, {elem}, {c}, {rec}, {keys}, {n}, 0)"
+                            "(void) loft_hash_insert(cx, loft_types, {elem_c}, {c}, {rec}, {keys}, {n}, 0)",
+                            elem_c = self.cx.type_number(elem),
                         ),
                     }
                 }
@@ -142,14 +144,18 @@ impl FnWriter<'_> {
                     } else {
                         "loft_ordered_insert"
                     };
-                    format!("(void) {insert}(cx, loft_types, {elem}, {c}, {rec}, {keys}, {n}, 0)")
+                    format!(
+                        "(void) {insert}(cx, loft_types, {elem_c}, {c}, {rec}, {keys}, {n}, 0)",
+                        elem_c = self.cx.type_number(elem),
+                    )
                 }
                 Keyed::Spatial | Keyed::Trie => {
                     self.cx.name_types();
                     self.cx.describe_type(elem);
                     format!(
-                        "(void) loft_rx_insert_record(cx, loft_types, {elem}, {c}, {rec}, {keys}, {n}, {}, 0)",
-                        u8::from(kind == Keyed::Trie)
+                        "(void) loft_rx_insert_record(cx, loft_types, {elem_c}, {c}, {rec}, {keys}, {n}, {}, 0)",
+                        u8::from(kind == Keyed::Trie),
+                        elem_c = self.cx.type_number(elem),
                     )
                 }
                 Keyed::Array => format!("loft_array_append(cx, {c}, {rec})"),
@@ -170,7 +176,8 @@ impl FnWriter<'_> {
         let (elem, held, nullable) = self.cx.group_release(members)?;
         Ok(E::new(
             format!(
-                "loft_group_finish(cx, loft_types, {elem}, {held}, {nullable}, {parent}, {rec}, {rows}, {n})"
+                "loft_group_finish(cx, loft_types, {elem_c}, {held}, {nullable}, {parent}, {rec}, {rows}, {n})",
+                elem_c = self.cx.type_number(elem),
             ),
             K::Void,
         ))
@@ -204,9 +211,10 @@ impl FnWriter<'_> {
                 let (elem, held, nullable) = self.cx.group_release(&all)?;
                 Ok(Some(E::new(
                     format!(
-                        "loft_group_finish(cx, loft_types, {elem}, {held}, {nullable}, {}, {}, {rows}, {n})",
+                        "loft_group_finish(cx, loft_types, {elem_c}, {held}, {nullable}, {}, {}, {rows}, {n})",
                         as_ref(data)?,
-                        as_ref(rec)?
+                        as_ref(rec)?,
+                        elem_c = self.cx.type_number(elem),
                     ),
                     K::Void,
                 )))
@@ -300,13 +308,15 @@ impl FnWriter<'_> {
                 }
                 let code = if text {
                     format!(
-                        "loft_keyed_entry_text(cx, loft_types, {elem}, {ct}, {kd}, {nk}, {})",
-                        codes[0]
+                        "loft_keyed_entry_text(cx, loft_types, {elem_c}, {ct}, {kd}, {nk}, {})",
+                        codes[0],
+                        elem_c = self.cx.type_number(elem),
                     )
                 } else {
                     format!(
-                        "loft_keyed_entry_ints(cx, loft_types, {elem}, {ct}, {kd}, {nk}, (int64_t[]){{ {} }})",
-                        codes.join(", ")
+                        "loft_keyed_entry_ints(cx, loft_types, {elem_c}, {ct}, {kd}, {nk}, (int64_t[]){{ {} }})",
+                        codes.join(", "),
+                        elem_c = self.cx.type_number(elem),
                     )
                 };
                 Ok(Some(E::new(code, K::Ref)))
@@ -515,7 +525,7 @@ impl FnWriter<'_> {
         let sc = self.cx.sidecar_of(tp);
         let show = if self.cx.show_type(tp).is_ok() {
             self.cx.swap_worlds.borrow_mut().insert(tp);
-            format!("loft_swap_show{tp}")
+            format!("loft_swap_show{}", self.cx.table_suffix(tp))
         } else {
             "0".to_string()
         };
@@ -976,7 +986,7 @@ impl FnWriter<'_> {
                 E::new(
                     format!(
                         "loft_pg_load_range(cx, loft_types, {local}, {path}, {sc}, {refusal}, {content}, {keys}, {lo}, {})",
-                        as_int(next()?)?
+                        as_int(next()?)?,
                     ),
                     K::Int,
                 )
@@ -1127,8 +1137,9 @@ impl FnWriter<'_> {
                     self.cx.describe_type(tp);
                     return Ok(Some(E::new(
                         format!(
-                            "loft_remove_claims_mode(cx, loft_types, {tp}, {}, 1)",
-                            as_ref(dest)?
+                            "loft_remove_claims_mode(cx, loft_types, {tp_c}, {}, 1)",
+                            as_ref(dest)?,
+                            tp_c = self.cx.type_number(tp),
                         ),
                         K::Void,
                     )));
@@ -1136,8 +1147,9 @@ impl FnWriter<'_> {
                 self.cx.copy_type(tp)?;
                 Ok(Some(E::new(
                     format!(
-                        "loft_remove_claims(cx, loft_types, {tp}, {})",
-                        as_ref(dest)?
+                        "loft_remove_claims(cx, loft_types, {tp_c}, {})",
+                        as_ref(dest)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 )))
@@ -1192,8 +1204,9 @@ impl FnWriter<'_> {
                 };
                 Ok(Some(E::new(
                     format!(
-                        "loft_replace_keyed(cx, loft_types, {tp}, {src}, {}, {flags})",
-                        as_ref(dest)?
+                        "loft_replace_keyed(cx, loft_types, {tp_c}, {src}, {}, {flags})",
+                        as_ref(dest)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 )))
@@ -1229,9 +1242,10 @@ impl FnWriter<'_> {
                 };
                 Ok(Some(E::new(
                     format!(
-                        "loft_cursor_stage_keyed_rem(cx, loft_types, {etp}, {ckind}, {keys}, {nk}, {size}, {}, {})",
+                        "loft_cursor_stage_keyed_rem(cx, loft_types, {etp_c}, {ckind}, {keys}, {nk}, {size}, {}, {})",
                         as_ref(coll)?,
-                        as_ref(elem)?
+                        as_ref(elem)?,
+                        etp_c = self.cx.type_number(etp),
                     ),
                     K::Void,
                 )))
@@ -1281,8 +1295,9 @@ impl FnWriter<'_> {
                 let data = self.expr(data, ind)?;
                 return Ok(E::new(
                     format!(
-                        "loft_ix_walk_remove(cx, loft_types, {elem}, &{state}, {}, {keys}, {n}, {reverse})",
-                        as_ref(data)?
+                        "loft_ix_walk_remove(cx, loft_types, {elem_c}, &{state}, {}, {keys}, {n}, {reverse})",
+                        as_ref(data)?,
+                        elem_c = self.cx.type_number(elem),
                     ),
                     K::Void,
                 ));
@@ -1297,8 +1312,9 @@ impl FnWriter<'_> {
         let data = self.expr(data, ind)?;
         Ok(E::new(
             format!(
-                "{call}(cx, loft_types, {tp}, &{state}, {}, {reverse})",
-                as_ref(data)?
+                "{call}(cx, loft_types, {tp_c}, &{state}, {}, {reverse})",
+                as_ref(data)?,
+                tp_c = self.cx.type_number(tp),
             ),
             K::Void,
         ))
@@ -1320,9 +1336,10 @@ impl FnWriter<'_> {
         let (h, count) = self.two("OpReserveHash", &[h, count], ind)?;
         Ok(E::new(
             format!(
-                "loft_hash_reserve(cx, loft_types, {tp}, {}, {})",
+                "loft_hash_reserve(cx, loft_types, {tp_c}, {}, {})",
                 as_ref(h)?,
-                as_int(count)?
+                as_int(count)?,
+                tp_c = self.cx.type_number(tp),
             ),
             K::Void,
         ))
@@ -1378,8 +1395,9 @@ impl FnWriter<'_> {
         let linked = i32::from(self.cx.stores.is_linked(elem));
         Ok(E::new(
             format!(
-                "loft_fill_keyed(cx, loft_types, {elem}, {place}, {src}, {kind}, {keys}, {nk}, {linked}, {}, {group}, {keyed_src})",
-                i32::from(raw & 0x8000 != 0)
+                "loft_fill_keyed(cx, loft_types, {elem_c}, {place}, {src}, {kind}, {keys}, {nk}, {linked}, {}, {group}, {keyed_src})",
+                i32::from(raw & 0x8000 != 0),
+                elem_c = self.cx.type_number(elem),
             ),
             K::Void,
         ))
@@ -1431,8 +1449,9 @@ impl FnWriter<'_> {
         };
         Ok(E::new(
             format!(
-                "loft_set_keyed(cx, loft_types, {elem}, {coll}, {value}, {kind}, {keys}, {nk}, {kv}, {n}, {}, 0)",
-                i32::from(raw & 0x8000 != 0)
+                "loft_set_keyed(cx, loft_types, {elem_c}, {coll}, {value}, {kind}, {keys}, {nk}, {kv}, {n}, {}, 0)",
+                i32::from(raw & 0x8000 != 0),
+                elem_c = self.cx.type_number(elem),
             ),
             K::Void,
         ))
@@ -1495,7 +1514,7 @@ impl FnWriter<'_> {
         let e = self.temp(CType::Ref);
         self.line(
             ind,
-            &format!("{e} = loft_keyed_place_begin(cx, loft_types, {elem}, {ct}, {kind_c}, {keys}, {nk}, {kv}, {n});"),
+            &format!("{e} = loft_keyed_place_begin(cx, loft_types, {elem_c}, {ct}, {kind_c}, {keys}, {nk}, {kv}, {n});", elem_c = self.cx.type_number(elem)),
         );
         let (image, len) = self.cx.default_image(elem);
         self.line(ind, &format!("loft_fill(cx, {e}, {image}, {len});"));
@@ -1507,7 +1526,7 @@ impl FnWriter<'_> {
         }
         self.line(
             ind,
-            &format!("loft_keyed_place_finish(cx, loft_types, {elem}, {ct}, {e}, {kind_c}, {keys}, {nk}, {kv}, {n});"),
+            &format!("loft_keyed_place_finish(cx, loft_types, {elem_c}, {ct}, {e}, {kind_c}, {keys}, {nk}, {kv}, {n});", elem_c = self.cx.type_number(elem)),
         );
         crate::rewrite_census::fired("R-InPlaceLiteral", 1);
         Ok(Some(E::new("((void) 0)", K::Void)))
@@ -1601,7 +1620,7 @@ impl FnWriter<'_> {
                 && matches!(vals[0].unspan(), Value::Var(_))
                 && crate::opt::writes::vector_path(self.cx.data, data_v).as_ref() == Some(path)
         });
-        // `(R-TableHandle)`: the one-integer lookup goes through the place's handle — not the
+        // `@FR-R-TableHandle`: the one-integer lookup goes through the place's handle — not the
         // filed clause's fallback below, a cold path that would only add the handle's code to
         // the hot function.
         let hh = if ints.as_ref().is_some_and(|ks| ks.len() == 1) {
@@ -1840,10 +1859,12 @@ impl FnWriter<'_> {
             return Ok(E::new(
                 match hh {
                     Some(h) => format!(
-                        "loft_hh_remove_i64(cx, &{h}, loft_types, {elem}, {d}, {k}, {keys}, {nk}, {view})"
+                        "loft_hh_remove_i64(cx, &{h}, loft_types, {elem_c}, {d}, {k}, {keys}, {nk}, {view})",
+                        elem_c = self.cx.type_number(elem),
                     ),
                     None => format!(
-                        "loft_hash_remove_i64(cx, loft_types, {elem}, {d}, {k}, {keys}, {nk}, {view})"
+                        "loft_hash_remove_i64(cx, loft_types, {elem_c}, {d}, {k}, {keys}, {nk}, {view})",
+                        elem_c = self.cx.type_number(elem),
                     ),
                 },
                 K::Void,
@@ -1858,23 +1879,28 @@ impl FnWriter<'_> {
         Ok(E::new(
             match kind {
                 Keyed::Hash => format!(
-                    "loft_hash_remove(cx, loft_types, {elem}, {data}, {rec}, {keys}, {nk}, {view})"
+                    "loft_hash_remove(cx, loft_types, {elem_c}, {data}, {rec}, {keys}, {nk}, {view})",
+                    elem_c = self.cx.type_number(elem),
                 ),
                 Keyed::Sorted => {
                     format!(
-                        "loft_sorted_remove_owned(cx, loft_types, {elem}, {data}, {rec}, {size})"
+                        "loft_sorted_remove_owned(cx, loft_types, {elem_c}, {data}, {rec}, {size})",
+                        elem_c = self.cx.type_number(elem),
                     )
                 }
                 Keyed::Index => format!(
-                    "loft_ix_remove(cx, loft_types, {elem}, {data}, {rec}, {keys}, {nk}, {view})"
+                    "loft_ix_remove(cx, loft_types, {elem_c}, {data}, {rec}, {keys}, {nk}, {view})",
+                    elem_c = self.cx.type_number(elem),
                 ),
                 Keyed::Ordered | Keyed::Array => format!(
-                    "loft_ordered_remove(cx, loft_types, {elem}, {data}, {rec}, {}, {view})",
-                    u8::from(kind == Keyed::Array)
+                    "loft_ordered_remove(cx, loft_types, {elem_c}, {data}, {rec}, {}, {view})",
+                    u8::from(kind == Keyed::Array),
+                    elem_c = self.cx.type_number(elem),
                 ),
                 Keyed::Spatial | Keyed::Trie => format!(
-                    "loft_rx_remove_owned(cx, loft_types, {elem}, {data}, {rec}, {keys}, {nk}, {}, {view})",
-                    u8::from(kind == Keyed::Trie)
+                    "loft_rx_remove_owned(cx, loft_types, {elem_c}, {data}, {rec}, {keys}, {nk}, {}, {view})",
+                    u8::from(kind == Keyed::Trie),
+                    elem_c = self.cx.type_number(elem),
                 ),
             },
             K::Void,

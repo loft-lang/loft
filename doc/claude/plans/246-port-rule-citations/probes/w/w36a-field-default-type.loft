@@ -1,0 +1,6 @@
+// @FR-T-Chk — a field's default is checked against the field's declared type, as a store into
+// the field: a value of another type is reported.
+// @falsified-at: none — plan 246 W36: the port gave no diagnostic (not carried downstream).
+// @EXPECT_ERROR: expected integer, got text on default value
+struct S { n: integer = "x" }
+fn main() { s = S {}; println("n={s.n}"); }

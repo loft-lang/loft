@@ -1,8 +1,10 @@
 #package
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F11 — Tuples: who releases what a tuple local's fn member holds.  Part of the scope and
+// lifetime tracker (`@I60`).
 //
-// @PLN91 — `src/scopes/tuple_fn_mirror.rs` transcribed (`@FR-L-CapKeep`, `@FR-L-CapOwn`): each
+// @PLN91 — `@FR-L-CapKeep`, `@FR-L-CapOwn`: each
 // fn member of a tuple LOCAL gets a MIRROR, a fn local `__tfn_<t>_<i>` re-read after every write
 // of the tuple and read wherever the body reads the member, so the frame's fn-local rules decide
 // who releases the record the member holds.  A per-literal backing (`__tuple_fn_N`) a tuple
@@ -18,12 +20,11 @@ MIRROR_PREFIX = "__tfn_";
 // One mirror: tuple local `t`, member `i`, the mirror local `m`.
 struct Mirror { t: integer, i: integer, m: integer }
 
-// port: tuple_fn_mirror.rs fn is_mirror
 pub fn is_mirror(f: ir::Function, v: integer) -> boolean {
   scope_fn::is_compiler_generated(f, v) && scope_fn::name(f, v).starts_with(MIRROR_PREFIX)
 }
 
-// port: tuple_fn_mirror.rs fn mirrors_of — the mirrors of `t`, in member order.
+// The mirrors of `t`, in member order.
 pub fn mirrors_of(f: ir::Function, t: integer) -> vector<integer> {
   prefix = "{MIRROR_PREFIX}{t}_";
   [for v in 0..scope_fn::count(f) if scope_fn::is_compiler_generated(f, v) && scope_fn::name(f, v).starts_with(prefix) { v }]
@@ -41,7 +42,6 @@ fn written(n: ir::Node, out: &vector<integer>) {
   }
 }
 
-// port: tuple_fn_mirror.rs fn mirror_tuple_fn_members
 pub fn mirror_tuple_fn_members(code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_TUPLE_FN_MIRROR") != null {
     return code;
@@ -108,7 +108,7 @@ fn mirrors_tuple(ms: vector<Mirror>, t: integer) -> boolean {
   false
 }
 
-// port: tuple_fn_mirror.rs fn refreshes — `mirror = t.i` per mirrored member, by member index.
+// `mirror = t.i` per mirrored member, by member index.
 fn refreshes(t: integer, only: integer, ms: vector<Mirror>) -> vector<ir::Node> {
   top = -1;
   for x in ms {
@@ -126,7 +126,7 @@ fn refreshes(t: integer, only: integer, ms: vector<Mirror>) -> vector<ir::Node> 
   out
 }
 
-// port: tuple_fn_mirror.rs fn fold_backing — `{ __tuple_fn_N = src; __tuple_fn_N }` as `src`.
+// `{ __tuple_fn_N = src; __tuple_fn_N }` as `src`.
 fn fold_backing(member: ir::Node, f: ir::Function) -> ir::Node {
   match scope_fn::unspan(member) {
     NdBlock { block } => {
@@ -157,7 +157,7 @@ fn respan(node: ir::Node, inner: ir::Node) -> ir::Node {
   }
 }
 
-// port: tuple_fn_mirror.rs fn mirrored_write — the write with its backings folded, and the
+// The write with its backings folded, and the
 // refreshes after it (-1 `only` for every member); null for any other node.
 struct Write { node: ir::Node, after: vector<ir::Node> }
 
@@ -192,7 +192,6 @@ fn rewrite_kids(n: ir::Node, ms: vector<Mirror>, f: ir::Function) -> ir::Node {
   respan(n, ir_pass_tree::with_children(u, [for c in kids { rewrite(c, ms, f) }]))
 }
 
-// port: tuple_fn_mirror.rs fn rewrite
 fn rewrite(code: ir::Node, ms: vector<Mirror>, f: ir::Function) -> ir::Node {
   match scope_fn::unspan(code) {
     NdBlock { block } => {

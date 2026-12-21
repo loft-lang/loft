@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — the scalar pushes a rule may fuse (`opt::writes::fused_push`,
-// `vector_path`, `push_operands`) and `src/empty_slot.rs`: is a vector known to be empty where
+// `vector_path`, `push_operands`) and the empty-slot proof: is a vector known to be empty where
 // a statement list ends?
+// Part of the bytecode compiler's analyses every backend asks (`@I64`).
 
 use ir;
 use loop_shape;
@@ -152,7 +153,9 @@ fn on_slot(a: vector<ir::Node>, root: integer, off: integer) -> boolean {
   loop_shape::unspan(a[0]) == NdVar { n: root } && loop_shape::unspan(a[1]) == NdInt { n: off }
 }
 
-// `empties`: does statement `op` leave the vector in slot `(root, off)` empty?
+// `empties`: does statement `op` leave the vector in slot `(root, off)` empty? `@FR-R-LoopBuffer`'s
+// `if OpRefIsNull(vdb) { mint; zero } else { clear }` is two of these, so a rewrite's output needs
+// no reader of its own.
 pub fn empties(b: ir::Bundle, op: ir::Node, root: integer, off: integer) -> boolean {
   hit = false;
   set = call_args(b, op, "OpSetInt4", hit);
@@ -379,7 +382,9 @@ pub struct HashFill {
   pub hi: ir::Node,
 }
 
-// The hash a node files a record into, with its type in `tp`; -1 for any other node.
+// The hash a node files a record into, with its type in `tp`; -1 for any other node.  The claim
+// of a record the insert files, or `@FR-R-KeyedEntry`'s probe for the entry (the IR's form of
+// the same insert): either names the hash and its type first.
 fn mint_of(b: ir::Bundle, n: ir::Node, tp: &integer) -> integer {
   match loop_shape::unspan(n) {
     NdCall { def_nr, args } => {
@@ -435,7 +440,7 @@ pub fn hash_fill_loop(b: ir::Bundle, lp: ir::Block) -> HashFill? {
     _ => return null,
   };
   rc = loop_shape::range_counters(lp, b.data.definitions) ?? return null;
-  // Per statement of the body, as `hoist.rs` asks `any_node` of each.
+  // Per statement of the body, as the hoist asks `any_node` of each.
   state = [-1, 0, 0, 0, 0];
   for st in body {
     opt_non_sentinel::walk(st, fn(n: ir::Node) {
@@ -510,7 +515,8 @@ pub fn mover(b: ir::Bundle, name: text, args: vector<ir::Node>) -> boolean {
 }
 
 // `keep_range_path`: the path a self-slice pop `OpKeepRange(v, lo, hi, tp)` keeps, "" for any
-// other operator.
+// other operator — `@FR-R-Refresh`'s keep-range clause: the pop keeps the record and writes
+// the length, a refresh of the path's holder.
 pub fn keep_range(b: ir::Bundle, name: text, args: vector<ir::Node>, root: &integer) -> text {
   if name != "OpKeepRange" || len(args) != 4 || (env_variable("LOFT_NO_KEEP_RANGE_REFRESH") ?? "0") != "0" {
     return "";
@@ -568,7 +574,11 @@ fn scalar_type(t: ir::TypeT) -> boolean {
 // `mint_target`: the plain vector a record mint (`OpNewRecord`, its `NP` twin) or its finish
 // appends to — a vector local, or a plain vector field of a plain record local — as its
 // path (in `path`, root in `root`), its schema type (in `vector_tp`) and the expression that
-// names it; `path` "" for any other call.
+// names it; `path` "" for any other call.  A plain vector field of a plain record is the
+// container `@FR-R-Mint`'s field clause grows: never one in a linked group, whose records
+// `record_finish` hands to its siblings.  A field's path is its parent's extended by the
+// field's position, the key a read of that field has, so the append and the reads share one
+// holder (`@FR-R-State`).
 pub fn mint_target(b: ir::Bundle, d: ir::Definition, name: text, args: vector<ir::Node>, path: &text, root: &integer, vector_tp: &integer) -> ir::Node {
   path = "";
   arity = if name == "OpNewRecord" || name == "OpNewRecordNP" { 3 } else if name == "OpFinishRecord" { 4 } else { 0 };
@@ -626,7 +636,9 @@ pub fn mint_target(b: ir::Bundle, d: ir::Definition, name: text, args: vector<ir
 }
 
 // `mint_push_qualifies`: a mint into a plain vector of records — a struct, or a user struct
-// enum — takes a push header; a heap-owning element only with `heap`.
+// enum — takes a push header (@PLN157 § V-t); a heap-owning element only with `heap`.  Not the
+// synthetic `__nullable<S>`, whose discriminant no literal writes (`@FR-R-PushRec`).  The enum
+// clause has its generation-time switch (`@FR-R-Switch`).
 pub fn mint_push_qualifies(b: ir::Bundle, vector_tp: integer, heap: boolean) -> boolean {
   if vector_tp < 0 || vector_tp >= len(b.types) {
     return false;

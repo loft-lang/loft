@@ -96,6 +96,20 @@ make falsify GUARD=<guard.loft> [REF=<commit>]  # does this guard FAIL on the bu
                                          #   `make install-main` once per main change, and
                                          #   score BEFORE the branch is joined (once main has
                                          #   the fix, REF= and a full build per control)
+scripts/analyze_listing.py <path …>      # the UNGUARDED null-producing sites of loft programs,
+                                         #   counted by kind: a divide, remainder, add or index
+                                         #   read whose null nothing reads (`--list` for each
+                                         #   `file:line:column`, `--entry` for a package,
+                                         #   `--max N` as a ceiling) — plans/248-analyzer
+scripts/api_lint.py -c <target>          # a public surface held to API_SURFACE.md: missing or
+                                         #   stale docs, exact duplicates, and the signatures a
+                                         #   caller can get wrong unnoticed (`S4` two adjacent
+                                         #   parameters of one type, `S4f` a bare flag);
+                                         #   `--check` fails on one the baseline does not hold
+scripts/misuse_census.py --native --list # the stdlib called WRONGLY on purpose: each cell's
+                                         #   answer and the rung it lands on, from "refused" to
+                                         #   "wrong and silent"; fails when a cell left its row
+                                         #   (`<cells.loft> --lib DIR --surface DIR` for a library)
 make speed                               # what got slower/faster — a REPORT, never a gate
 make speed-gate                          # the one speed GATE: a test 3x and +5 s slower than on
                                          #   main (median speed divided out) that is STILL that slow
@@ -108,6 +122,10 @@ make rewrite-census                      # which REWRITES still fire where they 
                                          #   and writer, and so does a rule applied by another set of
                                          #   phases (`scripts/rule_phases.py`); seconds, exact, in `make ci`
                                          #   and on the PR.  `-bless` records a deliberate decline
+scripts/port_citations.py check|table|file <rs>  # what the PORT cites against the Rust file it
+                                         #   answers for (@PLN246): one register per Rust file in
+                                         #   `selfhost/citations/`, its pinned count still to judge;
+                                         #   in the hygiene test.  `pin` lowers a pin after a batch
 make alloc-census                        # what each bench routine asks of the OS HEAP once warm
                                          #   against `bench/portal/alloc_steady.tsv`, and that table
                                          #   against `origin/main`'s (BASE=<ref>): a routine that calls

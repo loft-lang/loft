@@ -74,9 +74,7 @@ only after a `>= 0` check) when `i` may be negative.
 **When `v[i]` reads as the element, and when as `τ?`.**  An index the compiler can trust
 reads as the element type; any other index reads as `τ?`, because it may be out of range
 (`formal/types.md` `(N-Index)`).  Trusted: a constant (`v[0]`, `v[-1]`), `len(v)` of the same
-vector minus a constant, a local holding that length (`n = len(v)`, assigned once, with `v`
-written nowhere that can run after it — inside a loop, nowhere in that loop) minus a constant,
-the variable of an active `for` loop,
+vector minus a constant, the variable of an active `for` loop,
 the counter of a loop over the same vector (`for x in v { v[x#index] }`), an index a guard proves
 (`if i < len(v)`, `assert(i < len(v))`, `if i >= len(v) { return … }`), and integer arithmetic
 over those.  These need no `??`:
@@ -92,8 +90,7 @@ for j in 0..len(v) {
 }
 i = 1;
 mid = if i < len(v) { take(v[i]) } else { 0 };   // a guard that proves the bound
-n = len(v);
-end = take(v[n - 1]);                  // a local holding the length, v unchanged since
+end = take(v[-1]);                     // a constant counted from the end
 each = 0;
 for p in v {
   each += take(v[p#index]);            // the counter of a loop over the same vector
@@ -102,7 +99,8 @@ for p in v {
 
 Trust removes the `?` from the type, not the check: a trusted index that does overrun (`for j
 in 0..10` over a shorter vector) still answers null at run time.  Not trusted: any other local
-(`k = n - 1; v[k]`), a length local whose vector is written after it or that is assigned again,
+(`k = n - 1; v[k]`), a local holding a length (`n = len(v); v[n - 1]`: whether it still holds
+the length would depend on every function a later call reaches — write `v[-1]` instead),
 a bare length (`v[n]` is always past the end), and one vector's length or counter used on
 another.  Discharge an untrusted read with `!` where an invariant guarantees the element, `?`
 for the type's default, or `?? d` for a default you give:
@@ -483,31 +481,35 @@ q = p.points[0];   // q is a COPY of element 0
 q.x = 99;          // p.points[0].x is still 1 — no aliasing
 ```
 
-- **Copy, not alias.** A plain `struct` binding is a *view* (a later `p.points[0].x = 9`
-  is seen through it); a `value struct` binding is a snapshot.  This is the whole difference —
-  everything else (operators via `OpXxx` methods, `{v}` / `{v:spec}` formatting, `as`
-  conversions) works exactly as for a reference `struct`.
+- **Copy, not alias — as every bind.**  A bind holds the source's value at the bind for a
+  plain `struct` too (@C181: a later `p.points[0].x = 9` is not seen through it; `&` is the
+  link).  What a `value struct` changes is where it lives and how it is passed (the two
+  bullets below) — everything else (operators through `operator` definitions, `{v}` /
+  `{v:spec}` formatting, `as` conversions) works exactly as for a reference `struct`.
 - **Zero-cost inside records and vectors.**  Fields and elements are stored inline (no per-field
   or per-element allocation), and a read-only use (e.g. `for pt in p.points { s = s + pt.x }`)
   is left as a zero-cost view — a `vector<value struct>` allocates the same as the raw scalar
   layout, flat in the element count.  A standalone local may own its own store (negligible; a
   loop reuses the slot).
-- **Non-null.**  A value struct is inline bytes with no null sentinel: `value struct?` is a
-  compile error, and every value struct must be initialised (there is no null value struct).
+- **Nullable as `Point?`.**  A value struct is inline bytes with no null sentinel, so `Point`
+  is never null and must be initialised; `Point?` is a tagged slot that holds a point or null
+  (formal/types.md (N-Opt), layout.md (L-Null-Tag)).
 - **A parameter is a value too.**  A plain value-struct parameter, `self` included, holds the
   argument's value: a write to it stays in the callee, and `&Point` is how a function changes
   the caller's point.  A callee that only reads its parameter gets it with no copy.
 
 Use a `value struct` for small wrapper types that must be as cheap as the raw field they wrap
 (e.g. `DateTime { ms: integer }`, `Point`, `Color`) — where the copy semantics of a scalar are
-what you want.  Use a reference `struct` when you want shared/aliased mutation or nullability.
+what you want.  Use a reference `struct` when a plain parameter should share the caller's
+record, so the callee's field writes reach it.
 
 ### First-grade custom types — operators, formatting, `as` (@PLN99)
 
 A user `struct` (or `value struct`) can behave exactly like a built-in across three surfaces —
 this is what makes a wrapper type (`DateTime`, `Money`, `Colour`, a `Decimal`, a URL) ergonomic
 rather than a bag of functions.  Each is an `operator` method — written with the keyword
-`operator` where a function has `fn` — and callable by its name as well.  Mark the type and
+`operator` where a function has `fn` — and reached only through its form: `a.plus(b)` is
+refused, naming `a + b` (formal/operators.md (Op-Name)).  Mark the type and
 these methods `pub` to use them across a `use` boundary.  The full rules:
 [formal/operators.md](formal/operators.md).
 
@@ -548,7 +550,11 @@ these methods `pub` to use them across a `use` boundary.  The full rules:
   vocabulary (the Python `__format__` model; core learns no date/money tokens) — except `:j`,
   which is the data form below and never reaches it, and a field-shaping front (a fill,
   `<` `>` `^`, a width), which pads the result: `"{x:>12date}"` is `to_text(x, "date")` padded
-  to 12 ([formatting.md](formal/formatting.md) `(F-Spec)`).
+  to 12 ([formatting.md](formal/formatting.md) `(F-Spec)`).  A type that lays itself out to a
+  width — a table — takes a third parameter, `operator to_text(self: T, spec: text, width:
+  integer) -> text`: it receives the hole's width (`"{t:80}"`, or `"{t:cols}"` with `cols` an
+  integer variable), `0` when the hole names none, and the result is still padded to it.  A type
+  has one `operator to_text`; its shape decides what each hole hands it.
 
   ⚠ **Display text and data text are two different things** (@C177, `formal/formatting.md`
   `(F-Mode)`).  Text for a PERSON — `"{x}"`, `println(x)`, `x as text` — uses your

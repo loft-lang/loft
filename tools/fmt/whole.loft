@@ -23,6 +23,7 @@ fn slice(chars: vector<character>, a: integer, b: integer) -> text {
 
 fn scan_string(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i + 1;
+  #decreases n - j
   while j < n {
     c = chars[j] ?? '"';
     if c == '\\' { j += 2; }
@@ -39,6 +40,7 @@ fn scan_string(chars: vector<character>, i: integer, n: integer) -> integer {
 fn scan_slot(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i;
   depth = 1;
+  #decreases n - j
   while j < n {
     c = chars[j] ?? '}';
     if c == '{' { depth += 1; j += 1; }
@@ -54,6 +56,7 @@ fn scan_slot(chars: vector<character>, i: integer, n: integer) -> integer {
 
 fn scan_char(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i + 1;
+  #decreases n - j
   while j < n {
     c = chars[j] ?? '\'';
     if c == '\\' { j += 2; }
@@ -70,6 +73,7 @@ fn scan_char(chars: vector<character>, i: integer, n: integer) -> integer {
 // literal).  Mirrors src/lexer.rs `backtick_string`.
 fn scan_backtick(chars: vector<character>, i: integer, n: integer) -> integer {
   j = i + 1;
+  #decreases n - j
   while j < n {
     c = chars[j] ?? '`';
     if c == '\\' { j += 2; }
@@ -99,20 +103,22 @@ fn lex(src: text) -> vector<text> {
   n = len(chars);
   toks: vector<text> = [];
   i = 0;
+  #decreases n - i
   while i < n {
     c = chars[i] ?? ' ';
     start = i;
     if c == '\n' { i += 1; }
-    else if is_ws(c) { while i < n && is_ws(chars[i] ?? '\n') { i += 1; } }
+    else if is_ws(c) { #decreases n - i while i < n && is_ws(chars[i] ?? '\n') { i += 1; } }
     else if c == '/' && i + 1 < n && (chars[i + 1] ?? ' ') == '/' {
+      #decreases n - i
       while i < n && (chars[i] ?? '\n') != '\n' { i += 1; }
     } else if c == '"' { i = scan_string(chars, i, n); }
     else if c == '`' { i = scan_backtick(chars, i, n); }
     else if c == '\'' { i = scan_char(chars, i, n); }
-    else if is_word(c) { while i < n && is_word(chars[i] ?? ' ') { i += 1; } }
+    else if is_word(c) { #decreases n - i while i < n && is_word(chars[i] ?? ' ') { i += 1; } }
     // `#directive` (e.g. `#rust`, `#lexeme`, `#impure`) is ONE token — so a following
     // string can be recognised as the directive's payload (`#rust"…"` stays tight).
-    else if c == '#' { i += 1; while i < n && is_word(chars[i] ?? ' ') { i += 1; } }
+    else if c == '#' { i += 1; #decreases n - i while i < n && is_word(chars[i] ?? ' ') { i += 1; } }
     else if i + 2 < n && c == '.' && (chars[i + 1] ?? ' ') == '.' && (chars[i + 2] ?? ' ') == '=' { i += 3; }
     // `<=>`, the three-way comparison (`@FR-Op-Order`), is one token: split, it reads `<= >`.
     else if i + 2 < n && c == '<' && (chars[i + 1] ?? ' ') == '=' && (chars[i + 2] ?? ' ') == '>' { i += 3; }
@@ -139,6 +145,7 @@ fn parse_seq(toks: vector<text>, start: integer, expect: text) -> Seq {
   kids: vector<Node> = [];
   j = start;
   n = len(toks);
+  #decreases n - j
   while j < n {
     t = toks[j] ?? "";
     if is_close(t) {
@@ -317,6 +324,7 @@ fn has_rep_token(kids: vector<Node>, a: integer, b: integer) -> boolean {
 // ── render (Step 4 whole-file) ───────────────────────────────────────────────
 
 // Render kids[a..b] INLINE from column `col0`; nested groups dispatch by kind.
+#long "inherited"
 fn render_range(kids: vector<Node>, a: integer, b: integer, col0: integer, indent: integer) -> text {
   s = "";
   prev = "";
@@ -328,6 +336,7 @@ fn render_range(kids: vector<Node>, a: integer, b: integer, col0: integer, inden
   gdepth = 0;   // generic-nesting depth: inside `<…>`, `<`/`>`/`>>` render TIGHT
   saw_fn = false;   // this line began a `fn` — its body block always breaks (stdlib style)
   cbar = false; // inside a closure's `|params|`: the bars hug what they enclose
+  fn_gen = false;   // inside a function's own type variables: `fn first<T>(v: vector<T>)`
   k = a;
   while k < b {
     nd = kids[k] ?? Leaf { tok: "" };
@@ -337,7 +346,10 @@ fn render_range(kids: vector<Node>, a: integer, b: integer, col0: integer, inden
         if !is_ws_tok(tok) {
           if tok == "fn" { saw_fn = true; }
           // emit real tokens AND comments (whitespace is re-derived)
-          gen_open = tok == "<" && is_generic_head(prev);
+          // A function's name is lower case, so no generic head: its `<` is one because the
+          // name follows `fn` (`fn first<T>(…)`, which was written `fn first < T > (…)`).
+          fn_open = tok == "<" && prev2 == "fn" && gdepth == 0;
+          gen_open = fn_open || (tok == "<" && is_generic_head(prev));
           gen_close = (tok == ">" || tok == ">>") && gdepth > 0;
           // match-PEG repetition postfix: `( V )*` / `( V )+` must hug the `)` — a space
           // there breaks the pattern parse.  Whitespace around `*`/`+` is insignificant
@@ -361,10 +373,14 @@ fn render_range(kids: vector<Node>, a: integer, b: integer, col0: integer, inden
           if gen_open { gdepth += 1; }
           else if tok == ">>" && gdepth >= 2 { gdepth -= 2; }
           else if gen_close { gdepth -= 1; }
+          if fn_open { fn_gen = true; }
+          // the parameter list hugs the closing angle of the function's type variables
+          fn_close = gen_close && fn_gen && gdepth == 0;
+          if fn_close { fn_gen = false; }
           if bar_open { cbar = true; } else if bar_close { cbar = false; }
           // pending-tight for the NEXT token: after a generic `<` (so `<T` hugs), a repetition
           // postfix (`)*(sep)` hugs), or a unary op
-          pu = gen_open || rep_post || bar_open
+          pu = gen_open || rep_post || bar_open || fn_close
             || ((tok == "-" || tok == "+" || tok == "*" || tok == "&") && unary_ctx(prev))
             || (tok == "!" && !present);   // a prefix `!` hugs its operand: `!c`, `!(c)`
           prev2 = prev;
@@ -481,6 +497,7 @@ fn pack_scalars(open: text, kids: vector<Node>, close: text, indent: integer) ->
   line = spaces(indent + 2);
   line_has = false;
   start = 0;
+  #decreases n - start
   while start < n {
     comma = 0 - 1;
     k = start;
@@ -527,6 +544,7 @@ fn min_len(kids: vector<Node>) -> integer {
   total
 }
 
+#long "inherited"
 fn render_container(open: text, kids: vector<Node>, close: text, col: integer, indent: integer, force: boolean) -> text {
   n = len(kids);
   if !has_real(kids, 0, n) {
@@ -592,6 +610,7 @@ fn render_container(open: text, kids: vector<Node>, close: text, col: integer, i
   s = open;
   s += "\n";
   start = 0;
+  #decreases n - start
   while start < n {
     // find this element's comma (top-level)
     comma = 0 - 1;

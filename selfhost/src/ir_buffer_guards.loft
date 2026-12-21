@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 / @PLN239 P1 S5 + P4 S1/S3 — `src/opt/buffer_guards.rs` transcribed: simplify or remove
+// @I60 — the deps tracker: a guard whose answer the compiler knows; the guards are
+// `RUNTIME_LIFETIME.md` M3.
+// @PLN91 / @PLN239 P1 S5 + P4 S1/S3 — this pass simplifies or removes
 // `OpFreeRefIfDistinct` call-buffer guards whose answer is statically known (answer-is-buffer,
 // live-buffer summary, always-null caller hidden buffer, and minted-pair slots).
 
@@ -20,72 +22,8 @@ fn is_var(arg: ir::Node, slot: integer) -> boolean {
   (ir_pass_tree::var_of(arg) ?? -1) == slot
 }
 
-// port: src/use_analysis.rs fn writes_slot_here
-pub fn writes_slot_here(b: ir::Bundle, n: ir::Node, slot: integer, fresh: boolean) -> boolean {
-  match n {
-    NdSet { var: target, inner: val } => {
-      if target != slot {
-        return false;
-      }
-      if !fresh {
-        return true;
-      }
-      vu = scope_fn::unspan(val);
-      if vu is NdNull {
-        return false;
-      }
-      match vu {
-        NdCall { def_nr: d, args: a } => if len(a) == 0 && ir_pass_tree::def_name(b, d) == "OpNullRefSentinel" {
-          return false;
-        },
-        _ => {}
-      }
-      true
-    },
-    NdCallRef => true,
-    NdIter { var: ix } => ix == slot,
-    NdTupleGet { var: gx } => gx == slot,
-    NdTuplePut { var: px } => px == slot,
-    NdFnRef { var: fx } => fx == slot,
-    NdFnRefDnr { n: dx } => dx == slot,
-    NdCall { def_nr: d, args } => {
-      any_v = false;
-      for a in args {
-        if is_var(a, slot) {
-          any_v = true;
-        }
-      }
-      if !any_v || d < 0 || d >= len(b.data.definitions) {
-        return false;
-      }
-      def = b.data.definitions[d]!;
-      nm = def.name;
-      if nm.starts_with("Op") {
-        len(args) > 0 && is_var(args[0]!, slot)
-          && (nm.starts_with("OpInit")
-            || nm.starts_with("OpClear")
-            || nm.starts_with("OpAppend")
-            || nm.starts_with("OpCreate")
-            || nm.starts_with("OpPut")
-            || (!fresh && (nm.starts_with("OpDatabase") || nm.starts_with("OpFree"))))
-      } else {
-        for a in args {
-          k = a#index;
-          if is_var(a, slot) {
-            if k >= len(def.attributes) || (scope_fn::base(def.attributes[k]!.typedef[0] ?? ir::TyVoid) is TyRefVar) {
-              return true;
-            }
-          }
-        }
-        false
-      }
-    },
-    _ => false
-  }
-}
-
 pub fn writes_slot(b: ir::Bundle, code: ir::Node, slot: integer, fresh: boolean) -> boolean {
-  if writes_slot_here(b, code, slot, fresh) {
+  if binds::writes_slot_here(b, code, slot, fresh) {
     return true;
   }
   for ch in scope_fn::children(code) {
@@ -191,259 +129,8 @@ fn drop_never_free(b: ir::Bundle, n: ir::Node, guarded: integer, cnt: Count) -> 
 
 // ── `answers_live_buffer` (`@PLN239 P4 S1`) ──
 
-struct VarAssign {
-  v: integer,
-  vals: vector<ir::Node>
-}
-
-fn add_assign(list: &vector<VarAssign>, v: integer, val: ir::Node) {
-  for it in list {
-    if it.v == v {
-      list[it#index].vals += [val];
-      return;
-    }
-  }
-  list += [VarAssign { v: v, vals: [val] }];
-}
-
-fn assigns_of(list: vector<VarAssign>, v: integer) -> vector<ir::Node> {
-  for it in list {
-    if it.v == v {
-      return it.vals;
-    }
-  }
-  []
-}
-
-fn has_assign_key(list: vector<VarAssign>, v: integer) -> boolean {
-  for it in list {
-    if it.v == v {
-      return true;
-    }
-  }
-  false
-}
-
-fn hidden_retbuf_var(d: ir::Definition) -> integer {
-  at = binds::hidden_return_buffer_attr(d);
-  if at == null || at! < 0 || at! >= len(d.attributes) {
-    return -1;
-  }
-  v = scope_fn::var(d.variables, d.attributes[at!]!.name);
-  if v < 0 || v == scope_fn::NONE { -1 } else { v }
-}
-
-fn buffer_mint_if_absent(n: ir::Node, buf: integer, mint: integer) -> boolean {
-  match n {
-    NdIf { cond, t, f: other } => {
-      if !(scope_fn::unspan(t) is NdNull) {
-        return false;
-      }
-      mints = match scope_fn::unspan(other) {
-        NdCall { def_nr: mf, args: ma } => mf == mint && len(ma) > 0 && is_var(ma[0]!, buf),
-        _ => false
-      };
-      if !mints {
-        return false;
-      }
-      match scope_fn::unspan(cond) {
-        NdIf { cond: c2, t: t2, f: e2 } => {
-          c_ok = match scope_fn::unspan(c2) { NdCall { args: ca } => len(ca) == 1 && is_var(ca[0]!, buf), _ => false };
-          t_ok = match scope_fn::unspan(t2) { NdBoolean { b: bv } => !bv, _ => false };
-          e_ok = match scope_fn::unspan(e2) { NdCall { args: ea } => len(ea) == 1 && is_var(ea[0]!, buf), _ => false };
-          c_ok && t_ok && e_ok
-        },
-        _ => false
-      }
-    },
-    _ => false
-  }
-}
-
-struct LiveScan {
-  guarded_mints: integer,
-  mints: integer,
-  frees: integer,
-  written: boolean,
-  assigns: vector<VarAssign>,
-  exits: vector<ir::Node>,
-  rebinds: vector<ir::Node>
-}
-
-fn walk_live_scan(b: ir::Bundle, n: ir::Node, buf: integer, mint: integer, st: LiveScan) {
-  if buffer_mint_if_absent(n, buf, mint) {
-    st.guarded_mints += 1;
-  }
-  match n {
-    NdSet { var: v, inner: val } => {
-      add_assign(st.assigns, v, val);
-      if v == buf {
-        st.rebinds += [val];
-      }
-    },
-    NdReturn { inner: e } => {
-      st.exits += [e];
-    },
-    NdCall { def_nr: f, args: a } => {
-      if len(a) > 0 && is_var(a[0]!, buf) && ir_pass_tree::def_name(b, f).starts_with("OpFree") {
-        st.frees += 1;
-      } else if f == mint && len(a) > 0 && is_var(a[0]!, buf) {
-        st.mints += 1;
-      } else if writes_slot_here(b, n, buf, true) {
-        st.written = true;
-      }
-    },
-    _ => if writes_slot_here(b, n, buf, true) {
-      st.written = true;
-    }
-  }
-  for ch in scope_fn::children(n) {
-    walk_live_scan(b, ch, buf, mint, st);
-  }
-}
-
-fn count_frees_in(b: ir::Bundle, n: ir::Node, buf: integer) -> integer {
-  c = 0;
-  match n {
-    NdCall { def_nr: f, args: a } => if len(a) > 0 && is_var(a[0]!, buf) && ir_pass_tree::def_name(b, f).starts_with("OpFree") {
-      c += 1;
-    },
-    _ => {}
-  }
-  for ch in scope_fn::children(n) {
-    c += count_frees_in(b, ch, buf);
-  }
-  c
-}
-
-fn count_witnessed_frees(b: ir::Bundle, n: ir::Node, buf: integer, witness: integer) -> integer {
-  c = 0;
-  match n {
-    NdIf { cond, t } => match scope_fn::unspan(cond) {
-      NdCall { def_nr: f, args: a } => if ir_pass_tree::def_name(b, f) == "OpDistinctStore" && len(a) == 2 && is_var(a[0]!, buf) && is_var(a[1]!, witness) {
-        c += count_frees_in(b, t, buf);
-      },
-      _ => {}
-    },
-    _ => {}
-  }
-  for ch in scope_fn::children(n) {
-    c += count_witnessed_frees(b, ch, buf, witness);
-  }
-  c
-}
-
-fn witnessed_frees(b: ir::Bundle, code: ir::Node, buf: integer, assigns: vector<VarAssign>) -> integer {
-  witness = -1;
-  for it in assigns {
-    if len(it.vals) == 1 {
-      match scope_fn::unspan(it.vals[0]!) {
-        NdCall { def_nr: f, args: a } => if ir_pass_tree::def_name(b, f) == "OpRefAlias" && len(a) == 1 && is_var(a[0]!, buf) {
-          witness = it.v;
-        },
-        _ => {}
-      }
-    }
-  }
-  if witness < 0 {
-    return 0;
-  }
-  count_witnessed_frees(b, code, buf, witness)
-}
-
-fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean {
-  match scope_fn::unspan(v) {
-    NdVar { n: x } => {
-      if x == buf {
-        return true;
-      }
-      if scope_fn::has(seen, x) || !has_assign_key(assigns, x) {
-        return false;
-      }
-      next_seen = seen + [x];
-      for val in assigns_of(assigns, x) {
-        if !exit_answers(b, buf, assigns, next_seen, active, val) {
-          return false;
-        }
-      }
-      true
-    },
-    NdReturn { inner: e } => exit_answers(b, buf, assigns, seen, active, e),
-    NdBlock { block } => {
-      ops = block[0]!.operators;
-      len(ops) > 0 && exit_answers(b, buf, assigns, seen, active, ops[len(ops) - 1]!)
-    },
-    NdInsert { items } => len(items) > 0 && exit_answers(b, buf, assigns, seen, active, items[len(items) - 1]!),
-    NdIf { t, f: other } => exit_answers(b, buf, assigns, seen, active, t) && exit_answers(b, buf, assigns, seen, active, other),
-    NdCall { def_nr: f, args } => {
-      nm = ir_pass_tree::def_name(b, f);
-      if nm == "OpGetField" {
-        len(args) >= 2 && (ir_pass_tree::int_of(args[1]!) ?? -1) == 0 && exit_answers(b, buf, assigns, seen, active, args[0]!)
-      } else if nm.starts_with("n_") {
-        if len(args) == 0 || !is_var(args[len(args) - 1]!, buf) {
-          return false;
-        }
-        for i in 0..len(args) - 1 {
-          if reads_var(args[i]!, buf) {
-            return false;
-          }
-        }
-        answers_live_buffer(b, f, active)
-      } else {
-        false
-      }
-    },
-    _ => false
-  }
-}
-
-pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>) -> boolean {
-  if scope_fn::has(active, d) || d < 0 || d >= len(b.data.definitions) {
-    return false;
-  }
-  def = b.data.definitions[d]!;
-  if !ir_pass_tree::has_body(def) {
-    return false;
-  }
-  buf = hidden_retbuf_var(def);
-  if buf < 0 {
-    return false;
-  }
-  code = def.code[0]!;
-  mint = lower::find(b, "OpDatabase") ?? -1;
-  st = LiveScan { guarded_mints: 0, mints: 0, frees: 0, written: false, assigns: [], exits: [], rebinds: [] };
-  walk_live_scan(b, code, buf, mint, st);
-  if st.written || st.frees != witnessed_frees(b, code, buf, st.assigns) || st.mints != st.guarded_mints {
-    return false;
-  }
-  match scope_fn::unspan(code) {
-    NdBlock { block } => {
-      ops = block[0]!.operators;
-      if len(ops) > 0 {
-        last = ops[len(ops) - 1]!;
-        if !(scope_fn::unspan(last) is NdReturn) {
-          st.exits += [last];
-        }
-      }
-    },
-    _ => return false
-  }
-  if len(st.exits) == 0 {
-    return false;
-  }
-  next_active = active + [d];
-  for rb in st.rebinds {
-    if !exit_answers(b, buf, st.assigns, [], next_active, rb) {
-      return false;
-    }
-  }
-  for ex in st.exits {
-    if !exit_answers(b, buf, st.assigns, [], next_active, ex) {
-      return false;
-    }
-  }
-  true
-}
+// The reuse summary (`answers_live_buffer`) is `binds::answers_live_buffer`, shared with the
+// S1 rebind (`binds::answers_its_buffer`).
 
 // ── `drop_live_buffer` (`@PLN239 P4 S1 + S3`) ──
 
@@ -613,7 +300,7 @@ fn state_at(b: ir::Bundle, ops: vector<ir::Node>, idx: integer, has_loop: boolea
 }
 
 fn count_slot_writes(b: ir::Bundle, n: ir::Node, v: integer) -> integer {
-  c = if writes_slot_here(b, n, v, false) { 1 } else { 0 };
+  c = if binds::writes_slot_here(b, n, v, false) { 1 } else { 0 };
   for ch in scope_fn::children(n) {
     c += count_slot_writes(b, ch, v);
   }
@@ -756,7 +443,7 @@ fn decide_live_list(b: ir::Bundle, ops: vector<ir::Node>, has_loop: boolean, loo
           }
           if matched_callee >= 0 {
             st = state_at(b, ops, matched_at, has_loop, loop_writes, fs, matched_b, wide);
-            if st == 1 && !env_set("LOFT_NO_LIVE_BUFFER_GUARDS") && answers_live_buffer(b, matched_callee, []) {
+            if st == 1 && !env_set("LOFT_NO_LIVE_BUFFER_GUARDS") && binds::answers_live_buffer(b, matched_callee, []) {
               gone += [gi];
               cnt.n += 1;
             }
@@ -788,12 +475,15 @@ fn collect_call_buffers(n: ir::Node, out: &vector<integer>) {
 }
 
 fn pop_frame(fs: FrameStack, f_mark: integer, n_mark: integer, lw_mark: integer) {
+  #decreases len(fs.frames) - f_mark
   while len(fs.frames) > f_mark {
     fs.frames.remove(len(fs.frames) - 1);
   }
+  #decreases len(fs.nodes) - n_mark
   while len(fs.nodes) > n_mark {
     fs.nodes.remove(len(fs.nodes) - 1);
   }
+  #decreases len(fs.lws) - lw_mark
   while len(fs.lws) > lw_mark {
     fs.lws.remove(len(fs.lws) - 1);
   }
@@ -913,6 +603,9 @@ struct NullCheck {
   other: boolean
 }
 
+// The mentions of `buf`, read as a whitelist: its null inits, the buffer argument of one named
+// call and its frees.  Anything else — a call through a function value, whose buffer the C writer
+// parks (`@FR-R-FnRefBuffer`), among them — marks it `other` and keeps the guard.
 fn walk_always_null(b: ir::Bundle, n: ir::Node, buf: integer, st: NullCheck) {
   if st.other {
     return;
@@ -975,6 +668,8 @@ fn always_null(b: ir::Bundle, code: ir::Node, buf: integer) -> boolean {
   !st.other && st.calls == 1 && st.vars == st.allowed
 }
 
+// Does a vector buffer's null init MINT its store?  It does unless the lazy pass marked it
+// (`@FR-O-LazyBuffer`): only a buffer whose null init writes null is null where it is set so.
 fn vector_null_mints(f: ir::Function, v: integer) -> boolean {
   if v < 0 || v >= len(f.variables) {
     return false;
@@ -1069,6 +764,8 @@ fn apply_decisions(n: ir::Node, decided: vector<GuardDecision>, guarded: integer
   rebuilt
 }
 
+// A caller's hidden buffer null at every guard `@FR-O-Buffer` places: the guard freeing it
+// frees null, which is nothing (`@FR-H-FreeNull`), and the other is the plain free of the answer.
 fn is_null_buffer_cand(b: ir::Bundle, f: ir::Function, code: ir::Node, buf: integer) -> boolean {
   if buf < 0 || buf >= len(f.variables) {
     return false;

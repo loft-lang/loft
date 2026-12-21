@@ -87,6 +87,7 @@ fn test_c3_incremental_equals_golden() {
                          CRYSTAL_CHUNK_SHIFT, 2, CRYSTAL_HALO_K, empty, 0);
   n = 40 * 40;
   i = 0;
+  #decreases n - i
   while i < n {
     for _b in 0..50 {
       if i < n {

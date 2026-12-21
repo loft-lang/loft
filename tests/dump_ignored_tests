@@ -57,8 +57,9 @@ fn main() {
   for p in "tests/*.rs".glob() {
     scan(p, out);
     // A test binary split into parts keeps them in the directory named after it.
-    for q in "{p[0..len(p) - 3]}/*.rs".glob() { scan(q, out); }
+    for q in "{p[0..size(p) - 3]}/*.rs".glob() { scan(q, out); }
   }
+  #ends "src has no more .rs files"
   for p in "src".walk(".rs") { scan(p, out); }
   // The header as the original holds it, one literal (finding 014: `` \` `` is a backtick).
   header = `

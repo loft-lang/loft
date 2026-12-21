@@ -11,7 +11,7 @@
 #      and stale numbers before they mislead a reader.
 #
 #   2. DUAL-ANCHORED — every catalogue entry appears in BOTH implementation
-#      source (>=1 code anchor: src/ default/ tools/) and documentation
+#      source (>=1 code anchor: src/ default/ tools/, the port) and documentation
 #      (>=1 doc anchor: doc/, incl. its generated mirror page).  A code anchor
 #      says *where it lives*; a doc anchor says *what it is* — the @P### split.
 #
@@ -27,7 +27,8 @@ set -u
 cd "$(dirname "$0")/.."
 
 SNAP="index/features.json"
-CODE_ROOTS="src default tools"
+# The loft-in-loft port is implementation source too (@PLN246 P1): a tag there anchors.
+CODE_ROOTS="src default tools selfhost/src $(ls -d lib/loft_*/src 2>/dev/null | tr '\n' ' ')"
 DOC_ROOTS="doc"
 
 # Valid catalogue tokens ("F17", "I62", …) from the committed snapshot.

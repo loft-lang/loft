@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_OPERATORS.md: `(a ?? d) += e` is refused.  HOLDS.
+fn main() { a: integer? = null; d = 1; (a ?? d) += 2; println("{d}"); }
+// EXPECT: error: the left side of this assignment is a `??` coalesce

@@ -60,12 +60,12 @@ impl Parser {
         if resolved != u32::MAX && fn_name.starts_with("Op") && !data.backs_operator(resolved) {
             return d_nr;
         }
-        // `formal/interfaces.md` `(G-Sat)` judges a bound against the SIGNATURE
+        // `@FR-G-Sat` judges a bound against the SIGNATURE
         // `[Self ↦ C](p̄ -> R)` — the parameter list included — and `find_fn` takes a name and
         // a receiver and no arity.  `-` desugars to `OpMin` at BOTH arities, so an interface
         // declaring `op - (self: Self, other: Self)` resolved to the UNARY `OpMinSingleInt`
         // and the monomorph dropped the second operand: `diff(10, 3)` answered `-10`, on both
-        // backends with no diagnostic (loft#1299).
+        // backends with no diagnostic.
         //
         // The stub's VISIBLE parameter count is the comparand — a stub carries hidden ones (a
         // return buffer), so its raw count is 3 where the operator takes 2.  Measured: the `+`
@@ -81,7 +81,7 @@ impl Parser {
             let want = def.attributes().iter().filter(|a| !a.hidden).count();
             // VISIBLE on both sides: a user operator returning a struct carries a hidden
             // return buffer, so its raw count matched the other arity's visible one and the
-            // unary `OpMin(self: V) -> V` (raw 2) was kept for a binary `a - b` (loft#1794).
+            // unary `OpMin(self: V) -> V` (raw 2) was kept for a binary `a - b`.
             if Self::visible_arity(data, resolved) != want {
                 if let Some(by_signature) =
                     data.possible_with_signature(fn_name, want, &concrete_arg)
@@ -113,7 +113,7 @@ impl Parser {
                     })
                     .collect();
                 // A template member fits any list at its variables, and nothing here can
-                // instantiate it: the concrete member of the set is the one to bind (loft#1826).
+                // instantiate it: the concrete member of the set is the one to bind.
                 // Also consult `overload_with_params` when an overload set holds a narrower
                 // exact match (`u8` beside `integer`, `@FR-G-Mono`).
                 if data.def(resolved).def_type == DefType::Generic
@@ -127,7 +127,7 @@ impl Parser {
                             // `(G-Sat-Eq)`: an `OpEq` that does not take `(Self, Self)` is not the
                             // type's own `==`, and `satisfaction_failures` admitted the type for
                             // its CONTENT comparison — which the caller lowers for a stub left as
-                            // it is, as the concrete `a == b` does (loft#1818).
+                            // it is, as the concrete `a == b` does.
                             return d_nr;
                         } else if has_iface_default {
                             // `@FR-G-Default` — `resolved` was an unrelated free function (`n_<name>`)
@@ -194,7 +194,7 @@ impl Parser {
         }
     }
 
-    /// loft#845 — make a monomorph's collection FORMAT agree with the value it formats.
+    /// `@FR-G-Mono` — make a monomorph's collection FORMAT agree with the value it formats.
     ///
     /// `"{v}"` on a collection dumps through the schema, so the emitted call carries a
     /// storage-row id rather than an element type. In a template that id is the row the
@@ -216,21 +216,20 @@ impl Parser {
     /// Both op spellings appear because they are one op with two delivery targets
     /// (`__work_N` on the stack vs a heap text); `append_data` chooses between them by the
     /// accumulator's storage, long before any of this.
-    /// loft#1032 — re-decide every `OpCoroutineNext` in a monomorph from the
+    /// `@FR-G-Mono` — re-decide every `OpCoroutineNext` in a monomorph from the
     /// generator variable's now-concrete `iterator<τ>`.
     ///
     /// The operands pair a SIZE with a CHANNEL, and both are a function of the
     /// yielded type, so a template that lowered `for y in inner(v)` while `T` was
     /// still the type variable baked the DbRef channel and 12 bytes.  Substitution
     /// then retyped the loop variable to the concrete `T` and left that pairing
-    /// behind — the same shape as loft#1016 (`x?`'s default), loft#1020
-    /// (`x == null`) and loft#1028 (a `null` literal): an operation whose choice
+    /// behind — the same shape as `x?`'s default, `x == null` and a `null`
+    /// literal: an operation whose choice
     /// depends on `τ` decided before `τ` was known.  At `T = integer` the loop read
     /// a 12-byte DbRef out of an 8-byte slot and indexed the store off its end
     /// ("Store access out of bounds … the reference is corrupt"); at `T = text` or a
     /// struct the DbRef channel is the right answer anyway, which is why the
-    /// existing generic corpus never saw it — the scalar axis `formal/interfaces.md`
-    /// records as this doc's missing one.
+    /// existing generic corpus never saw it.
     ///
     /// Reads the generator VARIABLE's type rather than pattern-matching the baked
     /// constant, so a genuinely non-parametric nested iterator in a generic body
@@ -276,7 +275,7 @@ impl Parser {
         self.data.definitions[d_nr as usize].code = code;
     }
 
-    /// loft#1070 — re-point every TYPE ROW this monomorph inherited from the template.
+    /// `@FR-G-Mono` — re-point every TYPE ROW this monomorph inherited from the template.
     ///
     /// A schema id is a `const u16` ARGUMENT (`OpDatabase(v, db_tp)`,
     /// `OpCopyRecord(src, dst, tp)`, …), not a type — so type substitution, which rewrites
@@ -304,9 +303,8 @@ impl Parser {
     /// too — the element row an append or a removal carries is `integer`'s or `text`'s — and
     /// skipping those bindings left `OpAppendVector` and `OpRemoveVector` naming
     /// `__typevar_T`, whose width is zero: a divide by zero at `integer` and a slide of the
-    /// wrong width at `text` (loft#1536).  And a type BUILT over the variable (`vector<T>`)
+    /// wrong width at `text`.  And a type BUILT over the variable (`vector<T>`)
     /// was registered with a row of its own at template parse, which is just as stale.
-    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn retarget_parametric_type_rows(
         &mut self,
         d_nr: u32,
@@ -369,7 +367,7 @@ impl Parser {
         }
         // @PLN165 D5 — the rows of the open instances this monomorph closes: none may survive
         // the rewrite below, or the instance would build a fieldless record where its twin
-        // builds `Box<integer>` — loft#1536's class, made loud here.
+        // builds `Box<integer>` — a stale row, made loud here.
         let open_rows: Vec<i32> = bindings
             .iter()
             .filter(|(h, _)| self.data.is_open_instance(*h))
@@ -379,25 +377,8 @@ impl Parser {
         if rows.is_empty() && open_rows.is_empty() {
             return;
         }
-        // Which ARGUMENT of each op is a type row, read off the op's declaration rather
-        // than hard-coded — the same source `dispatch_call` fills them from.
-        let mut row_arg: std::collections::HashMap<u32, Vec<usize>> =
-            std::collections::HashMap::new();
-        for (i, def) in self.data.definitions.iter().enumerate() {
-            if !def.name.starts_with("Op") {
-                continue;
-            }
-            let at: Vec<usize> = def
-                .attributes()
-                .iter()
-                .enumerate()
-                .filter(|(_, a)| a.name == "tp" || a.name.ends_with("_tp"))
-                .map(|(k, _)| k)
-                .collect();
-            if !at.is_empty() {
-                row_arg.insert(i as u32, at);
-            }
-        }
+        // Which ARGUMENT of each op is a type row.
+        let row_arg = self.data.type_row_args();
         // `OpCopyRecord` carries two flag bits beside the row in its `tp`
         // ([`crate::keys::COPY_TP_MASK`]): the row is looked up with them masked off and
         // written back with them kept, or a flagged copy of a type built over the variable
@@ -448,7 +429,7 @@ impl Parser {
         self.data.definitions[d_nr as usize].code = code;
     }
 
-    /// loft#1365 — drop the tuple-member copy this instantiation must not carry.
+    /// Drop the tuple-member copy this instantiation must not carry.
     ///
     /// `tuples.md (T-Cons)` copies a HEAP member into a tuple literal and leaves a scalar one
     /// alone, and a record, a vector and a keyed collection are each copied by a DIFFERENT
@@ -471,7 +452,7 @@ impl Parser {
     /// Declining the copy in the template left a struct-bound `T` ALIASING the local where
     /// `(T-Cons)` and `binding.md (B-Copy)` both say copy (D-tup-9).  Emitting it
     /// unconditionally allocated a record with the type variable's own row — the layout
-    /// escape the record-row guard refuses (loft#1070) — for a scalar binding and for a
+    /// escape the record-row guard refuses — for a scalar binding and for a
     /// collection one alike, an ICE on both backends.
     ///
     /// Unwrapping the VALUE is only half of undoing the guess: the template also gave the
@@ -1186,8 +1167,8 @@ impl Parser {
     pub(super) fn substitute_type(tp: Type, tv_nr: u32, concrete: &Type) -> Type {
         // Every former descends through the keystone (`Type::substitute`), so `[T ↦ C]`
         // reaches a type variable wherever it sits.  The four arms that one home replaced
-        // were added one defect at a time (Plan-17 for the tuple, #493 for the optional,
-        // loft#1032 for the iterator), each the same omission a former further out.
+        // were added one defect at a time (the tuple, the optional, the iterator), each the
+        // same omission a former further out.
         tp.substitute(tv_nr, concrete)
     }
 
@@ -1276,6 +1257,30 @@ impl Parser {
                         vec![read, Value::Int(data.ordering_discriminant("Less"))],
                     );
                 }
+                // `@FR-Op-EnumNum`, `@FR-Op-Bound`, `@C204` — at a plain enum, `Ordered`'s `<` and
+                // `compare` are the order of its declaration: the variant numbers compared, as a
+                // `<` written on the enum itself is (`OpLtInt` over `OpConvIntFromEnum`).
+                if new_args.len() == 2
+                    && names_tv(d)
+                    && matches!(concrete.base(), Type::Enum(_, false, _))
+                    && crate::keys::enum_declared_order_enabled()
+                {
+                    let lt = Data::is_bound_stub_for(data.def(d).name(), "OpLt", 2);
+                    let cmp =
+                        Data::is_bound_stub_for(data.def(d).name(), &Data::op_key("compare"), 2);
+                    let int_cmp = data.find_op_method(u16::MAX, "compare", &crate::data::I32);
+                    let to_int = data.def_nr("OpConvIntFromEnum");
+                    if (lt || (cmp && int_cmp != u32::MAX)) && to_int != u32::MAX {
+                        let ords = new_args
+                            .into_iter()
+                            .map(|a| Value::Call(to_int, vec![a]))
+                            .collect();
+                        return Value::Call(
+                            if lt { data.def_nr("OpLtInt") } else { int_cmp },
+                            ords,
+                        );
+                    }
+                }
                 // Re-resolve call target if it references the type variable.
                 let new_d = Self::re_resolve_call(d, tv_nr, concrete, data);
                 // `(G-Sat-Eq)`, @C91 — a bound `==` over a type with no `OpEq` of its own is its
@@ -1332,7 +1337,7 @@ impl Parser {
                 // shape most tests use) gives the correct answer by coincidence,
                 // and anything wider reads garbage from element 1 onward, while
                 // `len()` and the same vector passed to a NON-generic helper stay
-                // correct (loft#791).
+                // correct.
                 // @PLN165 C2 — with several variables the stride names WHICH variable's element
                 // it reads (`type_var_stride`), so this pass rewrites only its own; a legacy `0`
                 // (a cached one-variable template) is still that one variable's.
@@ -1387,7 +1392,7 @@ impl Parser {
                 // enum), the substituted Var is now that primitive
                 // type but the IR still has `OpConvBoolFromRef`,
                 // which crashes interp (treats `i64` as a `DbRef` —
-                // SIGSEGV) and breaks native (rustc E0610 `i64.rec`).
+                // SIGSEGV) and breaks native.
                 // Swap the conversion op to the matching primitive
                 // peer when the substituted concrete type tells us
                 // what shape the value actually is.
@@ -1407,10 +1412,8 @@ impl Parser {
                     // EXHAUSTIVE, and the arms answer what `coalesce_not_null` answers
                     // for the same type — this map is a MIRROR of that decision, and the
                     // two spellings it was missing (`boolean`, `character`) are the two
-                    // the `??` null check was missing for the same reason.  Measured
-                    // 2026-08-22: this fixup fires ZERO times across all 826
-                    // `tests/scripts` programs, the 33 `tests/docs` ones and every generic
-                    // probe, because a `for` over a vector now terminates on the LENGTH
+                    // the `??` null check was missing for the same reason.  This fixup
+                    // fires on no program, because a `for` over a vector now terminates on the LENGTH
                     // rather than on a null element, so the `OpConvBoolFromRef` the P239
                     // comment below describes is no longer emitted.  It is completed
                     // rather than deleted because completing can only repair more paths
@@ -1647,8 +1650,7 @@ impl Parser {
             // bound-supplied operator stubs (`t_1T_OpAdd(x, x)` etc.).
             // Without this recursion the call stayed pointing at the
             // generic stub instead of the concrete `t_<len>integer_OpAdd`,
-            // producing rustc E0308 (`expected DbRef, found i64`) at
-            // codegen time and silent garbage / SIGSEGV under interp.
+            // producing a native compile error and silent garbage / SIGSEGV under interp.
             Value::Tuple(elems) => Value::Tuple(
                 elems
                     .into_iter()
@@ -1706,7 +1708,7 @@ impl Parser {
     /// loft#1016 — replace every deferred `x?` default with the one the CONCRETE
     /// type has.
     ///
-    /// `x?` is `x ?? construct_default(T)` (types.md `(N-Default)`), and
+    /// `x?` is `x ?? construct_default(T)` (`@FR-N-Default`), and
     /// `construct_default` is a function of `T`.  In a template `T` is a type
     /// VARIABLE, so the answer does not exist yet; [`Parser::build_default`] stamps
     /// those sites [`TV_DEFAULT_BLOCK`](Parser::TV_DEFAULT_BLOCK) and this pass answers
@@ -1765,7 +1767,7 @@ impl Parser {
     /// Only where EVERY result is such a read or absent ([`Self::every_result_is_a_tuple_read`]):
     /// a result that also mints on some path (a tuple parameter, a local, a literal) would
     /// be a borrow on one path and an owned record on another, which a call read without a
-    /// binding does not free (`@FR-O-Complete`'s join, the residual QUALITY-history.md B7t records).
+    /// binding does not free (`@FR-O-Complete`'s join).
     /// There every read stays unboxed, every path mints, and the caller owns the result.
     pub(super) fn keep_returned_tuple_reads(v: &mut Value, tail: bool, ret: &Type) -> bool {
         match v {
@@ -1892,7 +1894,7 @@ impl Parser {
             // w`), because `T` compiled as a record there.  At a tuple the local is its
             // unboxed stack tuple and the copy's work-ref substituted to that tuple: the
             // record ops ran on a tuple (the interpreter indexed a store table with its
-            // bits; `--native` did not compile, E0308).  The instance hands the tuple up
+            // bits; `--native` did not compile).  The instance hands the tuple up
             // as its twin does, and the tuple return boxes it (`synthetic_tuple_return`).
             Value::Block(bl)
                 if bl.name == "materialized_view_return"
@@ -1924,7 +1926,7 @@ impl Parser {
                 let ops = self.emit_tuple_set_ops(&elm, base_pos, &elems, src);
                 v_block(ops, Type::Void, "tuple_elem_set")
             }
-            // loft#1020 — the deferred `== null` / `!= null`.  `bl.result` came through
+            // `@FR-G-Mono` — the deferred `== null` / `!= null`.  `bl.result` came through
             // type substitution, so it is the CONCRETE operand type by now, and
             // `null_test` is the same dispatch the parse site uses.  `None` is the
             // ordinary path (an integer, a text): compare against the typed null, which
@@ -1960,7 +1962,7 @@ impl Parser {
                 let tp = bl.result.clone();
                 self.coalesce_not_null(&subject, &tp)
             }
-            // loft#1028 — the deferred `null`.  `bl.result` came through type
+            // `@FR-G-Mono` — the deferred `null`.  `bl.result` came through type
             // substitution, so it names the CONCRETE type by now, and `null` is the same
             // dispatch the parse site uses — the ONE place that answers "what is `τ`'s
             // null?".  A nested generic (`concrete` still a type variable) re-stamps
@@ -2127,6 +2129,28 @@ impl Parser {
                     None => Value::Block(bl),
                 }
             }
+            // `@FR-B-View` — a tuple local whose value this walk turned into an UNBOX (a boxed
+            // callback's call, a type variable's tuple read) holds reads of the record the
+            // unbox's work-ref keeps, as every holder the parser types does
+            // (`unboxed_member_types`: a destructure's stash, an `&` tuple's read).  The
+            // template typed it for the value it parsed — a stack tuple that owned its
+            // members — and left so, the destructure `(a, b) = f(x)` released the member,
+            // the stash released it again, and the work-ref released the record they live
+            // in (`@FR-H-FreeTwice`).
+            Value::Set(lhs, rhs) => {
+                let unbox =
+                    |v: &Value| matches!(v.unspan(), Value::Block(b) if b.name == "tuple_unbox");
+                let was_unbox = unbox(&rhs);
+                let rhs = self.rewrite_generic_type_defaults(*rhs);
+                if !was_unbox
+                    && unbox(&rhs)
+                    && let Type::Tuple(elems) = self.vars.tp(lhs).base().clone()
+                {
+                    let held = Self::unboxed_member_types(&rhs, &elems);
+                    self.vars.set_type(lhs, Type::Tuple(held));
+                }
+                Value::Set(lhs, Box::new(rhs))
+            }
             // loft#1175 — the hidden `&text` work buffers a fn-ref call needs, which the
             // TEMPLATE could not count.  `Data::fnref_text_buffers` reads the count off the
             // fn-type's RETURN, and inside a template that return is the type variable, so
@@ -2172,8 +2196,8 @@ impl Parser {
             // monomorph as the placeholder, and the arms it used to list covered ten of
             // the seventeen child-bearing variants.  A `Tuple` was among the missing
             // seven, so `t = (a?, 1)` answered the placeholder's bytes as data — silently
-            // at `T = integer`, as a SIGSEGV in `OpFreeText` at `T = text`, and as an
-            // E0308 that would not compile on `--native`.
+            // at `T = integer`, as a SIGSEGV in `OpFreeText` at `T = text`, and as code
+            // that would not compile on `--native`.
             //
             // Mutating in place also keeps every non-child field (a block's `scope`,
             // `var_size`, `result`) by construction, where rebuilding the node restated
@@ -2197,7 +2221,7 @@ impl Parser {
     pub(crate) fn work_ref_takes_preamble(&self, r: u16) -> bool {
         !self.vars.is_argument(r)
             && !self.vars.is_inline_ref(r)
-            // @PLAN51 Cluster IV: also null-init caller-side hidden-buffer work-refs even when
+            // Also null-init caller-side hidden-buffer work-refs even when
             // their typedef carries a non-empty dep list (e.g. Reference(td, [arg_idx]) for
             // if-tail / recursion / explicit-return-in-if shapes).  Without it, the slot
             // allocator skips them ("no first_def") and codegen panics at codegen.rs:2529.
@@ -2656,8 +2680,8 @@ impl Parser {
     /// `build_default` takes the already-peeled non-null base, and `concrete` is `T` as the
     /// monomorph bound it — nullable when the call site's `T` was (`sum(v: vector<integer?>)`
     /// binds `T = integer?`).  `x?` at `x: T?` discharges to the default of that base
-    /// (`(N-Default)` over `T? = integer?` by `@FR-N-Idem`): `0`, not a record built for
-    /// `integer?` (loft#1771).
+    /// (`@FR-N-Default` over `T? = integer?` by `@FR-N-Idem`): `0`, not a record built for
+    /// `integer?`.
     pub(super) fn monomorph_default(&mut self, concrete: &Type) -> Option<(Value, Type)> {
         let (base, _) = concrete.peel_optional();
         let base = base.clone();

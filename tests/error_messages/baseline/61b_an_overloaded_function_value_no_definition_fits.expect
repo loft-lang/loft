@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: `bump` has 2 definitions — bump(integer) -> integer, bump(text) -> text — and none of its definitions is the `fn(float) -> float` expected here.  A function value names one: wrap the call you mean, `fn(x: …) -> … { bump(x) }`

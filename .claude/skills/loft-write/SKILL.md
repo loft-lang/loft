@@ -19,8 +19,9 @@ compile in a way that sends you looking in the wrong place.
 
 1. **A whole-value bind COPIES** — `w = r.v; w[0] = 99` leaves `r.v` unchanged.  Bind
    `w = &r.v` to write through (§ Copy or view).
-2. **A struct-element bind is a VIEW** — `t = v[j]` names slot j, so swapping struct elements
-   via a temp duplicates one record.  Swap field by field, or build a new vector.
+2. **A loop variable WRITES THROUGH** — `for e in v { e.hp -= 1; }` changes the elements, where
+   `e = v[i]; e.hp -= 1` changes a copy: a loop variable, a capture and a parameter are not
+   binds (§ Copy or view).
 3. **`len(t)` counts characters, `t[a..b]` counts bytes** — cut by a character count with
    `t.char_slice(a, b)` (§ Text pitfalls).
 4. **`v[-1]` is the last element; only `i >= len(v)` answers null** — a `-1` sentinel reads a
@@ -203,6 +204,16 @@ A local reference is bound with `a = &b` (or `a: &T = b`); the operand must be a
 variable / struct field / vector element / `-> &T` call). Full model: [LOFT_DECLARATIONS.md § References](../../../doc/claude/LOFT_DECLARATIONS.md).
 
 A function body ending in an expression (no `;`) returns that value. Functions without `->` return `void`.
+
+A call whose result nothing reads is the **`dropped-result` warning** (it gates under
+`LOFT_DENY_WARNINGS=1`): read the result — `assert(f.write(s).ok(), …)`, `if !delete(p).ok() { … }`
+— or drop it on purpose with `_ = f(…)`, which releases the value at the end of the statement
+exactly as the bare call did.  A void call never warns, and `_ =` of one is an error.  A routine
+over 100 lines needs `#long "<why it is one routine>"` above it (`long-routine`).  A loop with
+no end of its own — `while`, `for i in 0..`, a `for` over your own generator or `operator next`
+type — needs one of `#ends "<what ends it>"`, `#bound <most rounds>` or `#endless "<why>"` on the
+line above it (`loop-without-end`); `#bound` is checked, and a development run halts on the
+round past it.  Prefer a `for` over a closed range or a collection, which needs nothing.
 A function declared `-> &T` (or `-> const &T`) returns a **place** inside one parameter (`fn first(s: State) -> &Enemy { s.enemies[0] }`): `first(s).hp -= 10`, `hurt(first(s), 10)`, and `e = &first(s)` reach the element directly, and every exit of the body must root in that same single parameter.
 
 ### `self` — one name, both call spellings
@@ -285,7 +296,7 @@ reads the BASE, and the base must be an `Item` and present (discharge an `Item?`
 or `..(b ?? …)`).  A variant updates the same way when the base's type IS that variant (`..b`
 with `b: Bin`, or `..(n as Bin)` inside `if n is Bin`); a variant literal over a base typed as the
 enum is refused.  Naming the ENUM copies whichever variant the base holds: `saved = Ty { ..st.e }`
-is the copy to take before a call that may change `st.e` (a plain `saved = st.e` is a view).
+keeps every field of the base as it was (a plain `saved = st.e` copies too, @C181).
 
 Field names may overlap across structs — lookups are type-scoped.  Named struct, generic-struct,
 variant, and `..base` literals also accept bare-identifier field-init shorthand: `Item { name,
@@ -713,12 +724,15 @@ width (`f += (n as i32)`).
 | Error message | Fix |
 |--------------|-----|
 | `Variable <x> is never read` | A **warning** (program still runs, exit 0) — use the variable, or name an unused loop var `_` |
-| `The value parameter 'p' receives is never read` / `Dead assignment — … a parameter's assignment stays in this function` | A plain parameter is the callee's own local: the assignment reaches no caller.  Write `p: &T` if the caller is meant to see it, else a local (DIAGNOSTICS.md `never-read` / `dead-assignment`) |
+| `Dead assignment — … a parameter's assignment stays in this function` | A compound write (`p += …`) to a plain scalar parameter is the callee's own: it reaches no caller.  Write `p: &T` if the caller is meant to see it, else delete the write (DIAGNOSTICS.md `dead-assignment`) |
 | `a value of type integer cannot be indexed` | You indexed a scalar (`x = 5; x[0]`) — index a vector/collection, not a single value |
 | `Indexing a non vector — keyed collections … no generic-constructor expression` | `hash<Row[id]>()` — declare `h: hash<Row[id]> = [Row { id: 1 }];` instead |
 | ``the left side of `=` is not a place: it is a value of type null`` | A local named `null` (a literal keyword) — rename it |
 | `Undefined type string — did you mean 'text'?` | Use `text`, not `string` |
 | `Undefined type long — did you mean 'integer'?` | `integer` is already 64-bit; a plain literal (`86400000`) needs no suffix |
+| `the result of \`f\` is dropped: nothing reads it` (`dropped-result`) | Read it, or write `_ = f(…)` to drop it on purpose.  A truncation `f.set_file_size(0)` of a file not there yet answers `NotFound`, and the write after it still creates the file |
+| `this \`while\` has no end of its own and does not say what ends it` (`loop-without-end`) | Write `#ends "<what ends it>"` (or `#bound <rounds>`, `#endless "<why>"`) on the line above the loop, or make it a `for` over a closed range or a collection |
+| `assertion failed: this loop ran past its \`#bound\`` | The loop ran more rounds than its `#bound`: a round is each entry into the body, the bound is read once before the loop |
 | `variant-cast-default` / `enum-parse-default` (warnings) | The cast answers a default on a miss — check first (`if s is Circle`), or write `as V?` / `?? default` |
 | `Unknown function say` | Use `println()` |
 | `Cannot pass a literal or expression to a '&' parameter` | Assign to a named variable first, then pass it. `v[i]` and `s.field` work directly. |

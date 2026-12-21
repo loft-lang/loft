@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the push window of `src/c/body.rs` (`open_window`, `windowed`): a
+// @PLN91 strand 12 — the push window of the function writer (`open_window`, `windowed`): a
 // counted push loop reserves its trips once and writes its pushes through a window.
 
 use cgen_transient;
@@ -186,6 +186,7 @@ pub fn close_window(x: Cx, w: W, ind: integer) {
 }
 
 // `windowed`: a reservation on, or a scalar push onto, a path a window is open for.
+#long "inherited"
 pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done: &boolean) -> E {
   done = false;
   if name == "OpPreAllocVector" {
@@ -222,7 +223,7 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
   root = -1;
   if name == "OpNewRecord" || name == "OpNewRecordNP" || name == "OpFinishRecord" {
     vtp = 0;
-    opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
+    _ = opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
     minting = if path == "" { -1 } else { window_at(w, path) };
     if minting < 0 {
       return none();
@@ -335,7 +336,8 @@ pub fn fill_head(x: Cx, w: W, lp: ir::Block, ind: integer) -> text {
   "fill_{s}"
 }
 
-// `fill_tail`: where the fill ran, the counters take the values the loop would have left.
+// `fill_tail`: where the fill ran, the counters take the values the loop would have left — an
+// inclusive range's step past `hi` is the loop's own (`@FR-I-RangeIncl`).
 pub fn fill_tail(x: Cx, w: W, lp: ir::Block, ind: integer) {
   f = opt_fill::fill_loop(x.b, lp) ?? return;
   hi = as_int(w, cgen_fn::expr(x, w, f.nodes[1]!, ind + 1));
@@ -392,6 +394,7 @@ fn views(f: ir::Function, x: integer) -> vector<boolean> {
   set: vector<boolean> = [for _ in 0..len(f.variables) { false }];
   set[x] = true;
   grew = true;
+  #ends "a fixpoint: set[v] only turns true, once per variable, and a round that sets none leaves grew false"
   while grew {
     grew = false;
     for v in 0..len(f.variables) {

@@ -1,4 +1,4 @@
-==== exit: 1 ====
+==== exit: 3 ====
 ==== stdout ====
 ==== stderr ====
 error: #c signature: in the return type of `struct timeval(int)`: `struct timeval` is not a C type this binding understands. Allowed: the C integer types (char, short, int, long, long long, size_t, the int*_t / uint*_t family), any pointer (`void*`, `const char*`), `void`, and `float`/`double` — which then need a shim. A struct passed by value, or a type from a header, has to go through an ANSI-C shim that presents it as one of these

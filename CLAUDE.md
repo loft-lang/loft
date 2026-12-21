@@ -23,6 +23,10 @@ exercises a real consumer; when a slice surfaces a gap, fix on the spot if XS/S,
 canonical home ([DEVELOPMENT.md § Inserting Discovered Enhancements](doc/claude/DEVELOPMENT.md#inserting-discovered-enhancements-into-the-active-plan)).
 **Two-agent split:** this stream BUILDS + FIXES the language and documents the contract; the
 consumer's own agent USES + adversarially BREAKS it and reports gaps.
+**A cloud session does not build (owner):** it is not equipped for loft development itself —
+its container has no room for the full gates — so it measures, probes, triages, and writes plans
+and docs; the compiler, the runtime and the libraries are built by the agents on a local checkout,
+from what the cloud session leaves in the repo.
 **Library work is in scope HERE (owner, 2026-09-25)** — the `loft-libs-*` repos (the published
 libraries: fix, test, republish via the **loft-library skill**) are this stream's to edit, never
 delegated to a dogfood project's agent — a consumer reports the gap, this stream builds it and
@@ -55,6 +59,7 @@ make ci                                  # the full local gate; on a loaded box 
 make after-join / make after-fix         # only the steps a join / a fix calls for (--dry-run = the plan)
 make suite ARGS="@FR-B-Copy --mode both-c"  # the language suite: a new .loft test is a CELL there (TESTING.md)
 make falsify GUARD=<guard.loft>          # does the guard FAIL on the build it catches? (GUARDS.md)
+make lil-diff P=prog.loft                # loft in loft against Rust: every debug output, earliest difference first
 make work                                # the open issues to pick up;  ./scripts/idx tag:@P259 to look a ref up
 scripts/join.py run [SRC …]              # join sibling branches (JOINING.md)
 ```
@@ -165,6 +170,15 @@ src/main.rs            CLI; loads default/ then user file
 - **Three optimisation tiers, kept apart** (NATIVE.md § Optimisation tiers): a perf number taken on
   the semantics build (`--native`, the test runner) is not a measurement of what ships (`--ship`,
   every library's C unit: `-O3`).
+- **A programmer can see what the program does** (owner, hard): which function a call reaches,
+  what type a value has and where it is released are read from the declarations and the text
+  at the site — never from a rule the reader must run the compiler in their head to apply.
+  Where a rule has grown that way, simplify it: refuse the close case, do not rank it — and
+  refuse it because the case is a problem for the programmer who meets it, never because it
+  is hard to build or debug.
+  Nothing near C++'s templates is proposed.  A design that touches resolution, typing or
+  inference states the sentence a programmer predicts it with
+  ([GOALS.md § No gun](doc/claude/GOALS.md#no-gun-to-shoot-yourself-in-the-foot-with)).
 - **No run-time lifetime mechanism** (owner, hard): who owns and frees a store is decided by
   the compiler — never a reference count, GC, thread local or per-run test picking the
   release; swapping one for another is no removal.  Allowed only for an outward circumstance
@@ -275,6 +289,14 @@ signal you haven't earned it:**
    case three decay while you work case one.
 8. **A new case found = a new probe, always** — the suite is the only thing that remembers.
 
+**A loft-in-loft failure is debugged layer by layer against Rust (owner):** `make lil-diff
+P=prog.loft` runs every debug output both implementations give for the program and lists them in
+pipeline order; start at the EARLIEST layer that differs, never at the symptom (the bytecode
+writer's `stopped: …` is usually layers after the cause), and first check the `loft` binary is
+this tree's current build — a stale one fails every program alike
+([DEBUG_LOFT_IN_LOFT.md](doc/claude/DEBUG_LOFT_IN_LOFT.md)).  Driving its score down is the
+parity work: every Rust debug output wants a loft-in-loft twin with the same text.
+
 Full flow: [DEBUG.md](doc/claude/DEBUG.md), [plans/_INVESTIGATION_TEMPLATE.md](doc/claude/plans/_INVESTIGATION_TEMPLATE.md),
 the rules: [formal/README.md](doc/claude/formal/README.md) § When to reach for this doc.
 
@@ -360,12 +382,12 @@ either states is a claim: run the guard or repro it cites before repeating it ·
 [INTERFACES.md](doc/claude/INTERFACES.md) traits/generics · [TUPLES.md](doc/claude/TUPLES.md) ·
 [COROUTINE.md](doc/claude/COROUTINE.md) · [INCONSISTENCIES.md](doc/claude/INCONSISTENCIES.md) ·
 [SUBJECTS.md](doc/claude/SUBJECTS.md) the axes loft chose on, each rationale and how it is verified ·
-`tests/comparisons/*.loft` the comparison pages as programs · [VS_RUST.md](doc/claude/VS_RUST.md) where loft stands against Rust, each claim with its check · [bars/](doc/claude/bars/README.md):
+`tests/comparisons/*.loft` the comparison pages as programs · [VS_RUST.md](doc/claude/VS_RUST.md) where loft stands against Rust, each claim with its check · [CERT_C.md](doc/claude/CERT_C.md) the CERT C rules that still bind loft code, and what checks each · [bars/](doc/claude/bars/README.md):
 [OCAML_BAR.md](doc/claude/bars/OCAML_BAR.md) / [LUA_BAR.md](doc/claude/bars/LUA_BAR.md) expressiveness probes (reports).
 
 **Compiler / internals:** [COMPILER.md](doc/claude/COMPILER.md) · [INTERMEDIATE.md](doc/claude/INTERMEDIATE.md) IR/opcodes ·
 [INTERNALS.md](doc/claude/INTERNALS.md) · [SLOTS.md](doc/claude/SLOTS.md) · [NATIVE.md](doc/claude/NATIVE.md) native builds ·
-[C_BACKEND.md](doc/claude/C_BACKEND.md) the C backend and `c_sweep.py` · [REPRODUCIBLE_OUTPUT.md](doc/claude/REPRODUCIBLE_OUTPUT.md) one program, the same bytes anywhere · [THREADING.md](doc/claude/THREADING.md) par · [LOCKS.md](doc/claude/LOCKS.md) every lock, why, and its lock-free alternative ·
+[C_BACKEND.md](doc/claude/C_BACKEND.md) the C backend and `c_sweep.py` · [SPLIT_BUILD.md](doc/claude/SPLIT_BUILD.md) one unit per file, each file built apart · [REPRODUCIBLE_OUTPUT.md](doc/claude/REPRODUCIBLE_OUTPUT.md) one program, the same bytes anywhere · [THREADING.md](doc/claude/THREADING.md) par · [LOCKS.md](doc/claude/LOCKS.md) every lock, why, and its lock-free alternative ·
 [CODEGEN_METHOD.md](doc/claude/CODEGEN_METHOD.md) how to do compiler work.
 
 **Runtime / memory:** [DATABASE.md](doc/claude/DATABASE.md) stores/DbRef · [REMOTE_STORES.md](doc/claude/REMOTE_STORES.md) ·
@@ -386,7 +408,8 @@ Networked runs: `LOFT_NET_PROFILE` (PERFORMANCE.md § LOFT_NET_PROFILE).
 [RUNNING_TESTS.md](doc/claude/RUNNING_TESTS.md) · [GUARDS.md](doc/claude/GUARDS.md) `make falsify` ·
 [SLOT_MATRIX.md](doc/claude/SLOT_MATRIX.md) every operand position with every form of expression, generated ·
 [RUN_BOUNDS.md](doc/claude/RUN_BOUNDS.md) · [TEST_ENVIRONMENTS.md](doc/claude/TEST_ENVIRONMENTS.md) ·
-[LOFT_TEST.md](doc/claude/LOFT_TEST.md) · [DEBUG.md](doc/claude/DEBUG.md) · [CAVEATS.md](doc/claude/CAVEATS.md) · bisect switches:
+[LOFT_TEST.md](doc/claude/LOFT_TEST.md) · [DEBUG.md](doc/claude/DEBUG.md) ·
+[DEBUG_LOFT_IN_LOFT.md](doc/claude/DEBUG_LOFT_IN_LOFT.md) loft in loft against Rust · [CAVEATS.md](doc/claude/CAVEATS.md) · bisect switches:
 [NATIVE_SWITCHES.md](doc/claude/NATIVE_SWITCHES.md) / [BOTH_BACKEND_SWITCHES.md](doc/claude/BOTH_BACKEND_SWITCHES.md) ·
 [PROFILING.md](doc/claude/PROFILING.md) · [PERFORMANCE.md](doc/claude/PERFORMANCE.md) / [PROFILE_ORACLE.md](doc/claude/PROFILE_ORACLE.md) ·
 [REWRITE_REASONS.md](doc/claude/REWRITE_REASONS.md) which rewrites say why, and what is owed ·

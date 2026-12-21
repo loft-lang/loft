@@ -37,7 +37,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   `B-Ref-Alias`), or for free when reading a struct-typed projection (`B-View`).
 - **binding-const** / **value-const** — the two `const` positions (@PLN40): `const`
   before the NAME freezes the *slot* (no re-bind, contents stay mutable); `const` before
-  the TYPE freezes the *value* (no through-write, whole-value rebind stays allowed). See
+  the TYPE freezes the *value* (no through-write; a field or a local is still rebound whole,
+  a parameter is never assigned, `F-ParamNoAssign`). See
   `Const-Bind` / `Const-Value` below — orthogonal to `&`/alias, not a replacement for it.
 
 ---
@@ -53,6 +54,26 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   (B-RefType-OfVar)  a variable or parameter HAS type `&τ` for its whole lifetime; the
                      reference-ness is a property of the VARIABLE (its type), fixed at
                      the binding — never a per-expression operation.
+  (B-Bound)          a variable's type is its value type AND how it is bound, and neither
+                     changes during a function.  A name is bound in one of four ways:
+                     · its OWN VALUE — a local, and a parameter, loop variable or pattern
+                       capture of a value type (a scalar, text, a tuple, a value struct);
+                     · SHARED — a parameter, loop variable or pattern capture of a record
+                       type (a struct, an enum with fields, a vector, a keyed collection):
+                       the name stands for the place it was handed;
+                     · a LINK, `&τ` — a `&` parameter, a local `r = &place`: the name
+                       stands for the place it names (B-RefType);
+                     · `const` — a `const` parameter: what it was handed, read only
+                       (Const-Value).
+                     So `=` on a name changes its binding only where the binding is a
+                     local's own: a link replaces the place it names (B-Ref-Write), and a
+                     parameter, a loop variable or a capture is never the target of `=`
+                     (calls.md F-ParamNoAssign, iteration.md I-LoopNoAssign, P-CapNoAssign)
+                     nor made a link whole (B-Ref-Source).  `⊕=` and a write to a part
+                     update what the name stands for, whatever the binding (operators.md
+                     Op-Compound).  How a name is bound belongs to the VARIABLE: an
+                     operator, a method and an assignment see the value type (operators.md
+                     Op-Left).  @C194
   (B-RefType-Return) a function, method, interface method, generic or `fn(…) -> &τ`
                      type may declare its return `&τ`: the call IS the place its body
                      returns, each parameter replaced by its argument — in every
@@ -62,7 +83,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                      return (across branches, `match` arms and early `return`s) lives
                      in ONE parameter's lifetime, and names a parameter (never a local,
                      a capture or a fresh value); returning places in two parameters is
-                     a compile-time error.  A plain bind `x = f(a)` binds as that place
+                     a compile-time error.  The place is a `&` parameter or a part of a
+                     shared one (B-Bound): a parameter of a value type is a copy in the
+                     callee's frame and roots no place, and a parameter that is not `&`,
+                     a loop variable and a capture are not returned whole (B-Ref-Source,
+                     naming the element `v[u#index]` for a loop variable).  A plain bind `x = f(a)` binds as that place
                      binds — a view for a record (B-View, materialised by B-Disturb
                      against the union of containers f's return sites reach) and a copy
                      for a scalar, text or owned-base vector (B-Copy) — while
@@ -110,6 +135,21 @@ parameters, and calling it stands for that place everywhere. There is no `&` ope
                      (`x = &v[i]!`, N-Present) is one: the bind links the lvalue, then
                      halts where it is absent, and the rest of the block reads `x`
                      present, as after a guard (N-Guard).
+  (B-Ref-Source)     a link is made of a local, of a part, or of a link — never of a
+                     parameter that is not `&`, a loop variable or a pattern capture,
+                     whole: not by a bind (`l = &p`, `l: &τ = p`), an argument to a `&`
+                     parameter (`set(p)`, a function value's included), a receiver
+                     `self: &τ` (`p.reset()`) or a `-> &τ` exit (`{ p }`).  A link is the
+                     name that replaces what it names, and these three are never replaced
+                     (calls.md F-ParamNoAssign, iteration.md I-LoopNoAssign,
+                     P-CapNoAssign).  So only a link that can replace is refused: a
+                     `&const τ` parameter or exit takes any of them, a `const` parameter
+                     is refused by its own rule (Const-Value), and a `&` into a
+                     `reference<τ>` field stores the record, which is no link of the
+                     binder (B-Ref-StoredRef).  A part of one (`&p.inner`, `&u.inner`) is
+                     a place of its own and links.  The program declares the parameter
+                     `&τ`, links the element itself (`&v[u#index]`), or links a copy with
+                     a name of its own (@C194; it supersedes @C188's copy at the hand-off).
   (B-Ref-AnnotationOnly)  ⚑ VITAL.  `&` occurs ONLY as a reference-type annotation — in a
                      type (`&τ`, including a parameter or `-> &τ` return signature) or at
                      the bind site that gives a variable that type.  A
@@ -337,6 +377,15 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   is the event on the place that view names.  With `w = t.left`, the write
                   `w.left = null` releases `t.left.left`, and ends a view `n = t.left.left`
                   exactly as `t.left.left = null` does.
+                  A REMOVAL or a GROWTH does not end a link to an element, or a walk's
+                  loop variable, where the compiler FOLLOWS the move: the place names its
+                  element after it (B-Ref-Reshape says which moves a link follows,
+                  iteration.md I-Position and I-Item which a walk follows; @C190, @C191,
+                  @C193), and where the removal takes that element itself it names a copy
+                  kept of it, whose changes land nowhere.  The events that end such a place
+                  are the others: a re-key or a reorder, a replacement of the container, an
+                  overwrite of the element, and a removal or a growth the compiler does not
+                  follow.
   (B-Ref-Reshape) DISTURBING a container while a `&` reference into it is still LIVE is
                   a COMPILE-TIME ERROR.  These are the shapes where B-Ref-Alias could
                   not hold, and declining them is what makes B-Ref-Alias unconditional
@@ -373,12 +422,30 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   an append made inline by a statement that does not name the link, a
                   loop's appends included; an integer index written after the bind is
                   read from a copy taken at the bind.  A REMOVAL by position made by a
-                  statement of its own in the bind's block, from the vector the link
-                  names a whole element of, is honoured too: the compiler moves the
-                  link's position beside it, and where it takes the link's own element
-                  the link names a copy of that element the frame owns, which can be
-                  read and changed while its changes land nowhere (C14).  The link's
-                  bind ends there.  A link bound by a LITERAL KEY follows an add to
+                  statement of its own in the bind's block — or in an arm of an `if`,
+                  a block of its own or a loop under it — from the vector the link
+                  names an element of, a record field of one at a constant position,
+                  or a vector or text field of the element itself, is honoured too:
+                  the compiler moves the link's position beside it, and where it
+                  takes the link's own element the link names a copy the frame owns
+                  of what it named — the element, or the field's record, or that
+                  field of a copy of the element — which can be read and changed
+                  while its changes land nowhere (C14).  A link whose copy would own
+                  a droppable follows a removal only where the compiler sees it lies
+                  elsewhere, both positions constants that differ, and keeps the
+                  refusal otherwise: the removed element is the author's to release
+                  (@FR-H-Drop-Not), and a kept copy would add a release the author
+                  never wrote.  An INSERT by
+                  position made the same way is honoured likewise: the compiler moves
+                  the link's position one up where the insert lay at or before it, and
+                  an insert outside the vector, which inserts nothing, moves nothing.
+                  Every such move after the bind is followed, two in a row and a loop's
+                  every turn alike: the position, and whether the link's element is
+                  gone, are one state the compiler writes beside the bind and moves at
+                  each move, and once the element is gone the link stays on its copy.
+                  The constant positions that let a droppable's link follow are those
+                  of the first move made once after the bind.  A GROWTH after a
+                  followed move keeps the refusal.  A link bound by a LITERAL KEY follows an add to
                   its keyed collection likewise, bound again once the add is filed,
                   where the add writes a key literal other than the link's; an add
                   under the link's own key replaces its element and stays refused.
@@ -386,9 +453,13 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   everything it calls, only appends: a call handed an element and its
                   container calls the callee's by-index form, which takes the
                   element's indices and binds the link in its own frame, and a link
-                  open across such a call is bound again after it (@C193).  An insert
-                  or a removal a callee makes, a container it gives a new value, and an
-                  index the compiler does not evaluate again stay refused (@C191).
+                  open across such a call is bound again after it (@C193); an insert or
+                  a removal by position the callee makes as a statement of its own
+                  block, or of an arm under it, is followed in that form, as in a
+                  frame — a removal of the element itself leaving the callee's link
+                  on its kept copy (C14).  A move a callee makes anywhere else, a
+                  container it gives a new value, and an index the compiler does not
+                  evaluate again stay refused (@C191).
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule
@@ -514,7 +585,8 @@ source: [../plans/40-const-fields/const-model.md](../plans/40-const-fields/const
                           ("Cannot modify value-const field '…'; its value is
                           read-only") — but a WHOLE-VALUE rebind `t.v = other` is
                           ALLOWED (it re-points the slot; it does not touch the old
-                          value).  The read-only dual of B-Ref-Alias: where `&` opts
+                          value).  A value-const PARAMETER is not the target of `=`
+                          at all (calls.md F-ParamNoAssign).  The read-only dual of B-Ref-Alias: where `&` opts
                           a binding INTO write-through aliasing, `const` on the type
                           opts it OUT of every through-write.  "Every" includes a
                           write reached through a NULL DISCHARGE — `h.i?.x = …`
@@ -598,9 +670,12 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
                  so (B-Copy) does not reach it, and it aliases WITHOUT `&`, and carries the subject's borrow-dep (`Deps::frame1(subject)`) so both
                  backends agree on free.  A capture of the WHOLE subject at the arm root
                  (`whole: Rect { w, h }`, `other: _`) names the subject's own place and is a view
-                 on the same terms: a write through it reaches the subject.  A WHOLE write to a
-                 capture (`e = …`) rebinds it and leaves the subject, as iteration.md I-Item
-                 says of a loop variable (@C194).
+                 on the same terms: a write through it reaches the subject.
+  (P-CapNoAssign) a pattern capture — of every type, a capture of the whole subject included —
+                 is never the target of `=` in its arm: the program gives the new value a name
+                 of its own (`next = …`), or writes the subject's field the capture names.  `⊕=`
+                 and a write to a part stay (P-Cap-View; iteration.md I-LoopNoAssign says the
+                 same of a loop variable, @C194).
   (P-Cap-Fresh)  a `..rest` sub-slice and a repetition `(a)*` accumulator are FRESH vectors
                  (heap.md H-Alloc), INDEPENDENT of the subject (B-Copy / iteration.md I-Comp).
 ```

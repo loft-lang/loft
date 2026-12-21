@@ -170,7 +170,7 @@ pub struct LogConfig {
 pub fn lock_trace_enabled() -> bool {
     // One cached read: this is asked on EVERY free-protect bracket — every call with a
     // `const` collection parameter — and an uncached `getenv` there was ~20 % of an
-    // allocation-heavy row's time (@PLN157 § V-e, measured with perf on `smooth`).
+    // allocation-heavy row's time (measured with perf on `smooth`).
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("LOFT_LOG").as_deref() == Ok("locks"))
 }

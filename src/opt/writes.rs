@@ -170,11 +170,11 @@ pub struct HoistOwned {
     /// The § V-z paired `(element, field offset)`s: the `OpAppendVector(OpGetField(e, off),
     /// tmp, tp)` copy into one is emitted as NOTHING — the temp was built in the slot.
     pub elem_fields: HashSet<(u16, i64)>,
-    /// The `(R-LoopRecord)` locals: `OpDatabase(r, tp)` on one is the kept record's first
+    /// The kept loop-record locals: `OpDatabase(r, tp)` on one is the kept record's first
     /// mint or a re-establishment of its defaults — a write of r's whole TYPE and nothing
     /// else, so a scalar hoisted off that type is evicted and every other one stands.
     pub records: HashSet<u16>,
-    /// The `(R-ValueLocal)` locals the emitter carries as TUPLES: a copy FROM one is one
+    /// The value locals the emitter carries as TUPLES: a copy FROM one is one
     /// typed setter per field at the destination (`OpCopyRecordEmitter`), never a block copy.
     pub value_locals: HashSet<u16>,
     /// The DEAD buffers (`dead_buffers`): a value-record call's result buffer that is never
@@ -201,8 +201,8 @@ impl HoistOwned {
 /// The generation-time tiers of the hoist family — one flag per admitted rewrite, each an
 /// `LOFT_NO_*` environment switch read once by `Output::new`.  Grouped so the gate, the
 /// collector and the emitter read ONE value and cannot disagree about which tiers are on.
-// Four bools by design: each IS one independently switchable rewrite tier (R-Switch), and a
-// substructure would only put a name between a switch and its rule.
+// Four bools by design: each IS one independently switchable rewrite tier (`@FR-R-Switch`),
+// and a substructure would only put a name between a switch and its rule.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Default)]
 pub struct HoistTiers {
@@ -830,7 +830,7 @@ pub(crate) fn exit_tail_frees(
 /// What a callee's body may run and still be an in-place-only or return-buffer-only writer,
 /// beside its own sets: the header hoist's own allowances — a null-discharge buffer's mint,
 /// a lazy buffer's, a record free (it moves nothing), and a DEAD buffer's mint, clear or
-/// free.  Asked of one native op; `(R-Callee)`.
+/// free.  Asked of one native op; `@FR-R-Callee`.
 pub(crate) fn callee_allowance(
     name: &str,
     args: &[Value],
@@ -845,8 +845,8 @@ pub(crate) fn callee_allowance(
         || dead_buffer_op(name, args, owned)
 }
 
-/// `(R-ValueRecord)` — a DEAD buffer's mint, clear and free are emitted as nothing: the
-/// callee answers a tuple and the buffer serves no call.
+/// A DEAD buffer's mint, clear and free are emitted as nothing: the callee answers a tuple
+/// and the buffer serves no call.
 pub(crate) fn dead_buffer_op(name: &str, args: &[Value], owned: Option<&HoistOwned>) -> bool {
     matches!(
         name,
@@ -1162,8 +1162,8 @@ impl Kind for StoresWritten {
     }
     fn body(&self, fx: &mut Facts, data: &Data, d_nr: u32, owned: Option<&HoistOwned>) -> bool {
         let def = data.def(d_nr);
-        // The callee's OWN dead buffers are exempt in its walk (`(R-ValueRecord)`: a tuple
-        // answer's buffer is never minted), read off the program-wide table.
+        // The callee's OWN dead buffers are exempt in its walk (a tuple answer's buffer is
+        // never minted), read off the program-wide table.
         let callee_owned = owned.map(|o| o.for_callee(d_nr));
         let inner = writes_store(
             def.code(),
@@ -1228,7 +1228,11 @@ impl Kind for InPlaceOnly {
                     return true;
                 }
                 let callee = data.def(*op);
-                if matches!(callee.code(), Value::Null) {
+                // A placed callee's body is another file's: unknown, so not in place only.
+                if data.bodied_elsewhere.contains(op) {
+                    return true;
+                }
+                if data.is_native_callee(*op) {
                     !(native_op_is_store_free(callee)
                         || crate::opt::loop_records::in_place_set(
                             data,
@@ -1291,7 +1295,7 @@ pub(crate) fn retbuf_only_writer(
                 return true;
             }
             let callee = data.def(*op);
-            if matches!(callee.code(), Value::Null) {
+            if data.is_native_callee(*op) {
                 if native_op_is_store_free(callee) {
                     return false;
                 }

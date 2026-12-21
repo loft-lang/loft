@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/scope_scan.loft
+port	selfhost/src/scope_scan_set.loft
+registered	loft#1665	the port refuses a text payload view (`view_walk::collect_views_to_materialise: a text payload view`); the loft-in-loft holdout loft-suite/rules/binding/B-View/1665-a-text-payload-binding-stops-writing-into-a-reassigned-subject.loft shows it

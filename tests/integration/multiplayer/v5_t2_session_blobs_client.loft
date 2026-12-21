@@ -54,6 +54,7 @@ fn main() {
   idle = 0;
   done = false;
 
+  #ends "done after 200 idle polls once 6 blobs arrived, or the return after 2000 idle polls in a row"
   while!done {
     raw = h.try_recv();
     if raw == null {

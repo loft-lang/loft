@@ -1,16 +1,25 @@
+// @I71 — DbRef pointers & collection keys: a collection's `Key` fields and a field's default
+// `DbContent`, as the image holds them.
+// @I62 — the IR data model: `TypeT` the static types, `Node` the values, `Data` the
+// definitions.  Among the types are the scalars (@F3), `vector<T>` (@F6), `hash` (@F7),
+// `sorted` (@F8), `index` (@F9), `iterator<T>` (@F10) and tuples (@F11); among the values a
+// function reference (@F23) and a `yield` (@F34); an attribute keeps whether a parameter is
+// `const` (@F18).
+//
 // The one home of the compiler's IR types (@PLN91 S0.3).  Two readers depend on it:
-// - the Rust compiler, whose store schema `src/ir_schema_gen.rs` registers these types and is
+// - the Rust compiler, whose generated store schema registers these types and is
 //   kept in step with this file by `doc_hygiene::ir_schema_gen_matches_its_loft_source`, so an
-//   edit here is an edit to the layout of every saved image, made in both files;
+//   edit here is an edit to the layout of every saved image, made on both sides;
 // - the loft-written interpreter beside it (`load.loft`, …), which reads a program image as
 //   these records.  `#package` shows them to the files of this directory and the one above.
+//   These types are the store-resident IR (`@I63`).
 //
 // @PLN11 arc A — the COMPLETE compiler IR transcribed as loft types, so
 // `loft --native` generates the store schema + record accessors for the whole
 // thing.  The generated Rust IS arc A's schema (db.structure/enumerate/value/
 // vector/field registrations) plus the read/write record patterns.
 //
-// Mapping from the native Rust IR (src/data.rs) to loft types:
+// Mapping from the Rust IR types to loft types:
 //   Box<Self>            -> Self                 (a child, out of line: @FR-L-OutOfLine)
 //   Vec<Self>            -> vector<Self>
 //   u8/u16/u32/i32/i64   -> integer             (width tuning is later; layout probe)
@@ -20,6 +29,8 @@
 //   Vec<(String,bool)>   -> vector<SortKey>
 //   Vec<String>          -> vector<text>   (modelled as vector<NameRef>)
 //   Option<T>            -> a sentinel field + the value (loft has no Option)
+//
+// The C libraries a package declares (`ImageCLib`) are read by the extension loader (`@I74`).
 
 // ---- small leaf structs -----------------------------------------------------
 
@@ -30,7 +41,7 @@ pub struct Position {
 }
 
 pub struct Key {
-  // src/keys.rs::Key
+  // The Rust `Key`.
   pub type_nr: integer, // i8
   pub position: integer, // u16
   pub start: integer, // i32 — the field's storage START (loft#812)
@@ -56,7 +67,7 @@ pub struct NameNr {
 }
 
 pub struct IntegerSpec {
-  // src/data.rs::IntegerSpec
+  // The Rust `IntegerSpec`.
   pub min: integer, // i32
   pub max: integer, // u32
   pub not_null: boolean,
@@ -91,6 +102,8 @@ pub enum TypeT {
   TyIndex { pub n: integer, pub keys: vector<SortKey>, pub dep: vector<integer> },
   TyRadix { pub n: integer, pub names: vector<NameRef>, pub dep: vector<integer> },
   TyHash { pub n: integer, pub names: vector<NameRef>, pub dep: vector<integer> },
+  // `consts`: bit `i` set when parameter `i` is value-const (formal/binding.md D-bind-45), kept
+  // beside the parameter types rather than as a wrapper on them.
   TyFunction { pub args: vector<TypeT>, pub result: TypeT, pub dep: vector<integer>, pub consts: integer },
   TyRewritten { pub inner: TypeT },
   TyTuple { pub elems: vector<TypeT> },
@@ -123,7 +136,7 @@ pub enum Node {
   NdCallRef { pub var: integer, pub args: vector<Node> },
   // BY REFERENCE, as a box-of-one vector — the idiom this schema already uses
   // for `Block.result`, `DbField.default` and every other single sub-record.
-  // `src/data.rs` boxes a `Block`, and inlining it cost every Node in the image
+  // The Rust IR boxes a `Block`, and inlining it cost every Node in the image
   // the size of the largest one (48-byte stride for a 12-byte `NdVar`).
   //
   // NOT `reference<Block>`: that generates a 12-byte `Parts::DbRef`, three times
@@ -151,7 +164,7 @@ pub enum Node {
 }
 
 pub struct Block {
-  // src/data.rs::Block
+  // The Rust `Block`.
   pub name: text,
   pub operators: vector<Node>,
   pub result: vector<TypeT>,
@@ -163,7 +176,7 @@ pub struct Block {
 // ---- Definition / Attribute / Function / Variable ---------------------------
 
 pub struct Attribute {
-  // src/data.rs::Attribute
+  // The Rust `Attribute`.
   pub name: text,
   pub typedef: vector<TypeT>,
   pub mutable: boolean,
@@ -173,21 +186,22 @@ pub struct Attribute {
   pub primary: boolean,
   pub hidden: boolean,
   pub const_field: boolean, // @PLN40 — write-once struct field; last bool keeps prior offsets stable
-  pub value_const: boolean, // C124 — a value-const field, or a `const` parameter read at every call
+  pub value_const: boolean, // @C124 — a value-const field, or a `const` parameter read at every call
   pub work_buffer: boolean, // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
-  pub pub_field: boolean, // @PLN187 — a field declared `pub`
+  pub pub_field: boolean, // @C140 — a field declared `pub`
   pub name_made: boolean, // C23-R7 — the compiler made this parameter (`Attribute::label`)
+  pub lexeme: boolean, // @PLN35 — a token variant's field a text literal in a slice pattern matches
   pub value: vector<Node>,
   pub check: vector<Node>,
   pub check_message: vector<Node>,
   pub alias_d_nr: integer,
   pub assigned_lambda_d_nr: integer,
   pub links: text, // @PLN86 F8b — group#right member links; "" = unlinked
-  pub fact: text, // @PLN187 where the declared type names a `type` alias; "" = nowhere
+  pub fact: text, // @C140 where the declared type names a `type` alias; "" = nowhere
 }
 
 pub struct Variable {
-  // src/variables/mod.rs::Variable (debug-symbol subset)
+  // The Rust `Variable` (debug-symbol subset).
   pub name: text,
   pub type_def: vector<TypeT>,
   pub stack_pos: integer,
@@ -215,7 +229,7 @@ pub struct Variable {
   // loft#1840 — the program's own `+=` wrote into it; the `lost-write` lint reads it, because
   // the copy-fill a whole-value bind lowers to is the same op a user's append is
   pub user_appended: boolean,
-  // loft#1840 — a whole-value bind COPIED a place into it (B-Copy); the `lost-write` lint
+  // loft#1840 — a whole-value bind COPIED a place into it (`@FR-B-Copy`); the `lost-write` lint
   // reports an append only into a copy, never into a collection being built
   pub copy_bound: boolean,
   // loft#1522 — a construction work-ref still names its store, so no rebind frees it; read by
@@ -255,6 +269,12 @@ pub struct Variable {
   pub const_view: boolean,
   // C23-R7 — the compiler made it (`Function::made`): a variable read back keeps its kind
   pub made: boolean,
+  // `@FR-H-Move` — an owned-join `??` temp a bind took (`Function::is_join_moved`): the bind
+  // moves its store into the local; read by the scope pass, so the loft port reads it
+  pub join_moved: boolean,
+  // `@FR-B-Ref-Alias` — a `&` written at a collection bind (`Function::is_amp_container_link`):
+  // the link re-aim follows a `&` vector-field link by it (@C191), so the loft port reads it
+  pub amp_container_link: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   pub viewed: vector<integer>,
@@ -274,7 +294,7 @@ pub struct Variable {
 }
 
 pub struct Function {
-  // src/variables/mod.rs::Function (the stored subset)
+  // The Rust `Function` (the stored subset).
   pub name: text,
   pub file: text,
   pub variables: vector<Variable>,
@@ -292,7 +312,7 @@ pub struct LinkedFieldGroup {
 }
 
 pub struct Definition {
-  // src/data.rs::Definition (portable IR subset)
+  // The Rust `Definition` (portable IR subset).
   pub name: text,
   pub source: integer,
   pub def_type: integer, // DefType ordinal
@@ -326,13 +346,13 @@ pub struct Definition {
   pub instance_args: vector<TypeT>, // @PLN165 D3 that instance's type arguments, header order
   pub builtin: boolean, // @PLN165 arc E #builtin: a call selecting it lowers through the special form of its name
   pub operator_form: boolean, // @PLN182 written `operator`: what an operator form on its `self` type reaches
-  pub returned_fact: text, // @PLN187 where the declared result names a `type` alias; "" = nowhere
+  pub returned_fact: text, // @C140 where the declared result names a `type` alias; "" = nowhere
   pub returned_const: boolean, // @FR-Const-Foreign `-> const T`: the producer's data is value-const
   pub native_answer_tp: integer, // loft#2227 a #native heap answer's copy-out type id; 65535 = none
   pub op_hot: boolean, // `#hot`: a standard-library operator numbered in the first class (`Data::op_code`)
   pub op_cold: boolean, // `#cold`: one numbered in the last class; neither = the class between
   pub no_prefill: text, // @FR-R-CompleteWrite the mints whose literal writes every field; "" = none
-  pub width32: boolean, // @PLN204 the body is under the 32-bit regime (`Data::body_width32`)
+  pub width32: boolean, // WIDTH32.md the body is under the 32-bit regime (`Data::body_width32`)
   pub value_struct: boolean, // @PLN91 a `value struct` (`Data::is_value_struct`), read by the scope pass
   // @PLN91 `Function::ref_evacuations` (`@FR-H-RefHome`), four integers each — holder, field,
   // owner, type — read by the scope pass's `insert_evacuations`
@@ -357,7 +377,7 @@ pub fn def_label(d: Definition) -> text {
   if d.made { d.name } else { "" }
 }
 
-// One retained import (src/data.rs::AppliedImport).  `rebuild_indices` can
+// One retained import (the Rust `AppliedImport`).  `rebuild_indices` can
 // reconstruct every definition only under its OWN source, so the cross-source
 // bindings a `use` creates are replayed from this list — a warm load that did
 // not carry it lost every `use lib::*` name (loft#1359).
@@ -369,7 +389,7 @@ pub struct AppliedImport {
   pub public: boolean, // `pub use`: the names pass on to whoever imports `into_source` (@C98)
 }
 
-// One `use` short name or alias -> source number (src/data.rs::Data.use_names).
+// One `use` short name or alias -> source number (`Data.use_names`).
 // Not derivable from the definitions: an alias names a source, not a definition.
 pub struct UseName {
   pub name: text,
@@ -377,7 +397,7 @@ pub struct UseName {
 }
 
 // One type-variable placeholder and the bound-set key it stands for
-// (src/data.rs::Data.type_var_bound_keys).  Not derivable from the definitions: an
+// (`Data.type_var_bound_keys`).  Not derivable from the definitions: an
 // attribute-less struct and a placeholder look alike there, and a parse that continues a
 // loaded Data asks this map which placeholder a header `<T: Bound>` already names.
 pub struct TypeVarBound {
@@ -386,14 +406,14 @@ pub struct TypeVarBound {
 }
 
 pub struct Data {
-  // src/data.rs::Data (the stored core)
+  // The Rust `Data` (the stored core).
   pub definitions: vector<Definition>,
   pub source: integer,
   pub imports: vector<AppliedImport>,
   pub use_names: vector<UseName>,
   pub type_var_bounds: vector<TypeVarBound>,
   // @PLN199 G0b-2 — the name each library source was loaded under
-  // (src/data.rs::Data.source_labels), as `UseName`s: what a library artifact names that
+  // (`Data.source_labels`), as `UseName`s: what a library artifact names that
   // source's types and functions by, which the source number cannot be.
   pub source_labels: vector<UseName>,
   // @PLN237 H4 — `(callee_def_nr, param_idx)` pairs where a callee replaces its `&` collection
@@ -405,12 +425,12 @@ pub struct Data {
 // @PLN11 arc D / D2a — the database's own type schema (`Stores.types`), so a
 // cache-loaded `Data`'s baked `known_type`s stay valid without re-running the
 // parse-time `fill_all` (whose incremental known_type assignment defeats a
-// load).  Mirrors src/database/types.rs::Type + Parts + Field + keys::Content.
+// load).  Mirrors the Rust `Type`, `Parts`, `Field` and `Content`.
 // `Type.parents` is a derived back-reference index (rebuilt on load, not
 // stored); `Key` and `LinkedFieldGroup` above are reused verbatim.
 
 pub enum DbContent {
-  // src/keys.rs::Content — a field's default value
+  // `Content` — a field's default value
   DcLong { pub v: integer },
   DcFloat { pub v: float },
   DcSingle { pub v: single },
@@ -418,13 +438,17 @@ pub enum DbContent {
 }
 
 pub struct DbField {
-  // src/database/mod.rs::Field
+  // The Rust `Field`.
   pub name: text,
   pub content: integer, // u16 known_type of the field value
   pub position: integer, // u16 byte offset
+  // The field's declared default folded to a constant, empty when it declares none (loft#876).
   pub default: vector<DbContent>, // Content (box-of-one)
   pub other_indexes: vector<integer>,
   pub nullable: boolean, // @PLN127 arc D — declared nullable; not a layout fact
+  // The known type a stored `reference<T>` names, which content `==` follows (`@FR-E-Eq`).  Like
+  // `default` and `nullable` it is carried, never rendered, so the layout identity (@PLN97) does
+  // not see it.
   pub target: integer, // @C91 — u16 known_type a stored `reference<T>` names; 65535 otherwise
 }
 
@@ -441,7 +465,7 @@ pub struct KeyField {
 }
 
 pub enum DbParts {
-  // src/database/mod.rs::Parts (19 variants)
+  // The Rust `Parts` (19 variants).
   PtBase,
   PtStruct { pub fields: vector<DbField> },
   PtEnum { pub values: vector<EnumPair> },
@@ -470,7 +494,7 @@ pub enum DbParts {
 }
 
 pub struct DbType {
-  // src/database/types.rs::Type (parents = derived, not stored)
+  // The Rust `Type` (parents = derived, not stored).
   pub name: text,
   pub parts: vector<DbParts>, // Parts (box-of-one)
   pub keys: vector<Key>,
@@ -522,14 +546,82 @@ pub struct Bundle {
   pub consts: vector<ImageConst>,
 }
 
+// The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,
+// rewritten or optional wrapper; -1 for any other type.
+fn record_def(t: TypeT) -> integer {
+  match t {
+    TyReference { n } => n,
+    TyEnum { n } => n,
+    TyRefVar { inner } => record_def(inner),
+    TyRewritten { inner } => record_def(inner),
+    TyOptional { inner } => record_def(inner),
+    _ => -1,
+  }
+}
+
+// `Data::hook_takes` (`@FR-Op-Hook`): the function `f` takes a value of definition `t` as its
+// `self` — `t` itself, the template of a generic instance, or a variant's enum.  A hook's key is
+// spelled from the type's bare NAME, so a lookup by key can find the hook of another type of that
+// name (a program's `Material` beside a library's, loft#2888); this match keeps the right one.
+// Only a record or enum `self` is matched — a collection's cascade takes `vector<T>` — and a
+// function without parameters answers yes.
+pub fn hook_takes(data: Data, f: integer, t: integer) -> boolean {
+  if f < 0 || f >= len(data.definitions) || t < 0 || t >= len(data.definitions) {
+    return true;
+  }
+  fd = data.definitions[f]!;
+  if len(fd.attributes) == 0 {
+    return true;
+  }
+  takes = record_def(fd.attributes[0]!.typedef[0] ?? TyVoid);
+  if takes < 0 || takes >= len(data.definitions) {
+    return true;
+  }
+  // A generic hook's `self` (`operator to_text<T>(self: Pair<T>)`) is an OPEN instance, one whose
+  // arguments still name the hook's own type variable: it stands for the template, so every
+  // instance of that template is its type.  A concrete instance is held to itself.
+  if data.definitions[takes]!.instance_of >= 0 && any_names_placeholder(data, data.definitions[takes]!.instance_args) {
+    takes = data.definitions[takes]!.instance_of;
+  }
+  kind = data.definitions[takes]!.def_type;
+  if kind != 3 && kind != 4 && kind != 5 { // DefType Enum, EnumValue, Struct
+    return true;
+  }
+  td = data.definitions[t]!;
+  takes == t || takes == td.instance_of || (td.def_type == 4 && takes == td.parent)
+}
+
+// `Data::is_type_var_placeholder` — a generic's type variable: a struct of no fields that is its
+// own type — named anywhere in one of `ts` (`Data::mentions_type_var`, for the shapes a type
+// argument takes).
+fn any_names_placeholder(data: Data, ts: vector<TypeT>) -> boolean {
+  for t in ts {
+    found = match t {
+      TyReference { n, dep: _ } => n >= 0 && n < len(data.definitions) && data.definitions[n]!.def_type == 5 && len(data.definitions[n]!.attributes) == 0 && match data.definitions[n]!.returned[0] ?? TyVoid { TyReference { n: r, dep: _ } => r == n, _ => false },
+      TyVector { inner, dep: _ } => any_names_placeholder(data, [inner]),
+      TyOptional { inner } => any_names_placeholder(data, [inner]),
+      TyTuple { elems } => any_names_placeholder(data, elems),
+      _ => false
+    };
+    if found {
+      return true;
+    }
+  }
+  false
+}
+
+// `Data::type_hook`'s last step: the hook `f` a lookup by key found for definition `t`, kept only
+// when it takes `t` (`hook_takes`); `none` — the caller's own "no hook" — otherwise.
+pub fn kept_hook(data: Data, f: integer, t: integer, none: integer) -> integer {
+  if hook_takes(data, f, t) { f } else { none }
+}
+
 // @FR-F-Test (C23-R10) — of a file's runnable functions, the tests (`Data::narrow_to_tests`):
 // the ones marked `#test` when it marks any.  A name means nothing: a file that marks none
 // keeps every function.
 pub fn narrow_to_tests(data: Data, fns: vector<integer>) -> vector<integer> {
-  if len([for f in fns if data.definitions[f]!.test_mark { f }]) == 0 {
-    return fns;
-  }
-  [for f in fns if data.definitions[f]!.test_mark { f }]
+  none_marked = len([for f in fns if data.definitions[f]!.test_mark { f }]) == 0;
+  [for f in fns if none_marked || data.definitions[f]!.test_mark { f }]
 }
 
 // @FTR-078 — the compiler's whole IR vocabulary written as loft types: 24 `Type` variants,
@@ -640,7 +732,7 @@ pub struct RunSidecar {
 // carried by the store load's own conversion (`store_load`, the `.dschema`); this number is for
 // a change of what the bytes and the tables MEAN — the bytecode's encoding, a table's
 // convention — under an unchanged layout.  Raise it with any such change, in the same commit as
-// the writer (`src/ir_store.rs` `RUN_IMAGE_FORMAT`, which a test holds equal to this).  0 is an
+// the writer (its `RUN_IMAGE_FORMAT`, which a test holds equal to this).  0 is an
 // image written before the field existed.
 pub RUN_IMAGE_FORMAT = 1;
 
@@ -693,7 +785,7 @@ pub fn empty_run_image() -> RunImage {
   RunImage { format: RUN_IMAGE_FORMAT, code: [], starts: [], ops: [], layouts: [], natives: [], consts: [], fnrefs: [], types: [], gens: [], shared: [], workers: [], sidecars: [], oldest: "", bridge: "", source: "", store_insts: [], main: 0, cwd: false, names: [], def_files: [], files: [], lines: [], cnatives: [] }
 }
 
-// One C library a package declares (`src/c_libs.rs` `CLibrary`): its soname or the path of a
+// One C library a package declares (`CLibrary`): its soname or the path of a
 // library it ships beside its `loft.toml`, the declaring package's directory, whether it is an
 // `[c] optional-libs` entry, and the sources of a `[c] shim`, one absolute path per line ("" for
 // a declared library).  The C writer reads them for a `#c` binding (`bound_by`,
@@ -761,4 +853,97 @@ pub struct ImageConst {
   pub d: integer,
   pub n: integer,
   pub words: text,
+}
+
+// The name a routine's author wrote, from its key: `n_grow`
+// is `grow`, `t_4text_shout` is `shout`, a store instance `n_grow@st1` is `grow`.  What a
+// diagnostic about a call names.
+pub fn source_name_of_key(key: text) -> text {
+  k = key;
+  for _ in 0..len(key) {
+    if k.starts_with("n_") {
+      at = k.find("@");
+      return if at != null { k[2..at!] } else { k[2..] };
+    }
+    if !(k.starts_with("t_") || k.starts_with("f_") || k.starts_with("i_")) {
+      break;
+    }
+    body = k[2..];
+    digits = 0;
+    #decreases len(body) - digits
+    while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
+      digits += 1;
+    }
+    if digits == 0 {
+      break;
+    }
+    rest = body.char_slice(digits + (body[0..digits] as integer ?? 0), len(body));
+    if !rest.starts_with("_") {
+      break;
+    }
+    if !k.starts_with("i_") {
+      tail = rest[1..];
+      at = tail.find("@");
+      return if at != null { tail[..at!] } else { tail };
+    }
+    k = rest[1..];
+  }
+  if len(k) > 2 { k[2..] } else { k }
+}
+
+// port: Definition::reader_name_of_key — the name a reader knows definition key `key`
+// by, as a trace and a frame show it: a method's `Type.name` — an operator by its form
+// (`@FR-Op-Name`), a receiver by the type it names, without the marks a key adds to tell two
+// types apart (`T#7#g2` is `T`) — and any other key as `source_name_of_key` decodes it.
+pub fn reader_name_of_key(key: text) -> text {
+  if !key.starts_with("t_") {
+    return source_name_of_key(key);
+  }
+  body = key[2..];
+  digits = 0;
+  #decreases len(body) - digits
+  while digits < len(body) && body[digits] >= '0' && body[digits] <= '9' {
+    digits += 1;
+  }
+  if digits == 0 {
+    return source_name_of_key(key);
+  }
+  n = body[0..digits] as integer ?? 0;
+  spelling = body.char_slice(digits, digits + n);
+  rest = body.char_slice(digits + n, len(body));
+  if !rest.starts_with("_") {
+    return source_name_of_key(key);
+  }
+  ty = "";
+  marks = false;
+  for c in spelling {
+    if c == '#' {
+      marks = true;
+    } else if !(marks && (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')) {
+      marks = false;
+      ty += c;
+    }
+  }
+  name = rest[1..];
+  at = name.find("@");
+  if at != null {
+    name = name[..at!];
+  }
+  if name.starts_with("#") {
+    name = name[1..];
+  }
+  "{ty}.{name}"
+}
+
+// port: file_access::is_stdlib_source — is `file` a standard-library source: a directory named
+// `default` on its path, whichever separator wrote it.  An image read here may come from any
+// host, and a Windows one names `D:\a\loft\default\01_code.loft` (loft#1860).
+pub fn is_stdlib_source(file: text) -> boolean {
+  parts = file.replace("\\", "/").split('/');
+  for p in parts {
+    if p#index < len(parts) - 1 && p == "default" {
+      return true;
+    }
+  }
+  false
 }

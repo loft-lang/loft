@@ -98,7 +98,7 @@ pub(crate) fn as_emitted_by_tables(
 /// loop really walks) writes no store.  A walk over a SLICED vector (`sliced`: a lazy
 /// split's hidden vector, or a split table's walk alias) needs no store condition: its
 /// pieces borrow the split's source, a borrowed parameter or a block-long copy, never a
-/// store.  A generator declines whole, as `(R-LazySplit)` does: its loops are re-entered
+/// store.  A generator declines whole, as `@FR-R-LazySplit` does: its loops are re-entered
 /// across `next`, and a borrow cannot cross the state machine.
 ///
 /// A mention of `p` is a text VALUE where it is an operand of a call at a `text` position
@@ -109,7 +109,7 @@ pub(crate) fn as_emitted_by_tables(
 /// literal, a capture — declines: the failure a missed shape would produce is rustc
 /// refusing the program, but a decline costs a copy and refuses nothing.
 ///
-/// The store condition reads the body AS EMITTED: a split bind `(R-SplitTable)` lowered
+/// The store condition reads the body AS EMITTED: a split bind `@FR-R-SplitTable` lowered
 /// (`tables`) is a table of slices over a copy of its source, and its dead buffer is never
 /// minted or freed — none of them writes a store ([`as_emitted_by_tables`]).
 #[must_use]
@@ -128,6 +128,7 @@ pub fn borrowed_text_walks(
         return out;
     }
     let mut fx = crate::opt::facts::Facts::fresh();
+    fx.set_home(data, def_nr);
     body.any_node(&mut |n| {
         let Value::Loop(lp) = n else {
             return false;
@@ -231,6 +232,7 @@ pub fn versioned_text_walks(
         None
     };
     let mut fx = crate::opt::facts::Facts::fresh();
+    fx.set_home(data, def_nr);
     body.any_node(&mut |n| {
         let Value::Loop(lp) = n else {
             return false;

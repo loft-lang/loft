@@ -1,0 +1,644 @@
+diff --git a/src/parser/walk_follow.rs b/src/parser/walk_follow.rs
+index 01b346e38b..198b02dc3b 100644
+--- a/src/parser/walk_follow.rs
++++ b/src/parser/walk_follow.rs
+@@ -446,12 +446,7 @@ impl Parser {
+             return None;
+         };
+         let walked = self.vars.tp(*vec_var).peel_link().base().clone();
+-        // C13 step 4 — a call a walk-followed form follows is a removal here.
+-        let marked: Vec<Value> = ops[1..]
+-            .iter()
+-            .map(|s| self.calls_as_removals(s, vectors, ids))
+-            .collect();
+-        let mut rest = marked.clone();
++        let mut rest = ops[1..].to_vec();
+         for s in &mut rest {
+             drop_followed_moves(s, vectors, ids);
+         }
+@@ -462,7 +457,7 @@ impl Parser {
+             return None;
+         }
+         let mut order = MoveOrder::default();
+-        for s in &marked {
++        for s in &ops[1..] {
+             order.visit(s, vectors, ids, false);
+         }
+         if order.unfollowable {
+@@ -631,10 +626,6 @@ impl Parser {
+     }
+ 
+     fn follow_in(&mut self, node: &mut Value, w: &Walked<'_>) {
+-        // C13 step 4 — a callee's removal, followed in its walk-followed form.
+-        if self.followed_call(node, w) {
+-            return;
+-        }
+         if let Value::Set(x, rhs) = node.unspan()
+             && let Value::Call(d, args) = rhs.unspan()
+             && *d == w.ids.insert
+@@ -1485,471 +1476,3 @@ fn walked_vectors(
+     });
+     out
+ }
+-
+-// ── A removal a callee makes, followed (@PLN236 C13 steps 4 and 5, P3-D39) ──
+-
+-/// The origin tag of a walk-followed form.
+-const FORM_WHY: &str = "a walk-followed form (@PLN236 C13 step 4)";
+-
+-/// The moves a form must not make besides its one removal: every operator that inserts,
+-/// removes, clears or reorders.
+-const MOVES: [&str; 13] = [
+-    "OpRemoveVector",
+-    "OpInsertVector",
+-    "OpClearVector",
+-    "OpRemove",
+-    "OpHashRemove",
+-    "OpKeepRange",
+-    "OpKeepVectorRange",
+-    "OpPrependVector",
+-    "OpSortVector",
+-    "OpReverseVector",
+-    "OpClear",
+-    "OpClearKeyed",
+-    "OpSetKeyed",
+-];
+-
+-/// `LOFT_NO_WALK_CALL_FOLLOW=1` leaves a callee's removal to the walk table, as before.
+-fn call_follow_enabled() -> bool {
+-    !crate::env_once!(std::env::var_os("LOFT_NO_WALK_CALL_FOLLOW").is_some())
+-}
+-
+-/// Does `code`, the body of a callee handed the walked vector at parameter `p`, remove from
+-/// `p` exactly once and otherwise only read it — no loop, no function value, no `yield`, no
+-/// other move of any vector, `p` handed to no call and bound to nothing?  Only such a removal
+-/// is the one move its pass can make, which the walk's keep needs (`MoveOrder`).  Every node
+-/// this does not name answers no: a `Var(p)` anywhere but a read or the removal counts
+-/// against the match of `uses` and `allowed`, so an unnamed shape declines, the safe side.
+-fn removes_once(code: &Value, p: u16, data: &Data) -> bool {
+-    let is_p = |a: &Value| matches!(a.unspan(), Value::Var(v) if *v == p);
+-    let (mut uses, mut allowed, mut removals, mut bad) = (0usize, 0usize, 0usize, false);
+-    code.walk(&mut |n| match n {
+-        Value::Var(v) if *v == p => uses += 1,
+-        Value::Loop(_) | Value::CallRef(..) | Value::Yield(_) => bad = true,
+-        Value::Set(v, _) if *v == p => bad = true,
+-        Value::Call(d, args) => {
+-            let name = data.def(*d).name();
+-            if MOVES.contains(&name) {
+-                if name == "OpRemoveVector" && args.first().is_some_and(is_p) {
+-                    removals += 1;
+-                    allowed += 1;
+-                } else {
+-                    bad = true;
+-                }
+-                allowed += args.iter().skip(1).filter(|a| is_p(a)).count();
+-            } else if name.starts_with("Op") {
+-                let reads = name.starts_with("OpGet")
+-                    || name.starts_with("OpLength")
+-                    || name.starts_with("OpVectorRef");
+-                let here = args.iter().filter(|a| is_p(a)).count();
+-                if reads {
+-                    allowed += here;
+-                } else if here > 0 {
+-                    bad = true;
+-                }
+-            } else if args.iter().any(is_p) {
+-                bad = true;
+-            }
+-        }
+-        _ => {}
+-    });
+-    !bad && removals == 1 && uses == allowed
+-}
+-
+-impl Parser {
+-    /// `@FR-I-Position`, `@FR-I-Item` (C13 step 4, P3-D39) — the parameter at which this call
+-    /// hands the walked vector (one of `vectors`) to a callee whose removal from it a
+-    /// walk-followed form can follow, or `None`.  The callee is a function of this program
+-    /// with a body, not the caller itself, with no hidden parameter and an answer that borrows
+-    /// nothing; the vector goes to one parameter of vector type, and every other argument
+-    /// holds no store, so no other parameter reaches the walked vector; the body removes from
+-    /// it once ([`removes_once`]).
+-    pub(super) fn followable_call(
+-        &self,
+-        d: u32,
+-        args: &[Value],
+-        vectors: &[Value],
+-    ) -> Option<usize> {
+-        if !call_follow_enabled() || d == self.context || d >= self.data.definitions() {
+-            return None;
+-        }
+-        let def = self.data.def(d);
+-        if !matches!(def.def_type, super::DefType::Function)
+-            || matches!(def.code.unspan(), Value::Null)
+-            || def.variables.done
+-            || !def.returned.depend().is_empty()
+-            || args.len() != def.attributes.len()
+-            || def
+-                .attributes
+-                .iter()
+-                .any(|a| a.hidden || a.name_made || a.name.starts_with("__"))
+-            || def.name().contains('@')
+-        {
+-            return None;
+-        }
+-        let mut handed = None;
+-        for (i, a) in args.iter().enumerate() {
+-            if names_walked(Some(a), vectors) {
+-                if handed.is_some() {
+-                    return None;
+-                }
+-                handed = Some(i);
+-            } else if crate::data::holds_dbref(&def.attributes[i].typedef)
+-                || matches!(def.attributes[i].typedef.base(), Type::RefVar(_))
+-            {
+-                return None;
+-            }
+-        }
+-        let p = handed?;
+-        let pv = u16::try_from(p).ok()?;
+-        if !matches!(def.attributes[p].typedef.base(), Type::Vector(..)) {
+-            return None;
+-        }
+-        removes_once(&def.code, pv, &self.data).then_some(p)
+-    }
+-
+-    /// `stmt` with each call [`Self::followable_call`] admits written as the removal it makes,
+-    /// `OpRemoveVector(<the walked vector>, 0, null)`: what the move order and the
+-    /// disturbance check read in place of the call.
+-    fn calls_as_removals(&self, stmt: &Value, vectors: &[Value], ids: FollowIds) -> Value {
+-        fn apply(n: &mut Value, f: &dyn Fn(&Value) -> Option<Value>) {
+-            if let Some(m) = f(n) {
+-                *n.unspan_mut() = m;
+-                return;
+-            }
+-            n.for_each_child_mut(&mut |c| apply(c, f));
+-        }
+-        let mut out = stmt.clone();
+-        apply(&mut out, &|n| {
+-            let Value::Call(d, args) = n.unspan() else {
+-                return None;
+-            };
+-            let p = self.followable_call(*d, args, vectors)?;
+-            Some(Value::Call(
+-                ids.remove,
+-                vec![args[p].clone(), Value::Int(0), Value::Null],
+-            ))
+-        });
+-        out
+-    }
+-
+-    /// The walk-followed form of `callee` for parameter `p`: a twin that takes the walk's index
+-    /// and cursor by `&` after its parameters — and, where the walk keeps its loop variable's
+-    /// element (`keep`: its type, type number and element size), the keep and an own flag —
+-    /// and makes beside its one removal from `p` the fix-up the walk's own body would make
+-    /// there ([`removal_fixup`]), copying the element into the keep first where the removal
+-    /// takes it (C14).  One form per callee, parameter and keep shape.
+-    fn walk_followed_form(
+-        &mut self,
+-        callee: u32,
+-        param: usize,
+-        index_tp: &Type,
+-        keep: Option<(Type, Value, Option<Value>)>,
+-        ids: FollowIds,
+-    ) -> u32 {
+-        let base = self.data.def(callee).name().to_string();
+-        let name = format!("{base}@wf{}{param}", if keep.is_some() { "k" } else { "" });
+-        let known = self.data.def_nr(&name);
+-        if known != u32::MAX {
+-            return known;
+-        }
+-        let pv = u16::try_from(param).unwrap_or(u16::MAX);
+-        let form = self.data.add_ir_twin(
+-            callee,
+-            crate::twins::Assumption::WalkFollowed(pv),
+-            &name,
+-            FORM_WHY,
+-        );
+-        let count = self.data.def(form).attributes.len();
+-        let ref_int = Type::RefVar(Box::new(index_tp.clone()));
+-        let at = crate::shared_call::insert_param(&mut self.data, form, count, &ref_int);
+-        let next = crate::shared_call::insert_param(&mut self.data, form, count + 1, &ref_int);
+-        let kept = keep.map(|(tp, kt, size)| {
+-            let ktp = Type::RefVar(Box::new(Type::optional(tp.clone())));
+-            let slot = crate::shared_call::insert_param(&mut self.data, form, count + 2, &ktp);
+-            let own = crate::shared_call::insert_param(
+-                &mut self.data,
+-                form,
+-                count + 3,
+-                &Type::RefVar(Box::new(Type::Boolean)),
+-            );
+-            FormKeep {
+-                slot,
+-                own,
+-                kt,
+-                size,
+-                tp,
+-            }
+-        });
+-        let fops = FormOps::of(&self.data, ids);
+-        let lexer = &mut self.lexer;
+-        let def = &mut self.data.definitions[form as usize];
+-        let mut code = std::mem::replace(&mut def.code, Value::Null);
+-        let scope = match code.unspan() {
+-            Value::Block(b) => b.scope,
+-            _ => 0,
+-        };
+-        let vector = Value::Var(pv);
+-        let vectors = [vector.clone()];
+-        let walked = Walked {
+-            index: at,
+-            vectors: &vectors,
+-            scope,
+-            ids,
+-            views: None,
+-            kept: std::cell::Cell::new(false),
+-            own: Own::Next(next),
+-            bound: None,
+-            view: None,
+-        };
+-        let mut site = FormSite {
+-            vars: &mut def.variables,
+-            lexer,
+-            fops,
+-            walked: &walked,
+-            keep: kept.as_ref(),
+-            index_tp,
+-        };
+-        fn each(node: &mut Value, site: &mut FormSite<'_, '_>) {
+-            if !site.rewrite(node) {
+-                node.for_each_child_mut(&mut |c| each(c, site));
+-            }
+-        }
+-        each(&mut code, &mut site);
+-        self.data.definitions[form as usize].code = code;
+-        form
+-    }
+-
+-    /// The call `node` to a callee [`Self::followable_call`] admits, as its walk-followed form:
+-    /// handed the walk's index and cursor by `&` (and the keep and an own flag where the walk
+-    /// follows its loop variables), and followed by the loop variables read again — at the
+-    /// keep where the callee removed their element, at `x#index` otherwise — in the block the
+-    /// scope pass knows a followed removal by (`walk follow remove` holding `walk follow
+-    /// reaim`, `index_proof::followed_moves`).  `false` leaves the call as it is.
+-    fn followed_call(&mut self, node: &mut Value, w: &Walked<'_>) -> bool {
+-        let Value::Call(d, args) = node.unspan() else {
+-            return false;
+-        };
+-        let Own::Next(next) = w.own else {
+-            return false;
+-        };
+-        if w.bound.is_some() {
+-            return false;
+-        }
+-        let Some(p) = self.followable_call(*d, args, w.vectors) else {
+-            return false;
+-        };
+-        let (callee, mut args) = (*d, args.clone());
+-        let vector = w.fixup_vector(&args[p]);
+-        let index_tp = self.vars.tp(w.index).clone();
+-        let keep = w.views.map(|lv| {
+-            (
+-                self.vars.tp(lv.keep).without_deps(),
+-                lv.kt.clone(),
+-                lv.size.clone(),
+-            )
+-        });
+-        let form = self.walk_followed_form(callee, p, &index_tp, keep, w.ids);
+-        let stack = |v: u16| FollowIds::call(w.ids.create_stack, vec![Value::Var(v)]);
+-        args.push(stack(w.index));
+-        args.push(stack(next));
+-        let result = self.data.def(callee).returned.clone();
+-        let mut ops = Vec::new();
+-        let own = w.views.map(|lv| {
+-            let own = self.vars.add_unique("walk_own", &Type::Boolean, w.scope);
+-            self.vars.defined(own);
+-            ops.push(v_set(own, Value::Boolean(false)));
+-            args.push(stack(lv.keep));
+-            args.push(stack(own));
+-            w.kept.set(true);
+-            own
+-        });
+-        let call = Value::Call(form, args);
+-        let answer = if matches!(result, Type::Void) {
+-            ops.push(call);
+-            None
+-        } else {
+-            let a = self.vars.add_unique("walk_answer", &result, w.scope);
+-            self.vars.defined(a);
+-            ops.push(v_set(a, call));
+-            Some(a)
+-        };
+-        if let (Some(lv), Some(own)) = (w.views, own) {
+-            let kept = lv
+-                .views
+-                .iter()
+-                .map(|e| {
+-                    v_set(
+-                        *e,
+-                        self.cl(
+-                            "OpGetField",
+-                            &[Value::Var(lv.keep), Value::Int(0), lv.kt.clone()],
+-                        ),
+-                    )
+-                })
+-                .collect();
+-            let reaim = self.reaim(&vector, lv, w);
+-            ops.push(v_block(
+-                vec![v_if(
+-                    Value::Var(own),
+-                    v_block(kept, Type::Void, "walk follow"),
+-                    v_block(reaim, Type::Void, "walk follow"),
+-                )],
+-                Type::Void,
+-                "walk follow reaim",
+-            ));
+-        }
+-        if let Some(a) = answer {
+-            ops.push(Value::Var(a));
+-        }
+-        *node.unspan_mut() = v_block(ops, result, "walk follow remove");
+-        true
+-    }
+-}
+-
+-/// A walk-followed form's keep: the `&R?` parameter the caller's keep arrives in, the `&boolean`
+-/// own flag, the element's type number and size, and its type.
+-struct FormKeep {
+-    slot: u16,
+-    own: u16,
+-    kt: Value,
+-    size: Option<Value>,
+-    tp: Type,
+-}
+-
+-/// The operators a walk-followed form's removal is written with.
+-#[derive(Clone, Copy)]
+-struct FormOps {
+-    ids: FollowIds,
+-    get_vn: u32,
+-    vref_n: u32,
+-    copy: u32,
+-    database: u32,
+-    held: u32,
+-}
+-
+-impl FormOps {
+-    fn of(data: &Data, ids: FollowIds) -> Self {
+-        Self {
+-            ids,
+-            get_vn: data.def_nr("OpGetVectorNullable"),
+-            vref_n: data.def_nr("OpVectorRefNullable"),
+-            copy: data.def_nr("OpCopyRecord"),
+-            database: data.def_nr("OpDatabase"),
+-            held: data.def_nr("OpConvBoolFromRef"),
+-        }
+-    }
+-}
+-
+-/// The form's body as its removal is rewritten: its variables, and what the removal follows.
+-struct FormSite<'a, 'w> {
+-    vars: &'a mut crate::variables::Function,
+-    lexer: &'a mut crate::lexer::Lexer,
+-    fops: FormOps,
+-    walked: &'a Walked<'w>,
+-    keep: Option<&'a FormKeep>,
+-    index_tp: &'a Type,
+-}
+-
+-impl FormSite<'_, '_> {
+-    /// `node`, where it is the form's removal from the walked parameter, as the walk's own
+-    /// removal is followed: the own flag and the keep where the walk keeps its element, the
+-    /// removal, the fix-up of the index and the cursor where it removed, then its answer.
+-    fn rewrite(&mut self, node: &mut Value) -> bool {
+-        let ids = self.fops.ids;
+-        let Value::Call(d, args) = node.unspan() else {
+-            return false;
+-        };
+-        if *d != ids.remove || !names_walked(args.first(), self.walked.vectors) {
+-            return false;
+-        }
+-        let mut args = args.clone();
+-        let vector = args[0].clone();
+-        let scope = self.walked.scope;
+-        let mut ops = Vec::new();
+-        let at_k = if let Some(Value::Var(v)) = args.get(2).map(Value::unspan) {
+-            *v
+-        } else {
+-            let v = self.vars.add_unique("walk_move_at", self.index_tp, scope);
+-            self.vars.defined(v);
+-            ops.push(v_set(v, std::mem::replace(&mut args[2], Value::Var(v))));
+-            v
+-        };
+-        if let Some(keep) = self.keep {
+-            ops.push(self.own_and_keep(keep, at_k, &vector));
+-        }
+-        let removed = self.vars.add_unique("walk_removed", &Type::Boolean, scope);
+-        self.vars.defined(removed);
+-        ops.push(v_set(removed, FollowIds::call(ids.remove, args)));
+-        ops.push(v_if(
+-            Value::Var(removed),
+-            v_block(
+-                vec![removal_fixup(at_k, &vector, self.walked)],
+-                Type::Void,
+-                "walk follow",
+-            ),
+-            Value::Null,
+-        ));
+-        ops.push(Value::Var(removed));
+-        *node.unspan_mut() = v_block(ops, Type::Boolean, "walk follow remove");
+-        true
+-    }
+-
+-    /// `own = (at_k, from the end where negative) == index; if own { <the element copied into
+-    /// the keep> }`.  The keep is the caller's, null at the call: a fresh record is installed in
+-    /// it as a whole write into an empty `&R?` place is (`param_install`).
+-    fn own_and_keep(&mut self, keep: &FormKeep, at_k: u16, vector: &Value) -> Value {
+-        let ids = self.fops.ids;
+-        let index = Value::Var(self.walked.index);
+-        let len = FollowIds::call(ids.len, vec![vector.clone()]);
+-        let pos = v_if(
+-            FollowIds::call(ids.lt, vec![Value::Var(at_k), Value::Int(0)]),
+-            FollowIds::call(ids.add, vec![Value::Var(at_k), len]),
+-            Value::Var(at_k),
+-        );
+-        let read = match &keep.size {
+-            Some(size) => Value::Call(
+-                self.fops.get_vn,
+-                vec![vector.clone(), size.clone(), index.clone()],
+-            ),
+-            None => Value::Call(self.fops.vref_n, vec![vector.clone(), index.clone()]),
+-        };
+-        let work = self.vars.work_refs_p2(&keep.tp, self.lexer);
+-        self.vars.set_skip_free(work);
+-        let fresh = v_block(
+-            vec![
+-                v_set(work, Value::Null),
+-                Value::Call(self.fops.database, vec![Value::Var(work), keep.kt.clone()]),
+-                Value::Var(work),
+-            ],
+-            keep.tp.clone(),
+-            Parser::PARAM_INSTALL,
+-        );
+-        let empty = FollowIds::call(
+-            ids.not,
+-            vec![Value::Call(self.fops.held, vec![Value::Var(keep.slot)])],
+-        );
+-        v_block(
+-            vec![
+-                v_set(keep.own, FollowIds::call(ids.eq, vec![pos, index])),
+-                v_if(
+-                    Value::Var(keep.own),
+-                    v_block(
+-                        vec![
+-                            v_if(empty, v_set(keep.slot, fresh), Value::Null),
+-                            Value::Call(
+-                                self.fops.copy,
+-                                vec![read, Value::Var(keep.slot), keep.kt.clone()],
+-                            ),
+-                        ],
+-                        Type::Void,
+-                        "walk follow",
+-                    ),
+-                    Value::Null,
+-                ),
+-            ],
+-            Type::Void,
+-            "walk follow",
+-        )
+-    }
+-}
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index 1210ed4c84..cf407cf8ca 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -2197,8 +2197,6 @@ impl Parser {
+             super::walk_follow::spell_vector_clears(&mut lp.operators[1..], &self.data);
+         }
+         let decline_reason = self.walk_decline_reason(&ops[*i], kind, src_places, env, &mut grown);
+-        let (decline_reason, masked) =
+-            self.callee_removals_masked(&ops[*i], kind, decline_reason, src_places, env);
+         // @PLN241 P1c — a walk that only a holder's growth reaches re-reads its vector
+         // from a root the growth does not move, and keeps its plain step
+         // (`walk_holder.rs`, `LOFT_NO_WALK_HOLDER=1` registers it as before).
+@@ -2224,7 +2222,7 @@ impl Parser {
+         if !holder_form
+             && decline_reason == Some("move_body")
+             && let Some(names) = self.followable_body_moves(
+-                masked.as_ref().unwrap_or(&ops[*i]),
++                &ops[*i],
+                 *iter_var,
+                 vec_expr,
+                 slice.map(|s| (s, *rev)),
+@@ -3046,96 +3044,6 @@ impl Parser {
+         out
+     }
+ 
+-    /// @PLN236 C13 step 4, P3-D39 — a forward walk whose callee moves are each a removal a
+-    /// walk-followed form follows reads as a walk whose body removes there: the calls are
+-    /// masked as removals for the decision, and the form makes the fix-up in the callee
+-    /// (`walk_follow.rs`, `LOFT_NO_WALK_CALL_FOLLOW=1` registers it as before).  Answers the
+-    /// reason to decide on and, where the mask changed it, the masked loop.
+-    fn callee_removals_masked(
+-        &self,
+-        loop_node: &Value,
+-        kind: &VecWalkKind,
+-        reason: Option<&'static str>,
+-        src_places: &[ReplacePlace],
+-        env: &FnWalkEnv<'_>,
+-    ) -> (Option<&'static str>, Option<Value>) {
+-        let VecWalkKind::Whole {
+-            vec_expr,
+-            rev: false,
+-            ..
+-        } = kind
+-        else {
+-            return (reason, None);
+-        };
+-        if !matches!(reason, Some("move_callee" | "move_body_callee")) {
+-            return (reason, None);
+-        }
+-        let Some(masked) = self.mask_followable_calls(loop_node, vec_expr, src_places, env) else {
+-            return (reason, None);
+-        };
+-        let mut ignored = Vec::new();
+-        match self.walk_decline_reason(&masked, kind, src_places, env, &mut ignored) {
+-            Some("move_body") => (Some("move_body"), Some(masked)),
+-            _ => (reason, None),
+-        }
+-    }
+-
+-    /// @PLN236 C13 step 4 — `loop_node` with each call that hands the walked vector to a callee
+-    /// whose one removal a walk-followed form follows (`Parser::followable_call`) written as
+-    /// that removal, `OpRemoveVector(<the argument>, 0, null)`: what the decision reads in
+-    /// place of the call.  `None` where no call is such a one.
+-    fn mask_followable_calls(
+-        &self,
+-        loop_node: &Value,
+-        vec_expr: &Value,
+-        src_places: &[ReplacePlace],
+-        env: &FnWalkEnv<'_>,
+-    ) -> Option<Value> {
+-        let Value::Loop(lp) = loop_node.unspan() else {
+-            return None;
+-        };
+-        let body = &lp.operators[1..];
+-        let remove = self.data.def_nr("OpRemoveVector");
+-        let mask = |n: &Value| -> Option<Value> {
+-            let Value::Call(d, args) = n.unspan() else {
+-                return None;
+-            };
+-            if self.data.def(*d).name().starts_with("Op") {
+-                return None;
+-            }
+-            let walked: Vec<Value> = args
+-                .iter()
+-                .filter(|a| {
+-                    self.resolve_vec_place(a, &env.links, &env.aliases)
+-                        .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
+-                        && self.names_exactly(a, vec_expr, body, env)
+-                })
+-                .map(|a| a.unspan().clone())
+-                .collect();
+-            let p = self.followable_call(*d, args, &walked)?;
+-            Some(Value::Call(
+-                remove,
+-                vec![args[p].clone(), Value::Int(0), Value::Null],
+-            ))
+-        };
+-        fn apply(n: &mut Value, mask: &dyn Fn(&Value) -> Option<Value>, hit: &mut bool) {
+-            if let Some(m) = mask(n) {
+-                *n.unspan_mut() = m;
+-                *hit = true;
+-                return;
+-            }
+-            n.for_each_child_mut(&mut |c| apply(c, mask, hit));
+-        }
+-        let mut out = loop_node.clone();
+-        let mut hit = false;
+-        if let Value::Loop(lp) = out.unspan_mut() {
+-            for stmt in &mut lp.operators[1..] {
+-                apply(stmt, &mask, &mut hit);
+-            }
+-        }
+-        hit.then_some(out)
+-    }
+-
+     /// Is the step the plain form rewrites there, before anything is rewritten (a walk that
+     /// falls back to the table is left as the parser wrote it)?  `Some` with the direction.
+     /// A forward slice steps on its own cursor, which the form reads in place.
+diff --git a/src/twins.rs b/src/twins.rs
+index c31cdaf07a..4d1b65a678 100644
+--- a/src/twins.rs
++++ b/src/twins.rs
+@@ -57,10 +57,6 @@ pub enum Assumption {
+     /// `@PLN239` P4 S5 (`@cp<mask>`): the record parameters in `mask` are never answered as
+     /// themselves — each exit that answered one answers a copy of it in the return buffer.
+     Copied(u64),
+-    /// `@PLN236` C13 step 4 (`@wf<p>`, `@wfk<p>`): the vector parameter `p` is the vector a
+-    /// caller walks, and the walk's index and cursor (and its keep and own flag) arrive by `&`
+-    /// after the parameters: the body's removal from `p` moves them as the walk's own would.
+-    WalkFollowed(u16),
+     /// Generic compiler-made IR variant (`Data::add_variant_fn`), tagged by reason.
+     Variant(&'static str),
+ }

@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 control — a condition asks "is it there?" of every type alike (quiet-answers.md).
+// `@FR-E-Truthy`: 0, "" and an empty vector are THERE and take the branch; only null does not,
+// and a boolean must also be true.  `!` is the exact opposite.  One rule, no type on its own.
+// (The empty-vector line draws a `constant-condition` warning: a vector is never null.)
+enum Kind { Hot, Cold }
+fn t_int(n: integer?) -> text { if n { "T" } else { "F" } }
+fn t_txt(s: text?) -> text { if s { "T" } else { "F" } }
+fn t_flt(f: float?) -> text { if f { "T" } else { "F" } }
+fn t_vec(v: vector<integer>) -> text { if v { "T" } else { "F" } }
+fn t_chr(c: character?) -> text { if c { "T" } else { "F" } }
+fn t_bool(b: boolean?) -> text { if b { "T" } else { "F" } }
+fn n_int(n: integer?) -> text { if !n { "T" } else { "F" } }
+fn n_txt(s: text?) -> text { if !s { "T" } else { "F" } }
+fn n_bool(b: boolean?) -> text { if !b { "T" } else { "F" } }
+fn main() {
+  println("if   int 0:{t_int(0)} 5:{t_int(5)} null:{t_int(null)}");
+  println("if   text empty:{t_txt("")} a:{t_txt("a")} null:{t_txt(null)}");
+  println("if   float 0:{t_flt(0.0)} 1:{t_flt(1.0)} null:{t_flt(null)}");
+  println("if   vec empty:{t_vec([])} one:{t_vec([1])}");
+  println("if   char a:{t_chr('a')} null:{t_chr(null)}");
+  println("if   bool f:{t_bool(false)} t:{t_bool(true)} null:{t_bool(null)}");
+  println("not  int 0:{n_int(0)} 5:{n_int(5)} null:{n_int(null)}");
+  println("not  text empty:{n_txt("")} a:{n_txt("a")} null:{n_txt(null)}");
+  println("not  bool f:{n_bool(false)} t:{n_bool(true)} null:{n_bool(null)}");
+}
+// EXPECT: if   int 0:T 5:T null:F
+// EXPECT: if   text empty:T a:T null:F
+// EXPECT: if   float 0:T 1:T null:F
+// EXPECT: if   vec empty:T one:T
+// EXPECT: if   char a:T null:F
+// EXPECT: if   bool f:F t:T null:F
+// EXPECT: not  int 0:F 5:F null:T
+// EXPECT: not  text empty:F a:F null:T
+// EXPECT: not  bool f:T t:F null:T

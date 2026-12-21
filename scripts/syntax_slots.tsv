@@ -44,8 +44,8 @@ it-range-high	iteration	I-Range	once	1	int	for n in 0..(<S>) { s += 5; }
 it-range-incl-high	iteration	I-RangeIncl	once	1	int	for n in 0..=(<S>) { s += n; }
 it-slice-source	iteration	I-For	once	1	vint	for n in <S>[i..j] { s += n; }
 it-slice-bound	iteration	I-For	once	1	int	for n in vi[<S>..j] { s += n; }
-it-cursor-vint	iteration	I-Cursor	once	1	vint	it = <S> as iterator<integer>; s = (next(it) ?? 0) + (next(it) ?? 0);
-it-cursor-arg	iteration	I-Cursor	once	1	vint	s = step2(<S> as iterator<integer>);	fn step2(it: iterator<integer>) -> integer { (next(it) ?? 0) + (next(it) ?? 0) }
+it-cursor-vint	iteration	I-Cursor	once	1	vint	it = <S> as iterator<integer>; s = (it#next ?? 0) + (it#next ?? 0);
+it-cursor-arg	iteration	I-Cursor	once	1	vint	s = step2(<S> as iterator<integer>);	fn step2(it: iterator<integer>) -> integer { (it#next ?? 0) + (it#next ?? 0) }
 it-while	iteration	I-While	step	3	bool	n = 0; while <S> && n < 2 { n += 1; } s = n;
 it-index-attr	iteration	I-Index	step	3	int@vector,sorted,hash	for p in xs { if p#index == <S> { s += 1; } }
 it-par-source	iteration	C-Par	once	1	vint	for n in <S> par(m = inc1(n), 2) { s += m; }
@@ -77,7 +77,7 @@ wr-push-item	write	Col-Insert	first	1	int	r.items += [P { k: <S>, t: "z" }];
 wr-push-path	write	Col-Insert	first	1	int	h.ws[<S>].items += [P { k: 9, t: "z" }];
 wr-push-path-two	write	Col-Insert	first	1	int	h.ws[<S>].items += [P { k: 8, t: "y" }, P { k: 9, t: "z" }];
 wr-push-coll	write	Col-Concat	once	1	coll@vector	r.items += <S>;
-wr-push-int	write	Col-Insert	first	1	int	vi += [<S>];
+wr-push-int	write	Col-Insert	once	1	int	vi += [<S>];
 wr-remove-index	write	N-Store	first	1	int	vi[<S>] = null;
 rd-field	read	E-Field	once	1	rec	s = <S>.n;
 rd-elem-recv	read	N-Index	once	1	vint	s = <S>[i];

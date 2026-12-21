@@ -1,0 +1,5 @@
+uncarried	0
+port	selfhost/src/sandbox.loft
+registered	@FR-R-PureReuse	The port's admission walk reads each designated body's calls as the program wrote them (`check`, not the shared-call variant `check__given_n_names` the scope pass makes from it), so a variant needs no designation of its own: p3/late/sb1 is admitted and p3/late/sb1c refused on both halves as Rust does, and p3/settle/sb1d is refused alike, the port naming `check` where Rust names the variant.
+registered	loft#2158	The port's admission walk reads each designated body's calls as the program wrote them (`check`, not the shared-call variant `check__given_n_names` the scope pass makes from it), so a variant needs no designation of its own: p3/late/sb1 is admitted and p3/late/sb1c refused on both halves as Rust does, and p3/settle/sb1d is refused alike, the port naming `check` where Rust names the variant.
+registered	@FR-F-Order	the port owes it: its admission report lists the capability errors per designated function in definition order, where Rust sorts them by the position of the reference — the same lines, in another order when a lambda reaches a symbol (loft-in-loft parity, @PLN91)

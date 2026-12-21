@@ -5,7 +5,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # Plan — a parser-driven loft formatter, written in loft
 
-**Status: DESIGN (groundwork). Owner sets the rules; this plan builds the framework.**
+**Status: the first design's record.  Steps 0–4 built today's formatter (`tools/fmt/whole.loft`);
+the open work — one layout, the validation pass, the cutover — is [@PLN247](247-formatter/README.md).**
 
 The current formatter (`src/formatter.rs`, 765 lines) is a token state machine with its own
 scanner — no structure, so it can space and indent but cannot make a *structural* decision

@@ -451,9 +451,12 @@ test_times() {
   echo "=== Slowest test binaries (this run; every test in $TEST_TIMES_FILE) ==="
   echo "reached ${reached:-0} of ${started:-?} selected tests"
   LC_ALL=C awk -F'\t' '{ s[$3] += $2; n[$3]++ } END { for (b in s) printf "%8.1f s  %5d tests  %s\n", s[b], n[b], b }' \
-    "$TEST_TIMES_FILE" 2>/dev/null | LC_ALL=C sort -rn | head -15
+    "$TEST_TIMES_FILE" 2>/dev/null | LC_ALL=C sort -rn | awk 'NR <= 15'
   echo "slowest tests:"
-  LC_ALL=C sort -t$'\t' -k2 -rn "$TEST_TIMES_FILE" 2>/dev/null | head -10 \
+  # The cut READS everything: under `pipefail` a `head` that stops early kills `sort` with
+  # SIGPIPE once the list outgrows a pipe buffer (a full run), and the summary — and this
+  # script's verdict — ends here, red, over a run where every test passed.
+  LC_ALL=C sort -t$'\t' -k2 -rn "$TEST_TIMES_FILE" 2>/dev/null | awk 'NR <= 10' \
     | LC_ALL=C awk -F'\t' '{ printf "%8.1f s  %-7s %s::%s\n", $2, $1, $3, $4 }'
 }
 
@@ -499,7 +502,7 @@ do_summarise() {
     grep -a -B1 -A3 "error: test failed\|error: .* target\(s\) failed\|error: could not compile" "$log" || echo "(none)"
     echo
     echo "=== panic! / thread panics (inline) ==="
-    grep -a -B1 -A3 "thread .* panicked at" "$log" | head -80 || echo "(none)"
+    grep -a -B1 -A3 "thread .* panicked at" "$log" | awk 'NR <= 80' || echo "(none)"
     # If a wrap-suite test SIGSEGV'd, cargo captured its stdout
     # into the void — re-run wrap with --nocapture to recover
     # the last `run "tests/scripts/..."` print before the crash.

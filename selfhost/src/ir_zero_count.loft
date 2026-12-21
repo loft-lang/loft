@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/zero_count.rs` transcribed (`@FR-R-ZeroCount`): a text's CHARACTER count
+// @PLN91 — `@FR-R-ZeroCount`: a text's CHARACTER count
 // compared against the zero boundary is its BYTE count compared against it.  The comparisons
 // admitted: `len(t) ⋈ 0` and `0 ⋈ len(t)` for `⋈ ∈ { ==, !=, <, <= }`, and the two spellings of
 // the boundary at 1, `len(t) >= 1` (`OpLeInt(1, len)`) and `len(t) < 1` (`OpLtInt(len, 1)`).
 // Both spellings of the count are folded: the stdlib call `t_4text_len` and its inlined
 // operator `OpLengthText`.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -31,7 +32,10 @@ fn bytes_for(ops: Ops, d: integer) -> integer {
   if d == ops.text_len { ops.text_size } else if d == ops.length_text { ops.size_text } else { -1 }
 }
 
-// Does comparison `op(a, b)`, with the count on side `count_left`, only tell zero from non-zero?
+// Does comparison `op(a, b)`, with the count on side `count_left`, only tell zero from non-zero? A
+// text has no characters exactly when it has no bytes, the absent text included
+// (`@FR-L-Null-Text`), and neither count is negative, so such a comparison answers the same over
+// either count.
 fn at_boundary(ops: Ops, op: integer, k: integer, count_left: boolean) -> boolean {
   if k == 0 {
     return op == ops.eq || op == ops.ne || op == ops.lt || op == ops.le;
@@ -82,7 +86,7 @@ fn fold(ops: Ops, n: ir::Node, c: Count) -> ir::Node {
   ir_pass_tree::with_children(at, [for k in kids { fold(ops, k, c) }])
 }
 
-// port: zero_count.rs fn rewrite_program — every admitted comparison of the program folded.
+// Every admitted comparison of the program folded.
 pub fn rewrite_program(b: ir::Bundle) {
   if (env_variable("LOFT_NO_ZERO_COUNT") ?? "0") != "0" {
     return;

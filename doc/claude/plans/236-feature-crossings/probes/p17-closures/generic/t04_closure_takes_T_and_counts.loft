@@ -6,7 +6,7 @@
 fn count_eq<T: Equatable>(v: vector<T>, x: T) -> integer {
   n = 0;
   each = fn(e: T) -> integer { if e == x { n += 1; } n };
-  for e in v { each(e); }
+  for e in v { _ = each(e); }
   n
 }
 fn main() { println("{count_eq([1, 2, 1, 1], 1)} {count_eq(["a", "b"], "a")}"); }

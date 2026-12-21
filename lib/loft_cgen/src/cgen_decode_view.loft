@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 — `@FR-R-DecodeView` (`@C141`) in the C, the view clause, as
-// `src/c/body/decode_view.rs` writes the plan `opt_decode_view` decides (`dv_plan`):
+// the C writes the plan `opt_decode_view` decides (`dv_plan`):
 //
 // - NAMES: a region function is written again as `<f>__dv` beside its own body, and every call a
 //   twin or a root makes to a region function takes the twin, with whatever other variant the
@@ -20,6 +20,7 @@
 //
 // Both clauses' plans are made once, before the first body (`plans`), and the statements they
 // key are marked in the code then (`opt_decode_view::apply_marks`).
+// Part of the native C generator (`@I68`).
 
 use ir;
 use cgen::(Cx);

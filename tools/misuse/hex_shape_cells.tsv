@@ -1,0 +1,27 @@
+cell	function	rung	answer	report	why
+ctl_arc_fill	arc_fill	ok	19	-	the right call: the disc of two hex steps is shell 48, 19 cells
+arc_fill_given_a_radius	arc_fill	5	1	-	a radius of 2 hex steps given where a shell is asked answers the single cell of shell 0; documented
+ctl_arc_shell_max	arc_shell_max	ok	48	-	the right call: the shell of the disc about its own centre
+arc_shell_max_col_row_swapped	arc_shell_max	5	156	-	row and column of the centre the wrong way round answer shell 156, as a larger tower does
+ctl_arc_door_wedge	arc_door_wedge	ok	5 5 9 0	-	the right call: a door of 5 edges on the east side
+arc_door_wedge_rays_swapped	arc_door_wedge	5	5 5 0 9	-	the two rays the wrong way round put a door of 5 edges on the opposite side of the tower
+arc_door_wedge_mat_past_255	arc_door_wedge	5	5 0 0 0	-	a material past 255 answers 5 edges marked, as the right call does, and no edge carries a door
+ctl_box_new	box_new	ok	17 false true	-	the right call: rot 3 is 90 degrees
+box_new_rot_given_degrees	box_new	5	17 true false	-	90 is taken modulo 12 as rot 6, half a turn: the box lies as it does unturned
+ctl_box_part	box_part	ok	13	-	the right call: u from -4 to 4, v from -2 to 2, in half steps
+box_part_us_then_vs	box_part	5	0	-	both u and then both v, `(u0, u1, v0, v1)`: a part whose v runs backwards holds no cell, and 0 is what a part outside the window fills
+ctl_box_ring_out	box_ring_out	ok	7 12 12	-	the right calls: 7 cells selected, a ring of 12 around them
+box_ring_out_sets_swapped	box_ring_out	5	0 0	-	selection and ring the wrong way round: nothing is written and 0 is answered, as an empty selection gives
+box_ring_out_window_too_small	box_ring_out	5	7 16 2	-	a ring window no larger than the selection: 16 cells are answered where the ring has 12 and 2 are stored
+ctl_line_hexes	line_hexes	ok	4 4 true	-	the right call: a line through 4 cells
+line_hexes_xs_then_ys	line_hexes	5	7 7 false	-	both x and then both y, `(x0, x1, y0, y1)`: another line, of 7 cells
+line_hexes_leaves_the_window	line_hexes	5	11 2 false	-	a line that leaves the window answers 11 cells where it crosses 4 and stores 2
+ctl_wall_new	wall_new	ok	0.693 0.721	-	the right call: direction 3 of 24 points at 46.1 degrees
+wall_new_given_degrees	wall_new	5	0.693 -0.721	-	45 degrees given as a direction is taken modulo 24 as direction 21: the wall points at 313.9 degrees
+ctl_wall_write_run	wall_write_run	ok	8 8 true 0 0 3 4	-	the right calls: 4 periods from a hex corner mark 8 edges and read back as written
+wall_write_run_from_a_hex_centre	wall_write_run	5	10 10 true 0 -3 0 5	-	a run anchored on a hex centre, which `wall_run_ok` refuses, is drawn: 10 edges that read back as another run, 5 periods from another point
+wall_write_run_mat_past_255	wall_write_run	5	16 0	-	a material past 255 answers 16 edges marked where the run has 8, and none is stored
+wall_write_run_window_of_another_set	wall_write_run	5	8 6	-	a window that is not the edge set's answers 8 edges marked and 6 are stored
+wall_read_run_nothing_written	wall_read_run	4	false 0 0 0 0	-	no marks answer `ok` false; documented
+ctl_snap_run_from_heading	snap_run_from_heading	ok	2 5	-	the right call: 30 degrees is direction 2, 5 units are 5 periods
+snap_run_from_heading_deg_dist_swapped	snap_run_from_heading	5	0 17	-	heading and distance the wrong way round answer a run of 17 periods due east

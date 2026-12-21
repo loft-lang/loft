@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe hook_order (`@FR-F-Order`): body_order with hooks on the element, so the
+// difference is in what the program PRINTS.  `pick`'s body sits below its caller.  Prints
+//   h|1|7
+//   D7
+//   D1
+// where hook_order_first prints `D101` before `D7`.  `pick` copies `q.xs` into its buffer in
+// both orders (the copy hook runs, and the element's id is 101); with `pick` below, `main` reads
+// the result by the return `pick` had on pass 1 — a view of `p` — and never drops the copy.
+// `@FR-F-Order` and `@FR-H-DropOnce` give hook_order_first's four lines; `LOFT_PASS2_REPEAT=1`
+// prints them here too.
+struct R { id: integer }
+
+operator drop(self: R) { println("D{self.id}"); }
+
+operator copy(self: R) { self.id += 100; }
+
+struct P { xs: vector<R> }
+
+fn main() {
+  p = P{xs: [R{id: 1}]};
+  w = R{id: 7};
+  v = pick(p);
+  println("h|{len(v)}|{w.id}");
+}
+
+fn pick(q: P) -> vector<R> { q.xs }

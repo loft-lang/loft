@@ -33,7 +33,7 @@ pub const ELEMENT_ADDRESS_OPS: [&str; 2] = ["OpGetVector", "OpGetVectorNullable"
 /// target holds NOW, so a rebind of the target repoints every path rooted at the link, and
 /// the link counts as rebound too ([`close_over_links`]).  The one home of the question
 /// every hoist asks of its root; a site that asks it of a single variable uses
-/// [`rebinds_root`].  (Measured without the mint clause, once `(R-InPlace)`'s hidden-buffer
+/// [`rebinds_root`].  (Measured without the mint clause, once `@FR-R-InPlace`'s hidden-buffer
 /// allowance took a heap-holding record: a push header hoisted off the literal buffer's
 /// vector field before the loop, the buffer re-minted per pass, the element lost —
 /// `1575-…`'s c3 read `null(oob)` for `1`.)
@@ -116,7 +116,7 @@ pub fn view_field(data: &Data, base: &Value, fld: &Value) -> Option<(u16, i64)> 
 /// variable, the summed byte offset the sub-record starts at, and its schema type (the
 /// last `OpGetField`'s content).  `v.pos` on a record carried as a tuple is this: the
 /// sub-record is a RANGE of the tuple, which is what a hand-off to a tuple parameter and a
-/// copy FROM it read (`(R-ValueLocal)`).  A bare variable is not a sub-record.
+/// copy FROM it read (`@FR-R-ValueLocal`).  A bare variable is not a sub-record.
 #[must_use]
 pub fn sub_record(data: &Data, v: &Value) -> Option<(u16, i64, u16)> {
     let Value::Call(d, args) = v.unspan() else {
@@ -174,8 +174,8 @@ pub struct WriteSet {
     pub whole: HashSet<u16>,
     /// Record types a CALLEE writes only as its own return buffer (§ V-c): whole to a
     /// hoisted scalar, which may name the buffer the caller handed in — but never the
-    /// record a by-value PARAMETER views (`(R-ValueLocal)`), since the buffer a caller
-    /// hands is a fresh one of its own or, under `(R-Rebind)`, an owned local's record
+    /// record a by-value PARAMETER views (`@FR-R-ValueLocal`), since the buffer a caller
+    /// hands is a fresh one of its own or, under `@FR-R-Rebind`, an owned local's record
     /// that no parameter of the caller can alias.
     pub retbufs: HashSet<u16>,
     /// Record types written whole in a record this frame OWNS and nothing outside it can
@@ -610,7 +610,7 @@ pub(crate) fn body_writes(
                 && let Some(Value::Var(b)) = gargs.first().map(Value::unspan)
                 && owned.is_some_and(|o| o.buffers.contains(b))
             {
-                // `(R-Mint)`'s rebound clause, the reset half: an owned loop buffer's kept pass
+                // `@FR-R-Mint`'s rebound clause, the reset half: an owned loop buffer's kept pass
                 // empties its vector (`opt::loop_buffer`'s `loop buffer reset`), the length
                 // reset its mint was before the rule moved into the IR — no record a hoisted
                 // scalar can name.
@@ -618,10 +618,10 @@ pub(crate) fn body_writes(
                 && let Some(Value::Var(b)) = args.first().map(Value::unspan)
                 && owned.is_some_and(|o| o.buffers.contains(b) || o.records.contains(b))
             {
-                // `(R-Mint)`'s rebound clause — an emitter-owned mint.  A vector BUFFER (a § V-al
+                // `@FR-R-Mint`'s rebound clause — an emitter-owned mint.  A vector BUFFER (a § V-al
                 // loop buffer, a § V-z witness) is a fresh store or a length reset that holds no
                 // record a hoisted scalar can name — the local bound from it is rebound in the
-                // body and never a candidate.  A `(R-LoopRecord)` local's mint re-establishes
+                // body and never a candidate.  A kept loop-record local's mint re-establishes
                 // its record's defaults: a write of that whole type.
                 if owned.is_some_and(|o| o.records.contains(b)) {
                     let Some(tp) = plain_record_type(data, vars.tp(*b)) else {
@@ -666,7 +666,7 @@ pub(crate) fn body_writes(
                     return true;
                 };
                 set.own.insert(tp);
-            } else if matches!(def.code(), Value::Null) {
+            } else if data.is_native_callee(*d) {
                 if !native_op_is_store_free(def) {
                     ok = false;
                     trace_write_decline(n);

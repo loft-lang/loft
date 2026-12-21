@@ -180,7 +180,7 @@ below is one of those events ruled out over the binding's live range.
 | `(R-CopyView)` | the copy of a record VIEW bound once into a local (`t = a`, a join of such views) | `t` is only read, every source closes over parameters, and nothing in `t`'s live range can change, move or free the record | `LOFT_NO_COPY_VIEW_WALK` |
 | `(R-DeferredCopy)` | a whole-value bind from a variable that is itself a view, read only | until a statement that may write the source's store: a guard takes the copy before it | `LOFT_NO_DEFERRED_COPY` |
 | `(R-WriteBack)` | a plain bind written through and then written back whole into its own place (`e = v[i]?; …; v[i] = e`) | no exit skips the write-back, no variable of the place changes, no other route reads a field the binding wrote or writes the place | `LOFT_NO_WRITE_BACK_VIEW` |
-| `(R-MoveLast)` | the copy of an OWNED local into a field, an element or a literal's field | the local is dead on every path after the store, and source and destination share a store (the bytes are relocated) | `LOFT_NO_TAKE_LOCAL`, `LOFT_NO_LITERAL_HOST` |
+| `(R-MoveLast)` | the copy of an OWNED local into a field, an element or a literal's field | the local is dead on every path after the store, and source and destination share a store (the bytes are relocated) | `LOFT_NO_TAKE_LOCAL`, `LOFT_NO_LITERAL_HOST`; `LOFT_NO_LITERAL_HOST_BINDS` and `LOFT_NO_MOVE_ONE_BUILD` admit a local bound more than once (`@FR-H-DropOnce`) |
 | `(R-Place)` | the copy of a call's result into its one owning destination | the result has one owning destination on every path that keeps it, so it is built in that destination's store | `LOFT_NO_PLACE_RESULT` |
 | `(R-InPlaceLiteral)` | the temporary a record literal is built in before it is copied into an existing place | every field is evaluated before the first write, and the old value's heap is released before its slot is reused | `LOFT_NO_ELEMENT_IN_PLACE`, `LOFT_NO_CHILD_LITERAL`, `LOFT_NO_KEYED_IN_PLACE` |
 | `(R-MoveChild)` | the copy of a surviving subtree into a fresh record (`h.f = h.f.g`) | the subtree lay inside the record the write replaces, which nothing reads afterwards | `LOFT_NO_MOVE_CHILD` |
@@ -1309,8 +1309,10 @@ Switch `LOFT_NO_NULL_SELECT`.  Site: `FnWriter::null_select`, the loop's admissi
 **The length-local form.**  The end may also be a copy of a local `n` that holds `len(v)` for
 the rest of the function: `n = len(v)` its one assignment, and nothing that can run after it —
 the rest of each enclosing statement list, and for a loop around it the whole loop — writing
-`v` or a variable viewing it (`(N-Index)`'s `length_locals`, the parser's own answer; a call's
-writes are its callee's, a function value's call is a write).  Then `v`'s length at the loop is
+`v` or a variable viewing it (`length_locals::own_length_locals`; a call's writes are its
+callee's, a function value's call is a write).  The fact is this form's own: an optimisation
+may read the bodies a call reaches, as it changes no type and no answer, and `(N-Index)` trusts
+no length local (@PLN251 ruling R2).  Then `v`'s length at the loop is
 `n`, and the clause holds as above.  `v` must be the frame's own vector: a local, or a
 `@FR-R-WorkBuffer` parameter, viewing no declared parameter.  A declared parameter can name the
 same vector as another parameter or as a field of one (`f(a, a)`, `f(s.items, s)`), and a
@@ -2055,7 +2057,9 @@ C's transient length, the lost-write lint's length set).  On the interpreter the
 loop adding `len(v)` runs 921 → 479 instructions a pass.  Switch `LOFT_NO_WRAPPER_INLINE`
 (both backends); trace `LOFT_TRACE_WRAPPER`; cells
 `tests/scripts/a-stdlib-one-op-wrapper-is-its-op.loft`, pin `tests/wrapper_op.rs`.  Sites:
-`ir_shape::one_op_wrapper`, `wrapper_inline::rewrite`.
+`ir_shape::one_op_wrapper`, `wrapper_inline::rewrite`.  The admission test is asked at every call, never cached
+per function: it reads a few fields and allocates nothing, where a per-function cache
+allocated in every function.
 
 ### A callee's invariant inputs cross the call
 
@@ -2156,7 +2160,9 @@ before each fast-path store).  Sites: `hoist::FUSABLE_PUSHES`, `hoist::fused_pus
 `hoist::pre_alloc_path`, `Output::begin_vector_hoist`, the registry's `HoistedPushEmitter`
 and `PreAllocEmitter`, `Stores::push_hoisted`.  The fusable kinds are `i64`, `f32`, `f64`, the
 `i32` (`OpPushInt4`, the integer null kept as `i32::MIN`), the CHARACTER (`OpPushCharacter`,
-the code point as `u32`) and the BYTE (`vector<u8>` / `vector<i8>`, `OpPushByte`), whose element is the encoded byte
+the code point as `u32`) and the non-null BYTE (`vector<u8>` / `vector<i8>`, `OpPushByte`; a
+nullable byte is not fusable — it keeps `OpSetByteNullable` and the general path,
+`fusable_scalar_vector`), whose element is the encoded byte
 `Store::byte_raw(min, val)` — the one encoding `OpSetByte` writes, so the header's raw store,
 its growth step and the unfused path agree; `hoist::push_operands` is where every site reads a
 push's value, so none can take the unencoded one.  A byte loop's one-value slice fill is not
@@ -4347,8 +4353,7 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  value — because a by-value heap parameter is a view for the call's
                  duration (F-ParamHeap) that no store of the callee's retains by
                  identity: a bind or a field store copies (B-Copy), a link cannot be
-                 stored, and a rebind (F-ParamRebind) is the callee's own store,
-                 released at its exit.  Declines, keeping the mint: a hand-off to a `&`
+                 stored, and the parameter is never rebound (F-ParamNoAssign).  Declines, keeping the mint: a hand-off to a `&`
                  parameter (a rebind through it repoints the caller's variable), to a
                  callee answering a view or a function value, to a native or a parallel
                  builtin, or through a function value; a local copied WHOLE into any
@@ -4423,6 +4428,19 @@ null road did.  Switch `LOFT_NO_FNREF_WORK_BUFFER=1` (the sentinel again); sites
 @FR-R-WorkBuffer`.
 Guard `tests/scripts/2001-a-work-buffer-through-a-function-value-is-its-own-store.loft`; pin
 `tests/work_buffer.rs`.
+
+**Its text buffers on `--native`, in words.**  A call through a function value that answers
+text carries, in the IR, the hidden `&text` buffers the WIDEST function of its signature in the
+whole program takes (`Data::fnref_text_buffers`); the interpreter trims the frame to what the
+target declares.  The C call hands the visible arguments only, so a work text whose every
+mention is in that hidden tail, a clear to `""` or an `OpFreeText` is never read, and the C
+writer writes none of it — not declared, held, cleared or parked — and names every other
+variable by its rank among the ones it writes (`Cx::c_rank`, `var_name`), a name a pass gave its
+own number renumbered with it.  The count depends on files the function does not use, so
+writing the buffers, or numbering past them, made a file's C differ built alone and with the
+whole program.  Switch `LOFT_NO_FNREF_TEXT_DROP=1`; site `fnref_only_texts` (`c/body.rs`, its twin in
+`lib/loft_cgen/src/cgen_fn.loft`).  Guard `tests/per_file_build.rs`
+`a_call_through_a_function_value_writes_no_buffer_the_program_widens`.
 
 ```
   (R-WorkBuffer), the result clause: a work-ref `b` a function mints for a callee's
@@ -4654,7 +4672,7 @@ the LEAK channel — cells `tests/scripts/158-guard-free.loft` g1–g9 under
 `LOFT_NATIVE_LEAK_CHECK=1` / `LOFT_STRICT_STORES=1` (falsified by answering `true` for every
 frame: g5's three delivered buffers leak), pins `tests/guard_free.rs`.  The C registers only in its dispatch arms (`loft_fnref_buf`,
 `loft_fnref_mint`), a subset of native's registrants, so the one verdict serves both writers.
-Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the guard line in
+Sites: `frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the guard line in
 `Output::output_function`'s prelude, and the C's `framed`.
 
 ### A fast path inlines; its cold half is outlined
@@ -5091,8 +5109,12 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  reference LIVE after it (`lease::Frame`'s per-path liveness) moves to the
                  same position in the copy (`loft_dc_remap`), each address held for one is
                  derived again (`@FR-R-RecPtr`), and a point after which the local and its
-                 views are dead is not emitted; no header is held for a path rooted at
-                 either.  A static rule: one flag per local, no registry of views.  The copy
+                 views are dead is not emitted — a point inside a guarded release included,
+                 which reads nothing, so it is as live as the statement after it
+                 (`LOFT_NO_SCAFFOLD_SITE=1` reads it as reached nowhere, and a copy taken
+                 there, after the local's witness was released at exit, is never freed;
+                 guard `loft-suite/rules/rewrites/R-DeferredCopy/no-deferred-copy-is-taken-in-an-exit-release-after-the-local-is-dead.loft`);
+                 no header is held for a path rooted at either.  A static rule: one flag per local, no registry of views.  The copy
                  happens once per changed place instead of once per bind — in an
                  interpreter's call loop, once per function lowered instead of once per call
                  — and in the self-host's `run` not at all, since `prog` is bound again
@@ -5842,7 +5864,10 @@ is C2 and the half of B2 that matters: `pp_paint = read_paint(s)` whose only own
 destination is `Op.paint` inside the scene gets a buffer claimed in the scene's
 store, and `paint: pp_paint` at its last use is then (R-MoveLast)'s relocation
 instead of a deep copy; `pts: smooth_pts(…)` with the op already appended is the
-"buffer IS the place" clause.  (R-InPlaceLiteral) is C1 (`sc.elems[idx] = Elem {
+"buffer IS the place" clause.  In (R-Place)'s loop clause the turn's own release of
+the local against the buffer (`OpFreeRefIfDistinct(local, buffer)`) stays where it stands:
+once placed the local IS the buffer, so it releases nothing (`place_result`'s `LoopCx::stmt`).
+(R-InPlaceLiteral) is C1 (`sc.elems[idx] = Elem {
 … }` in `acc_pts`, whose `ename: ap_e.ename` reads the very slot it overwrites —
 the staging clause) and C6 (the nested clause, `Parser::nested_literal_place`, switch
 `LOFT_NO_NESTED_IN_PLACE`), (R-Prefill) is C4.  What each needs from the IR is in the plan's
@@ -5927,7 +5952,19 @@ answered here rather than decided in the code.
                  R-MoveLast delivers it — a relocation where the stores are one, the
                  deep copy where they are not — after the old field's owned heap is
                  released (H-ClearRelease); an exit `return d` answers the buffer
-                 itself and moves nothing.  A branch exit is judged arm by arm, each arm
+                 itself and moves nothing.  A local whose one bind, at the body's top
+                 level, is the whole copy of d (`r = d; r.log += [e]; r`, B-Copy) and
+                 that the body answers is built in the buffer at every call: the copy is
+                 made once, and at a rebind it is the record copied onto itself
+                 (H-CopySelf), so the writes to r are writes to x's record.  It is
+                 admitted where nothing after that bind reads d or a view of d, which
+                 would read those writes, and where d is the parameter that receives x.
+                 A literal's vector field written as the same field of d extended,
+                 `f: d.f + [e] + …`, is written as d.f copied into the field and each
+                 part appended (a vector literal of plain values pushed): at a rebind the
+                 copy is the field onto itself and the parts land in place.  A part that
+                 reads d is a write that consults it, and declines.
+                 A branch exit is judged arm by arm, each arm
                  one of these exits, however it is spelled: a tail `if c { d } else
                  { Doc { …, ..d } }`, `return if …`, a `return` in each arm, or `if c
                  { return d; }` before a tail literal (F-Ret: the literal arm builds
@@ -6268,7 +6305,10 @@ to bisect to.
   where the buffer has no other user; the bind, the index, the `len` and the iteration that
   follow are the forms both backends already emit for `NAMES[i]`.  The admission is
   `use_analysis::read_only_uses`, the walk behind `(R-ValueRecord)`'s read-only record
-  locals generalised to classify a marked CALL node by the same positions — arg 0 of a
+  locals (`read_only_record_locals`, its plain form: no call marked, neither extension on) —
+  an allow-list whose fallback is the point: an occurrence in ANY position it does not name
+  removes the variable, so the set only SHRINKS on a shape the walk does not understand, and
+  a variable that never occurs is read-only vacuously — generalised to classify a marked CALL node by the same positions — arg 0 of a
   scalar getter or of a projection chain ending in one, or the value of the single bind of
   a local that is read-only — with two extensions the plain form keeps off so its own
   answers never move: a block in argument position hands its tail on (the `__ref_p2_N`
@@ -7106,9 +7146,8 @@ call that passes it through — itself, a sibling parameter, a projection of one
 pointer exactly as the call would, and a swap of two such parameters is two pointer moves.
 What stays a call is what a call does not do either: an argument the frame MAKES (a call's
 result, a literal, an operator result) would have to be handed into the frame's ownership; a
-local as the argument is released by the jump under its own pointer; a parameter the body
-rebinds (`(F-ParamRebind)`) holds a store this frame owns, which the epilogue frees after the
-temporary read it; a text parameter handed another text has no pointer move (a text's
+local as the argument is released by the jump under its own pointer (a parameter is never
+rebound, `(F-ParamNoAssign)`, so none holds a store this frame owns); a text parameter handed another text has no pointer move (a text's
 assignment owns), so a swap of two text parameters (`pick<text>`) stays a call where `pick<S>`
 jumps — the one clause left (loft-lang/plans#202 P5b).  Those shapes stay ordinary calls and
 are WARNED (@C155): the warning in the parser — for a generic at each instance, since the
@@ -8757,8 +8796,9 @@ in `src/c/loft_rt.h`.
                  insert, a removal or a `clear` the body of a vector or slice walk makes by a
                  name of the walked vector — a keyed lookup at a key the body keeps is one —
                  and a record leaving a linked group through any member on a whole-vector
-                 walk, which it follows beside the move), and no
-                 outer-holder growth on an enclosing vector of holders
+                 walk, which it follows beside the move), no append to the walked vector
+                 (through a link to it or to its holder, or a callee; the body cannot name it),
+                 and no outer-holder growth on an enclosing vector of holders
                  that the walk cannot re-read, keeps its plain counter step without
                  registering in the active-walk table (`OpWalkBegin` / `OpWalkStep` /
                  `OpWalkEnd`).
@@ -8767,9 +8807,13 @@ in `src/c/loft_rt.h`.
 **In words.**  `(I-Position)` requires a vector or slice walk to follow element shifts and halt
 on an opaque reorder, which costs a walk-table slot and per-step lookup only when the body can
 suspend (`yield`), call an opaque function value (`CallRef`), move elements of the walked vector
-(inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), or grow an
-enclosing vector of holders (`holders[0].items`).  When none of those is reachable after pass 2,
-the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
+(inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), append to
+it, or grow an enclosing vector of holders (`holders[0].items`).  The plain step reads the length
+once, so an element appended ahead would not be given in its turn; the body cannot name the
+walked vector to append (the mutation guard refuses it), but a link bound before the loop or a
+link to its holder reaches it (`LOFT_NO_WALK_GROW_DECLINE=1`; guard
+`loft-suite/rules/iteration/I-Position/an-element-appended-through-a-link-is-given-in-its-turn.loft`).
+When none of those is reachable after pass 2, the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
 `(R-Header)`, `(R-ForwardWalk)` and `(R-Base)` untouched.  A move rooted at ANOTHER parameter
 is a move of the walked vector only where the two may be one store (`(F-ParamHeap)`): not where
 the moved place's declared type is apart from the walked vector's (`LOFT_NO_WALK_APART=1`), and

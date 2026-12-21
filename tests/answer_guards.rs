@@ -18,6 +18,10 @@
 //!   entry put goes, each `OpFreeRefIfDistinct(c, w)` is `OpFreeRef(w)`, and `OpPutRef(w, c)`
 //!   follows each rebind; a rebind to another parameter keeps the guards.
 //!
+//! - A callee whose result local is renamed onto its buffer answers it (@PLN239 P3 S5): the
+//!   summary finds the buffer by the attribute's name, so a loop rebind of its result hands the
+//!   local itself as the buffer; a callee with an exit answering another store keeps its own.
+//!
 //! - The read use (@PLN239 P4 S3): the same live-buffer guard where the call sits inside a
 //!   statement (a format string, an `if` condition, an inline container) and the pooled buffer
 //!   is made live in an enclosing list; a buffer still null at the call keeps its guard.
@@ -43,6 +47,11 @@ fn script(name: &str) -> PathBuf {
 }
 
 fn introspect(file: &str, env: &[(&str, &str)]) -> String {
+    introspect_path(&script(file), env)
+}
+
+/// `introspect` of a program anywhere in the tree (a fixture kept for a switch's path).
+fn introspect_path(path: &Path, env: &[(&str, &str)]) -> String {
     let mut cmd =
         loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")));
     cmd.env("LOFT_TIMEOUT", "120")
@@ -60,8 +69,10 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_FRESH_FNREF_REBIND")
         .env_remove("LOFT_NO_HOST_RESULT_STATIC")
         .env_remove("LOFT_NO_HOST_RESULT")
+        .env_remove("LOFT_NO_S1_STASH")
+        .env_remove("LOFT_NO_REBIND_AS_BUFFER")
         .arg("introspect")
-        .arg(script(file));
+        .arg(path);
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -159,6 +170,38 @@ fn a_guard_over_a_call_answering_the_live_buffer_goes() {
 }
 
 #[test]
+fn a_callee_whose_result_local_is_renamed_onto_its_buffer_takes_the_rebound_local() {
+    let file = "239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft";
+    let handed = "d(1):ref(Cv) = n_fresh(i(3), d(1))";
+    let on = introspect(file, &[]);
+    let fresh = ir_section(&on, "n_loop_fresh");
+    assert!(
+        fresh.contains(handed),
+        "loop_fresh IR: the renamed-buffer callee answers its buffer, so the rebind hands `d`\n{fresh}"
+    );
+    let tx = ir_section(&on, "n_loop_tx");
+    assert!(
+        tx.contains("d(1):ref(Tt) = n_tx(i(3), d(1))"),
+        "loop_tx IR: a text field's record is handed too\n{tx}"
+    );
+    for (f, call) in [
+        ("n_loop_el", "n_el(i(3), __ref_2(1))"),
+        ("n_loop_rb", "__ref_2(1));"),
+    ] {
+        let ir = ir_section(&on, f);
+        assert!(
+            ir.contains(call),
+            "{f} IR: a callee with an exit answering another store keeps its buffer\n{ir}"
+        );
+    }
+    let off = introspect(file, &[("LOFT_NO_S1_STASH", "1")]);
+    assert!(
+        !ir_section(&off, "n_loop_fresh").contains(handed),
+        "loop_fresh IR under LOFT_NO_S1_STASH: no callee answers its buffer, the rebind keeps its own"
+    );
+}
+
+#[test]
 fn a_read_of_a_call_over_a_live_buffer_frees_nothing() {
     let file = "239-a-read-of-a-call-over-a-live-buffer-frees-nothing.loft";
     let pins = [
@@ -200,48 +243,6 @@ fn a_read_of_a_call_over_a_live_buffer_frees_nothing() {
     assert!(
         k2.contains("OpFreeRefIfDistinct(b(2), __ref_2(1));"),
         "k2 IR: a buffer still null at the call keeps the guard over the callee's own store\n{k2}"
-    );
-}
-
-#[test]
-fn a_rebound_parameters_store_is_owned_by_its_witness() {
-    let file = "239-a-rebound-parameter-owns-its-store.loft";
-    let guard = "OpFreeRefIfDistinct(c(0), __ref_2(1));";
-    let kept = introspect(file, &[("LOFT_NO_PARAM_REBIND_OWNER", "1")]);
-    let r2_kept = ir_section(&kept, "n_r2");
-    assert!(
-        r2_kept.contains("OpPutRef(__ref_2(1), c(0));") && r2_kept.contains(guard),
-        "r2 IR under the switch: the entry witness and its guards\n{r2_kept}"
-    );
-    let on = introspect(file, &[]);
-    let r2 = ir_section(&on, "n_r2");
-    assert!(
-        !r2.contains("OpFreeRefIfDistinct"),
-        "r2 IR: no guard is left\n{r2}"
-    );
-    let put = "OpPutRef(__ref_2(1), c(0));";
-    let between = r2
-        .split_once("c(0):ref(Canvas) = n_lit(")
-        .and_then(|(_, after)| after.split_once(put))
-        .map(|(mid, _)| mid);
-    assert!(
-        r2.matches(put).count() == 1 && between.is_some_and(|m| !m.contains("OpFreeRef")),
-        "r2 IR: the witness is set once, after the rebind and before any release\n{r2}"
-    );
-    assert!(
-        r2.matches("OpFreeRef(__ref_2(1));").count() == 2,
-        "r2 IR: the rebind's and the exit's release are plain frees of the witness\n{r2}"
-    );
-    let k1 = ir_section(&on, "n_k1");
-    assert!(
-        !k1.contains("OpFreeRefIfDistinct") && k1.matches("OpFreeRef(__ref_1(1));").count() == 2,
-        "k1 IR: a rebind to another parameter is a copy (`@C181`), so its witness owns it\n{k1}"
-    );
-    let k3 = ir_section(&on, "n_k3");
-    assert!(
-        k3.contains("OpPutRef(__ref_2(1), c(0));")
-            && k3.contains("OpFreeRefIfDistinct(c(0), __ref_2(1));"),
-        "k3 IR: a returned parameter keeps the entry witness and its guards\n{k3}"
     );
 }
 

@@ -32,14 +32,14 @@ use std::collections::HashSet;
 /// FRESH — minted by this activation and shared with nothing but its borrowers: a `__vdb_N`
 /// witness, or a user-named local record that owns its store.  Never fresh: the witness a
 /// return-buffer adoption left unallocated (`RetAdopt`: the local IS the caller's buffer), a
-/// buffer `(R-Place)` claimed in another record's store, the store that HOSTS such a buffer
+/// buffer `@FR-R-Place` claimed in another record's store, the store that HOSTS such a buffer
 /// (a `__vdb_N` witness included: the placed record names it too), and an emitter-owned buffer or witness
 /// ([`HoistOwned`](crate::opt::writes::HoistOwned): a § V-z witness binds an element's slot).  Two arguments, or an argument
 /// beside the return buffer, are never proven apart — a caller can hand two fields of one
 /// record — and a chain that forks (a tuple's union) or leaves the table answers nothing.
 pub struct StoreFacts<'a> {
     pub vars: &'a crate::variables::Function,
-    /// The locals whose buffer `(R-Place)` claimed in another record's store.
+    /// The locals whose buffer `@FR-R-Place` claimed in another record's store.
     pub placed: &'a HashSet<u16>,
     /// The locals whose store hosts one of `placed` ([`placed_hosts`](crate::opt::hoist::placed_hosts)):
     /// named by the placed record as well, so never fresh.
@@ -128,7 +128,7 @@ impl StoreFacts<'_> {
     /// `@FR-R-Header`'s parameter clause: is the store `w` names provably apart from the
     /// store of ARGUMENT `p`?  Only where `w`'s chain ends at a store this activation minted
     /// that is no argument itself — a hidden vector buffer is an argument a caller may have
-    /// claimed in `p`'s store (`(R-Place)`) — or where a run-time test proved the pair apart
+    /// claimed in `p`'s store (`@FR-R-Place`) — or where a run-time test proved the pair apart
     /// (`assumed`, `@FR-R-Alias`'s versioned copy).
     #[must_use]
     pub fn apart_from_argument(&self, p: u16, w: u16) -> bool {
@@ -674,7 +674,7 @@ pub(crate) fn window_parts_ok(
                 .is_some_and(|tp| stores.is_some_and(|st| !st.owns_heap(tp)));
             // A vector of plain scalars stored apart from every root (`vector<u8>` beside a
             // pushed `vector<integer>`) reaches no store through its elements and cannot BE
-            // a root: element storage is part of a vector's type (`(C-Refl)`, D-types-26).
+            // a root: element storage is part of a vector's type (`@FR-C-Refl`, D-types-26).
             let scalar_vector_apart = roots
                 .iter()
                 .all(|&r| scalar_vector_apart(vars.tp(x), vars.tp(r)));
@@ -916,8 +916,9 @@ pub fn mint_loop<'a>(
 /// Such a copy is the element's own bytes only while the record owns no heap: a `text` or a
 /// collection field is deep-copied into the VECTOR's store, which can grow and move under a push
 /// window's cached base (`push_window`).  A generic instance delivers that way, having no return
-/// buffer: its `v += [same(q)]` is `__lift = same(q); OpCopyRecord(__lift, elm)`, and the window
-/// wrote through a stale base — a segfault once the store grew (loft#1934).  An unknown copy
+/// buffer: its `v += [same(q)]` is `__lift = same(q); OpCopyRecord(__lift, elm)`, and a window
+/// would write through a stale base once the store grew — `@FR-R-PushFill`'s record clause
+/// keeps the header mints for such a group.  An unknown copy
 /// type, or no schema to ask, answers yes: declining a window costs speed, admitting it wrongly
 /// costs memory safety.
 pub(crate) fn copies_heap_into_fresh(
@@ -1121,7 +1122,7 @@ pub fn enum_record_enabled() -> bool {
 }
 
 /// Two vectors of plain scalars whose ELEMENT STORAGE differs — never one vector, because
-/// the type checker refuses one where the other is declared (loft#751, `(C-Refl)` decided on
+/// the type checker refuses one where the other is declared (`@FR-C-Refl` decided on
 /// storage), and neither can name a store through its elements.  `same_element_storage`
 /// answers `true` for any pair it does not compare (an integer and a float), so only a
 /// definite `false` counts — the safe direction for a test that admits a window.

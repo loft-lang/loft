@@ -86,6 +86,26 @@ destination bound to it shared that operand's store where `(B-Copy)` gives it a 
 `if`, and an arm's bind is the copy — which is why the two-operand spelling was always right.
 `LOFT_COALESCE_LEFT_ASSOC=1` parses the left-associated form again, as the bisect step.
 
+### The prefix operators bind between the postfixes and the ladder
+
+```
+  (G-Prefix)  a prefix `!` (not), `-` (negation) or `~` (bitwise not) applies to the PART after
+              it: a primary with every postfix it carries — a call, `.`, `[]`, `?`.  It binds
+              looser than every postfix and tighter than every level of the ladder, `as`
+              (level 11) included; prefixes nest right to left:
+                  -5.abs()       ≡  -(5.abs())          ==  -5
+                  -v[1]          ≡  -(v[1])
+                  -n(4)?         ≡  -(n(4)?)
+                  -2 ** 2        ≡  (-2) ** 2           ==  4
+                  !b as text     ≡  (!b) as text
+                  ~5 as float    ≡  (~5) as float       ==  -6
+                  - -a           ≡  -(-a)
+```
+
+**In words.** Read a prefix's operand as far as its postfixes go, and no further: `-5.abs()`
+negates the method's answer, and `-2 ** 2` squares minus two.  A non-literal base of `**`
+(`-x ** y`) is warned, because there the sign reads as an operator on the power.
+
 ### Postfix `?` is NOT a rung on the ladder — it is a primary suffix (@PLN116)
 
 ```

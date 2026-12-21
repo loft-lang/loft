@@ -1,0 +1,32 @@
+#width 32
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN217 (@FR-W-Name) — under the 32-bit regime two integers that are both 32-bit by
+// declaration (an `i32` element and an `i32` field: two spellings, one width) meet at `i32`,
+// so `v[3] ?? s.f` stores into an `i32` slot with no narrowing.  Of an `i32` and a `u16` the
+// branches meet at the full width (the control).
+//
+// Plan 246 Q12 (operators.rs:5290): the self-hosted front end typed the equal-width `??` as
+// the full integer and refused it ("a `??` default that may not fit its narrow slot").
+//
+// CHANNEL: the asserts.
+
+struct S { f: i32, g: i32 }
+
+#test
+fn test_two_i32_branches_store_into_an_i32() {
+  v: vector<i32> = [5];
+  s = S { f: 7, g: 0 };
+  x: i32 = v[3] ?? s.f;
+  z: i32 = v[0] ?? s.f;
+  assert(x == 7 && z == 5, "{x} {z}");
+}
+
+#test
+fn test_an_i32_and_a_u16_meet_at_the_full_width() {
+  v: vector<i32> = [5];
+  b: vector<u16> = [40000];
+  y = v[3] ?? b[0];
+  assert(y == 40000, "{y}");
+}

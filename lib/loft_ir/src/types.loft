@@ -268,7 +268,9 @@ pub fn is_keyed(ts: vector<ir::DbType>, tp: integer) -> boolean {
 }
 
 // `Cx::swap_safe`: may a `tp` collection's element tree move whole — no stored reference
-// (`target`) and no `DbRef` anywhere inside it?  A type met again on the walk answers yes.
+// (`target`) and no `DbRef` anywhere inside it?  A keyed collection, an array or a child record
+// keeps its pointers as record numbers inside the store, so it moves with it and only its element
+// tree is asked (`@FR-H-SwapKeyed`).  A type met again on the walk answers yes.
 pub fn swap_safe(ts: vector<ir::DbType>, tp: integer) -> boolean {
   seen: vector<integer> = [];
   swap_walk(ts, tp, seen)
@@ -596,7 +598,8 @@ pub fn flat(rows: vector<Row>) -> vector<integer> {
 // walk with `Absent::Prefill` (`src/database/structures.rs`), as the C generator captures it
 // into `loft_dflt{tp}` for `OpNewRecord`.  Most slots default to zero, so the walk writes only
 // the others: an integer's and a float's null, a nullable boolean's 255, a narrow integer's
-// null code (or a non-null short's `0 - min + 1`), and a variant's type tag.  The selfhost
+// null code (or a non-null short's `0 - min + 1`), and a variant's type tag.  This image IS the
+// prefill: one block write of it is a fresh record's every default (`@FR-R-Prefill`).  The selfhost
 // tests compare this with the C generator's image, byte by byte.
 pub fn default_image(ts: vector<ir::DbType>, tp: integer) -> vector<u8> {
   // Indexed directly: `schema(ts, tp)!` leaks a store per call (loft#2481).
@@ -615,6 +618,11 @@ fn put_bytes(out: vector<u8>, at: integer, bytes: vector<integer>) {
   }
 }
 
+// The default bytes of one slot of type `tp` at byte `at`.  `nullable` is the field's DECLARATION,
+// not its type's (`@FR-L-Null`): a nullable slot takes its null sentinel in its own bytes, a
+// non-null one its zero, since a null is a value `@FR-N-Decl` says that slot cannot hold.  A
+// nullable boolean's null is 255, the third state (@PLN17, @C73).  A field whose content has no
+// layout yet (65535, a forward reference) has no default of its own to write (@PLN25).
 fn default_into(ts: vector<ir::DbType>, tp: integer, nullable: boolean, out: vector<u8>, at: integer) {
   if tp == 65535 {
     return;
@@ -885,7 +893,9 @@ pub fn reflect_kind(ts: vector<ir::DbType>, kt: integer) -> integer {
   }
 }
 
-// `reflect_collection`: hash 2, index 3, sorted 4, ordered 5, radix 6, trie 7, else 1.
+// `reflect_collection`: hash 2, index 3, sorted 4, ordered 5, radix 6, trie 7, else 1 — the
+// variant order of `default/07_reflect.loft`; a kind added to the descriptor is added here too
+// (DATABASE.md § Adding or changing a collection kind).
 pub fn reflect_collection(ts: vector<ir::DbType>, kt: integer) -> integer {
   match ts[kt]?.parts[0] {
     PtHash { content: _, fields: _ } => 2,

@@ -41,8 +41,7 @@ pub const IN_PLACE_SET_OPS: [&str; 12] = [
 /// [`IN_PLACE_SET_OPS`], except an `OpSetInt4` whose slot is no 4-byte number.  The same op
 /// zeroes a COLLECTION field's header in place — a record literal primes `v: []` with
 /// `OpSetInt4(<record>, <pos>, 0)` — which changes that vector's length, so a header or push
-/// handle a loop holds goes stale (loft#2569: `for i in 0..3 { b.inner = Vf { v: [], n: i };
-/// b.inner.v += [i] }` answered `[]` on both compiled backends).  The slot is read from the
+/// handle a loop holds goes stale (`@FR-R-InPlace`'s slot clause).  The slot is read from the
 /// receiver's record type; one this cannot type stays a writer, the allow-list's direction.
 pub fn in_place_set(
     data: &Data,
@@ -701,7 +700,7 @@ fn call_bind_owns_store(
         return false;
     }
     let callee = data.def(*g);
-    let native = matches!(callee.code(), Value::Null) || !callee.rust().is_empty();
+    let native = data.is_native_callee(*g) || !callee.rust().is_empty();
     !native
         && !callee.returned_ref
         && !vars.is_argument(dst)
@@ -1048,8 +1047,7 @@ pub fn loop_records(data: &Data, stores: &Stores, def_nr: u32) -> LoopRecords {
                     let name = data.def(*g).name();
                     let first =
                         matches!(args.first().map(Value::unspan), Some(Value::Var(w)) if *w == v);
-                    let native = matches!(data.def(*g).code(), Value::Null)
-                        || !data.def(*g).rust().is_empty();
+                    let native = data.is_native_callee(*g) || !data.def(*g).rust().is_empty();
                     // The REFILL clause: a vector field read in place as a native op's
                     // operated-on vector (`OpPushInt(OpGetField(v, off, tp), x)`, a length, an
                     // element read) names the record only for that op.

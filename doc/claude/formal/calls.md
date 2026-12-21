@@ -149,10 +149,12 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
 
 ### Parameter binding — by TYPE, not uniform
 
+The rules below bind the parameters of every function, a lambda included (`fn(p: V) { … }`
+and `|p| { … }`), whichever body declares it.
+
 ```
   (F-ParamScalar)  a scalar parameter (integer/float/single/boolean/character) is bound to a
-                   COPY of the argument.  `p = e` inside the body is a local update; the caller's
-                   value is UNCHANGED.
+                   COPY of the argument: nothing the callee does changes the caller's value.
   (F-ParamText)    a `text` parameter is bound to the argument's VALUE at the call, whatever the
                    argument is read from: `f(w, w.rs[0].name)` hands `f` the name as it was, and
                    a callee that grows, rewrites or frees the store the field lives in — through
@@ -183,11 +185,16 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    shared store and the CALLER SEES THEM, at every container kind (vector,
                    hash, sorted, index) and with no `&`.  `&` is not what makes a callee able
                    to GROW its argument; nothing does, because the argument was never copied.
-  (F-ParamRebind)  a WHOLE-VALUE reassignment of a heap parameter — `p = [..]`, `p = other` —
-                   rebinds p LOCALLY (a fresh backing); it does NOT write back to the caller
-                   (@PLN87 P2.4).  The distinction is mutate-through (visible) vs replace (local),
-                   and it is the WHOLE distinction: replace is the one thing `&` adds
-                   (F-ParamRef), and it is the only local one.
+  (F-ParamNoAssign) a parameter that is not `&` — plain or `const`, of every type — is never
+                   the target of `=` in its body: the program gives the new value a name of its
+                   own (`next = …`), or declares the parameter `&T` to replace the caller's value
+                   (F-ParamRef) — except where the write fills a default (`x = x ?? 0`, or `x`
+                   written where a test proved it null): `&` would write the default into the
+                   caller's variable and refuse `f(null)`, so the new name is the one cure
+                   (`next = x ?? …`).  A tuple member (`(p, q) = …`) is a target too.  `⊕=` and a write
+                   to a part stay (F-ParamHeap, F-ParamGrow, operators.md Op-Compound): the
+                   distinction is mutate-through (visible) vs replace, and replace is the one
+                   thing `&` adds.
   (F-ParamTuple)   a by-value TUPLE parameter is bound to the argument's VALUE, every member
                    included: a tuple is a value (tuples.md `T-Record` is its layout), so a write
                    to a member (`t.1 = v`, `t.0 = r`) and a write THROUGH a heap member
@@ -196,14 +203,17 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    `T-Ref`) is the write-back channel.  A callee that only reads shares the
                    caller's members — a representation choice no program can observe.
   (F-ParamValue)   a plain VALUE-STRUCT parameter, `self` included, is bound to the argument's
-                   VALUE at the call, as a tuple is (F-ParamTuple): a write to a field of it or
-                   to it whole changes the callee's value only, and a write that reaches the
+                   VALUE at the call, as a tuple is (F-ParamTuple): a write to a field of it
+                   changes the callee's value only (a write to it whole is refused,
+                   F-ParamNoAssign), and a write that reaches the
                    argument's place by another route while the call runs (another parameter, a
                    closure, a callee at any depth) does not change the parameter.  `&V` is the
                    write-back channel (F-ParamRef).  Reading the argument as a view of its place
                    is a representation choice, admitted only where nothing the call runs can
                    write a store, the condition (F-ParamText) states for a text, and the callee
                    only reads the value: one it returns, stores or captures is its own (@C198).
+                   A hook's `self` is no such parameter: the hook acts on the value itself —
+                   the one ending, the new copy, the format target (operators.md Op-Hook).
   (F-ParamRef)     a `&`-typed parameter (binding.md) is the EXPLICIT write-back channel: a
                    whole-value `p = e` on a `&T` parameter DOES write through to the caller.
                    It is TRANSITIVE: passing a `&T` parameter on to another `&T` parameter
@@ -236,32 +246,20 @@ copied — the callee can never change the caller's number. A **struct/vector** 
 this is deliberate (no deep copy on every call, and it is how a mod "manages the entities it is
 given"). Growing or shrinking it is the same kind of act on the same store, so `v += [x]`,
 `v.remove(0)` and `v.clear()` are visible too. But **replacing** the whole value (`v = [1,2]`)
-only rebinds the callee's local name; the caller keeps its value. To get write-back on a
-whole-value assignment, the parameter must be declared `&T` ([binding.md](binding.md)) — that is
-the one explicit channel. (Verified: `e.h=99` in a callee ⇒ caller sees `99`; `n=n+1` on a scalar
-⇒ caller unchanged; `v=[9,9]` on a plain vector param ⇒ caller unchanged.)
+is refused on a plain parameter: the callee gives the new value a name of its own, or declares
+the parameter `&T` ([binding.md](binding.md)) — the one explicit channel that writes it back.
+(Verified: `e.h=99` in a callee ⇒ caller sees `99`; `n=n+1` and `v=[9,9]` on a plain parameter
+are refused, `v: &vector` gives the caller `[9,9]`.)
 
-**A rebind need not be WRITTEN in the body it is local to.** `(F-ParamRebind)` is about the
-binding, not about the spelling: a plain heap parameter handed to a `&` parameter is rebound by
-the CALLEE's write-back, and the rule reads the same — the caller two frames up keeps its value,
-and the frame the write-back landed in sees the fresh one for the rest of its body.  Under
-`(F-ParamRef)`'s write-into (@C185) the callee writes INTO the record its link names, which for a
-plain parameter is the caller's, so the forwarder copies the parameter into a local of its own
-at the statement that holds its first such hand-off, and the write fills the copy (@C188).  The
-copy is the rule's answer only where nothing can tell it from the caller's record: the callee's
-whole write comes first on every path through it, and after the copy point no path that skipped
-the hand-off writes through the parameter, or reads it after a call that writes a record another
-name could share.  Every other such hand-off is refused at the call.
+**A plain parameter handed to a `&` parameter.** `(F-ParamNoAssign)` refuses the whole write in
+the body, and `(B-Ref-Source)` refuses the hand-off that would let a callee make it: a plain
+parameter is not handed to a `&` parameter that can write it, so the caller's record is replaced
+only through a chain of `&` parameters, each of which says so.  A `&const` parameter takes it,
+since it cannot write the record.
 
     fn replace(b: &B)      { b = B { items: [9, 9] }; }
-    fn forward(b: B)       { replace(b); }              // b rebinds LOCALLY
-    fn main() { a = B { items: [1,2,3] }; forward(a); }  // a is still [1,2,3]
-
-That is also where the fresh store's owner is: `ownership.md` `(O-Latest)` puts ownership on the
-LATEST assignment to a binding, and the write-back IS one. Both halves were missing — the store
-the binding stopped naming was released by the callee, which cannot see that a plain heap
-parameter's store belongs to a frame below it, and the fresh one was owned by nobody (loft#1287,
-`heap.md` H-Free's fourth discipline).
+    fn forward(b: B)       { replace(b); }              // refused: `b` is not `&`
+    fn forward2(b: &B)     { replace(b); }              // the caller's record is replaced
 
 **A PARAMETER is not a BIND, and reading one as the other is what put the opposite claim into two
 shipped documents.** `binding.md` `(B-Copy)` says a plain bind COPIES — `c = b; c += [4]` leaves
@@ -459,10 +457,102 @@ DESIGN_DECISIONS.md @C123.
   (F-Test)    a TEST is a zero-parameter function written `#test` on the line before its
               definition (C23-R10).  `loft --tests` runs a file's tests, and a program
               without `main` is run as its tests — the same functions on every backend
-              (C23-D1).  A name means nothing: a helper named `test_data` is a helper, and a
-              file that marks no test runs every zero-parameter function, a `test_*` among
-              them.  `#test` before anything else, or before a function with parameters, is
-              refused.
+              (C23-D1).  A test's name selecting it to run is not one of its arguments:
+              `arguments()` inside a test lists only what follows the selector, `[]` under
+              `loft --tests`.  A name means nothing: a helper named `test_data` is a helper,
+              and a file that marks no test runs every zero-parameter function, a `test_*`
+              among them.  `#test` before anything else, or before a function with
+              parameters, is refused.
+
+  (F-Mark)    a DEVIATION MARKER says, with its reason, that a routine or a loop departs
+              from the coding standard on purpose (@C199).  On the lines before a
+              function, in any order with `#test` and on either side of `pub`:
+              `#recursive "<what bounds the depth>"`, `#recursive unbounded "<why>"`,
+              `#long "<why>"`, `#unmeasured "<why>"`, `#allocates "<why>"`.  At the start
+              of a statement, on the line before the `for` or `while` it speaks for:
+              `#ends "<why>"`, `#bound <expression>`, `#decreases <expression>`,
+              `#endless "<why>"`.  A marker changes no answer but a `#bound` the loop runs
+              past (F-Bound) or a `#decreases` measure that does not fall (F-Decreases); it
+              is kept with its routine.  In a shipped build (`--ship`) a marker's
+              expression is an assertion's (E-Assert, @C202): it is evaluated only when it
+              has an effect, and checks nothing.  Refused: a marker with no
+              text, or an empty one, where a text is asked; a routine marker before
+              anything but a function; a loop marker before anything but a `for` or a
+              `while`; an unknown word after a `#` at a statement's start.
+
+  (F-Ends)    a LOOP WITH NO END OF ITS OWN — a `while`, a `for` over an open range, over
+              the program's own iterator or over its own generator — says what ends it:
+              one with none of `#ends`, `#bound`, `#decreases`, `#endless` (F-Mark) is
+              warned (`loop-without-end`, @C199), unless the compiler proves it ends
+              (F-Counted).  So does a `for` over a vector, a `sorted` or an
+              `index` collection, or a slice or key range of one, whose BODY ADDS to the
+              collection it walks — itself, or through a call handed the collection or a
+              record that holds it, closed over the call graph (B-Disturb's map), or a call
+              through a function value handed it: an element added ahead of the walk is
+              given in its turn (I-Position), so what the body adds decides the end.  The
+              place is the walked container without the element's index: a body that adds
+              to `vv[1]` grows the walk of `vv[0]`.  What the body adds after REPLACING
+              the collection, in the block of the replace, fills the replacement, which
+              the walk never sees (I-Replace): it is not counted (a `clear` is no
+              replace); so is what a block adds as it LEAVES the walk, ending in a
+              `return` or a `break` of the walk itself.  A walk whose body is refused gets
+              no verdict.  Every other `for` ENDS OF ITS OWN — a
+              closed range, an enum's values, a text, a hash, radix or trie (walked as a
+              snapshot), `#fields`, a `par` loop, a collection no body can name (a
+              literal), or one its body does not add to — and a marker over it is warned
+              (`stale-loop-mark`), as is a marker over a `while` the compiler proves ends
+              (F-Counted).  A `for` over a standard-library cursor is neither warned nor
+              stale.  Both gate under deny-warnings; the
+              standard library and a package whose floor predates the coding standard are
+              not measured, as (F-Long).
+
+  (F-Bound)   `#bound e` above a loop is CHECKED (@C199): `e`, an integer, is read once,
+              before the loop's header, and a round is counted each time the body is
+              entered — a `continue` ends a counted round, the test that ends a `while` is
+              none.  The round past `e` fails as `assert(false, …)` does, at the loop's
+              line (E-Assert): a development run halts and names the loop, `--production`
+              logs it and goes on.  A shipped build (`--ship`) carries no check (F-Mark).
+              `e` of another type is refused, an `integer?`
+              among them: a null bound bounds nothing.
+
+  (F-Decreases) `#decreases e` above a loop is a CHECKED PROGRESS ASSERTION (@C203): `e`, an
+              integer, is read where each round's body starts; below 0, or not below its
+              value where the round before started, the round fails as `assert(false, …)`
+              does, at the loop's line (E-Assert): a development run halts and names the
+              loop, `--production` logs it and goes on.  So a loop that passes its checks
+              runs at most its first measure plus one rounds.  A `continue` ends a round; the
+              test that ends a `while` is none.  `e` of another type is refused, an
+              `integer?` among them.  A sub-rule may hold it, though no other check (WF-Pure).
+              A loop INVARIANT is an `assert` that starts the body:
+              it is checked where each round starts, and costs a shipped build nothing
+              (E-Assert).
+
+  (F-Counted) a `while` ENDS OF ITS OWN (@C203) when its condition tests an integer
+              COUNTER against a fixed BOUND — `c < b`, `c <= b`, `b < c` or `b <= c`, alone
+              or as a conjunct of `&&` — where the bound is a literal or a variable the body
+              never writes, and every write of the counter in the body is a statement of the
+              body itself (not inside a branch or a nested block) stepping it toward the
+              bound by a positive constant, at least one of them.  A reference taken to a
+              variable (a `&` argument) counts as a write of it; a body with a `continue`
+              anywhere, or a condition that writes anything, is never proved.  The same
+              proof admits a sandboxed `while` (@PLN86).
+
+  (F-Long)    a routine's LENGTH runs from the line of its `fn` to the line of the `}`
+              that ends its body.  One over 100 lines carries `#long "<why it is one
+              routine>"` (F-Mark); one without is warned (`long-routine`), and a `#long` on
+              one of 100 lines or fewer is warned as stale (`stale-long-mark`) (@C199).
+              Both gate under deny-warnings.  The standard library is not measured, and
+              neither is a package whose declared `loft` floor predates the markers
+              (`cs_census::MARKERS_SINCE`): its author cannot write `#long` without
+              breaking every user of that floor.
+
+  (F-Unread)  a STATEMENT that is a call of a routine answering a value, or a call through
+              a function value, reads nothing of that value and is warned
+              (`dropped-result`, @C201); `_ = f()` and `_name = f()` drop it on purpose and
+              are not.  A call of a routine declared with no return type, and an operator,
+              answer nothing to read.  It gates under deny-warnings.  The standard library
+              is not measured, and neither is a package whose declared `loft` floor
+              predates the coding standard (`cs_census::MARKERS_SINCE`), as (F-Long).
 
   (F-Visible) everything a file F declares is private to F; `pub` gives consent (@C140).
               "Outside F" below means outside F and, when F says `#package`, outside F's
@@ -553,6 +643,32 @@ its declaration is a forward-reference stub, not an item: it travels with any im
 in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one file,
 `a-module-names-its-importers-*.loft` across two.
 
+### A qualifier names a library its file reaches
+
+```
+  (F-Reach)   a qualifier `L::` written in file F names library L only when F reaches L: F
+              names L in a `use` (`use L;`, `use L::…`, `use L as m;` for `m::`,
+              `use self::L`), or a library F reaches names L in a `use`, and so on.  A file
+              that writes no `use` reaches the libraries loaded for the qualifiers it names
+              (Disp-Trigger).  F's own package name and the standard library are reached.  A
+              qualifier on a library F does not reach is refused where it is written, naming
+              the cure (`use L;`), whatever other files of the program load L and in whatever
+              order (@C209).
+```
+
+**In words.** What a file can name is decided by the file and what it uses, never by the rest
+of the program.  A library that some other file happens to load first is not a promise: the
+same file would compile or not depending on the order `main` lists its `use`s, and a file
+compiled on its own would mean something else than in the program.  Reaching a library
+through one you use is a promise, because the library you use always loads it.
+
+*Anchors:* `Parser::check_qualifier_reach` (`src/parser/qualifier_reach.rs`), asked after the
+second pass over what each qualifier site noted (`note_qualifier`: `parse_var`, the type
+parser, the two pattern parsers); `Data::reached_from` (`src/data.rs`), the closure over
+`Data::uses_of` and the libraries loaded for a no-`use` file's qualifiers; a file placed from its
+header records its `use`s as its parse would (`Parser::place_header_group`).  Guards:
+`loft-suite/rules/calls/F-Reach/`.
+
 ### Where an item is declared changes nothing a program can observe
 
 ```
@@ -574,26 +690,71 @@ in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one
             (T-Ref-Rep)'s record, (F-Ret)'s boxed tuple, (T-Record)'s loop element,
             (G-Mono)'s instance, (G-Default)'s body, (C-Shared)'s context argument,
             (E-Record)'s update, (E-Is)'s variant test, (T-Recursive)'s field,
-            (F-Default-Field)'s default, (Op-Def)'s and (Op-Conv)'s operator, and
-            (N-Join)'s join.
+            (F-Default-Field)'s default, (Op-Def)'s and (Op-Conv)'s operator,
+            (F-ParamValue)'s copy, and (N-Join)'s join.
 ```
 
-**In words.** Moving a declaration is never a change to the program.  The compiler reads a
-file in two passes, and an item used above its declaration is known on the first pass only
-by name.  Every fact the second pass learns about it — its fields, its variants, its return
-type, whether a result is nullable, which store a result lives in — must reach the user exactly
-as it would have if the item had come first.  A difference in any value, diagnostic or release
-order is a defect of the site that decided early, never a reason to reorder the program.
+**In words.** Moving a declaration is never a change to the program.  The first pass reads the
+whole program twice: the header sweep declares every item of every file — each function's
+signature, with its body stepped over — and the body sweep then reads each body, so no body is
+read before any header, across files and across a `use` cycle.  A field's default is read with
+its struct's header; one that calls a function whose body is not read yet is lowered into a
+function of its own, which is sound whatever that body turns out to need.  The facts only a body
+gives — a callee's hidden buffers, a result inferred from a body — are known on the second pass,
+and each must reach the user exactly as it would have if the item had come first.  A difference
+in any value, diagnostic or release order is a defect of the site that decided early, never a
+reason to reorder the program.
 
-*Anchors:* DESIGN_DECISIONS @C168; the two-pass definition loop in `src/parser/mod.rs`; the
+*Anchors:* DESIGN_DECISIONS @C168; the sweeps in `src/parser/header_sweep.rs` and
+`el_definitions::first_pass_walks` (loft in loft); the two-pass definition loop in
+`src/parser/mod.rs`; the
 frame-top declarations in `Parser::parse_code` (`src/parser/expressions.rs`); for a tuple
 signature naming a type declared below it, `Parser::promote_forward_tuple_returns` and
 `promote_forward_ref_tuple_params` (`src/parser/passes.rs`), which settle it between the
 passes and lay its record out before pass 2 reads it.  Guards:
-`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order), and for a
+`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order, and a `use`
+cycle entered from either file), `tests/repl.rs::one_input_reads_every_body_after_every_header`
+for one REPL input, and for a
 callee below its caller `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`
 and `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.
 
+
+### `exit(n)` ends the program where it is called
+
+```
+  (F-Exit) `exit(n)` ends the program at the call, in every build.  What the program wrote
+           before it — its standard output, its standard error and its files — is written, in
+           the order it was written.  The process's exit status is `n` modulo 256 (`exit(300)`
+           is 44, `exit(-1)` is 255): the program's own verdict (@C200).  No program code runs
+           after the call: no statement after it, and no `operator drop` of any frame, `par`
+           worker or generator.  The program's memory and handles go back with the process.
+           The call ends the program from any depth: a callee, a closure, a generator's body,
+           a `par` worker (its siblings end with it), a release hook (the hooks still to run
+           are skipped).
+           `exit(n)` never returns, so as the right of `??` or the arm of a null test it narrows
+           as `return` does (C-Never, E-Coalesce).
+           Under `loft test` it ends the TEST, as a failure that names the code (`exit(n)`); the
+           run goes on with the next test, and what the ended test made is released (@C196).
+           In a sandboxed script it is refused at admission.
+           `panic` and a failed `assert` end the program the same way where they halt it: an
+           abrupt end runs no program code, a normal end runs every release (H-Drop).  Under
+           `--production` they log and go on (@C66, E-Assert); `exit` is not demoted (@C208).
+```
+
+**In words.** `exit` is a shell's `exit`: the program has said its last word, and the status
+is that word.  Nothing the program wrote is lost, and nothing the program would still do runs —
+a release hook is the program's code, so it is skipped like a statement after the call.  A hook
+whose effect outlives the process (a temporary file, a lock file, a terminal's mode) is
+therefore not run by `exit`; such a program ends with `return` from `main` instead.
+
+*Anchors:* DESIGN_DECISIONS @C208; `n_exit` (`src/native.rs`) and `RuntimeError::exit`
+(`src/runtime_error.rs`), which halt the interpreter's dispatch and leave through
+`exit_program`; `loft_exit` (`src/c/loft_rt.h`), which flushes and exits, or ends the test;
+`is_halt_call` (`src/parser/control.rs`), the never-returning reading `??` and a null test
+share.  Guards: `tests/exit_codes.rs` (`an_exit_ends_the_program_where_it_is_called_on_both_backends`,
+the process: status, output, files, hooks, every depth;
+`an_exit_in_a_test_names_its_code_on_both_backends`, the test runner) and
+`loft-suite/rules/calls/F-Exit/`.
 
 ---
 
@@ -613,6 +774,9 @@ measurement that closed it — is the companion [calls-history.md](calls-history
 
 ## Conformance
 
+- **Exit (`F-Exit`)** — `println("a"); print("b"); exit(300); println("c")` writes `a\nb`,
+  exits with status 44 and runs no `operator drop`; under `loft test` the test fails as
+  `exit(300)` and the next test runs.
 - **Arg order (`F-Args`)** — `add(tag("A"), tag("B"))` prints `AB` before returning.
 - **A block yields its tail (`F-Block`)** — `fn f() -> integer { { 5 } }` is `5`, at any
   nesting depth, for every tail kind (a literal, a local, an operator expression, a call, a
@@ -653,35 +817,15 @@ measurement that closed it — is the companion [calls-history.md](calls-history
 - **Arity (`F-Arity`)** — `f(1)` for `fn f(a, b: integer)` (no default) → "missing argument for
   parameter 'b' … too few arguments"; `f(1, 2, 3)` for a 2-param `f` → "Too many parameters"; a
   `b = 5` default or a `b: integer?` nullable parameter may be omitted.
-- **Scalar copy (`F-ParamScalar`)** — `fn inc(n){ n=n+1 }` leaves the caller's `x==5`.
+- **Scalar copy (`F-ParamScalar`)** — `fn inc(n){ m = n; m += 1 }` leaves the caller's `x==5`.
 - **Heap mutate-through (`F-ParamHeap`)** — `fn mut(e: E){ e.h=99 }` makes the caller's `o.h==99`;
   `fn f(v){ v[0]=99 }` makes the caller's `orig[0]==99`.
-- **Heap reassign is local (`F-ParamRebind`)** — `fn re(v){ v=[9,9] }` leaves the caller's
-  `o[0]==1`; only a `&`-param would write back. The rule names two spellings, so the oracle
-  crosses the RIGHT-HAND SIDE with the type: {struct, struct-enum} × {literal, call, another
-  local}, both backends, in
-  `loft-suite/attic/scripts/1290-a-heap-parameter-rebind-is-local-in-every-spelling.loft`, with a FIELD
-  write (`F-ParamHeap`), a `&` parameter (`F-ParamRef`) and a plain LOCAL as the controls.
-  The VECTOR kind's `p = other` spelling is in neither oracle (D-call-14): `loft-suite/rules/ownership/O-Proxy/a-vector-taken-from-another-variable-leaves-its-source.loft`
-  crosses it with a returned rebind, a rebind through a value branch, a double one, a loop and a
-  read ahead of the rebind, with the mutate-through, a self arm and a `&` parameter as the
-  controls.  The COLLECTION half is
-  `loft-suite/attic/scripts/1294-a-keyed-parameter-rebind-is-local.loft` — all five keyed kinds
-  (`hash`, `sorted`, `index`, `spatial`, `trie` are what `is_keyed` names) crossed with the
-  same right-hand sides plus the empty literal, a CONDITIONAL rebind and a double one, with
-  the vector kind and an append (`F-ParamGrow`) as its controls. Its whole row wrote back to
-  the caller: a keyed `=` lowers to `OpReplaceKeyed`, which deep-copies into the store the
-  target's slot names, and for a parameter that is the CALLER's (loft#1294).  The NULLABLE
-  row is `loft-suite/attic/scripts/1295-a-nullable-parameter-rebind-has-an-owner.loft`, and it moves a
-  different channel: the caller's VALUE was right there all along and the store the callee
-  minted had no owner, one orphaned record per call (loft#1295).  `τ?` and `τ` share sentinel
-  storage, so a nullable parameter is still a parameter.
-  ⚠ **That cross is what this line was missing, and `OPEN: 0` read green over it for a year.**
-  The one-cell oracle above asked only `p = [<literal>]`, which was the one spelling with a
-  lowering: `p = other` — named in the rule's own text — wrote back to the caller on BOTH
-  backends, `p = call()` on the interpreter, and three of the six cells DISAGREED between the
-  backends against `(O-NoDiverge)` (loft#1290). A register is only as strong as the oracle
-  under it; re-measure before trusting a zero.
+- **A parameter is not assigned (`F-ParamNoAssign`)** — `p = e` on a plain or `const`
+  parameter of every type is refused, the message naming both cures; `p = e` on a `&` parameter
+  writes the caller's place (`F-ParamRef`).  Guard
+  `loft-suite/rules/calls/F-ParamNoAssign/a-parameter-is-not-the-target-of-an-assignment-refused.loft`,
+  both backends; the oracles that measured the local rebind this replaced are in
+  [calls-history.md](calls-history.md#the-heap-reassign-oracles-while-a-parameter-could-be-assigned).
 - **The `&` write-back leaves the CALLER owning its store (`F-ParamRef` × `B-Copy` ×
   `O-Owner`)** — the rule above says a `&` parameter's whole-value `p = e` writes through; what
   it installs is [binding.md](binding.md)'s question, and `(B-Copy)` answers it: a plain heap
@@ -698,8 +842,9 @@ measurement that closed it — is the companion [calls-history.md](calls-history
   crossed with the type: {caller-reachable parameter, callee local, field} × {`hash`, `sorted`,
   `index`, `spatial`, `trie`, struct, struct-enum}, with a minting CALL (already correct — its
   buffer is a temp nothing else names, the transfer `(O-Move)` describes), the `vector` kind
-  (whose in-place refill is already `(B-Copy)` and has no displaced store), a plain forwarder
-  (`F-ParamRebind` — the write-back must still stop there) and a repeated call as controls.
+  (whose in-place refill is already `(B-Copy)` and has no displaced store), a `&` forwarded
+  into a `&` and a repeated call as controls (a plain forwarder is refused, binding.md
+  `B-Ref-Source`).
   `x = x` has no cell: the language refuses that spelling, and excluding it from the
   materialisation is what keeps the refusal (loft#1303).
 - **Return independence (`F-Ret`)** — `a = mk(); a[0]=99; b = mk()` leaves `b[0]==1`.  The

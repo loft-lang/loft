@@ -1,10 +1,12 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I60 — Scope & dependency/lifetime tracker (deps): a guard whose answer the compiler knows
-//! A rebound parameter's store, owned by a slot of its own (@PLN239 P4 S2, `@FR-F-ParamRebind`).
+//! A rebound buffer parameter's store, owned by a slot of its own (@PLN239 P4 S2,
+//! `@FR-O-Buffer`).
 //!
-//! A heap parameter `c` rebound in the body holds the caller's store until its first rebind
-//! and a store of its own after it.  The scope pass records the caller's store at entry,
+//! A hidden buffer parameter `c` rebound in the body holds the caller's store until its first
+//! rebind and a store of its own after it; a visible parameter is never rebound
+//! (`@FR-F-ParamNoAssign`).  The scope pass records the caller's store at entry,
 //! `OpPutRef(w, c)`, and guards every release of `c` against it: `OpFreeRefIfDistinct(c, w)`
 //! before each rebind (the store the previous rebind made) and at each exit.  The guard asks at
 //! run time whether `c` was rebound.
@@ -38,8 +40,8 @@
 //! `&` pass, a call through a function value — so a writer it does not know keeps the guard.
 //! `LOFT_NO_KEPT_PARAM_GUARDS=1` keeps them; `LOFT_PARAM_REBIND=report` lists them too.
 
-use super::buffer_guards::answers_live_buffer;
 use crate::data::{Data, DefType, Type, Value};
+use crate::live_buffer::answers_live_buffer;
 use crate::use_analysis::writes_slot_here;
 
 struct Ops {
@@ -188,7 +190,7 @@ fn rebind_at(stmts: &[Value], at: usize, param: u16, wit: u16, cx: &Cx) -> Optio
 /// The rebind that ends with the DEFERRED release `stmts[at]`: `keep` takes the store `c` held,
 /// `c` is detached and given its value, and the release then reads the keep —
 /// `OpPutRef(k, c); OpInitRefSentinel(c); c = …; OpFreeRefIfDistinct(k, w)` — the order a value
-/// that reads `c`'s store needs (`rebind_local_heap_param`, `@FR-O-Detach`).  The keep is named
+/// that reads `c`'s store needs (`@FR-O-Detach`).  The keep is named
 /// nowhere else but its null init.  `c` names its new store after the release.
 fn deferred_at(stmts: &[Value], at: usize, param: u16, wit: u16, cx: &Cx) -> Option<(Rebind, u16)> {
     let Value::Call(g, a) = stmts.get(at)?.unspan() else {

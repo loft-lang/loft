@@ -1,0 +1,10 @@
+// @FR-L-Narrow-Enc — four bytes store the value itself, two's-complement or unsigned, so a
+// `size(4)` range running both below zero and past `i32::MAX` has no encoding however few values
+// it holds; and @FR-L-Narrow-Decode — a `size(n)` too narrow for the range's count is refused.
+// @falsified-at: none — plan 246 W64: the port stored 3000000000 as -1294967296, silently.
+// @EXPECT_ERROR: `size(4)` stores a range inside -2147483647..2147483647 or one from 0 to 4294967295, and `limit(-5, 3000000000)` is neither
+// @EXPECT_ERROR: `size(1)` holds 256 values and `limit(0, 1000)` needs 1001
+type W = integer limit(-5, 3000000000) size(4);
+type N = integer limit(0, 1000) size(1);
+struct S { w: W, m: N }
+fn main() { s = S { w: 3000000000, m: 7 }; println("w={s.w} {s.m}"); }

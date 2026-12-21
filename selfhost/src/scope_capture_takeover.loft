@@ -2,10 +2,17 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/capture_takeover.rs` transcribed (`@FR-L-CapOwn`, `@C180`): a closure that
+// @PLN91 — `@FR-L-CapOwn`, `@C180`: a closure that
 // outlives the owner of a parameter it captured takes that store over, either by the static
 // escape move (`@PLN239 P5 S4`) or by run-time take-over at each release, loop re-mint, or
 // loop-pass vector clear.
+//
+// `fn mk(p: const P) -> fn() -> integer { … }` shares the caller's record (`@FR-L-CapHeap`): where
+// the closure outlives the argument's owner, the owner's release freed the store it still read, or
+// (a loop record reused in place, `@FR-R-LoopRecord`) the next pass wrote over it (loft#2747).  A
+// vector cleared at its own pass's end (`@FR-H-Drop`'s scope-end clause) is taken over like a
+// release, and a fn-ref parameter the same way (loft#2831).
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -135,12 +142,15 @@ fn attr_nr(d: ir::Definition, nm: text) -> integer {
   -1
 }
 
+// A taken owner's drop hook (`@FR-H-Drop`) goes inside the take-over, with the free, where the
+// closure runs those hooks itself; it stays in front where the captured value owns nothing
+// droppable.
 fn drop_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
   if type_def == opt_names::NONE || type_def < 0 || type_def >= len(b.data.definitions) {
     return -1;
   }
   def = b.data.definitions[type_def]!;
-  nr = opt_names::named(b, def.source, "t_{def.name.size()}{def.name}_OpDrop");
+  nr = ir::kept_hook(b.data, opt_names::named(b, def.source, "t_{def.name.size()}{def.name}_#drop"), type_def, opt_names::NONE);
   if nr == opt_names::NONE { -1 } else { nr }
 }
 
@@ -153,7 +163,7 @@ fn drop_cascade_except_nr(b: ir::Bundle, type_def: integer) -> integer {
   if def.def_type == opt_names::ENUM_VALUE && def.parent != opt_names::NONE && def.parent >= 0 && def.parent < len(b.data.definitions) {
     spelling = "{b.data.definitions[def.parent]!.name}::{def.name}";
   }
-  nr = opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAllExcept");
+  nr = ir::kept_hook(b.data, opt_names::named(b, def.source, "t_{spelling.size()}{spelling}_OpDropAllExcept"), type_def, opt_names::NONE);
   if nr == opt_names::NONE { -1 } else { nr }
 }
 
@@ -208,7 +218,8 @@ fn store_owner(f: ir::Function, v: integer) -> integer {
   v
 }
 
-// port: capture_takeover.rs fn captured_params
+// The parameters of `fn_nr` that its answered closure captures with an owner slot: what a call's
+// answer holds of its arguments, for the store records.
 pub fn captured_params(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
   out: vector<integer> = [];
   if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
@@ -248,7 +259,7 @@ pub fn captured_params(b: ir::Bundle, fn_nr: integer) -> vector<integer> {
   out
 }
 
-// port: capture_takeover.rs fn factory_captures
+// The parameters of `fn_nr` that its answered closure captures with an owner slot.
 fn factory_captures(b: ir::Bundle, fn_nr: integer) -> vector<Capture> {
   out: vector<Capture> = [];
   if fn_nr < 0 || fn_nr >= len(b.data.definitions) {
@@ -321,7 +332,10 @@ fn is_pointer_marker_ref(t: ir::TypeT) -> boolean {
   }
 }
 
-// port: capture_takeover.rs fn owner_place
+// The local an argument names (a variable, the tail of the block that built it, or the base of a
+// field or element projection of one), with the type it hands over and whether the local's drop is
+// exactly that value's; null for any other shape, which stays a borrow.
+#long "inherited"
 fn owner_place(b: ir::Bundle, ops: Ops, f: ir::Function, arg: ir::Node) -> Place? {
   u = scope_fn::unspan(arg);
   match u {
@@ -1601,6 +1615,7 @@ fn visit_list(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntr
       _ => {}
     }
   }
+  #decreases len(held) - mark
   while len(held) > mark {
     held.remove(len(held) - 1);
   }
@@ -1627,10 +1642,12 @@ fn visit_in(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>
       nc = visit_in(b, ops, f, owners, cond, held, in_loop);
       mark = len(held);
       nt = visit_in(b, ops, f, owners, t, held, in_loop);
+      #decreases len(held) - mark
       while len(held) > mark {
         held.remove(len(held) - 1);
       }
       ne = visit_in(b, ops, f, owners, e, held, in_loop);
+      #decreases len(held) - mark
       while len(held) > mark {
         held.remove(len(held) - 1);
       }
@@ -1655,7 +1672,7 @@ fn visit_in(b: ir::Bundle, ops: Ops, f: ir::Function, owners: vector<OwnerEntry>
   }
 }
 
-// port: capture_takeover.rs fn rewrite
+// Rewrite every release of an owner a factory call borrowed in `d_nr`.
 pub fn rewrite(b: ir::Bundle, d_nr: integer, code_in: ir::Node, f: ir::Function) -> ir::Node {
   if d_nr < 0 || d_nr >= len(b.data.definitions) || b.data.definitions[d_nr]!.def_type != 1 || env_variable("LOFT_NO_CAPTURE_TAKEOVER") != null {
     return code_in;

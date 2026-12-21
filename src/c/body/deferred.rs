@@ -4,7 +4,7 @@
 //! `@FR-R-DeferredCopy` (C): a record local bound by a COPY that the function only reads
 //! takes the copy where it could first be observed instead of at the bind.
 //!
-//! `prog = callee_prog` copies the record under `(B-Copy)`: a later write to the source must
+//! `prog = callee_prog` copies the record under `@FR-B-Copy`: a later write to the source must
 //! not reach `prog`.  A copy can only be told from a view once something writes the store the
 //! source lives in, and every such write is a statement or call the compiler sees.  So the bind
 //! takes the source's reference and raises the local's flag (`loft_dcv<x>`), and before each
@@ -421,7 +421,7 @@ impl FnWriter<'_> {
         // A copy is disturbed by a change to its source's RECORDS, never by the store's buffer
         // moving (a reference is store, record and position, not an address).  So besides
         // `distinct`, two owners this activation created — minted, or placed in a host's store
-        // (`(R-Place)`) — own disjoint records whichever store they share: a write through one
+        // (`@FR-R-Place`) — own disjoint records whichever store they share: a write through one
         // changes no record of the other.
         let own_here = |w: u16| facts.fresh(w) || facts.placed.contains(&w);
         let records_apart = |t: u16, v: u16| {
@@ -676,7 +676,7 @@ impl FnWriter<'_> {
             ind + 1,
             &format!(
                 "loft_bind_copy(cx, loft_types, {}, &loft_dcc, {name});",
-                dv.tp
+                self.cx.type_number(dv.tp)
             ),
         );
         for d in moved {
@@ -685,7 +685,7 @@ impl FnWriter<'_> {
                 ind + 1,
                 &format!(
                     "{dn} = loft_dc_remap(cx, loft_types, {}, {name}, loft_dcc, {dn});",
-                    dv.tp
+                    self.cx.type_number(dv.tp)
                 ),
             );
         }
@@ -1156,7 +1156,7 @@ fn path_root(
     if bad { None } else { found }
 }
 
-/// Is source `t` a record `(R-Place)` claimed in the store of `host` (`t = OpPlaceRecord(host,
+/// Is source `t` a record `@FR-R-Place` claimed in the store of `host` (`t = OpPlaceRecord(host,
 /// …)`)?
 fn placed_in(code: &Value, data: &crate::data::Data, t: u16, host: u16) -> bool {
     code.any_node(&mut |n| {

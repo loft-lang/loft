@@ -24,7 +24,7 @@ impl Parser {
     /// The gap opens when the field's TYPE is not declared yet at the moment the
     /// struct is laid out — a type from a module the package loads later. A second
     /// pass resolves the ATTRIBUTE, so the declaration looks complete while the layout
-    /// keeps the hole (loft#797 tracks closing that; this is the guard, not the cure).
+    /// keeps the hole (this is the guard, not the cure).
     ///
     /// It was silent: in the reported case a ten-field struct was laid out with nine,
     /// and every write to the missing one corrupted whatever followed the record.
@@ -46,6 +46,9 @@ impl Parser {
         let p = self
             .database
             .position(self.data.def(d_nr).known_type(), field);
+        if p == u16::MAX && self.first_pass {
+            self.unplaced_fields = self.unplaced_fields.saturating_add(1);
+        }
         let already_failed = matches!(
             self.lexer.diagnostics().level(),
             Level::Error | Level::Fatal
@@ -198,7 +201,7 @@ impl Parser {
             // The pair is TWO reads of one record, so a record a call returns is bound once
             // and both halves read the binding: spliced into each read, `mk().f(21)` ran `mk`
             // twice on `--native`, and the call lifted out of the pair broke the pair's own
-            // shape there (E0308, a `DbRef` where `(u32, DbRef)` belongs).
+            // shape there (a `DbRef` where `(u32, DbRef)` belongs).
             let (code, bind) = if matches!(code.unspan(), Value::Call(c, _)
                 if !self.data.def(*c).name().starts_with("Op"))
             {
@@ -570,13 +573,7 @@ impl Parser {
         let mut present_ops = if crate::parser::objects::direct_demote() {
             vec![self.cl(
                 "OpDemoteRec",
-                &[
-                    Value::Var(r),
-                    Value::Int(g_off),
-                    Value::Int(kt),
-                    Value::Int(i32::from(u16::MAX)),
-                    Value::Int(i32::from(u16::MAX)),
-                ],
+                &[Value::Var(r), Value::Int(g_off), Value::Int(kt)],
             )]
         } else {
             vec![v_set(placed, place), out, v_set(child, claim), back, free]
@@ -730,6 +727,42 @@ impl Parser {
         Some(Value::Insert(ops))
     }
 
+    /// `@FR-H-DropOnce` — a literal built in a store of its own (one [`Self::literal_in_child`]
+    /// cannot build in place: it holds a nested literal or reads a record) is MOVED into the
+    /// child: `OpSetChildRec` copies it and frees its store (`COPY_FREE_SOURCE`), and the work
+    /// variable is reset, so the record is released once, as the child, through the host's
+    /// cascade.  Kept, the work variable's own end ran the literal's hooks a second time, on a
+    /// record no name reaches.  `LOFT_NO_CHILD_LITERAL_MOVE=1` keeps the work variable's store.
+    fn literal_given_to_child(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
+        if self.first_pass
+            || kt <= 0
+            || crate::env_once!(std::env::var_os("LOFT_NO_CHILD_LITERAL_MOVE").is_some())
+        {
+            return None;
+        }
+        let Value::Block(bl) = val.unspan() else {
+            return None;
+        };
+        if bl.name != "Object" {
+            return None;
+        }
+        let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan) else {
+            return None;
+        };
+        let w = *w;
+        let set = self.cl(
+            "OpSetChildRec",
+            &[
+                field.clone(),
+                val.clone(),
+                Value::Int(kt | i32::from(crate::keys::COPY_FREE_SOURCE)),
+            ],
+        );
+        // A raw reset: the store is the child's now, so nothing is displaced.
+        let reset = self.cl("OpInitRefSentinel", &[Value::Var(w)]);
+        Some(Value::Insert(vec![set, reset]))
+    }
+
     /// `@FR-B-OutOfLine` — write `val` into the out-of-line field at `field` (content row
     /// `kt`): `OpSetChildRec`, which copies the value into the host's store (in place over a
     /// present child) or releases the child for a null.  A call's returned store is given up
@@ -746,6 +779,9 @@ impl Parser {
         }
         if let Some(built) = self.literal_in_child(&field, kt, val) {
             return built;
+        }
+        if let Some(given) = self.literal_given_to_child(&field, kt, val) {
+            return given;
         }
         let source = if self.is_null_source(val) {
             self.note_slot_nulled(&field);
@@ -843,7 +879,7 @@ impl Parser {
         let tuple_d_nr = self.data.tuple_def(&mut self.lexer, &elems_vec);
         // `@FR-T-Ref-Src` — while a `&` link parses, the field is read WITH its address:
         // a `tuple_field_place` block holding the field's `OpGetField` beside the
-        // member-wise read, which `stored_tuple_dest` peels for the link (loft#1883).
+        // member-wise read, which `stored_tuple_dest` peels for the link.
         // The same value, and no work-ref, so both passes allocate alike.
         let place = (self.amp_pending || self.tuple_place_wanted || self.returns_tuple_place())
             && tuple_d_nr != u32::MAX
@@ -1058,7 +1094,7 @@ impl Parser {
     ///
     /// @FR-H-Stride — the element's width is the declared TYPE's, and the def it resolves to
     /// cannot answer it, so the type is handed to the write path rather than re-derived from
-    /// `d_nr` (loft#1420).  The read half is `read_slice_elem`.
+    /// `d_nr`.  The read half is `read_slice_elem`.
     pub(super) fn set_element(
         &mut self,
         elm_tp: &Type,
@@ -1137,7 +1173,7 @@ impl Parser {
     pub(crate) fn note_key_field_write(&mut self, base: u16, offset: i64) {
         // Through `base()`: a keyed element view is `Reference(E)` when the lookup types
         // non-null and `Optional(Reference(E))` once `@FR-Col-Lookup` gives the lookup its `?`
-        // (loft#1450) — one notion, two spellings, and reading only the first skipped this
+        // — one notion, two spellings, and reading only the first skipped this
         // whole analysis for every keyed binding.  Measured: `c = s[30]; c.key = 5` then left
         // `s[30]` reachable by NO key and said nothing, which is the exact @PLN130 F4 defect
         // this function exists to prevent, silently reintroduced by a nullability marker.
@@ -1675,9 +1711,9 @@ impl Parser {
                 // owners of one record set, and on the return path the `__tuple` record then
                 // held the header of a frame-local backing the frame freed: the interpreter
                 // wrote into a released, reused store (`Write to read-only store`, the const
-                // store had taken the slot) and `--native` refused an int for a `DbRef`
-                // (E0308) — an accept/reject split on `s = x; t = (s, 7); return t` with a
-                // keyed `x` (QUALITY-history.md B7t; the cell D-tup-8's guard did not cross).  A bare
+                // store had taken the slot) and `--native` refused an int for a `DbRef` —
+                // an accept/reject split on `s = x; t = (s, 7); return t` with a keyed `x`.
+                // A bare
                 // `Int` source is a raw header and keeps the raw write.
                 let keyed_tp = elem_tp.base().clone();
                 if matches!(value.unspan(), Value::Int(_))
@@ -1976,7 +2012,7 @@ impl Parser {
         // `def.returned`, and a def cannot carry a width: the one `integer` def serves all
         // seven, so the write op below was chosen 8 bytes wide however the vector was
         // declared.  `insert(v, 0, 9)` into a `vector<u8>` then wrote eight bytes over a
-        // one-byte slot and zeroed the five elements after it (loft#1420).  A caller that
+        // one-byte slot and zeroed the five elements after it.  A caller that
         // holds the DECLARED element type passes it here instead.
         let tp = match elm_override {
             Some(t) => t.clone(),
@@ -1987,7 +2023,7 @@ impl Parser {
         // transparent to it (nullability is read separately via `attr_nullable`).
         let tp = tp.base().clone();
         let nm = self.data.attr_name(d_nr, f_nr);
-        // `@FR-L-Escape` (loft#1877) — a struct holding a capturing closure may be placed into
+        // `@FR-L-Escape` — a struct holding a capturing closure may be placed into
         // another struct's field: a fresh value or an owned one placed once moves its closure
         // records into the field's store, and a copy of a value this function does not own is
         // refused by `(H-Copy-Refuse)`, since such a type owns a release (@C75).
@@ -2197,13 +2233,13 @@ impl Parser {
                         self.data.definitions[d_nr as usize].attributes[f_nr]
                             .assigned_lambda_d_nr = lambda_d_u;
                     } else if prev != lambda_d_u && self.first_pass {
-                        // `@FR-L-Escape` (loft#1874) — a field holds any closure, so every lambda
+                        // `@FR-L-Escape` — a field holds any closure, so every lambda
                         // written into it shares ONE closure record: the union of their captures,
                         // each lambda reading its own by name.  The field's child record then has
                         // one layout whatever closure it holds.
                         self.unite_field_closure_records(prev, lambda_d_u);
                     }
-                    // `@FR-L-Escape` (loft#1867): a host rooted in an ARGUMENT is the caller's
+                    // `@FR-L-Escape`: a host rooted in an ARGUMENT is the caller's
                     // struct, and the closure record is built in its store (`OpChildRec`).  The
                     // record leaves this frame with it and adopts its captures, as it does for
                     // a struct this function returns (`claimed_into_delivered`).
@@ -2234,8 +2270,7 @@ impl Parser {
                 // `Reference(__tuple<…>)`, the STORED spelling of a tuple, while the
                 // value being written is a stack tuple.  `OpCopyRecord` below would
                 // then read that tuple's own bytes as a `DbRef`: SIGSEGV on the
-                // interpreter, `E0308: expected DbRef, found (f64, f64, f64)` on
-                // `--native`.  A tuple LITERAL never showed it, because a literal is
+                // interpreter, a compile error on `--native`.  A tuple LITERAL never showed it, because a literal is
                 // typed `Type::Tuple` and takes the arm above.
                 //
                 // The two spellings are one loft type, so the arm is chosen by the
@@ -2253,8 +2288,8 @@ impl Parser {
                 // as a stand-in for "some DbRef", and the value stored is the COLLECTION
                 // handle.  Reading the destination alone, this arm wrote the vector's own
                 // bytes out as two integers, so the closure captured a garbage pair and a
-                // `for` over it read no elements at all — silently on `--interpret`, `E0308`
-                // on `--native` (loft#1131).
+                // `for` over it read no elements at all — silently on `--interpret`, a compile
+                // error on `--native` (loft#1131).
                 if !self.first_pass
                     && !deps.contains(&u16::MAX)
                     && self.data.def(inner_tp).name().starts_with("__tuple<")

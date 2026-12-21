@@ -2,19 +2,20 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/literal_host.rs` transcribed: `@FR-R-MoveLast`'s host clause, a record literal
+// @PLN91 — `@FR-R-MoveLast`'s host clause, a record literal
 // whose vector field takes an owned local at its last use is built in that local's store
 // (`OpPlaceRecord(src, tp)` for its mint, `OpMoveVector` for the field's copy, and every free of
 // the literal `OpFreeRefIfDistinct(cur, owner)`).  `Function::is_ref_named` (a stored reference
 // naming a record of the store, the parser's `stored_reference_homes` fact) is not in the image:
 // where the program declares a `reference<T>` field (`Stores::has_reference_fields`, which that
 // analysis asks first) an admitted literal is refused by name.  Run by `check` on the settled
-// body, after `forward_result`, as Rust's is.
+// body, after `forward_result`, as Rust's is.  Part of the scope and lifetime tracker (@I60).
 
 use ir;
 use scope_fn;
 use binds;
 use ir_pass_tree;
+use scope_exit_vector;
 
 struct Ops {
   database: integer,
@@ -45,7 +46,8 @@ fn ops_of(b: ir::Bundle) -> Ops? {
   o
 }
 
-// port: literal_host.rs struct Plan
+// One admitted literal: its local, the vector local its field takes, that vector's store owner, and
+// the positions of the mint and the move in the statement list.
 struct Plan {
   cur: integer,
   init: integer,
@@ -60,7 +62,7 @@ fn disabled() -> boolean {
   env_variable("LOFT_NO_LITERAL_HOST") != null
 }
 
-// port: literal_host.rs fn rewrite — every admitted literal of `d`.
+// Every admitted literal of `d`.
 pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function, orig_code: ir::Node, orig_vars: ir::Function) -> ir::Node {
   if disabled() || !binds::is_loft_defined(d) {
     return code;
@@ -78,8 +80,9 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
   out
 }
 
-// port: database/structures.rs fn has_reference_fields — some struct or variant declares a
-// `reference<T>` field (a stored reference with a target type).
+// Does some struct or variant declare a `reference<T>` field (a stored reference with a target
+// type)?  A program without one stores no reference, so the record-home analysis
+// (`@FR-H-RefHome`) has nothing to judge and no literal is refused by name.
 pub fn has_reference_fields(b: ir::Bundle) -> boolean {
   for t in b.types {
     fields: vector<ir::DbField> = [];
@@ -104,7 +107,6 @@ fn is_var(n: ir::Node, w: integer) -> boolean {
   match scope_fn::unspan(n) { NdVar { n: x } => x == w, _ => false }
 }
 
-// port: literal_host.rs fn names_var
 fn names_var(n: ir::Node, w: integer) -> boolean {
   match scope_fn::unspan(n) {
     NdVar { n: x } => x == w,
@@ -119,7 +121,7 @@ fn names_var(n: ir::Node, w: integer) -> boolean {
   }
 }
 
-// port: literal_host.rs fn mentions
+// How many times `n` mentions variable `w`.
 fn mentions(n: ir::Node, w: integer) -> integer {
   if n is NdSpan {
     return mentions(scope_fn::unspan(n), w);
@@ -131,7 +133,23 @@ fn mentions(n: ir::Node, w: integer) -> integer {
   k
 }
 
-// port: literal_host.rs fn rooted_at — a place rooted at the literal.
+// The `Set`s of `w` anywhere in `n`: how often the literal's host is bound.
+fn binds_of(n: ir::Node, w: integer) -> integer {
+  if n is NdSpan {
+    return binds_of(scope_fn::unspan(n), w);
+  }
+  k = 0;
+  match n {
+    NdSet { var } => if var == w { k = 1; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    k += binds_of(c, w);
+  }
+  k
+}
+
+// A place rooted at the literal.
 fn rooted_at(n: ir::Node, cur: integer, o: Ops) -> boolean {
   match scope_fn::unspan(n) {
     NdVar { n: x } => x == cur,
@@ -140,7 +158,7 @@ fn rooted_at(n: ir::Node, cur: integer, o: Ops) -> boolean {
   }
 }
 
-// port: literal_host.rs fn frees — `OpFreeRef(w)` as a statement.
+// `OpFreeRef(w)` as a statement.
 fn frees(n: ir::Node, w: integer, o: Ops) -> boolean {
   match scope_fn::unspan(n) {
     NdCall { def_nr, args } => def_nr == o.free_ref && len(args) == 1 && is_var(args[0]!, w),
@@ -155,7 +173,7 @@ fn top_list(code: ir::Node) -> vector<ir::Node>? {
   }
 }
 
-// port: literal_host.rs fn admitted
+// The literals of `code`'s top statement list the rewrite admits.
 fn admitted(b: ir::Bundle, code: ir::Node, f: ir::Function, o: Ops, named: vector<integer>) -> vector<Plan> {
   plans: vector<Plan> = [];
   list = top_list(code);
@@ -183,7 +201,8 @@ fn admitted(b: ir::Bundle, code: ir::Node, f: ir::Function, o: Ops, named: vecto
   plans
 }
 
-// port: literal_host.rs fn candidate
+// A nullable local is not a literal's plain record
+// (@FR-N-Shape), so it is no candidate.
 fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Plan? {
   cur = -1;
   match scope_fn::unspan(list[at]!) {
@@ -200,6 +219,7 @@ fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Pl
     return null;
   }
   i = at + 1;
+  #decreases len(list) - i
   while i < len(list) && scope_fn::unspan(list[i]!) is NdLine {
     i += 1;
   }
@@ -223,6 +243,7 @@ fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Pl
   }
   mint = i;
   i += 1;
+  #decreases len(list) - i
   while i < len(list) {
     stop = true;
     match scope_fn::unspan(list[i]!) {
@@ -252,7 +273,9 @@ fn candidate(f: ir::Function, list: vector<ir::Node>, at: integer, o: Ops) -> Pl
   null
 }
 
-// port: literal_host.rs fn store_owner — the local whose free releases `src`'s store, -1 for none.
+// The local whose free releases `src`'s store, -1 for none.
+// It answers which store the literal is claimed in (@FR-O-Proxy); whether that store is released
+// is read off the frees the scope pass already wrote (`pairing`).
 fn store_owner(f: ir::Function, src: integer) -> integer {
   if !local(f, src) {
     return -1;
@@ -275,11 +298,12 @@ fn local(f: ir::Function, v: integer) -> boolean {
   v < scope_fn::count(f) && !scope_fn::is_argument(f, v) && !scope_fn::is_captured(f, v)
 }
 
-// port: variables/mod.rs fn views_of — the locals whose deps reach `roots`, transitively.
+// The locals whose deps reach `roots`, transitively.
 fn views_of(f: ir::Function, roots: vector<integer>) -> vector<integer> {
   reach: vector<integer> = [for r in roots { r }];
   views: vector<integer> = [];
   before = -1;
+  #ends "a fixpoint: reach and views gain variables of f not in reach yet, and a round that adds none ends it"
   while len(views) != before {
     before = len(views);
     for w in 0..scope_fn::count(f) {
@@ -309,10 +333,29 @@ fn count_frees(n: ir::Node, w: integer, o: Ops) -> integer {
   k
 }
 
-// port: literal_host.rs fn check — "" when admitted, else why not.
+// "" when the literal is admitted, else why not.  A store a stored reference names a record of
+// keeps its records: building the literal in it would move them into another value (loft#2118).
+// A view of the vector named after the move would read the literal's element where @FR-B-Copy
+// owes the vector's own; a view made through the literal names the literal's elements, which the
+// copy and the move answer alike, so it is no hazard (loft#2135).
 fn check(b: ir::Bundle, f: ir::Function, code: ir::Node, list: vector<ir::Node>, p: Plan, o: Ops, ref_named: vector<integer>) -> text {
   if scope_fn::has(ref_named, p.cur) || scope_fn::has(ref_named, p.src) || scope_fn::has(ref_named, p.owner) {
     return "a stored reference is homed in the literal's or the vector's store";
+  }
+  // `@FR-H-DropOnce` — the record is claimed in the store `src` holds at the mint, and the
+  // owner is the buffer of the bind parsed last: one store only where every bind of `src`
+  // stands in the function's own list before the mint.
+  if env_variable("LOFT_NO_LITERAL_HOST_BINDS") == null {
+    before = 0;
+    for i in 0..p.mint {
+      match scope_fn::unspan(list[i]!) {
+        NdSet { var } => if var == p.src { before += 1; },
+        _ => {}
+      }
+    }
+    if binds_of(code, p.src) != before {
+      return "the vector is bound after the mint or off the function's own list";
+    }
   }
   views = views_of(f, [p.src, p.owner]);
   for i in p.mv + 1..len(list) {
@@ -369,7 +412,7 @@ fn scan_top(b: ir::Bundle, cx: Cx, code: ir::Node, mint: integer) -> text {
   }
 }
 
-// port: literal_host.rs fn Cx::scan — every mention of `cur` is its null init, its mint, a free,
+// Every mention of `cur` is its null init, its mint, a free,
 // the receiver of a native op or a borrowed argument of a loft-defined call.
 fn scan(b: ir::Bundle, cx: Cx, n: ir::Node, is_mint: boolean) -> text {
   node = scope_fn::unspan(n);
@@ -404,7 +447,22 @@ fn scan(b: ir::Bundle, cx: Cx, n: ir::Node, is_mint: boolean) -> text {
   ""
 }
 
-// port: literal_host.rs fn Cx::call
+// `Cx::call`'s `transient_loft_arg` — `@FR-G-Arg-Rebind`: a generator or closure callee holds
+// its heap argument past the call.  Only a plain non-`&` loft callee whose answer cannot carry a
+// suspended frame, a closure or argument `i` among its heap deps (`keeps_arg`, the exit-vector
+// rewrite's same question) borrows the literal for the call alone.
+fn transient_loft_arg(def: ir::Definition?, i: integer, loft_defined: boolean) -> boolean {
+  if !loft_defined || def == null {
+    return false;
+  }
+  pa = def!.attributes[i];
+  if pa != null && match scope_fn::base(pa!.typedef[0] ?? ir::TyVoid) { TyRefVar { inner: _ } => true, _ => false } {
+    return false;
+  }
+  !scope_exit_vector::keeps_arg(def!.returned[0] ?? ir::TyVoid, i)
+}
+
+// "" when this call is a use of the literal the plan allows, else why it is not.
 fn call(b: ir::Bundle, cx: Cx, d: integer, args: vector<ir::Node>, is_mint: boolean) -> text {
   o = cx.o;
   first_is = len(args) > 0 && is_var(args[0]!, cx.cur);
@@ -430,7 +488,7 @@ fn call(b: ir::Bundle, cx: Cx, d: integer, args: vector<ir::Node>, is_mint: bool
   for i in 0..len(args) {
     a = args[i]!;
     if is_var(a, cx.cur) {
-      if i == 0 || loft_defined {
+      if (!loft_defined && i == 0) || transient_loft_arg(def, i, loft_defined) {
         continue;
       }
       return "the literal is an argument the op may keep";
@@ -443,7 +501,8 @@ fn call(b: ir::Bundle, cx: Cx, d: integer, args: vector<ir::Node>, is_mint: bool
   ""
 }
 
-// port: literal_host.rs fn pairing
+// From the literal's null init on, is every free of `cur` followed in its own list by a free of the
+// owner, and every free of the owner preceded by one of `cur`?  "" when so, else why not.
 fn pairing(code: ir::Node, list: vector<ir::Node>, p: Plan, o: Ops) -> text {
   st = [0, 0, 0];  // seen_cur, seen_owner, bad
   region = list[p.init..];
@@ -499,7 +558,7 @@ fn pair_walk(n: ir::Node, p: Plan, o: Ops, st: vector<integer>) {
   }
 }
 
-// port: literal_host.rs fn apply
+// `code` with the literal minted in its host and moved there.
 fn apply(code: ir::Node, p: Plan, o: Ops) -> ir::Node {
   match code {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: apply(inner, p, o) },
@@ -554,7 +613,7 @@ fn distinct_frees(n: ir::Node, p: Plan, o: Ops) -> ir::Node {
   ir_pass_tree::with_children(m, [for c in kids { distinct_frees(c, p, o) }])
 }
 
-// port: stored_refs.rs `Walk::carry` (`Function::is_ref_named`): the non-argument locals whose
+// The locals `Function::is_ref_named` answers for (`Walk::carry`): the non-argument locals whose
 // pre-scope dependency chain backs a record written into a user `reference<T>` field.
 fn ref_named_locals(b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
@@ -602,6 +661,7 @@ fn add_home_chain(f: ir::Function, home: integer, out: vector<integer>) {
   }
   seen = [home];
   i = 0;
+  #ends "a breadth-first walk: seen gains each variable below count(f) once, and i steps through seen"
   while i < len(seen) {
     cur = seen[i]!;
     if scope_fn::is_argument(f, cur) {
@@ -642,6 +702,7 @@ fn ref_value_home(b: ir::Bundle, f: ir::Function, val: ir::Node) -> integer {
 
 fn ref_walk_root(b: ir::Bundle, place: ir::Node) -> integer {
   cur = scope_fn::unspan(place);
+  #ends "cur steps into the last operator or the first argument each round; the IR is a finite tree"
   while true {
     match cur {
       NdVar { n: v } => { return v; },
@@ -746,13 +807,28 @@ fn is_user_ref_field(b: ir::Bundle, f: ir::Function, holder: ir::Node, pos: inte
 }
 
 fn ref_links_param(b: ir::Bundle, d_nr: integer, p: integer, depth: integer) -> boolean {
+  seen: vector<integer> = [];
+  ref_links_param_seen(b, d_nr, p, depth, seen)
+}
+
+// `seen` holds each `(d_nr, p)` already searched with its depth (`key * 16 + depth`): one
+// searched at the same depth or shallower reached at least as far under the bound, so a repeat
+// adds nothing.  Without it a function handing `p` to N self-calls is walked N^8 times.
+fn ref_links_param_seen(b: ir::Bundle, d_nr: integer, p: integer, depth: integer, seen: vector<integer>) -> boolean {
   if depth > 8 || d_nr < 0 || d_nr >= len(b.data.definitions) || len(b.data.definitions[d_nr]!.code) == 0 {
     return false;
   }
-  ref_stores_param(b, b.data.definitions[d_nr]!.code[0]!, p, depth)
+  key = d_nr * 4096 + p;
+  for x in seen {
+    if x / 16 == key && x % 16 <= depth {
+      return false;
+    }
+  }
+  seen += [key * 16 + depth];
+  ref_stores_param(b, b.data.definitions[d_nr]!.code[0]!, p, depth, seen)
 }
 
-fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer) -> boolean {
+fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer, seen: vector<integer>) -> boolean {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => {
@@ -762,7 +838,7 @@ fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer) -> b
       }
       if b.data.definitions[def_nr]!.def_type == 1 {
         for i in 0..len(args) {
-          if is_var(args[i]!, p) && ref_links_param(b, def_nr, i, depth + 1) {
+          if is_var(args[i]!, p) && ref_links_param_seen(b, def_nr, i, depth + 1, seen) {
             return true;
           }
         }
@@ -771,7 +847,7 @@ fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer) -> b
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if ref_stores_param(b, c, p, depth) {
+    if ref_stores_param(b, c, p, depth, seen) {
       return true;
     }
   }

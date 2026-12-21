@@ -1,0 +1,83 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_terrain library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `hex_terrain_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use hex_terrain;
+
+fn types() -> vector<hex_terrain::TerrainType> {
+  ts: vector<hex_terrain::TerrainType> = [];
+  ts += [hex_terrain::TerrainType { tt_key: "sea", tt_rise: 0.0, tt_steep: 1.5, tt_wet: true }];
+  ts += [hex_terrain::TerrainType { tt_key: "plain", tt_rise: 10.0, tt_steep: 2.5, tt_wet: false }];
+  ts += [hex_terrain::TerrainType { tt_key: "rock", tt_rise: 140.0, tt_steep: 98.0, tt_wet: false }];
+  ts
+}
+
+// A map of 4 columns by 3 rows: every cell at `base + step * column`, of material `mat`.
+fn land(base: float, step: float, mat: integer) -> hex_terrain::Terrain {
+  t = hex_terrain::terrain_new(4, 3);
+  th = &t.tr_h;
+  tm = &t.tr_mat;
+  for i in 0..12 {
+    th[i] = base + step * ((i % 4) as float);
+    tm[i] = mat;
+  }
+  t
+}
+
+fn main() {
+  p = hex_terrain::terrain_params(7, 400.0);
+
+  // The lattice: 4 columns by 3 rows, a tile 400 m across.
+  t = land(10.0, 10.0, 1);
+  println("ctl_terrain_idx|{hex_terrain::terrain_idx(t, 2, 1)}");
+  println("terrain_idx_col_row_swapped|{hex_terrain::terrain_idx(t, 1, 2)}");
+  println("terrain_idx_column_past_the_width|{hex_terrain::terrain_idx(t, 5, 0)}");
+  none = hex_terrain::terrain_new(-4, 3);
+  println("terrain_new_negative_width|{len(none.tr_h)} {hex_terrain::terrain_blend_h(none, p, 600.0, 346.0):.2}");
+  c = hex_terrain::terrain_center(p, 1, 2);
+  println("ctl_terrain_center|{c.0:.2} {c.1:.2}");
+  c = hex_terrain::terrain_center(p, 2, 1);
+  println("terrain_center_col_row_swapped|{c.0:.2} {c.1:.2}");
+  c = hex_terrain::terrain_center(hex_terrain::terrain_params(7, 0.0), 1, 2);
+  println("terrain_center_tile_zero|{c.0:.2} {c.1:.2}");
+
+  // Hydrology: on a ramp that rises to the east, (2, 1) drains west.
+  f = hex_terrain::terrain_flow_to(t, 2, 1);
+  println("terrain_flow_to_before_hydrology|{f.0} {f.1}");
+  hex_terrain::terrain_hydrology(t, p, 0);
+  f = hex_terrain::terrain_flow_to(t, 2, 1);
+  println("ctl_terrain_flow_to|{f.0} {f.1}");
+  f = hex_terrain::terrain_flow_to(t, 6, 0);
+  println("terrain_flow_to_column_past_the_width|{f.0} {f.1}");
+
+  // Noise: at a whole number of wavelengths the value is the hash of that lattice point.
+  println("ctl_terrain_vnoise|{hex_terrain::terrain_vnoise(7, 300.0, 500.0, 100.0, 1) == hex_terrain::terrain_hash01(7, 3, 5, 1)}");
+  println("terrain_vnoise_wavelength_zero|{hex_terrain::terrain_vnoise(7, 300.0, 500.0, 0.0, 1)}");
+  println("ctl_terrain_fbm|{hex_terrain::terrain_fbm(7, 300.0, 500.0, 100.0, 1, 2) == hex_terrain::terrain_hash01(7, 3, 5, 32) * 2.0 - 1.0}");
+  println("terrain_fbm_no_octaves|{hex_terrain::terrain_fbm(7, 300.0, 500.0, 100.0, 0, 2)} {hex_terrain::terrain_fbm(7, -90.0, 20.0, 100.0, 0, 2)}");
+  println("terrain_fbm_wavelength_zero|{hex_terrain::terrain_fbm(7, 300.0, 500.0, 0.0, 3, 2)} {hex_terrain::terrain_fbm(7, -90.0, 20.0, 0.0, 3, 2)}");
+
+  // Sampling a flat plain 50 m up.
+  flat = land(50.0, 0.0, 1);
+  println("ctl_terrain_blend_h|{hex_terrain::terrain_blend_h(flat, p, 600.0, 346.0):.2}");
+  println("terrain_blend_h_outside_the_map|{hex_terrain::terrain_blend_h(flat, p, -90000.0, 70000.0):.2}");
+  println("ctl_terrain_surface_at|{hex_terrain::terrain_surface_at(flat, types(), p, 600.0, 346.0).sf_mat}");
+  println("terrain_surface_at_material_not_in_types|{hex_terrain::terrain_surface_at(land(50.0, 0.0, 7), types(), p, 600.0, 346.0).sf_mat}");
+  println("terrain_surface_at_material_minus_one|{hex_terrain::terrain_surface_at(land(50.0, 0.0, -1), types(), p, 600.0, 346.0).sf_mat}");
+
+  // River crossings: 0.3 of a hex side, 69.28 m, to one side of the shared edge's middle.
+  e = hex_terrain::terrain_edge_cross(p, 1, 1, 2, 1);
+  a = hex_terrain::terrain_center(p, 1, 1);
+  b = hex_terrain::terrain_center(p, 2, 1);
+  mx = (a.0 + b.0) * 0.5;
+  my = (a.1 + b.1) * 0.5;
+  println("ctl_terrain_edge_cross|{mx:.2} {sqrt((e.0 - mx) * (e.0 - mx) + (e.1 - my) * (e.1 - my)) ?? 0.0:.2}");
+  e = hex_terrain::terrain_edge_cross(p, 0, 0, 3, 2);
+  a = hex_terrain::terrain_center(p, 0, 0);
+  b = hex_terrain::terrain_center(p, 3, 2);
+  mx = (a.0 + b.0) * 0.5;
+  my = (a.1 + b.1) * 0.5;
+  println("terrain_edge_cross_not_adjacent|{mx:.2} {sqrt((e.0 - mx) * (e.0 - mx) + (e.1 - my) * (e.1 - my)) ?? 0.0:.2}");
+}

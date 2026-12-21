@@ -152,6 +152,7 @@ pub(super) fn run_scan_phase(
     // @PLN85 `local_source` over-free fix (gated): the heap slots whose OWNED store
     // is displaced by a later borrow/join reassignment. Computed on the pre-scope
     // code so the dep classification is read before any dep-strip below mutates it.
+    crate::data::checkpoint_def("scopes/scan/displaced", data, d_nr);
     let displaced_owned = if crate::keys::join_own_enabled() {
         crate::use_analysis::displaced_owned_slots(orig_code, orig_vars, data)
     } else {
@@ -160,6 +161,7 @@ pub(super) fn run_scan_phase(
     // Computed BEFORE the struct takes its `&mut` on the store: the walk reads the store to
     // convert a field NUMBER into the byte OFFSET a view carries, and the two borrows cannot
     // overlap inside one initialiser.
+    crate::data::checkpoint_def("scopes/scan/views", data, d_nr);
     let (views_to_materialise, write_backs) =
         collect_views_to_materialise(orig_code, orig_vars, data, database, disturbed);
     // `view-written-back` — told where the walk saw it, as a copied view is.
@@ -178,6 +180,7 @@ pub(super) fn run_scan_phase(
         );
     }
     // Read by `literal_moves_in` as well as kept in the scan's state: computed once.
+    crate::data::checkpoint_def("scopes/scan/literal-moves", data, d_nr);
     let null_led_first = null_led_first_binds_in(orig_code, data);
     let (literal_moves, linked_moves) =
         literal_moves_in(orig_code, orig_vars, data, &null_led_first);
@@ -202,8 +205,10 @@ pub(super) fn run_scan_phase(
         scan_depth: 0,
         lift_counter: 0,
         lift_vars: Vec::new(),
+        pre_lifts: HashMap::default(),
         ncc_lifts: Vec::new(),
         ncc_home: HashMap::default(),
+        read_blocks: Vec::new(),
         ncc_bound: HashMap::default(),
         lift_texts: Vec::new(),
         cond_in_scope: false,
@@ -215,6 +220,7 @@ pub(super) fn run_scan_phase(
         literal_buffer: HashMap::default(),
         adopter_released: HashSet::default(),
         lift_join_witness: HashMap::default(),
+        lift_store_leaves: HashMap::default(),
         lift_extra_witnesses: HashMap::default(),
         lift_viewers: HashMap::default(),
         lift_let_go: Vec::new(),
@@ -224,6 +230,7 @@ pub(super) fn run_scan_phase(
         pending_join_witness: std::cell::Cell::new(u16::MAX),
         pending_extra_witnesses: std::cell::RefCell::new(Vec::new()),
         multi_assigned: multi_assigned_in(orig_code),
+        dep_reserved: HashSet::default(),
         view_temps: view_temps_in(orig_code, orig_vars, data),
         construction_temps: construction_temps_in(orig_code, orig_vars),
         pending_fkeep: None,
@@ -236,6 +243,7 @@ pub(super) fn run_scan_phase(
         linked_moves,
         moved_buffer: None,
         moved_temps: Vec::new(),
+        moved_join_vars: HashSet::default(),
         split_binds: HashMap::default(),
         mentions: var_mentions_in(orig_code),
         sunk: sunk.clone(),
@@ -295,8 +303,10 @@ pub(super) fn run_scan_phase(
         consumed_lifts: Vec::new(),
         place_operand: false,
         fn_defs: None,
+        witness_reach: HashMap::default(),
         written_out: Vec::new(),
     };
+    crate::data::checkpoint_def("scopes/scan/setup", data, d_nr);
     let mut function = Function::copy(orig_vars);
     // loft#2245 — the materialise verdict goes on the function, where every reader of its
     // capture builds (this pass, `witness`, `capture_adoption`, `leak_check`) finds it.
@@ -339,7 +349,7 @@ pub(super) fn run_scan_phase(
     // apart.  Minted for every promoted record buffer, because every such body can free it
     // (the exit legs of `free_vars` and the interpreter's rebind) — with the pool switched off
     // too (`LOFT_NO_ADOPT_BUFFER_REUSE`): a rebind frees what it displaces only through this
-    // witness (`bind_lowering`, @PLN220), so without it the store a rebind displaced leaked.
+    // witness (`bind_lowering`), so without it the store a rebind displaced leaked.
     if let Some(buf) = hidden_return_buffer_var(d_nr, &function, data)
         && function.label(buf) != "__retbuf"
         && let Some(record) = function.tp(buf).heap_def_nr()
@@ -357,6 +367,7 @@ pub(super) fn run_scan_phase(
     // that a minting call reassigns, recording whether the store it holds is this frame's sole
     // property.  Minted BEFORE the scan for the reason the buffer's is: the first assignment
     // that has to maintain it already needs a flag to write.
+    crate::data::checkpoint_def("scopes/scan/mixed-ownership", data, d_nr);
     for v in mixed_ownership_locals(orig_code, &function, data, d_nr) {
         function.mark_borrow_arm(v);
     }
@@ -385,6 +396,7 @@ pub(super) fn run_scan_phase(
     // so a witnessed local is never also given a `__lbo_` flag whose guarded free the codegen
     // veto would drop anyway — one release mechanism per local, and no dead free in the IR.  The witness carries a self-dep: not a borrow, and
     // not the empty list @FR-O-Proxy reads as "owner", so no site frees it on its own.
+    crate::data::checkpoint_def("scopes/scan/owner-witness", data, d_nr);
     let witness_locals = owner_witness_locals(
         orig_code,
         &function,
@@ -444,27 +456,6 @@ pub(super) fn run_scan_phase(
         scopes.var_order.push(w);
         scopes.view_rebind.insert(v, w);
     }
-    // loft#2702 / `@FR-F-ParamRebind` / `@FR-G-Mono` — a plain heap PARAMETER handed to a `&`
-    // callee whose body was not yet settled when the call was parsed (an interface method stub
-    // in a bounded generic, or a callee declared below its caller).  By now every monomorph and
-    // pass-2 body is final, so `callee_param_rebinds_owned` sees the write-back and gives the
-    // parameter the entry witness its concrete parse-time twin gets (`LOFT_NO_AMP_PARAM_WITNESS=1`
-    // leaves it unwitnessed).
-    let mut late_param_rebinds: Vec<(u16, u16)> = Vec::new();
-    if crate::keys::amp_param_rebind_witness() {
-        for p in amp_rebind_params(orig_code, &function, data, d_nr) {
-            let name = format!("__prb_{}", function.name(p));
-            let tp = function.tp(p).without_deps();
-            let w = function.add_temp_var(&name, &tp);
-            function.depend(w, w);
-            function.set_skip_free(w);
-            function.mark_inline_ref(w);
-            function.set_rebind_orig(p, w);
-            scopes.var_scope.insert(w, 0);
-            scopes.var_order.push(w);
-            late_param_rebinds.push((p, w));
-        }
-    }
     // @PLN219 `@FR-B-Ref-Repoint` — the cell a `&` PARAMETER is re-pointed to (`slot =
     // &slot.left` names the field through a compiler-made cell, `Parser::repoint_slot_param`)
     // is read through the parameter for the rest of the call, where its own name is not
@@ -519,6 +510,7 @@ pub(super) fn run_scan_phase(
     // A copy that stops its DESTINATION written in a LOOP body is per path too — per iteration: the
     // next pass displaces what this one copied, so the answer is the flag's (heap-history.md `D-heap-7`, the
     // loop).  A copy that moves its source's release keeps the loop's early seed.
+    crate::data::checkpoint_def("scopes/scan/loop-copies", data, d_nr);
     let loop_copies = loop_self_stopping_copies(orig_code, &function, data);
     scopes.per_path_pairs = per_path_handoffs(orig_code)
         .into_iter()
@@ -539,6 +531,7 @@ pub(super) fn run_scan_phase(
     // a branch arm: a field, an element, a construction or a return buffer.  Recorded as the pair
     // `(u16::MAX, source)` beside the `Set` pairs above, so the collector keeps the source out of
     // the static set, and the scan sets the source's flag where the copy runs.
+    crate::data::checkpoint_def("scopes/scan/handoffs", data, d_nr);
     for src in arm_container_handoffs(orig_code, &function, data) {
         scopes.per_path_pairs.insert((u16::MAX, src));
         scopes.mint_handoff_flag(&mut function, src);
@@ -569,6 +562,7 @@ pub(super) fn run_scan_phase(
     // (`scan_set`), so it needs a flag of its own: the record it takes is not its to release on
     // exactly the paths it was not the source's.  A fixpoint, because a copy of such a copy
     // inherits in turn.
+    crate::data::checkpoint_def("scopes/scan/copy-pairs", data, d_nr);
     let copy_pairs = local_copy_pairs(orig_code, &function, data);
     loop {
         let mut minted = false;
@@ -582,6 +576,7 @@ pub(super) fn run_scan_phase(
             break;
         }
     }
+    crate::data::checkpoint_def("scopes/scan/displace", data, d_nr);
     let displace_locals =
         nullable_locals_that_displace(orig_code, &function, data, &scopes.null_led_first);
     for &v in &displace_locals {
@@ -613,11 +608,14 @@ pub(super) fn run_scan_phase(
             function.set_skip_free(v);
         }
     }
-    // loft#1697 — the scan reads `orig_code` and writes the body back only below, so the
+    // The scan reads `orig_code` and writes the body back only below, so the
     // ownership oracle's whole-function walk holds for the whole scan: done once, not once per
     // call site `inline_struct_return` asks about.
+    crate::data::checkpoint_def("scopes/scan/param-mints", data, d_nr);
     let defs_memo = crate::use_analysis::defs_memo_scope(data, d_nr);
+    crate::data::checkpoint_def("scopes/scan/walk", data, d_nr);
     let mut code = scopes.scan(orig_code, &mut function, data);
+    crate::data::checkpoint_def("scopes/scan/after", data, d_nr);
     drop(own_memo);
     drop(defs_memo);
     // The witness starts FALSE: on entry the buffer holds the CALLER's store, which this
@@ -683,20 +681,6 @@ pub(super) fn run_scan_phase(
     // loft#2145 — each view snapshot is taken right after the local's one bind, and starts at
     // the sentinel like an owner witness, so an exit reached before the bind compares the
     // local with nothing it could be.
-    if !late_param_rebinds.is_empty()
-        && let Some(bl) = body_block_mut(&mut code)
-    {
-        for &(p, w) in late_param_rebinds.iter().rev() {
-            bl.operators.insert(
-                0,
-                Value::Call(data.def_nr("OpPutRef"), vec![Value::Var(w), Value::Var(p)]),
-            );
-            bl.operators.insert(
-                0,
-                v_set(w, Value::Call(data.def_nr("OpNullRefSentinel"), vec![])),
-            );
-        }
-    }
     if !scopes.view_rebind.is_empty() {
         let mut pairs: Vec<(u16, u16)> = scopes.view_rebind.iter().map(|(&v, &w)| (v, w)).collect();
         pairs.sort_unstable();
@@ -791,6 +775,7 @@ pub(super) fn run_scan_phase(
     function.set_adopter_released(scopes.adopter_released.drain().collect());
     data.definitions[d_nr as usize].code = code;
     data.set_body(d_nr, function);
+    crate::data::checkpoint_def("scopes/scan/checks", data, d_nr);
     #[cfg(debug_assertions)]
     check_ref_leaks(
         &data.definitions[d_nr as usize].code,
@@ -799,6 +784,7 @@ pub(super) fn run_scan_phase(
         &data.definitions[d_nr as usize].name.clone(),
         &data.definitions[d_nr as usize].returned.clone(),
         &scopes.var_scope,
+        &scopes.moved_join_vars,
     );
     #[cfg(debug_assertions)]
     check_arg_ref_allocs(
@@ -1246,65 +1232,6 @@ fn view_rebind_locals(
         .collect();
     out.sort_unstable();
     out
-}
-
-/// `@FR-F-ParamRebind`, `@FR-G-Mono` — the plain heap parameters of `d_nr` handed via
-/// `OpCreateStack(Var(v))` to a `&` callee whose body rebinds that parameter to an owned store,
-/// where the parser did not yet mint `rebind_orig(v)` (loft#2702).
-fn amp_rebind_params(code: &Value, function: &Function, data: &Data, d_nr: u32) -> Vec<u16> {
-    struct Walk<'a> {
-        data: &'a Data,
-        function: &'a Function,
-        d_nr: u32,
-        create_stack: u32,
-        cache: std::collections::HashMap<u32, Vec<bool>>,
-        out: Vec<u16>,
-    }
-    fn is_hidden(data: &Data, function: &Function, d_nr: u32, v: u16) -> bool {
-        data.def(d_nr)
-            .attributes()
-            .iter()
-            .any(|a| a.hidden && function.var(a.var_name()) == v)
-    }
-    fn walk(n: &Value, w: &mut Walk) {
-        if let Value::Call(callee, args) = n.unspan() {
-            for (i, a) in args.iter().enumerate() {
-                if let Value::Call(cs, cargs) = a.unspan()
-                    && *cs == w.create_stack
-                    && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
-                    && !w.out.contains(v)
-                    && w.function.is_argument(*v)
-                    && !matches!(w.function.tp(*v).base(), Type::RefVar(_))
-                    && !w.function.is_compiler_generated(*v)
-                    && w.function.rebind_orig(*v).is_none()
-                    && !is_hidden(w.data, w.function, w.d_nr, *v)
-                    && w.data
-                        .def(*callee)
-                        .attributes()
-                        .get(i)
-                        .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
-                    && crate::parser::callee_param_rebinds_owned(*callee, w.data, &mut w.cache)
-                        .get(i)
-                        .copied()
-                        .unwrap_or(false)
-                {
-                    w.out.push(*v);
-                }
-            }
-        }
-        n.for_each_child(&mut |c| walk(c, w));
-    }
-    let mut w = Walk {
-        data,
-        function,
-        d_nr,
-        create_stack: data.def_nr("OpCreateStack"),
-        cache: std::collections::HashMap::new(),
-        out: Vec::new(),
-    };
-    walk(code, &mut w);
-    w.out.sort_unstable();
-    w.out
 }
 
 /// Is `v`'s bind a statement of some block (not nested inside an expression)?

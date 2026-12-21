@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The random library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `random_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use random;
+
+fn main() {
+  s = random::seed_stream(42);
+  first = s.get(1, 6) ?? 0;
+  println("ctl_stream_get|{first >= 1 && first <= 6}");
+  println("stream_get_bounds_swapped|{s.get(6, 1)}");
+  println("ctl_stream_get_one_value|{s.get(5, 5)}");
+  println("rand_bounds_swapped|{random::rand(6, 1)}");
+  println("rand_below_zero|{random::rand_below(0)}");
+  println("rand_below_negative|{random::rand_below(-5)}");
+  println("ctl_rand_indices|{len(random::rand_indices(4))}");
+  println("rand_indices_negative|{len(random::rand_indices(-1))}");
+  r = random::seed32(42);
+  println("get32_bounds_swapped|{r.get32(6 as i32, 1 as i32)}");
+  println("indices32_negative|{len(r.indices32(-1 as i32))}");
+}

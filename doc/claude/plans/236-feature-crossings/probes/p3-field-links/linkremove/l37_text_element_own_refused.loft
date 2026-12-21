@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 5, a link follows a move (`@FR-B-Ref-Reshape`, @C191).
+// a link to a text element, its own removal: no copy can be kept, refused
+// EXPECT: error: cannot remove from `tg` while `lg` references a place inside it
+fn main() { tg: vector<text> = ["aa", "bb", "cc"]; lg = &tg[1]; tg.remove(1); lg += "!"; println("{tg}"); }

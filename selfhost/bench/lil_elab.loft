@@ -10,9 +10,13 @@
 use lex;
 use syntax;
 use el;
+use el_rows;
 use el_definitions;
 use el_expressions;
-use el_ex_call;
+use el_ex_instance;
+use el_ex_closure;
+use el_ex_match;
+use el_loop_walk;
 use el_buffers;
 use el_store_text;
 use el_tret;
@@ -21,6 +25,7 @@ use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
 use el_refhome;
+use el_closure_flow;
 use el_contract;
 use ir;
 use load;
@@ -31,6 +36,7 @@ use diagnostics;
 use lex_syntax_diag;
 use el_diag;
 use post_scope_lints;
+use scope_by_index;
 use sandbox;
 use lil_test_ann;
 use lil_test_diag;
@@ -150,23 +156,27 @@ fn leading_use_region(source: text) -> text {
 fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
+  el_rows::start_unit(e);
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree);
-  el_definitions::resolve_adopted_stubs(e);
-  el_definitions::reserve_late_return_buffers(e);
+  el_definitions::first_pass_walks(e, tree);
+  el_definitions::between_passes(e);
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
-  el_ex_call::rebuild_stale(e);
+  el_loop_walk::decide(e);
+  el_ex_instance::rebuild_stale(e);
+  el_ex_closure::check_closure_keeps(e);
+  el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
+  scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
+  el_closure_flow::check_closure_keeps(e);
   el_refhome::check_later_fresh_binds(e);
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
@@ -239,6 +249,7 @@ fn maybe_seed_from_base(base: ir::Bundle, upto: integer, types_upto: integer, f:
   bases[idx]!.el
 }
 
+#long "inherited"
 fn elaborate_one_spec(
   base: ir::Bundle,
   std: ir::Bundle,
@@ -340,6 +351,8 @@ fn elaborate_one_spec(
     finish_elab_passes(e, tree ?? 0, upto);
     cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
     el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
+    // @C106 — the `#c` arity gate, between the parse and the scope pass (`main`, `loft --tests`).
+    post_scope_lints::c_binding_call_unsupported(e, e.b);
 
     if !diagnostics::has_errors(e.diags) && len(e.refused) > 0 {
       row.stop_code = 4;
@@ -359,6 +372,13 @@ fn elaborate_one_spec(
       }
       sb_errs = sb_res.errors;
       cur_bundle = b;
+    } else if sb_cfg.active {
+      b_sb = front_bundle::graft(base, e.b);
+      sb_res = sandbox::run_admission(e, b_sb, tree ?? 0, sb_cfg, cap_info);
+      if sb_res.checked_file {
+        row.sb_checked = true;
+      }
+      sb_errs = sb_res.errors;
     }
 
     if des.ok {
@@ -391,6 +411,18 @@ fn elaborate_one_spec(
     }
     final_round_clean = false;
     break;
+  }
+
+  if row.is_script && len(buckets.errors) == 0 && !(deny_warnings && len(buckets.warnings) > 0) {
+    if final_bundle != null && out_raw_store != "" {
+      if !load::save(final_bundle!, out_raw_store) {
+        row.stop_code = 2;
+        row.stop_reason = "stopped: cannot write image {out_raw_store}";
+        return row;
+      }
+      row.raw_store = out_raw_store;
+    }
+    return row;
   }
 
   verdict = lil_test_diag::evaluate_file_diagnostics(
@@ -509,22 +541,25 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree ?? 0);
-  el_definitions::resolve_adopted_stubs(e);
-  el_definitions::reserve_late_return_buffers(e);
+  el_definitions::first_pass_walks(e, tree ?? 0);
+  el_definitions::between_passes(e);
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree ?? 0);
   el_definitions::finish_deferred_imports(e);
-  el_ex_call::rebuild_stale(e);
+  el_loop_walk::decide(e);
+  el_ex_instance::rebuild_stale(e);
+  el_ex_closure::check_closure_keeps(e);
+  el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
+  scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
+  el_closure_flow::check_closure_keeps(e);
   el_drop::synth_copy_cascades(e);
   el_upgrade::synth_upgrade_drain(e);
   el_drop::synth_drop_cascades(e);
@@ -640,6 +675,7 @@ fn run_legacy_raw(out_raw: text, f: text, image: text, std_image: text) {
   }
 }
 
+#long "inherited"
 fn main() {
   a = arguments();
   if len(a) == 0 {
@@ -722,6 +758,9 @@ fn main() {
         }
         eprintln(row.stop_reason);
         exit(if row.stop_code != 0 { row.stop_code } else { 2 });
+      }
+      for dl in row.diag_lines {
+        eprintln(dl);
       }
       return;
     }

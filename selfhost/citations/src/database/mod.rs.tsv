@@ -1,0 +1,82 @@
+uncarried	0
+port	lib/loft_ir/src/ir.loft
+registered	@C145	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@C66	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@C80	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-C-Adopt	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-C-Boundary	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-C-Own	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-C-Shared	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Col-Capacity	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Col-Group	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Col-Inline	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-E-Report	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-F-Read-Ref	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-F-Render-Child	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-ClearRelease	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-Handle	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-Index	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-Removed	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-RootExtent	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-SwapIn	A per-type cache of the store runtime's whole-move answer; the port asks the same walk in types.loft's holds_no_stored_refs, which cites the rule.	lib/loft_ir/src/types.loft
+registered	@FR-H-WriteLocked	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-WriteNull	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-H-WriteOOB	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-I-For	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-I-Position	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-L-Null	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Path-Case	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Path-Name	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Path-Refuse	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-Path-Sep	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Base	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Cold	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-DecodeView	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Demote	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-DispatchStop	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-ExitVector	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Fill	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Header	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-HostStore	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-MoveLast	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Place	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Prefill	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Push	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-PushFill	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-PushRec	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Refresh	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@FR-R-Reuse	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@I70	The database subsystem's feature tag: the port runs that subsystem on the shared C runtime, and its type schema here only mirrors what the runtime reads.
+registered	@PLN119	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@PLN12	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@PLN123	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@PLN126	A Rust test module (`#[cfg(test)] mod spans`), a measurement the port does not run.
+registered	@PLN133	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@PLN16	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@PLN164	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@PLN174	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@PLN196	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@PLN206	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@PLN226	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	@PLN9	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	ARC.md	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	PRIORITY.md	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	SANDBOX.md	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	STORE_MODEL.md	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	formal/heap.md	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	formal/paths.md	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	formal/rewrites.md	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	loft#1070	The prefix constant two Rust sites share; the port spells it inline where el_schema registers a type variable's row, and the allocation refusal it agrees with is types.rs's.
+registered	loft#1481	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	loft#1508	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	loft#1710	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	loft#2079	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	loft#715	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	loft#802	The field holding a paged loader's refusal is store runtime; the refusal's text, the part the port makes, is sidecars' wrong_collection_reason, which cites it.	selfhost/src/sidecars.loft
+registered	loft#875	Explains the empty-string wire spelling of an absent default; the port's DbField carries an absent default as an empty vector, so it has no such collapse.
+registered	loft#885	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	loft#984	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
+registered	tests/dispatch_stop.rs	A Rust test of the Rust interpreter's dispatch loop, which the port does not replace.
+registered	tests/dumps	The Rust interpreter's execution trace files, host tooling the port does not replace.
+registered	tests/parallel_rebase.rs	A Rust test of the store runtime, which the port runs on the shared C runtime.
+registered	tests/threading.rs	A Rust test of the store runtime, which the port runs on the shared C runtime.

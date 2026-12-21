@@ -1295,13 +1295,13 @@ impl FnWriter<'_> {
         let skip = if elem == u16::MAX {
             String::new()
         } else {
-            var_name(self.vars.name(elem), elem)
+            var_name(self.cx, self.d, elem)
         };
         let names = super::parallel::identifiers(text);
         let mut copies = Vec::new();
         for v in 0..self.shapes.len() {
             let v16 = v as u16;
-            let name = var_name(self.vars.name(v16), v16);
+            let name = var_name(self.cx, self.d, v16);
             if !names.contains(name.as_str()) || v16 == elem {
                 continue;
             }
@@ -1507,7 +1507,7 @@ fn ps_function(cx: &Cx, d: u32, mode: PsMode) -> Result<(String, String), String
             continue;
         }
         let c = shapes[a as usize];
-        let name = var_name(vars.name(a), a);
+        let name = var_name(cx, d, a);
         let decl = if matches!(vars.tp(a).base(), crate::data::Type::RefVar(_)) {
             format!("{} *{name}", held(cx, c))
         } else {

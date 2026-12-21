@@ -293,8 +293,10 @@ Downside The \*\* operator is loft-specific — Rust has no exponentiation opera
 === No loop keyword — an infinite loop is while true
 
 ```rust
+#ends "done() says so"
 while !done() { step(); }  // while works
 
+#ends "should_exit() breaks out"
 while true {           // infinite until a break
     if should_exit() { break; }
     step();
@@ -384,8 +386,8 @@ fn greet(self: Person) -> text {
 fn name_len(self: const Person) -> integer {
     len(self.name)  // const: read-only access guaranteed
 }
-p.greet();     // dot syntax
-greet(p);      // free-function call — identical
+_ = p.greet();     // dot syntax
+_ = greet(p);      // free-function call — identical
 ```
 
 ```rust
@@ -414,7 +416,7 @@ enum Shape {
 fn area(self: Circle) -> float { PI * pow(self.r, 2.0) }
 fn area(self: Rect)   -> float { self.w * self.h }
 
-s.area();   // dispatches on the runtime variant
+_ = s.area();   // dispatches on the runtime variant
 ```
 
 ```rust
@@ -478,13 +480,13 @@ Downside You do not choose the capture mode, so a case Rust expresses by picking
 ```rust
 // Pass-through generics work:
 fn identity<T>(x: T) -> T { x }
-identity(42);          // integer
-identity("hello");     // text
+_ = identity(42);          // integer
+_ = identity("hello");     // text
 
 // Interface bounds work, and are satisfied structurally:
 fn largest<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
-largest(3, 9);         // 9
-largest("ada", "bob"); // "bob" — same function
+_ = largest(3, 9);         // 9
+_ = largest("ada", "bob"); // "bob" — same function
 
 // A per-type version is still what you write when the bound does not fit:
 fn max_int(a: integer, b: integer) -> integer {
@@ -566,6 +568,7 @@ struct Tree { k: integer, left: Tree?, right: Tree? }
 
 // remove the smallest key below a slot and answer it
 fn take_min(slot: &Tree?) -> integer {
+    #ends "the left chain ends at a leaf"
     while slot.left != null { slot = &slot.left; }   // walk: `&`
     k = slot.k!;
     slot = slot.right;                                // write: unlinks the node
@@ -688,14 +691,17 @@ Downside No inheritance, no properties or descriptors. Printing needs no \_\_rep
 === while loop — yes, and while true; no while ... else
 
 ```rust
+#ends "ready() says so"
 while !ready() { step(); }  // works
 
+#bound len(queue)
 while len(queue) > 0 {
     process(queue[0]);
     queue.remove(0);   // `#remove` is for a loop variable
 }
 
 // An infinite loop, left by a break:
+#ends "should_exit() breaks out"
 while true {
     if should_exit() { break; }
     step();
@@ -728,7 +734,7 @@ enum Shape {
 fn area(self: Circle) -> float { PI * pow(self.r, 2.0) }
 fn area(self: Rect)   -> float { self.w * self.h }
 
-s.area();   // dispatches on the runtime variant
+_ = s.area();   // dispatches on the runtime variant
 ```
 
 ```python
@@ -939,13 +945,13 @@ Downside A worker is a named function, not a lambda: workers share the caller's 
 ```rust
 // Pass-through generics work:
 fn identity<T>(x: T) -> T { x }
-identity(42);          // integer
-identity("hello");     // text
+_ = identity(42);          // integer
+_ = identity("hello");     // text
 
 // Interface bounds work, and are satisfied structurally:
 fn largest<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
-largest(3, 9);         // 9
-largest("ada", "bob"); // "bob" — same function
+_ = largest(3, 9);         // 9
+_ = largest("ada", "bob"); // "bob" — same function
 
 // A per-type version is still what you write when the bound does not fit:
 fn max_int(a: integer, b: integer) -> integer {
@@ -974,9 +980,9 @@ Downside Operations on T require an explicit interface bound (\<T: Ordered\> for
 ```rust
 fn connect(host: text, port: integer = 80, tls: boolean = true) -> text { "{host}:{port} tls={tls}" }
 
-connect("localhost");                // uses defaults
-connect("localhost", tls: false);    // named arg — skips port
-connect("localhost", 443, false);    // positional — all explicit
+_ = connect("localhost");                // uses defaults
+_ = connect("localhost", tls: false);    // named arg — skips port
+_ = connect("localhost", 443, false);    // positional — all explicit
 ```
 
 ```python
@@ -1048,6 +1054,7 @@ Downside Python's \*\* additionally handles complex numbers, and its three-argum
 This page covers the building blocks that shape how your program makes decisions and repeats work: conditions, loops, breaks, and a few loop helpers that make common patterns shorter. Every example is verified: most with an assert naming the exact expected result, and the first with a panic that would fire if the rule it shows did not hold.
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -1117,6 +1124,7 @@ A range with no upper bound, 'a..', counts up until the body leaves it with 'bre
 
 ```rust
   first = 0;
+  #ends "the break once i * i passes 50, at i = 8"
   for i in 1.. {
     if i * i > 50 {
       first = i;
@@ -1215,6 +1223,7 @@ Text is one of the most frequently used types in any real program — for output
 The key thing to know upfront: Loft stores text as a sequence of bytes using UTF-8 encoding — the same format used on the web. Plain ASCII letters, digits, and punctuation each take exactly one byte. Accented letters, emoji, and many non-Latin scripts take 2–4 bytes. So there are two different counts, and which one you get depends on the operation: anything that takes a POSITION — indexing, slicing, 'find' — counts bytes, while 'len()' and iterating a text count characters. Positions in bytes are fast and simple; the thing to watch is mixing the two counts, which has its own section below.
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -1343,6 +1352,7 @@ Numbers are at the heart of almost every program. This page covers the integer t
 The default number type is 'integer': a 64-bit signed whole number, the same as i64 in Rust. It can hold values from about −9 quintillion to +9 quintillion (roughly ±9.2 × 10^18), so everyday counts and very large numbers both fit in the one type — there is no separate 'long'. For decimal (fractional) numbers, see the Float page.
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -1736,7 +1746,7 @@ fn connect(host: text, port: integer = 8080, tls: boolean = true) -> text {
 
 === Reference Parameters and Defaults
 
-A function with no '-\> type' is called for its side effects, not its result. Adding '&' before a parameter type makes it a reference: the function receives a direct link to the caller's variable and can read or write it. Without '&', a number, boolean or text is copied in, so reassigning it inside the function stays local. A struct or vector parameter still shares its contents with the caller: a field or element write inside the function reaches the caller too. Default values (written '= value' after the type) are substituted when the caller omits that argument.
+A function with no '-\> type' is called for its side effects, not its result. Adding '&' before a parameter type makes it a reference: the function receives a direct link to the caller's variable and can read or write it. Without '&', a number, boolean or text is copied in, so a change inside the function ('n += 1') stays local. A struct or vector parameter still shares its contents with the caller: a field or element write inside the function reaches the caller too. No parameter is the target of '=': a new value gets a name of its own ('next = …'), or the parameter is declared '&' to replace the caller's value. Default values (written '= value' after the type) are substituted when the caller omits that argument.
 
 ```rust
 fn add(a:  & integer, b: integer, c: integer = 0) {
@@ -1762,7 +1772,7 @@ fn classify(n: integer) -> text {
 
 === Const and Reference Parameters
 
-Write 'const' with the TYPE, not before the name — 'fn f(s: const text)', not 'fn f(const s: text)', which does not parse. 'p: const T' freezes the VALUE so mutating its contents ('v += \[1\]', 'v\[0\] = 9', 'c.field = 1', 's += "!"') or assigning a scalar ('n = 2') is a compile error ("Cannot modify const parameter"). Re-pointing the local parameter name ('s = "other"', 'v = \[7, 8\]') only rebinds the callee's local slot without changing the frozen value or reaching the caller (a plain 'text' parameter never writes through to the caller anyway). '&' is the opposite promise: "this function will modify the caller's variable." Declaring '&' without actually writing to the parameter is also a compile error ("Parameter 'a' has & but is never modified; remove the &").
+Write 'const' with the TYPE, not before the name — 'fn f(s: const text)', not 'fn f(const s: text)', which does not parse. 'p: const T' freezes the VALUE so mutating its contents ('v += \[1\]', 'v\[0\] = 9', 'c.field = 1', 's += "!"', 'n += 1') is a compile error ("Cannot modify const parameter"). Assigning it ('s = "other"') is refused as for every parameter ("is a `const` parameter and is not assigned"). '&' is the opposite promise: "this function will modify the caller's variable." Declaring '&' without actually writing to the parameter is also a compile error ("Parameter 'a' has & but is never modified; remove the &").
 
 Put 'const' on parameters whose contents could otherwise be mutated in place (a vector, struct, or text). On an unmodified primitive such as 'integer', 'const' emits 'warning\[needless-const-parameter\]', because a plain 'integer' parameter is already an independent copy.
 
@@ -2019,8 +2029,8 @@ fn append_one_v(v: vector<integer>, x: integer) {
 ```rust
 fn replace_all_plain(v: vector<integer>) -> integer {
   old = v[0] ?? 0;
-  v = [7, 7];
-  old + (v[0] ?? 0)
+  next = [7, 7];
+  old + (next[0] ?? 0)
 }
 ```
 
@@ -2031,6 +2041,7 @@ fn replace_all(v: &vector<integer>) {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -2163,7 +2174,7 @@ A SLICE is a different thing again. 'v\[2..5\]' builds a FRESH vector holding co
   append_one_v(grown, 4);
   assert(len(grown) == 4, "…and so does an append, with no '&' needed");
   kept: vector<integer> = [1, 2, 3];
-  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1 then rebound [7, 7]");
+  assert(replace_all_plain(kept) == 8, "callee sees old[0]=1, then its own [7, 7]");
   assert(len(kept) == 3 and kept[0] == 1, "replacing the whole value stays inside the function");
   swapped: vector<integer> = [1, 2, 3];
   replace_all(swapped);
@@ -2386,6 +2397,7 @@ fn touch8(w8: vector<integer>) {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -2602,6 +2614,13 @@ Writing null removes a subtree.
   assert(apple.price == 120, "the base keeps its price: {apple.price}");
 ```
 
+What an update costs depends on whether the old value is still wanted. Stored back into its own base — 'apple = Product { stock: apple.stock - 1, ..apple }', or 'p = step(p)' where 'step' answers an update of its parameter — the old value ends at that statement, so the named fields are written into the record in place and nothing is copied. Anywhere else the update copies the whole record, its vectors and children included, because the base is kept. To change a record a function is handed, give it the record by '&' and write its fields: that never copies.
+
+```rust
+  apple = Product { stock: apple.stock - 1, ..apple };
+  assert(apple.stock == 48 && apple.price == 120, "written in place: {apple.stock} {apple.price}");
+```
+
 === Comparing structs
 
 '==' compares what two structs hold, field by field — a plain struct and a value struct alike, with no 'OpEq' to write. To ask whether two names are the SAME record, put '&' on both sides.
@@ -2719,6 +2738,7 @@ fn opposite(self: Direction) -> Direction {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -2909,6 +2929,7 @@ struct OptDb {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -3438,9 +3459,9 @@ A file handle lets you read and write files without worrying about when the OS o
 ```rust
 #cwd
 fn cleanup() {
-  delete("test.bin");
-  delete("test2.bin");
-  delete("buffer.bin");
+  _ = delete("test.bin");
+  _ = delete("test2.bin");
+  _ = delete("buffer.bin");
 }
 ```
 
@@ -3452,6 +3473,7 @@ struct Buffer {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
   cleanup();
 ```
@@ -3993,6 +4015,7 @@ fn shifted(self: testlib::Point, dx: float, dy: float) -> testlib::Point {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -4801,7 +4824,7 @@ Used by the parameter section below: what a callee does to a collection it is GI
 
 ```rust
 fn appended_by_callee(v: vector<integer>)     { v += [4]; }
-fn replaced_by_callee(v: vector<integer>)     { v = [7, 7]; }
+fn replaced_by_callee(v: vector<integer>) -> vector<integer> { next = [7, 7]; next }
 fn replaced_through_ref(v: &vector<integer>)  { v = [7, 7]; }
 ```
 
@@ -4823,6 +4846,7 @@ struct PlainTile { name: text, palette_pick: integer }
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -5064,7 +5088,7 @@ A guarded arm like `Red if cond =\> ...` does not count as handling the `Red` va
 
 A struct or collection PARAMETER is a shared view of the caller's value — nothing is copied when you call. So everything the function does to the contents is visible to the caller once it returns: writing an element, appending, removing, clearing. None of that needs `&`.
 
-`&` buys exactly one thing: replacing the WHOLE value. `v = \[7, 7\]` inside a plain parameter gives that function a different vector and leaves the caller's alone (when neither the incoming nor the replacement value is read, loft flags `warning\[never-read\]` and `warning\[dead-assignment\]`); through a `&vector\<T\>` the caller sees the new vector. So `&` means "I may replace this", not "I may add to it".
+`&` buys exactly one thing: replacing the WHOLE value. `v = \[7, 7\]` on a plain parameter is refused — the new vector takes a name of its own, and the caller keeps its vector; through a `&vector\<T\>` the caller sees the new vector. So `&` means "I may replace this", not "I may add to it".
 
 A plain BIND is the opposite, and the pair is what catches people: `d = self.data` COPIES, so `d += \[x\]` leaves `self.data` at its old length (and mutating that copy without reading it back triggers `warning\[lost-write\]`). Identical-looking lines, opposite outcomes, decided by whether the name came from a parameter or from an assignment.
 
@@ -5073,8 +5097,8 @@ A plain BIND is the opposite, and the pair is what catches people: `d = self.dat
   appended_by_callee(shared);
   assert(len(shared) == 4, "a plain parameter grew the CALLER's vector: {len(shared)}");
   kept = [1, 2, 3];
-  replaced_by_callee(kept);
-  assert(len(kept) == 3, "…while replacing the whole value stayed local: {len(kept)}");
+  made = replaced_by_callee(kept);
+  assert(len(kept) == 3 && len(made) == 2, "…while a new whole value has a name of its own: {len(kept)}");
   swapped = [1, 2, 3];
   replaced_through_ref(swapped);
   assert(swapped[0] == 7, "…and `&` is what makes a replacement reach back");
@@ -5249,6 +5273,7 @@ struct Link   { label: text, to: reference<Leaf> }
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
   u = User { id: 42, name: "Alice", email: "alice@example.com" };
   json = "{u:j}";
@@ -5853,6 +5878,7 @@ fn make_adder(base_val: integer) -> fn(integer) -> integer {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -6115,6 +6141,7 @@ fn scaled_by(factor: integer) -> iterator<integer> {
 
 ```rust
 fn forwards_with_argument() -> iterator<integer> {
+  #ends "scaled_by(4) yields exactly two values"
   for v in scaled_by(4) {
     yield v;
   }
@@ -6140,6 +6167,7 @@ fn first_positive(v: vector<integer>) -> iterator<integer> {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
 ```
 
@@ -6147,6 +6175,7 @@ fn main() {
 
 ```rust
   total = 0;
+  #ends "count_up(1, 6) yields once per i in 1..6: five values"
   for n in count_up(1, 6) {
     total += n;
   }
@@ -6157,6 +6186,7 @@ Squares via for loop with index tracking.
 
 ```rust
   idx = 0;
+  #ends "squares(4) yields once per i in 1..=4: four values"
   for s in squares(4) {
     idx += 1;
     if idx == 1 { assert(s == 1, "sq1: {s}"); }
@@ -6174,6 +6204,7 @@ Squares via for loop with index tracking.
 ```rust
   trace = Trace { steps: 0 };
   seen = 0;
+  #ends "the break once seen passes 5; counted(1000, trace) stops after 1000 values anyway"
   for _ in counted(1000, trace) {
     seen += 1;
     if seen > 5 { break; }
@@ -6205,6 +6236,7 @@ So 'while !exhausted(g)' runs one iteration too many.  Drive the generator with 
 
 ```rust
   lt_total = 0;
+  #ends "len_twice yields exactly two values"
   for n in len_twice("hello") {
     lt_total += n;
   }
@@ -6215,6 +6247,7 @@ So 'while !exhausted(g)' runs one iteration too many.  Drive the generator with 
 
 ```rust
   yf_total = 0;
+  #ends "outer_combined yields four values: 1, inner_vals' two, 2"
   for n in outer_combined() {
     yf_total += n;
   }
@@ -6225,6 +6258,7 @@ A forwarding loop — 'for v in sub(arg) { yield v; }' — means the same thing 
 
 ```rust
   fwd_total = 0;
+  #ends "forwards_with_argument passes on scaled_by(4)'s two values"
   for n in forwards_with_argument() {
     fwd_total += n;
   }
@@ -6237,6 +6271,7 @@ Stop after the first 5 values from a 1000-element generator.
 
 ```rust
   limit_total = 0;
+  #ends "the break once n passes 5; large_range(1000) stops after 1000 values anyway"
   for n in large_range(1000) {
     if n > 5 { break; }
     limit_total += n;
@@ -6262,6 +6297,7 @@ And a generator has no 'return': values leave it only through 'yield', so 'retur
 
 ```rust
   fp_seq = 0;
+  #ends "first_positive yields at most one value: it breaks after its first yield"
   for n in first_positive([-1, 5, 9]) { fp_seq = fp_seq * 10 + n; }
   assert(fp_seq == 5, "first_positive stops after its one value: {fp_seq}");
 }
@@ -6551,6 +6587,7 @@ fn total(v: vector<integer>) -> integer {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
   assert(direction_name(North) == "north", "simple enum match");
   assert(direction_name(West) == "west", "west");
@@ -6838,6 +6875,7 @@ fn shape(self: Query) -> text {
 ```
 
 ```rust
+#long "the page itself: its sections, in reading order"
 fn main() {
   name = "world";
   assert("hello {name}" == "hello world", "basic interpolation");
@@ -6967,7 +7005,7 @@ A base is a property of an integer, so asking for one anywhere else is a compile
 
 === Float precision
 
-`.N` after the colon fixes the number of decimal places.  Only `float` and `single` have decimal places, so `.N` on any other type is a compile error: `{7:.2}` says "a precision has no effect on integer".  That matters because the mistake is easy to make — a `price` you thought was a float is an integer, and `{price:.2}` would otherwise render no decimals at all.
+`.N` after the colon fixes the number of decimal places.  Only `float` and `single` have decimal places, so `.N` on a number of another type is a compile error: `{7:.2}` says "a precision has no effect on integer".  That matters because the mistake is easy to make — a `price` you thought was a float is an integer, and `{price:.2}` would otherwise render no decimals.
 
 ```rust
   assert("{3.125:.1}" == "3.1", "1 decimal place");
@@ -6983,6 +7021,23 @@ Combine width and precision: `{val:W.P}` where W is total width and P is decimal
 ```rust
   assert("{3.125:8.2}" == "    3.12", "width 8 precision 2");
   assert("{-3.125:8.2}" == "   -3.12", "negative width+precision");
+```
+
+=== Cutting a text
+
+On a text, `.N` is a maximum width: the text is cut to its first N characters, and a width before the dot pads what is left.
+
+```rust
+  assert("{"abcdef":.3}" == "abc", "cut to 3 characters");
+  assert("{"abcdef":>6.3}" == "   abc", "cut, then padded");
+```
+
+=== Text of several lines
+
+A width pads a text of several lines as a block: every line moves by the same amount and is filled out to the width, so a table keeps its shape.
+
+```rust
+  assert("{"+--+\n|ab|":>6}" == "  +--+\n  |ab|", "the block moves as a whole");
 ```
 
 === JSON format
@@ -7141,10 +7196,10 @@ struct Box { items: vector<Item> }
 
 === A scalar argument is copied
 
-The callee gets its own number.  Nothing it does can reach the caller, and the compiler flags the unread reassignment (`warning\[dead-assignment\]`), naming `n: &integer` as the cure when the caller was meant to see it.
+The callee gets its own number, and nothing it does can reach the caller. A parameter is not assigned (`n = n + 1` is refused): the new number takes a name of its own, or the parameter is declared `n: &integer` when the caller is meant to see it.
 
 ```rust
-fn bump(n: integer) { n = n + 1; }
+fn bump(n: integer) -> integer { next = n + 1; next }
 ```
 
 === A struct or collection argument is SHARED
@@ -7159,10 +7214,10 @@ fn empty_it(b: Box) { b.items.clear(); }
 
 === What `&` adds: REPLACEMENT
 
-Assigning the whole binding — `b = ...` — is the one operation that does NOT reach the caller through a plain parameter.  It rebinds the callee's own name and the caller keeps what it had.  Declaring the parameter `&` turns that assignment into a write-back, and that is all `&` does.  The compiler reports the plain spelling below: the value `b` came in with is never read (`warning\[never-read\]`), and neither is the one it is given (`warning\[dead-assignment\]`), each with `b: &Box` as the cure.
+Assigning the whole binding — `b = ...` — is the one operation a plain parameter does not take: the compiler says `b` is a parameter and is not assigned, and names the two spellings that are.  A new value takes a name of its own, and the caller keeps what it had.  Declaring the parameter `&` makes the assignment a write-back, and that is all `&` does.
 
 ```rust
-fn replace_plain(b: Box) { b = Box { items: [Item { val: 99 }] }; }
+fn replace_plain(b: Box) -> Box { next = Box { items: [Item { val: b.items[0].val + 98 }] }; next }
 fn replace_ref(b: &Box) { b = Box { items: [Item { val: 99 }] }; }
 ```
 
@@ -7199,8 +7254,7 @@ fn main() {
 
 ```rust
   n = 1;
-  bump(n);
-  assert(n == 1, "a scalar argument is copied");
+  assert(bump(n) == 2 && n == 1, "a scalar argument is copied");
 ```
 
 === A struct or collection is shared — no `&` required
@@ -7221,8 +7275,8 @@ This is the half people assume is the other way round.  `&` is NOT the permissio
 
 ```rust
   keep = Box { items: [Item { val: 1 }] };
-  replace_plain(keep);
-  assert(keep.items[0].val == 1, "a plain parameter cannot replace the whole value");
+  made = replace_plain(keep);
+  assert(keep.items[0].val == 1 && made.items[0].val == 99, "a plain parameter's new value has a name of its own");
   swap = Box { items: [Item { val: 1 }] };
   replace_ref(swap);
   assert(swap.items[0].val == 99, "a `&` parameter can");
@@ -7965,6 +8019,7 @@ fn is_prime(n: integer) -> boolean {
     return false;
   }
   d = 2;
+  #decreases n - d * d
   while d * d <= n {
     if n % d == 0 {
       return false;
@@ -7979,6 +8034,7 @@ fn is_prime(n: integer) -> boolean {
 fn nth_prime(n: integer) -> integer {
   found = 0;
   candidate = 1;
+  #ends "found reaches n: the primes never run out, so a later candidate is always prime"
   while found < n {
     candidate += 1;
     if is_prime(candidate) {
@@ -8605,25 +8661,25 @@ Where `self` stands against `other`, in the order `\<` uses.
 pub operator plus(self: integer, other: integer) -> integer
 ```
 
-`+` as the method `Addable` names: `a.plus(b)` is `a + b`.
+`+` as the method `Addable` names: reached as `a + b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator minus(self: integer, other: integer) -> integer
 ```
 
-`-` as the method `Subtractable` names: `a.minus(b)` is `a - b`.
+`-` as the method `Subtractable` names: reached as `a - b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator times(self: integer, other: integer) -> integer
 ```
 
-`\*` as the method `Numeric` names: `a.times(b)` is `a \* b`.
+`\*` as the method `Numeric` names: reached as `a \* b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator negate(self: integer) -> integer
 ```
 
-The unary `-` as the method `Numeric` names: `a.negate()` is `-a`.
+The unary `-` as the method `Numeric` names: reached as `-a`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator divided_by(self: integer, other: integer) -> integer?
@@ -8641,25 +8697,25 @@ pub operator remainder(self: integer, other: integer) -> integer?
 pub operator plus(self: single, other: single) -> single
 ```
 
-`+` as the method `Addable` names: `a.plus(b)` is `a + b`.
+`+` as the method `Addable` names: reached as `a + b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator minus(self: single, other: single) -> single
 ```
 
-`-` as the method `Subtractable` names: `a.minus(b)` is `a - b`.
+`-` as the method `Subtractable` names: reached as `a - b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator times(self: single, other: single) -> single
 ```
 
-`\*` as the method `Numeric` names: `a.times(b)` is `a \* b`.
+`\*` as the method `Numeric` names: reached as `a \* b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator negate(self: single) -> single
 ```
 
-The unary `-` as the method `Numeric` names: `a.negate()` is `-a`.
+The unary `-` as the method `Numeric` names: reached as `-a`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator divided_by(self: single, other: single) -> single?
@@ -8677,25 +8733,25 @@ pub operator remainder(self: single, other: single) -> single?
 pub operator plus(self: f64, other: f64) -> f64
 ```
 
-`+` as the method `Addable` names: `a.plus(b)` is `a + b`.
+`+` as the method `Addable` names: reached as `a + b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator minus(self: f64, other: f64) -> f64
 ```
 
-`-` as the method `Subtractable` names: `a.minus(b)` is `a - b`.
+`-` as the method `Subtractable` names: reached as `a - b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator times(self: f64, other: f64) -> f64
 ```
 
-`\*` as the method `Numeric` names: `a.times(b)` is `a \* b`.
+`\*` as the method `Numeric` names: reached as `a \* b`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator negate(self: f64) -> f64
 ```
 
-The unary `-` as the method `Numeric` names: `a.negate()` is `-a`.
+The unary `-` as the method `Numeric` names: reached as `-a`, never called by name (`\@FR-Op-Name`).
 
 ```rust
 pub operator divided_by(self: f64, other: f64) -> f64?
@@ -8898,7 +8954,7 @@ The byte footprint of an index: its B+tree's node arena, room included. Allocati
 pub fn assert(test: boolean, message: text, file: text, line: integer)
 ```
 
-Panics with message if test is false. Use to verify invariants during development. In production mode (--production), logs an error instead of aborting. The file and line are injected by the compiler; do not pass them manually. Safe to call from `par` workers: failures write to the log/stderr sink, which the host serialises across threads.
+Panics with message if test is false. Use to verify invariants during development. In production mode (--production), logs an error instead of aborting.  A shipped build (--ship) does not check it: one whose condition has no effect is gone there. The file and line are injected by the compiler; do not pass them manually. Safe to call from `par` workers: failures write to the log/stderr sink, which the host serialises across threads.
 
 ```rust
 pub fn panic(message: text, file: text, line: integer)

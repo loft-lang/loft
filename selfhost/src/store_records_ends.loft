@@ -2,8 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/ends.rs` transcribed: `end`, `end_only`, `hold`,
-// `end_record_slots`, `end_slots`, `hand_on`, `leaving`, `exit`, and `normalize`.
+// @PLN237 — where the store records end a store: `end`, `end_only`, `hold`,
+// `end_record_slots`, `end_slots`, `hand_on`, `leaving`, `exit`, and `normalize`.  Part of the
+// scope and dependency/lifetime tracker (`@I60`).
 
 use ir;
 use own;
@@ -13,6 +14,7 @@ use store_records_state::*;
 use store_records_pairs;
 use store_records_shapes;
 
+#long "inherited"
 pub fn bind_var(r: Run, st: State, v: integer, val_in: Val) {
   f = r.b.data.definitions[r.d_nr]!.variables;
   val = if v >= 0 && v < len(f.variables) && is_scalar_tp(f.variables[v]!.type_def[0] ?? ir::TyVoid) {
@@ -79,6 +81,7 @@ pub fn bind_var(r: Run, st: State, v: integer, val_in: Val) {
   }
   st.slot_src = next_ss;
   st.points = vpts_rem(st.points, v);
+  st.linked = vpts_rem(st.linked, v);
 
   single = len(val.pts) == 1;
   for sk in stores_of(val.pts) {
@@ -139,7 +142,12 @@ pub fn use_points(r: Run, st: State, h: integer) {
   for sk in stores_of(pts) {
     info = info_of(st, sk);
     if sinfo_has(info, ST_ENDED) && !sinfo_has(info, ST_LIVE) {
-      add_finding(r, "use-after-end", skey_site(sk), "`{var_name(r, h)}` is read by a call after a record its reference names was freed");
+      detail = "`{var_name(r, h)}` is read by a call after a record its reference names was freed";
+      // The heap graphs follow no stored reference: they veto no such read (`Run::points_found`).
+      if !env_on("LOFT_RECORDS_VETO_POINT_READS") {
+        r.points_found += [Finding { kind: "use-after-end", site: skey_site(sk), detail: detail, line: r.line }];
+      }
+      add_finding(r, "use-after-end", skey_site(sk), detail);
     }
   }
 }
@@ -148,6 +156,11 @@ pub fn end_var(r: Run, st: State, v: integer, how: text, report: boolean) {
   end_only(r, st, v, how, report, false, []);
 }
 
+#long "inherited"
+// End the stores `v` names (or `only` of them).  Every end is a free, which the runtime refuses
+// on a free slot (`@FR-H-FreeTwice`) and runs on whatever store took the slot since: a store a
+// join's answer may be, or one a variable names wherever it exists after another holder ended
+// it, is freed again on that path (loft#2474's elaborator shapes).
 pub fn end_only(r: Run, st: State, v: integer, how: text, report: boolean, has_only: boolean, only: vector<integer>) {
   next_s0: vector<SInfo> = [];
   for info0 in st.stores {
@@ -273,8 +286,10 @@ fn report_param_ends(r: Run, v: integer, how: text, report: boolean, has_only: b
     pts
   };
   any_param = false;
+  // The record a parameter's slot names is the caller's too (`@FR-H-RefHome`, loft#2916).
+  maybe_slot = !env_on("LOFT_RECORDS_NO_MAYBE_SLOT_END");
   for p in params {
-    if p.kind == PT_PARAM {
+    if p.kind == PT_PARAM || (maybe_slot && p.kind == PT_SLOT) {
       any_param = true;
     }
   }
@@ -316,6 +331,11 @@ pub fn guard_witness_pts(r: Run, st: State, w: integer?, arg: ir::Node?) -> Val 
   if arg != null {
     match binds::unspan_node(arg!) {
       NdCall { def_nr: g, args: gargs } => {
+        if g == r.ops.fnref_closure && !env_on("LOFT_RECORDS_NO_CLOSURE_WITNESS") {
+          // A fn-ref's closure record (a join capture's witness, loft#2925).
+          cv = first_var(gargs, 0);
+          return Val { pts: if cv != null { state_pts(st, cv!) } else { [] }, corr: [] };
+        }
         if g == r.ops.get_dbref {
           rv = first_var(gargs, 0);
           field_slot = rv != null && vpts_has(st.field_captures, rv!);
@@ -369,6 +389,11 @@ fn slot_srcs_put(m: vector<StoreSlotSrcs>, sk: integer, at: integer, src: intege
   out
 }
 
+#long "inherited"
+// The capture `OpSetDbRef(w, off, value)`: each record `w` names holds the value's stores in that
+// slot from here (a null empties it: the generator's give-up of a capture before a return,
+// `@FR-L-CapOne`).  A closure slot keeps the caller's store beside this frame's own, so the
+// record's cascade can be asked whether it ends one (loft#2504).
 pub fn hold_slot(r: Run, st: State, w: integer, off: integer?, value: Val, src: integer?) {
   uncover_all(st, value.pts);
   recs = stores_of(state_pts(st, w));
@@ -504,6 +529,7 @@ pub fn end_record_slots(r: Run, st: State, rk: integer, offs: vector<integer>, n
     }
   }
   idx = 0;
+  #ends "each store enters held once (scope_has_int guards it), and idx steps through held"
   while idx < len(held) {
     sub = held[idx]!;
     idx += 1;
@@ -567,6 +593,8 @@ fn scope_has_int(xs: vector<integer>, x: integer) -> boolean {
   false
 }
 
+// A closure record's cascade that frees a slot holding the caller's store (a capture relayed out
+// of this lambda's own `__closure`, loft#2504) frees it under the record that owns it.
 fn report_cascade_param_ends(r: Run, st: State, w: integer) {
   for rk in stores_of(state_pts(st, w)) {
     sm = slot_map_get(st.slots, rk);
@@ -595,6 +623,7 @@ struct SoleSlots {
   offs: vector<integer>,
 }
 
+#long "inherited"
 pub fn end_slots(r: Run, st: State, w: integer, how: text) {
   held: vector<integer> = [];
   if how == "its cascade" {
@@ -605,6 +634,7 @@ pub fn end_slots(r: Run, st: State, w: integer, how: text) {
     }
     recs = stores_of(state_pts(st, w));
     i = 0;
+    #ends "each record enters recs once (scope_has_int guards it), and i steps through recs"
     while i < len(recs) {
       rk = recs[i]!;
       i += 1;
@@ -729,7 +759,7 @@ pub fn hand_on_var(st: State, x: integer?, val: Val) {
   }
 }
 
-// port: ends.rs fn holds_own — whether a store `pts` names holds, in a record's slot or through
+// Whether a store `pts` names holds, in a record's slot or through
 // a record such a slot names (a fn field's record by its `field_captures`), a store of this
 // frame live here or handed to the record that captured it.
 pub fn holds_own(st: State, pts: vector<Pt>) -> boolean {
@@ -739,6 +769,7 @@ pub fn holds_own(st: State, pts: vector<Pt>) -> boolean {
     seen = iset_add(seen, k);
   }
   i = 0;
+  #ends "each store enters queue once (seen marks it), and i steps through queue"
   while i < len(queue) {
     rk = queue[i]!;
     i += 1;
@@ -769,7 +800,7 @@ pub fn holds_own(st: State, pts: vector<Pt>) -> boolean {
   false
 }
 
-// port: ends.rs fn held_in_answer — the stores a call's answer `x` names holds for its callee.
+// The stores a call's answer `x` names holds for its callee.
 pub fn held_in_answer(st: State, x: integer) -> vector<integer> {
   out: vector<integer> = [];
   for k in stores_of(state_pts(st, x)) {
@@ -786,7 +817,7 @@ pub fn held_in_answer(st: State, x: integer) -> vector<integer> {
   out
 }
 
-// port: ends.rs fn end_held — the free of `x`, whose store holds `held` for a callee: a held store
+// The free of `x`, whose store holds `held` for a callee: a held store
 // no path released before it (the answer's cascade) is lost with the record that held it.
 pub fn end_held(r: Run, st: State, x: integer, held: vector<integer>) {
   for h in held {
@@ -806,6 +837,9 @@ pub fn end_held(r: Run, st: State, x: integer, held: vector<integer>) {
   }
 }
 
+#long "inherited"
+// A value leaves this frame's hands; a closure record that leaves takes what its slots hold with
+// it (`@FR-L-CapOne`).
 pub fn hand_on(st: State, val: Val) {
   uncover_all(st, val.pts);
   single = len(val.pts) == 1;
@@ -938,9 +972,13 @@ pub fn hand_on(st: State, val: Val) {
   }
 }
 
+// A closure record handed back takes its slots to the caller: a capture this frame already
+// released is read after its end there (loft#2210's owner-slot hand-off).  A holder that outlives
+// the frame keeps the references written into it (`@FR-H-RefHome`).
 pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
   todo: vector<integer> = stores_of(value.pts);
   seen: vector<integer> = [];
+  #ends "each record is expanded once: seen marks it"
   while len(todo) > 0 {
     rec = todo[len(todo) - 1]!;
     todo = todo[0..len(todo) - 1];
@@ -960,6 +998,25 @@ pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
         }
         if slot_map_get(s.slots, sk) != null {
           todo += [sk];
+        }
+      }
+    }
+  }
+  // …and a parameter's own record a reference in another parameter names: the caller reads it
+  // as a link between the two arguments (`Run.links`, loft#2859).
+  if helper_links() {
+    for h in r.params {
+      for q in vpts_get(s.linked, h) ?? [] {
+        if q.kind == PT_PARAM && q.param != h {
+          from = -1;
+          for pp in r.params {
+            if pp == q.param && from < 0 {
+              from = pp#index;
+            }
+          }
+          if from >= 0 {
+            r.links_out = iset_add(r.links_out, from * 4096 + h#index);
+          }
         }
       }
     }
@@ -1031,6 +1088,7 @@ pub fn normalize_state(r: Run, st: State) {
   }
   queue = [for sk in named { sk }];
   qi = 0;
+  #ends "each record enters queue once (named marks it), and qi steps through queue"
   while qi < len(queue) {
     rk = queue[qi]!;
     qi += 1;
@@ -1059,4 +1117,32 @@ pub fn normalize_state(r: Run, st: State) {
     }
   }
   st.stores = kept;
+}
+
+// `Run::capture_answer` (`@FR-H-Free`, @PLN239 P4 S7): a lambda whose answer is a keyed
+// collection answers a store of its own or one of its arguments', never one its closure record
+// holds — a call through the value frees what it answers unless that is an argument's, and the
+// closure's capture would then be freed once there and again with the closure.
+// `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` stays silent.
+pub fn capture_answer(r: Run, pts: vector<Pt>) {
+  def = r.b.data.definitions[r.d_nr]!;
+  if !binds::is_keyed(def.returned[0] ?? ir::TyVoid) || env_variable("LOFT_RECORDS_NO_CAPTURE_ANSWER") != null {
+    return;
+  }
+  c = -1;
+  for p in r.params {
+    if c < 0 && var_name(r, p) == "__closure" {
+      c = p;
+    }
+  }
+  if c < 0 {
+    return;
+  }
+  for p in pts {
+    if (p.kind == PT_PARAM || p.kind == PT_SLOT) && p.param == c {
+      site = add_site(r, -1, OR_NONE, 0);
+      add_finding(r, "wrong-end", site, "the lambda answers a keyed collection its closure captured: a call through the value frees it, and the closure frees it again");
+      return;
+    }
+  }
 }

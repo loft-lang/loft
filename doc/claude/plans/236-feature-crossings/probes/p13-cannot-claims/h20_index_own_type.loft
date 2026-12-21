@@ -1,0 +1,5 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_DATA.md: `x[i]` on a program's type is refused.  HOLDS.
+struct Row { a: integer, b: integer }
+fn main() { r = Row { a: 1, b: 2 }; println("{r[0]}"); }
+// EXPECT: error: `Row` cannot be indexed

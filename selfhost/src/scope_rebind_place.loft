@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `src/rebind_place.rs` transcribed: `@FR-R-Rebind`, `x = f(x, …)` hands the callee x's OWN
+// `@FR-R-Rebind`: `x = f(x, …)` hands the callee x's OWN
 // record as its return buffer so the hidden buffer argument (`__ref_N`) becomes `x`.  Run by
 // `check` on the settled body after `literal_append`.  Admission reads the callee's settled
 // body when the callee has already been laid out, so a callee that was refused refuses the call
-// site by name.
+// site by name.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -32,7 +32,7 @@ struct Facts {
   why: text = ""
 }
 
-// port: rebind_place.rs fn rewrite — every admitted rebind of `d_nr` (its settled body `code`
+// Every admitted rebind of `d_nr` (its settled body `code`
 // and table `f`, which `check` has put in place).
 pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, refused_nrs: vector<integer>) -> Rebound {
   if env_variable("LOFT_NO_REBIND_PLACE") != null || b.data.definitions[d_nr]!.def_type != 1 {
@@ -56,7 +56,7 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, re
   Rebound { code: out, why: fx.why }
 }
 
-// port: rebind_place.rs fn has_candidate — an `x = f(…, x, …)` with `f` a loft-bodied function.
+// An `x = f(…, x, …)` with `f` a loft-bodied function.
 pub fn has_candidate(b: ir::Bundle, n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
   match u {
@@ -80,7 +80,7 @@ pub fn has_candidate(b: ir::Bundle, n: ir::Node) -> boolean {
   false
 }
 
-// port: rebind_place.rs fn number — the body in pre-order, every variable read and every loop's
+// The body in pre-order, every variable read and every loop's
 // span.
 fn number(v: ir::Node, pos: vector<integer>, fx: Facts) {
   here = pos[0]!;
@@ -101,8 +101,8 @@ fn number(v: ir::Node, pos: vector<integer>, fx: Facts) {
   }
 }
 
-// port: rebind_place.rs fn Order::read_across — is one of `views` read after the node at
-// `site`, or anywhere in a loop around it?
+// Is one of `views` read after the node at `site`, or anywhere in a loop around it?  The call is
+// where the local's store changes, so no view of it may be live across it (`@FR-B-Disturb`).
 fn read_across(fx: Facts, site: integer, views: vector<integer>) -> boolean {
   for k in 0..len(fx.reads_at) {
     p = fx.reads_at[k]!;
@@ -123,7 +123,7 @@ fn read_across(fx: Facts, site: integer, views: vector<integer>) -> boolean {
   false
 }
 
-// port: rebind_place.rs fn projected_locals — the locals one of whose bindings is a projection.
+// The locals one of whose bindings is a projection.
 fn projected_locals(b: ir::Bundle, code: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   projected_walk(b, code, out);
@@ -154,7 +154,7 @@ fn projected_walk(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: rebind_place.rs fn visit
+// `v` with every admitted rebind rewritten.
 fn visit(b: ir::Bundle, v: ir::Node, fx: Facts, pos: vector<integer>) -> ir::Node {
   here = pos[0]!;
   pos[0] = here + 1;
@@ -194,7 +194,7 @@ fn has_body(d: ir::Definition) -> boolean {
   len(d.code) > 0 && !(d.code[0]! is NdNull)
 }
 
-// port: rebind_place.rs fn admit — the caller's half; the hidden buffer's argument index, -1
+// The caller's half; the hidden buffer's argument index, -1
 // for a decline.
 fn admit(b: ir::Bundle, fx: Facts, site: integer, local: integer, callee_nr: integer, args: vector<ir::Node>) -> integer {
   buf_idx = admit_callee(b, fx, callee_nr, args);
@@ -220,13 +220,16 @@ fn admit(b: ir::Bundle, fx: Facts, site: integer, local: integer, callee_nr: int
   if td < 0 {
     return -1;
   }
-  // The oracle's evidence: a derived binding or a mint.
+  // The local must OWN the store the callee writes (`@FR-O-Owner`): the oracle's evidence is a
+  // derived binding — a borrowed value is copied at the bind (`@FR-B-Copy`) — or a mint.
   if !own_buffer && !has_evidence(b, fx.defs, local) {
     return -1;
   }
   if scope_fn::has(fx.projected, local) {
     return -1;
   }
+  // A dep on another place is a view, whatever the oracle joined for the binding
+  // (`@FR-O-Proxy`: alias or copy, never a free).
   if len(scope_fn::deps(f, local)) > 0 {
     return -1;
   }
@@ -298,7 +301,7 @@ fn has_evidence(b: ir::Bundle, defs: own::Defs, v: integer) -> boolean {
   scope_fn::has(defs.db_vars, v)
 }
 
-// port: rebind_place.rs fn admit_callee — the buffer's argument index, -1 for a decline.
+// The buffer's argument index, -1 for a decline.
 fn admit_callee(b: ir::Bundle, fx: Facts, callee_nr: integer, args: vector<ir::Node>) -> integer {
   if callee_nr == fx.d_nr || callee_nr >= len(b.data.definitions) {
     return -1;
@@ -315,7 +318,11 @@ fn admit_callee(b: ir::Bundle, fx: Facts, callee_nr: integer, args: vector<ir::N
     return -1;
   }
   buf_idx = hb!;
-  if own::attr_label(callee.attributes[buf_idx]!) != "__retbuf" || len(args) <= buf_idx {
+  lab = own::attr_label(callee.attributes[buf_idx]!);
+  // (A named local the buffer was promoted onto is admitted where its one bind copies a
+  // parameter into it — `param_copy`; `callee_safe` judges the rest.)
+  named = !lab.starts_with("__") && has_body(callee) && len(param_copy(b, callee, scope_fn::var(callee.variables, lab))) > 0;
+  if (lab != "__retbuf" && !named) || len(args) <= buf_idx {
     return -1;
   }
   buf = match scope_fn::unspan(args[buf_idx]!) { NdVar { n } => n, _ => return -1 };
@@ -325,7 +332,8 @@ fn admit_callee(b: ir::Bundle, fx: Facts, callee_nr: integer, args: vector<ir::N
   buf_idx
 }
 
-// port: rebind_place.rs fn own_buffer_viewers — the locals whose deps close over `buffer`.
+// The locals whose deps close over `buffer`, the function's own return buffer: it shares no store
+// with a sibling parameter (`@FR-R-Place`'s argument conditions), so its viewers are these.
 fn own_buffer_viewers(f: ir::Function, buffer: integer) -> vector<integer> {
   out: vector<integer> = [];
   for w in 0..scope_fn::count(f) {
@@ -346,12 +354,16 @@ struct Cx {
   get_field: integer
 }
 
-// port: rebind_place.rs fn callee_safe — every exit answers parameter `k` or a literal built into
+// Every exit answers parameter `k` or a literal built into
 // `__retbuf` that is safe when the two are one record.
 fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean {
   callee = b.data.definitions[fnr]!;
   vars = callee.variables;
   buf_var = scope_fn::var(vars, "__retbuf");
+  hb = binds::hidden_return_buffer_attr(callee);
+  if buf_var < 0 && hb != null && !own::attr_label(callee.attributes[hb!]!).starts_with("__") {
+    buf_var = scope_fn::var(vars, own::attr_label(callee.attributes[hb!]!));
+  }
   if buf_var < 0 || !scope_fn::is_argument(vars, buf_var) {
     return false;
   }
@@ -374,6 +386,10 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean 
   viewers = scope_fn::param_record_readers(vars, p_var);
   cx = Cx { b: b, vars: vars, buf_var: buf_var, p_var: p_var, viewers: viewers, vec_offs: vec_offs, get_field: scope_fn::def_nr(b, "OpGetField") };
   body = match scope_fn::unspan(code) { NdBlock { block } => block[0]!, _ => return false };
+  pc = param_copy(b, callee, buf_var);
+  if len(pc) > 0 && !param_copy_ok(vars, body, buf_var, p_var, pc[0]!, pc[1]!) {
+    return false;
+  }
   if !returns_ok(cx, code) {
     return false;
   }
@@ -386,6 +402,84 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer) -> boolean 
     return false;
   }
   objects_ok(cx, code)
+}
+
+// Where buffer `buf` is a named local whose one bind
+// copies a parameter into it (`r = p`): `[the copy's statement index, the parameter]`, after the
+// buffer's guarded mint; `[]` for none.
+fn param_copy(b: ir::Bundle, callee: ir::Definition, buf: integer) -> vector<integer> {
+  if buf < 0 {
+    return [];
+  }
+  ops: vector<ir::Node> = match scope_fn::unspan(callee.code[0]!) { NdBlock { block } => block[0]!.operators, _ => [] };
+  for i in 1..len(ops) {
+    if guarded_mint(b, ops[i - 1]!, buf) {
+      match scope_fn::unspan(ops[i]!) {
+        NdCall { def_nr, args } => {
+          if scope_args::def_name(b, def_nr) == "OpCopyRecord" && len(args) > 1 && is_var(args[1]!, buf) {
+            match scope_fn::unspan(args[0]!) {
+              NdVar { n: q } => { return [i, q]; },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+    }
+  }
+  []
+}
+
+fn is_var(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) { NdVar { n: x } => x == v, _ => false }
+}
+
+// `if <present> { null } else { OpDatabase(buf, …) }`.
+fn guarded_mint(b: ir::Bundle, n: ir::Node, buf: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdIf { t, f } => (mints(b, f, buf) && scope_fn::unspan(t) is NdNull) || (mints(b, t, buf) && scope_fn::unspan(f) is NdNull),
+    _ => false
+  }
+}
+
+fn mints(b: ir::Bundle, x: ir::Node, buf: integer) -> boolean {
+  match scope_fn::unspan(x) {
+    NdCall { def_nr, args } => scope_args::def_name(b, def_nr) == "OpDatabase" && len(args) > 0 && is_var(args[0]!, buf),
+    _ => false
+  }
+}
+
+// The copy is of the parameter receiving the local,
+// nothing before it names the buffer (its entry alias aside), and nothing after it reads the
+// parameter or a view of it.
+fn param_copy_ok(vars: ir::Function, body: ir::Block, buf: integer, p: integer, at: integer, q: integer) -> boolean {
+  if p < 0 || q != p {
+    return false;
+  }
+  for i in 0..at - 1 {
+    s = body.operators[i]!;
+    alias = match scope_fn::unspan(s) {
+      NdSet { var: w, inner } => scope_fn::is_compiler_generated(vars, w) && (match scope_fn::unspan(inner) { NdCall { args } => len(args) > 0 && is_var(args[0]!, buf), _ => false }),
+      _ => false
+    };
+    if scope_fn::names_var(s, buf) && !alias {
+      return false;
+    }
+  }
+  readers: vector<integer> = [p];
+  for w in 0..scope_fn::count(vars) {
+    if w != p && scope_fn::has(scope_fn::viewer_closure(vars, w, false), p) {
+      readers += [w];
+    }
+  }
+  for i in at + 1..len(body.operators) {
+    for w in readers {
+      if scope_fn::names_var(body.operators[i]!, w) {
+        return false;
+      }
+    }
+  }
+  true
 }
 
 // `Stores::position`: the byte offset of field `name` of type `tp`, 65535 for none.
@@ -497,8 +591,9 @@ fn is_mint(cx: Cx, v: ir::Node) -> boolean {
   }
 }
 
-// port: rebind_place.rs fn object_ok — the literal's writes are safe when the buffer IS the
-// parameter's record.
+// The literal's writes are safe when the buffer IS the parameter's record: a field whose value is
+// the parameter's same field is a copy onto itself (`@FR-H-CopySelf`), and a field built in a
+// store of its own replaces the old one, its heap released (`@FR-H-ClearRelease`).
 fn object_ok(cx: Cx, bl: ir::Block) -> boolean {
   n = len(bl.operators);
   if n == 0 {

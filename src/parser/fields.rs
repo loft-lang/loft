@@ -48,7 +48,7 @@ impl Parser {
         }
         let name = self.data.attr_name(dnr, fnr);
         // The variant of THIS enum: two enums may share a variant name, and a bare
-        // `def_nr` answers the first one declared (loft#2097).
+        // `def_nr` answers the first one declared (@PLN22 Phase 1).
         let variant = self.data.variant_of(dnr, &name);
         if variant == u32::MAX
             || self.data.def_type(variant) != DefType::EnumValue
@@ -103,7 +103,7 @@ impl Parser {
     }
 
     /// Is the member about to be read off a slice receiver a METHOD call that a vector
-    /// declares and no iterator does (loft#1728)?  Looked at, not consumed.
+    /// declares and no iterator does (`@FR-Slice-Value`)?  Looked at, not consumed.
     fn slice_receiver_method(&mut self) -> bool {
         let link = self.lexer.link();
         let name = self.lexer.has_identifier();
@@ -166,7 +166,7 @@ impl Parser {
     /// result — the field read wraps it and never copies it, so the receiver is reduced once.
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn field(&mut self, code: &mut Value, tp: Type) -> Type {
-        // @PLN102 — a field access can't be MORE non-null than its receiver: if the
+        // A field access can't be MORE non-null than its receiver: if the
         // receiver is nullable (`s: S? = null`, `w.inner` where `inner: Inner?`),
         // reading `s.field` yields the field type's null when the receiver is absent
         // (@C80), so `s.field == null` is NOT "always false" and `s.field ?? d` is NOT
@@ -179,8 +179,8 @@ impl Parser {
         // synthetic `__nullable<S>` enum an INLINE slot holds an absent `S` in
         // (`@FR-L-Null-Tag`).  A method call dispatches on the receiver's nullability
         // (`@FR-F-Recv`, below), so reading only the marker would send the tagged spelling to
-        // the dense overload — the same disagreement between two spellings of one notion that
-        // loft#1432 is about between two spellings of one call.
+        // the dense overload — the disagreement between two spellings of one notion that
+        // `@FR-F-Recv` rules out between two spellings of one call.
         // …and a flow proof over the RECEIVER EXPRESSION clears it, the way a proof over a
         // NAME does one door over.  `if !db.map[k] { … } else { db.map[k].val }` proves the
         // lookup non-null in the else arm and there is no variable to record it against; the
@@ -200,7 +200,7 @@ impl Parser {
             // own guard.  Two lists for one question, and the answer needs both.
             && !matches!(code, Value::Var(v) if self.narrowed_non_null.contains(v));
         let receiver_nullable = receiver_optional || self.reads_a_collection_element(code);
-        // loft#1728, @FR-Slice-Value — `v[a..b].len()`: a METHOD's receiver is a vector-typed
+        // @FR-Slice-Value — `v[a..b].len()`: a METHOD's receiver is a vector-typed
         // position like any other, so a vector slice there is materialised as one
         // (`iterator_as_vector`, the one home) when the method is a vector's and no iterator
         // declares it.  Both passes take this branch alike: pass 1 answers the vector type,
@@ -219,12 +219,12 @@ impl Parser {
         let pending =
             self.first_pass && matches!(tp.peel_link().peel_optional().0, Type::Unknown(_));
         if pending || matches!(tp, Type::Unknown(_) | Type::Never) {
-            // @P376 — `Type::Never` is the poison an errored struct construction
+            // `Type::Never` is the poison an errored struct construction
             // (`p = Plyer { … }` with an unknown `Plyer`) assigns to its
             // variable.  Recover exactly like an unknown field access but
             // WITHOUT a diagnostic: the real `unknown type '…'` was already
-            // reported at the construction, and re-reporting here is the
-            // cascade #376 is about.  Returning `tp` (Never) keeps the poison
+            // reported at the construction, and re-reporting here would
+            // cascade.  Returning `tp` (Never) keeps the poison
             // flowing so the enclosing format string / sweep stays silent too.
             if !self.first_pass && matches!(tp, Type::Unknown(_)) {
                 diagnostic!(self.lexer, Level::Error, "Field of unknown variable");
@@ -246,7 +246,7 @@ impl Parser {
                 let member = member.filter(|_| !self.lexer.peek_token("("));
                 self.note_unresolved_read(code, member);
             }
-            // @P281 — when the dot-access is followed by `(args)`
+            // When the dot-access is followed by `(args)`
             // (i.e., `s.method(arg1, arg2)`), the parser must
             // consume the ENTIRE call expression so the surrounding
             // statement parser doesn't trip on the unconsumed `(`
@@ -327,7 +327,7 @@ impl Parser {
             }
             return t;
         };
-        // @PLN187 — a method on a `vector<Handle>` may be a special form that records no
+        // A method on a `vector<Handle>` may be a special form that records no
         // definition; its name lets `check_postfix` find the declaration.
         if self.abstract_on() {
             self.postfix_member.clone_from(&field);
@@ -460,7 +460,7 @@ impl Parser {
                 .unwrap_or_default();
             let read_count = if built { 0 } else { reads.len() };
             // `@FR-Cap-Own` — a field of a value this function built reveals nothing of the
-            // host's (loft#1929: reading it was refused).
+            // host's.
             if !reads.is_empty() && !built {
                 let pos = *self.lexer.peek_pos();
                 let entry = self.sandbox_field_reads.entry(self.context).or_default();
@@ -506,7 +506,7 @@ impl Parser {
                 }
                 return crate::data::I64.clone();
             }
-            // loft#2658, `@FR-I-Map` / `@FR-I-Filter` / `@FR-I-Reduce` — `h.map(f)` on a keyed
+            // `@FR-I-Map` / `@FR-I-Filter` / `@FR-I-Reduce` — `h.map(f)` on a keyed
             // collection or a generator, which the stdlib's declarations (over `vector<T>`)
             // cannot carry.  The vector's `#builtin` stub takes the call: it hints the callback
             // and lowers through the special form, which reads the receiver's own type
@@ -545,7 +545,6 @@ impl Parser {
             // Printable's `to_text`), so the surrounding assignment
             // types `s` correctly.
             //
-            // Pinned by `tests/issues.rs::plan17_b_bounded_method_return_type_propagates`.
             // Likely also closes plan-17 (A) caveat (implicit
             // generic-tuple type inference) — same root cause.
             // Plan-17 phase 01 (B) — bounded-T method dispatch must run
@@ -633,8 +632,6 @@ impl Parser {
             // into first-pass inference of the enclosing variable
             // (same reason plan-17 (B) bounded-T dispatch runs on both
             // passes).
-            //
-            // Pinned by `tests/issues.rs::plan19_method_on_enum_variant_via_dot`.
             if let Type::Reference(child_d, _) = &t {
                 let parent_d = self.data.def(*child_d).parent();
                 if parent_d != u32::MAX && matches!(self.data.def_type(parent_d), DefType::Enum) {
@@ -830,7 +827,7 @@ impl Parser {
                         );
                     }
                 } else {
-                    // INC#8 / QUALITY-history.md 6c: if a free function `n_<field>` exists
+                    // If a free function `n_<field>` exists
                     // whose first parameter is compatible with the receiver
                     // type, tell the user to call it as a free function
                     // instead of as a method.  The stdlib chooses per
@@ -846,9 +843,8 @@ impl Parser {
                     // the CONTENT def — *"Unknown field vector.remove"*, about a method that
                     // plainly exists, on a receiver whose real problem is the `?`.  The
                     // refusal itself is right (`@FR-N-Coal`: no implicit unwrap), so this is
-                    // the wording, and it is loft#1453's class one spelling further out —
-                    // `for` / `map` / `filter` were fixed there, a METHOD CALL was not.  One
-                    // home answers all of them.
+                    // the wording, the one `for` / `map` / `filter` give one spelling further
+                    // in.  One home answers all of them.
                     let recv = t.clone();
                     if field == "next"
                         && let Some(step) = self.cursor_step(&recv)
@@ -915,7 +911,7 @@ impl Parser {
                     ) {
                         // reported; fall through to the recovery below
                     } else if let Some(pkgs) = self.ambiguous_providers(&field) {
-                        // `@FR-Disp-Trigger` (loft#2094): two packages of one search step (or
+                        // `@FR-Disp-Trigger`: two packages of one search step (or
                         // of the catalogue) both provide the method, and nothing chooses.
                         let uses: Vec<String> =
                             pkgs.iter().map(|p| format!("`use {p}::*;`")).collect();
@@ -1064,7 +1060,7 @@ impl Parser {
             // `find_fn`'s answer.  Asking it here is what gives `x.m()` and `m(x)` one
             // resolution: taking the slot's routine sent an absent receiver to the dense
             // overload written for a present one, and told the author their receiver was
-            // undischarged in a program declaring the overload for exactly that (loft#1432).
+            // undischarged in a program declaring the overload for exactly that.
             //
             // `find_fn` falls through to a free `n_<name>` and to the built-in operator map
             // when no method matches; those are not candidates here, because reaching this
@@ -1076,12 +1072,12 @@ impl Parser {
             } else {
                 t.clone()
             };
-            // `Disp-Hint` (@PLN162): the arguments parse under the ONE `t_` candidate the name
+            // `@FR-Disp-Hint` (@PLN162): the arguments parse under the ONE `t_` candidate the name
             // has at this receiver, else under the slot's routine; the definition the call
             // reaches is selected once the argument types exist (`parse_method_selecting`).
             // A set in which several members take this receiver offers no hint at all: the
             // slot's routine is its FIRST member, and hinting with it typed an untyped `|x|`
-            // by declaration order (loft#1926).
+            // by declaration order.
             let hint_nr = match self.data.candidates(u16::MAX, &field, &dispatch).as_slice() {
                 _ if self.data.receiver_shared_in_set(&field, &dispatch) => u32::MAX,
                 [one] if self.data.def(*one).name.starts_with("t_") => *one,
@@ -1235,7 +1231,7 @@ impl Parser {
     /// PLACE position is peeled BEFORE this runs (`@FR-N-Chain-Place`, at the top of `field`),
     /// so a widened chain never reaches a mutating method's dispatch.  Assignment targets are
     /// already covered one door over: the chokepoint peels a discharge off a target instead of
-    /// reading one (loft#1205), and `??` on a place is refused outright.
+    /// reading one, and `??` on a place is refused outright.
     fn wrap_projection_nullable(&mut self, t: &mut Type, receiver_optional: bool) {
         if receiver_optional
             && !t.is_unknown()
@@ -1338,7 +1334,7 @@ impl Parser {
     /// answered `Anon.k`'s value as if it were `Named.n`, and `a.label = "x"` wrote into
     /// a record whose tag still says `Anon` — after which `match` still reports `Anon`.
     ///
-    /// Direct access STAYS. It is what [C89](../../doc/claude/DESIGN_DECISIONS.md)
+    /// Direct access STAYS. It is what `@C89`
     /// permanently decided enum payloads are for — named fields you read straight,
     /// with matching for *dispatch*, never for *extraction* — and the common-prefix case
     /// (every variant declares it) is correct today and stays silent here. The silence
@@ -1720,7 +1716,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // element db type the vector's STORAGE was built with, not the one the DEF names.  Six integer widths share the one `integer` def, so a
             // def carries no width: `remove_vector_at` took the element's stride from it
             // and slid the tail eight bytes per element whatever the declaration said, so
-            // a `vector<u8>` read past its live data while `len` stayed right (loft#1412).
+            // a `vector<u8>` read past its live data while `len` stayed right.
             // `vector_element_type` is the one home the storage is registered through
             // (`narrow_vector_content`), so the removal and the layout cannot disagree.
             let e_tp = match vec_tp {
@@ -1788,7 +1784,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     }
 
     /// @FR-G-Hold — the release of the generator frames the element `elem` holds, run before it is removed —
-    /// or `None` where it holds none this can reach.  loft#1585: removing an element releases
+    /// or `None` where it holds none this can reach.  Removing an element releases
     /// what it owned (`@FR-Col-RemoveDense`, `Stores::remove_vector_at`), and a generator's
     /// frame is owned data, but the store walk cannot reach one — a frame lives in the
     /// coroutine table, not in a store.  So the handles are read out here: the element's own
@@ -1812,7 +1808,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                     return None;
                 }
             }
-            // A vector element (loft#1597): the slot holds the vector, read as `v[i]` reads it.
+            // A vector element: the slot holds the vector, read as `v[i]` reads it.
             Type::Vector(content, _) => {
                 let content = (**content).clone();
                 let db_vec = self
@@ -1865,7 +1861,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         true
     }
 
-    /// loft#1601, @FR-G-Hold — the walk of every record of the KEYED collection `coll` (of type
+    /// @FR-G-Hold — the walk of every record of the KEYED collection `coll` (of type
     /// `coll_tp`) that releases the generator frames the records hold, and nothing else: a
     /// keyed collection's records run no hook (`(H-Drop-Not)`).  A `hash`, `spatial` or
     /// `trie` is walked through the unsorted snapshot of its record numbers a `for` over one
@@ -1991,7 +1987,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                         return false;
                     }
                 }
-                // A keyed collection field (loft#1601): walked here, as its type's frames walk
+                // A keyed collection field: walked here, as its type's frames walk
                 // walks it — that function is made after the parse, which a removal written
                 // in the program precedes.
                 keyed if self.data.keyed_holds_generator(keyed) => {
@@ -2037,7 +2033,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // peels (`s.starts_with(..)` works on a `text?`). Inert gate-OFF: no
         // `Optional` is ever constructed, so `.base()` is a no-op. A null-check
         // discharges the value; indexing the null sentinel behaves as gate-OFF.
-        // `@FR-N-Domain` (loft#1450, and the nullable-receiver half of loft#1434) — an element
+        // `@FR-N-Domain` — an element
         // read cannot be more non-null than the collection it reads from, so the receiver's `?`
         // has to outlive the peel on the next line and reach the RESULT type.  The peel is what
         // makes `s: text?; s[i]` dispatch at all, and it discards exactly this fact.
@@ -2072,7 +2068,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // A `v[i]` read is nullable — an out-of-bounds index yields the
             // null sentinel (exactly what the OOB defensive-check warns
             // about).  Clear `expr_not_null` (mirroring the keyed-collection
-            // arms below, @P285) so `v[i] ?? default` is NOT flagged
+            // arms below) so `v[i] ?? default` is NOT flagged
             // "Redundant null coalescing" even when the vector's element
             // type — or the vector field itself — is `not null`.  Without
             // this, indexing a `not null` vector hit two contradictory
@@ -2099,7 +2095,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // its local `S?` on one pass and `__nullable<S>?` on the other and refused the
             // program as a type change.
             // `index_provably_fit` trusts the INDEX — the number the developer typed, a loop
-            // variable, a bounded computation (loft#1436) — and says nothing about whether the
+            // variable, a bounded computation — and says nothing about whether the
             // COLLECTION exists.  Reading an element of an ABSENT vector yields the element
             // type's null (@C80) whatever the index, so a nullable receiver types the read `τ?`
             // even where the index is trusted, and `@FR-N-Store` asks for the discharge.
@@ -2158,7 +2154,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // rewritten to `__nullable<S>`; resolve names against the key-bearing def.
             let el = crate::typedef::key_bearing_def(&self.data, el_nr);
             let mut key_types = Vec::new();
-            let mut key_facts = Vec::new(); // @PLN187
+            let mut key_facts = Vec::new();
             for k in &keys {
                 key_types.push(self.data.attr_type(el, self.data.attr(el, k)).clone());
                 if self.abstract_on() {
@@ -2200,7 +2196,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                     elm_type = elm_type.depending(cv);
                 }
             }
-            // @P285 — a keyed-collection lookup RESULT is nullable (an absent
+            // A keyed-collection lookup RESULT is nullable (an absent
             // key returns the null record).  `parse_key` parsed the KEY last,
             // so `expr_not_null` still reflects the key (e.g. a `not null`
             // field) — clear it so a following `lookup == null` membership
@@ -2234,7 +2230,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         } else if let Type::Sorted(el, keys, _) | Type::Index(el, keys, _) = &t {
             let el = crate::typedef::key_bearing_def(&self.data, *el);
             let mut key_types = Vec::new();
-            let mut key_facts = Vec::new(); // @PLN187
+            let mut key_facts = Vec::new();
             for (k, _) in keys {
                 key_types.push(self.data.attr_type(el, self.data.attr(el, k)).clone());
                 if self.abstract_on() {
@@ -2247,7 +2243,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             if let Some(cv) = dep {
                 elm_type = elm_type.depending(cv);
             }
-            // @P285 — see the Hash/Radix arm above; the lookup result is nullable.
+            // See the Hash/Radix arm above; the lookup result is nullable.
             self.expr_not_null = false;
             self.expr_not_null_name.clear();
             // Whether this arrival is a POINT lookup is DERIVED, never asserted.  The claim
@@ -2287,7 +2283,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 DefType::Struct | DefType::Enum | DefType::EnumValue
             )
         {
-            // C132 (@PLN182 Q10) — `[…]` belongs to the built-in collections; a program's type
+            // `@C132` (@PLN182 Q10) — `[…]` belongs to the built-in collections; a program's type
             // has no subscript.  Every index is read, so `m[r, c]` is one refusal and not a
             // syntax-error cascade at the comma.
             let name = self.data.def(*d).name().to_string();
@@ -2304,7 +2300,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
             return Type::Never;
         } else if t.is_unknown() {
-            // @P278/P281 — pass-1 Unknown receiver: consume the
+            // Pass-1 Unknown receiver: consume the
             // entire bracket content including range syntax
             // (`a..b`, `a..=b`, `a..`, `..b`, `..`) so the outer
             // caller's `]` consumption matches and no spurious
@@ -2360,7 +2356,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
 
     /// @PLN25 DN3 (index) — is a vector index provably in-bounds, so `v[i]` cannot be OOB-null?
     /// True for a non-negative constant literal (the developer typed it), a for-loop iteration
-    /// variable (`for i in <range> { v[i] }` — the loop's bound is the contract), or (@PLN102 D1)
+    /// variable (`for i in <range> { v[i] }` — the loop's bound is the contract), or
     /// an integer-arithmetic index built purely from those trusted leaves (`m[k*4+row]` — the
     /// matrix-indexing contract). Everything else (a general var, an index touching an untrusted
     /// var) can overrun → the read types `τ?`. Mirrors the pass-2 warning walk's skip patterns 2/3;
@@ -2419,7 +2415,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     /// (`if bad { return } …`) was added to the index and the divisor on 2026-09-08 and is
     /// still absent from the math family.  Before widening what THIS site accepts, check
     /// whether the other two accept it — a licence added here alone is the fourth family's
-    /// bug waiting to be filed.  `formal/types-history.md` § D-Domain-Guard.
+    /// bug waiting to be filed.
     fn index_provably_fit(&self, index: &Value, vec: &Value) -> bool {
         // A compile-time-constant index — positive OR negative (`v[-1]` is the Python-style
         // last-element idiom; `-1` lowers to a negation, so use `const_int`, not a literal match)
@@ -2440,7 +2436,6 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 if self.index_leaf_of(
                     *v,
                     crate::parser::operators::vec_key(vec, &self.data).as_ref(),
-                    false,
                 ) {
                     return true;
                 }
@@ -2452,7 +2447,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                         .any(|(iv, ik)| *iv == *v && *ik == vk)
                 })
             }
-            // @PLN102 D1 — a computed index like `m[k*4+row]` is the matrix-indexing contract: an
+            // A computed index like `m[k*4+row]` is the matrix-indexing contract: an
             // integer-arithmetic tree over constants and active loop vars. Trust it exactly as a
             // bare loop var (a real OOB still faults → null at runtime, @C80). This deliberately does
             // NOT thread the `i < len(v)` guard through arithmetic — that proof is specific to
@@ -2475,38 +2470,19 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     }
 
     /// `(N-Index)` — is `v` a by-contract leaf for an index into the vector keyed `vec`: the
-    /// counter of a `for` over that same vector (`for x in vec { vec[x#index] }`), or (inside
-    /// index arithmetic only, `arith`) a local holding its length (`length_locals`)?  Both are
-    /// keyed on the vector's identity: a counter or a length of ONE vector says nothing about
-    /// the domain of ANOTHER.
-    fn index_leaf_of(
-        &self,
-        v: u16,
-        vec: Option<&crate::parser::operators::VecKey>,
-        arith: bool,
-    ) -> bool {
+    /// counter of a `for` over that same vector (`for x in vec { vec[x#index] }`)?  Keyed on the
+    /// vector's identity: a counter of ONE vector says nothing about the domain of ANOTHER.  A
+    /// local holding a length is no such leaf (@PLN251 ruling R2): that it still equals the
+    /// length would be read from every body the calls after it reach.
+    fn index_leaf_of(&self, v: u16, vec: Option<&crate::parser::operators::VecKey>) -> bool {
         let Some(key) = vec else {
             return false;
         };
-        if crate::parser::operators::vec_key(self.vars.loop_value_of_index(v), &self.data).as_ref()
+        crate::parser::operators::vec_key(self.vars.loop_value_of_index(v), &self.data).as_ref()
             == Some(key)
-        {
-            return true;
-        }
-        let trusted = arith
-            && self.length_locals.0 == self.context
-            && self
-                .length_locals
-                .2
-                .iter()
-                .any(|(n, k)| *n == v && k == key);
-        if trusted {
-            self.length_local_read.set(true);
-        }
-        trusted
     }
 
-    /// @PLN102 D1 — is `index` an integer-arithmetic expression built purely from trusted leaves
+    /// Is `index` an integer-arithmetic expression built purely from trusted leaves
     /// (constants and active for-loop iteration variables)? The recursive half of
     /// `index_provably_fit` for computed matrix/vector indices (`k * 4 + row`, `col * stride + k`).
     /// A leaf is a constant (`const_int`) or an active loop var; a node is one of the integer
@@ -2523,7 +2499,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         match index.unspan() {
             // @FR-N-Index — a loop variable, this vector's `for` counter, or a local holding
             // its length (`n = len(v); v[n - 1]`).
-            Value::Var(v) => self.vars.is_active_loop_var(*v) || self.index_leaf_of(*v, vec, true),
+            Value::Var(v) => self.vars.is_active_loop_var(*v) || self.index_leaf_of(*v, vec),
             Value::Call(op, args) if self.is_index_arith_op(*op) => {
                 args.iter().all(|a| self.index_arith_trusted(a, vec))
             }
@@ -2531,7 +2507,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // BEING INDEXED is a trusted leaf for the same reason the arm above trusts a
             // constant: it is the developer's explicit contract, and a genuine overrun still
             // raises the recoverable OOB fault (@C80).  `v[-1]` — the same element, spelled
-            // negatively — has been trusted here since loft#1436; spelling it with `len` is not
+            // negatively — is trusted here too; spelling it with `len` is not
             // a weaker claim, and the rule's own elision names a GUARD, which `if len(v) >= 2`
             // is.  Published `web` 0.3.0 writes exactly this and stopped compiling when
             // `(N-Chain)` began carrying the `?` out of the index and into `as integer`.
@@ -2550,13 +2526,13 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         }
     }
 
-    /// @PLN102 D1 — is `op` one of the integer/long arithmetic operators an index expression can be
+    /// Is `op` one of the integer/long arithmetic operators an index expression can be
     /// composed from (`+ - * / %`)? Bitwise / shift / comparison ops are intentionally excluded:
     /// the trusted set is ordinary index arithmetic, nothing wider.
     fn is_index_arith_op(&self, op: u32) -> bool {
         matches!(
             self.data.def(op).name.as_str(),
-            // @PLN204 — the 32-bit regime's narrowing of such an expression: its value, or
+            // The 32-bit regime's narrowing of such an expression: its value, or
             // null, which faults as any out-of-range index does.
             "OpNarrow32"
                 | "OpAddInt"
@@ -2617,10 +2593,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // `field()`.
             Type::Never
         } else {
-            // @PLN125 arc C — a library type CAN be subscripted now, so a struct or enum
-            // arriving here has a cause of its own: it did not define `OpIndex`.  Saying
-            // that names the one line the author has to add, where the keyed-collection
-            // message below would send them to a construct that has nothing to do with it.
+            // A struct or enum arriving here has a cause of its own: `[…]` is the built-in
+            // collections' (`@C132`), so the message names the method the author writes instead,
+            // where the keyed-collection message below would send them to a construct that has
+            // nothing to do with it.
             //
             // A type VARIABLE gets the third message: the type may well define `OpIndex`,
             // but inside a generic only the BOUNDS may be relied on, so the fix is a bound
@@ -2745,7 +2721,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         } else {
             i32::from(self.database.size(known))
         };
-        // @PLAN58 cluster-I (boolean outer-handle stride): a vector-typed element
+        // A vector-typed element
         // is a 4-byte rec-id HANDLE.  The bounds-heuristic above yields the inner
         // scalar size — fine when ≥4, but a 1-byte `boolean` inner makes adjacent
         // handles overlap on read.  Clamp to ≥4, matching the construction-side
@@ -2754,7 +2730,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         let elm_size = if matches!(elm_type, Type::Vector(_, _)) {
             elm_size_raw.max(4)
         } else if let Some(open) = self.open_tuple_of(elm_type) {
-            // An element that is a tuple of a type variable names its open tuple (loft#1868).
+            // An element that is a tuple of a type variable names its open tuple (`@FR-G-Type`).
             Self::type_var_stride(open)
         } else if let Type::Reference(tv, _) | Type::Enum(tv, _, _) = elm_type.base()
             && ((elm_size_raw == 0 && self.data.is_type_var_placeholder(*tv))
@@ -2846,7 +2822,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // (the developer typed a literal), or a for-loop iteration variable (the loop's bound is the
         // contract). `parse_index` reads this flag to wrap the element type `Optional` when unfit.
         self.last_index_fit = self.index_provably_fit(&p, code);
-        // @PLN102 strict-index lint (gated by `LOFT_LINT_STRICT_INDEX`, advisory). The index is
+        // The strict-index lint (gated by `LOFT_LINT_STRICT_INDEX`, advisory). The index is
         // trusted in-bounds because it is a for-loop iter var — but if that loop is bounded by
         // `len(<other vector>)`, `for i in 0..len(v) { w[i] }` types `w[i]` non-null yet reads
         // @C80-null on overrun. Warn on the mismatch; the type stays non-null (a real proof would
@@ -2877,7 +2853,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             });
         }
         // @FR-N-Store — an index is a slot: `v[i]` with `i: integer?` reads null on a null
-        // index, and nothing said so (the eighth hole of @PLN153 phase 3's census).
+        // index, and nothing said so.
         if !self.first_pass
             && !self.convert_store_lenient(
                 &mut p,
@@ -2932,7 +2908,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             } else if let Type::Tuple(elems) = etp {
                 *code = self.unbox_tuple_from_dbref(code.clone(), elems);
             } else if matches!(etp.base(), Type::Iterator(..)) {
-                // A generator handle element (loft#1585): the slot holds the handle.
+                // A generator handle element: the slot holds the handle.
                 *code = self.get_val(etp, false, 0, code.clone(), u32::MAX);
             } else if matches!(etp, Type::Function(..)) {
                 // P214: vector elements of `fn(...) -> ...` type are
@@ -2979,10 +2955,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     /// lowering, which keeps the copy it has always made there.
     fn vector_element_cursor_deps(&self, v: &Value) -> Option<crate::data::Deps> {
         // A `&(…)` binding is the other borrowing source: its `__tuple<…>` record is the
-        // CALLER's (formal/tuples.md `(T-Ref)`), so the cursor over it borrows that binding.
+        // CALLER's (`@FR-T-Ref`), so the cursor over it borrows that binding.
         // Read as owning, the cursor a tuple pattern takes over the binding freed the caller's
         // record at scope exit — a use-after-free `LOFT_STRICT_STORES` names and a plain run
-        // does not (loft#1530).
+        // does not.
         if let Value::Var(x) = v.unspan()
             && matches!(self.vars.tp(*x).base(), Type::RefVar(_))
         {
@@ -3050,7 +3026,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     /// [`Parser::vector_element_cursor_deps`]' question — it decides both the deps the
     /// cursor is typed with and whether the scope-exit free applies (loft#857/#858).
     /// The OPEN tuple a type is, when it is a tuple of a type variable — `(T, U)` inside a
-    /// template, whose record has no layout until a monomorph closes it (loft#1868, `(G-Type)`
+    /// template, whose record has no layout until a monomorph closes it (`@FR-G-Type`
     /// read for the anonymous tuple template).
     pub(crate) fn open_tuple_of(&mut self, tp: &Type) -> Option<u32> {
         let Type::Tuple(elems) = tp.base() else {
@@ -3074,7 +3050,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         pass2_only: bool,
     ) -> Value {
         // A tuple of a type variable has no member offsets yet: the read is unboxed by each
-        // monomorph at the tuple it closes to (loft#1868).
+        // monomorph at the tuple it closes to (`@FR-G-Type`).
         if self.open_tuple_of(&Type::Tuple(elems.to_vec())).is_some() {
             return v_block(
                 vec![dbref],
@@ -3245,7 +3221,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         let Value::Block(b) = code.unspan() else {
             return None;
         };
-        // A tuple of a type variable defers its unbox (`TV_TUPLE_READ`, loft#1868), whose one
+        // A tuple of a type variable defers its unbox (`TV_TUPLE_READ`), whose one
         // operand is the element's address.
         if b.name == Self::TV_TUPLE_READ && b.operators.len() == 1 {
             return Some(b.operators[0].clone());
@@ -3269,7 +3245,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     /// `base` — the ONE read the projection `t.i` and the destructuring `for (a, b) in v`
     /// share.  At the synthetic struct's own field offset; for an OPEN tuple (a tuple of a
     /// type variable, which has no offsets yet) deferred to each monomorph as an open
-    /// instance's field is (`Parser::TV_FIELD`, loft#1868).
+    /// instance's field is (`Parser::TV_FIELD`).
     pub(crate) fn stored_tuple_member_read(
         &mut self,
         d_nr: u32,
@@ -3318,7 +3294,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     }
 
     /// [`Self::stored_tuple_member_place`] for an element of a tuple of a TYPE VARIABLE
-    /// (loft#1868): the read is a deferred unbox (`TV_TUPLE_READ`), and `.k` of it is the
+    /// (`@FR-G-Type`): the read is a deferred unbox (`TV_TUPLE_READ`), and `.k` of it is the
     /// element record's field `k`, deferred to each monomorph as an open instance's field is
     /// — a place a write reaches, where the unboxed copy was not.  Only for an element READ
     /// FROM A PLACE, as there.
@@ -3338,7 +3314,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         Some(self.get_field(open, idx, dbref))
     }
 
-    /// `@FR-T-Proj`, loft#1698 — `v[i].k` on a `vector<(…)>` as the member's PLACE: the member read off the
+    /// `@FR-T-Proj` — `v[i].k` on a `vector<(…)>` as the member's PLACE: the member read off the
     /// element's own `__tuple<…>` record, the shape `r[i].b` has for a struct element.
     ///
     /// `v[i]` unboxes the element into a stack tuple (a READ, `(T-Cons)`), and `.k` of that
@@ -3529,6 +3505,64 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         (Value::Call(d_nr, args), vec![bind])
     }
 
+    /// `@F97` — whether `v`, a text index or slice bound as written, counts a text's
+    /// CHARACTERS: a `len` of a text (either spelling), a sum or difference with one as a term
+    /// (`i + len(pat)`, `len(s) - 1`), or a local holding one (`char_count_locals`).  A bound
+    /// is a BYTE offset, so such a bound lands short of where it was measured on any text with
+    /// a multi-byte character, and `size` — the byte count — is right on every text.  Nothing
+    /// else is a character count here: `len` of a `character` is its byte length, and a
+    /// count reached through any other operator or call is not recognised (a miss, never a
+    /// false warning).
+    pub(crate) fn counts_text_chars(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, args) => match self.data.def(*d).name() {
+                "t_4text_len" | "OpLengthText" => true,
+                "OpAddInt" | "OpMinInt" => args.iter().any(|a| self.counts_text_chars(a)),
+                _ => false,
+            },
+            Value::Var(n) => self.char_count_locals.contains(n),
+            _ => false,
+        }
+    }
+
+    /// `@F97` — warn when a text index or slice bound counts characters
+    /// (`counts_text_chars`): `s[len(p)..]`, `s[i + len(pat)..]`, `s[0..len(p)]`,
+    /// `n = len(p); s[n]`.  `what` names the bound for the message.
+    fn warn_text_char_count_bound(&mut self, bound: &Value, what: &str) {
+        if self.first_pass
+            || !crate::keys::text_index_units_lint_enabled()
+            || !self.counts_text_chars(bound)
+        {
+            return;
+        }
+        diagnostic!(
+            self.lexer,
+            Level::Warning,
+            code = "text-slice-char-bound",
+            "{what} counts characters with `len(text)`, but text positions are byte offsets — \
+             it lands short on multi-byte text"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Mechanical,
+            title: "use `size(text)` for the byte length".to_string(),
+            condition: None,
+            edit: None,
+            concept: "len vs size",
+            concept_ref: "@F97",
+        });
+    }
+
+    /// `@F97` — `warn_text_char_count_bound` for a text index or a slice's start, `index` as
+    /// written; a `..` after it names it a start.
+    fn warn_text_index_counts_chars(&mut self, index: &Value) {
+        let what = if self.lexer.peek_token("..") {
+            "a text slice's start"
+        } else {
+            "a text index"
+        };
+        self.warn_text_char_count_bound(index, what);
+    }
+
     /// @PLN110 3a / loft#749 — warn when a text slice ENDS at `len()` of the same text.
     ///
     /// `end` is the range end as written (before `convert` wraps it) and `subject` is the
@@ -3558,6 +3592,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             _ => None,
         };
         if bound.is_none() || bound != crate::parser::operators::vec_key(subject, &self.data) {
+            self.warn_text_char_count_bound(end, "a text slice's end");
             return;
         }
         diagnostic!(
@@ -3655,6 +3690,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 index_t.source_name(&self.data)
             );
         }
+        self.warn_text_index_counts_chars(&raw_index);
         let mut other = Value::Null;
         if self.lexer.has_token("..") {
             let incl = self.lexer.has_token("=");
@@ -3913,7 +3949,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // Fifth site of one rule, and the one a behavioural sweep missed: 29 probes
             // over operation kinds and return types came back clean because nobody thinks
             // to write a spatial slice.  It was found by ENUMERATING the parser's
-            // type-requirement refusals instead — see STABILITY_REDFLAGS.md § Result 5.
+            // type-requirement refusals instead.
             let limit_deferred = self.first_pass && nt.is_unknown();
             if !self.convert(&mut n, &nt, &crate::data::I64) && !limit_deferred {
                 diagnostic!(
@@ -3928,7 +3964,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             (Value::Int(0), vec![Value::Int(0); max_axes], uncapped)
         };
         // @FR-Slice-KeyedIter — the third keyed kind, refused like the other two: a slice
-        // bound as a value answered one bogus record on both backends (loft#2035).
+        // bound as a value answered one bogus record on both backends.
         if !self.first_pass && !self.iterable_context {
             diagnostic!(
                 self.lexer,
@@ -4078,7 +4114,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             let Value::Call(d_nr, args) = root.unspan() else {
                 return None;
             };
-            if !self.data.def(*d_nr).is_loft_defined() {
+            if !self.data.loft_defined(*d_nr) {
                 return None;
             }
             // The return type's deps are the CALLEE's attribute numbers, bridged to this frame
@@ -4107,7 +4143,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         let Value::Call(d_nr, _) = code.unspan() else {
             return None;
         };
-        if !self.data.def(*d_nr).is_loft_defined() {
+        if !self.data.loft_defined(*d_nr) {
             return None;
         }
         Some(self.bind_inline_container(code, typedef))
@@ -4120,7 +4156,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         let Value::Call(d, args) = code.unspan_mut() else {
             return None;
         };
-        // ONE list of the projection ops, shared with the @P290 bracket's witness walk
+        // ONE list of the projection ops, shared with the bracket's witness walk
         // (`use_analysis::view_root_slots`), which asks the same question for the
         // opposite reason: this decides which inline container needs a NAME, that
         // decides which store the bracket MARKS.
@@ -4180,7 +4216,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             let key_at = *self.lexer.peek_pos();
             let t = self.expression(&mut p);
             let first_fact = std::mem::take(&mut self.operand_fact);
-            self.check_key_fact(0, &first_fact); // @PLN187
+            self.check_key_fact(0, &first_fact);
             self.expected = saved_expected;
             // @FR-N-Store — a lookup KEY is a slot like an index: a null key reads null.
             if !self.convert_store_lenient(&mut p, &t, key_0, "the key", Some(&key_at))
@@ -4228,7 +4264,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 let key_at = *self.lexer.peek_pos();
                 let ex_t = self.expression(&mut ex);
                 let ex_fact = std::mem::take(&mut self.operand_fact);
-                self.check_key_fact(nr, &ex_fact); // @PLN187
+                self.check_key_fact(nr, &ex_fact);
                 self.expected = saved_expected;
                 if !self.convert_store_lenient(
                     &mut ex,
@@ -4458,7 +4494,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 prelude.push(lookup);
                 v_block(prelude, elem_type, "keyed_tuple_lookup")
             };
-            // @FR-Col-Spatial / @FR-Col-Trie (loft#1457) — a short key is refused at every
+            // @FR-Col-Spatial / @FR-Col-Trie — a short key is refused at every
             // keyed kind that has no partial-key ITERATION story, which is stated as the
             // COMPLEMENT of the kinds that do rather than by naming the kinds that do not.
             // Named the other way round this read `matches!(typedef, Type::Hash(…))`, and
@@ -4484,7 +4520,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 // say how many are wanted, which of several subscripts in a line is wrong, or
                 // on what — and it made a guard with two cells VACUOUS, because two cells
                 // expecting the identical string are satisfied by one error between them
-                // (loft#1457's own first draft; `1423-…` states the rule: each cell names what
+                // (the first draft's; `1423-…` states the rule: each cell names what
                 // the author wrote, which is what keeps the cells from making each other
                 // vacuous).  `source_name` rather than `name`, per loft#1449.
                 diagnostic!(
@@ -4562,7 +4598,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // declared order and a forward walk of it is the declared order.  The reverse bit
         // therefore carries ONE fact — did the user write `rev(...)` — the same way it
         // does for `sorted`, whose `ordered_range_cursors` reads no sign at all
-        // (@FR-Col-Order-Sign, loft#1267).
+        // (@FR-Col-Order-Sign).
         if self.reverse_iterator {
             on += 64;
         }
@@ -4638,8 +4674,8 @@ impl Parser {
     }
 
     /// A sandboxed WHOLE-value read — the value rendered as text or JSON reads every field it
-    /// reaches, so each `#read`-linked member anywhere in `tp` is a read (loft#1929: `"{p}"`
-    /// printed a field `p.hidden` was refused for).
+    /// reaches, so each `#read`-linked member anywhere in `tp` is a read (`@FR-Cap-Read`:
+    /// `"{p}"` printed a field `p.hidden` was refused for).
     pub(crate) fn sandbox_read_whole(&mut self, tp: &Type, subject: &Value) {
         if !self.in_sandbox || self.first_pass || self.sandbox_built_local(subject) {
             return;
@@ -4660,7 +4696,7 @@ impl Parser {
     /// A sandboxed CONTENT comparison — `==` / `!=` read every field of both operands, so a
     /// `#read`-linked member reached through one that is not the script's own is a read: a
     /// loop of `p == P { …, hidden: c }` recovered a field `p.hidden` was refused for
-    /// (loft#2053).  A struct literal operand is built here, and its own field expressions are
+    /// (`@FR-Cap-Read`).  A struct literal operand is built here, and its own field expressions are
     /// recorded at their `.field` sites; any other operand is judged as a whole-value read.
     pub(crate) fn sandbox_read_compared(&mut self, tp: &Type, subject: &Value) {
         if matches!(subject.unspan(), Value::Block(b) if b.name == "Object") {

@@ -1,0 +1,5 @@
+uncarried	0
+port	selfhost/src/ir_loop_records.loft
+port	selfhost/src/scope_variants.loft
+registered	@FR-R-InPlace	the in-place set allow-list and its slot clause are ported with the write tiers that ask them	lib/loft_opt/src/opt_writes.loft
+registered	@FR-O-LazyBuffer	the buffer-pool test of the slot clause is ported beside the in-place set	lib/loft_opt/src/opt_writes.loft

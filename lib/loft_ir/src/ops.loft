@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 — the loft counterpart of the `src/ops.rs` helpers the operator templates call
-// (`ops::fused_int`, `ops::fused_cmp`), under the same names, for the generated `fill.loft`.
+// @PLN91 — the helpers the operator templates call (`ops::fused_int`, `ops::fused_cmp`), for
+// the generated `fill.loft`:
+// part of the opcode implementations (@I67).
 // Integer arithmetic is loft's own, which is the operators' meaning: a null operand or an
 // overflow answers null.
 
@@ -19,7 +20,9 @@ pub LE = 3;
 pub GT = 4;
 pub GE = 5;
 
-// `ops::fused_int`: the arithmetic `kind` of a fused operator applied to `v1` and `v2`.
+// `ops::fused_int`: the arithmetic `kind` of a fused operator applied to `v1` and `v2`.  An
+// overflow is uncomputable and answers null, and the run goes on (@C80; `@FR-E-Uncomp` in
+// formal/operational.md): loft's own `+`, `-` and `*` answer that.
 pub fn fused_int(kind: integer, v1: integer, v2: integer) -> integer {
   if kind == ADD {
     v1 + v2
@@ -36,7 +39,9 @@ pub fn fused_int(kind: integer, v1: integer, v2: integer) -> integer {
   }
 }
 
-// `ops::fused_cmp`: the comparison `kind` of a fused operator applied to `v1` and `v2`.
+// `ops::fused_cmp`: the comparison `kind` of a fused operator applied to `v1` and `v2`.  `GT`
+// and `GE` are `@FR-R-Fuse`'s mirror clause: a comparison whose literal stood on the left,
+// mirrored so the local reads first.
 pub fn fused_cmp(kind: integer, v1: integer, v2: integer) -> boolean {
   if kind == EQ {
     v1 == v2
@@ -71,7 +76,8 @@ pub fn cmp_float(kind: integer, a: float?, b: float?) -> boolean {
   if kind == 0 { d == 0 } else if kind == 1 { d != 0 } else if kind == 2 { d < 0 } else { d <= 0 }
 }
 
-// `ops::op_lt_text` / `op_le_text`: a null text is below every other.
+// `ops::op_lt_text` / `op_le_text`: a null text is below every other, `""` included
+// (`@FR-E-NullArg`).
 pub fn lt_text(a: text?, b: text?) -> boolean {
   if a == null || b == null { a == null && b != null } else { a! < b! }
 }
@@ -116,7 +122,8 @@ pub fn cmp_single(kind: integer, a: single?, b: single?) -> boolean {
   if kind == 0 { d == 0 } else if kind == 1 { d != 0 } else if kind == 2 { d < 0 } else { d <= 0 }
 }
 
-// `ops::op_narrow32`: a value that does not fit a 32-bit integer becomes null.
+// `ops::op_narrow32`: a value that does not fit a 32-bit integer becomes null, as a 64-bit
+// overflow does: the runtime half of `@FR-W-Op` and `@FR-W-Call`.
 pub fn narrow32(v: integer?) -> integer? {
   if v != null && v! > -2147483648 && v! <= 2147483647 { v } else { null }
 }

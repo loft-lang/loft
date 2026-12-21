@@ -2,12 +2,23 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 use super::{
-    Argument, DefType, Function, HashMap, HashSet, IntegerSpec, Level, Link, Parser, Position,
-    ToString, Type, Value, complete_definition, diagnostic_format, is_camel, is_lower, is_op,
-    is_upper, rename, v_block, v_if,
+    Argument, DefType, FieldTable, Function, HashMap, HashSet, IntegerSpec, Level, Link, Parser,
+    Position, ToString, Type, Value, complete_definition, diagnostic_format, is_camel, is_lower,
+    is_op, is_upper, rename, v_block, v_if,
 };
 use crate::data::AliasFact;
 use crate::variables::VarName;
+
+/// @PLN196 — the functions that load a store image, by key: a call of one is wrapped in the
+/// upgrade drain (`Parser::synth_upgrade_drain`).  By name in every source: `swap_world` is
+/// declared by the `engine_host` library, which `def_nr` (this source and the stdlib) does not
+/// search.
+pub(crate) const STORE_LOADS: [&str; 4] = [
+    "n_store_load",
+    "n_store_load_url",
+    "n_store_load_url_trusted",
+    "n_swap_world",
+];
 
 /// What a synthesised dispatcher (@F20) hands to the arm it calls.
 ///
@@ -25,8 +36,8 @@ pub(crate) struct ForwardedArgs {
 }
 
 impl Parser {
-    /// loft#799 — a keyed collection whose key field is the wrong TYPE for its kind
-    /// is refused at DECLARATION, naming the kind that does key on it.
+    /// A keyed collection whose key field is the wrong TYPE for its kind is refused at
+    /// DECLARATION, naming the kind that does key on it (`@FR-Col-Spatial`, `@FR-Col-Trie`).
     ///
     /// `spatial` interleaves its axes into a Morton code, which is a numeric
     /// operation; a `text` key produced a collection that compiled, counted right,
@@ -37,7 +48,7 @@ impl Parser {
     ///
     /// Pass 2 only: pass 1 has an incomplete definition table by construction, so a
     /// key whose element type is declared further down the file would read as
-    /// unknown there (loft#683's rule).
+    /// unknown there (`@FR-F-Order`).
     fn check_key_is_text(&mut self, content: u32, field: &str, want_text: bool) {
         if self.first_pass {
             return;
@@ -51,12 +62,12 @@ impl Parser {
         // @FR-L-Null — the KIND question peels, because `text?` is a text in the same four
         // bytes.  Asked bare it read as "not a text", which let a `text?` take a `spatial`
         // AXIS' place: accepted, iterating its records, and answering null for a point just
-        // inserted (loft#1429).
+        // inserted.
         let is_text = matches!(tp.base(), Type::Text(_));
         // @FR-Col-Spatial — nullability is its own answer for a spatial: it interleaves
         // integer-NOT-NULL coordinates, and an absent one has no position on the curve.  A trie
         // asks nothing here: it files an absent key in the slot ahead of its tree, first in a
-        // walk and in no prefix slice (`@FR-Col-Trie`, loft#2241), as the VALUE-keyed kinds
+        // walk and in no prefix slice (`@FR-Col-Trie`), as the VALUE-keyed kinds
         // hold one like any other value.
         if !want_text && matches!(tp, Type::Optional(_)) {
             let shown = tp.source_name(&self.data);
@@ -72,7 +83,7 @@ impl Parser {
         }
         // @FR-Col-Spatial — an axis is an integer-not-null coordinate.  A float or single axis
         // was accepted and then encoded so that a point lookup missed the collection's own
-        // records, and a float box query did not compile on `--native` (loft#1913).
+        // records, and a float box query did not compile on `--native`.
         if !want_text && !is_text && !matches!(tp.base(), Type::Integer(_)) {
             diagnostic!(
                 self.lexer,
@@ -124,7 +135,7 @@ impl Parser {
         }
     }
 
-    /// @FR-Col-Key (loft#1845) — a key field of a `hash` / `sorted` / `index` has an
+    /// @FR-Col-Key — a key field of a `hash` / `sorted` / `index` has an
     /// immutable VALUE type, refused at the declaration otherwise: "structs are mutable and
     /// keys are not" (owner).  Pass 2 only, for `check_key_is_text`'s reason.
     fn check_key_is_value(&mut self, content: u32, field: &str, kind: &str) {
@@ -197,7 +208,7 @@ impl Parser {
     /// back-compat, but every use gets a deprecation warning. That drives the
     /// warning-gate attrition (packages fail CI on the warning unless they carry
     /// `.allow_warnings`) toward the eventual hard "retired" error, which stays
-    /// blocked on the registry republish (RESUME.md § F2 task #4). Warns once
+    /// blocked on the registry republish. Warns once
     /// (pass 2 only) so a definition parsed in both passes reports a single note.
     fn has_deprecated_not_null(&mut self) -> bool {
         // loft#1003 — the annotation's own span, which the emit site did not have.  `not` and
@@ -407,7 +418,7 @@ impl Parser {
             // variant whose only definition collided with none (`hits(self: Rect, b: Circle)`
             // beside two on `Circle`) stayed a lone method outside it, so the set's
             // dispatcher named that variant's pairs uncovered and listed the rest as all
-            // that was declared (loft#1780).
+            // that was declared (`@FR-Disp-Dynamic`).
             if !(at_variant && (at_enum || self.data.dispatches_past_receiver(&name, e_nr))) {
                 continue;
             }
@@ -494,6 +505,21 @@ impl Parser {
             .first()
             .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)));
         let enum_tp = Type::Enum(e_nr, true, crate::data::Deps::none());
+        // `@FR-Const-Value` (C124) — a dispatcher's parameter is `const` exactly when every
+        // variant's implementation declares it so: the dispatcher hands what it is given to
+        // one of them, so it may take a `const` value only where each of them may.
+        let all_const = |data: &crate::data::Data, param: Option<&str>| {
+            nrs.iter().all(|&nr| {
+                let attrs = data.def(nr as u32).attributes();
+                match param {
+                    None => attrs.first().is_some_and(|a| a.value_const),
+                    Some(n) => attrs
+                        .iter()
+                        .skip(1)
+                        .any(|a| !a.hidden && a.name == n && a.value_const),
+                }
+            })
+        };
         let mut args = Vec::new();
         args.push(Argument {
             name: "self".to_string(),
@@ -503,7 +529,7 @@ impl Parser {
                 enum_tp
             },
             default: Value::Null,
-            constant: false,
+            constant: all_const(&self.data, None),
             // Synthesized receiver — no `&` / `const` token in any source file to point at.
             ref_pos: (0, 0),
             const_pos: (0, 0),
@@ -514,7 +540,7 @@ impl Parser {
                 name: a.name.clone(),
                 typedef: a.typedef.clone(),
                 default: a.value.clone(),
-                constant: false,
+                constant: all_const(&self.data, Some(&a.name)),
                 ref_pos: (0, 0),
                 const_pos: (0, 0),
                 name_made: a.name_made,
@@ -594,7 +620,7 @@ impl Parser {
         // `add_fn` answers `u32::MAX` when it refused the definition, and it has already
         // said why. Indexing the definition table with that sentinel panicked the compiler
         // — an internal-compiler-error on a program whose only sin was a name two packages
-        // share (loft#850's family). The refusal itself is now unreachable from here, but a
+        // share. The refusal itself is now unreachable from here, but a
         // sentinel is never an index: a synthesised function that was not created has
         // nothing left to fill in.
         if fn_nr == u32::MAX {
@@ -663,11 +689,11 @@ impl Parser {
         // No-variant-matched fallback, which only an ABSENT receiver reaches: discriminant 0
         // is no variant, and an uncovered variant is refused (`Disp-Exhaustive`).  An explicit
         // `return`, not a bare tail — as the tail of a value-typed block a bare Null was
-        // wrapped in `Str::new(<dispatch if>)` (E0308 under --native).  And the returned
+        // wrapped in `Str::new(<dispatch if>)` under --native.  And the returned
         // null is the TYPED one (`null_value`, what a user `return null` gets): the match
         // this dispatcher is answers null for an absent subject (@FR-M-Variant, the
         // nullable-subject paragraph), and an untyped `Value::Null` pushes nothing — the
-        // interpreter returned stale eval-stack bytes and native `return 0` (loft#1778).
+        // interpreter returned stale eval-stack bytes and native `return 0`.
         let null = if ret_ref {
             let sentinel = self.cl("OpNullRefSentinel", &[]);
             if self.data.is_slot_place_return(self.context) {
@@ -684,7 +710,9 @@ impl Parser {
     }
 
     pub(crate) fn enum_fn(&mut self) {
-        if !self.first_pass {
+        // A dispatcher takes the hidden buffers its arms' BODIES gave them, so it is built once
+        // every body of the file is read: after the body sweep, never after the header sweep.
+        if !self.first_pass || self.sweeping_headers() {
             return;
         }
         self.join_enum_lattice_sets();
@@ -721,7 +749,7 @@ impl Parser {
                 // A `self` set that dispatches PAST its receiver owns it too, but it IS a
                 // method, so the enum still carries its NAME — membership, which is what
                 // brings `x.m(…)` to `select_method_def` and so to the set's own dispatcher
-                // (@FR-F-Recv: both spellings resolve alike, loft#1780).
+                // (@FR-F-Recv: both spellings resolve alike).
                 if self
                     .data
                     .overload_set_owns_dispatch(&d.original_name(), *e_nr)
@@ -877,8 +905,37 @@ impl Parser {
 
     /// Parse the `{ Value { fields }, Value, ... }` body of an enum definition.
     /// Returns false if a fatal parse error occurred and parsing should stop.
-    #[expect(clippy::too_many_lines, reason = "inherited")]
+    ///
+    /// `@FR-F-Order` — an enum's variants are its first attributes, whatever the file declares
+    /// above it: a variant's number is its place among them, and only a variant is retyped to
+    /// the enum.  The header sweep reads a method's signature where it stands, so a method
+    /// declared above its enum was registered on it first; it is set aside while the variants
+    /// are declared and appended after them, where it lands when it is declared below.  The
+    /// same holds for a variant's own fields, and a method on a variant declared above it.
     pub(crate) fn parse_enum_values(&mut self, d_nr: u32) -> bool {
+        let mut aside = Vec::new();
+        if self.first_pass {
+            aside.push((d_nr, self.data.def(d_nr).attributes.clone()));
+            self.data.clear_attributes(d_nr);
+        }
+        let ok = self.parse_enum_variants(d_nr, &mut aside);
+        for (on, earlier) in aside {
+            for a in earlier {
+                let at = self
+                    .data
+                    .add_attribute(&mut self.lexer, on, &a.name, a.typedef.clone());
+                self.data.definitions[on as usize].attributes[at] = a;
+            }
+        }
+        ok
+    }
+
+    #[expect(clippy::too_many_lines, reason = "inherited")]
+    fn parse_enum_variants(
+        &mut self,
+        d_nr: u32,
+        aside: &mut Vec<(u32, Vec<crate::data::Attribute>)>,
+    ) -> bool {
         let mut nr: u8 = 0;
         loop {
             let Some(value_name) = self.lexer.has_identifier() else {
@@ -941,6 +998,8 @@ impl Parser {
                     self.data.definitions[existing as usize].position = *self.lexer.pos();
                     self.data.definitions[existing as usize].def_type = DefType::EnumValue;
                     self.data.note_stub_adopted(existing);
+                    aside.push((existing, self.data.def(existing).attributes.clone()));
+                    self.data.clear_attributes(existing);
                     existing
                 } else {
                     self.data
@@ -1085,7 +1144,7 @@ impl Parser {
             // A plain enum is ONE BYTE and both ends of it are reserved: `0` is the
             // undefined value the variants are numbered away from (`nr + 1` below), and
             // `255` is the null sentinel every scalar type has
-            // (formal/types.md § Per-type null, `OpConvBoolFromEnum` = `@v1 != 255 && @v1
+            // (`@FR-L-Enum`; `OpConvBoolFromEnum` = `@v1 != 255 && @v1
             // != 0`).  So the highest variant a program can READ BACK is `254`, and the
             // 254th variant is the last one.  The refusal has to come BEFORE the next
             // variant is numbered, because numbering it is what breaks: variant 255 takes
@@ -1094,7 +1153,7 @@ impl Parser {
             // a wrap to the reserved `0` without them.
             if nr == 253 {
                 // Reported at the 255th variant — the one refused — not after the comma that
-                // closes the 254th (loft#2089).
+                // closes the 254th.
                 let at = *self.lexer.peek_pos();
                 diagnostic_at!(
                     self.lexer,
@@ -1157,8 +1216,8 @@ impl Parser {
     /// only because this file imports that one, while that file imports THIS one with a bare
     /// `use` — the qualifier alone — and no glob or by-name import that would carry `name`.
     /// Adopting it would resolve the other file's bare name to this declaration, which its
-    /// own `use` says it does not import — and only when this file happens to load after it
-    /// (loft#1767).  Releases the imported binding so the declaration takes a definition of
+    /// own `use` says it does not import — and only when this file happens to load after it.
+    /// Releases the imported binding so the declaration takes a definition of
     /// its own, and answers whether it did; the stub is then reported where it was written,
     /// with the import cure.
     ///
@@ -1805,7 +1864,7 @@ impl Parser {
             let def = data.def(g);
             let name = def.name();
             (name.starts_with("n_") || name.starts_with("t_"))
-                && def.is_loft_defined()
+                && data.loft_defined(g)
                 && def.rust().is_empty()
                 && !def.position().file.contains("default/")
                 && self.type_owns_heap(def.returned())
@@ -1850,7 +1909,7 @@ impl Parser {
             let projection =
                 name.starts_with("OpGet") || name == "OpLengthVector" || name == "t_6vector_len";
             let scalar_call = (name.starts_with("n_") || name.starts_with("t_"))
-                && data.def(*op).is_loft_defined()
+                && data.loft_defined(*op)
                 && scalar_or_text(data.def(*op).returned());
             // A hidden parameter is the compiler's (a text result's buffer), not the author's.
             if scalar_call {
@@ -1983,7 +2042,7 @@ impl Parser {
         found
     }
 
-    /// loft#702 — what about this vector-constant ELEMENT type the constant store cannot
+    /// What about this vector-constant ELEMENT type the constant store cannot
     /// pre-build, or `None` when the element is flat enough to hold.
     ///
     /// Flat means scalars and text: exactly what the initialiser's literal field writes
@@ -2175,8 +2234,7 @@ impl Parser {
             // declared slot is a commitment, and a constant is one: the value is built at the
             // declared type and converted into it, and refused where a typed local refuses it.
             // Discarded, the literal's own type stood (`CV: vector<u8> = [1, 2]` was a
-            // `vector<integer>`, and a copy of it took a `300` a `vector<u8>` refuses,
-            // loft#2240).
+            // `vector<integer>`, and a copy of it took a `300` a `vector<u8>` refuses).
             let declared = if self.lexer.has_token(":") {
                 self.parse_type_full(u32::MAX, false)
             } else {
@@ -2233,7 +2291,7 @@ impl Parser {
                     val = v;
                 }
             }
-            // loft#702 — the const store pre-builds a vector ELEMENT from the literal
+            // `@FR-H-ConstRecord` — the const store pre-builds a vector ELEMENT from the literal
             // field writes its initialiser emits, so it can hold only what those writes
             // describe: scalars and text, laid out flat.  A nested record — an inner
             // vector, a keyed collection, a struct field — lives in a store of its own
@@ -2447,13 +2505,13 @@ impl Parser {
                 // into the stored IR as `Var(u16::MAX)` and the type froze as `Unknown`.
                 // Pass 2 derived the right value and threw it away.
                 //
-                // What that cost, all from one mechanism (loft#962): an integer or single
+                // What that cost, all from one mechanism (`@FR-F-Order`): an integer or single
                 // constant panicked the variable allocator at `index 65535`, a text or
                 // boolean one printed EMPTY, and one initialised from a function declared
                 // below it printed `null` — no diagnostic on any of the silent three.
                 //
-                // loft#702 fixed the vector kind alone, for the same reason in a different
-                // costume (pass-1 field offsets are placeholders).  One rule for one fact:
+                // The vector kind needs it for the same reason in a different costume (pass-1
+                // field offsets are placeholders).  One rule for one fact:
                 // pass 2 sees every declaration, so pass 2's answer wins.  The type is
                 // re-stored with it — `const N = later() * 2;` picks its operator from the
                 // callee's return type, which pass 1 does not have.
@@ -2484,6 +2542,10 @@ impl Parser {
     /// first parameter is `self` of a type declared in the same source (`@FR-Op-Home`), and
     /// its shape is the form's (`@FR-Op-Shape`).  The forms not built yet are refused here by
     /// name, with what each will back.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one check per operator form, each refusal beside the form it guards"
+    )]
     fn check_operator_definition(
         &mut self,
         fn_name: &str,
@@ -2559,17 +2621,39 @@ impl Parser {
             self.default
                 || !crate::file_access::is_stdlib_source(self.data.def(*d).position().file.as_str())
         });
+        // `@FR-Op-Home` (@C206) — a built-in `self` where the other operand is a type of this
+        // source: only this source can write the pair, and nothing is commuted.
+        if own.is_none()
+            && let Some(right) = self.data.builtin_left_operand(
+                fn_name,
+                &visible.iter().map(|a| &a.typedef).collect::<Vec<_>>(),
+            )
+        {
+            self.check_operator_shape(fn_name, symbol, visible.len(), result, right);
+            return;
+        }
         let Some(own) = own else {
             diagnostic!(
                 self.lexer,
                 Level::Error,
                 "`operator {fn_name}` defines `{symbol}` for a type of its own package, and \
-                 `{}` is not one; a built-in type already has its {}",
+                 `{}` is not one; a built-in type already has its {}{}",
                 first.typedef.source_name(&self.data),
                 if fn_name == "compare" {
                     "order"
                 } else {
                     "arithmetic"
+                },
+                // `@FR-Op-Home` (@C206) — the one built-in `self` a definition may take.
+                if visible.len() == 2 && fn_name != "negate" {
+                    if fn_name == "plus" && matches!(first.typedef.base(), Type::Text(_)) {
+                        ", and a text's `+` appends any value"
+                    } else {
+                        "; a built-in `self` takes a definition only where the other operand is \
+                         a struct or enum of this package"
+                    }
+                } else {
+                    ""
                 }
             );
             return;
@@ -2588,10 +2672,35 @@ impl Parser {
             );
             return;
         }
+        if self.refuse_plain_enum_compare(fn_name, &first.typedef, own) {
+            return;
+        }
         if matches!(fn_name, "next" | "to_text") {
             return; // shape checked above
         }
         self.check_operator_shape(fn_name, symbol, visible.len(), result, own);
+    }
+
+    /// `@FR-Op-EnumNum`, `@C204` — a plain enum is ordered by its declaration, the order its
+    /// `<`, a keyed collection and a walk already use, so a `compare` of its own would give it
+    /// a second order: refused where it is written, naming the two ways to sort otherwise.
+    /// Answers whether it refused.
+    fn refuse_plain_enum_compare(&mut self, fn_name: &str, self_tp: &Type, own: u32) -> bool {
+        if fn_name != "compare"
+            || !matches!(self_tp.base(), Type::Enum(_, false, _))
+            || !crate::keys::enum_declared_order_enabled()
+        {
+            return false;
+        }
+        let t = self.data.def(own).name().to_string();
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`{t}` is ordered by its declaration, so it takes no `operator compare`: sort by \
+             another order with `sort_by` and a key, or give that order to a struct that holds a \
+             `{t}`"
+        );
+        true
     }
 
     /// `@FR-Op-Shape` — the parameter count and result an arithmetic, unary or `compare`
@@ -2848,6 +2957,23 @@ impl Parser {
             .filter(|a| !a.label().starts_with("__"))
             .collect();
         let named = self.data.conversion_name(result.base());
+        // `@FR-Op-Conv` with `@FR-I-Narrow` (C26) — a narrowed integer (a regime file's
+        // `integer`, an `i32`, a `u8`) has no conversion of its own: the cure is the 64-bit
+        // one, which a cast into the narrowed integer converts through and then narrows.
+        if named.is_none() && matches!(result.base(), Type::Integer(_)) {
+            let r = result.source_name(&self.data);
+            let s = visible
+                .first()
+                .map_or_else(|| "S".to_string(), |a| a.typedef.source_name(&self.data));
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`operator {fn_name}` answers `{r}`, a narrowed integer, which has no conversion \
+                 of its own: declare `operator to_integer(self: {s}) -> i64`, and `x as {r}` \
+                 converts through it, then narrows (`as {r}?` gives the value or null)"
+            );
+            return;
+        }
         if named.as_deref() != Some(&fn_name["to_".len()..]) {
             let answers = named.map_or_else(
                 || "a type it names".to_string(),
@@ -2900,8 +3026,8 @@ impl Parser {
     }
 
     /// `@FR-Op-Shape` for the forms a single value reaches: `next(self) -> E?` drives `for e
-    /// in x`, and `to_text(self) -> text` or `to_text(self, spec: text) -> text` drives
-    /// `"{x}"` and `"{x:spec}"`.
+    /// in x`, and `to_text(self) -> text`, `to_text(self, spec: text) -> text` or
+    /// `to_text(self, spec: text, width: integer) -> text` drives `"{x}"` and `"{x:spec}"`.
     fn check_unary_operator_shape(
         &mut self,
         fn_name: &str,
@@ -2917,17 +3043,48 @@ impl Parser {
                 && !matches!(result.base(), Type::Void)
                 && !(matches!(result, Type::Boolean))
         } else {
+            // `@FR-F-Spec` — `(self)`, `(self, spec: text)`, or `(self, spec: text, width:
+            // integer)`, which also receives the hole's width.
             matches!(result.base(), Type::Text(_))
                 && (visible.len() == 1
-                    || (visible.len() == 2 && matches!(visible[1].typedef.base(), Type::Text(_))))
+                    || (visible.len() >= 2
+                        && visible.len() <= 3
+                        && matches!(visible[1].typedef.base(), Type::Text(_))
+                        && (visible.len() == 2
+                            || matches!(visible[2].typedef.base(), Type::Integer(_)))))
         };
+        // `@FR-F-Spec-One` — a type has ONE `operator to_text`, and its shape decides what a
+        // hole hands it.  Two shapes made the first one written win: every spec was refused
+        // where the second asked for it.  Reported at each definition after the first.
+        if ok
+            && fn_name == "to_text"
+            && let Type::Reference(d, _) | Type::Enum(d, _, _) = visible[0].typedef.base()
+        {
+            // The type's key names the first definition; a later one is stored apart.
+            let first = self.data.def_nr(&self.data.method_key(
+                *d,
+                &crate::data::Data::op_key("to_text"),
+                1,
+            ));
+            if first != u32::MAX && first != self.context && self.data.def(first).operator_form() {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{}` already has an `operator to_text`: a type has one, and its shape \
+                     decides what a hole hands it — `(self)` nothing, `(self, spec: text)` the \
+                     spec, `(self, spec: text, width: integer)` the spec and the width",
+                    self.data.def(*d).name()
+                );
+            }
+        }
         if !ok {
             let want = if fn_name == "next" {
                 "`operator next(self: T) -> E?`, answering null when the walk is done — a \
                  cursor that advances and answers whether it did is a plain `fn next`"
             } else {
-                "`operator to_text(self: T) -> text`, or `operator to_text(self: T, spec: text) \
-                 -> text` for `\"{x:spec}\"`"
+                "`operator to_text(self: T) -> text`, `operator to_text(self: T, spec: text) \
+                 -> text` for `\"{x:spec}\"`, or `operator to_text(self: T, spec: text, width: \
+                 integer) -> text` to receive the hole's width too"
             };
             diagnostic!(
                 self.lexer,
@@ -2954,7 +3111,7 @@ impl Parser {
 
     /// Does `refuse_operator_name` refuse `fn_name` — `equals`, a form not built yet, or a name
     /// that is no form at all?  Asked before the definition exists, so a refused name never
-    /// meets another definition of it (`index` is a stdlib name, loft#2089).
+    /// meets another definition of it (`index` is a stdlib name).
     fn backs_no_form(fn_name: &str) -> bool {
         fn_name == "equals"
             || Self::OPERATOR_FORMS_NOT_BUILT
@@ -3169,7 +3326,7 @@ impl Parser {
         }
     }
 
-    /// Bind one header variable to the placeholder that stands for it (`(G-Gen)`: a header
+    /// Bind one header variable to the placeholder that stands for it (`@FR-G-Gen`: a header
     /// INTRODUCES its variables).  `u32::MAX` when there is nothing to bind (a header the
     /// first pass refused).
     ///
@@ -3202,11 +3359,11 @@ impl Parser {
             self.data.type_var_bound_keys.insert(holder, bounds_key);
             return holder;
         }
-        // `(G-Gen)`: this header INTRODUCES the variable.  It may reuse the
+        // `@FR-G-Gen`: this header INTRODUCES the variable.  It may reuse the
         // placeholder the spelling already names, but only while that placeholder
         // stands for the same bound set — a second bound set is a second variable
         // and needs a placeholder of its own, because the placeholder is what keys
-        // the bound-method stubs (loft#1300, loft#1301).
+        // the bound-method stubs.
         // Where this parser has no record of the placeholder — it was minted by another parse
         // whose Data this one continues (a prepared or cached stdlib) — the placeholder's OWN
         // recorded bounds decide: reused blind, a `<T>` took a stdlib `<T: Ordered>`'s
@@ -3271,6 +3428,16 @@ impl Parser {
         Self::type_var_bounds_key(&names)
     }
 
+    /// `@FR-Op-Const` (@C205, @PLN236 P5-R3) — is `a` an operand an `operator` holds read-only?  Every
+    /// operand of a form that answers a value ([`crate::data::Data::operator_form_answers_value`])
+    /// whose write would reach the caller's value (`@FR-F-ParamHeap`: a struct that is not a
+    /// value struct, a vector, a keyed collection).  A value struct, a scalar and a text are the
+    /// operator's own values already, so a write to one changes nothing the caller holds and
+    /// stays admitted.
+    fn const_operand(&self, is_operator: bool, written: &str, a: &crate::data::Argument) -> bool {
+        is_operator && self.data.holds_operand_const(written, &a.name, &a.typedef)
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     // @F16 — functions & declarations (pub, parameters, return)
     pub(crate) fn parse_function(&mut self) -> bool {
@@ -3288,9 +3455,14 @@ impl Parser {
         let Some(fn_name) = self.parse_fn_name() else {
             return false;
         };
+        // `@PLN251` H2 — a header is part of its function's text: a parameter default calls
+        // (`t = mk(k)`).  The sweep collects what it reads up to the body (`skip_body`).
+        self.lexer.mentions = self
+            .sweeping_headers()
+            .then(std::collections::BTreeSet::new);
         // `@FR-Op-Def` — an `operator` whose name backs no form is refused in the second pass by
         // the name as written; its definition takes a private name so that it collides with
-        // nothing first (`operator index(…)` met the stdlib's `index`, loft#2089).
+        // nothing first (`operator index(…)` met the stdlib's `index`).
         let (fn_name, written_name) =
             if is_operator && !self.default && Self::backs_no_form(&fn_name) {
                 (format!("__refused_operator_{fn_name}"), Some(fn_name))
@@ -3316,9 +3488,10 @@ impl Parser {
             self.first_pass,
         );
         self.vars = Function::new(&fn_name, self.lexer.pos().file.as_str());
-        // @PLN110 3a — var numbers are per-function, so a stale `len(X)` binding from
-        // the previous body would attach to an unrelated local here.
+        // Var numbers are per-function, so a stale `len(X)` binding from the previous body
+        // would attach to an unrelated local here.
         self.len_bound_locals.clear();
+        self.char_count_locals.clear();
         // @PLN25 E2 — clear any type-var from a previous function before parsing
         // this one; set below if this function is generic.
         self.cur_type_vars.clear();
@@ -3358,6 +3531,7 @@ impl Parser {
         let wide_binding = self.default && self.data.width32() && self.body_less_ahead();
         self.machine_types = wide_binding;
         let mut arguments = Vec::new();
+        let mut implicit_const: Vec<u16> = Vec::new();
         if self.lexer.token("(") {
             // register the type variable as a struct so parse_type
             // resolves it to Reference(d, []).  The definition is never
@@ -3394,6 +3568,16 @@ impl Parser {
                 return true;
             }
             self.lexer.token(")");
+            // `@FR-Op-Const` (@C205) — an operand the operator holds read-only IS a `const`
+            // parameter: the body's writes and every hand-off of it read that one flag, so the
+            // operand may go on to another operator's operand or a `const` parameter, and a
+            // caller may hand the operator a `const` value.
+            for (a_nr, a) in arguments.iter_mut().enumerate() {
+                if !a.constant && self.const_operand(is_operator, &as_written, a) {
+                    a.constant = true;
+                    implicit_const.push(a_nr as u16);
+                }
+            }
         }
         // The entry point takes nothing, or the invocation arguments as one `vector<text>`.
         //
@@ -3469,14 +3653,18 @@ impl Parser {
                 type_var_name
             );
         }
-        self.context = if self.default && self.first_pass && is_op(&fn_name) {
+        self.context = if self.sweeping_bodies() {
+            // `@FR-F-Order` — the header sweep declared it; this walk reads its body.
+            self.swept_fn(&fn_at)
+        } else if self.default && self.first_pass && is_op(&fn_name) {
             self.data.add_op(&mut self.lexer, &fn_name, &arguments)
         } else if self.first_pass {
             let d = self.data.add_fn(&mut self.lexer, &fn_name, &arguments);
+            self.note_swept_fn(&fn_at, d);
             if is_generic && d != u32::MAX {
                 self.data.definitions[d as usize].def_type = DefType::Generic;
             }
-            // @PLN99 Arc C — a user-defined conversion `fn OpConvXFromY` / `fn OpCastXFromY`
+            // A user-defined conversion `fn OpConvXFromY` / `fn OpCastXFromY`
             // is a global stored `n_OpConv…`, so it skipped `add_op` and never entered the
             // `possible` map that `convert`/`cast` search.  Register it (by type-matched
             // prefix) so `value as T` and implicit conversions dispatch a user `S → T`,
@@ -3501,6 +3689,13 @@ impl Parser {
             return false;
         }
         self.fn_name_at.insert(self.context, name_at);
+        // @PLN244 — the deviation markers above it are this routine's.
+        self.routine_marks_at = None;
+        self.data.definitions[self.context as usize].marks =
+            std::mem::take(&mut self.routine_marks);
+        self.data.definitions[self.context as usize]
+            .loop_marks
+            .clear();
         // @FR-F-Test (C23-R10) — `#test` marks a zero-parameter function as a test.
         if std::mem::take(&mut self.test_mark) {
             if is_operator || !arguments.is_empty() {
@@ -3654,9 +3849,9 @@ impl Parser {
         if !is_operator && !self.first_pass && !self.default && is_op(&fn_name) {
             self.refuse_op_named_function(&fn_name, &arguments, fn_at, name_at);
         }
-        // `@FR-G-NoRefParam` — a generator takes no `&` parameter (loft#1680).  `(G-Call)` binds
-        // the arguments into a frame that runs LATER, and `(F-ParamRef)` makes a `&` parameter
-        // write through to the caller's place — so the generator would hold a reference into a
+        // `@FR-G-NoRefParam` — a generator takes no `&` parameter.  Its call binds the arguments
+        // into a frame that runs LATER, and a `&` parameter writes through to the caller's
+        // place — so the generator would hold a reference into a
         // frame it can outlive (`fn outer() -> iterator<integer> { v = [1]; gen(v) }`).  The
         // interpreter ran it with that dangling risk and `--native` failed with a rustc error in
         // code the author cannot read.  Nothing is lost: a struct or vector argument is already
@@ -3683,7 +3878,7 @@ impl Parser {
         // of `T` as its key, and a type variable has no fields until it is instantiated, so no
         // monomorph can resolve it.  Refused here, where it is written: the definition used to
         // compile and drop out of every call's candidates, so each call reported the function
-        // as unknown and nothing pointed at the declaration (loft#1538).
+        // as unknown and nothing pointed at the declaration.
         if is_generic && !self.first_pass && !self.cur_type_vars.is_empty() {
             let tvs: Vec<u32> = self.cur_type_vars.iter().map(|(_, h)| *h).collect();
             let keyed_over_tv = |t: &Type| {
@@ -3714,7 +3909,7 @@ impl Parser {
                 );
             }
         }
-        // loft#1539 — a method whose receiver IS the type variable (`fn show<T>(self: T)`) is
+        // @FR-G-Gen — a method whose receiver IS the type variable (`fn show<T>(self: T)`) is
         // stored under the placeholder's key, `t_1T_show`, and a method call looks its method
         // up on the RECEIVER's type, so no call can ever reach it: each call reported an
         // unknown field of whatever it was called on.  Refused where it is written.  A
@@ -3861,12 +4056,18 @@ impl Parser {
         if !self.first_pass {
             self.vars.strip_carried_deps();
         }
-        if self.first_pass {
+        if self.declares() {
             self.data.set_returned(self.context, result);
             self.data.definitions[self.context as usize].returned_not_null = returned_not_null;
             self.data.definitions[self.context as usize].returned_fact = returned_fact;
             self.data.definitions[self.context as usize].returned_const = returned_const;
             self.data.definitions[self.context as usize].returned_ref = returned_ref;
+            // @PLN236 value-or-place census: `-> const &T` / `-> &const T`.
+            if returned_ref && returned_const && crate::vp_census::on() {
+                let at = *self.data.def(self.context).position();
+                let tp = self.data.def(self.context).returned.source_name(&self.data);
+                self.vp_report_named("return:const-amp", "", &at, &tp);
+            }
             if let Some((stub, args)) = self.pending_forward_return.take() {
                 self.forward_generic_returns
                     .push((self.context, stub, args));
@@ -3927,6 +4128,9 @@ impl Parser {
                     if a.constant {
                         self.vars.set_value_const(a_nr as u16);
                     }
+                    if implicit_const.contains(&(a_nr as u16)) {
+                        self.const_operands.insert((self.context, a_nr as u16));
+                    }
                 }
             }
             // @PLN187 — a parameter declared with an alias abstract here holds that alias.
@@ -3972,11 +4176,19 @@ impl Parser {
                     .returned()
                     .ret_promo_base()
                     .clone();
-                let a =
-                    self.data
-                        .add_attribute(&mut self.lexer, self.context, "__retbuf", ret.clone());
-                self.data.definitions[self.context as usize].attributes[a].hidden = true;
-                self.data.definitions[self.context as usize].attributes[a].name_made = true;
+                // The body sweep reads a body into the signature the header sweep declared,
+                // which holds the buffer already; only its variable is this walk's.
+                if !self.sweeping_bodies() || self.data.attr(self.context, "__retbuf") == usize::MAX
+                {
+                    let a = self.data.add_attribute(
+                        &mut self.lexer,
+                        self.context,
+                        "__retbuf",
+                        ret.clone(),
+                    );
+                    self.data.definitions[self.context as usize].attributes[a].hidden = true;
+                    self.data.definitions[self.context as usize].attributes[a].name_made = true;
+                }
                 let v = self.create_var(VarName::made("__retbuf"), &ret);
                 if v != u16::MAX {
                     self.vars.become_argument(v);
@@ -3984,76 +4196,8 @@ impl Parser {
                     self.vars.mark_used(v);
                 }
             }
-            // `@FR-F-ParamTuple` — a by-value tuple parameter with a heap member is the callee's
-            // own value: it takes an owned shadow (`__tp_<name>`) from the start of PASS 1, so
-            // both passes parse the body against the same local and agree on the signature
-            // its returns imply.  Seeded at entry: a copy, or the parameter itself where the
-            // finished body only reads (`passes::MemberWalk::only_read`).
-            // `LOFT_NO_TUPLE_PARAM_COPY=1` leaves the parameter the caller's tuple.
-            // `@FR-F-ParamValue` (@C198) — a plain value-struct parameter, `self` included, takes
-            // the same shadow, seeded with a copy (`value_param_seed`): a local from the start, so
-            // a closure that captures it, a whole write and its release are a local's.
-            if self.first_pass
-                && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
-            {
-                for v in 0..self.vars.count() {
-                    if self.vars.is_argument(v)
-                        && !self.vars.label(v).starts_with("__")
-                        && !matches!(self.vars.tp(v), Type::RefVar(_))
-                        && (Self::tuple_carries_heap(self.vars.tp(v))
-                            || self.is_value_param(self.vars.tp(v)))
-                    {
-                        let name = self.vars.name(v).to_string();
-                        let tp = self.vars.tp(v).clone();
-                        let shadow = self.vars.add_variable(
-                            VarName::made(&format!("__tp_{name}")),
-                            &tp,
-                            &mut self.lexer,
-                        );
-                        self.vars.set_promoted_from(shadow, v);
-                        if self.vars.is_value_const(v) {
-                            self.vars.set_value_const(shadow);
-                        }
-                        if self.vars.is_const_binding(v) {
-                            self.vars.set_const_binding(shadow);
-                        }
-                        self.vars.remap_name(
-                            crate::variables::VarName::new(&name, self.vars.name_kind(v)),
-                            shadow,
-                        );
-                        self.vars.defined(shadow);
-                    }
-                }
-            }
-            // re-apply name remaps for promoted text arguments in second pass.
+            self.shadow_by_value_params();
             if !self.first_pass {
-                self.tuple_param_seeds.clear();
-                for (shadow, original) in self.vars.promoted_text_args() {
-                    let orig_name = self.vars.name(original).to_string();
-                    self.vars.remap_name(
-                        crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
-                        shadow,
-                    );
-                    // `@FR-F-ParamTuple` — a tuple shadow with a heap member is seeded with the
-                    // whole-tuple bind's copy, and takes that copy's type BEFORE the body is
-                    // read, as a user's `u = t` would: the members then name the frame-local
-                    // backings that own them, and nothing frees them twice.
-                    if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
-                        && Self::tuple_carries_heap(self.vars.tp(original))
-                    {
-                        let (seed, owned) = self.tuple_whole_bind_copy(original, &elems);
-                        self.vars.set_type(shadow, owned);
-                        self.tuple_param_seeds.push((shadow, seed));
-                    }
-                    // The shadow is seeded from the parameter at function entry (the
-                    // preamble in `expressions.rs`), so it holds a value from the first
-                    // statement on.  Without this a read BEFORE the promoting write — the
-                    // condition of the `if` whose arm writes the parameter — found the
-                    // shadow undefined and reported `Unknown variable '__tp_<name>'`.
-                    self.vars.defined(shadow);
-                    // Mark original as used so test_used doesn't warn.
-                    self.vars.mark_used(original);
-                }
                 // Plan-22 phase 02d-iii.e — ACTIVATE the type
                 // flip.  After this point, every mutated-scalar-
                 // capture local in this function carries
@@ -4082,15 +4226,22 @@ impl Parser {
                 // closure record leaves inside it and takes its adopted captures along
                 // (`@FR-L-CapOwn`; the claim moves them, the struct's teardown releases them,
                 // a copy of the struct copies them — `Stores::claim_child_rec`,
-                // `remove_claims`, `copy_claims`).  This was #318's sink R1, which refused it
-                // before that ownership existed (loft#1867).
+                // `remove_claims`, `copy_claims`).
             }
             self.vars.mark_declared_parameters(&self.data, self.context);
-            if !self.first_pass {
-                self.vars.seed_incoming_writes(&self.data, self.context);
+            // `@FR-F-Order` — the header sweep declares; the body is read once every header is.
+            if self.sweeping_headers() {
+                self.data.bodied_ahead.insert(self.context);
+                self.skip_body();
+                return self.end_swept_header();
             }
             let errors_before_body = self.lexer.diagnostics().error_count();
             self.parse_code();
+            // A routine's length, from its `fn` line to the line of the `}` that ends its body.
+            if !self.first_pass && !self.default {
+                let lines = self.lexer.prev_end_line().saturating_sub(fn_at.line) + 1;
+                self.check_routine_length(lines, fn_at.line);
+            }
             self.refuse_too_many_variables();
             // A nesting refusal in this body: what the frames above it reported while unwinding
             // over tokens they were not written for is dropped, leaving the one refusal.
@@ -4109,10 +4260,7 @@ impl Parser {
                 // facts that are only final now (whether the binding ended up with a
                 // hidden out-parameter of its own).  Runs first: the rejection below
                 // consumes this parent's lambda list.
-                self.finalize_capture_storage(self.context);
-                self.add_capture_owner_slots(self.context);
-                self.box_nested_capture_attrs(self.context);
-                self.reject_shared_mutable_scalar_captures(self.context);
+                self.closure_parent_end(self.context);
             }
             // reset transient closure state after each function body.
             // Without this, a lambda inside make_adder leaks last_closure_work_var
@@ -4124,8 +4272,7 @@ impl Parser {
                 self.check_ref_mutations(&arguments, body_had_errors || operator_refused);
                 self.warn_empty_body_return(self.context, body_had_errors);
                 self.warn_api_per_call_work();
-                // Plan-06 PRIORITY.md spine step 5 — analyse each
-                // `let r = parallel_for(...)` site for materialising
+                // Analyse each `let r = parallel_for(...)` site for materialising
                 // uses of r and emit a deprecation warning pointing
                 // users at the streaming form (fused for-par) or
                 // explicit `par_to_vec(...)` (planned phase 11).
@@ -4394,7 +4541,7 @@ impl Parser {
                     // Explicit override — for the rare case where the native
                     // symbol differs from the loft fn name (e.g. a
                     // `foo_native` loft wrapper backing the `n_foo` symbol).
-                    // @PLAN12 — if the explicit string EQUALS the canonical
+                    // If the explicit string EQUALS the canonical
                     // default (the fn's own stored name, `n_<fn>` for a free
                     // fn), it's redundant: a bare `#native` derives the same
                     // symbol.  Reject it so the redundant form can't drift
@@ -4414,7 +4561,7 @@ impl Parser {
                     }
                     self.data.definitions[self.context as usize].native = sym;
                 } else {
-                    // @PLAN12 — bare `#native` defaults the symbol to the
+                    // A bare `#native` defaults the symbol to the
                     // function's own name.  A free `fn foo(...)` is stored as
                     // `n_foo` (see `Data::add_fn`), which IS the conventional
                     // native symbol, so the binding needs no separate string.
@@ -4566,12 +4713,10 @@ impl Parser {
                     );
                 }
             } else if id.as_deref() == Some("pure") {
-                // Plan-06 phase 5a (DESIGN.md D8.1): `#pure`
-                // declares "no observable side effects, no
+                // `#pure` declares "no observable side effects, no
                 // parent-store writes".  Always par-safe.
                 self.data.definitions[self.context as usize].purity = crate::data::Purity::Pure;
             } else if id.as_deref() == Some("impure") {
-                // Plan-06 phase 5a (DESIGN.md D8.1):
                 // `#impure(category)` classifies the side effect.
                 // Five categories: host_io, prng, io, parent_write,
                 // par_call.
@@ -4640,7 +4785,7 @@ impl Parser {
     /// **It must take exactly the receiver.** A drop is called by the compiler, so there is
     /// nowhere for a second argument to come from.
     /// The two hooks the compiler calls on its own — `OpDrop` at a structure's death and
-    /// `OpCopy` on the new structure a copy makes (`formal/heap.md` `(H-Copy-Lease)`) — take
+    /// `OpCopy` on the new structure a copy makes (`@FR-H-Copy-Lease`, formal/heap.md) — take
     /// `self` alone and answer nothing, because no caller is there to pass or read anything.
     fn check_drop_signature(&mut self) {
         if self.context == u32::MAX || self.first_pass {
@@ -4681,6 +4826,59 @@ impl Parser {
                 "`{hook}` takes only `self` — the compiler calls it, so a second argument \
                  has nowhere to come from"
             );
+        }
+        self.refuse_value_struct_drop_without_copy(at);
+    }
+
+    /// `@FR-H-Drop-Value` (@C207) — a value struct that declares `operator drop` declares
+    /// `operator copy` too.  A value struct is copied where a struct is viewed (a parameter,
+    /// `self`, an operator's operands, a field or element read out), and a drop without a copy
+    /// forbids every copy (`@FR-H-Copy-Refuse`), so the type would be refused at nearly every
+    /// use.  Asked on pass 2, where a copy declared further down already exists.
+    fn refuse_value_struct_drop_without_copy(&mut self, at: crate::lexer::Position) {
+        let def = self.data.def(self.context);
+        if !def.name().ends_with(crate::data::Data::DROP_SUFFIX) {
+            return;
+        }
+        let Some(first) = def.attributes().first() else {
+            return;
+        };
+        let td = self.data.type_def_nr(first.typedef.base());
+        if td == u32::MAX || !self.data.is_value_struct(td) {
+            return;
+        }
+        let ty = self.data.def(td).name().to_string();
+        let copy = crate::data::Data::mangle_method(&ty, crate::data::Data::COPY_KEY);
+        if self.data.type_hook(td, &copy) != u32::MAX {
+            return;
+        }
+        diagnostic_at!(
+            self.lexer,
+            &at,
+            Level::Error,
+            code = "value-struct-drop-without-copy",
+            "`{ty}` is a value struct, copied at every call and every read out of a record, so \
+             its `operator drop` needs an `operator copy` beside it: declare \
+             `operator copy(self: {ty})`, or make `{ty}` a `struct`, which is read where it lives"
+        );
+        for (title, condition) in [
+            (
+                format!("declare `operator copy(self: {ty})` beside the drop"),
+                "each copy may hold the resource on a lease of its own",
+            ),
+            (
+                format!("declare `{ty}` a `struct`"),
+                "a parameter may share the caller's value, and a read out of a record is a view",
+            ),
+        ] {
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title,
+                condition: Some(condition.to_string()),
+                edit: None,
+                concept: "drop hooks",
+                concept_ref: "@F115",
+            });
         }
     }
 
@@ -4795,7 +4993,7 @@ impl Parser {
                     // the vector-type-resolution chokepoint (`sub_type` `vector` arm),
                     // so no per-site hook here.
                     if reference {
-                        // loft#1006 — a `&(…)` reference tuple reaches its elements through the
+                        // `@FR-T-Ref-Rep` — a `&(…)` reference tuple reaches its elements through the
                         // tuple's stored DbRef with the `(ref, offset)` ops a struct field uses,
                         // and only the SCALAR kinds are laid out for that. `ref_var_type` is the
                         // one place that decides, shared with the annotated-local and `b = &a`
@@ -4822,7 +5020,12 @@ impl Parser {
             let injected: Vec<(String, u16, u16)> = if self.lexer.peek_token("=") {
                 let mut mapping = Vec::new();
                 for (i, a) in arguments.iter().enumerate() {
-                    if a.typedef.is_unknown() {
+                    // A parameter whose type is a stub (`t: b::U`, read in a `use` cycle before
+                    // `U` is declared) holds its slot all the same: a temporary of the default
+                    // numbered into a free slot below the parameter count reads as that
+                    // parameter (`default_fn_params`), so `= []` took `t` in the build that read
+                    // the signature first and nothing in the other (`@FR-F-Order`).
+                    if matches!(a.typedef, Type::Unknown(0)) {
                         continue;
                     }
                     if self.vars.var(a.var_name()) != u16::MAX {
@@ -4843,22 +5046,23 @@ impl Parser {
             };
             let val = if self.lexer.has_token("=") {
                 let dpos = *self.lexer.pos();
-                // loft#699 — where the default's value is BUILT decides whether it can be
+                // `@FR-F-Default` — where the default's value is BUILT decides whether it can be
                 // replayed at a call site.  Mark the source position first: one that turns
                 // out to need a temporary is re-parsed from here into a function of its own.
                 let value_start = self.lexer.link();
                 let unresolved_before = self.unresolved_names;
                 let unresolved_types_before = self.unresolved_types;
+                let unplaced_fields_before = self.unplaced_fields;
                 // Parsed as a VALUE (`Null`), not into the slot `Var(arguments.len())`: no variable
                 // occupies that number while the default is parsed, so a literal building
                 // "into" it met its own element temporary minted at the same number, and a
                 // seeded `vector<S>` default failed with "Variable '_elm_1' cannot change type".
                 // The slot stays the marker for a default whose parse BUILT nothing — a pass-1
-                // call to a function declared below (loft#1170) — which is not the `null` literal
+                // call to a function declared below (`@FR-F-Order`) — which is not the `null` literal
                 // that means "no default".
                 let null_literal = self.lexer.peek_token("null");
                 let mut t = Value::Null;
-                // loft#1067 — the parameter's declared type is the expected type for its
+                // `@FR-F-Default` — the parameter's declared type is the expected type for its
                 // DEFAULT, exactly as it is for an argument a caller passes: a default is
                 // checked against it a few lines below, and `fn takes(f: fn(integer) ->
                 // integer = |x| { x * 2 })` has no other way to say what `x` is.
@@ -4866,13 +5070,23 @@ impl Parser {
                 if let Some(h) = self.argument_hint(typedef.base().clone()) {
                     self.expected = h;
                 }
+                let outer_reads = self.default_reads.replace(Vec::new());
                 let dtype = self.expression(&mut t);
+                let reads =
+                    std::mem::replace(&mut self.default_reads, outer_reads).unwrap_or_default();
+                // The earlier parameters the default named, by their index.
+                let named_params: Vec<u16> = injected
+                    .iter()
+                    .filter(|(_, slot, _)| reads.contains(slot))
+                    .map(|(_, _, arg_idx)| *arg_idx)
+                    .collect();
                 self.expected = saved_expected;
-                if matches!(t, Value::Null) && !null_literal {
+                let built_nothing = matches!(t, Value::Null) && !null_literal;
+                if built_nothing {
                     t = Value::Var(arguments.len() as u16);
                 }
-                // @PLN102 arc-E (E2 Tier-0): type-check + coerce the default
-                // expression against the parameter type, exactly as a call-site
+                // Type-check + coerce the default expression against the
+                // parameter type, exactly as a call-site
                 // argument is (`convert` then `validate_convert`, mod.rs:5907).
                 // An unchecked default (`text = 42`) otherwise reaches runtime and
                 // the interpreter uses the wrong-typed value as a pointer → SIGSEGV;
@@ -4914,15 +5128,15 @@ impl Parser {
                 for (_name, slot, arg_idx) in &injected {
                     t = Self::remap_var_nr(t, *slot, *arg_idx);
                 }
-                // loft#699 — a parameter default is stored on the SIGNATURE and replayed
+                // `@FR-F-Default` — a parameter default is stored on the SIGNATURE and replayed
                 // in the CALLER's frame, so the only names that survive are the earlier
                 // parameters `substitute_param_refs` transplants.  A default needing a
                 // temporary numbered one in THIS function's table, and that index then
                 // resolved against the caller's locals: `= [1, 2]` tripped the
                 // database-reference assert, `= "a" + "b"` returned the wrong text on the
                 // interpreter and would not compile natively, `= []` on a `hash` read
-                // garbage.  Give it a function of its own, exactly as loft#698 does for a
-                // field default, and store the call — the earlier parameters it references
+                // garbage.  Give it a function of its own, exactly as a field default gets
+                // one, and store the call — the earlier parameters it references
                 // become that function's own arguments, so nothing crosses tables.
                 //
                 // A by-reference param keeps its default RAW (see the `convert` exemption
@@ -4937,21 +5151,31 @@ impl Parser {
                 // replays — the pass-2 re-parse is discarded — so a forward-referenced
                 // constant froze the collapsed pass-1 reading: `b: integer = a + LATER`
                 // stored just `a` and answered 5 where 15 was written, silently
-                // (loft#1086).  Lowering it puts the value in a function BODY, and a body
+                // (`@FR-F-Order`).  Lowering it puts the value in a function BODY, and a body
                 // is re-parsed in pass 2, where the name resolves.
                 let dflt_fn = self.default_fn_name(fn_name, arguments, &attr_name);
-                let named_a_forward_reference =
-                    self.first_pass && self.unresolved_names != unresolved_before;
+                // A default that built nothing on pass 1 is a call to a function declared below
+                // as well, though no name went unresolved: what it passes that function is not in
+                // the tree, so the earlier parameters it reads cannot be read off it
+                // (`= twice(c)` minted a function without `c`).
+                let named_a_forward_reference = self.first_pass
+                    && (self.unresolved_names != unresolved_before || built_nothing);
                 // The same collapse reached WITHOUT losing a name.  A call to a function
                 // declared below resolves its name — definitions are recorded before bodies
                 // are parsed — while its RETURN TYPE is not linked yet, so the counter above
                 // stays still and pass 1 froze a reading it would have got right on the
                 // second: `= 1 + late(0)` stored the bare `1`, and `= true && late(0)`
-                // answered `false` and left the interpreter a short stack (loft#1170).
+                // answered `false` and left the interpreter a short stack (`@FR-F-Order`).
                 let typed_against_a_forward_declaration =
                     self.first_pass && self.unresolved_types != unresolved_types_before;
+                // A field read pass 1 built holds no position — no struct is laid out before
+                // pass 2 — and a call site replays that tree: `m: integer = t.k` read the
+                // field at the sentinel and answered 0, silently (`@FR-F-Default`).  Lowered,
+                // the read is in a body, which pass 2 reads with the layout.
+                let reads_a_field =
+                    self.first_pass && self.unplaced_fields != unplaced_fields_before;
                 let hoisted_in_pass_1 =
-                    !self.first_pass && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
+                    !self.declares() && self.minted_default_nr(&dflt_fn, arguments) != u32::MAX;
                 // A default meeting a nullable narrow parameter takes the checked narrowing
                 // (`@FR-I-Narrow-Opt`), which only pass 2's `convert` applies — and a call site
                 // replays PASS 1's tree, so kept in place the default reached the slot raw
@@ -4963,20 +5187,41 @@ impl Parser {
                 // pass 1 and a record built into this frame's work-ref on pass 2
                 // (`EnumUnitLit`), which a call site cannot replay.  Pass 2 then hoisted a
                 // function pass 1 never minted: the lookup missed after the source was
-                // rewound, and the default's own tokens were left unread (loft#2410).
+                // rewound, and the default's own tokens were left unread (`@FR-F-Default`).
                 let unit_record_in_pass_2 = self.first_pass
                     && matches!(t.unspan(), Value::Enum(..))
                     && [&dtype, &typedef]
                         .iter()
                         .any(|tp| matches!(tp.base(), Type::Enum(_, true, _)));
-                if !matches!(typedef, Type::RefVar(_))
-                    && (named_a_forward_reference
+                // The walk that declares the signature decides whether the default becomes a
+                // function; every later reading of it — the body sweep, pass 2 — follows that
+                // decision rather than deciding again.  Decided again, it read a tree in which
+                // a callee had since grown a hidden parameter from its body (a text built in a
+                // work buffer), wanted a function no definition was minted for, and left the
+                // default's own tokens unread (`@FR-F-Order`).
+                let mint = if self.declares() {
+                    named_a_forward_reference
                         || typed_against_a_forward_declaration
-                        || hoisted_in_pass_1
+                        || reads_a_field
                         || checked_narrow_in_pass_2
                         || unit_record_in_pass_2
-                        || !default_replayable_in_place(&t, site))
-                {
+                        || !default_replayable_in_place(&t, site)
+                } else {
+                    hoisted_in_pass_1
+                };
+                // `@FR-F-Order` — the body sweep reads a signature the header sweep declared:
+                // a default it minted is a call of that function, whose body the header sweep
+                // read; the value just read in place stands for nothing else.
+                if self.sweeping_bodies() {
+                    if mint {
+                        let d_nr = self.minted_default_nr(&dflt_fn, arguments);
+                        let call_args = self
+                            .hoisted_default_signature(&dflt_fn, arguments)
+                            .map(|(_, args)| args)
+                            .unwrap_or_default();
+                        t = Value::Call(d_nr, call_args);
+                    }
+                } else if !matches!(typedef, Type::RefVar(_)) && mint {
                     // Pass 1's signature is the one the function HAS, so pass 2 re-parses
                     // the body against those parameters rather than against a list
                     // recomputed from a tree that now resolves more names than pass 1's
@@ -4984,19 +5229,14 @@ impl Parser {
                     // cannot be asked which earlier parameters the default reads, so it
                     // takes them all — an over-wide signature is wasteful where a short
                     // one fails to compile.
+                    // A tree that LOST a node — a name declared below, an operator over a type
+                    // not declared yet (`call_op_as`) — does not hold every parameter the
+                    // default reads; the parameters it NAMED are known all the same, and are
+                    // the same whichever file of a `use` cycle declared its types first.
                     let (params, call_args) = self
                         .hoisted_default_signature(&dflt_fn, arguments)
                         .unwrap_or_else(|| {
-                            // A tree that LOST a node cannot be asked which earlier
-                            // parameters the default reads, and an unresolved TYPE drops one
-                            // the same way `call_op_as` does — so both take them all.  An
-                            // over-wide signature is wasteful where a short one fails to
-                            // compile.
-                            if named_a_forward_reference || typed_against_a_forward_declaration {
-                                Self::every_earlier_parameter(arguments, &injected)
-                            } else {
-                                Self::default_fn_params(&t, arguments, &injected)
-                            }
+                            Self::default_fn_params(&t, arguments, &injected, &named_params)
                         });
                     self.lexer.revert(value_start);
                     t = self.default_value_fn(&dflt_fn, &params, &typedef, call_args);
@@ -5156,12 +5396,12 @@ impl Parser {
             }
             // @FR-L-Escape — `fn(&T)`: the type of a function with a `&` parameter, as
             // `Type::render` prints it.
-            // `(B-Ref-Intro)` admits `&τ` for every τ and a lambda `fn(p: &P) { … }` has this
+            // `@FR-B-Ref-Intro` admits `&τ` for every τ and a lambda `fn(p: &P) { … }` has this
             // type, so a parameter, field or local that holds one must be able to say so; the
             // link goes through `ref_var_type`, the one place a declared `&` parameter is
             // decided, so a `&` refused there is refused here too.
             let is_ref = self.lexer.has_token("&");
-            // loft#1540 — `fn(const T)`: a parameter the function behind the reference may not
+            // `@FR-Const-Value` — `fn(const T)`: a parameter the function behind the reference may not
             // write, so a value-const value can be handed through it (C124, D-bind-45).
             let is_const = self.lexer.has_keyword("const");
             if is_const && args.len() >= crate::data::ConstParams::LIMIT {
@@ -5188,7 +5428,13 @@ impl Parser {
             ret_ref = rr;
             ret_const = rc;
             if !matches!(tp2.base(), Type::Void) {
-                r_type = if self.return_shape_depends_on_type_var(&tp2) {
+                // `@FR-F-Ret` / `@FR-G-Mono` — a return shaped by a type variable is boxed
+                // at instantiation (`box_fn_tuple_return`), never here: whether `(T, integer)`
+                // carries a lifetime is a fact of `T`'s binding.  Asked of the type, not of
+                // the context, which in a generic's own parameter list is not yet that
+                // generic — boxing there froze `__tuple<T, integer>`, whose instance
+                // `__tuple<integer, integer>` no concrete `fn(…) -> (integer, integer)` names.
+                r_type = if self.shape_mentions_type_var(&tp2) {
                     tp2
                 } else {
                     self.boxed_tuple_return(tp2)
@@ -5450,43 +5696,16 @@ impl Parser {
         // not this construct, and is left to fail as it always has.
         let t = self.self_assoc_type(&t).unwrap_or(t);
         if self.lexer.has_token("?") {
-            // ⚠ **`has_null(τ)` has no home, and these are its decoders.**  `@FR-N-Opt` states it as a
-            // PREDICATE — `τ? wf` only when τ has a value to spend on absence — and there is no `fn
-            // has_null` in `src/`: it is re-derived inline wherever something happens to ask, with a
-            // different type list each time.  The sites: this one (`value struct`), the tuple arm below in
-            // `parse_type_inner`, and `Parser::wrap_projection_nullable` in `parser/fields.rs` (which
-            // excludes `Function | Tuple` and NOT this one).
-            //
-            // Enforcing the precondition at the DECLARATION only means every rule that CONSTRUCTS a `τ?` —
-            // `(N-Domain)`'s index, `(N-Chain)`'s projection — can still mint one for a type with no null,
-            // and the diagnostic then names a type this site forbids the author to write.  That is loft#1471
-            // (an out-of-range read on a `vector<value struct>` fabricates a zero record, `== null` is
-            // false, and the advertised `?? d` discharge is dead code), and it carries the design question:
-            // which of `(N-Domain)` and `(N-Opt)` gives.  Do NOT widen one of these lists alone — that adds
-            // a fourth answer rather than removing the third.
-            // @PLN101 — a `value struct` is stored INLINE (bytes, no `DbRef`), so it has no
-            // `store_nr` null sentinel: `<value struct>?` cannot be represented. Reject it with
-            // a clear diagnostic; fall through as the plain (non-null) type to avoid a cascade.
-            // @PLN101 / `@FR-L-Null-Tag` — a `value struct` IS nullable, and the way it is
+            // `@FR-N-Opt` — the postfix `?` forms `τ?`, a type only where τ has a value to spend on
+            // absence; that side condition has one home, `data::has_null`, which every rule that
+            // CONSTRUCTS a `τ?` asks too — never a type list restated here.
+            // `@FR-L-Null-Tag` — a `value struct` IS nullable, and the way it is
             // nullable is the tag.  It is stored INLINE, which is precisely the case
             // `(L-Null-Tag)` governs: `S?` is the synthetic `__nullable<S>`, layout(S?) =
             // discriminant ++ layout(S), absence is discriminant 0.  `synth_nullable_target`
             // already admits it (a `value struct` is a `DefType::Struct`), so the whole tagged
             // path — declaration, local, field, vector element, `??` discharge — carries it
             // with no new machinery.
-            //
-            // This used to be REFUSED here, on the reasoning that an inline value "has no
-            // `store_nr` null sentinel".  True, and beside the point: that is `(L-Null)`'s
-            // representation, and `(L-Null)` is not the rule for an inline slot.  The refusal
-            // reasoned about the pointer form only, so it turned a representable type away and
-            // sent the author to "a reference `struct` for nullability" — a heap allocation to
-            // buy back something the tag already provides.
-            //
-            // Worse, the refusal was only ever enforced HERE.  `(N-Domain)` and `(N-Chain)`
-            // construct a `τ?` without asking, so `v[i]` on a `vector<Pt>` and a `Pt` field read
-            // through a nullable receiver both minted a `Pt?` — and the diagnostic then NAMED a
-            // type this site forbade the author to write (loft#1471).  Owner ruling 2026-09-08:
-            // *a `Pt?` implementation is an enum variant of the record so it can be null*.
             // @PLN25 slice (a): the postfix `?` constructs the real `Optional` former
             // (idempotent + normalising via `Type::optional`). GATED on `LOFT_PLN25_OPT`
             // while the slice-(b) peel audit is incomplete — OFF keeps the Phase-0 no-op
@@ -5534,6 +5753,8 @@ impl Parser {
         let tp_nr = if self.lexer.has_token("::") {
             if let Some(name) = self.lexer.has_identifier() {
                 let source = self.data.get_source(type_name);
+                let at = *self.lexer.pos();
+                self.note_qualifier(type_name, source, &at);
                 let nr = self.data.source_nr(source, &name);
                 // loft#1848 — `lib::Type` reaches only what `use lib::*` would.
                 if source != u16::MAX
@@ -5556,12 +5777,16 @@ impl Parser {
                 return None;
             }
         } else {
-            // `(G-Gen)` — the enclosing generic header gets first refusal on the spelling
-            // (loft#1300, loft#1301).
-            self.def_nr_in_scope(type_name)
+            // `@FR-G-Gen` — the enclosing generic header gets first refusal on the spelling.
+            let d = self.def_nr_in_scope(type_name);
+            if d == u32::MAX {
+                self.importer_type(type_name)
+            } else {
+                d
+            }
         };
         if self.first_pass && tp_nr == u32::MAX && type_name != "spatial" {
-            // @P296-sibling — for a qualified `lib::Type` reference, `tp_nr`
+            // For a qualified `lib::Type` reference, `tp_nr`
             // was computed as `source_nr(source, name)` (the type, e.g.
             // `CellSnap`), but the pass-1 placeholder is keyed on
             // `type_name` (the lib prefix, e.g. `audience_crystal`).  When
@@ -5789,7 +6014,7 @@ impl Parser {
                     "`{type_name}` is a generic struct — name its type arguments, \
                      `{type_name}<integer>`"
                 );
-                // @P376 — the reported site is poisoned, so nothing reports it again.
+                // The reported site is poisoned, so nothing reports it again.
                 return Some(Type::Never);
             }
             return Some(Type::Unknown(0));
@@ -6003,8 +6228,7 @@ impl Parser {
             // declared type reach this branch on pass 1 only, so a pass-2 gate reports for a
             // parameter and stays silent for the two positions an author writes most often.
             // A `?` after `)` is a syntactic fact, so no resolution can change the answer.
-            // `formal/types-history.md` D-Opt-NoNull; loft#1423 carries the design question of
-            // giving a tuple the tagged representation.
+            // `formal/types-history.md` D-Opt-NoNull.
             if self.lexer.has_token("?") {
                 let spelled = Type::Tuple(types.clone()).source_name(&self.data);
                 // @C119 — a tuple type is never nullable.
@@ -6184,7 +6408,7 @@ impl Parser {
             // `@FR-H-RefElem` — a stored reference is a struct FIELD (`B-Ref-StoredRef`); as
             // a collection's element it had no meaning of its own and was read as the record
             // type, so the collection held COPIES and a write through either side never
-            // reached the other — silently, on both backends (loft#1972).
+            // reached the other — silently, on both backends.
             if sub_name == "reference"
                 && matches!(
                     type_name,
@@ -6344,7 +6568,7 @@ impl Parser {
                         // (`hs = [mk(1), mk(2)]`) never writes the type, so it reached no
                         // check here and panicked the interpreter instead — the copy landed
                         // on `u16::MAX`, which the source-free bit masks to `0x7FFF`, an
-                        // index into an 85-row table (loft#1298).  `parse_vector` asks
+                        // index into an 85-row table.  `parse_vector` asks
                         // `refuse_keyed_vector_element` for the same refusal.
                         //
                         // Nothing could ever fill one. A literal element types as the
@@ -6355,10 +6579,9 @@ impl Parser {
                         // named a binding no line made and rustc refused the program.
                         // So it could be declared, and only declared.
                         //
-                        // Refused where it is written rather than given storage, the
-                        // same call @C113 makes for two `index`
-                        // members over one key — and the cure named below is a real
-                        // one that costs nothing the element would not have cost.
+                        // Refused where it is written rather than given storage — and
+                        // the cure named below is a real one that costs nothing the
+                        // element would not have cost.
                         //
                         // Named by its KIND, not by `Type::name`: a keyed type's
                         // registered name carries its key list in the schema's own
@@ -6595,7 +6818,7 @@ impl Parser {
         self.lexer.token("]");
         // @FR-Col-Hash / @FR-Col-Sorted / @FR-Col-Index / @FR-Col-Spatial — a keyed collection is
         // `kind<T[k…]>` with at least one key.  `[]` names none, so every record would share
-        // the empty key and each insert would replace the last (loft#1912).
+        // the empty key and each insert would replace the last.
         if result.is_empty() {
             diagnostic!(
                 self.lexer,
@@ -6621,7 +6844,7 @@ impl Parser {
     /// `value - min`, so `integer limit(0, 100000) size(1)` promises 100001 values and gives
     /// them 256 codes: `300` and `100000` both read back as `0`, in a struct field, a vector
     /// element, a vector literal and an element write, on both backends, with no diagnostic
-    /// anywhere (loft#1501). The declaration is where that is decidable, and it is the only
+    /// anywhere. The declaration is where that is decidable, and it is the only
     /// place the two halves are both in view.
     ///
     /// Only INTEGER types are judged. `size(12)` on the built-in `reference` alias is
@@ -6670,8 +6893,8 @@ impl Parser {
         let codes = 1i64 << (8 * width);
         if spec.is_signed32_template() {
             // No `limit(…)` at all, so the range is the whole `integer` and no narrow width
-            // can hold it. This is loft#931's shape for a type the stdlib does not declare:
-            // `i32` is the one alias that fits, because 4 bytes hold exactly its range.
+            // can hold it. `i32` is the one alias that fits, because 4 bytes hold exactly its
+            // range.
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -6707,8 +6930,8 @@ impl Parser {
             self.lexer.token("(");
             // A bound the type cannot carry is refused, and the declaration then RECOVERS as
             // the plain `integer` its message recommends: answering `true` with a defaulted
-            // bound made the slot `integer(0, 2147483647)` — narrow since loft#1593 — and the
-            // author's in-range initialiser drew a second error about a type never written.
+            // bound made the slot the narrow `integer(0, 2147483647)`, and the author's
+            // in-range initialiser drew a second error about a type never written.
             let mut refused = false;
             let min_neg = self.lexer.has_token("-");
             if let Some(nr) = self.lexer.has_integer() {
@@ -6739,9 +6962,9 @@ impl Parser {
                 }
             }
             self.lexer.token(",");
-            // The upper bound is signed (loft#1630): a range lying wholly below zero is
+            // The upper bound is signed: a range lying wholly below zero is
             // `value - start` in the smallest width that holds it, like any other
-            // (`(L-Narrow-Decode)`).  It spans the same window the lower bound does at its
+            // (`@FR-L-Narrow-Decode`).  It spans the same window the lower bound does at its
             // bottom and the wide template's `u32::MAX` at its top.
             let max_neg = self.lexer.has_token("-");
             let upper = if let Some(nr) = self.lexer.has_integer() {
@@ -6883,7 +7106,7 @@ impl Parser {
         while let Some(token) = self.try_cap_link() {
             // `@FR-Cap-Write`: `r = append ⟹ m : collection`.  An `#append` link on a scalar
             // field names a right that cannot exist — a scalar `+=` is an update — and it was
-            // accepted, then admitted that update under the append grant (loft#1930).
+            // accepted, then admitted that update under the append grant.
             if token.ends_with("#append")
                 && !matches!(
                     a_type.base(),
@@ -6916,10 +7139,10 @@ impl Parser {
     }
 
     /// Refuse a SECOND `index` field over the same element type and the same key
-    /// in one structure (loft#902).
+    /// in one structure.
     ///
     /// Two keyed fields over one element type in one structure are two routes to
-    /// ONE record set — the linked-collection group loft#843 built (@C113).
+    /// ONE record set — the linked-collection group (@C113).
     ///
     /// It is refused rather than made to work because there is nothing to make
     /// work: a second index with the SAME key answers exactly what the first
@@ -7212,7 +7435,7 @@ impl Parser {
     /// Naming a subset does not refuse the pairing: the view's element type simply stays `S`
     /// while the vector's is `__nullable<S>`, the two no longer match by content, and the
     /// declaration silently builds a SECOND, independent collection that every insert through
-    /// the vector misses (loft#927, one axis over).
+    /// the vector misses.
     ///
     /// **The `?` a member carries on ITSELF is not part of the question.**  `Optional(τ)` is
     /// τ's slot plus a compile-time bit (@FR-L-Null), so `hash<S[k]>?` and `vector<S?>?` name
@@ -7226,9 +7449,9 @@ impl Parser {
     /// Refuse a linked group whose members disagree about NULLABILITY — a dense `vector<S>`
     /// beside a `vector<S?>`, with a keyed member to group them.
     ///
-    /// Two rules meet here and cannot both hold.  `(Col-Group)` says membership is "not about
+    /// Two rules meet here and cannot both hold.  `@FR-Col-Group` says membership is "not about
     /// whether the element is dense (`vector<E>`) or nullable (`vector<E?>`)", so all three
-    /// are ROUTES to one record set.  `(N-Dense)` says a `vector<E>` stores `E` and its
+    /// are ROUTES to one record set.  `@FR-N-Dense` says a `vector<E>` stores `E` and its
     /// elements are non-null unless the author wrote `vector<E?>`.  One record set that may
     /// hold absence cannot be read through a non-null element type: the records are not even
     /// the same shape, since a nullable element is the tagged `__nullable<E>` (a discriminant
@@ -7236,19 +7459,19 @@ impl Parser {
     ///
     /// Measured both ways before choosing the refusal.  Left as it was, the dense member
     /// silently falls out of its own group — a write through it reaches nothing else, and
-    /// `len` of the member that never received the record is a legal `0` (loft#1385).  Made to
+    /// `len` of the member that never received the record is a legal `0`.  Made to
     /// join by comparing the element through the nullable peel, it receives the record and
-    /// MISREADS it: `a[0].n` answered `7` and `a[0].k` answered `2`, the `Some` discriminant,
-    /// which is loft#1134's misread — a zero turned into garbage, which is worse.
+    /// MISREADS it: `a[0].n` answered `7` and `a[0].k` answered `2`, the `Some` discriminant
+    /// — a zero turned into garbage, which is worse.
     ///
     /// So the declaration has no coherent meaning and is declined at the point the group would
     /// form, with a message naming the cure.  That is the direction `D-bind-17` took for `&τ?`
     /// and the direction the freeze axis wants: a refusal is loud, and both alternatives here
     /// are silent.  Rewriting the DENSE member to nullable is not open — it would give the
-    /// author an element type they did not write and contradict `(N-Dense)`.
+    /// author an element type they did not write and contradict `@FR-N-Dense`.
     ///
     /// Only fires where a group would actually form: two vectors with NO keyed member over
-    /// that element type are independent (`(Col-Group)`'s last sentence), so a dense and a
+    /// that element type are independent (`@FR-Col-Group`'s last sentence), so a dense and a
     /// nullable vector alone keep compiling.
     ///
     /// @C117 — a linked group's members share one element layout; a dense and a nullable member are
@@ -7386,7 +7609,7 @@ impl Parser {
     }
 
     /// Advise when two members of one linked collection group are the SAME kind over the same
-    /// key (loft#2216) — @FR-Col-Group made legible where the group cannot be meant.
+    /// key — @FR-Col-Group made legible where the group cannot be meant.
     ///
     /// Two collections over one element type in one struct are one record set, so a second
     /// `hash<E[k]>` beside the first holds exactly the records the first holds, under the
@@ -7481,7 +7704,7 @@ impl Parser {
     /// author most likely added without knowing what it would join.
     fn advise_group_apart(&mut self, d_nr: u32, field_at: &[(String, crate::lexer::Position)]) {
         // No ownership test here: `Diagnostics::reaches_author` is the one home for who a
-        // lint is addressed to (loft#1260).  This site used to ask `source_is_owned`, which
+        // lint is addressed to.  This site used to ask `source_is_owned`, which
         // is `source == MAIN_SOURCE` — the ENTRY file, not the project — so the lint was
         // silent in a package's own `loft test`, where the entry is `tests/*.loft` and the
         // struct under review is in `src/*.loft`.  That is the one run it exists for.
@@ -7576,9 +7799,9 @@ impl Parser {
         if holder_name.is_empty() {
             return;
         }
-        // loft#1153 — this is the ONE place that knows a definition is a bound HOLDER, so it is
-        // where the durable flag is set.  Every method key for it then takes the stub spelling,
-        // on both passes, whatever its structure looks like at the moment it is asked.
+        // `@FR-G-Gen-Scope` — this is the ONE place that knows a definition is a bound HOLDER,
+        // so it is where the durable flag is set.  Every method key for it then takes the stub
+        // spelling, on both passes, whatever its structure looks like at the moment it is asked.
         self.data.mark_bound_holder(holder_nr);
         let expanded_bounds = self.data.expand_interface_bounds(bounds);
         for iface_nr in expanded_bounds {
@@ -7594,7 +7817,7 @@ impl Parser {
                 // The stub is keyed per SIGNATURE, so the arity is part of the name.  Two
                 // requirements of one name at different arities are two stubs, which is what
                 // lets `Numeric` declare unary negation beside binary subtraction — both
-                // desugar to `OpMin` (loft#1275, `formal/interfaces.md` `D-gen-4`).
+                // desugar to `OpMin` (`@FR-G-Sat`: a bound is met per signature).
                 let t_stub_name = crate::data::Data::bound_stub_name(
                     holder_name,
                     &method_suffix,
@@ -7604,7 +7827,7 @@ impl Parser {
                 // Two arities of one NAMED method cannot both be reached, and this is the only
                 // place that can say so.  An OPERATOR's arity is fixed by its syntax — `-a` is
                 // one operand and `a - b` is two — so `call_op` asks for the exact stub and
-                // both are usable, which is what loft#1275 opened up.  A method call resolves
+                // both are usable.  A method call resolves
                 // its RECEIVER before its arguments are parsed, so `x.sizer()` has no arity to
                 // ask with; `find_fn` answers "ambiguous" and the caller can only report a
                 // field it could not resolve.  Refusing at the DECLARATION names both arities
@@ -7641,7 +7864,7 @@ impl Parser {
                     // seen again on the second pass, want the same stub.  A pair that
                     // disagreed on ARITY used to land here too and had to be refused, because
                     // one name could hold only one signature; the key carries the arity now,
-                    // so they are two stubs and never meet (loft#1275).
+                    // so they are two stubs and never meet.
                     //
                     // Two bounds agreeing on the arity and disagreeing on the parameter TYPES
                     // still share, and still silently take the first.  That was true before
@@ -8088,7 +8311,7 @@ impl Parser {
                 // Without it a second `op -` — binary subtraction beside unary negation, both
                 // spelled `OpMin` — collided with the first and the `def_nr` guard below
                 // silently dropped it, so the interface never carried two requirements and no
-                // bound could offer `a - b` (loft#1275, `D-gen-4`).
+                // bound could offer `a - b`.
                 let stub_name = format!("__iface_{d_nr}#{}_{method_name}", args.len());
                 if self.data.def_nr(&stub_name) == u32::MAX {
                     let stub_nr =
@@ -8406,6 +8629,76 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-ParamTuple`, `@FR-F-ParamValue` (@C198), `@FR-F-ParamScalar` — every by-value
+    /// parameter of a body is its own value, whichever body it is: a named function, a lambda
+    /// or an interface's default.  The one home for the two steps that make it so.
+    ///
+    /// On PASS 1 a tuple parameter with a heap member, and a plain value-struct parameter
+    /// (`self` included), takes an owned shadow `__tp_<name>` before the body is read, so both
+    /// passes parse the body against the same local and agree on the signature its returns
+    /// imply; a parameter declared below as a stub gets it between the passes
+    /// (`promote_forward_value_params`).  `LOFT_NO_TUPLE_PARAM_COPY=1` leaves the parameter
+    /// the caller's.  On PASS 2 every shadow pass 1 made — these, and a written text's
+    /// (`@FR-F-ParamScalar`) — is bound to the parameter's name again; a tuple shadow takes
+    /// the whole-tuple bind's copy as its seed and that copy's type, as a user's `u = t`
+    /// would, so its members name the frame-local backings that own them.  The shadow is
+    /// seeded at entry (`promoted_arg_seed`), so it is defined from the first statement on.
+    pub(crate) fn shadow_by_value_params(&mut self) {
+        if self.first_pass
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
+        {
+            for v in 0..self.vars.count() {
+                if self.vars.is_argument(v)
+                    && !self.vars.label(v).starts_with("__")
+                    && !matches!(self.vars.tp(v), Type::RefVar(_))
+                    && !self.hook_self(v)
+                    && (Self::tuple_carries_heap(self.vars.tp(v))
+                        || self.is_value_param(self.vars.tp(v)))
+                {
+                    let name = self.vars.name(v).to_string();
+                    let tp = self.vars.tp(v).clone();
+                    let shadow = self.vars.add_variable(
+                        VarName::made(&format!("__tp_{name}")),
+                        &tp,
+                        &mut self.lexer,
+                    );
+                    self.vars.set_promoted_from(shadow, v);
+                    if self.vars.is_value_const(v) {
+                        self.vars.set_value_const(shadow);
+                    }
+                    if self.vars.is_const_binding(v) {
+                        self.vars.set_const_binding(shadow);
+                    }
+                    self.vars.remap_name(
+                        crate::variables::VarName::new(&name, self.vars.name_kind(v)),
+                        shadow,
+                    );
+                    self.vars.defined(shadow);
+                }
+            }
+        }
+        if !self.first_pass {
+            self.tuple_param_seeds.clear();
+            for (shadow, original) in self.vars.promoted_text_args() {
+                let orig_name = self.vars.name(original).to_string();
+                self.vars.remap_name(
+                    crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
+                    shadow,
+                );
+                if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
+                    && Self::tuple_carries_heap(self.vars.tp(original))
+                {
+                    let (seed, owned) = self.tuple_whole_bind_copy(original, &elems);
+                    self.vars.set_type(shadow, owned);
+                    self.tuple_param_seeds.push((shadow, seed));
+                }
+                self.vars.defined(shadow);
+                // The parameter is read by the seed: no unused warning.
+                self.vars.mark_used(original);
+            }
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "mirrors parse_function's two-pass body pipeline"
@@ -8513,6 +8806,7 @@ impl Parser {
             std::mem::replace(&mut self.cur_type_vars, vec![("Self".to_string(), holder)]);
         let saved_fn_has_body = self.fn_has_body;
         let saved_len_bound = std::mem::take(&mut self.len_bound_locals);
+        let saved_char_counts = std::mem::take(&mut self.char_count_locals);
         self.context = tmpl_nr;
         self.fn_has_body = true;
         self.parse_depth = 0;
@@ -8591,61 +8885,11 @@ impl Parser {
                 self.vars.mark_used(v);
             }
         }
-        if self.first_pass
-            && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PARAM_COPY").is_some())
-        {
-            for v in 0..self.vars.count() {
-                if self.vars.is_argument(v)
-                    && !self.vars.label(v).starts_with("__")
-                    && !matches!(self.vars.tp(v).base(), Type::RefVar(_))
-                    && Self::tuple_carries_heap(self.vars.tp(v))
-                {
-                    let name = self.vars.name(v).to_string();
-                    let tp = self.vars.tp(v).clone();
-                    let shadow = self.vars.add_variable(
-                        VarName::made(&format!("__tp_{name}")),
-                        &tp,
-                        &mut self.lexer,
-                    );
-                    self.vars.set_promoted_from(shadow, v);
-                    if self.vars.is_value_const(v) {
-                        self.vars.set_value_const(shadow);
-                    }
-                    if self.vars.is_const_binding(v) {
-                        self.vars.set_const_binding(shadow);
-                    }
-                    self.vars.remap_name(
-                        crate::variables::VarName::new(&name, self.vars.name_kind(v)),
-                        shadow,
-                    );
-                    self.vars.defined(shadow);
-                }
-            }
-        }
+        self.shadow_by_value_params();
         if !self.first_pass {
-            self.tuple_param_seeds.clear();
-            for (shadow, original) in self.vars.promoted_text_args() {
-                let orig_name = self.vars.name(original).to_string();
-                self.vars.remap_name(
-                    crate::variables::VarName::new(&orig_name, self.vars.name_kind(original)),
-                    shadow,
-                );
-                if let Type::Tuple(elems) = self.vars.tp(original).base().clone()
-                    && Self::tuple_carries_heap(self.vars.tp(original))
-                {
-                    let (seed, owned) = self.tuple_whole_bind_copy(original, &elems);
-                    self.vars.set_type(shadow, owned);
-                    self.tuple_param_seeds.push((shadow, seed));
-                }
-                self.vars.defined(shadow);
-                self.vars.mark_used(original);
-            }
             self.flip_scalars_to_box_types();
         }
         self.vars.mark_declared_parameters(&self.data, tmpl_nr);
-        if !self.first_pass {
-            self.vars.seed_incoming_writes(&self.data, tmpl_nr);
-        }
         let errors_before_body = self.lexer.diagnostics().error_count();
         self.parse_code();
         self.refuse_too_many_variables();
@@ -8697,6 +8941,7 @@ impl Parser {
         self.cur_type_vars = saved_type_vars;
         self.fn_has_body = saved_fn_has_body;
         self.len_bound_locals = saved_len_bound;
+        self.char_count_locals = saved_char_counts;
         self.context = saved_context;
     }
 
@@ -8764,7 +9009,7 @@ impl Parser {
         }
         if self.data.def(on_d).attributes()[idx].constant {
             // `const v: const T virtual(…)` is one mistake: `parse_field` has said it at the
-            // value position (loft#2538).
+            // value position.
             if self.data.def(on_d).attributes()[idx].value_const {
                 return;
             }
@@ -8778,9 +9023,48 @@ impl Parser {
         }
     }
 
+    /// Parse one field of struct or variant `d_nr`.  Its default's own variables (the
+    /// work-ref a variant default builds in) are numbered in a table of the field's own,
+    /// where `Var(0)` stays the record `$` reads: a construction site re-homes them
+    /// ([`Self::rehome_variant_default`]), so the number is the field's alone and reads the
+    /// same whichever functions were parsed before it, or were placed from a header instead.
+    ///
+    /// The table is built when the field first reads an expression (a default, an `init`, a
+    /// computed value or a check), never for a field that has none, which is most of them.
+    pub(crate) fn parse_field(&mut self, d_nr: u32, a_name: &String) {
+        let around = std::mem::replace(&mut self.field_table, FieldTable::Pending);
+        let declared = self.vars.count();
+        self.parse_field_in(d_nr, a_name);
+        match std::mem::replace(&mut self.field_table, around) {
+            FieldTable::Built(outer) => self.vars = *outer,
+            // A field that read no expression declared no variable: one that did reached its
+            // expression without `enter_field_table`, and numbered it in the table around it.
+            _ => debug_assert_eq!(
+                self.vars.count(),
+                declared,
+                "field {a_name} declared a variable outside a table of its own"
+            ),
+        }
+    }
+
+    /// Give the field being parsed its own table, `Var(0)` the record `$` reads, before its
+    /// first expression: each clause that reads one calls this once its keyword matched.
+    fn enter_field_table(&mut self, d_nr: u32, a_name: &str) {
+        if !matches!(self.field_table, FieldTable::Pending) {
+            return;
+        }
+        let mut table = Function::new(a_name, self.lexer.pos().file.as_str());
+        table.add_unique(
+            "record",
+            &Type::Reference(d_nr, crate::data::Deps::none()),
+            0,
+        );
+        self.field_table = FieldTable::Built(Box::new(std::mem::replace(&mut self.vars, table)));
+    }
+
     // <field> ::= { <field_limit> | 'not' 'null' | <field_default> | 'check' '(' <expr> ')' | <type-id> [ '[' ['-'] <field> { ',' ['-'] <field> } ']' ] } }
     #[expect(clippy::too_many_lines, reason = "inherited")]
-    pub(crate) fn parse_field(&mut self, d_nr: u32, a_name: &String) {
+    fn parse_field_in(&mut self, d_nr: u32, a_name: &String) {
         let mut a_type: Type = Type::Unknown(0);
         let mut defined = false;
         let mut value = Value::Null;
@@ -8811,7 +9095,7 @@ impl Parser {
             // is non-null by DEFAULT now; `is_optional` below sets the attribute non-null and
             // the `not_null` flag is stamped for the range). `has_deprecated_not_null` consumes
             // it and emits the deprecation warning; the hard "retired" error stays blocked on
-            // the registry republish (RESUME.md § F2 task #4).
+            // the registry republish.
             if self.has_deprecated_not_null() {
                 nullable = false;
             }
@@ -8821,10 +9105,11 @@ impl Parser {
                 is_computed |= comp;
                 is_init |= init;
             }
-            if self.parse_field_assert(&mut check, &mut check_message) {
+            if self.parse_field_assert(d_nr, a_name, &mut check, &mut check_message) {
             } else if let Some(id) = self.lexer.has_identifier() {
                 if id == "CHECK" {
                     // Legacy CHECK syntax — parse and discard for backward compat
+                    self.enter_field_table(d_nr, a_name);
                     self.lexer.token("(");
                     let mut p = Value::Null;
                     self.expression(&mut p);
@@ -8888,7 +9173,7 @@ impl Parser {
                 self.parse_stored_default(d_nr, a_name, &mut a_type, &mut value);
                 // @PLN86 P6.4 — links after a vector/generic/tuple field type.
                 self.parse_field_links(d_nr, a_name, &a_type.clone());
-                self.parse_field_assert(&mut check, &mut check_message);
+                self.parse_field_assert(d_nr, a_name, &mut check, &mut check_message);
                 break;
             } else {
                 break;
@@ -8961,7 +9246,7 @@ impl Parser {
             self.data.definitions[d_nr as usize].attributes[a].fact = field_fact;
             if is_computed {
                 self.data.definitions[d_nr as usize].attributes[a].constant = true;
-                // @FR-Const-VirtualReject (loft#2538) — `const` at the VALUE position
+                // @FR-Const-VirtualReject — `const` at the VALUE position
                 // (`v: const T virtual(…)`) is as redundant as at the binding position, which
                 // `mark_const_field` refuses: a computed field has nothing to freeze on either axis.
                 if value_const {
@@ -9033,7 +9318,7 @@ impl Parser {
         field_at: &[(String, crate::lexer::Position)],
     ) -> bool {
         let own: Vec<u32> = self.data.def(d_nr).type_params.clone();
-        // An enum's fields are its variants' (loft#1928): `Cons { t: vector<Lst<vector<T>>> }`
+        // An enum's fields are its variants': `Cons { t: vector<Lst<vector<T>>> }`
         // names `Lst` irregularly as surely as a struct field would.
         let is_enum = matches!(self.data.def(d_nr).returned().base(), Type::Enum(..));
         let mut owners = vec![d_nr];
@@ -9131,10 +9416,17 @@ impl Parser {
         }
     }
 
-    pub(crate) fn parse_field_assert(&mut self, check: &mut Value, message: &mut Value) -> bool {
+    pub(crate) fn parse_field_assert(
+        &mut self,
+        d_nr: u32,
+        a_name: &str,
+        check: &mut Value,
+        message: &mut Value,
+    ) -> bool {
         if !self.lexer.has_token("assert") {
             return false;
         }
+        self.enter_field_table(d_nr, a_name);
         self.lexer.token("(");
         self.expression(check);
         if self.lexer.has_token(",") {
@@ -9183,6 +9475,7 @@ impl Parser {
         if !self.lexer.has_token("=") {
             return false;
         }
+        self.enter_field_table(d_nr, a_name);
         // #91: enable dep tracking so $.field accesses are recorded
         // for circular-init detection (same as init(expr) path).
         self.init_field_tracking = true;
@@ -9193,7 +9486,7 @@ impl Parser {
         // @PLN22 Phase 1 — hint the field's enum so a bare variant
         // default (`level: Level = Warning`) resolves against the
         // declared field type.
-        // loft#1067 — a DEFAULT is checked against the declared type, so
+        // `@FR-T-Chk` — a DEFAULT is checked against the declared type, so
         // `fn takes(f: fn(integer) -> integer = |x| { x * 2 })` infers `x`
         // exactly as a caller passing the same lambda would.
         // A field default is the same position as a parameter's (`argument_hint`): a bare
@@ -9201,7 +9494,7 @@ impl Parser {
         if let Some(h) = self.argument_hint(a_type.clone()) {
             self.expected = h;
         }
-        // loft#698 — where the default's value is BUILT decides whether it
+        // `@FR-F-Default-Field` — where the default's value is BUILT decides whether it
         // can be replayed.  Mark the source position first: a default that
         // turns out to need a temporary is re-parsed from here into a
         // function of its own (`default_value_fn`).
@@ -9280,36 +9573,54 @@ impl Parser {
         // (`c: u8? = later(7)`), and pass 2 — where it reads `integer` — then hoisted it into
         // a function pass 1 never minted: the re-parse found nothing and the struct stopped
         // parsing at the call.  So a forward reference is asked as the integer it will be,
-        // as the parameter default's forward reference is hoisted (loft#1086, loft#1170).
+        // as the parameter default's forward reference is hoisted (`@FR-F-Order`).
         let checked_narrow = self.first_pass
             && (Self::takes_checked_narrow(&tp, a_type)
                 || (forward_reference && Self::takes_checked_narrow(&crate::data::I32, a_type)));
-        if self.default_hoisted_in_pass_1(&dflt_fn)
-            || checked_narrow
-            || !default_replayable_in_place(value, site)
-        {
+        // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
+        // OF THE RECORD: its one parameter `self` is what `$` names inside it.
+        let record = Argument {
+            name: "self".to_string(),
+            typedef: Type::Reference(d_nr, crate::data::Deps::none()),
+            default: Value::Null,
+            constant: false,
+            ref_pos: (0, 0),
+            const_pos: (0, 0),
+            name_made: false,
+        };
+        let params = if reads_record {
+            std::slice::from_ref(&record)
+        } else {
+            &[]
+        };
+        // As a parameter's default: the walk that declares the field decides, and every later
+        // reading follows it — finding the function that walk minted under the key its
+        // parameters gave it.  Decided again, the readings disagree both ways: a name declared
+        // further down reads as a fresh variable in the declaring walk ("needs a temporary")
+        // and as a literal later ("replayable"), which left the minted function holding a
+        // variable no frame allocated; and a callee whose body grew a hidden parameter after
+        // the declaring walk read the default made a later reading want a function nobody
+        // minted, which left the struct unread from the call on (`@FR-F-Order`).
+        let mint = if self.declares() {
+            checked_narrow
+                || !default_replayable_in_place(value, site)
+                || self.calls_an_unread_text_body(value)
+        } else {
+            self.minted_default_nr(&dflt_fn, params) != u32::MAX
+        };
+        if mint {
             // A non-empty KEYED default was refused here because loft had no
             // keyed literal as a VALUE at all — `[K { … }]` was a `vector<K>`
             // wherever it stood alone, so there was nothing for the function
-            // it moves into to return.  loft#703 gave it one, so it is now
+            // it moves into to return.  A keyed literal is a value now, so it is
             // lowered like any other default needing a temporary.
             self.lexer.revert(value_start);
             if reads_record {
-                // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a
-                // function OF THE RECORD: its one parameter `self` is what `$` names inside it, and the stored
-                // default is the call with `Var(0)` — the placeholder every construction
-                // site rewrites to the record it builds — so each construction calls it with
-                // its own record, as it stands at that moment (declaration order).  This is
-                // also the function a store upgrade calls to fill an added field (@PLN196).
-                let record = Argument {
-                    name: "self".to_string(),
-                    typedef: Type::Reference(d_nr, crate::data::Deps::none()),
-                    default: Value::Null,
-                    constant: false,
-                    ref_pos: (0, 0),
-                    const_pos: (0, 0),
-                    name_made: false,
-                };
+                // The stored default is the call with `Var(0)` — the placeholder every
+                // construction site rewrites to the record it builds — so each construction
+                // calls it with its own record, as it stands at that moment (declaration
+                // order).  This is also the function a store upgrade calls to fill an added
+                // field (@PLN196).
                 let outer = self.dollar_record.replace(d_nr);
                 *value = self.default_value_fn(&dflt_fn, &[record], a_type, vec![Value::Var(0)]);
                 self.dollar_record = outer;
@@ -9323,13 +9634,14 @@ impl Parser {
         &mut self,
         value: &mut Value,
         a_type: &mut Type,
-        _d_nr: u32,
-        _a_name: &String,
+        d_nr: u32,
+        a_name: &str,
         defined: &mut bool,
     ) -> (bool, bool) {
         let mut is_computed = false;
         let mut is_init = false;
         if self.lexer.has_keyword("computed") || self.lexer.has_keyword("virtual") {
+            self.enter_field_table(d_nr, a_name);
             is_computed = true;
             // Computed field: calculate on every access, no store space.
             self.lexer.token("(");
@@ -9343,6 +9655,7 @@ impl Parser {
             self.lexer.token(")");
         }
         if self.lexer.has_keyword("init") {
+            self.enter_field_table(d_nr, a_name);
             is_init = true;
             // L7: init(expr) — stored at creation, writable after. $ allowed.
             // #91: enable dep tracking for circular-init detection.
@@ -9361,6 +9674,7 @@ impl Parser {
             self.init_field_tracking = false;
         }
         if self.lexer.has_keyword("default") {
+            self.enter_field_table(d_nr, a_name);
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -9373,7 +9687,7 @@ impl Parser {
         (is_computed, is_init)
     }
 
-    /// loft#699 — the name of the function a parameter default is lowered into.
+    /// `@FR-F-Default` — the name of the function a parameter default is lowered into.
     ///
     /// Keyed by the RECEIVER type as well as the method name, exactly as `add_fn` mangles
     /// the method itself: a type's methods are global but two types may each carry a
@@ -9391,26 +9705,6 @@ impl Parser {
             _ => String::new(),
         };
         format!("__dflt_{owner}{fn_name}_{a_name}")
-    }
-
-    /// Whether pass 1 already lowered this default into a function of its own.
-    ///
-    /// The hoist decision belongs to pass 1, and pass 2 has to reach the same one.  A
-    /// name declared LATER in the file does not resolve during pass 1, so the default
-    /// parses as a fresh variable and reads as "needs a temporary"; the identical source
-    /// is a literal in pass 2 and reads as "replayable".  Pass 1 mints the function
-    /// either way, so a pass 2 that declines to re-mint leaves that function holding a
-    /// variable no frame ever allocated — codegen then aborts with `Incorrect var
-    /// NAME[65535]` on a program whose only fault is the order of two declarations
-    /// (loft#1086).
-    ///
-    /// Asking whether the definition is already there is what makes pass 1's decision
-    /// the one that stands: pass 2 re-parses the same default into the same function,
-    /// where the name now resolves.  The opposite divergence — pass 2 wanting a
-    /// definition pass 1 never minted — is rejected separately, because a definition may
-    /// not first appear in pass 2.
-    fn default_hoisted_in_pass_1(&self, fn_name: &str) -> bool {
-        !self.first_pass && self.data.made_nr(&format!("n_{fn_name}")) != u32::MAX
     }
 
     /// The definition pass 1 minted for this default, under either key it could carry.
@@ -9438,13 +9732,13 @@ impl Parser {
     /// Recomputing them from the pass-2 tree gives a different list whenever pass 1
     /// resolved fewer names, and the body is then parsed against parameters the
     /// definition does not carry: the name reads back as an unknown variable
-    /// (loft#1086).
+    /// (`@FR-F-Order`).
     fn hoisted_default_signature(
         &self,
         fn_name: &str,
         arguments: &[Argument],
     ) -> Option<(Vec<Argument>, Vec<Value>)> {
-        if self.first_pass {
+        if self.declares() {
             return None;
         }
         let d_nr = self.minted_default_nr(fn_name, arguments);
@@ -9488,34 +9782,7 @@ impl Parser {
         Some((params, call_args))
     }
 
-    /// Every earlier parameter that was in scope for the default's parse, as a signature.
-    ///
-    /// The safe over-approximation [`Self::default_fn_params`] falls back to, reached
-    /// here for a different reason: a pass-1 tree that lost a name to a forward
-    /// reference no longer mentions the parameters the default reads, so asking it which
-    /// ones they are answers "none".
-    fn every_earlier_parameter(
-        arguments: &[Argument],
-        injected: &[(String, u16, u16)],
-    ) -> (Vec<Argument>, Vec<Value>) {
-        let used: Vec<u16> = injected.iter().map(|(_, _, arg_idx)| *arg_idx).collect();
-        let params = used
-            .iter()
-            .map(|i| Argument {
-                name: arguments[*i as usize].name.clone(),
-                typedef: arguments[*i as usize].typedef.clone(),
-                default: Value::Null,
-                // C124 — the enclosing parameter's `const`, which its own argument may need.
-                constant: arguments[*i as usize].constant,
-                ref_pos: (0, 0),
-                const_pos: (0, 0),
-                name_made: arguments[*i as usize].name_made,
-            })
-            .collect();
-        (params, used.iter().map(|i| Value::Var(*i)).collect())
-    }
-
-    /// loft#699 — the parameters the function a default is lowered into must take, and
+    /// `@FR-F-Default` — the parameters the function a default is lowered into must take, and
     /// the arguments the stored call passes them.
     ///
     /// Only the EARLIER parameters the default actually references: passing the rest
@@ -9523,13 +9790,16 @@ impl Parser {
     /// `visit_constant_vars` cannot enumerate, fall back to every earlier parameter that
     /// was in scope for the parse — the body must be able to resolve any name it used,
     /// and an over-wide signature is merely wasteful where a short one fails to compile.
+    /// `named` are the earlier parameters the default's parse read by name: a node the parse
+    /// lost still named its parameter.
     fn default_fn_params(
         val: &Value,
         arguments: &[Argument],
         injected: &[(String, u16, u16)],
+        named: &[u16],
     ) -> (Vec<Argument>, Vec<Value>) {
         let count = arguments.len() as u16;
-        let mut used: Vec<u16> = Vec::new();
+        let mut used: Vec<u16> = named.to_vec();
         let mut probe = val.clone();
         let complete = visit_constant_vars(&mut probe, &mut |v| {
             if *v < count {
@@ -9559,7 +9829,7 @@ impl Parser {
         (params, call_args)
     }
 
-    /// loft#698 / loft#699 — lower a default that needs a temporary into a function of
+    /// `@FR-F-Default`, `@FR-F-Default-Field` — lower a default that needs a temporary into a function of
     /// its own, and return the call that stands in for it.
     ///
     /// The lexer must sit at the start of the default's expression: it is parsed HERE,
@@ -9619,7 +9889,7 @@ impl Parser {
         }
         let d_nr = self.context;
         if self.first_pass {
-            // loft#1758, `@FR-F-Ret` — a lifetime-bearing tuple is returned BOXED, exactly as a
+            // `@FR-F-Ret` — a lifetime-bearing tuple is returned BOXED, exactly as a
             // declared `-> (text, integer)` is: handed back bare, a text member viewed a record
             // the minted frame freed on exit.  The caller unboxes it where the default becomes
             // the argument (`add_defaults`), as it does for `f(k, mk(k))`.
@@ -9741,8 +10011,16 @@ impl Parser {
 
     /// Is the synthesized function `name` of type `t` declared in `t`'s OWN source — where
     /// every lookup of it (`Data::drop_cascade_nr`, `lease::copy_cascade_nr`) finds it?
+    /// One the scope pass retired as releasing nothing (`capture_adoption`, a closure record
+    /// whose captures it found borrowed) is declared too: a file placed from its header brings
+    /// its cascades in already decided, by the bodies that file's own build read.
     fn cascade_declared(&self, t: u32, name: &str) -> bool {
-        self.data.source_nr(self.data.def(t).source, name) != u32::MAX
+        let src = self.data.def(t).source;
+        self.data.source_nr(src, name) != u32::MAX
+            || self
+                .data
+                .source_nr(src, &format!("{name}{}", crate::data::RETIRED))
+                != u32::MAX
     }
 
     /// Declare the synthesized function `name` of type `t` in `t`'s own source.  The passes run
@@ -9786,7 +10064,7 @@ impl Parser {
     ///
     /// A type whose only hook is its own gets no cascade: a copy site calls the hook directly,
     /// as a drop site does ([`crate::lease::copy_cascade_nr`]).  Keyed collections are left out
-    /// as they are for drops (`(H-Drop-Not)`), and so is a generator handle, which cannot be
+    /// as they are for drops (`@FR-H-Drop-Not`), and so is a generator handle, which cannot be
     /// copied at all.  Enforces @FR-H-Copy-Lease (the cascade half).
     fn synth_copy_cascades(&mut self) {
         if !(0..self.data.definitions()).any(|d| {
@@ -9928,18 +10206,12 @@ impl Parser {
             );
             ops.push(self.drop_elements_loop(&field, n, &elem_tp, target));
         }
-        for (off, ftype, fd) in self.cascade_fields_for(Hook::Copy, t) {
+        for (off, ftype, fd, out_of_line) in self.cascade_fields_for(Hook::Copy, t) {
             let target = self.hook_cascade_nr(Hook::Copy, fd);
             if target == u32::MAX {
                 continue;
             }
-            let field = self.get_val(
-                &ftype,
-                false,
-                u32::from(off),
-                Value::Var(self_var),
-                u32::MAX,
-            );
+            let field = self.cascade_member(&ftype, off, self_var, out_of_line);
             // An absent member (a nullable field holding nothing) has no structure to fix up.
             let live = self.cl("OpConvBoolFromRef", std::slice::from_ref(&field));
             ops.push(v_if(live, Value::Call(target, vec![field]), Value::Null));
@@ -10003,7 +10275,18 @@ impl Parser {
                 match code {
                     Value::Block(bl) if matches!(bl.result.base(), Type::Void) => {
                         bl.operators.insert(0, first);
-                        bl.operators.push(last);
+                        // A cascade that ends releasing a child of its own type (released last
+                        // for `@FR-R-TailSelf`) marks THIS record released before it: the child
+                        // is a record of its own with its own bracket, and the self-call stays
+                        // the cascade's tail.
+                        let tail_self = matches!(bl.operators.last(), Some(Value::If(_, call, _))
+                            if matches!(call.unspan(), Value::Call(d, _) if *d == target));
+                        if tail_self {
+                            let at = bl.operators.len() - 1;
+                            bl.operators.insert(at, last);
+                        } else {
+                            bl.operators.push(last);
+                        }
                     }
                     _ => {
                         let body = std::mem::replace(code, Value::Null);
@@ -10021,8 +10304,10 @@ impl Parser {
         // that declares no `OpDrop`, so they are made before the drop pass's early return.
         self.synth_copy_cascades();
         // @PLN196 — likewise the fill functions a store upgrade calls, when asked for, and the
-        // drain after every whole-image load, which calls them for a converting load.
-        if self.upgrade_fills {
+        // drain after every whole-image load, which calls them for a converting load.  A
+        // per-file build always makes them: whether any file of the program loads a store is
+        // no fact of the file that declares the struct (@PLN249 B10).
+        if self.upgrade_fills || self.data.per_file {
             self.synth_upgrade_fills();
             self.synth_upgrade_routines();
         }
@@ -10048,7 +10333,7 @@ impl Parser {
                 DefType::Struct | DefType::EnumValue => self.record_releases_members(d_nr),
                 // An ENUM releases through whichever variant it currently holds.
                 DefType::Enum => !self.cascade_variants(d_nr).is_empty(),
-                // `@FR-H-Drop` / D-heap-13 (loft#1551) — a bare `vector<T>` gets a cascade of its own, for
+                // `@FR-H-Drop` / D-heap-13 — a bare `vector<T>` gets a cascade of its own, for
                 // the binding whose backing is a call's return buffer rather than a wrapper
                 // record.  The WRAPPER's cascade cannot serve it: reaching the elements
                 // through `main_vector<T>` needs the wrapper's address, which a collection
@@ -10174,6 +10459,34 @@ impl Parser {
             clean(data.def(d_nr).name()),
             clean(&data.def(d_nr).attributes()[a_nr].name)
         )
+    }
+
+    /// Every upgrade fill function ([`Parser::upgrade_fill_name`]) and routine wrapper
+    /// ([`Parser::upgrade_routine_name`]) the program holds.  Only the upgrade drain calls one,
+    /// and the drain is the program's (@PLN249 B10: the link unit), so a per-file build writes
+    /// each with the file that declares its struct or its routine.
+    #[must_use]
+    pub fn upgrade_fill_defs(data: &crate::data::Data) -> Vec<u32> {
+        let mut out = Vec::new();
+        for d_nr in 0..data.definitions() {
+            if data.def_type(d_nr) != DefType::Struct {
+                continue;
+            }
+            for a_nr in 0..data.def(d_nr).attributes().len() {
+                let name = Self::upgrade_fill_name(data, d_nr, a_nr);
+                let f = data.def_nr(&format!("n_{name}"));
+                if f != u32::MAX {
+                    out.push(f);
+                }
+            }
+        }
+        for r in Self::upgrade_routine_defs(data) {
+            let f = data.def_nr(&format!("n_{}", Self::upgrade_routine_name(data, r.item)));
+            if f != u32::MAX {
+                out.push(f);
+            }
+        }
+        out
     }
 
     /// `@FR-F-Default-Field`, @PLN196 step 5 — give every stored field whose default is NOT a constant a function
@@ -10423,18 +10736,10 @@ impl Parser {
     /// ([`Self::synth_upgrade_fills`]) and then finishes the call (`Stores::owed_finish`).
     /// A program that calls none of them gets no drain.
     fn synth_upgrade_drain(&mut self) {
-        // By name in every source: `swap_world` is declared by the `engine_host` library, which
-        // `def_nr` (this source and the stdlib) does not search.
-        const LOADS: [&str; 4] = [
-            "n_store_load",
-            "n_store_load_url",
-            "n_store_load_url_trusted",
-            "n_swap_world",
-        ];
         let loads: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| {
                 self.data.def_type(d) == DefType::Function
-                    && LOADS.contains(&self.data.def(d).name())
+                    && STORE_LOADS.contains(&self.data.def(d).name())
             })
             .collect();
         if loads.is_empty() {
@@ -10444,7 +10749,9 @@ impl Parser {
         let callers: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| d != drain && Self::calls_unwrapped(&self.data.def(d).code, &loads, drain))
             .collect();
-        if callers.is_empty() {
+        // A function placed from a header has no code here: its file says whether it calls a
+        // loader (`headers::Header::loads`), and its own build wraps the call.
+        if callers.is_empty() && !self.data.loads_elsewhere {
             return;
         }
         if drain == u32::MAX {
@@ -10821,23 +11128,26 @@ impl Parser {
     }
 
     /// The DIRECT struct fields a stage-B cascade releases: `(byte offset, read type, field
-    /// definition)` for each field whose own type owns a droppable, in declaration order.
+    /// definition, out of line)` for each field whose own type owns a droppable, in declaration
+    /// order.  An out-of-line field (`@FR-L-OutOfLine`: a nullable member on a size cycle, the
+    /// record's own type included) holds the number of a child record, read through
+    /// `out_of_line_read`; every other field holds its record in line at the offset.
     ///
     /// The inline sub-record kinds are [`Self::cascade_field_target`]'s; a collection field is
     /// stage E ([`Self::cascade_vectors`]). Between them they cover every member
     /// [`Data::type_owns_droppable`] follows, so `synth_drop_cascades` never declares a cascade
     /// it cannot fully fill — and never skips one it owed.
-    fn cascade_fields(&self, d_nr: u32) -> Vec<(u16, Type, u32)> {
+    fn cascade_fields(&self, d_nr: u32) -> Vec<(u16, Type, u32, bool)> {
         self.cascade_fields_for(Hook::Drop, d_nr)
     }
 
     /// [`Self::cascade_fields`] for either hook: the fields whose type `hook` reaches.
-    fn cascade_fields_for(&self, hook: Hook, d_nr: u32) -> Vec<(u16, Type, u32)> {
+    fn cascade_fields_for(&self, hook: Hook, d_nr: u32) -> Vec<(u16, Type, u32, bool)> {
         let kt = self.data.def(d_nr).known_type();
         let mut out = Vec::new();
         for a_nr in 0..self.data.def(d_nr).attributes().len() {
             let a = &self.data.def(d_nr).attributes()[a_nr];
-            // loft#2131 — a closure record's OWNER slot (`add_capture_owner_slots`) is hidden
+            // `@FR-L-CapOwn` — a closure record's OWNER slot (`add_capture_owner_slots`) is hidden
             // and holds the capture's whole record where the record owns it, so its DROP hooks
             // run here as a capture's do; a copy never duplicates what it owns.  Where it owns
             // nothing the scope pass strips the walk.
@@ -10853,7 +11163,8 @@ impl Parser {
             // over, whose root is the caller's record, not an element: its elements' hooks are
             // `cascade_shared_vectors`' walk over the capture, and the slot itself is only freed.
             if owner_of.is_some_and(|base| {
-                self.closure_shared_vectors
+                self.data
+                    .closure_shared_vectors
                     .contains_key(&(d_nr, base.to_string()))
             }) {
                 continue;
@@ -10864,20 +11175,24 @@ impl Parser {
             // A shared VECTOR capture wears its element's `Reference` spelling; it is walked by
             // `cascade_shared_vectors`, never released as one record.
             if self
+                .data
                 .closure_shared_vectors
                 .contains_key(&(d_nr, self.data.attr_name(d_nr, a_nr)))
             {
                 continue;
             }
-            if fd == d_nr || !self.hook_wants_def(hook, fd) {
-                continue; // a self-field cannot exist inline; skip defensively
+            // A member of the record's own type, or of a type that reaches it, is out of line
+            // (an inline one is refused as a size cycle), so the cascade follows it like any
+            // other member: `@FR-H-Drop` runs every member's hooks, a child of its own type too.
+            if !self.hook_wants_def(hook, fd) {
+                continue;
             }
             let name = self.data.attr_name(d_nr, a_nr);
             let off = self.database.position(kt, &name);
             if off == u16::MAX {
                 continue; // not laid out in this record — nothing to reach
             }
-            out.push((off, read_tp, fd));
+            out.push((off, read_tp, fd, self.data.field_is_out_of_line(d_nr, a_nr)));
         }
         out
     }
@@ -10928,10 +11243,10 @@ impl Parser {
     /// cascade RELEASES each one; the scope pass then removes the release of every capture
     /// the record only BORROWS (`strip_borrowed_capture_walk`), so the cascade releases
     /// exactly what the record adopted.  A generator handle is not one: its frame is given
-    /// back by its own hook (`(G-Hold)`).
+    /// back by its own hook (`@FR-G-Hold`).
     /// `@FR-L-CapOwn` — a struct's fn FIELDS whose closure record has something to release:
     /// `(byte offset of the field's child record, closure record)`.  The record is built in
-    /// the host's own store (`OpChildRec`, loft#1867), so it lives and dies with the host and
+    /// the host's own store (`OpChildRec`, `@FR-L-Escape`), so it lives and dies with the host and
     /// the host's cascade runs the record's.  One lambda per field (`assigned_lambda_d_nr`),
     /// so the record's type is known here.
     ///
@@ -10992,7 +11307,7 @@ impl Parser {
     }
 
     /// A CLOSURE record's shared vector captures (loft#1606): `(byte offset, vector type,
-    /// element type, element definition)` for each attribute [`Parser::closure_shared_vectors`]
+    /// element type, element definition)` for each attribute [`Data::closure_shared_vectors`]
     /// names whose elements own a droppable.  The attribute holds the captured vector's own
     /// `DbRef`, so the walk reads it with `OpGetDbRef` where [`Self::cascade_vectors`] reads an
     /// inline field.
@@ -11001,7 +11316,7 @@ impl Parser {
         let mut out = Vec::new();
         for a_nr in 0..self.data.def(d_nr).attributes().len() {
             let name = self.data.attr_name(d_nr, a_nr);
-            let Some(vec_tp) = self.closure_shared_vectors.get(&(d_nr, name.clone())) else {
+            let Some(vec_tp) = self.data.closure_shared_vectors.get(&(d_nr, name.clone())) else {
                 continue;
             };
             let Type::Vector(elm, _) = vec_tp.base() else {
@@ -11206,7 +11521,7 @@ impl Parser {
     }
 
     /// [`Self::cascade_element`] for either hook.  A generator handle has no copy — a copy that
-    /// reaches one is refused (`(H-Copy-Refuse)`) — so the copy cascade never walks one.
+    /// reaches one is refused (`@FR-H-Copy-Refuse`) — so the copy cascade never walks one.
     fn cascade_element_for(&self, hook: Hook, elm: Type) -> Option<(Type, u32)> {
         match elm.base() {
             Type::Iterator(..) | Type::Tuple(_) if hook == Hook::Copy => None,
@@ -11232,7 +11547,7 @@ impl Parser {
                 let td = self.data.type_def_nr(&elm);
                 (td != u32::MAX).then(|| (Type::Reference(td, crate::data::Deps::none()), td))
             }
-            // A VECTOR element (loft#1597, @FR-H-Drop): released through its own collection's cascade —
+            // A VECTOR element (@FR-H-Drop): released through its own collection's cascade —
             // the `vector<T>` def's walk of its elements — read as the vector the element's
             // slot holds, as `v[i]` reads it.  A vector of vectors released nothing.
             Type::Vector(inner, _) if self.hook_wants_type(hook, inner) => {
@@ -11361,7 +11676,7 @@ impl Parser {
             ops.push(release);
         }
         // loft#1601 — a keyed field's records release the generator frames they hold, and
-        // only those (`(H-Drop-Not)` keeps their hooks out).
+        // only those (`@FR-H-Drop-Not` keeps their hooks out).
         for (off, ktp) in self.cascade_keyed(t).into_iter().rev() {
             let walk = self.data.def_nr(&self.data.keyed_frames_name(&ktp));
             if walk == u32::MAX {
@@ -11377,6 +11692,22 @@ impl Parser {
         self.finish_drop_cascade(c_nr, ops, outer_vars, outer_context);
     }
 
+    /// The record a cascade member names: read in line at `off`, or for an out-of-line member
+    /// (`@FR-L-OutOfLine`) the child record its number names — null where there is no child,
+    /// which the cascade's liveness guard reads as an absent member.
+    fn cascade_member(
+        &mut self,
+        ftype: &Type,
+        off: u16,
+        self_var: u16,
+        out_of_line: bool,
+    ) -> Value {
+        if out_of_line {
+            return self.out_of_line_read(ftype, u32::from(off), Value::Var(self_var));
+        }
+        self.get_val(ftype, false, u32::from(off), Value::Var(self_var), u32::MAX)
+    }
+
     /// The releases of `t`'s embedded and pointer record fields, last declared first: each
     /// field's cascade, guarded on the field being written — and in an except cascade (`path`),
     /// less the member the path names, through the except of a record it runs through.
@@ -11387,18 +11718,18 @@ impl Parser {
         path: Option<(u16, u16, u16)>,
         ops: &mut Vec<Value>,
     ) {
-        for (off, ftype, fd) in self.cascade_fields(t).into_iter().rev() {
+        // A child of the record's own type is released LAST of the members (`(H-Drop)` runs the
+        // record's hook and then its members', in no order among them): the self-call is then
+        // the cascade's tail, which `@FR-R-TailSelf` makes a jump, so a list of any length
+        // releases with no frame per link.
+        let mut fields: Vec<_> = self.cascade_fields(t).into_iter().rev().collect();
+        fields.sort_by_key(|(_, _, fd, out_of_line)| *out_of_line && *fd == t);
+        for (off, ftype, fd, out_of_line) in fields {
             let target = self.data.drop_cascade_nr(fd);
             if target == u32::MAX {
                 continue;
             }
-            let field = self.get_val(
-                &ftype,
-                false,
-                u32::from(off),
-                Value::Var(self_var),
-                u32::MAX,
-            );
+            let field = self.cascade_member(&ftype, off, self_var, out_of_line);
             // Guarded for the same reason the scope-exit call is: the free is null-tolerant
             // and a drop is not, so a field on a record that was never written must not run
             // the author's release against a record that does not exist.
@@ -11677,7 +12008,7 @@ pub(crate) enum DefaultSite {
         /// The field's declared type is a struct or a struct enum, so a default that BUILDS rather than
         /// calls or names is a nested struct literal — and its field writes carry the
         /// NESTED struct's offsets, which `object_init`'s `Var(0)` rewrite then applies
-        /// to the record (loft#701).  Read from the declared TYPE, not from the IR:
+        /// to the record (`@FR-F-Default-Field`).  Read from the declared TYPE, not from the IR:
         /// the shape differs between passes — pass 1 has an offset-less `Insert`, pass 2
         /// an `Object` block — and the verdict may not, because a function that first
         /// appears in pass 2 is exactly what H5 rejects.
@@ -11690,7 +12021,8 @@ pub(crate) enum DefaultSite {
     Parameter { count: u16 },
 }
 
-/// loft#698 / loft#699 — can this default be replayed at its replay site AS IT STANDS?
+/// `@FR-F-Default`, `@FR-F-Default-Field` — can this default be replayed at its replay site
+/// AS IT STANDS?
 ///
 /// A default is lowered in a context that has no frame of its own (a struct, or a
 /// signature) and replayed in one that does (a construction site, or a call site).  So
@@ -11732,7 +12064,7 @@ pub(crate) fn default_replayable_in_place(value: &crate::data::Value, site: Defa
         DefaultSite::Parameter { count } => v < count,
     };
     let is_field = matches!(site, DefaultSite::Field { .. });
-    // loft#701 — a nested struct literal builds THROUGH the record, at the nested
+    // `@FR-F-Default-Field` — a nested struct literal builds THROUGH the record, at the nested
     // struct's own offsets: `A { x, p: P = P { … } }` wrote `px` over `x`, and with `p`
     // first the writes landed right but the supplied sibling was lost.  Hoisting is what
     // gets the offsets right, because then the CALLER writes the field and applies its
@@ -11823,7 +12155,7 @@ impl Parser {
     /// (@PLN236 P2-G3).  A tuple the record cannot lay out (`ref_tuple_is_record`) keeps the
     /// by-value form and its refusal; `LOFT_NO_TUPLE_PLACE_RETURN=1` boxes as a value again.
     pub(crate) fn place_tuple_return(&mut self, result: Type) -> Type {
-        // `.base()`: a tuple has no `τ?` (`(T-Absent)`), so the peel changes nothing it can
+        // `.base()`: a tuple has no `τ?` (`@FR-T-Absent`), so the peel changes nothing it can
         // meet; it keeps the shape question asked as `@FR-N-Shape` asks every one.
         let Type::Tuple(elems) = result.base() else {
             return result;
@@ -11873,8 +12205,8 @@ pub(crate) struct HeaderVar {
 }
 
 /// Which of the two hooks the compiler calls on its own a cascade serves: `OpDrop` at a
-/// structure's death, `OpCopy` on the new structure a copy makes (`formal/heap.md`
-/// `(H-Copy-Lease)`).  The member walks are shared; only what they ask of a member differs.
+/// structure's death, `OpCopy` on the new structure a copy makes (`@FR-H-Copy-Lease`).  The
+/// member walks are shared; only what they ask of a member differs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hook {
     Drop,

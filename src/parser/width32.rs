@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
-//! @PLN204 — the 32-bit regime's boundary with 64-bit code.
+//! The 32-bit regime's boundary with 64-bit code.
 //!
 //! A file under the regime (`#width 32`, or every file, the stdlib too, under `LOFT_WIDTH=32`)
 //! reads a plain `integer` as an `i32` and a plain `float` as a `single` (`parse_type_inner`),

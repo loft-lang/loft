@@ -184,6 +184,15 @@ the opcode directly, so the two indices never meet at runtime.
 Mixing them up in a codegen fix *does* meet at runtime — with
 silent data corruption.
 
+### The order type rows are minted in is observable
+
+A type row's number is the order it was registered in `Stores`, and native's `init()`
+replays the registrations in that order, so moving where a row is minted renumbers the
+rows the C backend writes.  A site that mints rows keeps its place:
+`rewrite_vector_write_triplets` registers the element rows of each of a generic template's
+own variables up front, before it looks for any triplet; an interface's associated type (a
+placeholder whose parent is the interface) mints its rows where a write of it is rewritten.
+
 ### Dependency Lists (`Vec<u16>`)
 
 Types carrying `Vec<u16>` track ownership for scope-based freeing.
@@ -454,6 +463,27 @@ safely share slots.
 Called (in debug builds) from `state.rs` after `byte_code()` completes, immediately before
 `state.execute()`.
 
+### A work-ref substituted out of the IR is retired
+
+When the one-buffer binding at a return site substitutes a work-ref out of the IR
+(`ref_return`'s chain leg), every use of it names the return buffer instead, and the
+variable names no storage.  `Function::unregister_work_ref` retires it:
+
+- **It leaves the work-ref registry**, or the orphan still gets a `Set(v, Null)` preamble
+  and a scope-exit free — and the presence of a free flips the tail-`If` emission into the
+  discarded-statement + `Return(Null)` shape, which returns the null sentinel on native.
+- **It is marked never-free** (`@FR-O-Override`).  Leaving the registry is not enough: a
+  producer other than the bare-call site may have minted it (the `inline ref copy`
+  projection materialiser marks its ref `inline_ref` too), and the sweep that inserts THOSE
+  null-inits has already run when the return site substitutes.  The never-free flag is what
+  says "names no storage": it suppresses the free and tells `check_ref_leaks` this is a dead
+  declaration, not a leaked store.  The two parser passes materialise a `??` chain at
+  different sites, so pass 2's ref is the one substituted out; the `= null` the earlier
+  sweep emitted for it stays behind as a dead store.
+- **The flag cannot hide a real leak here**, and the compiler checks why:
+  `substitute_work_ref` lists every `Value` variant with no wildcard arm, so the rewrite is
+  total — no use of the variable survives it, and a variable with no uses holds no store.
+
 ---
 
 ## Bytecode Operators — `src/fill.rs`
@@ -691,8 +721,9 @@ its function values.
 Where the interpreter and a compiled target have to meet, the meeting point sits outside
 both of them:
 
-- **Answers both ask** live in `opt`: the key of a library artifact (`opt::native_key`),
-  which functions compile (`native_gate`), and the names a library gives its ids (`lib_ids`).
+- **Answers both ask** live in `opt`: the key of a library artifact (`opt::native_key`) and
+  which functions compile (`native_gate`).  The names a library gives its ids (`lib_ids`)
+  name only the data tables, so they sit in `core`, where a placed header reads them too.
 - **The layout both link** lives in the runtime (`host_abi`).
 - **A decision that needs both halves** is composed by the driver.  The interpreter adopts
   an artifact (`native_adopt::adopt_shared_cdylib`), the C backend builds one — a hosted C unit

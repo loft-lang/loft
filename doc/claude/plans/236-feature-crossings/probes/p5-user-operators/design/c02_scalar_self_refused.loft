@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P5 probe — operators on a program's own type: a design point (p5-user-operators.md).
-// the definition that would back it — a built-in `self`, the other operand a type of this source — is refused (P5-F1).
-// EXPECT: error: `times` is a stdlib operator on
+// the definition that backs it — a built-in `self`, the other operand a type of this source — is admitted (C25-B, @C206).
+// EXPECT: 2 4
 value struct V2 { x: float, y: float }
 operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
 operator minus(self: V2, o: V2) -> V2 { V2 { x: self.x - o.x, y: self.y - o.y } }

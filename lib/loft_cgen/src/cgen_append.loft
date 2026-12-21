@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-AppendTwin` as `src/c/body.rs` writes it: the statement-level site
+// @PLN91 strand 12 — `@FR-R-AppendTwin` in the C: the statement-level site
 // (`append_site`), the call that takes the `__ap` twin (`append_call`), the twin's own body
 // (`append_twin`, `append_twin_buffer_op`), the window clause (`apw_operator`, the window an
 // append-twin call is handed) and the loop clause (`open_loop_windows`).

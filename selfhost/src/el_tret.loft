@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The text-return promotion (@PLN104, src/parser/control.rs `targeted_tret_promotion`): a text
+// The text-return promotion (@PLN104, `targeted_tret_promotion`): a text
 // function with no buffer of its own whose answer this frame owns — a literal, a call's buffer,
 // a local's text — would hand back text that dies with the frame.  After the second pass each
 // function of the program the ownership oracle finds so (`report_tret_promotions`,
@@ -19,6 +19,9 @@ use el_ex_base;
 use el_buffers;
 use own;
 
+// Runs once both passes are done, where every declaration exists: a local bound to a call of a
+// function declared further down is typed by then, so the signature it grows is the one every
+// caller sees (loft#918).
 pub fn promote_text_returns(e: el::El) {
   // (A generic instance whose text answer took a hidden buffer while it was filled: its
   // callers were built against the shorter signature.)
@@ -54,7 +57,8 @@ pub fn promote_text_returns(e: el::El) {
 // each `return x` through `___tret_N = x; return ___tret_N`, the tail as `___tret_N = tail;
 // ___tret_N` (a tail that always returns keeps its returns and answers the buffer after them) —
 // which `text_return` makes the hidden `&text` parameter, renumbered onto its argument slot.
-// port: control.rs promote_text_return_def
+// The renumbering makes the buffer's attribute index and variable index one number: its return
+// dep is read in both spaces, and were they to differ the owned text would orphan (loft#568).
 // Only a text function whose body IS a block with statements is promoted — matched as it
 // stands, as Rust matches it.  Any other one (an interface's method declaration has no body)
 // keeps its signature, and `patch_callers` leaves its calls alone: they already pass every
@@ -148,7 +152,9 @@ fn argument_slot(f: ir::Function, tv: integer) -> integer {
 }
 
 // `Function::swap_variables` on the stored table: the two entries, the names resolving to them,
-// the inline marks and every reference a variable or a type keeps to either number.
+// the inline marks and every reference a variable or a type keeps to either number (@PLN104).
+// It moves a late-promoted text return buffer into the slot its attribute index names, the
+// `a == v` the returned type's dep needs (loft#568).
 fn swap_variables(f: ir::Function, a: integer, b: integer) -> ir::Function {
   // Built entry by entry from the source table, each one's types renumbered before it is
   // written into its copy.
@@ -248,7 +254,8 @@ fn renumber_list(l: vector<ir::Node>, from: integer, to: integer) -> vector<ir::
 
 // `patch_tret_callers` (Phase B): every call of a promoted function that hands fewer arguments
 // than it now takes is given a fresh `__work_cN` buffer (`add_defaults`' `&text` arm), each new
-// buffer set empty at the head of the caller's body.
+// buffer set empty at the head of the caller's body — never one already live in the call, which
+// would hand the callee the buffer holding its own argument (loft#671).
 fn patch_callers(e: el::El, promoted: vector<integer>, after_decls: boolean = false) {
   for c in e.b.data.definitions {
     cd = c#index;

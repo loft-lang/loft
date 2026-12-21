@@ -308,7 +308,7 @@ impl State {
         let v1 = self.string_mut(off);
         let owned = Self::aliased_source(dst_at, dst_cap, text.str());
         let before = (v1.as_ptr() as usize, v1.capacity());
-        // `@FR-E-NullArg` — a null SOURCE makes the concatenation null (loft#1924).
+        // `@FR-E-NullArg` — a null SOURCE makes the concatenation null.
         ops::append_text(v1, owned.as_deref().unwrap_or(text.str()));
         if let Some(fn_nr) = tl_fn {
             text_tl_grow(
@@ -371,13 +371,12 @@ impl State {
     #[inline]
     pub fn get_slot_ref(&mut self) {
         let fld = self.code::<u16>();
-        let pp = self.code::<u16>();
         let r = self.get_stack::<DbRef>();
         let t = self
             .database
             .store(&r)
             .read::<DbRef>(r.rec, r.pos + u32::from(fld));
-        let v = self.database.slot_read(&t, pp);
+        let v = self.database.slot_read(&t);
         self.put_stack(v);
     }
 
@@ -385,12 +384,10 @@ impl State {
     #[inline]
     pub fn move_slot_ref(&mut self) {
         let tp = self.code::<u16>();
-        let wkt = self.code::<u16>();
-        let pp = self.code::<u16>();
         let src = self.get_stack::<DbRef>();
         let r = self.get_stack::<DbRef>();
         let mut cell = self.database.store(&r).read::<DbRef>(r.rec, r.pos);
-        self.database.slot_move(&mut cell, &src, tp, wkt, pp);
+        self.database.slot_move(&mut cell, &src, tp);
         *self.database.store_mut(&r).addr_mut::<DbRef>(r.rec, r.pos) = cell;
     }
 
@@ -398,12 +395,10 @@ impl State {
     #[inline]
     pub fn set_slot_ref(&mut self) {
         let tp = self.code::<u16>();
-        let wkt = self.code::<u16>();
-        let pp = self.code::<u16>();
         let v1 = self.get_stack::<DbRef>();
         let r = self.get_stack::<DbRef>();
         let mut cell = self.database.store(&r).read::<DbRef>(r.rec, r.pos);
-        self.database.slot_write(&mut cell, &v1, tp, wkt, pp);
+        self.database.slot_write(&mut cell, &v1, tp);
         *self.database.store_mut(&r).addr_mut::<DbRef>(r.rec, r.pos) = cell;
     }
 
@@ -462,7 +457,7 @@ impl State {
         let owned = Self::aliased_source(dst_at, dst_cap, text.str());
         let v1 = self.string_ref_mut(off);
         let before = (v1.as_ptr() as usize, v1.capacity());
-        // `@FR-E-NullArg` — a null SOURCE makes the concatenation null (loft#1924).
+        // `@FR-E-NullArg` — a null SOURCE makes the concatenation null.
         ops::append_text(v1, owned.as_deref().unwrap_or(text.str()));
         if let Some(fn_nr) = tl_fn {
             text_tl_grow(
@@ -678,7 +673,7 @@ impl State {
     }
 
     /// `OpTextWalkStep` — one step of a `for c in T` walk: the parser's `for text next` block
-    /// (the shape `opt::char_walk::char_walks` matches for `--native`'s `(R-CharWalk)`) in one op.
+    /// (the shape `opt::char_walk::char_walks` matches for `--native`'s `@FR-R-CharWalk`) in one op.
     /// `index = next`; the character at `next`; `next`
     /// advanced by the character's UTF-8 width; `next = index + 1` when that did not move it;
     /// `c` bound to the character.  The same functions as the unfused ops, in the same order.

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // The bytecode writer in loft, its tuples (@PLN91,
-// doc/claude/plans/91-self-host/rust-dependencies.md step 1): the port of the tuple arms of
-// `src/state/codegen.rs` — a tuple value, a member read and stored (`TupleGet`, `TuplePut`),
+// doc/claude/plans/91-self-host/rust-dependencies.md step 1): writes each tuple shape the Rust
+// writer has an arm for — a tuple value, a member read and stored (`TupleGet`, `TuplePut`),
 // a tuple local read, stored, first bound and nulled, and its text members freed.  A tuple
 // local lies in its frame slot one stepped slot per member (`@FR-L-Tuple`,
 // `frame::member_step`); a local owns its text members and an argument borrows them
@@ -19,7 +19,8 @@ use bgen;
 use el_ir;
 use narrow;
 
-// The members of a tuple type; none for any other type.
+// The members of a tuple type, read through `base`: an absent tuple is a tuple of null members
+// (`@FR-T-Absent`); none for any other type.
 fn elems_of(t: ir::TypeT) -> vector<ir::TypeT> {
   match bgen::base(t) {
     TyTuple { elems } => elems,
@@ -184,7 +185,7 @@ fn push_member(g: bgen::Gen, e: ir::TypeT, abs: integer, own: boolean, sl: narro
 fn push_all(g: bgen::Gen, elems: vector<ir::TypeT>, base: integer, own: boolean, var: integer) {
   for e in elems {
     abs = base + offset(elems, e#index, own);
-    match e {
+    match bgen::base(e) {
       TyTuple { elems: inner } => push_all(g, inner, abs, own, -1),
       _ => push_member(g, e, abs, own, member_slot(g, var, elems, e#index)),
     }
@@ -210,6 +211,8 @@ fn put_member(g: bgen::Gen, e: ir::TypeT, abs: integer, own: boolean, first: boo
     TySingle => "OpPutSingle",
     TyCharacter => "OpPutCharacter",
     TyEnum { n: _, is_ref, dep: _ } => if is_ref { "" } else { "OpPutEnum" },
+    // A borrowed text member is `OpPutText`: `OpAppendText` pops another amount, so the
+    // write would land one member high (loft#1004).  An owned one is emptied and appended.
     TyText { dep: _ } => if own { "OpAppendText" } else { "OpPutText" },
     _ => "",
   };
@@ -241,7 +244,7 @@ fn put_all(g: bgen::Gen, elems: vector<ir::TypeT>, base: integer, own: boolean, 
   while i >= 0 {
     e = elems[i]!;
     abs = base + offset(elems, i, own);
-    match e {
+    match bgen::base(e) {
       TyTuple { elems: inner } => put_all(g, inner, abs, own, first, -1),
       _ => put_member(g, e, abs, own, first, member_slot(g, var, elems, i)),
     }
@@ -256,7 +259,8 @@ pub fn read(g: bgen::Gen, v: integer) -> ir::TypeT {
   tp
 }
 
-// A link to a tuple read whole: each member through the link.
+// A link to a tuple read whole: each member through the link, the reads a member read already
+// is (`@FR-B-Ref-Uniform`).
 pub fn read_link(g: bgen::Gen, v: integer, inner: ir::TypeT) -> ir::TypeT {
   items: vector<ir::Node> = [];
   for e in elems_of(inner) {
@@ -299,7 +303,10 @@ fn link_elems(t: ir::TypeT) -> vector<ir::TypeT> {
   }
 }
 
-// `Value::TupleGet`: one member of tuple local `v`.
+// `Value::TupleGet`: one member of tuple local `v`.  Through a link the member is read at its
+// STACK offset, not the `__tuple` record's field offset — a text pair's second member sits 16
+// bytes in, not 4 (loft#1006); a link to a tuple with anything but scalars in it is the record
+// form (`@FR-T-Ref-Rep`), so a member `link_op` has no read for stops the writer.
 pub fn get(g: bgen::Gen, v: integer, idx: integer) -> ir::TypeT {
   tp = bgen::var_of(g, v).type_def[0] ?? ir::TyVoid;
   linked = link_elems(tp);
@@ -319,7 +326,7 @@ pub fn get(g: bgen::Gen, v: integer, idx: integer) -> ir::TypeT {
   e = elems[idx] ?? ir::TyVoid;
   own = owned(g, v);
   abs = (g.slots[v] ?? 0) + offset(elems, idx, own);
-  match e {
+  match bgen::base(e) {
     TyTuple { elems: inner } => push_all(g, inner, abs, own, -1),
     _ => push_member(g, e, abs, own, member_slot(g, v, elems, idx)),
   }
@@ -337,7 +344,7 @@ pub fn put(g: bgen::Gen, v: integer, idx: integer, value: ir::Node) -> ir::TypeT
       return ir::TyVoid;
     }
     bgen::init_slot(g, v, "OpVarRef");
-    bgen::generate(g, value, false);
+    _ = bgen::generate(g, value, false);
     bgen::add_op(g, op);
     bgen::put_u16(g.o, offset(linked, idx, false));
     return ir::TyVoid;
@@ -345,16 +352,18 @@ pub fn put(g: bgen::Gen, v: integer, idx: integer, value: ir::Node) -> ir::TypeT
   elems = elems_of(tp);
   e = elems[idx] ?? ir::TyVoid;
   own = owned(g, v);
+  // A function member is pushed as its whole pair, which `OpPutFnRef` pops (loft#1069).
   if is_function(e) {
     bgen::fn_ref_value(g, value);
   } else {
-    bgen::generate(g, value, false);
+    _ = bgen::generate(g, value, false);
   }
   abs = (g.slots[v] ?? 0) + offset(elems, idx, own);
-  match e {
+  match bgen::base(e) {
     TyTuple { elems: inner } => put_all(g, inner, abs, own, false, -1),
     _ => {
-      // A single member's reference kinds are named, not derived (`TuplePut`'s own list).
+      // A single member's reference kinds are named, not derived (`TuplePut`'s own list); a
+      // keyed collection is the same handle its vector twin is (loft#1225).
       store = match bgen::base(e) {
         TyReference { n: _, dep: _ } => true,
         TyVector { inner: _, dep: _ } => true,
@@ -422,7 +431,7 @@ fn members_with_fn_refs(g: bgen::Gen, elems: vector<ir::TypeT>, items: vector<ir
       _ => {}
     }
     if !nested {
-      bgen::generate(g, item!, false);
+      _ = bgen::generate(g, item!, false);
     }
   }
 }
@@ -443,7 +452,7 @@ pub fn first_bind(g: bgen::Gen, v: integer, value: ir::Node) {
     _ => {}
   }
   if !literal {
-    bgen::generate(g, value, false);
+    _ = bgen::generate(g, value, false);
   }
   if g.position == before {
     return;
@@ -455,7 +464,7 @@ pub fn first_bind(g: bgen::Gen, v: integer, value: ir::Node) {
 pub fn set(g: bgen::Gen, v: integer, value: ir::Node) {
   tp = bgen::var_of(g, v).type_def[0] ?? ir::TyVoid;
   before = g.position;
-  bgen::generate(g, value, false);
+  _ = bgen::generate(g, value, false);
   if g.position == before {
     bgen::stop(g, "not written yet: a tuple set to a value that pushes nothing");
     return;
@@ -463,12 +472,13 @@ pub fn set(g: bgen::Gen, v: integer, value: ir::Node) {
   put_all(g, elems_of(tp), g.slots[v] ?? 0, owned(g, v), false, v);
 }
 
-// `emit_tuple_null_init`: each member's zero stored, a text member's slot made a text.
+// `emit_tuple_null_init`: each member's zero stored, a text member's slot made a text — every
+// member kind the other tuple walkers carry, a character and a plain enum among them (loft#808).
 fn null_all(g: bgen::Gen, elems: vector<ir::TypeT>, base: integer, own: boolean, var: integer) {
   for e in elems {
     abs = base + offset(elems, e#index, own);
     nested = false;
-    match e {
+    match bgen::base(e) {
       TyTuple { elems: inner } => {
         null_all(g, inner, abs, own, -1);
         nested = true;
@@ -634,7 +644,7 @@ pub fn reencode_argument(g: bgen::Gen, v: integer) {
 }
 
 // The `OpSetInt4` arms of `generate_call` (`@FR-L-Ref`: a fn-ref field holds the 4-byte function
-// id): a FUNCTION-VALUE tuple member (#493) or fn-ref local stored into a field pushes only the
+// id): a FUNCTION-VALUE tuple member (loft#493) or fn-ref local stored into a field pushes only the
 // id that opens its slot, `OpVarInt` at the member's or the local's offset, where the default
 // push would put the whole fn-ref there.  False where `arg` is neither.
 pub fn fn_dnr(g: bgen::Gen, arg: ir::Node) -> boolean {

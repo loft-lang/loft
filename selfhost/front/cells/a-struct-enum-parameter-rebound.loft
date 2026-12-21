@@ -1,33 +1,44 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Gate E cell: a struct-enum parameter rebound whole — by a variant literal, a variable, a call — frees an earlier rebind against the entry witness, detaches and binds (rebind_local_heap_param); a local holding one variant given a sibling's literal is its enum's.
-// @FR-F-ParamRebind: a struct-enum parameter rebound whole stays local: the caller's `a`, `b` print unchanged.
+// Gate E cell: a local bound to a struct-enum parameter, then rebound whole — by a variant literal, a variable, a call; a local holding one variant given a sibling's literal is its enum's.
+// @FR-F-ParamNoAssign, @FR-B-Copy: the parameter is not assigned; the local bound to it is a copy, so the caller's `a`, `b` print unchanged.
 // @FR-C-Var: a local given one variant then a sibling's literal holds its enum.
-// Prints: 14 6 200 8 10 {x:3} {y:100}
+// Prints: 17 129 203 11 10 P {x:3} Q {y:100}
 enum S { P { x: integer }, Q { y: integer } }
 
 fn mk(n: integer) -> S { Q { y: n } }
 
+fn val(s: S) -> integer { match s { P { x } => x, Q { y } => y * 2 } }
+
 fn lit(s: S) -> integer {
-  s = Q { y: 7 };
-  match s { P { x } => x, Q { y } => y * 2 }
+  t = s;
+  k = val(t);
+  t = Q { y: 7 };
+  k + val(t)
 }
 
 fn reads(s: S, n: integer) -> integer {
-  s = Q { y: n * 10 };
-  s = P { x: n };
-  match s { P { x } => x, Q { y } => y * 2 }
+  t = s;
+  k = val(t);
+  t = Q { y: n * 10 };
+  m = val(t);
+  t = P { x: n };
+  k + m + val(t)
 }
 
 fn from_var(s: S, o: S) -> integer {
-  s = o;
-  match s { P { x } => x, Q { y } => y * 2 }
+  t = s;
+  k = val(t);
+  t = o;
+  k + val(t)
 }
 
 fn from_call(s: S) -> integer {
-  s = mk(4);
-  match s { P { x } => x, Q { y } => y * 2 }
+  t = s;
+  k = val(t);
+  t = mk(4);
+  k + val(t)
 }
 
 fn local() -> integer {

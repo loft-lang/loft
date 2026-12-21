@@ -2,10 +2,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the loops of the function writer: `loop_stmt` … `loop_core` of
-// `src/c/body.rs` and the rules a loop is written under — `@FR-R-Peel` (`body/peel.rs`),
-// `@FR-R-StickySum` (`body/sticky.rs`), `@FR-R-SpecChain` (`body/spec_chain.rs`),
-// `@FR-R-GuardedChain` (`body/chain.rs`), `@FR-R-Invariant` (`hold_invariants`,
+// @PLN91 strand 12 — the loops of the function writer: `loop_stmt` … `loop_core` and the
+// rules a loop is written under — `@FR-R-Peel`, `@FR-R-StickySum`, `@FR-R-SpecChain`,
+// `@FR-R-GuardedChain`, `@FR-R-Invariant` (`hold_invariants`,
 // `opt::hoist::invariant_chains`) and `@FR-R-RangedCall`'s guarded copy (`range_guard`).
 //
 // The Rust writer names a node an analysis admitted by its ADDRESS.  A loft node has none to
@@ -13,6 +12,7 @@
 // written: a memo by the chain's spelling, a guarded operator by the guard's leaves, both for
 // the loop whose body the node stands in (`W.memos`' top frame, `ChainFrame.depth`).  A nested
 // loop is walked by neither analysis, so that loop is the only one whose answer a node has.
+// Part of the native C generator (`@I68`).
 
 use cgen_transient;
 use ir;
@@ -205,7 +205,7 @@ fn holds_opaque(v: ir::Node, refs: boolean) -> boolean {
 }
 
 // `invariant_chains`: the maximal invariant integer chains of loop `lp`, in first-appearance
-// order.
+// order, each evaluated once (`@FR-R-Invariant`).
 fn invariant_chains(x: Cx, w: W, lp: ir::Block) -> vector<Memo> {
   out: vector<Memo> = [];
   for op in lp.operators {
@@ -326,7 +326,7 @@ pub fn invariant_use(x: Cx, w: W, at: integer, ind: integer) -> E {
 }
 
 // ---------------------------------------------------------------------------------------------
-// `@FR-R-StickySum`
+// `@FR-R-StickySum` (`@PLN219`)
 
 // `leaves_past`: does a `break` or `continue` in the loop leave past its own exit?
 fn leaves_past(v: ir::Node, depth: integer) -> boolean {
@@ -430,7 +430,8 @@ fn by_reference(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
 }
 
 // `t_update`: is `t` a temp the sum `v` is staged through — written once in the loop, as
-// `t = v ± e`, and nowhere else in the function but by a null init, never by reference?
+// `t = v ± e`, and nowhere else in the function but by a null init, never by reference?  The temp
+// is the one `@FR-R-SameRead` stages a sum through.
 fn t_update(b: ir::Bundle, code: ir::Node, lp: ir::Block, t: integer, v: integer) -> boolean {
   in_loop = [0];
   shaped = [true];
@@ -542,7 +543,7 @@ fn all_sum_ok(b: ir::Bundle, code: ir::Node, lp: ir::Block, nodes: vector<ir::No
   good
 }
 
-// `sum_ranged`: does `(R-Range)` prove every update of `v` in the loop plain?
+// `sum_ranged`: does `@FR-R-Range` prove every update of `v` in the loop plain?
 fn sum_ranged(x: Cx, w: W, lp: ir::Block, v: integer) -> boolean {
   count = [0];
   open = [0];
@@ -688,7 +689,7 @@ pub fn sticky_update(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) -
       } else {
         return false
       };
-      // An update `(R-Range)` proves cannot fault is that rule's: plain, no flag.
+      // An update `@FR-R-Range` proves cannot fault is that rule's: plain, no flag.
       if range_proves(x, w, name, args) {
         return false;
       }
@@ -727,7 +728,7 @@ pub fn sticky_update(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) -
 }
 
 // ---------------------------------------------------------------------------------------------
-// `@FR-R-SpecChain`
+// `@FR-R-SpecChain` (`@PLN219`)
 
 fn chain_name(name: text) -> boolean {
   name == "OpAddInt" || name == "OpMinInt" || name == "OpMulInt" || name == "OpLandInt" || name == "OpLorInt" || name == "OpEorInt"
@@ -842,7 +843,7 @@ fn checked_chain(nodes: vector<SpecNode>, at: integer) -> text {
   "{f}(cx, {checked_chain(nodes, n.lhs)}, {checked_chain(nodes, n.rhs)})"
 }
 
-// `chain_admitted`: does `(R-GuardedChain)` own an operator of the chain under `v`?
+// `chain_admitted`: does `@FR-R-GuardedChain` own an operator of the chain under `v`?
 fn chain_admitted(x: Cx, w: W, v: ir::Node) -> boolean {
   if w.vf && has_plain_mark(v) {
     return true;
@@ -879,9 +880,11 @@ fn has_plain_mark(v: ir::Node) -> boolean {
   }
 }
 
-// `spec_chain`: `var = value` for an integer local and a chain of at least two operators not
-// all proven plain, inside a loop — the processor's operators, every event the checked chain
-// would answer null for gathered in one flag.  Answers whether it wrote it.
+// `spec_chain`: `var = value` for an integer local and a chain of at least two operators not all
+// proven plain, inside a loop — the processor's operators, every event the checked chain would
+// answer null for gathered in one flag.  Answers whether it wrote it.  Only inside a loop: outside
+// one there is no chain to shorten, and the longer statement would cost a small function its
+// `inline` (`@FR-R-Inline` counts statements).
 pub fn spec_chain(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) -> boolean {
   if w.gen_elem != "" || (env_variable("LOFT_NO_SPEC_CHAIN") ?? "0") != "0" || (env_variable("LOFT_RELEASE_PASS_PROBE") ?? "0") != "0" || len(w.loops) == 0 {
     return false;
@@ -1213,8 +1216,10 @@ fn sole_set(b: ir::Bundle, ops: vector<ir::Node>, v: integer, steps: boolean, fo
 }
 
 // `nested_counted_loops`: every counted loop nested anywhere in `lp`, with the seed of its
-// stepped counter.  A loop whose seed is set from two places, or not at all in `lp`, is left
-// out.
+// stepped counter — the leaves `@FR-R-GuardedChain`'s guard bounds that counter by.  A loop
+// whose seed is set from two places, or not at all in `lp`, is left out.  A non-literal end is
+// taken once into a local in the loop's prelude (`@FR-I-Range`), so an end set once in `lp` is
+// read as the value it was set from.
 fn nested_counted_loops(b: ir::Bundle, lp: ir::Block) -> vector<Nested> {
   loops: vector<ir::Block> = [];
   walk_all(lp.operators, fn(n: ir::Node) {
@@ -1256,6 +1261,7 @@ struct Guard {
 
 // `chain_guard`: the guard of counted loop `lp`, written before it — or null: no chain, one
 // admitted operator, a nested loop whose seed or end is not a leaf, or the release-pass probe.
+#long "inherited"
 fn chain_guard(x: Cx, w: W, lp: ir::Block, ind: integer) -> Guard? {
   if w.gen_elem != "" || (env_variable("LOFT_RELEASE_PASS_PROBE") ?? "0") != "0" || (env_variable("LOFT_NO_GUARDED_CHAIN") ?? "0") != "0" {
     return null;
@@ -1449,7 +1455,7 @@ fn framed(f: ChainFrame, guard: text) -> ChainFrame {
   ChainFrame { d: f.d, depth: f.depth, guard: guard, own: f.own, nested: f.nested, written: f.written, escaped: f.escaped }
 }
 
-// port: body.rs fn split_copies — `@FR-R-Base`'s split clause: a counted loop that reads or
+// `@FR-R-Base`'s split clause: a counted loop that reads or
 // writes OTHER held vectors at its counter runs `[0, m)` with the counter in range of each of
 // them, then, only when it ran to `m`, on through the rest of the range as it was.
 fn split_copies(x: Cx, w: W, lp: ir::Block, ind: integer) {
@@ -1483,7 +1489,7 @@ fn split_copies(x: Cx, w: W, lp: ir::Block, ind: integer) {
 
 struct SplitPlan { end: integer, index: integer, heads: vector<text>, counters: vector<integer> }
 
-// port: body.rs fn split_plan — what the split needs of loop `lp`, `end` -1 where the clause
+// What the split needs of loop `lp`, `end` -1 where the clause
 // does not hold.
 fn split_plan(x: Cx, w: W, lp: ir::Block) -> SplitPlan {
   none = SplitPlan { end: -1, index: -1, heads: [], counters: [] };
@@ -1853,7 +1859,7 @@ fn loop_stmt_inner(x: Cx, w: W, lp: ir::Block, ind: integer) {
   loop_copy(x, w, lp, ind);
 }
 
-// port: body.rs fn select_vars — the variables whose `??` loop `lp` writes as a select: none
+// The variables whose `??` loop `lp` writes as a select: none
 // unless `lp` is a counted range whose body is straight, then each such `??`'s variable set
 // from the element the turn reads at the counter.
 fn select_vars(x: Cx, lp: ir::Block) -> vector<integer> {
@@ -1975,6 +1981,7 @@ fn loop_copy(x: Cx, w: W, lp: ir::Block, ind: integer) {
 // buffer's, the pairs to test at run time (`tests`, `[param, buffer, …]`) and the pairs the
 // tested copy may assume apart (`pairs`).  False for a loop that gains nothing, cannot be copied
 // (a `yield`, a `par`, a function-value call), or under `LOFT_NO_DISTINCT_VERSION=1`.
+#long "inherited"
 fn distinct_version(x: Cx, w: W, lp: ir::Block, tests: &vector<integer>, pairs: &vector<integer>) -> boolean {
   if cgen_transient::lean(w) || (env_variable("LOFT_NO_DISTINCT_VERSION") ?? "0") != "0" || !opt_facts::enabled() || len(w.facts.assumed) > 0 {
     return false;

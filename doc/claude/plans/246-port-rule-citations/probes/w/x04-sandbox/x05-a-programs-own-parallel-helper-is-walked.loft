@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-F-Std with @FR-Cap-Call — the stdlib's private `parallel_…` builtins are not in the
+// program's namespace, so a program's own `parallel_peek` is an ordinary helper: a sandboxed
+// function reaching it, undesignated, is refused like any helper of its own library.  Rust:
+// sandbox.rs, which names only the stdlib's gated `n_parallel_` builtin as `for … par(…)`.  The
+// loft-in-loft port skipped every `n_parallel_` name, so the helper and the `mtime` behind it
+// escaped the walk (plan 246 P3, late row 7).
+//
+// CHANNEL: the expected diagnostic (an admission refusal at load).
+// ARMED: the `own` profile in this directory's loft.toml.
+fn parallel_peek(p: text) -> integer {
+  mtime(p)
+}
+
+// @EXPECT_ERROR: sandboxed `scripted_own` reaches `parallel_peek`, a helper in its OWN library
+fn scripted_own() -> integer {
+  parallel_peek("x") + 1
+}
+
+#test
+fn test_the_helper_is_walked() {
+  assert(scripted_own() != 0, "unreached");
+}

@@ -1,0 +1,12 @@
+// @PLN236 P17-R1 stage 2 — the fork between a reading and a writing closure over one record (p17-closures.md).
+struct S { a: integer }
+fn main() {
+  x = S { a: 10 };
+  g = fn() -> integer { x.a };
+  c = fn() -> integer { x.a += 1; x.a };
+  b = c();
+  x = S { a: 100 };
+  r = g();
+  w = c();
+  println("{b} {r} {w} {x.a}");
+}

@@ -6,7 +6,7 @@
 //!
 //! Walks a native [`crate::data::Value`] tree and writes it into store `Node`
 //! records through the [`crate::data_store`] handle layer.  This is the
-//! @PLAN28 `ir_schema::data_to_json` walk with its JSON sink swapped for a
+//! `ir_schema::data_to_json` walk with its JSON sink swapped for a
 //! store-writer sink — exactly the convergence the plan describes
 //! (`plans/11-data-as-store` § arc B).
 //!
@@ -262,6 +262,7 @@ fn write_attribute(stores: &mut Stores, r: &Record, a: &Attribute) {
     r.set_field_bool(stores, ds::ATTR_WORK_BUFFER, a.work_buffer);
     r.set_field_bool(stores, ds::ATTR_PUB_FIELD, a.pub_field);
     r.set_field_bool(stores, ds::ATTR_NAME_MADE, a.name_made);
+    r.set_field_bool(stores, ds::ATTR_LEXEME, a.lexeme);
     node_child(stores, r, ds::ATTR_VALUE, &a.value);
     node_child(stores, r, ds::ATTR_CHECK, &a.check);
     node_child(stores, r, ds::ATTR_CHECK_MESSAGE, &a.check_message);
@@ -428,6 +429,12 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
             f.const_views.contains(&(i as u16)),
         );
         r.set_field_bool(stores, ds::VAR_MADE, f.made(i as u16));
+        r.set_field_bool(stores, ds::VAR_JOIN_MOVED, f.is_join_moved(i as u16));
+        r.set_field_bool(
+            stores,
+            ds::VAR_AMP_CONTAINER_LINK,
+            f.is_amp_container_link(i as u16),
+        );
         let viewed = r.field_recvec(ds::VAR_VIEWED, ds::INT_STRIDE);
         for d in f.viewed_of(i as u16) {
             viewed.push(stores).set_field_int(stores, 0, i64::from(*d));
@@ -454,7 +461,7 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
 }
 
 /// Write one native `Definition` into the already-allocated record `r` (the
-/// 23-field store subset — the same set the @PLAN28 codec serialises).
+/// 23-field store subset — the same set the IR's JSON codec serialises).
 fn write_definition(
     stores: &mut Stores,
     r: &Record,
@@ -1182,7 +1189,7 @@ pub fn save_bundle_identified(
     path: &str,
     facts: &BundleFacts,
 ) -> std::io::Result<String> {
-    let tmp = format!("{path}.{}.tmp", std::process::id());
+    let tmp = format!("{path}.{}.tmp", crate::file_access::scratch_tag());
     match crate::file_access::remove_file(&tmp) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1796,7 +1803,7 @@ pub fn run_image_consts(program: &Stores) -> Vec<RunConstBytes> {
 /// written only where it differs from a plain call: the text-buffer bytes the call drops, the
 /// hidden return buffers it allocates (-1 a record's — `Stores::null()`, a store with no root —
 /// a type number a vector's of `main_vector<T>`), and its kind: 0 bytecode, 1 a native (no
-/// code), 2 a generator.
+/// code), 2 a generator, plus 4 where it takes its closure as an argument.
 pub struct RunFnRefShape {
     pub def: u32,
     pub drop: u32,
@@ -2122,7 +2129,7 @@ pub fn run_image_gens(data: &Data) -> Vec<RunGenShape> {
                 .into_iter()
                 .map(u32::from)
                 .collect(),
-            owned_locals: gf::owned_store_local_slots(def)
+            owned_locals: gf::owned_store_local_slots(data, def)
                 .into_iter()
                 .map(u32::from)
                 .collect(),
@@ -2176,6 +2183,10 @@ pub fn run_image_fnrefs(data: &Data, program: &Stores) -> Vec<RunFnRefShape> {
         };
         // `drop_fn_ref`: the closure record's drop cascade, a generated function.
         let record = def.closure_record();
+        // loft#2889 — bit 4: the function takes its closure as an argument.  A fn field can
+        // hold a record beside a function that captures nothing (`exit_handover`), and the call
+        // passes it only to a function that declares one.
+        let kind = if record == u32::MAX { kind } else { kind | 4 };
         let cascade = if record == u32::MAX {
             -1
         } else {
@@ -2261,7 +2272,7 @@ pub fn save_run_image(
         u32::MAX => -1,
         d => i64::from(d),
     };
-    let tmp = format!("{path}.{}.tmp", std::process::id());
+    let tmp = format!("{path}.{}.tmp", crate::file_access::scratch_tag());
     match crate::file_access::remove_file(&tmp) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-ValueRecord`'s VIEW-LEAF plan (@PLN164 C5, `@FR-O-ViewField`), as
-// `src/opt/value_records/leaves.rs::view_leaf_plan` decides it: per `Object` exit of an admitted
+// @PLN91 strand 12 — `@FR-R-ValueRecord`'s VIEW-LEAF plan (@PLN164 C5, `@FR-O-ViewField`):
+// per `Object` exit of an admitted
 // body and per view-leaf (vector) field, what the exit delivers.
 //
 // An exit that does not fill the field at all delivers the NULL view; one that fills it by an
@@ -271,6 +271,7 @@ fn lists_of(n: ir::Node, num: integer, sz: vector<integer>, out: vector<text>) {
 // `view_sites_declined`: the functions `caller` declines because a read of the viewed field of a
 // value local bound from one stands before the bind or outside the bind's statement list, or
 // because a statement between the bind and its last read may disturb a place a leaf views.
+#long "inherited"
 pub fn view_sites_declined(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, caller: integer, views: vector<opt_vr_layout::VView>, admitted: vector<integer>, locals: vector<integer>, vr: opt_vr_layout::ValueRecords, declined: vector<boolean>) {
   def = b.data.definitions[caller]!;
   body = def.code[0]!;

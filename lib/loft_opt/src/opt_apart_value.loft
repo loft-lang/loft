@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Apart`, instance 2, as `src/lower/apart_value.rs` plans it: a record
+// @PLN91 strand 12 — `@FR-R-Apart`, instance 2, as the lowering plans it: a record
 // of fixed-length `vector<float>` fields held as a value (`double[N]` per field) while it travels
 // between functions that only build it, read and write its elements, and hand it on.  The store
 // meets it once, at a BOUNDARY: a `return` through the function's buffer.
@@ -22,6 +22,9 @@
 //
 // The value records' functions are left alone (`value_fns`): the plan is ported while
 // `LOFT_NO_VALUE_RECORD` keeps that set empty, and takes it when that rule is carried.
+// Why the fallback is sound: a mention this gate admits in error and the writer does not rewrite is
+// a C type error, not a wrong answer (APART_VALUES.md requirement 2).  Part of the native C
+// generator (`@I68`).
 
 use ir;
 use loop_shape;
@@ -954,6 +957,7 @@ fn is_function(b: ir::Bundle, d: ir::Definition) -> boolean {
 
 // The program's plan: the types, the twins (a fixpoint — a twin's body may call another twin),
 // the field lengths every admitted construction agrees on, and every region.
+#long "inherited"
 pub fn plan(b: ir::Bundle) -> ApPlan {
   p = no_plan();
   p.asked = true;

@@ -1,0 +1,12 @@
+// @FR-T-Chk-Var — a bare variant is checked against the enum it is expected at: a field's
+// default resolves in the field's own enum (@PLN22 Phase 1), not the first enum declaring the
+// name.
+// @falsified-at: none — plan 246 W35: the port took `A::Warn`'s ordinal, `l=Ok`.
+enum A { Warn, Err }
+enum B { Ok, Warn }
+struct S { l: B = Warn }
+fn main() {
+  s = S {};
+  assert_eq("{s.l}", "Warn", "the field's own enum's variant");
+  assert(s.l == B.Warn, "the default is B.Warn: {s.l}");
+}

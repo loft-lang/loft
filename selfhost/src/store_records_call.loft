@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN237 — `src/store_records/call.rs` (plus `native_answer` / `par_row` / `holder_root` from
-// `eval.rs`) transcribed: free ops, `OpDatabase`, `OpSetDbRef`, `OpCopyRecord`, `OpDropFnRef`,
-// native & summary answers, and `&` parameter write-backs.
+// @PLN237 — what the store records make of a call (with `native_answer`, `par_row` and
+// `holder_root`): free ops, `OpDatabase`, `OpSetDbRef`, `OpCopyRecord`, `OpDropFnRef`,
+// native & summary answers, and `&` parameter write-backs.  Part of the scope and
+// dependency/lifetime tracker (`@I60`).
 
 use ir;
 use own;
@@ -13,6 +14,8 @@ use opt_names;
 use opt_lease;
 use opt_vr_layout;
 use scope_args;
+use scope_fn;
+use scope_capture_adoption;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -196,6 +199,10 @@ fn find_var_by_name(f: ir::Function, nm: text) -> integer {
   -1
 }
 
+// A drop hook run on a value the code generator copied, or on one its hand-off flag
+// (`__hoff_<v>`) says moved, is a second drop of one value (`@FR-H-Lease`, `@FR-H-DropOnce`):
+// the drop lease the records carry per store (`@PLN228` P9).  The path's hooks are recorded for
+// the other lease checks.
 fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if d < 0 || d >= len(r.b.data.definitions)
       || !opt_vr_layout::is_drop_function(r.b.data.definitions[d]!)
@@ -225,12 +232,25 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if twice_c != null {
     add_finding(r, "copied-lease", UMAX, "`{var_name(r, twice_c!)}` is a copy the code generator makes of `{var_name(r, v)}`'s value, which owns a droppable and declares no OpCopy, and {r.b.data.definitions[d]!.name} runs its drop hook on `{var_name(r, v)}` too: one value, two drops");
   }
+  // The cascade of the record a fn field's rewrite displaces (`___oldrec_N`, read in place from
+  // its host) releases a record the host no longer holds: no drop of the host's store.
+  dvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  displaced = false;
+  if v >= 0 && v < len(dvars) && scope_capture_adoption::strip_underscores(dvars[v]!.name).starts_with("oldrec") && !env_on("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP") {
+    cd = match binds::base(dvars[v]!.type_def[0] ?? ir::TyVoid) {
+      TyReference { n, dep: _ } => n,
+      _ => -1,
+    };
+    displaced = cd >= 0 && cd < len(r.b.data.definitions) && ir::def_label(r.b.data.definitions[cd]!).starts_with("__closure_");
+  }
   for sk in stores_of(state_pts(st, v)) {
     if unless_w != null {
       st.dropped_unless = iset_add(st.dropped_unless, pair_u16(sk, unless_w!));
     } else {
       st.dropped = iset_add(st.dropped, sk);
-      st.dropped_must = iset_add(st.dropped_must, sk);
+      if !displaced {
+        st.dropped_must = iset_add(st.dropped_must, sk);
+      }
     }
   }
   f = r.b.data.definitions[r.d_nr]!.variables;
@@ -242,6 +262,36 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   }
 }
 
+// `@FR-H-Drop` — the release a scope end runs on a value of type `tp`: a record's cascade, a
+// collection's own cascade over its elements, `NONE` for a type whose end runs no hook
+// (`Data::release_cascade_nr`; the scope pass's `scope_drops::collection_cascade_nr`).
+fn release_cascade_nr(b: ir::Bundle, tp: ir::TypeT) -> integer {
+  def = own::heap_def_nr(tp);
+  if def != null {
+    return opt_names::drop_cascade_nr(b, def!);
+  }
+  match binds::base(tp) {
+    TyVector { inner, dep: _ } => {
+      want = scope_fn::without_deps(inner);
+      for d in b.data.definitions {
+        if d.def_type == 6 {
+          match d.returned[0] ?? ir::TyVoid {
+            TyVector { inner: di, dep: _ } => if scope_fn::without_deps(di) == want {
+              return opt_names::drop_cascade_nr(b, d#index);
+            },
+            _ => {}
+          }
+        }
+      }
+      opt_names::NONE
+    },
+    _ => opt_names::NONE,
+  }
+}
+
+// An `OpFreeRef` of a record or a collection whose type owns a droppable, on a store no path
+// here ran the hook on, releases the resource without its hook (`@FR-H-Drop`; the lease of
+// `@PLN228` P9).
 fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if d != r.ops.free_ref
       || !any_drop_hook_of(r.b)
@@ -259,12 +309,17 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     return;
   }
   tp = f.variables[v]!.type_def[0] ?? ir::TyVoid;
-  def = own::heap_def_nr(tp);
-  if def == null {
+  // A collection's release is its own cascade over the elements, as the scope pass emits it
+  // (`release_cascade_nr`); `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records alone.
+  collection = match binds::base(tp) {
+    TyVector { inner: _, dep: _ } => true,
+    _ => false,
+  };
+  if collection && env_on("LOFT_RECORDS_NO_COLLECTION_HOOK") {
     return;
   }
   cr = opt_lease::copy_reach(r.b, tp);
-  if !(cr.refused || cr.leases) || opt_names::drop_cascade_nr(r.b, def!) == opt_names::NONE {
+  if !(cr.refused || cr.leases) || release_cascade_nr(r.b, tp) == opt_names::NONE {
     return;
   }
   fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");
@@ -293,10 +348,16 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
         return;
       }
     }
+    if iset_has(st.placeholders, sk) {
+      return;
+    }
   }
   add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}` is released by OpFreeRef without its drop hook: the resource leaks");
 }
 
+// A free op's effect on the stores.  A guarded free ends the stores its witness cannot name as
+// a plain free would, and reports one it ends a second time (`@FR-H-FreeTwice`).
+#long "inherited"
 fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
   st = clone_state(st_in);
   hook_skipped(r, d, args, st);
@@ -425,6 +486,10 @@ fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
   st
 }
 
+// A re-mint of `x`'s store ends the records placed in it (`@FR-H-RefHome`) and every name left
+// naming `x`'s record (`@FR-O-Detach`); a `&` link on either side is the same place under two
+// names (`@FR-B-Ref-Alias`) and stays.  A bound join (`___ret_join_N`) is the value a return
+// copies, not a witness, so it ends too (loft#2673).
 fn remint_ends_placed(r: Run, st: State, x: integer, kept: vector<Pt>) {
   placed_rs: vector<integer> = [];
   for pl in st.placed {
@@ -509,7 +574,8 @@ pub struct PreCallRes {
   pub st: State,
 }
 
-// Handles everything in `Run::call` BEFORE argument evaluation (`call.rs:553..975`).
+// Handles everything in `Run::call` BEFORE argument evaluation.
+#long "inherited"
 pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, st_in: State) -> PreCallRes {
   st = clone_state(st_in);
   if d < 0 || d >= len(r.b.data.definitions) {
@@ -545,6 +611,7 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
       }
     }
   }
+  // `@FR-R-HostStore`: a dropped result is released by record, as `OpFreeRefIfDistinct` frees.
   if nm == "OpReleaseRecIfDistinct" && r.ops.free_if_distinct >= 0 {
     lim = if len(args) < 2 { len(args) } else { 2 };
     s2 = free_op(r, r.ops.free_if_distinct, args[0..lim], st);
@@ -605,6 +672,9 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
     }
     return PreCallRes { done: true, put_ref: false, out: StepOut { st: s2, val: val_null() }, st: clone_state(st) };
   }
+  // `OpFnRefDetachShared(old, new)` nulls `old`'s closure half where it shares the store `new`
+  // names (loft#1609), followed where the share is certain, and where `new` names one store `old`
+  // may hold among others.  `LOFT_RECORDS_NO_DETACH_PART=1` reads that case as keeping it.
   if nm == "OpFnRefDetachShared" && !env_on("LOFT_RECORDS_NO_DETACH_SHARED") {
     ov = first_var(args, 0);
     nv = first_var(args, 1);
@@ -665,8 +735,36 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
         }
         st.stores = next_s;
       }
+      named_ks = stores_of(named);
       if one || same || copy {
         bind_var(r, st, old, val_null());
+      } else if len(named_ks) == 1 {
+        pk = pt_store(named_ks[0]!);
+        all_k = true;
+        k_or_null = true;
+        for p in named {
+          if !pt_eq(p, pk) {
+            all_k = false;
+            if p.kind != PT_NULL { k_or_null = false; }
+          }
+        }
+        got = info_get(st.stores, named_ks[0]!);
+        if all_k && pts_has(held, pk) && !env_on("LOFT_RECORDS_NO_DETACH_PART") {
+          // …or `new` names exactly one store `old` MAY hold among others (loft#2923): after
+          // the detach `old` names that store on no path and keeps the rest.
+          st.vars = vpts_put(st.vars, old, pts_add(pts_rem(held, pk), pt_null()));
+          if got != null {
+            st.stores = stores_put(st.stores, forget_holder(got!, old));
+          }
+        } else if k_or_null && got != null && iset_has(got!.live, old) && len(got!.alts) == 0 && !env_on("LOFT_RECORDS_NO_DETACH_MAYBE") {
+          // …or that one store or null while `old` holds it on every path (loft#2925): the
+          // two are its alternative holders after the detach.
+          st.vars = vpts_put(st.vars, old, pts_add(held, pt_null()));
+          ni = got!;
+          ni.live = iset_rem(ni.live, old);
+          ni.alts = normal_alts([AltSet { vars: iset_add(ni.live, old) }, AltSet { vars: iset_add(ni.live, new_v) }], ni.live);
+          st.stores = stores_put(st.stores, ni);
+        }
       }
       return PreCallRes { done: true, put_ref: false, out: StepOut { st: st, val: val_null() }, st: clone_state(st) };
     }
@@ -756,6 +854,8 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
       def_me = r.b.data.definitions[r.d_nr]!;
       ret_bs = binds::base(def_me.returned[0] ?? ir::TyVoid);
       ret_coll = (ret_bs is TyVector) || binds::is_keyed(ret_bs);
+      // A record return's hidden buffer only: a collection's is minted by the caller before
+      // the call (`@FR-O-LazyBuffer`).
       hidden_param = false;
       if !env_on("LOFT_RECORDS_NO_HIDDEN_PARAM_MINT") && pts_has(cur, pt_param(x)) && !ret_coll {
         for pi in 0..len(r.params) {
@@ -813,6 +913,10 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
           }
         }
         nk = fresh_store(st, site);
+        fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+        if x >= 0 && x < len(fvars) && fvars[x]!.caller_hidden_buf && !env_on("LOFT_RECORDS_NO_PLACEHOLDER") {
+          st.placeholders = iset_add(st.placeholders, nk);
+        }
         corr = iset_add(corr, nk);
         Val { pts: pts_add(kept2, pt_store(nk)), corr: corr }
       };
@@ -851,6 +955,12 @@ pub fn finish_put_ref(r: Run, args: vector<ir::Node>, s_in: State, value: Val) -
   StepOut { st: s, val: val_null() }
 }
 
+// The holder a field write's place is rooted at — a field of it, or a struct enum's variant
+// inline in it: the variable whose store the record's home is (`@FR-H-RefHome`).
+pub fn holder_root_of(r: Run, place: ir::Node) -> integer? {
+  holder_root(r, place)
+}
+
 fn holder_root(r: Run, place: ir::Node?) -> integer? {
   if place == null {
     return null;
@@ -863,6 +973,10 @@ fn holder_root(r: Run, place: ir::Node?) -> integer? {
       }
       nm = if op >= 0 && op < len(r.b.data.definitions) { r.b.data.definitions[op]!.name } else { "" };
       if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && !env_on("LOFT_RECORDS_NO_ELEMENT_HOLDER") && len(args) > 0 {
+        return holder_root(r, args[0]!);
+      }
+      // A `&` argument names the variable it links (`@FR-B-Ref-Uniform`).
+      if nm == "OpCreateStack" && helper_links() && len(args) > 0 {
         return holder_root(r, args[0]!);
       }
       null
@@ -948,6 +1062,8 @@ fn advances_a_record(r: Run, args: vector<ir::Node>) -> boolean {
   }
 }
 
+// An inline generator handle handed to a call that does not adopt it has no holder to release
+// its frame (`@FR-G-Hold`).
 fn check_unlifted_inline_generator_arg(r: Run, arg: ir::Node, arg_nid: integer) {
   uid = unspan_nid(arg, arg_nid);
   u = binds::unspan_node(arg);
@@ -992,7 +1108,131 @@ fn returned_has_heap_dep(t: ir::TypeT) -> boolean {
   }
 }
 
+// loft#2889, `@FR-L-CapOwn`: an identity test (`OpEqRef`,
+// `OpNeRef`) of a record local a callee may have released by writing its fn field again.
+pub fn stale_identity(r: Run, s: State, nm: text, args: vector<ir::Node>) {
+  if len(s.stale_records) == 0 || (nm != "OpEqRef" && nm != "OpNeRef") || env_on("LOFT_RECORDS_NO_STALE_IDENTITY") {
+    return;
+  }
+  for i in 0..len(args) {
+    w = first_var(args, i);
+    if w != null && iset_has(s.stale_records, w!) {
+      add_finding(r, "leak", UMAX, "`{var_name(r, w!)}` is compared by identity after a call that writes its fn field again may have released its record: a record minted in its place matches it, and what that record captured is never released");
+      return;
+    }
+  }
+}
+
+// loft#2885, `@FR-L-CapOwn` at the call: a callee that
+// writes a fn field of its struct parameter `i` again releases the record that field held by its
+// cascade.  A record this frame built in a field of the struct it passes there ends with it, and
+// so does every store that record took over.
+fn call_field_rewrites(r: Run, s: State, d: integer, args: vector<ir::Node>) {
+  if env_on("LOFT_RECORDS_NO_FIELD_REWRITE_END") {
+    return;
+  }
+  for a in args {
+    h = node_base_var(a);
+    if h < 0 || len(s.field_captures) == 0 || !rewrites_fn_field(r.b, d, a#index, 0) {
+      continue;
+    }
+    host = stores_of(state_pts(s, h));
+    built: vector<integer> = [];
+    for fe in s.field_captures {
+      for k in stores_of(state_pts(s, fe.v)) {
+        if iset_has(host, k) && !iset_has(built, fe.v) {
+          built += [fe.v];
+        }
+      }
+    }
+    count = len(r.b.data.definitions[r.d_nr]!.variables.variables);
+    for w in built {
+      s.stale_records = iset_add(s.stale_records, w);
+      end_slots(r, s, w, "its cascade");
+      // A store the record took over is the frame's no longer, so `end_slots` passed it by; the
+      // cascade in the callee ends it under every variable here that still names it.
+      for sk in stores_of(vpts_get(s.field_captures, w) ?? []) {
+        info = info_of(s, sk);
+        if !sinfo_has(info, ST_HANDED) || !iset_has(info.captured_by, w) {
+          continue;
+        }
+        next = clone_sinfo(info);
+        named: vector<integer> = [];
+        for v in 0..count {
+          for p in state_pts(s, v) {
+            if p.kind == PT_STORE && p.sk == sk && !iset_has(named, v) {
+              named += [v];
+            }
+          }
+        }
+        next.ended = named;
+        next.status = (info.status & ~(ST_HANDED | ST_LIVE)) | ST_ENDED;
+        next.captured_by = iset_rem(info.captured_by, w);
+        site = skey_site(sk);
+        if site >= 0 && site < len(r.sites) {
+          sr = r.sites[site]!;
+          sr.ends = tset_add(sr.ends, "the fn field rewrite in the call({var_name(r, w)})");
+          r.sites[site] = sr;
+        }
+        s.stores = stores_put(s.stores, next);
+      }
+      // The field holds the callee's record now: this one's captures are no longer held.
+      s.field_captures = vpts_rem(s.field_captures, w);
+    }
+  }
+}
+
+// The variable an accessor chain is rooted at, -1 for none.
+fn node_base_var(n: ir::Node) -> integer {
+  match binds::unspan_node(n) {
+    NdVar { n: v } => v,
+    NdCall { args } => if len(args) > 0 { node_base_var(args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// loft#2885: does callee `d` write a fn field of its
+// parameter `i` again, directly or through a call it passes the parameter to?  The write binds
+// the record the field held as `___oldrec_N` before its cascade releases it.
+fn rewrites_fn_field(b: ir::Bundle, d: integer, i: integer, depth: integer) -> boolean {
+  if depth > 6 || d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  if i >= len(def.attributes) || len(def.code) == 0 || def.name.starts_with("Op")
+    || def.name.ends_with("_#drop") || def.name.ends_with("_OpDropAll") || def.name.ends_with("_OpDropAllExcept") {
+    return false;
+  }
+  rewrite_walk(b, def, d, def.code[0]!, i, depth)
+}
+
+fn rewrite_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, p: integer, depth: integer) -> boolean {
+  u = binds::unspan_node(n);
+  match u {
+    NdSet { var: x, inner } => if x >= 0 && x < len(def.variables.variables) && def.variables.variables[x]!.name.starts_with("___oldrec") && node_base_var(inner) == p {
+      return true;
+    },
+    NdCall { def_nr: c, args } => if c != d && c >= 0 && c < len(b.data.definitions) && !b.data.definitions[c]!.name.starts_with("Op") {
+      for a in args {
+        if node_base_var(a) == p && rewrites_fn_field(b, c, a#index, depth + 1) {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if rewrite_walk(b, def, d, ch, p, depth) {
+      return true;
+    }
+  }
+  false
+}
+
+// A callee writing a fresh value through its `&` parameter on every path hands it to the
+// variable the argument links, and releases what that variable held (`@FR-F-ParamRef`).
 fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>) {
+  call_field_rewrites(r, s, d, args);
   if env_on("LOFT_RECORDS_NO_CALL_WRITE_BACK") {
     return;
   }
@@ -1061,6 +1301,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
                 s.dropped = joined.dropped;
                 s.dropped_unless = joined.dropped_unless;
                 s.dropped_must = joined.dropped_must;
+                s.placeholders = joined.placeholders;
                 s.lease_copied = joined.lease_copied;
                 s.tagged = joined.tagged;
                 s.rel = joined.rel;
@@ -1075,7 +1316,8 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
   }
 }
 
-// Handles everything in `Run::call` AFTER argument evaluation (`call.rs:1014..1811`).
+// Handles everything in `Run::call` AFTER argument evaluation.
+#long "inherited"
 pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>, vals: vector<Val>, s_in: State) -> StepOut {
   s = clone_state(s_in);
   def = r.b.data.definitions[d]!;
@@ -1111,6 +1353,8 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         bad_param = true;
       }
     }
+    // A source that may be a parameter's store (a call answering its argument, `@FR-F-Ret`'s
+    // join) is released on that path too, and the caller still owns it.
     if bad_param && !env_on("LOFT_RECORDS_NO_PARAM_SOURCE_FREE") {
       what = if xv != null { "`{var_name(r, xv!)}`" } else { "the value" };
       add_finding(r, "wrong-end", UMAX, "{what} may be the caller's store, and {label_nm} releases it");
@@ -1206,6 +1450,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       }
     }
   }
+  // The copy's stored references point where the source's did (`@FR-H-RefHome`'s copy route).
   if d == r.ops.copy_record {
     sv = first_var(args, 0);
     dv = first_var(args, 1);
@@ -1321,6 +1566,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         }
       }
     }
+    // A reference to a record a re-mint wiped, written into a field (`@FR-H-RefHome`).
     all_reminted = len(v2.pts) > 0;
     for p in v2.pts {
       if p.kind != PT_STORE || !iset_has(r.reminted, p.sk) || sinfo_has(info_of(s, p.sk), ST_LIVE) {
@@ -1350,10 +1596,15 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         }
       }
       hand_on_var(s, first_var(args, 2), v2);
+    } else if wv == null && !env_on("LOFT_RECORDS_NO_EXIT_SLOT_HAND") && owning_field_record_slot(r, args[0]!, off) {
+      // `@FR-L-CapOwn` (loft#2889) — a store the frame hands, at its release, to the slot of the
+      // record its fn field holds: that record releases it.
+      hand_on_var(s, first_var(args, 2), v2);
     } else {
       f_me = r.b.data.definitions[r.d_nr]!.variables;
       host_ks = if len(vals) > 0 { stores_of(vals[0]!.pts) } else { [] };
       v2_var = first_var(args, 2);
+      // A generator handle written into a field is that holder's own hold (`@FR-G-Hold`).
       handle = v2_var != null && v2_var! >= 0 && v2_var! < len(f_me.variables)
         && (binds::base(f_me.variables[v2_var!]!.type_def[0] ?? ir::TyVoid) is TyIterator);
       h_pts: vector<Pt> = [];
@@ -1384,10 +1635,39 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         uncover_all(s, p_pts);
         ex_p = vpts_get(s.points, hroot!) ?? [];
         s.points = vpts_put(s.points, hroot!, pts_union(ex_p, p_pts));
+        // A parameter's own record written into the holder (`State::linked`).
+        if helper_links() {
+          lp: vector<Pt> = [for p in v2.pts if p.kind == PT_PARAM && p.param != hroot! { p }];
+          if len(lp) > 0 {
+            s.linked = vpts_put(s.linked, hroot!, pts_union(vpts_get(s.linked, hroot!) ?? [], lp));
+          }
+        }
       }
     }
   }
 
+  // A callee's link of one argument's own record into another (`fn made(w: Win) -> Mesh {
+  // w.mesh(9) }` links `w` into the buffer it answers): the holder argument names the store the
+  // linked argument holds (`Run.links`, `@FR-H-RefHome`, loft#2859).
+  if helper_links() && d >= 0 && d < len(r.links) {
+    for lk in r.links[d]! {
+      lfrom = lk / 4096;
+      lto = lk % 4096;
+      ldst = if lto < len(args) { holder_root(r, args[lto]!) } else { null };
+      if lfrom < len(vals) && ldst != null {
+        lv = vals[lfrom]!;
+        ls: vector<Pt> = [for p in lv.pts if p.kind == PT_STORE { p }];
+        lp: vector<Pt> = [for p in lv.pts if p.kind == PT_PARAM && p.param != ldst! { p }];
+        if len(ls) > 0 {
+          s.points = vpts_put(s.points, ldst!, pts_union(vpts_get(s.points, ldst!) ?? [], ls));
+        }
+        if len(lp) > 0 {
+          s.linked = vpts_put(s.linked, ldst!, pts_union(vpts_get(s.linked, ldst!) ?? [], lp));
+        }
+      }
+    }
+  }
+  // `OpReplaceKeyed` wipes `dst`'s records in place (`@FR-I-Replace`), as a re-mint does.
   if nm == "OpReplaceKeyed" && !env_on("LOFT_RECORDS_NO_REMINT_ENDS_PLACED") {
     dv = first_var(args, 1);
     sv = first_var(args, 0);
@@ -1395,6 +1675,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       remint_ends_placed(r, s, dv!, state_pts(s, dv!));
     }
   }
+  // `OpEvacuate` moves the record `h` names into `h`'s own store (`@FR-H-RefHome`).
   if d == r.ops.evacuate {
     hv = first_var(args, 0);
     ov = first_var(args, 2);
@@ -1411,6 +1692,8 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   has_sum = d >= 0 && d < len(r.has_summary) && r.has_summary[d]!;
   sum = if has_sum { r.summaries[d]! } else { sum_unknown() };
   ret_tp = def.returned[0] ?? ir::TyVoid;
+  // A callee handing its fn-typed parameter back answers the closure record its caller built
+  // (loft#2512).
   fn_answer = (binds::base(ret_tp) is TyFunction)
     && has_sum && (sum.kind == SUM_ARG || sum.kind == SUM_ARGS)
     && !env_on("LOFT_RECORDS_NO_FN_RETURN");
@@ -1431,6 +1714,29 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
   }
 
+  // `@FR-G-Own` — an advance of a generator that yields what an argument brought in (`yield p`)
+  // answers that argument's store: the closure record the caller built, which the consumer then
+  // releases while the caller still holds it (loft#2909).  Null once the cursor is exhausted.
+  if nm == "OpCoroutineNext" {
+    cv = first_var(args, 0);
+    if cv != null {
+      handed: vector<Pt> = [];
+      for k in stores_of(state_pts(s, cv!)) {
+        ks = skey_site(k);
+        if ks >= 0 && ks < len(r.sites) {
+          handed = pts_union(handed, r.sites[ks]!.yields);
+        }
+      }
+      if len(handed) > 0 {
+        for k in stores_of(handed) {
+          r.yield_shared = iset_add(r.yield_shared, skey_site(k));
+        }
+        return StepOut { st: s, val: Val { pts: pts_add(handed, pt_null()), corr: [] } };
+      }
+    }
+  }
+
+  // An advance answers a record the consumer owns, or null once exhausted (`@FR-G-Own`).
   if nm == "OpCoroutineNext" && advances_a_record(r, args) && !env_on("LOFT_RECORDS_NO_ADVANCE_MINT") {
     site = add_site(r, call_nid, OR_CALL, d);
     adv_v = first_var(args, 0);
@@ -1444,6 +1750,29 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     return StepOut { st: s, val: Val { pts: pts_add([pt_store(nk)], pt_null()), corr: [nk] } };
   }
 
+  // `@FR-G-Hold` — a generator call answers a handle that holds a frame of its own: the one hold
+  // the call hands over, which the handle's holder releases or hands on (loft#2748).  Its site
+  // keeps what the arguments its yields hand over named (`Run.yields`, loft#2909).
+  // `LOFT_RECORDS_NO_GENERATOR_FRAME=1` reads it as no store.
+  if is_generator(r, d) && !env_on("LOFT_RECORDS_NO_GENERATOR_FRAME") {
+    site = add_site(r, call_nid, OR_CALL, d);
+    yv: vector<Pt> = [];
+    if d >= 0 && d < len(r.yields) {
+      for i in r.yields[d]! {
+        if i >= 0 && i < len(vals) {
+          yv = pts_union(yv, vals[i]!.pts);
+        }
+      }
+    }
+    if site >= 0 && site < len(r.sites) {
+      sr = r.sites[site]!;
+      sr.yields = yv;
+      r.sites[site] = sr;
+    }
+    nk = fresh_store(s, site);
+    return StepOut { st: s, val: Val { pts: [pt_store(nk)], corr: [nk] } };
+  }
+
   bodied = len(def.code) > 0 && !(binds::unspan_node(def.code[0]!) is NdNull) && !nm.starts_with("Op");
   if !returned_has_heap_dep(ret_tp) && !fn_answer {
     if bodied {
@@ -1453,6 +1782,8 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   }
 
   if !bodied {
+    // `OpPlaceRecord(host, tp)`: a record in the host's store, or a fresh store's root where
+    // the host is null (`@FR-R-Place`).
     if d == r.ops.place {
       host = if len(vals) > 0 { vals[0]! } else { val_unknown() };
       pts: vector<Pt> = [for p in host.pts if p.kind != PT_NULL { p }];
@@ -1476,6 +1807,8 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     val = if d == r.ops.get_dbref {
       wv = first_var(args, 0);
       held = if wv != null { slot_names_at(s, wv!, const_offset(args, 1)) } else { [] };
+      // A slot of a record the caller brought in names the caller's store: the lambda's own
+      // closure record (loft#2504), or any other parameter (loft#2511).
       relayed: integer? = null;
       f_me = r.b.data.definitions[r.d_nr]!.variables;
       if wv != null && wv! >= 0 && wv! < len(f_me.variables) && f_me.variables[wv!]!.argument {
@@ -1498,9 +1831,11 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
         Val { pts: held, corr: [] }
       }
     } else if nm == "OpStoreBufOnly" {
+      // `@FR-R-HostStore`: the buffer where it is a store buffer, else null.
       v0 = if len(vals) > 0 { vals[0]! } else { val_unknown() };
       Val { pts: pts_add(v0.pts, pt_null()), corr: [] }
     } else if nm == "OpNullRefSentinel" || nm == "OpSlotTag" {
+      // The null reference, or a tagged out-of-line field slot (`@PLN219`): no store of its own.
       val_null()
     } else if nm == "OpCoroutineRetain" && call_nid >= 0 && call_nid < len(r.retain_binds) && r.retain_binds[call_nid]! {
       site = add_site(r, call_nid, OR_CALL, d);
@@ -1532,6 +1867,8 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     pts = if ret_opt { pts_add([pt_store(nk)], pt_null()) } else { [pt_store(nk)] };
     Val { pts: pts, corr: [nk] }
   } else if sum.kind == SUM_BUF_ARG {
+    // Handed a null buffer the callee mints its answer or answers the argument's store,
+    // borrowed; handed a live one, it answers a store already followed (loft#2677).
     buf_null = true;
     if sum.a >= 0 && sum.a < len(vals) {
       for p in vals[sum.a]!.pts { if p.kind != PT_NULL { buf_null = false; } }
@@ -1577,7 +1914,8 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     pts = pts_add(pts, pt_store(nk));
     Val { pts: pts, corr: [nk] }
   } else {
-    // `SUM_JOIN(i)` or `SUM_BUF(i)`
+    // `SUM_JOIN(i)` or `SUM_BUF(i)`; handed a store buffer (`OpStoreBuf`), the callee claims its
+    // answer in that store and mints none (`@FR-R-HostStore`).
     idx = sum.a;
     is_store_buf = false;
     if idx >= 0 && idx < len(args) {
@@ -1665,12 +2003,27 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       Val { pts: pts, corr: [nk] }
     }
   };
+  // A buffer's store stays a placeholder only through a callee that answers a store of its own;
+  // one that may answer the buffer, or answers what is not followed, fills it.
+  fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  for a in args {
+    match binds::unspan_node(a) {
+      NdVar { n: bv } => if bv >= 0 && bv < len(fvars) && starts_with(fvars[bv]!.name, "__ref_") {
+        for k in stores_of(state_pts(s, bv)) {
+          if sum.kind != SUM_FRESH || pts_has(val.pts, pt_store(k)) {
+            s.placeholders = iset_rem(s.placeholders, k);
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   held_by_answer(r, s, call_nid, d, val);
   call_write_backs(r, s, call_nid, d, args, arg_nids);
   StepOut { st: s, val: val }
 }
 
-// port: ends.rs fn held_by_answer — `@FR-L-CapOwn` at a call whose callee answers a store
+// `@FR-L-CapOwn` at a call whose callee answers a store
 // holding one it made (`holds`): that held store is minted here, in a slot of each store the
 // answer names, so the answer's cascade ends it and a free of the answer without one leaves it
 // lost (loft#2873).  `LOFT_RECORDS_NO_ANSWER_HOLDS=1` mints none.
@@ -1687,5 +2040,50 @@ fn held_by_answer(r: Run, st: State, nid: integer, d: integer, val: Val) {
   for k in owners {
     sm = slot_map_get(st.slots, k) ?? [];
     st.slots = store_slots_put(st.slots, k, slot_val_put(sm, HELD_SLOT, Val { pts: [pt_store(h)], corr: [h] }));
+  }
+}
+
+// `Run::value_call_answer`: what a call through a function value answers.  A keyed collection
+// (`@FR-H-Free`, @PLN239 P4 S7): a store of its own, or one of the call's arguments' stores — a
+// keyed lambda copies any capture it answers, so the caller frees the answer unless it is an
+// argument's.  Read so, a caller that copies the answer and frees nothing leaves that store live
+// at its exit, which is the leak.  A VECTOR through a function value (`@FR-O-Opaque`'s vector
+// exception, loft#2922): the buffer the call hands its target, a store of its own and never an
+// argument's — a lambda forwarding another copies that one's answer in (@PLN239 P4 S7 step 4a) —
+// so the caller frees it, whatever the value's type says it borrows; a place return stays
+// unknown.  A call whose target is known (`callee_of`) is lowered from that target's own answer
+// and stays unknown, as anything else does.
+// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
+pub fn value_call_answer(r: Run, v: ir::Node, nid: integer, g: integer, vals: vector<Val>, st: State) -> Val {
+  keyed = binds::keyed_value_call(r.b, r.d_nr, v) != null;
+  if env_variable("LOFT_RECORDS_NO_VALUE_CALL_FRESH") != null || binds::callee_of(r.b, r.defs, v) != null || !keyed && !vector_value_call(r, g) {
+    return val_unknown();
+  }
+  site = add_site(r, nid, OR_VALUE_CALL, g);
+  k = fresh_store(st, site);
+  pts: vector<Pt> = [pt_store(k)];
+  if !keyed {
+    return Val { pts: pts, corr: [k] };
+  }
+  for a in vals {
+    for p in a.pts {
+      if p.kind != PT_NULL {
+        pts = pts_add(pts, p);
+      }
+    }
+  }
+  Val { pts: pts, corr: [k] }
+}
+
+// `Run::vector_value_call`: does a call through `g`, a function value, answer a vector in the
+// buffer it hands (no place return)?
+fn vector_value_call(r: Run, g: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if g < 0 || g >= len(f.variables) {
+    return false;
+  }
+  match scope_fn::base(f.variables[g]!.type_def[0] ?? ir::TyVoid) {
+    TyFunction { result, consts } => scope_fn::base(result) is TyVector && (consts & (1 << 32)) == 0,
+    _ => false
   }
 }

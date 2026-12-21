@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/store_records_pairs.loft
+port	selfhost/src/store_records_types.loft
+registered	loft#2756	the port owes it: the store records' `pairs_branch_bound`; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

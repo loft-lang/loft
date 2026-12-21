@@ -1,0 +1,7 @@
+uncarried	0
+port	lib/loft_cgen/src/cgen_value.loft
+port	selfhost/src/ir_value_record.loft
+port	selfhost/src/ir_vr_plan.loft
+port	selfhost/src/ir_vr_rewrite.loft
+port	selfhost/src/ir_vr_shape.loft
+registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)

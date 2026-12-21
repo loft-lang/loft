@@ -1,0 +1,7 @@
+uncarried	0
+port	lib/loft_opt/src/opt_writes.loft
+registered	@FR-R-Scalar	The scalar tier is switched and asked by the port's loop verdict (`hoistable`), not by the store-write question.	lib/loft_opt/src/opt_hoist.loft
+registered	@FR-R-PushRec	The record-push tiers are switched and asked by the port's loop verdict (`hoistable`, `apart_mint`), not by the store-write question.	lib/loft_opt/src/opt_hoist.loft
+registered	@FR-R-Refresh	The self-slice pop's path is recognised with the port's other push-tier movers (`keep_range`, `mover`).	lib/loft_opt/src/opt_push.loft
+registered	@FR-R-State	The record mint's path, which the append and the field reads share, is formed by the port's `mint_target`.	lib/loft_opt/src/opt_push.loft
+registered	@FR-H-KeepRoom	The prologue clear before a mint is dropped where the port's C writer walks a statement list (`clear_before_mint`).	lib/loft_cgen/src/cgen_ref.loft

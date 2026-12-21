@@ -2,10 +2,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — the C generator in loft: `src/c/mod.rs`'s entry points and the unit's
+// @PLN91 strand 12 — the C generator in loft: its entry points and the unit's
 // assembly (doc/claude/plans/91-self-host/12-c-generator.md).  A program image in, the C unit
 // out, byte for byte as the Rust generator writes it — or a refusal that names the first
 // construct this generator does not carry yet, never another unit.
+//
+// The unit starts with the C runtime whole, the test ledger of `@F38`'s checked arithmetic
+// included (`runtime`).
 
 use opt_apart_records;
 use opt_apart_value;
@@ -72,7 +75,7 @@ RUNTIME_START = "#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#p
 pub RUNTIME_END = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
 
 // The C runtime every unit starts with: the headers of `dir` (the repository's `src/c`) in the
-// order `RUNTIME` holds them in src/c/mod.rs.  Null where one cannot be read, named in `missing`.
+// order `RUNTIME` holds them in.  Null where one cannot be read, named in `missing`.
 pub fn runtime(dir: text, missing: &text) -> text? {
   out = "";
   for name in ["loft_os.h", "loft_width.h", "loft_cc.h", "loft_cx.h", "loft_text.h", "loft_store.h", "loft_rt.h", "loft_keys.h", "loft_hash.h", "loft_btree.h", "loft_radix.h", "loft_radix_walk.h", "loft_radix_db.h", "loft_image.h", "loft_paged.h", "loft_radix_walk.h", "loft_paged_load.h", "loft_keyed.h", "loft_par_move.h", "loft_json.h", "loft_parse.h", "loft_upgrade.h", "loft_reflect.h", "loft_io.h", "loft_host_io.h", "loft_deliver_web.h", "loft_web_page.h", "loft_log.h", "loft_lazy.h", "loft_sock.h", "loft_https.h", "loft_net.h", "loft_process.h", "loft_mapped.h", "loft_engine.h", "loft_ledger.h"] {
@@ -83,7 +86,8 @@ pub fn runtime(dir: text, missing: &text) -> text? {
     }
     out += part;
   }
-  // A library's native part behind the loft-ffi ABI: the ABI's own header, then the host side.
+  // A library's native part behind the loft-ffi ABI (@PLN205): the ABI's own header, then the
+  // host side.
   ffi = file("{dir}/../../loft-ffi/include/loft_ffi.h").content();
   host = file("{dir}/loft_ffi_host.h").content();
   if ffi == null || host == null {
@@ -147,15 +151,16 @@ pub struct Cx {
   // not carried by this writer (`why_work` says why).
   pub work_twins: vector<integer>,
   pub why_work: text,
-  // The memo of the store-write question (`Cx::hoist_memo.stores_written`).
+  // The memo of the store-write question (`Cx::hoist_memo.stores_written`): the unit's one
+  // answer per callee, which every rewrite reads (`@FR-Fact-One`).
   pub writes: opt_writes::Writes,
   // The operators the ownership oracle reads by number (`own::Ops`).
   pub ops: own::Ops,
   // The signatures the unit calls function values through, in the order they were first
-  // used (`Cx::fn_sigs`): `loft_call{n}`.
+  // used (`Cx::fn_sigs`): `loft_call_<code>`.
   pub sigs: vector<text>,
   // The signatures a kept binding calls with its store as the target's record buffer
-  // (`Cx::fn_sigs_buf`): each takes a `loft_call{n}b` variant beside its dispatcher.
+  // (`Cx::fn_sigs_buf`): each takes a `loft_call_<code>b` variant beside its dispatcher.
   pub sigs_buf: vector<integer>,
   // `Cx::ap_windows`: per definition, its append twin's window size (-1 not asked, 0 none).
   pub ap_windows: vector<integer>,
@@ -308,7 +313,8 @@ pub fn new_cx(b: ir::Bundle) -> Cx {
   }
 }
 
-// The place twin `t` is called: it is written with the unit (`request_twin`).
+// The place twin `t` is called: it is written with the unit (`request_twin`), once for equal
+// keys (`@FR-Fact-Twin`).
 fn request_twin(x: Cx, t: cgen_names::Twin) {
   for known in x.twins {
     if cgen_names::same_twin(known, t) {
@@ -439,8 +445,8 @@ fn def_index(b: ir::Bundle, name: text) -> integer {
   -1
 }
 
-// The unit of the program in `b` (`emit_program`): the runtime, the program's functions and a
-// `main` that calls the program's.  `runtime_text` is `runtime`'s answer.  The debug unit
+// The unit of the program in `b` (`emit_program`): the runtime — whole, so the unit compiles
+// alone (`@C169`) — the program's functions and a `main` that calls the program's.  `runtime_text` is `runtime`'s answer.  The debug unit
 // (`emit_program_with_source_lines`) marks each statement with a `#line`: a function without a
 // statement has none, so what is carried today is the same text in both forms, and the form
 // becomes a parameter with the first statement written.
@@ -540,7 +546,7 @@ fn test_run_call(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
   }
 }
 
-// `src/c/mod.rs::emit_tests_of` (`@PLN203` C5): `tests` assembled as one C unit whose `main`
+// `emit_tests_of` (`@PLN203` C5): `tests` assembled as one C unit whose `main`
 // runs each test in turn (or only the one `argv[1]` names), catching `test_jmp` faults,
 // releasing leaked stores on fault, checking `@EXPECT_FAIL` substrings, and reporting store
 // leaks when no test failed.
@@ -560,7 +566,9 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
   anchor = if load::program_relative(b) { 1 } else { 0 };
   dups = cgen_names::duplicate_fn_names(b);
   wrappers = "";
-  main_body = "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = argc > 1 ? argv[1] : 0;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    cx->in_test = 1;\n";
+  // The selector in `argv[1]` stands where a program's path stands: taken out before
+  // `loft_start`, so `arguments()` lists only what follows it (loft#2905).
+  main_body = "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = argc > 1 ? argv[1] : 0;\n    if (argc > 1) {{ argv[1] = argv[0]; argv++; argc--; }}\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    cx->in_test = 1;\n";
   for d in tests {
     i = d#index;
     def = b.data.definitions[d]!;
@@ -641,6 +649,7 @@ pub fn layer(b: ir::Bundle, name: text) -> text? {
       }
       // The twins the bodies asked for; a twin's body can ask for more (`write_twins`).
       written = 0;
+      #ends "written advances once per round; request_twin adds only a twin not asked for before, from a finite set of (definition, variant) pairs"
       while written < len(cx.twins) {
         asked = cgen_names::copy_twin(cx.twins[written]!);
         out += body_line(cx, asked);

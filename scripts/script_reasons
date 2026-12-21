@@ -21,7 +21,7 @@ struct Finding {
 
 fn field(lines: vector<text>, key: text) -> text {
   for l in lines {
-    if l.starts_with(key + ":") { return trim(l[len(key) + 1..]); }
+    if l.starts_with(key + ":") { return trim(l[size(key) + 1..]); }
   }
   ""
 }

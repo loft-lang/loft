@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// A function's variable table while it is elaborated (src/variables/mod.rs `Function`): the
+// A function's variable table while it is elaborated (the Rust `Function`): the
 // variables in creation order and the name each spelling currently means.  What the image
 // keeps of it is `ir::Function`; `Vars` adds the working state the parser asks while it reads
 // the body.  A variable's number is its index, as in the Rust table.
@@ -10,6 +10,7 @@ use el;
 use el_types;
 use el_ex_base;
 use el_walk_rec;
+use el_ir;
 
 pub struct VarName {
   pub name: text,
@@ -29,6 +30,14 @@ pub struct MadeName {
 pub struct LoopCount {
   pub name: text,
   pub n: integer
+}
+
+// `@FR-F-Bound` — a `#bound` loop's round check, waiting for the body block `body` (a syntax
+// node) to open (`el_ex_assign::parse_block`); keyed by the node, so a marked loop inside
+// another's header keeps its own.
+pub struct LoopRound {
+  pub body: integer,
+  pub code: ir::Node,
 }
 
 // One `create_unique` name's count, its own element type for the same reason as `LoopCount`.
@@ -143,6 +152,14 @@ pub struct LoopColl {
   pub db_tp: integer = -1
 }
 
+// `Iterator::element_place` (`@FR-I-LoopNoAssign`, `@FR-B-Ref-Source`): the element loop
+// variable `lv` stands for, spelled as a place, which the refusals of `lv = …` and of a link to
+// `lv` name.
+pub struct LoopPlace {
+  pub lv: integer,
+  pub place: text
+}
+
 pub struct LoopSourcePlace {
   pub lv: integer,
   pub place: ir::Node
@@ -155,10 +172,24 @@ pub struct PendingLoopWrite {
   pub block_depth: integer
 }
 
+// `Function::amp_link_edges`' pair: `link` was bound `&target`.
+pub struct LinkEdge { pub link: integer, pub target: integer }
+
 pub struct Vars {
   pub name: text,
   pub file: text,
   pub vars: vector<ir::Variable>,
+  // `Variable::target_mentions` (loft#1816): per local, the times it was named as the whole
+  // target of an `=` whose route left that mention counted as a use.  The `=` target the
+  // statement being parsed discounts (`assign_target_discounted`, by its written name), whether
+  // its route counted the mention (`parse_var` on the target, `binding_var` here) and whether
+  // the route took it back itself (`assign_target_taken`).
+  pub target_mentions: vector<integer> = [],
+  pub assign_discounted: text = "",
+  pub assign_counted: boolean = false,
+  pub assign_taken: boolean = false,
+  // The local whose use the target's route counted: the one the mention is taken back from.
+  pub assign_counted_var: integer = -1,
   // `@FR-B-Scope`: the open blocks' ordinals, the last one given, the bindings' blocks and the
   // split bindings each open block restores.
   pub block_path: vector<integer>,
@@ -190,6 +221,12 @@ pub struct Vars {
   pub slice_node: integer = -1,
   // Destructured loop binders (`for (a, b) in …`) waiting for the loop body's block to open.
   pub pending_loop_binders: vector<integer> = [],
+  // `@FR-F-Bound` — the round checks of `#bound` loops whose body has not opened yet, and the
+  // statements the last one reads before its loop.
+  pub rounds: vector<LoopRound> = [],
+  // `@FR-F-Ends` — the collection walks whose body has not been read yet, keyed by its node.
+  pub walks: vector<el::LoopWalk> = [],
+  pub bound_before: vector<ir::Node> = [],
   // `Function::unique`: the counters `create_unique` names `_<name>_<n>` locals by, one per
   // name, per pass
   pub unique: hash<UniqueCount[name]>,
@@ -225,6 +262,9 @@ pub struct Vars {
   // `Function::pattern_captures` (`@FR-P-Cap-View`): a pattern's captures, views the copy rule
   // leaves out; kept across passes.
   pub pattern_captures: vector<integer>,
+  // `Function::is_captures`: the captures an `if x is V { f }` binds, for `@FR-P-CapNoAssign`,
+  // apart from `pattern_captures`, which the copy rule's walk reads.
+  pub is_captures: vector<integer> = [],
   // `Function::const_views` (`@FR-B-View-Base`): the anchors a read of a top-level constant
   // depends on, which the copy rule's walk opens a bind of the constant against.
   pub const_views: vector<integer>,
@@ -287,6 +327,9 @@ pub struct Vars {
   pub last_why: text = "",
   pub loop_colls: vector<LoopColl> = [],
   pub loop_source_places: vector<LoopSourcePlace> = [],
+  pub loop_places: vector<LoopPlace> = [],
+  // The cure `for_expr` found for the loop whose variable `loop_var` makes next.
+  pub pending_loop_place: text = "",
   pub pending_loop_write: vector<PendingLoopWrite> = [],
   // `Function::walk_replace` (`@FR-I-Replace`): the walks, writes and marked statements of this
   // body, box-of-one, made at the first walk or write the second pass records.
@@ -296,8 +339,8 @@ pub struct Vars {
   pub unlink_word: boolean = false,
   // The locals this pass assigned a vector's length (`n = len(v)`), with that vector
   pub len_locals: vector<LenLocal>,
-  // Set when an index read was trusted through a length local (`Parser::length_local_read`)
-  pub len_read: boolean = false,
+  // The locals holding a count of a text's characters (`el_length::track_char_count`)
+  pub char_count_locals: vector<integer> = [],
   // The syntax node of the body being elaborated
   pub body: integer = -1,
   // `Function::loop_binds`: how many loops have bound each spelling, per pass
@@ -308,8 +351,19 @@ pub struct Vars {
   // against zero proves `> 0` (`sign_vals` SIGN_POS) or `>= 0` (SIGN_NONNEG), latest last.
   pub sign_vars: vector<integer>,
   pub sign_vals: vector<integer>,
-  // `(N-Guard)`: the record locals a test proves present where they are read
+  // `@FR-N-Guard`: the record locals a test proves present where they are read
   pub present: vector<integer>,
+  // `narrowed_null`: the locals a test proves null where they are read (`if x == null { … }`,
+  // the fall-through of `if x != null { return … }`) — what `@FR-F-ParamNoAssign` reads as a
+  // default being filled.
+  pub absent: vector<integer> = [],
+  // `Function::amp_link_edges` (`record_amp_link`): each (link, target) pair a `&` bind of a
+  // local made — the names `same_place_names` joins.
+  pub link_edges: vector<LinkEdge> = [],
+  // `Parser::build_snapshot_len` at a keyed destination, which takes no snapshot
+  // (`keyed_stage_end`, `@FR-E-Asgn`, loft#2008): how many leading ops of the last `keyed_items`
+  // list are the staged reads of the destination, which the `=` clear goes after.
+  pub keyed_stage_len: integer = 0,
   // Projections a condition proved present in the arm being read (`narrowed_non_null_exprs`),
   // compared by their IR without spans.
   pub present_exprs: vector<ir::Node>,
@@ -343,14 +397,24 @@ pub struct Vars {
   // `child_allocs` on the first pass's code, which keeps every loop body: per record made
   // through a local's field (one per appended literal), that local
   pub allocs: vector<integer>,
+  pub viewed_argument: vector<integer> = [],
+  pub referenced_members_seen: vector<integer> = [],
   // `Function::mark_inline_ref`: the `__ref_p2_N` a projection out of a call result is bound
   // in, each set to null just before the statement that fills it
   pub inline_refs: vector<integer>,
   // `Function::set_annotated`: the locals declared with a written `: τ` — this pass's
   // declarations, which precede any assignment the mark is read at
   pub annotated: vector<integer>,
+  // Set by `tuple_get` when the tuple it reads a member of is an element that may be absent
+  // (`v[i]` by an index loft cannot prove), so the member is answered `τ?` (`@FR-T-Absent`).
+  pub absent_member: boolean,
+  // `Variable::nullable_line`: the line of the bind that first gave a local a `τ?` type, kept
+  // as pairs (local, line) — what `local_cure` names as the place to make the value non-null.
+  pub null_line_vars: vector<integer>,
+  pub null_line_at: vector<integer>,
   // `Function::rebind_orig`: each rebound heap parameter, by number, and the entry witness
-  // that holds the caller's store (`ensure_rebind_witness`), pairwise
+  // that holds the caller's store (`ensure_rebind_witness`), pairwise — a list, so the releases
+  // emitted from it come in one order on every run (loft#1685)
   pub rebind_params: vector<integer>,
   pub rebind_origs: vector<integer>,
   // the place the place assignment being lowered read, as parsed (`fix_place_before_value`'s `to`)
@@ -368,6 +432,12 @@ pub struct Vars {
   // local it captured, pairwise.
   pub cap_of_w: vector<integer>,
   pub cap_of_v: vector<integer>,
+  // `Parser::yield_copied_captures`: each capture a yielded lambda's record took a copy of, once
+  // per copy (`el_yield_fn::yield_owned_closure`).
+  pub yield_copied: vector<integer>,
+  // The name of every capture a closure built in this body takes, inline or shared, in parse
+  // order: `Parser::local_captured_by_closure_here` reads its closure records' attributes.
+  pub cap_names: vector<text> = [],
   // `Parser::field_closure_captures` (`@FR-L-CapFields`): each closure field written on a host
   // local and a shared local its closure captured, one entry per pair.
   pub fcap_host: vector<integer>,
@@ -388,6 +458,9 @@ pub struct Vars {
   // The struct whose fn field that member is, as its read found it (`set_field_check`'s `d_nr`):
   // a local's record, a nested field's or a `&` parameter's alike; -1 when the place is none.
   pub field_place_host: integer = -1,
+  // The `n_assert` of a constrained field the place assignment being read writes
+  // (`parse_assign_op`'s field constraint), appended after the write.
+  pub field_check_at: vector<ir::Node> = [],
   // The subject node of the `match` being read: its temp is named for this site.
   pub match_site: integer = -1,
   // The hole a format is rendering, by its expression's node: the site its subject's temp is
@@ -428,12 +501,24 @@ pub struct Vars {
   pub last_closure_body: integer = -1,
   // The tuple locals declared with a narrow integer member (a write to one is range-checked).
   pub narrow_tuples: vector<integer> = [],
+  // Locals bound as `&` links to keyed collection elements (`OpGetRecord`), whose whole-record
+  // writes preserve the element's key fields (`keyed_link_write`).
+  pub keyed_links: vector<integer> = [],
   // The slot variable of a `&` link to a child record (`_slot_<name>_N`), per link, in step.
   pub slot_vars: vector<integer> = [],
   pub slot_of: vector<integer> = [],
   // `Parser::pending_arg_pres` / `pending_arg_posts` (loft#2146): setup before a call and
   // store-back once it returns (a nullable struct slot linked through an owned temp, a slot link
   // read again), taken by `call_args`.
+  // `Parser::amp_present` (`@FR-B-Ref-Lvalue`): the halt check for `x = &E!`.
+  pub amp_present: vector<ir::Node> = [],
+  // The local `x = &E!` read present past its halt check, for the assignment to narrow once its
+  // own write has ended the old proofs (-1: none).
+  pub amp_narrowed: integer = -1,
+  // `@FR-N-Guard` — the names written while code is read out of its running order (an update's
+  // `..base`, `el_ex_proof::parse_as_at`), when `proof_log_on`.
+  pub proof_log_on: boolean = false,
+  pub proof_log: vector<integer> = [],
   pub arg_pres: vector<ir::Node> = [],
   pub arg_posts: vector<ir::Node> = [],
   // The syntax of the call's arguments, in `call_args`' order (-1 for a receiver): an untyped
@@ -485,6 +570,9 @@ pub struct Vars {
   // `Parser::foreign_bound` (`@FR-Const-Foreign`, @C139): the locals whose first binding is a
   // `-> const T` producer's value — value-const, and foreign to any later bind of them.
   pub foreign_bound: vector<integer>,
+  // `Parser::const_operands` (`@FR-Op-Const`, @C205): the operands an `operator` holds read-only
+  // without a written `const` — a refused write names the rule.
+  pub const_operands: vector<integer>,
   // `Parser::lambda_counter`: the lambdas this body made, naming the next `__lambda_<fn>_<N>`
   pub lambdas: integer = 0,
   // The closure records (`__closure_<root>_<k>`) of the lambdas this body made — a lambda made
@@ -495,7 +583,8 @@ pub struct Vars {
   // nullable vector is unknown to `unique_elm_var`, so its element temp keeps the bare reference.
   pub bare_literal: integer = -1,
   // `Parser::expected` for the one node a bind is about to read (`expect_node`): the type its
-  // target holds, which an `if` there hands its arms (an untyped `[]` built in its place)
+  // target holds, which an `if` there hands its arms (an untyped `[]` built in its place) — one
+  // channel for the expected type, not a field per use (`formal/types.md` D1)
   pub expect_node: integer = -1,
   pub expect: ir::TypeT = ir::TyVoid,
   // The vector type a `match` answering into an expected vector (a function's tail) hands its
@@ -534,6 +623,16 @@ pub struct Vars {
   // The plain enum a bare variant name resolves in first (`enum_hint`, `@FR-T-Chk-Var`): set
   // while an item is checked at an enum element; -1 elsewhere.
   pub enum_hint: integer = -1,
+  pub iterable_context: boolean = false,
+  pub wide_lit_ok: boolean = false,
+  pub head_vars: vector<integer> = [],
+  pub head_cells: vector<integer> = [],
+  pub head_payloads: vector<integer> = [],
+  pub head_enums: vector<boolean> = [],
+  pub head_denses: vector<boolean> = [],
+  pub unnarrow_head: integer = -1,
+  pub break_check_flags: vector<integer> = [],
+  pub break_check_levels: vector<integer> = [],
   // H7's loop buffer partners, `buf * 65536 + partner` (`rotate_loop_retbufs`).
   pub rot_partners: vector<integer> = [],
   // Compiler temporaries the port reads through a syntax name of its own making
@@ -542,6 +641,12 @@ pub struct Vars {
   // C23-R7 — the variables whose `made` follows `user_named`, as Rust's `made_var` asks it
   // live (`sync_made`): every `Made` one, and a `Spelled` one starting with `_`.
   pub spelled: vector<integer> = [],
+  // `@FR-H-Move` (`Function::owned_joins`, loft#2737): the `??` temps whose join borrows
+  // nothing — an owned call's store, every default a store this frame mints.
+  pub owned_joins: vector<integer> = [],
+  // `Parser::earlier_views`, flat `(local, store)` pairs: the stores a bind left a local viewing
+  // that it does not own, for a later moved bind of the local to keep (`bind_moves_owned_join`).
+  pub earlier_views: vector<integer> = [],
   // C23-R7 — `Function::made_loop_labels`: the loop variables' names the compiler minted (a
   // destructuring `for`'s `__destructure_t_<line>_<pos>`), so `loop_kind` gives them their kind.
   pub made_loop_labels: vector<text> = [],
@@ -591,7 +696,9 @@ pub struct Vars {
   pub cap_guard_done: boolean = false,
   // Set while `rename_ret_buffer` judges a pass-1 match tail's arms (`arms_rename_candidate`).
   pub match_tail: boolean = false,
-  // `mark_pass2_rebuilt`: the locals a second-pass call bind already re-derived the borrows of.
+  // `mark_pass2_rebuilt`: the locals a second-pass call bind already re-derived the borrows of —
+  // the list is cleared at the first such bind and the later ones union onto it, since a dep list
+  // is flow-insensitive (loft#1466).
   pub rebuilt: vector<integer>,
   pub sunk_vectors: vector<integer> = [],
   // The element type the context gives the vector literal at node `lit_hint_node` (an
@@ -601,7 +708,17 @@ pub struct Vars {
   // `Variable::viewed`, per variable: the borrows each earlier bind ended with on the second
   // pass (`note_bind`).  The type keeps only the last bind's, but a read after
   // `v = a[0]; if c { v = b[0]; }` may be either (`store_viewers`).
-  pub viewed: vector<vector<integer>>
+  pub viewed: vector<vector<integer>>,
+  pub pass1_untyped_bind: vector<integer> = [],
+  pub stmt_pending: boolean = false,
+  pub stmt_construct: boolean = false,
+  pub var_text_links: vector<integer> = [],
+  pub const_bindings: vector<integer> = [],
+  pub const_view_vars: vector<integer> = [],
+  pub const_view_places: vector<text> = [],
+  pub cursor_loop_vars: vector<integer> = [],
+  pub cursor_loop_gens: vector<integer> = [],
+  pub positionless_loops: vector<integer> = [],
 }
 
 pub fn new_vars(name: text, file: text) -> Vars {
@@ -626,7 +743,7 @@ pub fn rebind_must_mint(v: Vars, nr: integer) -> boolean {
   t is TyReference || t is TyVector || t is TyHash || t is TySorted || t is TyIndex || t is TyRadix || t is TyTrie || (match t { TyEnum { is_ref } => is_ref, _ => false })
 }
 
-// C23-R7 (`NameKind` in src/variables/mod.rs): whose a name is — an identifier the program wrote,
+// C23-R7: whose a name is — an identifier the program wrote,
 // a label the compiler made, or a name whose kind this site does not carry yet (the debt that goes
 // to 0).  Most of this front end's sites are still `Spelled`, and most of those bind or read a
 // program's name, so a `Spelled` name lives in the program's table and is found in either.  The
@@ -792,6 +909,24 @@ fn made_kind(name: text, kind: NameKind, user_named: boolean) -> boolean {
   }
 }
 
+// `spelled` for a table carried from the pass before (`take_over`, `load`): a variable made then,
+// or bound by a made name, is one whose `made` follows `user_named` — Rust's `made_var` asks
+// it of the kind, which every pass keeps, so pass 2 marking a pass-1 `_` slot as the program's
+// clears its `made` here as it does there.
+fn respell(v: Vars, names: vector<ir::NameNr>) {
+  v.spelled = [];
+  for x in v.vars {
+    if x.made {
+      v.spelled += [x#index];
+    }
+  }
+  for n in names {
+    if n.made && !v.spelled.contains(n.nr) {
+      v.spelled += [n.nr];
+    }
+  }
+}
+
 // A made variable's `made` asked again after its `user_named` changed.
 fn sync_made(v: Vars, nr: integer) {
   if v.spelled.contains(nr) {
@@ -925,6 +1060,19 @@ pub fn set_captured(v: Vars, nr: integer, why: text) {
   v.vars[nr].captured = true;
 }
 
+// `Function::clear_captured`: every closure that captured the variable took a copy, so its store
+// is the frame's own again.
+pub fn clear_captured(v: Vars, nr: integer) {
+  out: vector<integer> = [];
+  for c in v.captured {
+    if c != nr {
+      out += [c];
+    }
+  }
+  v.captured = out;
+  v.vars[nr].captured = false;
+}
+
 // `Function::mark_caller_hidden_buf`: the work ref is a hidden buffer the caller hands a
 // callee (nulled in the preamble whatever its deps say).
 pub fn mark_caller_hidden_buf(v: Vars, nr: integer, why: text) {
@@ -963,7 +1111,8 @@ pub fn work_text(v: Vars) -> integer {
   nr
 }
 
-// `Function::caller_text_buf`: the next `__work_cN`, a work text of its own counter.
+// `Function::caller_text_buf`: the next `__work_cN`, a work text of its own counter, so a call's
+// buffer never shifts the numbering the two passes share by name (loft#662).
 pub fn caller_text_buf(v: Vars) -> integer {
   v.work_ctext += 1;
   nr = add_variable(v, "__work_c{v.work_ctext}", ir::TyText { dep: [] }, NameKind::Made);
@@ -971,7 +1120,8 @@ pub fn caller_text_buf(v: Vars) -> integer {
   nr
 }
 
-// `Function::work_text_p2`: the next `__work_p2_N`.
+// `Function::work_text_p2`: the next `__work_p2_N`, the sequence of a mint site only the second
+// pass reaches, so the first pass's names keep their roles (loft#665).
 pub fn work_text_p2(v: Vars) -> integer {
   v.work_tp2 += 1;
   nr = add_variable(v, "__work_p2_{v.work_tp2}", ir::TyText { dep: [] }, NameKind::Made);
@@ -982,6 +1132,7 @@ pub fn work_text_p2(v: Vars) -> integer {
 // `work_texts.insert`: kept in variable order.
 fn add_work_text(v: Vars, nr: integer) {
   at = 0;
+  #decreases len(v.work_texts) - at
   while at < len(v.work_texts) && v.work_texts[at] < nr {
     at += 1;
   }
@@ -1069,6 +1220,27 @@ pub fn drop_use(v: Vars, nr: integer) {
   if v.vars[nr].uses > 0 {
     v.vars[nr].uses -= 1;
   }
+  // (`towards_set`: the `=` target's own mention, taken back by its route — loft#1816.)
+  if v.assign_discounted != "" && v.vars[nr].name == v.assign_discounted {
+    v.assign_taken = true;
+  }
+}
+
+// `Function::reads`: the mentions of `nr` that READ it — its uses minus the `=` target mentions
+// a route left counted (loft#1816).  What the dead-store and never-read lints ask.
+pub fn reads(v: Vars, nr: integer) -> integer {
+  u = v.vars[nr].uses;
+  m = v.target_mentions[nr] ?? 0;
+  if u > m { u - m } else { 0 }
+}
+
+// `Function::add_target_mention`.
+pub fn add_target_mention(v: Vars, nr: integer) {
+  #decreases nr + 1 - len(v.target_mentions)
+  while len(v.target_mentions) <= nr {
+    v.target_mentions += [0];
+  }
+  v.target_mentions[nr] += 1;
 }
 
 pub fn mark_user_named(v: Vars, nr: integer, why: text) {
@@ -1097,8 +1269,23 @@ pub fn is_compiler_generated(v: Vars, nr: integer) -> boolean {
 // caller refuses by name.
 // `change_var`, recording what it refused (the local, its type, the new type) for the refusal
 // that names it.
+pub fn note_viewed_argument_deps(v: Vars, nr: integer, t: ir::TypeT) {
+  if nr < 0 || nr >= len(v.vars) {
+    return;
+  }
+  for d in el_types::deps(t) {
+    if d >= 0 && d < len(v.vars) && v.vars[d].argument && !v.viewed_argument.contains(nr) {
+      v.viewed_argument += [nr];
+    }
+  }
+}
+
 pub fn change_var_type(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean {
   was = tp(v, nr);
+  note_viewed_argument_deps(v, nr, t);
+  if nr >= 0 && nr < len(v.vars) && (t is TyOptional) {
+    note_nullable_line(v, nr, el::pos_at(e, if e.at >= 0 { e.at } else { 0 }).line);
+  }
   ok = change_var_type_core(e, v, nr, t);
   if !ok {
     v.retype_var = nr;
@@ -1108,22 +1295,76 @@ pub fn change_var_type(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean
   ok
 }
 
-fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean {
-  // A local bound again is no longer what a guard (or a loop range) proved of it.
-  v.present = [for x in v.present if x != nr { x }];
-  v.nonzero = [for x in v.nonzero if x != nr { x }];
-  if v.sign_vars.contains(nr) {
-    ks: vector<integer> = [];
-    kv: vector<integer> = [];
-    for sv in v.sign_vars {
-      if sv != nr {
-        ks += [sv];
-        kv += [v.sign_vals[sv#index]!];
-      }
-    }
-    v.sign_vars = ks;
-    v.sign_vals = kv;
+// `Function::note_nullable_line`: the first such line is kept.
+pub fn note_nullable_line(v: Vars, nr: integer, line: integer) {
+  if !v.null_line_vars.contains(nr) {
+    v.null_line_vars += [nr];
+    v.null_line_at += [line];
   }
+}
+
+// `Function::nullable_line`: 0 when no bind gave the local a nullable value — the line a warning
+// about the local being `τ?` names as the place to change (WARNING_FIXES.md).
+pub fn nullable_line(v: Vars, nr: integer) -> integer {
+  for x in v.null_line_vars {
+    if x == nr {
+      return v.null_line_at[x#index] ?? 0;
+    }
+  }
+  0
+}
+
+// `@FR-N-Guard` — a write to `nr` ends every proof about it: present, a divisor not zero, a sign,
+// and with `all` a variant of a place that reads it and an index in bounds with `nr` as the index
+// or the vector's local.  A proof is put out IN PLACE (-1, a null place), never removed: a
+// branch's end cuts the stacks back by LENGTH (`forget_facts`), so a removal below a branch's
+// mark would let a proof made inside the branch outlive it.
+pub fn put_out_proofs(v: Vars, nr: integer, all: boolean) {
+  for pi in 0..len(v.present) {
+    if v.present[pi] == nr {
+      v.present[pi] = -1;
+    }
+  }
+  for ai in 0..len(v.absent) {
+    if v.absent[ai] == nr {
+      v.absent[ai] = -1;
+    }
+  }
+  for zi in 0..len(v.nonzero) {
+    if v.nonzero[zi] == nr {
+      v.nonzero[zi] = -1;
+    }
+  }
+  for si in 0..len(v.sign_vars) {
+    if v.sign_vars[si] == nr {
+      v.sign_vars[si] = -1;
+    }
+  }
+  if !all {
+    return;
+  }
+  for pv in v.proven {
+    if el_ir::mentions(pv.place, nr) > 0 {
+      pv.place = ir::NdNull;
+    }
+  }
+  for b in v.bounded {
+    bv = match el_ir::unspan(b.vec) {
+      NdVar { n } => n,
+      NdCall { args } => if len(args) > 0 { match el_ir::unspan(args[0]!) { NdVar { n: fb } => fb, _ => -1 } } else { -1 },
+      _ => -1
+    };
+    if b.var == nr || bv == nr {
+      b.var = -1;
+    }
+  }
+}
+
+#long "inherited"
+fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolean {
+  // A local bound again is no longer what a guard (or a loop range) proved of it: present,
+  // non-zero, a sign — each put out in place (`put_out_proofs`).
+  put_out_proofs(v, nr, false);
   cur = tp(v, nr);
   // `_` holds whatever it is given last.
   if name_of(v, nr) == "_" && !el_types::is_unknown(t) {
@@ -1146,6 +1387,10 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     },
     _ => {}
   }
+  if cur is TyUnknown && !(t is TyUnknown) {
+    set_type(v, nr, t);
+    return true;
+  }
   if el_types::is_unknown(t) || el_types::is_equal(e, cur, t) {
     // `depend_all`: the local borrows what the value borrows.
     ds = el_types::deps(t);
@@ -1154,11 +1399,11 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     }
     return true;
   }
-  if is_unknown(cur) {
+  if is_unknown(cur) || el_types::type_has_unresolved(cur) {
     set_type(v, nr, t);
     return true;
   }
-  // `(N-Join)`: a bare `null` written to a local typed `τ` — a plain scalar, a text, a struct —
+  // `@FR-N-Join`: a bare `null` written to a local typed `τ` — a plain scalar, a text, a struct —
   // widens the local to `τ?` (on the first pass, which types every bind of it on the second).
   // A vector takes a store of its own there and a parameter warns (`@FR-N-Store`): not this arm.
   if t is TyNull && !v.vars[nr].argument {
@@ -1180,7 +1425,8 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       return true;
     }
   }
-  // A declared `τ?` takes a `τ` or a null, borrowing what the value borrows.
+  // `@FR-N-Decl`: a declared `τ?` takes a `τ` or a null — the two share one slot, so neither is a
+  // type change — borrowing what the value borrows; the value's own `?` is peeled (`@FR-N-Idem`).
   match cur {
     TyOptional { inner } => {
       if t is TyNull || el_types::is_equal(e, inner, el_types::base(t)) {
@@ -1190,17 +1436,29 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
         }
         return true;
       }
+      // `@FR-L-Null-Tag`: pass 1 typed `r = &p.inner` as `I?` before `fill_all` synthesised
+      // `__nullable<I>`; pass 2 resolves the slot link to `__nullable<I>`.
+      if !e.first_pass && v.amp_places.contains(nr) && el_ex_base::is_nullable_wrapper(e, el_types::base(t)) {
+        in_d = match inner { TyReference { n: cn } => cn, _ => -2 };
+        syn_d = el_types::struct_enum_def(el_types::base(t));
+        some_d = if syn_d >= 0 { el::variant_of(e, syn_d, "Some") } else { -1 };
+        pay_d = if some_d >= 0 && len(el::def(e, some_d).attributes) >= 2 { match el_types::base(el::def(e, some_d).attributes[1]!.typedef[0] ?? ir::TyVoid) { TyReference { n: pn } => pn, _ => -1 } } else { -1 };
+        if in_d >= 0 && in_d == pay_d {
+          set_type(v, nr, t);
+          return true;
+        }
+      }
     },
     _ => {}
   }
   declared = v.vars[nr].argument || v.annotated.contains(nr);
   bt = el_types::base(t);
-  // `(N-Join)`: a local first bound to `null` and then to a scalar or a record is `τ?`.
+  // `@FR-N-Join`: a local first bound to `null` and then to a scalar or a record is `τ?`.
   if cur is TyNull && (null_scalar(bt) || is_dbref(bt)) {
     set_type(v, nr, el_types::with_deps(ir::TyOptional { inner: bt }, el_types::deps(t)));
     return true;
   }
-  // `(N-Join)`: an inferred local bound to `τ` and then to `τ?` is `τ?` — over the wider of two
+  // `@FR-N-Join`: an inferred local bound to `τ` and then to `τ?` is `τ?` — over the wider of two
   // integer widths.
   if !declared && !(cur is TyOptional || cur is TyNull || cur is TyRefVar) {
     match t {
@@ -1214,7 +1472,7 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
       _ => {}
     }
   }
-  // `(C-Var)`: an inferred local bound to two variants of one struct enum is the enum.
+  // `@FR-C-Var`: an inferred local bound to two variants of one struct enum is the enum.
   if !declared {
     j = variant_join(e, cur, t);
     if j != null {
@@ -1233,7 +1491,8 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
   if cur is TyVector && t is TyIterator {
     return true;
   }
-  // A link given a value of what it links to (or a nullable link a `null`).
+  // A link given a value of what it links to, or a nullable link a `null`: the link's slot is what
+  // the write must fit, as `@FR-B-Ref-Intro` makes `&τ` for every τ.
   shape = el_types::base(cur);
   match cur {
     TyRefVar { inner } => {
@@ -1244,7 +1503,8 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
     },
     _ => {}
   }
-  // A struct-enum local given one of its variants.
+  // A struct-enum local given one of its variants, through its `?` (loft#1065) and through a link
+  // (loft#1292): neither says which variants the slot can hold.
   match shape {
     TyEnum { n: pd, is_ref } => {
       match bt {
@@ -1285,7 +1545,8 @@ fn integer_bytes(s: ir::IntegerSpec) -> integer {
 }
 
 // `Function::variant_join` (`@FR-C-Var`): two different variants of one struct enum — or a
-// variant and the enum — joined to the enum, `?` when either is; null for any other pair.
+// variant and the enum — joined to the enum, `?` when either is, and element-wise through a tuple;
+// null for any other pair.
 pub fn variant_join(e: el::El, cur: ir::TypeT, t: ir::TypeT) -> ir::TypeT? {
   cb = el_types::base(cur);
   tb = el_types::base(t);
@@ -1293,6 +1554,30 @@ pub fn variant_join(e: el::El, cur: ir::TypeT, t: ir::TypeT) -> ir::TypeT? {
   te = variant_enum(e, tb);
   j: ir::TypeT? = null;
   match cb {
+    TyTuple { elems: ca } => {
+      match tb {
+        TyTuple { elems: na } => if len(ca) == len(na) {
+          widened = false;
+          out: vector<ir::TypeT> = [];
+          for cm in ca {
+            nm = na[cm#index]!;
+            mj = variant_join(e, cm, nm);
+            if mj != null {
+              widened = true;
+              out += [mj!];
+            } else if el_types::is_equal(e, cm, nm) {
+              out += [cm];
+            } else {
+              return null;
+            }
+          }
+          if widened {
+            j = ir::TyTuple { elems: out };
+          }
+        },
+        _ => {}
+      }
+    },
     TyReference { n: a, dep } => {
       match tb {
         TyReference { n: b } => { if a != b && ce >= 0 && te == ce { j = ir::TyEnum { n: ce, is_ref: true, dep: dep }; } },
@@ -1325,13 +1610,15 @@ fn variant_enum(e: el::El, t: ir::TypeT) -> integer {
 // before — its variables with their uses reset, and its names.
 pub fn take_over(v: Vars, kept: ir::Function) {
   v.vars = [];
+  v.target_mentions = [];
   v.defined = [];
   v.pass1_deps = [];
   for x in kept.variables {
     y = x;
     y.uses = 0;
-    // port: variables/mod.rs strip_carried_deps (`@FR-O-Borrow-Final`) — pass 2 starts with clean
-    // dep lists on every non-argument local, keeping pass 1's final deps in `pass1_deps` as lookahead.
+    // `@FR-O-Borrow-Final` — pass 2 starts with clean dep lists on every non-argument local, keeping
+    // pass 1's final deps in `pass1_deps` as lookahead: unioned in instead, a caller typed against a
+    // callee's pass-1 return kept a borrow of a store it owned and never freed it (loft#2660).
     xt = x.type_def[0] ?? ir::TyVoid;
     if !x.argument {
       p1d = el_types::deps(xt);
@@ -1355,12 +1642,14 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   for n in kept.names {
     bind(v, n.name, kind_of(n.made), n.nr);
   }
+  respell(v, kept.names);
   v.work_text = 0;
   v.work_texts = [];
   v.built = [];
   v.adopted = [];
   v.mid_params = [];
   v.allocs = [];
+  v.viewed_argument = [];
   // `append` keeps the inline marks: a work-ref the first pass marked stays marked.
   v.inline_refs = kept.inline_refs;
   v.annotated = [];
@@ -1405,12 +1694,16 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.pending_loop_write = [];
   v.unlink_word = false;
   v.len_locals = [];
+  v.char_count_locals = [];
   v.loop_binds = [];
   v.nonzero = [];
   v.sign_vars = [];
   v.sign_vals = [];
   v.present = [];
+  v.absent = [];
+  v.link_edges = [];
   v.bounded = [];
+  v.vec_links = [];
   v.vec_link_pairs = [];
   v.work_ctext = 0;
   v.work_tp2 = 0;
@@ -1419,7 +1712,10 @@ pub fn take_over(v: Vars, kept: ir::Function) {
 }
 
 // `Function::loop_binding`: the name a loop's variable takes — the spelling itself for the
-// first loop of the function that binds it, `name#N` for the N-th after.
+// first loop of the function that binds it, `name#N` for the N-th after.  Each loop its own
+// binding (loft#915), scoped to the loop's body (LOFT.md, the `for` loop), so a second loop
+// cannot inherit the first's type, deps or storage (loft#690); the suffix is on the name
+// because the C names a local by it, where two locals of one name would collide (loft#928).
 pub fn loop_binding(v: Vars, name: text) -> text {
   e = v.loop_binds[name];
   if e == null {
@@ -1448,7 +1744,8 @@ pub fn restore_name(v: Vars, name: text, nr: integer, kind: NameKind = NameKind:
 
 // `Function::loop_variable`: the loop's variable, made on the first pass and met again on the
 // second by its `name#bind` key — the spelling itself may name a later loop's variable by then —
-// adopting the second pass's borrows where the first had none, the spelling pointed at it.
+// adopting the second pass's borrows where the first had none (loft#950), the spelling pointed
+// at it.
 pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKind::Spelled) -> integer {
   key = "{name}#bind";
   found = find(v, key, kind);
@@ -1466,7 +1763,9 @@ pub fn loop_variable(v: Vars, name: text, t: ir::TypeT, kind: NameKind = NameKin
   nr
 }
 
-// `Function::make_independent`: the local no longer borrows `remove`.
+// `Function::make_independent`: the local no longer borrows `remove` — removed through the
+// dep-transparent wrappers (`with_deps` peels a `?`), or a nullable heap local could never be
+// made an owner and the store it held at scope exit was freed by nobody (loft#1106).
 pub fn make_independent(v: Vars, nr: integer, remove: integer) {
   t = tp(v, nr);
   ds: vector<integer> = [];
@@ -1500,12 +1799,25 @@ pub fn loop_value_of_index(v: Vars, nr: integer) -> ir::Node {
   ir::NdNull
 }
 
-// `Function::was_loop_var`: has `nr` served as a loop's variable in this function?
+// `Function::was_loop_var`: has `nr` served as a loop's variable in this function?  Its own header
+// assigns it, inside its own loop, so the scope pass reserves no slot for it elsewhere (loft#1135).
 pub fn was_loop_var(v: Vars, nr: integer) -> boolean {
   v.loop_vars.contains(nr)
 }
 
 // `Function::is_active_loop_var`: the variable of a loop still open.
+// `Variables::loop_element_place`: the place of the element loop variable `nr` stands for, or
+// "" where its walk has none.
+pub fn loop_element_place(v: Vars, nr: integer) -> text {
+  place = "";
+  for c in v.loop_places {
+    if c.lv == nr {
+      place = c.place;
+    }
+  }
+  place
+}
+
 pub fn is_active_loop_var(v: Vars, nr: integer) -> boolean {
   for l in v.active_loops {
     if l == nr {
@@ -1527,7 +1839,9 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
     v.unique[name].n = n;
   }
   // `Function::unique`: an element temp or a literal accumulator met again at another shape is a
-  // different site of the pass before, whose type is no fact — this pass's wins (loft#2340).
+  // different site of the pass before, whose type is no fact — this pass's wins (loft#2340); an
+  // accumulator's borrows are this pass's too, so a literal never takes another site's view
+  // and mints no store (loft#2406).
   if name == "elm" || name == "discard" || name == "vec" || name == "_vplace" {
     old = find(v, "_{name}_{n}", NameKind::Made);
     diff = if old < 0 { false } else if name == "vec" || name == "_vplace" { tp(v, old) != t } else { shape(tp(v, old)) != shape(t) };
@@ -1541,10 +1855,19 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
     }
   }
   adopt_remint_deps(v, "_{name}_{n}", t, NameKind::Made);
+  // `@FR-H-Move` — a `??` temp's moved mark is the bind's of THIS pass: the name pass 1 gave a
+  // moved record join can be an integer join on pass 2 (`Function::unique`).
+  if name == "_ncc" {
+    old_ncc = find(v, "_{name}_{n}", NameKind::Made);
+    if old_ncc >= 0 {
+      v.vars[old_ncc].join_moved = false;
+    }
+  }
   add_variable(v, "_{name}_{n}", t, NameKind::Made)
 }
 
-// port: variables/mod.rs viewed_in_pass_one (`@FR-O-Borrow-Final`)
+// Did pass 1 see variable `nr` view another store: its deps unresolved there, or naming more
+// than itself (`@FR-O-Borrow-Final`)?
 pub fn viewed_in_pass_one(v: Vars, nr: integer) -> boolean {
   if nr < 0 || nr >= len(v.vars) {
     return false;
@@ -1578,9 +1901,146 @@ pub fn set_place_argument_link(v: Vars, nr: integer) {
   }
 }
 
+// A binding spelled with `&` at a struct-typed projection (`c = &v[0]`): the IR is a view's either
+// way, so the `&` survives as this mark — a live link the copy rule may not quietly copy
+// (@PLN130 F9), and one a disturbance of its container refuses (`@FR-B-Ref-Reshape`).
 pub fn set_amp_link(v: Vars, nr: integer) {
   if nr >= 0 && nr < len(v.vars) {
     v.vars[nr].amp_link = true;
+  }
+}
+
+// `Function::set_amp_container_link` (`@FR-B-Ref-Alias`): `nr` was bound with a `&` at a
+// COLLECTION (`d = &cv.data`, `a = &s.h`, a collection place a call returns); kept on the
+// variable, which the link re-aim reads (`Variable::amp_container_link`, @C191).
+// `Function::record_amp_link`: `link` was bound `&target`, a local.  A re-point records the
+// second place too: both are kept.
+pub fn record_amp_link(v: Vars, link: integer, target: integer) {
+  if link < 0 || target < 0 || link == target {
+    return;
+  }
+  for ed in v.link_edges {
+    if ed.link == link && ed.target == target {
+      return;
+    }
+  }
+  v.link_edges += [LinkEdge { link: link, target: target }];
+}
+
+// The place key `same_place_names` compares two `&` parameters' declared types by: the type's
+// kind, and for a record or an enum its definition.
+fn place_key(t: ir::TypeT) -> text {
+  b = el_types::base(t);
+  match b {
+    TyReference { n } => "R{n}",
+    TyEnum { n } => "E{n}",
+    _ => el_ex_base::type_kind(b)
+  }
+}
+
+// `Function::same_place_names` (`@FR-N-Guard`): the other names that may be the place `nr`
+// names, so a write by any of them ends a proof made under another — the locals joined to it
+// by `&` binds, either way and through a link to a link (a heap `&` link's deps count as such
+// binds), and for a `&` parameter every other `&` parameter whose declared type can be the same
+// place, since a caller may hand one variable to both (`@FR-F-ParamHeap`).
+pub fn same_place_names(v: Vars, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if nr < 0 || nr >= len(v.vars) {
+    return out;
+  }
+  edges = [for ed in v.link_edges { LinkEdge { link: ed.link, target: ed.target } }];
+  for x in v.vars {
+    l = x#index;
+    if x.amp_link || x.amp_container_link {
+      for t in el_types::deps(x.type_def[0] ?? ir::TyVoid) {
+        if t != l && t >= 0 && len([for ed in edges if ed.link == l && ed.target == t { 1 }]) == 0 {
+          edges += [LinkEdge { link: l, target: t }];
+        }
+      }
+    }
+  }
+  todo = [nr];
+  #decreases (len(v.vars) + 1 - len(out)) * (len(edges) + 2) + len(todo)
+  while len(todo) > 0 {
+    n = todo[-1]!;
+    todo = todo[0..len(todo) - 1];
+    for ed in edges {
+      other = if ed.link == n { ed.target } else if ed.target == n { ed.link } else { -1 };
+      if other >= 0 && other != nr && !out.contains(other) {
+        out += [other];
+        todo += [other];
+      }
+    }
+  }
+  if v.vars[nr].argument {
+    match el_types::base(tp(v, nr)) {
+      TyRefVar { inner } => {
+        mine = place_key(inner);
+        for p in v.vars {
+          pn = p#index;
+          if pn != nr && p.argument && !out.contains(pn) {
+            match el_types::base(p.type_def[0] ?? ir::TyVoid) {
+              TyRefVar { inner: pi } => if place_key(pi) == mine { out += [pn]; },
+              _ => {}
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+pub fn set_amp_container_link(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) {
+    v.vars[nr].amp_container_link = true;
+  }
+}
+
+// `Function::set_owned_join`: mark (or clear) the `??` temp `tmp` as an owned join.
+pub fn set_owned_join(v: Vars, tmp: integer, owned: boolean) {
+  v.owned_joins = [for x in v.owned_joins if x != tmp { x }];
+  if owned {
+    v.owned_joins += [tmp];
+  }
+}
+
+// `Function::is_owned_join`: is `nr` a `??` temp whose join has no borrowed arm?
+pub fn is_owned_join(v: Vars, nr: integer) -> boolean {
+  v.owned_joins.contains(nr)
+}
+
+// `Function::set_join_moved`: a bind took the store of the owned-join temp `tmp` (`@FR-H-Move`);
+// kept on the variable, which the scope pass reads (`Variable::join_moved`).
+pub fn set_join_moved(v: Vars, tmp: integer) {
+  if tmp >= 0 && tmp < len(v.vars) {
+    v.vars[tmp].join_moved = true;
+  }
+}
+
+// `Function::is_join_moved`: did a bind take the store of the owned-join temp `nr`?
+pub fn is_join_moved(v: Vars, nr: integer) -> boolean {
+  nr >= 0 && nr < len(v.vars) && v.vars[nr].join_moved
+}
+
+// `Parser::earlier_views` of local `nr`: the stores its earlier binds left it viewing.
+pub fn earlier_views_of(v: Vars, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  i = 0;
+  while i + 1 < len(v.earlier_views) {
+    if v.earlier_views[i]! == nr {
+      out += [v.earlier_views[i + 1]!];
+    }
+    i += 2;
+  }
+  out
+}
+
+// Record that local `nr` views store `d` (`note_earlier_views`), once.
+pub fn note_earlier_view(v: Vars, nr: integer, d: integer) {
+  if !earlier_views_of(v, nr).contains(d) {
+    v.earlier_views += [nr, d];
   }
 }
 
@@ -1595,7 +2055,8 @@ pub fn add_join_owners(v: Vars, tmp: integer, owners: vector<integer>) {
   }
 }
 
-// port: variables/mod.rs adopt_remint_deps (`@FR-O-Borrow-Final`)
+// A variable minted again under the name `full` takes type `t` where only its deps differ, so it
+// keeps pass 2's borrows (`@FR-O-Borrow-Final`).
 pub fn adopt_remint_deps(v: Vars, full: text, t: ir::TypeT, kind: NameKind = NameKind::Spelled) {
   e = find(v, full, kind);
   if e >= 0 && !is_unknown(t) && tp(v, e) != t && el_types::without_deps(tp(v, e)) == el_types::without_deps(t) {
@@ -1616,7 +2077,9 @@ fn shape(t: ir::TypeT) -> ir::TypeT {
 
 // `Function::work_vec_db`: the next `__vdb_N` store a vector literal builds in, noted among the
 // work references the body's head sets to null.
-// `Function::work_format`: the next `__fmt_N`, a work reference.
+// `Function::work_format`: the next `__fmt_N`, a work reference — the accumulator a format string
+// builds when its target type implements the interpolation contract (@PLN124), on a counter of
+// its own.
 pub fn work_format(v: Vars, t: ir::TypeT) -> integer {
   v.work_fmt += 1;
   nr = add_variable(v, "__fmt_{v.work_fmt}", t, NameKind::Made);
@@ -1631,6 +2094,8 @@ pub fn work_vec_db(v: Vars, t: ir::TypeT) -> integer {
   nr
 }
 
+// `Function::work_keyed`: a function-scoped work ref that owns the store of a keyed literal in
+// value position — a return, a call argument (loft#703).
 pub fn work_keyed(v: Vars, t: ir::TypeT) -> integer {
   kvb = create_unique(v, "_kvb", el_types::without_deps(t));
   register_work_ref(v, kvb);
@@ -1660,21 +2125,27 @@ pub fn sorted_in(l: vector<integer>, nr: integer) -> vector<integer> {
 // A name that now denotes another site's return buffer is stepped over, not reused (loft#848).
 pub fn work_ref(v: Vars, t: ir::TypeT) -> integer {
   v.work_ref += 1;
+  #ends "v.work_ref climbs one per round past the finitely many `__ref_N` arguments that can stop it"
   while another_sites_parameter(v, "__ref_{v.work_ref}", t) {
     v.work_ref += 1;
   }
   nr = add_variable(v, "__ref_{v.work_ref}", t, NameKind::Made);
   // (A `__ref_N` name is a site within one pass only: the mint claims the flags, and a
   // `skip_free` a substitution left on the name the other pass used is no longer true —
-  // a freshly minted buffer has a use, loft#1082.)
+  // a freshly minted buffer has a use, loft#1082.  `inline_ref` and `caller_hidden_buf` the
+  // same: each site that wants one marks it after the mint, and a slice subject's
+  // `inline_ref` from pass 1 kept the pass-2 return buffer of its name from being minted.)
   v.vars[nr].skip_free = false;
+  v.vars[nr].caller_hidden_buf = false;
+  v.inline_refs = [for x in v.inline_refs if x != nr { x }];
   v.work_refs = sorted_in(v.work_refs, nr);
   v.ref_sites += [RefSite { nr: nr, site: v.site }];
   nr
 }
 
 // `retypes_argument` / `argument_of_another_site`: does the work ref `name` denote a parameter
-// this site must not be handed — one of another type, or one the first pass minted elsewhere?
+// this site must not be handed — one of another type (loft#872: a call's out-param handed the
+// function's own record buffer), or one the first pass minted elsewhere?
 // The counter restarts each pass while the names persist, so the name the first pass left on
 // the return buffer can come up at another site on the second (loft#848).
 fn another_sites_parameter(v: Vars, name: text, t: ir::TypeT) -> boolean {
@@ -1699,7 +2170,7 @@ pub fn minted_parameters(v: Vars) -> vector<RefSite> {
 }
 
 // `Parser::promote_text_param`: a text PARAMETER that is written takes an owned local,
-// `__tp_<name>`, which its name reads as from here on (`(F-ParamScalar)`'s copy): the parameter
+// `__tp_<name>`, which its name reads as from here on (`@FR-F-ParamScalar`'s copy): the parameter
 // is the caller's text, passed borrowed.  It inherits the const mark; first pass only.
 pub fn promote_text_param(v: Vars, p: integer) -> integer {
   name = v.vars[p]!.name;
@@ -1763,6 +2234,7 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
   // first-pass mint under it is reused, its marks kept — unless it is an argument of another
   // type (`retypes_argument`), which takes the next name.
   nr = -1;
+  #ends "v.work_ref_p2 climbs one per round until a `__ref_p2_N` name is free or reusable; finitely many names are taken"
   while nr < 0 {
     v.work_ref_p2 += 1;
     n = "__ref_p2_{v.work_ref_p2}";
@@ -1787,6 +2259,9 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
 
 // `Function::depend(nr, on)`: the variable borrows `on`, its earlier borrows replaced.
 pub fn depend(v: Vars, nr: integer, on: integer) {
+  if nr >= 0 && nr < len(v.vars) && on >= 0 && on < len(v.vars) && v.vars[on].argument && !v.viewed_argument.contains(nr) {
+    v.viewed_argument += [nr];
+  }
   set_type(v, nr, el_types::with_deps(tp(v, nr), [on]));
 }
 
@@ -1805,12 +2280,46 @@ pub fn note_bind(v: Vars, nr: integer) {
 }
 
 // A stored table taken up again after the passes (the inverse of `stored`), its work-ref counter
-// past every `__ref_N` the table names (`sync_work_counters`) so a new one is a fresh name.
+// past every `__ref_N` the table names (`sync_work_counters`) so a new one is a fresh name, and so
+// for every other work sequence: a mint after the passes must not alias a live buffer (loft#671).
 pub fn load(f: ir::Function) -> Vars {
   v = new_vars(f.name, f.file);
   for x in f.variables {
     v.vars += [x];
     v.defined += [x.argument];
+    if starts_with(x.name, "__ref_") && !starts_with(x.name, "__ref_p2_") {
+      kx = (x.name[6..] as integer?) ?? -1;
+      if kx > v.work_ref {
+        v.work_ref = kx;
+      }
+    }
+    if starts_with(x.name, "__vdb_") {
+      kx = (x.name[6..] as integer?) ?? -1;
+      if kx > v.work_vdb {
+        v.work_vdb = kx;
+      }
+    }
+    if starts_with(x.name, "__work_c") {
+      kx = (x.name[8..] as integer?) ?? -1;
+      if kx > v.work_ctext {
+        v.work_ctext = kx;
+      }
+    }
+    if starts_with(x.name, "__work_") && !starts_with(x.name, "__work_c") && x.name != "__work_ret" {
+      kx = (x.name[7..] as integer?) ?? -1;
+      if kx > v.work_text {
+        v.work_text = kx;
+      }
+      if x.made && !v.work_texts.contains(x#index) {
+        v.work_texts += [x#index];
+      }
+    }
+    if starts_with(x.name, "__ref_p2_") {
+      kx = (x.name[9..] as integer?) ?? -1;
+      if kx > v.work_ref_p2 {
+        v.work_ref_p2 = kx;
+      }
+    }
   }
   for n in f.names {
     bind(v, n.name, kind_of(n.made), n.nr);
@@ -1852,6 +2361,7 @@ pub fn load(f: ir::Function) -> Vars {
     }
   }
   v.inline_refs = f.inline_refs;
+  respell(v, f.names);
   v
 }
 
@@ -2021,8 +2531,9 @@ pub fn take_loop_step_var(v: Vars, lv: integer) -> integer {
 }
 
 // `Parser::iter_op`'s `#count` / `#first`: the counter of the open loop over `lv`, made where the
-// body first names it (`{lv}#count`, an `i32`) and registered on that loop.  -1 when `lv` walks no
-// open loop.
+// body first names it (`{lv}#count`, an `i32`) and registered on that loop — the one over `lv`,
+// not the innermost, since an inner body may read an outer loop's count (loft#794).  -1 when
+// `lv` walks no open loop.
 pub fn loop_count(v: Vars, lv: integer) -> integer {
   in_active = v.active_loops.contains(lv);
   if !in_active && !v.field_loops.contains(lv) {

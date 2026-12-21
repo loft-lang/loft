@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q29 — the number an enum is starts at 1 (quiet-answers.md).
+// A table with one row per variant, indexed by the variant: the first variant reads the SECOND
+// row and the last one reads past the end, which is null (`@FR-N-Index`).  A range to a variant
+// counts from 0.  C, Rust (`as usize`), Java (`ordinal()`) and Go (`iota`) number from 0.
+enum Kind { Hot, Cold, Mild }
+fn main() {
+  names = ["hot", "cold", "mild"];
+  println("first:{names[Hot]} last:{names[Mild]}");
+}
+// EXPECT: first:cold last:null

@@ -4,9 +4,14 @@
 // loft's syntax as PEG cursor matches (@PLN91 stage 1, doc/claude/plans/91-self-host/1a-parser.md).
 // Each grammar rule is a function over the token cursor `Syntax` that answers the index of the
 // node it built in the arena `nodes`, or null when it does not match — the match puts the cursor
-// back (`(P-Atomic)`).  The tree holds syntax only: what a name MEANS (a type, a variant, a
+// back (`@FR-P-Atomic`).  The tree holds syntax only: what a name MEANS (a type, a variant, a
 // binding, a constant) is the elaboration's to decide, as the Rust parser decides it from its
 // definition tables.  The productions and the Rust function each one ports: 1a-grammar.md.
+// Part of the parser (@I58).
+// The loop jumps — `break` with its value, `continue`, and their `??` forms — are `@F31`.
+// The operator productions are @F37's set: arithmetic, comparison, logical, bitwise, unary and
+// `**`.  A call's named argument, `name: expr`, is @F17's.
+// The module system's `use` and `pub` forms (`use_decl`) are `@F47`, read at file scope only.
 use lex::*;
 
 // A syntax node.  `at` is the index of its first token.  A child is an index into `nodes`;
@@ -21,11 +26,14 @@ pub enum Syn {
   SImport { pub at: integer, pub name: text, pub alias: text },
   SCapability { pub at: integer, pub public: boolean, pub name: text, pub path: vector<text> },
   // ── functions ──
-  SFn { pub at: integer, pub public: boolean, pub is_op: boolean, pub name: text, pub tvars: vector<integer>, pub params: vector<integer>, pub ret: integer?, pub ret_const: boolean, pub ret_amp: boolean = false, pub cap: integer?, pub body: integer?, pub annots: vector<integer>, pub test: boolean = false },
+  SFn { pub at: integer, pub public: boolean, pub is_op: boolean, pub name: text, pub tvars: vector<integer>, pub params: vector<integer>, pub ret: integer?, pub ret_const: boolean, pub ret_amp: boolean = false, pub cap: integer?, pub body: integer?, pub annots: vector<integer>, pub test: boolean = false, pub marks: vector<integer> },
   STVar { pub at: integer, pub name: text, pub bounds: vector<text> },
   SParam { pub at: integer, pub name: text, pub amp: boolean, pub fixed: boolean, pub tp: integer?, pub init: integer?, pub cap: integer? },
   SCapLink { pub at: integer, pub path: vector<text>, pub right: text },
   SAnnot { pub at: integer, pub name: text, pub args: vector<text> },
+  // @PLN244 a deviation marker: `#recursive [unbounded] "…"`, `#long`, `#unmeasured`, `#allocates`
+  // above a routine; `#ends "…"`, `#bound <expr>`, `#endless "…"` above a loop.  `why` is "" when absent.
+  SMark { pub at: integer, pub name: text, pub unbounded: boolean, pub why: text, pub bound: integer? },
   // ── struct, enum, alias, interface, constant ──
   SStruct { pub at: integer, pub public: boolean, pub value: boolean, pub name: text, pub tvars: vector<integer>, pub fields: vector<integer> },
   SFieldDecl { pub at: integer, pub public: boolean, pub lexeme: boolean, pub fixed: boolean, pub name: text, pub mods: vector<integer> },
@@ -44,7 +52,7 @@ pub enum Syn {
   // ── types ──
   // A named type: `name[::member]<args>[deps] limit(lo, hi) not null .assoc ?`.  `keys` holds a
   // collection's key fields, a descending one written `-name`.
-  STy { pub at: integer, pub name: text, pub member: text, pub args: vector<integer>, pub elem_null: boolean, pub keys: vector<text>, pub deps: vector<text>, pub limit: integer?, pub not_null: boolean, pub assoc: text, pub nullable: boolean },
+  STy { pub at: integer, pub name: text, pub member: text, pub args: vector<integer>, pub elem_null: boolean, pub keys: vector<text>, pub deps: vector<text>, pub limit: integer?, pub inline_size: integer? = null, pub not_null: boolean, pub assoc: text, pub nullable: boolean },
   SLimit { pub at: integer, pub lo: integer?, pub hi: integer? },
   STyTuple { pub at: integer, pub elems: vector<integer> },
   STyFn { pub at: integer, pub args: vector<integer>, pub ret: integer?, pub ret_amp: boolean = false, pub ret_const: boolean = false },
@@ -54,16 +62,19 @@ pub enum Syn {
   SBlock { pub at: integer, pub stmts: vector<integer>, pub end: integer },
   // One statement; `semi` says a `;` ended it, `orelse` is a store's failure block.
   SStmt { pub at: integer, pub e: integer?, pub semi: boolean, pub orelse: integer? },
-  SFor { pub at: integer, pub binds: vector<text>, pub source: integer, pub par: integer?, pub filter: integer?, pub body: integer? },
+  SFor { pub at: integer, pub binds: vector<text>, pub source: integer, pub par: integer?, pub filter: integer?, pub body: integer? , pub mark: integer? = null },
   SPar { pub at: integer, pub var: text, pub worker: integer?, pub threads: integer? },
   SRange { pub at: integer, pub lo: integer?, pub hi: integer?, pub inclusive: boolean },
   SIterWrap { pub at: integer, pub kind: text, pub e: integer? },
-  SWhile { pub at: integer, pub cond: integer, pub body: integer? },
+  SWhile { pub at: integer, pub cond: integer, pub body: integer?, pub mark: integer? = null },
   SJump { pub at: integer, pub kind: text, pub e: integer? },
   SYield { pub at: integer, pub from: boolean, pub e: integer? },
   SParallel { pub at: integer, pub items: vector<integer> },
   SLet { pub at: integer, pub fixed: boolean, pub name: text, pub amp: boolean, pub tfixed: boolean, pub tp: integer?, pub e: integer? },
   SAssign { pub at: integer, pub fixed: boolean, pub op: text, pub target: integer, pub e: integer? },
+  // An assignment followed by a second assignment operator (`x = y = 5`), read so the elaborator
+  // can say an assignment answers no value; `at` is the second operator.
+  SChained { pub at: integer, pub op: text, pub next: text, pub e: integer },
   SDestructure { pub at: integer, pub places: vector<integer>, pub e: integer? },
   SIf { pub at: integer, pub cond: integer, pub then: integer, pub other: integer? },
   // ── expressions ──
@@ -133,7 +144,8 @@ pub enum Syn {
 // `pos` the position, `farthest` the deepest position any rule reached — where a parse error
 // points.  `>>` and `>=` arrive split into two tokens, so a type's closing angle is always one
 // token (`prepare`).  `head` is set while a control head (`if` / `while` condition, `for`
-// source, `match` subject) is parsed: a `{` there opens the body, not a struct literal.
+// source, `match` subject) is parsed: a `{` there opens the body, not a struct literal
+// (loft#986).
 pub struct Syntax {
   pub src: vector<Tok>,
   pub pos: integer,
@@ -324,7 +336,7 @@ fn ty_arg(p: Syntax) -> integer? {
 fn named_ty(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [n: path, (a: ty_args)?, (l: limit)?, (nn: not_null)?, (s: assoc)?, (q: quest)?] => {
+    [n: path, (a: ty_args)?, (l: limit)?, (sz: alias_size)?, (nn: not_null)?, (s: assoc)?, (q: quest)?] => {
       name = name_of(p, n);
       member = member_of(p, n);
       args: vector<integer> = [];
@@ -342,7 +354,7 @@ fn named_ty(p: Syntax) -> integer? {
       if s != null {
         assoc = name_of(p, s);
       }
-      add(p, STy { at: at, name: name, member: member, args: args, elem_null: false, keys: keys, deps: [], limit: l, not_null: nn != null, assoc: assoc, nullable: q != null })
+      add(p, STy { at: at, name: name, member: member, args: args, elem_null: false, keys: keys, deps: [], limit: l, inline_size: sz, not_null: nn != null, assoc: assoc, nullable: q != null })
     },
     _ => null
   }
@@ -557,6 +569,7 @@ fn alias(p: Syntax) -> integer? {
 
 // ImportSpec <- '::' ('*' / '(' ImportName (',' ImportName)* ')' / ImportName), held in a
 // carrier `SUse` (only `star` and `names`).                         imports.rs parse_import_spec
+// Several names are grouped with `()`: a flat comma list is no spec (@C76).
 fn import_spec(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -589,11 +602,14 @@ fn top_item(p: Syntax) -> integer? {
     [d: const_decl] => d,
     // a mark no function follows: kept, so the elaborator refuses it where it stands
     [m: test_mark] => add(p, SDirective { at: m, name: "test", arg: "" }),
+    // a deviation marker no function follows: kept, so the elaborator refuses it (@PLN244)
+    [m: routine_mark] => m,
     _ => null
   }
 }
 
 // Capability <- 'capability' Ident ('.' Ident)*                       definitions.rs (no `;`)
+// A capability group's declaration, its dotted name the namespace (@PLN86 P6.1).
 fn capability(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -614,15 +630,39 @@ fn test_mark(p: Syntax) -> integer? {
   }
 }
 
+// RoutineMark <- '#' ('recursive' 'unbounded'? / 'long' / 'unmeasured' / 'allocates') Str?
+//                              @FR-F-Mark (@C199), mod.rs has_routine_mark; a missing text is refused
+fn routine_mark(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [Hash, "recursive", "unbounded", Str { s }] => add(p, SMark { at: at, name: "recursive", unbounded: true, why: s, bound: null }),
+    [Hash, "recursive", "unbounded"] => add(p, SMark { at: at, name: "recursive", unbounded: true, why: "", bound: null }),
+    [Hash, w: routine_word, Str { s }] => add(p, SMark { at: at, name: name_of(p, w), unbounded: false, why: s, bound: null }),
+    [Hash, w: routine_word] => add(p, SMark { at: at, name: name_of(p, w), unbounded: false, why: "", bound: null }),
+    _ => null
+  }
+}
+
+fn routine_word(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    ["recursive"] => add(p, SName { at: at, name: "recursive", member: "" }),
+    ["long"] => add(p, SName { at: at, name: "long", member: "" }),
+    ["unmeasured"] => add(p, SName { at: at, name: "unmeasured", member: "" }),
+    ["allocates"] => add(p, SName { at: at, name: "allocates", member: "" }),
+    _ => null
+  }
+}
+
 // Function <- TestMark? ('fn' / 'operator') FnName TypeVars? '(' Params ')' ('->' 'const'? Type Deps?)?
 //             CapLink? (';' / Block ';'?) Annotation*                  definitions.rs parse_function
 fn fn_decl(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [(m1: test_mark)?, (pb: pub_mark)?, (m2: test_mark)?, k: fn_keyword, n: fn_name, (tv: type_vars)?, LParen, (ps: param)*(Comma), (_t: trailing_comma)?, RParen,
+    [(r1: routine_mark)*, (m1: test_mark)?, (r2: routine_mark)*, (pb: pub_mark)?, (r3: routine_mark)*, (m2: test_mark)?, (r4: routine_mark)*, k: fn_keyword, n: fn_name, (tv: type_vars)?, LParen, (ps: param)*(Comma), (_t: trailing_comma)?, RParen,
      (r: fn_ret)?, (c: cap_link)?, b: fn_body, (an: annotation)*] => {
       // a leading mark is not where the function is: it starts at its `pub` or keyword
-      if m1 != null {
+      if m1 != null || len(r1) + len(r2) > 0 {
         k_at = match p.nodes[k] { SName { at: ka } => ka, _ => at };
         at = pb ?? k_at;
       }
@@ -640,12 +680,14 @@ fn fn_decl(p: Syntax) -> integer? {
       if p.nodes[b] is SBlock {
         body = b;
       }
-      add(p, SFn { at: at, public: pb != null, is_op: name_of(p, k) == "operator", name: name_of(p, n), tvars: items(p, tv), params: ps, ret: ret, ret_const: ret_const, ret_amp: ret_amp, cap: c, body: body, annots: an, test: m1 != null || m2 != null })
+      add(p, SFn { at: at, public: pb != null, is_op: name_of(p, k) == "operator", name: name_of(p, n), tvars: items(p, tv), params: ps, ret: ret, ret_const: ret_const, ret_amp: ret_amp, cap: c, body: body, annots: an, test: m1 != null || m2 != null, marks: r1 + r2 + r3 + r4 })
     },
     _ => null
   }
 }
 
+// `fn`, or `operator` in its place: a function in its definition, an operator in its use
+// (@PLN182).
 fn fn_keyword(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -748,6 +790,8 @@ fn init(p: Syntax) -> integer? {
 }
 
 // CapLink <- Ident ('.' Ident)* '#' Ident                        try_cap_link
+// A `group#right` link, optional after a signature's result and after a field's type (@PLN86
+// P6.2, P6.4).
 fn cap_link(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -778,6 +822,11 @@ fn annotation(p: Syntax) -> integer? {
     [Hash, "impure", LParen, Ident { name }, RParen] => add(p, SAnnot { at: at, name: "impure", args: [name] }),
     // `#test` marks the function after it (C23-R10): never a trailing annotation of the one before
     [Hash, "test"] => null,
+    // nor is a deviation marker (@PLN244)
+    [Hash, "recursive"] => null,
+    [Hash, "long"] => null,
+    [Hash, "unmeasured"] => null,
+    [Hash, "allocates"] => null,
     [Hash, Ident { name }] => add(p, SAnnot { at: at, name: name, args: [] }),
     _ => null
   }
@@ -823,6 +872,8 @@ fn field_decl(p: Syntax) -> integer? {
   }
 }
 
+// `#lexeme` before a field's name: the field a token variant's surface text fills, which a bare
+// literal in a slice pattern (`[ "fn", … ]`) matches against (@PLN35).
 fn lexeme_mark(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -876,6 +927,8 @@ fn enum_decl(p: Syntax) -> integer? {
 }
 
 // Variant <- Ident ('{' VField (',' VField)* ','? '}')?                 parse_enum_values
+// A variant carries NAMED fields only: a positional payload (`Ok(a)`) matches no alternative,
+// declined (@C89).
 fn variant(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -907,6 +960,8 @@ fn alias_size(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     ["size", LParen, Int { v }, RParen] => add(p, SInt { at: at, v: v, zero: false }),
+    // (Above `i32::MAX` the width lexes as a long; it is still the width the author wrote.)
+    ["size", LParen, Long { v }, RParen] => add(p, SInt { at: at, v: v, zero: false }),
     _ => null
   }
 }
@@ -928,6 +983,8 @@ fn interface_decl(p: Syntax) -> integer? {
 
 // IMember <- 'type' Ident (':' Ident ('+' Ident)*)? ';'?
 //          / ('op' OpTok / 'operator' Ident / 'fn' Ident) '(' Params ')' ('->' Type)? ';'?
+// Subscripting is spelled `op [] (…)`: the two brackets are separate tokens, as `v[i]` needs, so
+// the pair is read here, after an `op`, where a `[` can be nothing else (@PLN125 arc C).
 fn interface_member(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1037,7 +1094,9 @@ fn brace_next(p: Syntax) -> integer? {
 }
 
 // An empty `{}` after a name is a struct literal — outside a control head always; inside one
-// only when `{ ) ] , .` or `??` follows it (`peek_struct_literal_body`).
+// only when `{ ) ] , .` or `??` follows it (`peek_struct_literal_body`): those put the braces
+// inside a call, an index or a vector of the condition, where they can only be a literal
+// (loft#1768).
 fn empty_literal_allowed(p: Syntax) -> integer? {
   if !p.head {
     return p.pos;
@@ -1069,11 +1128,17 @@ pub fn block(p: Syntax) -> integer? {
 // Stmt <- ';' / BlockLike Postfix* ('else' Block)? ';'? / Expr ('else' Block)? ';'?
 // A block-like statement (`if`, `match`, `for`, `while`, `parallel`, a block) needs no `;`, and
 // a binary operator after it starts the next statement (the Rust parser: a void left operand).
-// An expression without `;` is the block's value, the last statement.
+// So does a `[`: a bare `if c { … }` is not indexed by the vector literal on the line below it
+// (loft#910).  An expression without `;` is the block's value, the last statement.
 fn stmt(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [Semi] => add(p, SStmt { at: at, e: null, semi: true, orelse: null }),
+    // @PLN244 — a marker above a loop is kept on the loop; one above anything else stands alone,
+    // and the elaborator refuses it
+    [m: loop_mark, e: for_expr, (s: semi)?] => add(p, SStmt { at: mark_loop(p, e, m), e: e, semi: s != null, orelse: null }),
+    [m: loop_mark, e: while_expr, (s: semi)?] => add(p, SStmt { at: mark_loop(p, e, m), e: e, semi: s != null, orelse: null }),
+    [m: loop_mark] => add(p, SStmt { at: at, e: m, semi: false, orelse: null }),
     [e: loop_like, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: null }),
     [e: void_block, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: null }),
     [e: void_match, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: null }),
@@ -1084,7 +1149,37 @@ fn stmt(p: Syntax) -> integer? {
   }
 }
 
-// `else { … }` after a statement: a store's failure arm.            store_else.rs parse_store_else
+// LoopMark <- '#' (('bound' / 'decreases') Expr / Ident Str?)  @FR-F-Mark (@C199), mod.rs has_loop_mark
+// `#ends "…"`, `#bound <expr>`, `#decreases <expr>`, `#endless "…"`; any other word is kept for
+// the elaborator to refuse.  The expression is kept in `bound` for either word.
+fn loop_mark(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [Hash, "bound", b: expr] => add(p, SMark { at: at, name: "bound", unbounded: false, why: "", bound: b }),
+    [Hash, "decreases", b: expr] => add(p, SMark { at: at, name: "decreases", unbounded: false, why: "", bound: b }),
+    [Hash, Ident { name }, Str { s }] => add(p, SMark { at: at, name: name, unbounded: false, why: s, bound: null }),
+    [Hash, Ident { name }] => add(p, SMark { at: at, name: name, unbounded: false, why: "", bound: null }),
+    _ => null
+  }
+}
+
+// Puts the marker on the loop node and answers where the loop starts: the statement is the loop's.
+fn mark_loop(p: Syntax, e: integer, m: integer) -> integer {
+  match p.nodes[e] {
+    SWhile { at, cond, body } => {
+      p.nodes[e] = SWhile { at: at, cond: cond, body: body, mark: m };
+      at
+    },
+    SFor { at, binds, source, par, filter, body } => {
+      p.nodes[e] = SFor { at: at, binds: binds, source: source, par: par, filter: filter, body: body, mark: m };
+      at
+    },
+    _ => m
+  }
+}
+
+// `else { … }` after a statement: a store's failure arm (`@FR-H-Write-Else`), the block that runs
+// when the write did not take.
 fn store_else(p: Syntax) -> integer? {
   match p {
     [KwElse, b: block] => b,
@@ -1137,15 +1232,18 @@ fn void_if_ahead(p: Syntax) -> integer? {
   if !(p.src[i] is KwIf) {
     return null;
   }
+  #decreases len(p.src) - i
   while i < len(p.src) && p.src[i] is KwIf {
     // (The condition: up to the `{` at bracket depth 0, skipping any capture / literal `{ … }`
     // followed by `{`, `|` or another condition operator.)
     i += 1;
     depth = 0;
+    #decreases len(p.src) - i
     while i < len(p.src) {
       if depth == 0 && p.src[i] is LBrace {
         bd0 = 0;
         k = i;
+        #decreases len(p.src) - k
         while k < len(p.src) {
           if p.src[k] is LBrace {
             bd0 += 1;
@@ -1193,6 +1291,7 @@ fn void_if_ahead(p: Syntax) -> integer? {
 fn void_block_end(p: Syntax, i: integer) -> integer {
   bd = 0;
   j = i;
+  #decreases len(p.src) - j
   while j < len(p.src) {
     if p.src[j] is LBrace {
       bd += 1;
@@ -1216,6 +1315,7 @@ fn void_match_ahead(p: Syntax) -> integer? {
   i = p.pos + 1;
   // (The subject: up to the `{` at depth 0 that opens the arms.)
   depth = 0;
+  #decreases len(p.src) - i
   while i < len(p.src) && !(depth == 0 && p.src[i] is LBrace) {
     if p.src[i] is LParen || p.src[i] is LBracket {
       depth += 1;
@@ -1230,6 +1330,7 @@ fn void_match_ahead(p: Syntax) -> integer? {
   i += 1;
   arms = 0;
   depth = 0;
+  #decreases len(p.src) - i
   while i < len(p.src) {
     t = p.src[i];
     if depth == 0 && t is RBrace {
@@ -1242,6 +1343,7 @@ fn void_match_ahead(p: Syntax) -> integer? {
       // The arm's block: its matching `}`.
       j = i + 1;
       bd = 0;
+      #decreases len(p.src) - j
       while j < len(p.src) {
         if p.src[j] is LBrace {
           bd += 1;
@@ -1277,6 +1379,7 @@ fn void_ahead(p: Syntax) -> integer? {
   }
   depth = 0;
   i = p.pos;
+  #decreases len(p.src) - i
   while i < len(p.src) {
     if p.src[i] is LBrace {
       depth += 1;
@@ -1306,6 +1409,8 @@ fn no_else(p: Syntax) -> integer? {
 
 // Expr <- 'for' … / 'while' … / 'continue' / 'break' Expr? / 'return' Expr? / 'debug_assert'
 //       / 'parallel' … / 'yield' 'from'? Expr / 'const'? Assign      expressions.rs expression_inner
+// `debug_assert` is a reserved word read as an intrinsic call, so a statement starting with it
+// is refused by name where it stands, not reported as a missing `;` before it (loft#1167).
 pub fn expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1325,6 +1430,9 @@ pub fn expr(p: Syntax) -> integer? {
 
 // Assign <- PlaceList '=' Expr / Ident ':' '&'? 'const'? Type '=' Expr / OpExpr (AssignOp OpExpr)?
 //                                       expressions.rs parse_place_destructure, parse_assign_inner
+// The value after an assignment sign is a required `Expr`: `x = ;` or `k = ? 4` does not parse,
+// so it is refused, never bound to null (loft#2543).  A `name: Type` annotation is read here off
+// the tokens, so a closure that later captures the name cannot hide it (loft#1231).
 fn assignment(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1341,13 +1449,21 @@ fn assignment(p: Syntax) -> integer? {
       add(p, SLet { at: at, fixed: c != null, name: name, amp: false, tfixed: true, tp: t, e: e }),
     [(c: const_mark)?, Ident { name }, Colon, t: ty, _a: assign_sign, e: expr] =>
       add(p, SLet { at: at, fixed: c != null, name: name, amp: false, tfixed: false, tp: t, e: e }),
-    [(c: const_mark)?, l: op_expr, (t: assign_tail)?] => {
+    [(c: const_mark)?, l: op_expr, (t: assign_tail)?, (ch: assign_tail)?] => {
       if t == null {
         return l;
       }
-      match p.nodes[t ?? 0] {
+      a = match p.nodes[t ?? 0] {
         SOpTail { op, r } => add(p, SAssign { at: at, fixed: c != null, op: op, target: l, e: r }),
         _ => l
+      };
+      if ch == null {
+        return a;
+      }
+      first = match p.nodes[t ?? 0] { SOpTail { op } => op, _ => "" };
+      match p.nodes[ch ?? 0] {
+        SOpTail { at: cat, op: next } => add(p, SChained { at: cat, op: first, next: next, e: a }),
+        _ => a
       }
     },
     _ => null
@@ -1384,7 +1500,8 @@ fn assign_op(p: Syntax) -> integer? {
   }
 }
 
-// A control head: `if` / `while` condition, `for` source, `match` subject.
+// A control head: `if` / `while` condition, `for` source, `match` subject; the `{` after it
+// opens the body (loft#986).
 fn head_expr(p: Syntax) -> integer? {
   was = p.head;
   p.head = true;
@@ -1544,6 +1661,10 @@ fn par_clause(p: Syntax) -> integer? {
 
 // ── operators: precedence climbing, loosest first (mod.rs OPERATORS) ─────────────────────────
 
+// One expression's binary operators, one production per level of `@FR-G-Prec`, each level
+// binding tighter than the one that calls it; a level folds LEFT but for `??` and `**`, which
+// nest to the right (`@FR-G-Assoc`, formal/grammar.md).  A missing operand fails the production,
+// so `k = or true` never reads as `null or true`.
 pub fn op_expr(p: Syntax) -> integer? {
   match p {
     [e: coalesce_expr] => e,
@@ -1551,7 +1672,9 @@ pub fn op_expr(p: Syntax) -> integer? {
   }
 }
 
-// `??` — right-associative.
+// `??` — right-associative (`@FR-G-Assoc`): `x ?? y ?? d` is `x ?? (y ?? d)`, every operand an
+// arm of its own coalesce.  The loosest level, so a default binds after everything it may supply
+// a default for (`@FR-G-Post-Default`).
 fn coalesce_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1604,6 +1727,8 @@ fn and_tail(p: Syntax) -> integer? {
 }
 
 // Comparisons and `is` — a second comparison is the elaboration's error, as in the Rust parser.
+// `is` stands at this level: its left side is the operand already read, and what follows it is
+// a variant name, never an operand (`@FR-E-Is`).
 fn cmp_expr(p: Syntax) -> integer? {
   match p {
     [l: bor_expr, (ts: cmp_tail)*] => fold(p, l, ts),
@@ -1641,22 +1766,37 @@ fn is_not_mark(p: Syntax) -> integer? {
   }
 }
 
+// A capture list after an `is` variant is one only where a body's `{` or a next arm's `|`
+// follows it: braces before an `else` are the BODY (`if a.k is KA { b } else { c }`, loft#2544).
 fn is_cap_next(p: Syntax) -> integer? {
   if p.src[p.pos] is LBrace || p.src[p.pos] is Pipe { p.pos } else { null }
+}
+
+fn is_cap_item(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [Ident { name }, Colon, Ident { name: alias }] => add(p, SName { at: at, name: "{name}:{alias}", member: "" }),
+    [Ident { name }] => add(p, SName { at: at, name: name, member: "" }),
+    _ => null
+  }
 }
 
 fn is_arm(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [Ident { name: ln }, Scope, Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+    [Ident { name: ln }, Scope, Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: is_cap_item)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
       add(p, SIsArm { at: at, enum_name: "{ln}::{en}", variant: vn, caps: texts(p, cs), has_caps: true }),
     [Ident { name: ln }, Scope, Ident { name: en }, Scope, Ident { name: vn }] =>
       add(p, SIsArm { at: at, enum_name: "{ln}::{en}", variant: vn, caps: [], has_caps: false }),
-    [Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+    [Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: is_cap_item)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
       add(p, SIsArm { at: at, enum_name: en, variant: vn, caps: texts(p, cs), has_caps: true }),
     [Ident { name: en }, Scope, Ident { name: vn }] =>
       add(p, SIsArm { at: at, enum_name: en, variant: vn, caps: [], has_caps: false }),
-    [Ident { name: vn }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+    [Ident { name: en }, Dot, Ident { name: vn }, LBrace, (cs: is_cap_item)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+      add(p, SIsArm { at: at, enum_name: "{en}.", variant: vn, caps: texts(p, cs), has_caps: true }),
+    [Ident { name: en }, Dot, Ident { name: vn }] =>
+      add(p, SIsArm { at: at, enum_name: "{en}.", variant: vn, caps: [], has_caps: false }),
+    [Ident { name: vn }, LBrace, (cs: is_cap_item)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
       add(p, SIsArm { at: at, enum_name: "", variant: vn, caps: texts(p, cs), has_caps: true }),
     [Ident { name: vn }] =>
       add(p, SIsArm { at: at, enum_name: "", variant: vn, caps: [], has_caps: false }),
@@ -1765,7 +1905,7 @@ fn mul_tail(p: Syntax) -> integer? {
   }
 }
 
-// `**` — right-associative.
+// `**` — right-associative (`@FR-G-Assoc`): `2 ** 3 ** 2` is `2 ** (3 ** 2)`.
 fn pow_expr(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1819,6 +1959,10 @@ fn fold(p: Syntax, l: integer, ts: vector<integer>) -> integer {
 }
 
 // Unary <- ('&' / '!' / '~' / '-') Unary / Postfix                   vectors.rs parse_single
+// `@FR-G-Prefix`: a prefix takes a Postfix — a primary with every postfix it carries — so it
+// binds looser than `.`, `[]`, a call and `?`, and tighter than every binary level and `as`.
+// `&` is one token whose position decides it (@C81): at an operand's start it is the prefix
+// reference here, between two operands `band_tail`'s bitwise-and.
 fn unary(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -1849,17 +1993,21 @@ fn postfix_step(p: Syntax) -> integer? {
   }
 }
 
-// The steps that continue a block-like statement: `.`, `?` and `!`.
+// The steps that continue a block-like statement: `.`, `?` and `!`.  A tuple member is `.`
+// with a literal index and nothing else (`@FR-T-Proj`).
 fn member_step(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [Dot, Int { v }] => add(p, STupleGet { at: at, e: null, index: v }),
+    // (An index above `i32::MAX` lexes as a long; it is read, and refused as out of range.)
+    [Dot, Long { v }] => add(p, STupleGet { at: at, e: null, index: v }),
     [Dot, Ident { name }, a: call_args] => add(p, SMember { at: at, e: null, name: name, args: items(p, a), call: true }),
     [Dot, Ident { name }] => add(p, SMember { at: at, e: null, name: name, args: [], call: false }),
     [Quest] => add(p, SPostfix { at: at, op: "?", e: null }),
     [Bang] => add(p, SPostfix { at: at, op: "!", e: null }),
     // `h.g#next`, `v[i]#next` (`@FR-I-Cursor`, C23-R9): the step of a cursor kept in a place.
     [Hash, "next"] => add(p, SPostfix { at: at, op: "#next", e: null }),
+    [Hash, KwBreak] => add(p, SPostfix { at: at, op: "#break", e: null }),
     _ => null
   }
 }
@@ -2122,6 +2270,8 @@ fn field_init(p: Syntax) -> integer? {
   }
 }
 
+// An anonymous record takes `name: value` fields only: the shorthand `{ a, b }` a named literal
+// permits is no record here (`@FR-E-Record`).
 // AnonStruct <- '{' Field (',' Field)* ','? '}'                    control.rs parse_block_inner
 fn anon_struct(p: Syntax) -> integer? {
   at = p.pos;
@@ -2174,6 +2324,7 @@ fn lambda(p: Syntax) -> integer? {
       add(p, SLambda { at: at, params: ps, ret: rt, ret_amp: ra, ret_const: rc, body: b, short: false, names: [] })
     },
     [OrOr, b: block] => add(p, SLambda { at: at, params: [], ret: null, body: b, short: true, names: [] }),
+    // A short lambda's parameters are bare names: no type annotation between the bars (@C62).
     [Pipe, (ns: ident)*(Comma), Pipe, b: block] =>
       add(p, SLambda { at: at, params: [], ret: null, body: b, short: true, names: texts(p, ns) }),
     _ => null
@@ -2201,13 +2352,24 @@ fn string_lit(p: Syntax) -> integer? {
 fn string_hole(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, (sp: spec)?, (r: hole_close)?] => {
-      add(p, SText { at: at, s: s });
+    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, sp: spec, (r: hole_close)?] => {
+      _ = add(p, SText { at: at, s: s });
       // The spec's tokens end before the `}` — or before the string's next segment when the
       // lexer read the `}` as part of it (`{p:j}`).
       end = if r == null { p.pos } else { p.pos - 1 };
-      spec_at = if sp == null { end } else { sp ?? 0 };
-      add(p, SHole { at: at + 1, e: e, spec: spec_at, spec_end: end })
+      add(p, SHole { at: at + 1, e: e, spec: sp, spec_end: end })
+    },
+    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, r: hole_close] => {
+      _ = add(p, SText { at: at, s: s });
+      end = p.pos - 1;
+      add(p, SHole { at: at + 1, e: e, spec: end, spec_end: end })
+    },
+    [StrHole { s }, (_w: space)*, (r: hole_close)?] => if r != null || (p.src[p.pos] is Str) || (p.src[p.pos] is StrHole) {
+      _ = add(p, SText { at: at, s: s });
+      end = if r == null { p.pos } else { p.pos - 1 };
+      add(p, SHole { at: at, e: null, spec: end, spec_end: end })
+    } else {
+      null
     },
     _ => null
   }
@@ -2366,6 +2528,8 @@ fn quant_pat(p: Syntax) -> integer? {
 }
 
 // Group <- '(' Seq ('|' Seq)* ')' ('*' / '+' / '?')? RepSep?   (a tuple is tried first)
+// The slice-pattern groups of @PLN35: an alternation, an optional and a repetition with its
+// separator are one node, `PGroup`, told apart by its quantifier and branch count.
 fn group_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {
@@ -2510,6 +2674,8 @@ fn range_pat(p: Syntax) -> integer? {
   }
 }
 
+// A bound is an operand above the `|` level: in a pattern `|` separates alternatives and is
+// never the bitwise or (`@FR-P-Alt`).
 fn bound_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {

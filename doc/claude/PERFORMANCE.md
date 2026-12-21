@@ -695,6 +695,13 @@ and guarded by a COUNT, never by a time (@PLN166).
   `value_records` one naming its analysis steps (the site gate summed over the fixpoint's
   rounds, the callers it walked, and the five costliest).  Under `loft test` each file prints
   its own `parse` / `scopes` / `lints` line, and whether it started from a shared base.
+- **Inside a phase.**  With a deadline armed as well (`LOFT_TIMEOUT=<s>`), `LOFT_TIMING`
+  samples the timeout breadcrumb every 5 ms and prints one `LOFT_TIMING phase <ms> <name>`
+  line per compiler pass that took 50 ms or more, the costliest first: the checkpoint names
+  (`parse/work-buffers`, `scopes/pre-passes`, `close/same_read`, …), and for reading itself
+  `parse <file>`, so a slow `use` names its library.  This is a sample count, not a clock.
+  It needs no profiler and no frame pointers, and it is the first look when `parse_user` or
+  `scopes` is large (`src/timeout.rs` `start_phase_sampler`).
 - **Where a slower test's time went.**  With `LOFT_TIMING_LEDGER=<dir>` every loft process
   appends rows to `<dir>/timing-<pid>.tsv`: its phases (`parse_default`, `parse_user`,
   `scopes`, `lints`, `byte_code`, `native_emit`, `run`), the program's own native compile

@@ -60,6 +60,17 @@ pub struct Facts<'m> {
     /// The unit's schema (`in_place_set` reads a slot's type from it when `use_schema` is set).
     stores: Option<&'m Stores>,
     use_schema: bool,
+    /// @PLN249 B10 — in a per-file build, the file of the function each question is asked for
+    /// (innermost last; empty in any other build).  A callee outside it and outside the
+    /// standard library is answered as unknown, never from its body: a unit built apart has
+    /// only that file's header, so the whole build must not see more (`Facts::ask`).
+    homes: Vec<Option<String>>,
+}
+
+/// The file a question about `d` is asked from, in a per-file build ([`Facts::set_home`]).
+fn home_of(data: &Data, d: u32) -> Option<String> {
+    (data.per_file && (d as usize) < data.definitions.len())
+        .then(|| data.def(d).position.file.to_string())
 }
 
 /// Where an answer came from — what a kind's memo policy may tell apart.
@@ -122,6 +133,7 @@ impl Facts<'static> {
             buffer_only: HashMap::new(),
             stores: None,
             use_schema: false,
+            homes: Vec::new(),
         }
     }
 
@@ -161,24 +173,47 @@ impl Facts<'static> {
             buffer_only: std::mem::take(&mut self.buffer_only),
             stores,
             use_schema: stores.is_some(),
+            homes: std::mem::take(&mut self.homes),
         };
         let r = f(&mut scoped);
         self.memos = scoped.memos;
         self.active = scoped.active;
         self.buffer_only = scoped.buffer_only;
+        self.homes = scoped.homes;
         r
     }
 }
 
 impl<'m> Facts<'m> {
+    /// The function `d` the next questions are asked for: in a per-file build their answers
+    /// read only its own file's bodies and the standard library's (`Facts::ask`).
+    pub fn set_home(&mut self, data: &Data, d: u32) {
+        self.homes = vec![home_of(data, d)];
+    }
+
+    /// Is `d`'s body out of sight of the function the question is asked for?  A function placed
+    /// from a header has its body in another unit; in a per-file build, so does one of another
+    /// file, whose unit is compiled apart (@PLN249 B10).
+    fn out_of_sight(&self, data: &Data, d: u32) -> bool {
+        if data.bodied_elsewhere.contains(&d) {
+            return true;
+        }
+        let Some(Some(home)) = self.homes.last() else {
+            return false;
+        };
+        let def = data.def(d);
+        !def.is_stdlib() && def.position.file.as_str() != home.as_str()
+    }
     /// Push a fresh per-body memo frame when entering a function writer.
-    pub fn enter_fn(&mut self) {
+    pub fn enter_fn(&mut self, data: &Data, d: u32) {
         self.memos.fn_scopes.push(FnScope::default());
+        self.homes.push(home_of(data, d));
     }
 
     /// Pop the innermost per-body memo frame when leaving a function writer.
     pub fn leave_fn(&mut self) {
         let popped = self.memos.fn_scopes.pop();
+        self.homes.pop();
         debug_assert!(
             popped.is_some(),
             "Facts::leave_fn without matching enter_fn"
@@ -312,7 +347,7 @@ impl<'m> Facts<'m> {
         d: u32,
         ctx: Option<&K::Ctx>,
     ) -> K::Fact {
-        if (d as usize) >= data.definitions.len() {
+        if (d as usize) >= data.definitions.len() || self.out_of_sight(data, d) {
             return k.unknown();
         }
         if let Some(f) = k.memo(self).get(&k.key(d)) {

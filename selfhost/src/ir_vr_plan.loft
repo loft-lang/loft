@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/value_record.rs` transcribed, its ADMISSION half: an admitted callee's shape
+// @PLN91 — the value-record pass's ADMISSION half: an admitted callee's shape
 // (`callee_shape`), a tuple parameter's (`param_shape`), and the per-function walk that decides
 // which locals and parameters carry a tuple against the admitted sets (`plan_function`, `scan`).
 
@@ -91,6 +91,7 @@ pub fn param_key(w: World, d: integer, idx: integer) -> integer {
 
 pub fn triple_get(t: vector<integer>, d: integer, idx: integer) -> integer {
   i = 0;
+  #decreases len(t) - (i + 2)
   while i + 2 < len(t) {
     if t[i]! == d && t[i + 1]! == idx {
       return t[i + 2]!;
@@ -167,8 +168,9 @@ fn refuse(why: text) -> Shape {
   Shape { ok: false, why: why, callee: Callee { d: -1, record: 0, buf: -1, forwards: [], delivered: [], tail_calls: [], leaves: [] } }
 }
 
-// port: value_record.rs fn callee_shape — the callee half of the shape.  `views` is the
+// The callee half of the shape.  `views` is the
 // analysis' view offsets of `tp`.
+#long "inherited"
 pub fn callee_shape(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, d: integer, tp: integer) -> Shape {
   def = b.data.definitions[d]!;
   if def.def_type != 1 {
@@ -209,6 +211,7 @@ pub fn callee_shape(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, d:
   tail_calls = [for t in sh.tail_calls { t }];
   returned = [for r in sh.returned { r }];
   todo: vector<integer> = [for r in returned if !scope_fn::has(sh.bound, r) { r }];
+  #ends "each local enters todo once: returned remembers it, and a function has finitely many locals"
   while len(todo) > 0 {
     lv = todo[len(todo) - 1]!;
     todo = [for t in todo if t#index < len(todo) - 1 { t }];
@@ -337,7 +340,7 @@ fn element_stride(b: ir::Bundle, ptp: integer, fld: integer) -> integer {
   if elem < 0 || elem >= len(b.types) { 0 } else { b.types[elem]!.size }
 }
 
-// port: value_record.rs fn view_leaves — each literal's view values, in the order
+// Each literal's view values, in the order
 // `literals_to_tuples` meets the literals: the leaf the view plan proved for that exit (keyed
 // by the exit block's node number on this very IR).  False when an exit has no leaf.
 fn view_leaves(b: ir::Bundle, code: ir::Node, buf: integer, l: ir_vr_shape::Layout, ops: ir_vr_shape::Ops, vr: opt_vr_layout::ValueRecords, d: integer, out: vector<ir::Node>) -> boolean {
@@ -396,7 +399,7 @@ fn opt_vr_locals_view_offs(vr: opt_vr_layout::ValueRecords, tp: integer) -> vect
   out
 }
 
-// port: value_record.rs fn param_shape — parameter `idx` of `d` as a tuple of type `tp`, when
+// Parameter `idx` of `d` as a tuple of type `tp`, when
 // its record is flat and its function may change its signature: the layout key, -1 none.
 pub fn param_shape(b: ir::Bundle, w: World, d: integer, idx: integer, tp: integer) -> integer {
   def = b.data.definitions[d]!;
@@ -434,6 +437,7 @@ pub struct Plan {
 
 pub fn carrier(p: Plan, v: integer) -> integer {
   i = 0;
+  #decreases len(p.carriers) - (i + 1)
   while i + 1 < len(p.carriers) {
     if p.carriers[i]! == v {
       return p.carriers[i + 1]!;
@@ -481,6 +485,7 @@ struct Scan {
 
 fn add_pair(v: vector<integer>, a: integer, b: integer) {
   i = 0;
+  #decreases len(v) - (i + 1)
   while i + 1 < len(v) {
     if v[i]! == a && v[i + 1]! == b {
       return;
@@ -492,6 +497,7 @@ fn add_pair(v: vector<integer>, a: integer, b: integer) {
 
 fn has_pair(v: vector<integer>, a: integer, b: integer) -> boolean {
   i = 0;
+  #decreases len(v) - (i + 1)
   while i + 1 < len(v) {
     if v[i]! == a && v[i + 1]! == b {
       return true;
@@ -512,7 +518,8 @@ fn count_call(s: Scan, d: integer) {
   s.cc_n += [1];
 }
 
-// port: value_record.rs fn scan_args
+// The arguments of a call of `d`: one handed to an admitted parameter is recorded as handed
+// when it is a variable, the rest are scanned as values.
 fn scan_args(b: ir::Bundle, d: integer, a: vector<ir::Node>, upto: integer, w: World, s: Scan) {
   for x in a {
     i = x#index;
@@ -553,7 +560,7 @@ fn scan_args(b: ir::Bundle, d: integer, a: vector<ir::Node>, upto: integer, w: W
   }
 }
 
-// port: value_record.rs fn scan_result — a value in a RESULT position.
+// A value in a RESULT position.
 fn scan_result(b: ir::Bundle, n: ir::Node, w: World, s: Scan) {
   u = scope_fn::unspan(n);
   if s.own_buf >= 0 && ir_vr_shape::literal(b, u, s.own_buf, layout(w, s.own_rec), w.ops) != null {
@@ -590,7 +597,9 @@ fn tuple_var(n: ir::Node) -> integer {
   }
 }
 
-// port: value_record.rs fn scan
+// Records into `s` what node `n` does with the function's record locals and buffers: reads,
+// writes, hand-overs, frees and returns.
+#long "inherited"
 fn scan(b: ir::Bundle, n: ir::Node, stmt: boolean, w: World, s: Scan) {
   ops = w.ops;
   u = scope_fn::unspan(n);
@@ -890,8 +899,9 @@ fn bound_local(s: Scan, p: integer) -> boolean {
   scope_fn::has(s.b_l, p)
 }
 
-// port: value_record.rs fn plan_function — the plan for `f`'s body and what it decides against
+// The plan for `f`'s body and what it decides against
 // the admitted sets; `tuple` says `f` itself returns the tuple.
+#long "inherited"
 pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: integer, tuple: boolean, v: Verdict) -> Plan {
   def = b.data.definitions[f]!;
   vars = def.variables;
@@ -933,6 +943,7 @@ pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: in
     _ => scan(b, cu, false, w, s)
   }
   i = 0;
+  #decreases len(s.unserved) - (i + 1)
   while i + 1 < len(s.unserved) {
     add_pair(v.bad_params, s.unserved[i]!, s.unserved[i + 1]!);
     i += 2;
@@ -943,6 +954,7 @@ pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: in
   plan = Plan { carriers: [], buffers: [], reads_at_call: s.reads_place, lent: [] };
   // The admitted parameters of `f` itself.
   i = 0;
+  #decreases len(w.params) - (i + 2)
   while i + 2 < len(w.params) {
     d = w.params[i]!;
     idx = w.params[i + 1]!;
@@ -1074,6 +1086,11 @@ pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: in
         why = "lent to a record parameter it cannot serve";
       } else if scope_fn::has(s.other, l) || (scope_fn::has(s.tests, l) && !l_layout.presence) {
         why = "a mention that is no read, hand-on, bind or free";
+      } else if scope_fn::has(s.al_b, l) && env_variable("LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE") == null {
+        // @PLN239 — an owner witness keeps the local's store (`__own_pv = OpRefAlias(pv)`, a
+        // witnessed mint released plainly) and frees it later: in the tuple form there is no
+        // store, and the witness would read the tuple's words as one (2045's `g7`).
+        why = "aliased by a witness that keeps its store";
       } else if (is_argument(vars, l) && own != l) || vars.variables[l]!.captured {
         why = "a parameter or a capture";
       } else if record_of_type(var_type(vars, l)) != ir_vr_shape::rec_of(record) {

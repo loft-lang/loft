@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-// @PLN91 strand 12 — `@FR-R-Apart` instance 3 as `src/opt/apart_vector.rs` decides it: a
+// @I64 — the analyses every backend asks.
+// @PLN91 strand 12 — `@FR-R-Apart` instance 3: a
 // `vector<float>` local that never leaves its function is held as an inline buffer with a spill
 // (`loft_apvec`): its pushes, element reads and writes and its length touch no store.  The gate
 // answers per body which vector variables are APART and which only serve them (COMPANIONS: the
@@ -201,6 +202,7 @@ fn mark(m: vector<boolean>, v: integer) {
   }
 }
 
+#long "inherited"
 fn walk(w: Walk, x: ir::Node) {
   b = w.b;
   rv = read(b, x);
@@ -431,6 +433,8 @@ pub fn roles(b: ir::Bundle, vd: integer) -> VecRoles {
     if !is_float_vector(v.type_def[0] ?? ir::TyVoid) || v.captured {
       continue;
     }
+    // A parameter is a candidate only as a hidden work buffer (`@FR-R-WorkBuffer`), whose
+    // content on entry the body never reads; any other carries the caller's elements.
     if v.argument {
       work = false;
       for a in def.attributes {

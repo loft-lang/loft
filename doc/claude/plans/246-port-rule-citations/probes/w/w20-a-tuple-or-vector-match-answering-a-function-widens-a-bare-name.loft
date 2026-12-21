@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-M-Match`, loft#1469 — A TUPLE OR VECTOR MATCH WHOSE ARMS MIX A BARE FUNCTION NAME WITH A
+// CAPTURING CLOSURE ANSWERS EITHER (plan 246 W20).
+//
+// A bare name (`dbl`) is the function's number; a capturing closure is the full fn-ref, with
+// its closure record.  Where the arms join at a function type, every arm and the fallback are
+// widened to the join's shape (`chain_pattern_arms`, as the scalar chain does), so each arm
+// answers its own function.  The port refused the tuple match ("a tuple match answering this
+// type: TyFunction") and did not widen the vector one.
+//
+// Axes this file MOVES:  the subject (tuple, vector), the arm order (bare name first, closure
+//                        first), the arm taken.
+// Axes it HOLDS FIXED:   `fn(integer) -> integer`, one captured integer.
+//
+// CHANNEL: the printed values and the asserts.
+
+fn dbl(x: integer) -> integer { x * 2 }
+
+fn pick_t(a: integer, k: integer) -> fn(integer) -> integer {
+  match (a, k) { (0, _) => dbl, _ => fn(x: integer) -> integer { x + k } }
+}
+
+fn pick_t2(a: integer, k: integer) -> fn(integer) -> integer {
+  match (a, k) { (0, _) => fn(x: integer) -> integer { x + k }, _ => dbl }
+}
+
+fn pick_v(v: vector<integer>, k: integer) -> fn(integer) -> integer {
+  match v { [] => dbl, _ => fn(x: integer) -> integer { x + k } }
+}
+
+fn main() {
+  r = "{pick_t(0, 1)(5)} {pick_t(1, 3)(5)} {pick_t2(0, 4)(5)} {pick_t2(1, 4)(5)} {pick_v([], 1)(5)} {pick_v([1], 3)(5)}";
+  println(r);
+  assert(r == "10 8 9 10 10 8", r);
+}

@@ -48,8 +48,9 @@
 # (which a leak or value guard wants), gets a direct run — where nothing matches warnings at
 # all.  Both trees then read `expect -` and the guard is reported INERT however loudly it
 # fires.  Measured 2026-09-06 on `a-payload-binding-warns-when-its-subject-is-given-another-\
-# variant.loft`: INERT here, 0 -> 2 reports by hand.  Until this grows a warning channel,
-# score such a guard by hand — run it on both builds and count the reports.
+# variant.loft`: INERT here, 0 -> 2 reports by hand.  Such a guard declares
+# `// @falsify-entry: tests`: under `--tests` an expected warning that never fires, and a
+# warning nothing claims under an armed `LOFT_DENY_WARNINGS=1`, each fail the run.
 set -uo pipefail
 
 usage() {
@@ -253,7 +254,10 @@ entry_modes() { # <guard> ; sets MODE_I / MODE_N
   # direct run reported as a misleading `1/5` on both trees) and an all-pass-2 one reads 1 -> 0.
   # The compiled leg is the C backend, the one compiled backend (`@C170`).
   local nat=--native-c
-  if grep -qE '@EXPECT_ERROR|@EXPECT_FAIL' "$1"; then
+  # `// @falsify-entry: tests` puts a guard with a `main` under `--tests` too: a guard whose
+  # subject is a diagnostic (an `@EXPECT_WARNING`, or a warning `LOFT_DENY_WARNINGS` gates)
+  # moves the exit code only there, as a direct run reads neither.
+  if grep -qE '@EXPECT_ERROR|@EXPECT_FAIL|^// @falsify-entry: tests' "$1"; then
     MODE_I=(--tests); MODE_N=(--tests "$nat")
   elif grep -qE '^[[:space:]]*fn main[[:space:]]*\(' "$1"; then
     MODE_I=(--interpret); MODE_N=("$nat")
@@ -379,7 +383,12 @@ expect_channel() { # <guard-path> <output> -> "<matched>/<declared>" | "FAIL/<de
   # column that reads as an unmatched declaration, in the one place a reviewer looks to find
   # out whether the guard is live.  24 of the corpus's guards declare exactly one.
   matched=$(echo "$out" | sed -n 's/.*(\([0-9]\{1,\}\) expected errors\{0,1\}:.*/\1/p' | head -1)
-  if [ -n "$matched" ]; then echo "$matched/$declared"; else echo "FAIL/$declared"; fi
+  # A file the suite PEELED — its refused cells set aside, the rest run — reports
+  # `ok <file> (<n> fn: …)`, naming the functions that ran and not the errors matched.  The
+  # suite fails a file whose declaration goes unmatched, so its `ok` is every one accepted.
+  if [ -n "$matched" ]; then echo "$matched/$declared"
+  elif echo "$out" | grep -qE '^  ok    .*\([0-9]+ fns?: '; then echo "$declared/$declared"
+  else echo "FAIL/$declared"; fi
 }
 
 # Does a signature read as a PASSING run?  One home, asked by the single-guard path and the
@@ -409,6 +418,10 @@ if [ -n "$SELF_TEST" ]; then
   st_check "expect_channel, nothing matched" "$(expect_channel "$st_guard" "")" "FAIL/2"
   st_check "expect_channel, the suite's line" \
     "$(expect_channel "$st_guard" "ok (2 expected errors: …)")" "2/2"
+  st_check "expect_channel, a peeled file's line" \
+    "$(expect_channel "$st_guard" "  ok    g.loft  (1 fn: test_other)")" "2/2"
+  st_check "expect_channel, a peeled file that failed" \
+    "$(expect_channel "$st_guard" "  FAIL  g.loft  (expected error never emitted: x)")" "FAIL/2"
   st_check "is_clean on a passing run" "$(is_clean '0|0|none|none|0|2/2' && echo yes || echo no)" "yes"
   st_check "is_clean on an unmatched declaration" \
     "$(is_clean '0|0|none|none|0|FAIL/2' && echo yes || echo no)" "no"
@@ -468,6 +481,11 @@ signature() { # <binary> <tree> <guard-path> <extra-args…> ; "exit|asserts|lea
   for kv in $armed_line; do
     case "$kv" in LOFT_*=*) armed+=("$kv") ;; esac
   done
+  # A cell's `// @STORE_LIMIT: n` lowers the store ceiling, as the suite runner arms it: a guard
+  # whose witness is a store kept per call fails only under that ceiling.
+  local store_limit
+  store_limit=$(grep -m1 -oE '^\s*//\s*@STORE_LIMIT:\s*[0-9]+' "$file" | grep -oE '[0-9]+$')
+  [ -n "$store_limit" ] && armed+=("LOFT_STORE_LIMIT=$store_limit")
   out=$(cd "$tree" && bound -k 5 "$((lim + 20))" env LOFT_NATIVE_LEAK_CHECK=1 LOFT_TIMEOUT="$lim" \
         ${LOFT_POISON:+LOFT_POISON="$LOFT_POISON"} \
         ${LOFT_STRICT_STORES:+LOFT_STRICT_STORES="$LOFT_STRICT_STORES"} \

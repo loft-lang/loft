@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// PRESENCE: a parameter proven present, then rebound by the jump to an absent value; the next round's guard
+// must see it.
+fn pick(n: integer) -> integer? { if n == 3 { null } else { n } }
+fn f(x: integer?, n: integer) -> integer { if x == null { return -1; } if n == 0 { return x; } f(pick(n), n - 1) }
+fn main() { println("{f(9, 100000)}"); }
+// EXPECT: -1

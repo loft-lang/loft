@@ -816,7 +816,7 @@ fn inc08_sum_of_is_free_function_only() {
     v.sum_of()
 }"
     )
-    .expr("run()")
+    .expr("_ = run()")
     .error("Unknown field vector<integer>.sum_of — did you mean the free function `sum_of(…)` ? (stdlib declared `sum_of` as free-only; see LOFT_DATA.md § Methods and function calls) at inc08_sum_of_is_free_function_only:3:14");
 }
 

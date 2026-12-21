@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 // @PLN91 strand 12 U-1 — `#c` bindings (@PLN24) and the unit's C library tables: `c_binding`,
-// `c_binding_result`, `bound_by` and `c_libraries` of `src/c/mod.rs`, with the part of
-// `src/c_signature.rs` they read (`CSignature::parse` for the host, `plan_for`, `shape_of`).
+// `c_binding_result`, `bound_by` and `c_libraries`, with the part of the C signature
+// reading they use (`CSignature::parse` for the host, `plan_for`, `shape_of`).
 // What the Rust writer asks the file system and the toolchain while it writes — the library a
 // package ships, a shim's archive, the link lines, the package's identity — the host resolved
 // into the image (`ImageCLib`, `c::c_library_facts`); this formats it.  A `#c_twin` is not
-// carried: its C routine replaces a loft body the reach still walks.
+// carried: its C routine replaces a loft body the reach still walks.  Part of the CDylib
+// extension loader's surface (@I74): the tables tell a program where to open an optional
+// library.
 
 use ir;
 use binds;
@@ -100,7 +102,9 @@ fn parse_type(src: text) -> CT? {
 }
 
 // A signature `ret(params)` taken apart: the return first, then each parameter's text and
-// type; why not, in `why`.
+// type; why not, in `why`.  The declaration is the sole authority on the C signature: a call
+// through a mismatched one has no run-time failure at the C ABI to reconcile against
+// (tests/fixtures/c_abi).
 struct CSig {
   ret: CT,
   texts: vector<text>,
@@ -140,7 +144,8 @@ fn parse_sig(text_: text, why: &text) -> CSig? {
 }
 
 // `shape_of` (no twin, so never `direct`): "scalar", "pointer", "vector" (its element in
-// `ebytes` / `efloat`, `ebytes` 0 for a record) or "refused".
+// `ebytes` / `efloat`, `ebytes` 0 for a record) or "refused".  A float parameter is refused,
+// while a float result crosses (`result`), as @C109 has it.
 struct Shape {
   kind: text,
   ebytes: integer,
@@ -182,7 +187,9 @@ fn stored_width(spec: ir::IntegerSpec) -> integer {
 }
 
 // `options`: the ways loft parameter shape `s` can take C parameters from `c` on — "s"
-// (scalar), "t" (text pointer), "vc" (vector pointer and count), "v" (vector pointer).
+// (scalar), "t" (text pointer), "vc" (vector pointer and count), "v" (vector pointer).  A
+// vector is taken only at a pointer whose pointee is its own element layout, or an opaque one
+// (@C108).
 fn options(s: Shape, sig: CSig, c: integer) -> vector<text> {
   out: vector<text> = [];
   n = len(sig.params);
@@ -371,6 +378,8 @@ pub fn binding(x: Cx, d: integer) -> Written {
       args += ["s{i}"];
       frees += ["    loft_cstr_end(cx, s{i}, r{i}, a{i});"];
     } else {
+      // A vector crosses as its element pointer, and a count where the C signature has one
+      // (@C107).
       args += ["({cty}) loft_cvec_ptr(cx, a{i})"];
       if pick == "vc" {
         cn = if len(args) < len(sig.texts) { sig.texts[len(args)]! } else { "int64_t" };
@@ -400,7 +409,9 @@ pub fn binding(x: Cx, d: integer) -> Written {
   Written { text: out, refused: "", name: name, ret: held(ret), list: list, storage: "LOFT_HOT_INLINE" }
 }
 
-// `c_binding_result`: the call, its arguments' frees and the answer as loft holds it.
+// `c_binding_result`: the call, its arguments' frees and the answer as loft holds it.  A
+// `char *` result is borrowed: copied into loft's text and never freed, the one default the
+// boundary states (PACKAGES_C_BINDING.md).
 fn result(c_ret: CT, ret: text, call: text, frees: vector<text>) -> text {
   out = "";
   if c_ret.kind == "void" || ret == "void" {
@@ -478,7 +489,9 @@ fn lazy_pkg(b: ir::Bundle, pkg: text) -> boolean {
 }
 
 // `c_libraries`: the unit's tables of the program's C libraries and the link lines the C
-// compiler driver reads (`/* link: */`, `/* bound: */`, a shim's sources and archive).
+// compiler driver reads (`/* link: */`, `/* bound: */`, a shim's sources and archive) — and
+// `tests/c_emit.rs` reads the link lines.
+#long "inherited"
 pub fn tables(b: ir::Bundle) -> text {
   out = "";
   links: vector<text> = [];
@@ -590,7 +603,7 @@ pub fn tables(b: ir::Bundle) -> text {
   out
 }
 
-// `in_binary_native` (`src/c/mod.rs:4827`): loft's own `[native] in_binary = true` functions.
+// `in_binary_native`: loft's own `[native] in_binary = true` functions.
 pub fn in_binary(native: text) -> text {
   match native {
     "n_process_run" => "loft_process_run",

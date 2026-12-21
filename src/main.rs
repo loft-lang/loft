@@ -1,6 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN184 A1: compiler code reaches the file system only through `file_access` (clippy.toml).
+// Compiler code reaches the file system only through `file_access` (clippy.toml).
 #![warn(clippy::disallowed_methods, clippy::disallowed_types)]
 #![warn(clippy::pedantic)]
 #![allow(
@@ -40,16 +40,19 @@ use loft::logger;
 use loft::manifest;
 mod android;
 mod app_files;
+mod build_times;
 mod c_driver;
 mod esp_app;
 mod esp_width64;
 mod native_utils;
+mod per_file_build;
 use loft::file_access;
 use loft::parser;
 use loft::platform;
 use loft::platform::process::{Program, Spawn, Tree};
 use loft::scopes;
 mod test_runner;
+mod unit_times;
 
 use crate::native_utils::{
     default_artifact_path, html_wasm_import_modules_ok, html_wasm_named_functions, is_output_path,
@@ -450,8 +453,9 @@ fn print_help() {
     println!("  fmt [--check|--write] <file…> format loft source (parser-driven, written in loft)");
     println!("                                default prints; --write rewrites in place; --check");
     println!(
-        "                                exits non-zero if unformatted (CI gate); `-` = stdin"
+        "                                exits non-zero if unformatted (CI gate); `-` = stdin;"
     );
+    println!("                                a directory stands for every .loft file under it");
     println!("  symbols <file> [--json]       list a file's top-level definitions (outline)");
     println!("  def <name> [file] [--json]    signature + doc + location of a symbol by name");
     println!("                                (free fn / type / const + every `Type.name` method)");
@@ -614,6 +618,17 @@ fn print_help() {
         "                                doc graphics  — an installed library, into ~/.loft/doc"
     );
     println!("                                output: <pkg>/doc/*.html");
+    println!();
+    // @C200 — the exit codes, by the phase that stopped the run.
+    println!("Exit codes (running, checking or testing a program):");
+    println!("  0    it ran, and every check held");
+    println!("  1    it ran and failed: an assert, a fault, a failed test");
+    println!("  2    the command line names nothing to run (an unknown option, a missing file)");
+    println!("  3    refused before anything ran: an error in the program");
+    println!("  4    refused only because warnings are denied (--deny-warnings)");
+    println!("  124  it passed its time bound (LOFT_TIMEOUT)");
+    println!("  101  a defect in loft itself");
+    println!("  A run with several outcomes exits with the most severe: 101, 3, 4, 124, then 1.");
 }
 
 fn handle_generate_log_config(path_opt: Option<&str>) {
@@ -1651,7 +1666,7 @@ fn write_api_stubs(lock_path: &std::path::Path, project_dir: &std::path::Path) {
     }
 }
 
-/// @PLN78 step 5 — report advisories against the loft version now running.
+/// Report advisories against the loft version now running.
 ///
 /// Reports; never restricts.  Whether to keep running a flagged release is the user's
 /// call on their machine — a tool that refused to start would be worked around rather
@@ -1685,7 +1700,7 @@ fn report_advisories(current: &str, refresh: bool, allow_unsigned: bool) {
     }
 }
 
-/// @PLN78 steps 3-4 — how `loft self-update` was invoked.
+/// How `loft self-update` was invoked.
 ///
 /// A struct rather than five positional arguments: `self_update_cmd(true, false, false,
 /// None, true)` at the call site is unreadable, and a transposed pair of bools here
@@ -1705,7 +1720,7 @@ struct SelfUpdateArgs<'a> {
     force: bool,
 }
 
-/// @PLN78 step 4 — install a bundle the user already has (`--from <dir>`).
+/// Install a bundle the user already has (`--from <dir>`).
 ///
 /// This route must always exist, for the same reason a library can be installed from a
 /// local path: the people who need it are the ones who cannot or will not compile loft,
@@ -1886,7 +1901,7 @@ fn install_staged_bundle(a: &StagedInstall) -> i32 {
     }
 }
 
-/// @PLN78 step 3 — `loft self-update`: report what an update WOULD do.
+/// `loft self-update`: report what an update WOULD do.
 ///
 /// Read-only in this step: it resolves and reports, and the replacement itself is
 /// step 4.  Plain `self-update` and `--dry-run` behave identically for now, so a
@@ -1942,7 +1957,7 @@ fn self_update_cmd(args: &SelfUpdateArgs<'_>) -> i32 {
         }
     };
     println!("loft self-update — running {current} ({triple})");
-    // @PLN78 step 5 — check the version we are RUNNING, not only the one on offer.
+    // Check the version we are RUNNING, not only the one on offer.
     // A stalled or pinned registry offers no update at all, and a user sitting on a
     // flagged release would otherwise be told "up to date" — true, and exactly wrong.
     report_advisories(current, refresh, allow_unsigned);
@@ -3178,7 +3193,7 @@ fn scaffold_library(name: &str, native: bool, chunk: bool) -> i32 {
         return 1;
     }
     // A library may not claim a language-namespace name (`std`, `core`): those
-    // resolve to a built-in namespace, not a package (@PLN13 / @C101).
+    // resolve to a built-in namespace, not a package (@C101).
     if loft::libscan::is_reserved_package_name(name) {
         eprintln!(
             "loft new: `{name}` is a reserved namespace name (the standard library is `std::`); choose another library name"
@@ -4189,7 +4204,7 @@ fn report_parse_diagnostics(
                      plain `float` a `single`; `--width 64` builds this program as a 64-bit one"
                 );
             }
-            std::process::exit(1);
+            std::process::exit(loft::exit_code::REFUSED);
         }
     }
 }
@@ -4262,11 +4277,11 @@ fn exec_native_binary(
     if let Some(left) = loft::timeout::remaining() {
         cmd.push_env("LOFT_TIMEOUT", left.as_secs().max(1).to_string());
     }
-    // @PLN195 — where the libraries this build linked are: the program binds them itself.
+    // Where the libraries this build linked are: the program binds them itself.
     if let Some(lib_path) = &lib_path {
         cmd.push_env("LOFT_LIB_PATH", lib_path);
     }
-    // @PLN26 follow-up — run the native binary with cwd = source_dir so its
+    // Run the native binary with cwd = source_dir so its
     // raw `std::fs` anchors where its loft `file()` does (the binary bakes
     // `program_relative` + reads source_dir from LOFT_SOURCE_DIR).  Mirrors
     // the interpreter chdir above; gated on the same `program_relative`.
@@ -6971,7 +6986,7 @@ fn run_fmt_command(args: &[String]) -> i32 {
             "--check" => check = true,
             "--write" | "-w" => write = true,
             "--help" | "-h" => {
-                println!("usage: loft fmt [--check|--write] <file…>   (`-` = stdin→stdout)");
+                println!("usage: loft fmt [--check|--write] <file|dir…>   (`-` = stdin→stdout)");
                 return 0;
             }
             "-" => files.push("-".to_string()),
@@ -6979,11 +6994,12 @@ fn run_fmt_command(args: &[String]) -> i32 {
                 eprintln!("loft fmt: unknown option `{s}`");
                 return 1;
             }
+            s if fa::is_dir(s) => fmt_dir_files(s, &mut files),
             s => files.push(s.to_string()),
         }
     }
     if files.is_empty() {
-        eprintln!("loft fmt: usage: loft fmt [--check|--write] <file…>   (`-` = stdin→stdout)");
+        eprintln!("loft fmt: usage: loft fmt [--check|--write] <file|dir…>   (`-` = stdin→stdout)");
         return 1;
     }
     if check && write {
@@ -7065,7 +7081,31 @@ fn run_fmt_command(args: &[String]) -> i32 {
     exit
 }
 
-// ── agent-facing code-intelligence queries (@PLN63) ──────────────────────────
+/// The `.loft` files under `dir`, in name order: what `loft fmt <dir>` formats.  Build output
+/// and caches are not source, so `native-auto`, `target`, `node_modules` and a directory whose
+/// name starts with a dot (`.loft`, `.git`) are not entered.
+fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
+    let Ok(entries) = fa::read_dir(dir) else {
+        return;
+    };
+    for entry in &entries {
+        let Some(name) = fa::file_name(entry) else {
+            continue;
+        };
+        let name = name.as_str();
+        let path = format!("{}/{name}", dir.trim_end_matches(['/', '\\']));
+        if fa::is_dir(path.as_str()) {
+            if !name.starts_with('.') && !matches!(name, "native-auto" | "target" | "node_modules")
+            {
+                fmt_dir_files(&path, out);
+            }
+        } else if fa::extension(entry).as_deref() == Some("loft") {
+            out.push(path);
+        }
+    }
+}
+
+// ── agent-facing code-intelligence queries ───────────────────────────────────
 // One-shot CLI over the `loft::lsp` accessors — the same code intelligence the
 // LSP server gives editors, reachable from the shell for scripts and agents.
 // Human-readable by default; `--json` for structured output (mirrors `loft api`).
@@ -7349,7 +7389,7 @@ fn main() {
     // Handled FIRST, ahead of the execution-timeout watchdog below: a worker is idle
     // between calls by design, and the caller's `LOFT_TIMEOUT` bounds the caller's work,
     // not how long a library worker may wait between calls.
-    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     #[cfg(unix)]
     if std::env::args().nth(1).is_some_and(|a| a == "--lib-worker") {
         let a: Vec<String> = std::env::args().skip(1).collect();
@@ -7378,7 +7418,7 @@ fn main() {
     // Started by an operator where the library should run; takes over the process and
     // never returns. Handled ahead of the watchdog for the same reason as `--lib-worker`:
     // sitting idle waiting for requests is its normal state.
-    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     #[cfg(unix)]
     if std::env::args().nth(1).is_some_and(|a| a == "--lib-server") {
         let a: Vec<String> = std::env::args().skip(1).collect();
@@ -7452,7 +7492,7 @@ fn main() {
     let mut production = false;
     let mut generate_log_config: Option<Option<String>> = None;
     let mut native_mode = true;
-    // @PLN13 step 2 — `--script`: desugar a beginner script (loose top-level statements,
+    // `--script`: desugar a beginner script (loose top-level statements,
     // no `fn main`) into one run-once `fn main` before parsing. Opt-in for now.
     let mut script_mode = false;
     // LibCI: `loft test` / `--tests` default to the interpreter, but honour an
@@ -7494,7 +7534,7 @@ fn main() {
     // Some(path) = explicit output path
     let mut native_emit: Option<String> = None;
     let mut native_wasm: Option<String> = None;
-    // @PLN204 — `--native-esp [dir]`: the program as an ESP-IDF app for the Tanmatsu, through the C.
+    // `--native-esp [dir]`: the program as an ESP-IDF app for the Tanmatsu, through the C.
     let mut native_esp: Option<String> = None;
     // `--assets a,b`: what the app packs, beside the program; none given, the files the
     // program and its data name (esp_app.rs `named_assets`).
@@ -7559,15 +7599,15 @@ fn main() {
     let mut no_warnings = false;
     let mut deny_warnings = false;
     let mut check_only = false;
-    // @PLN195 — `--out <dir>`: write the native program and its libraries there.
+    // `--out <dir>`: write the native program and its libraries there.
     let mut dist_dir: Option<String> = None;
-    // @PLN195 — `--install-libs`: place its libraries in the per-user root.
+    // `--install-libs`: place its libraries in the per-user root.
     let mut install_libs = false;
     // Phase 6t Tier 4 — `--deps[=direct|=transitive]` walks the current
     // project's dep tree and runs `loft test` in each dep.  None = off,
     // Direct = only manifest.dependencies, Transitive = also deps-of-deps.
     let mut test_deps: Option<&'static str> = None;
-    // @PLN77 T4/T5 — which lockfile drives registry-dep resolution, and which
+    // Which lockfile drives registry-dep resolution, and which
     // packages to leave untested.  Both only mean anything under `--deps`.
     let mut deps_lock: Option<String> = None;
     let mut deps_skip: Vec<String> = Vec::new();
@@ -7849,7 +7889,7 @@ fn main() {
             // the program's own `#link` directive (`native_utils::link_by_flag`).
             native_utils::link_by_flag(a == "--static");
         } else if a == "--out" || a.starts_with("--out=") {
-            // @PLN195 — a native build writes the program and every library file it links
+            // A native build writes the program and every library file it links
             // into one directory, which runs wherever it is copied (`native_utils::write_dist`).
             let dir = if let Some(d) = a.strip_prefix("--out=") {
                 d.to_string()
@@ -7862,7 +7902,7 @@ fn main() {
             };
             dist_dir = Some(dir);
         } else if a == "--install-libs" {
-            // @PLN195 — place the libraries a native build links in `~/.loft/lib/`, by
+            // Place the libraries a native build links in `~/.loft/lib/`, by
             // version (`native_utils::install_libraries`).
             install_libs = true;
         } else if a == "--lean" {
@@ -8039,7 +8079,7 @@ fn main() {
         } else if a == "--deps=transitive" {
             test_deps = Some("transitive");
         } else if let Some(v) = a.strip_prefix("--lock=") {
-            // @PLN77 T4 — resolve registry deps through THIS lockfile, so a
+            // Resolve registry deps through THIS lockfile, so a
             // candidate `loft.lock` can be tested before it is committed.
             if v.is_empty() {
                 eprintln!("--lock= requires a path to a lockfile");
@@ -8062,7 +8102,7 @@ fn main() {
             }
             deps_lock = Some(v.to_string());
         } else if let Some(v) = a.strip_prefix("--skip=") {
-            // @PLN77 T5 — leave these packages untested (known-broken on this
+            // Leave these packages untested (known-broken on this
             // platform, or simply not this run's business).  Their own deps are
             // still walked; see `run_dep_tests`.
             deps_skip.extend(
@@ -8076,7 +8116,7 @@ fn main() {
                 std::process::exit(2);
             }
         } else if a == "--strict-deps" {
-            // @PLN77 — hold dependencies to the same warning bar as the project
+            // Hold dependencies to the same warning bar as the project
             // itself.  Off by default: lint debt inside a package you do not own
             // is not your build's failure.
             strict_deps = true;
@@ -8088,7 +8128,7 @@ fn main() {
             // Env equivalent: LOFT_DENY_WARNINGS=1
             deny_warnings = true;
         } else if a == "--width" {
-            // @PLN204 — `--width 32` puts every source, the stdlib too, under the 32-bit regime
+            // `--width 32` puts every source, the stdlib too, under the 32-bit regime
             // (a plain `integer` is an `i32`, a plain `float` a `single`), as `LOFT_WIDTH=32`
             // does; a file's own `#width 64` still keeps it out.
             let bits = argv
@@ -8191,7 +8231,7 @@ fn main() {
                     // fingerprint / TTL (a deterministic clean build; CI can pin it).
                     force = true;
                 } else if arg == "--install" {
-                    // @PLN195 — also place the native target's libraries in the per-user
+                    // Also place the native target's libraries in the per-user
                     // root, `~/.loft/lib/<package>-<version>/`.
                     install = true;
                 } else if arg.starts_with('-') {
@@ -8745,7 +8785,7 @@ fn main() {
             // mechanical ones on `--apply`.
             std::process::exit(run_fix_command(&argv[i..]));
         } else if a == "symbols" {
-            // @PLN63 — code-intelligence queries over the loft::lsp accessors.
+            // Code-intelligence queries over the loft::lsp accessors.
             std::process::exit(run_symbols_command(&argv[i..]));
         } else if a == "def" {
             std::process::exit(run_def_command(&argv[i..]));
@@ -8801,7 +8841,7 @@ fn main() {
                 std::process::exit(1);
             }
         } else if a == "self-update" {
-            // @PLN78 step 3 — resolve + report only; step 4 adds the replacement.
+            // Resolve + report, or install a bundle given with `--from`.
             #[cfg(feature = "registry")]
             {
                 let rest = &argv[i..];
@@ -8827,7 +8867,7 @@ fn main() {
                 std::process::exit(1);
             }
         } else if a == "verify-self" {
-            // @PLN78 step 2 — read-only: hash the installation against the manifests
+            // Read-only: hash the installation against the manifests
             // the release bundle ships, and say what that does and does not prove.
             std::process::exit(verify_self_cmd());
         } else if a == "list-installed" {
@@ -9197,7 +9237,7 @@ fn main() {
                 println!("unknown option: {a}");
                 println!("usage: loft [options] <file>");
                 println!("Try `loft --help` for more information.");
-                std::process::exit(1);
+                std::process::exit(loft::exit_code::USAGE);
             }
         } else if file_name.is_empty() {
             file_name = a.to_string();
@@ -9424,7 +9464,15 @@ fn main() {
                 &deps_skip,
                 strict_deps,
             );
-            i32::from(exit_code != 0 || dep_fail != 0)
+            // @C200 — the host's own outcome, or a failed dependency's run, whichever ranks.
+            loft::exit_code::worst(
+                exit_code,
+                if dep_fail == 0 {
+                    loft::exit_code::OK
+                } else {
+                    loft::exit_code::RAN_AND_FAILED
+                },
+            )
         } else {
             exit_code
         };
@@ -9476,6 +9524,15 @@ fn main() {
         // or `node`).  Works for a terminal and for piped input; the banner
         // advertises `:help`.
         start_repl();
+    }
+    // @C200 — a program file that is not there is a command line that names nothing to run,
+    // not a program loft refused: the lexer's own words, with its nearest-sibling suggestion.
+    if !file_access::exists(file_name.as_str()) {
+        match loft::suggest_sibling_file(&file_name) {
+            Some(s) => eprintln!("loft: no such file: {file_name} — did you mean '{s}'?"),
+            None => eprintln!("loft: no such file: {file_name}"),
+        }
+        std::process::exit(loft::exit_code::USAGE);
     }
     // Resolve the script path to absolute before potentially changing directory.
     let abs_file = file_access::plain_canonical(std::path::Path::new(&file_name));
@@ -9717,15 +9774,71 @@ fn main() {
     // `@FR-R-InlineLeaf`'s lambda clause: the native live tier is open for live reload, not
     // for a debugger, so its lambda literals still inline (`--html --debug` is a debugger).
     p.data.inline_open_lambdas = ships_live_tier && html_out.is_none();
+    // @PLN249: writing or checking headers builds each file's signatures as a per-file build
+    // would, so headers written by two programs can be compared.
+    // `LOFT_HEADERS=<dir>` places each library with a fresh header there instead of parsing
+    // it, for `--check`, which runs nothing: a placed library has no bodies.
+    let headers = std::env::var("LOFT_HEADERS").ok();
+    if headers.is_some() && !check_only && native_emit.is_none() {
+        eprintln!("loft: LOFT_HEADERS is read by --check only; every file is parsed");
+    } else {
+        p.headers_dir = headers;
+    }
+    // A per-file build's library process names files from the program's roots, as the
+    // program's own build does (`per_file_build`).
+    if std::env::var_os("LOFT_UNIT_USE").is_some() {
+        loft::source_name::adopt_roots_env();
+    }
+    // @PLN249 B10d — a native program built file by file: the library files that moved are
+    // built first, each in a process of its own, then this process parses the program's file
+    // with every library placed from its header and links the units (`per_file_build`).
+    if native_mode {
+        build_times::start();
+    }
+    let per_file = (loft::per_file::asked()
+        && native_mode
+        && !ship_build
+        && !native_debug
+        && !check_only
+        && native_emit.is_none()
+        && emit_c.is_none()
+        && emit_c_bodies.is_none()
+        && html_out.is_none()
+        && native_wasm.is_none()
+        && native_esp.is_none()
+        && native_android.is_none()
+        && tests_dir.is_none()
+        && script_desugared.is_none()
+        && c_driver::c_backend_selected())
+    .then(
+        || match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
+            Ok(prepared) => prepared,
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(1);
+            }
+        },
+    );
+    if let Some(prepared) = &per_file {
+        let hdr = prepared.hdr.to_string_lossy().to_string();
+        loft::per_file::set(hdr.clone(), per_file_build::link_seed(prepared));
+        p.headers_dir = Some(hdr);
+    }
+    p.data.per_file = per_file.is_some()
+        || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        || loft::per_file::write_dir().is_some()
+        || p.headers_dir.is_some();
     let mut warm_store: Option<(loft::database::Stores, loft::keys::DbRef)> = None;
     if html_out.is_some() {
         loft::interp::extensions::set_browser_target();
     }
     // A C build with no fallback skips every host cdylib.  A default run that the C backend
     // refuses falls back to the interpreter (`native_fallback_reason`), which needs them, so
-    // the C default alone does not set it.
+    // the C default alone does not set it.  `--native-emit` writes the C and runs nothing; a
+    // refusal it falls back on interprets the libraries, as `LOFT_NO_NATIVE_LIBS` does.
     if emit_c.is_some()
         || emit_c_bodies.is_some()
+        || native_emit.is_some()
         || (native_c && native_requested)
         || native_esp.is_some()
     {
@@ -9806,7 +9919,7 @@ fn main() {
                     // The message carries its own cure; the path hint below would
                     // send the reader looking for a directory that is right there.
                     eprintln!("loft: {e}");
-                    std::process::exit(1);
+                    std::process::exit(loft::exit_code::REFUSED);
                 }
                 eprintln!(
                     "loft: cannot load standard library from `{}`: {e}",
@@ -9846,7 +9959,7 @@ fn main() {
     // sandboxed program is never warm-loaded.)
     let t_parse_user = std::time::Instant::now();
     if !program_warm {
-        // @PLN13 — parse the desugared script (auto-detected above), or for a normal
+        // Parse the desugared script (auto-detected above), or for a normal
         // program parse the file unchanged.
         match &script_desugared {
             Some(src) => {
@@ -9894,6 +10007,11 @@ fn main() {
     }
     if p.diagnostics.level() < Level::Error {
         let t = std::time::Instant::now();
+        // @PLN249 B10 — the facts a header carries that its readers take before the scope pass.
+        if loft::per_file::write_dir().is_some() || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
+        {
+            loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, loft::opt::fact_hooks());
+        }
         scopes::check(&mut p.data, &mut p.database);
         // @PLN91 — `LOFT_EMIT_SCOPED=<out.store>`: the image right AFTER the scope pass, before
         // the IR passes and the program's close: the oracle the scope pass written in loft
@@ -9944,10 +10062,18 @@ fn main() {
              lints={lints_ms:.2}ms front_end={:.2}ms",
             t_parse_default.elapsed().as_secs_f64() * 1000.0
         );
+        eprint!("{}", loft::timeout::phase_samples_report());
     }
     // @PLN102 build step 2/3 — report-only link oracles (no-op unless LOFT_DUMP_LINK_SAFE/OBS).
     loft::use_analysis::dump_link_safety(&p.data);
     loft::use_analysis::dump_link_observability(&p.data);
+    // @PLN249 B2 — each used file's header written, or read back against this program.
+    #[cfg(feature = "mmap")]
+    if std::env::var_os("LOFT_CHECK_HEADERS").is_some() || loft::per_file::write_dir().is_some() {
+        for line in loft::headers::check_all(&p.data, &p.database, loft::opt::fact_hooks()) {
+            eprintln!("{line}");
+        }
+    }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
     // `--check` with warnings denied fails on a warning, as `--tests` does: a library's CI
     // checks its examples and guides this way, and a deny that only the test runner honoured
@@ -9964,7 +10090,7 @@ fn main() {
             .count();
         if warnings > 0 {
             eprintln!("loft: --check failed: {warnings} warning(s) with warnings denied");
-            std::process::exit(1);
+            std::process::exit(loft::exit_code::WARNINGS_DENIED);
         }
     }
     // @PLN86 F12 — `sandbox-check`: report the admission verdict and STOP, never
@@ -10346,7 +10472,7 @@ fn main() {
     // the whole-program binary, so its calls never reach a worker however they
     // were marked. Marking anyway would leave a dispatch symbol nothing routes
     // and start a worker process to sit idle for the run.
-    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     #[cfg(unix)]
     if !native_requested {
         for (_, pkg_dir, _) in &placed_libs {
@@ -10516,11 +10642,14 @@ fn main() {
     // functions at it. After `byte_code`, because the stubs this replaces are
     // what `byte_code` registered — and only where marking happened, since a
     // worker with nothing routed to it is a process that idles for the run.
-    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     // A fault this run renders names its file from the program's roots, as the generated
     // binary's does (`source_name`, @PLN229) — named before a placed library's worker starts,
-    // which is handed them (`lib_placement::wire::serve`).
-    loft::source_name::set_program_roots(p.data.source_roots(None));
+    // which is handed them (`lib_placement::wire::serve`).  A per-file build's library process
+    // keeps the roots it was handed: its root file is not the program's.
+    if loft::source_name::program_roots().is_none() {
+        loft::source_name::set_program_roots(p.data.source_roots(None));
+    }
     #[cfg(unix)]
     if !placed_libs.is_empty() && !native_requested {
         let stdlib = std::path::PathBuf::from(&default_str);
@@ -10713,7 +10842,7 @@ fn main() {
         return;
     }
 
-    // @PLN204 — the ESP-IDF app: the unit with its `app_main`, the project around it, `idf.py`.
+    // The ESP-IDF app: the unit with its `app_main`, the project around it, `idf.py`.
     if let Some(ref esp_out) = native_esp {
         let out = if esp_out.is_empty() {
             default_artifact_path(&abs_file, "esp")
@@ -11651,14 +11780,26 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         } else {
             loft::c::emit_program(&p.data, &state.database, &expected)
         };
-        let c = match emitted {
+        let c = match emitted.and_then(|c| match &per_file {
+            Some(prepared) => {
+                per_file_build::splice(&c, &p.data, prepared, &abs_file).map_err(|why| {
+                    loft::c::Refusal {
+                        function: "main".to_string(),
+                        why,
+                    }
+                })
+            }
+            None => Ok(c),
+        }) {
             Ok(c) => c,
             Err(r) => {
                 let reason = r.message();
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers
                 // another command (NATIVE.md § Native→interpreter fallback).
-                if native_requested || native_required || ship_build {
+                // A program placed from headers (`LOFT_HEADERS`, @PLN249) has no bodies for
+                // its placed files: there is nothing to interpret.
+                if native_requested || native_required || ship_build || p.headers_dir.is_some() {
                     eprintln!("loft: {reason}");
                     std::process::exit(2);
                 }
@@ -11822,7 +11963,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
              ({reason}); refusing to fall back to the interpreter.  Fix what that names, or \
              unset LOFT_REQUIRE_NATIVE to allow interpreter fallback."
         );
-        std::process::exit(1);
+        std::process::exit(loft::exit_code::REFUSED);
     }
 
     // Initialize the runtime logger
@@ -11940,7 +12081,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         }
         return;
     }
-    // @PLN26 follow-up — anchor native file I/O at source_dir: chdir so a native
+    // Anchor native file I/O at source_dir: chdir so a native
     // crate's raw `std::fs` resolves a relative path the SAME way loft's
     // `resolve_path` (which joins source_dir) does.  Gated on `program_relative`
     // so a `#cwd` program keeps both at the cwd.  Done here — after parse +
@@ -12164,7 +12305,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
     // the kernel.  The parent-death watch (`wire::die_with_parent`) is the backstop
     // covering `exit` paths below and outright kills; running graceful shutdown
     // after the leak check ensures worker teardown is never conflated with a leak.
-    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work outside @PLN184; a placed library runs in-process there
+    // approved exemption: placement on Windows (a shared-memory mapping and a parent-death watch) is future work; a placed library runs in-process there
     #[cfg(unix)]
     loft::lib_placement::dispatch::shutdown();
     // @PLN130 F8 — LOFT_STRICT_STORES makes both store-lifetime faults fatal: a reference

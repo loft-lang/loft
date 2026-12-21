@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// `whole: Wrap { inner }` — the whole-value capture read after the subject is emptied through a link.
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; l = &e; r = match e { whole: Wrap { inner } => { l = Empty; whole is Wrap and inner.n == 7 }, Empty => false }; println("{r}"); }
+// EXPECT: true
+// TODAY: P7-D4: `USE AFTER FREE (read)` under the store checks, and the answer `false`.

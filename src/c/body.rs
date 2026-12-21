@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I68 — Native Rust generator: a second compiled target, C
+// @I68 — Native C99 generator: a second compiled target, C
 
 //! One function's body as C: statements, expressions and their C shapes.
 //!
@@ -37,14 +37,41 @@ use crate::variables::Function;
 use std::borrow::Borrow;
 use std::fmt::Write as _;
 
-/// A C-safe name for variable `v`: its number first, so two loft names that sanitise alike
-/// stay apart.
-pub(crate) fn var_name(name: &str, v: u16) -> String {
+/// A C-safe name for variable `v` of `d`: its number first, so two loft names that sanitise
+/// alike stay apart.  The number is its RANK among the variables C writes ([`Cx::c_rank`]): a
+/// work text only a call through a function value names ([`fnref_only_texts`]) takes none, so a
+/// local after it is named alike whether the file is built alone or with the whole program
+/// (@PLN249 Q14) — and a name a pass gave its own number (`_walk_len_<n>`, `add_unique`) is
+/// renumbered with it.  Such a text, never written, is spelled `vf<n>_…`, apart from every rank.
+/// Every C name of a variable is made here, from `(cx, d, v)`, so no two spellings of one
+/// variable can meet.
+/// A placed function's parameter `i` in its prototype, by its attribute's name: a position in
+/// the signature, not a variable of a body this unit writes.
+pub(crate) fn param_name(name: &str, i: u16) -> String {
     let clean: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    format!("v{v}_{clean}")
+    format!("v{i}_{clean}")
+}
+
+pub(crate) fn var_name(cx: &Cx, d: u32, v: u16) -> String {
+    let name = cx.data.def(d).variables().name(v);
+    let clean = |s: &str| -> String {
+        s.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect()
+    };
+    match cx.c_rank(d, v) {
+        Some(r) if r == v => format!("v{v}_{}", clean(name)),
+        Some(r) => {
+            let own = name
+                .strip_suffix(&format!("_{v}"))
+                .map_or_else(|| name.to_string(), |b| format!("{b}_{r}"));
+            format!("v{r}_{}", clean(&own))
+        }
+        None => format!("vf{v}_{}", clean(name)),
+    }
 }
 
 /// The shape of a C expression's value.
@@ -401,7 +428,7 @@ pub(crate) struct FnWriter<'a> {
     range_ends: Vec<(u16, Value)>,
     set_once: Option<std::rc::Rc<std::collections::HashSet<u16>>>,
     /// `@FR-R-Base`'s counter clause, length-local form: the locals that hold a local vector's
-    /// length for the rest of the function (`(N-Index)`'s `length_locals`), as (local, vector).
+    /// length for the rest of the function (`@FR-N-Index`'s `length_locals`), as (local, vector).
     length_locals: Option<std::rc::Rc<Vec<(u16, u16)>>>,
     /// `@FR-R-Base`'s guard clause: the index nodes a passed test keeps below their vector's
     /// length (`opt::below_len`), by address.
@@ -532,7 +559,7 @@ pub(crate) struct FnWriter<'a> {
     /// loops read through a held cursor, each with its `loft_fcur` and the index in `loops` of
     /// the loop that holds it.
     file_holds: Vec<(u16, String, usize)>,
-    /// `parallel { … }` (loft#2568, `parallel.rs`): the arms this body runs on threads, each
+    /// `parallel { … }` (`@FR-C-Arms`, `parallel.rs`): the arms this body runs on threads, each
     /// a function of its own written once the body's declarations are known.
     arm_fns: Vec<parallel::ArmFn>,
     /// Each parameter's declaration as the function's C signature spells it, by variable: what
@@ -892,7 +919,7 @@ fn apart_calls(
                         && apart(args)
                     {
                         let def = data.def(*g);
-                        if *def.code() != Value::Null && !def.name().starts_with("Op") {
+                        if !data.is_native_callee(*g) && !def.name().starts_with("Op") {
                             *n = Value::Insert(std::mem::take(args));
                         } else if matches!(def.name(), "OpFreeRef" | "OpFreeRefIfDistinct") {
                             // A release in a store apart from `r`'s frees nothing `r` names.
@@ -1095,7 +1122,10 @@ impl<'a> FnWriter<'a> {
             wr_call: None,
             cold_on: false,
             cold_arms: std::collections::HashMap::new(),
-            undeclared: std::collections::HashSet::new(),
+            undeclared: unused_texts(def)
+                .into_iter()
+                .chain(cx.c_unwritten(d))
+                .collect(),
             cold_pending: Vec::new(),
             chain_guards: 0,
             rec_ptrs: Vec::new(),
@@ -1166,14 +1196,118 @@ impl<'a> FnWriter<'a> {
             arm_fns: Vec::new(),
             param_decls: std::collections::HashMap::new(),
         };
-        cx.facts.borrow_mut().enter_fn();
+        cx.facts.borrow_mut().enter_fn(cx.data, d);
+        crate::opt::range::enter_home(cx.data, d);
         w
     }
+}
+
+/// The text locals of `def` nothing uses: never placed in a scope by the scope pass and never
+/// named in the body (a text is named only by `Var` and `Set`; the other carriers of a
+/// variable number are a tuple's, a function value's and an iterator's).  A shipped build
+/// leaves such a local behind for each assertion it strips (`@FR-E-Assert`, @C202): the work text
+/// its condition or message was formatted into.  Declared, held and freed, it is a cost with
+/// nothing to show for it, so it is not declared at all.
+fn unused_texts(def: &crate::data::Definition) -> std::collections::HashSet<u16> {
+    let vars = def.variables();
+    let mut named = std::collections::HashSet::new();
+    def.code().walk(&mut |n| {
+        if let Value::Var(x) | Value::Set(x, _) = n {
+            named.insert(*x);
+        }
+    });
+    (0..vars.count())
+        .filter(|&v| {
+            !vars.is_argument(v)
+                && vars.scope(v) == u16::MAX
+                && matches!(vars.tp(v).base(), crate::data::Type::Text(_))
+                && !named.contains(&v)
+        })
+        .collect()
+}
+
+/// How many of a call's arguments a call through a function value of parameter types
+/// `params` hands its target: the visible parameters, then a `&boolean` flag for each one the
+/// type writes `#break` (`@FR-I-Break`).  The arguments after them — the hidden `&text` work
+/// buffers the IR mints for the widest function of the signature — are not written.
+fn call_ref_kept(params: &[crate::data::Type]) -> usize {
+    params.len() + params.iter().filter(|p| p.declares_break()).count()
+}
+
+/// `@FR-R-WorkBuffer`'s function-value clause, on `--native`: the work texts of `def` that
+/// exist only for the hidden tail of its calls through a function value: every mention is in an argument after [`call_ref_kept`], a clear to `""`, or an
+/// `OpFreeText`.  The C call hands only the kept arguments, so such a text is never read and
+/// is not declared, held, cleared or parked — the `undeclared` path [`unused_texts`] takes.
+/// Its count follows the widest function of the signature in the whole program
+/// (`Data::fnref_text_buffers`), so leaving it out also keeps a file's C the same whether it is
+/// built alone or with the whole program (@PLN249 Q14).  A tail that holds a call through a
+/// function value of its own declines the function.  `LOFT_NO_FNREF_TEXT_DROP=1` writes them.
+pub(crate) fn fnref_only_texts(
+    def: &crate::data::Definition,
+    data: &crate::data::Data,
+) -> std::collections::HashSet<u16> {
+    use std::collections::HashMap;
+    if crate::env_once!(std::env::var("LOFT_NO_FNREF_TEXT_DROP").is_ok_and(|v| v != "0")) {
+        return std::collections::HashSet::new();
+    }
+    let vars = def.variables();
+    // Every mention, the inert ones (a clear, a free) and the ones in a dropped tail.
+    let count = |n: &Value, all: &mut HashMap<u16, usize>, inert: &mut HashMap<u16, usize>| {
+        n.walk(&mut |m| {
+            match m {
+                Value::Var(x) => *all.entry(*x).or_default() += 1,
+                Value::Set(x, val) => {
+                    *all.entry(*x).or_default() += 1;
+                    if matches!(val.unspan(), Value::Text(t) if t.is_empty()) {
+                        *inert.entry(*x).or_default() += 1;
+                    }
+                }
+                _ => {}
+            }
+            if let Some(w) = cold::text_free(m, data) {
+                *inert.entry(w).or_default() += 1;
+            }
+        });
+    };
+    let mut all = HashMap::new();
+    let mut inert = HashMap::new();
+    count(def.code(), &mut all, &mut inert);
+    let mut tails: Vec<&Value> = Vec::new();
+    def.code().walk(&mut |n| {
+        if let Value::CallRef(fv, args) = n
+            && let crate::data::Type::Function(params, ..) = vars.tp(*fv).base()
+        {
+            tails.extend(args.iter().skip(call_ref_kept(params)));
+        }
+    });
+    let mut in_tail = HashMap::new();
+    let mut inert_in_tail = HashMap::new();
+    let mut nested = false;
+    for t in &tails {
+        count(t, &mut in_tail, &mut inert_in_tail);
+        t.walk(&mut |n| nested |= matches!(n, Value::CallRef(..)));
+    }
+    if nested {
+        return std::collections::HashSet::new();
+    }
+    in_tail
+        .iter()
+        .filter(|&(&v, &tail)| {
+            let outside_inert =
+                inert.get(&v).copied().unwrap_or(0) - inert_in_tail.get(&v).copied().unwrap_or(0);
+            !vars.is_argument(v)
+                && vars.name(v).starts_with("__work")
+                && matches!(vars.tp(v).base(), crate::data::Type::Text(_))
+                && all.get(&v).copied().unwrap_or(0) == tail + outside_inert
+        })
+        .map(|(&v, _)| v)
+        .collect()
 }
 
 impl Drop for FnWriter<'_> {
     fn drop(&mut self) {
         self.cx.facts.borrow_mut().leave_fn();
+        crate::opt::range::leave_home(self.cx.data);
     }
 }
 
@@ -1462,12 +1596,12 @@ impl FnWriter<'_> {
         }) {
             let c = self.shapes[v];
             if self.store_links[v] {
-                let name = var_name(self.vars.name(v as u16), v as u16);
+                let name = var_name(self.cx, self.d, v as u16);
                 let _ = writeln!(out, "    loft_ref {name} = {{ 0xFFFF, 0, 0, 0 }};");
                 continue;
             }
             if self.links[v] {
-                let name = var_name(self.vars.name(v as u16), v as u16);
+                let name = var_name(self.cx, self.d, v as u16);
                 let _ = writeln!(out, "    {} *{name} = 0;", held(self.cx, c));
                 continue;
             }
@@ -1531,7 +1665,7 @@ impl FnWriter<'_> {
             {
                 continue;
             }
-            let name = var_name(self.vars.name(v as u16), v as u16);
+            let name = var_name(self.cx, self.d, v as u16);
             let decl = format!("    loft_text {name} = {{ 0, 0, 0 }};\n");
             if out.matches(&decl).count() != 1 {
                 continue;
@@ -1539,7 +1673,8 @@ impl FnWriter<'_> {
             // Named from the function's own C name, never its definition number, which moves when
             // a definition is added before it (@PLN229 B0); unique at file scope, where the C
             // splitter may move the slot.
-            let slot = format!("loft_wp_{}_{v}", super::c_name(self.cx.data, self.d));
+            let rank = self.cx.c_rank(self.d, v as u16).unwrap_or(v as u16);
+            let slot = format!("loft_wp_{}_{rank}", super::c_name(self.cx.data, self.d));
             out = out.replacen(
                 &decl,
                 &format!(
@@ -1576,7 +1711,7 @@ impl FnWriter<'_> {
                     !self.params[u]
                         && !self.store_links[u]
                         && self.shapes[u] == CType::Text
-                        && var_name(self.vars.name(u as u16), u as u16) == local
+                        && var_name(self.cx, self.d, u as u16) == local
                 });
                 if !own || local == name {
                     continue;
@@ -1697,12 +1832,11 @@ impl FnWriter<'_> {
     /// reads the source as it is at that use (`@FR-B-Ref-Read`); a read-only record parameter
     /// passed by pointer (`Cx::vr_ptr_params`) is spelled the same way.
     fn var(&self, v: u16) -> String {
-        let name = var_name(self.vars.name(v), v);
+        let name = var_name(self.cx, self.d, v);
         // @PLN219 — a `&S` parameter whose `S` is held out of line points at a slot cell, which
         // may name a field: read through the test.  Written only by `link_rebind`.
         if self.links[v as usize] && self.cx.data.slot_link_def(self.vars.tp(v)).is_some() {
-            let pp = crate::data::Data::NO_SLOT_TAG_ROWS.1;
-            format!("loft_slot_read(cx, *{name}, {pp})")
+            format!("loft_slot_read(cx, *{name})")
         } else if self.links[v as usize] || self.vr_ptr[v as usize] {
             format!("(*{name})")
         } else {
@@ -1714,7 +1848,7 @@ impl FnWriter<'_> {
     /// itself, never the read [`Self::var`] spells for it (@PLN219).
     fn var_addr(&self, v: u16) -> String {
         if self.links[v as usize] || self.vr_ptr[v as usize] {
-            var_name(self.vars.name(v), v)
+            var_name(self.cx, self.d, v)
         } else {
             format!("&{}", self.var(v))
         }
@@ -2017,7 +2151,7 @@ impl FnWriter<'_> {
         Ok((mints, pushes, sole_push))
     }
 
-    /// `@FR-R-Invariant` (@PLN157 § V-ao, rustc's `begin_vector_hoist`): each invariant integer
+    /// `@FR-R-Invariant` (rustc's `begin_vector_hoist`): each invariant integer
     /// chain loop `b` itself spells (a nested loop's are its own) takes a memo pair — the value,
     /// and whether its first use has evaluated it — whose flag is cleared HERE, at the loop's
     /// prelude, so it is clear on every entry and the compiler peels the first-use test out of
@@ -2765,7 +2899,8 @@ impl FnWriter<'_> {
             ind,
             &format!(
                 "{{ int64_t pn = loft_add(cx, loft_sub(cx, {hi}, {lo}), INT64_C({incl})); if (pn > 0 && pn != LOFT_NULL && {h}.store_nr != 0xFFFF && {h}.rec != 0) loft_hash_reserve(cx, loft_types, {}, {h}, loft_add(cx, loft_hash_len(cx, {h}), loft_mul(cx, pn, INT64_C({})))); }}",
-                hf.tp, hf.per_pass
+                self.cx.type_number(hf.tp),
+                hf.per_pass
             ),
         );
         crate::rewrite_census::fired("R-PushFill/hash", 1);
@@ -2922,7 +3057,7 @@ impl FnWriter<'_> {
         self.cx.data.def(self.d).no_prefill.mints.contains(&tp)
     }
 
-    /// The null arm of a copy into a fresh destination (`@C137`, loft#2044, loft#2414): for a
+    /// The null arm of a copy into a fresh destination (`@C137`): for a
     /// null `src`, the type's default image into `dst`, as `Stores::copy_null_into` writes it
     /// on the other backends.  `None` where the C runtime's own null arm (a zero fill) is that.
     fn fresh_null_arm(&mut self, args: &[Value], dst: &str) -> Option<String> {
@@ -2934,7 +3069,7 @@ impl FnWriter<'_> {
     /// The type whose default image a null source writes into this copy's destination, or
     /// `None` where the runtime's own null arm is right: a copy flagged `COPY_FRESH_DEST` into a
     /// STRUCT whose default is not all zero bytes — `Stores::copy_null_into` writes the default
-    /// walk there (a nullable field's null, loft#2414), where the C runtime's null arm only
+    /// walk there (a nullable field's null), where the C runtime's null arm only
     /// zeroes.  The IR flags each copy into a field of an element it mints without the prefill
     /// (`opt::complete_write`), so that element's fields take this arm too.
     fn fresh_default_tp(&mut self, args: &[Value]) -> Option<u16> {
@@ -3580,6 +3715,32 @@ impl FnWriter<'_> {
         crate::op_sets::is_release_statement(self.cx.data, v)
     }
 
+    /// Does `v` yield no value — an operator declared with none (`OpClearVector`, the release
+    /// a vector local's scope end ends with), or a guarded run of such statements and binds
+    /// (`if OpRefIsNull(b) { b = null } else null`, a return buffer's reset)?  A value
+    /// block's value is never one, so the releases after it may be any of these.  A user
+    /// call is answered by its declared result too; anything else is taken as a value, which
+    /// is the shape every block had before.
+    fn yields_nothing(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, _) => {
+                (*d as usize) < self.cx.data.definitions.len()
+                    && matches!(
+                        self.cx.data.def(*d).returned.base(),
+                        crate::data::Type::Void
+                    )
+            }
+            Value::If(_, t, e) => {
+                matches!(e.unspan(), Value::Null)
+                    && (self.yields_nothing(t) || matches!(t.unspan(), Value::Set(..)))
+            }
+            Value::Insert(items) => items.iter().all(|i| {
+                matches!(i.unspan(), Value::Set(..) | Value::Line(_)) || self.yields_nothing(i)
+            }),
+            _ => false,
+        }
+    }
+
     /// `ops` for their effect, returning the value a `tail_capture` names.
     fn ops_stmt(&mut self, ops: &[Value], ind: usize) -> Result<(), String> {
         let Some((at, ret)) = self.tail_capture(ops) else {
@@ -3955,7 +4116,7 @@ impl FnWriter<'_> {
         Ok(Some(end))
     }
 
-    /// `@FR-R-View` (@PLN157 § V-n, rustc's `bind_view_header`): statement `at` bound a vector
+    /// `@FR-R-View` (rustc's `bind_view_header`): statement `at` bound a vector
     /// VIEW `d = &P` whose header the rest of the block may share (`hoist::view_def_header`: the
     /// remainder writes only in place, never rebinds `d`, and indexes it) — `d` takes a header
     /// frame for the rest of the block, so `d[i]` and `len(d)` read through it.  Where `P` is held
@@ -5130,8 +5291,8 @@ impl FnWriter<'_> {
         self.line(ind, &s);
     }
 
-    /// loft#1753 — a statement that calls into a frame first records the line it calls from,
-    /// which `stack_trace()` reports as the callee frame's `line` (`cr_call_site`).
+    /// A statement that calls into a frame first records the line it calls from, which
+    /// `stack_trace()` reports as the callee frame's `line` (`cr_call_site`, STACKTRACE.md).
     fn note_site(&mut self, v: &Value, ind: usize) {
         if let Value::Line(n) = v.unspan() {
             self.cur_line = *n;
@@ -5155,7 +5316,7 @@ impl FnWriter<'_> {
                 v.unspan(),
                 Value::Block(_) | Value::Insert(_) | Value::Span(_)
             )
-            && crate::opt::frame_calls::calls_a_frame(self.cx.data, v)
+            && crate::frame_calls::calls_a_frame(self.cx.data, v)
         {
             self.line(ind, &format!("loft_frame_site(cx, {});", self.cur_line));
         }
@@ -5297,6 +5458,14 @@ impl FnWriter<'_> {
             crate::lower::destination::site(ops, i, self.cx.data, self.cx.stores, self.d, &mut memo)
         };
         let Some(site) = site else { return Ok(None) };
+        // Every level's callee answers through its `__d` twin, which reads its body.
+        let mut level = Some(&site.top);
+        while let Some(l) = level {
+            if !self.cx.body_seen(self.d, l.callee) {
+                return Ok(None);
+            }
+            level = l.inner.as_deref();
+        }
         for m in &site.mint {
             self.stmt(m, ind)?;
         }
@@ -5400,7 +5569,11 @@ impl FnWriter<'_> {
             let r = self.expr(d, ind + 1)?;
             self.line(
                 ind + 1,
-                &format!("loft_remove_claims(cx, loft_types, {vt}, {});", as_ref(r)?),
+                &format!(
+                    "loft_remove_claims(cx, loft_types, {vt_c}, {});",
+                    as_ref(r)?,
+                    vt_c = self.cx.type_number(*vt),
+                ),
             );
         }
         self.stmt(&level.else_v, ind + 1)?;
@@ -5421,6 +5594,9 @@ impl FnWriter<'_> {
         let site = crate::opt::append_twin::call_site(v, self.cx.data, self.d, &mut memo);
         self.ap_memo = memo;
         let Some(site) = site else { return Ok(false) };
+        if !self.cx.body_seen(self.d, site.callee) {
+            return Ok(false);
+        }
         let mut args = site.args.to_vec();
         args[site.at] = site.dest.clone();
         let call = Value::Call(site.callee, args);
@@ -6563,7 +6739,7 @@ impl FnWriter<'_> {
             Value::Return(x) => self.ret_value(Some(x), ind),
             Value::Yield(x) => self.gen_yield(x, ind),
             // `parallel { … }`: each arm a function of its own, all on threads at once
-            // (loft#2568).
+            // (`@FR-C-Arms`).
             Value::Parallel(arms) => self.parallel_block(arms, ind),
             // A dropped branch or block runs as a statement: each arm for its effect, a value
             // arm's value discarded (`@FR-F-Drop`) — where an arm assigns, it has no value to read.
@@ -6646,7 +6822,7 @@ impl FnWriter<'_> {
             return Some((data.def(d).known_type(), false));
         }
         let f = ua::callee_of(data, self.d, x)?;
-        if !data.def(f).is_loft_defined() {
+        if !data.loft_defined(f) {
             return None;
         }
         if data.def(f).returned_ref {
@@ -6720,7 +6896,7 @@ impl FnWriter<'_> {
             };
             return base.map(|base| (data.def(d).known_type(), base));
         };
-        if !data.def(f).is_loft_defined() || data.def(f).returned_ref {
+        if !data.loft_defined(f) || data.def(f).returned_ref {
             return None;
         }
         match ua::ownership_of(data, self.d, x) {
@@ -6732,9 +6908,22 @@ impl FnWriter<'_> {
     /// `v = c[i]` binding an owning record variable to an element of a container: the
     /// element is copied out (the bytecode writer's `gen_set_first_ref_elem_copy` test — no
     /// dependency, no owner witness, a projection of a container).  The store type.
-    fn element_copy(&self, v: u16, x: &Value) -> Option<u16> {
+    fn element_copy(&self, v: u16, x: &Value, first: bool) -> Option<u16> {
         let tp = self.vars.tp(v);
         let d = tp.base().heap_def_nr()?;
+        // `@FR-O-NoDiverge` — a rebind copies only where `bind_lowering` decides the copy (`R2d`),
+        // as the bytecode writer does.  The step of a walker into its own record
+        // (`cur = cur.next`) is `R3`, a view: a copy there is a fresh store per step that no
+        // free names (loft#2896).  `LOFT_C_OWN_ELEMENT_COPY=1` copies on the test below alone.
+        if !first
+            && !crate::keys::c_own_element_copy()
+            && !matches!(
+                crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, v, x).arm,
+                crate::bind_lowering::ReArm::ElementCopy { .. }
+            )
+        {
+            return None;
+        }
         // Not into a local the frame never frees (`skip_free`: a literal field's temporary,
         // `__ref_N = __lift.code`, which the bytecode writer binds as the view it is): the copy
         // had no owner and leaked one record per bind (the self-hosted elaborator's
@@ -6755,7 +6944,7 @@ impl FnWriter<'_> {
         let d = self.vars.tp(var).base().heap_def_nr()?;
         (x.reads_var(var)
             && self.vars.owns_displaced_store(var, x, self.cx.data)
-            && crate::bind_lowering::answers_a_view_to_copy(self.cx.data, self.d, x))
+            && crate::bind_lowering::answers_a_view_to_copy(self.cx.data, self.d, self.vars, x))
         .then(|| self.cx.data.def(d).known_type())
     }
 
@@ -6786,7 +6975,7 @@ impl FnWriter<'_> {
         // A rebind `bind_lowering::re_bind` joins (R1) is joined here too — a KEPT local (one a
         // construction buffer's store was adopted into, `buffer_kept`) as well as an owning one;
         // only an owning rebind frees what it displaces.  Declined, such a rebind fell to
-        // `call_copy`, a copy where the interpreter adopts a fresh answer.  @PLN220.
+        // `call_copy`, a copy where the interpreter adopts a fresh answer.
         // `LOFT_C_OWN_JOIN=1` joins owning rebinds only.
         let rb = (!first && join.is_some())
             .then(|| crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, var, x));
@@ -6835,7 +7024,10 @@ impl FnWriter<'_> {
             self.line(ind + 1, &format!("{name} = loft_ref_null(cx);"));
             self.line(
                 ind + 1,
-                &format!("loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});"),
+                &format!(
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});",
+                    bytes_c = self.cx.type_number(bytes),
+                ),
             );
             self.line(ind, &format!("}} else {{ {name} = {r}; }}"));
             // `@FR-O-Buffer` — a promoted return buffer is an ARGUMENT holding, at entry, the
@@ -6952,8 +7144,7 @@ impl FnWriter<'_> {
         // `@FR-F-ParamRef` — a RECORD written back from a borrowed value displaces the caller's
         // store as an owned one does: released unless the new value lives in it (a drain's last
         // `slot = slot.right` reads null).
-        // Not through a link to a plain parameter, whose store is the caller's
-        // (`@FR-F-ParamRebind`, `link_write_releases`).
+        // Only where the place the link names owns its store (`link_write_releases`).
         let releases = self.vars.link_write_releases(var);
         let iter_displaces = matches!(inner.base(), Type::Iterator(..)) && releases;
         let displaces = (owned
@@ -6974,30 +7165,30 @@ impl FnWriter<'_> {
             && let Some(src) = self.cx.data.slot_self_step(x, var)
         {
             let tp = self.copyable(self.cx.data.def(d).known_type())?;
-            let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
             let e = self.expr(&src, ind)?;
-            let name = var_name(self.vars.name(var), var);
+            let name = var_name(self.cx, self.d, var);
             self.line(
                 ind,
                 &format!(
-                    "loft_slot_move(cx, loft_types, {tp}, {wkt}, {pp}, {name}, {});",
-                    as_ref(e)?
+                    "loft_slot_move(cx, loft_types, {tp_c}, {name}, {});",
+                    as_ref(e)?,
+                    tp_c = self.cx.type_number(tp),
                 ),
             );
             self.flush(ind);
             return Ok(());
         }
         if let Some(d) = self.cx.data.slot_link_def(self.vars.tp(var)) {
-            let raw = format!("(*{})", var_name(self.vars.name(var), var));
+            let raw = format!("(*{})", var_name(self.cx, self.d, var));
             let tp = self.copyable(self.cx.data.def(d).known_type())?;
-            let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
             let old = self.temp(CType::Ref);
             self.line(ind, &format!("{old} = {raw};"));
             self.line(
                 ind,
                 &format!(
-                    "loft_slot_write(cx, loft_types, {tp}, {wkt}, {pp}, &{raw}, {r}, {});",
-                    u8::from(owned)
+                    "loft_slot_write(cx, loft_types, {tp_c}, &{raw}, {r}, {});",
+                    u8::from(owned),
+                    tp_c = self.cx.type_number(tp),
                 ),
             );
             // P3-D3 — the buffer gave its record up (`Data::slot_write_buffer`).
@@ -7345,9 +7536,12 @@ impl FnWriter<'_> {
         self.bind_arm.push("");
         let r = self.set_stmt_arms(var, x, ind);
         let arm = self.bind_arm.pop().unwrap_or("");
+        if r.is_ok() && !first && arm == "element-copy" {
+            self.copy_beside_decision(var, x, line);
+        }
         if r.is_ok() && crate::bind_lowering::trace_enabled("LOFT_TRACE_BIND_C") {
             // Beside the arm this writer took, the one `bind_lowering` decides for the same
-            // assignment (`lowering=`), so a row shows its own disagreement (@PLN220).
+            // assignment (`lowering=`), so a row shows its own disagreement.
             let lowering = crate::bind_lowering::decided_lowering(
                 self.cx.data,
                 self.d,
@@ -7365,6 +7559,27 @@ impl FnWriter<'_> {
             );
         }
         r
+    }
+
+    /// `@FR-O-NoDiverge` — under the store-records checker (`LOFT_OWN_ORACLE=check-records`), a
+    /// rebind this writer copied into a fresh store where `bind_lowering` decides no copy is a
+    /// finding: the records follow the IR's decision, so a copy only the C program makes is a
+    /// store they never see (loft#2896, the copied step of a walker).  `own_sweep.py --native`
+    /// reads it.
+    fn copy_beside_decision(&self, var: u16, x: &Value, line: u32) {
+        if !std::env::var("LOFT_OWN_ORACLE").is_ok_and(|m| m == "check-records") {
+            return;
+        }
+        let (data, d) = (self.cx.data, self.d);
+        let rb = crate::bind_lowering::re_bind(data, d, self.vars, var, x);
+        if !matches!(rb.arm, crate::bind_lowering::ReArm::ElementCopy { .. }) {
+            self.cx.bind_finding(format!(
+                "RED {}: store-diverge {} (v{var}) copied at line {line} where the bytecode binds {} (@FR-O-NoDiverge)",
+                data.def(d).name(),
+                self.vars.name(var),
+                rb.arm.trace_name(),
+            ));
+        }
     }
 
     /// Name the arm the innermost open `set_stmt` takes.
@@ -7426,7 +7641,7 @@ impl FnWriter<'_> {
         }
         // A FIRST null init mints exactly where the bytecode writer's does
         // (`bind_lowering::vector_null_mints`, the one answer): a `vector<T>?` local's takes the
-        // sentinel there (`NullableVectorNull`) and minted a store here.  @PLN220.
+        // sentinel there (`NullableVectorNull`) and minted a store here.
         if matches!(x.unspan(), Value::Null)
             && let crate::data::Type::Vector(_, dep) = self.vars.tp(var).base()
             && dep.is_empty()
@@ -7476,7 +7691,7 @@ impl FnWriter<'_> {
         // R1: a join `join_stmt` above declined, for a variable that is kept rather than owned,
         // is copied — adopting or copying, the copy is never wrong for a join's answer).  Any
         // other variable — a lift temporary carrying a call's answer to its place — binds it as
-        // it is, and the displaced store, if any, is released by `displacing_rebind`.  @PLN220.
+        // it is, and the displaced store, if any, is released by `displacing_rebind`.
         // `LOFT_C_OWN_CALL_COPY=1` copies wherever `call_copy` says.
         let rebind_copies = first
             || crate::keys::c_own_call_copy()
@@ -7536,8 +7751,12 @@ impl FnWriter<'_> {
                 }
                 for a in crate::use_analysis::bracketed_ref_args(self.cx.data, self.d, x) {
                     // `@FR-R-Transient`: an argument held in the arena has no store for the
-                    // result to share — a pointer, where `.store_nr` is not even C.
-                    if a != var && self.tr_is(a) {
+                    // result to share — a pointer, where `.store_nr` is not even C.  Nor has
+                    // a value record (`@FR-R-ValueRecord`): its members are copied, never a
+                    // store the result could live in.
+                    if a != var
+                        && (self.tr_is(a) || matches!(self.shapes[a as usize], CType::Tuple(_)))
+                    {
                         continue;
                     }
                     let arg = if a == var { held.clone() } else { self.var(a) };
@@ -7557,26 +7776,23 @@ impl FnWriter<'_> {
                     self.line(
                         ind,
                         &format!(
-                            "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes}, {r}, &{name}))) {{ \
-                             loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r}); \
-                             if ({keep}) loft_free_ref(cx, {r}); }}"
-                        ),
+                            "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes_c}, {r}, &{name}))) {{ \
+                             loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r}); \
+                             if ({keep}) loft_free_ref(cx, {r}); }}", bytes_c = self.cx.type_number(bytes)),
                     );
                 } else {
                     self.line(
                         ind,
                         &format!(
-                            "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r}); \
-                             if ({keep}) loft_free_ref(cx, {r}); }}"
-                        ),
+                            "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r}); \
+                             if ({keep}) loft_free_ref(cx, {r}); }}", bytes_c = self.cx.type_number(bytes)),
                     );
                 }
             } else {
                 self.line(
                     ind,
                     &format!(
-                        "{null_keeps_entry}loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});"
-                    ),
+                        "{null_keeps_entry}loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});", bytes_c = self.cx.type_number(bytes)),
                 );
             }
             self.flush(ind);
@@ -7586,7 +7802,7 @@ impl FnWriter<'_> {
         // `ca = __ref_3.0`): `bind_lowering`'s `TupleElementCopy` (F5), the arm the bytecode
         // writer takes, copied into the local's own store.  `element_copy` matches the call
         // spelling of a projection only; bound plainly, the local and the tuple member were
-        // two frees of one store.  @PLN220.  `LOFT_C_OWN_TUPLE_MEMBER_BIND=1` binds it plainly.
+        // two frees of one store.  `LOFT_C_OWN_TUPLE_MEMBER_BIND=1` binds it plainly.
         let tuple_member = if first && !crate::keys::c_own_tuple_member_bind() {
             match crate::bind_lowering::first_arm(self.cx.data, self.d, self.vars, var, x) {
                 crate::bind_lowering::FirstArm::TupleElementCopy { d_nr } => {
@@ -7597,7 +7813,7 @@ impl FnWriter<'_> {
         } else {
             None
         };
-        if let Some(tp) = tuple_member.or_else(|| self.element_copy(var, x)) {
+        if let Some(tp) = tuple_member.or_else(|| self.element_copy(var, x, first)) {
             self.set_arm("element-copy");
             let bytes = self.copyable(tp)?;
             let e = self.expr(x, ind)?;
@@ -7607,7 +7823,10 @@ impl FnWriter<'_> {
             self.keep_entry_on_null(var, &r, &name, first, ind);
             self.line(
                 ind,
-                &format!("loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});"),
+                &format!(
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});",
+                    bytes_c = self.cx.type_number(bytes),
+                ),
             );
             self.flush(ind);
             return Ok(());
@@ -7626,7 +7845,10 @@ impl FnWriter<'_> {
             self.line(ind, &format!("{name} = loft_ref_null(cx);"));
             self.line(
                 ind,
-                &format!("loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});"),
+                &format!(
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});",
+                    bytes_c = self.cx.type_number(bytes),
+                ),
             );
             self.line(
                 ind,
@@ -7637,7 +7859,7 @@ impl FnWriter<'_> {
         }
         // A REBIND copies another variable's record only where `bind_lowering::re_bind` does
         // (`ReArm::VarCopy`, arm R2c): a variable that owns none of what it binds — a return
-        // temporary taking a parameter it hands back — binds it as the view it is.  @PLN220.
+        // temporary taking a parameter it hands back — binds it as the view it is.
         // `LOFT_C_OWN_VAR_COPY=1` copies wherever `whole_value_bind` says.
         let rebind_var_copies = first
             || crate::keys::c_own_var_copy()
@@ -7653,7 +7875,10 @@ impl FnWriter<'_> {
             self.keep_entry_on_null(var, &src, &name, first, ind);
             self.line(
                 ind,
-                &format!("loft_bind_copy(cx, loft_types, {bytes}, &{name}, {src});"),
+                &format!(
+                    "loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {src});",
+                    bytes_c = self.cx.type_number(bytes),
+                ),
             );
             return Ok(());
         }
@@ -7706,7 +7931,7 @@ impl FnWriter<'_> {
         };
         if let Some(to) = to {
             self.bound[var as usize] = true;
-            let name = var_name(self.vars.name(var), var);
+            let name = var_name(self.cx, self.d, var);
             self.line(ind, &format!("{name} = {to};"));
             return Ok(true);
         }
@@ -7777,7 +8002,7 @@ impl FnWriter<'_> {
             ("OpVarRef", [Value::Var(t)])
                 if self.links[*t as usize] && !self.store_links[*t as usize] =>
             {
-                Some(var_name(self.vars.name(*t), *t))
+                Some(var_name(self.cx, self.d, *t))
             }
             _ => None,
         }
@@ -7798,7 +8023,10 @@ impl FnWriter<'_> {
         self.line(ind, &format!("{name} = loft_ref_null(cx);"));
         self.line(
             ind,
-            &format!("loft_database_typed(cx, &{name}, {size}, {known});"),
+            &format!(
+                "loft_database_typed(cx, &{name}, {size}, {});",
+                self.cx.type_number(known)
+            ),
         );
     }
 
@@ -7818,7 +8046,10 @@ impl FnWriter<'_> {
                     self.cx.describe_type(tp);
                     self.line(
                         ind,
-                        &format!("loft_database_typed(cx, &{name}, {size}, {tp});"),
+                        &format!(
+                            "loft_database_typed(cx, &{name}, {size}, {});",
+                            self.cx.type_number(tp)
+                        ),
                     );
                 }
                 None => self.line(ind, &format!("loft_database(cx, &{name}, 8);")),
@@ -7912,11 +8143,17 @@ impl FnWriter<'_> {
         }
         self.line(
             ind + 1,
-            &format!("loft_database_typed(cx, &{name}, {size}, {tp});"),
+            &format!(
+                "loft_database_typed(cx, &{name}, {size}, {});",
+                self.cx.type_number(tp)
+            ),
         );
         self.line(
             ind + 1,
-            &format!("loft_copy_record(cx, loft_types, {tp}, {src}, {name}, 4);"),
+            &format!(
+                "loft_copy_record(cx, loft_types, {tp_c}, {src}, {name}, 4);",
+                tp_c = self.cx.type_number(tp),
+            ),
         );
         self.line(ind, "}");
         self.flush(ind);
@@ -7954,7 +8191,7 @@ impl FnWriter<'_> {
         // Whether the displaced store is freed at all is `bind_lowering::re_bind`'s answer, the
         // one the bytecode writer and the store records read: a compiler temporary reset to
         // null has released or handed over its store already (`DisplacedFree::None`), so a
-        // free here could only release that store a second time (`@FR-H-FreeTwice`).  @PLN220.
+        // free here could only release that store a second time (`@FR-H-FreeTwice`).
         let rb = crate::bind_lowering::re_bind(self.cx.data, self.d, self.vars, var, x);
         if !crate::keys::c_own_displaced_free()
             && rb.free == crate::bind_lowering::DisplacedFree::None
@@ -8408,7 +8645,9 @@ impl FnWriter<'_> {
         let at = ops
             .iter()
             .rposition(|o| {
-                !matches!(o.unspan(), Value::Line(_) | Value::Set(..)) && !self.is_free(o)
+                !matches!(o.unspan(), Value::Line(_) | Value::Set(..))
+                    && !self.is_free(o)
+                    && !self.yields_nothing(o)
             })
             .ok_or("a value block with no value")?;
         // The statements before the value are a statement list like any other, walked by the
@@ -8484,7 +8723,7 @@ impl FnWriter<'_> {
     fn store_link_set(&mut self, var: u16, x: &Value, ind: usize) -> Result<(), String> {
         if crate::scopes::link_set_repoints(self.cx.data, self.vars, var, x) {
             self.bound[var as usize] = true;
-            let name = var_name(self.vars.name(var), var);
+            let name = var_name(self.cx, self.d, var);
             let e = self.expr(x, ind)?;
             self.line(ind, &format!("{name} = {};", as_ref(e)?));
             self.flush(ind);
@@ -8740,7 +8979,11 @@ impl FnWriter<'_> {
                     Ok(E::new(f, K::Fn))
                 } else {
                     Ok(E::new(
-                        format!("loft_fn_make(cx, INT64_C({d}), {})", self.var(*clos)),
+                        format!(
+                            "loft_fn_make(cx, {}, {})",
+                            self.cx.fn_number(d.unsigned_abs()),
+                            self.var(*clos)
+                        ),
                         K::Fn,
                     ))
                 }
@@ -9035,10 +9278,12 @@ impl FnWriter<'_> {
     /// May evaluating `v` write variable `x`?  `@FR-E-Left` asks it of each variable operand:
     /// a later operand that never names `x` — a `??` block binding its own temporaries, a call
     /// `x` is not handed to — cannot write a local of this frame, which no other name reaches.
-    /// A parameter may share what it names with another reference, a borrowed text views
-    /// bytes another name may rewrite (unless it only ever holds a literal), and a call
-    /// through a function value may reach a captured `x`; each keeps `may_write`'s answer.
-    /// `LOFT_NO_OPERAND_VAR_WRITE=1` asks `may_write` for every operand.
+    /// A parameter may share what it names with another reference, a `&` local (`r = &x`)
+    /// reads the place another name writes (@PLN236 P15-D5: `r + wi(x)` read `r` after the
+    /// call), a borrowed text views bytes another name may rewrite (unless it only ever holds
+    /// a literal), and a call through a function value may reach a captured `x`; each keeps
+    /// `may_write`'s answer.  `LOFT_NO_OPERAND_VAR_WRITE=1` asks `may_write` for every operand;
+    /// `LOFT_NO_OPERAND_LINK_WRITE=1` reads a `&` local in place again.
     fn may_write_var(&self, v: &Value, x: u16) -> bool {
         if !self.may_write(v) {
             return false;
@@ -9046,6 +9291,8 @@ impl FnWriter<'_> {
         // A borrowed text is a view of bytes another name may rewrite — unless every bind of
         // it is a literal.
         if self.vars.is_argument(x)
+            || (matches!(self.vars.tp(x).base(), crate::data::Type::RefVar(_))
+                && crate::keys::operand_link_write_enabled())
             || (self.borrowed.get(x as usize).copied().unwrap_or(false)
                 && !self.literal_views.contains(&x))
             || std::env::var("LOFT_NO_OPERAND_VAR_WRITE").is_ok_and(|s| s != "0")
@@ -9378,8 +9625,11 @@ impl FnWriter<'_> {
         use crate::twins::{Assumption, TwinKey};
         let mut twin = TwinKey::from_places(d, places);
         let mut version: Option<String> = None;
-        // A transient twin takes no other twin's arguments.
-        if tr_name.is_none() {
+        // A transient twin takes no other twin's arguments.  In a split build a callee of
+        // another file takes none either: what a twin assumes is read off the callee's body,
+        // which a unit compiled apart from that file does not see (@PLN249 B8).
+        let foreign = !cx.body_seen(self.d, d);
+        if tr_name.is_none() && !foreign {
             if places == 0
                 && super::native_c(route).is_none()
                 && args.len() < 64
@@ -9502,7 +9752,10 @@ impl FnWriter<'_> {
             }
         }
         // `@FR-R-Transient`'s work clause: the result is read from the caller's buffer.
-        let wr = self.wr_call == Some(args.as_ptr() as usize) && twin.is_plain() && !tr_named;
+        let wr = self.wr_call == Some(args.as_ptr() as usize)
+            && twin.is_plain()
+            && !tr_named
+            && !foreign;
         let name = if wr {
             self.wr_call = None;
             cx.work_twin(d).ok_or("no work twin")?
@@ -9562,6 +9815,7 @@ impl FnWriter<'_> {
             && twin.is_plain()
             && !tr_named
             && !native
+            && !foreign
             && !crate::env_once!(std::env::var("LOFT_NO_BUFFER_RETURN").is_ok_and(|v| v != "0"))
             && let Some(p) = cx.answers_work(d, true)
             && xs.get(p).is_some_and(|x| plain_place(x))
@@ -9597,6 +9851,13 @@ impl FnWriter<'_> {
             return Vec::new();
         }
         let data = self.cx.data;
+        // A generator is written as its plain body alone: its frame has no twin to seed.
+        if matches!(
+            data.def(d).returned().base(),
+            crate::data::Type::Iterator(..)
+        ) {
+            return Vec::new();
+        }
         let Some(cand) = crate::opt::non_sentinel::candidate_params(data, d) else {
             return Vec::new();
         };
@@ -9837,6 +10098,7 @@ impl FnWriter<'_> {
                 .map(|_| (CType::Bool, true)),
         );
         let shapes: Vec<CType> = sig_params.iter().map(|(c, _)| *c).collect();
+        debug_assert_eq!(shapes.len(), call_ref_kept(&params));
         if args.len() < shapes.len() {
             return Err("a call through a function value with arguments left out".into());
         }
@@ -9907,9 +10169,9 @@ impl FnWriter<'_> {
         let call = if let Some(b) = buf {
             cx.fn_sigs_buf.borrow_mut().insert(sig);
             list.push(b);
-            format!("loft_call{sig}b(cx, {})", list.join(", "))
+            format!("loft_call_{}b(cx, {})", cx.sig_code(sig), list.join(", "))
         } else {
-            format!("loft_call{sig}(cx, {})", list.join(", "))
+            format!("loft_call_{}(cx, {})", cx.sig_code(sig), list.join(", "))
         };
         Ok(match ret {
             CType::Text => {
@@ -9981,7 +10243,7 @@ impl FnWriter<'_> {
         }
         match a.unspan() {
             Value::Var(v) if self.store_links[*v as usize] => {
-                Ok(Some(var_name(self.vars.name(*v), *v)))
+                Ok(Some(var_name(self.cx, self.d, *v)))
             }
             Value::Call(op, call_args)
                 if matches!(
@@ -10610,6 +10872,7 @@ impl FnWriter<'_> {
             || self.gen_elem.is_some()
             || (d as usize) >= data.definitions.len()
             || !data.def(d).is_loft_defined()
+            || !self.cx.body_seen(self.d, d)
             || !crate::opt::ranged_call::variant_gains(
                 data,
                 d,
@@ -10952,8 +11215,9 @@ impl FnWriter<'_> {
                 let val = self.expr(val, ind)?;
                 return Ok(Some(E::new(
                     format!(
-                        "loft_struct_from_jsonvalue(cx, loft_ptypes, {}, {tp})",
-                        as_ref(val)?
+                        "loft_struct_from_jsonvalue(cx, loft_ptypes, {}, {tp_c})",
+                        as_ref(val)?,
+                        tp_c = self.cx.type_number(tp)
                     ),
                     K::Ref,
                 )));
@@ -11105,8 +11369,9 @@ impl FnWriter<'_> {
                 let v = self.expr(v, ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_record_from_text(cx, loft_ptypes, {}, {tp})",
-                        as_view(v)?
+                        "loft_record_from_text(cx, loft_ptypes, {}, {tp_c})",
+                        as_view(v)?,
+                        tp_c = self.cx.type_number(tp)
                     ),
                     K::Ref,
                 ))
@@ -11432,7 +11697,7 @@ impl FnWriter<'_> {
                     K::Void,
                 ))
             }
-            // `OpFreeRefOrHandUp` (@PLN150): the placeholder is freed unless the lambda hands
+            // `OpFreeRefOrHandUp`: the placeholder is freed unless the lambda hands
             // its store back — then the caller decides, as for any value a call through a
             // function value returns (`loft_fnref_minted`), so nothing is released here.
             ("OpFreeRefIfDistinct" | "OpFreeRefOrHandUp", [_, _]) => {
@@ -11494,8 +11759,9 @@ impl FnWriter<'_> {
                 crate::rewrite_census::fired("R-SliceArg", 1);
                 Ok(Some(E::new(
                     format!(
-                        "loft_slice_take(cx, loft_types, &{}, {size}, {tp})",
-                        self.var(*var)
+                        "loft_slice_take(cx, loft_types, &{}, {size}, {tp_c})",
+                        self.var(*var),
+                        tp_c = self.cx.type_number(tp)
                     ),
                     K::Void,
                 )))
@@ -11524,12 +11790,18 @@ impl FnWriter<'_> {
             self.cx.name_types();
             self.room_minted.insert(v, tp);
             return Ok(E::new(
-                format!("loft_database_room(cx, loft_types, loft_ntypes, &{var}, {size}, {tp})"),
+                format!(
+                    "loft_database_room(cx, loft_types, loft_ntypes, &{var}, {size}, {})",
+                    self.cx.type_number(tp)
+                ),
                 K::Void,
             ));
         }
         Ok(E::new(
-            format!("loft_database_typed(cx, &{var}, {size}, {tp})"),
+            format!(
+                "loft_database_typed(cx, &{var}, {size}, {})",
+                self.cx.type_number(tp)
+            ),
             K::Void,
         ))
     }
@@ -11701,17 +11973,18 @@ impl FnWriter<'_> {
                 // The general site reports a write dropped into a null destination
                 // (`loft_copy_record_at`); a fresh field's destination is never null.
                 let at_site = self.site();
+                let tp_c = self.cx.type_number(tp);
                 let call = |s: &str, d: &str, at: bool| match flat {
                     Some(size) => {
                         crate::rewrite_census::fired("R-FlatCopy", 1);
                         format!(
-                            "loft_copy_flat(cx, loft_types, {tp}, {s}, {d}, {free}, {size}, {at_site})"
+                            "loft_copy_flat(cx, loft_types, {tp_c}, {s}, {d}, {free}, {size}, {at_site})"
                         )
                     }
                     None if at => format!(
-                        "loft_copy_record_at(cx, loft_types, {tp}, {s}, {d}, {free}, {at_site})"
+                        "loft_copy_record_at(cx, loft_types, {tp_c}, {s}, {d}, {free}, {at_site})"
                     ),
-                    None => format!("loft_copy_record(cx, loft_types, {tp}, {s}, {d}, {free})"),
+                    None => format!("loft_copy_record(cx, loft_types, {tp_c}, {s}, {d}, {free})"),
                 };
                 // A copy into a field of an element being built, or into a fresh struct whose
                 // default is not zero bytes: its null arm is the default.
@@ -11771,10 +12044,11 @@ impl FnWriter<'_> {
         let (holder, home) = self.two(name, &[holder, home], ind)?;
         Ok(E::new(
             format!(
-                "loft_evacuate(cx, loft_types, {tp}, {}, {fld}, {}, {size}, {image}, {n}, {})",
+                "loft_evacuate(cx, loft_types, {tp_c}, {}, {fld}, {}, {size}, {image}, {n}, {})",
                 as_ref(holder)?,
                 as_ref(home)?,
-                u8::from(foreign)
+                u8::from(foreign),
+                tp_c = self.cx.type_number(tp),
             ),
             K::Void,
         ))
@@ -11801,9 +12075,10 @@ impl FnWriter<'_> {
         };
         Ok(E::new(
             format!(
-                "{f}(cx, loft_types, {tp}, {}, {})",
+                "{f}(cx, loft_types, {tp_c}, {}, {})",
                 as_ref(src)?,
-                as_ref(dst)?
+                as_ref(dst)?,
+                tp_c = self.cx.type_number(tp),
             ),
             K::Void,
         ))
@@ -11830,19 +12105,26 @@ impl FnWriter<'_> {
         Ok(if name == "OpPrependVector" {
             E::new(
                 format!(
-                    "loft_vec_prepend(cx, loft_types, {tp}, {v}, {other}, {})",
-                    i32::from(linked)
+                    "loft_vec_prepend(cx, loft_types, {tp_c}, {v}, {other}, {})",
+                    i32::from(linked),
+                    tp_c = self.cx.type_number(tp),
                 ),
                 K::Bool,
             )
         } else if linked {
             E::new(
-                format!("loft_vec_add_array(cx, loft_types, {tp}, {v}, {other})"),
+                format!(
+                    "loft_vec_add_array(cx, loft_types, {tp_c}, {v}, {other})",
+                    tp_c = self.cx.type_number(tp),
+                ),
                 K::Void,
             )
         } else {
             E::new(
-                format!("loft_vec_add(cx, loft_types, {tp}, {v}, {other})"),
+                format!(
+                    "loft_vec_add(cx, loft_types, {tp_c}, {v}, {other})",
+                    tp_c = self.cx.type_number(tp),
+                ),
                 K::Void,
             )
         })
@@ -11905,7 +12187,7 @@ impl FnWriter<'_> {
                 Ok(E::new(
                     format!(
                         "{neg}loft_eq_content(cx, {}, {}, {})",
-                        super::Cx::eq_fn(tp),
+                        self.cx.eq_fn(tp),
                         as_ref(a)?,
                         as_ref(b)?
                     ),
@@ -11928,9 +12210,10 @@ impl FnWriter<'_> {
                 let host = self.expr(host, ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_place_record(cx, {}, {tp}, {size}, {image}, {n}, {})",
+                        "loft_place_record(cx, {}, {tp_c}, {size}, {image}, {n}, {})",
                         as_ref(host)?,
-                        u8::from(foreign)
+                        u8::from(foreign),
+                        tp_c = self.cx.type_number(tp)
                     ),
                     K::Ref,
                 ))
@@ -11942,7 +12225,11 @@ impl FnWriter<'_> {
                 self.cx.copy_type(tp)?;
                 let r = self.expr(r, ind)?;
                 Ok(E::new(
-                    format!("loft_free_record_in(cx, loft_types, {tp}, {})", as_ref(r)?),
+                    format!(
+                        "loft_free_record_in(cx, loft_types, {tp_c}, {})",
+                        as_ref(r)?,
+                        tp_c = self.cx.type_number(tp),
+                    ),
                     K::Void,
                 ))
             }
@@ -12527,9 +12814,10 @@ impl FnWriter<'_> {
         let (v, idx) = self.two("OpRemoveVector", &[v, idx], ind)?;
         Ok(E::new(
             format!(
-                "loft_vec_remove_linked(cx, loft_types, {tp}, {}, {})",
+                "loft_vec_remove_linked(cx, loft_types, {tp_c}, {}, {})",
                 as_ref(v)?,
-                as_int(idx)?
+                as_int(idx)?,
+                tp_c = self.cx.type_number(tp),
             ),
             K::Cond,
         ))
@@ -12555,9 +12843,10 @@ impl FnWriter<'_> {
         let (v, other) = self.two(name, &[v, other], ind)?;
         Ok(E::new(
             format!(
-                "loft_vec_adopt(cx, loft_types, {tp}, {}, {})",
+                "loft_vec_adopt(cx, loft_types, {tp_c}, {}, {})",
                 as_ref(v)?,
-                as_ref(other)?
+                as_ref(other)?,
+                tp_c = self.cx.type_number(tp),
             ),
             K::Void,
         ))
@@ -12590,9 +12879,10 @@ impl FnWriter<'_> {
                 };
                 Ok(E::new(
                     format!(
-                        "{f}(cx, loft_types, {nt}{tp}, {}, {})",
+                        "{f}(cx, loft_types, {nt}{tp_c}, {}, {})",
                         as_ref(v)?,
-                        as_ref(other)?
+                        as_ref(other)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -12613,9 +12903,10 @@ impl FnWriter<'_> {
                     self.cx.describe_type(tp);
                     return Ok(E::new(
                         format!(
-                            "loft_vec_remove_at(cx, loft_types, {tp}, {}, {})",
+                            "loft_vec_remove_at(cx, loft_types, {tp_c}, {}, {})",
                             as_ref(v)?,
-                            as_int(idx)?
+                            as_int(idx)?,
+                            tp_c = self.cx.type_number(tp),
                         ),
                         K::Cond,
                     ));
@@ -12640,9 +12931,10 @@ impl FnWriter<'_> {
                 let (v, count) = self.two(name, &[v, count], ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_vec_append_copy(cx, loft_types, {ctp}, {}, {})",
+                        "loft_vec_append_copy(cx, loft_types, {ctp_c}, {}, {})",
                         as_ref(v)?,
-                        as_int(count)?
+                        as_int(count)?,
+                        ctp_c = self.cx.type_number(ctp),
                     ),
                     K::Void,
                 ))
@@ -12671,9 +12963,10 @@ impl FnWriter<'_> {
                 let (dst, src) = self.two(name, &[dst, src], ind)?;
                 Ok(E::new(
                     format!(
-                        "{f}(cx, loft_types, {tp}, {}, {})",
+                        "{f}(cx, loft_types, {tp_c}, {}, {})",
                         as_ref(dst)?,
-                        as_ref(src)?
+                        as_ref(src)?,
+                        tp_c = self.cx.type_number(tp),
                     ),
                     K::Void,
                 ))
@@ -12697,10 +12990,11 @@ impl FnWriter<'_> {
                 let [v, lo, hi] = <[E; 3]>::try_from(es)
                     .map_err(|_| "a range without three operands".to_string())?;
                 let keep = format!(
-                    "loft_keep_vector_range(cx, loft_types, {tp}, {}, {size}, {}, {})",
+                    "loft_keep_vector_range(cx, loft_types, {tp_c}, {}, {size}, {}, {})",
                     as_ref(v)?,
                     as_int(lo)?,
-                    as_int(hi)?
+                    as_int(hi)?,
+                    tp_c = self.cx.type_number(tp),
                 );
                 Ok(E::new(
                     match held {
@@ -12726,14 +13020,20 @@ impl FnWriter<'_> {
         self.cx.copy_type(tp)?;
         let r = self.expr(r, ind)?;
         let r = as_ref(r)?;
-        let walk = format!("loft_remove_claims(cx, loft_types, {tp}, {r})");
+        let walk = format!(
+            "loft_remove_claims(cx, loft_types, {tp_c}, {r})",
+            tp_c = self.cx.type_number(tp),
+        );
         if raw & crate::keys::POOL_RESET == 0 {
             return Ok(E::new(walk, K::Void));
         }
         let size = self.cx.stores.enum_parent_size(tp);
         let (image, n) = self.cx.default_image(tp);
         Ok(E::new(
-            format!("if (!loft_reset_pool_root(cx, {r}, {tp}, {size}, {image}, {n})) {walk}"),
+            format!(
+                "if (!loft_reset_pool_root(cx, {r}, {tp_c}, {size}, {image}, {n})) {walk}",
+                tp_c = self.cx.type_number(tp)
+            ),
             K::Void,
         ))
     }

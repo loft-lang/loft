@@ -67,6 +67,7 @@ fn test_zero_rounds() {
 fn test_continue_while() {
   t = 0;
   i = 0;
+  #decreases 10 - i
   while i < 10 {
     i += 1;
     if i % 3 == 0 { continue; }
@@ -138,6 +139,7 @@ fn test_filtered() {
 fn test_condition_count() {
   calls = 0;
   t = 0;
+  #decreases 3 - calls
   while below(calls, 3) { t += 1; }
   assert(t == 3 && calls == 4, "condition evaluated {calls} times for {t} rounds");
 }

@@ -60,7 +60,7 @@ lane	routine	I	S	W	kB_op	L	verdict
 17_consumer_moros_dryopea	panel_build	17	0	17	0.0	0	clean
 17_consumer_moros_dryopea	slope_path_with_undo	8	0	8	0.0	0	clean
 17_consumer_moros_dryopea	emit_to_material	19	0	19	0.0	0	clean
-17_consumer_moros_dryopea	map_json	34	0	34	0.0	0	clean
+17_consumer_moros_dryopea	map_json	35	0	35	0.0	0	clean
 17_consumer_moros_dryopea	reload_and_record	15	0	15	0.0	0	clean
 17_consumer_moros_dryopea	mapfile_to_painted	0	0	0	0.0	0	clean
 17_consumer_moros_dryopea	truncate_to	1	0	1	0.0	0	clean

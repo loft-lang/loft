@@ -3,10 +3,11 @@
 //
 // @PLN91 1b — the constant store.  Each vector constant (a definition of kind `Constant`, the
 // compiler's own or a literal-bodied function's twin) is built once at load, before the program
-// starts, as the Rust compiler builds it (`build_const_vectors`, `src/const_literal.rs`): its
+// starts, as the Rust compiler builds it (`build_const_vectors`): its
 // literal body read into elements of field writes, folded where the body spells a value as
-// arithmetic (`src/const_eval.rs`), written into a store of its own, then pinned and read-only.
-// `OpConstRef(d)` answers `(store, 1, 8)` of definition `d`'s store.
+// arithmetic (`fold`), written into a store of its own, then pinned and read-only.
+// `OpConstRef(d)` answers `(store, 1, 8)` of definition `d`'s store.  Part of the bytecode
+// compiler (@I64).
 use ir;
 use fold::*;
 use lower;
@@ -14,19 +15,28 @@ use types;
 use crt;
 
 
-// One literal field write of an element (`ConstField`), as the C runtime's setter takes it.
+// One literal field write of an element (`ConstField`), as the C runtime's setter takes it.  One
+// arm per field kind, matched exhaustively by the builder, so a kind cannot be dropped and the
+// constant built anyway: a boolean or a character field read back as its zero (loft#1090).
 enum Field {
   // `integer` at full width (`ConstField::Int` and `Long` both write eight bytes).
   FInt { v: integer },
+  // A four-byte integer: `ConstField::Int4` (`i32`, and `integer` at `--width 32`) and `Uint4`
+  // (`u32`), each written as its setter writes it.
+  FInt4 { v: integer },
+  FUint4 { v: integer },
   FFloat { v: float },
   FSingle { v: single },
   FBool { v: boolean },
   FChar { v: integer },
   FText { v: text },
-  // A narrow integer: the `crt::set_w` width of the setter it came from, its bias, its value.
+  // A narrow integer: the `crt::set_w` width of the setter it came from, its bias, its value.  A
+  // constant declared at a narrow element type is built at that width (loft#2240).
   FNarrow { width: integer, min: integer, v: integer? },
 }
 
+// A write at its byte offset within the element: a struct element makes one per field, a
+// scalar element one at 0, and only the offset tells the two apart (loft#702).
 struct Write {
   at: integer,
   f: Field,
@@ -47,7 +57,7 @@ pub NULL_STORE = 65535;
 
 // `fold_text_block`: an all-literal text expression's string — `"x" + "y"` builds its value in
 // a work buffer (`OpClearText(w); OpAppendText(w, "x"); …; w`) — or null.
-fn fold_text(b: ir::Bundle, n: ir::Node) -> text? {
+pub fn fold_text(b: ir::Bundle, n: ir::Node) -> text? {
   match lower::unspan(n) {
     NdText { s } => s,
     NdBlock { block } => {
@@ -55,10 +65,26 @@ fn fold_text(b: ir::Bundle, n: ir::Node) -> text? {
       for op in block[0]!.operators {
         match lower::unspan(op) {
           NdVar { n: _ } => {}
+          // (The port's format string opens its buffer with the text before the first hole,
+          // `w = "<prefix>"`: the reset and the first append in one.)
+          NdSet { inner } => match lower::unspan(inner) {
+            NdText { s } => { out = s; }
+            _ => { return null; }
+          },
           NdCall { def_nr, args } => {
             name = op_name(b, def_nr);
             if name == "OpClearText" && len(args) == 1 {
               continue;
+            }
+            // (A text hole with no width is an append: `OpFormatText(w, "<lit>", 0, …)`.)
+            if name == "OpFormatText" && len(args) == 5 && lower::unspan(args[2]!) == ir::NdInt { n: 0 } {
+              match lower::unspan(args[1]!) {
+                NdText { s } => {
+                  out += s;
+                  continue;
+                }
+                _ => { return null; }
+              }
             }
             if name != "OpAppendText" || len(args) != 2 {
               return null;
@@ -79,7 +105,9 @@ fn fold_text(b: ir::Bundle, n: ir::Node) -> text? {
 
 // `fold_const_field`: a field written by `setter`, folded to the literal the store writes, or
 // null.  The OPERATOR decides which literal is admissible; a fold landing on a type's null
-// sentinel is refused, as a null the author never wrote.
+// sentinel is refused, as a null the author never wrote (CODE.md, null sentinels).  A value is
+// written as it is spelled, not as it evaluates, so it is folded: `-5` is a negation of `5`
+// (loft#955), `BASE + 1` an addition under a span per operand (loft#1090).
 fn const_field(b: ir::Bundle, setter: text, v: ir::Node) -> Field? {
   if setter == "OpSetCharacter" {
     at = lower::unspan(v);
@@ -105,8 +133,10 @@ fn const_field(b: ir::Bundle, setter: text, v: ir::Node) -> Field? {
     return null;
   }
   match f! {
-    VInt { n } => if setter == "OpSetInt" && n != MIN_I32 { FInt { v: n } } else { null },
-    VLong { n } => if setter == "OpSetInt" && n != null { FInt { v: n } } else { null },
+    // The four-byte setters keep `i32::MIN` and `u32::MAX` for the null, refused as `OpSetInt`'s
+    // `i32::MIN` is, and so is a value outside the four bytes.
+    VInt { n } => if setter == "OpSetInt" && n != MIN_I32 { FInt { v: n } } else if setter == "OpSetInt4" && n != MIN_I32 { FInt4 { v: n } } else if setter == "OpSetInt4Raw" && n != null && n >= 0 { FUint4 { v: n } } else { null },
+    VLong { n } => if setter == "OpSetInt" && n != null { FInt { v: n } } else if setter == "OpSetInt4" && n != null && n > MIN_I32 && n <= 2147483647 { FInt4 { v: n } } else if setter == "OpSetInt4Raw" && n != null && n >= 0 && n < 4294967295 { FUint4 { v: n } } else { null },
     VFloat { f: x } => if setter == "OpSetFloat" && x != null { FFloat { v: x! } } else { null },
     VSingle { f: x } => if setter == "OpSetSingle" && x != null { FSingle { v: x! } } else { null },
     VBool { b: x } => if setter == "OpSetBoolean" { FBool { v: x } } else { null },
@@ -149,7 +179,8 @@ fn narrow_field(b: ir::Bundle, setter: text, min: ir::Node, v: ir::Node) -> Fiel
   if x >= lo && x <= hi { FNarrow { width: width, min: lo, v: x } } else { null }
 }
 
-// A fused scalar append (`OpPush<Kind>(vector, val)`, `FUSED_PUSH_KINDS`): its setter, or null.
+// A fused scalar append (`OpPush<Kind>(vector, val)`, `FUSED_PUSH_KINDS`, @PLN157 § V-m): its
+// setter, or null.  It is a whole element in one op, read through the same fold and refusals.
 fn fused_setter(name: text) -> text? {
   match name {
     "OpPushByte" => "OpSetByte",
@@ -278,19 +309,28 @@ fn build_one(b: ir::Bundle, lit: Literal) -> integer {
   size = b.types[elem!]!.size;
   image = types::default_image(b.types, elem!);
   rec: vector<integer> = [NULL_STORE, 0, 0];
+  scalar = len(types::record_fields(b.types, elem!)) == 0;
   for e in lit.elements {
+    // A scalar `i32` element takes its own four bytes, as `OpPushInt4` appends it: its wrapper
+    // is named as `integer`'s is (`main_vector<integer>`), whose elements are eight.
+    int4 = scalar && array == null && len(e.writes) == 1 && e.writes[0]!.at == 0 && e.writes[0]!.f is FInt4;
     if array != null {
       crt::entry_new(rec, store, 1, 8, size);
     } else {
-      crt::vec_append(rec, store, 1, 8, size);
+      crt::vec_append(rec, store, 1, 8, if int4 { 4 } else { size });
     }
     s = rec[0] ?? NULL_STORE;
     r = rec[1] ?? 0;
     p = rec[2] ?? 0;
-    crt::fill(s, r, p, image);
+    if !int4 {
+      crt::fill(s, r, p, image);
+    }
     for w in e.writes {
       match w.f {
         FInt { v } => crt::set_int(s, r, p, w.at, v),
+        FInt4 { v } => crt::set_w(crt::W_INT4, s, r, p, w.at, 0, v),
+        // `OpSetInt4Raw`'s width code.
+        FUint4 { v } => crt::set_w(8, s, r, p, w.at, 0, v),
         FFloat { v } => crt::set_float(s, r, p, w.at, v, false),
         FSingle { v } => crt::set_float(s, r, p, w.at, v as float, true),
         FBool { v } => crt::set_w(6, s, r, p, w.at, 0, if v { 1 } else { 0 }),
@@ -332,7 +372,10 @@ pub fn build_store(b: ir::Bundle, d: integer) -> integer {
 }
 
 // Every vector constant of the image built: the store of each definition, NULL_STORE where
-// it is no constant or its body is no literal this builder reads.
+// it is no constant or its body is no literal this builder reads.  A backend that reads the
+// program image builds them here, since the image carries the IR and not the stores (@PLN205).
+// A struct-valued constant is the one element of a constant vector (@FR-H-ConstRecord), built
+// as any other.
 pub fn build(b: ir::Bundle) -> vector<integer> {
   stores: vector<integer> = [];
   for d in 0..len(b.data.definitions) {

@@ -12,9 +12,9 @@
 // call names the plain function.  k1..k8 keep the shared body: the local handed twice (k1),
 // another argument viewing its store (k2), an exit answering a view of the parameter (k3),
 // the parameter answered in an arm of a value `if` (k4: the scope pass delivers it through a
-// join temporary, whose bind copies an owned local), the parameter rebound in the callee (k5)
-// or handed to a call that rebinds it (k6, k7: `(F-ParamRebind)` never frees an entry
-// store), an answer that is always fresh (k8: nothing to move).  v1: a view of the local
+// join temporary, whose bind copies an owned local), a copy of the parameter rebound in the
+// callee (k5) or handed to a call that rebinds its own copy (k6, k7: a callee never frees an
+// entry store), an answer that is always fresh (k8: nothing to move).  v1: a view of the local
 // taken before a fresh rebind keeps its value.
 // Every value is hand-computed; `LOFT_NO_MOVED_VARIANT=1`, `LOFT_STRICT_STORES=1`,
 // `LOFT_POISON=1` and both leak checks answer the same.  IR pins: `tests/answer_guards.rs`.
@@ -31,9 +31,9 @@ fn inc(t: N) -> N { N { k: t.k + 1 } }
 fn set(t: N, k: integer) -> N { t.k = k; t }
 fn bump(t: N, k: integer) -> N { if k > 100 { return N { k: k }; } t }
 fn tail_if(t: N, k: integer) -> N { if k > 100 { N { k: k } } else { t } }
-fn re(t: N, k: integer) -> N { t = N { k: k + t.k - 1 }; t }
-fn outer(t: N, k: integer) -> N { t = bump(t, k); t }
-fn deep(t: N?, n: integer) -> N? { if n == 0 { return t; } t = deep(t, n - 1); N { k: n, left: t } }
+fn re(t_in: N, k: integer) -> N { t = t_in; t = N { k: k + t.k - 1 }; t }
+fn outer(t_in: N, k: integer) -> N { t = t_in; t = bump(t, k); t }
+fn deep(t_in: N?, n: integer) -> N? { t = t_in; if n == 0 { return t; } t = deep(t, n - 1); N { k: n, left: t } }
 fn mbump(self: N, k: integer) -> N { if k > 100 { return N { k: k }; } self }
 fn pick(a: N, b: N) -> N { if a.k > 100 { return a; } b }
 fn two(t: N, l: N?) -> N { N { k: (l.k ?? 0) + 10 + t.k } }

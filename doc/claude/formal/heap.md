@@ -473,8 +473,7 @@ through calls: what it cannot see, no `deps` can.
 - *The null of a slot.* A `τ?` slot whose payload has a record of its own
   (`Data::payload_has_home`, set by `Data::note_stored_ref_targets` before the nullable wrappers
   are made) lays the payload out as a `ChildRec` link (`Data::field_is_out_of_line`): the
-  slot's null releases it through `remove_claims`, a write through a slot cell through
-  `Stores::set_tagged_child` (`loft_set_tagged_child`), and a value over a present payload goes
+  slot's null releases it through `remove_claims`, and a value over a present payload goes
   in place (`Parser::towards_set`'s tagged-source arm, `nullable_slot_write_from`).
 - *The clear of a root vector.* `Stores::clear_vector_release` (`loft_vec_clear_release_body`)
   makes the store again in place and keeps its marks as `OpDatabase` does.
@@ -490,8 +489,10 @@ through calls: what it cannot see, no `deps` can.
   pass 2 by `Parser::check_reshape_under_reference`, compares at every `OpSetDbRef` into a
   user's `reference<T>` field — a struct enum's variant field too, whose place is typed as the
   enum (`Stores::reference_field_name`) — the holder's life with the record's home (`Walk::holder_life`,
-  `Walk::home_life`), through copies of the holder and calls (a per-callee summary, `ParamPair`).
-  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
+  `Walk::home_life`), through copies of the holder — a record's, a whole collection's, a call
+  answering its argument (`Walk::answered_args`) — and calls (a per-callee summary, `ParamPair`;
+  `carried` for a callee's copy of one argument into another; a return buffer holds only until its
+  next call refills it).  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
   `Walk::reassigned_after` (the walk's assignment order) declines `place_own` for a holder minted
   after the home and admits it to `evacuate`; a hold kept that way carries `evacuated_from`, so
   `Walk::copy` judges a copy taken inside the home's block by the home's life.
@@ -772,12 +773,10 @@ heap, so the discipline is a hard invariant, not a degradable value.
 **A callee never frees a store a frame below it owns, and nothing at run time enforces that:
 the compiler does, where the store is handed down.** One construct carries the belief "this
 store is mine to free" across a frame boundary: a `&` parameter's whole write, which displaces
-whatever the caller's binding named.  Where that binding is a plain heap PARAMETER of the
-caller, the displaced store belongs to a frame two below (`calls.md` F-ParamHeap).  So the
-forwarder copies the parameter before handing it on to a callee that writes it whole on every
-path (@C188, `scopes::param_handoff`), and refuses a hand-off to one that writes it whole on only
-some paths; a plain argument naming the record a `&R?` swap releases is refused while it is live
-(`B-Ref-Reshape`).  The callee's free then always names a store its caller owns.  The run-time
+whatever the caller's binding named.  That binding is never a plain heap PARAMETER of the
+caller, whose store belongs to a frame two below (`calls.md` F-ParamHeap): such a parameter is
+not handed to a `&` parameter that can write it (`binding.md` B-Ref-Source).  A plain argument
+naming the record a `&R?` swap releases is refused while it is live (`B-Ref-Reshape`).  The callee's free then always names a store its caller owns.  The run-time
 marker that once carried this fact is in [heap-history.md](heap-history.md)
 § H-Free: the call-bracket marker.
 
@@ -795,14 +794,34 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
                  place, a call result, a rebind to null — after the new value has been
                  computed and before anything after the statement runs (loft#1362);
                - a CONTAINER's death for what it holds, its own hook first and then its
-                 members, through the synthesized cascade (@C111);
+                 members, through the synthesized cascade (@C111): the members last declared
+                 first, and a child of the record's own type after every other member.  A
+                 member whose type is the record's own, or reaches it through another type,
+                 is a member like any other: it is out of line (`(L-OutOfLine)`) and its
+                 hooks run once, as the child's.  Released last, the child of the record's
+                 own type is the cascade's tail call (`(R-TailSelf)`), so a list of any
+                 length releases with no frame per link (loft#2890);
                - the end of the STATEMENT that discarded it, for a fresh value (H-Move's
                  first position) that no structure holds — `make(1);`, `D { n: 3 };`,
                  `w.pass_into(t, c);`, an `if`, `match` or `??` choosing between fresh
                  values — before anything after the statement runs (loft#2861).  The
                  statement is that value's scope, as `{ _q = make(1); }` is: the compiler
-                 binds it in a block of its own.  A discarded variable or member read (`x;`,
-                 `w.d;`) is no death: its owner still holds it.
+                 binds it in a block of its own.  `_ = make(1)` is the same discard written
+                 out (F-Unread, @C201), and its value dies at the same point.  A discarded variable or member read (`x;`,
+                 `w.d;`) is no death: its owner still holds it;
+               - the end of the EXPRESSION that made it, for a fresh value no name holds and
+                 the program only READS — an argument (`len(mk())`, `cnt(mk())`), a
+                 projection's base (`mk()[1].n`, `ms().h.n`), the collection a `for` walks
+                 (once the walk is done), a test (`if len(mk()) > 1`, before an arm runs; a
+                 loop's test at each evaluation).  A statement is that expression, and so is
+                 a test: the value dies before anything after it runs, as if bound in a
+                 block of its own (`x = { t = mk(); len(t) };`), which is how the compiler
+                 holds it (loft#2917).  A value HANDED ON is not read: bound (`r = mk()`),
+                 stored (`b.f = mk()`, a literal's field), appended (`w += mk()`, which
+                 MOVES its elements, H-Move) or returned, it dies with its new holder.  A
+                 bind that can still borrow from the value (`e = mk()[1]`) holds it: the
+                 whole lives as long as that name.  A value an arm makes (`a || len(mk()) > 1`,
+                 `x ?? mk()`) is made only when that arm runs, and dies at the same end.
              ⚠ **A DROP HAS NO SAFE DIRECTION, and a cure discussion that assumes one is
              already wrong.**  For a FREE there is one: never free what might still be held,
              because a leak costs memory and a double free corrupts.  A drop's two failures
@@ -902,6 +921,14 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              is still used (binding.md B-Disturb) is a COMPILE-TIME ERROR reported at the
              disturbance and naming the view — (B-Ref-Reshape), for a view the author did
              not spell with `&`.
+  (H-Drop-Value) a VALUE STRUCT that declares `operator drop` declares `operator copy` as well: the
+             declaration of the drop is a COMPILE-TIME ERROR without it, naming the two cures —
+             give it `operator copy`, or declare it a `struct`.  A value struct is copied where
+             a struct is viewed: a parameter, `self` and an operator's operands (calls.md
+             F-ParamValue), a field or element read out (B-Copy) — so a type that may not be
+             copied (H-Copy-Refuse) is refused at almost every use, each time at the use
+             instead of at the cause.  A plain struct is passed and read in place, so a drop
+             without a copy stays legal there (@C207).
   (H-Elide)  the compiler may elide a copy of a type with `operator copy` together with the drop
              of the structure the copy would have made, where @C86's transparent-link
              conditions hold.  Neither hook may rely on running for an elided copy.
@@ -985,10 +1012,14 @@ rule.  Sites: a copy leases in `Stores::copy_claims` (`lease_if_file`); a death 
 path) through `release_file_leases`, which walks the store from its root, in `park_spare`, and
 in `remove_claims` for a record dying inside a living store; `release_file_handle` detaches the
 record as it releases, so a second walk over the same bytes returns nothing twice; the exit
-residue is `open_file_handles_entry`.  Guards, both backends:
-`a-file-local-moved-into-a-structure-keeps-its-handle.loft` (a moved `File` keeps its handle)
-and `a-file-dying-anywhere-releases-its-handle.loft` (each death releases — the leak report is
-its channel).  `(H-Copy-Refuse)` and `(H-Spent)` reach declared droppables and generator handles
+residue is `open_file_handles_entry`.  The C runtime releases at the same two re-mints
+(`loft_database` and the root reset of `loft_vec_clear_release_body`, through
+`loft_release_file_leases_hook`), and its exit residue is the count `loft_fh_live`, printed as the
+same leak-report row.  Guards, both backends:
+`a-file-local-moved-into-a-structure-keeps-its-handle.loft` (a moved `File` keeps its handle),
+`a-file-dying-anywhere-releases-its-handle.loft` (each death releases — the leak report is
+its channel) and `2897-a-file-made-by-each-pass-of-a-loop-releases-its-handle-each-pass.loft`
+(a `File` re-made in place by each pass of a loop releases the one before).  `(H-Copy-Refuse)` and `(H-Spent)` reach declared droppables and generator handles
 (`(G-Hold)`) only, and a `File` copy whose two structures both stay in use compiles by
 `(H-Handle-Copy)`.
 The two share one handle, each with its OWN position: an access starts at the record's `#after`

@@ -88,40 +88,40 @@ fn g_build(n: integer) -> vector<integer> {
 
 fn main() {
   // Cell A: a_path(0,0,2) -> 1 sibling.
-  pa = a_path(0, 0, 2); churn(7);
+  pa = a_path(0, 0, 2); _ = churn(7);
   assert(len(pa) == 1, "A len={len(pa)} want 1");
   assert((pa[0] ?? "") == "L", "A[0]={pa[0] ?? \"?\"} want L");
 
   // Cell B: b_build(5) -> [50,40,30,20,10]? walk: each level appends n or n*10.
   // n=5(odd)->50, 4(even)->4, 3->30, 2->2, 1->10 ; built innermost-first so
   // order = [10,2,30,4,50]. len 5.
-  pb = b_build(5); churn(9);
+  pb = b_build(5); _ = churn(9);
   assert(len(pb) == 5, "B len={len(pb)} want 5");
   assert((pb[0] ?? 0) == 10, "B[0]={pb[0] ?? 0} want 10");
   assert((pb[4] ?? 0) == 50, "B[4]={pb[4] ?? 0} want 50");
 
   // Cell C: c_build(4) -> 4 structs, order x=[1,2,3,4], y alternates 0/n.
   zero = Pt { x: 0, y: 0 };
-  pc = c_build(4); churn(5);
+  pc = c_build(4); _ = churn(5);
   assert(len(pc) == 4, "C len={len(pc)} want 4");
   assert((pc[0] ?? zero).x == 1, "C[0].x want 1");
   assert((pc[3] ?? zero).x == 4, "C[3].x want 4");
 
   // Cell D: d_build(6) -> [1,2,3,4,5,6]. len 6.
-  pd = d_build(6); churn(11);
+  pd = d_build(6); _ = churn(11);
   assert(len(pd) == 6, "D len={len(pd)} want 6");
   assert((pd[0] ?? 0) == 1 && (pd[5] ?? 0) == 6, "D ends want 1..6");
 
   // Cell E: e_build(4) -> 4 elements. len 4.
-  pe = e_build(4); churn(6);
+  pe = e_build(4); _ = churn(6);
   assert(len(pe) == 4, "E len={len(pe)} want 4");
 
   // Cell F: f_build(5) -> 5 elements (match-arm adopt). len 5.
-  pf = f_build(5); churn(8);
+  pf = f_build(5); _ = churn(8);
   assert(len(pf) == 5, "F len={len(pf)} want 5");
 
   // Cell G: g_build(6) -> 6 elements (nested-if adopt). len 6.
-  pg = g_build(6); churn(10);
+  pg = g_build(6); _ = churn(10);
   assert(len(pg) == 6, "G len={len(pg)} want 6");
 
   println("shape-sweep OK: A..G all pass");

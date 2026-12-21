@@ -35,9 +35,9 @@ fn shown(n: integer) -> integer {
   c += check("{w}", "{{b:null,h:-5}}");
   h = Ch { c: 'x' };
   c += check("{h}", "{{c:'x'}}");
-  // A variant's own type renders its fields; through its enum, its name first.
+  // A variant held as its own type is named as its enum names it (`@FR-F-Render`).
   t1 = Num { v: 4 };
-  c += check("{t1}", "{{v:4}}");
+  c += check("{t1}", "Num {{v:4}}");
   t4: Tok = Num { v: n };
   c += check("{t4}", "Num {{v:{n}}}");
   t2 = End;

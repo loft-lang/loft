@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_way library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `hex_way_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use hex_way;
+use hex_edge;
+use hex_field;
+
+// A length in whole thousandths: a float with a long tail is not an answer to compare.
+fn mm(v: float) -> integer { round(v * 1000.0) as integer }
+
+fn main() {
+  // A track and the distance to it: a straight 10 long on the x axis.
+  t = hex_way::track_new();
+  hex_way::track_straight(t, 0.0, 0.0, 10.0, 0.0);
+  println("ctl_track_straight|{hex_way::track_len(t)} {hex_way::track_distance(t, 5.0, 3.0)}");
+  tx = hex_way::track_new();
+  hex_way::track_straight(tx, 0.0, 10.0, 0.0, 0.0);
+  println("track_straight_x1_y0_swapped|{hex_way::track_len(tx)} {hex_way::track_distance(tx, 5.0, 3.0)}");
+  none = hex_way::track_new();
+  println("track_distance_no_segments|{hex_way::track_distance(none, 5.0, 3.0)}");
+  println("ctl_seg_distance|{hex_way::seg_distance(t, 0, 3.0, 4.0)}");
+  println("seg_distance_absent_segment|{hex_way::seg_distance(t, 9, 3.0, 4.0)}");
+  sp = hex_way::seg_point(t, 0, 5.0);
+  println("ctl_seg_point|{sp.0} {sp.1}");
+  se = hex_way::seg_point(t, 0, 25.0);
+  println("seg_point_past_the_end|{se.0} {se.1}");
+  sa = hex_way::seg_point(t, 9, 5.0);
+  println("seg_point_absent_segment|{sa.0} {sa.1}");
+  println("ctl_way_param|{hex_way::way_param(t, 4.0, 1.0)}");
+  println("way_param_x_y_swapped|{hex_way::way_param(t, 1.0, 4.0)}");
+  println("way_param_no_segments|{hex_way::way_param(none, 4.0, 1.0)}");
+
+  // An arc: half a turn of radius 2 is 2 pi long.
+  a = hex_way::track_new();
+  hex_way::track_arc(a, 0.0, 0.0, 2.0, 0.0, PI);
+  println("ctl_track_arc|{mm(hex_way::track_len(a))}");
+  ad = hex_way::track_new();
+  hex_way::track_arc(ad, 0.0, 0.0, 2.0, 0.0, 180.0);
+  println("track_arc_angles_in_degrees|{mm(hex_way::track_len(ad))}");
+  an = hex_way::track_new();
+  hex_way::track_straight(an, 0.0, 0.0, 10.0, 0.0);
+  hex_way::track_arc(an, 10.0, 2.0, -2.0, 0.0, PI);
+  println("track_arc_radius_negative|{mm(hex_way::track_len(an))}");
+
+  // A way stamped: three cells of row 0, their centres on the centreline.
+  x2 = (hex_field::lattice_k(2, 0) as float) * 0.8660254037844386;
+  w = hex_way::track_new();
+  hex_way::track_straight(w, 0.0, 0.0, x2, 0.0);
+  sf = hex_edge::surfaces_new();
+  first = hex_way::way_surfaces(w, sf);
+  s = hex_field::hexset_chunk(-4, -4, 9, 9);
+  e = hex_field::edgeset_new(-4, -4, 9, 9);
+  hex_way::way_stamp(w, 0.7, s, e, first, 1);
+  println("ctl_way_stamp|{hex_field::hexset_count(s)} {hex_field::edgeset_surf_count(e)} {hex_edge::passable(e, 0, 0, 0, 1)}");
+  s2 = hex_field::hexset_chunk(-4, -4, 9, 9);
+  e2 = hex_field::edgeset_new(-4, -4, 9, 9);
+  hex_way::way_stamp(w, 0.7, s2, e2, 0, 1);
+  println("way_stamp_surface_zero|{hex_field::hexset_count(s2)} {hex_field::edgeset_surf_count(e2)} {hex_edge::passable(e2, 0, 0, 0, 1)}");
+  s3 = hex_field::hexset_chunk(-4, -4, 9, 9);
+  e3 = hex_field::edgeset_new(-4, -4, 9, 9);
+  hex_way::way_stamp(w, -0.7, s3, e3, first, 1);
+  println("way_stamp_halfwidth_negative|{hex_field::hexset_count(s3)} {hex_field::edgeset_surf_count(e3)}");
+  s4 = hex_field::hexset_chunk(-4, -4, 9, 9);
+  e4 = hex_field::edgeset_new(-4, -4, 9, 9);
+  hex_way::way_mark(w, 0.7, s4);
+  hex_way::cut_arb(s4, e4, sf, first + w.tk_n, 1);
+  println("ctl_cut_arb|{hex_field::edgeset_surf_count(e4)}");
+  e6 = hex_field::edgeset_new(-4, -4, 9, 9);
+  hex_way::cut_arb(s4, e6, sf, first, 1);
+  println("cut_arb_last_surface_for_the_bound|{hex_field::edgeset_surf_count(e6)}");
+
+  // Steps: five cells of row 0, a rise of 1 every 1.5 along.
+  x4 = (hex_field::lattice_k(4, 0) as float) * 0.8660254037844386;
+  st = hex_way::track_new();
+  hex_way::track_straight(st, 0.0, 0.0, x4, 0.0);
+  row = hex_field::hexset_chunk(-4, -4, 12, 9);
+  hex_way::way_mark(st, 0.7, row);
+  h = hex_field::heights_new(-4, -4, 12, 9);
+  hex_way::way_steps(st, row, h, 1.0, 1.5);
+  println("ctl_way_steps|{hex_field::hexset_count(row)} {hex_field::height_get(h, 2, 0)} {hex_field::height_get(h, 4, 0)}");
+  h2 = hex_field::heights_new(-4, -4, 12, 9);
+  hex_way::way_steps(st, row, h2, 1.5, 1.0);
+  println("way_steps_rise_tread_swapped|{hex_field::height_get(h2, 2, 0)} {hex_field::height_get(h2, 4, 0)}");
+  h3 = hex_field::heights_new(-4, -4, 12, 9);
+  hex_way::way_steps(st, row, h3, 1.0, 0.0);
+  println("way_steps_tread_zero|{hex_field::height_get(h3, 2, 0)} {hex_field::height_get(h3, 4, 0)}");
+  h4 = hex_field::heights_new(-4, -4, 12, 9);
+  hex_way::way_steps(st, row, h4, 1.0, -1.5);
+  println("way_steps_tread_negative|{hex_field::height_get(h4, 2, 0)} {hex_field::height_get(h4, 4, 0)}");
+}

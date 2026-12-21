@@ -169,6 +169,7 @@ fn no_window() {
   println("crystal_editor: could not create window");
 }
 
+#long "inherited"
 fn main() {
   smoke = false;
   shot_path = "/tmp/crystal_editor.png";   // --smoke screenshot target
@@ -217,6 +218,7 @@ fn main() {
 
   println("crystal_editor: pick a colour (bottom-left palette), click/tap to paint, right-click erases.  Close to quit.");
 
+  #ends "w.poll() answers false once the window is closed; a smoke run breaks at tick 40"
   while w.poll() {
     tick += 1;
     edited = false;
@@ -313,7 +315,7 @@ fn main() {
     }
 
     if smoke && tick >= 40 {
-      w.capture().save_png(shot_path);
+      _ = w.capture().save_png(shot_path);
       println("crystal_editor: smoke ok — {edits} edits, {len(gx)} ground hexes, window {fb_w}x{fb_h}; wrote {shot_path}");
       break;
     }

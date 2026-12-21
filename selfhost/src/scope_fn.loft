@@ -66,6 +66,12 @@ pub fn is_skip_free(f: ir::Function, v: integer) -> boolean {
   if x == null { false } else { x.skip_free }
 }
 
+// port: variables/mod.rs fn is_join_moved — an owned-join `??` temp a bind took (`@FR-H-Move`)
+pub fn is_join_moved(f: ir::Function, v: integer) -> boolean {
+  x = f.variables[v];
+  if x == null { false } else { x.join_moved }
+}
+
 // port: variables/mod.rs fn is_captured
 pub fn is_captured(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
@@ -157,6 +163,7 @@ pub fn viewers_of(f: ir::Function, root: integer, earlier_binds: boolean) -> vec
 pub fn viewer_closure(f: ir::Function, start: integer, earlier_binds: boolean) -> vector<integer> {
   seen: vector<integer> = [];
   stack: vector<integer> = [start];
+  #ends "each variable is pushed once: seen marks it, and only variables below count(f) are pushed"
   while len(stack) > 0 {
     v = stack[len(stack) - 1]!;
     stack.remove(len(stack) - 1);
@@ -427,7 +434,9 @@ pub fn add_temp_var(f: ir::Function, nm: text, t: ir::TypeT) -> integer {
   v
 }
 
-// port: variables/mod.rs fn copy_variable — a second binding of `v`'s name, no scope yet.
+// A second binding of `v`'s name, no scope yet.  It keeps `v`'s never-free mark, which is the
+// binding's: a `??` temp split into a sibling scope is the same temp, and freed there it released
+// a text the consumer still read (loft#2175).
 pub fn copy_variable(f: ir::Function, v: integer) -> integer {
   o = f.variables[v]!;
   n = temp_variable(o.name, o.type_def[0] ?? ir::TyUnknown { n: 0 });
@@ -552,6 +561,8 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n.materialised = v.materialised;
   n.place_argument_link = v.place_argument_link;
   n.made = v.made;
+  n.join_moved = v.join_moved;
+  n.amp_container_link = v.amp_container_link;
   n.owner_witness = v.owner_witness;
   n.rebind_orig = v.rebind_orig;
   n.scope = v.scope;
@@ -580,6 +591,7 @@ pub fn def_nr(b: ir::Bundle, nm: text) -> integer {
 // `Value::unspan`
 pub fn unspan(n: ir::Node) -> ir::Node {
   at = n;
+  #ends "at unwraps one NdSpan layer each round; the IR is a finite tree"
   while at is NdSpan {
     match at {
       NdSpan { inner } => { at = inner; },
@@ -704,4 +716,228 @@ pub fn has(v: vector<integer>, x: integer) -> boolean {
     }
   }
   false
+}
+
+// `Data::fn_def_nr` — the definition a body belongs to: its variables carry the name as
+// written, the definition `n_<name>`; a lambda's is a made definition, which the by-name lookup
+// passes over.  -1 for none.
+pub fn fn_def_nr(b: ir::Bundle, f: ir::Function) -> integer {
+  d = def_nr(b, "n_{f.name}");
+  if d < 0 {
+    for df in b.data.definitions {
+      if d < 0 && df.made && df.name == "n_{f.name}" {
+        d = df#index;
+      }
+    }
+  }
+  d
+}
+
+// `holds_dbref` — a store handle, or a tuple holding one.
+pub fn holds_dbref(t: ir::TypeT) -> boolean {
+  bt = base(t);
+  own::is_dbref(bt) || match bt { TyTuple { elems } => any_holds_dbref(elems), _ => false }
+}
+
+fn any_holds_dbref(elems: vector<ir::TypeT>) -> boolean {
+  for m in elems {
+    if holds_dbref(m) {
+      return true;
+    }
+  }
+  false
+}
+
+// `type_may_hold`'s `shape_eq` — a record by its definition (a reference and a
+// struct-enum alike), a vector by its element, a tuple member by member, any other type by kind.
+fn shape_eq(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  ab = base(a);
+  bb = base(b);
+  match ab {
+    TyVector { inner: x } => match bb { TyVector { inner: y } => shape_eq(x, y), _ => false },
+    TyTuple { elems: xs } => match bb {
+      TyTuple { elems: ys } => {
+        if len(xs) != len(ys) {
+          return false;
+        }
+        for p in xs {
+          if !shape_eq(p, ys[p#index]!) {
+            return false;
+          }
+        }
+        true
+      },
+      _ => false
+    },
+    _ => {
+      ad = own::heap_def_nr_bare(ab) ?? -1;
+      bd = own::heap_def_nr_bare(bb) ?? -1;
+      if ad >= 0 || bd >= 0 {
+        return ad == bd;
+      }
+      kind_of(ab) == kind_of(bb)
+    }
+  }
+}
+
+// `std::mem::discriminant` of a type, for `shape_eq`.
+fn kind_of(t: ir::TypeT) -> integer {
+  match t {
+    TyUnknown => 0,
+    TyNull => 1,
+    TyVoid => 2,
+    TyNever => 3,
+    TyInteger => 4,
+    TyBoolean => 5,
+    TyFloat => 6,
+    TySingle => 7,
+    TyCharacter => 8,
+    TyText => 9,
+    TyEnum { is_ref } => if is_ref { 10 } else { 11 },
+    TyReference => 12,
+    TyVector => 13,
+    TySorted => 14,
+    TyIndex => 15,
+    TyHash => 16,
+    TyRadix => 17,
+    TyTrie => 18,
+    TyFunction => 19,
+    TyIterator => 20,
+    TyTuple => 21,
+    TyRefVar => 22,
+    TyOptional => 23,
+    TyRewritten => 24,
+    _ => 25
+  }
+}
+
+// `type_may_hold` — can a value of type `from` be, or hold inside it, a value
+// shaped like one of `goals` (through vector elements, tuple members, struct fields and enum
+// variants)?  An unresolved or opaque type answers true: every caller asks to rule a sharing out.
+pub fn type_may_hold(b: ir::Bundle, from: ir::TypeT, goals: vector<ir::TypeT>) -> boolean {
+  seen: vector<integer> = [];
+  work: vector<ir::TypeT> = [from];
+  #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
+  while len(work) > 0 {
+    cur = work[len(work) - 1]!;
+    work = work[..-1];
+    peeled = false;
+    match cur {
+      TyRefVar { inner } => { work += [inner]; peeled = true; },
+      TyRewritten { inner } => { work += [inner]; peeled = true; },
+      TyOptional { inner } => { work += [inner]; peeled = true; },
+      _ => {}
+    }
+    if peeled {
+      continue;
+    }
+    for g in goals {
+      if shape_eq(cur, g) {
+        return true;
+      }
+    }
+    d = -1;
+    match base(cur) {
+      TyVector { inner } => { work += [inner]; },
+      TyTuple { elems } => {
+        for m in elems {
+          work += [m];
+        }
+      },
+      TyUnknown => return true,
+      TyFunction => return true,
+      TyIterator => return true,
+      TyReference { n } => { d = n; },
+      TyEnum { n, is_ref } => { d = if is_ref { n } else { -1 }; },
+      TySorted { n } => { d = n; },
+      TyIndex { n } => { d = n; },
+      TyHash { n } => { d = n; },
+      TyRadix { n } => { d = n; },
+      TyTrie { n } => { d = n; },
+      _ => {}
+    }
+    if d >= 0 && d < len(b.data.definitions) && !seen.contains(d) {
+      seen += [d];
+      // The definition and its children (`children_of`: an enum's variants).
+      for r in b.data.definitions {
+        if r#index == d || r.parent == d {
+          for a in r.attributes {
+            if len(a.typedef) > 0 {
+              work += [a.typedef[0]!];
+            }
+          }
+        }
+      }
+    }
+  }
+  false
+}
+
+// `store_sharing_params` — `@FR-F-ParamHeap`: the declared heap parameters of
+// `d_nr` that may name the same store as its parameter `p` (one call may hand one place to two
+// of them, `g(buf, buf)`, or a container to one and its holder to another).  Two parameters
+// whose types overlap — one is, or can hold, the shape of the other — may.  A hidden parameter
+// is left out: a return buffer is a fresh destination (`@FR-F-Ret`).
+pub fn store_sharing_params(b: ir::Bundle, d_nr: integer, p: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if d_nr < 0 || d_nr >= len(b.data.definitions) || p < 0 {
+    return out;
+  }
+  attrs = b.data.definitions[d_nr]!.attributes;
+  if p >= len(attrs) || attrs[p]!.hidden {
+    return out;
+  }
+  own_tp = attrs[p]!.typedef[0] ?? ir::TyVoid;
+  if !heap_param(own_tp) {
+    return out;
+  }
+  for a in attrs {
+    if a#index == p || a.hidden {
+      continue;
+    }
+    atp = a.typedef[0] ?? ir::TyVoid;
+    if heap_param(atp) && (type_may_hold(b, own_tp, [atp]) || type_may_hold(b, atp, [own_tp])) {
+      out += [a#index];
+    }
+  }
+  out
+}
+
+// `store_sharing_params`' `heap`: a store handle, or a `&` to one.
+fn heap_param(t: ir::TypeT) -> boolean {
+  holds_dbref(t) || match base(t) { TyRefVar { inner } => holds_dbref(inner), _ => false }
+}
+
+// Does assigning `value` to link `var` repoint the link rather than write through it?
+pub fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir::Node) -> boolean {
+  inner = match base(tp(f, var)) {
+    TyRefVar { inner } => inner,
+    _ => return false
+  };
+  scalar_link = match base(inner) {
+    TyInteger => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  };
+  match unspan(value) {
+    NdCall { def_nr } => {
+      d = b.data.definitions[def_nr];
+      if d == null {
+        return false;
+      }
+      nm = d!.name;
+      ret_base = base(d!.returned[0] ?? ir::TyVoid);
+      store_text = f.variables[var] != null && f.variables[var]!.store_text_link;
+      nm == "OpCreateStack" || nm == "OpVarRef" || (d!.returned_ref && (ret_base is TyRefVar)) || (scalar_link && (ret_base is TyReference)) || store_text
+    },
+    NdCallRef { var: fv } => match base(tp(f, fv)) {
+      TyFunction { result, consts } => ((consts >> 32) & 1) != 0 && (base(result) is TyRefVar),
+      _ => false
+    },
+    _ => false
+  }
 }

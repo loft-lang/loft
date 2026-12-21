@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// RECURSIVE TYPE (P2): a list of 100 000 nodes built by prepending, summed by a jump on `l.next`.
+struct List { v: integer, next: List? }
+fn add_up(l: List?, acc: integer) -> integer { if l == null { return acc; } add_up(l.next, acc + l.v) }
+fn main() { h: List? = null; for i in 0..100000 { h = List { v: i, next: h }; } println("{add_up(h, 0)}"); }
+// EXPECT: 4999950000

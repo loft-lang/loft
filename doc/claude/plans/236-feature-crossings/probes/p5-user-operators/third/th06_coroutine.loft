@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — P5-R1's third column, on its build (p5-user-operators.md § What waits on the build).
+// a generator holds its own copy of a value-struct parameter: its writes stay its own, and the caller's writes during the walk do not reach it.
+// EXPECT: 234 301
+value struct V { x: integer }
+fn walk(p: V, n: integer) -> iterator<integer> { for _i in 0..n { p.x += 1; yield p.x; } }
+fn main() { a = V { x: 1 }; s = 0; for k in walk(a, 3) { a.x += 100; s = s * 10 + k; } println("{s} {a.x}"); }

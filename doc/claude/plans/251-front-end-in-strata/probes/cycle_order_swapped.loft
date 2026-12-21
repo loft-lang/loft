@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe cycle_order_swapped (`@FR-F-Order`, `@FR-O-Borrow-Final`): cycle_order with `od`
+// declared first.  Prints `c|[1,2]`.  The two members have swapped their hidden parameters:
+// `od` takes `__retbuf` and `ev` takes `__ref_1`, and the stale read is `n_od n_ev`.
+struct P { xs: vector<integer> }
+
+fn od(q: P, n: integer) -> vector<integer> { if n == 0 { q.xs } else { ev(q, n - 1) } }
+
+fn ev(q: P, n: integer) -> vector<integer> { if n == 0 { q.xs } else { od(q, n - 1) } }
+
+fn main() {
+  p = P{xs: [1, 2]};
+  v = ev(p, 3);
+  println("c|{v}");
+}

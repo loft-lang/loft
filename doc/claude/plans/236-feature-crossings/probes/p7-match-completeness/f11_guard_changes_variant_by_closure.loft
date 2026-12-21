@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The same by a closure that captured the subject.
+enum Shape { Dot, Circle { r: integer } }
+fn main() { s: Shape = Circle { r: 7 }; z = fn() -> boolean { s = Dot; false }; t = match s { Circle { r } if z() => "guarded {r}", Circle { r } => "circle {r}", Dot => "dot" }; println(t); }
+// EXPECT: circle 7

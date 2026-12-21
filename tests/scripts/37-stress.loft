@@ -35,6 +35,7 @@ struct HashDb {
   words: hash<HashWord[word]>,
 }
 
+#long "inherited"
 fn main() {
   const N = 100;
   // ====== VECTOR: integers ======

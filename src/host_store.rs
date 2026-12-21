@@ -284,7 +284,7 @@ fn literal_site(
     }
     let buf_at = data.def(*f).hidden_return_buffer_attr()?;
     let buf = u16::try_from(buf_at).ok()?;
-    let ok = answers_only(code_of(data, me, *f), u16::MAX, buf, data);
+    let ok = callee_answers_only(data, me, *f, u16::MAX, buf);
     if std::env::var("LOFT_TRACE_HOST_STORE").is_ok() && !ok {
         eprintln!(
             "[host-store] literal field: {} answers something else, or uses its buffer otherwise",
@@ -365,7 +365,7 @@ fn admit_why(ops: &[Value], data: &Data, ids: &Ids, me: &Me) -> &'static str {
     let Some(arg_at) = args.iter().position(|a| same(a, &child)) else {
         return "no argument is the field's child";
     };
-    if !answers_only(code_of(data, me, *f), arg_at as u16, buf_at as u16, data) {
+    if !callee_answers_only(data, me, *f, arg_at as u16, buf_at as u16) {
         return "the callee answers something else, or uses its buffer otherwise";
     }
     if admit(ops, data, ids, me).is_some() {
@@ -414,9 +414,7 @@ fn answer_in_host(data: &Data, ids: &Ids, me: &Me, host: u16, callee: u32, arg_a
         }
         return false;
     }
-    if code_of(data, me, callee)
-        .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, arg, data, false))
-    {
+    if callee_rebinds(data, me, callee, arg) {
         if trace {
             eprintln!("[host-store]   the release stays: the callee rebinds its argument");
         }
@@ -488,12 +486,66 @@ fn admit(ops: &[Value], data: &Data, ids: &Ids, me: &Me) -> Option<Plan> {
     let (Ok(buf), Ok(arg)) = (u16::try_from(buf_at), u16::try_from(arg_at)) else {
         return None;
     };
-    answers_only(code_of(data, me, *f), arg, buf, data).then_some(Plan {
+    callee_answers_only(data, me, *f, arg, buf).then_some(Plan {
         host: *host,
         buf_at,
         callee: *f,
         arg_at,
     })
+}
+
+/// The answer a header carries for `d` (`FACT_HOST_ANSWERS`, @PLN249 B10): `b` where every
+/// answer is its hidden buffer, each parameter `p` where every answer is `p` or the buffer, and
+/// `r<p>` beside such a `p` the body rebinds.  Absent where `d` has no hidden buffer or none
+/// holds: the clauses then decline, as they do for a body that answers otherwise.
+pub(crate) fn host_answers_fact(data: &Data, d: u32) -> Option<String> {
+    let buf = u16::try_from(data.def(d).hidden_return_buffer_attr()?).ok()?;
+    let code = data.def(d).code();
+    let mut out = Vec::new();
+    if answers_only(code, u16::MAX, buf, data) {
+        out.push("b".to_string());
+    }
+    let attrs = data.def(d).attributes();
+    for p in 0..u16::try_from(attrs.len()).unwrap_or(0) {
+        if p == buf || attrs[p as usize].hidden || !answers_only(code, p, buf, data) {
+            continue;
+        }
+        out.push(p.to_string());
+        if code.any_node(&mut |n| crate::use_analysis::writes_slot_here(n, p, data, false)) {
+            out.push(format!("r{p}"));
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" "))
+}
+
+/// [`answers_only`] of callee `f`: of its body here, or, for a callee placed from its header,
+/// as that header says ([`host_answers_fact`]).
+fn callee_answers_only(data: &Data, me: &Me, f: u32, arg: u16, buf: u16) -> bool {
+    match crate::scopes::placed_fact(data, f, crate::scopes::FACT_HOST_ANSWERS) {
+        Some(answer) => {
+            let want = if arg == u16::MAX {
+                "b".to_string()
+            } else {
+                arg.to_string()
+            };
+            data.def(f).hidden_return_buffer_attr() == Some(usize::from(buf))
+                && answer.is_some_and(|a| a.split(' ').any(|t| t == want))
+        }
+        None => answers_only(code_of(data, me, f), arg, buf, data),
+    }
+}
+
+/// Does callee `f` write the slot of its parameter `arg`?  A placed callee answers as its
+/// header says, and one whose header holds no answer for `arg` is read as rebinding it.
+fn callee_rebinds(data: &Data, me: &Me, f: u32, arg: u16) -> bool {
+    match crate::scopes::placed_fact(data, f, crate::scopes::FACT_HOST_ANSWERS) {
+        Some(answer) => {
+            let (p, r) = (arg.to_string(), format!("r{arg}"));
+            answer.is_none_or(|a| !a.split(' ').any(|t| t == p) || a.split(' ').any(|t| t == r))
+        }
+        None => code_of(data, me, f)
+            .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, arg, data, false)),
+    }
 }
 
 /// Does every answer of the callee name its argument `arg` or its buffer `buf`, and does the

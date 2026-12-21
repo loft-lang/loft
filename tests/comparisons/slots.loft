@@ -27,6 +27,7 @@ struct Tree { k: integer, left: Tree?, right: Tree? }
 
 // remove the smallest key below a slot and answer it
 fn take_min(slot: &Tree?) -> integer {
+    #ends "the left chain ends at a leaf"
     while slot.left != null { slot = &slot.left; }   // walk: `&`
     k = slot.k!;
     slot = slot.right;                                // write: unlinks the node

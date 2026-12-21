@@ -1,0 +1,4 @@
+// @PLN236 P13 — a "cannot" claim of the user docs, run (p13-cannot-claims.md).
+// LOFT_OPERATORS.md: `a.plus(b)` is refused saying `a + b`.  HOLDS.
+fn main() { a = 1; b = 2; println("{a.plus(b)}"); }
+// EXPECT: error: `plus` is an `operator` definition and is not called by name

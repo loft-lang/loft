@@ -68,7 +68,12 @@ available). A bare `f` (a function's name used as a value) is a first-class func
 
 ```
   (L-CapScalar)  a captured SCALAR is captured BY VALUE at closure creation: the closure sees the
-                 value the variable had when the closure was formed.
+                 value the variable had when the closure was formed.  So is a VALUE STRUCT
+                 (`V`, `V?`) the closure does not write — neither its body nor a lambda nested
+                 in it: a value struct is a value (@C198), so a later write to the variable,
+                 by the frame, another closure or a callee, does not reach the closure.  One the
+                 closure writes, and a `&V` (L-CapRef), is shared by (L-CapHeap), so the write
+                 reaches the variable.
   (L-CapHeap)    a captured HEAP value (struct/vector) is SHARED: a mutation-through the source
                  AFTER capture is visible inside the closure (consistent with calls.md
                  F-ParamHeap — capture, like a call, shares heap state, copies scalars).  A
@@ -84,7 +89,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  a nullable place — is refused while a closure built before it (its own
                  arguments, a loop around it) captures the local: which record the local holds
                  after it is a run-time fact (@C185).  A write INTO a non-null place lands in
-                 the shared record and runs.
+                 the shared record and runs.  An enum with fields is a record in a store, and
+                 is shared exactly as a struct is.
   (L-CapWrite)   a captured SCALAR the closure REASSIGNS is SHARED IN THE WRITE DIRECTION:
                  the closure's write reaches the outer variable, and a later call sees what
                  the previous one wrote.  This does not weaken (L-CapScalar) — the closure
@@ -92,7 +98,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  later writes — it says only where the closure's OWN write lands.  Sharing one
                  such variable between TWO closures is refused (a decided limit, not a gap);
                  the cure the refusal names is a struct field, which is (L-CapHeap) and shares
-                 in both directions.  The rule is nullability-agnostic: `Ï?` and `Ï` agree on
+                 in both directions.  A capture handed to a `&` parameter inside the closure
+                 is such a write (calls.md F-ParamRef): the callee writes the caller's place.  The rule is nullability-agnostic: `Ï?` and `Ï` agree on
                  all of it, which is what loft#1408 restored.
   (L-CapBox)     a captured scalar the closure REASSIGNS keeps its declared type exactly.
                  Its WIDTH, its RANGE and its reserved null sentinel are what the declaration
@@ -374,7 +381,9 @@ the companion [closures-history.md](closures-history.md).
   (`b.v=8; [1].map(|z| { z+b.v })[0]` is `9`). A non-capturing `[1,2,3].map(|x| { x*2 })` is
   unchanged (`2`). (Guard `tests/scripts/85-short-lambda-capture.loft`.)
 - **Capture semantics (`L-CapScalar` / `L-CapHeap`)** — a captured scalar reads its
-  creation-time value; a captured struct reads its *current* field value (`b.v=9` ⇒ `9`).
+  creation-time value; a captured struct reads its *current* field value (`b.v=9` ⇒ `9`); a
+  captured value struct the closure only reads reads its creation-time value, and one it writes
+  shares the variable (guards: the `loft-suite` cells under `closures/L-CapScalar`).
 - **First-class (`L-Escape`)** — a closure returned from a function, or stored in a struct field,
   works: `mk(7)()` is `7`; `h.f()` is `42`.
 - **A fn-ref reaches every CONTAINER (`L-Escape`, measured 2026-08-22)** — vector element by

@@ -34,10 +34,17 @@ record into the field again where `h = T { …, f: h }` or `o.g = T { …, f: o.
 literal rebinding an enum local or a return buffer on a work reference again, and so also
 turns off `(R-Demote)`'s variant clause: the next bisect step for an enum list or tree.
 
-Three switches turn off how a call's argument is named for the copy-or-adopt of its answer
-(`@FR-H-Free`, `@FR-H-FreeTwice`, scope pass, BOTH backends; the guards are
-`heap/H-Free/a-call-frees-the-record-it-made-for-an-argument-however-it-was-built` and
-`heap/H-FreeTwice/2638-…`).  **`LOFT_NO_RETBUF_ARG_LIFT=1`** leaves a call result delivered into
+Five switches turn off how a call's argument is named for the copy-or-adopt of its answer
+(`@FR-H-Free`, `@FR-H-FreeTwice`, `@FR-O-Proxy`, scope pass, BOTH backends; the guards are
+`heap/H-Free/a-call-frees-the-record-it-made-for-an-argument-however-it-was-built`,
+`heap/H-FreeTwice/2638-…`, `heap/H-RefHome/2916-…` and `ownership/O-Proxy/2918-…`).
+**`LOFT_NO_ORACLE_BORROW_LIFT=1`** names an argument the bracket cannot name only where the
+callee's return DEPS show a borrow, not where the oracle alone reads one (`Join(base=?)`, a
+recursive join): the argument stays unnamed, the bracket's set reads incomplete, and the record
+the callee made leaks once per call.  **`LOFT_NO_LINK_ARG_LIFT=1`** leaves a
+stored `reference<T>` read (`f(g.b, …)`) unbound: the answer is compared with `g`'s store
+instead of the linked one, so a record of the linked store is adopted and freed twice, and where
+no compare is made the record the callee made leaks.  **`LOFT_NO_RETBUF_ARG_LIFT=1`** leaves a call result delivered into
 the caller's buffer (`first(none())`) unnamed: the copy of the answer loses its source-free and
 the record the callee made leaks.  **`LOFT_NO_JOIN_ARG_LIFT=1`** leaves a `??`
 argument whose default the caller builds in a buffer unbound: an answer that is that default is
@@ -103,6 +110,12 @@ rescan's per-arm rewrite again: the rescan reads the written-out arms as the aut
 `if c { x = a } else { x = b }`, splits the name inside each arm, and the read after the
 statement finds the arm's released store — null on the interpreter, a crash natively
 (`binding/B-Scope/2687-…`).
+
+**`LOFT_NO_RESERVED_FIRST_LIFT=1`** (`@FR-B-Copy`, scope pass, BOTH backends) reads a record
+local's first bind from a value branch as a reassignment again when a dependent's bind reserved
+its slot first (a `??` on one of its fields, `t = if c { h.node } else { h.alt }; …; t.next ??
+d`): the bind is written out per arm, each projection arm binds a view, and a write into the
+chosen place after the bind is read back through `t` (`binding/B-Copy/2910-…`).
 
 **`LOFT_NO_HANDLE_RETAIN=1`** (`(G-Hold)`, default-ON, scope pass, BOTH backends) takes no
 hold for a generator handle a second holder takes while its source keeps one
@@ -337,3 +350,36 @@ caller 150 more per call, which the scope pass pays for.  The pool is disjoint f
 that hold data across a call.  The bisect step between the rewrite and the pool: a wrong
 value that goes away here and not under `LOFT_NO_WORK_BUFFER` is two buffers of one frame
 sharing a store they must not.
+
+**`LOFT_NO_PARAM_COPY_BUFFER=1`** (`@FR-R-Rebind`, `@FR-B-Copy`, default-ON, parse time, BOTH
+backends) gives a returned local whose one bind copies a by-value parameter
+(`r = self; r.tags += [t]; r`) a store of its own again, copied into the return buffer at the
+exit.  By default that local IS the return buffer: the bind keeps the record the caller offers
+(minting one where it offers none) and copies the parameter into it, a null parameter
+leaving it null, so a plain call copies the record once instead of twice, and at `x = f(x)` the copy is onto itself and the writes land
+in `x`'s record (`LOFT_TRACE_REBIND=1` names the admission, or the decline: the parameter or a
+view of it read after the copy, a copy of another parameter than the one receiving `x`).  The
+first bisect step for a wrong field or a leak out of such a callee.  The same switch keeps a
+literal's vector field written as a parameter's same field extended (`S { f: p.f + [e], … }`)
+as the concatenation it was; by default it is written as `p.f` copied in and each part appended,
+the parts of plain values pushed, which a rebind admits as an append in place.
+
+**`LOFT_NO_LINKED_PLACE_COPY=1`** (`@FR-H-RefHome`, `@FR-F-Ret`, default-ON, parse time, BOTH
+backends) copies into the return buffer only a tail that reads a stored reference itself (`g.b`)
+— with it off, a place read through one (`g.b.defs[d]!`, an element or a field of the linked
+record, on any arm of a join) is copied into the buffer too (`Parser::reads_a_stored_reference`),
+so a callee never answers a record whose home is the store a parameter's `reference<T>` field
+names, and the caller's compare of the answer with its arguments' own stores stays sound.  It is
+the first bisect step for a use after free of a store a `reference<T>` field names, after a call
+answering a record read through it, or for a copy too many on that path (guard: the suite cell
+`rules/heap/H-RefHome/2915-a-record-answered-through-a-link-is-the-callers-own.loft`).
+
+**`LOFT_NO_RETURN_UNIT_ARMS=1`** (`@FR-F-Ret`, default-ON, scope pass, BOTH backends) declines
+to write a returned branch out arm by arm where one arm is a struct literal or a `??` chain.  A
+branch is written out so each arm binds the answer's own slot, and an arm answering a store of
+the frame (`pass(n, member(n))`, which may hand back the lifted `member(n)`) is copied there
+before the frame frees it; by default a literal or a chain beside such an arm is bound whole,
+as a statement of its own binds it (`Scopes::sink_borrowing_branch`).  With the switch the
+branch keeps its one bind and the frame frees the store it answers.  It is the first bisect
+step for a double release out of a returned `if` or `match` (guard: the suite cell
+`rules/calls/F-Ret/a-returned-branch-binds-each-arm-when-one-arm-is-a-literal-or-a-chain.loft`).

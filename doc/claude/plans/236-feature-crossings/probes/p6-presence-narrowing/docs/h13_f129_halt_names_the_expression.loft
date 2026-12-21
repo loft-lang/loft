@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md), docs check.
+// F129: an absent `x!` halts with a message naming the expression (`rows[i] is null`).
+// EXPECT: error: rows[i] is null
+
+struct Row { name: text, age: integer }
+fn main() {
+  rows = [Row { name: "Ada", age: 36 }];
+  i = 3;
+  println("{rows[i]!.age}");
+}

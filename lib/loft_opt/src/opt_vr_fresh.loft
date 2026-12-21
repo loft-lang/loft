@@ -4,8 +4,8 @@
 
 // @PLN91 strand 12 — `@FR-R-ValueRecord`'s APPENDED-ELEMENT view leaves (@PLN164 E-1,
 // `@FR-O-ViewField`): does a local's copy live in a parameter's container on EVERY path to an
-// exit, and which expression names it there?  `src/opt/value_records/leaves.rs::fresh_leaf` with
-// its walk (`FreshWalk`) and `layout.rs::{leaf_root, elem_mint}`.
+// exit, and which expression names it there?  `fresh_leaf`, with
+// `leaf_root` and `elem_mint`.
 //
 // Nodes are named by their pre-order number over the span-contracted body (`opt_vr_shape::sizes`),
 // where the Rust walk keys them by address.
@@ -93,7 +93,9 @@ fn no_root() -> Root {
   Root { v: -1, f: ANY }
 }
 
-// `leaf_root`: the parameter place a leaf expression roots in.
+// `leaf_root`: the parameter place a leaf expression roots in.  A local whose ownership is a join
+// owns what it holds on some path — a materialised view holds a copy (`@FR-B-View`) — so it is
+// no route to a parameter's place; the ownership oracle answers that (`@FR-O-Oracle`).
 pub fn leaf_root(b: ir::Bundle, ops: own::Ops, d: integer, e: ir::Node, depth: integer) -> Root {
   if depth > 12 {
     return no_root();
@@ -618,7 +620,7 @@ fn walk(fw: FW, v: ir::Node, num: integer, st: Fresh) -> Fresh {
       return dead();
     },
     NdReturn { inner } => {
-      walk(fw, inner, num + 1, st);
+      _ = walk(fw, inner, num + 1, st);
       return dead();
     },
     NdBreak { n: depth } => return jump(fw, depth, true, st),
@@ -814,7 +816,7 @@ pub fn fresh_leaf(b: ir::Bundle, ops: own::Ops, dmap: vector<opt_vr_disturb::DPl
       _ => {},
     }
   }
-  walk(fw, body, 0, Fresh { live: true, has_last: false, last: [], copied: [] });
+  _ = walk(fw, body, 0, Fresh { live: true, has_last: false, last: [], copied: [] });
   if !fw.has_exit || !fw.ok || !fw.at_exit.live || !fw.at_exit.has_last {
     return no_leaf();
   }

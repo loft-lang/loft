@@ -59,7 +59,7 @@ fn contract_version(manifest: text) -> integer? {
   for line in manifest.split('\n') {
     if line.starts_with("pub const CONTRACT_VERSION: u32 = ") {
       digits = "";
-      for c in line["pub const CONTRACT_VERSION: u32 = ".len()..] {
+      for c in line[size("pub const CONTRACT_VERSION: u32 = ")..] {
         if c >= '0' && c <= '9' { digits += "{c}"; } else { break; }
       }
       return digits as integer?;

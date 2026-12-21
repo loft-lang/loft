@@ -25,7 +25,7 @@
 //! Declines keep the store and the copy: a rebind or an alias of the local, a bare
 //! `return xs`, a copy into any other destination, a free outside an exit, a wrapper freed
 //! nowhere.  `LOFT_NO_EXIT_VECTOR=1` is the switch; `LOFT_TRACE_PLACE=1` names each
-//! admission and decline.  Both backends: decided in the scope pass after `(R-Place)`, so a
+//! admission and decline.  Both backends: decided in the scope pass after `@FR-R-Place`, so a
 //! loop placement whose host is this local lands in the buffer's store too.
 use crate::data::{Block, Data, Type, Value};
 use crate::variables::Function;
@@ -73,7 +73,7 @@ struct Plan {
     moves: Vec<Path>,
     /// Each exit free of the wrapper: becomes the block release.
     frees: Vec<Path>,
-    /// The `(R-Place)` loop buffers claimed in the local's store (`OpPlaceRecord(v, tp)`):
+    /// The `@FR-R-Place` loop buffers claimed in the local's store (`OpPlaceRecord(v, tp)`):
     /// with the wrapper moved into the return buffer's store they would go back to the
     /// caller as dead records, so each exit releases them first, while the store stands.
     placed: Vec<(u16, u16)>,
@@ -575,8 +575,7 @@ impl Cx<'_> {
             self.after_move = true;
             return Ok(());
         }
-        let loft_defined =
-            (d as usize) < self.data.definitions.len() && self.data.def(d).is_loft_defined();
+        let loft_defined = (d as usize) < self.data.definitions.len() && self.data.loft_defined(d);
         // `@FR-G-Arg-Rebind`, `@FR-R-ExitVector` — a generator frame (`Type::Iterator`) or
         // closure (`Type::Function`) holds its heap argument past the call; only a plain
         // non-`&` loft callee whose answer cannot carry a suspended frame or borrow `i`
@@ -630,7 +629,7 @@ fn node_at_mut<'a>(node: &'a mut Value, path: &[usize]) -> Option<&'a mut Value>
     }
 }
 
-/// The loop buffers `(R-Place)` claimed in local `v`'s store: `buf = OpPlaceRecord(v, tp)`.
+/// The loop buffers `@FR-R-Place` claimed in local `v`'s store: `buf = OpPlaceRecord(v, tp)`.
 fn placed_in(code: &Value, v: u16, ops: &Ops) -> Vec<(u16, u16)> {
     let mut out = Vec::new();
     code.walk(&mut |n| {

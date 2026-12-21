@@ -1001,6 +1001,18 @@ pub fn relative(path: impl HostPath, base: impl HostPath) -> Option<PathBuf> {
         .map(|p| PathBuf::from(p.native_or_empty()))
 }
 
+/// The part of a temporary file's name that no other writer uses at the same time: the
+/// process id and a count of the tags this process made.  A file written apart and renamed
+/// into place is named with it, so two threads of one process writing the same target (two
+/// parsers saving one standard-library image) stage in two files, and each rename installs a
+/// whole one.
+#[must_use]
+pub fn scratch_tag() -> String {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{}-{n}", std::process::id())
+}
+
 /// The path with its extension replaced (`std`: `Path::with_extension`).
 #[must_use]
 pub fn with_extension(path: impl HostPath, ext: &str) -> PathBuf {

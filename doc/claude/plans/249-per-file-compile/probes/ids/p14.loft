@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B7 — the `ca`/`cb` cycle is placed as one group, each half from its own header
+// (`headers::place_group`), each with a field default of the other half's enum.  Prints
+// `4 Off {} 8` and `5 None {}`.
+use ca;
+use cb;
+
+fn main() {
+  println(ca::show(ca::mk(4)));
+  println(cb::show(cb::mk(5)));
+}

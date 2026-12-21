@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// GENERATOR: `yield` inside the arms, one arm yielding twice.  1, then 2 and 3.
+enum Color { Red, Green, Blue }
+fn steps(v: vector<Color>) -> iterator<integer> { for c in v { match c { Red => { yield 1; }, _ => { yield 2; yield 3; } } } }
+fn main() { t = 0; n = 0; for x in steps([Color.Red, Color.Blue]) { t += x; n += 1; } println("{t} {n}"); }
+// EXPECT: 6 3

@@ -1,0 +1,149 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The drawing library called wrongly on purpose: one line per cell, `cell|answer`.  The rung each
+// answer lands on is in `drawing_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.  No window:
+// a scene is text, and it renders into a canvas in memory.  Every scene here is eight pixels
+// square unless its cell says otherwise, and every file is written in the current directory.
+use brush;
+use canvas;
+use drawing;
+
+const HEAD = "size 8x8\nBackground transparent\n";
+const SQUARE = "Poly (0.25,0.25) (0.75,0.25) (0.75,0.75) (0.25,0.75) ";
+
+// How many pixels of `cv` are not fully transparent.
+fn inked(cv: const canvas::Canvas) -> integer {
+  n = 0;
+  for y in 0..cv.height {
+    for x in 0..cv.width {
+      if canvas::color_a(cv.get_pixel(x, y)) > 0 { n += 1; }
+    }
+  }
+  n
+}
+
+// How many pixels of `cv` have any red in them.
+fn lit(cv: const canvas::Canvas) -> integer {
+  n = 0;
+  for y in 0..cv.height {
+    for x in 0..cv.width {
+      if canvas::color_r(cv.get_pixel(x, y)) > 0 { n += 1; }
+    }
+  }
+  n
+}
+
+fn fresh() -> canvas::Canvas { canvas::canvas(8, 8, canvas::rgb(0, 0, 0)) }
+
+fn scenes() {
+  sk = drawing::parse_scene(HEAD + SQUARE + "rgb=255,0,0");
+  println("ctl_parse_scene|{sk.sw} {sk.sh} {len(sk.ops)} {len(sk.unparsed)} {sk.ops[0].kind} {canvas::color_r(sk.ops[0].paint.c1)}");
+  cv = drawing::render(sk);
+  mid = cv.get_pixel(4, 4);
+  println("ctl_render|{cv.width} {cv.height} {canvas::color_r(mid)} {canvas::color_g(mid)} {canvas::color_a(cv.get_pixel(0, 0))}");
+  px = drawing::parse_scene(HEAD + "Poly (2,2) (6,2) (6,6) (2,6) rgb=255,0,0");
+  println("scene_coordinates_in_pixels|{len(px.ops)} {len(px.unparsed)} {inked(drawing::render(px))}");
+  typo = drawing::parse_scene(HEAD + "Polly (0.25,0.25) (0.75,0.25) (0.75,0.75) rgb=255,0,0");
+  println("scene_mark_misspelt|{len(typo.ops)} {len(typo.unparsed)} {drawing::scene_ok(typo, drawing::eval_checks(typo))}");
+  bare = drawing::parse_scene(SQUARE + "rgb=255,0,0");
+  println("scene_no_size_line|{bare.sw} {bare.sh} {len(bare.unparsed)}");
+  half = drawing::parse_scene("size 8\n" + SQUARE + "rgb=255,0,0");
+  println("scene_size_without_height|{half.sw} {half.sh} {len(half.unparsed)}");
+  none = drawing::parse_scene("size 0x0\nBackground transparent\n" + SQUARE + "rgb=255,0,0");
+  nc = drawing::render(none);
+  println("scene_size_zero|{none.sw} {none.sh} {len(none.unparsed)} {nc.width} {nc.height} {inked(nc)}");
+  over = drawing::parse_scene(HEAD + SQUARE + "rgb=300,0,0");
+  println("scene_rgb_channel_past_255|{over.ops[0].kind} {canvas::color_r(over.ops[0].paint.c1)} {len(over.unparsed)}");
+  two = drawing::parse_scene(HEAD + SQUARE + "rgb=255,0");
+  println("scene_rgb_two_channels|{two.ops[0].kind} {len(two.unparsed)}");
+  ctl_grey = drawing::parse_scene(HEAD + SQUARE + "fill=0.5");
+  println("ctl_scene_fill|{ctl_grey.ops[0].kind} {canvas::color_r(ctl_grey.ops[0].paint.c1)}");
+  wide = drawing::parse_scene(HEAD + SQUARE + "fill=128");
+  println("scene_fill_grey_as_0_to_255|{wide.ops[0].kind} {canvas::color_r(wide.ops[0].paint.c1)} {len(wide.unparsed)}");
+  round = drawing::parse_scene(HEAD + "name dot\nCircle (0.5,0.5) r=0.25 rgb=255,0,0");
+  println("ctl_scene_circle|{len(round.ops[0].pts)} {round.elems[0].bx0} {round.elems[0].bx1}");
+  inside = drawing::parse_scene(HEAD + "name dot\nCircle (0.5,0.5) r=-0.25 rgb=255,0,0");
+  println("scene_circle_radius_negative|{len(inside.ops[0].pts)} {inside.elems[0].bx0} {inside.elems[0].bx1} {len(inside.unparsed)}");
+  flat = drawing::parse_scene(HEAD + "Circle (0.5,0.5) r=0.25 n=0 rgb=255,0,0");
+  println("scene_circle_no_segments|{len(flat.ops[0].pts)} {len(flat.unparsed)} {inked(drawing::render(flat))}");
+  pen = drawing::parse_scene(HEAD + "Line (0.25,0.5) - (0.75,0.5) w=5");
+  println("ctl_scene_line|{pen.ops[0].kind} {pen.ops[0].w}");
+  thin = drawing::parse_scene(HEAD + "Line (0.25,0.5) - (0.75,0.5) w=-5");
+  println("scene_line_width_negative|{thin.ops[0].kind} {thin.ops[0].w} {len(thin.unparsed)}");
+  gone = drawing::parse_scene(HEAD + "Brush b file=nope.png");
+  println("scene_brush_file_not_there|{len(gone.brushes)} {len(gone.unparsed)}");
+}
+
+fn checks() {
+  sk = drawing::parse_scene(HEAD + "name box\n" + SQUARE + "rgb=255,0,0\nname ghost\ncheck box.cx ~ 0.9");
+  good = drawing::eval_check(sk, "box.cx ~ 0.5");
+  println("ctl_eval_check|{good.ok} {good.lhs} {good.rhs} [{good.err}]");
+  nose = drawing::eval_check(sk, "nose.cx ~ 0.5");
+  println("eval_check_no_such_element|{nose.ok} [{nose.err}]");
+  ghost = drawing::eval_check(sk, "ghost.cx ~ 0.5");
+  println("eval_check_element_never_drawn|{ghost.ok} [{ghost.err}]");
+  word = drawing::eval_check(sk, "box.cx is 0.5");
+  println("eval_check_no_operator|{word.ok} [{word.err}]");
+  println("ctl_scene_ok|{drawing::scene_ok(sk, drawing::eval_checks(sk))}");
+  unread: vector<drawing::Check> = [];
+  println("scene_ok_checks_never_evaluated|{drawing::scene_ok(sk, unread)}");
+}
+
+fn files() {
+  scene = file("ok.draw");
+  scene.write(HEAD + SQUARE + "rgb=255,0,0\n");
+  a = drawing::render_file("ok.draw", "ok.png");
+  println("ctl_render_file|{a.sw} {a.sh} {len(a.ops)} {exists("ok.png")}");
+  b = drawing::render_file("ok.draw", "no_such_dir/out.png");
+  println("render_file_no_such_directory|{b.sw} {len(b.ops)} {len(b.unparsed)} {exists("no_such_dir/out.png")}");
+  c = drawing::render_file("nope.draw", "nope.png");
+  println("render_file_no_such_scene|{c.sw} {c.sh} {len(c.ops)} {len(c.unparsed)} {exists("nope.png")}");
+  d = drawing::render_file("ok.png", "ok.draw");
+  println("render_file_scene_png_swapped|{d.sw} {d.sh} {len(d.ops)} {len(d.unparsed)} {file("ok.draw").png() != null}");
+  lb = brush::load_brush("absent.png", "b", 48.0);
+  println("load_brush_no_such_file|{lb.bw} {lb.bh} {len(lb.img)}");
+}
+
+fn rasters() {
+  red = canvas::rgb(255, 0, 0);
+  a = fresh();
+  drawing::fill_poly(a, [drawing::pt(2.0, 2.0), drawing::pt(6.0, 2.0), drawing::pt(6.0, 6.0), drawing::pt(2.0, 6.0)], red);
+  println("ctl_fill_poly|{lit(a)}");
+  b = fresh();
+  drawing::fill_poly(b, [drawing::pt(0.25, 0.25), drawing::pt(0.75, 0.25), drawing::pt(0.75, 0.75), drawing::pt(0.25, 0.75)], red);
+  println("fill_poly_points_in_fractions|{lit(b)}");
+  c = fresh();
+  drawing::wide_line(c, 1.0, 4.0, 6.0, 4.0, red, 3);
+  println("ctl_wide_line|{lit(c)}");
+  e = fresh();
+  drawing::wide_line(e, 1.0, 4.0, 6.0, 4.0, red, -3);
+  println("wide_line_width_negative|{lit(e)}");
+  f = fresh();
+  drawing::wide_line(f, 1.0, 4.0, 6.0, 4.0, 3, red);
+  println("wide_line_ink_width_swapped|{f.get_pixel(3, 0)} {f.get_pixel(3, 7)} {f.get_pixel(0, 4) == canvas::rgb(0, 0, 0)}");
+  println("ctl_grey|{canvas::color_r(drawing::grey(0.5))}");
+  println("grey_level_as_0_to_255|{canvas::color_r(drawing::grey(128.0))}");
+}
+
+fn scans() {
+  n = drawing::read_number("12.5 rest", 0);
+  println("ctl_read_number|{n.ok} {n.at} {n.value}");
+  bad = drawing::read_number("abc", 0);
+  println("read_number_not_a_number|{bad.ok} {bad.at} {bad.value}");
+  o = drawing::find_option("Poly w=4 rgb=1,2,3", "w");
+  println("ctl_find_option|{o.ok} {o.at}");
+  turned = drawing::find_option("w", "Poly w=4 rgb=1,2,3");
+  println("find_option_line_key_swapped|{turned.ok} {turned.at}");
+  upper = drawing::find_option("Poly W=4 rgb=1,2,3", "W");
+  println("find_option_key_in_capitals|{upper.ok} {upper.at}");
+}
+
+fn main() {
+  scenes();
+  checks();
+  files();
+  rasters();
+  scans();
+}

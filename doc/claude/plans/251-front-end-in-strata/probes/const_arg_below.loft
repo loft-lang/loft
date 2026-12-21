@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe const_arg_below (`@FR-F-Order`): a constant handed to a function that only reads
+// it, the function declared BELOW its caller.  Prints `k|3`, as const_arg_first does.  `main`
+// builds a copy of `NAMES` for the call — a store `__vdb_1`, an append, a free — where
+// const_arg_first hands the constant over in place: `constant_arg_needs_copy` reads a callee's
+// write fact only when the callee was read before the caller, and takes "it writes" otherwise.
+NAMES = [1, 2];
+
+fn main() {
+  println("k|{total(NAMES)}");
+}
+
+fn total(v: vector<integer>) -> integer {
+  s = 0;
+  for x in v { s += x; }
+  s
+}

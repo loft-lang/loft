@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe (defects.md).  The control of `par_worker_below`: the worker is declared ABOVE the loop.
+// Today, --interpret and --native: `w|204|1|3`.
+struct In { k: integer }
+struct Ev { inner: In }
+fn whole(e: Ev) -> integer { x = e; x.inner.k = 100 + x.inner.k; x.inner.k }
+fn main() {
+  v = [Ev { inner: In { k: 1 } }, Ev { inner: In { k: 3 } }];
+  s = 0;
+  for e in v par(b = whole(e), 2) { s += b; }
+  println("w|{s}|{v[0].inner.k}|{v[1].inner.k}");
+}

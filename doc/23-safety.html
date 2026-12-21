@@ -41,7 +41,7 @@
 }</code></pre>
 <p>Used by the parameter section below: what a callee does to a collection it is GIVEN, versus what it does to a collection it BOUND.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">appended_by_callee</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;)     { v += [<span class="nm">4</span>]; }
-<span class="kw">fn</span> <span class="fn-call">replaced_by_callee</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;)     { v = [<span class="nm">7</span>, <span class="nm">7</span>]; }
+<span class="kw">fn</span> <span class="fn-call">replaced_by_callee</span>(v: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; { next = [<span class="nm">7</span>, <span class="nm">7</span>]; next }
 <span class="kw">fn</span> <span class="fn-call">replaced_through_ref</span>(v: &amp;<span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;)  { v = [<span class="nm">7</span>, <span class="nm">7</span>]; }</code></pre>
 <p>One table, two indexes on it — see the hash section.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Item</span> { key: <span class="ty"><a href="stdlib-types.html">text</a></span>, count: <span class="ty"><a href="stdlib-types.html">integer</a></span> }
@@ -52,7 +52,8 @@
 <p>A field with a declared default, beside one without.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Tile</span>      { name: <span class="ty"><a href="stdlib-types.html">text</a></span>, palette_pick: <span class="ty"><a href="stdlib-types.html">integer</a></span> = -<span class="nm">1</span> }
 <span class="kw">struct</span> <span class="en">PlainTile</span> { name: <span class="ty"><a href="stdlib-types.html">text</a></span>, palette_pick: <span class="ty"><a href="stdlib-types.html">integer</a></span> }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="null-values-hidden-reserved-values">Null values — hidden reserved values</h2>
 <p>Every type reserves one special value to mean "nothing here" (null). Be aware of what it is for each type:</p>
 <ul>
@@ -185,14 +186,14 @@
 <p>A guarded arm like <code>Red if cond =&gt; ...</code> does not count as handling the <code>Red</code> variant because the guard can fail at runtime. Even if every variant has a guarded arm, you still need a wildcard <code>_</code> or an unguarded arm so the compiler knows every case is covered.</p>
 <h2 id="a-parameter-shares-a-bind-copies">A parameter shares; a bind copies</h2>
 <p>A struct or collection PARAMETER is a shared view of the caller's value — nothing is copied when you call. So everything the function does to the contents is visible to the caller once it returns: writing an element, appending, removing, clearing. None of that needs <code>&amp;</code>.</p>
-<p><code>&amp;</code> buys exactly one thing: replacing the WHOLE value. <code>v = [7, 7]</code> inside a plain parameter gives that function a different vector and leaves the caller's alone (when neither the incoming nor the replacement value is read, loft flags <code>warning[never-read]</code> and <code>warning[dead-assignment]</code>); through a <code>&amp;vector&lt;T&gt;</code> the caller sees the new vector. So <code>&amp;</code> means "I may replace this", not "I may add to it".</p>
+<p><code>&amp;</code> buys exactly one thing: replacing the WHOLE value. <code>v = [7, 7]</code> on a plain parameter is refused — the new vector takes a name of its own, and the caller keeps its vector; through a <code>&amp;vector&lt;T&gt;</code> the caller sees the new vector. So <code>&amp;</code> means "I may replace this", not "I may add to it".</p>
 <p>A plain BIND is the opposite, and the pair is what catches people: <code>d = self.data</code> COPIES, so <code>d += [x]</code> leaves <code>self.data</code> at its old length (and mutating that copy without reading it back triggers <code>warning[lost-write]</code>). Identical-looking lines, opposite outcomes, decided by whether the name came from a parameter or from an assignment.</p>
 <pre><code>  shared = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="fn-call">appended_by_callee</span>(shared);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(shared) == <span class="nm">4</span>, <span class="st">"a plain parameter grew the CALLER's vector: {len(shared)}"</span>);
   kept = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
-  <span class="fn-call">replaced_by_callee</span>(kept);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span>, <span class="st">"…while replacing the whole value stayed local: {len(kept)}"</span>);
+  made = <span class="fn-call">replaced_by_callee</span>(kept);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(kept) == <span class="nm">3</span> &amp;&amp; <span class="bi"><a href="stdlib-text.html">len</a></span>(made) == <span class="nm">2</span>, <span class="st">"…while a new whole value has a name of its own: {len(kept)}"</span>);
   swapped = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="fn-call">replaced_through_ref</span>(swapped);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(swapped[<span class="nm">0</span>] == <span class="nm">7</span>, <span class="st">"…and `&amp;` is what makes a replacement reach back"</span>);
@@ -269,7 +270,7 @@ struct OptBoolHolder {
 // Used by the parameter section below: what a callee does to a collection it
 // is GIVEN, versus what it does to a collection it BOUND.
 fn appended_by_callee(v: vector&lt;integer&gt;)     { v += [4]; }
-fn replaced_by_callee(v: vector&lt;integer&gt;)     { v = [7, 7]; }
+fn replaced_by_callee(v: vector&lt;integer&gt;) -&gt; vector&lt;integer&gt; { next = [7, 7]; next }
 fn replaced_through_ref(v: &amp;vector&lt;integer&gt;)  { v = [7, 7]; }
 
 // One table, two indexes on it — see the hash section.
@@ -283,6 +284,7 @@ struct Catalogue {
 struct Tile      { name: text, palette_pick: integer = -1 }
 struct PlainTile { name: text, palette_pick: integer }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   // ## Null values — hidden reserved values
   // Every type reserves one special value to mean "nothing here" (null).
@@ -509,12 +511,10 @@ fn main() {
   // contents is visible to the caller once it returns: writing an element,
   // appending, removing, clearing. None of that needs `&amp;`.
   //
-  // `&amp;` buys exactly one thing: replacing the WHOLE value. `v = [7, 7]` inside
-  // a plain parameter gives that function a different vector and leaves the
-  // caller's alone (when neither the incoming nor the replacement value is read,
-  // loft flags `warning[never-read]` and `warning[dead-assignment]`); through a
-  // `&amp;vector&lt;T&gt;` the caller sees the new vector. So `&amp;` means "I may replace
-  // this", not "I may add to it".
+  // `&amp;` buys exactly one thing: replacing the WHOLE value. `v = [7, 7]` on a
+  // plain parameter is refused — the new vector takes a name of its own, and
+  // the caller keeps its vector; through a `&amp;vector&lt;T&gt;` the caller sees the new
+  // vector. So `&amp;` means "I may replace this", not "I may add to it".
   //
   // A plain BIND is the opposite, and the pair is what catches people:
   // `d = self.data` COPIES, so `d += [x]` leaves `self.data` at its old
@@ -525,8 +525,8 @@ fn main() {
   appended_by_callee(shared);
   assert(len(shared) == 4, "a plain parameter grew the CALLER's vector: {len(shared)}");
   kept = [1, 2, 3];
-  replaced_by_callee(kept);
-  assert(len(kept) == 3, "…while replacing the whole value stayed local: {len(kept)}");
+  made = replaced_by_callee(kept);
+  assert(len(kept) == 3 &amp;&amp; len(made) == 2, "…while a new whole value has a name of its own: {len(kept)}");
   swapped = [1, 2, 3];
   replaced_through_ref(swapped);
   assert(swapped[0] == 7, "…and `&amp;` is what makes a replacement reach back");

@@ -50,13 +50,13 @@ impl Parser {
     /// narrowing test, and that test is a REFUSAL with no checked-cast arm.  Read off
     /// separately the two disagreed: `d: u8? = p + 10` kept **260**, a value outside the
     /// range its own type declares, while `f(p + 10)` on a `u8?` parameter and
-    /// `S { u: p + 10 }` on a `u8?` field both answered null (loft#1246).
+    /// `S { u: p + 10 }` on a `u8?` field both answered null (`@FR-I-Narrow-Opt`).
     ///
-    /// The `limit(lo, hi)` spelling of the same range comes here too (loft#1593): it is a
+    /// The `limit(lo, hi)` spelling of the same range comes here too: it is a
     /// narrow target under `(I-Narrow)` exactly as an alias is, so a nullable `limit` slot
     /// takes the checked cast and a non-nullable one is refused.  The runtime
     /// `OpRangeDefault` the seams apply (`guard_declared_range`) is what bounds an
-    /// arithmetic OVERFLOW landing in such a slot (`(E-Uncomp-NN)`), never a substitute for
+    /// arithmetic OVERFLOW landing in such a slot (`@FR-E-Uncomp-NN`), never a substitute for
     /// this refusal — a default nothing reports is not the null `??` can recover from.
     pub(super) fn implicit_checked_narrow(
         &mut self,
@@ -88,11 +88,11 @@ impl Parser {
     /// question of the two TYPES alone, so pass 1 — which converts nothing — can ask it too.
     ///
     /// It asks the implicit-STORE test, not range containment: this is a store, and
-    /// `integer` → `i32` is the one narrowing containment cannot see (loft#931).  Asking
-    /// containment left `i32?` outside `(I-Narrow-Opt)` alone of every width — its local
+    /// `integer` → `i32` is the one narrowing containment cannot see (`@FR-I-Sub`).  Asking
+    /// containment left `i32?` outside `@FR-I-Narrow-Opt` alone of every width — its local
     /// kept `5000000000`, its field answered a `??` fallback where every other width
     /// answers null, and its return was refused with `?? <value>`, a cure a nullable slot
-    /// cannot take (loft#1812).
+    /// cannot take.
     pub(crate) fn takes_checked_narrow(is_type: &Type, should: &Type) -> bool {
         let Type::Optional(inner) = should else {
             return false;
@@ -150,7 +150,7 @@ impl Parser {
         // unranged store, call or literal into `integer limit(0, 7)` compiled, and the
         // runtime range guard then answered a legal in-range DEFAULT that nothing reports in
         // an ordinary run, where the same store into `u8` is refused with the cure named;
-        // and the checked cast `as integer limit(0, 7)?` was a no-op (loft#1593).
+        // and the checked cast `as integer limit(0, 7)?` was a no-op.
         if d.is_full_integer() {
             return false;
         }
@@ -169,7 +169,7 @@ impl Parser {
     /// [d.min,d.max]` holds for a pair whose storage drops from 8 bytes to 4, and the one
     /// alias whose NAME says "32 bits" was the one the width discipline never checked:
     /// an `i32` field took `5000000000` and stored `705032704` with no diagnostic, on
-    /// both backends (loft#931).
+    /// both backends (`@FR-I-Sub`: the plain integer's range is 64-bit).
     ///
     /// Comparing STORAGE WIDTH is what sees it, and it is a strictly wider test than
     /// containment rather than a different one — a range that does not fit cannot have a
@@ -193,12 +193,13 @@ impl Parser {
         // is its value's, and containment has already answered for it.  A contained
         // `limit` range wider than 65 536 codes has no 4-byte width bucket
         // (`range_to_width` answers 8), so asking width of it refused `x & 2147483647`
-        // into an `i32` — the mask the refusal itself offers as the cure (loft#1814).
+        // into an `i32` — the mask the refusal itself offers as the cure (`@FR-I-Sub`: a
+        // contained range is no narrowing).
         let full = s.is_full_integer();
         full && s.byte_width(false) > d_width
     }
 
-    /// @PLAN48 P2: render an integer type with its explicit narrow alias
+    /// Render an integer type with its explicit narrow alias
     /// (`i32`/`u8`/`u16`/`i8`/`i16`) so a narrowing diagnostic doesn't print
     /// the bare `integer` for both sides (they share bounds).
     pub(super) fn int_type_name(&self, t: &Type) -> String {
@@ -388,8 +389,8 @@ impl Parser {
     /// its USABLE range: where the range fills a fixed width, one code at its edge is its null.
     /// A CONSTANT outside that range can only be stored as null, which is never what the author
     /// wrote, so it is refused the way its non-null twin refuses a constant that does not fit
-    /// (@C80's compile-time valve) rather than becoming null in silence (loft#1796: `x: u8? =
-    /// 255`, `R { b: 255 }`, `[255]` all read null).
+    /// (@C80's compile-time valve) rather than becoming null in silence (`x: u8? = 255`,
+    /// `R { b: 255 }`, `[255]` all read null).
     pub(super) fn nullable_narrow_constant_refusal(
         &self,
         code: &Value,
@@ -620,7 +621,7 @@ impl Parser {
         false
     }
 
-    /// @FR-N-Store's bare-`null` half (@PLN25 DN1 + loft#1313's heap gate), the ONE body:
+    /// @FR-N-Store's bare-`null` half (@PLN25 DN1, and its heap half under `@FR-N-Opt`), the ONE body:
     /// `null` written into a slot whose type does not hold it.  A full-width scalar and every
     /// heap target WARN (the slot holds null; a heap target never escalates, loft#1232), a
     /// narrow width ERRORS.  Answers whether the store was REFUSED.  Asked from
@@ -664,7 +665,7 @@ impl Parser {
         // non-null bodies are now clean (nullable args — including DN3-typed division results —
         // route to the `τ?` overload), so no trusted-source `return null` remains to exempt.
         //
-        // The HEAP half of the same rule (loft#1313).  `(N-Opt)` is written for every `τ`, and
+        // The HEAP half of the same rule.  `@FR-N-Opt` is written for every `τ`, and
         // DN1 landed it for the scalars only — so a bare `null` into a non-null reference,
         // collection or struct-enum passed in silence at a field, a return, a vector element and
         // a call argument, the four positions where the scalar twin warns.  A heap LOCAL was
@@ -920,11 +921,17 @@ impl Parser {
             let def = self.data.def(*d);
             if matches!(def.def_type, crate::data::DefType::Function) && !def.name.starts_with("Op")
             {
+                // `@FR-Op-Name` — an operator is named by the form the program wrote (`x as
+                // Money`), never by its key (`#to_money`).
+                let name = def.original_name();
+                let shown = name
+                    .strip_prefix('#')
+                    .and_then(|form| self.operator_form_written(form, Some(*d)))
+                    .unwrap_or(name);
                 return Some(format!(
-                    "`{}` may answer null: decide what that means here — `!` when it cannot be \
-                     null at this call, a guard or `match` when it can, `?? <value>` for a \
+                    "`{shown}` may answer null: decide what that means here — `!` when it cannot \
+                     be null at this call, a guard or `match` when it can, `?? <value>` for a \
                      fallback{declare}",
-                    def.original_name()
                 ));
             }
         }
@@ -1141,7 +1148,7 @@ impl Parser {
         // writes it and the tagged `Enum(__nullable<S>)` the layout stores it as
         // (`@FR-L-Null-Tag`) — and `is_equal` alone read that pair as a precision loss between
         // a type and itself, so `v += [f()]` was refused for a tuple with a nullable member
-        // while its dense twin was accepted (loft#1139).  `same_nullable_struct` is the home
+        // while its dense twin was accepted.  `same_nullable_struct` is the home
         // for the pair; the unboxer below then reads the member through its tag.
         attrs.len() == dst_elems.len()
             && attrs.iter().zip(dst_elems).all(|(a, d)| {

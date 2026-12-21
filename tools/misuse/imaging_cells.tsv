@@ -1,0 +1,20 @@
+cell	function	rung	answer	report	why
+ctl_save_png	save_png	ok	true	-	the right call: three columns, two rows
+ctl_png	png	ok	3 2 ok.png 6 4 255	-	the right call: the file read back, the first pixel of its second row is the fourth
+save_png_width_height_swapped	save_png	5	true 2 3 3	-	width and height the wrong way round save a whole image with its rows cut after two pixels: the second row starts at the third pixel
+save_png_data_too_short	save_png	4	false false	-	three pixels for a 2 by 2 image: the result says so and no file is written; documented
+save_png_image_never_filled	save_png	4	false	-	an image of no size: the result says so
+save_png_negative_size	save_png	4	false false	-	a width and height of -2 with four pixels: the result says so and no file is written
+save_png_no_such_directory	save_png	4	false	-	the result says so; documented
+save_png_empty_path	save_png	4	false	-	the result says so
+png_no_such_file	png	4	null	-	null is no image; documented
+png_not_a_png	png	4	null	-	null is no image; documented
+png_a_directory	png	4	null	-	null is no image; documented
+png_cut_off_file	png	4	null	-	the first 40 bytes of a PNG file: null is no image
+ctl_png_max_pixels	png	ok	3 2	-	the right call: a budget of six pixels for an image of six
+png_max_pixels_zero	png	4	null	-	a budget of 0 pixels is no way to ask for no limit: null is no image, as for a file that is not there
+ctl_value	value	ok	66051 4278256131	-	the right calls: 0x010203, and 0xFF010203 with the alpha
+value_of_a_clear_pixel	value	5	66051	-	a fully transparent pixel answers the number its opaque twin does: alpha is not in it; documented
+ctl_opaque	opaque	ok	true false	-	the right calls: an opaque pixel, a fully transparent one
+opaque_cutoff_zero	opaque	5	true	-	a cutoff of 0 answers true for a fully transparent pixel, as an opaque one does
+opaque_cutoff_past_255	opaque	5	false	-	a cutoff of 256 answers false for a fully opaque pixel, as a transparent one does

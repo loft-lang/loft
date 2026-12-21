@@ -14,12 +14,15 @@ use crate::fxhash::FxHashSet as HashSet;
 /// over it.  So the OBSERVABLE / non-deterministic / concurrent categories (host I/O, I/O, prng,
 /// par-call) disqualify it; a `parent_write` does NOT (record construction + the cursor advance
 /// ARE parent writes — internal and unavoidable), and an un-annotated native builtin is pure
-/// (every observable builtin is annotated `#impure`).  Descends the call graph; a recursion cycle
+/// (every observable builtin is annotated `#impure`), which admits a loop marker's check
+/// (`__loop_check`, @C203: it fails only where the loop that ran made no progress) while
+/// `assert` stays out.  Descends the call graph; a recursion cycle
 /// is optimistically pure (it must consume through a base case — and PC3 already rejects
 /// left-recursive sub-rules).  An indirect `CallRef` is conservatively impure (its target is not
 /// statically known).
 #[must_use]
 pub fn sub_rule_is_pure(data: &Data, d_nr: u32) -> bool {
+    data.trace_row_read(d_nr, "code", "sub_rule_is_pure");
     let mut visited = HashSet::default();
     walk_sub_rule_pure(data, d_nr, &mut visited)
 }
@@ -45,7 +48,10 @@ fn walk_sub_rule_pure(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> boo
         ) => false,
         Purity::Impure(ImpureCategory::ParentWrite) => true,
         Purity::Unknown => {
-            if matches!(def.code, Value::Null) {
+            // @PLN249 B10 — a callee placed from its header answers as its body did.
+            if let Some(fact) = super::placed_fact(data, d_nr, super::FACT_SUB_RULE_PURE) {
+                fact.is_some()
+            } else if matches!(def.code, Value::Null) {
                 true
             } else {
                 !def.code.any_node(&mut |n| match n {

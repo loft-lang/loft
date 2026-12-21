@@ -8,7 +8,9 @@
 fn my_native_add(a: integer, b: integer) -> integer;
 #native
 
-// @EXPECT_FAIL: native function not loaded
+// The interpreter fails at the call; the C backend refuses to build the call.
+// @EXPECT_FAIL: native function `n_my_native_add` not loaded
+// @EXPECT_FAIL: native my_native_add (its library has only a Rust native part
 #test
 fn test_native_stub_panics() {
   result = my_native_add(1, 2);

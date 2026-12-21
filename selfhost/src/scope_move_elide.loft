@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/move_elide.rs` transcribed: `elide_borrows` (a borrow-verdict vector copy
+// @PLN91 — `elide_borrows` (a borrow-verdict vector copy
 // inlined as its source) and `move_elide` (a dead-after source built into its destination: the
 // record copy here, the construction copies in `scope_construct_elide`).  Both run by `check`
 // on the parser's bodies, every function in turn, before `value_struct_copy`, as Rust's do.
@@ -20,7 +20,9 @@ use scope_construct_elide;
 
 // ── elide_borrows ──
 
-// port: move_elide.rs fn elide_borrows, for one function.
+// For one function, each borrow-verdict vector copy
+// `v = copy(s.f)` becomes the view `v = s.f`, bound once where the copy was; `v`'s deps name the
+// source's base (`@FR-O-Borrow`), so the free pass leaves it alone.
 pub fn elide_borrows(b: ir::Bundle, o: scope_use_analysis::Ops, d_nr: integer) {
   d = b.data.definitions[d_nr]!;
   if d.def_type != 1 || len(d.code) == 0 {
@@ -62,7 +64,7 @@ pub fn elide_borrows(b: ir::Bundle, o: scope_use_analysis::Ops, d_nr: integer) {
   b.data.definitions[d_nr].code = [nc];
 }
 
-// port: variables/mod.rs fn depend — `v`'s deps become exactly `[on]` (`Type::depending`).
+// `v`'s deps become exactly `[on]` (`Type::depending`).
 pub fn depend(f: ir::Function, v: integer, on: integer) {
   if on < 0 || on == scope_fn::NONE {
     return;
@@ -70,7 +72,7 @@ pub fn depend(f: ir::Function, v: integer, on: integer) {
   f.variables[v].type_def = [with_deps(scope_fn::tp(f, v), [on])];
 }
 
-// port: data.rs fn with_deps (shallow; through `Optional`, `RefVar`, `Tuple`).
+// `t` with its deps replaced by `d`: shallow, through `Optional`, `RefVar` and `Tuple`.
 pub fn with_deps(t: ir::TypeT, d: vector<integer>) -> ir::TypeT {
   match t {
     TyText => ir::TyText { dep: d },
@@ -108,7 +110,7 @@ fn first_var(args: vector<ir::Node>) -> integer {
   match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 }
 }
 
-// port: move_elide.rs fn idiom_drop
+// Is `s` a copy-idiom statement for an elided binding, to be dropped?
 fn idiom_drop(s: ir::Node, x: ElideOps) -> boolean {
   match scope_fn::unspan(s) {
     NdSet { var: v } => scope_fn::has(x.evdb, v),
@@ -128,7 +130,7 @@ fn idiom_drop(s: ir::Node, x: ElideOps) -> boolean {
   }
 }
 
-// port: move_elide.rs fn elide_rewrite
+// `n` with each elided binding bound to its source's place and its copy idiom dropped.
 fn elide_rewrite(n: ir::Node, x: ElideOps) -> ir::Node {
   // The elided var's definition binds the source's place itself: one view, read in place.
   match n {
@@ -191,8 +193,9 @@ pub fn dest_of(d: Dest, s: integer) -> ir::Node? {
   null
 }
 
-// port: move_elide.rs fn move_elide, for one function — "" when laid out as Rust lays it out,
+// Move elision for one function: "" when laid out as the Rust pass lays it out,
 // else the refusal of a decision the image cannot take.
+#long "inherited"
 pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> text {
   if env_variable("LOFT_NO_MOVE_ELIDE") != null {
     return "";
@@ -268,7 +271,9 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
     moved_src: vector<integer> = [];
     moved_into: vector<integer> = [];
     code = scope_construct_elide::construct_move_rewrite(code, con_sources, co, mo, bad, escaping, skip, moved_src, moved_into);
-    // A retargeted source is erased: re-point what viewed it at the container.
+    // A retargeted source is erased: re-point what viewed it at the container, since a dep is
+    // the fact every store-lifetime decision reads (`@FR-O-Deps`); a stale one names a local that
+    // is not there, which @PLN120 A's store-span check reports.
     for i in 0..len(moved_src) {
       src = moved_src[i];
       cvar = moved_into[i];
@@ -300,7 +305,8 @@ pub fn move_elide(b: ir::Bundle, uo: scope_use_analysis::Ops, d_nr: integer) -> 
   why
 }
 
-// port: move_elide.rs fn collect_move_dest
+// Pass 1: map each move source to the `OpCopyRecord` destination it copies into; a source seen with
+// a second destination is marked ambiguous and skipped.
 fn collect_move_dest(n: ir::Node, mo: MoveOps, f: ir::Function, sources: vector<integer>, bad: vector<integer>, order_v: vector<integer>, order_i: vector<integer>, dest: Dest, ambiguous: vector<integer>) {
   match scope_fn::unspan(n) {
     NdCall { def_nr: d, args } => if d == mo.op_copy_record && len(args) >= 2 {
@@ -345,7 +351,7 @@ fn order_of(order_v: vector<integer>, order_i: vector<integer>, v: integer) -> i
   -1
 }
 
-// port: move_elide.rs fn vars_of — the variables `n` reads, in order, each once.
+// The variables `n` reads, in order, each once.
 fn vars_of(n: ir::Node, out: vector<integer>) {
   match scope_fn::unspan(n) {
     NdVar { n: x } => if !scope_fn::has(out, x) { out += [x]; },
@@ -356,7 +362,6 @@ fn vars_of(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: move_elide.rs fn mentions_var
 pub fn mentions_var(n: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(n) {
     NdVar { n: x } => if x == v { return true; },
@@ -370,7 +375,7 @@ pub fn mentions_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: move_elide.rs fn touches_var — reads `v` or assigns it.
+// Reads `v` or assigns it.
 fn touches_var(n: ir::Node, v: integer) -> boolean {
   match scope_fn::unspan(n) {
     NdSet { var: x } => if x == v { return true; },
@@ -387,8 +392,10 @@ fn touches_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: move_elide.rs fn collect_move_disturbed — the sources whose retarget would move the
-// destination's write across a statement that touches it.
+// The sources whose retarget would move the
+// destination's write across a statement that touches it: the place is the one the assignment
+// names when it runs, not the one at the source's build (`@FR-E-Left`), so every variable the
+// destination reads (its container, each index) is asked.
 pub fn collect_move_disturbed(n: ir::Node, mo: MoveOps, copy_op: integer, src_arg: integer, dest: Dest, out: vector<integer>) {
   match scope_fn::unspan(n) {
     NdBlock { block } => disturbed_scan(block[0]!.operators, mo, copy_op, src_arg, dest, out),
@@ -455,7 +462,7 @@ fn disturbed_scan(ops: vector<ir::Node>, mo: MoveOps, copy_op: integer, src_arg:
   }
 }
 
-// port: move_elide.rs fn collect_element_vars — the `_elm_N = OpNewRecord(…)` slots.
+// The `_elm_N = OpNewRecord(…)` slots.
 fn collect_element_vars(n: ir::Node, mo: MoveOps, out: vector<integer>) {
   match scope_fn::unspan(n) {
     NdSet { var: v, inner } => if ir_pass_tree::is_call(inner, mo.op_new_record) && !scope_fn::has(out, v) { out += [v]; },
@@ -466,7 +473,7 @@ fn collect_element_vars(n: ir::Node, mo: MoveOps, out: vector<integer>) {
   }
 }
 
-// port: move_elide.rs fn collect_multi_database — vars `OpDatabase`d more than once (a spanned
+// Vars `OpDatabase`d more than once (a spanned
 // mint is met twice, as Rust's walk meets it).
 fn collect_multi_database(n: ir::Node, mo: MoveOps, seen: vector<integer>, multi: vector<integer>) {
   match scope_fn::unspan(n) {
@@ -489,7 +496,7 @@ fn collect_multi_database(n: ir::Node, mo: MoveOps, seen: vector<integer>, multi
   }
 }
 
-// port: move_elide.rs fn collect_def_order — the first-definition encounter order per var
+// The first-definition encounter order per var
 // (every node visited counts, a spanned one twice, as Rust's walk counts it).
 fn collect_def_order(n: ir::Node, mo: MoveOps, idx: vector<integer>, order_v: vector<integer>, order_i: vector<integer>) {
   v = match scope_fn::unspan(n) {
@@ -507,7 +514,7 @@ fn collect_def_order(n: ir::Node, mo: MoveOps, idx: vector<integer>, order_v: ve
   }
 }
 
-// port: move_elide.rs fn base_var_of — peel `OpGetField` / `OpGetVector` to the leading var.
+// Peel `OpGetField` / `OpGetVector` to the leading var.
 pub fn base_var_of(e: ir::Node, mo: MoveOps) -> integer {
   match scope_fn::unspan(e) {
     NdVar { n: v } => v,
@@ -516,7 +523,8 @@ pub fn base_var_of(e: ir::Node, mo: MoveOps) -> integer {
   }
 }
 
-// port: move_elide.rs fn copy_types (`@FR-R-InPlaceLiteral`, loft#2832)
+// Collects each ready move source whose `OpCopyRecord` type operand carries no flag bit, with
+// its record type, into `reset_src` and `reset_kt` (`@FR-R-InPlaceLiteral`, loft#2832).
 fn copy_types(n: ir::Node, ready: vector<integer>, mo: MoveOps, reset_src: vector<integer>, reset_kt: vector<integer>) {
   match scope_fn::unspan(n) {
     NdCall { def_nr: d, args } => if d == mo.op_copy_record && len(args) >= 3 {
@@ -547,7 +555,8 @@ fn reset_kt_of(reset_src: vector<integer>, reset_kt: vector<integer>, s: integer
   -1
 }
 
-// port: move_elide.rs fn drop_or_reset
+// The statements of one block with each dropped op of a ready move source gone, and a source's mint
+// replaced by its destination's reset where it has one.
 fn drop_or_reset(b: ir::Bundle, ops: vector<ir::Node>, ready: vector<integer>, dest: Dest, reset_src: vector<integer>, reset_kt: vector<integer>, mo: MoveOps) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for op in ops {
@@ -570,7 +579,8 @@ fn drop_or_reset(b: ir::Bundle, ops: vector<ir::Node>, ready: vector<integer>, d
   out
 }
 
-// port: move_elide.rs fn move_rewrite
+// Pass 2: drop a ready source's mint, copy and free, and retarget every remaining write into the
+// source onto its destination.
 fn move_rewrite(b: ir::Bundle, n: ir::Node, ready: vector<integer>, dest: Dest, reset_src: vector<integer>, reset_kt: vector<integer>, mo: MoveOps) -> ir::Node {
   u = scope_fn::unspan(n);
   match u {
@@ -613,7 +623,7 @@ pub fn respan(n: ir::Node, with: ir::Node) -> ir::Node {
   }
 }
 
-// port: move_elide.rs fn move_drop
+// Is `s` the mint, the copy or the free of a ready move source?
 fn move_drop(s: ir::Node, ready: vector<integer>, mo: MoveOps) -> boolean {
   match scope_fn::unspan(s) {
     NdCall { def_nr: d, args } => (d == mo.op_database || d == mo.op_copy_record || d == mo.op_free) && first_var(args) >= 0 && scope_fn::has(ready, first_var(args)),

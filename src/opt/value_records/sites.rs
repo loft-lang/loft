@@ -378,7 +378,7 @@ pub(crate) fn namings_avoid_place(
                 matches!(args.first().map(Value::unspan), Some(Value::Var(w)) if *w == cx.root);
             // A user call: every argument that names the root is licensed when the callee's
             // own summary does not reach the watched place.
-            if name.starts_with("n_") && !matches!(def.code(), Value::Null) {
+            if name.starts_with("n_") && !cx.data.is_native_callee(*d) {
                 let places = cx.disturbed.and_then(|m| m.get(d));
                 for (i, a) in args.iter().enumerate() {
                     if matches!(a.unspan(), Value::Var(w) if *w == cx.root) {
@@ -394,8 +394,8 @@ pub(crate) fn namings_avoid_place(
                         // The summary records what MOVES; a callee that writes a value
                         // into the viewed vector's elements moves nothing and is still seen
                         // through a view where the copy it stands for would not see it —
-                        // `s.ops[0].pts[1].py = 70` read back through the result (loft#2077,
-                        // `@FR-O-ViewField`, `@FR-B-Copy`).  So a callee that writes through
+                        // `s.ops[0].pts[1].py = 70` read back through the result
+                        // (`@FR-O-ViewField`, `@FR-B-Copy`).  So a callee that writes through
                         // the argument at all declines the site.
                         if reaches
                             || cx.disturbed.is_none()
@@ -673,7 +673,7 @@ pub struct ValueLeaves {
     pub widen: HashMap<usize, u16>,
 }
 
-/// @PLN164 C5 — the SITE condition of a view leaf, per `(O-ViewField)`: the functions
+/// @PLN164 C5 — the SITE condition of a view leaf, per `@FR-O-ViewField`: the functions
 /// `caller` declines because the place their leaf views cannot be shown to survive to the
 /// last read of it.
 ///

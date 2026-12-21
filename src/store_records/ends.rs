@@ -7,9 +7,9 @@
 //! the function's exit leaves live.
 
 use super::{
-    ABSENT, BTreeSet, ENDED, FREED_NAME, HANDED, LIVE, MEMBER_BASE, Pt, Pts, Run, SKey, State, Val,
-    Value, cover_on, field_record_holds, forget_holder, guarded_rest_reports, info_of, maybe_stale,
-    normal_alts, slot_holders_off, slot_sole_holder, stale_on_end, uncover_all,
+    ABSENT, BTreeSet, ENDED, FREED_NAME, Finding, HANDED, LIVE, MEMBER_BASE, Pt, Pts, Run, SKey,
+    State, Val, Value, cover_on, field_record_holds, forget_holder, guarded_rest_reports, info_of,
+    maybe_stale, normal_alts, slot_holders_off, slot_sole_holder, stale_on_end, uncover_all,
 };
 
 impl Run<'_> {
@@ -233,12 +233,20 @@ impl Run<'_> {
         // nothing at run time tells the paths apart, so on the one where it names the caller's
         // store, that store is released under the caller (the source-free's twin).  A guarded
         // end (`only`) asked its witness already.  `LOFT_RECORDS_NO_MAYBE_PARAM_END=1` leaves it
-        // unreported.
+        // unreported.  The record a parameter's slot names (`Pt::Slot`, a stored reference read
+        // off a holder the caller brought in) is the caller's in the same way: beside a store of
+        // this frame's own it is a join's answer adopted against the wrong witness, and the free
+        // releases the linked record under its home (`@FR-H-RefHome`, loft#2916).
+        // `LOFT_RECORDS_NO_MAYBE_SLOT_END=1` leaves that one unreported.
+        let maybe_slot =
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_MAYBE_SLOT_END").is_some());
         if report
             && only.is_none()
             && how == "OpFreeRef"
             && params.len() > 1
-            && params.iter().any(|p| matches!(p, Pt::Param(_)))
+            && params
+                .iter()
+                .any(|p| matches!(p, Pt::Param(_)) || (maybe_slot && matches!(p, Pt::Slot(..))))
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_MAYBE_PARAM_END").is_some())
         {
             let name = self.var_name(v);
@@ -329,7 +337,9 @@ impl Run<'_> {
     /// What a guarded free's witness names, and whether it is a capture slot of a record
     /// built inside another store (a fn field): under such a slot a shared store is never
     /// left live — where the slot names it the record took it over, everywhere else the
-    /// free ends it.  A slot of any closure record answers as the witness.
+    /// free ends it.  A slot of any closure record answers as the witness, and so does a
+    /// fn-ref's closure record.  `LOFT_RECORDS_NO_CLOSURE_WITNESS=1` reads the latter as naming
+    /// nothing, the free then plain.
     pub(super) fn guard_witness(
         &self,
         st: &State,
@@ -338,6 +348,19 @@ impl Run<'_> {
     ) -> (Pts, bool) {
         match (w, arg.map(Value::unspan)) {
             (Some(w), _) => (Self::pts(st, w), false),
+            // A fn-ref's closure record (`OpFnRefClosure(c)`, a join capture's witness,
+            // loft#2925): the stores the record may be, as `OpDistinctStore` reads it.
+            (None, Some(Value::Call(g, gargs)))
+                if *g == self.ops.fnref_closure
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_CLOSURE_WITNESS").is_some()
+                    ) =>
+            {
+                let pts = Self::first_var(gargs, 0)
+                    .and_then(|c| self.record_of(st, c))
+                    .unwrap_or_default();
+                (pts, false)
+            }
             (None, Some(Value::Call(g, gargs))) if *g == self.ops.get_dbref => {
                 let r = Self::first_var(gargs, 0);
                 let field = r.is_some_and(|r| st.field_captures.contains_key(&r));
@@ -494,6 +517,71 @@ impl Run<'_> {
         }
     }
 
+    /// The slots the cascade of closure record type `d` frees: the offsets its live
+    /// `_OpDropAll` releases (`OpFreeRef(OpGetDbRef(self, off))`), none for a retired cascade.
+    pub(super) fn type_cascade_frees(&self, d: u32) -> BTreeSet<i32> {
+        let name = self.data.def(d).label();
+        let drop = self
+            .data
+            .def_nr(&format!("t_{}{name}_OpDropAll", name.len()));
+        let mut offs = BTreeSet::new();
+        if drop != u32::MAX {
+            let (free, get) = (
+                self.data.def_nr("OpFreeRef"),
+                self.data.def_nr("OpGetDbRef"),
+            );
+            // A captured generator handle is released by the iterator's own cascade on the
+            // field (`t_8iterator_OpDropAll(OpGetField(self, off, _))`, `@FR-G-Hold`): the
+            // same slot free, spelled through the handle's field rather than a stored reference.
+            let (iter_drop, get_field) = (
+                self.data.def_nr("t_8iterator_OpDropAll"),
+                self.data.def_nr("OpGetField"),
+            );
+            self.data.def(drop).code.walk(&mut |n| {
+                if let Value::Call(op, a) = n.unspan()
+                    && (*op == free || (*op == iter_drop && iter_drop != u32::MAX))
+                    && let [inner] = a.as_slice()
+                    && let Value::Call(g, b) = inner.unspan()
+                    && ((*op == free && *g == get) || (*op == iter_drop && *g == get_field))
+                    && let [_, off, ..] = b.as_slice()
+                    && let Value::Int(o) = off.unspan()
+                {
+                    offs.insert(*o);
+                }
+            });
+        }
+        offs
+    }
+
+    /// `@FR-L-CapOwn` (loft#2889) — is `OpSetDbRef(place, off, _)` a write into a slot the
+    /// cascade of the fn field's record frees, the record read in place
+    /// (`OpRefFromChildRec(OpGetField(h, pos, tp))`)?  That record takes the store over: it
+    /// leaves or is dropped with the host, and its cascade releases the slot once.
+    pub(super) fn owning_field_record_slot(&self, place: Option<&Value>, off: Option<i32>) -> bool {
+        let (Some(place), Some(off)) = (place, off) else {
+            return false;
+        };
+        let Value::Call(rf, ra) = place.unspan() else {
+            return false;
+        };
+        let Some(Value::Call(gf, ga)) = ra.first().map(Value::unspan) else {
+            return false;
+        };
+        let Some(Value::Int(tp)) = ga.get(2).map(Value::unspan) else {
+            return false;
+        };
+        if self.data.def(*rf).name() != "OpRefFromChildRec"
+            || self.data.def(*gf).name() != "OpGetField"
+        {
+            return false;
+        }
+        (0..self.data.definitions()).any(|d| {
+            i32::from(self.data.def(d).known_type()) == *tp
+                && self.data.def(d).label().starts_with("__closure_")
+                && self.type_cascade_frees(d).contains(&off)
+        })
+    }
+
     /// The capture slots the closure record minted at `k`'s site releases when a fn-ref's drop
     /// runs its cascade: the offsets its type's live `_OpDropAll` frees
     /// (`OpFreeRef(OpGetDbRef(self, off))`).  `None` where the site minted no closure variable
@@ -515,28 +603,7 @@ impl Run<'_> {
             if !name.starts_with("__closure_") {
                 continue;
             }
-            let drop = self
-                .data
-                .def_nr(&format!("t_{}{name}_OpDropAll", name.len()));
-            let mut offs = BTreeSet::new();
-            if drop != u32::MAX {
-                let (free, get) = (
-                    self.data.def_nr("OpFreeRef"),
-                    self.data.def_nr("OpGetDbRef"),
-                );
-                self.data.def(drop).code.walk(&mut |n| {
-                    if let Value::Call(op, a) = n.unspan()
-                        && *op == free
-                        && let [inner] = a.as_slice()
-                        && let Value::Call(g, b) = inner.unspan()
-                        && *g == get
-                        && let [_, off] = b.as_slice()
-                        && let Value::Int(o) = off.unspan()
-                    {
-                        offs.insert(*o);
-                    }
-                });
-            }
+            let offs = self.type_cascade_frees(*d);
             match &out {
                 Some(o) if *o != offs => return None,
                 _ => out = Some(offs),
@@ -655,14 +722,16 @@ impl Run<'_> {
             });
             if relayed {
                 let name = self.var_name(w);
-                self.find(
-                    "wrong-end",
-                    r.site,
-                    format!(
-                        "the record `{name}` releases by its cascade a capture its frame relayed \
-                         from its own closure: that store is the caller's"
-                    ),
+                let detail = format!(
+                    "the record `{name}` releases by its cascade a capture its frame relayed \
+                     from its own closure: that store is the caller's"
                 );
+                self.relay_end_found.insert(super::Finding {
+                    kind: "wrong-end",
+                    site: r.site,
+                    detail: detail.clone(),
+                });
+                self.find("wrong-end", r.site, detail);
             }
         }
     }
@@ -695,8 +764,7 @@ impl Run<'_> {
                 let offs = self.cascade_frees(r);
                 // `@FR-L-CapOwn` — a store is released ONCE.  The cascade frees each slot it
                 // names, so a store two of those slots hold — a capture that is a view of
-                // another capture's store, taken as an owner (loft#2523) — is freed once per
-                // slot.  Counted only where a slot names that one store: a slot that MAY hold
+                // another capture's store, taken as an owner — is freed once per slot.  Counted only where a slot names that one store: a slot that MAY hold
                 // several (a join) says nothing definite.
                 let mut sole: Vec<(SKey, Vec<i32>)> = Vec::new();
                 for (o, v) in m {
@@ -887,6 +955,42 @@ impl Run<'_> {
     pub(super) fn answer_with(&mut self, s: &State, pts: &Pts) {
         self.answer.summary = self.answer.summary.join(self.summary_of(pts));
         self.answer.holds |= Self::holds_own(s, pts);
+        self.capture_answer(pts);
+    }
+
+    /// `@FR-H-Free`, @PLN239 P4 S7 — a lambda whose answer is a keyed collection answers a
+    /// store of its own or one of its arguments', never one its closure record holds: a call
+    /// through the value frees what it answers unless that is an argument's
+    /// (`use_analysis::value_call_witnesses`), and the closure's capture would then be freed
+    /// once there and again with the closure.  `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` stays silent.
+    fn capture_answer(&mut self, pts: &Pts) {
+        let def = self.data.def(self.d_nr);
+        if !crate::parser::vectors::is_keyed(def.returned.base())
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CAPTURE_ANSWER").is_some())
+        {
+            return;
+        }
+        let Some(c) = self
+            .params
+            .iter()
+            .copied()
+            .find(|&v| def.variables.label(v) == "__closure")
+        else {
+            return;
+        };
+        if pts
+            .iter()
+            .any(|p| matches!(p, Pt::Param(i) | Pt::Slot(i, _) if *i == c))
+        {
+            let site = self.note_site();
+            self.find(
+                "wrong-end",
+                site,
+                "the lambda answers a keyed collection its closure captured: a call through the \
+                 value frees it, and the closure frees it again"
+                    .to_string(),
+            );
+        }
     }
 
     /// The stores a call's answer `x` names holds for its callee (`held_by_answer`).
@@ -1121,22 +1225,50 @@ impl Run<'_> {
     /// A holder that outlives the frame — a parameter, the return buffer among them, or the
     /// variable handed back — keeps the references written into it: one naming a record whose
     /// store this frame ended on every path is read after its end by the caller
-    /// (`@FR-H-RefHome`, loft#2612).
+    /// (`@FR-H-RefHome`).
     fn leaving_points(&mut self, s: &State, answer: Option<u16>) {
+        // The callee half: the references of a parameter copied into another parameter, which
+        // the caller reads as a copy between the two arguments (`Run::carries`).
+        for (to, &p) in self.params.iter().enumerate() {
+            for &q in s.carried.get(&p).into_iter().flatten() {
+                if q != p
+                    && let Some(from) = self.params.iter().position(|&x| x == q)
+                    && let (Ok(from), Ok(to)) = (u16::try_from(from), u16::try_from(to))
+                {
+                    self.carries_out.insert((from, to));
+                }
+            }
+        }
+        // …and a parameter's own record a reference in another parameter names: the caller
+        // reads it as a link between the two arguments (`Carries::links`).
+        if super::helper_links() {
+            for (to, &h) in self.params.iter().enumerate() {
+                for &q in s.linked.get(&h).into_iter().flatten() {
+                    if q != h
+                        && let Some(from) = self.params.iter().position(|&x| x == q)
+                        && let (Ok(from), Ok(to)) = (u16::try_from(from), u16::try_from(to))
+                    {
+                        self.links_out.insert((from, to));
+                    }
+                }
+            }
+        }
         let holders: Vec<u16> = self.params.iter().copied().chain(answer).collect();
         for h in holders {
             for k in Self::stores_of(&s.points.get(&h).cloned().unwrap_or_default()) {
                 let info = info_of(s, k);
                 if info.has(ENDED) && !info.has(LIVE) && !info.has(HANDED) {
                     let name = self.var_name(h);
-                    self.find(
-                        "use-after-end",
-                        k.site,
-                        format!(
-                            "`{name}` leaves the function with a reference to a record whose \
-                             store this frame released: the caller reads it after its end"
-                        ),
+                    let detail = format!(
+                        "`{name}` leaves the function with a reference to a record whose \
+                         store this frame released: the caller reads it after its end"
                     );
+                    self.points_found.insert(Finding {
+                        kind: "use-after-end",
+                        site: k.site,
+                        detail: detail.clone(),
+                    });
+                    self.find("use-after-end", k.site, detail);
                 }
             }
         }

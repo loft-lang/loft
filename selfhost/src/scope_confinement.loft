@@ -2,15 +2,16 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/scopes/confinement.rs` transcribed (scope-pass-port.md step 4): the block a
+// @PLN91 — scope-pass-port.md step 4: the block a
 // vector store is provably confined to, so a rescan registers — and frees — it at that block's
 // exit, and the null-init relocation that follows it.  The reporting halves (`rest_store_oracle`,
-// `store_lifetime_guard`) are diagnostics `check` runs only under a switch, not carried.
+// `store_lifetime_guard`) are diagnostics `check` runs only under a switch, not carried.  Part of
+// the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
 
-// port: confinement.rs fn is_var_null_init — `Set(vdb, Null)`.
+// `Set(vdb, Null)`.
 pub fn is_var_null_init(op: ir::Node, vdb: integer) -> boolean {
   match scope_fn::unspan(op) {
     NdSet { var, inner } => var == vdb && scope_fn::unspan(inner) is NdNull,
@@ -24,7 +25,7 @@ struct Prepended {
   done: boolean
 }
 
-// port: confinement.rs fn prepend_to_scope — `ni` put at the head of the block whose scope is
+// `ni` put at the head of the block whose scope is
 // `target`, descending only the control-flow spine.
 fn prepend_to_scope(node: ir::Node, target: integer, ni: ir::Node) -> Prepended {
   match node {
@@ -113,7 +114,7 @@ fn with_ops(node: ir::Node, ops: vector<ir::Node>) -> ir::Node {
   }
 }
 
-// port: confinement.rs fn relocate_null_init — `vdb`'s null-init moved from the body into its
+// `vdb`'s null-init moved from the body into its
 // confined block; put back at body position 0 where no spine reaches that block.
 pub fn relocate_null_init(code: ir::Node, vdb: integer, block_scope: integer) -> ir::Node {
   ops: vector<ir::Node> = [];
@@ -148,7 +149,7 @@ struct Lca {
   path: vector<integer>
 }
 
-// port: confinement.rs fn guard_note — the running longest common prefix of the paths.
+// The running longest common prefix of the paths.
 fn guard_note(stack: vector<integer>, lca: Lca) {
   if !lca.has {
     lca.has = true;
@@ -156,13 +157,13 @@ fn guard_note(stack: vector<integer>, lca: Lca) {
     return;
   }
   k = 0;
+  #decreases len(lca.path) - k
   while k < len(lca.path) && k < len(stack) && lca.path[k] == stack[k] {
     k += 1;
   }
   lca.path = lca.path[0..k];
 }
 
-// port: confinement.rs fn guard_refs
 fn guard_refs(node: ir::Node, target: integer, free_ref: integer, stack: vector<integer>, lca: Lca) {
   match node {
     NdVar { n } => if n == target { guard_note(stack, lca); },
@@ -253,7 +254,7 @@ fn refs_lca(code: ir::Node, target: integer, free_ref: integer) -> Lca {
   lca
 }
 
-// port: confinement.rs fn escapes_value — `v` hands `target` out as-is.
+// `v` hands `target` out as-is.
 fn escapes_value(v: ir::Node, target: integer) -> boolean {
   match scope_fn::unspan(v) {
     NdVar { n } => n == target,
@@ -277,7 +278,7 @@ fn escapes_value(v: ir::Node, target: integer) -> boolean {
   }
 }
 
-// port: confinement.rs fn guard_escapes — returned, yielded, or a block's value.
+// Returned, yielded, or a block's value.
 pub fn guard_escapes(node: ir::Node, target: integer) -> boolean {
   hit = match node {
     NdReturn { inner } => escapes_value(inner, target),
@@ -308,26 +309,24 @@ struct Dom {
   ok: boolean
 }
 
-// port: confinement.rs fn confine_reassign_safe — every read of `local` is dominated by a
+// Every read of `local` is dominated by a
 // non-null assignment earlier in the same straight-line block.
 pub fn confine_reassign_safe(code: ir::Node, local: integer) -> boolean {
   d = Dom { ok: true };
-  dominance_walk(code, local, false, d, false);
+  _ = dominance_walk(code, local, false, d, false);
   d.ok
 }
 
-// port: confinement.rs fn store_dead_after_block
 fn store_dead_after_block(code: ir::Node, local: integer) -> boolean {
   d = Dom { ok: true };
-  dominance_walk(code, local, true, d, true);
+  _ = dominance_walk(code, local, true, d, true);
   d.ok
 }
 
-// port: confinement.rs fn dominance_walk
 fn dominance_walk(node: ir::Node, local: integer, dom: boolean, ok: Dom, inv: boolean) -> boolean {
   match node {
     NdSet { var, inner } => {
-      dominance_walk(inner, local, dom, ok, inv);
+      _ = dominance_walk(inner, local, dom, ok, inv);
       if var == local {
         return !(scope_fn::unspan(inner) is NdNull);
       }
@@ -371,8 +370,8 @@ fn dominance_walk(node: ir::Node, local: integer, dom: boolean, ok: Dom, inv: bo
     },
     NdIf { cond, t, f } => {
       dc = dominance_walk(cond, local, dom, ok, inv);
-      dominance_walk(t, local, dc, ok, inv);
-      dominance_walk(f, local, dc, ok, inv);
+      _ = dominance_walk(t, local, dc, ok, inv);
+      _ = dominance_walk(f, local, dc, ok, inv);
       if inv && (assigns_local(t, local) || assigns_local(f, local)) { false } else { dc }
     },
     NdIter { var, create, next, init } => {
@@ -381,7 +380,7 @@ fn dominance_walk(node: ir::Node, local: integer, dom: boolean, ok: Dom, inv: bo
       }
       d = dominance_walk(create, local, dom, ok, inv);
       d = dominance_walk(next, local, d, ok, inv);
-      dominance_walk(init, local, d, ok, inv);
+      _ = dominance_walk(init, local, d, ok, inv);
       if inv && assigns_local(node, local) { false } else { d }
     },
     NdCall { args } => dom_seq(args, local, dom, ok, inv),
@@ -389,22 +388,22 @@ fn dominance_walk(node: ir::Node, local: integer, dom: boolean, ok: Dom, inv: bo
     NdTuple { items } => dom_seq(items, local, dom, ok, inv),
     NdParallel { arms } => dom_seq(arms, local, dom, ok, inv),
     NdReturn { inner } => {
-      dominance_walk(inner, local, dom, ok, inv);
+      _ = dominance_walk(inner, local, dom, ok, inv);
       dom
     },
     NdDrop { inner } => {
-      dominance_walk(inner, local, dom, ok, inv);
+      _ = dominance_walk(inner, local, dom, ok, inv);
       dom
     },
     NdYield { inner } => {
-      dominance_walk(inner, local, dom, ok, inv);
+      _ = dominance_walk(inner, local, dom, ok, inv);
       dom
     },
     NdTuplePut { var, inner } => {
       if var == local && !dom {
         ok.ok = false;
       }
-      dominance_walk(inner, local, dom, ok, inv);
+      _ = dominance_walk(inner, local, dom, ok, inv);
       dom
     },
     NdSpan { inner } => dominance_walk(inner, local, dom, ok, inv),
@@ -420,7 +419,7 @@ fn dom_seq(xs: vector<ir::Node>, local: integer, dom: boolean, ok: Dom, inv: boo
   d
 }
 
-// port: confinement.rs fn assigns_local — a non-null `Set(local, …)` anywhere in `node`.
+// A non-null `Set(local, …)` anywhere in `node`.
 fn assigns_local(node: ir::Node, local: integer) -> boolean {
   match node {
     NdSet { var, inner } => if var == local && !(scope_fn::unspan(inner) is NdNull) { return true; },
@@ -434,7 +433,7 @@ fn assigns_local(node: ir::Node, local: integer) -> boolean {
   false
 }
 
-// port: confinement.rs fn recover_backer — the local an orphaned store flows into through its
+// The local an orphaned store flows into through its
 // repoint `Set(L, OpGetField(Var(vdb), …))`, -1 for none.
 fn recover_backer(code: ir::Node, vdb: integer, get_field: integer) -> integer {
   match code {
@@ -467,8 +466,9 @@ pub struct Confined {
   pub block: integer
 }
 
-// port: confinement.rs fn store_confinement — per `__vdb` store, the non-loop block it is
-// provably confined to, in variable order.
+// Per `__vdb` store, the non-loop block it is
+// provably confined to, in variable order.  The order is load-bearing: the caller relocates
+// each store's null-init, and the order of those moves the stack slots under them (loft#750).
 pub fn store_confinement(code: ir::Node, f: ir::Function, free_ref: integer, get_field: integer) -> vector<Confined> {
   out: vector<Confined> = [];
   count = scope_fn::count(f);

@@ -1,0 +1,27 @@
+// @FR-L-Null, @FR-H-RefHome — a `reference<T>?` field is a stored reference whose null is the
+// reference sentinel, not a tagged `__nullable<T>` slot: a struct pattern and a variant pattern
+// bind it as the record's view, nullable, and read its fields through `??`.
+// @falsified-at: none — plan 246 round 4 item 5: the port refused both bindings ("a struct
+// pattern binding of this type: TyOptional", "a variant field binding of this type:
+// TyOptional"), the second hiding the loft#2612 cell behind it.
+// Hand-computed: d is "d" 7; an absent reference reads "none" and -1.
+struct Doc { name: text, n: integer }
+struct H { label: text, doc: reference<Doc>? }
+enum Maybe { Off { at: integer }, On { label: text, doc: reference<Doc>? } }
+
+fn show(h: H) -> text {
+  match h { H { label, doc } => "{label} {doc.name ?? \"none\"} {doc.n ?? -1}" }
+}
+
+fn show_maybe(m: Maybe) -> text {
+  match m { On { label, doc } => "{label} {doc.name ?? \"none\"} {doc.n ?? -1}", Off { at } => "off {at}" }
+}
+
+fn main() {
+  d = Doc { name: "d", n: 7 };
+  assert_eq(show(H { label: "a", doc: d }), "a d 7", "a struct pattern, present");
+  assert_eq(show(H { label: "b" }), "b none -1", "a struct pattern, absent");
+  assert_eq(show_maybe(On { label: "c", doc: d }), "c d 7", "a variant pattern, present");
+  assert_eq(show_maybe(On { label: "e", doc: null }), "e none -1", "a variant pattern, absent");
+  assert_eq(show_maybe(Off { at: 3 }), "off 3", "the other variant");
+}

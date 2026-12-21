@@ -98,7 +98,7 @@ impl Parser {
         let (a, p) = (arg.peel_link(), param.peel_link());
         // A `null` literal fits a `τ?` slot as it is, and a dense one only by storing a null
         // where none is declared — `(N-Store)`'s step, LOSSY.  So a declared `τ?` member is
-        // the selection, and two of them tie (loft#2081, `@FR-Disp-Applicable`).
+        // the selection, and two of them tie (`@FR-Disp-Applicable`).
         if matches!(a.base(), Type::Null) {
             if param_is_ref {
                 return None;
@@ -130,7 +130,7 @@ impl Parser {
             // is asked of `is_narrowing_int_store`, the one home every implicit integer store
             // asks (`@FR-I-Sub`), never of the raw bounds: a plain `integer` REPORTS the 32-bit
             // bounds while it holds the 64-bit range, so a bound comparison read a `u32` as no
-            // widening into `integer` and an `integer` as a widening into `i32` (loft#2113).
+            // widening into `integer` and an `integer` as a widening into `i32`.
             // A store that narrows is no candidate (`@FR-Disp-Applicable`: the lone twin
             // refuses it), and is answered here rather than by `can_convert`, whose integer
             // equality ignores the width and would rank `integer` into `i32` CONVERTED.
@@ -836,7 +836,7 @@ impl Parser {
     /// `@FR-Disp-Hint` — the typed spelling that cures a refusal where an integer LITERAL
     /// argument is what no definition takes: the literal has no width of its own, so each
     /// narrower integer a definition declares at that position is a way to say which
-    /// (`5 as u8`).  Empty when no literal argument meets one (loft#2089).
+    /// (`5 as u8`).  Empty when no literal argument meets one.
     fn literal_width_cure(&self, name: &str, given: &[Type], args: &[Value]) -> String {
         let bare = self.data.def_nr(name);
         if bare == u32::MAX {
@@ -1320,7 +1320,7 @@ impl Parser {
         // Forwarded under the DISPATCHER's own names, not the leaf's: a leaf's buffer may carry
         // a name the dispatcher's own text-return promotion also mints — a generic instance's
         // `___tret_1` — and the two then were one variable, every leaf's result assigned into
-        // the buffer it had just filled (a SIGSEGV on the interpreter, E0308 on `--native`;
+        // the buffer it had just filled (a SIGSEGV on the interpreter;
         // @PLN165 B7).  The buffers go to the leaves by position, so the name is the
         // dispatcher's to choose.
         let hidden_names: Vec<String> = (0..hidden.len()).map(|k| format!("__fwd_{k}")).collect();

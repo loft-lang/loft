@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 — a box whose fields have computed defaults, and the one function that loads a box
+// from a store image.
+pub struct Box {
+  pub n: integer,
+  pub ks: vector<integer> = [],
+  pub name: text = "box{$.n}"
+}
+
+pub fn mk(n: integer) -> Box { Box { n: n } }
+
+pub fn load_into(b: Box, path: text) -> boolean { store_load(b, path) }

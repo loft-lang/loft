@@ -20,7 +20,7 @@
 //! compiled with `LOFT_SPLIT_OWN`, every other with `LOFT_SPLIT_USE`.  A file-scope variable a
 //! body moved out (a work-text slot) keeps its `static`: it belongs to its function's unit.
 
-use super::{SPLIT_FN, SPLIT_FN_END, SPLIT_SHARED, SPLIT_UNIT};
+use super::{SPLIT_COPY, SPLIT_FN, SPLIT_FN_END, SPLIT_PLACED, SPLIT_SHARED, SPLIT_UNIT};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -166,13 +166,43 @@ fn split_runtime(runtime: &str) -> (String, String, HashSet<String>) {
     (hot, cold, callbacks)
 }
 
-/// Every identifier `text` holds — a token of letters, digits and `_` not starting with a digit.
-/// Strings and comments are not skipped: a name only they mention brings a prototype the unit does
-/// not need, which costs nothing but its line.
+/// Every identifier `text`'s code holds — a token of letters, digits and `_` not starting with a
+/// digit, outside string and character literals and comments.  A name only a literal or a comment
+/// mentions is no use of it, and taking it would make a unit's text depend on the program's other
+/// files: the copy of a function the program calls elsewhere, named in a string here, would come
+/// along in the whole build's cut and not in the file built alone (@PLN249 B10c).
 fn identifiers(text: &str) -> HashSet<&str> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|t| !t.is_empty() && !t.starts_with(|c: char| c.is_ascii_digit()))
-        .collect()
+    let b = text.as_bytes();
+    let mut out = HashSet::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = text[i + 2..].find("*/").map_or(b.len(), |e| i + 2 + e + 2);
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                i = text[i..].find('\n').map_or(b.len(), |e| i + e);
+            }
+            q @ (b'"' | b'\'') => {
+                i += 1;
+                while i < b.len() && b[i] != q {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            c if c.is_ascii_alphanumeric() || c == b'_' => {
+                let start = i;
+                while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                    i += 1;
+                }
+                if !b[start].is_ascii_digit() {
+                    out.insert(&text[start..i]);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    out
 }
 
 /// One top-level item of the head after the runtime: a declaration, a definition, a macro.
@@ -395,14 +425,27 @@ fn head_items(text: &str) -> Vec<Item> {
 /// order.  `names` are the identifiers of the unit's own text; `own` marks the unit that defines
 /// the program's state, which carries every `LOFT_STATE` item whatever it names.  An item missed
 /// here is a compile error in the unit, never a different program: C declares nothing implicitly.
+///
+/// The program's type table is the owning unit's alone, with external linkage: another unit
+/// that names it declares it (`extern`, no length), so a type added or changed reaches the units
+/// that use that type, not every unit that makes a record.  Its address stays a constant, which
+/// a static table of another unit (an image's sidecar, a query plan) is initialised with.
 fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
     let mut want: HashSet<String> = names.iter().map(|n| (*n).to_string()).collect();
     let mut take = vec![false; items.len()];
+    let table = |item: &Item| item.defines.iter().any(|d| TABLE.contains(&d.as_str()));
     loop {
         let mut grew = false;
         for (k, item) in items.iter().enumerate() {
+            if !own && (table(item) || sidecar(item)) {
+                continue;
+            }
             let state = own && item.text.lines().any(|l| l.starts_with("LOFT_STATE "));
-            if !take[k] && (item.always || state || item.defines.iter().any(|d| want.contains(d))) {
+            // The owning unit defines every sidecar, whoever names it: its users are the units.
+            let owned = own && sidecar(item);
+            if !take[k]
+                && (item.always || state || owned || item.defines.iter().any(|d| want.contains(d)))
+            {
                 take[k] = true;
                 grew = true;
                 want.extend(identifiers(&item.text).into_iter().map(str::to_string));
@@ -412,19 +455,120 @@ fn unit_head(items: &[Item], names: &HashSet<&str>, own: bool) -> String {
             break;
         }
     }
-    items
-        .iter()
-        .zip(&take)
-        .filter(|(_, t)| **t)
-        .map(|(i, _)| i.text.as_str())
+    let mut head = String::new();
+    for (item, _) in items.iter().zip(&take).filter(|(_, t)| **t) {
+        if own && (table(item) || sidecar(item)) {
+            head.push_str(&table_linkage(&item.text, false));
+        } else {
+            head.push_str(&item.text);
+        }
+    }
+    if !own && TABLE.iter().any(|t| want.contains(*t)) {
+        let declared: String = items
+            .iter()
+            .filter(|i| table(i))
+            .map(|i| table_linkage(&i.text, true))
+            .collect();
+        head.insert_str(0, &declared);
+    }
+    if !own {
+        let declared: String = items
+            .iter()
+            .filter(|i| sidecar(i) && i.defines.iter().any(|d| want.contains(d)))
+            .map(|i| table_linkage(&i.text, true))
+            .collect();
+        head.insert_str(0, &declared);
+    }
+    head
+}
+
+/// A store image's sidecar named by its type (`Cx::table_suffix`): its text holds type
+/// numbers, which only the unit that owns the type table may write, so that unit defines it
+/// and every other declares it (@PLN249 B10a).
+fn sidecar(item: &Item) -> bool {
+    item.defines.iter().any(|d| d.starts_with("loft_sidecar_"))
+}
+
+/// The names of the program's type table (`Cx::type_table`), which one unit of a split build
+/// defines and every other declares.
+const TABLE: [&str; 2] = ["loft_types", "loft_ntypes"];
+
+/// A type-table item with external linkage: the definition without its `static`, or (`declare`)
+/// only its declaration, `extern` and without the array's length.
+fn table_linkage(text: &str, declare: bool) -> String {
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        let Some(rest) = line.strip_prefix("static const ") else {
+            if !declare {
+                out.push_str(line);
+            }
+            continue;
+        };
+        if !declare {
+            out.push_str("const ");
+            out.push_str(rest);
+            continue;
+        }
+        let decl = rest.split(" = ").next().unwrap_or(rest).trim_end();
+        let decl = match (decl.find('['), decl.rfind(']')) {
+            (Some(o), Some(c)) if o < c => format!("{}[]", &decl[..o]),
+            _ => decl.to_string(),
+        };
+        let _ = writeln!(out, "extern const {decl};");
+    }
+    out
+}
+
+/// Opens each copy a unit holds (@PLN249 B10c), followed by the name of the function it defines:
+/// the driver reads them to check that every unit's copy of a function is the same text.
+pub const COPY_MARK: &str = "/*@LOFT_COPY ";
+
+/// One function no file owns, as the writer wrote it (`SPLIT_COPY`): the functions its text
+/// defines, and the text.
+struct Copy {
+    defines: Vec<String>,
+    text: String,
+}
+
+/// The functions `text` defines: each column-0 definition head's name.
+fn defined_names(text: &str) -> Vec<String> {
+    text.lines()
+        .map(without_storage)
+        .filter(|l| is_definition(l))
+        .filter_map(function_name)
+        .map(str::to_string)
         .collect()
 }
 
-/// `rest` — the unit past its `SPLIT_SHARED` mark — cut into what no file owns and each file's
-/// functions, in the order the writer wrote them.
-fn by_file(rest: &str) -> (String, BTreeMap<String, String>) {
+/// The copies `body` reaches, and those they reach in turn, in the order the writer wrote them,
+/// each opened by [`COPY_MARK`].  A copy keeps its storage: each unit's is its own, and the C
+/// compiler inlines it and drops what nothing calls.
+fn copies_for(body: &str, copies: &[Copy], by_name: &HashMap<&str, usize>) -> String {
+    let mut taken = vec![false; copies.len()];
+    let mut todo: Vec<String> = identifiers(body).into_iter().map(str::to_string).collect();
+    while let Some(n) = todo.pop() {
+        if let Some(&i) = by_name.get(n.as_str())
+            && !taken[i]
+        {
+            taken[i] = true;
+            todo.extend(identifiers(&copies[i].text).into_iter().map(str::to_string));
+        }
+    }
+    let mut out = String::new();
+    for (copy, _) in copies.iter().zip(&taken).filter(|(_, t)| **t) {
+        let name = copy.defines.first().map_or("", String::as_str);
+        let _ = writeln!(out, "{COPY_MARK}{name}*/");
+        out.push_str(&copy.text);
+    }
+    out
+}
+
+/// `rest` — the unit past its `SPLIT_SHARED` mark — cut into what no file owns, each file's
+/// functions and the copies (`SPLIT_COPY`), in the order the writer wrote them.
+fn by_file(rest: &str) -> (String, BTreeMap<String, String>, Vec<Copy>) {
     let mut shared = String::new();
     let mut files: BTreeMap<String, String> = BTreeMap::new();
+    let mut copies: Vec<Copy> = Vec::new();
     let mut cursor = rest;
     while let Some(open) = cursor.find(SPLIT_FN) {
         shared.push_str(&cursor[..open]);
@@ -437,22 +581,38 @@ fn by_file(rest: &str) -> (String, BTreeMap<String, String>) {
         let Some(close) = body_start.find(SPLIT_FN_END) else {
             break;
         };
-        files
-            .entry(file)
-            .or_default()
-            .push_str(&body_start[..close]);
+        let text = &body_start[..close];
+        if file == SPLIT_COPY {
+            copies.push(Copy {
+                defines: defined_names(text),
+                text: text.to_string(),
+            });
+        } else {
+            files.entry(file).or_default().push_str(text);
+        }
         cursor = &body_start[close + SPLIT_FN_END.len()..];
     }
     shared.push_str(cursor);
-    (shared, files)
+    (shared, files, copies)
 }
 
-/// The unit each function of `bodies` is defined in, and the first line of its definition.
+/// The unit each function of `bodies` is defined in, and the first line of its definition.  A
+/// function placed from its header (`SPLIT_PLACED`) is its file's unit's, as in the build that
+/// wrote that file.
 fn definers(bodies: &[&String]) -> (HashMap<String, usize>, HashMap<String, String>) {
     let mut definer: HashMap<String, usize> = HashMap::new();
     let mut heads: HashMap<String, String> = HashMap::new();
     for (u, text) in bodies.iter().enumerate() {
         for line in text.lines() {
+            if let Some(proto) = line.strip_prefix(SPLIT_PLACED)
+                && let Some(n) = function_name(without_storage(proto))
+            {
+                definer.insert(n.to_string(), u);
+                heads
+                    .entry(n.to_string())
+                    .or_insert_with(|| proto.trim_end().trim_end_matches(';').to_string());
+                continue;
+            }
             let bare = without_storage(line);
             if is_definition(bare)
                 && let Some(n) = function_name(bare)
@@ -554,23 +714,20 @@ fn exported_fns(
 /// `runtime_end` closes the runtime in the head: nothing before it is rewritten.  A unit with no
 /// `SPLIT_SHARED` mark is returned as it is.
 pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
-    let Some(at) = unit.find(SPLIT_SHARED) else {
-        return unit.to_string();
-    };
-    let head = &unit[..at];
-    let rest = &unit[at + SPLIT_SHARED.len()..];
-    let (shared, files) = by_file(rest);
-    // The functions each unit defines, and which unit that is.
-    let bodies: Vec<&String> = std::iter::once(&shared).chain(files.values()).collect();
-    let (definer, heads) = definers(&bodies);
-    let runtime_at = head.find(runtime_end).map_or(0, |a| a + runtime_end.len());
-    let (hot, cold, callbacks) = split_runtime(&head[..runtime_at]);
-    // The prototypes of the units' functions leave the head: each unit gets those its body names,
-    // so a unit's text changes only with what it calls.  One the head's own code names (a table
-    // naming a function) stays in the head, for every unit.
+    into_units_exporting(unit, runtime_end, &HashSet::new())
+}
+
+/// The prototypes of the units' functions, by name, taken out of the head `past_runtime`, and
+/// what remains of it: each unit gets the prototypes its body names, so a unit's text changes
+/// only with what it calls.  One the head's own code names (a table naming a function) is put
+/// back by the caller, for every unit.
+fn take_prototypes<V>(
+    past_runtime: &str,
+    definer: &HashMap<String, V>,
+) -> (Vec<(String, String)>, String) {
     let mut moved: Vec<(String, String)> = Vec::new();
-    let mut kept = String::with_capacity(head.len() - runtime_at);
-    for line in head[runtime_at..].split_inclusive('\n') {
+    let mut kept = String::with_capacity(past_runtime.len());
+    for line in past_runtime.split_inclusive('\n') {
         let bare = without_storage(line);
         let proto = !is_definition(bare)
             && bare.trim_end().ends_with(';')
@@ -584,9 +741,68 @@ pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
             kept.push_str(line);
         }
     }
+    (moved, kept)
+}
+
+/// The directive lines of `head` taken out of it, in order: the link inputs a `[c]` shim or a
+/// `#c` library gives the program, which the driver reads from the program's C
+/// (`c_driver::link_inputs`, `/* shim-archive: */`, `/* shim-source: */`, `/* bound: */`).
+fn take_directives(head: &mut String) -> String {
+    const DIRECTIVES: [&str; 4] = [
+        "/* link: ",
+        "/* shim-archive: ",
+        "/* shim-source: ",
+        "/* bound: ",
+    ];
+    let mut taken = String::new();
+    let mut rest = String::with_capacity(head.len());
+    for line in head.split_inclusive('\n') {
+        if DIRECTIVES.iter().any(|d| line.starts_with(d)) {
+            taken.push_str(line);
+        } else {
+            rest.push_str(line);
+        }
+    }
+    *head = rest;
+    taken
+}
+
+/// [`into_units`], with the functions named in `called_elsewhere` given external linkage
+/// whether or not another unit here names them: a per-file build's unit is called from units
+/// other builds write (@PLN249 B10a).
+pub(crate) fn into_units_exporting(
+    unit: &str,
+    runtime_end: &str,
+    called_elsewhere: &HashSet<String>,
+) -> String {
+    let Some(at) = unit.find(SPLIT_SHARED) else {
+        return unit.to_string();
+    };
+    let head = &unit[..at];
+    let rest = &unit[at + SPLIT_SHARED.len()..];
+    let (shared, files, copies) = by_file(rest);
+    // The functions each unit defines, and which unit that is.  A copy is no unit's: each unit
+    // that reaches it holds its own (@PLN249 B10c).
+    let bodies: Vec<&String> = std::iter::once(&shared).chain(files.values()).collect();
+    let (definer, heads) = definers(&bodies);
+    let by_name: HashMap<&str, usize> = copies
+        .iter()
+        .enumerate()
+        .flat_map(|(i, c)| c.defines.iter().map(move |n| (n.as_str(), i)))
+        .collect();
+    let with_copies: Vec<String> = bodies
+        .iter()
+        .map(|b| format!("{b}{}", copies_for(b, &copies, &by_name)))
+        .collect();
+    let runtime_at = head.find(runtime_end).map_or(0, |a| a + runtime_end.len());
+    let (hot, cold, callbacks) = split_runtime(&head[..runtime_at]);
+    let (mut moved, kept) = take_prototypes(&head[runtime_at..], &definer);
     // A callback the head defines (`loft_init`) is called by the cold runtime: its definition is
     // the shared unit's, with external linkage, and every other unit gets its prototype.
     let (mut kept, called_back) = take_callbacks(&kept, &callbacks);
+    // The lines the driver reads its link inputs from are no item a unit names: the shared unit
+    // carries them, once, whatever item follows them in the head.
+    let directives = take_directives(&mut kept);
     // A variable the head declares `static` is a copy in every unit: one unit's write is not
     // another's read.  Program state is declared through `LOFT_STATE` (one definition, `extern`
     // elsewhere); a mutable `static` left in the head stops the build here, loudly, rather than
@@ -602,7 +818,14 @@ pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
     // A function needs external linkage only when something outside its own unit names it: the
     // head, or another unit.  Every other keeps its storage, so the C compiler still inlines it
     // and drops what nothing calls, as in the one-unit build.
-    let exported = exported_fns(&bodies, &definer, &head_names, &callbacks);
+    let held_refs: Vec<&String> = with_copies.iter().collect();
+    let mut exported = exported_fns(&held_refs, &definer, &head_names, &callbacks);
+    exported.extend(
+        called_elsewhere
+            .iter()
+            .filter(|n| definer.contains_key(n.as_str()))
+            .cloned(),
+    );
     // A function another unit names that the head declares nowhere (a helper the writer defined
     // before its callers, as the function-value calls are) is declared from its definition.
     let declared: HashSet<String> = moved.iter().map(|(n, _)| n.clone()).collect();
@@ -638,26 +861,33 @@ pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
     let mut out = String::new();
     let mut put = |name: &str, body: &str, own: bool| {
         let body = give_linkage(body, &exported, false);
-        let mut protos = String::new();
+        // In name order: the order the writer declared them follows definition numbers, which
+        // change with every other file of the program (@PLN249 B8).
         let names = identifiers(&body);
-        for (n, line) in &moved {
-            if names.contains(n.as_str()) {
-                protos.push_str(line);
-            }
-        }
+        let mut called: Vec<&(String, String)> = moved
+            .iter()
+            .filter(|(n, _)| names.contains(n.as_str()))
+            .collect();
+        called.sort_by(|a, b| a.0.cmp(&b.0));
+        let protos: String = called.iter().map(|(_, line)| line.as_str()).collect();
         let mut wanted = names;
         wanted.extend(identifiers(&protos));
         out.push_str(SPLIT_UNIT);
         out.push_str(name);
         out.push_str("*/\n");
         out.push_str(&hot);
+        if own {
+            out.push_str(&directives);
+        }
         out.push_str(&unit_head(&items, &wanted, own));
         out.push_str(&protos);
         out.push_str(&body);
     };
-    put("shared", &format!("{called_back}{shared}"), true);
-    for (i, body) in files.values().enumerate() {
-        put(&format!("file{i}"), body, false);
+    put("shared", &format!("{called_back}{}", with_copies[0]), true);
+    // A file's unit is named by its file, so a build that reaches fewer files (one placed from
+    // headers, @PLN249 B8) names the units it shares with a whole build alike.
+    for (file, body) in files.keys().zip(&with_copies[1..]) {
+        put(&format!("file {file}"), body, false);
     }
     // The cold runtime, alone: it names nothing the program wrote.
     out.push_str(SPLIT_UNIT);
@@ -679,6 +909,36 @@ mod tests {
             None
         );
         assert_eq!(function_name("    if (x) {"), None);
+    }
+
+    /// `(@PLN249)` — the driver reads a library's link inputs from the program's C: the
+    /// directive lines reach the linked units once, in the shared unit, whatever item follows
+    /// them in the head.  Here the typedef after them is named by no unit and is dropped.
+    /// @falsified-at 8857f4eb03: no unit carries the `/* link: */` line.
+    #[test]
+    fn the_link_directives_stay_with_the_shared_unit() {
+        let directives = "/* `[c] shim` of package p, 1 sources */\n/* shim-archive: /p/libx.a */\n/* link: /p/libx.a */\n/* shim-source: /p/x.c */\n/* bound: libx.dylib */\n";
+        let unit = format!(
+            "RT\nEND\n{directives}typedef struct lt_9 lt_9;\nstatic int64_t n_a(void);\n{SPLIT_SHARED}int main(void) {{ return n_a(); }}\n{SPLIT_FN}one.loft*/\nstatic int64_t n_a(void) {{\n  return 1;\n}}\n{SPLIT_FN_END}\n"
+        );
+        let units = into_units(&unit, "END\n");
+        assert!(
+            !units.contains("lt_9"),
+            "the unnamed typedef is dropped: {units}"
+        );
+        let parts: Vec<&str> = units.split(SPLIT_UNIT).filter(|p| !p.is_empty()).collect();
+        for line in [
+            "/* link: /p/libx.a */",
+            "/* shim-archive: /p/libx.a */",
+            "/* shim-source: /p/x.c */",
+            "/* bound: libx.dylib */",
+        ] {
+            assert_eq!(units.matches(line).count(), 1, "{line} once: {units}");
+            assert!(
+                parts[0].starts_with("shared*/") && parts[0].contains(line),
+                "{line} in the shared unit: {units}"
+            );
+        }
     }
 
     #[test]

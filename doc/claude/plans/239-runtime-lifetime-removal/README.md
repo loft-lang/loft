@@ -9,7 +9,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 Active (2026-12-10): P0, P1, P1c and P2 done (P2's last step moved to P4 S9).  P3 in progress:
 S1–S3 built, S4 folded into S5, A2 decided for the mixed local; S5 and S6 left.  P4 in progress:
-S1–S6e and S5c built; S6f and S7–S10 left, and the loft-in-loft port holds five of its
+S1–S6f and S5c built; S7–S10 left, and the loft-in-loft port holds five of its
 refusal cells (p4-design.md, the "Still held" list under S6c).  P5 S4 built (the static escape move, its store
 records included); the rest of P5 waits on P3.  P6–P8 not started.  Ranked by what is left to remove ([inventory.md § Attribution by witness](inventory.md#attribution-by-witness)): over `tests/scripts`, `tests/docs` and `examples` after P4 S6c (678 IR deciders), P4's call buffers, return buffers and rebind witnesses hold 65 %, the lift witnesses 19 % — P4's too, read per guard (p4-design.md § Probe: do (L)'s answers decide the lift witnesses?) — P3's owner witnesses, view and `_ncr_` temps 9 %, closures 3 %; P4 S2c then took the 102 rebind guards of parameters never rebound, S1b 5 null answers, S1c 12 guards behind a mint into a live buffer and S3b 11 answer slots read on any path (p4-design.md § S1c, § S3b).  Each phase's row below links its step records; what is open is listed
 on the plan issue ([loft-lang/plans#239](https://github.com/loft-lang/plans/issues/239)).

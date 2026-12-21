@@ -1,0 +1,5 @@
+uncarried	0
+port	selfhost/src/el_dispatch.loft
+registered	@FR-G-Mono	The port refuses a call of an overload set inside a generic (`select`: "a call of an overload set inside a generic"), so no selection waits for the instance.
+registered	@FR-Disp-World	the port owes it: the open dispatch profile (per-spelling stubs and their rebuild for a live-reload host); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#2849	the port answers as Rust on a variant-dispatched text function called with its defaulted parameters left out (measured); no single function carries the rule

@@ -1,0 +1,766 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F126, @F97 —Expression elaboration, part: a statement and its store `else`
+// (`place = value else { … }`), and the builtin calls on a collection's store — `size`,
+// `insert`, `reverse`, `reserve` — met where no definition of the name takes the argument.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use lex;
+use el;
+use el_ir;
+use scope_fn;
+use fold;
+use el_vars;
+use el_types;
+use el_schema;
+use el_convert;
+use frame;
+use el_length;
+use el_par;
+use el_definitions;
+use el_dispatch;
+use el_trace;
+use own;
+use el_ex_assign;
+use el_vp_census;
+use el_ex_place;
+use el_ex_instance_rewrite;
+use el_ex_format;
+use el_ex_match;
+use el_ex_link;
+use el_ex_loop;
+use el_ex_literal;
+use el_ex_name;
+use el_ex_into;
+use el_ex_builtin::*;
+use el_diag;
+use diagnostics;
+use el_ex_operator;
+use el_ex_if;
+use el_ex_member;
+use el_ex_object;
+use el_ex_vector;
+use el_ex_tuple;
+
+// `Parser::call`'s `size(x)` fallback, where no definition of `size` takes the argument: the
+// bytes `x` occupies — a vector's or a sorted collection's elements times their stride
+// (`OpSizeVector`, @PLN110; the receiver read through a `&`, loft#824), a record's size (`OpSizeStruct`), a scalar's width (`OpSizeScalar`: an
+// integer's stored width, else its stack width).  Null for any other argument.
+pub fn size_call(e: el::El, list: vector<ir::Node>, t: ir::TypeT) -> Ex? {
+  wide = ir::TyInteger { spec: wide_spec() };
+  op = "";
+  n = -1;
+  match t {
+    TyVector { inner } => { op = "OpSizeVector"; n = el_ex_member::elem_stride(e, inner); },
+    TyReference { n: d } => {
+      kt = el::def(e, d).known_type;
+      if (el::def(e, d).def_type == el::DT_STRUCT || el::def(e, d).def_type == el::DT_ENUM_VALUE) && kt != el::NO_TYPE {
+        op = "OpSizeStruct";
+        n = e.b.types[kt]!.size;
+      }
+    },
+    TyInteger { spec } => { op = "OpSizeScalar"; n = byte_width(spec, false); },
+    TyFloat => { op = "OpSizeScalar"; n = 8; },
+    TyBoolean => { op = "OpSizeScalar"; n = 1; },
+    TyCharacter => { op = "OpSizeScalar"; n = 4; },
+    TySingle => { op = "OpSizeScalar"; n = 4; },
+    TyEnum { n: en, is_ref } => {
+      kt = el::def(e, en).known_type;
+      if kt != el::NO_TYPE {
+        op = if is_ref { "OpSizeStruct" } else { "OpSizeScalar" };
+        n = e.b.types[kt]!.size;
+      }
+    },
+    TyTuple { elems } => {
+      td = el_types::tuple_def_of(e, [for tm in elems { el_types::without_deps(tm) }]);
+      kt = if td >= 0 { el::def(e, td).known_type } else { el::NO_TYPE };
+      if kt != el::NO_TYPE {
+        op = "OpSizeStruct";
+        n = e.b.types[kt]!.size;
+      }
+    },
+    _ => {}
+  }
+  if op == "" {
+    return null;
+  }
+  if e.first_pass {
+    return ex(ir::NdNull, wide);
+  }
+  if n < 0 {
+    el::refuse(e, "a `size` of a value this port sizes no element of");
+    return ex(ir::NdNull, wide);
+  }
+  ex(el::cl(e, op, list + [ir::NdInt { n: n }]), wide)
+}
+
+// `Parser::parse_reserve`, both spellings (`reserve(v, n)`, `v.reserve(n)`): room for `n`
+// elements, `OpReserveVector(v, n, <element size>)`, or a hash's buckets, `OpReserveHash(h, n,
+// <its type>)` — nothing on the first pass.  A malformed call is refused by name (Rust reports
+// it).
+// `Parser::parse_insert`: `insert(v, i, x)` / `v.insert(i, x)` makes room for one element at
+// `i` (`OpInsertVector`, held in `_ins_N`) and writes `x` into it — a primitive by its setter,
+// a record copied into the element.  Over a type variable's element the site is stamped and
+// the lowering is each instance's (`tvinsert`, loft#1537).  An element that reads the vector it
+// is inserted into is staged first, a vector of vectors appends, a linked group links the
+// record: not carried.
+pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+  if el_trace::on() {
+    el_trace::route(e, "parse_insert");
+  }
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  coll = match types[0] ?? ir::TyVoid { TyRefVar { inner } => inner, _ => types[0] ?? ir::TyVoid };
+  match el_types::base(coll) {
+    TyVector { inner } => {
+      if el_types::type_var(e, el_types::base(inner)) >= 0 {
+        return ex(el_ir::v_block(list, types[0] ?? ir::TyVoid, "tvinsert"), ir::TyVoid);
+      }
+      w = vector_insert(e, vars, list[0]!, list[1]!, ex(list[2]!, types[2] ?? ir::TyVoid), inner, types[0] ?? ir::TyVoid);
+      if w != null {
+        return ex(w!, ir::TyVoid);
+      }
+    },
+    _ => {}
+  }
+  refuse_known(e, coll, "an `insert` into this collection or of this element: {type_kind(coll)}");
+  ex(ir::NdNull, ir::TyVoid)
+}
+
+// `Parser::stage_insert_arguments` (`@FR-F-Args`): `insert(v, i, x)` is a call, so `i` and then
+// `x` are VALUES before the vector grows.  Where the element reads the container's root, both
+// are evaluated first, in order: the index into a work ref (a literal or a local is a value
+// already), a scalar, a text or a tuple into an `ins_val`, a record COPIED into a store of its
+// own (a view names a slot the insertion moves), a vector copied into an `_ins_src` of its own.
+// Every other insert is untouched: an element that does not read its container cannot see the
+// growth.
+struct StagedInsert { steps: vector<ir::Node>, index: ir::Node, elem: ir::Node, staged: boolean }
+
+fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, root: integer, index: ir::Node, elem: ir::Node, elm_tp: ir::TypeT) -> StagedInsert {
+  if root < 0 || !el_ir::reads_var(elem, root) {
+    return StagedInsert { steps: [], index: index, elem: elem, staged: false };
+  }
+  steps: vector<ir::Node> = [];
+  idx = index;
+  ui = el_ir::unspan(index);
+  if !(ui is NdInt || ui is NdLong || ui is NdVar) {
+    it = count_type(e);
+    t = el_vars::work_ref(vars, it);
+    el_vars::set_var_type(vars, t, it);
+    steps += [el_ir::v_set(t, index)];
+    idx = ir::NdVar { n: t };
+  }
+  eb = el_types::base(elm_tp);
+  rd = record_elem_def(e, eb);
+  if eb is TyText || eb is TyTuple || el_convert::plain_scalar(eb) || match eb { TyEnum { is_ref } => !is_ref, _ => false } {
+    t2 = el_vars::create_unique(vars, "ins_val", elm_tp);
+    el_vars::set_defined(vars, t2);
+    steps += [el_ir::v_set(t2, elem)];
+    return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: t2 }, staged: true };
+  }
+  if rd >= 0 && (el::def(e, rd).def_type == el::DT_STRUCT || el::def(e, rd).def_type == el::DT_ENUM) {
+    rec_tp = match eb { TyEnum { n: en } => ir::TyEnum { n: en, is_ref: true, dep: [] }, _ => ir::TyReference { n: rd, dep: [] } };
+    w = el_vars::work_ref(vars, rec_tp);
+    kt = ir::NdInt { n: el::def(e, rd).known_type };
+    steps += [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, kt]), el::cl(e, "OpCopyRecord", [elem, el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: 0 }, kt]), kt])];
+    return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: w }, staged: true };
+  }
+  match eb {
+    TyVector { inner: vin } => {
+      owned = ir::TyVector { inner: vin, dep: [] };
+      t3 = el_vars::create_unique(vars, "_ins_src", owned);
+      steps += [el_ir::v_set(t3, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: t3 }, elem, ir::NdInt { n: el_ex_vector::append_row(e, vin) }])];
+      return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: t3 }, staged: true };
+    },
+    _ => {}
+  }
+  StagedInsert { steps: steps, index: idx, elem: elem, staged: false }
+}
+
+// The record definition of a record element — a struct, or a struct enum held as its record — or
+// -1 for any other element.
+fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyEnum { n, is_ref } => if is_ref && n >= 0 { n } else { -1 },
+    _ => struct_ref(e, t)
+  }
+}
+
+// `Parser::vector_group_site`: the vector member of a linked collection group a place reads
+// (`OpGetField(base, off, k)` with two or more members), as the record type, the field number
+// and the record it is read from; null for any other place.
+struct InsertGroupSite { base: ir::Node, tp: integer, fld: integer }
+
+fn insert_group_site(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> InsertGroupSite? {
+  site = el_ex_object::keyed_field_site(e, vars, coll);
+  if site == null || len(el_ex_object::keyed_group_members(e, site!.tp, site!.off)) < 2 {
+    return null;
+  }
+  base = match coll { NdCall { args } => args[0] ?? ir::NdNull, _ => ir::NdNull };
+  if base is NdNull {
+    return null;
+  }
+  fld = -1;
+  for sf in el_schema::struct_fields(e, site!.tp) {
+    if fld < 0 && sf.position == site!.off {
+      fld = sf#index;
+    }
+  }
+  if fld < 0 { null } else { InsertGroupSite { base: base, tp: site!.tp, fld: fld } }
+}
+
+// The element is a store into the vector's element slot (`stored`): converted as every element
+// write is, a narrowing refused (`@FR-I-Narrow`).
+pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT, vec_tp: ir::TypeT = ir::TyVoid) -> ir::Node? {
+  it = el_types::without_deps(inner);
+  ib = el_types::base(it);
+  root = place_root(e, el_ir::unspan(vec));
+  // (A tuple element read — `tv[1]` — is the stack tuple its members are, unboxed from the
+  // element's record (`tuple_unbox`), before it is stored or staged.)
+  xel = elem;
+  if ib is TyTuple {
+    ux = el_ex_tuple::unbox_tuple_element(e, vars, elem);
+    if ux != null {
+      xel = ux!;
+    }
+  }
+  val0 = stored(e, vars, xel, inner);
+  stride = el_ex_member::elem_stride(e, inner);
+  db = el_schema::content_type(e, ib);
+  ed = type_def_nr(e, ib);
+  if val0 == null || stride < 0 || db < 0 || ed < 0 {
+    return null;
+  }
+  staged = stage_insert_arguments(e, vars, root, index, val0!, it);
+  val = staged.elem;
+  vdeps: vector<integer> = [for vd in el_types::deps(vec_tp) { vd }];
+  match el_ir::unspan(vec) {
+    NdVar { n: vv } => if !vdeps.contains(vv) { vdeps += [vv]; },
+    _ => {}
+  }
+  if root >= 0 && len(vdeps) == 0 {
+    vdeps += [root];
+  }
+  tmp = el_vars::create_unique(vars, "ins", ir::TyReference { n: ed, dep: vdeps });
+  el_vars::set_defined(vars, tmp);
+  at = ir::NdVar { n: tmp };
+  // A tuple element is written member by member (`emit_tuple_set_ops`), whichever spelling —
+  // the stack tuple or the stored `__tuple<…>` — the slot carries.
+  telems: vector<ir::TypeT> = match ib {
+    TyTuple { elems: te } => te,
+    TyReference { n: td } => if starts_with(el::def(e, td).name, "__tuple<") { [for ta in el::def(e, td).attributes { ta.typedef[0] ?? ir::TyVoid }] } else { [] },
+    _ => []
+  };
+  set: ir::Node = ir::NdNull;
+  match ib {
+    TyVector { inner: vin } => {
+      // A vector element is a vector FIELD at offset 0 of the fresh slot, the value copied into
+      // it element by element — the lowering `vv[i] = w` has, with nothing to clear.
+      set = el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, ir::NdInt { n: db }]), val, ir::NdInt { n: el_ex_vector::append_row(e, vin) }]);
+    },
+    _ => {
+      if len(telems) > 0 {
+        vt = match ib { TyTuple { elems: _ } => xel.tp, _ => it };
+        tw = el_ex_object::tuple_field_set(e, vars, telems, at, 0, val, if staged.staged { ir::TyTuple { elems: telems } } else { vt }, if ib is TyTuple { "tuple_field_set" } else { "tuple_elem_set" });
+        if tw == null {
+          return null;
+        }
+        set = tw!;
+      } else if record_elem_def(e, ib) >= 0 {
+        // (A record — a struct or a struct enum — is copied into the element.)
+        k = ir::NdInt { n: el::def(e, record_elem_def(e, ib)).known_type };
+        set = el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, k]), k]);
+      } else {
+        set = el_ex_instance_rewrite::primitive_setter(e, it, at, val);
+      }
+    }
+  }
+  // (`type_info` of a stack tuple is no row: the insert names none, as Rust's does.)
+  idb = if ib is TyTuple { 65535 } else { db };
+  ops = staged.steps + [el_ir::v_set(tmp, el::cl(e, "OpInsertVector", [vec, ir::NdInt { n: stride }, staged.index, ir::NdInt { n: idb }])), set];
+  // `@FR-Col-Group`: a record entering through any member is in every member.  An insert
+  // reaches no `OpFinishRecord`, so the new element is handed to the keyed siblings here, once
+  // its fields (and so its key) are written (`group_elem_write`'s relink, loft#1670).
+  gs = insert_group_site(e, vars, el_ir::unspan(vec));
+  if gs != null {
+    ops += [el::cl(e, "OpLinkRecord", [gs!.base, at, ir::NdInt { n: gs!.tp }, ir::NdInt { n: gs!.fld }])];
+  }
+  el_ir::v_block(ops, ir::TyVoid, "insert")
+}
+
+// `Parser::parse_reverse`: `reverse(v)` / `v.reverse()` reverses the vector in place at its
+// element's store size; over a type variable's element the choice is each instance's
+// (`tvreverse`).
+pub fn reverse_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+  if el_trace::on() {
+    el_trace::route(e, "parse_reverse");
+  }
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  coll = match types[0] ?? ir::TyVoid { TyRefVar { inner } => inner, _ => types[0] ?? ir::TyVoid };
+  match el_types::base(coll) {
+    TyVector { inner } => {
+      if el_types::type_var(e, el_types::base(inner)) >= 0 {
+        return ex(el_ir::v_block(list, types[0] ?? ir::TyVoid, "tvreverse"), ir::TyVoid);
+      }
+      stride = el_ex_member::elem_stride(e, inner);
+      if stride >= 0 {
+        return ex(el::cl(e, "OpReverseVector", [list[0]!, ir::NdInt { n: stride }]), ir::TyVoid);
+      }
+    },
+    _ => {}
+  }
+  refuse_known(e, coll, "a `reverse` of this collection: {type_kind(coll)}");
+  ex(ir::NdNull, ir::TyVoid)
+}
+
+// A receiver whose own type declares `reserve` (`fn reserve(self: Pool, n: integer)`) calls that
+// method, as `find_fn` resolves it; only the collections take `parse_reserve`.
+pub fn own_reserve(e: el::El, t: ir::TypeT) -> boolean {
+  rt = el_types::base(match t { TyRefVar { inner } => inner, _ => t });
+  match rt {
+    TyReference { n } => el_ex_format::type_method(e, n, "reserve") >= 0,
+    TyEnum { n, is_ref } => is_ref && el_ex_format::type_method(e, n, "reserve") >= 0,
+    _ => false
+  }
+}
+
+pub fn reserve_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+  if el_trace::on() {
+    el_trace::route(e, "parse_reserve");
+  }
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  coll = match types[0] ?? ir::TyVoid { TyRefVar { inner } => inner, _ => types[0] ?? ir::TyVoid };
+  // A hash reserves its bucket table for its schema type, an op of its own (@PLN135).
+  if coll is TyHash && len(list) == 2 && el_types::base(types[1] ?? ir::TyVoid) is TyInteger {
+    return ex(el::cl(e, "OpReserveHash", [list[0]!, list[1]!, ir::NdInt { n: el_schema::keyed_type(e, coll) }]), ir::TyVoid);
+  }
+  stride = match coll { TyVector { inner } => el_ex_member::elem_stride(e, inner), _ => -1 };
+  if len(list) != 2 || !(el_types::base(types[1] ?? ir::TyVoid) is TyInteger) || stride < 0 {
+    refuse_known(e, coll, "a `reserve` of this collection or with these arguments: {type_kind(coll)}");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  // (Rust's call route leaves the op inside a span of the call's own, as `len(ix)`'s.)
+  ex(ir::NdSpan { pos: el::pos_at(e, if e.at >= 0 { e.at } else { 0 }), inner: el::cl(e, "OpReserveVector", [list[0]!, list[1]!, ir::NdInt { n: stride }]) }, ir::TyVoid)
+}
+
+// One statement's expression, and its store `else` arm when it has one (`parse_store_else`).
+pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) -> Ex {
+  x = el_ex_assign::expression(e, vars, se);
+  if orelse == null {
+    return x;
+  }
+  ex(store_else(e, vars, x.code, orelse!, se), x.tp)
+}
+
+// `Parser::parse_store_else`, `place = value else { B }` (@C130, `@FR-H-Write-Else`): B runs
+// exactly when the write did not take: a missing place, whose write is a no-op
+// (`@FR-H-WriteNull`, `@FR-H-WriteOOB`), a value its narrow slot does not fit
+// (`@FR-E-Uncomp-NN`), a locked store (`@FR-H-WriteLocked`).  The arm is read first, then the
+// statement's steps are rewritten: a write whose PLACE may be missing (an element past the end,
+// a locked store) goes through `_store_target_N`, taken over by the reported null where the
+// place is absent or locked; a narrow integer write whose VALUE may not fit is computed into
+// `_store_value_N`, its range guard reading that.  A statement that writes no place is refused
+// by name (Rust reports it).
+#long "inherited"
+pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: integer, se: integer = -1) -> ir::Node {
+  arm = el_ex_assign::parse_block(e, vars, orelse, "else", ir::TyVoid).code;
+  // (`flatten_inserts`: a nested `Insert` — a compound store's `__place` binding in front of an
+  // append's own steps, loft#2571 — is the same statement, its steps read at this level.)
+  steps: vector<ir::Node> = [];
+  flatten_inserts(code, steps);
+  // `store_shape`: the one place every write names, and the narrow write's range.
+  target = ir::NdNull;
+  has_target = false;
+  write_steps: vector<integer> = [];
+  write_args: vector<integer> = [];
+  // An APPEND is a store too (`is_append_op`, loft#2549): its target is the collection it claims
+  // in, argument 0 of the claim, the push or the filing.  The field writes into the claimed
+  // element (`_elm = OpNewRecord(…)`, then `OpSet…(_elm, …)`) follow from the claim — through a
+  // null collection it answers a null element, whose writes skip (`@FR-H-WriteNull`) — so they
+  // are not a second target.
+  elements: vector<integer> = [];
+  for st in steps {
+    op = -1;
+    args: vector<ir::Node> = [];
+    match el_ir::unspan(st) {
+      NdCall { def_nr, args: ca } => {
+        op = def_nr;
+        args = ca;
+      },
+      NdSet { var, inner } => {
+        match el_ir::unspan(inner) {
+          NdCall { def_nr: sd, args: sa } => {
+            if append_op(e, sd) {
+              elements += [var];
+              op = sd;
+              args = sa;
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+    if op < 0 {
+      continue;
+    }
+    arg = 0;
+    if !append_op(e, op) {
+      arg = write_target_arg(el::def(e, op).name);
+      if arg >= 0 && arg < len(args) {
+        ea = match el_ir::unspan(args[arg]!) { NdVar { n } => n, _ => -1 };
+        if ea >= 0 && len([for x in elements if x == ea { x }]) > 0 {
+          continue;
+        }
+      }
+    }
+    if arg >= 0 && arg < len(args) {
+      t = el_ir::unspan(args[arg]!);
+      if has_target && t != target {
+        el::refuse(e, "a store `else` over writes to two places");
+        return code;
+      }
+      target = t;
+      has_target = true;
+      write_steps += [st#index];
+      write_args += [arg];
+    }
+  }
+  narrow_at = -1;
+  lo = 0;
+  hi = 0;
+  for st in steps {
+    r = range_default_bounds(st);
+    if narrow_at < 0 && r != null {
+      narrow_at = st#index;
+      lo = r!.lo;
+      hi = r!.hi;
+    }
+  }
+  if !has_target {
+    last = ir::NdNull;
+    for st in steps {
+      if !el_ir::is_line(st) {
+        last = el_ir::unspan(st);
+      }
+    }
+    if !(last is NdSet) && !(last is NdTuplePut) {
+      if e.first_pass && se >= 0 && match e.p.nodes[se] { SAssign { target: st_tgt } => !(e.p.nodes[st_tgt] is SName), _ => false } {
+        p1_wt = el_vars::create_unique(vars, "store_target", ir::TyUnknown { n: 0 });
+        el_vars::set_defined(vars, p1_wt);
+        el_vars::set_skip_free(vars, p1_wt, "parse_store_else");
+      }
+      if !e.first_pass {
+        el::refuse(e, "a store `else` after a statement that writes no place");
+      }
+      return code;
+    }
+
+  }
+  // `parse_store_else` runs on the first pass too, and mints its temps there: the second pass
+  // takes `_store_target_N` back by name, with the type the first pass's target gave it
+  // (`Function::unique`).
+  wt = -1;
+  if has_target {
+    wt = store_target(e, vars, target);
+    for w in write_steps {
+      steps[w] = with_arg(steps[w]!, write_args[w#index]!, ir::NdVar { n: wt });
+    }
+  }
+  if e.first_pass {
+    if narrow_at >= 0 {
+      el_vars::set_defined(vars, el_vars::create_unique(vars, "store_value", ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } }));
+    }
+    return ir::NdInsert { items: steps };
+  }
+  // The groups put in front of a step: (step, order, statements); the target's first.
+  pre_at: vector<integer> = [];
+  pre_ops: vector<vector<ir::Node>> = [];
+  absent = ir::NdNull;
+  // An absent or locked target is taken over by the reported null (`@FR-E-Report`: the arm is
+  // the report), and the setter skips through its own `rec == 0` test.  A record variable is
+  // bound through the view's projection (`@FR-R-CopyView`'s `OpGetField(a, 0)`): a plain set
+  // from it is a copy (`@FR-B-Copy`), where the write would land.
+  if has_target {
+    // `@FR-N-Default` and `@FR-H-Write-Else`: a place discharged with a constructed record always lands.
+    lands = discharge_always_lands(e, target) || match el_ir::unspan(target) {
+      NdVar { n: p } => len([for s in steps if match el_ir::unspan(s) { NdSet { var: q, inner: rhs } => q == p && discharge_always_lands(e, rhs), _ => false } { 1 }]) > 0,
+      _ => false
+    };
+    if lands {
+      eat = e.p.nodes[orelse].at;
+      if eat > 0 && (e.p.src[eat - 1] is Ident) {
+        eat -= 1;
+      }
+      el::diag_warn(e, "else-never-runs", eat, "this `else` never runs: the place is discharged with a record (`?` or `?? Type {{ … }}`), so the write always lands — in that record when the element is absent; drop the discharge to run the arm when the element is absent");
+    }
+    tp = store_target_type(e, vars, target);
+    present = el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }]);
+    take_over = el_ir::v_if(el::cl(e, "OpNot", [present]), ir::NdBoolean { b: true }, el::cl(e, "n_get_store_lock", [ir::NdVar { n: wt }]));
+    rd = match el_types::base(tp) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+    bound = if target is NdVar && rd >= 0 { el::cl(e, "OpGetField", [target, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, rd).known_type }]) } else { target };
+    head_ops: vector<ir::Node> = [el_ir::v_set(wt, bound), el_ir::v_if(take_over, el_ir::v_set(wt, el::cl(e, "OpNullReported", [])), ir::NdNull)];
+    pre_at += [write_steps[0]!];
+    pre_ops += [head_ops];
+    absent = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }])]);
+  }
+  misfit = ir::NdNull;
+  // The checked value is a full-width `integer?`, so the slot's own top code (`@FR-N-Reserve`)
+  // is never mistaken for a misfit.
+  if narrow_at >= 0 {
+    fv = el_vars::create_unique(vars, "store_value", ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } });
+    el_vars::set_defined(vars, fv);
+    below = el::cl(e, "OpLtInt", [ir::NdVar { n: fv }, ir::NdLong { n: lo }]);
+    above = el::cl(e, "OpLtInt", [ir::NdLong { n: hi }, ir::NdVar { n: fv }]);
+    missing = el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [ir::NdVar { n: fv }])]);
+    cond = el_ir::v_if(missing, ir::NdBoolean { b: true }, el_ir::v_if(below, ir::NdBoolean { b: true }, above));
+    checked = el_ir::v_if(cond, el::cl(e, "OpConvIntFromNull", []), ir::NdVar { n: fv });
+    tk = take_range_operand(steps[narrow_at]!, checked);
+    if tk.taken != null {
+      steps[narrow_at] = tk.node;
+      pre_at += [narrow_at];
+      pre_ops += [[el_ir::v_set(fv, tk.taken!)]];
+      misfit = cond;
+    }
+  }
+  // Each group goes in front of its step, the target's before the value's at one step.
+  out: vector<ir::Node> = [];
+  for st in steps {
+    for g in pre_at {
+      if g == st#index {
+        out += pre_ops[g#index] ?? [];
+      }
+    }
+    out += [st];
+  }
+  failed = if absent is NdNull { misfit } else if misfit is NdNull { absent } else { el_ir::v_if(absent, ir::NdBoolean { b: true }, misfit) };
+  if !(failed is NdNull) {
+    out += [el_ir::v_if(failed, arm, ir::NdNull)];
+  }
+  ir::NdInsert { items: out }
+}
+
+// Does `n` discharge null with a constructed `Object` literal fallback (`@FR-N-Default`)?
+fn discharge_always_lands(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => block[0].name == "ncc" && len(block[0].operators) > 0 && match el_ir::unspan(block[0].operators[-1]!) {
+      NdIf { f } => match el_ir::unspan(f) {
+        NdBlock { block: fb } => fb[0].name == "Object",
+        _ => false
+      },
+      _ => false
+    },
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) > 0 && discharge_always_lands(e, args[0]!),
+    _ => false
+  }
+}
+
+// The store's place, bound once (`parse_store_else`): `_store_target_N` typed as what the target
+// answers (`store_target_type`), a view of what it names — never freed by this frame — borrowing
+// the variable the place is read out of (`depending`).  On the second pass the name is the first
+// pass's variable, whose type it keeps.
+fn store_target(e: el::El, vars: el_vars::Vars, target: ir::Node) -> integer {
+  stt = store_temp_type(e, vars, target);
+  wt = el_vars::create_unique(vars, "store_target", stt);
+  if el_types::is_unknown(el_vars::tp(vars, wt)) {
+    el_vars::set_type(vars, wt, stt);
+  }
+  el_vars::set_defined(vars, wt);
+  el_vars::set_skip_free(vars, wt, "parse_store_else");
+  src = borrow_source(target);
+  if src >= 0 {
+    el_vars::depend(vars, wt, src);
+  }
+  wt
+}
+
+// The type `_store_target_N` takes: what the target answers — but an F2-hoisted element place
+// whose collection field the port writes directly (`field_places`) is written in Rust through
+// `OpGetField(place, off, tp)`, which its `store_target_type` types by the operator's declared
+// result.
+fn store_temp_type(e: el::El, vars: el_vars::Vars, target: ir::Node) -> ir::TypeT {
+  match target {
+    NdVar { n } => if vars.field_places.contains(n) { return el::def(e, el::def_nr(e, "OpGetField")).returned[0] ?? ir::TyVoid; },
+    _ => {}
+  }
+  store_target_type(e, vars, target)
+}
+
+// `store_target_type`: what the store's target answers — a place reached through a discharge
+// (`k[5]?.f`) is the block answering the element or the fallback (loft#2570).
+fn store_target_type(e: el::El, vars: el_vars::Vars, target: ir::Node) -> ir::TypeT {
+  match target {
+    NdVar { n } => el_vars::tp(vars, n),
+    NdCall { def_nr } => el::def(e, def_nr).returned[0] ?? ir::TyVoid,
+    NdBlock { block } => if len(block) > 0 { block[0].result[0] ?? ir::TyVoid } else { ir::TyVoid },
+    _ => ir::TyVoid
+  }
+}
+
+// `write_target_arg`: which argument of a write op names the place it writes, or -1.
+// Does `n`, a chain of calls, hold a call of `name` anywhere among its arguments?
+fn call_under(e: el::El, n: ir::Node, name: text) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == name {
+        return true;
+      }
+      for a in args {
+        if call_under(e, a, name) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+pub fn write_target_arg(name: text) -> integer {
+  if name == "OpCopyRecord" {
+    return 1;
+  }
+  if starts_with(name, "OpSet") && name != "OpSetStackRef" && name != "OpSetStackFnRef" && name != "OpSetKeyed" {
+    return 0;
+  }
+  -1
+}
+
+// `store_borrow_source`: the variable a place is read out of, or -1.
+pub fn borrow_source(n: ir::Node) -> integer {
+  at = el_ir::unspan(n);
+  #ends "at descends into its first argument each round; the IR is a finite tree and any other node returns"
+  while !(at is NdVar) {
+    match at {
+      NdCall { args } => {
+        if len(args) == 0 {
+          return -1;
+        }
+        at = el_ir::unspan(args[0]!);
+      },
+      _ => { return -1; }
+    }
+  }
+  match at { NdVar { n: v } => v, _ => -1 }
+}
+
+// A step with its write op's argument `i` replaced (`step_call_args`: a call, or the call a
+// `Set` binds — an append's claim, `_elm = OpNewRecord(…)`).
+pub fn with_arg(st: ir::Node, i: integer, by: ir::Node) -> ir::Node {
+  match st {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: with_arg(inner, i, by) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: with_arg(inner, i, by) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == i { by } else { a } }] },
+    _ => st
+  }
+}
+
+fn replace_target_node(n: ir::Node, target: ir::Node, by: ir::Node) -> ir::Node {
+  if el_ir::unspan(n) == target {
+    return by;
+  }
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_target_node(inner, target, by) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { replace_target_node(a, target, by) }] },
+    _ => n
+  }
+}
+
+fn replace_other_args(st: ir::Node, skip_arg: integer, target: ir::Node, by: ir::Node) -> ir::Node {
+  match st {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_other_args(inner, skip_arg, target, by) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: replace_other_args(inner, skip_arg, target, by) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == skip_arg { a } else { replace_target_node(a, target, by) } }] },
+    _ => st
+  }
+}
+
+pub struct GuardRange {
+  pub lo: integer,
+  pub hi: integer
+}
+
+// `find_range_default`: the bounds of the first range guard (`OpRangeDefault(v, lo, hi, d)`) in
+// a step, or null.
+pub fn range_default_bounds(n: ir::Node) -> GuardRange? {
+  match n {
+    NdSpan { inner } => range_default_bounds(inner),
+    NdSet { inner } => range_default_bounds(inner),
+    NdCall { args } => {
+      if len(args) == 4 {
+        lo = match args[1]! { NdLong { n: l } => l, _ => null };
+        hi = match args[2]! { NdLong { n: h } => h, _ => null };
+        if lo != null && hi != null {
+          return GuardRange { lo: lo!, hi: hi! };
+        }
+      }
+      for a in args {
+        r = range_default_bounds(a);
+        if r != null {
+          return r;
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+// A step with its first range guard's operand replaced, and that operand.
+pub struct Taken {
+  pub node: ir::Node,
+  pub taken: ir::Node?
+}
+
+// `take_range_default_operand`.
+pub fn take_range_operand(n: ir::Node, by: ir::Node) -> Taken {
+  match n {
+    NdSpan { pos, inner } => {
+      t = take_range_operand(inner, by);
+      Taken { node: ir::NdSpan { pos: pos, inner: t.node }, taken: t.taken }
+    },
+    NdSet { var, inner } => {
+      t = take_range_operand(inner, by);
+      Taken { node: ir::NdSet { var: var, inner: t.node }, taken: t.taken }
+    },
+    NdCall { def_nr, args } => {
+      if len(args) == 4 && args[1]! is NdLong && args[2]! is NdLong {
+        return Taken { node: ir::NdCall { def_nr: def_nr, args: [by] + args[1..] }, taken: args[0]! };
+      }
+      for a in args {
+        t = take_range_operand(a, by);
+        if t.taken != null {
+          return Taken { node: ir::NdCall { def_nr: def_nr, args: [for b in args { if b#index == a#index { t.node } else { b } }] }, taken: t.taken };
+        }
+      }
+      Taken { node: n, taken: null }
+    },
+    _ => Taken { node: n, taken: null }
+  }
+}
+
+// `Parser::is_append_op`: is operator `nr` an append's step — a claim in, a push onto or a filing
+// into the collection its argument 0 names (loft#2549)?
+fn append_op(e: el::El, nr: integer) -> boolean {
+  nm = el::def(e, nr).name;
+  nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpAppendVector" || nm == "OpAppendCopy" || nm == "n_keyed_entry_ints" || nm == "n_keyed_entry_text"
+}
+
+// `flatten_inserts`: the steps of a statement, every nested `Insert` spliced in where it stands.
+fn flatten_inserts(n: ir::Node, out: vector<ir::Node>) {
+  match n {
+    NdInsert { items } => {
+      for s in items {
+        flatten_inserts(s, out);
+      }
+    },
+    _ => { out += [n]; }
+  }
+}

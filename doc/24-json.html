@@ -93,7 +93,8 @@ User.parse(json_parse(text))   -&gt;  Addr.zip: expected JNumber, got JString
 <span class="kw">struct</span> <span class="en">Leaf</span>   { name: <span class="ty"><a href="stdlib-types.html">text</a></span> }
 <span class="kw">struct</span> <span class="en">Pick</span>   { leaves: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Leaf</span>&gt;, best: <span class="ty"><a href="stdlib-text.html">reference</a></span>&lt;<span class="en">Leaf</span>&gt;? }
 <span class="kw">struct</span> <span class="en">Link</span>   { label: <span class="ty"><a href="stdlib-types.html">text</a></span>, to: <span class="ty"><a href="stdlib-text.html">reference</a></span>&lt;<span class="en">Leaf</span>&gt; }</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {
+<pre><code>#long <span class="st">"the page itself: its sections, in reading order"</span>
+<span class="kw">fn</span> <span class="fn-call">main</span>() {
   u = <span class="en">User</span> { id: <span class="nm">42</span>, name: <span class="st">"Alice"</span>, email: <span class="st">"alice@example.com"</span> };
   json = <span class="st">"{u:j}"</span>;
   expected = `{{<span class="st">"id"</span>:<span class="nm">42</span>,<span class="st">"name"</span>:<span class="st">"Alice"</span>,<span class="st">"email"</span>:<span class="st">"alice@example.com"</span>}}`;
@@ -339,6 +340,7 @@ struct Leaf   { name: text }
 struct Pick   { leaves: vector&lt;Leaf&gt;, best: reference&lt;Leaf&gt;? }
 struct Link   { label: text, to: reference&lt;Leaf&gt; }
 
+#long "the page itself: its sections, in reading order"
 fn main() {
   u = User { id: 42, name: "Alice", email: "alice@example.com" };
   json = "{u:j}";

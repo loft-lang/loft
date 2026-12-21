@@ -34,7 +34,7 @@ most of them — an unknown local draws no finding, so this too only drops findi
 - a reassignment frees the store it displaces as its lowering does: before the value unless
   a witness names that store (`DisplacedFree::Pre`), or after it unless the value names it
   (`DisplacedFree::Stash`); a graph that cannot say keeps it.  A stashed free reaches a
-  parameter's store only as the records judge it (`@FR-F-ParamRebind`, `Run::stashed_free`):
+  parameter's store only as the records judge it (`@FR-F-ParamHeap`, `Run::stashed_free`):
   a visible by-value parameter the local named alone before the bind, rebound to a value that
   cannot be that store
   (`LOFT_RECORDS_SHAPES_NO_DISPLACED=1` frees nothing);
@@ -101,11 +101,14 @@ target (a store or null, never unknown or maybe freed), and found nothing at tha
 (`ShapeRun::vetoes`; `LOFT_RECORDS_NO_VETO=1` vetoes none).  A call that may write back
 through a `&` argument naming the local is no such evidence: the callee's release of the old
 store (a `&R?` written null) happens where the graphs do not look, so a finding about that
-local at that line is kept (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it; guard:
-`rules/calls/F-ParamRebind/a-plain-optional-parameter-handed-to-a-callee-that-writes-it-null-keeps-the-callers-record.loft`
-reads CAUGHT under `LOFT_NO_PARAM_HANDOFF_COPY`).  Guard:
+local at that line is kept (`LOFT_RECORDS_NO_WRITE_BACK_EVENT=1` vetoes it).  Guard:
 `rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-reads-the-local-a-pass-rebound.loft`
-reads clean only with the veto.  The graphs also veto a records LEAK of a store of site `s` (`ShapeRun::vetoes_leak`;
+reads clean only with the veto.  A finding about a STORED REFERENCE is never vetoed — one
+leaving the frame and one read through its holder after its record ended (`Run::points_found`):
+the graphs follow no stored reference, so the holder's read at that line is one they judge
+clean whatever the reference names (`LOFT_RECORDS_VETO_POINT_READS=1` vetoes the reads; guard
+`rules/heap/H-RefHome/a-reference-kept-past-the-loop-pass-that-ended-its-record-is-refused.loft`
+under `LOFT_NO_REF_HOME=1`).  The graphs also veto a records LEAK of a store of site `s` (`ShapeRun::vetoes_leak`;
 `LOFT_RECORDS_NO_LEAK_VETO=1` vetoes none): where they made stores of `s`, never let one go
 while live (no name, argument or slot reaches it, `ShapeRun::lost`), and at every exit reach
 each live one from the answer or a parameter (`exit_live`; `exit_unsure` where an unknown

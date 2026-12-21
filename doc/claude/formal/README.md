@@ -190,7 +190,7 @@ the table below is derived from the chapters and says nothing the chapters do no
 
 | doc | area | status |
 |---|---|---|
-| [types.md](types.md) | type system + conversion relation (incl. integer width) | **0 open**; the value/null model (DN1–DN6), null-flow (`N-Prop`/`N-Domain`/`N-Cast`/`N-Store`, DN3-Float) and the narrowing rules; register in [types-history.md](types-history.md) |
+| [types.md](types.md) | type system + conversion relation (incl. integer width) | **1 open** (`D-Guard-Capture`, loft#2924); the value/null model (DN1–DN6), null-flow (`N-Prop`/`N-Domain`/`N-Cast`/`N-Store`, DN3-Float) and the narrowing rules; register in [types-history.md](types-history.md) <!-- doc-lint: ok --> |
 | [binding.md](binding.md) | reference types & `&` (the bind-site link law) + the `const` immutability axis | **0 open** — `&` is a type annotation (`B-Ref-*`), the bind-site link law, `B-Ref-Reshape` (disturbing a container under a live `&` is refused), the two-level `const` model; register in [binding-history.md](binding-history.md) |
 | [grammar.md](grammar.md) | concrete grammar + operator precedence | **0 open** — the 12-level precedence ladder; the prefix-`&`/infix-`&` overload and the non-CFG surface are decided edges (@C81/@C82) |
 | [operational.md](operational.md) | small-step semantics — the scalar core | **2 open** — the META pair `D-op-1`/`D-op-2` (conformance is differential, not definitional), inherited by every operational chapter below; `(E-Once)` states that an operand of any form is reduced once; register in [operational-history.md](operational-history.md) |
@@ -240,6 +240,12 @@ tags reserves, *"`@`-prefixed so regex is unambiguous"*, with its own namespace 
 corpus annotations `@ARGS` / `@NAME` / `@IGNORE` / `@EXPECT_ERROR`. Measured: a bare-`@` reading
 of `src/` returned 4142 hits, not one of them a rule. A site that enforces a rule names it in a comment, at the one moment the fact
 is reliably known: while making that site obey it.
+
+The sites are read from the Rust (`src/`), the standard library (`default/`) and the
+loft-in-loft port (`selfhost/src`, `lib/loft_*/src`): a port function enforces the same rule
+and cites it the same way, and `check` resolves its citations too.  What the port carries
+against the Rust file it answers for is `scripts/port_citations.py`'s
+([plan 246](../plans/246-port-rule-citations/README.md)).
 
 What that buys, and none of it is available from a rule NAME alone:
 

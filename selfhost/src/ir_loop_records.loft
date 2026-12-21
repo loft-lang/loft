@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/opt/loop_records.rs` transcribed (`@FR-R-LoopRecord`'s analysis): the record
+// @I64 — the analyses every backend asks; the rules it answers are in `formal/rewrites.md`.
+// @PLN91 — `@FR-R-LoopRecord`'s analysis: the record
 // locals a loop builds afresh on every pass, with the coverage question `@FR-R-CompleteWrite`
 // asks (`group_covers_type`) and `opt::ret_adopt::complete_writes`, which reads it.
 //
@@ -143,7 +144,6 @@ fn written_at(w: Writes, pos: integer) -> integer {
   -1
 }
 
-// port: loop_records.rs fn set_width.
 fn set_width(name: text) -> integer {
   if name == "OpSetBoolean" || name == "OpSetByte" || name == "OpSetByteNullable" || name == "OpSetEnum" {
     1
@@ -160,7 +160,7 @@ fn set_width(name: text) -> integer {
   }
 }
 
-// port: loop_records.rs fn variant_union — the fields of every variant, one per position; null
+// The fields of every variant, one per position; null
 // where two variants put fields of different widths at one position.
 fn variant_union(b: ir::Bundle, values: vector<ir::EnumPair>) -> vector<ir::DbField>? {
   out: vector<ir::DbField> = [];
@@ -188,14 +188,12 @@ fn variant_union(b: ir::Bundle, values: vector<ir::EnumPair>) -> vector<ir::DbFi
   out
 }
 
-// port: loop_records.rs fn whole_copy_covers.
 fn whole_copy_covers(b: ir::Bundle, args: vector<ir::Node>, tp: integer) -> boolean {
   n = arg_int(args, 2) ?? -1;
   fresh_same = n >= 0 && n <= 65535 && (n & COPY_FRESH_DEST) != 0 && (n & COPY_TP_MASK) == tp;
   fresh_same || !owns_heap(b, tp)
 }
 
-// port: loop_records.rs fn leaves_written.
 fn leaves_written(b: ir::Bundle, w: Writes, base: integer, tp: integer) -> boolean {
   if tp < 0 || tp >= len(b.types) || !((b.types[tp]!.parts[0] ?? ir::PtBase) is PtStruct) {
     return false;
@@ -225,9 +223,10 @@ fn contains_node(list: vector<ir::Node>, n: ir::Node) -> boolean {
   false
 }
 
-// port: loop_records.rs fn group_covers_type — do the statements following `at` in `ops` cover
+// Do the statements following `at` in `ops` cover
 // every field position of `tp` with contiguous writes on `target`?  `fresh` holds the
-// fresh-field copies (`CompleteWrites::fresh_fields`).
+// fresh-field copies (`CompleteWrites::fresh_fields`).  The prefill elision of @PLN157 § V-y.
+#long "inherited"
 pub fn group_covers_type(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: integer, tp: integer, fresh: vector<ir::Node>) -> boolean {
   if tp < 0 || tp >= len(b.types) {
     return false;
@@ -261,6 +260,8 @@ pub fn group_covers_type(b: ir::Bundle, ops: vector<ir::Node>, at: integer, targ
         stop = true;
       },
       NdIf { cond, t: then, f: els } => {
+        // `@FR-R-ValueRecord`'s copy out of a nullable carrier: the present arm covers by its
+        // own sets, the absent arm by the whole copy.
         cargs = call_named(b, els, "OpCopyRecord");
         tb = match scope_fn::unspan(then) { NdBlock { block } => block[0]!.operators, _ => [] };
         if !names_target(cond, target) && cargs != null && arg_var(cargs!, 1) == target && (scope_fn::unspan(then) is NdBlock) {
@@ -358,14 +359,15 @@ pub fn group_covers_type(b: ir::Bundle, ops: vector<ir::Node>, at: integer, targ
 // ---- `complete_writes` ---------------------------------------------------------------------
 
 // What `complete_writes` admitted: the locals whose every mint heads a covering group, the
-// element types whose every `OpNewRecord` does, and the fresh-field copies.
+// element types whose every `OpNewRecord` does, and the fresh-field copies — `@C137`'s
+// just-created destination, whose null arm writes what the prefill would.
 pub struct CompleteWrites {
   pub db_vars: vector<integer>,
   pub mint_tps: vector<integer>,
   pub fresh: vector<ir::Node>,
 }
 
-// port: ret_adopt.rs fn field_chain_root — the variable a field chain is rooted at (-1 none),
+// The variable a field chain is rooted at (-1 none),
 // and whether it IS that variable.
 fn chain_root(b: ir::Bundle, v: ir::Node, whole: vector<boolean>) -> integer {
   match scope_fn::unspan(v) {
@@ -384,7 +386,7 @@ fn chain_root(b: ir::Bundle, v: ir::Node, whole: vector<boolean>) -> integer {
   r
 }
 
-// port: ret_adopt.rs fn fresh_field_copy — a record copy into a field reached from `target`,
+// A record copy into a field reached from `target`,
 // not flagged FRESH: the copy node (`NdNull` none).
 fn fresh_field_copy(b: ir::Bundle, stmt: ir::Node, target: integer) -> ir::Node {
   args = call_named(b, stmt, "OpCopyRecord") ?? return ir::NdNull;
@@ -400,7 +402,6 @@ fn fresh_field_copy(b: ir::Bundle, stmt: ir::Node, target: integer) -> ir::Node 
   if root == target && root >= 0 && !whole[0]! && (raw & COPY_FRESH_DEST) == 0 { scope_fn::unspan(stmt) } else { ir::NdNull }
 }
 
-// port: ret_adopt.rs fn collect_fresh_fields.
 fn collect_fresh_fields(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: integer, out: vector<ir::Node>) {
   for i in at..len(ops) {
     stmt = ops[i]!;
@@ -416,7 +417,7 @@ fn collect_fresh_fields(b: ir::Bundle, ops: vector<ir::Node>, at: integer, targe
   }
 }
 
-// port: ret_adopt.rs fn guarded_mint — `if <test of v> null else OpDatabase(v, tp)`: `[v, tp]`,
+// `if <test of v> null else OpDatabase(v, tp)`: `[v, tp]`,
 // `[]` none.
 fn guarded_mint(b: ir::Bundle, stmt: ir::Node) -> vector<integer> {
   match scope_fn::unspan(stmt) {
@@ -452,7 +453,6 @@ fn other_var(n: ir::Node, v: integer) -> boolean {
   false
 }
 
-// port: ret_adopt.rs fn call_pair_covers.
 fn call_pair_covers(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: integer, tp: integer, depth: integer) -> boolean {
   rest: vector<ir::Node> = [];
   for i in at..len(ops) {
@@ -513,7 +513,7 @@ fn call_pair_covers(b: ir::Bundle, ops: vector<ir::Node>, at: integer, target: i
   }
 }
 
-// port: ret_adopt.rs fn buffer_complete — does `f` write every field of the return buffer it is
+// Does `f` write every field of the return buffer it is
 // handed before it answers it?  A recursive chain answers no past two levels.
 fn buffer_complete(b: ir::Bundle, f: integer, depth: integer) -> boolean {
   def = b.data.definitions[f]!;
@@ -589,7 +589,6 @@ fn count_of(c: Counts, k: integer) -> integer {
   0
 }
 
-// port: ret_adopt.rs fn mint_site_counts.
 fn mint_sites(b: ir::Bundle, n: ir::Node, db: Counts, mint: Counts) {
   match n {
     NdCall { def_nr, args } => {
@@ -624,7 +623,7 @@ struct CwScan {
   depth: integer,
 }
 
-// port: ret_adopt.rs fn complete_writes — the literal groups whose write set is COMPLETE.
+// The literal groups whose write set is COMPLETE.
 pub fn complete_writes(b: ir::Bundle, d: integer, depth: integer) -> CompleteWrites {
   def = b.data.definitions[d]!;
   s = CwScan { out: CompleteWrites { db_vars: [], mint_tps: [], fresh: [] }, db_declined: [], mint_declined: [], db_covered: Counts { keys: [], n: [] }, mint_covered: Counts { keys: [], n: [] }, depth: depth };
@@ -750,7 +749,6 @@ pub struct LoopRecord {
   pub refill: boolean,
 }
 
-// port: loop_records.rs fn vector_field_offsets.
 pub fn vector_field_offsets(b: ir::Bundle, tp: integer) -> vector<integer> {
   out: vector<integer> = [];
   if tp < 0 || tp >= len(b.types) || !((b.types[tp]!.parts[0] ?? ir::PtBase) is PtStruct) {
@@ -764,7 +762,6 @@ pub fn vector_field_offsets(b: ir::Bundle, tp: integer) -> vector<integer> {
   out
 }
 
-// port: loop_records.rs fn vector_field_numbers.
 fn vector_field_numbers(b: ir::Bundle, tp: integer) -> vector<integer> {
   out: vector<integer> = [];
   if tp < 0 || tp >= len(b.types) || !((b.types[tp]!.parts[0] ?? ir::PtBase) is PtStruct) {
@@ -778,7 +775,6 @@ fn vector_field_numbers(b: ir::Bundle, tp: integer) -> vector<integer> {
   out
 }
 
-// port: loop_records.rs fn refillable_plain.
 fn refillable_plain(b: ir::Bundle, tp: integer) -> boolean {
   if tp < 0 || tp >= len(b.types) || !((b.types[tp]!.parts[0] ?? ir::PtBase) is PtStruct) {
     return false;
@@ -802,7 +798,7 @@ fn refillable_plain(b: ir::Bundle, tp: integer) -> boolean {
   true
 }
 
-// port: loop_records.rs fn mint_type_of — the type `buf`'s first `OpDatabase(buf, tp)` names, -1.
+// The type `buf`'s first `OpDatabase(buf, tp)` names, -1.
 pub fn mint_type_of(b: ir::Bundle, n: ir::Node, buf: integer) -> integer {
   a = call_named(b, n, "OpDatabase");
   if a != null && len(a!) == 2 && arg_var(a!, 0) == buf {
@@ -828,7 +824,7 @@ struct Zeros {
   blk: integer,
 }
 
-// port: loop_records.rs fn loop_record_zeros — every mint of `v` heads a literal group that
+// Every mint of `v` heads a literal group that
 // writes every field of `tp`, and every zero of a vector field of `v` is one of those groups'.
 fn loop_record_zeros(b: ir::Bundle, body: ir::Node, v: integer, tp: integer) -> vector<integer>? {
   offs = vector_field_offsets(b, tp);
@@ -970,6 +966,7 @@ fn decl_walk(b: ir::Bundle, f: ir::Function, v: ir::Node, ls: integer, bs: integ
     NdLoop { block } => {
       lp = block[0]!;
       if lp.name == "tail_self" {
+        // `@FR-R-TailSelf`'s loop never falls through: transparent, a record in it is per pass.
       } else if nest && ls >= 0 {
         nbs = lp.scope;
       } else {
@@ -1002,7 +999,7 @@ fn is_v(n: ir::Node, v: integer) -> boolean {
   }
 }
 
-// port: loop_records.rs fn non_null_sets — how many non-null assignments each local receives in `node`.
+// How many non-null assignments each local receives in `node`.
 fn non_null_sets(node: ir::Node, sets: Counts) {
   n = scope_fn::unspan(node);
   match n {
@@ -1018,9 +1015,9 @@ fn non_null_sets(node: ir::Node, sets: Counts) {
   }
 }
 
-// port: loop_records.rs fn call_bind_owns_store (`@FR-B-Copy`, `@FR-O-Borrow`, `@FR-R-LoopRecord`) —
 // `dst = g(args)` binds `dst` in a store of `dst`'s own (`FirstArm::holds_own_store`), so an
-// argument `a == Var(v)` leaves no live borrow of `v` past the statement.
+// argument `a == Var(v)` leaves no live borrow of `v` past the statement (`@FR-B-Copy`,
+// `@FR-O-Borrow`, `@FR-R-LoopRecord`).
 fn call_bind_owns_store(b: ir::Bundle, f: ir::Function, sets: Counts, dst: integer, rhs: ir::Node) -> boolean {
   g = match scope_fn::unspan(rhs) { NdCall { def_nr } => def_nr, _ => -1 };
   if g < 0 || g >= len(b.data.definitions) || dst < 0 || dst >= len(f.variables) {
@@ -1040,7 +1037,8 @@ fn call_bind_owns_store(b: ir::Bundle, f: ir::Function, sets: Counts, dst: integ
     && count_of(sets, dst) == 1 && is_rec && binds::is_loft_defined(callee)
 }
 
-// port: loop_records.rs fn loop_records' `check` — every mention of `v`, judged by its parent.
+// Every mention of `v`, judged by its parent.
+#long "inherited"
 fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check) {
   n = scope_fn::unspan(node);
   v = c.v;
@@ -1157,7 +1155,8 @@ fn check(b: ir::Bundle, f: ir::Function, sets: Counts, node: ir::Node, c: Check)
   }
 }
 
-// port: loop_records.rs fn loop_records — the loop records of `d`.
+// The loop records of `d`: `@FR-R-LoopRecord`, the
+// `@FR-R-LoopBuffer` shape for a plain no-heap record minted inside a loop.
 pub fn loop_records(b: ir::Bundle, d: integer) -> vector<LoopRecord> {
   out: vector<LoopRecord> = [];
   def = b.data.definitions[d]!;

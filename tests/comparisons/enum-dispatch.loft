@@ -32,7 +32,7 @@ enum Shape {
 fn area(self: Circle) -> float { PI * pow(self.r, 2.0) }
 fn area(self: Rect)   -> float { self.w * self.h }
 
-s.area();   // dispatches on the runtime variant
+_ = s.area();   // dispatches on the runtime variant
 assert(s.area() == 6.0, "the Rect arm ran");
 c: Shape = Circle { r: 1.0 };
 assert(c.area() > 3.14 and c.area() < 3.15, "the Circle arm ran");

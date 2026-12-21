@@ -8,6 +8,7 @@
 // Rule: @FR-I-RangeFrom.
 
 fn first_square_over(limit: integer) -> integer {
+  #ends "returns once i * i passes limit; the open range stops at the largest integer"
   for i in 1.. { if i * i > limit { return i; } }
   0
 }
@@ -15,6 +16,7 @@ fn main() {
   println("{first_square_over(50)}");
   big = 3000000000;
   n = 0;
+  #ends "breaks once i passes big + 1, on the third round"
   for i in big.. { if i > big + 1 { break; } n += i - big; }
   println("{n}");
 }

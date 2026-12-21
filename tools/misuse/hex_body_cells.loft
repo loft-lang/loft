@@ -1,0 +1,71 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The hex_body library called wrongly on purpose: one line per cell, `cell|answer`.  The rung
+// each answer lands on is in `hex_body_cells.tsv` beside this file (`scripts/misuse_census.py`,
+// API_SURFACE.md § Open work).  A `ctl_` cell is a right call beside the wrong ones.
+use hex_body;
+
+fn arm() -> hex_body::Rig {
+  r = hex_body::rig_new();
+  r = hex_body::rig_bone(r, -1, 0.0, 0.0, 2.0, -0.25, 0.25);
+  hex_body::rig_bone(r, 0, 2.0, 0.0, 1.0, -0.25, 0.25)
+}
+
+fn main() {
+  // Joints and wheels: a joint value is in turns.
+  j = hex_body::joint_new(0.0, -0.25, 0.25);
+  println("ctl_joint_new|{hex_body::joint_fits(j, 0.4)} {hex_body::joint_offer(j, 0.4)} {hex_body::joint_fits(j, hex_body::joint_offer(j, 0.4))}");
+  j = hex_body::joint_new(0.0, 0.25, -0.25);
+  println("joint_new_limits_swapped|{hex_body::joint_fits(j, 0.0)} {hex_body::joint_offer(j, 0.0)} {hex_body::joint_fits(j, hex_body::joint_offer(j, 0.0))}");
+  p = hex_body::pose_of(0.125, 1.0, 0.0);
+  println("ctl_pose_of|{p.0:.3} {p.1:.3}");
+  p = hex_body::pose_of(0.7853981633974483, 1.0, 0.0);
+  println("pose_of_given_radians|{p.0:.3} {p.1:.3}");
+  v = hex_body::wheel_value(3.0, 0.5, 0.0);
+  println("ctl_wheel_value|{v:.3}");
+  println("wheel_value_travel_radius_swapped|{hex_body::wheel_value(0.5, 3.0, 0.0):.3}");
+  println("wheel_value_radius_zero|{hex_body::wheel_value(3.0, 0.0, 0.0)}");
+  println("ctl_wheel_skid|{hex_body::wheel_skid(0.5, v, 3.0) < 0.000001}");
+  println("wheel_skid_in_the_order_of_wheel_value|{hex_body::wheel_skid(3.0, 0.5, v) < 0.000001} {hex_body::wheel_skid(3.0, 0.5, v):.3}");
+
+  // The rig: an upper arm of 2 and a forearm of 1, each joint free a quarter turn either way.
+  r = arm();
+  s = hex_body::rig_world_seg(r, [0.125, 0.125], 1);
+  println("ctl_rig_world_seg|{hex_body::rig_admissible(r)} {s.0:.3} {s.1:.3} {s.2:.3} {s.3:.3}");
+  s = hex_body::rig_world_seg(r, [0.125], 1);
+  println("rig_world_seg_values_too_few|{s.0:.3} {s.1:.3} {s.2:.3} {s.3:.3}");
+  s = hex_body::rig_world_seg(r, [0.125, 0.125], 2);
+  println("rig_world_seg_bone_past_the_last|{s.0:.3} {s.1:.3} {s.2:.3} {s.3:.3}");
+  s = hex_body::rig_world_seg(r, [0.125, 0.375], 1);
+  println("rig_world_seg_value_past_the_limit|{s.0:.3} {s.1:.3} {s.2:.3} {s.3:.3}");
+  lost = hex_body::rig_bone(hex_body::rig_new(), -1, 0.0, 0.0, 2.0, -0.25, 0.25);
+  lost = hex_body::rig_bone(lost, 5, 2.0, 0.0, 1.0, -0.25, 0.25);
+  s = hex_body::rig_world_seg(lost, [0.125, 0.125], 1);
+  println("rig_world_seg_parent_absent|{s.0:.3} {s.1:.3} {s.2:.3} {s.3:.3}");
+  bent = hex_body::rig_bone(hex_body::rig_new(), -1, 0.0, 0.0, 2.0, -0.25, 0.25);
+  bent = hex_body::rig_bone3(bent, 0, 2.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -0.25, 0.25);
+  s = hex_body::rig_world_seg(bent, [0.125, 0.125], 1);
+  println("rig_world_seg_of_a_spatial_rig|{hex_body::rig_admissible(bent)} {s.0:.3} {s.1:.3} {s.2:.3} {s.3:.3}");
+  println("rig_bone_limits_swapped|{hex_body::rig_admissible(hex_body::rig_bone(hex_body::rig_new(), -1, 0.0, 0.0, 2.0, 0.25, -0.25))}");
+  sp = hex_body::rig_bone(hex_body::rig_new(), -1, 0.0, 0.0, 2.0, -0.25, 0.25);
+  sp = hex_body::rig_bone3(sp, 0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, -0.25, 0.25);
+  t = hex_body::rig_world_seg3(sp, [0.0, 0.125], 1);
+  println("ctl_rig_bone3|{hex_body::rig_admissible(sp)} {t.3:.3} {t.4:.3} {t.5:.3}");
+  sw = hex_body::rig_bone(hex_body::rig_new(), -1, 0.0, 0.0, 2.0, -0.25, 0.25);
+  sw = hex_body::rig_bone3(sw, 0, 0.0, 0.0, 1.0, 1.0, 2.0, 0.0, 0.0, -0.25, 0.25);
+  t = hex_body::rig_world_seg3(sw, [0.0, 0.125], 1);
+  println("rig_bone3_offset_axis_swapped|{hex_body::rig_admissible(sw)} {t.3:.3} {t.4:.3} {t.5:.3}");
+  println("ctl_rig_text|{hex_body::rig_count(hex_body::rig_read(hex_body::rig_write(r, "arm")))}");
+  println("rig_read_of_a_name_with_a_space|{hex_body::rig_count(hex_body::rig_read(hex_body::rig_write(r, "left arm")))}");
+
+  // Collision proxies.
+  o = hex_body::bone_obb(r, [0.125, 0.125], 0, 0.5);
+  println("ctl_bone_obb|{hex_body::obb_contains(o, 0.707, 0.707)}");
+  o = hex_body::bone_obb(r, [0.125, 0.125], 0, -0.5);
+  println("bone_obb_negative_width|{hex_body::obb_contains(o, 0.707, 0.707)}");
+  println("ctl_bone_shape_has|{hex_body::bone_shape_has(r, [0.0, 0.0], 0, 0.5, 0.2, 0.1)}");
+  println("bone_shape_has_width_given_last|{hex_body::bone_shape_has(r, [0.0, 0.0], 0, 0.2, 0.1, 0.5)}");
+  println("ctl_seg_dist|{hex_body::seg_dist(0.0, 0.0, 4.0, 0.0, 2.0, 3.0)}");
+  println("seg_dist_xs_then_ys|{hex_body::seg_dist(0.0, 4.0, 0.0, 0.0, 2.0, 3.0)}");
+}

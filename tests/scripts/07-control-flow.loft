@@ -7,6 +7,7 @@
 //
 // @FR-I-Range: `1..6` visits 1..5; `5..5` and `5..1` run zero times.
 // @FR-I-RangeIncl: `1..=5` includes 5, `5..=5` runs once, `1..=0` runs zero times.
+#long "inherited"
 fn main() {
   // --- If / else if / else ---
   a = 12;

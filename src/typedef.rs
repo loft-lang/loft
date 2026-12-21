@@ -22,7 +22,7 @@ use crate::diagnostics::Level;
 use crate::keys::{Content, Str};
 use crate::lexer::Lexer;
 
-/// loft#876 — fold a field's declared default (`height: float = 1.5`) to the constant
+/// Fold a field's declared default (`height: float = 1.5`) to the constant
 /// the store schema can carry, or `None` when it is not one.
 ///
 /// A default is an arbitrary expression, and the store layer that answers "what is this
@@ -164,7 +164,7 @@ pub fn complete_definition(_lexer: &mut Lexer, data: &mut Data, d_nr: u32) {
 }
 
 /// Single home for resolving whether a `vector<S>` struct element uses the
-/// synthetic `__nullable<S>` enum, returning its def (loft#417).
+/// synthetic `__nullable<S>` enum, returning its def.
 /// Both the parse-time chokepoint (`e2_nullable_elem`) and the deferred forward-ref
 /// resolver (`copy_unknown_fields` below) call this so `vector<S>` resolves to the
 /// same element type whether `S` is defined before or after its use.  Returns the
@@ -249,7 +249,7 @@ fn copy_unknown_fields(data: &mut Data, d: u32) {
             && was != 0
             && !is_template(was)
         {
-            let resolved = data.def(was).returned.clone();
+            let resolved = data.named_type(was);
             set_attr_type_keeping_optional(data, d, nr, resolved, optional);
         } else if let Type::Vector(content, dep) = &attr_type
             && let Type::Unknown(was) = **content
@@ -375,7 +375,7 @@ pub fn actual_types_deferred(
                     && (!optional || was != 0)
                     && data.def_type(was) != DefType::TypeTemplate
                 {
-                    let resolved = data.def(was).returned.clone();
+                    let resolved = data.named_type(was);
                     if optional {
                         // Only the stub inside the `?` is replaced: `set_returned`'s
                         // "still unknown" check reads the wrapper as already set.
@@ -701,7 +701,7 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
             }
         }
     }
-    // QUALITY-history.md B5 fix: register `main_vector<T>` wrapper structs for every
+    // Register `main_vector<T>` wrapper structs for every
     // `vector<T>` field found on a struct or enum-value.  Parser paths
     // that assign or construct a `vector<T>` already call
     // `data.vector_def(...)`, but **struct-enum variant fields** (e.g.
@@ -721,8 +721,10 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
             continue;
         }
         for a_nr in 0..data.attributes(d_nr) {
-            if let Type::Vector(content, _) = data.attr_type(d_nr, a_nr) {
-                let content_tp = *content;
+            // A `vector<T>?` field is the same vector behind a null sentinel, and needs the
+            // same wrapper.
+            if let Type::Vector(content, _) = data.attr_type(d_nr, a_nr).base() {
+                let content_tp = (**content).clone();
                 let wrapper_name = data.vector_wrapper_name(&content_tp);
                 if data.def_nr(&wrapper_name) == u32::MAX {
                     pending.push(content_tp);
@@ -813,7 +815,7 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
             // `finish()` sizes it, or the added fields keep `position: 0` on top of each
             // other and the first real field, and the nullable form lays out differently from
             // its dense twin — a layout the `?` changed, which is exactly what @FR-L-Null
-            // forbids (loft#1125).  Invisible whenever the same index type also
+            // forbids.  Invisible whenever the same index type also
             // has a DENSE local somewhere in the program: that one registers it in time and
             // the nullable one inherits a correct layout.
             let tp = data.def(d_nr).variables.tp(v).base().clone();
@@ -937,7 +939,7 @@ fn report_unknown_key_fields(data: &mut Data, lexer: &mut Lexer) {
 ///   (`e2_nullable_elem`, gated on `LOFT_E2_SYNTH`) created at parse time.  A no-op when
 ///   none exist (gate off).
 fn synth_nullable_struct_fields(data: &mut Data, database: &mut Stores, lexer: &mut Lexer) {
-    // loft#896 — an embedded struct-typed field written `item: Row?` becomes the
+    // An embedded struct-typed field written `item: Row?` becomes the
     // synthetic `__nullable<Row>` enum so "absent" is discriminant `0`.  A field
     // typed `item: Row` stays dense: it cannot be absent and carries no discriminant.
     //
@@ -953,7 +955,7 @@ fn synth_nullable_struct_fields(data: &mut Data, database: &mut Stores, lexer: &
             // ⚠ Skips only the enum dispatcher (`Definition::synthetic` is set only at
             // `ir_schema.rs` as `Some("enum_dispatcher")`).  Generated types built via
             // `add_def` (`__tuple<…>`, `__fn_ref`, `__nullable<T>`) leave `synthetic` as
-            // `None`, which is what inline positions want (`formal/layout.md`, L-Null-Tag:
+            // `None`, which is what inline positions want (`formal/layout.md`, `@FR-L-Null-Tag`:
             // a `Node?` tuple member takes the tagged form like any embedded field).
             if data.def(host).synthetic.is_some() {
                 continue;
@@ -1002,8 +1004,7 @@ fn synth_nullable_struct_fields(data: &mut Data, database: &mut Stores, lexer: &
                 // and `Leaf?` laid out byte-identically, so `?` silently turned a shared
                 // pointer into an inline copy, and on a type whose reference graph returns
                 // to itself the inline form has no finite size at all — the reader got
-                // `field 'next' has no position (u16::MAX)` for a linked list's terminator
-                // (loft#1316).
+                // `field 'next' has no position (u16::MAX)` for a linked list's terminator.
                 if deps.contains(&u16::MAX) {
                     continue;
                 }
@@ -1102,6 +1103,20 @@ fn register_enum_db(data: &mut Data, database: &mut Stores, d: u32) {
             && let Type::Reference(sd, _) = data.attr_type(some_v, payload_attr)
         {
             name = format!("__nullable<{}>", data.qualified_type_name(sd));
+        }
+    }
+    // Two sources may each define an enum of one name (two libraries' `Sh`).  The store's
+    // layout dump and hash name a type by its db name (`Stores::layout_dump`), so the second
+    // definer takes its source-qualified name, as a second structure does
+    // (`database.structure` above): two types under one name are one identity there, and a
+    // dump naming `Sh` twice does not read back.  `LOFT_NO_ENUM_QUALIFY=1` keeps the bare name.
+    if !name.starts_with("__nullable<")
+        && database.has_type(&name)
+        && !crate::env_once!(std::env::var_os("LOFT_NO_ENUM_QUALIFY").is_some())
+    {
+        let qualified = data.qualified_type_name(d);
+        if !database.has_type(&qualified) {
+            name = qualified;
         }
     }
     // MINT, always — idempotence is keyed on the DEF above, never on the name.
@@ -1642,7 +1657,7 @@ pub(crate) fn fill_database(data: &mut Data, database: &mut Stores, d_nr: u32) {
             if nullable {
                 database.set_field_nullable(s_type, &data.attr_name(d_nr, a_nr), true);
             }
-            // loft#876 — the same "ONE parse-time site that knows" for the field's
+            // The same "ONE parse-time site that knows" for the field's
             // DECLARED default.  It lives here as an IR node and the store layer has no
             // evaluator, so a cast could not consult it and wrote the type's zero.
             if let Some(c) = fold_declared_default(data, &data.def(d_nr).attributes[a_nr].value) {
@@ -1722,4 +1737,64 @@ fn set_mutable_directed(data: &mut Data, on_d: u32, fields: &[(String, bool)], d
         }
         data.definitions[on_d as usize].attributes[a_nr].mutable = false;
     }
+}
+
+/// Can a value of type `t` hold a record of definition `target`, at any depth — through a
+/// reference, an enum's payload, a collection's elements, a tuple?  A type this walk does not
+/// know answers YES: a miss here would let a loop hold a header something can still move.
+pub(crate) fn type_reaches(
+    data: &Data,
+    t: &Type,
+    target: u32,
+    seen: &mut std::collections::HashSet<u32>,
+) -> bool {
+    match t {
+        Type::Integer(_)
+        | Type::Boolean
+        | Type::Float
+        | Type::Single
+        | Type::Character
+        | Type::Text(_)
+        | Type::Null
+        | Type::Void
+        | Type::Never
+        | Type::Enum(_, false, _) => false,
+        Type::Reference(d, _)
+        | Type::Enum(d, true, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _)
+        | Type::Hash(d, _, _) => def_reaches(data, *d, target, seen),
+        Type::Vector(elm, _) | Type::Optional(elm) | Type::RefVar(elm) | Type::Rewritten(elm) => {
+            type_reaches(data, elm, target, seen)
+        }
+        Type::Tuple(elms) => elms.iter().any(|e| type_reaches(data, e, target, seen)),
+        _ => true,
+    }
+}
+
+fn def_reaches(
+    data: &Data,
+    d: u32,
+    target: u32,
+    seen: &mut std::collections::HashSet<u32>,
+) -> bool {
+    if d == target {
+        return true;
+    }
+    if d as usize >= data.definitions.len() {
+        return true;
+    }
+    if !seen.insert(d) {
+        return false;
+    }
+    data.def(d)
+        .attributes()
+        .iter()
+        .any(|a| type_reaches(data, &a.typedef, target, seen))
+        || data
+            .children_of(d)
+            .into_iter()
+            .any(|c| data.def_type(c) == DefType::EnumValue && def_reaches(data, c, target, seen))
 }

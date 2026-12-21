@@ -14,8 +14,10 @@
 //! - **the ratchet** — the problem count over `tests/scripts` and the language suite does not
 //!   rise (`records_lifetime_ratchet`, ci.yml's required `leak-scan` job).
 //!
-//! The ownership oracle's dump modes (`LOFT_OWN_ORACLE=own`) keep one gate here: its fact reads
-//! the same on both backends (`oracle_fact_is_backend_identical_si2`).
+//! The ownership oracle's dump modes (`LOFT_OWN_ORACLE=own`) keep two gates here: its fact reads
+//! the same on both backends (`oracle_fact_is_backend_identical_si2`), and it agrees with the
+//! shipped fact on a slot-tagged projection
+//! (`the_oracle_reads_a_slot_tagged_projection_as_a_borrow`).
 
 use loft::file_access as fa;
 use std::collections::BTreeSet;
@@ -465,21 +467,6 @@ fn records_flag_an_injected_free_of_a_never_free_binding() {
     );
 }
 
-/// `@FR-F-ParamRebind` / `@FR-O-Complete` (@C188): a plain heap parameter handed to a `&`
-/// callee that writes it whole gets a local copy of its own (`__hoc_x`), released at scope exit
-/// as any local is; an interface `&Self` method in a bounded generic and a callee declared below
-/// its caller take it too.  Without that release the records report the record the callee wrote
-/// as leaked.
-#[test]
-fn records_flag_an_unreleased_handoff_copy() {
-    injected_is_reported(
-        "tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft",
-        ("LOFT_OWN_INJECT_DROP_FREE", "__hoc_x"),
-        "i_7Counter_n_run_it",
-        "Counter",
-    );
-}
-
 /// A closure kept across loop passes, for the stores' facts (`store_facts_tell_each_store_in_the_sources_terms`).
 const FACTS_PROG: &str = "struct In { v: vector<integer> }
 fn mk(n: integer) -> In { In { v: [1, 2, n] } }
@@ -625,5 +612,69 @@ fn findings_name_the_programs_terms() {
     assert!(
         raw.iter().any(|l| l.contains("__ref_")),
         "LOFT_STORE_EXPLAIN_ALL lost the lowering's text: {raw:?}"
+    );
+}
+
+/// A link walked through a `&` parameter (`s = &s.e`) re-points a slot local at a
+/// slot-tagged projection: `_slot_s_1 = OpSlotTag(OpGetField(s, …))`.
+const SLOT_WALK_PROG: &str = "enum Expr { Num { v: integer }, Neg { e: Expr } }
+struct Hd { f: Expr? }
+fn depth(x: Expr) -> integer { match x { Num { v } => v, Neg { e } => 1 + depth(e) } }
+fn zero_inner(s: &Expr?) {
+  #ends \"inherited\"
+  while s is Neg { s = &s.e; }
+  s = Num { v: 0 };
+}
+fn main() {
+  h = Hd { f: Neg { e: Neg { e: Num { v: 5 } } } };
+  zero_inner(h.f);
+  println(\"{depth(h.f!)}\");
+}
+";
+
+/// `@FR-O-Oracle` — the flow-sensitive oracle reads a slot-tagged projection as the borrow it
+/// is, as the shipped `ownership_of` does: `OpSlotTag` is one of the structural calls
+/// (`use_analysis::classifies_structurally`), never a callee summary, which answers `Owned`
+/// for an op with no loft body — the over-free direction the shadow-diff exists to catch.
+///
+/// @falsified-at: hand-measured by the run that wrote this test, on the build without
+///   `OpSlotTag` in `classifies_structurally`.
+///   CHANNEL: the `LOFT_OWN_ORACLE=own` shadow-diff on stderr.
+///   WITNESS: `DISAGREE v1: mine=Owned B=Borrowed(v0)` under `OWN n_zero_inner`; over the
+///   corpus the same shape gave all 30 `mine=Owned B=Borrowed(vN)` lines.
+#[test]
+fn the_oracle_reads_a_slot_tagged_projection_as_a_borrow() {
+    let dir = std::env::temp_dir().join(format!("loft-slot-walk-{}", std::process::id()));
+    fa::create_dir_all(&dir).expect("temp dir");
+    let prog = dir.join("p.loft");
+    fa::write(&prog, SLOT_WALK_PROG).expect("write the program");
+    let out = loft::platform::process::harness_command(loft_bin())
+        .arg("--check")
+        .arg(&prog)
+        .env("LOFT_OWN_ORACLE", "own")
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("run loft");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    let mut in_fn = false;
+    let mut summary = String::new();
+    let mut disagree = Vec::new();
+    for l in stderr.lines() {
+        if let Some(rest) = l.strip_prefix("OWN ") {
+            in_fn = rest.starts_with("n_zero_inner ");
+            if in_fn {
+                summary = l.to_string();
+            }
+        } else if in_fn && l.trim_start().starts_with("DISAGREE") {
+            disagree.push(l.to_string());
+        }
+    }
+    assert!(
+        !summary.is_empty(),
+        "the oracle printed no summary for n_zero_inner:\n{stderr}"
+    );
+    assert!(
+        disagree.is_empty(),
+        "the oracle disagrees with the shipped fact on a slot-tagged projection: {disagree:?}"
     );
 }

@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6 probe — presence and narrowing (p6-presence-narrowing.md).
+// a generic instantiated under a proof reads its own parameter unproven.
+// EXPECT: null
+// WARNS: 1
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn g<T>(x: integer?, d: T) -> integer { f(x) }
+fn main() { v = get(true); if v == null { return; } println("{g(null, 1)}"); }

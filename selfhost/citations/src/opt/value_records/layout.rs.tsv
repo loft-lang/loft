@@ -1,0 +1,4 @@
+uncarried	0
+port	lib/loft_opt/src/opt_vr_layout.loft
+registered	@FR-B-View	the port roots a view leaf in its value-record freshness module	lib/loft_opt/src/opt_vr_fresh.loft
+registered	@FR-O-Oracle	the port roots a view leaf in its value-record freshness module	lib/loft_opt/src/opt_vr_fresh.loft

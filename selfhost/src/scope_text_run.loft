@@ -2,9 +2,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/text_run.rs` transcribed (`@FR-R-TextRun`): a byte vector built only as a run of
+// @PLN91 — `@FR-R-TextRun`: a byte vector built only as a run of
 // another, then read once as text, is never built — the text is read off the run in place.  Runs
 // right after `scope_byte_copy`'s vector clause on the copies just guarded.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -77,7 +78,7 @@ fn has_call(v: ir::Node, op: integer) -> boolean {
   false
 }
 
-// port: text_run.rs fn rewrite
+// Rewrite every admitted text run in `code`.
 pub fn rewrite(b: ir::Bundle, d: ir::Definition, f: ir::Function, code: ir::Node) -> ir::Node {
   slice = scope_fn::def_nr(b, "OpSliceVector");
   if slice < 0 || !has_call(code, slice) {
@@ -173,6 +174,8 @@ fn rewrite_list(in_ops: vector<ir::Node>, cx: Cx, whole: ir::Node) -> vector<ir:
   ops
 }
 
+// The parts of one guarded run copy `@FR-R-ByteCopy` wrote:
+// `if g { OpSliceVector(t, v, lo, hi, tp) } else { the loop }`.
 fn parse_run(v: ir::Node, cx: Cx) -> Run? {
   match scope_fn::unspan(v) {
     NdIf { cond: g, t: fast, f: slow } => {
@@ -310,6 +313,7 @@ fn read_after(ops: vector<ir::Node>, j: integer, run: Run, vdb: integer, cx: Cx)
   protected: vector<integer> = [run.t, run.v, vdb];
   collect_guard_vars(run.guard, protected);
   k = j + 1;
+  #decreases len(ops) - k
   while k < len(ops) {
     op = ops[k]!;
     if holds_read(op, run.t, cx) {

@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PLN91 — `src/opt/buffer_owner.rs` transcribed: which rule OWNS a per-site buffer (`__vdb_N`)
-// or a record local, the front's one answer (`formal/rewrites.md` `(R-Phase)`).  By priority:
+// @I64 — the analyses every backend asks.
+// @PLN91 — which rule OWNS a per-site buffer (`__vdb_N`)
+// or a record local, the front's one answer (`formal/rewrites.md` `@FR-R-Phase`).  By priority:
 // `@FR-R-Apart` (its inline buffers and companions, then its apart records), `@FR-R-LitHoist`,
 // `@FR-R-ElemFirst`, `@FR-R-RetAdopt`.  A buffer none of them owns is free for
 // `@FR-R-LoopBuffer` and `@FR-R-LoopRecord`.
@@ -65,7 +66,7 @@ fn var_reads(n: ir::Node, out: vector<integer>) {
   }
 }
 
-// port: buffer_owner.rs fn owners — every owned buffer and record local of function `d`, with
+// Every owned buffer and record local of function `d`, with
 // its one owner; `apr` is the program's apart-record plan.
 pub fn owners(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan) -> Owners {
   out = Owners { vars: [], why: [] };
@@ -84,6 +85,7 @@ pub fn owners(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan) -> Owners
     }
   }
   i = 0;
+  #decreases len(apr.owners) - (i + 2)
   while i + 2 < len(apr.owners) {
     if apr.owners[i]! == d {
       claim(out, apr.owners[i + 1]!, APART_RECORD);

@@ -1,0 +1,32 @@
+uncarried	1
+port	lib/loft_syntax/src/lex.loft
+port	lib/loft_syntax/src/lex_syntax_diag.loft
+registered	@C54	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	@FR-F-Escape	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	@FR-F-Interp	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	@FR-F-Spec	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	@FR-F-Spec-Fill	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	@FR-G-Lex-Num	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	@FR-Op-Order	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	@PLN179	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	@PLN236	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	LOFT_LITERALS.md	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	loft#1146	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	loft#1559	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	loft#1908	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	loft#2679	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	loft#990	Scanning, which the port runs on the shared C runtime (`src/c/loft_lex.h`, reached through `crt::lex`) and has no function for.
+registered	@PLN109	The lexer's JSON mode serves the runtime's `json_parse`, which the port runs on the shared C runtime (`src/c/loft_json.h`).
+registered	@PLN166	The Rust lexer's own allocation costs; the port scans on the shared C runtime and reads its tokens from a vector.
+registered	loft#1772	The Rust lexer's process-wide name interner; the port scans on the shared C runtime and keeps no such set.
+registered	loft#1164	The Rust lexer's replay buffer for a revert; the port lexes a whole file into a token vector (`lex.loft`) and its cursor moves by index.
+registered	@PLN35	A test of the Rust lexer's replay buffer for a revert; the port lexes a whole file into a token vector (`lex.loft`) and its cursor moves by index.
+registered	loft#625	The Rust lexer's reporting seek (`to`); the port's tokens carry their own line and column, and nothing seeks.
+registered	loft#1648	The Rust parser reads each source once per pass; the port lexes a file once into a token vector, so its passes cannot meet two texts.
+registered	loft#2584	Rust's pass 1 counts the calls a right side makes because pass 2 decides the place before reading it; the port elaborates a whole syntax tree.
+registered	loft#1923	The port keeps a subscripted literal out of its destination in the elaboration of an assignment.	selfhost/src/el_ex_assign.loft
+registered	@F17	The port reads a named argument in its call-argument production.	lib/loft_syntax/src/syntax.loft
+registered	@PLN102	The port files a coded diagnostic in its diagnostics collector.	lib/loft_syntax/src/diagnostics.loft
+registered	@PLN131	the port owes it: a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#1003	the port owes it: a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@PLN251	A token's part in a mention set (`Lexer::mention_of`) is read off the syntax tree by the header sweep's `note_mentions`, which sits in the definitions file.	selfhost/src/el_definitions.loft

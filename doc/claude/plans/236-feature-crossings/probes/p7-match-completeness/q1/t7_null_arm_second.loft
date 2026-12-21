@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7-Q1 — an absent subject of a match (p7-match-completeness.md § P7-Q1).
+// The `null` arm written AFTER `[]`.  Under C it is taken.  Under A the `[]` arm takes the absent vector
+// first, so the `null` arm is dead and nothing says so.
+fn pick(k: integer) -> vector<integer>? { if k == 0 { null } else if k == 1 { [] } else { [7, 8] } }
+fn say(v: vector<integer>?) -> text { match v { [] => "empty", null => "absent", [x, ..rest] => "has {x}+{len(rest)}" } }
+fn main() { println("{say(pick(0))} | {say(pick(1))} | {say(pick(2))}"); }
+// EXPECT: absent | empty | has 7+1
+// TODAY: empty | empty | has 7+1 — the written `null` arm is never taken.

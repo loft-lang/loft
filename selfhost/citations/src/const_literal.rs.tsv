@@ -1,0 +1,3 @@
+uncarried	0
+port	lib/loft_ir/src/consts.loft
+registered	@PLN11	the port reads every constant body from its image; there is no native graph to choose against the store-backed one

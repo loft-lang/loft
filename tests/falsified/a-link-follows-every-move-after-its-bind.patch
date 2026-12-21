@@ -1,0 +1,1018 @@
+diff --git a/src/scopes/link_reaim.rs b/src/scopes/link_reaim.rs
+index 2e34c3b219..c1cba0c2ed 100644
+--- a/src/scopes/link_reaim.rs
++++ b/src/scopes/link_reaim.rs
+@@ -17,19 +17,17 @@
+ //! event has ended.
+ //!
+ //! A removal by position follows too (C13 step 5), where it is a statement of its own in the
+-//! bind's block, or in an arm, a block or a loop under it, from the vector the link names an
+-//! element of, a record field of one, or a vector or text field of the element itself
+-//! ([`link_place`], [`follows_move`])
++//! bind's block, or in an arm of an `if` or a block of its own under it, from the vector the
++//! link names an element of, a record field of one, or a vector or text field of the element
++//! itself ([`link_place`], [`follows_move`])
+ //! ([`super::view_walk::ViewWalk::followable_removal_links`]): the link's position becomes a
+ //! local written beside the bind, moved one down where the removal lay before it, and where the
+ //! removal takes the link's own element the link names a kept copy the frame owns (C14, G2) —
+ //! see [`removal_fixups`].  An insert by position follows the same way (C13 step 1): the
+-//! position moves one up where the insert lay at or before it ([`insert_fixup`]).  The
+-//! position, the flag that the element is gone and the keep are one state per bind
+-//! ([`LinkState`]), written beside the bind and moved by every followed move after it: two
+-//! moves in a row, and a move in a loop under the bind, which runs any number of times
+-//! (`Reaim::moved`, `Reaim::under_bind`).  A growth after a followed move still ends the link:
+-//! its re-bind would read the bind's projection, which no longer names the element.
++//! position moves one up where the insert lay at or before it ([`insert_fixup`]).  The bind
++//! ends at the move; where the move sits in one arm, it ends after the `if` too, since the
++//! arms' binds are joined (`Reaim::merge_arms`).  A move in a loop under the bind is not
++//! followed: the loop can run it again after the bind has ended.
+ //!
+ //! Any other event — a reorder, a new value, a callee's disturbance a by-index form cannot
+ //! follow — still ends the link, and the refusal reads the rewritten body as it read the old
+@@ -77,11 +75,6 @@ pub(super) struct RemovalFollow {
+ pub(super) struct Reaim {
+     /// A link → its bind, while it still names its element by that projection.
+     pub binds: HashMap<u16, Bind>,
+-    /// @PLN236 C13 steps 1 and 5 — a link a removal or an insert was followed past → its bind:
+-    /// it names its element through the bind's position state ([`LinkState`]), not the
+-    /// projection, so a later removal or insert is followed with the same state and nothing
+-    /// else is.  A new bind of the link, or a write of it, ends the entry.
+-    pub moved: HashMap<u16, Bind>,
+     /// A link → the growth statements since its bind that a use has not yet confirmed.
+     pub pending: HashMap<u16, Vec<*const Value>>,
+     /// A link whose bind a later event ended → the growths it was followed across before
+@@ -101,10 +94,6 @@ pub(super) struct Reaim {
+     /// each time that block runs: it is an arm of an `if` or a block of its own in a
+     /// statement.  A block in a loop, or in any other expression, has no entry.
+     pub parent: HashMap<*const Value, *const Value>,
+-    /// The same, through loops as well: a block → the block or loop holding it, and a loop
+-    /// statement → the block holding it.  A move reached this way may run any number of times
+-    /// after the bind, which the bind's position state follows.
+-    pub reach: HashMap<*const Value, *const Value>,
+     /// Each claim of a keyed add, `_elm = OpNewRecord(c, …)` → the add it begins
+     /// ([`KeyedAdd`]).
+     pub keyed_adds: HashMap<*const Value, KeyedAdd>,
+@@ -246,8 +235,6 @@ impl Reaim {
+         let mut inserts = HashMap::new();
+         let mut parent = HashMap::new();
+         block_parents(code, None, &mut parent);
+-        let mut reach = HashMap::new();
+-        block_reach(code, None, &mut reach);
+         code.walk(&mut |n| {
+             if let Value::Block(b) = n
+                 && insert_call(n, data).is_some()
+@@ -276,7 +263,6 @@ impl Reaim {
+             block_of,
+             placeable,
+             parent,
+-            reach,
+             keyed_adds,
+             inserts,
+             ..Reaim::default()
+@@ -301,57 +287,19 @@ impl Reaim {
+         false
+     }
+ 
+-    /// Does the statement at `stmt` sit in the bind's block or under it, through arms, blocks
+-    /// and loops?  A move there runs after the bind each time it runs, any number of times.
+-    pub fn under_bind(&self, bind: &Bind, stmt: *const Value) -> bool {
+-        let Some(&home) = self.block_of.get(&bind.at) else {
+-            return false;
+-        };
+-        let mut at = self.block_of.get(&stmt).copied();
+-        while let Some(b) = at {
+-            if b == home {
+-                return true;
+-            }
+-            at = self.reach.get(&b).copied();
+-        }
+-        false
+-    }
+-
+-    /// The bind `link` names its element by, while a move can still be followed past it: its
+-    /// projection's, or its position state's after an earlier move.
+-    pub fn followable_bind(&self, link: u16) -> Option<(&Bind, bool)> {
+-        match self.binds.get(&link) {
+-            Some(b) => Some((b, false)),
+-            None => self.moved.get(&link).map(|b| (b, true)),
+-        }
+-    }
+-
+-    /// @PLN236 C13 steps 1 and 5 — `link` follows the removal or the insert `stmt`: from here
+-    /// it names its element through its bind's position state ([`Reaim::moved`]).  A loop's
+-    /// second pass meets the same statement again; it is recorded once.
++    /// @PLN236 C13 steps 1 and 5 — `link` follows the removal or the insert `stmt`: its bind
++    /// ends here.
+     pub fn follow_removal(&mut self, stmt: *const Value, link: u16, insert: bool, keep: Keep) {
+-        let Some(bind) = self
+-            .binds
+-            .remove(&link)
+-            .or_else(|| self.moved.get(&link).cloned())
+-        else {
+-            return;
+-        };
+-        self.pending.remove(&link);
+-        if !self
+-            .removals
+-            .iter()
+-            .any(|r| r.stmt == stmt && r.link == link)
+-        {
++        if let Some(bind) = self.binds.remove(&link) {
++            self.pending.remove(&link);
+             self.removals.push(RemovalFollow {
+                 stmt,
+                 link,
+-                bind: bind.clone(),
++                bind,
+                 insert,
+                 keep,
+             });
+         }
+-        self.moved.insert(link, bind);
+     }
+ 
+     /// Before `stmt`'s own effects: a link it names that a growth left pending is used here
+@@ -429,7 +377,6 @@ impl Reaim {
+             };
+             self.binds.insert(*e, bind);
+             self.pending.remove(e);
+-            self.moved.remove(e);
+         }
+     }
+ 
+@@ -440,7 +387,6 @@ impl Reaim {
+         if written.is_empty() {
+             return;
+         }
+-        self.moved.retain(|e, _| !written.contains(e));
+         let placeable = &self.placeable;
+         let mut dropped = Vec::new();
+         self.binds.retain(|e, bind| {
+@@ -488,18 +434,12 @@ impl Reaim {
+         self.binds.clone()
+     }
+ 
+-    /// A pass over a loop's body starts from the binds at its entry, less those a move in the
+-    /// body was followed past: they name their element through the position state now.
+     pub fn start_pass(&mut self, entry: &HashMap<u16, Bind>) {
+         self.binds.clone_from(entry);
+-        let moved = &self.moved;
+-        self.binds.retain(|e, _| !moved.contains_key(e));
+     }
+ 
+     pub fn leave_loop(&mut self, entry: HashMap<u16, Bind>) {
+         self.binds = entry;
+-        let moved = &self.moved;
+-        self.binds.retain(|e, _| !moved.contains_key(e));
+         self.pending.retain(|e, _| self.binds.contains_key(e));
+     }
+ 
+@@ -529,8 +469,6 @@ impl Reaim {
+                 })
+                 .collect(),
+         };
+-        let moved = &self.moved;
+-        self.binds.retain(|e, _| !moved.contains_key(e));
+         self.pending.retain(|e, _| self.binds.contains_key(e));
+     }
+ }
+@@ -716,6 +654,15 @@ fn link_place<'a>(rhs: &'a Value, data: &Data) -> Option<LinkPlace<'a>> {
+     }
+ }
+ 
++/// `base` read through `fields`, innermost first: the link's place in the element `base` is.
++fn through_fields(data: &Data, base: Value, fields: &[(&Value, Option<&Value>)]) -> Value {
++    fields.iter().fold(base, |at, (pos, tp)| {
++        let mut args = vec![at, (*pos).clone()];
++        args.extend(tp.map(Clone::clone));
++        call(data, "OpGetField", args)
++    })
++}
++
+ /// @PLN236 C13 steps 1 and 5 — a `&` link the re-aim mode follows: to an element or a record
+ /// field of one (`is_amp_link`), or to a vector field (`is_amp_container_link`) or a text
+ /// field (`is_store_text_link`) of one.  Only a bind [`pure_element_projection`] accepts is
+@@ -749,9 +696,7 @@ pub(super) enum Keep {
+ /// takes, `None` for an insert.  Where no copy can be made (a text or vector element), or
+ /// the copy would own a droppable — which adds a release the author never wrote, a removed
+ /// element being the author's to release (`@FR-H-Drop-Not`) — the link follows a removal
+-/// only where the compiler sees it lies elsewhere: both positions constants that differ, at
+-/// the bind's first move made once after it (`first`) — after another move, or in a loop,
+-/// the link's position is no longer the constant.
++/// only where the compiler sees it lies elsewhere: both positions constants that differ.
+ pub(super) fn follows_move(
+     function: &Function,
+     e: u16,
+@@ -759,7 +704,6 @@ pub(super) fn follows_move(
+     container_tp: Option<&Type>,
+     data: &Data,
+     takes: Option<&Value>,
+-    first: bool,
+ ) -> Option<Keep> {
+     let place = link_place(rhs, data)?;
+     let field_link = followable_vector_field(function, e) || function.is_store_text_link(e);
+@@ -787,11 +731,23 @@ pub(super) fn follows_move(
+         return Some(keep);
+     }
+     match (j.unspan(), place.read.index.unspan()) {
+-        (Value::Int(j), Value::Int(k)) if first && *j >= 0 && j != k => Some(Keep::None),
++        (Value::Int(j), Value::Int(k)) if *j >= 0 && j != k => Some(Keep::None),
+         _ => None,
+     }
+ }
+ 
++/// The element read `at` made again at index `ix`, in the spelling it came in.
++fn element_read_at(data: &Data, at: &ElementRead, ix: Value) -> Value {
++    match at.size {
++        Some(size) => call(
++            data,
++            "OpGetVector",
++            vec![at.container.clone(), size.clone(), ix],
++        ),
++        None => call(data, "OpVectorRef", vec![at.container.clone(), ix]),
++    }
++}
++
+ /// The vector a bind names an element of, or a field of one at a constant position:
+ /// `OpGetVector(c, size, k)` and `OpVectorRef(c, k)` give `c`, and so does a field read above
+ /// either.
+@@ -863,31 +819,6 @@ fn block_parents(
+     }
+ }
+ 
+-/// [`Reaim::reach`]: each block and loop → the block or loop holding it, through `if` arms,
+-/// blocks of their own and loops.  Anything else on the way starts afresh, as in
+-/// [`block_parents`].
+-fn block_reach(
+-    v: &Value,
+-    enclosing: Option<*const Value>,
+-    reach: &mut HashMap<*const Value, *const Value>,
+-) {
+-    match v {
+-        Value::Block(b) | Value::Loop(b) => {
+-            let me = std::ptr::from_ref(v);
+-            if let Some(e) = enclosing {
+-                reach.insert(me, e);
+-            }
+-            for o in &b.operators {
+-                block_reach(o, Some(me), reach);
+-            }
+-        }
+-        Value::If(..) | Value::Span(_) => {
+-            v.for_each_child(&mut |c| block_reach(c, enclosing, reach));
+-        }
+-        _ => v.for_each_child(&mut |c| block_reach(c, None, reach)),
+-    }
+-}
+-
+ fn locals_of(v: &Value) -> Vec<u16> {
+     let mut out = Vec::new();
+     v.walk(&mut |n| {
+@@ -984,342 +915,79 @@ fn renamed(v: &Value, map: &HashMap<u16, u16>) -> Value {
+     out
+ }
+ 
+-/// @PLN236 C13 steps 1 and 5, C14 — one followed link's position state, shared by every move
+-/// of the one bind it follows: `ix = k` and, where a move can take the link's element, `gone =
+-/// false`, written after the bind `e = c[k]`.  Each move reads and moves `ix`; the removal that
+-/// takes the element fills the keep once and sets `gone`, and every move after it — a loop's
+-/// later turns included — leaves the link on the copy.
+-struct LinkState {
+-    ix: u16,
+-    link_tp: Type,
+-    /// The element at `ix`, and the link's place in it (through its field reads).
+-    read: Value,
+-    element: Value,
+-    /// Where a removal can take the element and a copy is kept.
+-    keep: Option<KeptLink>,
+-}
+-
+-/// A followed link's copy (C14): the flag, the keep, its known type, the place in the copy the
+-/// link names, and whether the copy is of the element holding the link's field.
+-struct KeptLink {
+-    gone: u16,
+-    var: u16,
+-    kt: Value,
+-    place: Value,
+-    holder: bool,
+-}
+-
+-impl LinkState {
+-    /// `link = if gone { the kept place } else { the element's place at ix }`.  A text link is
+-    /// bound again by the bare place call in each arm: a `Set` of one with any other value is
+-    /// a write through it (`view_walk::link_set_repoints`, which the interpreter asks too).
+-    fn rebind(&self, link: u16) -> Value {
+-        let text = matches!(self.link_tp.base(), Type::RefVar(_));
+-        let bind = |to: &Value, name: &'static str| {
+-            if text {
+-                v_set(link, to.clone())
+-            } else {
+-                v_set(link, v_block(vec![to.clone()], self.link_tp.clone(), name))
+-            }
+-        };
+-        let Some(k) = &self.keep else {
+-            return bind(&self.element, "link follow element");
+-        };
+-        if text {
+-            return v_if(
+-                Value::Var(k.gone),
+-                bind(&k.place, "link follow kept"),
+-                bind(&self.element, "link follow element"),
+-            );
+-        }
+-        let kept = v_block(
+-            vec![k.place.clone()],
+-            self.link_tp.clone(),
+-            "link follow kept",
+-        );
+-        let here = v_block(
+-            vec![self.element.clone()],
+-            self.link_tp.clone(),
+-            "link follow element",
+-        );
+-        v_set(link, v_if(Value::Var(k.gone), kept, here))
+-    }
+-
+-    /// `if cond { then }`, skipped once the link names its copy.
+-    fn while_here(&self, cond: Value, then: Value) -> Value {
+-        let step = v_if(cond, then, Value::Null);
+-        match &self.keep {
+-            Some(k) => v_if(Value::Var(k.gone), Value::Null, step),
+-            None => step,
+-        }
+-    }
+-}
+-
+-/// The state of each followed bind ([`LinkState`]), by its link and bind statement: its locals
+-/// added to `d`, their first values written after the bind.  The copy is the one the bind's
+-/// removals ask for; a bind whose copy no keep can be written for gets no state, so none of
+-/// its moves is followed and the refusal meets them.
+-fn link_states(
+-    data: &mut Data,
+-    d: u32,
+-    follows: &[RemovalFollow],
+-    plan: &mut Plan,
+-) -> HashMap<(u16, *const Value), LinkState> {
+-    let mut out: HashMap<(u16, *const Value), LinkState> = HashMap::new();
+-    let mut unkept: HashSet<(u16, *const Value)> = HashSet::new();
+-    for r in follows {
+-        let key = (r.link, r.bind.at);
+-        if unkept.contains(&key) {
+-            continue;
+-        }
+-        if let std::collections::hash_map::Entry::Vacant(slot) = out.entry(key) {
+-            let Some(place) = link_place(&r.bind.rhs, data) else {
+-                unkept.insert(key);
+-                continue;
+-            };
+-            let (size, k) = (place.read.size.cloned(), place.read.index.clone());
+-            let container = place.read.container.clone();
+-            let fields = owned_fields(&place);
+-            let link_tp = data.definitions[d as usize].variables.tp(r.link).clone();
+-            let vars = &mut data.definitions[d as usize].variables;
+-            let n = vars.count();
+-            let ix = vars.add_temp_var(&format!("__link_ix_{n}"), &crate::data::I32);
+-            plan.after.entry(r.bind.at).or_default().push((ix, k));
+-            let read = element_at(data, &container, size.as_ref(), ix);
+-            let element = through_owned(data, read.clone(), &fields);
+-            let state = LinkState {
+-                ix,
+-                link_tp,
+-                read,
+-                element,
+-                keep: None,
+-            };
+-            slot.insert(state);
+-        }
+-        if r.insert || r.keep == Keep::None || out.get(&key).is_some_and(|s| s.keep.is_some()) {
+-            continue;
+-        }
+-        if let Some(kept) = kept_link(data, d, r, plan) {
+-            if let Some(state) = out.get_mut(&key) {
+-                state.keep = Some(kept);
+-            }
+-        } else {
+-            out.remove(&key);
+-            unkept.insert(key);
+-        }
+-    }
+-    out
+-}
+-
+-/// The field reads of `place`, owned.
+-fn owned_fields(place: &LinkPlace) -> Vec<(Value, Option<Value>)> {
+-    place
+-        .fields
+-        .iter()
+-        .map(|(p, t)| ((*p).clone(), t.cloned()))
+-        .collect()
+-}
+-
+-/// `base` read through owned `fields`, innermost first.
+-fn through_owned(data: &Data, base: Value, fields: &[(Value, Option<Value>)]) -> Value {
+-    fields.iter().fold(base, |at, (pos, tp)| {
+-        let mut args = vec![at, pos.clone()];
+-        args.extend(tp.clone());
+-        call(data, "OpGetField", args)
+-    })
+-}
+-
+-/// `container[ix]`, in the spelling `size` gives (`OpGetVector` with one, `OpVectorRef`
+-/// without).
+-fn element_at(data: &Data, container: &Value, size: Option<&Value>, ix: u16) -> Value {
+-    match size {
+-        Some(size) => call(
+-            data,
+-            "OpGetVector",
+-            vec![container.clone(), size.clone(), Value::Var(ix)],
+-        ),
+-        None => call(data, "OpVectorRef", vec![container.clone(), Value::Var(ix)]),
+-    }
+-}
+-
+-/// The copy a followed bind keeps where its removal `r` takes the element (C14): of the record
+-/// the link names (the element, or a record field of one, of the type the last field read
+-/// gives), or of the element holding the vector or text field it names.  `None`: a shape no
+-/// keep is written for.
+-fn kept_link(data: &mut Data, d: u32, r: &RemovalFollow, plan: &mut Plan) -> Option<KeptLink> {
+-    let (container, tp, _) = removal_args(data, d, r.stmt)?;
+-    let Value::Int(elem_kt) = tp.unspan() else {
+-        return None;
+-    };
+-    let place = link_place(&r.bind.rhs, data)?;
+-    let fields = owned_fields(&place);
+-    let vars = &data.definitions[d as usize].variables;
+-    let (elem, kt, outer) = match r.keep {
+-        Keep::Named => {
+-            let Type::Reference(elem, _) = vars.tp(r.link).base() else {
+-                return None;
+-            };
+-            let kt = match fields.last() {
+-                Some((_, Some(Value::Int(t)))) => *t,
+-                Some(_) => return None,
+-                None => *elem_kt,
+-            };
+-            (*elem, kt, Vec::new())
+-        }
+-        Keep::Holder => {
+-            let Value::Var(c) = container.unspan() else {
+-                return None;
+-            };
+-            let Type::Vector(el, _) = vars.tp(*c).base() else {
+-                return None;
+-            };
+-            let Type::Reference(elem, _) = el.base() else {
+-                return None;
+-            };
+-            (*elem, *elem_kt, fields)
+-        }
+-        Keep::None => return None,
+-    };
+-    let vars = &mut data.definitions[d as usize].variables;
+-    let n = vars.count();
+-    let gone = vars.add_temp_var(&format!("__link_gone_{n}"), &Type::Boolean);
+-    let var = vars.add_temp_var(
+-        &format!("__link_keep_{n}"),
+-        &Type::Reference(elem, crate::data::Deps::none()),
+-    );
+-    plan.after
+-        .entry(r.bind.at)
+-        .or_default()
+-        .push((gone, Value::Boolean(false)));
+-    let kt = Value::Int(kt);
+-    let record = call(
+-        data,
+-        "OpGetField",
+-        vec![Value::Var(var), Value::Int(0), kt.clone()],
+-    );
+-    let holder = !outer.is_empty();
+-    let place = through_owned(data, record, &outer);
+-    Some(KeptLink {
+-        gone,
+-        var,
+-        kt,
+-        place,
+-        holder,
+-    })
+-}
+-
+-/// @PLN236 C13 steps 1 and 5, C14 — the fix-up beside each followed removal, in its place:
++/// @PLN236 C13 step 5, C14 — the fix-up beside each followed removal, in its place:
+ ///
+ /// ```text
+ /// rm = j;  if rm < 0 { rm = rm + len(c) }
+-/// if !gone_e { if rm == ix_e { free keep_e; keep_e = a copy of c[ix_e]; gone_e = true } }
++/// own_e = rm == ix_e;  if own_e { free keep_e; keep_e = a copy of c[ix_e] }
+ /// removed = remove(c, rm)
+-/// if removed { if !gone_e { if rm < ix_e { ix_e = ix_e - 1 } } }
+-/// e = if gone_e { keep_e } else { c[ix_e] }
++/// if removed && !own_e && rm < ix_e { ix_e = ix_e - 1 }
++/// e = if own_e { keep_e } else { c[ix_e] }
+ /// ```
+ ///
+-/// with the state of `e`'s bind ([`LinkState`]); a link no copy is kept for has no `gone_e`.
+-/// A followed insert gets [`insert_fixup`].  The keeps are returned: the caller nulls each at
+-/// the function's entry.
++/// with `ix_e = k` written after the link's bind `e = c[k]`.  The keeps are returned: the
++/// caller nulls each at the function's entry.
+ fn removal_fixups(
+     data: &mut Data,
+     d: u32,
+     removals: Vec<RemovalFollow>,
+     plan: &mut Plan,
+ ) -> Vec<u16> {
+-    let mut seen = HashSet::new();
+-    let removals: Vec<RemovalFollow> = removals
+-        .into_iter()
+-        .filter(|r| seen.insert((r.stmt, r.link)))
+-        .collect();
+-    let states = link_states(data, d, &removals, plan);
+-    let mut by_stmt: Vec<(*const Value, Vec<&RemovalFollow>)> = Vec::new();
+-    for r in &removals {
++    let mut by_stmt: Vec<(*const Value, Vec<RemovalFollow>)> = Vec::new();
++    for r in removals {
+         match by_stmt.iter_mut().find(|(s, _)| *s == r.stmt) {
+             Some((_, rs)) => rs.push(r),
+             None => by_stmt.push((r.stmt, vec![r])),
+         }
+     }
++    let mut keeps = Vec::new();
+     for (stmt, links) in by_stmt {
+-        let followed: Vec<(u16, &LinkState)> = links
+-            .iter()
+-            .filter_map(|r| states.get(&(r.link, r.bind.at)).map(|s| (r.link, s)))
+-            .collect();
+-        if followed.is_empty() {
+-            continue;
+-        }
+         if links.iter().any(|r| r.insert) {
+-            insert_fixup(data, d, stmt, &followed, plan);
+-        } else {
+-            removal_fixup(data, d, stmt, &followed, plan);
++            insert_fixup(data, d, stmt, &links, plan);
++            continue;
+         }
+-    }
+-    states
+-        .values()
+-        .filter_map(|s| s.keep.as_ref().map(|k| k.var))
+-        .collect()
+-}
+-
+-/// The fix-up of one followed removal ([`removal_fixups`]).
+-fn removal_fixup(
+-    data: &mut Data,
+-    d: u32,
+-    stmt: *const Value,
+-    links: &[(u16, &LinkState)],
+-    plan: &mut Plan,
+-) {
+-    let Some((container, tp, j)) = removal_args(data, d, stmt) else {
+-        return;
+-    };
+-    let vars = &mut data.definitions[d as usize].variables;
+-    let n = vars.count();
+-    let rm = vars.add_temp_var(&format!("__link_rm_{n}"), &crate::data::I32);
+-    let removed = vars.add_temp_var(&format!("__link_removed_{n}"), &Type::Boolean);
+-    let len = call(data, "OpLengthVector", vec![container.clone()]);
+-    let mut ops = vec![
+-        v_set(rm, j),
+-        v_if(
+-            call(data, "OpLtInt", vec![Value::Var(rm), Value::Int(0)]),
+-            v_set(rm, call(data, "OpAddInt", vec![Value::Var(rm), len])),
+-            Value::Null,
+-        ),
+-    ];
+-    for (_, s) in links {
+-        if let Some(k) = &s.keep {
+-            let source = if k.holder { &s.read } else { &s.element };
+-            let copy = vec![
+-                call(data, "OpFreeRef", vec![Value::Var(k.var)]),
+-                call(data, "OpDatabase", vec![Value::Var(k.var), k.kt.clone()]),
+-                call(
+-                    data,
+-                    "OpCopyRecord",
+-                    vec![source.clone(), Value::Var(k.var), k.kt.clone()],
+-                ),
+-                v_set(k.gone, Value::Boolean(true)),
+-            ];
+-            let own = call(data, "OpEqInt", vec![Value::Var(rm), Value::Var(s.ix)]);
+-            ops.push(s.while_here(own, v_block(copy, Type::Void, "link follow keep")));
++        let Some((container, tp, j)) = removal_args(data, d, stmt) else {
++            continue;
++        };
++        let Value::Int(kt) = tp.unspan() else {
++            continue;
++        };
++        let vars = &mut data.definitions[d as usize].variables;
++        let n = vars.count();
++        let at = Removal {
++            container,
++            kt: *kt,
++            rm: vars.add_temp_var(&format!("__link_rm_{n}"), &crate::data::I32),
++            removed: vars.add_temp_var(&format!("__link_removed_{n}"), &Type::Boolean),
++        };
++        let len = call(data, "OpLengthVector", vec![at.container.clone()]);
++        let mut ops = vec![
++            v_set(at.rm, j),
++            v_if(
++                call(data, "OpLtInt", vec![Value::Var(at.rm), Value::Int(0)]),
++                v_set(at.rm, call(data, "OpAddInt", vec![Value::Var(at.rm), len])),
++                Value::Null,
++            ),
++        ];
++        let mut after = Vec::new();
++        for r in links {
++            if let Some((before, rebind, keep)) = link_fixup(data, d, &r, &at, plan) {
++                ops.extend(before);
++                after.extend(rebind);
++                keeps.extend(keep);
++            }
+         }
+-    }
+-    ops.push(v_set(
+-        removed,
+-        call(data, "OpRemoveVector", vec![container, tp, Value::Var(rm)]),
+-    ));
+-    for (link, s) in links {
+-        let lies_before = call(data, "OpLtInt", vec![Value::Var(rm), Value::Var(s.ix)]);
+-        let down = v_set(
+-            s.ix,
+-            call(data, "OpMinInt", vec![Value::Var(s.ix), Value::Int(1)]),
++        let remove = call(
++            data,
++            "OpRemoveVector",
++            vec![at.container.clone(), tp, Value::Var(at.rm)],
+         );
+-        ops.push(v_if(
+-            Value::Var(removed),
+-            s.while_here(lies_before, down),
+-            Value::Null,
+-        ));
+-        ops.push(s.rebind(*link));
++        ops.push(v_set(at.removed, remove));
++        ops.extend(after);
++        plan.replace
++            .insert(stmt, v_block(ops, Type::Void, "link follow remove"));
+     }
+-    plan.replace
+-        .insert(stmt, v_block(ops, Type::Void, "link follow remove"));
++    keeps
+ }
+ 
+ /// @PLN236 C13 step 1 — the fix-up beside a followed insert, in its place:
+@@ -1328,18 +996,18 @@ fn removal_fixup(
+ /// at = j;  if at < 0 { at = at + len(c) }
+ /// n0 = len(c)
+ /// { _ins = OpInsertVector(c, size, at, tp); the element's writes }
+-/// if n0 < len(c) { if !gone_e { if at <= ix_e { ix_e = ix_e + 1 } } }
+-/// e = if gone_e { keep_e } else { c[ix_e] }
++/// if n0 < len(c) { if at <= ix_e { ix_e = ix_e + 1 } }
++/// e = c[ix_e]
+ /// ```
+ ///
+-/// with the state of `e`'s bind ([`LinkState`]).  An index outside `0..=len` inserts nothing
+-/// (`n0 == len(c)`), and the link keeps its position.  An insert removes no element, so it
+-/// fills no keep.
++/// with `ix_e = k` written after the link's bind `e = c[k]`.  An index outside `0..=len`
++/// inserts nothing (`n0 == len(c)`), and the link keeps its position.  An insert removes no
++/// element, so nothing is kept.
+ fn insert_fixup(
+     data: &mut Data,
+     d: u32,
+     stmt: *const Value,
+-    links: &[(u16, &LinkState)],
++    links: &[RemovalFollow],
+     plan: &mut Plan,
+ ) {
+     let Some(mut block) = find_stmt(data, d, stmt) else {
+@@ -1359,7 +1027,7 @@ fn insert_fixup(
+     {
+         args[2] = Value::Var(at);
+     }
+-    let len = call(data, "OpLengthVector", vec![container]);
++    let len = call(data, "OpLengthVector", vec![container.clone()]);
+     let mut ops = vec![
+         v_set(at, j),
+         v_if(
+@@ -1373,15 +1041,46 @@ fn insert_fixup(
+         v_set(n0, len.clone()),
+         block,
+     ];
+-    for (link, s) in links {
++    for r in links {
++        let Some(place) = link_place(&r.bind.rhs, data) else {
++            continue;
++        };
++        let (size, k) = (place.read.size.cloned(), place.read.index.clone());
++        let link_tp = data.definitions[d as usize].variables.tp(r.link).clone();
++        let vars = &mut data.definitions[d as usize].variables;
++        let n = vars.count();
++        let ix = vars.add_temp_var(&format!("__link_ix_{n}"), &crate::data::I32);
++        plan.after.entry(r.bind.at).or_default().push((ix, k));
++        let element = element_read_at(
++            data,
++            &ElementRead {
++                container: &container,
++                size: size.as_ref(),
++                index: &Value::Null,
++            },
++            Value::Var(ix),
++        );
++        let element = through_fields(data, element, &place.fields);
+         let grown = call(data, "OpLtInt", vec![Value::Var(n0), len.clone()]);
+-        let at_or_before = call(data, "OpLeInt", vec![Value::Var(at), Value::Var(s.ix)]);
++        let at_or_before = call(data, "OpLeInt", vec![Value::Var(at), Value::Var(ix)]);
+         let up = v_set(
+-            s.ix,
+-            call(data, "OpAddInt", vec![Value::Var(s.ix), Value::Int(1)]),
++            ix,
++            call(data, "OpAddInt", vec![Value::Var(ix), Value::Int(1)]),
+         );
+-        ops.push(v_if(grown, s.while_here(at_or_before, up), Value::Null));
+-        ops.push(s.rebind(*link));
++        ops.push(v_if(
++            grown,
++            v_if(at_or_before, up, Value::Null),
++            Value::Null,
++        ));
++        // A text link is bound again by the bare place call (see `link_fixup`).
++        ops.push(if matches!(link_tp.base(), Type::RefVar(_)) {
++            v_set(r.link, element)
++        } else {
++            v_set(
++                r.link,
++                v_block(vec![element], link_tp, "link follow element"),
++            )
++        });
+     }
+     plan.replace
+         .insert(stmt, v_block(ops, Type::Void, "link follow insert"));
+@@ -1399,6 +1098,15 @@ fn find_stmt(data: &Data, d: u32, stmt: *const Value) -> Option<Value> {
+     found
+ }
+ 
++/// One followed removal: the vector, the element's known type, and the locals holding the
++/// position it removes and whether it removed.
++struct Removal {
++    container: Value,
++    kt: i32,
++    rm: u16,
++    removed: u16,
++}
++
+ fn call(data: &Data, op: &str, args: Vec<Value>) -> Value {
+     Value::Call(data.def_nr(op), args)
+ }
+@@ -1420,6 +1128,192 @@ fn removal_args(data: &Data, d: u32, stmt: *const Value) -> Option<(Value, Value
+     found
+ }
+ 
++/// A keep's record type, its known type, and the field reads from it to the link's place.
++type KeptShape<'p> = (u32, i32, &'p [(&'p Value, Option<&'p Value>)]);
++
++/// What the keep of a followed link holds: `None` for none (`Keep::None`), else its record
++/// type, its known type, and the field reads that lead from it to the link's place.  The record
++/// the link names (the element, or a record field of one, of the type the last field read
++/// gives), or the element holding the vector or text field it names.  `Err`: a shape no keep
++/// is written for, so the link is not followed.
++fn kept_shape<'p>(
++    data: &Data,
++    d: u32,
++    keep: Keep,
++    place: &'p LinkPlace<'p>,
++    link_tp: &Type,
++    at: &Removal,
++) -> Result<Option<KeptShape<'p>>, ()> {
++    match keep {
++        Keep::None => Ok(None),
++        Keep::Named => {
++            let Type::Reference(elem, _) = link_tp.base() else {
++                return Err(());
++            };
++            let kt = match place.fields.last() {
++                Some((_, Some(Value::Int(t)))) => *t,
++                Some(_) => return Err(()),
++                None => at.kt,
++            };
++            Ok(Some((*elem, kt, &[][..])))
++        }
++        Keep::Holder => {
++            let Value::Var(c) = at.container.unspan() else {
++                return Err(());
++            };
++            let Type::Vector(el, _) = data.definitions[d as usize].variables.tp(*c).base() else {
++                return Err(());
++            };
++            let Type::Reference(elem, _) = el.base() else {
++                return Err(());
++            };
++            Ok(Some((*elem, at.kt, place.fields.as_slice())))
++        }
++    }
++}
++
++/// Before a followed removal: `own = rm == ix`, and where it holds, the keep freed and filled
++/// with a copy of `source`, a record of known type `kt` (C14).
++fn keep_fill(
++    data: &Data,
++    (keep, own): (u16, u16),
++    (rm, ix): (u16, u16),
++    source: Value,
++    kt: &Value,
++) -> Vec<Value> {
++    let copy = vec![
++        call(data, "OpFreeRef", vec![Value::Var(keep)]),
++        call(data, "OpDatabase", vec![Value::Var(keep), kt.clone()]),
++        call(
++            data,
++            "OpCopyRecord",
++            vec![source, Value::Var(keep), kt.clone()],
++        ),
++    ];
++    vec![
++        v_set(
++            own,
++            call(data, "OpEqInt", vec![Value::Var(rm), Value::Var(ix)]),
++        ),
++        v_if(
++            Value::Var(own),
++            v_block(copy, Type::Void, "link follow keep"),
++            Value::Null,
++        ),
++    ]
++}
++
++/// One link's part of the fix-up: what runs before the removal (the keep's copy where the
++/// removal takes the link's element), what runs after it (the position one down, the link
++/// bound again), and the keep.  `ix = k` goes after the link's bind.
++fn link_fixup(
++    data: &mut Data,
++    d: u32,
++    r: &RemovalFollow,
++    at: &Removal,
++    plan: &mut Plan,
++) -> Option<(Vec<Value>, Vec<Value>, Option<u16>)> {
++    let place = link_place(&r.bind.rhs, data)?;
++    let (size, k) = (place.read.size.cloned(), place.read.index.clone());
++    let link_tp = data.definitions[d as usize].variables.tp(r.link).clone();
++    let kept = kept_shape(data, d, r.keep, &place, &link_tp, at).ok()?;
++    let vars = &mut data.definitions[d as usize].variables;
++    let n = vars.count();
++    let ix = vars.add_temp_var(&format!("__link_ix_{n}"), &crate::data::I32);
++    plan.after.entry(r.bind.at).or_default().push((ix, k));
++    let element = element_read_at(
++        data,
++        &ElementRead {
++            container: &at.container,
++            size: size.as_ref(),
++            index: &Value::Null,
++        },
++        Value::Var(ix),
++    );
++    let element = through_fields(data, element, &place.fields);
++    let shift = v_set(
++        ix,
++        call(data, "OpMinInt", vec![Value::Var(ix), Value::Int(1)]),
++    );
++    let lies_before = call(data, "OpLtInt", vec![Value::Var(at.rm), Value::Var(ix)]);
++    // A `Set` of a text link re-points it only where its value is the place call itself
++    // (`view_walk::link_set_repoints`, which the interpreter asks too); any other value is a
++    // write through it.  So a text link is bound again by the bare call, in each arm.
++    let text = matches!(link_tp.base(), Type::RefVar(_));
++    let bind = |to: Value, name: &'static str| {
++        if text {
++            v_set(r.link, to)
++        } else {
++            v_set(r.link, v_block(vec![to], link_tp.clone(), name))
++        }
++    };
++    let Some((elem, kept_kt, outer)) = kept else {
++        let after = vec![
++            v_if(
++                Value::Var(at.removed),
++                v_if(lies_before, shift, Value::Null),
++                Value::Null,
++            ),
++            bind(element, "link follow element"),
++        ];
++        return Some((Vec::new(), after, None));
++    };
++    let vars = &mut data.definitions[d as usize].variables;
++    let own = vars.add_temp_var(&format!("__link_own_{n}"), &Type::Boolean);
++    let keep = vars.add_temp_var(
++        &format!("__link_keep_{n}"),
++        &Type::Reference(elem, crate::data::Deps::none()),
++    );
++    let kt = Value::Int(kept_kt);
++    // The record copied: the one the link names, or the element holding its field.
++    let source = if outer.is_empty() {
++        element.clone()
++    } else {
++        element_read_at(
++            data,
++            &ElementRead {
++                container: &at.container,
++                size: size.as_ref(),
++                index: &Value::Null,
++            },
++            Value::Var(ix),
++        )
++    };
++    let before = keep_fill(data, (keep, own), (at.rm, ix), source, &kt);
++    let kept_record = call(
++        data,
++        "OpGetField",
++        vec![Value::Var(keep), Value::Int(0), kt],
++    );
++    let kept = through_fields(data, kept_record, outer);
++    let after = vec![
++        v_if(
++            Value::Var(at.removed),
++            v_if(
++                Value::Var(own),
++                Value::Null,
++                v_if(lies_before, shift, Value::Null),
++            ),
++            Value::Null,
++        ),
++        if text {
++            v_if(
++                Value::Var(own),
++                bind(kept, "link follow kept"),
++                bind(element, "link follow element"),
++            )
++        } else {
++            let to = v_if(
++                Value::Var(own),
++                v_block(vec![kept], link_tp.clone(), "link follow kept"),
++                v_block(vec![element], link_tp.clone(), "link follow element"),
++            );
++            v_set(r.link, to)
++        },
++    ];
++    Some((before, after, Some(keep)))
++}
++
+ /// `LOFT_NO_LINK_REAIM=1` leaves every link a growth ends refused, as before @C191.
+ pub(crate) fn enabled() -> bool {
+     !crate::env_once!(std::env::var_os("LOFT_NO_LINK_REAIM").is_some())
+diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
+index e3fcbd711c..3dd07239b4 100644
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -1016,12 +1016,7 @@ impl ViewWalk<'_> {
+         let mut left = Vec::new();
+         for (view, shaken, out) in links {
+             let now = self.shaken.get(&view).copied();
+-            // A growth, or a removal or an insert by position (`Reshaped`), the body's walk
+-            // follows at its statement where it can, and shakes there where it cannot.
+-            if now == shaken
+-                || !now.is_some_and(|d| {
+-                    matches!(d.cause, ViewCause::Grown | ViewCause::Reshaped) && d.via.is_none()
+-                })
++            if now == shaken || !now.is_some_and(|d| d.cause == ViewCause::Grown && d.via.is_none())
+             {
+                 continue;
+             }
+@@ -2363,30 +2358,27 @@ impl ViewWalk<'_> {
+             Value::Var(c) => Some(self.function.tp(*c)),
+             _ => None,
+         };
+-        let links: HashSet<u16> = r.binds.keys().chain(r.moved.keys()).copied().collect();
+-        let mut out: Vec<(u16, super::link_reaim::Keep)> = links
+-            .into_iter()
+-            .filter_map(|e| r.followable_bind(e).map(|(bind, moved)| (e, bind, moved)))
+-            .filter(|(e, bind, _)| {
+-                !named.contains(e)
+-                    && !self.shaken.contains_key(e)
++        let mut out: Vec<(u16, super::link_reaim::Keep)> = r
++            .binds
++            .iter()
++            .filter(|(e, bind)| {
++                !named.contains(*e)
++                    && !self.shaken.contains_key(*e)
+                     && bind.saved.is_empty()
+-                    && r.under_bind(bind, stmt)
++                    && r.same_block_at(bind, stmt)
+                     && super::link_reaim::element_container(&bind.rhs, self.data)
+                         .is_some_and(|c| c.unspan() == container.unspan())
+             })
+-            .filter_map(|(e, bind, moved)| {
+-                let first = !moved && r.same_block_at(bind, stmt);
++            .filter_map(|(e, bind)| {
+                 super::link_reaim::follows_move(
+                     self.function,
+-                    e,
++                    *e,
+                     &bind.rhs,
+                     container_tp,
+                     self.data,
+                     takes,
+-                    first,
+                 )
+-                .map(|k| (e, k))
++                .map(|k| (*e, k))
+             })
+             .collect();
+         out.sort_unstable_by_key(|(e, _)| *e);
