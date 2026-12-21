@@ -483,7 +483,10 @@ fn instance_template(data: &Data, d: u32) -> u32 {
             def.name == k.rest
                 && def.def_type() == crate::data::DefType::Generic
                 && label.map_or(
-                    matches!(def.source, crate::data::STD_SOURCE | crate::data::MAIN_SOURCE),
+                    matches!(
+                        def.source,
+                        crate::data::STD_SOURCE | crate::data::MAIN_SOURCE
+                    ),
                     |l| data.source_label(def.source) == l,
                 )
         })
@@ -1945,7 +1948,10 @@ pub fn place(
     })?;
     if let Some(p) = placement.pending.first() {
         // Only the parser makes a generic's instance (`Parser::place_group_of`).
-        return Err(format!("names an instance of {} it cannot make", data.def(p.template).name));
+        return Err(format!(
+            "names an instance of {} it cannot make",
+            data.def(p.template).name
+        ));
     }
     Ok(placement.sources[0])
 }
@@ -2087,10 +2093,22 @@ pub fn place_group(
         sources.push(source);
         member_files.insert(crate::file_access::plain_canonical_str(file), source);
     }
+    // A bound holder — a type variable or an associated type with bounds — keys its methods in
+    // the holder spelling (`Data::key_type_name`), as the stubs its file's parse made are named.
+    // The parse marks it where it makes those stubs (`create_bound_method_stubs`), which a
+    // placed file does not run: the header carries what decides it, a placeholder with bounds.
+    for &d in placed_of.iter().flatten() {
+        if !data.def(d).bounds.is_empty() && data.is_type_var_placeholder(d) {
+            data.mark_bound_holder(d);
+        }
+    }
     data.rebuild_indices();
     let mut pending = Vec::new();
-    for (member, (((header, _, _), placed), vectors)) in
-        group.iter().zip(&placed_of).zip(&mut vectors_of).enumerate()
+    for (member, (((header, _, _), placed), vectors)) in group
+        .iter()
+        .zip(&placed_of)
+        .zip(&mut vectors_of)
+        .enumerate()
     {
         for (mark, template, types) in make_tuples(data, stores, lexer, header, placed, vectors)? {
             pending.push(PendingInstance {
