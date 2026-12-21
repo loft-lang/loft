@@ -2626,7 +2626,7 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
 /// `others(2)` is 100 + 101; `pairs(3)` sums `k + 7 k` (24); `round(3)` is 14, with
 /// `back(n) = 3 + 3 n + round(n - 1)` and `round(n) = back(n - 1) + 1`; `twice(5)` is 10,
 /// then 15.
-/// @falsified-at: fc25855e26 — the second build failed to link `loft_tp_main__vector…`.
+/// @falsified-at: dc41adcee6 (its wrappers from `vectors` not made) — the second build failed to link.
 #[test]
 fn a_vector_a_body_holds_keeps_its_wrapper_when_another_file_is_edited() {
     let loft = env!("CARGO_BIN_EXE_loft");
