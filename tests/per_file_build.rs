@@ -2146,7 +2146,7 @@ fn a_file_naming_its_importers_type_is_built_with_it() {
 /// edited (each running that file's job).  A whole build keeps the state's directories and
 /// places nothing, and a job works in a directory of its own process.  Answers by hand:
 /// `lc::sum(4)` is 4 + 100, 104, and 4 + 200 after the edit.
-/// @falsified-at: HEADSHA with the whole build removing the state's directory — a run failed
+/// @falsified-at: 8b540b4929 with the whole build removing the state's directory — a run failed
 ///   "…/hdr: No such file or directory".
 #[test]
 fn runs_of_one_program_at_once_share_its_state() {
