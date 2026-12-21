@@ -1188,6 +1188,10 @@ fn check_diagnostics(
     let mut unmatched_ann_warns: Vec<&str> =
         expected_ann_warnings.iter().map(String::as_str).collect();
     let mut unexpected: Vec<&str> = Vec::new();
+    // A function can give its declared error at more than one line.  One diagnostic answers
+    // one claim; a further one that matches an answered claim is expected too, as `loft test`
+    // reads it.
+    let claimed_error = |diag: &str| expected_errors.iter().any(|pat| diag.contains(pat));
 
     for diag in diagnostics {
         if matches!(
@@ -1218,6 +1222,8 @@ fn check_diagnostics(
         } else if let Some(pos) = unmatched_errors.iter().position(|pat| diag.contains(*pat)) {
             println!("expected @EXPECT_ERROR matched: {diag}");
             unmatched_errors.remove(pos);
+        } else if claimed_error(diag) {
+            println!("expected @EXPECT_ERROR matched again: {diag}");
         } else {
             println!("unexpected error: {diag}");
             unexpected.push(diag);
@@ -1443,8 +1449,15 @@ fn top_level_fn_spans_full(src: &str) -> Option<Vec<(String, usize, usize, bool)
                 // function after blanking is the helper `mk1215() -> float { 2.5 }`, which is a
                 // zero-param entry point that asserts nothing.  Isolating there costs a second
                 // parse to run a cell that cannot fail.
-                let asserts = lines[i..=j].iter().any(|l| l.contains("assert("));
-                spans.push((name, i + 1, j + 1, zero_param && asserts));
+                // A cell that declares its own refusal is worth the second parse too: what it
+                // expects may only be reported once the others are gone.
+                let claims = lines[i..=j].iter().any(|l| l.contains("assert("))
+                    || lines[..i]
+                        .iter()
+                        .rev()
+                        .take_while(|l| l.starts_with("//") || l.starts_with('#'))
+                        .any(|l| l.contains("@EXPECT_ERROR:"));
+                spans.push((name, i + 1, j + 1, zero_param && claims));
                 break;
             }
             j += 1;
