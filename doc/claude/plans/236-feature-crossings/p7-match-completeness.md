@@ -390,9 +390,8 @@ that were wrong carry their old answer on a `// WAS` line.
 | found | a `[]` handed to a `vector<τ>?` parameter was an internal compiler error (the C backend refused it): the parameter seeds the literal's element type through the `?` | `(L-Null)` |
 | docs | `LOFT_CONTROL.md`: the scalar-copy example uses `+=` (a capture is never assigned, `(P-CapNoAssign)`); a multi-pattern arm takes slice patterns | — |
 
-**Still the owner's:** the choice inside C — a `vector?` or `E?` match with no `null` or `_`
-arm answers null and is reported where the null lands (built, the default), or is refused
-*"missing: null"*.
+**The choice inside C, ruled by the owner:** a `vector?` or `E?` match with no `null` or `_`
+arm answers null and is reported where the null lands; it is not refused.
 
 ## For the builder stream
 
