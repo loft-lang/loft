@@ -3031,7 +3031,7 @@ fn a_placed_generic_structs_default_reads_the_instance_the_program_makes() {
 /// generic of the placed file itself, a type variable bounded the same way.  Answers by hand:
 /// base 2 + 3 = 5 → 50; base -9 + 1 = -8 is not ok → -1; `first_val` 2 + 1 = 3 → 30; after the
 /// edit 2 + 4 = 6 → 60.
-/// @falsified-at: <sha> with the marking switched off — "generic type Src.Rows: field access
+/// @falsified-at: 770d03b174 with the marking switched off — "generic type Src.Rows: field access
 ///   requires a concrete type".
 #[test]
 fn a_placed_interfaces_associated_type_keeps_its_bounds_methods() {
