@@ -57,7 +57,12 @@ Only the selected arm runs.
   (M-Variant)  pattern V { f₁, …, fₘ }  matches a value whose variant is V, BINDING each fⱼ to the
                corresponding payload field of v (by name), in scope for that arm's body.
   (M-Wild)     pattern _     matches ANY value; it is the catch-all.  It must be the LAST arm —
-               an arm after `_` is a STATIC error (unreachable).
+               an arm after `_` is a STATIC error (unreachable).  So is an arm after any
+               unguarded arm that takes every value of the subject: a bare name, `x: _`, a
+               struct pattern of only bindings, a tuple pattern of only `_` and bindings.  A
+               rest-only slice `[..r]` takes every PRESENT vector: after it an arm is selected
+               only by the absent subject of a `vector?`, so only one arm that takes absence
+               (`null`, `_`, a name) may follow, as after a struct pattern over an `R?`.
 ```
 
 **In words.** A unit variant (`Dot`) matches by tag alone; a struct-payload variant
@@ -431,7 +436,9 @@ A cursor match is `(P-Cursor)`; a sub-rule invocation is `(P-Rule)`, held well-f
 - **Arm selection + payload bind (`M-Variant`)** — `match Sh::Circle { r: 5 } { Dot => 0,
   Circle { r } => r*r }` is `25`.
 - **Wildcard default (`M-Wild`)** — `match C::D { A => 1, _ => 0 }` is `0`; an arm after `_` is a
-  compile error.
+  compile error, and so is one after any unguarded arm that takes every value, over every subject
+  kind.  Guards `loft-suite/rules/matching/M-Wild/an-arm-after-an-arm-that-takes-every-value-is-refused.loft`
+  (thirteen refusals) and its runnable twin `an-arm-after-a-partial-catch-all-is-selected.loft`.
 - **An arm names a real variant (`M-Unit`)** — `match c { Red => …, Grean => …, _ => … }` over
   `enum Colour { Red, Green, Blue }` does NOT compile ("'Grean' is not a variant of Colour"),
   whether or not a definition of that name exists elsewhere, and whether or not a `_` would have

@@ -48,13 +48,13 @@ fn main() {
   assert(dispatch(empty()) == "?", "empty -> ?: {dispatch(empty())}");
 
   // Direct match on the coroutine call (float / boolean element types).
-  fr = match floats() { [xs: float *] => xs.len(), _ => -1 };
+  fr = match floats() { [xs: float *] => xs.len() };
   assert(fr == 3, "floats len 3: {fr}");
-  br = match bools() { [bs: boolean *] => bs.len(), _ => -1 };
+  br = match bools() { [bs: boolean *] => bs.len() };
   assert(br == 2, "bools len 2: {br}");
 
   // text element (token stream): collected strings survive (skip_free on the append record).
-  wr = match words() { [ws: text *] => "{ws.len()}:{ws[0]}:{ws[2]}", _ => "?" };
+  wr = match words() { [ws: text *] => "{ws.len()}:{ws[0]}:{ws[2]}" };
   assert(wr == "3:ab:ef", "words: {wr}");
 
   // struct-enum element (token stream): a repetition + `..rest` over the pulled tokens.

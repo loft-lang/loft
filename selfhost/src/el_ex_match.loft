@@ -907,6 +907,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           out += [MArm { cond: cond, code: ac, tp: b.tp }];
         }
         if wild {
+          refuse_arms_after_total(e, arms, an#index);
           break;
         }
       },
@@ -1138,6 +1139,28 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
 
 struct SharedCap { name: text, slot: integer, tp: ir::TypeT }
 
+// A slice-match arm's pattern that an absent subject selects: `null`, `_`, a bare name, `x: _`.
+fn takes_absence(e: el::El, pn: integer) -> boolean {
+  match e.p.nodes[pn] {
+    PNull => true,
+    PWild => true,
+    PCap { pat: pcp, at_sign: pcat } => !pcat && pcp != null && (e.p.nodes[pcp!] is PWild),
+    _ => el_ex_pattern::rename_of(e, pn) != ""
+  }
+}
+
+// `@FR-M-Wild`: an arm after one that takes every value unguarded (`_`, a bare binding, a
+// capture of `_`) can never be selected — a static error at each such arm, as the enum,
+// scalar, slice and tuple matches of the Rust parser report it.
+fn refuse_arms_after_total(e: el::El, arms: vector<integer>, at: integer) {
+  if e.first_pass {
+    return;
+  }
+  for k in at + 1..len(arms) {
+    el::diag_error(e, e.p.nodes[arms[k]!].at, "a `_` arm matches everything, so this arm can never be selected — move `_` to the end");
+  }
+}
+
 fn shared_slot_of(shared: vector<SharedCap>, name: text) -> integer {
   for sc in shared {
     if sc.name == name {
@@ -1166,9 +1189,14 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
   result = ir::TyVoid;
   out: vector<TArm> = [];
   wild_seen = false;
+  // `@FR-M-Wild`: an earlier unguarded arm of only `_` and bindings (`(a, _)`) takes every tuple.
+  after_total = false;
   for an in arms {
     match e.p.nodes[an] {
       SArm { pats, guard, body } => {
+        if after_total && !e.first_pass {
+          el::diag_error(e, e.p.nodes[an].at, "an arm of only `_` and bindings matches everything, so this arm can never be selected — move it to the end");
+        }
         tp0 = tuple_pattern(e, vars, pats[0]!, elems, tmp);
         if tp0 == null {
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1284,8 +1312,12 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         }
         // (An arm that only binds matches everything, but is no wildcard: the arms after it
         // are still read, as Rust's loop reads them; nor is a guarded or multi-pattern one.)
+        if cond == null && len(tbinds) > 0 && tg == null && len(alts) == 0 {
+          after_total = true;
+        }
         if cond == null && len(tbinds) == 0 && tg == null && len(alts) == 0 {
           wild_seen = true;
+          refuse_arms_after_total(e, arms, an#index);
           break;
         }
       },
@@ -2228,9 +2260,16 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   shapes: vector<SliceShape> = [];
   prechain: vector<ir::Node> = [];
   total = false;
+  // `@FR-M-Wild`: an earlier unguarded rest-only arm (`[..r]`) takes every PRESENT vector; after
+  // it an arm can be selected only by the absent subject of a `vector?` nothing has taken yet, and
+  // only if it takes absence (`null`, `_`, a bare name, `x: _`).
+  after_rest = false;
   for an in arms {
     match e.p.nodes[an] {
       SArm { pats, guard, body } => {
+        if after_rest && !e.first_pass && !(subject_nullable && !null_arm_unguarded && len(pats) == 1 && takes_absence(e, pats[0]!)) {
+          el::diag_error(e, e.p.nodes[an].at, "a rest-only slice arm matches every vector, so this arm can never be selected — move it to the end");
+        }
         if guard != null && len(vars.cursor) > 0 {
           el::refuse(e, "a vector match arm with alternatives or a guard");
           return void;
@@ -2486,7 +2525,11 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         if el_types::base(result) is TyText && answers_binding(b.code, binds) {
           result = el_types::with_deps(result, [sv]);
         }
+        if guard == null && e.p.nodes[pn] is PSlice && len(shapes) > 0 && shapes[len(shapes) - 1].min == 0 && !shapes[len(shapes) - 1].exact {
+          after_rest = true;
+        }
         if total {
+          refuse_arms_after_total(e, arms, an#index);
           break;
         }
       },
