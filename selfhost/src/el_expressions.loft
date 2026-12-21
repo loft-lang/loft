@@ -1077,7 +1077,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // tail; a struct enum's takes `enum_exit_work_ref`.  Asked of a PARAMETER: its declared
     // `fn(…) -> τ` says nothing of the closure the caller passed, whose capture the answer may
     // be, so the answer is copied before it escapes — loft#1185.)
-    || (match code { NdBlock { block: frb } => len(frb[0].operators) > 0 && match el_ir::unspan(el_ir::last(frb[0].operators)) { NdCallRef { var: frv } => frv >= 0 && frv < len(vars.vars) && vars.vars[frv].argument, _ => false }, _ => false } && el_ex_copy::record_result(result) && el_types::struct_enum_def(result) < 0 && !(result is TyOptional)));
+    || (match code { NdBlock { block: frb } => len(frb[0].operators) > 0 && match el_ir::unspan(el_ir::last(frb[0].operators)) { NdCallRef { var: frv } => frv >= 0 && frv < len(vars.vars) && vars.vars[frv].argument, _ => false }, _ => false } && el_ex_copy::record_result(result) && el_types::struct_enum_def(result) < 0));
   // (A body that ends in a `return` statement delivered its value there, `record_return`.)
   expr_tail = el_ex_deliver::tail_syntax(e, vars.body) >= 0 && !(e.p.nodes[el_ex_deliver::tail_syntax(e, vars.body)] is SJump);
   // (`state_route_delivery`: the selector's `MaterializeView` verdict at the tail, as Rust prints
@@ -1419,6 +1419,12 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // `ref_return` takes no promotion (`unpromoted`, `last=other` / `last=fn_call_tmp`).
       // (A struct enum's or a `τ?` result's answer is copied into the buffer, as before.)
       plain_rec = el_types::struct_enum_def(result) < 0 && !(result is TyOptional);
+      // (…and so is one answering a `τ?` record: the tail's answer is the caller's as it stands,
+      // `AsIs` — a parameter's call took `MaterializeView` above.)
+      if built == null && el_types::struct_enum_def(result) < 0 && result is TyOptional && body_tail(code) is NdCallRef && !el_ex_base::calls_a_fnref_parameter(vars, body_tail(code)) {
+        built = code;
+        arms_answer = true;
+      }
       if built == null && plain_rec && (body_tail(code) is NdCallRef || match el_ir::unspan(el_ir::last(match code { NdBlock { block: fcb } => fcb[0].operators, _ => [] })) { NdBlock { block: fct } => fct[0].name == "fn_call_tmp", _ => false }) {
         built = code;
         arms_answer = true;
@@ -3310,7 +3316,19 @@ pub fn materialize_whole_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb
   kt = ir::NdInt { n: el::def(e, td).known_type };
   b = ir::NdVar { n: rb };
   owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
-  bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
+  // (`bind_return_source`: a call through a function value whose slot's `fn(…) -> S?` says it may
+  // answer nothing is read once into `__ret_root_N`, and the copy is made only where it answered
+  // a record — the sentinel where it did not, `@FR-N-Road`.)
+  vca = el_ex_base::value_call_answer(vars, tail);
+  if !e.first_pass && vca != null && vca! is TyOptional {
+    vr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(vca!));
+    el_vars::set_defined(vars, vr);
+    vcopy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: vr }, b, kt]), b], owned, "materialized_view_return");
+    vtested = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: vr }]), el::cl(e, "OpNullRefSentinel", []), vcopy);
+    bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(vr, tail), vtested], owned, "return_source"));
+  } else {
+    bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
+  }
   bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
   rba = attr_nr(el::def(e, e.context), "__retbuf");
   if rba >= 0 {

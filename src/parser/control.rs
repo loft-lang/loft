@@ -4758,6 +4758,23 @@ impl Parser {
     /// answer was a store outside the buffer that only the run-time hand-up released: a named
     /// function forwarding a parameter (`forward_it(f, v) { f(v) }`) and a lambda forwarding a
     /// capture (`fwd = fn(q) { inner(q) }`, `@PLN239` P4 S7 step 4a).
+    /// What a call through a function value answers, as its slot's `fn(…) -> τ` declares it:
+    /// `τ` for a `CallRef` (or the block a call through a capture is), `None` for anything
+    /// else.
+    fn value_call_answer(&self, v: &Value) -> Option<&Type> {
+        let v = match v.unspan() {
+            Value::Block(bl) if bl.name == "captured_fn_ref_call" => bl.operators.last()?,
+            other => other,
+        };
+        let Value::CallRef(f, _) = v.unspan() else {
+            return None;
+        };
+        match Self::fn_slot_type(self.vars.tp(*f)) {
+            Type::Function(_, ret, _, _) => Some(ret),
+            _ => None,
+        }
+    }
+
     fn tail_calls_through_a_value(&self, tail: &Value) -> bool {
         // A call through a CAPTURE is a block that reads the value out of the closure record,
         // then calls it (`captured_fn_ref_call`).
@@ -11826,10 +11843,21 @@ impl Parser {
         // Only a callee answering `S?`: a dense answer may be a view of an argument (`_ => n`),
         // which a local bound here would own and release (O-Borrow-Final 2660b), and it is
         // not the absent answer this binds for.
+        let call_test = !crate::env_once!(std::env::var_os("LOFT_NO_RET_CALL_TEST").is_some());
+        // The same call through a function VALUE (`return f(n)`, `f: fn(integer) -> S?`): its
+        // answer may be absent the same way, and the slot's type says so where a definition
+        // cannot.
+        if call_test && let Some(Type::Optional(_)) = self.value_call_answer(src) {
+            let tp = self.value_call_answer(src).map(Type::without_deps)?;
+            let v = self.create_unique("_ret_root", &tp);
+            self.vars.defined(v);
+            let call = std::mem::replace(src, Value::Var(v));
+            return Some(crate::data::v_set(v, call));
+        }
         let bare_call = matches!(src.unspan(), Value::Call(d, _)
             if !self.data.def(*d).name().starts_with("Op")
                 && matches!(self.data.def(*d).returned(), Type::Optional(_)))
-            && !crate::env_once!(std::env::var_os("LOFT_NO_RET_CALL_TEST").is_some());
+            && call_test;
         if !bare_call && !read(self, src) {
             return self.bind_call_block_source(td, src);
         }
@@ -15973,10 +16001,20 @@ impl Parser {
                     // which no mid-body exit reached.
                     //
                     // loft#1977 — and a stored `reference<T>` read, whose record no frame owns.
+                    //
+                    // `@FR-O-Buffer` — and a call through a fn-ref PARAMETER: it answers a
+                    // store of its own (or the caller's closure's capture), never the buffer
+                    // this function was handed.  The tail selector copies it (loft#1185's
+                    // leg); returned bare here, the caller freed its empty buffer and only
+                    // the run-time hand-up released the answer.
                     if self.return_projects_into_local(&v)
                         || self.return_copies_a_leasing_value(&v)
                         || self.return_views_a_capture(ls, std::slice::from_ref(&v))
                         || self.return_reads_a_stored_reference(&v)
+                        || (Self::tail_calls_a_fnref_parameter(&v, &self.vars)
+                            && !crate::env_once!(
+                                std::env::var_os("LOFT_NO_RETURN_FNREF_COPY").is_some()
+                            ))
                     {
                         // The returned expression points INTO something this
                         // function frees — a field of an inline call's temporary

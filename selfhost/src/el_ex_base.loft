@@ -754,6 +754,29 @@ pub fn calls_through_a_value(vars: el_vars::Vars, n: ir::Node) -> boolean {
   cv >= 0 && !own::vector_value_body_off() && match el_types::base(el_vars::tp(vars, cv)) { TyFunction { result: tfr, consts: tfc } => el_types::base(tfr) is TyVector && len(el_types::deps(el_types::base(tfr))) == 0 && (tfc & (1 << 32)) == 0, _ => false }
 }
 
+// What a call through a function value answers, as its slot's `fn(…) -> τ` declares it: `τ` for
+// a call through a value (or the block a call through a capture is), null for anything else.
+pub fn value_call_answer(vars: el_vars::Vars, n: ir::Node) -> ir::TypeT? {
+  call = match el_ir::unspan(n) { NdBlock { block: cb } => if cb[0].name == "captured_fn_ref_call" && len(cb[0].operators) > 0 { el_ir::unspan(cb[0].operators[-1]!) } else { el_ir::unspan(n) }, _ => el_ir::unspan(n) };
+  match call {
+    NdCallRef { var: cr } => if cr >= 0 { match el_types::base(el_vars::tp(vars, cr)) { TyFunction { result: tfr } => tfr, _ => null } } else { null },
+    _ => null
+  }
+}
+
+// `tail_calls_a_fnref_parameter`: does `n` — through a `return`, and the last item of a block,
+// an insert or a parallel — call through a function value that is a PARAMETER of this function?
+pub fn calls_a_fnref_parameter(vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdReturn { inner } => calls_a_fnref_parameter(vars, inner),
+    NdInsert { items } => len(items) > 0 && calls_a_fnref_parameter(vars, items[-1]!),
+    NdParallel { arms } => len(arms) > 0 && calls_a_fnref_parameter(vars, arms[-1]!),
+    NdBlock { block } => len(block[0].operators) > 0 && calls_a_fnref_parameter(vars, block[0].operators[-1]!),
+    NdCallRef { var: pv } => pv >= 0 && pv < len(vars.vars) && vars.vars[pv].argument && el_types::base(el_vars::tp(vars, pv)) is TyFunction,
+    _ => false
+  }
+}
+
 pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, row: integer) -> ir::Node {
   match n {
     NdReturn { inner } => match el_ir::unspan(inner) {
