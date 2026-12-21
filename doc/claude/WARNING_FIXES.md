@@ -25,6 +25,7 @@ the caret on the expression when it has a position:
 |---|---|
 | an element read by an index `(N-Index)` cannot prove | index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or `!` after the read |
 | a keyed lookup (`h[k]`) | handle the miss with `match` or a guard, or `?? <value>` |
+| a `match` over a `τ?` subject that no `null` arm or `_` takes `(M-Absent)` | add a `null` arm or `_`, or `!` after the subject when the program guarantees it (`match nodes[i]! { … }`) |
 | an `if` / `match` with a branch answering `null` | declare the slot `τ?` if null is a real answer; make that branch halt if it cannot happen |
 | a call of a function that answers `τ?` | decide what null means here: `!`, a guard or `match`, `?? <value>` — or declare the slot |
 | a local that is `τ?`, or a field or computation of one | make the value non-null at the line that gave it (named), or test it here (`if x == null { … }`), or `x!`; a parameter declared `τ?` is told to be declared `τ` when every caller passes one |

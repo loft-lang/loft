@@ -7,4 +7,4 @@ struct R { k: integer, v: integer }
 fn n(r: R?) -> integer { match r { R { k, v } => k + v } }
 fn main() { a: R? = null; println("{n(a)} {n(R { k: 1, v: 7 })}"); }
 // EXPECT: warning: a nullable
-// TODAY: prints `null 8` and gives no warning — P7-D2 for a record: a function typed `integer` answers null, silently.
+// WAS (P7-D2, built): prints `null 8` and gives no warning — P7-D2 for a record: a function typed `integer` answers null, silently.

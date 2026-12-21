@@ -5,4 +5,4 @@
 fn yn(w: boolean?) -> text { match w { null => "absent", true => "y", false => "n" } }
 fn main() { a: boolean? = null; b: boolean? = false; println("{yn(a)} | {yn(b)} | {yn(true)}"); }
 // EXPECT: absent | n | y
-// TODAY: absent | absent | y on every configuration — P7-D1: the `null` arm takes `false`.
+// WAS (P7-D1, built): absent | absent | y on every configuration — P7-D1: the `null` arm takes `false`.

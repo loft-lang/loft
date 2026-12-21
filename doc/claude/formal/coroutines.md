@@ -76,7 +76,10 @@ refusal later, which breaks nothing.
   (G-Arg-Share)   a heap argument (a struct, a vector, a collection, a text) is SHARED with the
                   frame, not copied (calls.md F-Param*): the caller and the frame name one
                   value, so a MUTATION by either — an append, a field write, an element write,
-                  a removal — is seen by the other at the next advance.
+                  a removal — is seen by the other at the next advance.  For the frame the
+                  consumer's write happens at a `yield`: an element or field it gives a whole
+                  record there is (B-Disturb)'s overwrite, so a capture of a variant's payload
+                  rooted at an argument ends at each `yield` and keeps what it bound.
   (G-Arg-Rebind)  a WHOLE rebind of the caller's variable after the call — `v = [..]`,
                   `lg = S { … }`, `lg = other` — is a NEW binding, and the frame keeps the
                   value it was handed:  ⟨x = e, ρ⟩ after fr = g(x) leaves  args(fr)  unchanged.

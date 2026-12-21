@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).  @FR-P-Lit, @FR-N-Match.
+// A boolean literal is a slice element as an integer literal is (P7-G1): in the head, after a
+// rest, against a present `true`, a present `false` and an absent element of a `vector<boolean?>`.
+fn yn(v: vector<boolean?>) -> text { match v { [true] => "y", [false] => "n", [.., true] => "t", [false, ..] => "f", _ => "o" } }
+fn main() {
+  a: vector<boolean?> = [true];
+  b: vector<boolean?> = [false];
+  c: vector<boolean?> = [null];
+  d: vector<boolean?> = [null, true];
+  e: vector<boolean?> = [false, null];
+  f: vector<boolean?> = [];
+  println("{yn(a)} {yn(b)} {yn(c)} {yn(d)} {yn(e)} {yn(f)}");
+}
+// EXPECT: y n o t f o

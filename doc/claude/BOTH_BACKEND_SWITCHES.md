@@ -344,6 +344,14 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_PAYLOAD_VIEW_FRAME=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) closes a `match`
   payload binding's view with its arm, so a bind of an element read through it
   (`bl = match code { V { block } => block[0], … }`) names no root of its own.
+- **`LOFT_NO_WHOLE_LINK_EVENT=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) leaves an event
+  made through a `&` link to a whole local (`l = &e; l = Empty`, `wipe(l)`) on the link alone
+  (`ViewWalk::through_whole_links`), so a capture of `e`'s payload reads the record the write
+  released.
+- **`LOFT_NO_VARIANT_VIEW_END=1`** (`@FR-B-Disturb`, `@FR-G-Arg-Share`, scope pass, BOTH backends)
+  keeps a view of an enum variant's payload open across a whole overwrite of the enum and across
+  a generator's `yield` (`ViewWalk::end_variant_views`), so `match e { Wrap { inner } => {
+  wipe(e); inner.n } }` reads the fields of whatever variant the write left.
 - **`LOFT_NO_SKIPPED_PATH_JOIN=1`** (`@FR-B-View`, `@FR-B-Disturb`, scope pass, BOTH backends)
   leaves the view walk's state after a loop at the body's end, and a plain bind after an `if` at
   the then-arm's, so a view the body or an arm rebinds is closed on the path that skipped it:

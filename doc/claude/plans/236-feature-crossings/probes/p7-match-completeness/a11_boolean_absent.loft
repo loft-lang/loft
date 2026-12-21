@@ -6,4 +6,4 @@
 fn yn(w: boolean?) -> text? { match w { true => "y", false => "n" } }
 fn main() { w: boolean? = null; println(yn(w) ?? "absent"); }
 // EXPECT: absent
-// TODAY: n on every configuration — P7-D1: an absent boolean takes the LAST arm.
+// WAS (P7-D1, built): n on every configuration — P7-D1: an absent boolean takes the LAST arm.

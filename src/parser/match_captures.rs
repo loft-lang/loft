@@ -557,6 +557,12 @@ impl Parser {
         } else {
             self.cl("OpGetVector", &[Value::Var(v), elm_size.clone(), pos])
         };
+        // `@FR-G-Mono` — a TYPE VARIABLE's element has no width or read until an instance
+        // binds it: the read stays bare at the variable's stride marker, and the monomorph
+        // gives it both, as it does `v[i]`'s (P7-D3).
+        if self.type_var_elem_stride(elm_tp).is_some() {
+            return get;
+        }
         // @FR-H-Stride — the WIDTH of the read is the declared TYPE's.  The general path below
         // reaches `get_val` through `get_field(_, usize::MAX, _)`, which re-derives the type from
         // the DEF (`attr_type` answers `def.returned` for `usize::MAX`) — and a def cannot carry a
@@ -579,6 +585,27 @@ impl Parser {
         }
         let td = self.data.type_def_nr(elm_tp);
         self.get_field(td, usize::MAX, get)
+    }
+
+    /// `@FR-G-Mono` — the stride marker a slice pattern reads a TYPE VARIABLE's element at:
+    /// the variable, an open instance or an open tuple names it (`Parser::type_var_stride`,
+    /// @PLN165 C2), as `parse_vector_index` does for `v[i]`.  `None` for an element whose
+    /// type is known here.  Measured with `element_store_size` instead, the placeholder's
+    /// own 12 bytes were baked in, which the monomorph does not recognise: a rest in a
+    /// generic slice match crashed on a `text` and was refused by the C backend on a scalar
+    /// (P7-D3).
+    pub(super) fn type_var_elem_stride(&mut self, elm_tp: &Type) -> Option<i32> {
+        if let Some(open) = self.open_tuple_of(elm_tp) {
+            return Some(Self::type_var_stride(open));
+        }
+        match elm_tp.base() {
+            Type::Reference(tv, _) | Type::Enum(tv, _, _)
+                if self.data.is_type_var_placeholder(*tv) || self.data.is_open_instance(*tv) =>
+            {
+                Some(Self::type_var_stride(*tv))
+            }
+            _ => None,
+        }
     }
 
     /// @PLN35 Phase 7 — the LENGTH half of the match Cursor seam (`read_slice_elem` is the READ
@@ -967,6 +994,10 @@ impl Parser {
                 | LexItem::CString(_)
                 | LexItem::Character(_)
         ) || self.lexer.peek_token("-")
+            // A boolean literal is one too (`slice_literal_compatible` takes it): without
+            // these the element read `[true]` as nothing and the arm did not parse (P7-G1).
+            || self.lexer.peek_token("true")
+            || self.lexer.peek_token("false")
     }
 
     /// @PLN35 Phase 6.3 — may a literal of `lit_tp` match a slice element of `elm_tp`?  Same

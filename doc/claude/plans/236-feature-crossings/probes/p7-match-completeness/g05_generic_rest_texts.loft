@@ -5,4 +5,4 @@
 fn n<T>(v: vector<T>) -> integer { match v { [] => 0, [_, ..rest] => 1 + len(rest) } }
 fn main() { println("{n(["a", "b"])}"); }
 // EXPECT: 2
-// TODAY: the interpreter stops with a segmentation fault; `--native` refuses it (`a text expected, a Ref found`) — P7-D3.
+// WAS (P7-D3, built): the interpreter stops with a segmentation fault; `--native` refuses it (`a text expected, a Ref found`) — P7-D3.

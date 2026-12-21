@@ -5,4 +5,4 @@
 fn main() { v = [Box { n: 7 }, Box { n: 1 }]; l = &v; println("{len(l)}"); }
 struct Box { n: integer }
 // EXPECT: 2
-// TODAY: refused, *"Variable 'l' cannot change type from &Box to vector<Box>"* — P7-D6.
+// WAS (P7-D6, fixed on the 2026-12-21 join by the (F-Order) work; re-run right on three configurations): refused, *"Variable 'l' cannot change type from &Box to vector<Box>"*.

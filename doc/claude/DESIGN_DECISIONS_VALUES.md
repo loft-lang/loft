@@ -446,3 +446,24 @@ at the price of `(F-ParamValue)`'s promise for a `const` parameter.
 Decided 2026-12-15 (owner, @PLN236 P5-G6, "implement this") — [record](plans/236-feature-crossings/p5-user-operators.md#found-on-the-way).
 **Catalogue:** `formal/heap.md` `(H-Drop-Value)` · `formal/operators.md` `(Op-Hook)`.
 **Guard:** `loft-suite/rules/heap/H-Drop-Value/a-value-struct-with-a-drop-and-no-copy-is-refused-at-its-declaration.loft`.
+
+## C210 — An absent subject matches `null` and `_` only, for every kind of subject
+
+**Decision.** A `match` (and an `is` pattern) on a `τ?` whose value is absent takes a `null`
+arm, else `_` or a bare name, and no other arm: no literal (`false` included), no variant, no
+struct pattern and no slice pattern (`[]` included).  A match with neither answers null, its
+type is `τ?`, and `(N-Store)` reports where that null lands.  The rule is `formal/matching.md`
+`(M-Absent)`; a `boolean?` keeps `(M-Bool)` for its two values only.
+**Why.** Absence is a value of its own everywhere else: `null == false` is false, an absent
+vector does not equal `[]`, `for` and `len` ask for a discharge, and a `text?`, an `integer?` and
+an `E?` already fell past every value arm.  Three kinds of subject gave three answers — a
+`vector?` took `[]`, a `boolean?` took the last arm, an `E?` answered null — and a `null` arm
+written after `[]` was dead, silently.  With this one sentence every written `null` arm is live.
+Of 82 files with a slice arm (the compiler in loft, `lib/`, `tests/`, the user docs, eight
+library repositories, a game) none matched a nullable vector, so no program's answer changed;
+Python's `None` and Rust's `None` take neither arm either.
+**Revisit when.** A real program wants an absent collection read as the empty one often enough
+that `match v ?? []` is a burden — the spelling for it exists and runs today.
+Decided 2026-12-16 (owner, @PLN236 P7-R1) — [record](plans/236-feature-crossings/p7-match-completeness.md#p7-q1--an-absent-vector-as-a-match-subject-the-alternatives-each-run).
+**Catalogue:** `formal/matching.md` `(M-Absent)`, `(M-Bool)`.
+**Guard:** `tests/match_absent.rs`; the language suite's cells go to `loft-suite/rules/matching/M-Absent/` with the loft-in-loft mirror.

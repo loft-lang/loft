@@ -5,4 +5,4 @@
 fn yn(v: vector<boolean?>) -> text { match v { [true] => "y", [false] => "n", _ => "other" } }
 fn main() { v: vector<boolean?> = [null]; println(yn(v)); }
 // EXPECT: other
-// TODAY: refused with `Expect token ,` — P7-G1: a boolean literal is no slice element, and the message names nothing.
+// WAS (P7-G1, built): refused with `Expect token ,` — a boolean literal was no slice element.

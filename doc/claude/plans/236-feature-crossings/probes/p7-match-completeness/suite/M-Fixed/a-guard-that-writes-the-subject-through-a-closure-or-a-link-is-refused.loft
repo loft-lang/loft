@@ -1,0 +1,64 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-M-Fixed` — a guard that can write the subject is refused BY ANY NAME: through a stack
+// link to it handed to a `&` parameter, and through a closure that captured it and assigns
+// it, over a plain enum and over a variant with a payload.  The shapes refused by the
+// subject's own name are `a-guard-that-can-change-the-subject-is-refused.loft` beside it.
+//
+// @falsified-at: eb6c43efab — interpret exit 1 -> 0, native exit 1 -> 0: on the control each
+//   compiled, and the later arms tested what the guard left (`red`, `circle 7`).
+// CHANNEL: expect — each function's diagnostic.
+// ARMED: no instrument.
+// WITNESS: a build admitting one of these compiles it and answers by its lowering.
+// HOLDS: `a-guard-that-only-reads-the-subject-is-admitted.loft` beside it.
+
+enum Color {
+  Red,
+  Green,
+  Blue,
+}
+enum Shape {
+  Dot,
+  Circle { r: integer },
+}
+
+fn zap(x: &Color) -> boolean {
+  x = Color.Blue;
+  false
+}
+
+// @EXPECT_ERROR: a match guard cannot change 'c'
+#test
+fn test_a_guard_hands_a_link_to_the_subject_to_a_callee_that_writes_it() {
+  c = Color.Red;
+  l = &c;
+  r = match c { Red if zap(l) => "guarded", Red => "red", Green => "green", Blue => "blue" };
+  assert(r == "red", "unreachable");
+}
+
+// @EXPECT_ERROR: a match guard cannot change 'k'
+#test
+fn test_a_guard_calls_a_closure_that_writes_the_subject() {
+  k = Color.Red;
+  z = fn() -> boolean {
+    k = Color.Blue;
+    false
+  };
+  r = match k { Red if z() => "guarded", Red => "red", Green => "green", Blue => "blue" };
+  assert(r == "red", "unreachable");
+}
+
+// @EXPECT_ERROR: a match guard cannot change 's'
+#test
+fn test_a_guard_calls_a_closure_that_writes_a_variant_subject() {
+  s: Shape = Circle { r: 7 };
+  z = fn() -> boolean {
+    s = Dot;
+    false
+  };
+  t = match s {
+    Circle { r } if z() => "guarded {r}", Circle { r } => "circle {r}", Dot => "dot"
+  };
+  assert(t == "circle 7", "unreachable");
+}

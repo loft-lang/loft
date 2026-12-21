@@ -6,4 +6,4 @@ struct Box { t: text, n: integer }
 enum E { Empty, Wrap { inner: Box } }
 fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; l = &e; r = match e { whole: Wrap { inner } => { l = Empty; whole is Wrap and inner.n == 7 }, Empty => false }; println("{r}"); }
 // EXPECT: true
-// TODAY: P7-D4: `USE AFTER FREE (read)` under the store checks, and the answer `false`.
+// WAS (P7-D4, built): P7-D4: `USE AFTER FREE (read)` under the store checks, and the answer `false`.
