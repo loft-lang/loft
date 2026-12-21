@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR)
 
 //! `@FR-F-Order` (@PLN251 O2, O3) — the body sweep and the final walk read bodies callee first.
 //!

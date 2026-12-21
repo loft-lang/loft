@@ -979,10 +979,8 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Phases
 
-1. **Records beside the checker.**  Build the records as an observer (the shipped code stays
-   byte-identical) and print them with `LOFT_STORE_TABLE=<fn>`; `LOFT_OWN_ORACLE=check-records`
-   reports their findings, and `scripts/own_sweep.py --oracle check-records` measures them.
-   Built: `src/store_records.rs`.
+1. **Records beside the checker.**  Built, as an observer (`src/store_records.rs`): `LOFT_STORE_TABLE=<fn>`
+   prints them, `LOFT_OWN_ORACLE=check-records` reports their findings, `own_sweep.py --oracle check-records` counts them.
 2. **The lowering decided once.**  Built for the store effect: `bind_lowering` decides every
    assignment's arm and displaced free, the bytecode writer and the records read only that,
    and the C writer is held to it by the census gate above.  Not built: the decision as a node

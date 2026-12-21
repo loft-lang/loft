@@ -5230,7 +5230,7 @@ impl Parser {
                     // takes them all — an over-wide signature is wasteful where a short
                     // one fails to compile.
                     // A tree that LOST a node — a name declared below, an operator over a type
-                    // not declared yet (`call_op_as`) — no longer holds every parameter the
+                    // not declared yet (`call_op_as`) — does not hold every parameter the
                     // default reads; the parameters it NAMED are known all the same, and are
                     // the same whichever file of a `use` cycle declared its types first.
                     let (params, call_args) = self

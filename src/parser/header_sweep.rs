@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR)
 
 //! `@FR-F-Order` (@PLN250) — every body is read after every header.
 //!
-//! A program means the same whatever order its items are declared in.  Pass 1 used to read
-//! each item whole, in file order, so a body read above a declaration it names met a name
-//! with no type yet: an empty vector grown through a field of a struct declared further down
-//! never learnt its element type.  So pass 1 walks the program twice.  The header sweep
+//! A program means the same whatever order its items are declared in.  A pass that reads
+//! each item whole, in file order, meets a name with no type yet in a body read above the
+//! declaration it names: an empty vector grown through a field of a struct declared further
+//! down never learns its element type.  So pass 1 walks the program twice.  The header sweep
 //! declares every item of every file — a function's signature is read and its body stepped
 //! over (`Parser::skip_body`) — and the body sweep walks the same files in the same order,
 //! steps over every item that is not a function, and reads each function's body into the

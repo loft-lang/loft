@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR)
 //
 // `@FR-F-Order` (@PLN251 R1, R2) — `row_of`: the one reader of another
 // body's facts, and `LOFT_TRACE_ROWS`'s report of a read of a body that is not final yet.

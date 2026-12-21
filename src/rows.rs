@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR)
 
 //! `@FR-F-Order` (@PLN251 R1, R2) — which bodies' facts a walk may read, kept on [`Data`] so
 //! that the parser and the analyses it calls with `&Data` ask the same rule.

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR)
 
 //! `@FR-F-Order` (@PLN251 R1) — the parser's door to the one reader of another body's facts
 //! ([`crate::rows`]).  Every site that reads a fact a body fills — a callee's parameter writes,

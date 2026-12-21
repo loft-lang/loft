@@ -48,8 +48,8 @@ impl Parser {
 
     /// [`Self::start_first_pass`] of a whole program's parse.  The source each `use`d file
     /// was given (`file_sources`) is a fact of ONE parse: a session parser that compiles a
-    /// program again after rolling the last one back gives the file a new source, and a later
-    /// walk bound to the old one read the library into a source it no longer was.
+    /// program again after rolling the last one back gives the file a new source, and a walk
+    /// still bound to the old one would read the library into the wrong source.
     fn start_program_parse(&mut self) {
         self.file_sources.clear();
         self.start_first_pass();
