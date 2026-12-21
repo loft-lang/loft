@@ -905,7 +905,8 @@ fn if_tail_params_in(e: el::El, vars: el_vars::Vars, spanned: ir::Node, sets: ve
   inner_sets: vector<ir::Node> = [for s0 in sets { s0 }];
   match code {
     NdBlock { block: cb } => {
-      if cb[0].name != "Object" && in_arm {
+      cbn = cb[0].name;
+      if cbn != "Object" && (in_arm || cbn == "match" || cbn == "scalar_match" || cbn == "match_arm") {
         for op in cb[0].operators {
           if el_ir::unspan(op) is NdSet {
             inner_sets += [el_ir::unspan(op)];
@@ -917,11 +918,6 @@ fn if_tail_params_in(e: el::El, vars: el_vars::Vars, spanned: ir::Node, sets: ve
   }
   match tail {
     NdIf { cond: _, t, f } => {
-      // (A struct-enum match's arm — typed by its variant, beside a recursion's `["??"]` deps —
-      // is not carried.)
-      if is_match_arm(t) || is_match_arm(f) {
-        return null;
-      }
       a = call_arm_params(e, vars, t) ?? if_tail_params_in(e, vars, t, inner_sets, true);
       b = call_arm_params(e, vars, f) ?? if_tail_params_in(e, vars, f, inner_sets, true);
       if a == null || b == null {
@@ -936,26 +932,29 @@ fn if_tail_params_in(e: el::El, vars: el_vars::Vars, spanned: ir::Node, sets: ve
       r
     },
     NdVar { n } => {
-      if vars.vars[n]!.argument {
-        return [n];
-      }
-      // (A local the arm's block bound — an `ncr` or `??` temp — answers what its bind views:
-      // an element or a field of a parameter answers that parameter.)
-      k = len(inner_sets) - 1;
-      while k >= 0 {
-        match inner_sets[k]! {
-          NdSet { var: sv, inner: si } => {
-            if sv == n {
-              sr = match el_ir::unspan(si) { NdVar { n: bv } => bv, _ => read_param_root(e, el_ir::unspan(si)) };
-              if sr >= 0 && vars.vars[sr]!.argument {
-                return [sr];
-              }
-              return null;
-            }
-          },
-          _ => {}
+      cur_n = n;
+      for _ in 0..8 {
+        if cur_n >= 0 && vars.vars[cur_n]!.argument {
+          return [cur_n];
         }
-        k -= 1;
+        next_n = -1;
+        k = len(inner_sets) - 1;
+        while k >= 0 {
+          match inner_sets[k]! {
+            NdSet { var: sv, inner: si } => {
+              if sv == cur_n {
+                next_n = match el_ir::unspan(si) { NdVar { n: bv } => bv, _ => read_param_root(e, el_ir::unspan(si)) };
+                break;
+              }
+            },
+            _ => {}
+          }
+          k -= 1;
+        }
+        if next_n < 0 || next_n == cur_n {
+          return null;
+        }
+        cur_n = next_n;
       }
       null
     },
@@ -999,8 +998,8 @@ fn if_tail_params_in(e: el::El, vars: el_vars::Vars, spanned: ir::Node, sets: ve
       // known to the arm.  (A `match` arm — a struct-enum match's, typed by its variant, beside
       // a recursion's `["??"]` deps — is not carried.)
       bn = block[0].name;
-      if (bn == "block" || bn == "ncr" || bn == "ncc") && len(block[0].operators) > 0 {
-        return if_tail_params_in(e, vars, tail, inner_sets, in_arm || bn == "ncr" || bn == "ncc");
+      if (bn == "block" || bn == "ncr" || bn == "ncc" || bn == "match_arm") && len(block[0].operators) > 0 {
+        return if_tail_params_in(e, vars, tail, inner_sets, in_arm || bn == "ncr" || bn == "ncc" || bn == "match_arm");
       }
       null
     },
@@ -1013,13 +1012,13 @@ fn is_match_arm(n: ir::Node) -> boolean {
 }
 
 // The local a read of a field or an element is rooted at — through `OpGetField`, `OpGetVector`,
-// `OpGetVectorNullable` and `OpGetRecord` — or -1 where the value is no such read.
+// `OpGetVectorNullable`, `OpGetRecord`, `OpRefFromChildRec`, and `OpGetDbRef` — or -1 where the value is no such read.
 fn read_param_root(e: el::El, n: ir::Node) -> integer {
   match n {
     NdSpan { inner } => read_param_root(e, inner),
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
-      if len(args) == 0 || !(nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpGetRecord") {
+      if len(args) == 0 || !(nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpGetRecord" || nm == "OpRefFromChildRec" || nm == "OpGetDbRef") {
         return -1;
       }
       match el_ir::unspan(args[0]!) {

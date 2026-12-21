@@ -1964,7 +1964,7 @@ fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, p
 // Another record's value and a record holding a closure are refused by name.
 // Is `place` a narrow slot DECLARED nullable — read through its nullable op (`OpGetByteNullable`,
 // `OpGetShort`), not a dense one (`OpGetByte`, `OpGetShortRaw`) whose `?` is its receiver's?
-fn nullable_narrow_read(e: el::El, place: ir::Node) -> boolean {
+pub fn nullable_narrow_read(e: el::El, place: ir::Node) -> boolean {
   match el_ir::unspan(place) {
     NdCall { def_nr } => el::def(e, def_nr).name == "OpGetByteNullable" || el::def(e, def_nr).name == "OpGetShort",
     _ => false
@@ -4064,7 +4064,7 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
     vars.annotated += [v];
   }
   _ = el_ex_assign::refuse_bind_of_binder(e, vars, rhs);
-  x = el_ex_vector::unary(e, vars, "&", rhs);
+  x = el_ex_link::amp_decl_rhs(e, vars, v, declared!, rhs);
   if e.first_pass {
     el_head_cells::note_amp_bind_pass1(e, vars, v, rhs, x.code, x.tp);
   } else {

@@ -1802,7 +1802,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       bsen = if !btag && !(bt is TyOptional) && el_convert::struct_enum(el_types::base(bt)) { el_types::struct_enum_def(bt) } else { -1 };
       bpos = ir::NdInt { n: if e.first_pass { 0 } else { field_position(e, btd, ba.name) } };
       if bnm == "" {
-        if !plain {
+        if !(plain || bvec || el_convert::plain_scalar(el_types::base(bt))) {
           el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
           return ex(ir::NdNull, ir::TyVoid);
         }
@@ -1810,11 +1810,32 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         if e.first_pass {
           continue;
         }
-        if !el_types::is_equal(e, el_types::without_deps(bpx.tp), el_types::without_deps(bt)) {
-          el::refuse(e, "a destructure that changes a local's type");
-          return ex(ir::NdNull, ir::TyVoid);
+        if bvec {
+          bvin0 = match bt { TyVector { inner: bvi0 } => bvi0, _ => ir::TyVoid };
+          bvnm0 = el_types::elem_name(e, bvin0);
+          bvk0 = if bvnm0 == "" { 0 } else { el_ex_base::vector_store(e, bvin0, bvnm0) };
+          brec0 = el_ex_vector::append_row(e, bvin0);
+          if !(el_types::base(bpx.tp) is TyVector) || !el_types::is_equal(e, el_types::without_deps(el_types::base(bpx.tp)), el_types::without_deps(bt)) || brec0 < 0 || !calls(e, el_ir::unspan(bpx.code), "OpGetField") {
+            el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
+            return ex(ir::NdNull, ir::TyVoid);
+          }
+          bsteps += el_ex_into::clear_vector_at(e, vars, el_ir::unspan(bpx.code), bpx.tp) + [el::cl(e, "OpAppendVector", [el_ir::unspan(bpx.code), el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, ir::NdInt { n: bvk0 }]), ir::NdInt { n: brec0 }])];
+          continue;
         }
-        bpw = el_ex_place::place_write(e, el_ir::unspan(bpx.code), el::cl(e, read_op(bt), [ir::NdVar { n: btmp }, bpos]));
+        brd = el_ir::unspan(bpx.code);
+        braw = el::cl(e, read_op(el_types::base(bt)), [ir::NdVar { n: btmp }, bpos]);
+        bmval: ir::Node? = null;
+        if el_ex_place::nullable_narrow_read(e, brd) {
+          vars.assign_seam = true;
+          bmval = stored(e, vars, ex(braw, bt), bpx.tp);
+          vars.assign_seam = false;
+          if bmval != null {
+            bmval = el_convert::guard_range(e, bmval!, bpx.tp, el_convert::guard_source(vars, bmval!, bt), true);
+          }
+        } else {
+          bmval = stored(e, vars, ex(braw, bt), el_types::base(bpx.tp));
+        }
+        bpw = if bmval == null { null } else { el_ex_place::place_write(e, brd, bmval!) };
         if bpw == null {
           el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
           return ex(ir::NdNull, ir::TyVoid);
@@ -1922,6 +1943,32 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       continue;
     }
     // (A plain enum member, `(c, n) = pick(8)`, is its byte, bound as a scalar is.)
+    if nm == "" && (el_convert::plain_scalar(etb) || (etb is TyText)) {
+      px = el_ex_assign::expression(e, vars, pl);
+      if e.first_pass {
+        continue;
+      }
+      rd_pl = el_ir::unspan(px.code);
+      msrc = ex(ir::NdTupleGet { var: tmp, idx: i }, et);
+      mval: ir::Node? = null;
+      if el_ex_place::nullable_narrow_read(e, rd_pl) {
+        vars.assign_seam = true;
+        mval = stored(e, vars, msrc, px.tp);
+        vars.assign_seam = false;
+        if mval != null {
+          mval = el_convert::guard_range(e, mval!, px.tp, el_convert::guard_source(vars, mval!, et), true);
+        }
+      } else {
+        mval = stored(e, vars, msrc, el_types::base(px.tp));
+      }
+      pw = if mval == null { null } else { el_ex_place::place_write(e, rd_pl, mval!) };
+      if pw == null {
+        el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      steps += [pw!];
+      continue;
+    }
     if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb) || etb is TyFunction || etb is TyIterator || match etb { TyEnum { is_ref: dper } => !dper, _ => false }) {
       el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
       return ex(ir::NdNull, ir::TyVoid);

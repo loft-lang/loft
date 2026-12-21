@@ -1472,6 +1472,24 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     if otail is NdIf {
       el::refuse(e, "a function returning a nullable vector from this tail: if");
     }
+    troot = match otail { NdVar { n: tn } => if vars.vars[tn].argument { tn } else { -1 }, _ => -1 };
+    if troot >= 0 && orec >= 0 && !e.first_pass {
+      ob = ir::NdVar { n: rb };
+      oown = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+      fwd = el_vars::create_unique(vars, "fwd_elm", el_types::without_deps(el_types::base(result)));
+      el_vars::set_defined(vars, fwd);
+      el_vars::set_skip_free(vars, fwd, "copy_borrow_tail_into_retbuf");
+      fv = ir::NdVar { n: fwd };
+      oinner = el_ir::v_block([el::cl(e, "OpClearVector", [ob]), el::cl(e, "OpAppendVector", [ob, fv, ir::NdInt { n: orec }]), ob], oown, "borrow_tail_copy_104");
+      bl.operators[-1] = el_ir::v_block([el_ir::v_set(fwd, otail), el_ir::v_if(el::cl(e, "OpVectorIsNull", [fv]), fv, oinner)], oown, "borrow_tail_copy_104");
+      bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [troot]) }];
+      oba = attr_nr(el::def(e, e.context), "__retbuf");
+      oret = el::def(e, e.context).returned[0];
+      if oba >= 0 && !el_types::deps(oret).contains(oba) {
+        e.b.data.definitions[e.context].returned = [el_types::with_deps(oret, el_types::deps(oret) + [oba])];
+      }
+      return ir::NdBlock { block: [bl] };
+    }
     return code;
   }
   if match el_ir::unspan(bl.operators[-1]) { NdBlock { block: svb } => svb[0].name == "iter_vec", _ => false } {

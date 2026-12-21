@@ -188,6 +188,7 @@ pub struct Vars {
   pub assign_discounted: text = "",
   pub assign_counted: boolean = false,
   pub assign_taken: boolean = false,
+  pub in_par_body: boolean = false,
   // The local whose use the target's route counted: the one the mention is taken back from.
   pub assign_counted_var: integer = -1,
   // `@FR-B-Scope`: the open blocks' ordinals, the last one given, the bindings' blocks and the

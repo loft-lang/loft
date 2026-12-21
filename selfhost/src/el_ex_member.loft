@@ -304,6 +304,14 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       if e.first_pass {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
+      el::diag_error(e, at, "Field of unknown variable");
+      return ex(ir::NdNull, ir::TyNever);
+    },
+    TyNever => {
+      if !e.first_pass && match e.p.nodes[re!] { SName { name: urn, member: urm } => urm == "" && el_vars::var(vars, urn) < 0 && el::def_nr(e, urn) < 0, _ => false } {
+        el::diag_error(e, at, "Field of unknown variable");
+      }
+      return ex(ir::NdNull, ir::TyNever);
     },
     _ => {}
   }

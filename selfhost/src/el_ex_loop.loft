@@ -387,7 +387,10 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           },
           _ => {}
         }
+        prev_par0 = vars.in_par_body;
+        vars.in_par_body = true;
         _ = el_ex_assign::parse_block(e, vars, body!, "for", ir::TyVoid);
+        vars.in_par_body = prev_par0;
         _ = el_vars::pop_loop(vars);
         return ex(el_ir::v_block([], ir::TyVoid, "par (clause not parsed)"), ir::TyVoid);
       }
@@ -943,6 +946,15 @@ pub fn vector_past_end(e: el::El, vec: integer, idx: integer) -> ir::Node {
 // stack tuple as a record (loft#1903).  `yield from`, and a yield outside a function
 // answering an iterator, are refused by name.
 pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -> Ex {
+  if vars.in_par_body {
+    if !e.first_pass {
+      el::diag_error(e, e.at, "yield is not allowed inside a par(...) parallel body");
+    }
+    if !from && ye != null {
+      _ = el_ex_assign::expression(e, vars, ye!);
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   if ye == null {
     el::refuse(e, "a `yield` with no value");
     return ex(ir::NdNull, ir::TyVoid);
@@ -2401,8 +2413,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     match e.p.nodes[source] {
       SRange { lo, hi, inclusive } => {
         zero = lo != null && match e.p.nodes[lo!] { SInt { v: lv0 } => lv0 == 0, _ => false };
-        simple = hi != null && (e.p.nodes[hi!] is SInt || match e.p.nodes[hi!] { SName { member } => member == "", _ => false });
-        if zero && simple && !inclusive {
+        if zero && hi != null && !inclusive {
           fill_count = hi!;
         }
       },
@@ -2734,14 +2745,14 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         value = ir::NdInt { n: cv! };
       }
     }
-    count = el_ex_assign::expression(e, vars, fill_count);
+    count_code = if rw != null && !(rw!.hi_raw is NdNull) { rw!.hi_raw } else { el_ex_assign::expression(e, vars, fill_count).code };
     // (A field's fill makes no room first.)
     if v >= 0 {
       items += [el::cl(e, "OpPreAllocVector", [dest, ir::NdInt { n: 2 }, ir::NdInt { n: elem_size(in_t) }])];
     }
     items += [
       el::cl(e, push, el_ex_literal::push_args(e, vars, in_t, dest, value)),
-      el::cl(e, "OpAppendCopy", [dest, count.code, ir::NdInt { n: r.vec_known }])
+      el::cl(e, "OpAppendCopy", [dest, count_code, ir::NdInt { n: r.vec_known }])
     ];
     return ex(ir::NdInsert { items: items }, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }

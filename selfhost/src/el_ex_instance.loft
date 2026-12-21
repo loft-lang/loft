@@ -1385,7 +1385,7 @@ fn has_open_tv_block(n: ir::Node) -> boolean {
 pub fn tv_lowered(e: el::El, bound: ir::TypeT) -> boolean {
   b = el_types::base(bound);
   rn = match b { TyReference { n } => n, _ => -1 };
-  el_ex_generic::scalar_type(b) || b is TyText || b is TyTuple || b is TyEnum || b is TyVector || keyed_kind(b) || (rn >= 0 && rn < len(e.b.data.definitions) && (struct_ref(e, b) >= 0 || el::def(e, rn).def_type == el::DT_ENUM_VALUE))
+  el_ex_generic::scalar_type(b) || b is TyText || b is TyTuple || b is TyEnum || b is TyVector || b is TyIterator || keyed_kind(b) || (rn >= 0 && rn < len(e.b.data.definitions) && (struct_ref(e, b) >= 0 || el::def(e, rn).def_type == el::DT_ENUM_VALUE))
 }
 
 // A deferred `x?` default at the bound type `b`, `construct_default` of it (`@FR-N-Default`).

@@ -121,7 +121,8 @@ pub struct TArm {
   pub cond: ir::Node?,
   pub guard: ir::Node?,
   pub binds: vector<ir::Node>,
-  pub code: ir::Node
+  pub code: ir::Node,
+  pub tp: ir::TypeT = ir::TyVoid
 }
 
 // `Parser::parse_match` for a scalar subject (`parse_scalar_match`) and a plain enum's: the
@@ -1351,15 +1352,15 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         }
         result = join_fn_arm(result, b);
         result = join_int_arm(e, vars, result, b);
-        out += [TArm { cond: cond, guard: tg, binds: if tg == null { [] } else { tbinds }, code: first_code }];
+        out += [TArm { cond: cond, guard: tg, binds: if tg == null { [] } else { tbinds }, code: first_code, tp: b.tp }];
         // (Each alternative runs the same body under its own bindings.)
         // (…and the same guard: its bindings, which fill the first pattern's variables, run
         // ahead of it.)
         for ta in alts {
           if tg != null {
-            out += [TArm { cond: ta.cond, guard: tg, binds: ta.binds, code: b.code }];
+            out += [TArm { cond: ta.cond, guard: tg, binds: ta.binds, code: b.code, tp: b.tp }];
           } else {
-            out += [TArm { cond: ta.cond, guard: null, binds: [], code: if len(ta.binds) > 0 { el_ir::v_block(ta.binds + [b.code], b.tp, "tuple_binding") } else { b.code } }];
+            out += [TArm { cond: ta.cond, guard: null, binds: [], code: if len(ta.binds) > 0 { el_ir::v_block(ta.binds + [b.code], b.tp, "tuple_binding") } else { b.code }, tp: b.tp }];
           }
         }
         // (An arm that only binds matches everything, but is no wildcard: the arms after it
@@ -1401,6 +1402,11 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
     chain = widen_bare_fn_ref(chain, rbase);
     for a in out {
       out[a#index].code = widen_bare_fn_ref(a.code, rbase);
+    }
+  }
+  if !e.first_pass && ((rbase is TyFloat) || (rbase is TySingle)) {
+    for a in out {
+      out[a#index].code = el_ex_if::widen_numeric_code(e, vars, a.code, a.tp, result);
     }
   }
   // `chain_pattern_arms`: a guarded arm with tests is `guarded_arm`'s `if (if <tests>

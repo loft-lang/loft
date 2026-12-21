@@ -4,22 +4,17 @@
 # Shrink-only ratchet checked by `selfhost/bench/lil_check.py` and `tests/doc_hygiene.rs`.
 # joined: loft-suite@013d6b0 I-Index: a walk follows a record leaving its linked group through a keyed member (loft#2851) and a move through its keyed lookup (loft#2852)
 # joined: loft-suite@2fa0f6d I-Position: P5's crossings graduated; receipts for the 2840, generator and crossing cells
-lib/loft_syntax/tests/loft_syntax_test.loft	fault timeout	refused (fault timeout)
-lib/loft_testkit/tests/loft_testkit_test.loft	fault timeout	refused (fault timeout)
-loft-suite/rules/calls/F-Return/a-function-answers-the-value-its-return-or-its-tail-names.loft	fault FAIL test_a_lambda_declared_nullable_heap_accepts_a_non_null_tail  —  a store was freed tw	fault test_a_lambda_declared_nullable_heap_accepts_a_non_null_tail: FAIL test_a_lambda_declared_nullable_heap_accepts_a_non_null_tail
+lib/loft_syntax/tests/loft_syntax_test.loft	agree	refused a value block with no value
 loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/concurrency/C-Arms/2568-parallel-arms-run-at-once.loft	fault exit 1	pass
-loft-suite/rules/heap/H-CopySelf/a-value-delivered-onto-or-from-inside-its-own-place-keeps-its-value.loft	refused a function returning a record from something other than a literal: if	refused (refused a function returning a record from something other than a literal: if)
+loft-suite/rules/heap/H-CopySelf/a-value-delivered-onto-or-from-inside-its-own-place-keeps-its-value.loft	refused an assignment to a place that is not a plain local: OpGetField	refused (refused an assignment to a place that is not a plain local: OpGetField)
 loft-suite/rules/heap/H-LongRef/a-reference-taken-in-an-append-names-the-destinations-record-through-a-parameter-too.loft	refused an appended record item that reads the vector it is appended to (a snapshot)	refused (refused an appended record item that reads the vector it is appended to (a snapshot))
-loft-suite/rules/interfaces/G-Sat-Print/the-bound-admits-what-the-formatter-renders.loft	refused a generic body holding a `OpFormatDatabase` over the variable	refused (refused a generic body holding a `OpFormatDatabase` over the variable)
+loft-suite/rules/interfaces/G-Sat-Print/the-bound-admits-what-the-formatter-renders.loft	refused a generic instance at this type: TyFunction	refused (refused a generic instance at this type: TyFunction)
 loft-suite/rules/interfaces/G-Select/a-generic-ranks-below-a-concrete-match.loft	refused a call of an overload set with an argument of this type: TyReference	refused (refused a call of an overload set with an argument of this type: TyReference)
 loft-suite/rules/iteration/I-Comp/a-build-that-reads-its-destination-reads-what-it-held.loft	refused a vector literal rebinding a local it reads	refused (refused a vector literal rebinding a local it reads)
 loft-suite/rules/matching/P-Cap/a-capture-in-or-of-a-group-binds-what-the-group-matched.loft	refused a slice pattern element of this form: PCap	refused (refused a slice pattern element of this form: PCap)
-loft-suite/rules/tuples/T-Destr/a-returned-tuple-is-destructured-once-into-any-place.loft	refused a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scal	refused (refused a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scal)
 loft-suite/rules/tuples/T-Proj/102b-pass1-expected-errors.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/types/C-Tuple/a-tuple-converts-member-by-member.loft	fault FAIL test_a_tuple_variable_converts_each_member  —  assertion failed: tuple members: 2.5 2	refused a tuple expected, a Void found
-loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft	fault FAIL test_a_match_joins_whichever_arm_is_wide  —  assertion failed: tuple/vector/text: 0.0	refused a float expected, a Int found
+loft-suite/rules/types/C-Tuple/a-tuple-converts-member-by-member.loft	fault FAIL test_a_tuple_variable_converts_each_member  —  assertion failed: tuple members: 0.5 0	refused a tuple expected, a Void found
 tests/reference/format-braces-refused.loft	fault exit 1	refused (exit 1)
 tests/scripts/36-parse-errors.loft	fault exit 1	refused (exit 1)
 tests/scripts/947-feature-worked-examples.loft	stopped n_store_reclaim	pass
-tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft	agree	refused timeout

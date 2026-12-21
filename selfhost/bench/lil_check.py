@@ -1704,7 +1704,7 @@ def main():
                 ex.submit(
                     check, target_paths[n],
                     o.loft, runner, cgen, std, tmp, env,
-                    min(o.timeout, 15) if "timeout" in " ".join(known_fails.get(n, ())) else o.timeout,
+                    min(o.timeout, 15) if (not o.write and "timeout" in " ".join(known_fails.get(n, ()))) else o.timeout,
                     suite=suite,
                     cacheable_cgen=not pre_cgen, skip_cgen_on_hold=o.skip_cgen_on_hold,
                     stages=stages,

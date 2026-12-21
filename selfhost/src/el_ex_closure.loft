@@ -2354,6 +2354,27 @@ fn tuple_literal_tails(n: ir::Node) -> boolean {
   }
 }
 
+fn tuple_needs_rebuild(e: el::El, have: vector<ir::TypeT>, want: vector<ir::TypeT>, lit_tails: boolean) -> boolean {
+  for w in want {
+    ht0 = have[w#index]!;
+    sb0 = el_types::base(ht0);
+    db0 = el_types::base(w);
+    nested_rb = match db0 {
+      TyTuple { elems: sub_w } => match sb0 {
+        TyTuple { elems: sub_h } => len(sub_h) == len(sub_w) && tuple_needs_rebuild(e, sub_h, sub_w, lit_tails),
+        _ => false
+      },
+      _ => false
+    };
+    widens = (sb0 is TyInteger && (db0 is TyFloat || db0 is TySingle)) || (sb0 is TySingle && db0 is TyFloat);
+    owes_guard = !lit_tails && !(db0 is TyTuple) && el_convert::guard_range(e, ir::NdVar { n: 0 }, w, ht0, w is TyOptional) != ir::NdVar { n: 0 };
+    if nested_rb || widens || owes_guard {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::TypeT>) -> ir::Node? {
   have = match x.tp { TyTuple { elems } => elems, _ => return null };
   if len(have) != len(want) {
@@ -2380,18 +2401,8 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
   }
   held = -1;
   if len(lit) != len(want) {
-    needs_rebuild = false;
     lit_tails = tuple_literal_tails(x.code);
-    for w in want {
-      ht0 = have[w#index]!;
-      sb0 = el_types::base(ht0);
-      db0 = el_types::base(w);
-      widens = (sb0 is TyInteger && (db0 is TyFloat || db0 is TySingle)) || (sb0 is TySingle && db0 is TyFloat);
-      owes_guard = !lit_tails && el_convert::guard_range(e, ir::NdVar { n: 0 }, w, ht0, w is TyOptional) != ir::NdVar { n: 0 };
-      if widens || owes_guard {
-        needs_rebuild = true;
-      }
-    }
+    needs_rebuild = tuple_needs_rebuild(e, have, want, lit_tails);
     if !needs_rebuild {
       for w in want {
         ht0 = have[w#index]!;

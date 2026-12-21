@@ -779,7 +779,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // borrows `o`.)
   ts = el_ex_deliver::tail_syntax(e, vars.body);
   coalesce_tail = ts >= 0 && match e.p.nodes[ts] { SBin { op: top } => top == "??", _ => false };
-  if rb >= 0 && el_types::base(result) is TyReference {
+  if rb >= 0 && ((el_types::base(result) is TyReference) || el_convert::struct_enum(el_types::base(result))) {
     ps0 = el_ex_copy::if_tail_params(e, vars, code);
     cdv = if coalesce_tail { coalesce_default_var(el_ir::unspan(body_tail(code))) } else { -1 };
     ps: vector<integer>? = if ps0 == null { null } else { [for pp in ps0! if pp != cdv { pp }] };

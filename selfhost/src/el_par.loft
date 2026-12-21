@@ -171,6 +171,27 @@ fn refuse_body_writing_worker_input(e: el::El, vars: el_vars::Vars, at: integer,
   el::diag_error(e, at, "the body of this `par` loop writes `{name}`, which its workers read: every worker runs before the body, so none would see the write — copy it before the loop (`{name}_start = {name}`) and {cure}");
 }
 
+fn is_capturing_fnref(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdFnRef { var: cv } => cv >= 0 && cv != 65535,
+    NdBlock { block: bl } => bl[0].name == "fn_ref_with_closure" || (len(bl[0].operators) > 0 && is_capturing_fnref(bl[0].operators[-1]!)),
+    NdLoop { block: lbl } => len(lbl[0].operators) > 0 && is_capturing_fnref(lbl[0].operators[-1]!),
+    NdInsert { items } => len(items) > 0 && is_capturing_fnref(items[-1]!),
+    _ => false
+  }
+}
+
+fn worker_returns_capturing_closure(body: ir::Node) -> boolean {
+  match el_ir::unspan(body) {
+    NdReturn { inner } => is_capturing_fnref(inner),
+    NdBlock { block: bl } => (len(bl[0].operators) > 0 && is_capturing_fnref(bl[0].operators[-1]!)) || len([for op in bl[0].operators if worker_returns_capturing_closure(op) { 1 }]) > 0,
+    NdLoop { block: lbl } => (len(lbl[0].operators) > 0 && is_capturing_fnref(lbl[0].operators[-1]!)) || len([for op in lbl[0].operators if worker_returns_capturing_closure(op) { 1 }]) > 0,
+    NdInsert { items } => (len(items) > 0 && is_capturing_fnref(items[-1]!)) || len([for op in items if worker_returns_capturing_closure(op) { 1 }]) > 0,
+    NdIf { t, f } => is_capturing_fnref(t) || is_capturing_fnref(f) || worker_returns_capturing_closure(t) || worker_returns_capturing_closure(f),
+    _ => false
+  }
+}
+
 #long "inherited"
 pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: integer) -> el_ex_base::Ex {
   void = el_ex_base::Ex { code: ir::NdNull, tp: ir::TyVoid };
@@ -386,6 +407,10 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   if !e.first_pass && !defer && !destr && d >= 0 && !worker_invalid {
     d = maybe_wrap_par_elem_worker(e, par, w_label, elem, d, ret);
   }
+  if !e.first_pass && d >= 0 && (el_types::base(ret) is TyFunction) && worker_returns_capturing_closure(el::def(e, d).code[0] ?? ir::NdNull) {
+    el::diag_error(e, match e.p.nodes[par] { SPar { at: pa2 } => pa2, _ => w_at }, "a parallel worker cannot return a capturing closure — its captured state lives in the worker thread's store and cannot cross back.  Return a non-capturing function reference, or compute the result directly in the worker.");
+    worker_invalid = true;
+  }
   if !e.first_pass && d >= 0 {
     chain = scope_par_writes::worker_calls_parent_write_deep(e.b, d);
     if chain != "" {
@@ -437,7 +462,10 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_vars::set_name(vars, result, bv);
   vars.active_loops += [lv];
   vars.active_values += [x.code];
+  prev_par_b = vars.in_par_body;
+  vars.in_par_body = true;
   b = el_ex_assign::parse_block(e, vars, body, "parallel for", ir::TyVoid);
+  vars.in_par_body = prev_par_b;
   if !e.first_pass {
     refuse_body_writing_worker_input(e, vars, w_at, b.code, ir::NdVar { n: vec }, extras);
   }
