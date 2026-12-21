@@ -704,6 +704,15 @@ pub fn def_type_name(dt: integer) -> text {
   names[dt] ?? "a definition of kind {dt}"
 }
 
+// `DefType::described`: a definition kind in the words a conflict names it by.
+pub fn def_described(dt: integer) -> text {
+  names = ["an undefined name", "a function", "a function", "an enum", "an enum variant",
+           "a struct", "a vector type", "a type", "a constant", "a generic function", "an interface",
+           "a type template"];
+  if dt < 0 { return "a definition of kind {dt}"; }
+  names[dt] ?? "a definition of kind {dt}"
+}
+
 pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
   dg = diagnostics::new_diagnostics();
   if !default && file != "" {
@@ -1370,11 +1379,13 @@ fn passes_on(el: El, d: integer) -> boolean {
 // reaches only what `use lib::*` would, so a name `lib` has but does not pass on is refused, ""
 // when it passes on (or `lib` lacks it, or is the standard library).  A pass-1 forward stub is
 // not judged.  The owner of a private import is named by the source of the definition it binds.
-pub fn qualified_refusal(el: El, lib_source: integer, lib: text, name: text, user_file: text) -> text {
+// `spelling` quotes what asked: `lib::name` by default, `use lib::(name)` for an import list
+// (`import_refusal`).
+pub fn qualified_refusal(el: El, lib_source: integer, lib: text, name: text, user_file: text, how: text = "") -> text {
   if lib_source < 0 || lib_source == STD_SOURCE {
     return "";
   }
-  spelling = "`{lib}::{name}`";
+  spelling = if how != "" { how } else { "`{lib}::{name}`" };
   for k in [name, "n_{name}"] {
     d = source_nr(el, lib_source, k);
     if d < 0 {
@@ -1401,6 +1412,31 @@ pub fn qualified_refusal(el: El, lib_source: integer, lib: text, name: text, use
     }
   }
   ""
+}
+
+// `Data::import_refusal` (`@FR-F-Surface`): `use lib::(name)` naming what `lib` does not pass on
+// is refused in the words `lib::name` is — never as missing; "" when the library is unnamed here
+// or does not have the name at all.
+pub fn import_refusal(el: El, lib_source: integer, name: text, user_file: text) -> text {
+  lib = qualifier_of(el, lib_source);
+  if lib == "" {
+    return "";
+  }
+  qualified_refusal(el, lib_source, lib, name, user_file, how: "`use {lib}::({name})`")
+}
+
+// `Data::qualifier_of`: the `use` name a source is known by, a one-segment one first, shortest.
+pub fn qualifier_of(el: El, source: integer) -> text {
+  best = "";
+  for u in el.use_names {
+    if u.source == source {
+      better = best == "" || (best.contains("::") && !u.name.contains("::")) || (best.contains("::") == u.name.contains("::") && len(u.name) < len(best));
+      if better {
+        best = u.name;
+      }
+    }
+  }
+  best
 }
 
 // `Data::exported_names`: every key of `lib` that passes on, with its definition.

@@ -826,3 +826,49 @@ pub fn has_operator_method(e: el::El, d: integer) -> boolean {
   ned = el::def_nr(e, "t_{len(nm)}{nm}_OpNe");
   (eqd >= 0 && el::def(e, eqd).operator_form) || (ned >= 0 && el::def(e, ned).operator_form)
 }
+
+// An identity comparison's side is a PLACE (`AmpIdentity::place`): a variable, a struct field
+// or a vector element — a pointer field (`a.next`, read as `OpGetDbRef(a, …)`) included.
+fn identity_place(e: el::El, n: ir::Node) -> boolean {
+  if place_root(e, n) >= 0 {
+    return true;
+  }
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && place_root(e, args[0]!) >= 0,
+    _ => false
+  }
+}
+
+// A side `Parser::identity_compare` takes as a record: a heap type (a struct enum's record is a
+// heap record as a struct's is).
+fn identity_heap(t: ir::TypeT) -> boolean {
+  t is TyReference || t is TyVector || keyed_kind(t) || el_types::struct_enum_def(t) >= 0
+}
+
+// `Parser::identity_compare` (`@FR-E-Eq`, @C91): `&a == &b` asks whether two places are ONE
+// record — `OpEqRef` / `OpNeRef` of the two handles as they are.  Both sides must be a place
+// (a variable or a projection) of one heap type; anything else is refused by name: a temporary,
+// a value held in place, two places of different types.
+pub fn identity_compare(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer, r: integer) -> Ex {
+  a = el_ex_assign::expression(e, vars, l);
+  b = el_ex_assign::expression(e, vars, r);
+  code = el::cl(e, if op == "==" { "OpEqRef" } else { "OpNeRef" }, [a.code, b.code]);
+  if e.first_pass {
+    return ex(code, ir::TyBoolean);
+  }
+  if !identity_place(e, a.code) || !identity_place(e, b.code) {
+    el::diag_error(e, at, "`&a {op} &b` compares two places — a variable, struct field or vector element — and a temporary (a literal, computed value or call result) is no record anything else can name; compare its content with `a {op} b`");
+    return ex(code, ir::TyBoolean);
+  }
+  // (`@FR-B-Ref-Uniform`: a link side, `c = &a`, is the record it names — its handle compared
+  // as it is.)
+  lt = el_types::base(match a.tp { TyRefVar { inner } => inner, _ => a.tp });
+  rt = el_types::base(match b.tp { TyRefVar { inner } => inner, _ => b.tp });
+  if !identity_heap(lt) || !identity_heap(rt) {
+    scalar = if identity_heap(lt) { rt } else { lt };
+    el::diag_error(e, at, "`&a {op} &b` asks whether two names are one record, and `{display_type_name(e, scalar)}` is a value held in place, not a record — compare the values with `a {op} b`");
+  } else if !el_types::is_equal(e, lt, rt) {
+    el::diag_error(e, at, "`&a {op} &b` compares two places of one type, not a `{display_type_name(e, lt)}` and a `{display_type_name(e, rt)}`");
+  }
+  ex(code, ir::TyBoolean)
+}

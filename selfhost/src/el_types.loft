@@ -1164,22 +1164,35 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           direct_ifaces = [for ab0 in el::def(e, assoc_h).bounds if ab0 >= 0 && el::def(e, ab0).def_type == el::DT_INTERFACE { ab0 }];
           all_ifaces = el::expand_interface_bounds(e, direct_ifaces);
           matches: vector<integer> = [];
+          owners: vector<integer> = [];
           for aif in all_ifaces {
             ad0 = el::def_nr(e, "{el::def(e, aif).name}.{assoc}");
             if ad0 >= 0 && !matches.contains(ad0) {
               matches += [ad0];
+              owners += [aif];
             }
           }
           if len(matches) == 1 {
             art = el::def(e, matches[0]!).returned[0] ?? ir::TyReference { n: matches[0]!, dep: [] };
             return if nullable { ir::TyOptional { inner: art } } else { art };
           }
-          if e.first_pass {
-            au = ir::TyUnknown { n: 0 };
-            return if nullable { ir::TyOptional { inner: au } } else { au };
+          // `Parser::resolve_typevar_assoc`: none, or two, is reported on the second pass; the
+          // type is then unknown, which the parameter reports as no clear type.
+          if !e.first_pass {
+            if len(matches) > 1 {
+              el::diag_error(e, at, "associated type '{name}.{assoc}' is ambiguous — declared by both '{el::def(e, owners[0]!).name}' and '{el::def(e, owners[1]!).name}'");
+            } else if len(all_ifaces) == 0 {
+              el::diag_error(e, at, "type variable '{name}' has no interface bound — '{name}.{assoc}' requires a bound declaring `type {assoc}`");
+            } else if len(all_ifaces) == 1 {
+              el::diag_error(e, at, "'{el::def(e, all_ifaces[0]!).name}' has no associated type '{assoc}' — declare it with `type {assoc}` in the interface body");
+            } else {
+              bound_names: vector<text> = [for bi in all_ifaces { el::def(e, bi).name }];
+              bn = bound_names.join(" + ");
+              el::diag_error(e, at, "none of '{name}'s bounds ({bn}) declares associated type '{assoc}' — declare it with `type {assoc}` in the interface body");
+            }
           }
-          el::refuse(e, "an unresolved or ambiguous associated type `{name}.{assoc}`");
-          return null;
+          au = ir::TyUnknown { n: 0 };
+          return if nullable { ir::TyOptional { inner: au } } else { au };
         }
         id0 = el::def_nr(e, name);
         if id0 >= 0 && el::def(e, id0).def_type == el::DT_INTERFACE {
@@ -1218,6 +1231,15 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       if el::def(e, d).def_type == el::DT_UNKNOWN {
         u = ir::TyUnknown { n: d };
         return if nullable { ir::TyOptional { inner: u } } else { u };
+      }
+      // `@FR-G-Scope`, `@C175` — an interface is a BOUND on a type variable, never a value type.
+      // Reported where the first pass reads the name (the error stops Rust's run there); `Never`
+      // poisons the site, so the call or the assignment that follows adds no second error.
+      if el::def(e, d).def_type == el::DT_INTERFACE {
+        if e.first_pass {
+          el::diag_error(e, at, "`{name}` is an interface, not a type — a value always has a concrete type, and an interface only constrains one.  Take a type variable bounded by it, `fn f<T: {name}>(x: T)`, or name the concrete type");
+        }
+        return ir::TyNever;
       }
       // `@FR-C-Var`: a variant TYPE is a record variant, the variant's own reference — not the
       // enum its values have.  A plain enum's value names no type; Rust refuses it on pass 2.

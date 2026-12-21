@@ -1092,6 +1092,9 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   if d < 0 {
     el_diag::unknown_variable(e, vars, name, kind);
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+  } else if !e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && e.speculative.contains(d) && !site_followed_by_dot(e, vars) && el_diag::speculative_stub_value(e, vars, name) {
+    // (The root error reported, the type is poisoned so nothing downstream re-reports it.)
+    return ex(ir::NdNull, ir::TyNever);
   } else {
     el::refuse(e, "a name that is not a variable: {kind}");
   }

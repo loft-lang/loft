@@ -1698,6 +1698,11 @@ fn constant_def(e: el::El, at: integer, name: text) -> integer {
   }
   d = el::def_nr(e, name);
   if e.first_pass {
+    // (@PLN22 Phase 2 — a name only the standard library holds is shadowed: the constant takes
+    // a definition of its own, `const E = …` beside the library's `E`.)
+    if el::prelude_shadowed(e, name) {
+      d = -1;
+    }
     // `@FR-F-Order` — a read above the declaration (`P.x`, a struct constant's field) left a stub for the name:
     // the constant adopts it, as a type alias does.
     if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source == e.source {
@@ -1707,7 +1712,8 @@ fn constant_def(e: el::El, at: integer, name: text) -> integer {
       return d;
     }
     if d >= 0 {
-      el::refuse(e, "a constant over an existing name");
+      pp = el::def(e, d).position;
+      el::diag_error(e, at, "constant '{name}' conflicts with {el::def_described(el::def(e, d).def_type)} of the same name already defined at {pp.file}:{pp.line}:{pp.pos} — pick a different name");
       return -1;
     }
     d = el::add_def(e, name, el::pos_at(e, semi), el::DT_CONSTANT);
@@ -2939,6 +2945,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           if d != null {
             dv = d!;
           }
+        }
+        // `parse_arguments`: a parameter whose type the second pass still cannot name, with no
+        // default to read one from (a companion type refused above, `T.Missing`).
+        if !e.first_pass && el_types::is_unknown(t!) && dv is NdNull && (e.source != el::STD_SOURCE || !(t! is TyVector)) {
+          el::diag_error(e, match e.p.nodes[tp!] { STy { at: cta } => cta, _ => e.at }, "Expecting a clear type, found {el_ex_base::display_type_name(e, t!)}");
         }
         arguments += [Argument { name: an, typedef: t!, constant: fixed, dflt: dv }];
       },

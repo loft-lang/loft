@@ -4057,7 +4057,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
     return coalesce(e, vars, l, r);
   }
   if (op == "==" || op == "!=") && amp_operand(e, l) >= 0 && amp_operand(e, r) >= 0 {
-    return identity_compare(e, vars, op, amp_operand(e, l), amp_operand(e, r));
+    return el_ex_operator::identity_compare(e, vars, at, op, amp_operand(e, l), amp_operand(e, r));
   }
   if (op == "==" || op == "!=") && ((amp_operand(e, l) >= 0) != (amp_operand(e, r) >= 0)) {
     if !e.first_pass {
@@ -4231,41 +4231,6 @@ pub fn amp_operand(e: el::El, n: integer) -> integer {
     SUnary { op, e: inner } => if op == "&" && inner != null { inner! } else { -1 },
     _ => -1
   }
-}
-
-// An identity comparison's side is a PLACE (`AmpIdentity::place`): a variable, a struct field
-// or a vector element — a pointer field (`a.next`, read as `OpGetDbRef(a, …)`) included.
-fn identity_place(e: el::El, n: ir::Node) -> boolean {
-  if place_root(e, n) >= 0 {
-    return true;
-  }
-  match el_ir::unspan(n) {
-    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && place_root(e, args[0]!) >= 0,
-    _ => false
-  }
-}
-
-// `Parser::identity_compare` (`@FR-E-Eq`, @C91): `&a == &b` asks whether two places are ONE
-// record — `OpEqRef` / `OpNeRef` of the two handles as they are.  Both sides must be a place
-// (a variable or a projection) of one heap type; anything else is refused by name.
-pub fn identity_compare(e: el::El, vars: el_vars::Vars, op: text, l: integer, r: integer) -> Ex {
-  a = el_ex_assign::expression(e, vars, l);
-  b = el_ex_assign::expression(e, vars, r);
-  code = el::cl(e, if op == "==" { "OpEqRef" } else { "OpNeRef" }, [a.code, b.code]);
-  if e.first_pass {
-    return ex(code, ir::TyBoolean);
-  }
-  places = identity_place(e, a.code) && identity_place(e, b.code);
-  // (`@FR-B-Ref-Uniform`: a link side, `c = &a`, is the record it names — its handle compared
-  // as it is.)
-  at = el_types::base(match a.tp { TyRefVar { inner } => inner, _ => a.tp });
-  bt = el_types::base(match b.tp { TyRefVar { inner } => inner, _ => b.tp });
-  // (A struct enum's record is a heap record as a struct's is.)
-  if !places || !(at is TyReference || at is TyVector || keyed_kind(at) || el_types::struct_enum_def(at) >= 0) || !el_types::is_equal(e, at, bt) {
-    el::refuse(e, "an identity comparison of something other than two places of one heap type");
-    return ex(ir::NdNull, ir::TyBoolean);
-  }
-  ex(code, ir::TyBoolean)
 }
 
 // `x ?? return v` / `?? break` / `?? continue`: the subject held in an `_ncr_N` (a local tested

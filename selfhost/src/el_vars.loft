@@ -177,12 +177,12 @@ pub struct Vars {
   pub vars: vector<ir::Variable>,
   // `Variable::target_mentions` (loft#1816): per local, the times it was named as the whole
   // target of an `=` whose route left that mention counted as a use.  The `=` target the
-  // statement being parsed discounts (`assign_target_discounted`, by its written name), whether
-  // its route counted the mention (`parse_var` on the target, `binding_var` here) and whether
-  // the route took it back itself (`assign_target_taken`).
+  // statement being parsed discounts (`assign_target_discounted`, by its written name), the
+  // variable its route counted the mention on (`parse_var` on the target, `binding_var` here;
+  // -1 none) and whether the route took it back itself (`assign_target_taken`).
   pub target_mentions: vector<integer> = [],
   pub assign_discounted: text = "",
-  pub assign_counted: boolean = false,
+  pub assign_counted: integer = -1,
   pub assign_taken: boolean = false,
   // `@FR-B-Scope`: the open blocks' ordinals, the last one given, the bindings' blocks and the
   // split bindings each open block restores.

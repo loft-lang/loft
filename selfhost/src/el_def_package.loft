@@ -38,13 +38,62 @@ use el_definitions;
 // it and resumes this file afterwards — and every `use` queues the import it makes, applied
 // once the region is read (`apply_pending_imports`).
 pub fn use_region(e: el::El, items: vector<integer>) {
+  had_use = false;
+  end_at = -1;
   for it in items {
     match e.p.nodes[it] {
-      SUse { at } => { use_decl(e, it); },
+      SUse { at } => {
+        had_use = true;
+        use_decl(e, it);
+        end_at = at;
+        #decreases len(e.p.src) - end_at
+        while end_at < len(e.p.src) && !(e.p.src[end_at] is Semi) {
+          end_at += 1;
+        }
+      },
       _ => {}
     }
   }
-  apply_pending_imports(e);
+  if !had_use && !e.default && e.source != el::STD_SOURCE {
+    auto_use_qualified(e);
+  }
+  apply_pending_imports(e, end_at);
+}
+
+// `parse_file`'s Tier-0 lazy auto-`use`: a file with no `use` at all that writes `lib::x` loads
+// the library `lib` names — its qualifier bound, nothing imported, as a bare `use lib;` would —
+// when no definition or library holds that name yet and the library is found.  A file that
+// `use`s anything manages its libraries by hand.  `lib` is any lower-case name before `::` in
+// the code or a text's interpolation (`libscan::scan_qualified_lib_refs`).
+fn auto_use_qualified(e: el::El) {
+  refs: vector<text> = [];
+  for t in e.p.src {
+    i = t#index;
+    match t {
+      Ident { name } => {
+        if i + 1 < len(e.p.src) && e.p.src[i + 1] is Scope && len(name) > 0 && name[0] >= 'a' && name[0] <= 'z' && !refs.contains(name) {
+          refs += [name];
+        }
+      },
+      _ => {}
+    }
+  }
+  for n in refs {
+    if el::use_exists(e, n) || el::def_nr(e, n) >= 0 {
+      continue;
+    }
+    f = lib_path(e, n);
+    if f == "" {
+      continue;
+    }
+    // (A library never loads from the file being read: a package that qualifies a call with
+    // its own name binds the name to itself, loft#656.)
+    if el::absolute(f) == el::absolute(e.file) {
+      el::use_alias(e, n, e.source);
+      continue;
+    }
+    load_library(e, n, "", f);
+  }
 }
 
 // One `use`: the library found and loaded, then its import queued.  A bare `use lib;` binds only
@@ -341,8 +390,10 @@ fn private_type(e: el::El, n: integer, lib: integer) -> boolean {
   n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).source == lib && !el::def(e, n).pub_visible && (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM || el::def(e, n).def_type == el::DT_TYPE)
 }
 
-// `Parser::apply_pending_imports`: the imports queued for this source.
-fn apply_pending_imports(e: el::El) {
+// `Parser::apply_pending_imports`: the imports queued for this source.  A name the library does
+// not pass on is reported where the use region ends (`end_at`, the last `use`'s `;`): as not
+// `pub` when the library keeps it (`@FR-F-Surface`), as missing when it has no such name.
+fn apply_pending_imports(e: el::El, end_at: integer) {
   cur = e.source;
   now: vector<el::PendingImport> = [];
   later: vector<el::PendingImport> = [];
@@ -371,7 +422,14 @@ fn apply_pending_imports(e: el::El) {
               e.deferred_imports += [el::PendingImport { for_source: cur, lib_source: pi.lib_source, star: false, names: [n], public: pi.public }];
             }
           } else {
-            el::refuse(e, "an imported name the library does not pass on");
+            miss = el::import_refusal(e, pi.lib_source, n.name, e.file);
+            miss = if miss != "" { miss } else { "Name '{n.name}' not found in library" };
+            if end_at >= 0 {
+              ip = el::pos_at(e, end_at);
+              el::diag_error_pos(e, ip.file, ip.line, ip.pos, miss);
+            } else {
+              el::diag_error(e, -1, miss);
+            }
           }
         }
       }
