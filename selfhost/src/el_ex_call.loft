@@ -621,6 +621,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // `process_call_args`: each argument converted to its parameter (`Parser::convert`).
   conv: vector<ir::Node> = [];
   for a in def.attributes {
+    // (The trailing work buffers past `n` are Phase B's to hand out: nothing is given for them.)
+    if a#index >= n {
+      break;
+    }
     if retbuf && a#index == n - 1 {
       continue;
     }
