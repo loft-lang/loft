@@ -1963,12 +1963,13 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// A job stores only its own members' units.  The job of `c` places `a`, whose header carries
-/// the body of `index`'s default (`tp: Ty = Void`, a function of its own): the job writes a unit
-/// for `a` holding that function alone, and storing it replaced `a`'s own unit, so a later
-/// link missed `a`'s functions.  Answers by hand: `index(5)` is 5, `index(5, true, Int {7})`
-/// is 1012: 1017; with the first doubled, 1022.  `a`'s stored unit is the same text after the
-/// edit of `c`.
+/// A job stores only its own members' units.  The job of `c` places `a` and calls none of its
+/// functions, but names `a::W`, whose field defaults are enum values made by functions of their
+/// own (`__fill_W__raw`): the job writes a unit for `a` holding those alone, with no placed
+/// function in it, and storing it replaced `a`'s own unit, so the link missed `wide`.  Answers
+/// by hand: `mk(5)` builds `W { lo: 5 }`, 5 * 10 = 50, then 5 * 11 = 55; `wide` of `lo` 12 and
+/// a `Null` `raw` is 12.  `a`'s stored unit is the same text after the edit of `c`.
+/// @falsified-at: d668e60a22 (every unit of the job stored) — the edit's link missed `wide`.
 #[test]
 fn a_job_leaves_a_placed_files_unit_alone() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -1978,23 +1979,25 @@ fn a_job_leaves_a_placed_files_unit_alone() {
     let files = [
         (
             "lib/a.loft",
-            "pub enum Ty { Void, Int { pub bits: integer }, Txt { pub width: integer } }\n\
-             pub fn size(t: Ty) -> integer {\n  \
-             match t { Void => 0, Int { bits } => bits, Txt { width } => width * 10 }\n}\n\
-             pub fn index(n: integer, named: boolean = false, tp: Ty = Void) -> integer {\n  \
-             n + size(tp) + if named { 1000 } else { 0 }\n}\n",
+            "pub enum Node { Null, Int { pub v: integer } }\n\
+             pub struct W { pub lo: integer, pub raw: Node = Null, pub hi: Node = Null }\n\
+             pub fn wide(w: W) -> integer { match w.raw { Int { v } => v + w.lo, Null => w.lo } }\n",
         ),
         (
             "lib/c.loft",
-            "use a;\npub fn plain(n: integer) -> integer { a::index(n) + a::index(n, true, a::Ty::Int { bits: 7 }) }\n",
+            "use a;\npub fn mk(n: integer) -> integer { w: a::W? = null; if n > 3 { w = a::W { lo: n }; } \
+             if w { w.lo * 10 } else { n } }\n",
         ),
-        ("main.loft", "use c;\nfn main() {\n  println(\"{c::plain(5)}\");\n}\n"),
+        (
+            "main.loft",
+            "use a;\nuse c;\nfn main() {\n  println(\"{c::mk(5)} {a::wide(a::W { lo: 12 })}\");\n}\n",
+        ),
     ];
     for (name, text) in files {
         fa::write(dir.join(name), text).expect("write a source");
     }
     let step = build(loft, &dir);
-    assert_eq!(step.answer, "1017");
+    assert_eq!(step.answer, "50 12");
     let a_unit = || -> String {
         let units = dir.join(".loft/per-file/main/units");
         let entry = fa::read_dir(&units)
@@ -2005,9 +2008,9 @@ fn a_job_leaves_a_placed_files_unit_alone() {
         fa::read_to_string(units.join(fa::file_name(&entry).unwrap_or_default())).expect("read")
     };
     let before = a_unit();
-    edit(&dir, "lib/c.loft", "a::index(n) +", "a::index(n) * 2 +");
+    edit(&dir, "lib/c.loft", "w.lo * 10", "w.lo * 11");
     let step = build(loft, &dir);
-    assert_eq!(step.answer, "1022");
+    assert_eq!(step.answer, "55 12");
     assert!(a_unit() == before, "the job of `c` rewrote `a`'s unit");
     let _ = fa::remove_dir_all(&dir);
 }
