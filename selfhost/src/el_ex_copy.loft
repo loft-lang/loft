@@ -1382,6 +1382,19 @@ pub fn null_returns_in(e: el::El, ops: vector<ir::Node>) -> integer {
   r
 }
 
+// How many `return <call>` in `ops` answer a store of the callee's own (`answers_own_store`):
+// each is copied into the buffer at its exit (`mid_deliver`).
+pub fn forward_returns_in(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
+  r = 0;
+  for op in ops {
+    if el_ir::unspan(op) is NdReturn && (match peel_return(op) { NdCall { def_nr: fd, args: fa } => el_ex_base::answers_own_store(e, fd, len(fa)), _ => false } || el_ex_base::calls_through_a_value(vars, peel_return(op))) {
+      r += 1;
+    }
+    r += forward_returns_in(e, vars, el_ir::children(op));
+  }
+  r
+}
+
 // The vector local a trailing `return v` answers, or -1.
 pub fn returned_local(vars: el_vars::Vars, tail: ir::Node) -> integer {
   match tail {

@@ -16,7 +16,7 @@
 //! `== null`, `??`, a `for` and a copy alike (`vectors::is_absent_collection`).
 //!
 //! Admission: a loft-defined function whose return type is `vector<T>?` with a hidden return
-//! buffer.  Each `OpNullRefSentinel()` in return position — the
+//! buffer its signature names (every other exit delivers into it).  Each `OpNullRefSentinel()` in return position — the
 //! operand of a `return`, or the function's tail through blocks, inserts and both arms of an
 //! `if`, or the value assigned to a local only those exits read — becomes the absent form.  `LOFT_NO_NULL_EXIT_BUFFER=1` is the switch.
 use crate::data::{Data, Type, Value};
@@ -138,6 +138,22 @@ pub fn rewrite(data: &mut Data, database: &mut Stores, d_nr: u32) {
     let Some(buffer) = crate::exit_vector::own_return_buffer(data, d_nr) else {
         return;
     };
+    // Only where the signature names the buffer: its other exits deliver into it.  A function
+    // whose other exit answers a store of its own (a native's, a forwarded call's) names no
+    // buffer, and its caller frees the answer and then the buffer: an absent buffer answered
+    // there is freed twice.  Its null exit stays the null handle.
+    let names_buffer = data.def(d_nr).hidden_return_buffer_attr().is_some_and(|a| {
+        u16::try_from(a).is_ok_and(|a| {
+            data.def(d_nr)
+                .returned()
+                .ret_promo_base()
+                .depend()
+                .contains(&a)
+        })
+    });
+    if !names_buffer {
+        return;
+    }
     // The element type the buffer's own copies name (`Parser::append_elem_tp`).
     let Some(elem) = data.vector_element_type(&content.clone(), database) else {
         return;

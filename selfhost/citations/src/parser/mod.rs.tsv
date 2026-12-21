@@ -139,7 +139,6 @@ registered	loft#1281	A captured heap parameter a lambda rebinds whole is refused
 registered	@FR-Disp-Trigger	the port owes it: no trigger map — a method, type or builder the program names with no `use` of the library that provides it loads no package, so p3/settle/w58 (a `bag(…)` builder from a `path =` dependency) answers `Unknown function bag` on both halves where Rust prints 2 — loft-in-loft parity, @PLN91
 registered	loft#2912	The port keeps the pass-1 binds it could not lower on the elaborator (`El`), and never renames one onto the return buffer.	selfhost/src/el.loft
 registered	@FR-R-Rebind	The pairs pass 1 proved bound once by a whole parameter copy are the port's `El::param_copy_binds`, read where the copy into the return buffer is lowered.	selfhost/src/el_ex_assign.loft
-registered	@FR-O-Opaque	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	loft#2922	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	@FR-M-Sep	the port owes it: the comma after a block-bodied match arm is optional
 registered	@FR-N-Guard	the port keeps where a proof ends in its proof walk	selfhost/src/el_ex_proof.loft

@@ -120,15 +120,24 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
     return code;
   }
   content = ir::TyVoid;
+  rdeps: vector<integer> = [];
   match d.returned[0] ?? ir::TyVoid {
     TyOptional { inner } => match inner {
-      TyVector { inner: c } => { content = c; },
+      TyVector { inner: c, dep: cd } => { content = c; rdeps = cd; },
       _ => { return code; }
     },
     _ => { return code; }
   }
   buffer = scope_exit_vector::own_return_buffer(d, f);
   if buffer < 0 {
+    return code;
+  }
+  // Only where the signature names the buffer: its other exits deliver into it.  A function
+  // whose other exit answers a store of its own (a native's, a forwarded call's) names no
+  // buffer, and its caller frees the answer and then the buffer: an absent buffer answered
+  // there is freed twice.  Its null exit stays the null handle.
+  ba = binds::hidden_return_buffer_attr(d) ?? -1;
+  if ba < 0 || !rdeps.contains(ba) {
     return code;
   }
   // The element type the buffer's own copies name.

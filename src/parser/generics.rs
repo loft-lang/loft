@@ -1512,26 +1512,36 @@ impl Parser {
     /// the bind's own lowering copies a view and adopts a fresh store.  An `x` that already
     /// is an owned local needs nothing.  `LOFT_NO_LAMBDA_INSTANCE_COPY=1` switches it off.
     fn lambda_instance_returns_own(&mut self, inst: u32) {
+        if !crate::keys::lambda_instance_copy() {
+            return;
+        }
         let ret = self.data.def(inst).returned().clone();
-        if !ret.takes_ret_buffer()
-            // By name: `__closure` is a hidden reference attribute too, so the general
-            // `hidden_return_buffer_attr` reads every capturing lambda as buffered.
-            || self.data.def(inst).attr_names.contains_key("__retbuf")
-            || !crate::keys::lambda_instance_copy()
-        {
+        // By name: `__closure` is a hidden reference attribute too, so the general
+        // `hidden_return_buffer_attr` reads every capturing lambda as buffered.
+        if let Some(&a) = self.data.def(inst).attr_names.get("__retbuf") {
+            self.lambda_instance_delivers(inst, &ret, a);
+            return;
+        }
+        // A keyed answer takes no buffer, and is copied by the same bind (the twin copies a
+        // keyed capture at its exit, `keyed_field_leaves_copy_out`).
+        if !ret.takes_ret_buffer() && !crate::data::is_keyed(&ret) {
             return;
         }
         let owned_tp = ret.ret_promo_base().without_deps();
-        // A vector has no copying bind: it is copied by appending into a fresh one, as the
-        // twin appends into its buffer.
+        // A collection has no copying bind: a vector is copied by appending into a fresh one,
+        // as the twin appends into its buffer, and a keyed collection by the whole-value copy
+        // its twin's exit makes (`generic_collection_copy`'s two ops).
         let vec_copy = match &owned_tp {
             Type::Vector(elm, _) => {
                 let elm = (**elm).clone();
-                Some((
+                Some(CollectionCopy::Append(
                     self.data.def_nr("OpAppendVector"),
                     self.append_elem_tp(&elm),
                 ))
             }
+            tp if crate::data::is_keyed(tp) => self
+                .keyed_known_type(tp)
+                .map(|kt| CollectionCopy::Keyed(self.data.def_nr("OpReplaceKeyed"), i32::from(kt))),
             _ => None,
         };
         let mut code =
@@ -1555,6 +1565,53 @@ impl Parser {
         self.data.definitions[inst as usize].code = code;
     }
 
+    /// `@FR-G-Mono`, `@FR-R-WorkBuffer` — an instance whose answer the template could type (a
+    /// vector that names no type variable) has the return buffer every lambda answering a
+    /// vector takes, and every exit answers it, as its concrete twin's do.
+    ///
+    /// A lambda written in a template is a template too, and part of the parser's exit
+    /// delivery stands down for one: an exit answering a capture or a parameter is not copied,
+    /// and a fresh build may be answered as built.  So the instance answered a store of its
+    /// own, a capture the caller then owned and freed (loft#2947), or a build that left the
+    /// buffer the call handed in to the run-time hand-up.  Each exit's leaves (through the arms
+    /// of an `if` and the tail of a block) are copied into the buffer here as the twin copies
+    /// them (`materialize_vector_return_into`): a variable only where it is not the buffer's
+    /// store, and a leaf that already answers the buffer, or a written `null` (`null_exit`
+    /// delivers it), as it stands.  The signature then names the buffer, as the twin's does.
+    fn lambda_instance_delivers(&mut self, inst: u32, ret: &Type, a: usize) {
+        let Type::Vector(elm, _) = ret.ret_promo_base() else {
+            return;
+        };
+        let elm = (**elm).clone();
+        let buf = self
+            .data
+            .def(inst)
+            .variables()
+            .var(crate::variables::VarName::made("__retbuf"));
+        if buf == u16::MAX || !self.data.def(inst).variables().is_argument(buf) {
+            return;
+        }
+        let cx = Delivery {
+            buf,
+            clear: self.data.def_nr("OpClearVector"),
+            append: self.data.def_nr("OpAppendVector"),
+            distinct: self.data.def_nr("OpDistinctStore"),
+            elm_tp: self.append_elem_tp(&elm),
+            tp: Type::Vector(Box::new(elm), crate::data::Deps::frame1(buf)),
+        };
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[inst as usize].code, Value::Null);
+        cx.returns(&self.data, &mut code);
+        if let Value::Block(bl) = &mut code
+            && let Some(last) = bl.operators.last_mut()
+        {
+            cx.leaf(&self.data, last);
+        }
+        self.data.definitions[inst as usize].code = code;
+        self.data.definitions[inst as usize].returned =
+            ret.with_deps(&crate::data::Deps::attrs(vec![a as u16]));
+    }
+
     /// A local of the instance's own, which its answer hands up as it is; any other answer is
     /// copied (`@FR-B-Copy`).
     // @FR-O-Proxy asks copy — chooses copy-vs-alias for the answer; authorises no free.
@@ -1573,7 +1630,7 @@ impl Parser {
         x: Value,
         vars: &mut Function,
         owned_tp: &Type,
-        vec_copy: Option<(u32, i32)>,
+        vec_copy: Option<CollectionCopy>,
     ) -> (Vec<Value>, u16) {
         let mut binds = Vec::new();
         let src = if let Value::Var(v) = x.unspan() {
@@ -1590,14 +1647,23 @@ impl Parser {
             view
         };
         let rv = vars.add_unique("lambda_ret", owned_tp, u16::MAX);
-        if let Some((append, elm_tp)) = vec_copy {
-            binds.push(crate::data::v_set(rv, Value::Null));
-            binds.push(Value::Call(
-                append,
-                vec![Value::Var(rv), Value::Var(src), Value::Int(elm_tp)],
-            ));
-        } else {
-            binds.push(crate::data::v_set(rv, Value::Var(src)));
+        match vec_copy {
+            Some(CollectionCopy::Append(append, elm_tp)) => {
+                binds.push(crate::data::v_set(rv, Value::Null));
+                binds.push(Value::Call(
+                    append,
+                    vec![Value::Var(rv), Value::Var(src), Value::Int(elm_tp)],
+                ));
+            }
+            // Source first, destination second, as the keyed local's own assignment spells it.
+            Some(CollectionCopy::Keyed(replace, kt)) => {
+                binds.push(crate::data::v_set(rv, Value::Null));
+                binds.push(Value::Call(
+                    replace,
+                    vec![Value::Var(src), Value::Var(rv), Value::Int(kt)],
+                ));
+            }
+            None => binds.push(crate::data::v_set(rv, Value::Var(src))),
         }
         (binds, rv)
     }
@@ -1616,7 +1682,7 @@ impl Parser {
         op: &mut Value,
         vars: &mut Function,
         owned_tp: &Type,
-        vec_copy: Option<(u32, i32)>,
+        vec_copy: Option<CollectionCopy>,
     ) {
         if let Value::Return(x) = op {
             if !Self::is_owned_local(x, vars) {
@@ -1708,15 +1774,24 @@ impl Parser {
             return existing;
         }
         let pos = self.data.definitions[rec as usize].position;
+        // `@FR-G-Mono`, `@FR-L-CapHeap` — each field takes the storage of the capture's type in
+        // this instance.  The template's field is already the STORED form, and that form does
+        // not say what it stores: a captured `vector<T>` and a captured `T` are both a
+        // reference to `T`'s definition there, so substituting it read the vector as its
+        // element (an `integer` field holding a vector, loft#2947).  The capture's own type is
+        // the variable of that name in the instance being filled; a field no variable names
+        // keeps the substituted template field.
         let fields: Vec<(String, Type, bool)> = self.data.definitions[rec as usize]
             .attributes
             .iter()
             .map(|a| {
-                (
-                    a.name.clone(),
-                    Self::substitute_all(a.typedef.clone(), bindings),
-                    a.value_const,
-                )
+                let v = self.vars.var(crate::variables::VarName::written(&a.name));
+                let tp = if v != u16::MAX && !self.data.mentions_type_var(self.vars.tp(v)) {
+                    self.vars.tp(v).clone()
+                } else {
+                    Self::substitute_all(a.typedef.clone(), bindings)
+                };
+                (a.name.clone(), tp, a.value_const)
             })
             .collect();
         let r = self.data.add_made_def(&name, &pos, DefType::Struct);
@@ -3139,4 +3214,94 @@ impl Parser {
             }
         }
     }
+}
+
+/// The copy of a template lambda instance's exits into its return buffer
+/// ([`Parser::lambda_instance_delivers`]).
+struct Delivery {
+    buf: u16,
+    clear: u32,
+    append: u32,
+    distinct: u32,
+    elm_tp: i32,
+    tp: Type,
+}
+
+impl Delivery {
+    /// Every `return x` in `op`: its leaves delivered.
+    fn returns(&self, data: &crate::data::Data, op: &mut Value) {
+        if let Value::Return(x) = op {
+            self.leaf(data, x);
+            return;
+        }
+        op.for_each_child_mut(&mut |c| self.returns(data, c));
+    }
+
+    /// The leaves of an exit's value: the arms of an `if`, the tail of a block, each copied
+    /// into the buffer unless it already answers it.
+    fn leaf(&self, data: &crate::data::Data, v: &mut Value) {
+        if Parser::written_null(data, v) {
+            return;
+        }
+        match v {
+            Value::Return(_) => {}
+            Value::Var(b) if *b == self.buf => {}
+            Value::Span(s) => self.leaf(data, &mut s.1),
+            Value::If(_, t, f) => {
+                self.leaf(data, t);
+                self.leaf(data, f);
+            }
+            Value::Block(bl) => {
+                if let Some(last) = bl.operators.last_mut() {
+                    self.leaf(data, last);
+                }
+            }
+            Value::Insert(items) => {
+                if let Some(last) = items.last_mut() {
+                    self.leaf(data, last);
+                }
+            }
+            // A call that answers through a return buffer of its own delivers into the one it
+            // is handed: it is handed this one, as the twin's rename of its buffer onto the
+            // call's does, and nothing is copied (a copy would read the buffer it just cleared).
+            Value::Call(d, args)
+                if let Some(i) = data.def(*d).hidden_return_buffer_attr()
+                    && matches!(args.get(i), Some(Value::Var(_))) =>
+            {
+                args[i] = Value::Var(self.buf);
+            }
+            _ => {
+                let x = std::mem::replace(v, Value::Null);
+                let src = if let Value::Var(s) = x.unspan() {
+                    Some(*s)
+                } else {
+                    None
+                };
+                let buf = Value::Var(self.buf);
+                let clear = Value::Call(self.clear, vec![buf.clone()]);
+                let append =
+                    Value::Call(self.append, vec![buf.clone(), x, Value::Int(self.elm_tp)]);
+                let mut ops = match src {
+                    Some(s) => vec![crate::data::v_if(
+                        Value::Call(self.distinct, vec![Value::Var(s), buf.clone()]),
+                        Value::Insert(vec![clear, append]),
+                        Value::Null,
+                    )],
+                    None => vec![clear, append],
+                };
+                ops.push(buf);
+                *v = crate::data::v_block(ops, self.tp.clone(), "one_buffer_vec_copy");
+            }
+        }
+    }
+}
+
+/// How a template lambda's instance copies a collection it answers into a local of its own
+/// ([`Parser::lambda_instance_returns_own`]).
+#[derive(Clone, Copy)]
+enum CollectionCopy {
+    /// `OpAppendVector(dest, src, elm)` into a fresh vector.
+    Append(u32, i32),
+    /// `OpReplaceKeyed(src, dest, kt)` into a fresh keyed collection.
+    Keyed(u32, i32),
 }

@@ -166,11 +166,25 @@ resolves to an enum's member where a variant's was meant
 **A `-> vector<T>?` whose tail is `null` delivers into its buffer (`@FR-N-Road`, `@FR-O-Buffer`,
 default-ON, parse time, both backends)**, as every other vector return does: its early
 `return [lit]` fills the caller's buffer and its signature names the buffer, so a caller declared
-above it and one below lower the call alike.  **`LOFT_NO_NULL_TAIL_DELIVERY=1`** returns the
-frame's own store again, and **`LOFT_NO_NCR_COLLAPSE=1`** leaves `x = f() ?? return null; x` on
+above it and one below lower the call alike.  A tail `return null;` is such a tail.  A null exit
+answers the buffer marked absent only where the signature names it (`LOFT_NO_NULL_EXIT_BUFFER`
+off answers the null handle everywhere); a buffer the signature does not name, answered, was
+freed twice
+(`loft-suite/rules/types/N-Road/a-nullable-vectors-null-exit-reads-null-at-every-call-site.loft`).
+**`LOFT_NO_NULL_TAIL_DELIVERY=1`** returns the frame's own store again, and **`LOFT_NO_NCR_COLLAPSE=1`** leaves `x = f() ?? return null; x` on
 the call's own work ref instead of handing it the buffer: the bisect steps for a store left per
 call by a function that hands a nullable vector on
 (`loft-suite/rules/ownership/O-Buffer/a-nullable-vector-answered-by-an-early-return-is-delivered-into-the-buffer.loft`).
+
+**An early exit answering a call's own store is copied into the buffer (`@FR-O-Buffer`,
+default-ON, parse time, both backends).**  A function whose signature names its return buffer
+answers it on every exit; a call that answers a store of its own — a bodiless native whose
+declared vector names no argument (`parse`, `list_dir`), a call through a function value — never
+writes it, so `return <call>` binds the answer to a local the scope frees and copies it in, as
+`r = <call>; return r;` does.  **`LOFT_NO_MID_FORWARD_DELIVERY=1`** returns the call's store
+again: the caller reads the buffer and the call's store is left to the run-time hand-up or leaks
+— the bisect step for a store left per call by an early `return` of a native's answer
+(`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).
 
 **A nested literal is written into its field (@PLN164 C6, `@FR-R-InPlaceLiteral`, default-ON,
 both backends, parse time):** `sc.ops += [Op { paint: Paint { … } }]` writes `Paint`'s fields
