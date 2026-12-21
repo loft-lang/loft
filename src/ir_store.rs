@@ -1555,6 +1555,7 @@ fn materialize_run_fnrefs(
         e.set_field_int(stores, ds::RUNFNREF_DROP, i64::from(f.drop));
         e.set_field_int(stores, ds::RUNFNREF_KIND, i64::from(f.kind));
         e.set_field_int(stores, ds::RUNFNREF_CASCADE, f.cascade);
+        e.set_field_int(stores, ds::RUNFNREF_WORK, f.work);
         let hv = DbRef {
             pos: e.db_ref().pos + ds::RUNFNREF_HIDDEN,
             ..e.db_ref()
@@ -1803,13 +1804,16 @@ pub fn run_image_consts(program: &Stores) -> Vec<RunConstBytes> {
 /// written only where it differs from a plain call: the text-buffer bytes the call drops, the
 /// hidden return buffers it allocates (-1 a record's — `Stores::null()`, a store with no root —
 /// a type number a vector's of `main_vector<T>`), and its kind: 0 bytecode, 1 a native (no
-/// code), 2 a generator, plus 4 where it takes its closure as an argument.
+/// code), 2 a generator, plus 4 where it takes its closure as an argument.  `work` has bit k set
+/// where `hidden[k]` is a work buffer (`@FR-R-WorkBuffer`), which the call frees when the
+/// callee returns.
 pub struct RunFnRefShape {
     pub def: u32,
     pub drop: u32,
     pub kind: u8,
     pub cascade: i64,
     pub hidden: Vec<i64>,
+    pub work: i64,
 }
 
 /// Per native index: the definition a `loft_shared_<…>` native (the compiled standard
@@ -2161,6 +2165,7 @@ pub fn run_image_fnrefs(data: &Data, program: &Stores) -> Vec<RunFnRefShape> {
         let extra = pushed.saturating_sub(def.text_work_buffers());
         let drop = u32::try_from(extra).unwrap_or(0) * buf_span;
         let mut hidden = Vec::new();
+        let mut work = 0i64;
         for a in def.attributes() {
             if !a.hidden {
                 continue;
@@ -2168,6 +2173,9 @@ pub fn run_image_fnrefs(data: &Data, program: &Stores) -> Vec<RunFnRefShape> {
             match a.typedef.base() {
                 Type::Reference(_, _) | Type::Enum(_, true, _) => hidden.push(-1),
                 Type::Vector(elm, _) => {
+                    if a.work_buffer && hidden.len() < 63 {
+                        work |= 1 << hidden.len();
+                    }
                     let tp = program.name(&data.vector_wrapper_name(elm));
                     hidden.push(if tp == u16::MAX { -1 } else { i64::from(tp) });
                 }
@@ -2204,6 +2212,7 @@ pub fn run_image_fnrefs(data: &Data, program: &Stores) -> Vec<RunFnRefShape> {
             kind,
             cascade,
             hidden,
+            work,
         });
     }
     out

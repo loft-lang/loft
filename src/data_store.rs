@@ -685,7 +685,7 @@ pub(crate) const RUNIMG_CNATIVES: u32 = 96;
 pub(crate) const RUNIMG_CWD: u32 = 100;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_STRIDE: u32 = 104;
-/// `RunFnRef { def, drop, kind, cascade: integer, hidden: vector<integer> }` — a call through a function
+/// `RunFnRef { def, drop, kind, cascade: integer, hidden: vector<integer>, work: integer }` — a call through a function
 /// reference's shape.
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_DEF: u32 = 0;
@@ -696,9 +696,11 @@ pub(crate) const RUNFNREF_KIND: u32 = 16;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_CASCADE: u32 = 24;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNFNREF_HIDDEN: u32 = 32;
+pub(crate) const RUNFNREF_WORK: u32 = 32;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNFNREF_STRIDE: u32 = 40;
+pub(crate) const RUNFNREF_HIDDEN: u32 = 40;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNFNREF_STRIDE: u32 = 48;
 /// `RunGen { def, zone2: integer, text_args, ref_args, text_locals, owned_locals, tuple_refs:
 /// vector<integer> }` — a generator's frame facts (`gen_facts`).
 /// `RunSidecar { tp, hash, pcoll, pcontent, pkind, prangecontent: integer, prefusal,
@@ -2197,6 +2199,7 @@ mod tests {
         assert_eq!(pos(ids.run_fn_ref, "kind"), RUNFNREF_KIND);
         assert_eq!(pos(ids.run_fn_ref, "cascade"), RUNFNREF_CASCADE);
         assert_eq!(pos(ids.run_fn_ref, "hidden"), RUNFNREF_HIDDEN);
+        assert_eq!(pos(ids.run_fn_ref, "work"), RUNFNREF_WORK);
         assert_eq!(u32::from(stores.size(ids.run_const)), RUNCONST_STRIDE);
         assert_eq!(pos(ids.run_const, "def"), RUNCONST_DEF);
         assert_eq!(pos(ids.run_const, "rec"), RUNCONST_REC);

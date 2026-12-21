@@ -1065,6 +1065,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t121, "cascade", 0);
     let vec_hidden = db.vector(t0);
     db.field(t121, "hidden", vec_hidden);
+    db.field(t121, "work", 0);
     db.field(t122, "def", 0);
     db.field(t122, "zone2", 0);
     let vec_text_args = db.vector(t0);
