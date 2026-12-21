@@ -417,11 +417,23 @@ impl Parser {
         // to avoid codegen stack-layout issues with text operations inside branches.
         let mut hoisted_bindings: Vec<Value> = Vec::new();
 
+        // @FR-M-Wild — once an arm took every value, EVERY arm after it can never be selected,
+        // and each is reported, as the scalar, slice, tuple and struct matches report them: the
+        // total arm's own tail reports the arm right after it, this head every later one.
+        let mut after_total: Option<String> = None;
+        let mut next_reported = false;
         loop {
             // The end of the file ends the arms too: an arm that consumed nothing there would
             // be read again for ever.
             if self.lexer.peek_token("}") || matches!(self.lexer.peek().has, LexItem::None) {
                 break;
+            }
+            if let Some(msg) = &after_total {
+                if next_reported {
+                    next_reported = false;
+                } else if !self.first_pass {
+                    diagnostic!(self.lexer, Level::Error, "{msg}");
+                }
             }
             // @PLN25 — a `null` pattern arm on a nullable inline enum element
             // (`match vr[i] { null => …, Some{…} => …/_ => … }`) matches the ABSENT
@@ -654,14 +666,13 @@ impl Parser {
                 // this point — it is not total, so it took the `continue` above, and arms are
                 // expected to follow it.
                 if !self.lexer.peek_token("}") {
+                    let msg = "a `_` arm matches everything, so this arm can never be selected \
+                               — move `_` to the end";
                     if !self.first_pass {
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "a `_` arm matches everything, so this arm can never be selected \
-                             — move `_` to the end"
-                        );
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
                     }
+                    after_total = Some(msg.to_string());
+                    next_reported = true;
                     continue;
                 }
                 break;
@@ -782,15 +793,16 @@ impl Parser {
                 // parsing the arms (a `break` left them to the closing brace, which reported
                 // "Expect token }").
                 if has_wildcard && !self.lexer.peek_token("}") {
+                    let msg = format!(
+                        "this pattern matches every {}, so the arm after it can never be \
+                         selected — move it to the end",
+                        self.data.def(e_nr).name()
+                    );
                     if !self.first_pass {
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "this pattern matches every {}, so the arm after it can never be \
-                             selected — move it to the end",
-                            self.data.def(e_nr).name()
-                        );
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
                     }
+                    after_total = Some(msg);
+                    next_reported = true;
                     continue;
                 }
                 if has_wildcard {

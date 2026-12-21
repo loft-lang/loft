@@ -1139,6 +1139,56 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
 
 struct SharedCap { name: text, slot: integer, tp: ir::TypeT }
 
+// `@FR-M-Wild` over a struct subject: every arm after one that takes every record is refused, with
+// the message of the most recent such arm before it — a `_` (or a name, `x: _`) or a struct
+// pattern of only bindings — as Rust's struct match reports them.
+fn refuse_arms_after_struct_total(e: el::El, arms: vector<integer>, at: integer, wild: boolean, pd: integer) {
+  if e.first_pass {
+    return;
+  }
+  wild_msg = "a `_` arm matches everything, so this arm can never be selected — move `_` to the end";
+  struct_msg = "this pattern matches every {el::def(e, pd).name}, so the arm after it can never be selected — move it to the end";
+  msg = if wild { wild_msg } else { struct_msg };
+  for k in at + 1..len(arms) {
+    el::diag_error(e, e.p.nodes[arms[k]!].at, msg);
+    match e.p.nodes[arms[k]!] {
+      SArm { pats, guard } => {
+        if guard == null && len(pats) == 1 {
+          if takes_absence(e, pats[0]!) && !pat_is_null(e, pats[0]!) {
+            msg = wild_msg;
+          } else if binds_only(e, pats[0]!) {
+            msg = struct_msg;
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+// A struct pattern whose every field only binds (`P { x, y: b }`): it takes every record.
+fn binds_only(e: el::El, pn: integer) -> boolean {
+  match e.p.nodes[pn] {
+    PName { member, fields, braces } => {
+      if member != "" || !braces {
+        return false;
+      }
+      for f in fields {
+        match e.p.nodes[f] {
+          PFieldPat { pat } => {
+            if pat != null && el_ex_pattern::rename_of(e, pat!) == "" {
+              return false;
+            }
+          },
+          _ => { return false; }
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
 // A slice-match arm's pattern that an absent subject selects: `null`, `_`, a bare name, `x: _`.
 fn takes_absence(e: el::El, pn: integer) -> boolean {
   match e.p.nodes[pn] {
@@ -1826,13 +1876,7 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
           el_vars::restore_name(vars, al.name, al.nr);
         }
         if done {
-          if an#index + 1 < len(arms) && !e.first_pass {
-            if wild {
-              el::diag_error(e, e.p.nodes[arms[an#index + 1]!].at, "a `_` arm matches everything, so this arm can never be selected — move `_` to the end");
-            } else {
-              el::diag_error(e, e.p.nodes[arms[an#index + 1]!].at, "this pattern matches every {el::def(e, pd).name}, so the arm after it can never be selected — move it to the end");
-            }
-          }
+          refuse_arms_after_struct_total(e, arms, an#index, wild, pd);
           break;
         }
       },
