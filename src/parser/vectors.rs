@@ -4065,11 +4065,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
-    /// @C74 — a mutated scalar may be captured by one closure on a run; a second that can
-    /// coexist with it is refused.  Pass 1, at the end of a body that builds closures — a function's or a lambda's: the
-    /// facts its closures' storage depends on are final now.  `finalize_capture_storage` runs
-    /// first because the refusal after it consumes `parent_d`'s lambda list.  A lambda body is
-    /// such a parent as a function body is (`@FR-L-CapWrite`, P17-D12).
+    /// Pass 1, at the end of a body that builds closures — a function's or a lambda's
+    /// (`@FR-L-CapWrite`, P17-D12): the facts its closures' storage depends on are final now.
+    /// Every step reads `fn_lambdas` and none empties it: a lambda ends before the body around
+    /// it, whose own end still has to reach the records nested in that lambda
+    /// (`box_nested_capture_attrs`, `share_unchanged_value_captures`).
     pub(crate) fn closure_parent_end(&mut self, parent_d: u32) {
         self.finalize_capture_storage(parent_d);
         self.share_unchanged_value_captures(parent_d);
@@ -4079,6 +4079,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.unrename_mixed_mid_return_locals(parent_d);
     }
 
+    /// @C74 — a mutated scalar may be captured by one closure on a run; a second that can
+    /// coexist with it is refused.
     pub(crate) fn reject_shared_mutable_scalar_captures(&mut self, parent_d: u32) {
         if !self.first_pass
             || parent_d == u32::MAX
@@ -4086,7 +4088,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         {
             return;
         }
-        let Some(lambdas) = self.fn_lambdas.remove(&parent_d) else {
+        let Some(lambdas) = self.fn_lambdas.get(&parent_d).cloned() else {
             return;
         };
         let scalars = self.data.def(parent_d).scalars_to_box().to_vec();
