@@ -3068,6 +3068,13 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   if v >= 0 && !starts_with(el_vars::label(vars, v), "__vdb_") && !el_types::is_unknown(el_types::base(el_vars::tp(vars, v))) && !el_types::is_equal(e, el_types::base(el_vars::tp(vars, v)), el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid)) {
     v = -1;
   }
+  // (`ref_return`'s `ls` is the tail's own type deps: where every one is a parameter the caller
+  // sees, the classifier answers `MergeAttr` before any placement rung, and no arm's store is
+  // renamed onto the buffer — a call arm's answer is bound by the scope pass, copied where it
+  // is a store of this frame (`@FR-F-Ret`).)
+  if tail is NdIf && visible_params_only(e, vars, el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) {
+    v = -1;
+  }
   if v >= 0 {
     // Each parameter an arm hands back beside the renamed local is `MergeAttr`: the result
     // borrows it too.
@@ -3963,11 +3970,11 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
     }
     leaf = el_ir::unspan(join_leaf(arm));
     ok = match leaf {
-      NdVar { n: lv } => (vars.vars[lv].argument && !hidden_param(e, vars, lv)) || (is_ncc_tail && starts_with(el_vars::label(vars, lv), "__ncc_") && len([for lvd in el_types::deps(el_vars::tp(vars, lv)) if lvd >= 0 && lvd < len(vars.vars) && vars.vars[lvd].argument && !hidden_param(e, vars, lvd) { 1 }]) > 0),
+      NdVar { n: lv } => (vars.vars[lv].argument && !hidden_param(e, vars, lv)) || (is_ncc_tail && starts_with(el_vars::label(vars, lv), "__ncc_") && len([for lvd in el_types::deps(el_vars::tp(vars, lv)) if lvd >= 0 && lvd < len(vars.vars) && vars.vars[lvd].argument && !hidden_param(e, vars, lvd) { 1 }]) > 0) || (starts_with(el_vars::label(vars, lv), "__ncc_") && visible_params_only(e, vars, el_types::deps(el_vars::tp(vars, lv)))),
       NdBlock { block: lb } => lb[0].name == "Object" || lb[0].name == "EnumUnitLit" || lb[0].name == "join-arm-owner",
       // (On pass 1 a user call answering a fresh record — its return borrows nothing yet, a
       // recursive call above all — names no candidate: Rust's `ls` lists the other arms only.)
-      NdCall { def_nr, args } => (len(args) == 0 && (el::def(e, def_nr).name == "OpNullRefSentinel" || el::def(e, def_nr).name == "OpConvRefFromNull")) || ((el::def(e, def_nr).name == "OpGetField" || el::def(e, def_nr).name == "OpGetVector") && place_root(e, leaf) >= 0 && vars.vars[place_root(e, leaf)].argument && !hidden_param(e, vars, place_root(e, leaf))) || (starts_with(el::def(e, def_nr).name, "n_") && len(el::def(e, def_nr).returned) > 0 && (!e.first_pass || !returns_argument_view(el::def(e, def_nr)))),
+      NdCall { def_nr, args } => (len(args) == 0 && (el::def(e, def_nr).name == "OpNullRefSentinel" || el::def(e, def_nr).name == "OpConvRefFromNull")) || ((el::def(e, def_nr).name == "OpGetField" || el::def(e, def_nr).name == "OpGetVector") && place_root(e, leaf) >= 0 && vars.vars[place_root(e, leaf)].argument && !hidden_param(e, vars, place_root(e, leaf))) || (starts_with(el::def(e, def_nr).name, "n_") && len(el::def(e, def_nr).returned) > 0 && (!e.first_pass || !returns_argument_view(el::def(e, def_nr)) || !views_a_local(e, vars, def_nr, args))),
       NdNull => e.first_pass,
       NdEnum { ord: _, tp: _ } => e.first_pass,
       _ => false
@@ -4233,6 +4240,37 @@ fn join_arms(n: ir::Node) -> vector<ir::Node> {
 
 // The value an arm ends in, through its blocks — stopping at a record literal, whose own block
 // ends in its work ref.
+// Every one of `ds` a parameter the caller sees (`borrowed_param_deps`): none hidden, one at least.
+fn visible_params_only(e: el::El, vars: el_vars::Vars, ds: vector<integer>) -> boolean {
+  if len(ds) == 0 {
+    return false;
+  }
+  for dv in ds {
+    if dv < 0 || dv >= len(vars.vars) || !vars.vars[dv].argument || hidden_param(e, vars, dv) {
+      return false;
+    }
+  }
+  true
+}
+
+// Does a call to `cd` hand back a local of this body: an argument its answer borrows that is a
+// variable the body made?  An argument that is a parameter or a value (a call's answer) adds no
+// candidate of the body's to `ref_return`'s `ls`.
+fn views_a_local(e: el::El, vars: el_vars::Vars, cd: integer, args: vector<ir::Node>) -> boolean {
+  for cdp in el_types::deps(el::def(e, cd).returned[0] ?? ir::TyVoid) {
+    if cdp < 0 || cdp >= len(el::def(e, cd).attributes) || el::def(e, cd).attributes[cdp]!.hidden {
+      continue;
+    }
+    match el_ir::unspan(args[cdp] ?? ir::NdNull) {
+      NdVar { n: av } => if av >= 0 && av < len(vars.vars) && !vars.vars[av].argument {
+        return true;
+      },
+      _ => {}
+    }
+  }
+  false
+}
+
 fn join_leaf(n: ir::Node) -> ir::Node {
   match n {
     NdSpan { inner } => join_leaf(inner),

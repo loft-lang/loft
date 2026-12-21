@@ -1814,7 +1814,7 @@ impl Scopes<'_> {
     ) -> Option<Vec<Value>> {
         if Self::is_value_branch(expr)
             && branch_arm_borrows_a_frame_local(expr, self.d_nr, function, data)
-            && let Some(sunk) = sink_return_branch(tmp, expr, data)
+            && let Some(sunk) = sink_return_branch(tmp, expr, function, data)
         {
             // The sentinel first, so every arm's bind is a reassignment over a known slot:
             // the interpreter's reassignment path is where a call result that may be a
@@ -1918,21 +1918,32 @@ fn branch_arm_borrows_a_frame_local(
 /// statement branch whose every arm binds `tmp` to the value it yields.  The arms reach this
 /// site with their scope-exit frees already placed after the value (`last_non_free_result`),
 /// which the scan-time sink never meets, so the Set wraps that value and the frees stay where
-/// they are, after it.  Only the arm shapes a plain bind can take — a call, a variable, a null
-/// — are written out; any other arm declines the whole sink and the branch keeps its one bind.
-fn sink_return_branch(tmp: u16, expr: &Value, data: &Data) -> Option<Value> {
-    fn sinkable(node: &Value, data: &Data) -> bool {
+/// they are, after it.  Only the arm shapes a plain bind can take — a call, a variable, a null,
+/// and as a unit the two blocks its scan-time twin binds whole (a struct literal's construction,
+/// a `??` chain whose arms are all owned) — are written out; any other arm declines the whole
+/// sink and the branch keeps its one bind.  A literal arm beside the borrowing one declined it
+/// before, and the borrowing arm then handed up its lifted argument, which the frame freed at
+/// exit (`@FR-F-Ret`).
+fn sink_return_branch(tmp: u16, expr: &Value, function: &Function, data: &Data) -> Option<Value> {
+    fn sinkable(node: &Value, function: &Function, data: &Data) -> bool {
         match node.unspan() {
             Value::Null | Value::Var(_) | Value::Call(_, _) | Value::CallRef(_, _) => true,
-            Value::If(_, t, f) => sinkable(t, data) && sinkable(f, data),
-            Value::Block(bl) if bl.name == "ncc" || bl.name == "Object" => false,
+            Value::If(_, t, f) => sinkable(t, function, data) && sinkable(f, function, data),
+            Value::Block(bl) if bl.name == "Object" => {
+                !crate::keys::no_return_unit_arms()
+                    && super::backings::construction_work_ref(node, function).is_some()
+            }
+            Value::Block(bl) if bl.name == "ncc" => {
+                !crate::keys::no_return_unit_arms() && !crate::keys::no_chain_arm_sink()
+            }
             // Through `base()` as every shape test is asked (@FR-N-Shape): a `Void`/`Null`
             // result is never wrapped, but the ratchet counts the spelling, not the case.
             Value::Block(bl) if !matches!(bl.result.base(), Type::Void | Type::Null) => {
-                last_non_free_result(&bl.operators, data).is_some_and(|l| sinkable(l, data))
+                last_non_free_result(&bl.operators, data)
+                    .is_some_and(|l| sinkable(l, function, data))
             }
             Value::Insert(ops) => {
-                last_non_free_result(ops, data).is_some_and(|l| sinkable(l, data))
+                last_non_free_result(ops, data).is_some_and(|l| sinkable(l, function, data))
             }
             _ => false,
         }
@@ -1944,6 +1955,11 @@ fn sink_return_branch(tmp: u16, expr: &Value, data: &Data) -> Option<Value> {
     fn sink(node: &mut Value, tmp: u16, data: &Data) {
         match node {
             Value::Span(b) => sink(&mut b.1, tmp, data),
+            // Bound whole, as a statement of its own binds it (`tmp = Ex { … }`, `tmp = a ?? b`).
+            Value::Block(bl) if bl.name == "Object" || bl.name == "ncc" => {
+                let t = std::mem::replace(node, Value::Null);
+                *node = Value::Set(tmp, Box::new(t));
+            }
             Value::If(_, t, f) => {
                 sink(t, tmp, data);
                 sink(f, tmp, data);
@@ -1965,7 +1981,7 @@ fn sink_return_branch(tmp: u16, expr: &Value, data: &Data) -> Option<Value> {
             }
         }
     }
-    if !sinkable(expr, data) {
+    if !sinkable(expr, function, data) {
         return None;
     }
     let mut out = expr.clone();
