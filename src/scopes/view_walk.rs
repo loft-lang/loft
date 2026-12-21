@@ -700,6 +700,10 @@ pub(super) struct ViewWalk<'a> {
     /// allocate nothing.
     fnref_targets: HashMap<u16, u32>,
     fnref_captures: HashMap<u16, Vec<(i32, u16)>>,
+    /// `@FR-B-Copy`, `@FR-L-CapWrite` — the locals the closures built here write when they are
+    /// called ([`crate::use_analysis::closure_written_captures`]): what a call that reaches one
+    /// of them may write ([`Self::call_reaches_a_closure`]).
+    closure_written: HashSet<u16>,
     /// `@FR-B-Copy` — the locals something writes THROUGH
     /// ([`crate::use_analysis::written_through_locals`]), present only when the walk answers
     /// the materialise question.  A plain bind among them takes its copy at the bind.
@@ -855,6 +859,13 @@ impl ViewWalk<'_> {
     ) -> ViewWalk<'a> {
         let has_fnref =
             (0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..)));
+        let closure_written = if has_fnref
+            && !crate::env_once!(std::env::var_os("LOFT_NO_CLOSURE_CALL_WRITES").is_some())
+        {
+            crate::use_analysis::closure_written_captures(code, data)
+        } else {
+            HashSet::default()
+        };
         let (fnref_targets, fnref_captures) = if has_fnref {
             (
                 super::phase::collect_fnref_targets(code, function),
@@ -905,6 +916,7 @@ impl ViewWalk<'_> {
             value_clears: HashSet::default(),
             fnref_targets,
             fnref_captures,
+            closure_written,
             copy_rule,
             plain_binds: HashSet::default(),
             pending_backs: HashMap::default(),
@@ -2610,8 +2622,9 @@ impl ViewWalk<'_> {
     fn call_writes_below(&self, n: &Value) -> bool {
         self.copy_rule.is_some()
             && !crate::env_once!(std::env::var_os("LOFT_NO_WRITE_CALL_ORDER").is_some())
-            && !crate::use_analysis::call_written_roots(n, self.data, &mut HashMap::default())
-                .is_empty()
+            && (!self.closure_written.is_empty() && self.call_reaches_a_closure(n)
+                || !crate::use_analysis::call_written_roots(n, self.data, &mut HashMap::default())
+                    .is_empty())
     }
 
     /// What a `Set` does to the walk's state once its VALUE has been accounted for — the last
@@ -2978,6 +2991,27 @@ impl ViewWalk<'_> {
         }
     }
 
+    /// May the call `n` run a closure built here: a call through a function value, or one handed
+    /// a function value or a record that can hold one?  Errs toward yes, which costs a copy.
+    fn call_reaches_a_closure(&self, n: &Value) -> bool {
+        match n.unspan() {
+            Value::CallRef(..) => true,
+            Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
+                args.iter().any(|a| {
+                    a.any_node(&mut |x| match x {
+                        Value::FnRef(..) => true,
+                        Value::Var(v) => {
+                            let tp = self.function.tp(*v).peel_link().base();
+                            matches!(tp, Type::Function(..)) || crate::data::holds_dbref(tp)
+                        }
+                        _ => false,
+                    })
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// `@FR-B-Copy` — shake the plain binds whose place `stmt` writes by a CALL: a callee that
     /// writes through a parameter rooted at the bind's container, or one this walk cannot read
     /// ([`crate::use_analysis::written_through_locals`] errs toward written).  Coarse — any
@@ -2996,6 +3030,10 @@ impl ViewWalk<'_> {
             }
             _ => {}
         });
+        if !self.closure_written.is_empty() && stmt.any_node(&mut |n| self.call_reaches_a_closure(n))
+        {
+            roots.extend(self.closure_written.iter().copied());
+        }
         if roots.is_empty() {
             return;
         }
