@@ -1919,6 +1919,23 @@ fn a_companion_type_keeps_its_bound_when_its_interface_is_placed() {
             "main.loft",
             "use ifc::*;\nuse imp::*;\n\nfn check <D: Db> (d: D) -> boolean {\n  r = d.pick();\n  \
              r.ok()\n}\n\nfn main() {\n  println(\"a={check(MyDb { k: 1 })} b={check(MyDb { k: 7 })}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let first = build(loft, &dir);
+    assert_eq!(first.answer, "a=false b=true");
+    let second = build(loft, &dir);
+    assert!(
+        second.fronts.is_empty(),
+        "the second build places every library: {:?}",
+        second.fronts
+    );
+    assert_eq!(second.answer, "a=false b=true");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order` (@PLN249's gate) — an edit that sends files which use each other to one library
 /// job reads every function of every one of them on pass 2, whatever name the job reached each
 /// file by.  The job binds each member to a `use` name of its own; when the walk had already
@@ -1991,15 +2008,16 @@ fn a_group_job_reads_every_member_again_on_pass_2() {
     for (name, text) in files {
         fa::write(dir.join(name), text).expect("write a source");
     }
-    let first = build(loft, &dir);
-    assert_eq!(first.answer, "a=false b=true");
-    let second = build(loft, &dir);
+    let step = build_from(loft, &dir, "lib/pk/src");
+    assert_eq!(step.answer, "609 50 600 7000 16");
+    edit(&dir, "lib/pk/src/c.loft", "n + 300", "n + 400");
+    let step = build_from(loft, &dir, "lib/pk/src");
     assert!(
-        second.fronts.is_empty(),
-        "the second build places every library: {:?}",
-        second.fronts
+        step.fronts.iter().any(|f| f.ends_with("b.loft")),
+        "the edit rebuilt the cycle in one job: {:?}",
+        step.fronts
     );
-    assert_eq!(second.answer, "a=false b=true");
+    assert_eq!(step.answer, "809 50 600 7000 16");
     let _ = fa::remove_dir_all(&dir);
 }
 
@@ -3128,6 +3146,66 @@ fn a_placed_dependencys_auto_used_names_are_imported() {
         step.parsed.is_empty(),
         "files parsed, not placed: {:?}",
         step.parsed
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// A library function whose reach the C refuses — `cooked` calls a native with only a Rust
+/// part — is no refusal of a program that does not reach it, parsed or placed: the one-unit
+/// build never writes it, and a per-file build leaves it out of the file's unit
+/// (`c::emit_per_file`).  A program that reaches it placed is refused in the words of the
+/// one-unit build, through the refusal the header carries (`c_refuses`), not by a link that
+/// finds no `cooked`.  Answers by hand: twice(21) = 42.
+/// @falsified-at: <sha1> with the unreached roots written — "raw_of: native raw_of" on the
+///   first build; <sha2> with the fact unread — "`cc` rejected the C", the link failing.
+#[test]
+fn a_placed_function_the_c_refuses_is_refused_only_where_reached() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_c_refused");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/nl.loft",
+            "pub fn twice(x: integer) -> integer { x * 2 }\n\
+             fn raw_of(x: integer) -> integer;\n#native \"loft_probe_raw_of\"\n\
+             pub fn cooked(x: integer) -> integer { raw_of(x) + 1 }\n",
+        ),
+        (
+            "main.loft",
+            "use nl::*;\nfn main() {\n  println(\"t {twice(21)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "t 42");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "t 42");
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
+    edit(&dir, "main.loft", "{twice(21)}", "{twice(21)} {cooked(1)}");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env_remove("LOFT_NO_CACHE")
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .arg("--native")
+        .arg("--lib")
+        .arg("lib")
+        .arg("main.loft")
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(2), "refused: {err}");
+    assert!(
+        err.contains("does not carry this program yet: raw_of: native raw_of")
+            && !err.contains("rejected the C"),
+        "refused as the one-unit build refuses it: {err}"
     );
     let _ = fa::remove_dir_all(&dir);
 }
