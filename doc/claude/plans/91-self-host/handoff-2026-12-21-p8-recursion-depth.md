@@ -4,13 +4,13 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 -->
 # Port spec — @PLN236 P8: recursion depth
 
-**Ported** by the stream that built it (owner, 2026-12-21), on `tuxedo-loft2` in `4c3c27d39f`:
+**Ported** by the stream that built it (owner, 2026-12-21), on `tuxedo-loft2` in `d957085aec` (rebased onto the porter's `tuxedo-porter` P7 port, `d595226e53`):
 every section below has its loft twin, and the guard of § 2 was falsified on the port (with the
 drop hook unread, lil refuses `n11` by name).  The spec stays as the map from each Rust change
 to its twin.
 
 Written for the porter, on `agents-work`.  The Rust change is on `tuxedo-loft2`, on top of the
-2026-12-21 join (`origin/tuxedo-join-1221`): `git diff 275fb6784f <P8 tip> -- src/` is the
+2026-12-21 join (`origin/tuxedo-join-1221`): `git diff 406a8813fb <P8 tip> -- src/` is the
 authority, and the commits name the tip.  It came out of `@PLN236` P8
 ([p8-recursion-depth.md](../236-feature-crossings/p8-recursion-depth.md)).  The rule:
 `formal/rewrites.md` `(R-TailSelf)` as now written (the drop hook among the releases, the
