@@ -2238,3 +2238,53 @@ fn a_placed_library_links_a_narrow_vector_its_body_makes() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN249 — a plain `--check` builds nothing native (it ends at its "ok" before any C is
+/// written), so it prepares no per-file build: no library file is built apart and no per-file
+/// state is written.  A check that asks for the native build (`--check --native`) builds per
+/// file, as a run does, and writes that state: the control, so the directory this reads
+/// cannot be absent for both.
+/// Answers by hand: `lk::twice(21)` is 42, both checks print "ok".
+#[test]
+fn a_plain_check_prepares_no_per_file_build() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("plain-check");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/lk.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use lk;\n\nfn main() {\n  println(\"{lk::twice(21)}\");\n}\n",
+    )
+    .expect("write a source");
+    let check = |native: bool| {
+        let mut cmd = loft::platform::process::harness_command(loft);
+        cmd.current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env("LOFT_TRACE_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .arg("--check");
+        if native {
+            cmd.arg("--native");
+        }
+        let run = cmd
+            .args(["--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft --check");
+        let err = String::from_utf8_lossy(&run.stderr).to_string();
+        assert!(run.status.success(), "the check failed: {err}");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "ok");
+        dir.join(".loft/per-file").exists()
+    };
+    assert!(!check(false), "a plain --check wrote per-file state");
+    assert!(
+        check(true),
+        "--check --native builds per file (the control)"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

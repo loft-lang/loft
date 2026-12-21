@@ -9655,19 +9655,23 @@ fn main() {
     // fresh parse to the caller's path.
     // @PLN249 — the semantics and production builds of a native program are per file (the
     // default; `LOFT_PER_FILE=0` builds it whole).  A shipped or debug build and every
-    // emit-only or foreign target stay whole.  A check (`--check --native`) builds as a run of
-    // the program builds, so the binary it names is the one a run would use: a live rebuild
-    // checks the next incarnation this way, and finds the units the running one left.  Decided
+    // emit-only or foreign target stay whole.  A check that asks for the native build
+    // (`--check --native`) builds as a run of the program builds, so the binary it names is the
+    // one a run would use: a live rebuild checks the next incarnation this way, and finds the
+    // units the running one left.  Decided
     // here, before any cache is asked: a per-file parse reads headers the bundles' keys do not
     // hold (`per_file::plan`).  A run handed a header directory (`LOFT_HEADERS`,
     // `LOFT_WRITE_HEADERS`, `LOFT_CHECK_HEADERS`) is driven by hand, as a library job of a
-    // per-file build is: it reads and writes those headers, never a per-file build's own.
+    // per-file build is: it reads and writes those headers, never a per-file build's own.  A
+    // plain `--check` builds nothing native (`check_ends_before_native`), so it has no units
+    // to prepare.
     let headers_by_hand = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
         .iter()
         .any(|v| std::env::var_os(v).is_some());
     let per_file_wanted = loft::per_file::asked()
         && !headers_by_hand
         && native_mode
+        && (!check_only || native_requested)
         && !ship_build
         && !native_debug
         && native_emit.is_none()
