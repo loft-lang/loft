@@ -163,7 +163,7 @@ impl Parser {
             .copied()
             .filter(|d| match self.data.def(*d).returned() {
                 Type::Unknown(_) => true,
-                Type::Optional(inner) => matches!(**inner, Type::Unknown(_)),
+                Type::Optional(inner) => matches!(inner.base(), Type::Unknown(_)),
                 _ => false,
             })
             .collect();
@@ -185,8 +185,8 @@ impl Parser {
         for &d in stubbed {
             let stub = match self.data.def(d).returned() {
                 Type::Unknown(s) => Some((*s, false)),
-                Type::Optional(inner) => match **inner {
-                    Type::Unknown(s) => Some((s, true)),
+                Type::Optional(inner) => match inner.base() {
+                    Type::Unknown(s) => Some((*s, true)),
                     _ => None,
                 },
                 _ => None,
@@ -201,7 +201,7 @@ impl Parser {
                     continue;
                 }
                 let named = self.data.named_type(stub);
-                if matches!(named, Type::Unknown(_)) {
+                if matches!(named.base(), Type::Unknown(_)) {
                     continue;
                 }
                 if optional {

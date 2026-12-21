@@ -5032,7 +5032,7 @@ impl Parser {
                     // numbered into a free slot below the parameter count reads as that
                     // parameter (`default_fn_params`), so `= []` took `t` in the build that read
                     // the signature first and nothing in the other (`@FR-F-Order`).
-                    if matches!(a.typedef, Type::Unknown(0)) {
+                    if matches!(a.typedef.base(), Type::Unknown(0)) {
                         continue;
                     }
                     if self.vars.var(a.var_name()) != u16::MAX {

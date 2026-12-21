@@ -343,7 +343,7 @@ fn copy_refusal(
 pub(crate) fn held_copy(vars: &Function, p: u16) -> Option<u16> {
     let kind = |t: &Type| match t.base() {
         Type::RefVar(inner) => matches!(inner.base(), Type::Text(_)),
-        other => matches!(other, Type::Text(_) | Type::Reference(..)),
+        _ => matches!(t.base(), Type::Text(_) | Type::Reference(..)),
     };
     if !kind(vars.tp(p)) {
         return None;
