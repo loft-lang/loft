@@ -86,7 +86,14 @@ is named by what it was generated from besides its source (`per_file::unit_input
 switches that change generated code, and the components its package binds, found or absent,
 and where); a unit stored under other inputs is built again.  Where the C backend refuses any
 part of a per-file build, the same command runs again whole (`LOFT_PER_FILE=0`), which answers
-as it is asked to; `LOFT_TRACE_PER_FILE` names the refusal.  So one body edit of a library file costs that file's front end and one compile; a body
+as it is asked to; `LOFT_TRACE_PER_FILE` names the refusal.  A check (`--check --native`) builds as
+a run of the program builds, so a live rebuild finds the units the running build left; the
+running world's layout it is handed (`LOFT_CHECK_WORLD`) is checked by the program's process,
+never a library's.  The state is the program's: builds of one program in one directory take
+turns on it (`.loft/per-file/<prog>.lock`, held until the program's C is whole, within the
+run's time budget), and the second finds every file fresh.  The runtime unit's object is kept
+once per user (`~/.cache/loft/c-units`) unless a shared cache is set, so a program in a fresh
+directory compiles only its own units.  So one body edit of a library file costs that file's front end and one compile; a body
 edit of the program's file costs its unit's compile.  A library process names every file as
 the program does: by the program's label for it and from the program's roots, so its unit's C
 names agree with every other unit's.
@@ -98,8 +105,8 @@ names agree with every other unit's.
   walks callees first (`scopes::scope_order`), so only the members of one cycle of calls read
   each other unfinished, and a cycle never crosses a group of files built together.
   `LOFT_SCOPE_ORDER=def` walks the scope pass in definition order, for bisecting.
-- **Switches:** `LOFT_PER_FILE=1` turns it on, for a native C build that is not emitted,
-  shipped, debugged or built for a page, wasm or tests.  `LOFT_TRACE_PER_FILE=1` names, on
+- **Switches:** `LOFT_PER_FILE=1` turns it on, for a native C build (a check included) that is
+  not emitted, shipped, debugged or built for a page or wasm.  `LOFT_TRACE_PER_FILE=1` names, on
   stderr, each library front end the build runs and each unit it compiles.  The build hands its
   library processes `LOFT_UNIT_USE=<id>=<label>=<file>` (the root's `use <id>;` is that file,
   labelled as the program labels it), `LOFT_SOURCE_ROOTS` ([REPRODUCIBLE_OUTPUT.md](REPRODUCIBLE_OUTPUT.md)),
