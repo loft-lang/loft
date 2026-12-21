@@ -32,7 +32,12 @@ pub(crate) struct Seed {
     /// How to make each type a unit names that no declaration makes, by its ident
     /// ([`recipe_comment`]): what [`adopt_seed_types`] reads.
     pub(crate) recipes: HashMap<String, String>,
+    /// A unit releases a function value's closure record (`loft_drop_closure`, `Cx::drop_code`).
+    pub(crate) drops: bool,
 }
+
+/// The prototype a unit that releases a closure record declares (`c::units`).
+pub const DROP_CLOSURE: &str = "void loft_drop_closure(loft_cx *cx, loft_fn f);";
 
 /// The `extern const` lines of `text`, sorted into the types and the function values they name.
 #[must_use]
@@ -58,6 +63,8 @@ pub(crate) fn seed_of(text: &str) -> Seed {
             seed.sidecars.push(rest.trim_end_matches(';').to_string());
         } else if let Some(code) = dispatcher_code(line) {
             seed.calls.push(code.to_string());
+        } else if line == DROP_CLOSURE {
+            seed.drops = true;
         }
     }
     seed.calls.sort();
@@ -99,6 +106,11 @@ fn seed() -> Seed {
         })
         .map(|t| seed_of(&t))
         .unwrap_or_default()
+}
+
+/// Does a unit of the link release a closure record ([`Seed::drops`])?
+pub(crate) fn seed_drops() -> bool {
+    seed().drops
 }
 
 /// The C names of the sidecars the seed names: kept in the link unit, which the units that

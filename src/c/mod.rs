@@ -35,7 +35,7 @@ mod tidy;
 pub(crate) mod tls;
 mod unicode;
 mod units;
-pub use link::{RECIPE_OPEN as TYPE_RECIPE, adopt_seed_types, dispatcher_code};
+pub use link::{DROP_CLOSURE, RECIPE_OPEN as TYPE_RECIPE, adopt_seed_types, dispatcher_code};
 pub use units::COPY_MARK;
 mod wide_ledger;
 
@@ -3016,7 +3016,9 @@ fn emit_unit_with(
         &cx.tr_bodies(),
     ]
     .iter()
-    .any(|t| t.contains("loft_drop_closure("));
+    .any(|t| t.contains("loft_drop_closure("))
+        // The link unit defines it for a placed file's unit that calls it.
+        || link::seed_drops();
     if calls_drop {
         out.push_str(&cx.drop_code(&fns));
     }
