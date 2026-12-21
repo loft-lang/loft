@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The body writes the subject while a RECORD capture is in use.  The capture names a part of the value
+// the write releases: it must still read what it bound, or the write is refused.
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn main() { e = Wrap { inner: Box { t: "hello", n: 7 } }; r = match e { Wrap { inner } => { e = Empty; "{inner.t} {inner.n}" }, Empty => "empty" }; println(r); }
+// EXPECT: hello 7

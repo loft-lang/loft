@@ -24,6 +24,8 @@ use cgen_tables;
 use cgen_ref;
 use cgen_hoist;
 use opt_length;
+use binds;
+use cgen;
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
   if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }

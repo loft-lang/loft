@@ -17,8 +17,9 @@
 use lex;
 use syntax;
 use el;
+use el_rows;
 use el_definitions;
-use el_ex_call;
+use el_ex_instance;
 use el_ex_closure;
 use el_ex_match;
 use el_loop_walk;
@@ -240,9 +241,9 @@ pub fn leading_use_region(source: text) -> text {
 fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
+  el_rows::start_unit(e);
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree);
+  el_definitions::first_pass_walks(e, tree);
   el_definitions::between_passes(e);
   e.first_pass = false;
   e.line = 0;
@@ -250,7 +251,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
   el_loop_walk::decide(e);
-  el_ex_call::rebuild_stale(e);
+  el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
   el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);

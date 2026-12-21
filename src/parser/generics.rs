@@ -1279,11 +1279,12 @@ impl Parser {
         }
         self.fill_monomorph_body(d_nr, g_nr, new_code, &tmpl_vars, &bindings);
         self.derive_monomorph_return_deps(d_nr, g_nr);
+        self.row_instance(d_nr, g_nr);
         // loft#1023 — a template declared BELOW its caller has not had its pass-2 body
         // parsed yet when the call instantiates, so the monomorph above was built from the
         // PASS-1 body.  Record it and re-derive once the whole file is through.
         if !self.first_pass {
-            if self.pass2_bodies.contains(&g_nr) {
+            if self.pass2_bodies.contains(&g_nr) || self.data.final_templates.contains(&g_nr) {
                 self.pass2_bodies.insert(d_nr);
             } else {
                 self.stale_monomorphs.push((d_nr, g_nr, bindings.clone()));
@@ -2846,6 +2847,7 @@ impl Parser {
                 }
                 self.fill_monomorph_body(d_nr, g_nr, code, &tmpl_vars, &bindings);
                 self.pass2_bodies.insert(d_nr);
+                self.data.rows.walked.insert((self.first_pass, d_nr));
                 self.derive_monomorph_return_deps(d_nr, g_nr);
                 // The body is fresh, so every call it makes to ANOTHER generic has to be
                 // retargeted at that one's monomorph again.

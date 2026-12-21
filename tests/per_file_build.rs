@@ -1,0 +1,2193 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+//! @PLN249 B10d — the per-file build (`LOFT_PER_FILE=1`): a native program built file by
+//! file, each library file in a process of its own, linked from the units each wrote.  The
+//! guard edits one program step by step and checks, at each step, the answer against the one
+//! the program must give, and what the build ran again: which library front ends, which
+//! units it compiled (`LOFT_TRACE_PER_FILE`).
+
+use loft::file_access as fa;
+use std::path::{Path, PathBuf};
+
+fn scratch(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("loft-per-file-{name}-{}", std::process::id()))
+}
+
+/// One build: its answer, the library files whose front end it ran, the units it compiled.
+struct Step {
+    answer: String,
+    fronts: Vec<String>,
+    compiled: Vec<String>,
+}
+
+fn build(loft: &str, dir: &Path) -> Step {
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_TRACE_PER_FILE", "1")
+        .env_remove("LOFT_NO_CACHE")
+        // The program's own object cache, not the harness's shared one: an object another run
+        // compiled is not compiled again.
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .arg("--native")
+        .arg("--lib")
+        .arg("lib")
+        .arg("main.loft")
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    assert!(run.status.success(), "the build failed: {err}");
+    // The trace names a file by its host path (`\` between parts on Windows): both sides are
+    // read with `/` so a name compares as the same text on every host.
+    let base = format!(
+        "{}/",
+        fa::plain_canonical_str(&dir.to_string_lossy()).replace('\\', "/")
+    );
+    let named = |prefix: &str| -> Vec<String> {
+        err.lines()
+            .filter_map(|l| l.strip_prefix(prefix))
+            .flat_map(|l| {
+                l.split(' ')
+                    .map(|f| f.replace('\\', "/").replace(&base, ""))
+            })
+            .collect()
+    };
+    Step {
+        answer: String::from_utf8_lossy(&run.stdout).trim_end().to_string(),
+        fronts: named("per-file: front end "),
+        compiled: named("per-file: compile "),
+    }
+}
+
+fn edit(dir: &Path, file: &str, from: &str, to: &str) {
+    let path = dir.join(file);
+    let text = fa::read_to_string(&path).expect("read a source");
+    assert!(text.contains(from), "{file} holds `{from}`");
+    // A source edited within the second its header was written in reads as older than it.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fa::write(&path, text.replace(from, to)).expect("write a source");
+}
+
+/// The answers are computed by hand: `x` is `ld::mk(3)` with `[7, 8]` added, formatted whole by
+/// `ld::show`; `ld::dup` copies it and adds `1`; `ld::weight` doubles `g::sum` of `[1, 2, 3]`
+/// (12); `ld::cut("héllo")` takes characters 1 to 3 (`él`).
+/// Each step names what it must run again: a library body edit its file's front end and unit,
+/// a body edit of the program's file its unit only, an `@api` change the file and its users.
+/// The library's unit, once built alone, holds every `pub` function of it: `g::walk` calls
+/// through a function value no other file calls through, and `ld::show` and `ld::dup` read
+/// `Box`'s row of the type table, which the program's own file never does — both are the link
+/// unit's to define.
+/// @falsified-at fc261818b8 four ways: no type-table row for a seeded type (the second build
+/// answers `{n:0,ks:[1],name:null}` for `ld::dup`'s copy); no dispatcher for a seeded call (the
+/// link misses `loft_call_0l_z`); the library process naming files from its own roots (the
+/// link misses `n_cut_mbcfc0426`); the library labelled by its root's use-name (a header under
+/// that name, and the program's left stale).
+#[test]
+fn a_per_file_build_runs_again_only_what_an_edit_moved() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("steps");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/g.loft",
+            "pub struct Def { pub name: text, pub code: vector<integer> }\n\n\
+             pub fn walk(xs: vector<integer>, f: fn(integer)) {\n  for x in xs {\n    f(x);\n  }\n}\n\n\
+             pub fn sum(d: Def) -> integer {\n  s = 0;\n  for x in d.code {\n    s += x;\n  }\n  s\n}\n",
+        ),
+        (
+            "lib/ld.loft",
+            "use g;\n\n\
+             pub struct Box {\n  pub n: integer,\n  pub ks: vector<integer> = [],\n  \
+             pub name: text = \"box{$.n}\"\n}\n\n\
+             pub fn mk(n: integer) -> Box {\n  Box { n: n }\n}\n\n\
+             pub fn dup(b: Box) -> Box {\n  c = b;\n  c.ks += [1];\n  c\n}\n\n\
+             pub fn show(b: Box) -> text {\n  \"{b}\"\n}\n\n\
+             pub fn weight(d: g::Def) -> integer {\n  g::sum(d) * 2\n}\n\n\
+             pub fn cut(t: text) -> text {\n  t.char_slice(1, 3)\n}\n",
+        ),
+        (
+            "main.loft",
+            "use g;\nuse ld;\n\n\
+             fn main() {\n  x = ld::mk(3);\n  x.ks += [7, 8];\n  z = ld::dup(x);\n  \
+             d = g::Def { name: \"d\", code: [1, 2, 3] };\n  \
+             println(\"{ld::show(x)} {ld::show(z)} {ld::weight(d)} {ld::cut(\\\"héllo\\\")}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let first = "{n:3,ks:[7,8],name:\"box3\"} {n:3,ks:[7,8,1],name:\"box3\"} 12";
+    let fresh = build(loft, &dir);
+    assert_eq!(fresh.answer, format!("{first} él"), "the whole build");
+    assert!(fresh.fronts.is_empty(), "a fresh state is one whole build");
+    let again = build(loft, &dir);
+    assert_eq!(again.answer, format!("{first} él"));
+    assert!(again.fronts.is_empty(), "nothing moved: {:?}", again.fronts);
+
+    edit(
+        &dir,
+        "lib/ld.loft",
+        "t.char_slice(1, 3)",
+        "t.char_slice(1, 4)",
+    );
+    let body = build(loft, &dir);
+    assert_eq!(body.answer, format!("{first} éll"), "a library body edit");
+    assert_eq!(body.fronts, ["lib/ld.loft"], "its file's front end alone");
+    assert!(
+        body.compiled
+            .iter()
+            .all(|u| u == "lib/ld.loft" || u == "shared"),
+        "its unit, and no other file's: {:?}",
+        body.compiled
+    );
+
+    edit(
+        &dir,
+        "lib/g.loft",
+        "pub fn sum(",
+        "pub fn extra() -> integer {\n  5\n}\n\npub fn sum(",
+    );
+    let api = build(loft, &dir);
+    assert_eq!(api.answer, format!("{first} éll"), "an api edit");
+    assert_eq!(
+        api.fronts,
+        ["lib/g.loft", "lib/ld.loft"],
+        "the file, then the file that uses it"
+    );
+    let still = build(loft, &dir);
+    assert!(
+        still.fronts.is_empty() && still.compiled.is_empty(),
+        "the headers it wrote are current: {:?} {:?}",
+        still.fronts,
+        still.compiled
+    );
+
+    edit(&dir, "main.loft", "println(\"{ld", "println(\"={ld");
+    let own = build(loft, &dir);
+    assert_eq!(
+        own.answer,
+        format!("={first} éll"),
+        "a body edit of the program"
+    );
+    assert!(
+        own.fronts.is_empty(),
+        "no library front end: {:?}",
+        own.fronts
+    );
+    assert_eq!(own.compiled, ["main.loft"], "its unit alone");
+
+    edit(
+        &dir,
+        "lib/ld.loft",
+        "t.char_slice(1, 4)",
+        "t.char_slice(1, 3)",
+    );
+    let back = build(loft, &dir);
+    assert_eq!(back.answer, format!("={first} él"));
+    assert_eq!(back.fronts, ["lib/ld.loft"]);
+    assert_eq!(
+        back.compiled,
+        ["lib/ld.loft"],
+        "the link unit kept its text"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// A file may call a method another file declares on its type without using that file
+/// (`(Disp-Trigger)`): `a` calls `b`'s `bump`.  Built alone, `a` would refuse the call, so its
+/// header names `b` as a file its bodies reach (`@reaches`), and the two build as one job.  A
+/// program that does not load `b` is refused, on every build: a header the refused build left
+/// behind is not placed in the next.  Answers by hand: `3 * 10 + 4 + 1` is 35; the edit makes
+/// it `+ 2`, 36.
+/// @falsified-at c6a9b3555f two ways: the driver not reading `@reaches` (`a` built alone refuses
+/// `S.bump`); a failed build's header kept (the next build asks for `a`'s unit, which no build
+/// wrote).
+#[test]
+fn a_file_built_with_the_files_its_methods_come_from() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("reaches");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "pub struct S { pub n: integer }\n\npub fn run(s: S) -> integer {\n  s.bump(4) + 1\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\n\npub fn bump(self: a::S, k: integer) -> integer {\n  self.n * 10 + k\n}\n",
+        ),
+        (
+            "main.loft",
+            "use a;\n\nfn main() {\n  println(\"{a::run(a::S { n: 3 })}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let refused = |what: &str| {
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--native", "--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft --native");
+        let err = String::from_utf8_lossy(&run.stderr).to_string();
+        assert!(
+            !run.status.success() && err.contains("Unknown field S.bump"),
+            "{what}: the program is refused as the language refuses it: {err}"
+        );
+    };
+    refused("the whole build");
+    refused("the next build");
+    edit(&dir, "main.loft", "use a;\n", "use a;\nuse b;\n");
+    assert_eq!(build(loft, &dir).answer, "35");
+    assert_eq!(build(loft, &dir).answer, "35");
+    edit(&dir, "lib/a.loft", "+ 1", "+ 2");
+    let moved = build(loft, &dir);
+    assert_eq!(moved.answer, "36");
+    assert_eq!(
+        moved.fronts,
+        ["lib/a.loft", "lib/b.loft"],
+        "one job of both"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// The C unit of each file of `out`, by the file's name without its directory: a file reached
+/// through another `use` is named by its path as that `use` found it.
+fn file_units(out: &Path) -> std::collections::BTreeMap<String, String> {
+    let text = fa::read_to_string(out).expect("read the emitted C");
+    text.split("/*@LOFT_UNIT ")
+        .filter_map(|part| {
+            let (head, body) = part.split_once("*/\n")?;
+            let file = head.strip_prefix("file ")?.replace('\\', "/");
+            let name = file
+                .rsplit('/')
+                .next()?
+                .trim_end_matches(".loft")
+                .to_string();
+            Some((name, body.to_string()))
+        })
+        .collect()
+}
+
+/// `@FR-F-Order` (@PLN251 rows, @PLN249's gate) — every body is walked after the bodies it
+/// calls, in whatever file of a `use` cycle they are, so each file's unit is the same whichever
+/// file of the cycle the program reached first.  Here `opx` returns what `basex::ex` returns,
+/// which `op` lowers into `ex`'s buffer once `ex` was walked: the walk reads `ex` in `basex`
+/// first even while `basex` is stopped at its `use opx`.  Every type of the cycle is declared in
+/// `basex`, which the other two reach while it is still being read.  Under the mention walk
+/// (`LOFT_WALK_ORDER=mention`) until it is the default.
+#[test]
+fn the_files_of_a_use_cycle_lower_alike_from_either_entry() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("cycle");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let body = "fn main() {\n  e = basex::ex(5, 6);\n  \
+                println(\"s|{cmpx::elem(3)}|{basex::twice(4)}|{cmpx::peek(e)}|\
+                {cmpx::keep(e, 1).code}|{cmpx::keep(e, 0).code}\");\n}\n";
+    let files = [
+        (
+            "lib/basex.loft",
+            "use opx;\nuse cmpx;\n\npub struct Ex { pub code: integer, pub tp: integer }\n\n\
+             pub fn ex(code: integer, tp: integer) -> Ex {\n  Ex { code: code, tp: tp }\n}\n\n\
+             pub fn twice(i: integer) -> integer {\n  \
+             cmpx::elem(i) * 2 + opx::op(ex(1, 0), ex(0, 0)).code\n}\n"
+                .to_string(),
+        ),
+        (
+            "lib/opx.loft",
+            "use basex::*;\nuse cmpx;\n\n\
+             pub fn op(a: Ex, b: Ex, spelled: text = \"\") -> Ex {\n  \
+             ex(a.code * 10 + b.code, len(spelled))\n}\n"
+                .to_string(),
+        ),
+        (
+            "lib/cmpx.loft",
+            "use basex::*;\nuse opx;\n\n\
+             pub fn elem(i: integer) -> integer {\n  opx::op(ex(i, 1), ex(2, 1)).code\n}\n\n\
+             pub fn peek(x: Ex) -> integer {\n  x.code + x.tp\n}\n\n\
+             pub fn keep(x: Ex, k: integer) -> Ex {\n  if k > 0 { x } else { ex(k, k) }\n}\n"
+                .to_string(),
+        ),
+        ("by_cmpx.loft", format!("use cmpx;\nuse basex;\n\n{body}")),
+        (
+            "by_opx.loft",
+            format!("use opx;\nuse cmpx;\nuse basex;\n\n{body}"),
+        ),
+    ];
+    for (name, text) in &files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let mut emitted = Vec::new();
+    for entry in ["by_cmpx", "by_opx"] {
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_WALK_ORDER", "mention")
+            .args(["--lib", "lib", &format!("{entry}.loft")])
+            .output()
+            .expect("run loft");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim_end(),
+            "s|32|94|11|5|0",
+            "{entry}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let out = dir.join(format!("{entry}.c"));
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_WALK_ORDER", "mention")
+            .env("LOFT_C_UNITS", "1")
+            .env("LOFT_WRITE_HEADERS", dir.join(format!("hdr_{entry}")))
+            .args(["--lib", "lib", "--native-emit"])
+            .arg(&out)
+            .arg(format!("{entry}.loft"))
+            .output()
+            .expect("run loft --native-emit");
+        assert!(
+            run.status.success(),
+            "{entry}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        emitted.push(file_units(&out));
+    }
+    for file in ["basex", "opx", "cmpx"] {
+        let (a, b) = (&emitted[0][file], &emitted[1][file]);
+        let first = a.lines().zip(b.lines()).find(|(x, y)| x != y);
+        assert!(
+            a == b,
+            "{file}'s unit differs between the two entries, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Order`, `@FR-F-Reach` — the walk reads `mk` in `a` before `wrap` in `b`, its caller,
+/// while `a` is stopped at its `use b`: above its `use c`.  The body is read with `a`'s own
+/// qualifiers, which this pass has not bound yet (`c::`), and `b`'s unit is the one the program
+/// without the cycle gives (`a` does not `use b` there), from either entry.  Under the mention
+/// walk (`LOFT_WALK_ORDER=mention`) until it is the default.
+#[test]
+fn a_body_read_ahead_in_another_file_reads_with_that_files_uses() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let main = "fn main() { println(\"{b::wrap(3).v}\"); }\n";
+    let mk = "pub struct P { pub v: integer }\n\
+              pub fn mk(v: integer) -> P { P { v: v * c::SCALE } }\n";
+    let mut b_units = Vec::new();
+    for (variant, a) in [
+        (
+            "cycle",
+            format!("use b;\nuse c;\n{mk}pub fn back() -> integer {{ b::wrap(1).v }}\n"),
+        ),
+        ("flat", format!("use c;\n{mk}")),
+    ] {
+        let dir = scratch(&format!("ahead_uses_{variant}"));
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(dir.join("lib")).expect("lib dir");
+        let files = [
+            ("lib/a.loft", a.clone()),
+            (
+                "lib/b.loft",
+                "use a::*;\npub fn wrap(v: integer) -> P { mk(v + 1) }\n".to_string(),
+            ),
+            ("lib/c.loft", "pub const SCALE = 10;\n".to_string()),
+            ("via_a.loft", format!("use a;\nuse b;\n{main}")),
+            ("via_b.loft", format!("use b;\nuse a;\n{main}")),
+        ];
+        for (name, text) in &files {
+            fa::write(dir.join(name), text).expect("write a source");
+        }
+        for entry in ["via_a", "via_b"] {
+            let run = loft::platform::process::harness_command(loft)
+                .current_dir(&dir)
+                .env("LOFT_NO_CACHE", "1")
+                .env("LOFT_WALK_ORDER", "mention")
+                .args(["--lib", "lib", &format!("{entry}.loft")])
+                .output()
+                .expect("run loft");
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout).trim_end(),
+                "40",
+                "{variant} {entry}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            let out = dir.join(format!("{entry}.c"));
+            let run = loft::platform::process::harness_command(loft)
+                .current_dir(&dir)
+                .env("LOFT_NO_CACHE", "1")
+                .env("LOFT_WALK_ORDER", "mention")
+                .env("LOFT_C_UNITS", "1")
+                .args(["--lib", "lib", "--native-emit"])
+                .arg(&out)
+                .arg(format!("{entry}.loft"))
+                .output()
+                .expect("run loft --native-emit");
+            assert!(
+                run.status.success(),
+                "{variant} {entry}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            b_units.push((format!("{variant} {entry}"), file_units(&out)["b"].clone()));
+        }
+        let _ = fa::remove_dir_all(&dir);
+    }
+    let (flat, want) = &b_units[b_units.len() - 1];
+    for (build, got) in &b_units {
+        let first = got.lines().zip(want.lines()).find(|(x, y)| x != y);
+        assert!(
+            got == want,
+            "`b`'s unit of {build} differs from {flat}'s, first at {first:?}"
+        );
+    }
+}
+
+/// The unit of library `file` (a name in `lib/`) built alone — every other file placed from the
+/// header the whole build of `program` wrote, as @PLN249's gate builds it — and its cut of the
+/// whole build: `(cut, alone)`.
+fn unit_alone(
+    loft: &str,
+    dir: &Path,
+    program: &str,
+    file: &str,
+    env: &[(&str, &str)],
+) -> (String, String) {
+    unit_built_with(loft, dir, program, "lib", &[(file, file)], file, env)
+}
+
+/// The unit of `unit` when the files `members` — each its `use` name and its header's name
+/// without `.hdr` — are built together from a root that uses them all, every other file placed
+/// from the header the whole build of `program` wrote (the driver's job for files that use each
+/// other), and its cut of the whole build: `(cut, alone)`.
+fn unit_built_with(
+    loft: &str,
+    dir: &Path,
+    program: &str,
+    lib: &str,
+    members: &[(&str, &str)],
+    unit: &str,
+    env: &[(&str, &str)],
+) -> (String, String) {
+    let emit = |root: &str, out: &str, headers: (&str, &Path)| {
+        let c = dir.join(out);
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(dir)
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_C_UNITS", "1")
+            .env(headers.0, headers.1)
+            .envs(env.iter().copied())
+            .args(["--lib", lib, "--native-emit"])
+            .arg(&c)
+            .arg(root)
+            .output()
+            .expect("run loft --native-emit");
+        assert!(
+            run.status.success(),
+            "{out}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        file_units(&c).get(unit).cloned().unwrap_or_default()
+    };
+    let hdr = dir.join("hdr");
+    let held = dir.join(format!("held_{unit}"));
+    let _ = fa::remove_dir_all(&hdr);
+    let _ = fa::remove_dir_all(&held);
+    fa::create_dir_all(&hdr).expect("header dir");
+    fa::create_dir_all(&held).expect("held header dir");
+    let cut = emit(program, "whole.c", ("LOFT_WRITE_HEADERS", &hdr));
+    for entry in fa::read_dir(&hdr).expect("read the headers") {
+        let name = entry.file_name().unwrap_or_default().to_string();
+        if !members
+            .iter()
+            .any(|(_, header)| name.starts_with(&format!("{header}.hdr")))
+        {
+            fa::copy(hdr.join(&name), held.join(&name)).expect("copy a header");
+        }
+    }
+    let root = format!("alone_{unit}.loft");
+    let uses: String = members.iter().map(|(u, _)| format!("use {u};\n")).collect();
+    fa::write(dir.join(&root), format!("{uses}\nfn main() {{\n}}\n")).expect("write the root");
+    let alone = emit(&root, "alone.c", ("LOFT_HEADERS", &held));
+    (cut, alone)
+}
+
+/// `@FR-F-Order`, `@FR-F-Reach` (@PLN249's gate) — a body's mention of a name reaches the
+/// functions of its own file and of the files it reaches, never one of a file that only uses
+/// it: `kv` mentions `tp`, and `y`, which uses `x`, declares a `tp` of its own that calls
+/// `x::sig`.  Reached, that `tp` made `sig` and `kv` one group, walked in source order — `sig`,
+/// the caller, first — in the whole program, while `x` built alone walks `kv` first: `x`'s
+/// unit built alone differed from its cut.  Under the mention walk (`LOFT_WALK_ORDER=mention`)
+/// until it is the default.
+#[test]
+fn a_name_reaches_no_function_of_a_file_that_only_uses_this_one() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("name_reach");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/x.loft",
+            "pub struct P { pub v: integer }\n\
+             pub fn sig(v: integer) -> P { kv(v) }\n\
+             pub fn kv(v: integer) -> P { P { v: tp(v) } }\n\
+             fn tp(v: integer) -> integer { v * 10 }\n",
+        ),
+        (
+            "lib/y.loft",
+            "use x;\npub fn tp(v: integer) -> integer { x::sig(v).v + 1 }\n",
+        ),
+        (
+            "whole.loft",
+            "use y;\nuse x;\nfn main() { println(\"{y::tp(4)} {x::sig(2).v}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(
+        loft,
+        &dir,
+        "whole.loft",
+        "x",
+        &[("LOFT_WALK_ORDER", "mention")],
+    );
+    assert!(cut.contains("n_sig"), "the whole build has `x`'s unit");
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`x`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Order` (@PLN249's gate) — what the walk reads before a body follows from that body's
+/// own file and the files it reaches, never from another file of the program: here nothing in
+/// `x` needs a body read ahead, so `x` is read top down in every build.  A walk order over the
+/// whole program put `second` before `first` once `y`, which only uses `x`, reached `second`
+/// first; the lambdas are made in the order their bodies are read, so `x`'s unit built alone
+/// differed from its cut.  Under the mention walk (`LOFT_WALK_ORDER=mention`) until it is the
+/// default.
+#[test]
+fn a_file_that_uses_this_one_does_not_order_its_bodies() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("use_order");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/x.loft",
+            "fn each(v: vector<integer>, f: fn(integer)) {\n  for e in v { f(e); }\n}\n\
+             pub fn first(v: vector<integer>) -> integer {\n  hit = [0];\n  \
+             each(v, fn(e: integer) { hit[0] += e; });\n  hit[0]!\n}\n\
+             pub fn second(v: vector<integer>) -> integer {\n  hit = [1];\n  \
+             each(v, fn(e: integer) { hit[0] *= e; });\n  hit[0]!\n}\n",
+        ),
+        (
+            "lib/y.loft",
+            "use x;\npub fn top() -> integer { x::second([2, 3]) }\n",
+        ),
+        (
+            "whole.loft",
+            "use y;\nuse x;\nfn main() { println(\"{y::top()} {x::first([4, 5])}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(
+        loft,
+        &dir,
+        "whole.loft",
+        "x",
+        &[("LOFT_WALK_ORDER", "mention")],
+    );
+    assert!(
+        cut.contains("lambda_first"),
+        "the whole build has `x`'s unit"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`x`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Order` (@PLN249's gate) — a unit writes its functions by where each stands in its
+/// file, not by their number: a lambda is numbered when its body is read, and a body read ahead
+/// from a file walked earlier (`x` and `y` use each other) changes that order between the whole
+/// program and `x` built alone.  Under the mention walk (`LOFT_WALK_ORDER=mention`) until it is
+/// the default.
+#[test]
+fn a_unit_writes_its_functions_in_source_order() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("made_order");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/x.loft",
+            "use y;\nfn each(v: vector<integer>, f: fn(integer)) {\n  for e in v { f(e); }\n}\n\
+             pub fn sum(v: vector<integer>) -> integer {\n  hit = [0];\n  \
+             each(v, fn(e: integer) { hit[0] += e; });\n  hit[0]!\n}\n\
+             fn product(v: vector<integer>) -> integer {\n  hit = [1];\n  \
+             each(v, fn(e: integer) { hit[0] *= e; });\n  hit[0]!\n}\n\
+             pub fn after(v: vector<integer>) -> integer { product(v) + y::one() }\n",
+        ),
+        (
+            "lib/y.loft",
+            "use x;\npub fn top() -> integer { x::after([2, 3]) }\n\
+             pub fn one() -> integer { 1 }\n",
+        ),
+        (
+            "whole.loft",
+            "use y;\nuse x;\nfn main() { println(\"{y::top()} {x::sum([4, 5])}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(
+        loft,
+        &dir,
+        "whole.loft",
+        "x",
+        &[("LOFT_WALK_ORDER", "mention")],
+    );
+    assert!(cut.contains("lambda_sum"), "the whole build has `x`'s unit");
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`x`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 B10b (the gate) — a library file in a package is labelled by its file key, whichever
+/// way the program reached it first: the program reaches `b` through a `--lib` directory as `b`,
+/// while built with `a`, which uses each other with it, `b` is reached from inside the package
+/// as `pk::b`.  The label spells the key of the `sort_by` instance over `b`'s own struct, so
+/// `b`'s unit named it apart in the two builds.  Under the mention walk until it is the
+/// default.
+#[test]
+fn a_file_in_a_package_has_one_label_however_it_is_reached() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("package_label");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/pk/src")).expect("lib dir");
+    let files = [
+        (
+            "lib/pk/loft.toml",
+            "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n",
+        ),
+        ("lib/pk/src/pk.loft", "pub fn hello() -> integer { 1 }\n"),
+        (
+            "lib/pk/src/a.loft",
+            "use b;\npub fn total(v: vector<integer>) -> integer { b::order(v) + 1 }\n\
+             pub fn tick() -> integer { 2 }\n",
+        ),
+        (
+            "lib/pk/src/b.loft",
+            "use a;\nstruct Placed { key: text, def: integer }\n\
+             pub fn order(v: vector<integer>) -> integer {\n  rest: vector<Placed> = [];\n  \
+             for x in v { rest += [Placed { key: \"{x:04}\", def: x }]; }\n  \
+             rest.sort_by(fn(k: Placed) -> text { k.key });\n  rest[0]!.def + a::tick()\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use b;\nuse a;\nfn main() { println(\"{a::total([30, 4, 12])}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_built_with(
+        loft,
+        &dir,
+        "whole.loft",
+        "lib/pk/src",
+        &[("a", "pk.a"), ("b", "pk.b")],
+        "b",
+        &[("LOFT_WALK_ORDER", "mention")],
+    );
+    assert!(cut.contains("sort_by"), "the whole build has `b`'s unit");
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`b`'s unit built with `a` differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-H-TextReplace` (@PLN249's gate) — in a per-file build a text field assigned through a
+/// parameter of a function another file can call releases nothing it replaces, in every build:
+/// whether the old text is still borrowed is a fact of the callers, and those are compiled
+/// apart from it.  The whole program saw `main`'s call, released, and wrote another unit for `x`
+/// than `x` built alone.
+#[test]
+fn a_function_another_file_calls_decides_a_text_release_alone() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("text_release");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/x.loft",
+            "pub struct R { pub a: text, pub n: integer }\n\
+             pub fn put(r: R, s: text) {\n  r.a = s;\n  r.n += 1;\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use x;\nfn main() {\n  r = x::R { a: \"one\", n: 0 };\n  x::put(r, \"two\");\n  \
+             x::put(r, \"three\");\n  println(\"{r.a} {r.n}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "x", &[]);
+    assert!(cut.contains("n_put"), "the whole build has `x`'s unit");
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`x`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN251 (`@FR-F-Order`) — a function whose signature the header sweep read before the type it
+/// returns was declared takes the hidden return buffer all the same, so a call to it lowers
+/// alike whichever file of the cycle was read first.  `g` returns `x::P` and `y` is read inside
+/// `x`'s `use y;`, before `P` is declared; the stub's own resolution rewrote the return before
+/// the sweep settled it, and `g` kept no buffer — but only where the program entered through
+/// `x`.  `f`'s call to `g` then lowered without one in the build of the cycle alone, with one in
+/// the program that reached `y` first.  Under the mention walk until it is the default.
+#[test]
+fn a_return_read_before_its_type_takes_the_buffer_however_the_cycle_is_entered() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("stub_return");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/x.loft",
+            "use y;\npub struct P { pub v: integer }\n\
+             pub fn h(n: integer) -> integer { f(n).v }\n\
+             pub fn f(n: integer) -> P {\n  if n > 0 { y::g(n - 1) } else { P { v: 7 } }\n}\n",
+        ),
+        (
+            "lib/y.loft",
+            "use x;\npub fn g(n: integer) -> x::P { x::f(n) }\n",
+        ),
+        (
+            "whole.loft",
+            "use y;\nuse x;\nfn main() { println(\"{x::h(3)} {y::g(2).v}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    for unit in ["x", "y"] {
+        let (cut, alone) = unit_built_with(
+            loft,
+            &dir,
+            "whole.loft",
+            "lib",
+            &[("x", "x"), ("y", "y")],
+            unit,
+            &[("LOFT_WALK_ORDER", "mention")],
+        );
+        assert!(
+            cut.contains("n_f_") || cut.contains("n_g_"),
+            "the whole build has `{unit}`'s unit"
+        );
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{unit}`'s unit built with the cycle differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN251 (`@FR-F-Default`, `@FR-F-Order`) — a parameter default is lowered into a function
+/// taking the earlier parameters it names, whichever file of a `use` cycle declared their types
+/// first.  `t: b::U` is read inside `b`'s `use a;` before `U` is declared: its slot was left
+/// free, so `= []`'s temporary took it and read as `t` (the function took `t` in one build and
+/// nothing in the other), and `= t.k * 100` — an operator over a type not declared yet — took
+/// every earlier parameter where the other build took `t` alone.
+#[test]
+fn a_default_takes_the_parameters_it_names_however_the_cycle_is_entered() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("default_params");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "use b;\npub struct T { pub n: integer }\n\
+             pub fn lit(t: b::U, borrows: vector<integer> = [], e: vector<integer> = [t.k, 10], \
+             m: integer = t.k * 100) -> integer {\n  len(borrows) + e[0]! + m\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\npub struct U { pub k: integer }\n\
+             pub fn go() -> integer { a::lit(U { k: 4 }) + a::lit(U { k: 1 }, [1, 2], [5], 1000) }\n",
+        ),
+        (
+            "whole.loft",
+            "use b;\nuse a;\nfn main() { println(\"{b::go()}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    for unit in ["a", "b"] {
+        let (cut, alone) = unit_built_with(
+            loft,
+            &dir,
+            "whole.loft",
+            "lib",
+            &[("a", "a"), ("b", "b")],
+            unit,
+            &[("LOFT_WALK_ORDER", "mention")],
+        );
+        assert!(
+            cut.contains("n_go_") || cut.contains("n_lit_"),
+            "the whole build has `{unit}`'s unit"
+        );
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{unit}`'s unit built with the cycle differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN251 (`@FR-F-Surface`) — a `pub` function read ahead by the walk is read as `pub`, so the
+/// definitions its body makes are published alike however the walk reached it.  `order` is
+/// `b`'s first definition: `b`'s `use` region took its `pub`, and a walk resuming at it went past
+/// the keyword, so its lambda was private when the program reached `b` through `c` and public in
+/// the cycle built alone — and the C writer gave the lambda's frame another storage class.
+#[test]
+fn a_pub_function_read_ahead_publishes_what_its_body_makes() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("pub_read_ahead");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "use c;\npub fn first(v: vector<integer>) -> integer { c::top(v) + 1 }\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\npub fn order(v: vector<integer>) -> integer {\n  rest: vector<Placed> = [];\n  \
+             for x in v { rest += [Placed { key: \"{x:04}\", def: x }]; }\n  \
+             rest.sort_by(fn(k: Placed) -> text { k.key });\n  rest[0]!.def\n}\n\n\
+             struct Placed {\n  key: text,\n  def: integer\n}\n",
+        ),
+        (
+            "lib/c.loft",
+            "use b;\npub fn top(v: vector<integer>) -> integer { b::order(v) * 10 }\n",
+        ),
+        (
+            "whole.loft",
+            "use c;\nuse a;\nfn main() { println(\"{a::first([30, 4, 12])}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_built_with(
+        loft,
+        &dir,
+        "whole.loft",
+        "lib",
+        &[("a", "a"), ("b", "b"), ("c", "c")],
+        "b",
+        &[("LOFT_WALK_ORDER", "mention")],
+    );
+    assert!(
+        cut.contains("lambda_order"),
+        "the whole build has `b`'s unit"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`b`'s unit built with the cycle differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// A store's upgrade drain and the sidecar of each type a file loads are facts of the whole
+/// program: the link unit defines them (@PLN249 B9).  `l` loads an image of `s::Rec` written
+/// before `Rec` had `b`; the load converts it, the drain calling `b`'s fill (`twice(4)`, 8).
+/// Once `l` is placed from its header, nothing the link build reads calls the drain or names
+/// the sidecar: the build that links it must still define both.  An edit to `t`, a file `l`
+/// does not use, places `l` and every other library.
+/// Answers by hand: `a` is 3 from the image, `b` is `twice(4)` = 8, `o.y` is `mul(5)` = 15.
+/// @falsified-at 29983677d0 (and main 4f8ea80fb8): the converting load's build fails to link,
+/// `loft_sidecar__s_3a_3aRec` undefined; with the drain in the link unit but not rooted there,
+/// `n___upgrade_drain` is undefined as well.
+#[test]
+fn a_placed_file_that_loads_a_store_links_its_drain_and_sidecar() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("drain");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/s.loft",
+            "pub struct Rec { pub a: integer }\npub fn twice(x: integer) -> integer { x * 2 }\n",
+        ),
+        (
+            "lib/l.loft",
+            "use s;\n\npub fn fetch(r: s::Rec, path: text) -> boolean {\n  store_load(r, path)\n}\n",
+        ),
+        (
+            "lib/t.loft",
+            "pub struct Other { pub x: integer, pub y: integer = mul(5) }\n\
+             pub fn mul(v: integer) -> integer { v * 3 }\n",
+        ),
+        (
+            "main.loft",
+            "use s;\nuse l;\nuse t;\n\nfn main() {\n  r = s::Rec { a: 3 };\n  \
+             println(\"{store_persist_copy(r, \\\"rec.store\\\")}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "true", "the image is written");
+    edit(
+        &dir,
+        "lib/s.loft",
+        "pub struct Rec { pub a: integer }",
+        "pub struct Rec { pub a: integer, pub b: integer = twice(4) }",
+    );
+    edit(
+        &dir,
+        "main.loft",
+        "  r = s::Rec { a: 3 };\n  println(\"{store_persist_copy(r, \\\"rec.store\\\")}\");",
+        "  r = s::Rec { a: 0 };\n  o = t::Other { x: 1 };\n  ok = l::fetch(r, \"rec.store\");\n  \
+         println(\"{ok} {r.a} {r.b} {o.y}\");",
+    );
+    assert_eq!(
+        build(loft, &dir).answer,
+        "true 3 8 15",
+        "the converting load"
+    );
+    edit(&dir, "lib/t.loft", "v * 3", "v * 3 + 0");
+    assert_eq!(
+        build(loft, &dir).answer,
+        "true 3 8 15",
+        "every library placed"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Order` (@PLN249's gate) — a function placed from its header is final for every walk:
+/// its unit was read in the build that wrote the header.  `w::author_spelling` answers
+/// `v::author_spelling`'s text, which the callee builds in buffers of its own; the parse
+/// promotes such a return to a caller buffer only where the callee's row is final.  In the
+/// whole program `v`'s walk has ended before `w`'s; built alone, `v` was placed, its row read
+/// as late, and `w`'s function lost its buffer: `w`'s unit differed from its cut.
+/// @falsified-at ee9805fff9: `w`'s unit differs by 39 lines, the first
+/// `loft_text n_author_spelling_md443e26f(loft_cx *cx, loft_str a1, loft_text *a2);`.
+#[test]
+fn a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_row");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/v.loft",
+            "pub fn author_spelling(name: text) -> text {\n  nm = without_binding_number(name);\n  \
+             if !nm.starts_with(\"_mv_\") {\n    return nm;\n  }\n  rest = nm[4..];\n  \
+             cut = rest.rfind(\"_\");\n  if cut == null { rest } else { rest[0..cut!] }\n}\n\n\
+             fn without_binding_number(name: text) -> text {\n  h = name.rfind(\"#\");\n  \
+             if h == null || h! == 0 || h! + 1 >= len(name) {\n    return name;\n  }\n  \
+             name[0..h!]\n}\n",
+        ),
+        (
+            "lib/w.loft",
+            "use v;\n\npub fn author_spelling(name: text) -> text {\n  v::author_spelling(name)\n}\n\n\
+             pub fn shown(name: text) -> text {\n  \"`{author_spelling(name)}`\"\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use w;\n\nfn main() {\n  println(\"{w::shown(\\\"_mv_abc_2#1\\\")} \
+             {w::shown(\\\"x#3\\\")} {w::author_spelling(\\\"plain\\\")}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "w", &[]);
+    assert!(
+        cut.contains("loft_text *v3____tret_1"),
+        "the whole build hands `w::author_spelling` its caller's buffer"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`w`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-R-WorkBuffer`'s function-value clause (@PLN249 Q14) — a call through a function value
+/// that answers text mints, in the IR, the hidden `&text` buffers the WIDEST function of that
+/// signature in the whole program takes, and the C call hands none of them.  Built alone,
+/// `apply` sees only `plain` (one buffer) and the whole build also `wide::three` (three), so the
+/// C writer must leave every such buffer out of the unit — not declared, held, cleared or parked
+/// — and name every later local by its rank among the variables it writes (`Cx::c_rank`), or
+/// the unit depends on files it does not use: `keyed`'s `__vdb_1` and `__ref_1` come after the
+/// buffers.  Answers by hand: `plain(4)` is `4p`, `three(7)` `7big`, `three(2)` `2mid`;
+/// `keyed(plain, 4)` is `len("4p!")` + 0 + 3 + 6 + 9 = 21, `keyed(three, 7)` `len("7big!")` +
+/// 3·(0 + … + 6) = 68.
+/// @falsified-at: none — the receipt is the switch the test runs itself:
+///   `LOFT_NO_FNREF_TEXT_DROP=1` writes the buffers again and `apply`'s unit differs from its
+///   cut.  CHANNEL: the emitted C.  HOLDS: the program's answer on both backends.
+/// @falsified-at 0b17fa8bae: the buffers dropped but `keyed`'s locals numbered after them,
+///   `apply`'s unit differs from its cut by 18 lines, the first `loft_ref v16___vdb_1`.
+#[test]
+fn a_call_through_a_function_value_writes_no_buffer_the_program_widens() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("fnref_text_buffers");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/apply.loft",
+            "pub fn apply(f: fn(integer) -> text, x: integer) -> text {\n  \"[{f(x)}]\"\n}\n\n\
+             pub fn plain(x: integer) -> text {\n  \"{x}p\"\n}\n\n\
+             pub fn keyed(f: fn(integer) -> text, n: integer) -> integer {\n  \
+             first = \"{f(n)}!\";\n  xs: vector<integer> = [];\n  for i in 0..n {\n    \
+             xs += [i * 3];\n  }\n  total = len(first);\n  for x in xs {\n    total += x;\n  \
+             }\n  total\n}\n",
+        ),
+        (
+            "lib/wide.loft",
+            "pub fn three(x: integer) -> text {\n  t = \"{x}\";\n  if x > 5 {\n    \
+             return \"{t}big\";\n  }\n  if x > 1 {\n    return \"{t}mid\";\n  }\n  \
+             \"{t}low\"\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use apply;\nuse wide;\n\nfn main() {\n  println(\"{apply::apply(apply::plain, 4)} \
+             {apply::apply(wide::three, 7)} {apply::apply(wide::three, 2)} \
+             {apply::keyed(apply::plain, 4)} {apply::keyed(wide::three, 7)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    for native in [false, true] {
+        let mut run = loft::platform::process::harness_command(loft);
+        run.current_dir(&dir).env("LOFT_NO_CACHE", "1");
+        if native {
+            run.arg("--native");
+        }
+        let out = run
+            .args(["--lib", "lib", "whole.loft"])
+            .output()
+            .expect("run the program");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "[4p] [7big] [2mid] 21 68",
+            "native {native}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let (cut, alone) = unit_alone(
+        loft,
+        &dir,
+        "whole.loft",
+        "apply",
+        &[("LOFT_NO_FNREF_TEXT_DROP", "1")],
+    );
+    assert!(
+        cut != alone && cut.contains("loft_wp_n_apply"),
+        "with the buffers written, the whole build parks three in `apply` and the build alone one"
+    );
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "apply", &[]);
+    assert!(
+        !cut.contains("loft_wp_n_apply"),
+        "the whole build parks no buffer in `apply`"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`apply`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-R-HostStore` (@PLN249 B10) — what the rewrite reads of a callee's body is carried in
+/// its header (`host_answers`), so a call to a placed callee is rewritten as in the whole build.
+/// The literal clause: `ir::NdSpan { inner: ir::cl(…) }` builds `cl`'s answer in the node's
+/// store when every answer of `cl` is its buffer.  The write-back clause:
+/// `t.left = tr::insert_rec(t.left, k)` adopts the answer when every answer is the argument or
+/// the buffer.  Built alone, both callees were placed with no code to read, both sites were
+/// declined, and `st`'s unit differed from its cut.  Answers by hand: the 300 keys
+/// `(i * 7919) % 2003` are distinct (300 of them, summing 301649); `drop_min` removes the
+/// smallest (0) and `renew` sets the right child to 33, so `trim` totals
+/// 5000 + 301649 + 33 = 306682.
+/// @falsified-at ee9805fff9: `st`'s unit differs from its cut by 55 lines, the first
+/// `loft_ref t12;`.
+#[test]
+fn a_placed_callee_answers_what_the_host_store_rewrite_reads() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("host_answers");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ir.loft",
+            "pub enum Node {\n  NdNull,\n  NdInt { pub n: integer },\n  \
+             NdCall { pub op: integer, pub args: vector<Node> },\n  \
+             NdSpan { pub pos: integer, pub inner: Node }\n}\n\n\
+             pub fn cl(op: integer, args: vector<Node>) -> Node {\n  NdCall { op: op * 2, args: args }\n}\n",
+        ),
+        (
+            "lib/tr.loft",
+            "pub struct Tree { pub k: integer, pub left: Tree?, pub right: Tree? }\n\n\
+             pub fn size(t: Tree?) -> integer { if t == null { return 0; } 1 + size(t.left) + size(t.right) }\n\
+             pub fn total(t: Tree?) -> integer { if t == null { return 0; } t.k + total(t.left) + total(t.right) }\n\n\
+             pub fn insert_rec(t: Tree?, k: integer) -> Tree? {\n  \
+             if t == null { return Tree { k: k, left: null, right: null }; }\n  \
+             if k < t.k { t.left = insert_rec(t.left, k); } else if k > t.k { t.right = insert_rec(t.right, k); }\n  t\n}\n\n\
+             pub fn drop_min(t: Tree?) -> Tree? {\n  if t == null { return null; }\n  \
+             if t.left == null { return t.right; }\n  t.left = drop_min(t.left);\n  t\n}\n\n\
+             pub fn renew(t: Tree?, k: integer) -> Tree? {\n  if t == null { return null; }\n  t.k = k * 3;\n  t\n}\n",
+        ),
+        (
+            "lib/st.loft",
+            "use ir;\nuse tr;\n\n\
+             pub fn wrap(n: integer) -> ir::Node {\n  \
+             ir::NdSpan { pos: n, inner: ir::cl(n + 1, [ir::NdInt { n: n }, ir::NdNull]) }\n}\n\n\
+             pub fn grow(t: tr::Tree, n: integer) -> integer {\n  \
+             for i in 0..n { t.left = tr::insert_rec(t.left, (i * 7919) % 2003); }\n  \
+             tr::size(t.left) * 10000000 + tr::total(t.left)\n}\n\n\
+             pub fn trim(t: tr::Tree) -> integer {\n  t.left = tr::drop_min(t.left);\n  \
+             t.right = tr::renew(t.right, 11);\n  tr::total(t)\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use st;\nuse tr;\n\nfn main() {\n  \
+             t = tr::Tree { k: 5000, left: null, right: tr::Tree { k: 6000 } };\n  \
+             a = st::grow(t, 300);\n  b = st::trim(t);\n  println(\"{st::wrap(7)} {a} {b}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "st", &[]);
+    assert!(
+        cut.contains("loft_adopt_child_rec"),
+        "the whole build adopts the callees' answers"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`st`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Order` (@PLN249) — the scope pass walks callees first, so a caller reads each callee
+/// outside its own cycle of calls once the callee's rewrites are done, as it reads a callee
+/// placed from its header.  `ty` and `dsp` call each other through different functions:
+/// `dsp::substitute_all` calls `ty::substitute`, and `ty::twice` calls `dsp::substitute_all`.
+/// With `ty` used first, the whole build numbers `substitute_all` before `substitute`; walked in
+/// definition order, the caller read `substitute`'s unfinished return (a join of its
+/// parameters) and lifted the `??` argument into a temporary, while built alone it read the
+/// finished one (its buffer) and did not.  Answers by hand: `TyRef 1` becomes `TyRef 2`, then
+/// `TyVec { TyUnknown 9 }` at `h = 2`; the second `substitute_all` of `twice` changes nothing.
+/// @falsified-at 62a5016de3 (and under `LOFT_SCOPE_ORDER=def`): `dsp`'s unit differs from its
+/// cut by 69 lines, the first `loft_ref v10___lift_1`.
+#[test]
+fn a_caller_reads_its_callee_after_the_callee_is_scoped() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("scope_order");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ty.loft",
+            "use dsp;\n\npub enum T {\n  TyUnknown { pub n: integer },\n  TyRef { pub n: integer },\n  \
+             TyVec { pub inner: T }\n}\n\n\
+             pub fn substitute(t: T, h: integer, bound: T) -> T {\n  match t {\n    \
+             TyRef { n } => if n == h { bound } else { t },\n    \
+             TyVec { inner } => TyVec { inner: substitute(inner, h, bound) },\n    _ => t\n  }\n}\n\n\
+             pub fn twice(t: T, b: dsp::Binding) -> T {\n  \
+             dsp::substitute_all(dsp::substitute_all(t, b), b)\n}\n",
+        ),
+        (
+            "lib/dsp.loft",
+            "use ty;\n\npub struct Binding { pub vars: vector<integer>, pub types: vector<ty::T> }\n\n\
+             pub fn substitute_all(t: ty::T, b: Binding) -> ty::T {\n  r = t;\n  for h in b.vars {\n    \
+             r = ty::substitute(r, h, b.types[h#index] ?? ty::TyUnknown { n: 0 });\n  }\n  r\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use ty;\nuse dsp;\n\nfn main() {\n  \
+             b = dsp::Binding { vars: [1, 2], types: [ty::TyRef { n: 2 }, ty::TyVec { inner: ty::TyUnknown { n: 9 } }] };\n  \
+             println(\"{dsp::substitute_all(ty::TyVec { inner: ty::TyRef { n: 1 } }, b)} {ty::twice(ty::TyRef { n: 1 }, b)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "TyVec {inner:TyVec {inner:TyUnknown {n:9}}} TyVec {inner:TyUnknown {n:9}}"
+    );
+    // The two files use each other, so they are built together, as the driver builds them.
+    let (cut, alone) = unit_built_with(
+        loft,
+        &dir,
+        "whole.loft",
+        "lib",
+        &[("dsp", "dsp"), ("ty", "ty")],
+        "dsp",
+        &[],
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`dsp`'s unit built with `ty` differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-E-Asgn-Compound` (@PLN249 B10) — `place += [f(root, …)]` appends through a copy of the
+/// place when `f` may write the vector its root holds, which the rewrite reads of `f`'s body
+/// down to a fixed depth (`writes_vector_place`).  A callee placed from its header answers as
+/// its body did, per depth (`vector_writes`): built alone, every placed callee read as writing,
+/// and `obj`'s appends through `el::peek`, which writes nothing, took a copy the whole build
+/// does not.  Answers by hand: `pos_at` is line `at + len(defs)`, column 40; `add_def` answers
+/// `100 * len(defs) + line` before it appends; `peek` answers `len(defs) + len(name) + 40`.
+/// @falsified-at d8e9225f31: `obj`'s unit differs from its cut by 72 lines, the first
+/// `int64_t v13___ret_1`.
+#[test]
+fn a_placed_callee_answers_which_vectors_it_writes() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("vector_writes");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/el.loft",
+            "pub struct Position { pub line: integer, pub col: integer }\n\n\
+             pub struct El { pub speculative: vector<integer>, pub defs: vector<text>, pub n: integer }\n\n\
+             pub fn pos_at(el: El, at: integer) -> Position {\n  \
+             Position { line: at + len(el.defs), col: el.n }\n}\n\n\
+             pub fn add_def(el: El, name: text, p: Position) -> integer {\n  \
+             rec = len(el.defs) * 100 + p.line;\n  el.defs += [name];\n  rec\n}\n\n\
+             pub fn peek(el: El, name: text, p: Position) -> integer {\n  \
+             len(el.defs) + len(name) + p.col\n}\n",
+        ),
+        (
+            "lib/obj.loft",
+            "use el;\n\npub fn fwd(e: el::El, name: text, at: integer) -> integer {\n  \
+             if name != \"\" {\n    e.speculative += [el::add_def(e, name, el::pos_at(e, at))];\n    \
+             e.speculative += [el::peek(e, name, el::pos_at(e, at))];\n  }\n  len(e.speculative)\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use obj;\nuse el;\n\nfn main() {\n  e = el::El { speculative: [7], defs: [], n: 40 };\n  \
+             a = obj::fwd(e, \"ab\", 5);\n  b = obj::fwd(e, \"cde\", 9);\n  \
+             println(\"{a} {b} {e.speculative} {e.defs}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "3 5 [7,5,43,110,45] [\"ab\",\"cde\"]"
+    );
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "obj", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`obj`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-R-NonSentinelParam` (@PLN249) — a parameter is proven non-null on entry only where every
+/// call is visible, so a `pub` function outside the standard library takes no such fact: a file
+/// that uses it may be built apart from it.  `bi` hands `rr::hazards` a nullable value, `rr`'s
+/// own loop a range index.  The whole build saw `bi`'s call, proved nothing for the parameter
+/// and gave the loop's call the `__nn` twin; built alone, `rr` saw only its own call, proved
+/// the parameter for every call, and wrote no twin.  Answers by hand: `mine(10)` sums `i / 3`
+/// over `0..10`, 12; `by` sums `5 % 7`, the default 100 for null, and `20 % 7`, 111.
+/// @falsified-at f85328dbb6: `rr`'s unit differs from its cut by 26 lines, the first the
+/// prototype of `n_hazards_…__nn1`.
+#[test]
+fn a_pub_function_takes_no_parameter_fact_from_its_callers() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("pub_param_fact");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/rr.loft",
+            "pub fn hazards(d: integer, keep: boolean) -> integer {\n  \
+             if keep { d % 7 } else { d / 3 }\n}\n\n\
+             pub fn mine(n: integer) -> integer {\n  t = 0;\n  \
+             for i in 0..n { t += hazards(i, false); }\n  t\n}\n",
+        ),
+        (
+            "lib/bi.loft",
+            "use rr;\n\npub fn by(v: vector<integer?>) -> integer {\n  t = 0;\n  \
+             for x in v { t += rr::hazards(x, true) ?? 100; }\n  t\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use bi;\nuse rr;\n\nfn main() {\n  \
+             println(\"{rr::mine(10)} {bi::by([5, null, 20])}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "12 111");
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "rr", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`rr`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Order` (@PLN249) — inside one cycle of calls the scope pass walks the members in
+/// source order, not definition order: the numbers follow the order the files were used in,
+/// and a group of files built on its own uses them in another order than the program.  Here
+/// `ty::substitute` and `dsp::substitute_all` call each other, and the program uses `ty`
+/// first; walked in definition order, the whole build scoped `substitute_all` before
+/// `substitute`, the group built alone the other way round, and `dsp`'s unit differed.
+/// Answers by hand as in `a_caller_reads_its_callee_after_the_callee_is_scoped`: no `h`
+/// passes 50, so the new arm is never taken.
+/// @falsified-at 413e1fee37: `dsp`'s unit differs from its cut by 69 lines, the first
+/// `loft_ref v10___lift_1`.
+#[test]
+fn a_cycle_of_calls_across_files_is_scoped_in_source_order() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("cycle_order");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ty.loft",
+            "use dsp;\n\npub enum T {\n  TyUnknown { pub n: integer },\n  TyRef { pub n: integer },\n  \
+             TyVec { pub inner: T }\n}\n\n\
+             pub fn substitute(t: T, h: integer, bound: T) -> T {\n  match t {\n    \
+             TyRef { n } => if n == h { bound } else { t },\n    \
+             TyVec { inner } => TyVec { inner: if h > 50 { \
+             dsp::substitute_all(inner, dsp::Binding { vars: [], types: [] }) } \
+             else { substitute(inner, h, bound) } },\n    _ => t\n  }\n}\n\n\
+             pub fn twice(t: T, b: dsp::Binding) -> T {\n  \
+             dsp::substitute_all(dsp::substitute_all(t, b), b)\n}\n",
+        ),
+        (
+            "lib/dsp.loft",
+            "use ty;\n\npub struct Binding { pub vars: vector<integer>, pub types: vector<ty::T> }\n\n\
+             pub fn substitute_all(t: ty::T, b: Binding) -> ty::T {\n  r = t;\n  for h in b.vars {\n    \
+             r = ty::substitute(r, h, b.types[h#index] ?? ty::TyUnknown { n: 0 });\n  }\n  r\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use ty;\nuse dsp;\n\nfn main() {\n  \
+             b = dsp::Binding { vars: [1, 2], types: [ty::TyRef { n: 2 }, ty::TyVec { inner: ty::TyUnknown { n: 9 } }] };\n  \
+             println(\"{dsp::substitute_all(ty::TyVec { inner: ty::TyRef { n: 1 } }, b)} {ty::twice(ty::TyRef { n: 1 }, b)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "TyVec {inner:TyVec {inner:TyUnknown {n:9}}} TyVec {inner:TyUnknown {n:9}}"
+    );
+    let (cut, alone) = unit_built_with(
+        loft,
+        &dir,
+        "whole.loft",
+        "lib",
+        &[("dsp", "dsp"), ("ty", "ty")],
+        "dsp",
+        &[],
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`dsp`'s unit built with `ty` differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-R-WalkPlain` (@PLN249 B10) — a callee placed from its header answers what it
+/// reorders, moves and grows through its parameters, and what it does with a function value
+/// handed to it, as its body did: a walk over a vector it moves keeps following the elements.
+/// `walker::run` walks `b.d.items`; `grow::add_one` removes the first element when handed
+/// index 1, and `grow::apply` calls the function it is handed, here one that does the same.
+/// By hand: 3 gives 30 + 3; at 4 the remove leaves `[4,5]` with the walk on 4, so 40 + 2;
+/// then 5 at index 1 again, which removes 4: 50 + 1 — 126, and `[5]` left.  `apply` adds 1
+/// to each answer: 129.  Built alone, `walker` had no effect for the callee it does not see,
+/// stepped by plain index past the shifted 5, and answered 75 (and 77).
+/// @falsified-at ce7ea7427c: `walker`'s unit differs from its cut, the first
+/// `int64_t v5__walk_5` (the walk's registration) missing.
+#[test]
+fn a_placed_callee_answers_what_it_moves_under_a_walk() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    for (case, grow, call, want) in [
+        (
+            "moves",
+            "pub fn add_one(b: Box, at: integer) -> integer {\n  if at == 1 {\n    \
+             b.d.items.remove(0);\n  }\n  len(b.d.items)\n}\n",
+            "grow::add_one(b, x#index)",
+            "126 [5]",
+        ),
+        (
+            "hands",
+            "pub fn apply(b: Box, at: integer, f: fn(Box, integer) -> integer) -> integer {\n  \
+             f(b, at) + 1\n}\n",
+            "grow::apply(b, x#index, drop_first)",
+            "129 [5]",
+        ),
+    ] {
+        let dir = scratch(&format!("walk_effects_{case}"));
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(dir.join("lib")).expect("lib dir");
+        let walker = format!(
+            "use grow;\n\nfn drop_first(b: grow::Box, at: integer) -> integer {{\n  \
+             if at == 1 {{\n    b.d.items.remove(0);\n  }}\n  len(b.d.items)\n}}\n\n\
+             pub fn run(b: grow::Box) -> integer {{\n  total = 0;\n  \
+             for x in b.d.items {{\n    total += x * 10 + {call};\n  }}\n  total\n}}\n"
+        );
+        let files = [
+            (
+                "lib/grow.loft",
+                format!(
+                    "pub struct Defs {{ pub items: vector<integer> }}\n\
+                     pub struct Box {{ pub d: Defs }}\n\n{grow}"
+                ),
+            ),
+            ("lib/walker.loft", walker),
+            (
+                "whole.loft",
+                "use walker;\nuse grow;\n\nfn main() {\n  \
+                 b = grow::Box { d: grow::Defs { items: [3, 4, 5] } };\n  \
+                 println(\"{walker::run(b)} {b.d.items}\");\n}\n"
+                    .to_string(),
+            ),
+        ];
+        for (name, text) in files {
+            fa::write(dir.join(name), text).expect("write a source");
+        }
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .args(["--lib", "lib", "whole.loft"])
+            .output()
+            .expect("run loft");
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), want, "{case}");
+        let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "walker", &[]);
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "{case}: `walker`'s unit built alone differs from its cut, first at {first:?}"
+        );
+        let _ = fa::remove_dir_all(&dir);
+    }
+}
+
+/// `(R-Place)` (@PLN249 B10) — a callee placed from its header answers whether it may be
+/// handed its caller's place as its return buffer, as its body did: `user::refill` fills
+/// `h.v` straight from `fill::evens`, in a file built apart as in the whole program.
+/// Answers by hand: 0, 2, 4 and 6, the field's old `[9, 9]` cleared, the tag untouched.
+/// @falsified-at ce7ea7427c: `user`'s unit differs from its cut by 26 lines, the build
+/// alone binding the result to a temporary and copying it in.
+#[test]
+fn a_placed_callee_answers_whether_it_fills_its_buffer() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("buffer_exits");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/fill.loft",
+            "pub fn evens(n: integer) -> vector<integer> {\n  r: vector<integer> = [];\n  \
+             for i in 0..n {\n    r += [i * 2];\n  }\n  r\n}\n",
+        ),
+        (
+            "lib/user.loft",
+            "use fill;\n\npub struct Holder { pub v: vector<integer>, pub tag: text }\n\n\
+             pub fn refill(h: Holder, n: integer) {\n  h.v = fill::evens(n);\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use user;\nuse fill;\n\nfn main() {\n  h = user::Holder { v: [9, 9], tag: \"t\" };\n  \
+             user::refill(h, 4);\n  println(\"{h.v} {h.tag}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "[0,2,4,6] t");
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "user", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`user`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `(R-Place)` (@PLN249) — a file placed from its header brings its package along as a
+/// parsed file does: the package's `[c]` shim is linked into the program and its built
+/// constants are loaded, though no `use` in a parsed file resolved the package.  `twice` is
+/// reached only through `mid`; the second build places both.
+/// Answers by hand: 2 * 20 + 1 is 41 from the shim, and the constant reads `[7,11,13]`.
+/// @falsified-at 8b65def8a4: the second build fails to link, `twice_c` undefined.
+#[test]
+fn a_placed_package_links_its_shim_and_loads_its_constants() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_shim");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/twice/src")).expect("src dir");
+    fa::create_dir_all(dir.join("lib/twice/shim")).expect("shim dir");
+    let files = [
+        (
+            "lib/twice/loft.toml",
+            "[package]\nname    = \"twice\"\nversion = \"0.1.0\"\nloft    = \">=0.8\"\n\n\
+             [library]\nentry = \"src/twice.loft\"\n\n[c]\nshim = \"shim/twice.c\"\n",
+        ),
+        (
+            "lib/twice/shim/twice.c",
+            "#include <stdint.h>\nint64_t twice_c(int64_t x) { return 2 * x + 1; }\n",
+        ),
+        (
+            "lib/twice/src/twice.loft",
+            "fn c_twice(x: integer) -> integer;\n#c \"twice_c\" \"int64_t(int64_t)\"\n\n\
+             pub fn twice(x: integer) -> integer {\n  c_twice(x)\n}\n\n\
+             pub fn marks() -> vector<integer> {\n  [7, 11, 13]\n}\n",
+        ),
+        (
+            "lib/mid.loft",
+            "use twice;\n\npub fn both(x: integer) -> text {\n  \
+             \"{twice::twice(x)} {twice::marks()}\"\n}\n",
+        ),
+        (
+            "main.loft",
+            "use mid;\n\nfn main() {\n  println(mid::both(20));\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "41 [7,11,13]", "the first build");
+    assert_eq!(
+        build(loft, &dir).answer,
+        "41 [7,11,13]",
+        "the build that places"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `(@PLN249)` — a build that writes its program out (`--out <dir>`, as the self-host's stage
+/// tools are built) is built per file as a run is: the library file is compiled as a unit of its
+/// own, and the binary written out answers as the program does.
+/// Answers by hand: 6 * 7 is 42.
+/// @falsified-at 8b65def8a4: `--out` builds the program as one unit, no file built apart.
+#[test]
+fn a_program_written_out_is_built_per_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("written_out");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/times.loft"),
+        "pub fn times(a: integer, b: integer) -> integer {\n  a * b\n}\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use times;\n\nfn main() {\n  println(\"{times::times(6, 7)}\");\n}\n",
+    )
+    .expect("write a source");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_TRACE_PER_FILE", "1")
+        .env_remove("LOFT_NO_CACHE")
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .args(["--native", "--out", "dist", "--lib", "lib", "main.loft"])
+        .output()
+        .expect("run loft --native --out");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "the build failed: {err}");
+    assert!(
+        err.lines()
+            .any(|l| l.starts_with("per-file: compile ") && l.contains("times.loft")),
+        "`times` had no unit of its own: {err}"
+    );
+    let exe = dir.join(format!("dist/main{}", std::env::consts::EXE_SUFFIX));
+    let out = loft::platform::process::harness_command(&exe)
+        .output()
+        .expect("run the written program");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "42");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `(@PLN249)` — a test file on the C backend (`loft --tests --native-c`) is built file by file
+/// as a program is: its library file gets a unit of its own, and an edit of that library's
+/// body runs one front end, for that file, and compiles its unit and the shared one only.  A test file has no `main`
+/// to name the program's files from, so its process names them from the roots its library
+/// processes are handed; else the edited library's unit names a function apart from the test
+/// file's call.  Answers by hand: 6 * 7 + 1 is 43, the same before and after the edit.
+/// @falsified-at 8b65def8a4: `--tests` builds the file as one unit, no file built apart.
+#[test]
+fn a_test_file_is_built_per_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("test_file");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/times.loft"),
+        "pub fn times(a: integer, b: integer) -> integer {\n  a * b + 1\n}\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("t.loft"),
+        "use times;\n\nfn test_times() {\n  assert(times::times(6, 7) == 43, \"times: {times::times(6, 7)}\");\n}\n",
+    )
+    .expect("write a source");
+    let run = || {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env("LOFT_TRACE_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--tests", "--native-c", "--lib", "lib", "t.loft"])
+            .output()
+            .expect("run loft --tests --native-c");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(out.status.success(), "the test run failed: {text}");
+        let named = |prefix: &str| -> Vec<String> {
+            text.lines()
+                .filter_map(|l| l.strip_prefix(prefix))
+                .filter_map(|l| l.rsplit(['/', '\\']).next())
+                .map(str::to_string)
+                .collect()
+        };
+        (named("per-file: front end "), named("per-file: compile "))
+    };
+    let (_, compiled) = run();
+    assert!(
+        compiled.contains(&"times.loft".to_string()),
+        "the cold build compiled no unit of its own for `times`: {compiled:?}"
+    );
+    edit(
+        &dir,
+        "lib/times.loft",
+        "  a * b + 1\n",
+        "  p = a * b;\n  p + 1\n",
+    );
+    let (fronts, compiled) = run();
+    assert_eq!(fronts, ["times.loft"], "the front ends after a body edit");
+    assert!(
+        compiled.contains(&"times.loft".to_string())
+            && compiled.iter().all(|u| u == "times.loft" || u == "shared"),
+        "the units compiled after a body edit: {compiled:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-G-Companion` (@PLN249) — a method called on an interface's companion type in a
+/// generic body resolves against the companion's bound when the interface's file is placed
+/// from its header, as when it is parsed: the companion stays a bound holder, so the call
+/// finds the stub its bound made.  The second build places `ifc` and `imp`.
+/// Answers by hand: `pick` doubles `k`, and `ok` asks for more than 3: `k` 1 gives 2 (false),
+/// `k` 7 gives 14 (true).
+/// @falsified-at 83dd1c6a17: the second build refuses `r.ok()`, "generic type Db.Rows: field
+/// access requires a concrete type".
+#[test]
+fn a_companion_type_keeps_its_bound_when_its_interface_is_placed() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("companion");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ifc.loft",
+            "pub interface Cur {\n  fn ok(self: Self) -> boolean\n}\n\n\
+             pub interface Db {\n  type Rows: Cur\n  fn pick(self: Self) -> Self.Rows\n}\n",
+        ),
+        (
+            "lib/imp.loft",
+            "use ifc::*;\n\npub struct MyCur { pub n: integer }\n\
+             pub fn ok(self: MyCur) -> boolean { self.n > 3 }\n\n\
+             pub struct MyDb { pub k: integer }\n\
+             pub fn pick(self: MyDb) -> MyCur { MyCur { n: self.k * 2 } }\n",
+        ),
+        (
+            "main.loft",
+            "use ifc::*;\nuse imp::*;\n\nfn check <D: Db> (d: D) -> boolean {\n  r = d.pick();\n  \
+             r.ok()\n}\n\nfn main() {\n  println(\"a={check(MyDb { k: 1 })} b={check(MyDb { k: 7 })}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let first = build(loft, &dir);
+    assert_eq!(first.answer, "a=false b=true");
+    let second = build(loft, &dir);
+    assert!(
+        second.fronts.is_empty(),
+        "the second build places every library: {:?}",
+        second.fronts
+    );
+    assert_eq!(second.answer, "a=false b=true");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @C102 — a default run the C backend refuses runs interpreted however it was built: a
+/// per-file build that placed a library from its header has no bodies for it, so the
+/// command runs again as a whole build, which falls back and says so once.  Its library is
+/// probed for its bridge symbols by the names a whole build gave them, so nothing more is
+/// said.  The first build stores the state; the second places `lb`.
+/// Answers by hand: `lb::twice(21)` is 42.
+/// @falsified-at ae2d6a4153 with the fallback's condition put back to any headers directory:
+/// the second run exits 2, "main: refused on request (LOFT_C_REFUSE)", and runs nothing.
+#[test]
+fn a_refused_per_file_build_runs_interpreted_with_its_libraries_whole() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("refused");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/lb.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use lb;\n\nfn main() {\n  println(\"answer {lb::twice(21)}\");\n}\n",
+    )
+    .expect("write a source");
+    assert_eq!(build(loft, &dir).answer, "answer 42");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_C_REFUSE", "main")
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "main.loft"])
+        .output()
+        .expect("run loft");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "the refused run interprets: {err}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), "answer 42");
+    assert_eq!(
+        err.lines().collect::<Vec<_>>(),
+        [
+            "loft: the C backend does not carry this program yet: main: refused on request \
+          (LOFT_C_REFUSE); running interpreted instead."
+        ],
+        "one line says why, and nothing else is said"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 — a per-file build answers as the whole build does when a library file's own build
+/// refuses a function the program never reaches: a library's unit roots every function another
+/// file may call, so its build meets a refusal the program's whole build never makes.  The
+/// whole build answers; with `--native` it runs the program natively.  The first build stores
+/// the state, so the second runs the library's own build.
+/// Answers by hand: `lb::twice(21)` is 42.
+/// @falsified-at de6c01281b with the driver's arm for a refused library job exiting 1: exit 1,
+/// nothing run.
+#[test]
+fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("unreached");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/lb.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n\
+         pub fn unused(n: integer) -> integer { n + 1 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use lb;\n\nfn main() {\n  println(\"answer {lb::twice(21)}\");\n}\n",
+    )
+    .expect("write a source");
+    // The first build stores the state; the switch re-keys the library's unit, whose own
+    // build then refuses `unused`.
+    assert_eq!(build(loft, &dir).answer, "answer 42");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_C_REFUSE", "unused")
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--native", "--lib", "lib", "main.loft"])
+        .output()
+        .expect("run loft");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "the program runs: {err}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), "answer 42");
+    assert_eq!(err.trim(), "", "nothing is said");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 — a library file built apart and placed links everything its unit needs from the
+/// program's link unit, as the whole build does: a type only its bodies make (a `hash<S[k]>`
+/// local) is made by the link build from the recipe the unit carries; a type's `operator drop`,
+/// never `pub`, is the file's to define, since every file holding the type ends it (`@FR-Op-Hook`,
+/// `@FR-Op-Name`); and a
+/// declared binding to a native the binary carries is wrapped in the file's unit.  The first
+/// build parses every file, so the units it stores hold what `main` reached; an edit of the
+/// library's body then builds its unit in a process of its own, which no `main` reaches.
+/// Answers by hand: with no peer `send` reports false; `[3, 1, 3, 2, 1]` holds 3 distinct
+/// values; `r` holds 7 and is dropped when `main` ends.
+/// @falsified-at e1b3690359 three ways at once, each named by the link: the link build making no
+/// type from a recipe (`loft_tp_hash<nb::Seen>[0]` undefined), an operator not callable elsewhere
+/// (`t_3Res__drop_m7d76a2c2` undefined), a native binding rooted only with a body
+/// (`n_send_m7d76a2c2` undefined).
+#[test]
+fn a_placed_library_links_its_body_types_operators_and_native_bindings() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("links");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/nb/src")).expect("lib dir");
+    fa::write(
+        dir.join("lib/nb/loft.toml"),
+        "[library]\nname = \"nb\"\nversion = \"0.0.1\"\nentry = \"src/nb.loft\"\n\n\
+         [native]\nin_binary = true\n",
+    )
+    .expect("write a manifest");
+    fa::write(
+        dir.join("lib/nb/src/nb.loft"),
+        "pub fn send(msg: text) -> boolean;\n#native \"n_kernel_client_send\"\n\n\
+         struct Seen { ix: integer }\n\n\
+         pub fn distinct(v: vector<integer>) -> integer {\n  seen: hash<Seen[ix]> = [];\n  \
+         n = 0;\n  for x in v {\n    if !seen[x] {\n      seen += [Seen{ix: x}];\n      \
+         n += 1;\n    }\n  }\n  n\n}\n\n\
+         pub struct Res { pub n: integer }\n\n\
+         operator drop(self: Res) { println(\"drop {self.n}\"); }\n\n\
+         pub fn res(n: integer) -> Res { Res{n: n} }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use nb;\n\nfn main() {\n  println(\"sent {nb::send(\"1:x\")}\");\n  \
+         println(\"distinct {nb::distinct([3, 1, 3, 2, 1])}\");\n  r = nb::res(7);\n  \
+         println(\"res {r.n}\");\n}\n",
+    )
+    .expect("write a source");
+    let want = "sent false\ndistinct 3\nres 7\ndrop 7";
+    assert_eq!(build(loft, &dir).answer, want, "the first build");
+    edit(&dir, "lib/nb/src/nb.loft", "n += 1;", "n = n + 1;");
+    let apart = build(loft, &dir);
+    assert_eq!(
+        apart.fronts,
+        ["lib/nb/src/nb.loft"],
+        "the edit builds the library apart"
+    );
+    assert_eq!(apart.answer, want, "the build that places the library");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 — a library file's own build reads its package's manifest, as any lookup of the file
+/// does: a `#c` binding of a package with `[c] optional-libs` is resolved when first called,
+/// so a symbol of an optional library this host lacks, in a function the program never calls,
+/// leaves the program to link and run.  An edit of the library after the first build builds
+/// its unit in a process of its own.
+/// Answers by hand: `ob::twice(21)` is 42.
+/// @falsified-at e1b3690359 with the library process not reading the manifest of the file it
+/// binds by path: `loft_absent_guard_sym` undefined at the link.
+#[test]
+fn a_library_built_apart_binds_its_optional_c_library_lazily() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("optional");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/ob/src")).expect("lib dir");
+    fa::write(
+        dir.join("lib/ob/loft.toml"),
+        "[library]\nname = \"ob\"\nversion = \"0.0.1\"\nentry = \"src/ob.loft\"\n\n\
+         [c]\noptional-libs = \"libloft_absent_guard.so.1\"\n",
+    )
+    .expect("write a manifest");
+    fa::write(
+        dir.join("lib/ob/src/ob.loft"),
+        "fn absent(n: integer) -> integer;  #c \"loft_absent_guard_sym\" \"int(int)\"\n\n\
+         pub fn probe(n: integer) -> integer { absent(n) }\n\n\
+         pub fn twice(n: integer) -> integer { n * 2 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use ob;\n\nfn main() {\n  println(\"answer {ob::twice(21)}\");\n}\n",
+    )
+    .expect("write a source");
+    assert_eq!(build(loft, &dir).answer, "answer 42", "the first build");
+    edit(&dir, "lib/ob/src/ob.loft", "{ n * 2 }", "{ 2 * n }");
+    let apart = build(loft, &dir);
+    assert_eq!(
+        apart.fronts,
+        ["lib/ob/src/ob.loft"],
+        "the edit builds the library apart"
+    );
+    assert_eq!(
+        apart.answer, "answer 42",
+        "the build that places the library"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 — the units of one link agree on the context's layout: no field of `loft_cx` hangs
+/// on a switch the C writer sets in a unit's own text (`#define LOFT_…`), since a per-file link
+/// joins units written by different builds — a test program's text sets `LOFT_HALT_RELEASE`, a
+/// unit that binds a component sets `LOFT_FFI`, and a library unit written by a program build
+/// sets neither.  Every field after such a field moves, and the units read each other's
+/// context at the wrong offsets (a crash in gridmesh's transient arena under `loft test`).  A
+/// switch every unit of a link writes alike is no hazard: the call-depth cap
+/// (`LOFT_MAX_CALL_DEPTH`, by tier) and a hosted artifact's, which is one unit (`LOFT_HOSTED`).
+/// @falsified-at e1b3690359 with the held frames back under `#if defined(LOFT_HALT_RELEASE)`:
+/// the scan names that line.
+#[test]
+fn no_field_of_the_context_hangs_on_a_switch_a_unit_sets_in_its_text() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut in_text: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for e in fa::read_dir(root.join("src/c")).expect("src/c") {
+        let name = fa::file_name(&e).unwrap_or_default();
+        if !name.ends_with(".rs") {
+            continue;
+        }
+        let text = fa::read_to_string(root.join("src/c").join(&name)).expect("read a writer");
+        for part in text.split("#define ").skip(1) {
+            let word: String = part
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if word.starts_with("LOFT_") {
+                in_text.insert(word);
+            }
+        }
+    }
+    assert!(
+        in_text.contains("LOFT_FFI"),
+        "the scan finds the writer's switches"
+    );
+    let header = fa::read_to_string(root.join("src/c/loft_cx.h")).expect("read loft_cx.h");
+    let body = header
+        .split_once("\nstruct loft_cx {\n")
+        .and_then(|(_, b)| b.split_once("\n};\n"))
+        .map(|(b, _)| b)
+        .expect("struct loft_cx");
+    let whole_link = ["LOFT_MAX_CALL_DEPTH", "LOFT_HOSTED"];
+    let mut found = Vec::new();
+    for line in body
+        .lines()
+        .filter(|l| l.starts_with("#if") || l.starts_with("#elif"))
+    {
+        for word in line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+            if in_text.contains(word) && !whole_link.contains(&word) {
+                found.push(format!("{word}: {line}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "context fields under a unit's own switch: {found:?}"
+    );
+}
+
+/// @PLN249, @PLN196 step 8 — a live rebuild of a program built per file builds per file, and
+/// its world check asks the program's types.  The rebuild is a `--check --native` of the
+/// program's source, which builds as a run of it builds: in a fresh directory it leaves the
+/// per-file state a run leaves.  Its library files are built in processes of their own, which
+/// parse no program, so the running world's layout (`LOFT_CHECK_WORLD`) is the program
+/// process's to check: a library job that checked it refused every world, and the swap was
+/// never offered.  Answers by hand: the first incarnation asks for a rebuild at tick 5 and
+/// swaps when it is ready, the second restores the world (`RESUMED`), counts a generation and
+/// stops at once; the first observes its retirement.
+/// @falsified-at 94c61f775e two ways: a check kept whole (`!check_only` back in the per-file
+/// decision) leaves no per-file state; a library job handed `LOFT_CHECK_WORLD` refuses the world,
+/// and the first incarnation runs out its 400 ticks unswapped.
+#[test]
+fn a_live_rebuild_builds_per_file_and_checks_the_world_in_the_program() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = scratch("swap");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).unwrap();
+    fa::write(
+        dir.join("main.loft"),
+        "use engine_host;
+
+struct World { ticks: integer, gen: integer }
+
+fn main() {
+    w = World { ticks: 0, gen: 1 };
+    if engine_host::swap_world(w) {
+        println(\"RESUMED\");
+        w.gen += 1;
+    }
+    started = false;
+    swapped = false;
+    engine_host::run_local(20000,
+        fn(ev: engine_host::Event) {},
+        fn() {
+            w.ticks += 1;
+            if w.ticks == 5 && !started && w.gen == 1 {
+                started = engine_host::rebuild_start();
+            }
+            if started && !swapped && engine_host::rebuild_status() == 2 {
+                swapped = engine_host::swap_start(engine_host::rebuild_artifact());
+            }
+            if w.ticks >= 400 || w.gen > 1 {
+                engine_host::client_stop();
+            }
+        });
+    println(\"exited gen={w.gen} retired={engine_host::swap_retired()}\");
+}
+",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = loft::platform::process::harness_command(loft);
+        cmd.current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env("LOFT_OFFLINE", "1")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .arg("--no-warnings")
+            .arg("--lib")
+            .arg(root.join("lib"))
+            .args(args)
+            .arg("main.loft");
+        cmd.output().expect("run loft")
+    };
+    let checked = run(&["--check", "--native"]);
+    assert!(
+        checked.status.success(),
+        "the check: {}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert!(
+        fa::is_dir(dir.join(".loft/per-file/main")),
+        "a check builds per file"
+    );
+    let out = run(&[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stdout.contains("RESUMED") && stdout.contains("exited gen=1 retired=true"),
+        "the swap: {stdout}\n{stderr}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 — builds of one program in one directory at once each link a whole program: the
+/// per-file state (headers, units, job directories) is the program's, a cold build clears it,
+/// and a build that ran while another cleared it read a header directory that was gone.  The
+/// builds take turns on it; each answers.  Every round starts cold, with no state.
+/// Answers by hand: `twice(21)` is 42.
+/// @falsified-at a551a6abf9 with no lock taken: three runs of three failed, each in a round where
+/// a build read `.loft/per-file/main/hdr` after another removed it.
+#[test]
+fn builds_of_one_program_at_once_each_answer() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("race");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).unwrap();
+    fa::write(
+        dir.join("lib/rl.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n",
+    )
+    .unwrap();
+    fa::write(
+        dir.join("main.loft"),
+        "use rl;\n\nfn main() {\n    println(\"answer {rl::twice(21)}\");\n}\n",
+    )
+    .unwrap();
+    let mut bad = Vec::new();
+    for round in 0..3 {
+        let _ = fa::remove_dir_all(dir.join(".loft"));
+        let runs: Vec<_> = (0..8)
+            .map(|_| {
+                loft::platform::process::harness_command(loft)
+                    .current_dir(&dir)
+                    .env("LOFT_PER_FILE", "1")
+                    .env_remove("LOFT_NATIVE_CACHE_DIR")
+                    .arg("--native")
+                    .arg("--lib")
+                    .arg("lib")
+                    .arg("main.loft")
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .expect("start loft --native")
+            })
+            .collect();
+        for child in runs {
+            let out = child.wait_with_output().expect("wait for loft");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if !out.status.success() || stdout.trim() != "answer 42" {
+                bad.push(format!(
+                    "round {round}: [{}] {} {}",
+                    out.status,
+                    stdout.trim(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

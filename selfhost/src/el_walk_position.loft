@@ -20,6 +20,7 @@ use el_walk_places;
 use el_walk_rec;
 use el_walk_replace;
 use own;
+use ir_pass_tree;
 
 struct WalkOpIds {
   valid: boolean,
@@ -1614,7 +1615,26 @@ fn scan_caller_shared_pairs(
     _ => {}
   }
   for ch in el_ir::children(u) {
+    if number_argument(e, u, ch#index) {
+      continue;
+    }
     scan_caller_shared_pairs(e, caller, ch, links, aliases, called_defs, shared, needs);
+  }
+}
+
+// An integer argument of an `integer` parameter is a number, never a function: a function
+// value's parameter has a function type.  `x!` hands its line to `n_panic`, and a line that
+// equals a function's number would otherwise mark that function taken as a value
+// (`@FR-R-WalkPlain`, `param_pairs_shared_at_calls`).
+fn number_argument(e: el::El, u: ir::Node, k: integer) -> boolean {
+  match u {
+    NdCall { def_nr: d, args } => {
+      if d < 0 || d >= len(e.b.data.definitions) || k >= len(el::def(e, d).attributes) {
+        return false;
+      }
+      (el_ir::unspan(args[k]!) is NdInt) && (el_types::base(el_types::peel_link(el::def(e, d).attributes[k]!.typedef[0] ?? ir::TyVoid)) is TyInteger)
+    },
+    _ => false,
   }
 }
 
@@ -2710,7 +2730,85 @@ fn walk_decline_reason(
   if len(grown) > 0 {
     return "holder";
   }
+  // `@FR-R-WalkPlain` — an append to the walked vector itself keeps the walk from the plain form:
+  // the plain step reads the length once, and `@FR-I-Position` gives an element appended ahead in
+  // its turn.  The body cannot name the vector to append (the mutation guard refuses it), but a
+  // link bound before the loop, or a link to its holder, can (P13-D1).
+  if env_variable("LOFT_NO_WALK_GROW_DECLINE") == null && len([for gp in direct_grows + call_grows if mp_affects_walk(e.b, gp, src_places) { 1 }]) > 0 {
+    return "grow";
+  }
   ""
+}
+
+// @PLN236 C13 step 4 — `loop_node` with each call that hands the walked vector to a callee
+// whose one removal a walk-followed form follows (`el_walk_places::followable_call`) written as
+// that removal, `OpRemoveVector(<the argument>, 0, null)`: what the decision reads in place of
+// the call.  `hit` says whether any call was such a one.
+fn mask_followable_calls(
+  e: el::El,
+  f: ir::Function,
+  loop_node: ir::Node,
+  vec_expr: ir::Node,
+  src_places: vector<el_walk_rec::ReplacePlace>,
+  env: FnWalkEnv,
+  hit: &boolean
+) -> ir::Node {
+  lp_ops = match el_ir::unspan(loop_node) { NdLoop { block } => if len(block) > 0 { block[0]!.operators } else { [] }, _ => [] };
+  if len(lp_ops) == 0 {
+    return loop_node;
+  }
+  body = lp_ops[1..len(lp_ops)];
+  remove = el::def_nr(e, "OpRemoveVector");
+  new_ops: vector<ir::Node> = [lp_ops[0]!];
+  for s in body {
+    new_ops += [mask_calls_in(e, f, s, vec_expr, body, src_places, env, remove, hit)];
+  }
+  replace_loop_ops(loop_node, new_ops)
+}
+
+fn replace_loop_ops(loop_node: ir::Node, new_ops: vector<ir::Node>) -> ir::Node {
+  match loop_node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_loop_ops(inner, new_ops) },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = new_ops;
+      ir::NdLoop { block: [bl] }
+    },
+    _ => loop_node
+  }
+}
+
+fn mask_calls_in(
+  e: el::El,
+  f: ir::Function,
+  node: ir::Node,
+  vec_expr: ir::Node,
+  body: vector<ir::Node>,
+  src_places: vector<el_walk_rec::ReplacePlace>,
+  env: FnWalkEnv,
+  remove: integer,
+  hit: &boolean
+) -> ir::Node {
+  match el_ir::unspan(node) {
+    NdCall { def_nr, args } => {
+      if !el::def(e, def_nr).name.starts_with("Op") {
+        walked: vector<ir::Node> = [];
+        for a in args {
+          pl = resolve_vec_place(e, f, a, env.links, env.aliases);
+          if pl.valid && places_match_same_vec(e.b, pl, src_places) && names_exactly(e, f, a, vec_expr, body, env) {
+            walked += [el_ir::unspan(a)];
+          }
+        }
+        p = el_walk_places::followable_call(e, def_nr, args, walked);
+        if p >= 0 {
+          hit = true;
+          return el_ir::respan(node, ir::NdCall { def_nr: remove, args: [args[p]!, ir::NdInt { n: 0 }, ir::NdNull] });
+        }
+      }
+    },
+    _ => {}
+  }
+  ir_pass_tree::with_children(node, [for c in el_ir::children(node) { mask_calls_in(e, f, c, vec_expr, body, src_places, env, remove, hit) }])
 }
 
 fn walked_chain(e: el::El, f: ir::Function, expr: ir::Node, env: FnWalkEnv, depth: integer) -> ir::Node? {
@@ -3138,103 +3236,6 @@ fn followable_body_moves(
     return [];
   }
   if ok && inserts == set_inserts { names } else { [] }
-}
-
-// One node of `mask_followable_calls`: a call that hands the walked vector — named exactly, at a
-// place of the walk's own length — to a callee `el_walk_places::followable_call` admits becomes
-// `OpRemoveVector(<that argument>, 0, null)`; `hit` says one did.
-fn mask_calls_node(
-  e: el::El,
-  f: ir::Function,
-  n: ir::Node,
-  vec_expr: ir::Node,
-  body: vector<ir::Node>,
-  src_places: vector<el_walk_rec::ReplacePlace>,
-  env: FnWalkEnv,
-  rm_op: integer,
-  hit: &boolean
-) -> ir::Node {
-  match el_ir::unspan(n) {
-    NdCall { def_nr: d, args } => {
-      if d >= 0 && d < len(e.b.data.definitions) && !el::def(e, d).name.starts_with("Op") {
-        walked: vector<ir::Node> = [];
-        for a in args {
-          pl = resolve_vec_place(e, f, a, env.links, env.aliases);
-          if pl.valid && places_match_same_vec(e.b, pl, src_places) && names_exactly(e, f, a, vec_expr, body, env) {
-            walked += [el_ir::unspan(a)];
-          }
-        }
-        p = el_walk_places::followable_call(e, f.name, d, args, walked);
-        if p >= 0 {
-          hit = true;
-          return el_ir::respan(n, ir::NdCall { def_nr: rm_op, args: [args[p]!, ir::NdInt { n: 0 }, ir::NdNull] });
-        }
-      }
-    },
-    _ => {}
-  }
-  match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: mask_calls_node(e, f, inner, vec_expr, body, src_places, env, rm_op, hit) },
-    NdBlock { block } => {
-      bl = block[0]!;
-      bl.operators = [for o in bl.operators { mask_calls_node(e, f, o, vec_expr, body, src_places, env, rm_op, hit) }];
-      ir::NdBlock { block: [bl] }
-    },
-    NdLoop { block } => {
-      bl = block[0]!;
-      bl.operators = [for o in bl.operators { mask_calls_node(e, f, o, vec_expr, body, src_places, env, rm_op, hit) }];
-      ir::NdLoop { block: [bl] }
-    },
-    NdInsert { items } => ir::NdInsert { items: [for o in items { mask_calls_node(e, f, o, vec_expr, body, src_places, env, rm_op, hit) }] },
-    NdIf { cond, t, f: fb } => ir::NdIf {
-      cond: mask_calls_node(e, f, cond, vec_expr, body, src_places, env, rm_op, hit),
-      t: mask_calls_node(e, f, t, vec_expr, body, src_places, env, rm_op, hit),
-      f: mask_calls_node(e, f, fb, vec_expr, body, src_places, env, rm_op, hit)
-    },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: mask_calls_node(e, f, inner, vec_expr, body, src_places, env, rm_op, hit) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: mask_calls_node(e, f, inner, vec_expr, body, src_places, env, rm_op, hit) },
-    NdReturn { inner } => ir::NdReturn { inner: mask_calls_node(e, f, inner, vec_expr, body, src_places, env, rm_op, hit) },
-    NdDrop { inner } => ir::NdDrop { inner: mask_calls_node(e, f, inner, vec_expr, body, src_places, env, rm_op, hit) },
-    NdYield { inner } => ir::NdYield { inner: mask_calls_node(e, f, inner, vec_expr, body, src_places, env, rm_op, hit) },
-    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { mask_calls_node(e, f, a, vec_expr, body, src_places, env, rm_op, hit) }] },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { mask_calls_node(e, f, a, vec_expr, body, src_places, env, rm_op, hit) }] },
-    NdTuple { items } => ir::NdTuple { items: [for o in items { mask_calls_node(e, f, o, vec_expr, body, src_places, env, rm_op, hit) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { mask_calls_node(e, f, o, vec_expr, body, src_places, env, rm_op, hit) }] },
-    _ => n
-  }
-}
-
-// @PLN236 C13 step 4, P3-D39 — `loop_node` with each call that hands the walked vector to a
-// callee whose one removal a walk-followed form follows written as that removal: what the
-// decision reads in place of the call.  `null` where no call is such a one
-// (`Parser::mask_followable_calls`).
-fn mask_followable_calls(
-  e: el::El,
-  f: ir::Function,
-  loop_node: ir::Node,
-  vec_expr: ir::Node,
-  src_places: vector<el_walk_rec::ReplacePlace>,
-  env: FnWalkEnv
-) -> ir::Node? {
-  match el_ir::unspan(loop_node) {
-    NdLoop { block } => {
-      if len(block) == 0 || len(block[0]!.operators) <= 1 {
-        return null;
-      }
-      bl = block[0]!;
-      body: vector<ir::Node> = [];
-      for o in bl.operators {
-        if o#index > 0 {
-          body += [o];
-        }
-      }
-      rm_op = el::def_nr(e, "OpRemoveVector");
-      hit = false;
-      bl.operators = [for o in bl.operators { if o#index == 0 { o } else { mask_calls_node(e, f, o, vec_expr, body, src_places, env, rm_op, hit) } }];
-      if hit { el_ir::respan(loop_node, ir::NdLoop { block: [bl] }) } else { null }
-    },
-    _ => null
-  }
 }
 
 fn scan_holder_moves_node(
@@ -3898,19 +3899,6 @@ fn rewrite_walks_in_seq(
     };
     grown: vector<el_walk_rec::ReplacePlace> = [];
     decline = walk_decline_reason(e, f, stmt, kind, src_places, env, reorder_map, move_map, grow_map, shared_at_calls, grown);
-    // @PLN236 C13 step 4 — the callee removals a walk-followed form follows, masked as removals
-    // for the decision (`Parser::callee_removals_masked`).
-    masked: ir::Node? = null;
-    if !kind.is_slice && !kind.rev && (decline == "move_callee" || decline == "move_body_callee") {
-      mk = mask_followable_calls(e, f, stmt, kind.vec_expr, src_places, env);
-      if mk != null {
-        ignored: vector<el_walk_rec::ReplacePlace> = [];
-        if walk_decline_reason(e, f, mk!, kind, src_places, env, reorder_map, move_map, grow_map, shared_at_calls, ignored) == "move_body" {
-          decline = "move_body";
-          masked = mk;
-        }
-      }
-    }
     if len(parked) > 0 {
       unpark_at = 0;
       if decline == "" {
@@ -3934,6 +3922,20 @@ fn rewrite_walks_in_seq(
       out += [begin_p, patched_p, ir::NdCall { def_nr: env.op_ids.end_op, args: [ir::NdVar { n: walk_var_p }] }];
       continue;
     }
+    // @PLN236 C13 step 4, P3-D39 — a forward walk whose callee moves are each a removal a
+    // walk-followed form follows reads as a walk whose body removes there.
+    masked = stmt;
+    if !kind.is_slice && !kind.rev && (decline == "move_callee" || decline == "move_body_callee") {
+      hit = false;
+      m = mask_followable_calls(e, f, stmt, kind.vec_expr, src_places, env, hit);
+      if hit {
+        ignored: vector<el_walk_rec::ReplacePlace> = [];
+        if walk_decline_reason(e, f, m, kind, src_places, env, reorder_map, move_map, grow_map, shared_at_calls, ignored) == "move_body" {
+          decline = "move_body";
+          masked = m;
+        }
+      }
+    }
     holder_form = false;
     if decline == "holder" {
       stmt_rh = el_walk_places::reread_holder_views(e, f, stmt, kind.vec_expr, env.code_snap, env.links, env.aliases, grown, holder_form);
@@ -3943,7 +3945,7 @@ fn rewrite_walks_in_seq(
     }
     body_form = false;
     if !holder_form && decline == "move_body" {
-      names = followable_body_moves(e, f, masked ?? stmt, kind.iter_var, kind.vec_expr, kind.rev, kind.is_slice, kind.lo_var, kind.hi_var, src_places, env);
+      names = followable_body_moves(e, f, masked, kind.iter_var, kind.vec_expr, kind.rev, kind.is_slice, kind.lo_var, kind.hi_var, src_places, env);
       if len(names) > 0 {
         holder_ok = true;
         cand = stmt;
@@ -4113,7 +4115,10 @@ pub fn register_moved_vector_walks(e: el::El) {
       _ => 0
     };
     fn_vars = def.variables;
+    saved_ctx = e.context;
+    e.context = d_nr;
     rewritten = rewrite_walks_in_value(e, fn_vars, code_snap, fn_scope, env.decl_line, env, reorder_map, move_map, grow_map, shared_at_calls);
+    e.context = saved_ctx;
     e.b.data.definitions[d_nr]!.variables = fn_vars;
     e.b.data.definitions[d_nr]!.code = [rewritten];
     for dg in env.diags {

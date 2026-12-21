@@ -164,6 +164,9 @@ pub struct Scopes {
   pub pre_lift_tmp: vector<integer>,
   pub ncc_lifts: vector<integer>,
   pub ncc_home: vector<integer>,
+  // The scopes of the `read` blocks being scanned, innermost last: each is one full
+  // expression's (`@FR-H-Drop`'s read clause).
+  pub read_blocks: vector<integer>,
   pub ncc_bound: vector<integer>,
   pub lift_texts: vector<integer>,
   pub ret_temp_counter: integer,
@@ -1586,6 +1589,19 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
       }
     }
   }
+  // `@FR-H-Free` — a keyed value block answering a copy made in one of its arms (the block's type
+  // names the copy, `keyed_field_copy_out`) hands that copy up to the frame: homed at the body
+  // scope, with a null at its entry.  `LOFT_NO_KEYED_TAIL_HOME=1` leaves it in the block.
+  if hoisted_ref < 0 && s.scope >= 1 && scope_fn::is_keyed(bl.result[0] ?? ir::TyVoid) && env_variable("LOFT_NO_KEYED_TAIL_HOME") == null {
+    for kd in scope_fn::depend(bl.result[0] ?? ir::TyVoid) {
+      kv = mapped(s, kd);
+      if kv >= 0 && kv < scope_fn::count(f) && !in_scope(s, kv) && !scope_fn::is_argument(f, kv) && !scope_fn::is_skip_free(f, kv) && scope_fn::is_keyed(scope_fn::tp(f, kv)) {
+        set_scope_of(s, kv, 1);
+        s.var_order += [kv];
+        s.entry_inits += [kv];
+      }
+    }
+  }
   result = bl.result[0] ?? ir::TyVoid;
   def_returned = b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid;
   is_body_return = s.scope == 0 && len(bl.operators) > 0 && !(result is TyVoid) && !(def_returned is TyVoid);
@@ -1594,11 +1610,18 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   outer_scope = s.scope;
   lift_watermark = len(s.lift_vars);
   scope = enter_scope(s);
+  is_read = bl.name == "read";
+  if is_read {
+    s.read_blocks += [scope];
+  }
   // The hoisted variable moves from the outer scope to the block's.
   if hoisted_ref >= 0 {
     set_scope_of(s, hoisted_ref, scope);
   }
   ls = scope_convert::convert(s, b, bl, f, is_body_return);
+  if is_read {
+    s.read_blocks = s.read_blocks[..len(s.read_blocks) - 1];
+  }
   exit_scope(s);
   // loft#722 — a lift temp minted inside a value block that its result borrows moves out.  Not
   // from a block that ends in a jump: a `return` binds its value before its frees, so the jump's
@@ -1615,8 +1638,12 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
         fresh += [v];
       }
     }
-    borrowed = result_borrow_roots(s, b, ls);
-    hoisted: vector<integer> = [for v in fresh if scope_fn::has(borrowed, v) { v }];
+    // A `read` block (one full expression) whose value holds no store borrows nothing: what it
+    // read dies at its end, which is the read clause.
+    borrowed: vector<integer> = if is_read && scope_fn::is_plain(result) { [] } else { result_borrow_roots(s, b, ls) };
+    // A `??` temp whose home lies further out (a `read` block's) is carried out whether or not
+    // this block's result borrows it.
+    hoisted: vector<integer> = [for v in fresh if scope_fn::has(borrowed, v) || (get(s.ncc_home, v) >= 0 && get(s.ncc_home, v) < scope) { v }];
     for v in hoisted {
       set_scope_of(s, v, outer_scope);
     }
@@ -2074,11 +2101,15 @@ fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
       holders += [h];
     }
   }
+  // `@FR-H-Drop`'s read clause: inside a `read` block the record dies at that block's end,
+  // after the call that reads it — not at the end of a format string's block or of another
+  // value block between.
+  home = if len(s.read_blocks) > 0 { s.read_blocks[-1]! } else { s.scope };
   for x in holders {
     unput(s.var_scope, x);
     set_remove(s.var_order, x);
     s.ncc_lifts += [x];
-    put(s.ncc_home, x, s.scope);
+    put(s.ncc_home, x, home);
   }
 }
 

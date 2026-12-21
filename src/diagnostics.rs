@@ -410,6 +410,10 @@ pub struct Diagnostics {
     /// diagnostic they were never about (loft#2364 — a library's `avoidable-copy` fix lines
     /// under a consumer's `omitted-field-zero`).
     last_dropped: bool,
+    /// `@FR-F-Order` (@PLN251 O4) — beside each entry, the walk it came from and the item
+    /// that walk was reading (`order_by_walk`); and the key the next entry takes.
+    walk_keys: Vec<(u32, u32)>,
+    walk_key: (u32, u32),
 }
 
 impl Default for Diagnostics {
@@ -468,6 +472,8 @@ impl Diagnostics {
             level: Level::Debug,
             lint_scope: None,
             last_dropped: false,
+            walk_keys: Vec::new(),
+            walk_key: (0, 0),
         }
     }
 
@@ -545,6 +551,7 @@ impl Diagnostics {
 
     pub fn add(&mut self, level: Level, message: &str) {
         self.last_dropped = false;
+        self.walk_keys.push(self.walk_key);
         self.entries.push(DiagEntry {
             level,
             message: message.to_string(),
@@ -583,6 +590,7 @@ impl Diagnostics {
         if self.last_dropped {
             return;
         }
+        self.walk_keys.push(self.walk_key);
         self.entries.push(DiagEntry {
             level,
             message: message.to_string(),
@@ -609,6 +617,7 @@ impl Diagnostics {
         if entry.level > self.level {
             self.level = entry.level;
         }
+        self.walk_keys.push(self.walk_key);
         self.entries.push(entry);
     }
 
@@ -679,8 +688,32 @@ impl Diagnostics {
     /// Drop every entry added since `mark`, and the level they raised.
     pub fn rewind(&mut self, mark: (usize, Level)) {
         self.entries.truncate(mark.0);
+        self.walk_keys.truncate(mark.0);
         self.level = mark.1;
         self.last_dropped = false;
+    }
+
+    /// `@FR-F-Order` — drop each entry added since `mark` that repeats one before it: the same
+    /// level, message and place.  The body sweep reads again the text the header sweep read
+    /// (a function's header, an item whose reading it does not step over), and what both
+    /// walks find there is one finding.  The level stays: the first report raised it.
+    pub fn drop_repeats_since(&mut self, mark: (usize, Level)) {
+        let at = mark.0.min(self.entries.len());
+        let later = self.entries.split_off(at);
+        let later_keys = self.walk_keys.split_off(at);
+        for (e, key) in later.into_iter().zip(later_keys) {
+            let repeat = self.entries.iter().any(|b| {
+                b.level == e.level
+                    && b.line == e.line
+                    && b.col == e.col
+                    && b.file == e.file
+                    && b.message == e.message
+            });
+            if !repeat {
+                self.walk_keys.push(key);
+                self.entries.push(e);
+            }
+        }
     }
 
     pub fn last_index(&self) -> Option<usize> {
@@ -706,11 +739,35 @@ impl Diagnostics {
 
     pub fn fill(&mut self, other: &Diagnostics) {
         self.last_dropped = false;
-        for e in &other.entries {
+        for (e, key) in other.entries.iter().zip(&other.walk_keys) {
+            self.walk_keys.push(*key);
             self.entries.push(e.clone());
         }
         if other.level > self.level {
             self.level = other.level;
+        }
+    }
+
+    /// `@FR-F-Order` (@PLN251 O4) — the walk and the item the entries added from now on come
+    /// from: a walk's number, then the item's place in the order the header sweep read them.
+    pub fn set_walk_key(&mut self, key: (u32, u32)) {
+        self.walk_key = key;
+    }
+
+    /// Put the entries in walk-key order: each walk's after the walk before it, an item's in
+    /// the order the items stand in the source, and one item's in the order they were found —
+    /// what the walk would have said reading the items in source order.  A stable sort, so a
+    /// walk in source order is left as it is.
+    pub fn order_by_walk(&mut self) {
+        let mut both: Vec<((u32, u32), DiagEntry)> = self
+            .walk_keys
+            .drain(..)
+            .zip(self.entries.drain(..))
+            .collect();
+        both.sort_by_key(|(key, _)| *key);
+        for (key, e) in both {
+            self.walk_keys.push(key);
+            self.entries.push(e);
         }
     }
 

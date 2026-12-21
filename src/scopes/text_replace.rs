@@ -191,7 +191,10 @@ struct Call<'a> {
 /// A greatest fixpoint: every candidate starts true and is struck when one call refutes it, so
 /// a recursive function holds when its own calls keep the property.  Only the functions this
 /// pass checked are candidates — a standard-library function is decided before the program
-/// that calls it is read, so its release stays declined.
+/// that calls it is read, so its release stays declined.  In a per-file build a function
+/// another file can call is no candidate either: its callers there are compiled apart from it,
+/// so its file decides it alone, and the whole program decides it as that file does
+/// (@PLN249, `Data::callable_elsewhere`).
 fn safe_params(data: &Data, fresh: &[u32], replace: u32) -> HashSet<(u32, u16)> {
     let in_fresh: HashSet<u32> = fresh.iter().copied().collect();
     let mut escaped: HashSet<u32> = HashSet::new();
@@ -214,7 +217,10 @@ fn safe_params(data: &Data, fresh: &[u32], replace: u32) -> HashSet<(u32, u16)> 
     let mut safe: HashSet<(u32, u16)> = HashSet::new();
     for &f in fresh {
         let def = &data.definitions[f as usize];
-        if escaped.contains(&f) || !calls.contains_key(&f) || !value_only_text_params(def, replace)
+        if escaped.contains(&f)
+            || !calls.contains_key(&f)
+            || (data.per_file && data.callable_elsewhere(f))
+            || !value_only_text_params(def, replace)
         {
             continue;
         }

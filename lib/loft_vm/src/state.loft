@@ -63,6 +63,9 @@ pub struct State {
   // depth that releases it; the allocation count at each such call's entry, as pairs of depth
   // and count; and the answer of the last one when it was borrowed (store, record, position).
   pub fn_bufs: vector<FnBuf>,
+  // The WORK buffers those calls hold (`State::fnref_work`): never the answer, so each is freed
+  // when the frame at its depth returns, with nothing compared (`@FR-R-WorkBuffer`).
+  pub fn_work: vector<FnBuf>,
   pub fn_calls: vector<integer>,
   pub fn_borrowed: vector<integer>,
   // The generators' frames (`State::coroutines`; slot 0 unused: a handle's record is never
@@ -152,8 +155,6 @@ pub struct State {
   pub lazy_why: vector<text>,
   // `@C177`, `@FR-F-Mode` — registered `operator to_text` display overrides (`ov_tps`, `ov_fns`, `ov_plans`)
   // and pending markers when `format_database` / `format_stack_database` yields to `fill_run`.
-  // A plan holds one 3-bit code per parameter: 1 the record, 2 a plain enum's byte, 3 the empty
-  // spec, 5 the width 0 (`@FR-F-Spec` — a nested value has no hole of its own), 4 a work text.
   pub ov_tps: vector<integer>,
   pub ov_fns: vector<integer>,
   pub ov_plans: vector<integer>,
@@ -161,6 +162,12 @@ pub struct State {
   pub ov_hits: vector<integer>,
   pub ov_target_kind: integer,
   pub ov_target_off: integer,
+  // `@FR-H-Drop` at a stopped frame (`gen_facts::stopped_cascade`): per generator local whose
+  // body runs a drop routine on it, the triple (index in `gens`, index in its `owned_locals`,
+  // routine), registered by `fill_run::install_gen_drops`; and the releases `co_free` hands
+  // back to `fill_run` to run that routine first, as (routine or -1, store, record, position).
+  pub gen_drops: vector<integer>,
+  pub stop_drops: vector<integer>,
 }
 
 // What `OpNewRecord` / `OpFinishRecord` file a record into, derived once per parent type and
@@ -220,6 +227,9 @@ pub PAR_RETURNED = 1000000;
 pub PAR_BLOCK = 1000001;
 pub PAR_ARM_DONE = 1000002;
 pub DISPLAY_OVERRIDE = 1000003;
+// `State.native` when a stopped generator's frame left releases whose drop routine runs first
+// (`stop_drops`).
+pub STOPPED_DROPS = 1000004;
 
 // A generator's frame while it lives (`CoroutineFrame`): its stack bytes while it is not
 // running, where it resumes, where its caller's stack and code continue, the copies of its
@@ -335,7 +345,7 @@ pub fn frame_at(self: State, k: integer) -> CallFrame {
 // destination-form call, `par` worker or `par` arm that could be the one returning?  The
 // dispatch loop runs a plain return in its own arm.
 pub fn plain_return(self: State) -> boolean {
-  len(self.fn_bufs) == 0 && len(self.fn_calls) == 0 && len(self.dest_calls) == 0 && len(self.fnref_dest) == 0 && len(self.par_depths) == 0 && self.arm_depth < 0 && crt::live_walks() == 0
+  len(self.fn_bufs) == 0 && len(self.fn_work) == 0 && len(self.fn_calls) == 0 && len(self.dest_calls) == 0 && len(self.fnref_dest) == 0 && len(self.par_depths) == 0 && self.arm_depth < 0 && crt::live_walks() == 0
 }
 
 // Which returns are plain, for the dispatch loop's arm: 0 none, 1 every one, `2 + d` every one
@@ -343,7 +353,7 @@ pub fn plain_return(self: State) -> boolean {
 // return `fn_return` hands back to the scheduler.  A call deeper inside a worker (its `sqrt`)
 // returns plainly.  A worker and an arm both in flight answer 0.
 pub fn plain_returns(self: State) -> integer {
-  if len(self.fn_bufs) > 0 || len(self.fn_calls) > 0 || len(self.dest_calls) > 0 || len(self.fnref_dest) > 0 || crt::live_walks() > 0 {
+  if len(self.fn_bufs) > 0 || len(self.fn_work) > 0 || len(self.fn_calls) > 0 || len(self.dest_calls) > 0 || len(self.fnref_dest) > 0 || crt::live_walks() > 0 {
     return 0;
   }
   np = len(self.par_depths);
@@ -361,7 +371,7 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_bufs: [], fn_calls: [], fn_borrowed: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0 };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_bufs: [], fn_work: [], fn_calls: [], fn_borrowed: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [] };
   ptab = natives::par_natives(img);
   for i in 0..len(img.natives) {
     name = img.natives[i] ?? "";
@@ -857,6 +867,9 @@ pub fn fn_return(self: State, ret: integer, value: integer, discard: integer) {
   self.stack_pos = fn_stack + step;
   if len(self.fn_bufs) > 0 || len(self.fn_calls) > 0 {
     self.release_fnref_bufs(fn_stack, value);
+  }
+  if len(self.fn_work) > 0 {
+    self.release_fnref_work();
   }
   if len(self.dest_calls) > 0 {
     // A destination-form call returning: the text the body answered, on top of the stack,
@@ -2262,8 +2275,9 @@ fn slot_dbref(self: State, at: integer) -> DbRef {
 
 // A call's hidden return buffers (`RunFnRef.hidden`) pushed and held until the frame at
 // `depth` returns: a record's buffer a store with no root, a vector's a store of its type
-// with its defaults — both fresh.
-fn push_hidden(self: State, hidden: vector<integer>, depth: integer) {
+// with its defaults — both fresh.  A work buffer (bit k of `work`) is held apart: it is freed
+// at that return whatever the callee answered.
+fn push_hidden(self: State, hidden: vector<integer>, work: integer, depth: integer) {
   for hb in hidden {
     io: vector<integer> = [NULL_STORE, 0, 0];
     if hb < 0 {
@@ -2275,7 +2289,11 @@ fn push_hidden(self: State, hidden: vector<integer>, depth: integer) {
     }
     buf = DbRef { store_nr: io[0] ?? NULL_STORE, rec: io[1] ?? 0, pos: io[2] ?? 0 };
     self.put_stack_dbref(buf);
-    self.fn_bufs += [FnBuf { depth: depth, at: buf }];
+    if hb#index < 63 && (work >> hb#index) & 1 == 1 {
+      self.fn_work += [FnBuf { depth: depth, at: buf }];
+    } else {
+      self.fn_bufs += [FnBuf { depth: depth, at: buf }];
+    }
   }
 }
 
@@ -2355,7 +2373,7 @@ pub fn fn_call_ref(self: State, fn_var: integer, arg_size: integer) {
       asz -= f.drop;
       top = self.stack_pos;
     }
-    self.push_hidden(f.hidden, depth);
+    self.push_hidden(f.hidden, f.work, depth);
   }
   closure = self.slot_dbref(top - (fv - 8));
   if closure.rec != 0 && takes_closure {
@@ -2431,6 +2449,25 @@ fn release_fnref_bufs(self: State, fn_stack: integer, value: integer) {
   if depth > 1 {
     for h in handed {
       self.fn_bufs += [FnBuf { depth: h.depth, at: DbRef { store_nr: h.at.store_nr, rec: h.at.rec, pos: h.at.pos } }];
+    }
+  }
+}
+
+// `State::release_fnref_work`, at the return of the frame on top: the work buffers calls
+// through a reference allocated for it, freed outright — the callee neither frees nor answers
+// one (`@FR-R-WorkBuffer`).  A deeper frame's, left by one that unwound some other way, are
+// dropped.
+fn release_fnref_work(self: State) {
+  depth = self.depth;
+  #decreases len(self.fn_work)
+  while len(self.fn_work) > 0 && (self.fn_work[len(self.fn_work) - 1]?.depth ?? -1) >= depth {
+    k = len(self.fn_work) - 1;
+    b = self.fn_work[k]!;
+    held = b.depth;
+    at = DbRef { store_nr: b.at.store_nr, rec: b.at.rec, pos: b.at.pos };
+    self.fn_work.remove(k);
+    if held == depth {
+      crt::free_ref(at.store_nr, at.rec, at.pos);
     }
   }
 }
@@ -2847,6 +2884,7 @@ fn co_free(self: State, r: integer, p: integer) {
     return;
   }
   owned: vector<DbRef> = [];
+  drops: vector<integer> = [];
   st = self.cos[r]!.status;
   g = self.cos[r]!.gen;
   if self.cos[r]!.stash_state == 1 && (self.cos[r]!.stash_packed % 256) == 12 && len(self.cos[r]!.stash) >= 12 {
@@ -2856,6 +2894,7 @@ fn co_free(self: State, r: integer, p: integer) {
     so = self.slot_dbref(sscr);
     if so.rec != 0 {
       owned += [so];
+      drops += [-1];
     }
     self.cos[r].stash_state = 0;
     self.cos[r].stash = [];
@@ -2882,17 +2921,47 @@ fn co_free(self: State, r: integer, p: integer) {
         }
         if o.rec != 0 {
           owned += [o];
+          drops += [self.gen_drop(g, slot#index)];
         }
       }
     }
   }
   self.co_release(r);
+  // After the slot is released, so a nested generator handle among these frees its own frame
+  // without re-entering this one.  A store whose body runs a drop routine on it (a closure
+  // record's cascade, a value's hook — `gen_facts::stopped_cascade`) is handed back to
+  // `fill_run`, which runs that routine and then frees it, the ones after it waiting their turn.
   for o in owned {
-    if o.store_nr == NULL_STORE {
-      self.co_free(o.rec, o.pos);
-    } else if crt::store_live(o.store_nr) {
-      crt::free_ref(o.store_nr, o.rec, o.pos);
+    dr = drops[o#index] ?? -1;
+    if dr >= 0 || len(self.stop_drops) > 0 {
+      self.stop_drops += [dr, o.store_nr, o.rec, o.pos];
+      self.native = STOPPED_DROPS;
+    } else {
+      self.stopped_free(o);
     }
+  }
+}
+
+// The drop routine `fill_run::install_gen_drops` registered for the `k`-th owned local of
+// generator `g`; -1 for none.
+fn gen_drop(self: State, g: integer, k: integer) -> integer {
+  n = len(self.gen_drops) / 3;
+  for i in 0..n {
+    if (self.gen_drops[3 * i] ?? -1) == g && (self.gen_drops[3 * i + 1] ?? -1) == k {
+      return self.gen_drops[3 * i + 2] ?? -1;
+    }
+  }
+  -1
+}
+
+// A stopped frame's store released: a nested generator's frame, or a store still allocated —
+// one the generator's own scope exit already freed leaves a stale reference, skipped rather than
+// freed twice.
+pub fn stopped_free(self: State, o: DbRef) {
+  if o.store_nr == NULL_STORE {
+    self.co_free(o.rec, o.pos);
+  } else if crt::store_live(o.store_nr) {
+    crt::free_ref(o.store_nr, o.rec, o.pos);
   }
 }
 

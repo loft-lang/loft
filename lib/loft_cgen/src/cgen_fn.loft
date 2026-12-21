@@ -83,6 +83,9 @@ use opt_append_twin;
 use cgen_rotate;
 use opt_hand_over;
 use opt_apart;
+use cgen_parse;
+use opt_apart_records;
+use opt_apart_vector;
 
 // Is `code` one identifier: letters, digits and underscores only?
 fn identifier(code: text) -> boolean {
@@ -189,6 +192,123 @@ fn unused_texts(d: ir::Definition) -> vector<boolean> {
   });
   [for v in d.variables.variables {
     !v.argument && v.scope == 65535 && !named[v#index]! && cgen_types::base(v.type_def[0] ?? ir::TyVoid) is TyText
+  }]
+}
+
+// Each variable's rank among the variables of definition `d` C writes, -1 for a work text it
+// never writes (`fnref_only_texts`): the one numbering every C name of a variable takes
+// (`Cx::c_rank`, `var_name`).
+pub fn c_ranks(x: Cx, d: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  next = 0;
+  for s in fnref_only_texts(x.b, x.b.data.definitions[d]!) {
+    if s {
+      out += [-1];
+    } else {
+      out += [next];
+      next += 1;
+    }
+  }
+  out
+}
+
+// The texts either set leaves undeclared.
+fn either_texts(a: vector<boolean>, c: vector<boolean>) -> vector<boolean> {
+  [for f in a { f || (c[f#index] ?? false) }]
+}
+
+// How many of a call's arguments a call through a function value of parameter types `ps` hands
+// its target: the visible parameters, then a `&boolean` flag for each one the type writes
+// `#break` (`@FR-I-Break`).  The arguments after them, the hidden `&text` work buffers the IR
+// mints for the widest function of the signature, are not written (`call_ref`).
+fn call_ref_kept(ps: vector<ir::TypeT>) -> integer {
+  n = len(ps);
+  for p in ps {
+    if (match cgen_types::base(opt_names::peel_link(p)) { TyIterator { step: _, inner: _, keeps } => (keeps & 4) != 0, _ => false }) {
+      n += 1;
+    }
+  }
+  n
+}
+
+// Count, per variable, every mention in `v` (`all`) and the inert ones: a clear to `""` and an
+// `OpFreeText` (`inert`).
+fn count_mentions(b: ir::Bundle, v: ir::Node, all: vector<integer>, inert: vector<integer>) {
+  opt_non_sentinel::walk(v, fn(n: ir::Node) {
+    match n {
+      NdVar { n: y } => { all[y] += 1; },
+      NdSet { var: y, inner } => {
+        all[y] += 1;
+        if (match loop_shape::unspan(inner) { NdText { s } => s == "", _ => false }) {
+          inert[y] += 1;
+        }
+      },
+      _ => {},
+    }
+    freed = cgen_cold::text_free(b, n);
+    if freed >= 0 {
+      inert[freed] += 1;
+    }
+  });
+}
+
+// `@FR-R-WorkBuffer`'s function-value clause, on `--native`: the work texts of `d` that exist
+// only for the hidden tail of its calls through a function value: every mention is in an argument after `call_ref_kept`, a clear to `""`, or an
+// `OpFreeText`.  The C call hands only the kept arguments, so such a text is never read and is
+// not declared, held, cleared or parked, as `unused_texts` leaves its texts.  Its count follows
+// the widest function of the signature in the whole program, so leaving it out also keeps a
+// file's C the same built alone or with the whole program (@PLN249 Q14).  A tail that holds a
+// call through a function value of its own declines the function.
+// `LOFT_NO_FNREF_TEXT_DROP=1` writes them.
+fn fnref_only_texts(b: ir::Bundle, d: ir::Definition) -> vector<boolean> {
+  count = len(d.variables.variables);
+  none = [for _ in 0..count { false }];
+  if (env_variable("LOFT_NO_FNREF_TEXT_DROP") ?? "0") != "0" {
+    return none;
+  }
+  all = [for _ in 0..count { 0 }];
+  inert = [for _ in 0..count { 0 }];
+  count_mentions(b, d.code[0]!, all, inert);
+  tails: vector<ir::Node> = [];
+  opt_non_sentinel::walk(d.code[0]!, fn(n: ir::Node) {
+    match n {
+      NdCallRef { var: fv, args } => {
+        match cgen_types::base(d.variables.variables[fv]!.type_def[0] ?? ir::TyVoid) {
+          TyFunction { args: ps, result: _, dep: _, consts: _ } => {
+            kept = call_ref_kept(ps);
+            for a in args {
+              if a#index >= kept {
+                tails += [a];
+              }
+            }
+          },
+          _ => {},
+        }
+      },
+      _ => {},
+    }
+  });
+  in_tail = [for _ in 0..count { 0 }];
+  inert_in_tail = [for _ in 0..count { 0 }];
+  nested = [false];
+  for t in tails {
+    count_mentions(b, t, in_tail, inert_in_tail);
+    opt_non_sentinel::walk(t, fn(n: ir::Node) {
+      match n {
+        NdCallRef { var: _, args: _ } => { nested[0] = true; },
+        _ => {},
+      }
+    });
+  }
+  if nested[0]! {
+    return none;
+  }
+  [for v in d.variables.variables {
+    i = v#index;
+    tail = in_tail[i]!;
+    tail > 0 && !v.argument && starts_with(v.name, "__work")
+      && cgen_types::base(v.type_def[0] ?? ir::TyVoid) is TyText
+      && all[i]! == tail + inert[i]! - inert_in_tail[i]!
   }]
 }
 
@@ -989,6 +1109,10 @@ fn divides(b: ir::Bundle, f: integer) -> boolean {
 // calls directly.
 fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
   if (env_variable("LOFT_NO_NN_TWINS") ?? "0") != "0" {
+    return 0;
+  }
+  // A generator is written as its plain body alone: its frame has no twin to seed.
+  if cgen_types::base(x.b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyIterator {
     return 0;
   }
   cand = opt_non_sentinel::candidate_params(x.b, d);
@@ -2021,7 +2145,7 @@ fn work_twin(x: Cx, d: integer) -> text {
   enter = "";
   leave = "";
   if dv_root >= 0 {
-    frame = var_name(def.variables.variables[dv_root]!.name, dv_root);
+    frame = var_name(def.variables.variables[dv_root]!.name, dv_root, c_ranks(x, d)[dv_root]!);
     enter = "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n";
     leave = "    cx->dv_frame = dvo;\n";
   }
@@ -2734,6 +2858,32 @@ fn is_free(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
+// Does `v` yield no value: an operator declared with none (`OpClearVector`, the release a
+// vector local's scope end ends with), or a guarded run of such statements and binds
+// (`if OpRefIsNull(b) { b = null } else null`, a return buffer's reset)?  A value block's
+// value is never one, so the releases after it may be any of these.  A user call is answered
+// by its declared result too; anything else is taken as a value.
+fn yields_nothing(b: ir::Bundle, v: ir::Node) -> boolean {
+  match loop_shape::unspan(v) {
+    NdCall { def_nr, args: _ } => def_nr >= 0 && def_nr < len(b.data.definitions) && (b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyVoid,
+    NdIf { cond: _, t, f } => loop_shape::unspan(f) is NdNull && (yields_nothing(b, t) || loop_shape::unspan(t) is NdSet),
+    NdInsert { items } => {
+      for i in items {
+        plain = match loop_shape::unspan(i) {
+          NdSet { var: _, inner: _ } => true,
+          NdLine { n: _ } => true,
+          _ => yields_nothing(b, i),
+        };
+        if !plain {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false,
+  }
+}
+
 // `target = null` for a value of `shape` (`null_into`).
 fn null_into(w: W, target: text, shape: text, ind: integer) {
   if is_tuple(shape) {
@@ -2946,7 +3096,8 @@ fn assign_value(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: intege
 }
 
 // A value block (`assign_seq`): the value is the last operator that is neither a line marker,
-// an assignment nor a free; what follows it runs once it is taken.
+// an assignment, a free nor a statement that yields nothing; what follows it runs once it is
+// taken.
 fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind: integer) {
   if tail_capture(x.b, w, ops) >= 0 {
     ops_stmt(x, w, ops, ind);
@@ -2957,7 +3108,7 @@ fn assign_seq(x: Cx, w: W, ops: vector<ir::Node>, target: text, shape: text, ind
     value = match loop_shape::unspan(o) {
       NdLine { n: _ } => false,
       NdSet { var: _, inner: _ } => false,
-      _ => !is_free(x.b, o),
+      _ => !is_free(x.b, o) && !yields_nothing(x.b, o),
     };
     if value {
       at = o#index;
@@ -4220,6 +4371,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
   // `@FR-R-Apart` instance 2: an `__apv` twin's record parameters arrive as values.
   apv_roles = if twin.apv { cgen_apart::twin_value_roles(x, index) } else { opt_apart_value::no_roles() };
   ordinal = 0;
+  ranks = c_ranks(x, index);
   for v in d.variables.variables {
     shape = shapes[v#index]!;
     if held(shape) == "" || shape == "void" {
@@ -4238,7 +4390,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     if shape == "ref" && !plain_rules() {
       return Written { text: "", refused: "a variable of shape ref" };
     }
-    own = var_name(v.name, v#index);
+    own = var_name(v.name, v#index, ranks[v#index]!);
     raw += [own];
     // @PLN219 — a `&S` whose `S` is held out of line points at a slot cell, which may name a
     // field: read through the test.
@@ -4344,7 +4496,8 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     filed_path: "",
     filed_next_path: "",
     cold: [],
-    undeclared: unused_texts(d),
+    undeclared: either_texts(unused_texts(d), fnref_only_texts(x.b, d)),
+    ranks: ranks,
     frees_old_tuple: false,
     rec_ptrs: [],
     headers: [],
@@ -4631,9 +4784,9 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
       } else if w.links[v#index]! {
         out += "    {held(shape)} *{w.raw[v#index]!} = 0;\n";
       } else if shape == "text" && w.borrowed[v#index]! {
-        out += "    loft_str {var_name(v.name, v#index)} = {{ 0, 0 }};\n";
+        out += "    loft_str {var_name(v.name, v#index, w.ranks[v#index]!)} = {{ 0, 0 }};\n";
       } else {
-        out += "    {held(shape)} {var_name(v.name, v#index)} = {initial(shape)};\n";
+        out += "    {held(shape)} {var_name(v.name, v#index, w.ranks[v#index]!)} = {initial(shape)};\n";
       }
     }
   }

@@ -1,7 +1,6 @@
 uncarried	0
 port	lib/loft_ir/src/ir.loft
 registered	@C145	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
-registered	@C182	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@C66	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@C80	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	@FR-C-Adopt	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.

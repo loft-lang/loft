@@ -857,7 +857,7 @@ impl Parser {
         {
             return false;
         }
-        if callee >= self.context {
+        if self.row_of(callee) != super::rows::Row::Final {
             return true;
         }
         let mut cache = crate::fxhash::FxHashMap::default();
@@ -1512,6 +1512,8 @@ impl Parser {
                 Type::RefVar(inner) if matches!(inner.base(), Type::Text(_))
             )
             && {
+                self.data
+                    .trace_row_read(d_nr, "returned_ref_param", "call_nr");
                 let def = self.data.def(d_nr);
                 let p = if def.returned_ref_param == u16::MAX {
                     def.attributes

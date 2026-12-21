@@ -42,6 +42,7 @@ use opt_length;
 use el_ex_proof;
 use el_walk_replace;
 use el_ex_call;
+use el_ex_instance;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
 // builds — one with a method `lit` — or -1, the template then text.
 pub fn interpolation_target(e: el::El, t: ir::TypeT) -> integer {
@@ -199,8 +200,6 @@ pub fn template_object(e: el::El, vars: el_vars::Vars, parts: vector<integer>, t
   }
   last = parts[-1];
   first_text = if len(parts) == 1 { text_part(e, last) } else { text_part(e, (parts[0]) - 1) };
-  // (`format_lit`'s `lit_shape_refused`: a `lit` of another shape is reported once per template.)
-  lit_told = lit_shape(e, target, first_text, false);
   if !template_lit(e, vars, target, var, first_text, list) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -219,7 +218,6 @@ pub fn template_object(e: el::El, vars: el_vars::Vars, parts: vector<integer>, t
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
           after = if h#index + 1 < len(parts) - 1 { (parts[h#index + 1] ?? 1) - 1 } else { last };
-          lit_told = lit_shape(e, target, text_part(e, after), lit_told);
           if !template_lit(e, vars, target, var, text_part(e, after), list) {
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
@@ -233,32 +231,15 @@ pub fn template_object(e: el::El, vars: el_vars::Vars, parts: vector<integer>, t
   ex(el_ir::v_block(list, tp, "Formatted object"), tp)
 }
 
-// `format_lit`'s shape check (`@FR-F-Target`): `lit` is what makes the type a target, so a `lit`
-// of another arity is reported at the template's first non-empty literal run — once (`told`
-// carries whether it was), on the second pass — rather than its runs dropped in silence.
-fn lit_shape(e: el::El, target: integer, s: text, told: boolean) -> boolean {
-  if told || s == "" || e.first_pass {
-    return told;
-  }
-  d = type_method(e, target, "#lit");
-  if d < 0 || len(el::def(e, d).attributes) == 2 {
-    return false;
-  }
-  nm = el::def(e, target).name;
-  el::diag_error(e, -1, "{nm}'s `operator lit` takes {len(el::def(e, d).attributes)} parameters — a format target's is `operator lit(self: {nm}, s: text)`, and every literal run reaches it");
-  true
-}
-
 // `format_lit`: `lit(var, s)` for a non-empty run.
 fn template_lit(e: el::El, vars: el_vars::Vars, target: integer, var: integer, s: text, list: vector<ir::Node>) -> boolean {
   if s == "" {
     return true;
   }
   d = type_method(e, target, "#lit");
-  // (No `lit`, or one of another shape — reported by `lit_shape` — takes no call: the run is
-  // skipped.)
   if d < 0 || len(el::def(e, d).attributes) != 2 {
-    return true;
+    el::refuse(e, "a format target's `lit` of another shape");
+    return false;
   }
   c = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: var }, ir::NdText { s: s }], [el_vars::tp(vars, var), ir::TyText { dep: [] }]);
   if c == null {
@@ -614,20 +595,6 @@ pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> 
       if i < to {
         match e.p.src[i]! { Ident { name: rn2 } => { f.radix = radix_for(rn2) ?? f.radix; i += 1; }, _ => {} }
       }
-    } else if wp.ok && wx != null && wp.at < wend && is_width_comparison(lex::spell(e.p.src[wp.at]!)) {
-      // `@FR-F-Spec` — the width is a NUMBER.  Rust reads the slot as a full expression, so a
-      // digit before `<`, `>` or `^` (`{n:0>5}`) is a comparison, and a boolean width is refused.
-      wp.at += 1;
-      wy = width_sum(e, vars, wp);
-      if wp.ok && wp.at == wend && wy != null {
-        if !e.first_pass {
-          el::diag_error(e, wend - 1, "a format width must be a number, and this one is a comparison — a digit before `<`, `>` or `^` reads as an operator (`0>5` is `0 > 5`); write `05` to zero-pad, or `*>5` to pad with a non-digit character");
-        }
-        f.width = ir::NdInt { n: 0 };
-        i = to;
-      } else {
-        i = restart;
-      }
     } else {
       i = restart;
     }
@@ -637,11 +604,6 @@ pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> 
     return null;
   }
   f
-}
-
-// A comparison operator, which turns a width expression into a boolean.
-fn is_width_comparison(op: text) -> boolean {
-  op == "<" || op == ">" || op == "<=" || op == ">=" || op == "==" || op == "!="
 }
 
 // A width expression's cursor over the hole's tokens.
@@ -1218,7 +1180,7 @@ fn user_text(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, start: text
     if nvis == 3 {
       ity += [ir::TyInteger { spec: el_ex_base::wide_spec() }];
     }
-    tts = el_ex_call::instance_for(e, tts, ity);
+    tts = el_ex_instance::instance_for(e, tts, ity);
     if tts < 0 {
       return true;
     }
@@ -1408,7 +1370,7 @@ fn owned_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> Fmt
     nm = leading_name(rest);
     if nm != "" && names_integer_variable(e, vars, nm) {
       f.width = el_ex_name::name_expression(e, vars, nm, "", false).code;
-      rest = rest[len(nm)..];
+      rest = rest[size(nm)..];
     }
   }
   f.spec = rest;
@@ -1454,7 +1416,7 @@ pub fn instance_spec(e: el::El, pf0: Fmt, bound: ir::TypeT) -> Fmt {
       if wd > 0 {
         pf.width = ir::NdInt { n: wd };
       } else if el_ir::unspan(pf.width) is NdVar && leading_name(rest) != "" {
-        rest = rest[len(leading_name(rest))..];
+        rest = rest[size(leading_name(rest))..];
       } else {
         pf.width = ir::NdInt { n: 0 };
       }

@@ -42,7 +42,12 @@ use diagnostics;
 use el_ex_operator;
 use el_ex_if;
 use el_ex_generic;
+use el_ex_bind;
+use el_ex_closure;
+use el_ex_copy;
+use el_ex_deliver;
 use el_ex_tuple;
+use el_ex_vector;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -600,6 +605,15 @@ pub fn literal_context(e: el::El, tp: ir::TypeT) -> ir::TypeT {
 
 // What a struct literal builds: a struct, or an enum's struct variant (a record whose `enum`
 // field, left out of every literal, is written its ordinal as an omitted field's default).
+// A reference to a struct enum's variant record (`Sh::Bar { w: 6 }` is typed `Bar`): a record
+// as a struct's is, which `struct_ref` (a `DT_STRUCT` only) does not answer.
+pub fn variant_record(e: el::El, t: ir::TypeT) -> boolean {
+  match t {
+    TyReference { n } => n > 0 && el::def(e, n).def_type == el::DT_ENUM_VALUE && literal_def(e, n),
+    _ => false
+  }
+}
+
 pub fn literal_def(e: el::El, d: integer) -> boolean {
   d >= 0 && (el::def(e, d).def_type == el::DT_STRUCT || (el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0 && (el::def(e, d).parent < 0 || el::def(e, el::def(e, d).parent).def_type != el::DT_TYPE_TEMPLATE)))
 }
@@ -795,7 +809,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     if member != "" && el::use_exists(e, name) {
       _ = el_diag::check_qualified_visibility(e, el::get_source(e, name), name, member, if lit_at >= 0 { lit_at } else { e.at });
     }
-    ud0 = el::qualified_def(e, name, member);
+    ud0 = el::literal_named_def(e, name, member);
     if ud0 < 0 && member == "" && vars.enum_hint >= 0 {
       ud0 = el::variant_of(e, vars.enum_hint, name);
     }
@@ -807,7 +821,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   }
   vis_at = if lit_at >= 0 { lit_at } else { e.at };
   qual_refused = member != "" && el::use_exists(e, name) && el_diag::check_qualified_visibility(e, el::get_source(e, name), name, member, vis_at);
-  d = el::qualified_def(e, name, member);
+  d = el::literal_named_def(e, name, member);
   if d < 0 && member == "" && vars.enum_hint >= 0 {
     d = el::variant_of(e, vars.enum_hint, name);
   }
@@ -1992,7 +2006,8 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text) -> integer {
   }
   el_vars::in_use(vars, v, true);
   if name == vars.assign_discounted {
-    vars.assign_counted = v;
+    vars.assign_counted = true;
+    vars.assign_counted_var = v;
   }
   if !e.first_pass {
     el_vars::set_defined(vars, v);

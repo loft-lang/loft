@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+pub struct Enemy { pub hp: integer }
+pub struct State { pub enemies: vector<Enemy> }
+pub fn ro_first(s: const State) -> const &Enemy { s.enemies[0] }
+pub fn replace(e: &Enemy) { e = Enemy { hp: 99 }; }

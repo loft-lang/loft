@@ -1,0 +1,41 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q28 — what a field reads before its own default has run (quiet-answers.md).
+// "The record as it stands" (`@FR-F-Default-Field`) is storage nothing has written: a number reads
+// 0 — in an `integer?` too, where it is a PRESENT 0 and not null — a boolean false, a vector
+// empty, a struct its fields as 0; a text and an enum read null inside a non-null type.
+enum Kind { Hot, Cold, Mild }
+struct Pt { x: integer, y: integer }
+struct I { a: integer = $.b, b: integer = 2 }
+struct O { a: integer? = $.b, b: integer? = 2 }
+struct F { a: float = $.b, b: float = 2.5 }
+struct B { a: boolean = $.b, b: boolean = true }
+struct T { a: text = $.b, b: text = "late" }
+struct C { a: character = $.b, b: character = 'z' }
+struct E { a: Kind = $.b, b: Kind = Mild }
+struct U { a: integer = $.b, b: u8 = 7 }
+struct V { a: integer = len($.b), b: vector<integer> = [1, 2, 3] }
+struct S { a: integer = $.b.x, b: Pt = Pt { x: 4, y: 5 } }
+fn main() {
+  i = I {}; println("integer   a:{i.a} b:{i.b}");
+  o = O {}; println("integer?  a:{o.a} b:{o.b} a==null:{o.a == null}");
+  f = F {}; println("float     a:{f.a} b:{f.b}");
+  b = B {}; println("boolean   a:{b.a} b:{b.b}");
+  t = T {}; println("text      a:[{t.a}] b:[{t.b}]");
+  c = C {}; println("character a:[{c.a}] b:[{c.b}]");
+  e = E {}; println("enum      a:{e.a} b:{e.b}");
+  u = U {}; println("u8        a:{u.a} b:{u.b}");
+  v = V {}; println("vector    a:{v.a} b:{v.b}");
+  s = S {}; println("struct    a:{s.a} b.x:{s.b.x}");
+}
+// EXPECT: integer   a:0 b:2
+// EXPECT: integer?  a:0 b:2 a==null:false
+// EXPECT: float     a:0 b:2.5
+// EXPECT: boolean   a:false b:true
+// EXPECT: text      a:[null] b:[late]
+// EXPECT: character a:[] b:[z]
+// EXPECT: enum      a:null b:Mild
+// EXPECT: u8        a:0 b:7
+// EXPECT: vector    a:0 b:[1,2,3]
+// EXPECT: struct    a:0 b.x:4

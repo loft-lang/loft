@@ -779,26 +779,20 @@ impl Parser {
     /// Parse the code on the last inserted definition.
     /// This way we can use recursion with the definition itself.
     pub(crate) fn parse_code(&mut self) -> Type {
+        let reading = self.row_open();
         let mut v = Value::Null;
         let result = if self.context == u32::MAX {
             Type::Void
         } else {
             self.data.def(self.context).returned().clone()
         };
-        // `(N-Index)` — the length locals, from the body pass 1 left.
-        if !self.first_pass && self.context != u32::MAX {
-            let found = crate::parser::length_locals::length_locals(
-                &self.data.def(self.context).code,
-                &self.data,
-                &self.vars,
-            );
-            self.length_locals = (self.context, found, Vec::new());
-        }
         self.parse_block("return from block", &mut v, &result);
         self.finish_mid_return_prune();
         self.refuse_too_deep_tree(&mut v);
         self.check_result(&v);
-        self.finish_body(v, result)
+        let tp = self.finish_body(v, result);
+        self.row_close(reading);
+        tp
     }
 
     /// `@FR-F-Ret` — the D-own-2 prune of a function whose `return`s are all mid-body: a
@@ -1033,6 +1027,7 @@ impl Parser {
         if !self.first_pass {
             self.rotate_loop_retbufs(&mut v);
             self.own_fresh_binds(&mut v);
+            self.release_read_values(&mut v);
         }
         // Plan-22 phase 02a (2026-05-12): also save body in pass 1
         // so the closure mutation walker can run in pass 1 BEFORE
@@ -1054,6 +1049,7 @@ impl Parser {
             if !self.first_pass {
                 self.pass2_bodies.insert(self.context);
             }
+            self.row_walked();
             self.data.definitions[self.context as usize].code = v;
         }
         result
@@ -9215,6 +9211,15 @@ use a separate collection or add after the loop"
         } else {
             f_type
         };
+        // A local holding a character count (`n = len(p)`, `i += len(pat)`): a text
+        // bound read from it counts characters.  Another plain assignment ends that.
+        if let Value::Var(lhs) = to.unspan() {
+            if self.counts_text_chars(code) && matches!(op, "=" | "+=" | "-=") {
+                self.char_count_locals.insert(*lhs);
+            } else if op == "=" {
+                self.char_count_locals.remove(lhs);
+            }
+        }
         // @PLN110 3a — track `n = len(s)` so `for i in 0..n` keeps the strict-index
         // bound.  Any OTHER assignment to `n` drops the entry: a miss is the right
         // failure for an advisory lint, a false warning is not.
@@ -11712,7 +11717,6 @@ use a separate collection or add after the loop"
 
     pub(crate) fn parse_assign(&mut self, code: &mut Value) -> Type {
         let outer_discharge = self.last_place_discharge;
-        let outer_read = self.length_local_read.replace(false);
         let at = *self.lexer.peek_pos();
         let outer_discard = self.discard_slot.take();
         let tp = self.parse_assign_inner(code);
@@ -11747,32 +11751,6 @@ use a separate collection or add after the loop"
         {
             self.vars.note_bind(*v);
         }
-        if !self.first_pass && self.length_locals.0 == self.context {
-            // `(N-Index)` — a length local's assignment names its vector now it is laid out.
-            if !self.length_locals.1.is_empty()
-                && let Some(settled) =
-                    crate::parser::length_locals::settle(code, &self.data, &self.length_locals.1)
-            {
-                self.length_locals.2.push(settled);
-            }
-            // …and a local bound from a read it made trusted is what pass 2 typed it, not the
-            // `τ?` pass 1 gave it without that fact — when the value IS that element read and
-            // nothing else assigns the local.
-            if self.length_local_read.get()
-                && let Value::Set(e, rhs) = code.unspan()
-                && crate::parser::length_locals::is_element_read(rhs, &self.data)
-                && !self.vars.is_declared(*e)
-                && let Type::Optional(inner) = self.vars.tp(*e).clone()
-                && crate::parser::length_locals::assigned_once(
-                    &self.data.def(self.context).code,
-                    *e,
-                )
-            {
-                self.vars.set_type(*e, *inner);
-            }
-        }
-        self.length_local_read
-            .set(outer_read || self.length_local_read.get());
         // `@FR-H-Drop` — `_ = value` is the discard written out (@C201): a fresh value it takes
         // dies at the end of its statement, as `value;` does, not at the end of the function
         // the `_` slot would otherwise be homed in.  The same block the statement discard
@@ -15978,8 +15956,17 @@ pub(crate) fn buffer_exits(
     d_nr: u32,
     active: &mut Vec<u32>,
 ) -> Option<bool> {
+    data.trace_row_read(d_nr, "code", "buffer_exits");
     if active.contains(&d_nr) {
         return None;
+    }
+    // A callee placed from its header answers as its body did (@PLN249 B10).
+    if let Some(answer) = crate::scopes::placed_fact(data, d_nr, crate::scopes::FACT_BUFFER_EXITS) {
+        return match answer {
+            Some("fills") => Some(false),
+            Some("exits") => Some(true),
+            _ => None,
+        };
     }
     let callee = data.def(d_nr);
     let cvars = &callee.variables;

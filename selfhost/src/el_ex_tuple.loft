@@ -692,10 +692,10 @@ pub fn unbox_tuple_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex
 pub fn finish_amp_present(e: el::El, vars: el_vars::Vars, v: integer, out_node: ir::Node) -> ir::Node {
   ap_halt = vars.amp_present[0]!;
   vars.amp_present = [];
-  vars.amp_present_var = v;
   if !vars.present.contains(v) {
     vars.present += [v];
   }
+  vars.amp_narrowed = v;
   if !e.first_pass && (el_types::base(el_vars::tp(vars, v)) is TyReference) {
     ap_chk = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: v }]), el_ir::v_block([ap_halt], ir::TyVoid, "present"), ir::NdNull);
     return ir::NdInsert { items: [out_node, ap_chk] };
@@ -1379,13 +1379,14 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
             }
             // (A record member is read where it lies: a view of the tuple's local, as a
             // struct-typed projection aliases without `&`, `@FR-B-View` in formal/binding.md.)
-            rec = ((struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt))) || el_convert::struct_enum(mt)) && !(mt is TyOptional);
+            rec = ((struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt))) || el_convert::struct_enum(mt) || el_ex_object::variant_record(e, mt)) && !(mt is TyOptional);
             // (…and so is a collection member, a vector or a keyed one: its field,
             // `OpGetField(t, pos, …)`, a view of the tuple's local.)
             if el_types::base(mt) is TyVector || keyed_kind(el_types::base(mt)) {
               rec = true;
             }
             opt_text = mt is TyOptional && (el_types::base(mt) is TyText);
+            // (A plain enum member is its byte, read as a plain field is.)
             if !(mt is TyText || opt_text || el_convert::plain_scalar(mt) || el_convert::plain_enum(mt) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
               el::refuse(e, "a member of a boxed tuple that is no plain scalar, text or record");
               return ex(ir::NdNull, ir::TyUnknown { n: 0 });

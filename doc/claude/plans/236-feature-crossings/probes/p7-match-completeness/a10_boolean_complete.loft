@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (M-Bool): `true` and `false`, unguarded, are complete; the result is not nullable.
+fn yn(w: boolean) -> text { match w { true => "y", false => "n" } }
+fn main() { println(yn(false)); }
+// EXPECT: n

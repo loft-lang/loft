@@ -702,8 +702,7 @@ impl FnWriter<'_> {
         for op in &b.operators {
             op.walk(&mut |n| match n {
                 Value::Call(d, args)
-                    if (*d as usize) < data.definitions.len()
-                        && !matches!(data.def(*d).code(), Value::Null) =>
+                    if (*d as usize) < data.definitions.len() && !data.is_native_callee(*d) =>
                 {
                     match self.version_site_flag(args.as_ptr() as usize) {
                         Some((flag, _)) if !flags.contains(flag) => flags.push(flag.clone()),

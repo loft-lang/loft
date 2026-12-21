@@ -1,4 +1,4 @@
-uncarried	1
+uncarried	0
 port	lib/loft_ir/src/types.loft
 port	lib/loft_vm/src/natives.loft
 port	lib/loft_vm/src/state_ops.loft
@@ -15,3 +15,6 @@ registered	@C148	the port fills a record from a JSON value on the shared C runti
 registered	formal/types.md	the port fills a record from a JSON value on the shared C runtime (`crt::jv_ref`)
 registered	@FR-L-Narrow	the port fills a record from a JSON value on the shared C runtime (`crt::jv_ref`)
 registered	loft#2187	the port fills a record from a JSON value on the shared C runtime (`crt::jv_ref`)
+registered	@C208	the port's runner ends the program at `exit` on the shared C runtime (`crt::exit_at`)	lib/loft_vm/src/natives.loft
+registered	@FR-F-Exit	the port's runner ends the program at `exit` on the shared C runtime (`crt::exit_at`)	lib/loft_vm/src/natives.loft
+registered	loft#1806	the port owes it: a frame's parameters in the stack trace's `arguments`

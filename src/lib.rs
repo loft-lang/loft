@@ -369,6 +369,7 @@ pub mod resolution;
 pub mod resolution_scope;
 pub mod return_field;
 pub mod rewrite_census;
+pub(crate) mod rows;
 pub mod same_read;
 pub mod scope_check;
 pub mod scopes;
@@ -521,6 +522,7 @@ pub mod native_gate;
 #[cfg(feature = "registry")]
 pub mod package;
 pub mod package_layout;
+pub mod per_file;
 pub mod registry;
 #[cfg(feature = "registry")]
 pub mod registry_advisories;

@@ -1,0 +1,10 @@
+// @FR-O-Opaque probe e2 (loft#2922): a vector answered through a fn(…) parameter in a 70000-call loop; expect `140000`, on main both backends exhaust the store table.
+fn total(f: fn(vector<integer>?) -> vector<integer>, v: vector<integer>?) -> integer {
+  s = 0;
+  for _ in 0..70000 { r = f(v); s += len(r); }
+  s
+}
+fn main() {
+  some: vector<integer>? = [41, 42];
+  println("{total(fn(q: vector<integer>?) -> vector<integer> { q ?? [7] }, some)}");
+}

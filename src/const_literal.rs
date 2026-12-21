@@ -455,7 +455,7 @@ pub fn build_const_vectors(
             // wrapper is named as `integer`'s is (`main_vector<integer>`), whose elements are
             // eight, so a record claimed through the wrapper would misplace every later one.
             if let [(0, ConstField::Int4(v))] = element.as_slice()
-                && matches!(elem_tp, Type::Integer(..))
+                && matches!(elem_tp.base(), Type::Integer(..))
             {
                 stores.append_i32(&vec_ref, *v);
                 continue;

@@ -583,6 +583,10 @@ pub(super) fn callee_appends_only(data: &Data, d: u32, seen: &mut HashMap<u32, b
     if RESHAPES.contains(&name) || name == "OpReverseVector" {
         return false;
     }
+    // @PLN249 B10 — a callee placed from its header answers as its body did.
+    if let Some(fact) = super::placed_fact(data, d, super::FACT_APPENDS_ONLY) {
+        return fact.is_some();
+    }
     let code = &data.def(d).code;
     if matches!(code, Value::Null) {
         // An operator or a native with no body: only the ones named above reshape.
@@ -767,7 +771,8 @@ pub(super) fn follows_move(
     let kept = match function.tp(e).base() {
         Type::Reference(d, _) => Some((*d, Keep::Named)),
         Type::Vector(..) | Type::RefVar(_) if field_link && place.fields.len() == 1 => {
-            let Some(Type::Vector(el, _)) = container_tp.map(Type::base) else {
+            let container = container_tp?;
+            let Type::Vector(el, _) = container.base() else {
                 return None;
             };
             let Type::Reference(d, _) = el.base() else {

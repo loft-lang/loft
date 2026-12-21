@@ -883,7 +883,23 @@ and the handed bind's clear is guarded by the null, so a null `d` takes a mint a
 is refilled.  The corpus's `FreeRefUnlessEntry` sites go 337 -> 303, each traded for a null
 test and a clear.  Guard: the suite cell
 `rules/heap/H-ClearRelease/a-nullable-local-rebound-from-a-call-in-a-loop-is-refilled-and-keeps-no-old-record.loft`;
-`LOFT_NO_REBIND_NULLABLE_AS_BUFFER=1` keeps the buffer.
+`LOFT_NO_REBIND_NULLABLE_AS_BUFFER=1` keeps the buffer.  The admission asks `re_bind`'s own
+verdict (`ReBind::stash_for_null_only`), never the fields it is made of: rebuilt from them it
+missed `reads_view`, so `c = v_if(c ?? d, …)`, which reads `c` through the join's lift, was
+handed `c` and the clear emptied the record the lift named (the self-hosted front end's
+`cursor_arm`).  Guard: `O-Buffer/a-rebind-whose-call-reads-the-local-through-a-coalesce-is-not-handed-it`.
+
+*Record (2026-12-16) — the 72 declines with no free hold no test.*  Re-measured at a060f27adb
+(the same 196 programs): still 72.  The pass meets each as a second `Set` of its local, but the
+first is the prologue's null reservation (`t = build(5)` in 164's `c11`), so `re_bind` answers
+`DisplacedFree::None` and the hoisted `__ref_N` is a null slot the local adopts.  66 of them
+carry no store test on the buffer at all; the 6 that do (1954, 239's `k2`, `remove`, `in_match`)
+test it at another rebind of the same local.  Handing the local saves a slot and its null init,
+not a test, so the pass leaves them.  The corpus's IR deciders by witness at the same commit
+(8903, operands parsed whole): call buffers 2944, closures 2423, `__fkeep_` 1536, `__ret` 545,
+`__kept_` 376, `__vdb_` 319 (227 of them a closure's captured store), user locals 200, `__lift_`
+196, `__rbw_` 194, `__own_` 55.  Of the 196 lift frees one follows a bind of its operand to a
+projection of the lift (h9's `via_bound_field`, in the attic); the rest free at a scope's end.
 
 **S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
 variable field, with the program-cache format version bumped, ownership.md:496); under the

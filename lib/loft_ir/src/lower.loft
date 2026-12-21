@@ -23,6 +23,7 @@ use frame;
 use eq;
 use ret_adopt;
 use char_walk;
+use crt;
 
 // What kind of value a node, a variable or a result is, and so which stack holds it.
 pub enum Kind {
@@ -2440,6 +2441,65 @@ pub fn type_key(b: ir::Bundle, t: ir::TypeT) -> text? {
     }
     _ => null,
   }
+}
+
+// `@FR-G-Key`, `Data::tuple_key`: the name a tuple shape's record is registered under.  A member that names a
+// library's record or enum (itself, behind `?` or `&`, or as a vector's element) spells it
+// `lib::Name`, so two libraries' types of one name give two records; every other member keeps
+// its key name (loft#2933).  Null where a member has no key name.
+pub fn tuple_key(b: ir::Bundle, elems: vector<ir::TypeT>) -> text? {
+  names: vector<text> = [];
+  for e in elems {
+    k = tuple_member_key(b, e);
+    if k == null {
+      return null;
+    }
+    names += [k!];
+  }
+  "__tuple<{names.join(",")}>"
+}
+
+fn tuple_member_key(b: ir::Bundle, t: ir::TypeT) -> text? {
+  match t {
+    TyOptional { inner } => {
+      k = tuple_member_key(b, inner);
+      if k == null { null } else { "{k}?" }
+    }
+    TyRewritten { inner } => tuple_member_key(b, inner),
+    TyRefVar { inner } => {
+      k = tuple_member_key(b, inner);
+      if k == null { null } else { "&{k}" }
+    }
+    TyVector { inner, dep: _ } => if inner is TyUnknown {
+      type_key(b, t)
+    } else {
+      k = tuple_member_key(b, inner);
+      if k == null { null } else { "vector<{k}>" }
+    },
+    TyEnum { n, is_ref: _, dep: _ } => declared_identity(b, n),
+    TyReference { n, dep: _ } => declared_identity(b, n),
+    _ => type_key(b, t),
+  }
+}
+
+// `Data::declared_identity` for a tuple member: a library's type by `lib::Name`; a type of the
+// standard library or the program, an instance (`<`) or a placeholder by its key name.
+fn declared_identity(b: ir::Bundle, n: integer) -> text? {
+  d = b.data.definitions[n];
+  if d == null {
+    return null;
+  }
+  df = d!;
+  if binds::is_type_var_placeholder(b, n) || df.source == 0 || df.source == 1 || df.name.contains("<") || df.name.contains("#") {
+    return df.name;
+  }
+  label = "#{df.source}";
+  for u in b.data.source_labels {
+    if u.source == df.source {
+      label = u.name;
+    }
+  }
+  "{label}::{df.name}"
 }
 
 // `Cx::root_type`: the store type a value of type `t` is minted as — a record's or struct enum's

@@ -414,7 +414,7 @@ fn own_return_buffer(data: &Data, d_nr: u32) -> Option<u16> {
 /// bare tail `{ Object …; buf }` (or the chain block) as the parser leaves it before the
 /// scope pass wraps it (the preview's view).  A `Return` met anywhere else is an exit that
 /// answers something other than the buffer.
-fn callee_writes_buffer_at_every_exit(data: &Data, fn_nr: u32, buf_idx: usize) -> bool {
+pub(crate) fn callee_writes_buffer_at_every_exit(data: &Data, fn_nr: u32, buf_idx: usize) -> bool {
     chain_writes_buffer(data, fn_nr, buf_idx, &mut HashSet::new())
 }
 
@@ -427,6 +427,10 @@ fn callee_writes_buffer_at_every_exit(data: &Data, fn_nr: u32, buf_idx: usize) -
 /// answers no; so does any other node naming the buffer outside a read, since a no only keeps
 /// the refusal.
 pub(crate) fn callee_keeps_an_offered_record(data: &Data, fn_nr: u32, buf_idx: usize) -> bool {
+    // @PLN249 B10 — a callee placed from its header answers as its body did.
+    if let Some(ps) = crate::scopes::placed_params(data, fn_nr, crate::scopes::FACT_KEEPS_OFFERED) {
+        return ps.contains(&u16::try_from(buf_idx).unwrap_or(u16::MAX));
+    }
     if !callee_writes_buffer_at_every_exit(data, fn_nr, buf_idx) {
         return false;
     }
@@ -467,7 +471,7 @@ fn mints_behind_offer(
         }
         Value::Call(d, args) if *d == database && on_buf(args) => under_offer,
         Value::Call(d, args)
-            if data.def(*d).is_loft_defined()
+            if data.loft_defined(*d)
                 && args
                     .iter()
                     .any(|a| matches!(a.unspan(), Value::Var(w) if *w == buf)) =>
@@ -500,6 +504,10 @@ fn chain_writes_buffer_inner(
     buf_idx: usize,
     active: &mut HashSet<u32>,
 ) -> bool {
+    // @PLN249 B10 — a callee placed from its header answers as its body did.
+    if let Some(ps) = crate::scopes::placed_params(data, fn_nr, crate::scopes::FACT_WRITES_BUFFER) {
+        return ps.contains(&u16::try_from(buf_idx).unwrap_or(u16::MAX));
+    }
     let def = data.def(fn_nr);
     let Some(attr) = def.attributes().get(buf_idx) else {
         return false;
@@ -636,7 +644,7 @@ fn chain_block(data: &Data, op: &Value, buf_var: u16) -> Option<(u32, usize)> {
         let Value::Call(g, args) = rhs.unspan() else {
             return None;
         };
-        if (*g as usize) >= data.definitions.len() || !data.def(*g).is_loft_defined() {
+        if (*g as usize) >= data.definitions.len() || !data.loft_defined(*g) {
             return None;
         }
         let g_buf = data.def(*g).hidden_return_buffer_attr()?;
@@ -956,7 +964,7 @@ impl Cx<'_> {
             return Ok(Flow::Next(st));
         }
         let def = self.data.def(d);
-        if def.is_loft_defined() {
+        if self.data.loft_defined(d) {
             return Err("the local or the buffer is handed to a loft-defined call");
         }
         if def.name().starts_with("OpFreeRef") {
@@ -1893,7 +1901,7 @@ impl LoopCx<'_> {
         if def.name().starts_with("OpFreeRef") {
             return Err("a free names the local or the buffer outside the turn's end");
         }
-        if def.is_loft_defined() {
+        if self.data.loft_defined(d) {
             // A scalar READ of the local may be an argument (`read(bytes, kd.next)`); the
             // local itself, or a reference into it, may not — each argument is walked, and
             // the Var arm refuses a bare local.

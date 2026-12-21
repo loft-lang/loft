@@ -1,0 +1,23 @@
+diff --git b/src/scopes/args.rs a/src/scopes/args.rs
+index aabeedb49f..a24a62c69e 100644
+--- b/src/scopes/args.rs
++++ a/src/scopes/args.rs
+@@ -50,18 +50,6 @@ fn lift_view_deps(arg: &Value, data: &Data) -> Option<Vec<u16>> {
+         Value::Call(d_nr, cargs) if crate::use_analysis::is_projection_op(data, *d_nr) => {
+             lift_view_deps(cargs.first()?, data)
+         }
+-        // A stored `reference<T>` read (`g.b`) borrows what its holder borrows, as the named
+-        // `bb = g.b` does (`ref(B)["g"]`).  Its value is the link itself, so the temp is the one
+-        // name holding the LINKED store — the witness a call that may answer this argument needs,
+-        // since that record's home is the linked store and never `g`'s (`@FR-H-RefHome`,
+-        // loft#2916).  Left unnamed, the oracle's projection arm named `g`, and the bind adopted
+-        // and freed the linked record.  `LOFT_NO_LINK_ARG_LIFT=1` leaves it unnamed.
+-        Value::Call(d_nr, cargs)
+-            if data.def(*d_nr).name() == "OpGetDbRef"
+-                && !crate::env_once!(std::env::var_os("LOFT_NO_LINK_ARG_LIFT").is_some()) =>
+-        {
+-            lift_view_deps(cargs.first()?, data)
+-        }
+         // A call whose answer lies in the hidden return buffer its caller passes (`n_none(
+         // __ref_1)`: every dep of its return names that buffer parameter): its value is in that
+         // buffer's store, which the caller owns and frees, so the temp borrows the buffer.  Left

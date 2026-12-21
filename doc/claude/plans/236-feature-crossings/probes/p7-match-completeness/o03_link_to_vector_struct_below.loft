@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (F-Order): a link to a vector of a struct declared BELOW the function.  With the struct above it answers 2.
+fn main() { v = [Box { n: 7 }, Box { n: 1 }]; l = &v; println("{len(l)}"); }
+struct Box { n: integer }
+// EXPECT: 2
+// WAS (P7-D6, fixed on the 2026-12-21 join by the (F-Order) work; re-run right on three configurations): refused, *"Variable 'l' cannot change type from &Box to vector<Box>"*.

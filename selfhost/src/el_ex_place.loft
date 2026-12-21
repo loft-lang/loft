@@ -28,6 +28,7 @@ use el_keyed_assign;
 use el_ex_proof;
 use el_ex_object;
 use el_ex_call;
+use el_ex_binary;
 use el_ex_null;
 use el_ex_operator;
 use el_ex_if;
@@ -49,6 +50,8 @@ use el_ex_tuple;
 use el_walk_replace;
 use el_vp_census;
 use diagnostics;
+use el_cell;
+use el_ex_frame_release;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
@@ -734,6 +737,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       el::refuse(e, "a keyed field of a group whose primary is a linked vector, given a literal");
       return ex(ir::NdNull, ir::TyVoid);
     }
+    if vars.keyed_stage_len > 0 {
+      match kfa.code {
+        NdInsert { items: kfi } => { return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, kclears!, kfi) }, ir::TyVoid); },
+        _ => {}
+      }
+    }
     return ex(ir::NdInsert { items: kclears! + [kfa.code] }, ir::TyVoid);
   }
   // An `S?` slot (`__nullable<S>`): an `S { … }` literal is built as the `Some` and copied in;
@@ -1136,13 +1145,13 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     c = call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp], spelled: op);
-    c = el_ex_call::width32_op(e, op[..-1], pt, x.tp, c);
+    c = el_ex_binary::width32_op(e, op[..-1], pt, x.tp, c);
     if !e.first_pass && !check_compound_result(e, op[..-1], pt, x.tp, c.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
     // `@FR-N-Store` (`compound_null_store`): a step that may answer null, into a field or an
     // element with no null of its own, is asked the store's question.
-    match el_ex_call::arith_type(e, vars, op[..-1], ex(p.code, el_types::base(pt)), x, c.tp) {
+    match el_ex_binary::arith_type(e, vars, op[..-1], ex(p.code, el_types::base(pt)), x, c.tp) {
       TyOptional { inner: cin } => {
         if !e.first_pass && !compound_slot_holds_null(e, vars, p.code, pt) && !el_convert::nstore_narrow(el_types::base(pt)) {
           _ = el_convert::nstore_unwrap_report(e, cin, el_types::base(pt), "the assignment target", e.at);
@@ -1222,7 +1231,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
         };
         if !(rem is NdNull) {
           if !e.first_pass && el_types::holds_generator(e, pt, []) {
-            frel = el_ex_base::element_frame_release(e, vars, el_types::base(pt), gr) ?? ir::NdNull;
+            frel = el_ex_frame_release::element_frame_release(e, vars, el_types::base(pt), gr) ?? ir::NdNull;
             if !(frel is NdNull) {
               return ex(ir::NdInsert { items: [frel, rem] }, ir::TyVoid);
             }
@@ -1607,7 +1616,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     if sfirst >= 0 {
       sx_enum = ex(x.code, ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(pt)), el_types::deps(el_types::base(x.tp))) });
-      sxd = el_ex_call::enum_coalesce(e, vars, sx_enum, el_ex_name::unit_variant(e, vars, sed, sfirst));
+      sxd = el_ex_binary::enum_coalesce(e, vars, sx_enum, el_ex_name::unit_variant(e, vars, sed, sfirst));
       if e.first_pass || el_types::is_unknown(sxd.tp) {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -2981,6 +2990,17 @@ pub fn promotes_text_param(e: el::El, vars: el_vars::Vars, v: integer) -> boolea
 }
 
 #long "inherited"
+// `compound`, keeping `char_count_locals`: a local a compound step gives a character count
+// (`i += len(pat)`) holds one after it.
+pub fn compound_counted(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
+  r = compound(e, vars, op, target, rhs);
+  match el_ir::unspan(r.code) {
+    NdSet { var: cv, inner: ci } => el_length::track_char_count(e, vars, cv, ci, op),
+    _ => {}
+  }
+  r
+}
+
 pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer, var_override: integer = -1) -> Ex {
   v = var_override;
   if v < 0 {
@@ -3359,6 +3379,16 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     tapp3 = text_payload_mirror(e, vars, v, ir::NdInsert { items: parts });
     return ex(if !e.first_pass && (stack_opt || (vt is TyOptional)) { el_ir::v_if(el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: v }]), tapp3, ir::NdNull) } else { tapp3 }, ir::TyVoid);
   }
+  // `@FR-F-Order` (`parse_assign_op`'s `change_var(to, &append_source)`): a local whose
+  // element type no bind decided (`ds = []`) takes the appended vector's, its own backing
+  // kept — the source's base type, no borrow of it.
+  if bin == "+" && (vt is TyVector) && el_types::is_unknown(vt) && match el_types::base(el_types::peel_link(x.tp)) { TyVector { inner: axi } => !el_types::is_unknown(axi), _ => false } {
+    if !el_vars::change_var_type(e, vars, v, el_types::without_deps(el_types::base(el_types::peel_link(x.tp)))) {
+      el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    vt = el_vars::tp(vars, v);
+  }
   if el_types::is_unknown(vt) {
     // Already refused where its type was lost.
     return ex(ir::NdNull, ir::TyVoid);
@@ -3485,14 +3515,14 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // `@FR-E-Asgn-Compound` step 4: `v op= x` computes `v op x` by `@FR-E-Op`, the operator
   // resolved on the slot's type and the right side's OWN type, as the plain `v op x` is.
   r = call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp], spelled: op);
-  r = el_ex_call::width32_op(e, bin, sv, x.tp, r);
+  r = el_ex_binary::width32_op(e, bin, sv, x.tp, r);
   // The target's mention is taken back once (loft#1816).
   el_vars::drop_use(vars, v);
   // `@FR-N-Join`: an inferred local stepped by a value that may be null (`s += a / b`,
   // `@FR-N-Div`) is `τ?`, as
   // `change_var_type`'s nullable arm makes it (`compound_null_store`); a declared slot keeps its
   // declaration (`@FR-N-Decl`) and a link the type of the place it names.
-  r.tp = el_ex_call::arith_type(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, r.tp);
+  r.tp = el_ex_binary::arith_type(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, r.tp);
   if !e.first_pass && !check_compound_result(e, bin, vt, x.tp, r.tp) {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -3557,7 +3587,7 @@ fn is_keyed_field_in_defs(e: el::El, d_nr: integer, fname: text) -> boolean {
       if dnm.starts_with(head) {
         rb = dnm.find("]");
         if rb != null && rb! > len(head) {
-          keys = dnm[len(head)..rb!];
+          keys = dnm[size(head)..rb!];
           for kp in keys.split(',') {
             kt = kp.trim();
             kn = if kt.starts_with("-") { kt[1..].trim() } else { kt };
@@ -4244,7 +4274,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       hpkt = el::def(e, hpay).known_type;
       hfslot = el::cl(e, "OpGetField", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: hpkt }]);
       hw = el_ex_into::out_of_line_set(e, vars, hfslot, hpkt, hpay, rhs!);
-      el_ex_proof::end_proofs_of(e, vars, v);
+      el_vars::put_out_proofs(vars, v, false);
       return ex(hw ?? ir::NdNull, ir::TyVoid);
     }
   }

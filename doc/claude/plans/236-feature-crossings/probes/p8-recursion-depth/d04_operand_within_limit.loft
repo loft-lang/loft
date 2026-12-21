@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// (F-Rec): a self-call that is an operand is a call.  5 000 deep is inside the limit.
+fn up(n: integer) -> integer { if n == 0 { 0 } else { 1 + up(n - 1) } }
+fn main() { println("{up(5000)}"); }
+// EXPECT: 5000

@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe untyped_const_below (`@FR-F-Order`): constants without a declared type, typed by
+// their values.  `C` calls a function declared below it and `A` reads a constant declared below
+// it.  Prints `u|4|5`, with the advice `const-reevaluated` for `C`.  Each constant's type needs
+// the declarations its value names and nothing of a body.
+C = f() + 1;
+A = B + 1;
+B = 4;
+
+fn main() {
+  println("u|{C}|{A}");
+}
+
+fn f() -> integer { 3 }

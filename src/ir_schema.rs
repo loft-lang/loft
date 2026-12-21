@@ -872,6 +872,10 @@ fn write_attribute(out: &mut String, a: &Attribute) {
     if a.name_made {
         out.push_str(",\"name_made\":true");
     }
+    // @PLN35 — likewise: only a token variant's `#lexeme` field carries it.
+    if a.lexeme {
+        out.push_str(",\"lexeme\":true");
+    }
     out.push_str(",\"value\":");
     write_value(out, &a.value);
     out.push_str(",\"check\":");
@@ -952,8 +956,11 @@ fn attribute_from_parsed(p: &Parsed) -> Result<Attribute, TypeDecodeError> {
             Ok(f) => crate::data::AliasFact::decode(&as_str(f)?),
             Err(_) => crate::data::AliasFact::Plain,
         },
-        // @PLN35 — `#lexeme` is a parse-time-only marker, not stored; defaults to false.
-        lexeme: false,
+        // @PLN35 — tolerant of JSON written without the field.
+        lexeme: match field(p, "lexeme") {
+            Ok(f) => as_bool(f)?,
+            Err(_) => false,
+        },
     })
 }
 

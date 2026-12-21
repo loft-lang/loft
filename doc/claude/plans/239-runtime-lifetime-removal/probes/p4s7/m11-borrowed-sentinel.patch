@@ -1,0 +1,39 @@
+diff --git a/src/state/mod.rs b/src/state/mod.rs
+index 065db64ec3..f6cd1fbcf7 100644
+--- a/src/state/mod.rs
++++ b/src/state/mod.rs
+@@ -2117,6 +2117,11 @@ impl State {
+         // below is what drains it.
+         let own_buffer =
+             returned.is_some_and(|r| self.fnref_bufs_at(depth).any(|b| b.store_nr == r.store_nr));
++        if snapshot.is_some() && !minted_here && !own_buffer && returned.is_some_and(|r| r.store_nr != u16::MAX && r.rec != 0) {
++            let d = self.call_stack.last().map_or(u32::MAX, |f| f.d_nr);
++            let n = M11_NAMES.get().and_then(|v| v.get(d as usize)).cloned().unwrap_or_else(|| format!("#{d}"));
++            m11_sentinel(&format!("borrowed\t{n}"));
++        }
+         self.fnref_borrowed_return = match (snapshot, returned) {
+             (Some(_), Some(r))
+                 if !minted_here && !own_buffer && r.store_nr != u16::MAX && r.rec != 0 =>
+@@ -8158,6 +8163,7 @@ impl State {
+     #[expect(clippy::too_many_lines, reason = "inherited")]
+     fn execute_argv_shared(&mut self, name: &str, shared: &Arc<Data>, argv: &[String]) {
+         let data: &Data = shared;
++        let _ = M11_NAMES.set(data.definitions.iter().map(|d| d.name.clone()).collect());
+         // @PLAN49 T1 — runtime phase breadcrumb.  One call per
+         // program; runtime cost is irrelevant.
+         crate::timeout::checkpoint_fn("run-interpret", "<entry>", "", 0);
+@@ -10735,3 +10741,14 @@ mod fast_table_tests {
+         assert!(std::ptr::eq(s.op_table(), crate::fill::OPERATORS_FAST));
+     }
+ }
++
++static M11_NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
++pub(crate) fn m11_sentinel(kind: &str) {
++    if let Some(p) = std::env::var_os("LOFT_M11_SENTINEL") {
++        use std::io::Write;
++        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
++            let prog = std::env::args().filter(|a| a.contains(".loft")).last().unwrap_or_default();
++            let _ = writeln!(f, "{prog}\t{kind}");
++        }
++    }
++}

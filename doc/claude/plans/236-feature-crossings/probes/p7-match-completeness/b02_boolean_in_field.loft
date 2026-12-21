@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The same as a field sub-pattern.
+struct S { w: boolean? }
+fn yn(s: S) -> text { match s { S { w: true } => "y", S { w: false } => "n", _ => "other" } }
+fn main() { println(yn(S { w: null })); }
+// EXPECT: other

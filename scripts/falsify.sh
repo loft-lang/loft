@@ -481,6 +481,11 @@ signature() { # <binary> <tree> <guard-path> <extra-args…> ; "exit|asserts|lea
   for kv in $armed_line; do
     case "$kv" in LOFT_*=*) armed+=("$kv") ;; esac
   done
+  # A cell's `// @STORE_LIMIT: n` lowers the store ceiling, as the suite runner arms it: a guard
+  # whose witness is a store kept per call fails only under that ceiling.
+  local store_limit
+  store_limit=$(grep -m1 -oE '^\s*//\s*@STORE_LIMIT:\s*[0-9]+' "$file" | grep -oE '[0-9]+$')
+  [ -n "$store_limit" ] && armed+=("LOFT_STORE_LIMIT=$store_limit")
   out=$(cd "$tree" && bound -k 5 "$((lim + 20))" env LOFT_NATIVE_LEAK_CHECK=1 LOFT_TIMEOUT="$lim" \
         ${LOFT_POISON:+LOFT_POISON="$LOFT_POISON"} \
         ${LOFT_STRICT_STORES:+LOFT_STRICT_STORES="$LOFT_STRICT_STORES"} \

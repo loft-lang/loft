@@ -1,0 +1,51 @@
+// @FR-H-Free probe a5: named keyed functions through a value; expect `600 900 600 900 600 600 900 600 600 600 | 1 1 1`, no leak.
+// Each answer is the source (1 entry) or fresh mk() (2) plus one written: 2 or 3 per call.
+struct K { k: integer, v: integer }
+struct Bag { m: hash<K[k]>, n: integer }
+fn mk() -> hash<K[k]> { [K { k: 1, v: 1 }, K { k: 2, v: 2 }] }
+fn proj(q: Bag) -> hash<K[k]> { q.m }
+fn fresh(_q: Bag) -> hash<K[k]> { mk() }
+fn late(q: Bag) -> hash<K[k]> { if q.n > 0 { mk() } else { q.m } }
+fn early(q: Bag) -> hash<K[k]> { if q.n == 0 { mk() } else { q.m } }
+fn local(q: Bag) -> hash<K[k]> { r = q.m; r }
+fn opt(h: hash<K[k]>?) -> hash<K[k]> { h ?? mk() }
+fn whole(h: hash<K[k]>) -> hash<K[k]> { h }
+fn sum_bag(f: fn(Bag) -> hash<K[k]>, bag: Bag) -> integer {
+  s = 0;
+  for i in 0..300 { t = f(bag); t += [K { k: 100 + i, v: i }]; s += len(t); }
+  s
+}
+fn sum_opt(f: fn(hash<K[k]>?) -> hash<K[k]>, h: hash<K[k]>?) -> integer {
+  s = 0;
+  for i in 0..300 { t = f(h); t += [K { k: 100 + i, v: i }]; s += len(t); }
+  s
+}
+fn sum_whole(f: fn(hash<K[k]>) -> hash<K[k]>, h: hash<K[k]>) -> integer {
+  s = 0;
+  for i in 0..300 { t = f(h); t += [K { k: 100 + i, v: i }]; s += len(t); }
+  s
+}
+fn main() {
+  bag = Bag { m: [K { k: 3, v: 71 }], n: 0 };
+  hs: hash<K[k]>? = [K { k: 5, v: 5 }];
+  hn: hash<K[k]>? = null;
+  hw: hash<K[k]> = [K { k: 6, v: 6 }];
+  a = sum_bag(proj, bag);
+  b = sum_bag(fresh, bag);
+  c = sum_bag(late, bag);
+  d = sum_bag(early, bag);
+  e = sum_bag(local, bag);
+  f = sum_opt(opt, hs);
+  g = sum_opt(opt, hn);
+  h = sum_whole(whole, hw);
+  // a local value
+  lv = proj;
+  s1 = 0;
+  for i in 0..300 { t = lv(bag); t += [K { k: 100 + i, v: i }]; s1 += len(t); }
+  // a slot two functions were assigned to
+  sv = proj;
+  if bag.n > 5 { sv = fresh; }
+  s2 = 0;
+  for i in 0..300 { t = sv(bag); t += [K { k: 100 + i, v: i }]; s2 += len(t); }
+  println("{a} {b} {c} {d} {e} {f} {g} {h} {s1} {s2} | {len(bag.m)} {len(hs ?? [])} {len(hw)}");
+}

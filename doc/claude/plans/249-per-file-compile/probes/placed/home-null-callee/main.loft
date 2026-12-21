@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — a placed callee's parameter slots, read by the caller (suite: a-null-of-a-home-local-…)
+// Guards `@FR-H-RefHome`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn written_in_one_arm() {
+  q = P { k: 50, name: "q" };
+  p: P? = P { k: 5, name: "t" };
+  rt = RO { r: q };
+  if q.k > 1 { rt.r = p!; }
+  p = null;
+  assert(rt.r == null, "arm");
+}
+
+fn written_by_a_callee() {
+  q = P { k: 50, name: "q" };
+  p: P? = P { k: 5, name: "t" };
+  rt = RO { r: p! };
+  repoint(rt, q);
+  p = null;
+  assert(rt.r.k == 50, "callee");
+}
+
+fn written_by_a_closure() {
+  q = P { k: 50, name: "q" };
+  p: P? = P { k: 5, name: "t" };
+  rt = RO { r: p! };
+  f = fn() { rt.r = q; };
+  f();
+  p = null;
+  assert(rt.r.k == 50, "closure");
+}
+
+fn written_through_a_link() {
+  q = P { k: 50, name: "q" };
+  p: P? = P { k: 5, name: "t" };
+  rt = RO { r: p! };
+  l = &rt;
+  l.r = q;
+  p = null;
+  assert(rt.r.k == 50, "link");
+}
+
+fn named_by_another_reference() {
+  q = P { k: 50, name: "q" };
+  p: P? = P { k: 5, name: "t" };
+  rt = RO { r: p! };
+  lk = Lk { o: rt };
+  lk.o.r = q;
+  p = null;
+  assert(rt.r.k == 50, "stored reference");
+}
+
+fn held_by_an_element() {
+  p: P? = P { k: 5, name: "t" };
+  rs: vector<RO> = [RO { r: p! }];
+  p = null;
+  assert(rs[0].r == null, "element");
+}
+
+fn main() {}

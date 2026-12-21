@@ -1309,8 +1309,10 @@ Switch `LOFT_NO_NULL_SELECT`.  Site: `FnWriter::null_select`, the loop's admissi
 **The length-local form.**  The end may also be a copy of a local `n` that holds `len(v)` for
 the rest of the function: `n = len(v)` its one assignment, and nothing that can run after it —
 the rest of each enclosing statement list, and for a loop around it the whole loop — writing
-`v` or a variable viewing it (`(N-Index)`'s `length_locals`, the parser's own answer; a call's
-writes are its callee's, a function value's call is a write).  Then `v`'s length at the loop is
+`v` or a variable viewing it (`length_locals::own_length_locals`; a call's writes are its
+callee's, a function value's call is a write).  The fact is this form's own: an optimisation
+may read the bodies a call reaches, as it changes no type and no answer, and `(N-Index)` trusts
+no length local (@PLN251 ruling R2).  Then `v`'s length at the loop is
 `n`, and the clause holds as above.  `v` must be the frame's own vector: a local, or a
 `@FR-R-WorkBuffer` parameter, viewing no declared parameter.  A declared parameter can name the
 same vector as another parameter or as a field of one (`f(a, a)`, `f(s.items, s)`), and a
@@ -4426,6 +4428,19 @@ null road did.  Switch `LOFT_NO_FNREF_WORK_BUFFER=1` (the sentinel again); sites
 @FR-R-WorkBuffer`.
 Guard `tests/scripts/2001-a-work-buffer-through-a-function-value-is-its-own-store.loft`; pin
 `tests/work_buffer.rs`.
+
+**Its text buffers on `--native`, in words.**  A call through a function value that answers
+text carries, in the IR, the hidden `&text` buffers the WIDEST function of its signature in the
+whole program takes (`Data::fnref_text_buffers`); the interpreter trims the frame to what the
+target declares.  The C call hands the visible arguments only, so a work text whose every
+mention is in that hidden tail, a clear to `""` or an `OpFreeText` is never read, and the C
+writer writes none of it — not declared, held, cleared or parked — and names every other
+variable by its rank among the ones it writes (`Cx::c_rank`, `var_name`), a name a pass gave its
+own number renumbered with it.  The count depends on files the function does not use, so
+writing the buffers, or numbering past them, made a file's C differ built alone and with the
+whole program.  Switch `LOFT_NO_FNREF_TEXT_DROP=1`; site `fnref_only_texts` (`c/body.rs`, its twin in
+`lib/loft_cgen/src/cgen_fn.loft`).  Guard `tests/per_file_build.rs`
+`a_call_through_a_function_value_writes_no_buffer_the_program_widens`.
 
 ```
   (R-WorkBuffer), the result clause: a work-ref `b` a function mints for a callee's

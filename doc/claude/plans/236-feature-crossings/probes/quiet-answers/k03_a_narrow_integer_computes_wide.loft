@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 control — arithmetic on a narrow integer (quiet-answers.md).
+// Two `u8` values add as integers (300, no wrap); the sum stored into a `u8?` does not fit and
+// reads null, the answer an overflow gets (`@FR-E-Uncomp`).  A float overflows to `inf`, and
+// `inf - inf` is the NaN that reads null.
+fn main() {
+  x: u8 = 200;
+  y: u8 = 100;
+  println("u8    200+100:{x + y}");
+  z: u8? = x + y;
+  println("u8?   200+100:{z}");
+  big = 1.0e308;
+  println("float big*10:{big * 10.0} inf-inf:{1.0 / 0.0 - 1.0 / 0.0}");
+}
+// EXPECT: u8    200+100:300
+// EXPECT: u8?   200+100:null
+// EXPECT: float big*10:inf inf-inf:null

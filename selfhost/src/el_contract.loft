@@ -12,6 +12,7 @@ use ir;
 use el;
 use el_types;
 use el_ex_call;
+use el_ex_instance;
 use el_expressions;
 use own;
 use binds;
@@ -96,7 +97,7 @@ fn bit(b: boolean) -> integer {
 // `&text` work buffer.  The Block body decides, not a native body: a native library's function
 // inlined into a consumer build (@C71) has both, and is still an ordinary text function.
 fn bufferless_text(d: ir::Definition) -> boolean {
-  el_types::base(d.returned[0] ?? ir::TyVoid) is TyText && (d.code[0] ?? ir::NdNull) is NdBlock && !starts_with(d.name, "Op") && el_ex_call::text_work_buffers(d) == 0
+  el_types::base(d.returned[0] ?? ir::TyVoid) is TyText && (d.code[0] ?? ir::NdNull) is NdBlock && !starts_with(d.name, "Op") && el_ex_instance::text_work_buffers(d) == 0
 }
 
 // `Definition::has_fnref_return_site`: some return site — a `return` value or the body's tail —

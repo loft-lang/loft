@@ -310,7 +310,7 @@ fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
         for a in args {
             if let Value::Call(f, _) = a.unspan() {
                 let d = decide_copy(data, caller, function, None, a.unspan(), false);
-                if report() && movable_callee(data, *f) {
+                if report() && movable_callee(data, caller, *f) {
                     let why = d.as_ref().map_or_else(|w| *w, |_| "copied");
                     eprintln!(
                         "moved-variant\t{}\t(argument of {})\t{}\t{why}",
@@ -459,7 +459,7 @@ fn decide(cx: &SiteCx, v: u16, val: &Value) -> Result<(u32, u64), &'static str> 
     let Value::Call(f, args) = val.unspan() else {
         return Err("not a call");
     };
-    if !movable_callee(data, *f) {
+    if !movable_callee(data, caller, *f) {
         return Err("not a user function");
     }
     let fn_ref = is_fn_ref(function.tp(v));
@@ -619,6 +619,9 @@ fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &
     if function.is_argument(u) || function.is_compiler_generated(u) {
         return Err("not an author's local");
     }
+    if !in_reach(data, caller, *f) {
+        return Err("the callee's body is in another unit");
+    }
     let mut handed = args.iter().filter_map(|a| match a.unspan() {
         Value::Var(t)
             if *t != u
@@ -775,7 +778,7 @@ fn decide_copy(
     if v.is_some_and(|v| function.is_skip_free(v)) {
         return Err("a borrow the bind never frees");
     }
-    if !movable_callee(data, *f) {
+    if !movable_callee(data, caller, *f) {
         return Err("not a user function");
     }
     // A fn-ref answer is no parameter's copy, and its deps carry callee-frame notes (a
@@ -866,7 +869,14 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         &name,
         "a parameter answered by a copy (@PLN239 P4 S5)",
     );
-    let w = retbuf_var(data, v).expect("decide_copy asked for a buffer");
+    copy_body(data, v, mask);
+    v
+}
+
+/// Rewrite `v`'s body so each exit answering a parameter in `mask` as itself answers a copy
+/// of it in the return buffer, and its return names those parameters no more.
+fn copy_body(data: &mut Data, v: u32, mask: u64) {
+    let w = retbuf_var(data, v).expect("a copy body answers in its return buffer");
     let masked = masked_params(data, v, mask);
     // `@FR-O-Move`: a struct-enum answer is a record too, so an exit answering a view of a
     // copied parameter (`return c.shape`) is copied as a record answer's is; left as it was,
@@ -954,7 +964,193 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
     }
     def.code = code;
     def.returned = new_returned;
-    v
+}
+
+/// `@PLN239` P4 S7 — give each value body the parser named (`Parser::fn_value_def`) its
+/// origin's body, every exit that answered a parameter answering a copy of it in the return
+/// buffer instead (P4 S5's copy body).  A call through a function value then gets an answer
+/// its caller owns.  A body whose exits cannot all be copied keeps its origin's body
+/// unchanged, as the function value called before; `LOFT_VALUE_BODY=report` names each body
+/// and its answer.  A lambda is copied the same way in its own body.  Runs on the parser's
+/// final bodies, before any rewrite of the scope pass.
+pub fn fill_value_bodies(data: &mut Data) {
+    let report = crate::env_once!(std::env::var("LOFT_VALUE_BODY").is_ok_and(|v| v == "report"));
+    for (t, of) in std::mem::take(&mut data.value_bodies) {
+        if data.def(t).variables.done {
+            continue;
+        }
+        if answers_a_vector(data, t) && !crate::parser::vector_value_body_off() {
+            vector_forwarder(data, t, of);
+            if report {
+                eprintln!("value body {}: forwards a vector", data.def(of).name);
+            }
+            continue;
+        }
+        if data.def(of).variables.done {
+            continue;
+        }
+        data.refill_ir_twin(
+            of,
+            t,
+            crate::twins::Assumption::Variant("value body"),
+            "a function value answers in its return buffer (@PLN239 P4 S7)",
+        );
+        let mask = value_mask(data, t);
+        if let Ok(mask) = mask {
+            copy_body(data, t, mask);
+        }
+        if report {
+            eprintln!(
+                "value body {}: {}",
+                data.def(of).name,
+                mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
+            );
+        }
+    }
+    // A lambda is only ever called through a value, so its own body is its value body.
+    let lambdas: Vec<u32> = (0..data.definitions())
+        .filter(|&d| {
+            let def = data.def(d);
+            matches!(def.def_type, crate::data::DefType::Function)
+                && !def.variables.done
+                && def.name.starts_with("n___lambda")
+                && !crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
+        })
+        .collect();
+    for d in lambdas {
+        if answers_a_vector(data, d)
+            && returns_a_parameter(data, d)
+            && !crate::parser::vector_value_body_off()
+        {
+            let name = format!("{}@vo", data.def(d).name);
+            let origin = data.add_ir_twin(
+                d,
+                crate::twins::Assumption::Variant("value origin"),
+                &name,
+                "a lambda answering a vector its parameter may hold (@PLN239 P4 S7)",
+            );
+            vector_forwarder(data, d, origin);
+            if report {
+                eprintln!("value body {}: forwards a vector", data.def(d).name);
+            }
+            continue;
+        }
+        let mask = value_mask(data, d);
+        if let Ok(mask) = mask {
+            copy_body(data, d, mask);
+        }
+        if report
+            && !matches!(
+                mask,
+                Err("the return names no parameter" | "no return buffer")
+            )
+        {
+            eprintln!(
+                "value body {}: {}",
+                data.def(d).name,
+                mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
+            );
+        }
+    }
+}
+
+/// Does `f` answer a vector in a return buffer of its own?
+fn answers_a_vector(data: &Data, f: u32) -> bool {
+    matches!(data.def(f).returned().base(), Type::Vector(..)) && retbuf_var(data, f).is_some()
+}
+
+/// Does `f`'s return name a parameter its caller hands it (not a hidden buffer)?
+fn returns_a_parameter(data: &Data, f: u32) -> bool {
+    let def = data.def(f);
+    def.returned().depend().iter().any(|&d| {
+        d != u16::MAX
+            && def
+                .attributes
+                .get(usize::from(d))
+                .is_some_and(|a| !a.hidden)
+    })
+}
+
+/// `@FR-O-Opaque`, `@PLN239` P4 S7 — the body of a function value whose VECTOR answer may be a
+/// parameter's store: it calls `callee` with a buffer of its own, copies the answer into its
+/// return buffer and answers that, so a call through the value always answers the buffer its
+/// caller made.  `callee` never sees the return buffer, so the copy never reads the store it
+/// writes; the own buffer is a local the scope pass frees whichever store the answer was.
+/// Nothing is decided at run time: one copy per call, on the values whose answer may borrow.
+fn vector_forwarder(data: &mut Data, f: u32, callee: u32) {
+    let clear = data.def_nr("OpClearVector");
+    let append = data.def_nr("OpAppendVector");
+    let Some(w) = retbuf_var(data, f) else {
+        return;
+    };
+    let def = &mut data.definitions[f as usize];
+    let Some(buf) = def.hidden_return_buffer_attr() else {
+        return;
+    };
+    let scope = match &def.code {
+        Value::Block(bl) => bl.scope,
+        _ => u16::MAX,
+    };
+    let tp = def.variables.tp(w).without_deps();
+    let own = def.variables.add_unique("vown", &tp, scope);
+    let args: Vec<Value> = (0..def.attributes.len())
+        .map(|i| {
+            if i == buf {
+                Value::Var(own)
+            } else {
+                Value::Var(def.variables.var(def.attributes[i].var_name()))
+            }
+        })
+        .collect();
+    let returned = def.returned.with_deps(&crate::data::Deps::attrs(vec![
+        u16::try_from(buf).unwrap_or(u16::MAX),
+    ]));
+    def.code = crate::data::v_block(
+        vec![
+            crate::data::v_set(own, Value::Null),
+            Value::Call(clear, vec![Value::Var(w)]),
+            Value::Call(
+                append,
+                vec![Value::Var(w), Value::Call(callee, args), Value::Int(0)],
+            ),
+            Value::Return(Box::new(Value::Var(w))),
+        ],
+        // The body's result names the buffer by its VARIABLE; the return, by its attribute.
+        returned.with_deps(&crate::data::Deps::frame1(w)),
+        "vector_value_body",
+    );
+    def.returned = returned;
+}
+
+/// The parameters `f`'s return names, as the mask of a copy body that copies every exit
+/// answering one of them — or why such a body cannot be made.
+fn value_mask(data: &Data, f: u32) -> Result<u64, &'static str> {
+    if crate::keys::copy_variant_off() {
+        return Err("LOFT_NO_COPY_VARIANT");
+    }
+    if retbuf_var(data, f).is_none() {
+        return Err("no return buffer");
+    }
+    let attrs = data.def(f).attributes();
+    let mut mask = 0u64;
+    for d in data.def(f).returned().depend() {
+        if d == u16::MAX || attrs.get(usize::from(d)).is_none_or(|a| a.hidden) {
+            continue;
+        }
+        if d >= 64 || copied_record(&attrs[usize::from(d)].typedef).is_none() {
+            return Err("the answered parameter is not a record");
+        }
+        mask |= 1u64 << d;
+    }
+    if mask == 0 {
+        return Err("the return names no parameter");
+    }
+    for i in 0..64 {
+        if mask & (1u64 << i) != 0 {
+            answers_params_whole(data, f, i, mask, true)?;
+        }
+    }
+    Ok(mask)
 }
 
 /// The variable of `f`'s hidden return buffer, when it has one.
@@ -1118,9 +1314,11 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
 
 /// A function of this compilation with a body of its own that a variant can copy: not native,
 /// not an operator, not a template, a closure body, a place-returning function or a variant.
-fn movable_callee(data: &Data, f: u32) -> bool {
+/// And one [`in_reach`] of `caller`.
+fn movable_callee(data: &Data, caller: u32, f: u32) -> bool {
     let def = data.def(f);
-    matches!(def.def_type, DefType::Function)
+    in_reach(data, caller, f)
+        && matches!(def.def_type, DefType::Function)
         && !def.variables.done
         && !matches!(def.code, Value::Null)
         && def.rust.is_empty()
@@ -1131,6 +1329,15 @@ fn movable_callee(data: &Data, f: u32) -> bool {
         && !def.returned_ref
         && !def.name.contains('@')
         && !def.code.any_node(&mut |n| matches!(n, Value::Yield(_)))
+}
+
+/// Can `caller` take a variant of `f`?  Always, but in a per-file build only one of its own
+/// file or of the standard library: a variant is written beside its callee's body, and a
+/// callee of another file has its body in a unit compiled apart, which a call from here must
+/// not change (@PLN249 B16).
+fn in_reach(data: &Data, caller: u32, f: u32) -> bool {
+    let def = data.def(f);
+    !data.per_file || def.is_stdlib() || def.position.file == data.def(caller).position.file
 }
 
 /// Does every exit of `f` answer parameter `i` as itself, or a value that does not borrow it?
@@ -1375,7 +1582,7 @@ fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: b
         {
             whole
         }
-        Value::Call(g, _) if !is_projection(data, *g) && data.def(*g).is_loft_defined() => {
+        Value::Call(g, _) if !is_projection(data, *g) && data.loft_defined(*g) => {
             *g != f && !crate::use_analysis::may_return_a_borrow(data, *g)
         }
         _ => match crate::use_analysis::ownership_of(data, f, val) {

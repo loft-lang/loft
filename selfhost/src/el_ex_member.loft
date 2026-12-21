@@ -14,7 +14,6 @@ use el_ir;
 use scope_fn;
 use fold;
 use el_vars;
-use el_ex_proof;
 use el_types;
 use binds;
 use el_schema;
@@ -30,6 +29,7 @@ use el_ex_assign;
 use el_vp_census;
 use el_ex_place;
 use el_ex_call;
+use el_ex_instance;
 use el_ex_format;
 use el_ex_match;
 use el_ex_link;
@@ -46,6 +46,11 @@ use el_ex_object;
 use el_ex_generic;
 use el_ex_store;
 use el_head_cells;
+use binds;
+use el_ex_closure;
+use el_ex_null;
+use el_def_package;
+use el_ex_proof;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -767,6 +772,26 @@ fn buffer_only(dep: vector<integer>, buf: integer) -> boolean {
   true
 }
 
+// A member of a `!`-unwrapped call (`mk(b)!.h`): the `ncr` block's temp becomes the holder, so the
+// record lives until the holder's end; the absence test still runs first (`Parser::call_member_view`).
+fn unwrap_member_view(e: el::El, vars: el_vars::Vars, pd: integer, pargs: vector<ir::Node>, d: integer, nb: vector<ir::Block>) -> Ex? {
+  ops = nb[0]!.operators;
+  if nb[0]!.name != "ncr" || len(ops) != 3 {
+    return null;
+  }
+  tmp = match el_ir::unspan(ops[0]!) { NdSet { var } => var, _ => -1 };
+  tail = match el_ir::unspan(ops[2]!) { NdVar { n } => n, _ => -2 };
+  rec = match el_ir::unspan(ops[0]!) { NdSet { inner } => match el_ir::unspan(inner) { NdCall { def_nr: nfd } => fresh_call_record(e, nfd), _ => -1 }, _ => -1 };
+  if tmp < 0 || tmp != tail || rec < 0 {
+    return null;
+  }
+  holder = el_vars::work_ref_p2(vars, ir::TyReference { n: rec, dep: [] });
+  el_vars::mark_inline(vars, holder, "call_member_view");
+  tp = ir::TyReference { n: d, dep: [holder] };
+  na = [rename_var(pargs[0], tmp, holder)] + pargs[1..];
+  return ex(el_ir::v_block([ir::NdCall { def_nr: pd, args: na }], tp, "inline ref view"), tp);
+}
+
 // `call_member_view`: a member `d` that owns a droppable, projected straight out of a user
 // function's fresh record (not `-> S?`), read where it lives — the record bound to a work ref
 // that adopts it and is released whole at its scope end.  Null for any other shape.  The copy
@@ -785,36 +810,19 @@ pub fn call_member_view(e: el::El, vars: el_vars::Vars, proj: ir::Node, d: integ
       }
       match el_ir::unspan(pargs[0]) {
         NdBlock { block: pbl } => {
-          // A member of a struct literal (`S { … }.h`) is read where the literal built it.
-          if pbl[0].name == "Object" {
-            lit_view_ok = if droppable { env_variable("LOFT_NO_LITERAL_MEMBER_VIEW") == null } else { env_variable("LOFT_NO_LITERAL_MEMBER_COPY") == null };
-            pdeps = match el_types::base(pbl[0].result[0] ?? ir::TyVoid) { TyReference { dep } => dep, _ => [] };
-            if lit_view_ok && len(pdeps) > 0 {
-              ltp = ir::TyReference { n: d, dep: pdeps };
-              return ex(ir::NdCall { def_nr: pd, args: pargs }, ltp);
+          if pbl[0].name != "Object" {
+            if !droppable {
+              return null;
             }
-            return null;
+            return unwrap_member_view(e, vars, pd, pargs, d, pbl);
           }
-          // A member of a `!`-unwrapped call (`mk(b)!.h`): the `ncr` block's temp becomes the
-          // holder, so the record lives until the holder's end; the absence test still runs first.
-          if !droppable {
-            return null;
+          lit_view_ok = if droppable { env_variable("LOFT_NO_LITERAL_MEMBER_VIEW") == null } else { env_variable("LOFT_NO_LITERAL_MEMBER_COPY") == null };
+          pdeps = match el_types::base(pbl[0].result[0] ?? ir::TyVoid) { TyReference { dep } => dep, _ => [] };
+          if pbl[0].name == "Object" && lit_view_ok && len(pdeps) > 0 {
+            ltp = ir::TyReference { n: d, dep: pdeps };
+            return ex(ir::NdCall { def_nr: pd, args: pargs }, ltp);
           }
-          ops = pbl[0]!.operators;
-          if pbl[0]!.name != "ncr" || len(ops) != 3 {
-            return null;
-          }
-          tmp = match el_ir::unspan(ops[0]!) { NdSet { var } => var, _ => -1 };
-          tail = match el_ir::unspan(ops[2]!) { NdVar { n } => n, _ => -2 };
-          rec = match el_ir::unspan(ops[0]!) { NdSet { inner } => match el_ir::unspan(inner) { NdCall { def_nr: nfd } => fresh_call_record(e, nfd), _ => -1 }, _ => -1 };
-          if tmp < 0 || tmp != tail || rec < 0 {
-            return null;
-          }
-          holder = el_vars::work_ref_p2(vars, ir::TyReference { n: rec, dep: [] });
-          el_vars::mark_inline(vars, holder, "call_member_view");
-          tp = ir::TyReference { n: d, dep: [holder] };
-          na = [rename_var(pargs[0], tmp, holder)] + pargs[1..];
-          return ex(el_ir::v_block([ir::NdCall { def_nr: pd, args: na }], tp, "inline ref view"), tp);
+          return null;
         },
         NdCall { def_nr: fd } => {
           if !droppable {
@@ -869,7 +877,11 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
     el::refuse(e, "a call through a captured function value answering a record or a vector");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  _ = el_vars::change_var_type(e, vars, v, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, v)), [e.closure_var]));
+  // Typed as the outer scope types the capture NOW (`@PLN239` P4 S7 step 4a): the placeholder was
+  // made on the first pass, when the captured lambda's answer could still name its parameter.
+  ctps = [for c in e.captures if c.name == cname && el_types::base(c.tp) is TyFunction { c.tp }];
+  cvt = if len(ctps) > 0 && !own::vector_value_body_off() { ctps[0]! } else { el_vars::tp(vars, v) };
+  _ = el_vars::change_var_type(e, vars, v, el_types::with_deps(el_types::without_deps(cvt), [e.closure_var]));
   r = call_ref_at(e, vars, v, args);
   cr = e.closure_rec;
   cl = ir::NdVar { n: e.closure_var };
@@ -940,7 +952,8 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       pt_p1 = pts[len(given) - 1] ?? ir::TyVoid;
       if el_types::base(pt_p1) is TyRefVar {
         lv_p1 = match el_ir::unspan(x.code) { NdVar { n: lvp } => lvp, _ => -1 };
-        // `@FR-N-Guard` — pass 1's record of what a loop body writes (`note_fn_value_hand_ons`).
+        // `@FR-N-Guard` — the first pass's record of what a loop body writes: a local handed to
+        // a `&` parameter of a function value.
         el_ex_proof::end_proofs_of(e, vars, lv_p1);
         if lv_p1 >= 0 && lv_p1 < len(vars.vars) && !vars.vars[lv_p1].argument {
           lkey_p1 = e.context * 65536 + lv_p1;
@@ -979,7 +992,10 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   // `fnref_result_type`: the result's borrows, named by parameter, become what those arguments
   // borrow; a record answered through a parameter that names none borrows its record arguments'
   // roots (`view_root_slots`) — the target is unknowable there and its fn type cannot say what
-  // it hands back, so the answer is not taken as minted (`@FR-O-Opaque`).
+  // it hands back, so the answer is not taken as minted (`@FR-O-Opaque`).  A VECTOR answer is the
+  // exception: every function made a value answers it in the buffer the call hands it
+  // (`scope_variants::vector_forwarder`), so the caller owns it (loft#2922); a place return
+  // (`-> &…`) still borrows.
   {
     ds: vector<integer> = [];
     for a in el_types::deps(rt) {
@@ -995,7 +1011,8 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
         }
       }
     }
-    if len(ds) == 0 && vars.vars[v].argument && el_ex_assign::dbref_type(el_types::base(rt)) {
+    owned_vector = el_types::base(rt) is TyVector && (fconsts & (1 << 32)) == 0 && !own::vector_value_body_off();
+    if len(ds) == 0 && vars.vars[v].argument && el_ex_assign::dbref_type(el_types::base(rt)) && !owned_vector {
       for g in given {
         if el_ex_assign::dbref_type(el_types::base(g.tp)) {
           match el_ir::unspan(g.code) {
@@ -1141,8 +1158,8 @@ pub fn fnref_text_buffers(e: el::El, params: integer, ret: ir::TypeT) -> integer
         visible += 1;
       }
     }
-    if visible == params && el_ex_call::text_work_buffers(d) > most {
-      most = el_ex_call::text_work_buffers(d);
+    if visible == params && el_ex_instance::text_work_buffers(d) > most {
+      most = el_ex_instance::text_work_buffers(d);
     }
   }
   most
@@ -1196,6 +1213,10 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         qual_lib = n;
         name = member;
         source = el::get_source(e, n);
+      } else if !e.first_pass && el::def_nr(e, n) < 0 && el_def_package::unknown_library(e, n, at) {
+        // (`@FR-F-Reach`: the qualifier is a `use` this file forgot, or names no library — the
+        // call is reported, `Never`, as Rust's `parse_var` reports it.)
+        return ex(ir::NdNull, ir::TyNever);
       }
     },
     _ => {}

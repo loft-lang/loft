@@ -52,8 +52,10 @@ fn total_op(name: &str) -> bool {
 
 /// A native whose declaration says its value is its only effect.
 pub(crate) fn pure_native(data: &Data, d: u32) -> bool {
+    // @PLN249 — a loft function placed from its header is no native: a `#pure` one is total
+    // only as its body proves, which its own unit reads.
     let def = data.def(d);
-    matches!(def.code(), Value::Null) && def.purity == Purity::Pure && !def.name().starts_with("Op")
+    data.is_native_callee(d) && def.purity == Purity::Pure && !def.name().starts_with("Op")
 }
 
 /// The effect-free functions of `free` that are TOTAL (the least fixed point: a function joins

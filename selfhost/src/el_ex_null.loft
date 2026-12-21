@@ -30,6 +30,7 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_member;
 use el_ex_call;
+use el_ex_binary;
 use el_ex_pattern;
 use el_ex_literal;
 use el_ex_vector;
@@ -44,6 +45,7 @@ use el_ex_link;
 use el_ex_operator;
 use el_ex_if;
 use el_head_cells;
+use el_diag;
 use el_ex_tuple;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
@@ -134,10 +136,10 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     }
   }
   if lhs is TyReference {
-    return el_ex_call::record_coalesce(e, vars, x, d);
+    return el_ex_binary::record_coalesce(e, vars, x, d);
   }
   if match lhs { TyEnum { is_ref } => is_ref, _ => false } {
-    return el_ex_call::enum_coalesce(e, vars, x, d);
+    return el_ex_binary::enum_coalesce(e, vars, x, d);
   }
   // `coalesce_not_null`'s collection arm (`OpVectorIsNull`) over a vector local: the local where
   // it is present, the default where it is not — a bind sinks into that `if`'s arms
@@ -180,7 +182,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       if e.first_pass {
         // (The default's arm is asked on both passes, its flags cumulative, as
         // `build_null_coalesce_default_inner` asks it.)
-        el_ex_call::register_default_literal(e, vars, d.code, lhs);
+        el_ex_binary::register_default_literal(e, vars, d.code, lhs);
         return ex(el_ir::v_block([el_ir::v_set(held, x.code), el_ir::v_if(ir::NdBoolean { b: true }, ir::NdVar { n: held }, d.code)], lhs, "ncc"), lhs);
       }
       h = ir::NdVar { n: held };
@@ -189,7 +191,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       read = if elem_subject { el::cl(e, "OpGetField", [nullable_arith(e, el_ir::unspan(x.code), false), ir::NdInt { n: 0 }, ir::NdInt { n: element_place_type(e, lhs) }]) } else { nullable_arith(e, x.code, true) };
       // (loft#2567: the default builds a store of its own for every subject; its `_vec_N` is
       // the registered buffer a call subject's is, declared in the statement.)
-      el_ex_call::register_default_literal(e, vars, d.code, lhs);
+      el_ex_binary::register_default_literal(e, vars, d.code, lhs);
       return ex(el_ir::v_block([el_ir::v_set(held, read), el_ir::v_if(present, h, d.code)], lhs, "ncc"), lhs);
     }
     // A native call answers a fresh vector: held in a `__ncc_N` of its own type (nulled before
@@ -217,7 +219,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         // (The default's arm is asked on both passes, its flags cumulative.)
         // (`build_null_coalesce_default_inner` is handed the subject's type as read — on this pass
         // a call's answer borrows what its callee's first pass declared, `callee_result_borrows`.)
-        el_ex_call::register_default_literal(e, vars, d.code, lhs, borrows: el_ex_call::callee_result_borrows(e, x.code));
+        el_ex_binary::register_default_literal(e, vars, d.code, lhs, borrows: el_ex_binary::callee_result_borrows(e, x.code));
         return ex(el_ir::v_block([el_ir::v_set(held, x.code), el_ir::v_if(ir::NdBoolean { b: true }, ir::NdVar { n: held }, d.code)], ht, "ncc"), ht);
       }
       // `@PLN102` (`build_null_coalesce`): an OWNED vector subject — every borrow one of this
@@ -242,19 +244,19 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
         el_vars::set_var_type(vars, held, el_types::without_deps(lhs));
         // (The default's arm is chosen on the subject's type as read — a native result that
         // borrows takes the backed arm — as `build_null_coalesce_default_inner` is handed it.)
-        el_ex_call::register_default_literal(e, vars, d.code, lhs);
+        el_ex_binary::register_default_literal(e, vars, d.code, lhs);
         h = ir::NdVar { n: held };
         present = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [h])]);
         return ex(el_ir::v_block([el_ir::v_set(held, x.code), el_ir::v_if(present, h, d.code)], ht, "ncc"), ht);
       }
       // Typed as this pass's subject, peeled: the borrow its call's buffer gives it.
       el_vars::set_var_type(vars, held, lhs);
-      el_ex_call::register_default_literal(e, vars, d.code, lhs);
+      el_ex_binary::register_default_literal(e, vars, d.code, lhs);
       h = ir::NdVar { n: held };
       present = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [h])]);
       return ex(el_ir::v_block([el_ir::v_set(held, x.code), el_ir::v_if(present, h, d.code)], ht, "ncc"), ht);
     }
-    el_ex_call::register_default_literal(e, vars, d.code, x.tp);
+    el_ex_binary::register_default_literal(e, vars, d.code, x.tp);
     vt = el_types::without_deps(lhs);
     present = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [x.code])]);
     return ex(el_ir::v_if(present, x.code, d.code), el_types::with_deps(vt, el_types::deps(lhs)));
@@ -1258,7 +1260,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
         }
       }
       if first >= 0 {
-        return el_ex_call::enum_coalesce(e, vars, x, el_ex_name::unit_variant(e, vars, sen, first));
+        return el_ex_binary::enum_coalesce(e, vars, x, el_ex_name::unit_variant(e, vars, sen, first));
       }
     }
     if b is TyTuple {
@@ -1352,7 +1354,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
     }
   }
   if (record || senum) && !tagged {
-    code = el_ex_call::nullable_getter(e, code);
+    code = el_ex_binary::nullable_getter(e, code);
   }
   held = -1;
   subject = code;
@@ -1366,7 +1368,7 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
       subject = ir::NdVar { n: held };
     }
   }
-  check = el_ex_call::present_check(e, vars, subject, b, record, vec);
+  check = el_ex_binary::present_check(e, vars, subject, b, record, vec);
   if senum {
     absent = enum_null_test(e, vars, subject, b);
     check = if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };

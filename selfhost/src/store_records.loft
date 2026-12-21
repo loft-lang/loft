@@ -209,7 +209,7 @@ fn describe_temp_val(b: ir::Bundle, f: ir::Function, t: integer, val: ir::Node, 
         return "the next item{of_s}";
       }
       if fnm.starts_with("n_") {
-        user = fnm[2..len(fnm)];
+        user = fnm[2..size(fnm)];
         return "`{user}(…)`'s answer";
       }
       if is_projection_call(b, d) && len(args) > 0 {
@@ -370,7 +370,7 @@ fn terms_of(b: ir::Bundle, d_nr: integer) -> Terms {
     }
     nm = f.variables[t]!.name;
     if own::label_of(f.variables[t]!).starts_with("__own_") {
-      x = nm[6..len(nm)];
+      x = nm[6..size(nm)];
       temps = terms_add(temps, f, t, 0, "`{x}`");
       continue;
     }
@@ -458,7 +458,7 @@ fn replace_all_str(s: text, pat: text, rep: text) -> text {
     i = pos!;
     out += rest[0..i];
     out += rep;
-    rest = rest[i + len(pat)..len(rest)];
+    rest = rest[i + size(pat)..size(rest)];
   }
   out
 }
@@ -476,19 +476,19 @@ fn call_forms_str(s: text, op: text, words: text) -> text {
     }
     i = pos!;
     out += rest[0..i];
-    after = rest[i + len(op)..len(rest)];
+    after = rest[i + size(op)..size(rest)];
     cl = after.find(")");
     if cl == null {
-      out += rest[i..len(rest)];
+      out += rest[i..size(rest)];
       return out;
     }
     c = cl!;
     out += words;
     out += after[0..c];
     out += "`";
-    tail = after[c + 1..len(after)];
+    tail = after[c + 1..size(after)];
     rest = if backticked && tail.starts_with("`") {
-      tail[1..len(tail)]
+      tail[1..size(tail)]
     } else {
       tail
     };
@@ -517,12 +517,12 @@ fn op_reads_str(s: text) -> text {
       return out;
     }
     i = pos!;
-    after = rest[i + 1..len(rest)];
+    after = rest[i + 1..size(rest)];
     ep = after.find("` on ");
     if ep != null && is_alnum_ascii(after[0..ep!]) {
       out += rest[0..i];
       out += "a read of ";
-      rest = after[ep! + 5..len(after)];
+      rest = after[ep! + 5..size(after)];
     } else {
       out += rest[0..i + 1];
       rest = after;
@@ -542,7 +542,7 @@ fn rename_terms_str(terms: Terms, s: text, line: integer) -> text {
       return out;
     }
     i = pos!;
-    after = rest[i + 1..len(rest)];
+    after = rest[i + 1..size(rest)];
     ep = after.find("`");
     if ep == null {
       out += rest;
@@ -557,7 +557,7 @@ fn rename_terms_str(terms: Terms, s: text, line: integer) -> text {
     } else {
       out += "`{name}`";
     }
-    rest = after[e + 1..len(after)];
+    rest = after[e + 1..size(after)];
   }
   out
 }
@@ -569,7 +569,7 @@ fn one_holder_each_str(s: text) -> text {
   }
   cut = pos! + 8;
   head = s[0..cut];
-  list = s[cut..len(s)];
+  list = s[cut..size(s)];
   seen: vector<text> = [];
   rest = list;
   #decreases len(rest)
@@ -584,7 +584,7 @@ fn one_holder_each_str(s: text) -> text {
       seen += [item];
     }
     if sep != null {
-      rest = rest[sep! + 2..len(rest)];
+      rest = rest[sep! + 2..size(rest)];
     } else {
       rest = "";
     }
@@ -1032,6 +1032,7 @@ fn run_fn(
     dropped: [],
     dropped_unless: [],
     dropped_must: [],
+    placeholders: [],
     lease_copied: [],
     tagged: [],
     rel: [],
@@ -1141,6 +1142,7 @@ fn run_fn(
     value = ev!.val;
     r.answer = summary_join(r.answer, summary_of(r, value.pts));
     r.answer_holds = r.answer_holds || holds_own(s, value.pts);
+    capture_answer(r, value.pts);
     check_leaving(r, s, value, tail_var(body));
     hand_on(s, value);
     check_exit(r, s, "the end of the function");
@@ -1375,7 +1377,7 @@ fn site_label(r: Run, site: integer) -> text {
         "?"
       };
       if fnm.starts_with("n_") {
-        fnm = fnm[2..len(fnm)];
+        fnm = fnm[2..size(fnm)];
       }
       return "[the store `{fnm}(…)` answers{at}] ";
     }
@@ -1389,6 +1391,9 @@ fn site_label(r: Run, site: integer) -> text {
         fnm = fnm[2..];
       }
       return "[a store the answer of `{fnm}(…)` holds{at}] ";
+    }
+    if rec.origin_kind == OR_VALUE_CALL {
+      return "[the store a call through `{var_name(r, rec.origin_nr)}` answers{at}] ";
     }
     return "";
   }
@@ -1416,6 +1421,9 @@ fn site_label(r: Run, site: integer) -> text {
       "?"
     };
     return "[store #{site}, held by the answer of {fnm}] ";
+  }
+  if rec.origin_kind == OR_VALUE_CALL {
+    return "[store #{site}, answered through {var_name(r, rec.origin_nr)}] ";
   }
   ""
 }
@@ -1486,7 +1494,7 @@ fn first_backtick_subject(detail: text) -> text {
   if p1 == null {
     return "";
   }
-  after = detail[p1! + 1..len(detail)];
+  after = detail[p1! + 1..size(detail)];
   p2 = after.find("`");
   if p2 == null {
     return "";
@@ -1968,7 +1976,7 @@ fn print_records_table(r: Run, name: text, sum: Summary) {
     }
     lbl = site_label(r, i);
     if lbl.ends_with(" ") {
-      lbl = lbl[0..len(lbl) - 1];
+      lbl = lbl[0..size(lbl) - 1];
     }
     eprintln("[stores]   #{i} {lbl} holders=[{hs}] uses=[{us}] ends=[{es}]");
   }
@@ -2008,17 +2016,17 @@ fn is_all_digits(s: text) -> boolean {
 }
 
 fn parse_record_row(b: ir::Bundle, d_nr: integer, finding: text) -> LifetimeRow {
-  rest = if finding.starts_with("store-") { finding[6..len(finding)] } else { finding };
+  rest = if finding.starts_with("store-") { finding[6..size(finding)] } else { finding };
   sp = rest.find(" ");
   kind = if sp != null { rest[0..sp!] } else { rest };
-  body = if sp != null { rest[sp! + 1..len(rest)] } else { "" };
+  body = if sp != null { rest[sp! + 1..size(rest)] } else { "" };
   line = 0;
   reason = body;
   // Match `rest.rsplit_once(" (line ")` with trailing `)`.
   if body.ends_with(")") {
     rpos = body.rfind(" (line ");
     if rpos != null {
-      num_s = body[rpos! + 7..len(body) - 1];
+      num_s = body[rpos! + 7..size(body) - 1];
       if is_all_digits(num_s) {
         line = num_s as integer ?? 0;
         reason = body[0..rpos!];
@@ -2112,7 +2120,7 @@ fn run_lifetime_check(b: ir::Bundle, out_dest: text, ab: AnalyseBundleOut, scope
           first = if nl != null { sl[0..nl!] } else { sl };
           sp = first.find(" ");
           kd = if sp != null { first[0..sp!] } else { first };
-          dt = if sp != null { first[sp! + 1..len(first)] } else { "" };
+          dt = if sp != null { first[sp! + 1..size(first)] } else { "" };
           rows = insert_row_sorted_dedup(rows, parse_record_row(b, fa.d_nr, "{kd} (heap graphs) {dt}"));
         }
       }

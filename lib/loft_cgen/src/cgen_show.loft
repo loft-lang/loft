@@ -276,7 +276,7 @@ fn display_override_call(x: Cx, overrides: vector<opt_names::RenderOverride>, tp
         TyEnum { n: _, is_ref, dep: _ } => !is_ref,
         _ => false,
       };
-      // (`@FR-F-Spec` — a nested value has no hole of its own: the empty spec, and width 0.)
+      // `@FR-F-Spec` — a nested value hands the empty spec and width 0.
       args += [if visible == 0 && plain_enum { "*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)" } else if visible == 0 { "r" } else if visible == 1 { "loft_lit(cx, \"\", 0)" } else { "INT64_C(0)" }];
       visible += 1;
     } else {

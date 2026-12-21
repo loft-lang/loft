@@ -2,6 +2,9 @@ uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_def_fields.loft
+port	selfhost/src/el_def_types.loft
+port	selfhost/src/el_def_place_return.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_drop.loft
 port	selfhost/src/el_head_cells.loft
@@ -14,7 +17,7 @@ registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the
 registered	@FR-B-View-Base	A struct constant's element is copied where a bind reads it, at the use site, not at the constant's declaration.	selfhost/src/el_vars.loft
 registered	@FR-H-WriteLocked-Static	A struct constant's element handed to a writing parameter is copied at the call, not at the constant's declaration.	selfhost/src/el_ex_call.loft
 registered	@C123	The port refuses a `both` first parameter by name (`parse_function`'s "a method: both"), so it owes no deprecation warning for one.
-registered	@FR-N-Domain	A domain-partial function keeps the `-> τ?` the standard library declares; the rule is kept where the call is typed.	selfhost/src/el_ex_call.loft
+registered	@FR-N-Domain	A domain-partial function keeps the `-> τ?` the standard library declares; the rule is kept where the call is typed.	selfhost/src/el_ex_binary.loft
 registered	@PLN107	The site is a dead-store debug dump behind a switch the port does not have, and a switch is never carried.
 registered	@PLN115	The port records no resolution index (`src/resolution.rs` is listed `not ported` in NONE.tsv), so a parameter's declaration occurrence is not recorded.
 registered	@FR-B-RefType-OfVar	The port refuses a `&` in a type position (a field, an element, a tuple member) by name in its syntax diagnostics, not in the type reader.	lib/loft_syntax/src/lex_syntax_diag.loft
@@ -48,3 +51,5 @@ registered	loft#1003	the port owes it: a missing advice and warnings (`not-null-
 registered	loft#923	the port owes it: it refuses a keyed collection as a vector element first (`a struct field of this type: TyVector` for a field, `a vector of this element type: TyHash` for a local)
 registered	loft#2227	the port owes it: it loads no `#native` library of its own (the VM holds the standard library's natives only, `lib/loft_vm/src/native_table.loft`), so a native answering a heap value never reaches this check
 registered	tests/fixtures/c_abi	The fixture is the Rust tree's ABI probe, which showed a run-time caller cannot detect a wrong arity; the port checks a `#c` binding's signature against its declaration where it is declared, as the Rust does (the plan 246 cells w29 and x07 pass both halves).
+registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
+registered	@FR-F-Spec	the port keeps the format spec in its format elaboration	selfhost/src/el_ex_format.loft

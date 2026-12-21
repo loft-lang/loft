@@ -1,0 +1,22 @@
+pub fn apply(f: fn(integer) -> text, x: integer) -> text {
+  "[{f(x)}]"
+}
+
+pub fn plain(x: integer) -> text {
+  "{x}p"
+}
+
+// Locals after the call: C names them by their rank among the variables it writes, so the
+// buffers it never writes move no name.
+pub fn keyed(f: fn(integer) -> text, n: integer) -> integer {
+  first = "{f(n)}!";
+  xs: vector<integer> = [];
+  for i in 0..n {
+    xs += [i * 3];
+  }
+  total = len(first);
+  for x in xs {
+    total += x;
+  }
+  total
+}

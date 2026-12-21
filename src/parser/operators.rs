@@ -605,7 +605,7 @@ impl Parser {
                         matches!(first.unspan(), Value::Set(s, rhs) if *s == var_nr
                             && (matches!(rhs.unspan(), Value::Call(d, _)
                                 if self.data.def(*d).name().starts_with("n_")
-                                    && *self.data.def(*d).code() != Value::Null
+                                    && !self.data.is_native_callee(*d)
                                     && !self.data.def(*d).returns_borrowed_view())
                                 || matches!(rhs.unspan(), Value::Block(bl) if bl.name == "iter_vec")))
                     });
@@ -803,9 +803,11 @@ impl Parser {
             Value::Call(fn_nr, args) => {
                 let def = &self.data.def(*fn_nr);
                 // User function with code (not a built-in op)
+                // A body placed from its file's header (@PLN249) is one too: it holds no code
+                // here, and `Data::has_loft_body` is the spelling that knows.
                 def.name().starts_with("n_")
                     && !def.returned_ref
-                    && *def.code() != Value::Null
+                    && (*def.code() != Value::Null || self.data.bodied_elsewhere.contains(fn_nr))
                     && !self.answers_caller_buffer(*fn_nr, args)
             }
             // Struct constructor blocks allocate a store too — when assigned
@@ -8152,7 +8154,7 @@ impl Parser {
             if !reassigned {
                 body.walk(&mut |node| {
                     if let Value::Call(fn_nr, args) = node.unspan()
-                        && *data.def(*fn_nr).code() != Value::Null
+                        && !data.is_native_callee(*fn_nr)
                     {
                         let callee = crate::parser::closures::callee_param_whole_writes(
                             *fn_nr, data, &mut cache,

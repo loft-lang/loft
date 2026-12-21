@@ -1663,6 +1663,9 @@ fn run_test_inner(
     } else {
         let _ = p.parse(&path, false);
     }
+    // @C106 — the `#c` arity gate, between the parse and the scope pass as on the program path
+    // and under `loft --tests`: an over-ceiling binding is refused where it is declared.
+    loft::use_analysis::c_binding_call_unsupported(&p.data, &mut p.diagnostics, &path);
     let had_errors = !p.diagnostics.is_empty()
         && p.diagnostics.lines().iter().any(|l| {
             !matches!(

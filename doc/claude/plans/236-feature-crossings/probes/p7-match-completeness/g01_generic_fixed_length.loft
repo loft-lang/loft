@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// GENERIC: a slice match of fixed lengths in a function over `vector<T>`, T a text.
+fn n<T>(v: vector<T>) -> integer { match v { [] => 0, [_, _] => 2, _ => 9 } }
+fn main() { println("{n(["a", "b"])}"); }
+// EXPECT: 2

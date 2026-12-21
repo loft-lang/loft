@@ -863,6 +863,60 @@ fn push_target(m: vector<scope_scan::VarList>, r: integer, h: integer) {
   m += [scope_scan::VarList { v: r, items: [h] }];
 }
 
+// `branch_join_share` — the switch `LOFT_NO_BRANCH_JOIN_SHARE=1` turns off (loft#2923).
+fn branch_join_share() -> boolean {
+  env_variable("LOFT_NO_BRANCH_JOIN_SHARE") == null
+}
+
+// `branch_results`: the results a value branch can yield — each arm of an `if`, the last operator
+// of a value block or an insert, through a span.  Any other shape is its own result.
+fn branch_results(n: ir::Node, out: vector<ir::Node>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdIf { t, f } => {
+      branch_results(t, out);
+      branch_results(f, out);
+    },
+    NdBlock { block } => if block[0].name != "fn_ref_with_closure" && len(block[0].operators) > 0 {
+      branch_results(block[0].operators[-1]!, out);
+    } else {
+      out += [u];
+    },
+    NdInsert { items } => if len(items) > 0 {
+      branch_results(items[-1]!, out);
+    } else {
+      out += [u];
+    },
+    _ => out += [u]
+  }
+}
+
+// `closure_keep_set`'s walk at a holder `p` set from a value branch: the same sharing as `p = x`
+// on every path that yields another holder (`pick = if c { fwd } else { inner }`, loft#2923).
+fn branch_share(k: ClosureKeep, kw: KeepWalk, p: integer, rhs: ir::Node) {
+  if !branch_join_share() {
+    scope_scan::set_add(kw.foreign, p);
+    return;
+  }
+  tails: vector<ir::Node> = [];
+  branch_results(rhs, tails);
+  for t in tails {
+    match t {
+      NdVar { n: x } => if scope_fn::has(k.holders, x) {
+        kw.shared = true;
+      } else {
+        scope_scan::set_add(kw.foreign, p);
+      },
+      NdBlock { block } => if block[0].name != "fn_ref_with_closure" {
+        scope_scan::set_add(kw.foreign, p);
+      },
+      NdNull => {},
+      NdInt => {},
+      _ => scope_scan::set_add(kw.foreign, p)
+    }
+  }
+}
+
 fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, database: integer, kw: KeepWalk) {
   u = scope_fn::unspan(n);
   inner = in_loop || u is NdLoop;
@@ -895,8 +949,10 @@ fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, datab
             scope_scan::set_add(kw.foreign, p);
           },
           NdBlock { block } => if block[0].name != "fn_ref_with_closure" {
-            scope_scan::set_add(kw.foreign, p);
+            branch_share(k, kw, p, rhs);
           },
+          NdIf => branch_share(k, kw, p, rhs),
+          NdInsert => branch_share(k, kw, p, rhs),
           NdNull => {},
           NdInt => {},
           _ => scope_scan::set_add(kw.foreign, p)

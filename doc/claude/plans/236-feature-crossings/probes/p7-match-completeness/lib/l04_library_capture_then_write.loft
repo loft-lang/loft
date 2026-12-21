@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// P7-D4 across the library line: a capture of a library enum's field, the subject emptied through a link.
+// Run: loft --lib libs l04_library_capture_then_write.loft
+use shapes7::*;
+fn main() { s: Shape = Circle { r: 9 }; l = &s; t = match s { Circle { r } => { l = Dot; r }, _ => 0 }; println("{t}"); }
+// EXPECT: 9

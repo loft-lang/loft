@@ -1345,6 +1345,36 @@ fn table_with_version(table: &str, requirement: &str) -> Option<String> {
     ))
 }
 
+/// @PLN249 B1 — `file`'s package name and its path inside the package's source directory
+/// (the directory of the manifest's `entry`), `::`-joined without `.loft`; the entry file itself is the
+/// package's name alone.  `None` with no `loft.toml` in the eight directories above it.
+pub fn package_key(file: &str) -> Option<String> {
+    let path = std::path::Path::new(file);
+    let mut dir = path.parent()?;
+    for _ in 0..8 {
+        let manifest = dir.join("loft.toml");
+        if crate::file_access::is_file(&manifest) {
+            let m = read_manifest(&manifest.to_string_lossy())?;
+            let name = m.name?;
+            let entry = m.entry.unwrap_or_else(|| format!("src/{name}.loft"));
+            let base = dir.join(std::path::Path::new(&entry).parent()?);
+            let rel = crate::file_access::with_extension(path.strip_prefix(&base).ok()?, "");
+            let tail: Vec<String> = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            let tail = tail.join("::");
+            return Some(if tail == name {
+                name
+            } else {
+                format!("{name}::{tail}")
+            });
+        }
+        dir = dir.parent()?;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

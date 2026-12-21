@@ -24,6 +24,7 @@ mod eq;
 mod files;
 mod fnval;
 pub mod hosted;
+mod link;
 mod parse;
 mod reflect;
 mod reltable;
@@ -34,6 +35,8 @@ mod tidy;
 pub(crate) mod tls;
 mod unicode;
 mod units;
+pub use link::{RECIPE_OPEN as TYPE_RECIPE, adopt_seed_types, dispatcher_code};
+pub use units::COPY_MARK;
 mod wide_ledger;
 
 use crate::data::{Data, DefType, Type, Value};
@@ -304,6 +307,8 @@ pub(crate) struct Cx<'a> {
     /// `@FR-R-FnRefBuffer`: the signatures a call asked for with the caller's record buffer —
     /// each gets a `loft_call_<code>b` dispatcher beside `loft_call_<code>`.
     pub(crate) fn_sigs_buf: std::cell::RefCell<std::collections::BTreeSet<usize>>,
+    /// Per definition, each variable's rank among the variables C writes (`Cx::c_rank`).
+    c_ranks: std::cell::RefCell<std::collections::HashMap<u32, Vec<Option<u16>>>>,
     /// Every function the unit uses as a value, by definition number.
     fn_values: std::cell::RefCell<std::collections::BTreeSet<u32>>,
     /// @PLN249 B8: the functions a split build's units name as values by a constant the shared
@@ -559,6 +564,7 @@ impl<'a> Cx<'a> {
             consts: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             fn_sigs: std::cell::RefCell::new(Vec::new()),
             fn_sigs_buf: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            c_ranks: std::cell::RefCell::new(std::collections::HashMap::new()),
             fn_values: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             fn_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             tp_ids: std::cell::RefCell::new(std::collections::BTreeSet::new()),
@@ -806,7 +812,19 @@ impl<'a> Cx<'a> {
     /// that share a name keep their number beside it, so no two C names collide.
     pub(crate) fn type_ident(&self, tp: u16) -> String {
         let all = self.type_idents.get_or_init(|| {
-            let names: Vec<String> = self.stores.types.iter().map(|t| c_ident(&t.name)).collect();
+            // @PLN249 B10b — a per-file build names a type by its key (`headers::type_names`):
+            // the store's name of a type is qualified only when another file defines the same
+            // name, which a file's unit built apart cannot see.
+            let keys = self
+                .data
+                .per_file
+                .then(|| crate::headers::type_names(self.data, self.stores));
+            let names: Vec<String> = (0..self.stores.types.len())
+                .map(|tp| match &keys {
+                    Some(k) => c_ident(&k.ident(tp as u16)),
+                    None => c_ident(&self.stores.types[tp].name),
+                })
+                .collect();
             let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
             for n in &names {
                 *seen.entry(n.as_str()).or_default() += 1;
@@ -903,7 +921,32 @@ impl<'a> Cx<'a> {
         if self.needs_rekey(tp) {
             let _ = self.copy_type(tp);
         }
-        format!("&loft_sidecar{tp}")
+        format!("&loft_sidecar{}", self.table_suffix(tp))
+    }
+
+    /// The part of a per-type table's or helper's name that stands for type `tp`
+    /// (`loft_sidecar<…>`, `loft_show<…>`, `loft_eq<…>`): its number, or in a split build its
+    /// ident (`__<ident>`, [`Cx::type_ident`]).  The number moves when a type is added anywhere
+    /// before it, and a unit is compiled apart from the program's other files (@PLN249 B10a).
+    /// A builtin type keeps its number: the runtime defines its helpers (`loft_ser5`).  The
+    /// double underscore keeps a type's name clear of the runtime's (`loft_show_text`).
+    pub(crate) fn table_suffix(&self, tp: u16) -> String {
+        if self.split_units.get() && tp >= crate::database::BASE_TYPES {
+            format!("__{}", self.type_ident(tp))
+        } else {
+            tp.to_string()
+        }
+    }
+
+    /// The types of a helper table (`show_types`, `eq_types`, `ser_types`) in the order their
+    /// helpers are written: by number, or in a split build by the name [`Cx::table_suffix`]
+    /// gives each, since type numbers follow the files the program reached first (@PLN249 B10).
+    pub(crate) fn table_order(&self, types: &std::collections::BTreeSet<u16>) -> Vec<u16> {
+        let mut out: Vec<u16> = types.iter().copied().collect();
+        if self.split_units.get() {
+            out.sort_by_cached_key(|&tp| self.table_suffix(tp));
+        }
+        out
     }
 
     /// A whole-image load of a store minted as `tp` converts an image of another layout
@@ -940,25 +983,26 @@ impl<'a> Cx<'a> {
                 .map(|r| r.old),
         );
         let desc = self.stores.layout_descriptor(&roots);
+        let sx = self.table_suffix(tp);
         let text = format!("{}--facts--\n{}", desc.render_dump(), desc.render_facts());
         let mut v: Vec<String> = text.bytes().map(|b| b.to_string()).collect();
         v.push("0".into());
         let _ = writeln!(
             out,
-            "static const char loft_upd{tp}[] = {{ {} }};",
+            "static const char loft_upd{sx}[] = {{ {} }};",
             v.join(", ")
         );
         let names: Vec<String> = desc.names.values().map(|n| body::c_string(n)).collect();
         let ids: Vec<String> = desc.names.keys().map(u16::to_string).collect();
         let _ = writeln!(
             out,
-            "static const char *const loft_upn{tp}[] = {{ {} }};\nstatic const uint16_t loft_upt{tp}[] = {{ {} }};",
+            "static const char *const loft_upn{sx}[] = {{ {} }};\nstatic const uint16_t loft_upt{sx}[] = {{ {} }};",
             names.join(", "),
             ids.join(", ")
         );
         let _ = writeln!(
             out,
-            "static const loft_upgrade loft_up{tp} = {{ loft_upd{tp}, loft_upn{tp}, loft_upt{tp}, {}, {} }};",
+            "static const loft_upgrade loft_up{sx} = {{ loft_upd{sx}, loft_upn{sx}, loft_upt{sx}, {}, {} }};",
             names.len(),
             body::c_string(&self.stores.release().version)
         );
@@ -1013,24 +1057,25 @@ impl<'a> Cx<'a> {
         for &tp in self.sidecars.borrow().iter() {
             let id = crate::schema_sidecar::LayoutIdentity::of_store(self.stores, u16::MAX, tp);
             let text = id.to_sidecar();
+            let sx = self.table_suffix(tp);
             let marker = format!("slot={}\n", u16::MAX);
             let (before, after) = text.split_once(&marker).unwrap_or((&text, ""));
-            let _ = writeln!(out, "static const char loft_scb{tp}[] = {};", bytes(before));
-            let _ = writeln!(out, "static const char loft_sca{tp}[] = {};", bytes(after));
+            let _ = writeln!(out, "static const char loft_scb{sx}[] = {};", bytes(before));
+            let _ = writeln!(out, "static const char loft_sca{sx}[] = {};", bytes(after));
             let _ = writeln!(
                 out,
-                "static const char loft_scd{tp}[] = {};",
+                "static const char loft_scd{sx}[] = {};",
                 bytes(&id.dump)
             );
             let up = if self.upgrades.borrow().contains(&tp) {
                 self.upgrade_table(&mut out, tp);
-                format!("&loft_up{tp}")
+                format!("&loft_up{sx}")
             } else {
                 "0".to_string()
             };
             let _ = writeln!(
                 out,
-                "static const loft_sidecar loft_sidecar{tp} = {{ {tp}, loft_scb{tp}, loft_sca{tp}, UINT64_C({}), loft_scd{tp}, {}, {}, {}, {}, {up} }};",
+                "static const loft_sidecar loft_sidecar{sx} = {{ {tp}, loft_scb{sx}, loft_sca{sx}, UINT64_C({}), loft_scd{sx}, {}, {}, {}, {}, {up} }};",
                 id.layout_hash,
                 body::c_string(&self.stores.release().oldest),
                 body::c_string(&self.stores.release().bridge),
@@ -1052,7 +1097,7 @@ impl<'a> Cx<'a> {
     /// The C name of plain enum type `tp`'s value names, indexed by value (1-based).
     pub(crate) fn enum_names(&self, tp: u16) -> String {
         self.enum_names.borrow_mut().insert(tp);
-        format!("loft_enum{tp}")
+        format!("loft_enum{}", self.table_suffix(tp))
     }
 
     /// The C name of record type `tp`'s default bytes — what the interpreter's default walk
@@ -1659,23 +1704,35 @@ impl<'a> Cx<'a> {
                 .collect();
             let _ = writeln!(
                 out,
-                "static const char *const loft_enum{tp}[] = {{ \"\", {} }};",
+                "static const char *const loft_enum{}[] = {{ \"\", {} }};",
+                self.table_suffix(*tp),
                 names.join(", ")
             );
         }
-        for (tp, bytes) in self.defaults.borrow().iter() {
-            let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
-            let _ = writeln!(
-                out,
-                "static const uint8_t loft_dflt_{}[{}] = {{ {} }};",
-                self.type_ident(*tp),
-                bytes.len().max(1),
-                if list.is_empty() {
-                    "0".to_string()
-                } else {
-                    list.join(", ")
-                }
-            );
+        // In the order of the lines, not of the type numbers: a type's number follows the
+        // order the build met it in, and a file built alone meets its types in another order
+        // than the whole program (@PLN249's gate, REPRODUCIBLE_OUTPUT.md).
+        let mut defaults: Vec<String> = self
+            .defaults
+            .borrow()
+            .iter()
+            .map(|(tp, bytes)| {
+                let list: Vec<String> = bytes.iter().map(u8::to_string).collect();
+                format!(
+                    "static const uint8_t loft_dflt_{}[{}] = {{ {} }};",
+                    self.type_ident(*tp),
+                    bytes.len().max(1),
+                    if list.is_empty() {
+                        "0".to_string()
+                    } else {
+                        list.join(", ")
+                    }
+                )
+            })
+            .collect();
+        defaults.sort();
+        for line in defaults {
+            let _ = writeln!(out, "{line}");
         }
         // `@FR-R-Apart` instance 2: each record of fixed-length float vectors as its value.
         if let Some(ap2) = self.ap2.get() {
@@ -1742,7 +1799,8 @@ impl<'a> Cx<'a> {
             let call = self.show_top_call(tp, "s", "r", "2");
             let _ = writeln!(
                 out,
-                "static void loft_swap_show{tp}(loft_cx *cx, loft_text *s, loft_ref r) {{ {call}; }}"
+                "static void loft_swap_show{}(loft_cx *cx, loft_text *s, loft_ref r) {{ {call}; }}",
+                self.table_suffix(tp)
             );
         }
         out.push_str(&self.deliver_code());
@@ -1767,11 +1825,26 @@ impl<'a> Cx<'a> {
     /// definition number, which moves whenever a definition is added before it (@PLN229: a
     /// unit's text depends on the constants it reads, not on the others).  Two constants that
     /// share a name keep their number beside it, so no two C names collide.
+    /// @PLN249 B10b — a per-file build names a constant by its file's key and its name, as it
+    /// names a type (`type_ident`): whether another file defines a constant of the same name is
+    /// no fact a file's unit built apart can see, so a number beside a shared name would differ
+    /// between the whole build and the file built alone.
     fn const_ident(&self, d: u32) -> String {
         let all = self.const_idents.get_or_init(|| {
+            let keys = self
+                .data
+                .per_file
+                .then(|| crate::headers::FileKeys::new(self.data));
             let built: Vec<(u32, String)> = (0..self.data.definitions())
                 .filter(|&c| self.data.def(c).const_ref.is_some())
-                .map(|c| (c, c_ident(&self.data.def(c).name)))
+                .map(|c| {
+                    let def = self.data.def(c);
+                    let name = match &keys {
+                        Some(k) => format!("{}::{}", k.of(self.data, def.source), def.name),
+                        None => def.name.clone(),
+                    };
+                    (c, c_ident(&name))
+                })
                 .collect();
             let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
             for (_, n) in &built {
@@ -1795,10 +1868,20 @@ impl<'a> Cx<'a> {
     }
 
     /// Each constant's store, as words, and `loft_init`, which loads them before `main` runs.
+    /// Beside the constants this program's code reads, every built constant of a file placed
+    /// from its header (@PLN249): that file's unit, compiled apart, reads it by name and
+    /// defines neither its store nor its load.
     fn const_code(&self) -> String {
         let mut out = String::new();
         let mut init = String::from("static void loft_init(loft_cx *cx) {\n");
-        for &d in self.consts.borrow().iter() {
+        let mut consts = self.consts.borrow().clone();
+        if !self.data.placed_sources.is_empty() {
+            consts.extend((0..self.data.definitions()).filter(|&d| {
+                let def = self.data.def(d);
+                def.const_ref.is_some() && self.data.placed_sources.contains(&def.source)
+            }));
+        }
+        for &d in &consts {
             let Some(r) = self.data.def(d).const_ref else {
                 continue;
             };
@@ -1914,6 +1997,46 @@ pub(crate) fn spell_twin(data: &Data, key: &crate::twins::TwinKey) -> String {
 }
 
 impl Cx<'_> {
+    /// `v`'s rank among the variables of `d` the C writer writes: its number with every work
+    /// text C never writes ([`body::fnref_only_texts`]) below it taken out, or `None` for one
+    /// of those.  The one numbering every C name of a variable takes ([`body::var_name`]).
+    pub(crate) fn c_rank(&self, d: u32, v: u16) -> Option<u16> {
+        if let Some(r) = self.c_ranks.borrow().get(&d) {
+            return r.get(v as usize).copied().unwrap_or(Some(v));
+        }
+        let def = self.data.def(d);
+        let skip = body::fnref_only_texts(def, self.data);
+        let mut next = 0u16;
+        let ranks: Vec<Option<u16>> = (0..def.variables().count())
+            .map(|u| {
+                if skip.contains(&u) {
+                    None
+                } else {
+                    next += 1;
+                    Some(next - 1)
+                }
+            })
+            .collect();
+        let r = ranks.get(v as usize).copied().unwrap_or(Some(v));
+        self.c_ranks.borrow_mut().insert(d, ranks);
+        r
+    }
+
+    /// The work texts of `d` C never writes: those [`Self::c_rank`] gives no rank.
+    pub(crate) fn c_unwritten(&self, d: u32) -> Vec<u16> {
+        let _ = self.c_rank(d, 0);
+        self.c_ranks
+            .borrow()
+            .get(&d)
+            .map(|r| {
+                (0..r.len())
+                    .filter(|&u| r[u].is_none())
+                    .map(|u| u as u16)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// `d`'s invariant inputs (`@FR-R-Inputs`, `hoist::callee_inputs`): the vectors it indexes
     /// that a caller holding their headers may hand it.  `None` when it has none, under
     /// `LOFT_NO_CALLEE_INPUTS=1` / `LOFT_NO_VECTOR_HOIST=1`, or when it is not a loft body.
@@ -2047,6 +2170,22 @@ impl Cx<'_> {
             if cands.contains(&c) {
                 hot.insert(c);
                 work.push(c);
+            }
+        }
+        // @PLN249 B10 — in a per-file build a function another file can call may be called
+        // from that file's loops, which a unit built apart cannot see: it is taken as reached
+        // from one, so a function's storage class is a fact of its own file.  So is a copy
+        // (`split_file`): every unit that calls it holds one, and which other file's loop calls
+        // it is no fact of the unit that holds the copy.
+        if self.data.per_file {
+            for d in 0..self.data.definitions() {
+                let def = self.data.def(d);
+                if self.data.callable_elsewhere(d) || def.is_stdlib() || def.is_instance() {
+                    if cands.contains(&d) {
+                        hot.insert(d);
+                    }
+                    work.push(d);
+                }
             }
         }
         let mut seen = std::collections::BTreeSet::new();
@@ -2421,7 +2560,15 @@ fn write_twins(
             why,
         })?;
         let _ = writeln!(protos, "{};", proto_of(&sig));
-        let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
+        // @PLN249 B10c — a twin is a copy in a per-file build: its callers' units each hold one.
+        if cx.split_units.get() && cx.data.per_file {
+            let _ = write!(
+                bodies,
+                "\n{SPLIT_FN}{SPLIT_COPY}*/\n{sig} {{\n{body}}}\n{SPLIT_FN_END}\n"
+            );
+        } else {
+            let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
+        }
     }
     Ok(())
 }
@@ -2584,8 +2731,24 @@ fn emit_unit_with(
                 && native_c(runtime_name(data, d)).is_none()
         })
         .collect();
-    // The roots first, so a refusal names the function asked for before one it reaches.
-    fns.sort_unstable_by_key(|d| (!roots.contains(d), *d));
+    // The roots first, so a refusal names the function asked for before one it reaches; then
+    // by where each stands in its file.  A definition made while a body is read (a lambda, an
+    // instance) is numbered in the order the bodies were read, which a read ahead from another
+    // file changes: by its place in the source, a file's functions are in the same order in
+    // every build the file is in (@PLN249's gate).  The name, then the number, part the
+    // definitions made at one place.
+    fns.sort_by_cached_key(|d| {
+        let def = data.def(*d);
+        let at = def.position();
+        (
+            !roots.contains(d),
+            at.file.to_string(),
+            at.line,
+            at.pos,
+            def.name().to_string(),
+            *d,
+        )
+    });
     trace_reach(data, roots, &all, &fns);
     let browser = shape.browser;
     let mut cx = Cx::new(data, stores, browser);
@@ -2625,6 +2788,21 @@ fn emit_unit_with(
     let split =
         split_units_asked(hosted.is_some() || shape.browser || shape.wasm || shape.fragment);
     cx.split_units.set(split);
+    if split {
+        link::seed_link(&cx);
+    }
+    // @PLN249: a file placed from its header calls its package's prebuilt library from its own
+    // unit, out of this one's reach; the program still opens it and builds the runtime that
+    // resolves its symbols (`LOFT_FFI`), as a whole build of the file's calls does.
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if data.placed_sources.contains(&def.source)
+            && !def.native().is_empty()
+            && let Some(lib) = prebuilt_library(data, def.native())
+        {
+            cx.ffi_libs.borrow_mut().insert(lib);
+        }
+    }
     for &d in &fns {
         crate::data::checkpoint_def("codegen-c", data, d);
         // @PLN249: a function placed from its file's header has its body in that file's unit;
@@ -2651,12 +2829,11 @@ fn emit_unit_with(
                 why,
             })?;
         let _ = writeln!(protos, "{};", proto_of(&sig));
-        if split {
+        if split && let Some(file) = split_file(data, d) {
             // @PLN229 B1: each function's body goes to the unit of the file it is declared in.
             let _ = write!(
                 bodies,
-                "\n{SPLIT_FN}{}*/\n{sig} {{\n{body}}}\n{SPLIT_FN_END}\n",
-                data.def(d).position.file.as_str()
+                "\n{SPLIT_FN}{file}*/\n{sig} {{\n{body}}}\n{SPLIT_FN_END}\n"
             );
         } else {
             let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
@@ -2736,11 +2913,23 @@ fn emit_unit_with(
             .map(|&d| format!("extern const int64_t loft_fnid_{};\n", c_name(data, d)))
             .collect();
         let tps = cx.tp_ids.borrow();
-        decls.extend(
-            tps.iter()
-                .map(|&tp| format!("extern const uint32_t loft_tp_{};\n", cx.type_ident(tp))),
-        );
-        decls.sort();
+        // A per-file build's unit says how to make each type it names that a body alone
+        // made: the program placing the file never parses those bodies (`link::adopt_seed_types`).
+        let names = data
+            .per_file
+            .then(|| crate::headers::type_names(data, cx.stores));
+        decls.extend(tps.iter().map(|&tp| {
+            let how = names
+                .as_ref()
+                .map(|n| link::recipe_comment(&cx, n, tp))
+                .unwrap_or_default();
+            format!(
+                "{how}extern const uint32_t loft_tp_{};\n",
+                cx.type_ident(tp)
+            )
+        }));
+        // By the declaration, whatever comment leads it.
+        decls.sort_by(|a, b| a.lines().last().cmp(&b.lines().last()));
         out.push_str(&decls.concat());
         out.push_str(SPLIT_SHARED);
         for &d in ids.iter() {
@@ -2770,9 +2959,18 @@ fn emit_unit_with(
     if calls_drop {
         out.push_str(&cx.drop_code(&fns));
     }
-    out.push_str(&cx.gen_bodies.borrow());
+    // @PLN249: a per-file build stores each file's unit for builds that do not write its
+    // bodies again, so the parts those bodies wrote are copies in every unit that names them.
+    let parts = |text: &str| {
+        if split && data.per_file {
+            units::parts_as_copies(text)
+        } else {
+            text.to_string()
+        }
+    };
+    out.push_str(&parts(&cx.gen_bodies.borrow()));
     out.push_str(&bodies);
-    out.push_str(&cx.tr_bodies());
+    out.push_str(&parts(&cx.tr_bodies()));
     // The unit's tables, for the runtime (`loft_tn`, `loft_cl`, the lazy drivers): a generated
     // `main` binds them before it starts.  Written last, so it can name every function.
     let mut bind = String::from(
@@ -2828,7 +3026,8 @@ fn emit_unit_with(
 fn split_units_asked(other_kind: bool) -> bool {
     !other_kind
         && !crate::ship_tier::shipped_units()
-        && crate::env_once!(std::env::var("LOFT_C_UNITS").is_ok_and(|v| v != "0"))
+        && (crate::per_file::active()
+            || crate::env_once!(std::env::var("LOFT_C_UNITS").is_ok_and(|v| v != "0")))
 }
 
 /// Where the split build's shared part starts (`units::into_units`).
@@ -2837,8 +3036,30 @@ pub(crate) const SPLIT_SHARED: &str = "\n/*@LOFT_SPLIT_SHARED*/\n";
 pub(crate) const SPLIT_FN: &str = "/*@LOFT_SPLIT_FN ";
 /// Opens a function's prototype in its file's section where the build placed the file from its
 /// header (@PLN249): the function is that file's unit's, which this build does not write.
-pub(crate) const SPLIT_PLACED: &str = "/*@LOFT_PLACED*/";
+pub const SPLIT_PLACED: &str = "/*@LOFT_PLACED*/";
 pub(crate) const SPLIT_FN_END: &str = "/*@LOFT_SPLIT_FN_END*/";
+/// The file a function's body is marked with when no one file owns it (@PLN249 B10c): the cut
+/// gives every unit that calls it a copy of its own (`units::into_units`).
+pub(crate) const SPLIT_COPY: &str = "@copy";
+
+/// The file whose unit a split build writes `d`'s body in.  In a per-file build a function no
+/// one file owns — a standard-library function, a generic's instance — is copied into each unit
+/// that calls it ([`SPLIT_COPY`]): a unit is built apart from the program's other files, so the
+/// function cannot be one other unit's.
+///
+/// A function the program makes from every file — the upgrade drain, which calls each file's
+/// fills, and the register of its upgrade routines — is a fact of the whole program: its body
+/// goes to the link unit (`None`, B9), and each unit that calls it declares it.
+fn split_file(data: &Data, d: u32) -> Option<&str> {
+    let def = data.def(d);
+    if data.per_file && matches!(def.name(), "n___upgrade_drain" | "n___upgrade_register") {
+        None
+    } else if data.per_file && (def.is_stdlib() || def.is_instance()) {
+        Some(SPLIT_COPY)
+    } else {
+        Some(def.position.file.as_str())
+    }
+}
 /// The line each unit of a split build starts with, as the C driver reads it (`c_driver`).
 pub const SPLIT_UNIT: &str = "/*@LOFT_UNIT ";
 
@@ -3748,6 +3969,35 @@ fn ledger_table(data: &Data, out: &mut String) -> String {
     )
 }
 
+/// `LOFT_C_IR=<name>` — the IR the C writer is handed for each function named `<name>`
+/// (`n_<name>` and its `@cp` variants), on stderr in the form `LOFT_LOG`'s IR dump prints:
+/// what the native path sees after the scope pass and the IR rewrites, which an
+/// interpreted run's dump does not show (a per-file build places files from headers only
+/// on this path).
+fn dump_ir(data: &Data) {
+    let Ok(want) = std::env::var("LOFT_C_IR") else {
+        return;
+    };
+    let exact = format!("n_{want}");
+    let variant = format!("{exact}@");
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if def.def_type != DefType::Function
+            || !(def.name() == exact || def.name().starts_with(&variant))
+        {
+            continue;
+        }
+        let mut vars = crate::variables::Function::copy(def.variables());
+        let mut s: Vec<u8> = Vec::new();
+        if data
+            .show_code(&mut s, &mut vars, def.code(), 0, false)
+            .is_ok()
+        {
+            eprintln!("{} {}\n", def.header(data, d), String::from_utf8_lossy(&s));
+        }
+    }
+}
+
 fn emit_program_counted(
     data: &Data,
     stores: &Stores,
@@ -3759,7 +4009,19 @@ fn emit_program_counted(
         return emit_tests(data, stores, expected, shape);
     }
     let (main, call) = program_main(data, stores, main)?;
-    let mut out = emit_unit_shaped(data, stores, &[main], shape)?;
+    dump_ir(data);
+    let mut roots = vec![main];
+    let mut keep = std::collections::HashSet::new();
+    if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
+        let callable = per_file_roots(data, main);
+        keep.extend(callable.iter().map(|&d| c_name(data, d)));
+        roots.extend(callable);
+        // @PLN249 B9 — the function values the other units of the link name, and the
+        // sidecars: nothing this build writes names one a placed file's load reads.
+        roots.extend(link::seeded_functions(data));
+        keep.extend(link::seeded_sidecars());
+    }
+    let mut out = emit_unit_shaped(data, stores, &roots, shape)?;
     let ledger = ledger_table(data, &mut out);
     let _ = write!(
         out,
@@ -3767,10 +4029,46 @@ fn emit_program_counted(
         anchor(stores),
     );
     // The finished program names what it uses: what nothing names is not written.
-    let out = tidy::drop_unnamed(&out, RUNTIME_END);
+    let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
     // @PLN229 B1: the split build's units are cut last, from the finished unit — after `main` is
     // added and what nothing names is dropped, both of which read the program as one unit.
-    Ok(units::into_units(&out, RUNTIME_END))
+    Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
+}
+
+/// @PLN249 B10 — the functions a per-file build writes beside what `main` reaches: every
+/// loft function of a file parsed here that another file can call (`Data::callable_elsewhere`),
+/// a declared binding to a native among them (its wrapper, which callers in other files name).
+/// A file's unit is then a function of its own source and the headers it reads, never of what
+/// the program it was built for happens to call: the program that links it may call more.
+/// A generic's template is no function until it is instantiated, and an instance or a
+/// standard-library function belongs to no one file, so neither roots a unit.  An upgrade fill
+/// or routine wrapper roots its declaring file: the program's drain calls it, whichever files
+/// load a store.  The drain and the register of the upgrade routines root the build that made
+/// them: the link build places the files that load, so no body there calls the drain its unit
+/// holds (`split_file`).
+fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
+    let fills: std::collections::HashSet<u32> = crate::parser::Parser::upgrade_fill_defs(data)
+        .into_iter()
+        .collect();
+    let program_wide = ["n___upgrade_drain", "n___upgrade_register"]
+        .map(|n| data.made_nr(n))
+        .into_iter()
+        .filter(|&d| d < data.definitions() && data.def(d).code != Value::Null);
+    (0..data.definitions())
+        .filter(|&d| {
+            let def = data.def(d);
+            d != main
+                && def.def_type == DefType::Function
+                && def.rust.is_empty()
+                // A body, or a binding to a native (`#native "n_…"`): its wrapper is the file's.
+                && (def.code != Value::Null || !def.native().is_empty())
+                && def.type_params.is_empty()
+                && !def.is_instance()
+                && !def.is_stdlib()
+                && (data.callable_elsewhere(d) || fills.contains(&d))
+        })
+        .chain(program_wide)
+        .collect()
 }
 
 /// The program's `main` and the C statement that calls it, as the interpreter's
@@ -4282,7 +4580,7 @@ fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
         .ok_or_else(|| format!("returns {}", type_word(def.returned())))?;
     let mut params = vec!["loft_cx *cx".to_string()];
     for (i, attr) in def.attributes().iter().enumerate() {
-        let name = body::var_name(
+        let name = body::param_name(
             &attr.name,
             u16::try_from(i).map_err(|_| "a parameter out of range")?,
         );
@@ -4462,7 +4760,7 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
         .filter(|(i, _)| apv.as_ref().is_none_or(|(_, _, rb)| *rb != Some(*i)))
         .map(|(i, &a)| {
             let c = shapes[a as usize];
-            let name = body::var_name(vars.name(a), a);
+            let name = body::var_name(cx, d, a);
             let apv_rec = apv.as_ref().and_then(|(_, roles, _)| roles.apart.get(&a));
             let decl = if let Some(t) = apv_rec.and_then(|r| cx.ap2_ctype(*r)) {
                 format!("const {t} *loft_avp{a}")
@@ -4676,7 +4974,7 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
         .roots
         .get(&d)
         .filter(|_| !has_dv)
-        .map(|&b| body::var_name(vars.name(b), b));
+        .map(|&b| body::var_name(cx, d, b));
     Ok((
         sig,
         framed(
@@ -6162,12 +6460,13 @@ fn framed(
         ),
         None => whole,
     };
-    if cx.split_units.get() {
+    if cx.split_units.get()
+        && let Some(file) = split_file(cx.data, d)
+    {
         // @PLN229 B1: the body goes to its function's unit, beside the frame wrapper.
         let _ = write!(
             cx.gen_bodies.borrow_mut(),
-            "\n{SPLIT_FN}{}*/\n{text}{SPLIT_FN_END}\n",
-            def.position.file.as_str()
+            "\n{SPLIT_FN}{file}*/\n{text}{SPLIT_FN_END}\n"
         );
     } else {
         let _ = write!(cx.gen_bodies.borrow_mut(), "\n{text}");
@@ -6370,9 +6669,24 @@ fn emit_tests_shaped(
     // The selector in `argv[1]` stands where a program's path stands: it is taken out before
     // `loft_start`, so `arguments()` lists only what follows it — `[]` from the runner, as on
     // the interpreter — and `argv[0]` stays the executable (loft#2905).
+    // A per-file build roots what another file can call and what the link names, as a
+    // program's build does (`emit_program_counted`).
+    let mut roots = tests.to_vec();
+    let mut keep = std::collections::HashSet::new();
+    if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
+        let callable = per_file_roots(data, u32::MAX);
+        keep.extend(callable.iter().map(|&d| c_name(data, d)));
+        roots.extend(callable.into_iter().filter(|d| !tests.contains(d)));
+        roots.extend(
+            link::seeded_functions(data)
+                .into_iter()
+                .filter(|d| !tests.contains(d)),
+        );
+        keep.extend(link::seeded_sidecars());
+    }
     let mut out = format!(
         "#define LOFT_HALT_RELEASE 1\n{}",
-        emit_unit_shaped(data, stores, tests, shape)?
+        emit_unit_shaped(data, stores, &roots, shape)?
     );
     let _ = write!(
         out,
@@ -6441,8 +6755,8 @@ fn emit_tests_shaped(
         .unwrap_or(out.len());
     out.insert_str(at, &format!("\n{wrappers}"));
     // What nothing names is not written; then the split build's units, cut last (B1).
-    let out = tidy::drop_unnamed(&out, RUNTIME_END);
-    Ok(units::into_units(&out, RUNTIME_END))
+    let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
+    Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
 }
 
 /// Does a value of type `tp` hold, at some depth, another value of its own type?  Such data

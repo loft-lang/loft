@@ -249,7 +249,7 @@ fn copy_unknown_fields(data: &mut Data, d: u32) {
             && was != 0
             && !is_template(was)
         {
-            let resolved = data.def(was).returned.clone();
+            let resolved = data.named_type(was);
             set_attr_type_keeping_optional(data, d, nr, resolved, optional);
         } else if let Type::Vector(content, dep) = &attr_type
             && let Type::Unknown(was) = **content
@@ -375,7 +375,7 @@ pub fn actual_types_deferred(
                     && (!optional || was != 0)
                     && data.def_type(was) != DefType::TypeTemplate
                 {
-                    let resolved = data.def(was).returned.clone();
+                    let resolved = data.named_type(was);
                     if optional {
                         // Only the stub inside the `?` is replaced: `set_returned`'s
                         // "still unknown" check reads the wrapper as already set.
@@ -1105,6 +1105,20 @@ fn register_enum_db(data: &mut Data, database: &mut Stores, d: u32) {
             name = format!("__nullable<{}>", data.qualified_type_name(sd));
         }
     }
+    // Two sources may each define an enum of one name (two libraries' `Sh`).  The store's
+    // layout dump and hash name a type by its db name (`Stores::layout_dump`), so the second
+    // definer takes its source-qualified name, as a second structure does
+    // (`database.structure` above): two types under one name are one identity there, and a
+    // dump naming `Sh` twice does not read back.  `LOFT_NO_ENUM_QUALIFY=1` keeps the bare name.
+    if !name.starts_with("__nullable<")
+        && database.has_type(&name)
+        && !crate::env_once!(std::env::var_os("LOFT_NO_ENUM_QUALIFY").is_some())
+    {
+        let qualified = data.qualified_type_name(d);
+        if !database.has_type(&qualified) {
+            name = qualified;
+        }
+    }
     // MINT, always — idempotence is keyed on the DEF above, never on the name.
     //
     // A db name is NOT unique across defs. The stdlib declares `enum Format`
@@ -1723,4 +1737,64 @@ fn set_mutable_directed(data: &mut Data, on_d: u32, fields: &[(String, bool)], d
         }
         data.definitions[on_d as usize].attributes[a_nr].mutable = false;
     }
+}
+
+/// Can a value of type `t` hold a record of definition `target`, at any depth — through a
+/// reference, an enum's payload, a collection's elements, a tuple?  A type this walk does not
+/// know answers YES: a miss here would let a loop hold a header something can still move.
+pub(crate) fn type_reaches(
+    data: &Data,
+    t: &Type,
+    target: u32,
+    seen: &mut std::collections::HashSet<u32>,
+) -> bool {
+    match t {
+        Type::Integer(_)
+        | Type::Boolean
+        | Type::Float
+        | Type::Single
+        | Type::Character
+        | Type::Text(_)
+        | Type::Null
+        | Type::Void
+        | Type::Never
+        | Type::Enum(_, false, _) => false,
+        Type::Reference(d, _)
+        | Type::Enum(d, true, _)
+        | Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _)
+        | Type::Hash(d, _, _) => def_reaches(data, *d, target, seen),
+        Type::Vector(elm, _) | Type::Optional(elm) | Type::RefVar(elm) | Type::Rewritten(elm) => {
+            type_reaches(data, elm, target, seen)
+        }
+        Type::Tuple(elms) => elms.iter().any(|e| type_reaches(data, e, target, seen)),
+        _ => true,
+    }
+}
+
+fn def_reaches(
+    data: &Data,
+    d: u32,
+    target: u32,
+    seen: &mut std::collections::HashSet<u32>,
+) -> bool {
+    if d == target {
+        return true;
+    }
+    if d as usize >= data.definitions.len() {
+        return true;
+    }
+    if !seen.insert(d) {
+        return false;
+    }
+    data.def(d)
+        .attributes()
+        .iter()
+        .any(|a| type_reaches(data, &a.typedef, target, seen))
+        || data
+            .children_of(d)
+            .into_iter()
+            .any(|c| data.def_type(c) == DefType::EnumValue && def_reaches(data, c, target, seen))
 }

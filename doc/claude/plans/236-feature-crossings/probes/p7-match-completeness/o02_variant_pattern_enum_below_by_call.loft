@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The control for o01: the vector comes from a function, the enum still below.
+fn main() { v = mk(); r = match v { [Kw { k }, ..] => k, _ => -1 }; println("{r}"); }
+fn mk() -> vector<Tok> { [Kw { k: 7 }, End] }
+enum Tok { Kw { k: integer }, End }
+// EXPECT: 7

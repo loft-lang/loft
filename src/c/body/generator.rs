@@ -395,7 +395,7 @@ impl FnWriter<'_> {
                 } else {
                     held(self.cx, c)
                 };
-                let name = super::var_name(self.vars.name(v as u16), v as u16);
+                let name = super::var_name(self.cx, self.d, v as u16);
                 // A link is the caller's: nothing of it is the frame's to copy or free.
                 (
                     ty,
@@ -477,7 +477,7 @@ impl FnWriter<'_> {
                     && self.shapes[v] == CType::Ref
                     && crate::data::is_dbref(self.vars.tp(v as u16).base())
             })
-            .map(|v| super::var_name(self.vars.name(v as u16), v as u16))
+            .map(|v| super::var_name(self.cx, self.d, v as u16))
             .collect()
     }
 
@@ -487,7 +487,7 @@ impl FnWriter<'_> {
     /// than the witness.  A local this writer lowered to no reference (a link, a value tuple)
     /// holds no store here.
     fn stopped_release(&self) -> Vec<(String, Option<String>, String)> {
-        let name = |v: u16| super::var_name(self.vars.name(v), v);
+        let name = |v: u16| super::var_name(self.cx, self.d, v);
         let data = self.cx.data;
         crate::gen_facts::stopped_frame_release(data, self.d)
             .into_iter()

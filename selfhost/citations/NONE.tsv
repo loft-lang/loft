@@ -1,5 +1,26 @@
 # Rust files with no register (runtime / host / not ported), and port files no Rust file
 # stands behind (free text): plan 246 § The register, R3.
+lib/loft_bgen/src/bgen_yield.loft	a part of the bytecode writer, a yield; its sources are linked when P3 reads it
+lib/loft_bgen/src/loft_bgen.loft	port only: the package entry
+lib/loft_cgen/src/loft_cgen.loft	port only: the package entry
+lib/loft_ir/src/load.loft	port only: a program image opened as the compiler's IR records
+lib/loft_ir/src/loft_ir.loft	port only: the package entry
+lib/loft_opt/src/loft_opt.loft	port only: the package entry
+lib/loft_syntax/src/loft_syntax.loft	port only: the package entry
+lib/loft_vm/src/fill.loft	generated from the #loft operator templates in default/*.loft
+lib/loft_vm/src/fill_run.loft	port only: one run-image definition called through the generated operator table
+lib/loft_vm/src/loft_vm.loft	port only: the package entry
+lib/loft_vm/src/native_names.loft	port only: the standard library's native symbol table
+lib/loft_vm/src/native_table.loft	port only: a plain program's natives by OpStaticCall number
+selfhost/src/el_diag.loft	an elaborator part: front-end diagnostics, whose Rust spreads over src/parser/; its sources are linked when P3 reads it
+selfhost/src/el_ex_append.loft	an elaborator part split out of el_ex_place.loft; its sources are linked when P3 reads it
+selfhost/src/el_ex_builtin.loft	an elaborator part: the built-in calls the elaborator writes; its sources are linked when P3 reads it
+selfhost/src/el_ex_parallel.loft	an elaborator part: the parallel expression; its sources are linked when P3 reads it
+selfhost/src/el_ex_proof.loft	an elaborator part: narrowing proofs; its sources are linked when P3 reads it
+selfhost/src/front_bundle.loft	port only: the bundle a program runs from when its definitions are the loft front end's
+selfhost/src/frontend.loft	port only: the loft front end as one call, source text to bundle
+selfhost/src/lil_test.loft	port only: the loft-in-loft test runner
+selfhost/src/run_image.loft	port only: run-image setup for the loft runner
 src/android.rs	host
 src/api_diff.rs	host
 src/api_surface.rs	host
@@ -12,10 +33,12 @@ src/bin/loft-keygen.rs	host
 src/bin/loft-lsp.rs	host
 src/btree.rs	runtime
 src/build_phase.rs	host
+src/build_times.rs	host
 src/c/bodies.rs	not ported
 src/c/body/apart_value.rs	not ported
 src/c/component.rs	host
 src/c/hosted.rs	host
+src/c/link.rs	not ported
 src/c/tls.rs	host
 src/c/units.rs	host
 src/c/wide_ledger.rs	not ported
@@ -169,6 +192,8 @@ src/parser/ship_assertions.rs	host
 src/parser/suggest.rs	not ported
 src/parser/type_intrinsics.rs	not ported
 src/parser/visibility.rs	not ported
+src/per_file.rs	not ported
+src/per_file_build.rs	host
 src/parser/walk_replace_args.rs	not ported
 src/placement.rs	host
 src/platform.rs	host
@@ -196,6 +221,7 @@ src/rewrite_census.rs	host
 src/rpc.rs	host
 src/runtime_error.rs	runtime
 src/scopes/leak_check.rs	not ported
+src/scopes/placed_facts.rs	not ported
 src/scopes/text_return_check.rs	not ported
 src/self_update.rs	host
 src/serve.rs	host
@@ -227,6 +253,7 @@ src/triggers.rs	host
 src/tuple_links.rs	not ported
 src/twins.rs	not ported
 src/type_schema.rs	not ported
+src/unit_times.rs	host
 src/variables/validate.rs	not ported
 src/verify_self.rs	host
 src/walks.rs	runtime
@@ -239,24 +266,4 @@ src/wasm_threads.rs	host
 src/web_browser.rs	host
 src/web_bytes.rs	host
 src/ws_handshake.rs	host
-lib/loft_bgen/src/bgen_yield.loft	a part of the bytecode writer, a yield; its sources are linked when P3 reads it
-lib/loft_bgen/src/loft_bgen.loft	port only: the package entry
-lib/loft_cgen/src/loft_cgen.loft	port only: the package entry
-lib/loft_ir/src/load.loft	port only: a program image opened as the compiler's IR records
-lib/loft_ir/src/loft_ir.loft	port only: the package entry
-lib/loft_opt/src/loft_opt.loft	port only: the package entry
-lib/loft_syntax/src/loft_syntax.loft	port only: the package entry
-lib/loft_vm/src/fill.loft	generated from the #loft operator templates in default/*.loft
-lib/loft_vm/src/fill_run.loft	port only: one run-image definition called through the generated operator table
-lib/loft_vm/src/loft_vm.loft	port only: the package entry
-lib/loft_vm/src/native_names.loft	port only: the standard library's native symbol table
-lib/loft_vm/src/native_table.loft	port only: a plain program's natives by OpStaticCall number
-selfhost/src/el_diag.loft	an elaborator part: front-end diagnostics, whose Rust spreads over src/parser/; its sources are linked when P3 reads it
-selfhost/src/el_ex_append.loft	an elaborator part split out of el_ex_place.loft; its sources are linked when P3 reads it
-selfhost/src/el_ex_builtin.loft	an elaborator part: the built-in calls the elaborator writes; its sources are linked when P3 reads it
-selfhost/src/el_ex_parallel.loft	an elaborator part: the parallel expression; its sources are linked when P3 reads it
-selfhost/src/el_ex_proof.loft	an elaborator part: narrowing proofs; its sources are linked when P3 reads it
-selfhost/src/front_bundle.loft	port only: the bundle a program runs from when its definitions are the loft front end's
-selfhost/src/frontend.loft	port only: the loft front end as one call, source text to bundle
-selfhost/src/lil_test.loft	port only: the loft-in-loft test runner
-selfhost/src/run_image.loft	port only: run-image setup for the loft runner
+src/parser/header_sweep_tests.rs	host

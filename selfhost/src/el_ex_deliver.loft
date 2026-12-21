@@ -34,6 +34,7 @@ use el_ex_copy;
 use el_retpromo;
 use ir_pass_tree;
 use scope_fn;
+use el_ex_literal;
 
 // A `vector<T>?` local's type.
 fn nullable_vector(t: ir::TypeT) -> boolean {
@@ -1064,6 +1065,28 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   if tcd >= 0 && el_expressions::forwards_foreign_store(e, tcd, 0) {
     return code;
   }
+  // `classify_vector_delivery`'s `ForwardCopy` for a tail calling through a function value for
+  // a vector (`tail_calls_through_a_value`, `@FR-O-Opaque`'s vector exception): the call answers
+  // the buffer it hands its target, never this function's, so it runs into `__fwd` and the
+  // buffer adopts it (`emit_forward_copy_409`).  A call through a CAPTURE is the
+  // "captured_fn_ref_call" block, the call its last operator.
+  tcr_call = match tail { NdBlock { block: tcb } => if tcb[0].name == "captured_fn_ref_call" && len(tcb[0].operators) > 0 { el_ir::unspan(tcb[0].operators[-1]!) } else { tail }, _ => tail };
+  tcr = match tcr_call { NdCallRef { var: tcv } => tcv, _ => -1 };
+  if tcr >= 0 && rb >= 0 && ba >= 0 && !own::vector_value_body_off() && match el_types::base(el_vars::tp(vars, tcr)) { TyFunction { result: tfr, consts: tfc } => el_types::base(tfr) is TyVector && len(el_types::deps(el_types::base(tfr))) == 0 && (tfc & (1 << 32)) == 0, _ => false } {
+    fc_elm = match el_types::base(result) { TyVector { inner: fce } => fce, _ => ir::TyVoid };
+    fc_tp = el_ex_vector::append_row(e, fc_elm);
+    fc_fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: fc_elm, dep: [] }, el_vars::Made);
+    el_vars::set_defined(vars, fc_fwd);
+    bl.operators[-1] = el_ir::respan(bl.operators[-1], el_ir::v_block([
+      el_ir::v_set(fc_fwd, tail),
+      el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]),
+      el::cl(e, "OpAdoptVector", [ir::NdVar { n: rb }, ir::NdVar { n: fc_fwd }, ir::NdInt { n: fc_tp }]),
+      ir::NdVar { n: rb }
+    ], ir::TyVector { inner: fc_elm, dep: [rb] }, "fwd_copy_409"));
+    e.b.data.definitions[d].returned = [el_types::with_deps(el_types::without_deps(ret), [ba])];
+    bl.result = [ir::TyVector { inner: fc_elm, dep: [rb] }];
+    return ir::NdBlock { block: [bl] };
+  }
   if match tail { NdBlock { block: stb2 } => stb2[0].name == "iter_vec" || stb2[0].name == "reading file", NdReturn { inner: rfi2 } => match el_ir::unspan(rfi2) { NdBlock { block: rfb2 } => rfb2[0].name == "iter_vec" || rfb2[0].name == "reading file", _ => false }, _ => false } {
     bl.result = [el_types::without_deps(el_types::base(result))];
     return ir::NdBlock { block: [bl] };
@@ -1318,7 +1341,7 @@ pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
         bl.operators[-1] = el_ir::respan(bl.operators[-1], ir::NdCall { def_nr: rcd, args: nargs });
         bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
       } else {
-        bl.operators[-1] = el_ir::respan(bl.operators[-1], el_ex_return::buffer_chain(ir::NdCall { def_nr: rcd, args: nargs }, rb, result));
+        bl.operators[-1] = el_ir::respan(bl.operators[-1], el_ex_return::buffer_chain(e, ir::NdCall { def_nr: rcd, args: nargs }, rb, result));
         bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]] };
         bl.result = [el_types::without_deps(el_types::base(result))];
       }

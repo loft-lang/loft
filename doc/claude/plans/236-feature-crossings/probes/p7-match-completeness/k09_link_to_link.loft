@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// P7-D4 through a link to a link: `l = &e; m = &l`, the body writes `m = Empty`.
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; l = &e; m = &l; r = match e { Wrap { inner } => { m = Empty; "{inner.t} {inner.n}" }, Empty => "empty" }; println(r); }
+// EXPECT: hello 7
+// WAS (P7-D4, built): `USE AFTER FREE (read)` under the store checks; `hello 7` out of released storage without them.

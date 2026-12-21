@@ -247,6 +247,7 @@ pub(crate) const ATTR_VALUE_CONST: u32 = 51; // C124 — a value-const field, or
 pub(crate) const ATTR_WORK_BUFFER: u32 = 52; // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
 pub(crate) const ATTR_PUB_FIELD: u32 = 53; // @PLN187 — a field declared `pub`
 pub(crate) const ATTR_NAME_MADE: u32 = 54; // C23-R7 — the compiler made this parameter
+pub(crate) const ATTR_LEXEME: u32 = 55; // @PLN35 — a token variant's `#lexeme` field
 pub(crate) const ATTR_ALIAS_D_NR: u32 = 0;
 pub(crate) const ATTR_ASSIGNED_LAMBDA_D_NR: u32 = 8;
 
@@ -684,7 +685,7 @@ pub(crate) const RUNIMG_CNATIVES: u32 = 96;
 pub(crate) const RUNIMG_CWD: u32 = 100;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_STRIDE: u32 = 104;
-/// `RunFnRef { def, drop, kind, cascade: integer, hidden: vector<integer> }` — a call through a function
+/// `RunFnRef { def, drop, kind, cascade: integer, hidden: vector<integer>, work: integer }` — a call through a function
 /// reference's shape.
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_DEF: u32 = 0;
@@ -695,9 +696,11 @@ pub(crate) const RUNFNREF_KIND: u32 = 16;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_CASCADE: u32 = 24;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNFNREF_HIDDEN: u32 = 32;
+pub(crate) const RUNFNREF_WORK: u32 = 32;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNFNREF_STRIDE: u32 = 40;
+pub(crate) const RUNFNREF_HIDDEN: u32 = 40;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNFNREF_STRIDE: u32 = 48;
 /// `RunGen { def, zone2: integer, text_args, ref_args, text_locals, owned_locals, tuple_refs:
 /// vector<integer> }` — a generator's frame facts (`gen_facts`).
 /// `RunSidecar { tp, hash, pcoll, pcontent, pkind, prangecontent: integer, prefusal,
@@ -1783,6 +1786,7 @@ mod tests {
         assert_eq!(pos(ids.attribute, "work_buffer"), ATTR_WORK_BUFFER);
         assert_eq!(pos(ids.attribute, "pub_field"), ATTR_PUB_FIELD);
         assert_eq!(pos(ids.attribute, "name_made"), ATTR_NAME_MADE);
+        assert_eq!(pos(ids.attribute, "lexeme"), ATTR_LEXEME);
         assert_eq!(pos(ids.attribute, "alias_d_nr"), ATTR_ALIAS_D_NR);
         assert_eq!(
             pos(ids.attribute, "assigned_lambda_d_nr"),
@@ -2195,6 +2199,7 @@ mod tests {
         assert_eq!(pos(ids.run_fn_ref, "kind"), RUNFNREF_KIND);
         assert_eq!(pos(ids.run_fn_ref, "cascade"), RUNFNREF_CASCADE);
         assert_eq!(pos(ids.run_fn_ref, "hidden"), RUNFNREF_HIDDEN);
+        assert_eq!(pos(ids.run_fn_ref, "work"), RUNFNREF_WORK);
         assert_eq!(u32::from(stores.size(ids.run_const)), RUNCONST_STRIDE);
         assert_eq!(pos(ids.run_const, "def"), RUNCONST_DEF);
         assert_eq!(pos(ids.run_const, "rec"), RUNCONST_REC);

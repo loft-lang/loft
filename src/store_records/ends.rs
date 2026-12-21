@@ -233,12 +233,20 @@ impl Run<'_> {
         // nothing at run time tells the paths apart, so on the one where it names the caller's
         // store, that store is released under the caller (the source-free's twin).  A guarded
         // end (`only`) asked its witness already.  `LOFT_RECORDS_NO_MAYBE_PARAM_END=1` leaves it
-        // unreported.
+        // unreported.  The record a parameter's slot names (`Pt::Slot`, a stored reference read
+        // off a holder the caller brought in) is the caller's in the same way: beside a store of
+        // this frame's own it is a join's answer adopted against the wrong witness, and the free
+        // releases the linked record under its home (`@FR-H-RefHome`, loft#2916).
+        // `LOFT_RECORDS_NO_MAYBE_SLOT_END=1` leaves that one unreported.
+        let maybe_slot =
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_MAYBE_SLOT_END").is_some());
         if report
             && only.is_none()
             && how == "OpFreeRef"
             && params.len() > 1
-            && params.iter().any(|p| matches!(p, Pt::Param(_)))
+            && params
+                .iter()
+                .any(|p| matches!(p, Pt::Param(_)) || (maybe_slot && matches!(p, Pt::Slot(..))))
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_MAYBE_PARAM_END").is_some())
         {
             let name = self.var_name(v);
@@ -329,7 +337,9 @@ impl Run<'_> {
     /// What a guarded free's witness names, and whether it is a capture slot of a record
     /// built inside another store (a fn field): under such a slot a shared store is never
     /// left live — where the slot names it the record took it over, everywhere else the
-    /// free ends it.  A slot of any closure record answers as the witness.
+    /// free ends it.  A slot of any closure record answers as the witness, and so does a
+    /// fn-ref's closure record.  `LOFT_RECORDS_NO_CLOSURE_WITNESS=1` reads the latter as naming
+    /// nothing, the free then plain.
     pub(super) fn guard_witness(
         &self,
         st: &State,
@@ -338,6 +348,19 @@ impl Run<'_> {
     ) -> (Pts, bool) {
         match (w, arg.map(Value::unspan)) {
             (Some(w), _) => (Self::pts(st, w), false),
+            // A fn-ref's closure record (`OpFnRefClosure(c)`, a join capture's witness,
+            // loft#2925): the stores the record may be, as `OpDistinctStore` reads it.
+            (None, Some(Value::Call(g, gargs)))
+                if *g == self.ops.fnref_closure
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_CLOSURE_WITNESS").is_some()
+                    ) =>
+            {
+                let pts = Self::first_var(gargs, 0)
+                    .and_then(|c| self.record_of(st, c))
+                    .unwrap_or_default();
+                (pts, false)
+            }
             (None, Some(Value::Call(g, gargs))) if *g == self.ops.get_dbref => {
                 let r = Self::first_var(gargs, 0);
                 let field = r.is_some_and(|r| st.field_captures.contains_key(&r));
@@ -932,6 +955,42 @@ impl Run<'_> {
     pub(super) fn answer_with(&mut self, s: &State, pts: &Pts) {
         self.answer.summary = self.answer.summary.join(self.summary_of(pts));
         self.answer.holds |= Self::holds_own(s, pts);
+        self.capture_answer(pts);
+    }
+
+    /// `@FR-H-Free`, @PLN239 P4 S7 — a lambda whose answer is a keyed collection answers a
+    /// store of its own or one of its arguments', never one its closure record holds: a call
+    /// through the value frees what it answers unless that is an argument's
+    /// (`use_analysis::value_call_witnesses`), and the closure's capture would then be freed
+    /// once there and again with the closure.  `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` stays silent.
+    fn capture_answer(&mut self, pts: &Pts) {
+        let def = self.data.def(self.d_nr);
+        if !crate::parser::vectors::is_keyed(def.returned.base())
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CAPTURE_ANSWER").is_some())
+        {
+            return;
+        }
+        let Some(c) = self
+            .params
+            .iter()
+            .copied()
+            .find(|&v| def.variables.label(v) == "__closure")
+        else {
+            return;
+        };
+        if pts
+            .iter()
+            .any(|p| matches!(p, Pt::Param(i) | Pt::Slot(i, _) if *i == c))
+        {
+            let site = self.note_site();
+            self.find(
+                "wrong-end",
+                site,
+                "the lambda answers a keyed collection its closure captured: a call through the \
+                 value frees it, and the closure frees it again"
+                    .to_string(),
+            );
+        }
     }
 
     /// The stores a call's answer `x` names holds for its callee (`held_by_answer`).

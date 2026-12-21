@@ -1,0 +1,762 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: the per-file build's driver
+
+//! @PLN249 B10d — the per-file build's driver: a native program built file by file.
+//!
+//! The program's directory keeps, per program, the headers of its library files and each
+//! library file's C unit (`.loft/per-file/<program>/`).  Before the program is parsed,
+//! [`prepare`] rebuilds the library files that moved: each changed file, and each file that
+//! uses a header whose `@api` stamp moved, in a process of its own — a root that only uses
+//! the file, every other library placed from its header — which writes the file's header and
+//! unit.  Files that use each other are one job.  Jobs whose files use nothing still to be
+//! built run side by side, `LOFT_C_UNITS_JOBS` at a time.
+//!
+//! The program's own file is then parsed here with every library placed: its front end runs
+//! in every build, and its build writes the link unit (`c::link`) beside its own.  [`splice`]
+//! puts each placed file's stored unit in place of the declarations the build wrote for it
+//! and checks that every copy of a function no one file owns is the same text in every unit.
+//!
+//! A fresh state, or one written by another loft, is a whole build: the program's process
+//! parses every file, writes every header and unit, and stores them.
+
+use loft::data::Data;
+use loft::file_access as fa;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// Where a program's per-file state lies.
+pub(crate) struct Prepared {
+    /// The program's roots as a library process is handed them (`LOFT_SOURCE_ROOTS`): a file is
+    /// named from them in a function's C name and an assert's text, so each process names it as
+    /// the program does.
+    roots: String,
+    state: PathBuf,
+    pub(crate) hdr: PathBuf,
+    units: PathBuf,
+    /// How many library files' front ends this build ran.
+    pub(crate) front_ends: usize,
+    /// The program's per-file lock ([`hold_state`]), released when this is dropped.
+    _lock: Option<loft::timeout::LockFile>,
+}
+
+/// Hold the per-file state of the program at `state` for this build: its headers, units and
+/// job directories are shared by every build of the program in its directory, and a cold build
+/// clears them, so two builds of one program at once (a test harness, two terminals) take
+/// turns.  The second then finds every file fresh and only links.  A deadline-armed run waits
+/// within its budget ([`loft::timeout::lock_within_budget`]) and fails saying so.  The lock
+/// file lies beside the state, which a cold build removes.  `None` where the lock file cannot
+/// be made: the build goes on as the one build there.
+fn hold_state(state: &Path) -> Result<Option<loft::timeout::LockFile>, Stop> {
+    let Some(parent) = state.parent() else {
+        return Ok(None);
+    };
+    let _ = fa::create_dir_all(parent);
+    let stem = fa::file_name(state).unwrap_or_default();
+    let Ok(f) = fa::open_lock_file(parent.join(format!("{stem}.lock"))) else {
+        return Ok(None);
+    };
+    loft::timeout::lock_within_budget(&f, "another build of this program (its per-file state)")
+        .map_err(|waited| {
+            Stop::Failed(format!(
+                "loft: another build of this program held {} for {:.1} s, past this run's \
+                 time budget",
+                state.display(),
+                waited.as_secs_f64()
+            ))
+        })?;
+    Ok(Some(f))
+}
+
+/// A library file the state knows: its key, its source and what its header's `.keys` says.
+struct Lib {
+    label: String,
+    path: String,
+    keys: Option<Keys>,
+}
+
+/// The parts of a header's `.keys` the driver reads.
+struct Keys {
+    source_len: u64,
+    build: String,
+    /// The files the file depends on, each as its label and file: those it uses (`@use`) and
+    /// those its bodies call into without using (`@reaches`).
+    uses: Vec<(String, String)>,
+    api: String,
+}
+
+fn read_keys(path: &Path) -> Option<Keys> {
+    let text = fa::read_to_string(path).ok()?;
+    let mut keys = Keys {
+        source_len: 0,
+        build: String::new(),
+        uses: Vec::new(),
+        api: String::new(),
+    };
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("@source ") {
+            keys.source_len = v.trim().parse().unwrap_or(0);
+        } else if let Some(v) = line.strip_prefix("@build ") {
+            keys.build = v.to_string();
+        } else if let Some(v) = line
+            .strip_prefix("@use ")
+            .or_else(|| line.strip_prefix("@reaches "))
+        {
+            if let Some((l, p)) = v.split_once('\t') {
+                keys.uses.push((l.to_string(), fa::plain_canonical_str(p)));
+            }
+        } else if let Some(v) = line.strip_prefix("@api ") {
+            keys.api = v.to_string();
+        }
+    }
+    Some(keys)
+}
+
+/// A header's file in `hdr`, by its file key (`::` written `.`).
+fn header_file(hdr: &Path, label: &str) -> PathBuf {
+    hdr.join(format!("{}.hdr", label.replace("::", ".")))
+}
+
+/// The stored unit of library file `path`, generated from what its unit is generated from now
+/// besides its source (`per_file::unit_inputs`, `@FR-Art-Key`): a unit stored under other
+/// inputs is no unit of this build's, so its file is built again.
+fn unit_file(units: &Path, path: &str) -> PathBuf {
+    units.join(format!(
+        "{}{}.c",
+        unit_prefix(path),
+        loft::per_file::unit_inputs(path)
+    ))
+}
+
+/// The start of every stored unit's name of library file `path`, whatever it was generated
+/// from.
+fn unit_prefix(path: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    let stem = fa::file_stem(Path::new(path)).unwrap_or_default();
+    format!("{stem}-{:016x}-", h.finish())
+}
+
+fn remove_header(hdr: &Path, label: &str) {
+    let h = header_file(hdr, label);
+    let base = h.to_string_lossy().to_string();
+    for p in [format!("{base}.keys"), format!("{base}.dschema"), base] {
+        let _ = fa::remove_file(&p);
+    }
+}
+
+/// Is the header of `lib` one this loft wrote from the source as it is now?
+fn fresh(hdr: &Path, lib: &Lib) -> bool {
+    let Some(keys) = &lib.keys else {
+        return false;
+    };
+    let h = header_file(hdr, &lib.label);
+    let len = fa::metadata(&lib.path).map_or(u64::MAX, |m| m.len());
+    let modified = |p: &Path| fa::modified(p).ok();
+    keys.source_len == len && modified(&h) >= modified(Path::new(&lib.path))
+}
+
+/// The state directory of program `abs_file`.
+fn state_dir(abs_file: &str) -> PathBuf {
+    let p = Path::new(abs_file);
+    let stem = fa::file_stem(p).unwrap_or_else(|| "program".to_string());
+    p.parent()
+        .unwrap_or(Path::new("."))
+        .join(".loft")
+        .join("per-file")
+        .join(stem)
+}
+
+impl Prepared {
+    /// The program's roots, as its library processes are handed them: the process that links
+    /// the program names its files from them too, so every process names a file alike.
+    pub(crate) fn roots(&self) -> loft::source_name::Roots {
+        let (main_dir, std_dir) = self.roots.split_once('\n').unwrap_or((&self.roots, ""));
+        loft::source_name::Roots {
+            main_dir: main_dir.to_string(),
+            std_dir: std_dir.to_string(),
+        }
+    }
+}
+
+/// Bring the library files' headers and units of program `abs_file` up to date, building each
+/// moved file in a process of its own; `lib_flags` are the program's `--lib` directories.
+///
+/// # Errors
+/// A library file that does not compile: its process's diagnostics.
+/// Why a per-file build could not prepare its libraries.
+pub(crate) enum Stop {
+    /// The C backend refused a library file's unit, saying why: the whole build answers for
+    /// the program, as it would have been asked to.
+    Refused(String),
+    /// Anything else, said as it is to be printed.
+    Failed(String),
+}
+
+impl From<String> for Stop {
+    fn from(why: String) -> Stop {
+        Stop::Failed(why)
+    }
+}
+
+/// Where a library job's process records that the C backend refused its unit: beside the C it
+/// was asked to write (`--native-emit <out>`), so the driver tells a refusal from a failure.
+pub(crate) fn refusal_marker(out: &Path) -> PathBuf {
+    with_ext(out, "refused")
+}
+
+pub(crate) fn prepare(
+    abs_file: &str,
+    lib_flags: &[String],
+    std_dir: &str,
+) -> Result<Prepared, Stop> {
+    let state = state_dir(abs_file);
+    let lock = hold_state(&state)?;
+    let hdr = state.join("hdr");
+    let units = state.join("units");
+    for d in [&hdr, &units] {
+        fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    let mut prepared = Prepared {
+        roots: format!("{}\n{std_dir}", loft::source_name::program_dir(abs_file)),
+        state: state.clone(),
+        hdr: hdr.clone(),
+        units,
+        front_ends: 0,
+        _lock: lock,
+    };
+    let mut libs = known_libs(&state, &hdr);
+    let build = loft::cache::build_signature();
+    if !fa::exists(state.join("main.uses"))
+        || libs
+            .iter()
+            .any(|l| l.keys.as_ref().is_some_and(|k| k.build != build))
+    {
+        // No build finished here, or another loft wrote it: every header and unit is the
+        // whole build's to write again.
+        let _ = fa::remove_dir_all(&state);
+        for d in [&prepared.hdr, &prepared.units] {
+            fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+        }
+        crate::build_times::reused_libraries(0, true);
+        return Ok(prepared);
+    }
+    libs.retain(|l| fa::exists(&l.path));
+    forget_unknown_headers(&hdr, &libs);
+    let groups = ordered_groups(&libs);
+    // A file with no stored unit is built again too: a build that failed may have written its
+    // header and nothing else.
+    let mut dirty: HashSet<usize> = (0..libs.len())
+        .filter(|&i| {
+            !fresh(&hdr, &libs[i]) || !fa::exists(unit_file(&prepared.units, &libs[i].path))
+        })
+        .collect();
+    // Each level's groups use only groups of earlier levels: a level's jobs run at once.
+    let level_of = levels_of(&libs, &groups);
+    let mut rebuilt = 0;
+    let levels = level_of.iter().copied().max().map_or(0, |m| m + 1);
+    for level in 0..levels {
+        let jobs: Vec<usize> = (0..groups.len())
+            .filter(|&g| level_of[g] == level && groups[g].iter().any(|i| dirty.contains(i)))
+            .collect();
+        if jobs.is_empty() {
+            continue;
+        }
+        let before: HashMap<usize, String> = jobs
+            .iter()
+            .flat_map(|&g| groups[g].iter())
+            .map(|&i| {
+                (
+                    i,
+                    libs[i]
+                        .keys
+                        .as_ref()
+                        .map(|k| k.api.clone())
+                        .unwrap_or_default(),
+                )
+            })
+            .collect();
+        for &g in &jobs {
+            for &i in &groups[g] {
+                remove_header(&hdr, &libs[i].label);
+            }
+        }
+        prepared.front_ends += run_level(&prepared, abs_file, lib_flags, &groups, &libs, &jobs)?;
+        rebuilt += jobs.iter().map(|&g| groups[g].len()).sum::<usize>();
+        // A header whose `@api` moved rebuilds the files that use it.
+        for (&i, old) in &before {
+            let label = libs[i].label.clone();
+            libs[i].keys = read_keys(&with_ext(&header_file(&hdr, &label), "keys"));
+            let new = libs[i]
+                .keys
+                .as_ref()
+                .map(|k| k.api.clone())
+                .unwrap_or_default();
+            if &new != old {
+                let path = libs[i].path.clone();
+                for (j, l) in libs.iter().enumerate() {
+                    if l.keys
+                        .as_ref()
+                        .is_some_and(|k| k.uses.iter().any(|(_, p)| *p == path))
+                    {
+                        dirty.insert(j);
+                    }
+                }
+            }
+        }
+    }
+    crate::build_times::reused_libraries(libs.len() - rebuilt.min(libs.len()), false);
+    Ok(prepared)
+}
+
+/// `LOFT_TRACE_PER_FILE`: name each library front end the build runs and each unit it compiles
+/// (NATIVE.md § The per-file build).
+pub(crate) fn trace() -> bool {
+    std::env::var_os("LOFT_TRACE_PER_FILE").is_some()
+}
+
+/// The level of each group of [`ordered_groups`]: one past the highest level of a group it uses,
+/// so the groups of one level use none of each other and are built side by side.
+fn levels_of(libs: &[Lib], groups: &[Vec<usize>]) -> Vec<usize> {
+    let mut level_of: Vec<usize> = vec![0; groups.len()];
+    let group_of: HashMap<usize, usize> = groups
+        .iter()
+        .enumerate()
+        .flat_map(|(g, m)| m.iter().map(move |&i| (i, g)))
+        .collect();
+    let index: HashMap<&str, usize> = libs
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (l.path.as_str(), i))
+        .collect();
+    let deps = |i: usize| -> Vec<usize> {
+        libs[i].keys.as_ref().map_or_else(Vec::new, |k| {
+            k.uses
+                .iter()
+                .filter_map(|(_, p)| index.get(p.as_str()).copied())
+                .collect()
+        })
+    };
+    for (g, members) in groups.iter().enumerate() {
+        for &i in members {
+            for d in deps(i) {
+                let dg = group_of[&d];
+                if dg != g {
+                    level_of[g] = level_of[g].max(level_of[dg] + 1);
+                }
+            }
+        }
+    }
+    level_of
+}
+
+/// Build the groups `jobs` of one level, `LOFT_C_UNITS_JOBS` processes at a time: a pool of
+/// workers each taking the next group, so a slow file holds back no other; how many ran.
+///
+/// # Errors
+/// The first group in `jobs` order that does not compile: its process's diagnostics.
+fn run_level(
+    prepared: &Prepared,
+    abs_file: &str,
+    lib_flags: &[String],
+    groups: &[Vec<usize>],
+    libs: &[Lib],
+    jobs: &[usize],
+) -> Result<usize, Stop> {
+    let width = crate::c_driver::units_jobs().max(1);
+    let begin = std::time::Instant::now();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: std::sync::Mutex<Vec<(usize, Result<crate::build_times::Proc, Stop>)>> =
+        std::sync::Mutex::new(Vec::with_capacity(jobs.len()));
+    std::thread::scope(|s| {
+        for _ in 0..width.min(jobs.len()) {
+            s.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&g) = jobs.get(k) else { break };
+                    let members: Vec<&Lib> = groups[g].iter().map(|&i| &libs[i]).collect();
+                    let r = run_job(prepared, abs_file, lib_flags, g, &members);
+                    if let Ok(mut all) = results.lock() {
+                        all.push((k, r));
+                    }
+                }
+            });
+        }
+    });
+    let mut all = results
+        .into_inner()
+        .map_err(|_| "a build thread panicked".to_string())?;
+    if all.len() != jobs.len() {
+        return Err(Stop::Failed("a build thread panicked".into()));
+    }
+    all.sort_by_key(|(k, _)| *k);
+    let mut procs = Vec::with_capacity(all.len());
+    for (_, r) in all {
+        procs.push(r?);
+    }
+    crate::build_times::phase("library front ends", width, begin, procs, 0, "");
+    Ok(jobs.len())
+}
+
+fn with_ext(p: &Path, ext: &str) -> PathBuf {
+    PathBuf::from(format!("{}.{ext}", p.to_string_lossy()))
+}
+
+/// Every library file the state knows: those its headers' `@use` lines and the program's own
+/// (`main.uses`) name, each with its header's `.keys` where it has one.
+fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
+    let mut named: BTreeMap<String, String> = BTreeMap::new();
+    if let Ok(text) = fa::read_to_string(state.join("main.uses")) {
+        for line in text.lines() {
+            if let Some((l, p)) = line.split_once('\t') {
+                named.insert(fa::plain_canonical_str(p), l.to_string());
+            }
+        }
+    }
+    let mut seen: HashMap<String, Keys> = HashMap::new();
+    let mut todo: Vec<(String, String)> =
+        named.iter().map(|(p, l)| (l.clone(), p.clone())).collect();
+    while let Some((label, path)) = todo.pop() {
+        if seen.contains_key(&path) {
+            continue;
+        }
+        let keys = read_keys(&with_ext(&header_file(hdr, &label), "keys"));
+        if let Some(k) = &keys {
+            for (l, p) in &k.uses {
+                named.entry(p.clone()).or_insert_with(|| l.clone());
+                todo.push((l.clone(), p.clone()));
+            }
+        }
+        seen.insert(
+            path,
+            keys.unwrap_or(Keys {
+                source_len: u64::MAX,
+                build: String::new(),
+                uses: Vec::new(),
+                api: String::new(),
+            }),
+        );
+    }
+    named
+        .into_iter()
+        .map(|(path, label)| {
+            let keys = seen.remove(&path).filter(|k| k.source_len != u64::MAX);
+            Lib { label, path, keys }
+        })
+        .collect()
+}
+
+/// Remove each header in `hdr` of a file no library of `libs` is: one a failed build wrote, which
+/// has no stored unit, would be placed and leave the link without the file's code.
+fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
+    let known: HashSet<PathBuf> = libs.iter().map(|l| header_file(hdr, &l.label)).collect();
+    let Ok(entries) = fa::read_dir(hdr) else {
+        return;
+    };
+    for e in entries {
+        let Some(name) = fa::file_name(&e) else {
+            continue;
+        };
+        let path = hdr.join(name);
+        if fa::extension(&path).is_some_and(|x| x == "hdr") && !known.contains(&path) {
+            for p in [with_ext(&path, "keys"), with_ext(&path, "dschema"), path] {
+                let _ = fa::remove_file(&p);
+            }
+        }
+    }
+}
+
+/// The libraries in groups of files that use each other, each group after the groups it uses.
+fn ordered_groups(libs: &[Lib]) -> Vec<Vec<usize>> {
+    let index: HashMap<&str, u32> = libs
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (l.path.as_str(), i as u32))
+        .collect();
+    let edges: Vec<Vec<u32>> = libs
+        .iter()
+        .map(|l| {
+            l.keys.as_ref().map_or_else(Vec::new, |k| {
+                k.uses
+                    .iter()
+                    .filter_map(|(_, p)| index.get(p.as_str()).copied())
+                    .collect()
+            })
+        })
+        .collect();
+    loft::frame_calls::sccs_of_all(libs.len() as u32, &|n| edges[n as usize].clone())
+        .into_iter()
+        .map(|g| g.into_iter().map(|n| n as usize).collect())
+        .collect()
+}
+
+/// Build one group of library files in a process of its own: a root that uses only them, every
+/// other library placed from its header.  Their headers go into the state's header directory,
+/// their units into its unit store, and their front end's cost into the per-file table.
+fn run_job(
+    prepared: &Prepared,
+    abs_file: &str,
+    lib_flags: &[String],
+    job: usize,
+    members: &[&Lib],
+) -> Result<crate::build_times::Proc, Stop> {
+    let work = prepared.state.join("jobs").join(job.to_string());
+    let _ = fa::remove_dir_all(&work);
+    let new_hdr = work.join("hdr");
+    fa::create_dir_all(&new_hdr).map_err(|e| e.to_string())?;
+    let root = work.join("root.loft");
+    let out = work.join("unit.c");
+    let mut text = String::new();
+    let mut binds = Vec::new();
+    for (j, m) in members.iter().enumerate() {
+        let id = format!("per_file_unit_{j}");
+        text.push_str(&format!("use {id};\n"));
+        binds.push(format!("{id}={}={}", m.label, m.path));
+    }
+    text.push_str("\nfn main() {\n}\n");
+    fa::write(&root, text).map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut cmd = loft::platform::process::Spawn::new(loft::platform::process::Program::os(&exe));
+    // The directories as the program's process holds them (`plain_canonical_str`): a library
+    // file is named by the same path in every process, or one file would be two.
+    for d in lib_flags {
+        cmd.push_arg("--lib").push_arg(fa::plain_canonical_str(d));
+    }
+    cmd.push_arg("--native-emit").push_arg(&out).push_arg(&root);
+    cmd.push_env("LOFT_HEADERS", &prepared.hdr)
+        .push_env("LOFT_WRITE_HEADERS", &new_hdr)
+        .push_env("LOFT_C_UNITS", "1")
+        .push_env("LOFT_UNIT_USE", binds.join(";"))
+        .push_env("LOFT_PER_FILE", "0")
+        .push_env("LOFT_SOURCE_ROOTS", &prepared.roots)
+        .push_env("LOFT_NO_CACHE", "1");
+    // A live rebuild's world check (`LOFT_CHECK_WORLD`) asks of the program's types: a library
+    // job parses no program, and would refuse every world it was handed.
+    cmd = cmd.env_remove("LOFT_CHECK_WORLD");
+    if trace() {
+        let names: Vec<&str> = members.iter().map(|m| m.path.as_str()).collect();
+        eprintln!("per-file: front end {}", names.join(" "));
+    }
+    let start = std::time::Instant::now();
+    let ran = cmd
+        .run(&[])
+        .map_err(|e| format!("{}: {e}", exe.display()))?;
+    let ms = start.elapsed().as_millis() as u64;
+    if !ran.status.success() {
+        if let Ok(why) = fa::read_to_string(refusal_marker(&out)) {
+            return Err(Stop::Refused(why));
+        }
+        return Err(Stop::Failed(
+            String::from_utf8_lossy(&ran.stderr).trim_end().to_string(),
+        ));
+    }
+    for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
+        if let Some(name) = fa::file_name(&entry) {
+            let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
+        }
+    }
+    let c = fa::read_to_string(&out).map_err(|e| e.to_string())?;
+    let mut stored: HashSet<String> = HashSet::new();
+    for (name, body) in units_of(&c) {
+        let Some(path) = name.strip_prefix("file ") else {
+            continue;
+        };
+        let path = fa::plain_canonical_str(path);
+        if Path::new(&path) == root || body.contains(loft::c::SPLIT_PLACED) {
+            continue;
+        }
+        store_unit(
+            &prepared.units,
+            &path,
+            &format!("{}{name}*/\n{body}", loft::c::SPLIT_UNIT),
+        )?;
+        stored.insert(path);
+    }
+    let mut rows = Vec::new();
+    for m in members {
+        if !stored.contains(&m.path) {
+            store_unit(&prepared.units, &m.path, "")?;
+        }
+        rows.push((
+            m.path.clone(),
+            crate::unit_times::Row {
+                front_ms: Some(ms),
+                front_kib: ran.peak_kib,
+                program: abs_file.to_string(),
+                ..crate::unit_times::Row::default()
+            },
+        ));
+    }
+    crate::unit_times::record(&prepared.hdr, &rows);
+    let _ = fa::remove_dir_all(&work);
+    let names: Vec<&str> = members
+        .iter()
+        .map(|m| m.path.rsplit(['/', '\\']).next().unwrap_or(&m.path))
+        .collect();
+    Ok(crate::build_times::Proc {
+        what: names.join("+"),
+        wall_ms: ms,
+        cpu_ms: ran.cpu_ms,
+        peak_kib: ran.peak_kib,
+    })
+}
+
+fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
+    let f = unit_file(units, path);
+    // A unit stored under other inputs is never read again.
+    let prefix = unit_prefix(path);
+    for old in fa::read_dir(units).unwrap_or_default() {
+        if fa::has_extension(&old, "c") && old.file_name().is_some_and(|n| n.starts_with(&prefix)) {
+            let _ = fa::remove_file(&old);
+        }
+    }
+    let tmp = with_ext(&f, &format!("{}.tmp", crate::file_access::scratch_tag()));
+    fa::write(&tmp, text).map_err(|e| e.to_string())?;
+    fa::rename(&tmp, &f).map_err(|e| e.to_string())
+}
+
+/// The units of a split build's C, each as its marker's name and its body.
+fn units_of(c: &str) -> Vec<(&str, &str)> {
+    c.split(loft::c::SPLIT_UNIT)
+        .filter(|u| !u.is_empty())
+        .filter_map(|u| u.split_once("*/\n"))
+        .collect()
+}
+
+/// The extern lines of every stored unit: what the link unit defines (`c::link`).
+pub(crate) fn link_seed(prepared: &Prepared) -> String {
+    let mut seed = String::new();
+    if let Ok(entries) = fa::read_dir(&prepared.units) {
+        for e in entries {
+            if let Ok(text) =
+                fa::read_to_string(prepared.units.join(fa::file_name(&e).unwrap_or_default()))
+            {
+                for line in text.lines().filter(|l| {
+                    l.starts_with("extern const ")
+                        || l.starts_with(loft::c::TYPE_RECIPE)
+                        || loft::c::dispatcher_code(l).is_some()
+                }) {
+                    seed.push_str(line);
+                    seed.push('\n');
+                }
+            }
+        }
+    }
+    seed
+}
+
+/// The program's C as written with every library placed, made whole: each placed file's
+/// stored unit in place of what the build wrote for it.  A library this build parsed (a fresh
+/// state, a file the program uses for the first time) has its unit stored for the next.
+///
+/// # Errors
+/// A placed file with no stored unit, or a function no one file owns whose copies differ.
+pub(crate) fn splice(
+    c: &str,
+    data: &Data,
+    prepared: &Prepared,
+    abs_file: &str,
+) -> Result<String, String> {
+    let placed: HashSet<String> = data
+        .placed_sources
+        .iter()
+        .filter_map(|&s| loft::headers::source_path(data, s))
+        .map(fa::plain_canonical_str)
+        .collect();
+    let mut head = Vec::new();
+    let mut tail = Vec::new();
+    let mut stored: HashSet<String> = HashSet::new();
+    for (name, body) in units_of(c) {
+        let unit = format!("{}{name}*/\n{body}", loft::c::SPLIT_UNIT);
+        let path = name.strip_prefix("file ").map(fa::plain_canonical_str);
+        match path.as_deref() {
+            Some(path) if placed.contains(path) => {}
+            Some(path) if path != abs_file && !body.contains(loft::c::SPLIT_PLACED) => {
+                store_unit(&prepared.units, path, &unit)?;
+                stored.insert(path.to_string());
+                head.push(unit);
+            }
+            _ if name == "runtime" => tail.push(unit),
+            _ => head.push(unit),
+        }
+    }
+    // A file whose header this build wrote and whose C is no unit (it holds only interfaces
+    // or types) has its unit stored empty, as a library process stores one: the next build
+    // reads the file as built.
+    for s in loft::headers::written_sources(data) {
+        if let Some(path) = loft::headers::source_path(data, s).map(fa::plain_canonical_str)
+            && path != abs_file
+            && !stored.contains(&path)
+        {
+            store_unit(&prepared.units, &path, "")?;
+        }
+    }
+    let mut paths: Vec<String> = placed.into_iter().collect();
+    paths.sort_unstable();
+    for path in &paths {
+        let text = fa::read_to_string(unit_file(&prepared.units, path)).map_err(|_| {
+            format!(
+                "the per-file build has no unit of {path}; remove {} and build again",
+                prepared.state.display()
+            )
+        })?;
+        if !text.is_empty() {
+            head.push(text);
+        }
+    }
+    head.extend(tail);
+    check_copies(&head)?;
+    record_program_uses(data, prepared);
+    Ok(head.concat())
+}
+
+/// `@PLN249 B10c` — every copy of a function no one file owns is the same text in every unit
+/// that holds one: a copy that differs is a fact of the whole program that a unit built apart
+/// could not see, refused by name rather than linked.
+fn check_copies(units: &[String]) -> Result<(), String> {
+    let mut seen: HashMap<&str, (&str, &str)> = HashMap::new();
+    for unit in units {
+        let name = unit
+            .strip_prefix(loft::c::SPLIT_UNIT)
+            .and_then(|u| u.split_once("*/"))
+            .map_or("", |(n, _)| n);
+        let Some(at) = unit.find(loft::c::COPY_MARK) else {
+            continue;
+        };
+        for copy in unit[at..]
+            .split(loft::c::COPY_MARK)
+            .filter(|c| !c.is_empty())
+        {
+            let Some((f, text)) = copy.split_once("*/\n") else {
+                continue;
+            };
+            match seen.get(f) {
+                Some((other, before)) if *before != text => {
+                    return Err(format!(
+                        "the per-file build wrote `{f}` differently in unit {other} and unit {name}"
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    seen.insert(f, (name, text));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The libraries the program's own file uses, by key and file: the next build's start.
+fn record_program_uses(data: &Data, prepared: &Prepared) {
+    let keys = loft::headers::FileKeys::new(data);
+    let mut text = String::new();
+    for s in data.uses_of(loft::data::MAIN_SOURCE) {
+        if let Some(path) = loft::headers::source_path(data, s) {
+            let path = fa::plain_canonical_str(path);
+            text.push_str(&format!("{}\t{path}\n", keys.of(data, s)));
+        }
+    }
+    let f = prepared.state.join("main.uses");
+    let _ = fa::write(&f, text);
+}

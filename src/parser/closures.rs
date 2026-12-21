@@ -475,6 +475,7 @@ pub(super) fn callee_param_writes(
     data: &Data,
     cache: &mut crate::fxhash::FxHashMap<u32, Vec<bool>>,
 ) -> Vec<bool> {
+    data.trace_row_read(fn_nr, "code", "callee_param_writes");
     if let Some(v) = cache.get(&fn_nr) {
         return v.clone();
     }
@@ -522,11 +523,15 @@ pub(crate) fn callee_param_whole_writes(
     data: &Data,
     cache: &mut HashMap<u32, Vec<bool>>,
 ) -> Vec<bool> {
+    data.trace_row_read(fn_nr, "code", "callee_param_whole_writes");
     if let Some(v) = cache.get(&fn_nr) {
         return v.clone();
     }
     let def = data.def(fn_nr);
     let n = def.attributes().len();
+    if let Some(v) = data.placed_params(fn_nr, crate::data::PARAMS_WHOLE_WRITES, n) {
+        return v;
+    }
     cache.insert(fn_nr, vec![false; n]);
     if *def.code() == Value::Null || n == 0 {
         return vec![false; n];
@@ -649,7 +654,7 @@ fn collect_param_whole_writes(
             {
                 *slot = true;
             }
-            if *def.code() != Value::Null {
+            if !data.is_native_callee(*fn_nr) {
                 let callee = callee_param_whole_writes(*fn_nr, data, cache);
                 for (arg, _) in args.iter().zip(callee.iter()).filter(|(_, w)| **w) {
                     if let Value::Var(v) = arg.unspan()
@@ -680,7 +685,7 @@ pub(super) fn collect_param_reassigns(
         out[*v as usize] = true;
     }
     if let Value::Call(fn_nr, args) = code.unspan()
-        && *data.def(*fn_nr).code() != Value::Null
+        && !data.is_native_callee(*fn_nr)
     {
         let callee = callee_param_reassigns(*fn_nr, data, cache);
         for (i, arg) in args.iter().enumerate() {
@@ -737,7 +742,7 @@ pub(super) fn collect_param_rebinds_owned(
         out[a] = true;
     }
     if let Value::Call(callee, args) = code.unspan()
-        && *data.def(*callee).code() != Value::Null
+        && !data.is_native_callee(*callee)
     {
         let inner = callee_param_rebinds_owned(*callee, data, cache);
         for (i, arg) in args.iter().enumerate() {
@@ -1303,7 +1308,20 @@ fn param_writes_of(data: &Data) -> ParamWrites {
         .filter(|&d| *data.def(d).code() != Value::Null && !data.def(d).attributes().is_empty())
         .collect();
     for d in 0..data.definitions() {
-        cur.insert(d, vec![false; data.def(d).attributes().len()]);
+        let n = data.def(d).attributes().len();
+        // @PLN249 — a function placed from its header writes what the header says
+        // (`Data::written_elsewhere`); no walk reaches it, so its entry starts there.
+        let placed = data
+            .bodied_elsewhere
+            .contains(&d)
+            .then(|| data.written_elsewhere.get(&d));
+        let entry = match placed {
+            Some(w) => (0..n)
+                .map(|i| w.is_some_and(|w| w.contains(&(i as u16))))
+                .collect(),
+            None => vec![false; n],
+        };
+        cur.insert(d, entry);
     }
     // Monotone: a walk only adds writes, so it stops; each walk reads the facts so far.  The
     // first pass walks every body; after it only the CALLERS of a function whose facts grew are

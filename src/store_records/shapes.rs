@@ -1087,6 +1087,38 @@ impl Run<'_> {
         self.shape.subject = None;
     }
 
+    /// `@FR-B-Ref-Write` — a whole write through the link `x` to the local `t` (`l = &e; l =
+    /// Empty`), after the bind gave `x` its value: `t` names that value too, and where the
+    /// write `releases` (`Run::link_write`), the store `t` named before is freed when the graphs
+    /// know it is not the value's.  Read as a bind of the link alone, `t` kept naming its old
+    /// store, so a read through a view of it after the write was judged clean and vetoed the
+    /// records' finding.  `LOFT_RECORDS_SHAPES_NO_LINK_WRITE=1` leaves `t` as it was.
+    pub(super) fn shapes_link_write(&mut self, st: &mut State, x: u16, t: u16, releases: bool) {
+        if !st.shapes.active()
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_LINK_WRITE").is_some())
+        {
+            return;
+        }
+        let tname = self.var_name(t);
+        self.shape.subject = Some(tname.clone());
+        self.shapes_map(st, |run, mut g| {
+            let old = g.get(t);
+            let new = g.get(x);
+            if releases && matches!(old, Tgt::Node(_)) && same(&g, old, new) == Some(false) {
+                let cause = run.rebind_cause(&g, t);
+                run.shape_free(
+                    &mut g,
+                    old,
+                    &format!("the link write-back of `{tname}`"),
+                    &cause,
+                );
+            }
+            g.names.insert(t, new);
+            vec![g]
+        });
+        self.shape.subject = None;
+    }
+
     /// Block `scope` ended: its locals are dead, so the graphs forget them and the nodes only
     /// they reached go (two graphs that differ only in a dead temp are one).
     /// `LOFT_RECORDS_SHAPES_NO_SCOPE_END=1` keeps them.
@@ -2815,6 +2847,7 @@ impl Run<'_> {
                 let f = self.data.def(*d).name();
                 f.strip_prefix("n_").unwrap_or(f).to_string()
             }
+            Some(super::Origin::ValueCall(g)) => self.var_name(*g),
             Some(super::Origin::Copy) => "copy".into(),
             Some(super::Origin::Place) => "placed".into(),
             _ => "new".into(),

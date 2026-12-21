@@ -23,6 +23,11 @@ use el_ex_loop;
 use el_ex_walk;
 use el_ex_store;
 use el_head_cells;
+use el_convert;
+use el_ex_name;
+use el_ex_null;
+use el_ex_object;
+use el_ex_frame_release;
 
 pub const FILTERED_LAST_ERR = "a filtered loop knows its last match only by testing the rest";
 pub const SNAPSHOT_LAST_ERR = "this walk learns its end only by taking the next element";
@@ -612,7 +617,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
     };
     krem0 = el::cl(e, "OpRemove", [ir::NdVar { n: kl.iter }, kl_node, ir::NdInt { n: kl.on }, ir::NdInt { n: kl.rm_tp }]);
     if el_types::holds_generator(e, elem, []) {
-      rel0 = el_ex_base::element_frame_release(e, vars, elem, ir::NdVar { n: step_kl });
+      rel0 = el_ex_frame_release::element_frame_release(e, vars, elem, ir::NdVar { n: step_kl });
       if rel0 != null {
         return ex(ir::NdInsert { items: [rel0!, krem0] }, ir::TyVoid);
       }
@@ -652,7 +657,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
         hrem = ir::NdInsert { items: hgops + [hrem] };
       }
       if el_types::holds_generator(e, elem, []) {
-        hrel = el_ex_base::element_frame_release(e, vars, elem, ir::NdVar { n: rec });
+        hrel = el_ex_frame_release::element_frame_release(e, vars, elem, ir::NdVar { n: rec });
         if hrel != null {
           return ex(ir::NdInsert { items: [hrel!, hrem] }, ir::TyVoid);
         }
@@ -716,9 +721,9 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
         it_kt = if it_d >= 0 { el::def(e, it_d).known_type } else { -1 };
         it_sz = if it_kt >= 0 && it_kt < len(e.b.types) { e.b.types[it_kt]!.size } else { 12 };
         slot = el::cl(e, "OpGetVector", [vcu, ir::NdInt { n: it_sz }, ir::NdVar { n: idx }]);
-        vrel = el_ex_base::element_frame_release(e, vars, elem, slot);
+        vrel = el_ex_frame_release::element_frame_release(e, vars, elem, slot);
       } else {
-        vrel = el_ex_base::element_frame_release(e, vars, elem, ir::NdVar { n: step_v });
+        vrel = el_ex_frame_release::element_frame_release(e, vars, elem, ir::NdVar { n: step_v });
       }
       if vrel != null {
         return ex(ir::NdInsert { items: [vrel!, vrem] }, ir::TyVoid);
@@ -766,7 +771,7 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
         krem = ir::NdInsert { items: kgops + [krem] };
       }
       if el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, []) {
-        kfrel = el_ex_base::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: step_rm });
+        kfrel = el_ex_frame_release::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: step_rm });
         if kfrel != null {
           return ex(ir::NdInsert { items: [kfrel!, krem] }, ir::TyVoid);
         }

@@ -959,7 +959,7 @@ fn copy_attr(a: ir::Attribute) -> ir::Attribute {
 // A copy of function `of` under `name`: a variant a rewrite builds from it (`@FR-R-PureReuse`'s
 // shared-call clause), which the caller then changes; `of` itself is untouched.
 #long "inherited"
-pub fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer {
+fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer {
   rec = len(b.data.definitions);
   d = b.data.definitions[of]!;
   src = d.source;
@@ -1206,7 +1206,9 @@ fn shift_attr_deps(t: ir::TypeT, at: integer) -> ir::TypeT {
 // Insert a parameter of type `tp` at attribute `at` of `def_nr`, renumbering the variables, the
 // body and the deps after it.
 pub fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> integer {
-  code = b.data.definitions[def_nr]!.code[0] ?? ir::NdNull;
+  // (A copy of the body, not a view of it: where no variable moves the body is written back
+  // as read, and a view of the vector the write replaces reads back null.)
+  code = renumber_node(b.data.definitions[def_nr]!.code[0] ?? ir::NdNull, -1, -1);
   returned = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
   has_body_result = false;
   saved_result: ir::TypeT = ir::TyVoid;
@@ -1287,11 +1289,7 @@ pub fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) 
   if at >= len(old_attrs) {
     b.data.definitions[def_nr].attributes += [attr];
   }
-  // The new body vector is built before the write that replaces the old one: when neither branch
-  // above rebuilt `code`, it is still a view of the element that write releases, and the compiler
-  // drops its dep on `b` at the reassignments it skipped, so it does not stage `[code]` itself.
-  body: vector<ir::Node> = [code];
-  b.data.definitions[def_nr].code = body;
+  b.data.definitions[def_nr].code = [code];
   given
 }
 

@@ -1,0 +1,30 @@
+// @FR-O-Opaque probe e1: element reads and views answered through a fn(…) parameter.
+// expect `4800 1200 900 | 8 2 41`
+struct S { a: integer, b: integer }
+struct Box { inner: S, n: integer }
+fn total(f: fn(vector<S>) -> S, v: vector<S>) -> integer {
+  s = 0;
+  for i in 0..300 { r = f(v); s += r.a; }
+  s
+}
+fn viaf(f: fn(Box) -> S, b: Box) -> integer {
+  s = 0;
+  for i in 0..300 { r = f(b); s += r.b; }
+  s
+}
+fn vtot(f: fn(vector<integer>?) -> vector<integer>, v: vector<integer>?) -> integer {
+  s = 0;
+  for i in 0..300 { r = f(v); s += len(r) + r[0] - 40; }
+  s
+}
+fn head(p: vector<S>) -> S { p[0] }
+fn main() {
+  v = [S { a: 8, b: 1 }, S { a: 2, b: 2 }];
+  b = Box { inner: S { a: 5, b: 4 }, n: 0 };
+  some: vector<integer>? = [41, 42];
+  x = total(fn(p: vector<S>) -> S { p[0] }, v);
+  x2 = total(head, v);
+  y = viaf(fn(q: Box) -> S { q.inner }, b);
+  z = vtot(fn(q: vector<integer>?) -> vector<integer> { q ?? [40] }, some);
+  println("{x + x2} {y} {z} | {v[0].a} {len(v)} {(some ?? [])[0]}");
+}

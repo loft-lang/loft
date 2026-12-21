@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN251 O2 (`@FR-F-Order`): the file's first definition is `pub fn first`, whose `pub` is read
+// before the item loop (`Parser::pub_taken`), and it calls `below`, so the mention-order walk
+// reads `below` first.  That `pub` is `first`'s: `below` neither takes it nor loses its own.
+// Prints `p|5` in either walk order.
+pub fn first() -> integer {
+  below() + 1
+}
+
+pub fn below() -> integer {
+  4
+}
+
+fn main() {
+  println("p|{first()}");
+}

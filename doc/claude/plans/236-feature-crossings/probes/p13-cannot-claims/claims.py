@@ -24,6 +24,9 @@ CITE = re.compile(r"(@EXPECT_ERROR|@FR-|\([A-Z][A-Za-z]*-[A-Za-z0-9-]+\)|tests?/
 
 
 def main():
+    if '--help' in sys.argv[1:] or '-h' in sys.argv[1:]:
+        print(__doc__)
+        return
     args = [a for a in sys.argv[1:] if a != '--list']
     root = args[0] if args else 'doc/claude'
     claims = collections.Counter()

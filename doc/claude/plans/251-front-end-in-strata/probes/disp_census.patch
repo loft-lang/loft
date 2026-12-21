@@ -1,0 +1,105 @@
+diff --git a/src/parser/dispatch.rs b/src/parser/dispatch.rs
+index 3a804f91a..bff0787d0 100644
+--- a/src/parser/dispatch.rs
++++ b/src/parser/dispatch.rs
+@@ -650,12 +650,100 @@ impl Parser {
+             .filter(|a| !ranked.iter().any(|b| self.strictly_better(b, a)))
+             .map(|(r, _)| *r)
+             .collect();
++        if !self.first_pass && std::env::var_os("LOFT_DBG_DISP").is_some() {
++            self.dbg_disp(name, routed, &ranked, &minimal);
++        }
+         match minimal.as_slice() {
+             [one] => Selection::One(*one),
+             _ => Selection::Ambiguous(minimal),
+         }
+     }
+ 
++    /// Probe (@PLN251 Q8, not for the tree): what three simpler selection rules answer for a
++    /// call that several definitions take.
++    fn dbg_disp(&self, name: &str, routed: &[Type], ranked: &[(u32, Vec<Rank>)], minimal: &[u32]) {
++        let exact_at = |d: u32, i: usize, rank: Rank| -> bool {
++            if rank == GENERIC {
++                return false;
++            }
++            let Some(p) = self.data.def(d).attributes.iter().filter(|p| !p.hidden).nth(i) else {
++                return false;
++            };
++            let (a, p) = (routed[i].peel_link(), p.typedef.peel_link());
++            if matches!(a.base(), Type::Null) {
++                return true;
++            }
++            self.data.key_identity(a).is_some()
++                && self.data.key_identity(a) == self.data.key_identity(p)
++        };
++        let ex: Vec<(u32, Vec<bool>)> = ranked
++            .iter()
++            .map(|(d, r)| (*d, r.iter().enumerate().map(|(i, k)| exact_at(*d, i, *k)).collect()))
++            .collect();
++        let verdict = |pick: Vec<u32>| -> String {
++            match (pick.as_slice(), minimal) {
++                ([x], [y]) if x == y => "same".to_string(),
++                ([_], _) => "other".to_string(),
++                _ => "refused".to_string(),
++            }
++        };
++        // B: the one member exact at every position, or nothing.
++        let b: Vec<u32> =
++            ex.iter().filter(|(_, e)| e.iter().all(|x| *x)).map(|(d, _)| *d).collect();
++        // C: pointwise, with two ranks only: exact, and anything else.
++        let c: Vec<u32> = ex
++            .iter()
++            .filter(|(_, a)| {
++                !ex.iter().any(|(_, o)| {
++                    a.iter().zip(o).all(|(x, y)| *y || !*x) && a.iter().zip(o).any(|(x, y)| *y && !*x)
++                })
++            })
++            .map(|(d, _)| *d)
++            .collect();
++        // D: today's order, two generic members never ordered against each other.
++        let better_d = |y: &(u32, Vec<Rank>), x: &(u32, Vec<Rank>)| -> bool {
++            let mut better = false;
++            for (rx, ry) in x.1.iter().zip(&y.1) {
++                if *rx == GENERIC && *ry == GENERIC {
++                    continue;
++                }
++                if !rank_no_worse(*ry, *rx) {
++                    return false;
++                }
++                better |= rank_order(*ry) != rank_order(*rx);
++            }
++            better
++        };
++        let d: Vec<u32> = ranked
++            .iter()
++            .filter(|a| !ranked.iter().any(|o| better_d(o, a)))
++            .map(|(r, _)| *r)
++            .collect();
++        let kinds: Vec<&str> = ranked
++            .iter()
++            .filter(|(r, _)| minimal.contains(r))
++            .flat_map(|(_, r)| r.iter())
++            .map(|k| match *k {
++                EXACT => "E",
++                WIDENED => "W",
++                LOSSY => "L",
++                GENERIC => "G",
++                _ => "C",
++            })
++            .collect();
++        let generic = ranked.iter().filter(|(r, _)| self.data.def_type(*r) == DefType::Generic).count();
++        let ctx = if self.context == u32::MAX { "-" } else { self.data.def(self.context).name.as_str() };
++        eprintln!(
++            "disp\t{name}\tin={ctx}\ttakes={}\tgeneric={generic}\ttoday={}\tranks={}\tB={}\tC={}\tD={}",
++            ranked.len(),
++            if minimal.len() == 1 { "one" } else { "ambiguous" },
++            kinds.join(""),
++            verdict(b),
++            verdict(c),
++            verdict(d),
++        );
++    }
++
+     /// Is definition `b` strictly better than `a` for the call both were ranked on: no worse at
+     /// any position and better at one (`Disp-Specific`)?  Where both rank `GENERIC` at a
+     /// position, `D-Specific` orders them ([`Self::generic_position_order`]); elsewhere the

@@ -749,6 +749,8 @@ impl Parser {
             self.source_loaded_from(f)
         };
         if let Some(lib_source) = existing {
+            // `@FR-F-Reach` — any spelling of a `use` reaches the module.
+            self.data.note_reach_edge(self.data.source, lib_source);
             if bare_use {
                 self.data
                     .record_bare_use(self.data.source, module, lib_source);
@@ -787,6 +789,7 @@ impl Parser {
         let into = self.data.source;
         self.todo_files.push((cur, into));
         self.use_add_file(&key, f);
+        self.data.note_reach_edge(into, self.data.source);
         if bare_use {
             self.data.record_bare_use(into, module, self.data.source);
         }
@@ -830,7 +833,7 @@ impl Parser {
     /// file leaves it to be parsed, as without headers; `LOFT_TRACE_HEADERS=1` says why.
     #[cfg(feature = "mmap")]
     pub(super) fn place_from_header(&mut self, id: &str) {
-        if self.headers_dir.is_none() || !self.first_pass || self.data.use_exists(id) {
+        if self.headers_dir.is_none() || !self.declares() || self.data.use_exists(id) {
             return;
         }
         let f = self.lib_path(id);
@@ -845,7 +848,7 @@ impl Parser {
         let Some(dir) = self.headers_dir.clone() else {
             return;
         };
-        if !self.first_pass || self.data.use_exists(id) || !crate::file_access::exists(f) {
+        if !self.declares() || self.data.use_exists(id) || !crate::file_access::exists(f) {
             return;
         }
         if let Err(why) = self.place_file(&dir, id, f)
@@ -993,6 +996,12 @@ impl Parser {
             .flat_map(|(h, _, _)| h.uses.iter())
             .filter_map(|(_, uf)| Some((uf.clone(), self.source_loaded_from(uf)?)))
             .collect();
+        // Each member's `use`s, recorded below as its parse would have recorded them: what a
+        // file reaches through a placed library is that library's own `use`s (`@FR-F-Reach`, @C209).
+        let member_uses: Vec<(String, Vec<(String, String)>)> = members
+            .iter()
+            .map(|(h, f, _)| ((*f).to_string(), h.uses.clone()))
+            .collect();
         let placement = crate::headers::place_group(
             &mut self.data,
             &self.database,
@@ -1013,6 +1022,11 @@ impl Parser {
             self.placed_files
                 .insert(crate::file_access::plain_canonical_str(&n.file));
             self.record_use_path(&n.id, &n.file);
+            // The package a placed file belongs to is registered as a parsed file's is
+            // (`probe_cmdline_lib_dirs`): its `[c]` shim is linked into the program, and a
+            // file placed only because a placed file uses it is resolved by no `use` here.
+            let file = n.file.clone();
+            self.register_manifest_in_ancestors(&file);
             if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
                 eprintln!(
                     "[headers] {} placed from {}{}",
@@ -1024,6 +1038,16 @@ impl Parser {
                         String::new()
                     }
                 );
+            }
+        }
+        for (file, uses) in member_uses {
+            let Some(into) = self.source_loaded_from(&file) else {
+                continue;
+            };
+            for (label, used_file) in uses {
+                if let Some(lib) = self.source_loaded_from(&used_file) {
+                    self.data.record_bare_use(into, &label, lib);
+                }
             }
         }
         Ok(())
@@ -1043,7 +1067,7 @@ impl Parser {
     /// name a placed file's header binds first), and a second number would make every
     /// definition of the file a second time (the H5 cross-pass check).
     pub(super) fn use_add_file(&mut self, id: &str, f: &str) {
-        let at = if self.first_pass {
+        let at = if self.declares() {
             None
         } else {
             self.file_sources
@@ -1051,11 +1075,13 @@ impl Parser {
                 .copied()
         };
         self.data.use_add_as(id, at);
+        let source = self.data.source;
+        self.data.key_source(source, f);
     }
 
     pub(super) fn record_use_path(&mut self, id: &str, f: &str) {
         let canonical = crate::file_access::plain_canonical_str(f);
-        if self.first_pass {
+        if self.declares() {
             let source = self.data.get_source(id);
             if source != u16::MAX {
                 self.file_sources.entry(canonical.clone()).or_insert(source);

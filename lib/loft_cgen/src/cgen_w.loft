@@ -375,6 +375,8 @@ pub struct W {
   // them (or, in a helper, to the function) — it is then neither declared nor bound here.
   cold: vector<ColdArm>,
   undeclared: vector<boolean>,
+  // Each variable's rank among the variables C writes, -1 for one it never writes (`c_ranks`).
+  ranks: vector<integer>,
   // The bind being written is of a local that owns its tuple's texts (`frees_old_tuple`).
   frees_old_tuple: boolean,
   // `@FR-R-RecPtr`: the record views whose address is held, innermost last.
@@ -702,11 +704,18 @@ pub fn c_string(s: text) -> text {
   out + "\""
 }
 
-// A C-safe name for variable `v` (`var_name`): its number first, so two loft names that
-// sanitise alike stay apart; every character that is no ASCII letter or digit an underscore.
-fn var_name(name: text, v: integer) -> text {
+// A C-safe name for variable `v` (`var_name`): its rank `r` among the variables C writes
+// first (`cgen_fn::c_ranks`), so two loft names that sanitise alike stay apart; every character
+// that is no ASCII letter or digit an underscore.  A work text only a call through a function
+// value names has no rank (`r` < 0) and is spelled `vf<v>_…`; a name a pass gave its own number
+// (`_walk_len_<v>`) is renumbered with its rank (@PLN249 Q14).
+fn var_name(name: text, v: integer, r: integer) -> text {
+  own = name;
+  if r >= 0 && r != v && own.ends_with("_{v}") {
+    own = "{own[0..len(own) - len("_{v}")]}_{r}";
+  }
   clean = "";
-  for ch in name {
+  for ch in own {
     code = ch as integer;
     letter = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
     if letter {
@@ -715,7 +724,7 @@ fn var_name(name: text, v: integer) -> text {
       clean += "_";
     }
   }
-  "v{v}_{clean}"
+  if r < 0 { "vf{v}_{clean}" } else { "v{r}_{clean}" }
 }
 
 // Is `shape` a tuple's — `tuple(member,…)`, as `cgen_types::ctype` spells it?

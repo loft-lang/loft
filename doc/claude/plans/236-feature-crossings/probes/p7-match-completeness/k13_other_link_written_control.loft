@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// P7-D4's control: a write through a link to ANOTHER enum ends nothing; the capture stays a view of `e`, and a
+// write through it reaches `e` (`(P-Cap-View)`).
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; o: E = Wrap { inner: Box { t: "x", n: 1 } }; l = &o; r = match e { Wrap { inner } => { l = Empty; inner.n = 8; "{inner.t} {inner.n}" }, Empty => "empty" }; n2 = match e { Wrap { inner } => inner.n, Empty => 0 }; println("{r} {n2}"); }
+// EXPECT: hello 8 8

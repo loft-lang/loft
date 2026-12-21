@@ -321,9 +321,12 @@ impl Run<'_> {
     pub(super) fn only_call_answers(&self, st: &State, x: u16) -> bool {
         let stores = Self::stores_of(&Self::pts(st, x));
         !stores.is_empty()
-            && stores
-                .iter()
-                .all(|k| matches!(self.sites[k.site as usize].origin, Some(Origin::Call(_))))
+            && stores.iter().all(|k| {
+                matches!(
+                    self.sites[k.site as usize].origin,
+                    Some(Origin::Call(_) | Origin::ValueCall(_))
+                )
+            })
     }
 
     /// `OpRefIsNull(x)`, as (null arm, store arm).  Where `x` is null, a store `x` points
@@ -552,7 +555,7 @@ impl Run<'_> {
     /// What fn-ref `g`'s closure RECORD may be: never a store `g` borrows through a factory's
     /// capture (loft#2831), which is the argument's, not the record.  With none left the
     /// record is unknown, so a test over it is undecided.
-    fn record_of(&self, st: &State, g: u16) -> Option<Pts> {
+    pub(super) fn record_of(&self, st: &State, g: u16) -> Option<Pts> {
         let mut p = Self::pts(st, g);
         p.retain(|q| !matches!(q, Pt::Store(k) if self.borrowed_by(g, *k)));
         (!p.is_empty()).then_some(p)

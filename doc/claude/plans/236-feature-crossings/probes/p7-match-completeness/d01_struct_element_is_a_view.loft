@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// LOFT_CONTROL.md § What a binding gives you: a struct element's binding is a view.
+struct P { x: integer }
+fn main() { ps = [P { x: 1 }]; match ps { [p, ..] => { p.x = 99; }, _ => { } } println("{ps[0].x}"); }
+// EXPECT: 99

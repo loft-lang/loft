@@ -591,7 +591,7 @@ impl Parser {
         if matches!(op, "==" | "!=")
             && list.len() == 2
             && types.len() == 2
-            && !types.iter().any(|t| matches!(t, Type::Null))
+            && !types.iter().any(|t| matches!(t.base(), Type::Null))
             && types.iter().any(|t| self.inline_nullable_slot(t).is_some())
         {
             let mut read = list.to_vec();

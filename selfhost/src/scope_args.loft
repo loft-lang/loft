@@ -1086,8 +1086,15 @@ fn hoist_built_block(s: scope_scan::Scopes, block: ir::Node, absorb: integer, pr
 // loft#1105, the type to bind an argument the
 // store-lock bracket (@P290) cannot NAME to (a construction is hoisted instead: a work-ref still
 // null at bracket-emit time would read as covered while protecting nothing, loft#981): the callee's parameter shape carrying the deps borrowed.
-fn unnameable_borrow_source(b: ir::Bundle, arg: ir::Node, callee: ir::Definition?, arg_idx: integer, borrows: boolean) -> ir::TypeT? {
-  if !borrows {
+fn unnameable_borrow_source(b: ir::Bundle, ops: own::Ops, arg: ir::Node, callee: ir::Definition?, outer_call: integer, arg_idx: integer, borrows: boolean) -> ir::TypeT? {
+  // loft#2918, `@FR-O-Proxy` — asked as the source-free asks it, proxy OR oracle
+  // (`binds::may_return_a_borrow`), for an answer that holds a store: a recursive join reads
+  // `Join(base=?)` while its deps name only its buffer.  The oracle is asked last, once the
+  // argument has passed every cheaper filter.  `LOFT_NO_ORACLE_BORROW_LIFT` asks the proxy alone.
+  if !borrows && (callee == null || !binds::is_loft_defined(callee!)
+      || scope_fn::base(callee!.returned[0] ?? ir::TyVoid) is TyFunction
+      || env_variable("LOFT_NO_ORACLE_BORROW_LIFT") != null
+      || !scope_fn::is_dbref(scope_fn::base(callee!.returned[0] ?? ir::TyVoid))) {
     return null;
   }
   if scope_fn::unspan(arg) is NdVar {
@@ -1108,6 +1115,9 @@ fn unnameable_borrow_source(b: ir::Bundle, arg: ir::Node, callee: ir::Definition
   }
   deps = lift_view_deps(b, arg);
   if deps == null {
+    return null;
+  }
+  if !borrows && !binds::may_return_a_borrow(b, ops, outer_call) {
     return null;
   }
   scope_inline_returns::with_deps(tp, deps!)
@@ -1157,6 +1167,14 @@ fn lift_view_deps(b: ir::Bundle, arg: ir::Node) -> vector<integer>? {
     },
     NdCall { def_nr, args } => {
       if own::is_projection_op(b, def_nr) {
+        if len(args) == 0 {
+          return null;
+        }
+        return lift_view_deps(b, args[0]!);
+      }
+      // A stored `reference<T>` read borrows what its holder borrows; the temp is the one name
+      // holding the linked store, the witness a call that may answer it needs (`@FR-H-RefHome`, loft#2916).
+      if def_name(b, def_nr) == "OpGetDbRef" && env_variable("LOFT_NO_LINK_ARG_LIFT") == null {
         if len(args) == 0 {
           return null;
         }
@@ -1688,7 +1706,9 @@ fn lift_place_indices(s: scope_scan::Scopes, b: ir::Bundle, place: ir::Node, pre
 fn new_value_lift(s: scope_scan::Scopes, f: ir::Function, tp: ir::TypeT) -> integer {
   s.lift_counter += 1;
   tmp = scope_fn::add_temp_var(f, "__lift_{s.lift_counter}", tp);
-  scope_scan::set_scope_of(s, tmp, s.scope);
+  // `@FR-H-Free` — a text lift is homed at the function body, where its init is: a break inside
+  // a later operand leaves the block without the block's free (`Scopes::new_value_lift`).
+  scope_scan::set_scope_of(s, tmp, if scope_fn::base(tp) is TyText { 1 } else { s.scope });
   s.var_order += [tmp];
   if scope_fn::base(tp) is TyText {
     s.lift_texts += [tmp];
@@ -1775,7 +1795,63 @@ fn lift_rebound_place(s: scope_scan::Scopes, b: ir::Bundle, callee: integer, pre
 // `const` and that the callee may write — a `&` parameter, a native, a loft body that writes it
 // by this test.  A chain deeper than six calls answers yes.
 fn writes_vector(b: ir::Bundle, n: ir::Node, x: integer) -> boolean {
-  writes_vector_at(b, n, x, 0)
+  writes_vector_at(b, n, x, ir::NdNull, false, 0)
+}
+
+// `writes_vector` for a destination PLACE: also a user call
+// handed the place itself or a projection prefix of it (`grow(b.v)`, `fill(b.h)` for `b.h.v`) at
+// a parameter the callee may write (`@FR-E-Asgn-Compound`).
+fn writes_vector_place(b: ir::Bundle, n: ir::Node, place: ir::Node) -> boolean {
+  x = place_root(b, place);
+  x >= 0 && writes_vector_at(b, n, x, place, true, 0)
+}
+
+// `same_place`: do `a` and `q` name the same place, over `Var`, integer
+// literals and `OpGet…` calls only?  Any other node answers no.
+fn same_place_b(b: ir::Bundle, a: ir::Node, q: ir::Node) -> boolean {
+  match scope_fn::unspan(a) {
+    NdVar { n: x } => match scope_fn::unspan(q) { NdVar { n: y } => x == y, _ => false },
+    NdInt { n: x } => match scope_fn::unspan(q) { NdInt { n: y } => x == y, _ => false },
+    NdLong { n: x } => match scope_fn::unspan(q) { NdLong { n: y } => x == y, _ => false },
+    NdCall { def_nr: dx, args: ax } => match scope_fn::unspan(q) {
+      NdCall { def_nr: dy, args: ay } => {
+        if dx != dy || !def_name(b, dx).starts_with("OpGet") || len(ax) != len(ay) {
+          return false;
+        }
+        for x in ax {
+          if !same_place_b(b, x, ay[x#index]!) {
+            return false;
+          }
+        }
+        true
+      },
+      _ => false
+    },
+    _ => false
+  }
+}
+
+// The place itself or a projection prefix of it handed to a call: `b.v` or `b.h` for the place
+// `b.h.v`.  The root alone is `hands_var`'s.
+fn hands_place(b: ir::Bundle, a: ir::Node, place: ir::Node) -> boolean {
+  q = place;
+  for _depth in 0..64 {
+    if scope_fn::unspan(q) is NdVar {
+      return false;
+    }
+    if same_place_b(b, a, q) {
+      return true;
+    }
+    match scope_fn::unspan(q) {
+      NdCall { def_nr, args } => if is_place_projection(def_name(b, def_nr)) && len(args) > 0 {
+        q = args[0]!;
+      } else {
+        return false;
+      },
+      _ => { return false; }
+    }
+  }
+  false
 }
 
 fn names_var(n: ir::Node, x: integer) -> boolean {
@@ -1799,7 +1875,7 @@ fn hands_var(b: ir::Bundle, a: ir::Node, x: integer) -> boolean {
   }
 }
 
-fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> boolean {
+fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, place: ir::Node, has_place: boolean, depth: integer) -> boolean {
   match n {
     NdSet { var } => if var == x { return true; },
     NdCallRef => { return true; },
@@ -1816,7 +1892,7 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> b
       } else {
         for a in args {
           k = a#index;
-          if !hands_var(b, a, x) {
+          if !hands_var(b, a, x) && !(has_place && hands_place(b, a, place)) {
             continue;
           }
           if k >= len(d.attributes) {
@@ -1827,7 +1903,7 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> b
             continue;
           }
           native = len(d.code) == 0 || scope_fn::unspan(d.code[0]!) is NdNull;
-          if scope_fn::base(p.typedef[0] ?? ir::TyVoid) is TyRefVar || native || depth >= 6 || writes_vector_at(b, d.code[0]!, k, depth + 1) {
+          if scope_fn::base(p.typedef[0] ?? ir::TyVoid) is TyRefVar || native || depth >= 6 || writes_vector_at(b, d.code[0]!, k, ir::NdNull, false, depth + 1) {
             return true;
           }
         }
@@ -1836,7 +1912,7 @@ fn writes_vector_at(b: ir::Bundle, n: ir::Node, x: integer, depth: integer) -> b
     _ => {}
   }
   for c in scope_fn::children(n) {
-    if writes_vector_at(b, c, x, depth) {
+    if writes_vector_at(b, c, x, place, has_place, depth) {
       return true;
     }
   }
@@ -1912,8 +1988,8 @@ fn read_compound_place_first(s: scope_scan::Scopes, b: ir::Bundle, callee: integ
   if nm != "OpAppendVector" || len(ls) != 3 {
     return;
   }
-  root = place_root(b, ls[0]!);
-  if root < 0 || !writes_vector(b, ls[1]!, root) {
+  // A place rooted in no variable answers no: `writes_vector_place` asks it.
+  if !writes_vector_place(b, ls[1]!, ls[0]!) {
     return;
   }
   elem = ir::TyVoid;
@@ -2302,7 +2378,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
         }
         // loft#1105 — an argument the bracket cannot name, bound to a temp that borrows what
         // the value borrows.
-        ut = unnameable_borrow_source(b, scanned, callee, arg_idx, borrows);
+        ut = unnameable_borrow_source(b, s.own_ops, scanned, callee, outer_call, arg_idx, borrows);
         if ut != null {
           tmp = scope_scan::new_lift_var(s, f, ut!);
           preamble += [scope_fn::v_set(tmp, scanned)];

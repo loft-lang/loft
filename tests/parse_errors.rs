@@ -6460,8 +6460,9 @@ fn f(n: N2312) -> integer {
 }
 fn h(n: N2312) -> integer { 5 }"
     )
-    .error("Expect token ; at a_match_statement_ending_in_a_value_below_needs_its_semicolon:5:43")
-    .warning("Parameter n is never read at a_match_statement_ending_in_a_value_below_needs_its_semicolon:10:28");
+    // `@FR-F-Order`: `h`'s signature is read before any body, so pass 1 meets the value arm and
+    // stops the build there, as it does with `h` declared above — no pass 2, no lints after it.
+    .error("Expect token ; at a_match_statement_ending_in_a_value_below_needs_its_semicolon:5:43");
 }
 
 // loft#2703 — `@FR-F-ParamRef` / `@FR-G-Mono`: a generic `&T` parameter still refuses a

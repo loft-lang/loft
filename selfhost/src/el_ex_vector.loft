@@ -28,6 +28,7 @@ use el_expressions;
 use el_ex_assign;
 use el_ex_place;
 use el_ex_call;
+use el_ex_binary;
 use el_ex_format;
 use el_ex_null;
 use el_ex_operator;
@@ -272,6 +273,13 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     }
     bf = el_ex_null::node_start(e, b[0]!);
     el_convert::check_nullable_index(e, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.tp);
+    // `@F97`: an end at its own text's `len` keeps that
+    // lint's message; any other bound that counts characters is named by its end.
+    if b#index == 1 && !e.first_pass && same_text_len(e, vars, x.code, y.code) {
+      el::diag_warn(e, "text-slice-char-bound", e.p.nodes[b[0]!].at, "a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text");
+    } else {
+      el_length::warn_char_count_bound(e, vars, e.p.nodes[b[0]!].at, y.code, if b#index == 0 { "a text slice's start" } else { "a text slice's end" });
+    }
     bounds += [if b#index == 1 && inclusive { el::cl(e, "OpAddInt", [y.code, ir::NdInt { n: 1 }]) } else { y.code }];
   }
   code = el::cl(e, "OpGetTextSub", [x.code] + bounds);
@@ -293,6 +301,20 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // A slice borrows what the text it is cut from borrows: a field read's record, a local read
   // the local (unless read first into a bind's destination, `parse_var`'s `into` arm).
   ex(code, ir::TyText { dep: el_types::deps(x.tp) })
+}
+
+// Whether `bound` is `len` of the local `subject`
+// slices, inline or held in a length local (`len_locals`).
+fn same_text_len(e: el::El, vars: el_vars::Vars, subject: ir::Node, bound: ir::Node) -> boolean {
+  sv = match el_ir::unspan(subject) { NdVar { n } => n, _ => -1 };
+  if sv < 0 {
+    return false;
+  }
+  match el_ir::unspan(bound) {
+    NdCall { def_nr, args } => len(args) == 1 && (el::def(e, def_nr).name == "t_4text_len" || el::def(e, def_nr).name == "OpLengthText") && match el_ir::unspan(args[0]) { NdVar { n } => n == sv, _ => false },
+    NdVar { n: bv } => len([for ll in vars.len_locals if ll.var == bv && match el_ir::unspan(ll.vec) { NdVar { n } => n == sv, _ => false } { 1 }]) > 0,
+    _ => false
+  }
 }
 
 // How a sliced subject that is no local is named (`parse_in_range_body`): 1 for a projection of
@@ -631,7 +653,11 @@ pub fn slice_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   // walk's source; its index the anchor a copy at the walk's start retargets.
   walk_active = el_walk_replace::begin(e, vars, st.subj);
   fc = el_ex_for::loop_filter(e, vars, h.filter);
-  b = el_ex_proof::loop_body(e, vars, h.body);
+  // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
+  // start, the range's own facts included.
+  loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
+  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  el_ex_proof::loop_writes_end(e, loop_writes);
   step_v = if e.first_pass {
     -1
   } else {
@@ -1055,6 +1081,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
       el::refuse(e, "an index that is not an integer: {type_kind(i.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
+    el_length::warn_char_count_bound(e, vars, e.p.nodes[keys[0]].at, i.code, "a text index");
     kf = el_ex_null::node_start(e, keys[0]);
     el_convert::check_nullable_index(e, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.tp);
     code = el::cl(e, "OpTextCharacter", [x.code, i.code]);
@@ -1287,6 +1314,9 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
   w = if !(dest is NdNull) { dest } else { ir::NdVar { n: v } };
   at = ir::NdVar { n: elm };
   ls: vector<ir::Node> = [];
+  pend_at: vector<integer> = [];
+  pend_flat: vector<ir::Node> = [];
+  pend_ends: vector<integer> = [];
   for it in items {
     sd = struct_literal_def(e, it);
     // A record that is no literal of it — a call's answer, a local, a view — is appended as a
@@ -1345,12 +1375,46 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
     if fl == null {
       return null;
     }
-    // `@FR-E-Asgn-Compound`'s staging clause: a value that reads the collection itself
-    // (`h += [P { k: 1, a: h[1].b ?? 0 }]`) is read BEFORE the entry is made — every
-    // non-constant scalar or text value staged into a work reference first, as Rust's insert
-    // stages them; the record is then made through the owner with no vector built.
-    vals: vector<ir::Node> = [for op in fl! if op#index >= 2 { op }];
-    if len([for op in vals if el_ir::reads_var(op, v) { 1 }]) > 0 {
+    // (The literal's values wait for `stage_keyed_items`, which decides what is read first.)
+    pend_at += [len(ls)];
+    pend_flat += [for op in fl! if op#index >= 2 { op }];
+    pend_ends += [len(pend_flat)];
+  }
+  stage_keyed_items(e, vars, v, len(items), ls, pend_at, pend_flat, pend_ends, w, elm, kt, kpos)
+}
+
+// `@FR-E-Asgn-Compound`'s staging clause: a value that reads the collection itself
+// (`h += [P { k: 1, a: h[1].b ?? 0 }]`) is read BEFORE the entry is made — every non-constant
+// scalar or text value staged into a work reference first, as Rust's insert stages them; the
+// record is then made through the owner with no vector built.  A literal of several elements,
+// each a record literal, one of which reads the destination, stages EVERY element's values ahead
+// of the first mint, in source order (`stage_all`: the second element's read sees what the
+// destination held before the first was filed).  The destination's staged reads lead the list
+// (`keyed_stage_end`), and `vars.keyed_stage_len` counts them: an `=` puts its clear after them,
+// as `@FR-E-Asgn` reduces the right-hand side before the write (LOFT_NO_KEYED_STAGE_CLEAR).
+fn stage_keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n_items: integer, ls: vector<ir::Node>, pend_at: vector<integer>, pend_flat: vector<ir::Node>, pend_ends: vector<integer>, w: ir::Node, elm: integer, kt: integer, kpos: integer) -> vector<ir::Node> {
+  vars.keyed_stage_len = 0;
+  if e.first_pass || len(pend_at) == 0 {
+    return ls;
+  }
+  reads: vector<boolean> = [];
+  for pi in 0..len(pend_at) {
+    st = if pi == 0 { 0 } else { pend_ends[pi - 1]! };
+    reads += [len([for rop in pend_flat[st..pend_ends[pi]!] if el_ir::reads_var(rop, v) { 1 }]) > 0];
+  }
+  any_reads = len([for r in reads if r { 1 }]) > 0;
+  stage_all = n_items > 1 && len(pend_at) == n_items && any_reads;
+  head: vector<ir::Node> = [];
+  out: vector<ir::Node> = [];
+  li = 0;
+  head_taken = false;
+  for pi in 0..len(pend_at) {
+    out += ls[li..pend_at[pi]!];
+    li = pend_at[pi]!;
+    st = if pi == 0 { 0 } else { pend_ends[pi - 1]! };
+    vals: vector<ir::Node> = pend_flat[st..pend_ends[pi]!];
+    if reads[pi]! || stage_all {
+      sets: vector<ir::Node> = [];
       staged: vector<ir::Node> = [];
       for op in vals {
         match el_ir::unspan(op) {
@@ -1361,7 +1425,7 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
             pt = el::def(e, wd).attributes[svi]!.typedef[0] ?? ir::TyVoid;
             if !constant && (el_ex_call::scalar(el_types::base(pt)) || el_types::base(pt) is TyText) {
               tmp = el_vars::work_ref(vars, pt);
-              ls += [el_ir::v_set(tmp, wa[svi]!)];
+              sets += [el_ir::v_set(tmp, wa[svi]!)];
               sa = wa;
               sa[svi] = ir::NdVar { n: tmp };
               staged += [ir::NdCall { def_nr: wd, args: sa }];
@@ -1373,12 +1437,29 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
         }
       }
       vals = staged;
+      if stage_all || (reads[pi]! && !head_taken) {
+        head += sets;
+        head_taken = true;
+      } else {
+        out += sets;
+      }
     }
-    ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: kt }, ir::NdInt { n: kpos }]))];
-    ls += vals;
-    ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: kt }, ir::NdInt { n: kpos }])];
+    out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: kt }, ir::NdInt { n: kpos }]))];
+    out += vals;
+    out += [el::cl(e, "OpFinishRecord", [w, ir::NdVar { n: elm }, ir::NdInt { n: kt }, ir::NdInt { n: kpos }])];
   }
-  ls
+  out += ls[li..len(ls)];
+  if any_reads && env_variable("LOFT_NO_KEYED_STAGE_CLEAR") == null {
+    vars.keyed_stage_len = len(head);
+  }
+  head + out
+}
+
+// The ops of an `=` onto a keyed destination: `clear` after the literal's staged reads of the
+// destination (`vars.keyed_stage_len`, `@FR-E-Asgn`), ahead of its first element.
+pub fn clear_after_stage(vars: el_vars::Vars, clear: vector<ir::Node>, kops: vector<ir::Node>) -> vector<ir::Node> {
+  at = if vars.keyed_stage_len <= len(kops) { vars.keyed_stage_len } else { len(kops) };
+  kops[0..at] + clear + kops[at..len(kops)]
 }
 
 // `parse_vector`'s keyed arm at a function's tail: a literal answered where the declared result
@@ -1654,9 +1735,8 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
 // `index_provably_fit` without the `if i < len(v)` proof (`index_arith_trusted`): a constant,
 // a variable of a loop still open, the counter of a `for` over the vector being indexed, `len` of
 // that vector, or the integer arithmetic of those (`arith`: inside it) — a negation of a constant
-// included, which `const_eval` folds.  A local holding the vector's length (`length_locals`) is
-// trusted by the Rust only where pass 1's whole body proves nothing writes the vector after it,
-// which the first pass here does not keep: such an index is refused by name.
+// included, which `const_eval` folds.  A local holding the vector's length is no such leaf
+// (`index_leaf_of`, @PLN251 ruling R2).
 pub fn fits(e: el::El, vars: el_vars::Vars, i: ir::Node, vec: ir::Node, arith: boolean) -> boolean {
   match i {
     NdInt { n: _ } => true,
@@ -1669,21 +1749,6 @@ pub fn fits(e: el::El, vars: el_vars::Vars, i: ir::Node, vec: ir::Node, arith: b
       // `v[i]`'s and does not survive `v[i * 2]`.
       if !arith && el_ex_proof::bounded_by_guard(e, vars, n, vec) {
         return true;
-      }
-      if arith {
-        for l in vars.len_locals {
-          if l.var == n && same_vector(e, l.vec, vec) {
-            v = el_length::verdict(e, vars, vars.body, el_vars::name_of(vars, n), vector_base(l.vec));
-            if v == el_length::TRUSTED {
-              vars.len_read = true;
-              return true;
-            }
-            if v == el_length::UNDECIDED {
-              el::refuse(e, "an index through a length local the syntax cannot prove");
-            }
-            return false;
-          }
-        }
       }
       false
     },
@@ -1845,7 +1910,9 @@ pub fn text_place(e: el::El, n: ir::Node) -> ir::Node? {
       inner = el_ir::unspan(args[0]);
       // (A store-kind text link's mention, `OpGetText(OpVarRef(l), 0)`, names the place `l`
       // links: `OpVarRef(l)` itself.)
-      if !calls(e, inner, "OpVarRef") && place_root(e, inner) < 0 {
+      // (A written capture's cell, `OpGetText(OpGetDbRef(__closure, pos), 0)`, is the
+      // variable's own place — P17-G7.)
+      if !calls(e, inner, "OpVarRef") && place_root(e, inner) < 0 && !reads_a_capture_whole(e, inner) {
         return null;
       }
       match inner {
@@ -1999,7 +2066,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
         ab_base = el_types::base(a.tp);
         ab_rec = (struct_ref(e, ab_base) >= 0 && !starts_with(el::def(e, struct_ref(e, ab_base)).name, "__tuple<")) || el_convert::struct_enum(ab_base);
         if !e.first_pass && ab_rec {
-          a = ex(el_ex_call::nullable_getter(e, a.code), a.tp);
+          a = ex(el_ex_binary::nullable_getter(e, a.code), a.tp);
         } else if !e.first_pass && !(ab_base is TyVector || keyed_kind(ab_base)) {
           a = ex(el_ex_base::nullable_arith(e, a.code, true), a.tp);
         }
@@ -2020,6 +2087,12 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     match el_ir::unspan(a.code) {
       NdBlock { block: prb } => {
         if prb[0].name == "place_ref_call" && len(prb[0].operators) >= 2 {
+          // `@FR-B-RefType-Return`, `@FR-B-Ref-Lvalue` — a `-> &T` call names a place only when
+          // its borrowed argument is one: `e = &first(mk())` links a temporary.
+          if !e.first_pass && place_root(e, a.code) < 0 && len([for po in prb[0].operators[0..len(prb[0].operators) - 1] if match el_ir::unspan(po) { NdSet { inner: pri } => temporary_at(e, pri), _ => false } { 1 }]) > 0 {
+            el::diag_error(e, e.at, "`&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)");
+            return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
+          }
           pr_tmp = el_ex_link::peel_place_ref_var(e, prb[0].operators[-1]!);
           if pr_tmp >= 0 && (el_vars::tp(vars, pr_tmp) is TyRefVar) {
             pbl = prb[0];
@@ -2028,6 +2101,13 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
             pbl.result = [ptp];
             return ex(ir::NdBlock { block: [pbl] }, ptp);
           }
+        }
+      },
+      NdCall { def_nr: rcd } => {
+        // `@FR-B-RefType-Return` — the same for a `-> &T` call not yet lowered to its block.
+        if !e.first_pass && rcd >= 0 && rcd < len(e.b.data.definitions) && el::def(e, rcd).returned_ref && place_root(e, a.code) < 0 && borrows_temporary(e, a.code) {
+          el::diag_error(e, e.at, "`&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)");
+          return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
         }
       },
       _ => {}
@@ -2481,8 +2561,8 @@ pub fn plus_run(e: el::El, vars: el_vars::Vars, at: integer, l: integer, r: inte
     b = if n#index == 0 && first_b != null { first_b! } else { el_ex_assign::expression(e, vars, n) };
     vars.wide_lit_ok = keep_plus_wlo;
     x = el_ex_operator::builtin_op(e, vars, "+", acc, b);
-    x = el_ex_call::width32_op(e, "+", acc.tp, b.tp, x);
-    x.tp = el_ex_call::propagated(acc, b, x.tp);
+    x = el_ex_binary::width32_op(e, "+", acc.tp, b.tp, x);
+    x.tp = el_ex_binary::propagated(acc, b, x.tp);
     acc = el_ex_operator::arithmetic_span(e, ats[n#index] ?? at, "+", x);
   }
   acc
@@ -2904,5 +2984,32 @@ pub fn link_origin(e: el::El, vars: el_vars::Vars, lv: integer, code: ir::Node) 
       }
     },
     _ => {}
+  }
+}
+
+// `is_amp_place`'s refusal of a `-> &T` call whose borrowed argument is a call result: the
+// argument the answer borrows (the one its return type depends on, else every one) is a call of a
+// loft function, whose answer is a value of its own and no place a link can name.
+fn borrows_temporary(e: el::El, call: ir::Node) -> boolean {
+  match el_ir::unspan(call) {
+    NdCall { def_nr, args } => {
+      ds = el_types::deps(el::def(e, def_nr).returned[0] ?? ir::TyVoid);
+      if len(ds) == 1 && ds[0]! >= 0 && ds[0]! < len(args) {
+        return temporary_at(e, args[ds[0]!]);
+      }
+      len(args) > 0 && len([for a in args if !temporary_at(e, a) { 1 }]) == 0
+    },
+    _ => false
+  }
+}
+
+// A call of a loft function answering a value (not a `-> &T` place), bare or read into a temporary
+// by the block or insert that hands it on.
+fn temporary_at(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => def_nr >= 0 && def_nr < len(e.b.data.definitions) && !starts_with(el::def(e, def_nr).name, "Op") && !el::def(e, def_nr).returned_ref,
+    NdBlock { block } => len([for o in block[0].operators if match el_ir::unspan(o) { NdSet { inner } => temporary_at(e, inner), _ => false } { 1 }]) > 0 || (len(block[0].operators) > 0 && temporary_at(e, block[0].operators[-1]!)),
+    NdInsert { items } => len([for o in items if match el_ir::unspan(o) { NdSet { inner } => temporary_at(e, inner), _ => false } { 1 }]) > 0 || (len(items) > 0 && temporary_at(e, items[-1]!)),
+    _ => false
   }
 }

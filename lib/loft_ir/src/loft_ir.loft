@@ -19,6 +19,7 @@ use frame;
 use own;
 use binds;
 use loop_shape;
+use gen_facts;
 use ret_adopt;
 use lower;
 use char_walk;

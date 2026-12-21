@@ -1,0 +1,19 @@
+# @PLN251 — order_twin.py over tests/scripts on --interpret, the rows that are not `same`.
+# all: 400 programs, same 390, differs 2, refused 8.  runs: 394 programs, same 388, differs 1, refused 5.
+# Not read yet (steps.md T2): `store_iter_scratch` differs by a bytecode position its census prints.
+refused	all	tests/scripts/13-map-filter-reduce.loft	warning[never-read]: Variable none_pass is never read
+refused	all	tests/scripts/1357-every-text-buffer-a-frame-mints-is-released.loft	thread 'main' (15570) panicked at src/data.rs:16551:9:
+refused	runs	tests/scripts/1357-every-text-buffer-a-frame-mints-is-released.loft	thread 'main' (15578) panicked at src/data.rs:16551:9:
+differs	all	tests/scripts/157-range-arith.loft	exit 0 -> 1
+refused	all	tests/scripts/158-scalar-file-read.loft	error: Unknown loop attribute 'g#format'; use #index, #count, #first, #last, #after, #remove, or #break
+refused	all	tests/scripts/a-file-read-loop-holds-its-cursor.loft	error: Unknown loop attribute 'f#read'; use #index, #count, #first, #last, #after, #remove, or #break
+refused	runs	tests/scripts/a-file-read-loop-holds-its-cursor.loft	error: Unknown loop attribute 'f#read'; use #index, #count, #first, #last, #after, #remove, or #break
+refused	all	tests/scripts/a-generator-yields-a-tuple-with-a-text-member-on-both-backends.loft	error: `.0` reads a TUPLE element, and `integer` is not a tuple — `(e)` is grouping, not a 1-tuple — a tuple needs 2 or more elements
+refused	runs	tests/scripts/a-generator-yields-a-tuple-with-a-text-member-on-both-backends.loft	error: `.0` reads a TUPLE element, and `integer` is not a tuple — `(e)` is grouping, not a 1-tuple — a tuple needs 2 or more elements
+refused	all	tests/scripts/a-par-workers-record-results-reach-the-caller-with-their-stores.loft	error: par() worker shape → OpNewRecord — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disall
+refused	runs	tests/scripts/a-par-workers-record-results-reach-the-caller-with-their-stores.loft	error: par() worker shape → OpNewRecord — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disall
+refused	all	tests/scripts/pln125-a2c-companion.loft	error: assertion failed: a delegating producer's companion: 34359754675
+refused	all	tests/scripts/pln133-optional-unify.loft	error: Expect token ;
+refused	runs	tests/scripts/pln133-optional-unify.loft	thread 'main' (15736) panicked at src/state/codegen.rs:4574:9:
+differs	all	tests/scripts/store_iter_scratch.loft	exit 0 -> 0
+differs	runs	tests/scripts/store_iter_scratch.loft	exit 0 -> 0

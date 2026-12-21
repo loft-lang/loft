@@ -5957,8 +5957,9 @@ fn copy_package(from: &std::path::Path, to: &std::path::Path) {
 /// `#include "lctab/lctab_backend.h"`, and loft puts the headers of each dependency a shim
 /// includes one of where its compile finds them.  The two packages sit here in directories
 /// named as the registry names an installed one (`<name>-<version>`), where no path relative
-/// to the backend's source reaches the layer.  Each mode runs twice: the second run starts
-/// from the first one's cached parse, which must hand the C build the same headers.  By hand:
+/// to the backend's source reaches the layer.  Each mode runs twice: the second run of a whole
+/// build starts from the first one's cached parse, which must hand the C build the same
+/// headers; a per-file build parses both times.  By hand:
 /// `lctab_a` is 4 * 3 + 7 = 19.
 ///
 /// @falsified-at 836e4aa97: every run fails with "'lctab/lctab_backend.h' file not found";
@@ -6004,11 +6005,19 @@ fn a_backend_finds_the_layers_header_wherever_the_two_are_installed() {
          println(\"{lctab::use_backend(lctab_a::table())} {lctab::apply(4)} {lctab::name()}\");\n}\n",
     )
     .expect("write program");
-    for mode in ["--interpret", "--native-c"] {
+    // A per-file build parses every run (its parse reads headers no cached key holds), so
+    // its second run starts from nothing cached and must still find the layer's header.  An
+    // interpreted run builds nothing per file, so asking for it changes nothing there.
+    for (mode, per_file) in [
+        ("--interpret", "1"),
+        ("--native-c", "0"),
+        ("--native-c", "1"),
+    ] {
         for run in ["cold", "warm"] {
             let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
                 .env("LOFT_TIMEOUT", "600")
                 .env("LOFT_TRACE_WARM", "1")
+                .env("LOFT_PER_FILE", per_file)
                 .env("XDG_CACHE_HOME", dir.join("cache"))
                 .arg(mode)
                 .arg(&file)
@@ -6018,12 +6027,13 @@ fn a_backend_finds_the_layers_header_wherever_the_two_are_installed() {
             assert_eq!(
                 String::from_utf8_lossy(&out.stdout),
                 "true 19 lctab_a\n",
-                "{mode} {run}: {said}"
+                "{mode} per file {per_file} {run}: {said}"
             );
             assert_eq!(
                 said.contains("[warm] hit"),
-                run == "warm",
-                "{mode} {run}: the second run of a mode, and only it, starts from the cache: {said}"
+                run == "warm" && (mode == "--interpret" || per_file == "0"),
+                "{mode} per file {per_file} {run}: the second run of a whole build, and only \
+                 it, starts from the cache: {said}"
             );
         }
     }

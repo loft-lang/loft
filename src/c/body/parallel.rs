@@ -166,7 +166,7 @@ impl FnWriter<'_> {
         };
         for v in 0..self.shapes.len() {
             let v16 = v as u16;
-            let name = var_name(self.vars.name(v16), v16);
+            let name = var_name(self.cx, self.d, v16);
             if !names.contains(name.as_str()) || own.contains(&v16) {
                 continue;
             }

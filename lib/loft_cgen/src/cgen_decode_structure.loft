@@ -911,11 +911,12 @@ fn walk_block(x: Cx, w: W, p: Producer, c: Consumer, ops: vector<ir::Node>, wk: 
 // the frame this body was handed — each name, and a parameter's declaration ("" a local's).
 fn closure_copies(x: Cx, w: W, body: text, elem: integer, temps_before: integer, decls_before: integer, names: vector<text>, decls: vector<text>) {
   f = x.b.data.definitions[w.index]!.variables;
-  skip = var_name(f.variables[elem]!.name, elem);
+  ranks = cgen_fn::c_ranks(x, w.index);
+  skip = var_name(f.variables[elem]!.name, elem, ranks[elem]!);
   ids = cgen_parallel::identifiers(body);
   for sh in w.shapes {
     v = sh#index;
-    nm = var_name(f.variables[v]!.name, v);
+    nm = var_name(f.variables[v]!.name, v, ranks[v]!);
     if !ids.contains(nm) || v == elem {
       continue;
     }
@@ -1086,6 +1087,7 @@ pub fn twin_params(x: Cx, w: W, mode: integer, d: integer) -> vector<text> {
     dropped = c.retbuf;
     params += ["loft_ref loft_psb"];
   }
+  ranks = cgen_fn::c_ranks(x, d);
   for v in f.variables {
     if !v.argument {
       continue;
@@ -1095,7 +1097,7 @@ pub fn twin_params(x: Cx, w: W, mode: integer, d: integer) -> vector<text> {
       continue;
     }
     c = w.shapes[v#index]!;
-    nm = var_name(v.name, v#index);
+    nm = var_name(v.name, v#index, ranks[v#index]!);
     decl = if cgen_types::base(v.type_def[0] ?? ir::TyVoid) is TyRefVar { "{held(c)} *{nm}" } else { "{passed(c)} {nm}" };
     w.param_decls[v#index] = decl;
     params += [decl];

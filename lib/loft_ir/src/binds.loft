@@ -882,8 +882,9 @@ fn is_promoted_return_buffer(b: ir::Bundle, d: integer, f: ir::Function, v: inte
   own::var_label(f, v) != "__retbuf" && names_hidden_attr(def(b, d), nm)
 }
 
-// src/state/codegen.rs:7444 fn is_return_temp_owning_its_arms — a `__ret_N` temp whose deps name
-// only the function's hidden return buffer (loft#2021).
+// src/bind_lowering.rs:640 fn is_return_temp_owning_its_arms — a `__ret_N` temp whose deps name
+// no store of this frame: a hidden return buffer, or a parameter an arm borrows from, which the
+// caller's bind copies (loft#2021, `@FR-F-Ret`).
 fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> boolean {
   if !own::var_label(f, v).starts_with("__ret_") {
     return false;
@@ -898,7 +899,7 @@ fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v:
       return false;
     }
     n = own::var_name(f, x);
-    if own::var_label(f, x) != "__retbuf" && !names_hidden_attr(dd, n) {
+    if own::var_label(f, x) != "__retbuf" && !own::is_argument(f, x) && !names_hidden_attr(dd, n) {
       return false;
     }
   }
@@ -1193,39 +1194,92 @@ pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
 // `own::function_defs`.  Both call spellings are read: a fn-ref site read as no call would get
 // an empty, incomplete witness set (loft#1245).  The copy's COVERAGE question (loft#981,
 // loft#982): a set read as complete while protecting nothing frees a parameter's store.
-pub fn protectable_ref_args(b: ir::Bundle, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
+pub fn protectable_ref_args(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node) -> ProtectableArgs {
   r = ProtectableArgs { slots: [], covers_all: false };
   match call {
     NdSpan { pos: _, inner } => {
-      q = protectable_ref_args(b, defs, inner);
+      q = protectable_ref_args(b, d, defs, inner);
       return q;
     }
-    NdCall { def_nr: _, args } => protectable_args_of(b, defs, call, args, r),
-    NdCallRef { var: _, args } => protectable_args_of(b, defs, call, args, r),
+    NdCall { def_nr: _, args } => protectable_args_of(b, d, defs, call, args, r),
+    NdCallRef { var: _, args } => protectable_args_of(b, d, defs, call, args, r),
     _ => {}
   }
   r
 }
 
-fn protectable_args_of(b: ir::Bundle, defs: own::Defs, call: ir::Node, args: vector<ir::Node>, r: ProtectableArgs) {
+// The parameters and the return a call declares: its callee's, or, where no definition behind a
+// function value is known, the value's own type (`value_call_signature`).
+pub struct CallSignature {
+  pub params: vector<ir::TypeT>,
+  pub ret: ir::TypeT,
+}
+
+// The parameters and return a call through a function value declares, when no definition behind
+// the value is known (a `fn(…)` parameter) and the answer is a keyed collection.  A function value
+// reaches a store only through its arguments, its captures and what it mints; a keyed lambda's
+// answered capture is copied, so the arguments are every store its answer can share and the
+// witness set they make is complete: the keyed bind frees a minted answer and spares an
+// argument's.  `LOFT_NO_VALUE_CALL_WITNESS=1` answers none.
+pub fn value_call_signature(b: ir::Bundle, d: integer, call: ir::Node) -> CallSignature? {
+  if env_variable("LOFT_NO_VALUE_CALL_WITNESS") != null {
+    return null;
+  }
+  keyed_value_call(b, d, call)
+}
+
+// The declared parameters and answer of a call through a function value whose answer is a
+// keyed collection; null for any other call.  The store records read it whatever the lowering
+// switches say, since they judge what the lowering did.
+pub fn keyed_value_call(b: ir::Bundle, d: integer, call: ir::Node) -> CallSignature? {
+  v = match unspan_node(call) { NdCallRef { var, args: _ } => var, _ => return null };
+  match base(tp(def(b, d).variables, v)) {
+    TyFunction { args, result, dep: _, consts: _ } => if is_keyed(result) { CallSignature { params: args, ret: result } } else { null },
+    _ => null,
+  }
+}
+
+// The witnesses a keyed answer of an unresolved value call is guarded by — the slots of its
+// arguments, every store it can share (`value_call_signature`) — or null where the call is no
+// such call or an argument names no slot.  Every keyed lift of such a call reads this.
+pub fn value_call_witnesses(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node) -> vector<integer>? {
+  if value_call_signature(b, d, call) == null {
+    return null;
+  }
+  r = protectable_ref_args(b, d, defs, call);
+  if r.covers_all { r.slots } else { null }
+}
+
+fn call_signature(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node) -> CallSignature? {
   fn_nr = callee_of(b, defs, call);
   if fn_nr == null {
+    return value_call_signature(b, d, call);
+  }
+  ps: vector<ir::TypeT> = [];
+  for a in def(b, fn_nr!).attributes {
+    ps += [a.typedef[0]!];
+  }
+  CallSignature { params: ps, ret: def(b, fn_nr!).returned[0] ?? ir::TyVoid }
+}
+
+fn protectable_args_of(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Node, args: vector<ir::Node>, r: ProtectableArgs) {
+  sig = call_signature(b, d, defs, call);
+  if sig == null {
     return;
   }
-  attrs = def(b, fn_nr).attributes;
+  params = sig!.params;
   r.covers_all = true;
   // A call answering a record: a scalar vector it is handed cannot be what it answers.
-  returns_record = match base(def(b, fn_nr).returned[0] ?? ir::TyVoid) {
+  returns_record = match base(sig!.ret) {
     TyReference { n, dep: _ } => !is_type_var_placeholder(b, n),
     TyEnum { n, is_ref, dep: _ } => is_ref && !is_type_var_placeholder(b, n),
     _ => false,
   };
   for arg in args {
-    at = attrs[arg#index];
-    if at == null {
+    if arg#index >= len(params) {
       continue;
     }
-    t = at.typedef[0]!;
+    t = params[arg#index]!;
     // A `&` link carries the store of what it links to; a `τ?` carries τ's.
     carried = match t { TyRefVar { inner } => inner, _ => t };
     link_target: ir::TypeT? = match t { TyRefVar { inner } => inner, _ => null };
@@ -1760,7 +1814,7 @@ pub fn answers_its_buffer(b: ir::Bundle, fn_nr: integer) -> boolean {
   answers_live_buffer(b, fn_nr, [])
 }
 
-// ── The reuse summary (src/live_buffer.rs fn answers_live_buffer, @PLN239 P4 S1) ──
+// ── The reuse summary: does a callee answer the buffer its caller hands it, @PLN239 P4 S1 ──
 
 struct VarAssign {
   v: integer,
@@ -1813,7 +1867,7 @@ fn hidden_retbuf_var(d: ir::Definition) -> integer {
   if v == own::MAX { -1 } else { v }
 }
 
-// src/live_buffer.rs fn buffer_mint_if_absent — the null-guarded mint into `buf`.
+// Is `n` the null-guarded mint into `buf`?
 pub fn buffer_mint_if_absent(n: ir::Node, buf: integer, mint: integer) -> boolean {
   match n {
     NdIf { cond, t, f: other } => {
@@ -1914,7 +1968,7 @@ fn count_witnessed_frees(b: ir::Bundle, n: ir::Node, buf: integer, witness: inte
   c
 }
 
-// src/live_buffer.rs fn witnessed_frees — the frees of `buf` under `if OpDistinctStore(buf,
+// The frees of `buf` under `if OpDistinctStore(buf,
 // w)`, `w = OpRefAlias(buf)` bound once.
 fn witnessed_frees(b: ir::Bundle, code: ir::Node, buf: integer, assigns: vector<VarAssign>) -> integer {
   witness = -1;
@@ -1934,7 +1988,7 @@ fn witnessed_frees(b: ir::Bundle, code: ir::Node, buf: integer, assigns: vector<
   count_witnessed_frees(b, code, buf, witness)
 }
 
-// src/live_buffer.rs fn is_null — a null reference in either spelling.
+// A null reference in either spelling.
 fn is_null_ref(b: ir::Bundle, v: ir::Node) -> boolean {
   match unspan_node(v) {
     NdNull => true,
@@ -1943,7 +1997,7 @@ fn is_null_ref(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
-// src/live_buffer.rs fn exit_answers — the exit walk of `answers_live_buffer`.
+// The exit walk of `answers_live_buffer`: does exit `v` answer `buf`?
 fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean {
   if is_null_ref(b, v) {
     return false;
@@ -1994,7 +2048,7 @@ fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: v
   }
 }
 
-// src/live_buffer.rs fn remint_keeps_store — does a mint into `buf` without the null guard
+// Does a mint into `buf` without the null guard
 // keep the store a live `buf` names?  It does in place on both backends, unless a live generator
 // frame holds that store (`@FR-G-Arg-Rebind`): so neither `buf` nor a heap local assigned from it
 // is handed to a call (but `buf` as a chain call's last argument), a function value or an iterator.
@@ -2082,7 +2136,7 @@ fn hands_out(b: ir::Bundle, n: ir::Node, buf: integer, names: vector<integer>) -
   false
 }
 
-// src/live_buffer.rs fn answers_live_buffer — does every exit of `d` answer the store its
+// Does every exit of `d` answer the store its
 // caller handed it as its hidden buffer, whenever that store is live at the call?
 pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>) -> boolean {
   if active.contains(d) || d < 0 || d >= len(b.data.definitions) {
@@ -2153,7 +2207,7 @@ pub fn call_return_frees_source(b: ir::Bundle, ops: own::Ops, d: integer, defs: 
   if never_mints(b, ops, fn_nr!) {
     return false;
   }
-  !may_return_a_borrow(b, ops, fn_nr!) || protectable_ref_args(b, defs, call).covers_all
+  !may_return_a_borrow(b, ops, fn_nr!) || protectable_ref_args(b, d, defs, call).covers_all
 }
 
 // @PLN239 P4 S6a — `src/use_analysis.rs::bracketed_ref_args`: the reference arguments whose stores
@@ -2169,7 +2223,7 @@ pub fn bracketed_ref_args(b: ir::Bundle, ops: own::Ops, d: integer, defs: own::D
       return [];
     }
   }
-  protectable_ref_args(b, defs, call).slots
+  protectable_ref_args(b, d, defs, call).slots
 }
 
 // ── the first bind's adopt (src/use_analysis.rs) ──
@@ -2620,6 +2674,9 @@ pub struct ReBind {
   pub fresh: boolean,
   pub exchange: boolean,
   pub moved_in: boolean,
+  // The stash is taken for nothing but the null a nullable local may hold: the value reads
+  // neither `v` nor a view of it (a lift of `v ?? d` included) and is no new record.
+  pub stash_for_null_only: boolean,
 }
 
 // A call — and, `through_value`, a call through a function value too: a lifted inline call
@@ -3169,7 +3226,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     alias_v: alias_v, entry_w: entry_w, owned_ref: owned_r, new_record: new_record,
     witnessed: witnessed, buffer_kept: buffer_kept, buffer_w: buffer_w, rec: -1, base: -1, src: -1,
     fresh: (witnessed && reads_v) || (moved_in && env_variable("LOFT_NO_MOVED_FRESH") == null) || (free == "stash" && (alias_v || (!reads_v && env_variable("LOFT_NO_STASH_FRESH") == null))),
-    exchange: false, moved_in: moved_in
+    exchange: false, moved_in: moved_in, stash_for_null_only: stash_for_null_only
   };
   if owns_keyed_store(tp) && raw_null_node(value) {
     rb.arm = "B0";

@@ -158,6 +158,21 @@ impl StoreLiveness {
             }
             Value::Return(v) | Value::Drop(v) | Value::Yield(v) => self.walk(v),
             Value::Span(b) => self.walk(&b.1),
+            // A call through a function value reads its arguments as a call does, and a tuple
+            // element read reads its base: the two spellings of a read that name no `Var` node.
+            // Missed, a store read only by such a call had no last read and was reclaimed before
+            // it (`x = fwd(some)` read the store the next literal reused).
+            Value::CallRef(_, args) => {
+                for a in args {
+                    self.walk(a);
+                }
+            }
+            Value::TupleGet(v, _) => {
+                if let Some(&store) = self.holds.get(v) {
+                    self.last_read.insert(store, s);
+                }
+            }
+            Value::TuplePut(_, _, v) => self.walk(v),
             _ => {}
         }
     }

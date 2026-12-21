@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — where inside its parameter a placed function's place lies (suite: place-return-const-refused)
+// Guards `@FR-B-RefType-Return`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn bad_writable(s: const State) -> &Enemy { s.enemies[0] }
+
+fn main() {
+  s = State { enemies: [Enemy { hp: 10 }] };
+  ro_first(s).hp = 1;
+  lk = &ro_first(s);
+  replace(ro_first(s));
+  println("{bad_writable(s).hp} {lk.hp}");
+}

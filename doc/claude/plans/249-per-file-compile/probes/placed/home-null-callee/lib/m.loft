@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+pub struct P { pub k: integer, pub name: text }
+pub struct RO { pub r: reference<P>? }
+pub struct Lk { pub o: reference<RO> }
+pub fn repoint(h: RO, q: P) { h.r = q; }

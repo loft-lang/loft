@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I58 — Parser (two-pass recursive descent): head-cell promotion and forward-link settlement.
+// @I58 — Parser (two-pass recursive descent to IR): head cells and forward links
 //
 // @PLN91 — head-cell promotion (`src/parser/head_cells`, `@C183`, `@FR-B-OutOfLine`,
 // `@FR-B-Ref-Uniform`), forward-link settlement (`src/parser/forward_links`, `@C168`,

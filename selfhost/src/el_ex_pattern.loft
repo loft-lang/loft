@@ -42,6 +42,7 @@ use el_ex_literal;
 use el_loop_walk;
 use el_diag;
 use el_ex_tuple;
+use el_def_package;
 
 pub fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
   a = el_types::without_deps(a0);
@@ -1080,7 +1081,7 @@ pub fn forward_field_type(e: el::El, ft: ir::TypeT) -> ir::TypeT {
 // import cure, else the mismatch naming the pattern as written.
 fn struct_pattern_names(e: el::El, pd: integer, name: text, member: text) -> boolean {
   if member != "" && !el::use_exists(e, name) {
-    if !e.first_pass {
+    if !e.first_pass && !el_def_package::unknown_library(e, name, e.at) {
       el::diag_error(e, e.at, "Unknown library '{name}'");
     }
     return true;
@@ -2178,7 +2179,7 @@ pub fn condition(e: el::El, c: Ex) -> Ex? {
 pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?, at: integer, marked: boolean) -> Ex {
   // `@FR-N-Guard` — the condition runs again after the body: what the body writes is not proven
   // here, before the condition is read.
-  lw = el_ex_proof::loop_writes_begin(e, vars, at);
+  loop_writes = el_ex_proof::loop_writes_begin(e, vars, body ?? cond);
   c0 = el_ex_assign::expression(e, vars, cond);
   _ = start_loop(e, vars);
   cc = condition(e, c0);
@@ -2197,7 +2198,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   // narrows its variable there as an `if`'s does (`@FR-N-Chain`); a write drops it.
   facts = el_ex_proof::assume_condition(e, vars, c.code, true);
   b = el_ex_assign::parse_block(e, vars, body!, "while", ir::TyVoid);
-  el_ex_proof::loop_writes_end(e, lw);
+  el_ex_proof::loop_writes_end(e, loop_writes);
   forget_facts(vars, facts);
   vars.whiles -= 1;
   vars.while_marks = vars.while_marks[0..len(vars.while_marks) - 1];

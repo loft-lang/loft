@@ -13,6 +13,67 @@ use super::{
 };
 
 impl Run<'_> {
+    /// What a call through a function value answers.  A keyed collection (`@FR-H-Free`,
+    /// @PLN239 P4 S7): a store of its own, or one of the call's arguments' stores — a keyed
+    /// lambda copies any capture it answers, so its closure record's stores are never the
+    /// answer, and the caller frees it unless it is an argument's
+    /// (`use_analysis::value_call_witnesses`).  Read so, a caller that binds or copies the
+    /// answer and frees nothing leaves that store live at its exit, which is the leak.
+    /// A call whose target is known (`use_analysis::callee_of`) is lowered from that target's
+    /// own answer, so it, like anything else, stays unknown: no finding is drawn from it.  (Its
+    /// vector answer bound into a local that also takes a borrow has no holder yet: the
+    /// run-time hand-up releases it, `@PLN239` P4 S7 step 4's caller adopting.)
+    /// A VECTOR through a function value (`@FR-O-Opaque`'s vector exception, loft#2922): the
+    /// buffer the call hands its target, a store of its own and never an argument's, since every
+    /// function made a value answers its vector there — a lambda forwarding another copies that
+    /// one's answer in (`@PLN239` P4 S7 step 4a) — so the caller frees it.  Read so whatever the
+    /// value's type says it borrows: with the cure on no function made a value publishes a
+    /// borrow of a parameter, and with it off (`LOFT_NO_VECTOR_VALUE_BODY`) the borrow it
+    /// publishes is the defect.  A place return (`-> &…`) answers a place, and stays unknown.
+    /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
+    pub(super) fn value_call_answer(
+        &mut self,
+        node: &Value,
+        g: u16,
+        vals: &[Val],
+        st: &mut State,
+    ) -> Val {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_CALL_FRESH").is_some())
+            || crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some()
+        {
+            return Val::unknown();
+        }
+        let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
+        if !keyed && !self.vector_value_call(g) {
+            return Val::unknown();
+        }
+        let site = self.site(node, Origin::ValueCall(g));
+        let k = Self::fresh(st, site);
+        let mut pts: Pts = [Pt::Store(k)].into();
+        if keyed {
+            pts.extend(
+                vals.iter()
+                    .flat_map(|v| v.pts.iter().copied())
+                    .filter(|p| *p != Pt::Null),
+            );
+        }
+        Val {
+            pts,
+            corr: [k].into(),
+        }
+    }
+
+    /// Does a call through `g` answer a vector in the buffer it hands (no place return)?
+    fn vector_value_call(&self, g: u16) -> bool {
+        let vars = &self.data.def(self.d_nr).variables;
+        g < vars.count()
+            && matches!(
+                vars.tp(g).base(),
+                crate::data::Type::Function(_, ret, _, consts)
+                    if matches!(ret.base(), crate::data::Type::Vector(..)) && !consts.ret_ref()
+            )
+    }
+
     /// `OpFreeRecordIn` releases one record: a store of its own only where the record is
     /// that store's root (a placed record whose host was null); a record placed inside a host
     /// leaves the host's store live.
@@ -546,14 +607,24 @@ impl Run<'_> {
         // them (`hooked_this_pass`): no join of a later pass carries the first one in, and no
         // second name of the store guards one hook on the other.
         // `LOFT_RECORDS_NO_HOOK_TWICE_PASS=1` turns that off.
+        // The first hook may run through ANOTHER name of the store in the same pass — a `??`'s
+        // fallback holder, then the local the `??` answered into — when no guard between the
+        // two names runs one on the other (a guarded hook is `unless`, recorded apart).
+        // `LOFT_RECORDS_NO_HOOK_TWICE_NAMES=1` asks only for the same name.
         let in_pass =
             !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOOK_TWICE_PASS").is_some());
+        let any_name =
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOOK_TWICE_NAMES").is_some());
         let opt_in = crate::env_once!(std::env::var_os("LOFT_RECORDS_HOOK_TWICE").is_some());
         if unless.is_none()
             && let Some(k) = Self::stores_of(&Self::pts(st, v)).into_iter().find(|k| {
                 info_of(st, *k).has(LIVE)
                     && ((opt_in && st.dropped_must.contains(k))
-                        || (in_pass && st.hooked_this_pass.contains(&(*k, v))))
+                        || (in_pass
+                            && st
+                                .hooked_this_pass
+                                .iter()
+                                .any(|(s, w)| s == k && (*w == v || any_name))))
             })
         {
             let name = self.var_name(v);
@@ -674,12 +745,17 @@ impl Run<'_> {
         let function = &self.data.def(self.d_nr).variables;
         let tp = function.tp(v).clone();
         // A type with no release function (a closure record that only borrows its captures)
-        // holds no lease: its drop site runs nothing.
-        let Some(def) = tp.heap_def_nr() else {
+        // holds no lease: its drop site runs nothing.  A collection's release is its own
+        // cascade over the elements, as the scope pass emits it (`Data::release_cascade_nr`);
+        // `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records alone.
+        let collection = matches!(tp.base(), crate::data::Type::Vector(..));
+        if collection
+            && crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COLLECTION_HOOK").is_some())
+        {
             return;
-        };
+        }
         if !self.data.type_owns_droppable_anywhere(&tp)
-            || self.data.drop_cascade_nr(def) == u32::MAX
+            || self.data.release_cascade_nr(&tp) == u32::MAX
         {
             return;
         }
@@ -701,10 +777,11 @@ impl Run<'_> {
         // A store that reaches this free live and undropped leaks on the path that brought it,
         // whatever the other stores the variable may name: a self-update in a loop leaves the
         // variable naming its first record and the copy the last pass bound.
-        if live
-            .iter()
-            .all(|k| st.dropped.contains(k) || st.dropped_unless.iter().any(|(d, _)| d == k))
-        {
+        if live.iter().all(|k| {
+            st.dropped.contains(k)
+                || st.dropped_unless.iter().any(|(d, _)| d == k)
+                || st.placeholders.contains(k)
+        }) {
             return;
         }
         let name = self.var_name(v);
@@ -872,8 +949,12 @@ impl Run<'_> {
         // `OpFnRefDetachShared(old, new)` (loft#1609): the closure half of `old` is nulled where
         // it shares a store with `new` — the rebind or link write handed that closure on, so
         // the release of `old` that follows finds nothing.  Followed where the share is
-        // certain: `old` names exactly the one store `new` names.  Elsewhere `old` keeps its
-        // stores, which can only keep a finding, never invent one.
+        // certain: `old` names exactly the one store `new` names; and where `new` names exactly
+        // one store `old` may hold among others, `old` lets go of that one; where `new` names
+        // that one store or null, the two are its alternative holders.  Elsewhere `old` keeps
+        // its stores, which can only keep a finding, never invent one.
+        // `LOFT_RECORDS_NO_DETACH_PART=1` reads the partial case as keeping every store, and
+        // `LOFT_RECORDS_NO_DETACH_MAYBE=1` the alternative one.
         if self.data.def(d).name() == "OpFnRefDetachShared"
             && let (Some(old), Some(new)) = (Self::first_var(args, 0), Self::first_var(args, 1))
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_SHARED").is_some())
@@ -937,6 +1018,47 @@ impl Run<'_> {
             }
             if one || same || copy {
                 self.bind(&mut s, old, &Val::null());
+            } else if let [k] = Self::stores_of(&named)[..]
+                && named.iter().all(|p| *p == Pt::Store(k))
+                && held.contains(&Pt::Store(k))
+                && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_PART").is_some())
+            {
+                // …or `new` names exactly one store `old` MAY hold among others (`pick = if c {
+                // fwd } else { inner }`, loft#2923): on the path where `old` names it the detach
+                // nulls `old`, so after it `old` names that store on no path and keeps the rest.
+                let mut rest = held;
+                rest.remove(&Pt::Store(k));
+                rest.insert(Pt::Null);
+                s.vars.insert(old, rest);
+                if let Some(info) = s.stores.get_mut(&k) {
+                    forget_holder(info, old);
+                }
+            } else if let [k] = Self::stores_of(&named)[..]
+                && named.iter().all(|p| *p == Pt::Store(k) || *p == Pt::Null)
+                && s.stores
+                    .get(&k)
+                    .is_some_and(|i| i.live.contains(&old) && i.alts.is_empty())
+                && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DETACH_MAYBE").is_some())
+            {
+                // …or `new` names that one store or null (`pick = if c { fwd } else { inner }`,
+                // `inner` capturing nothing, loft#2925) while `old` holds it on every path: on
+                // each path exactly one of the two names it after the detach, so `old` keeps it
+                // as one alternative and `new` is the other, and a release of `old` ends it only
+                // where `old` still names it.
+                let mut maybe = held;
+                maybe.insert(Pt::Null);
+                s.vars.insert(old, maybe);
+                if let Some(info) = s.stores.get_mut(&k) {
+                    info.live.remove(&old);
+                    let with = |n: u16| {
+                        let mut a = info.live.clone();
+                        a.insert(n);
+                        a
+                    };
+                    let alts = vec![with(old), with(new)];
+                    let live = info.live.clone();
+                    info.alts = normal_alts(alts, &live);
+                }
             }
             return Some((s, Val::null()));
         }
@@ -1155,6 +1277,11 @@ impl Run<'_> {
                     .filter(|k| info_of(&st, *k).live.contains(&x))
                     .collect();
                 let k = Self::fresh(&mut st, site);
+                if self.data.def(self.d_nr).variables.is_caller_hidden_buf(x)
+                    && super::placeholder_on()
+                {
+                    st.placeholders.insert(k);
+                }
                 corr.insert(k);
                 let mut pts = kept;
                 pts.insert(Pt::Store(k));
@@ -2121,7 +2248,8 @@ impl Run<'_> {
                 }
             }
         }
-        let val = match self.summaries.get(&d).copied().unwrap_or(Summary::Unknown) {
+        let summary = self.summaries.get(&d).copied().unwrap_or(Summary::Unknown);
+        let val = match summary {
             Summary::Bottom => Val::null(),
             Summary::Unknown => Val::unknown(),
             Summary::Fresh => {
@@ -2360,6 +2488,13 @@ impl Run<'_> {
             })
             .flat_map(|b| Self::stores_of(&Self::pts(&s, b)))
             .collect();
+        // A buffer's store stays a placeholder only through a callee that answers a store of
+        // its own; one that may answer the buffer, or answers what is not followed, fills it.
+        for k in &buffers {
+            if !matches!(summary, Summary::Fresh) || val.pts.contains(&Pt::Store(*k)) {
+                s.placeholders.remove(k);
+            }
+        }
         for k in Self::stores_of(&val.pts) {
             if buffers.contains(&k) {
                 s.dropped.remove(&k);
@@ -2570,7 +2705,7 @@ impl Run<'_> {
                     if let Some(inner) = cargs.first() {
                         self.check_unlifted_inline_generator_arg(inner);
                     }
-                } else if gdef.is_loft_defined()
+                } else if self.data.loft_defined(*g_nr)
                     && matches!(gdef.returned.base(), crate::data::Type::Iterator(..))
                 {
                     let site = self.site(arg, Origin::Call(*g_nr));

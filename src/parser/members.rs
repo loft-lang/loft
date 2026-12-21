@@ -46,6 +46,9 @@ impl Parser {
         let p = self
             .database
             .position(self.data.def(d_nr).known_type(), field);
+        if p == u16::MAX && self.first_pass {
+            self.unplaced_fields = self.unplaced_fields.saturating_add(1);
+        }
         let already_failed = matches!(
             self.lexer.diagnostics().level(),
             Level::Error | Level::Fatal

@@ -87,6 +87,11 @@ dist/
 # @PLN233 phase 0: the return-drift census baseline is committed for the same reason —
 # `scripts/return_drift.py --check` compares against it, and the diff is the receipt.
 !/index/return_drift.tsv
+# @PLN251 T2: the order twin's ratchet is committed for the same reason —
+# `scripts/order_twin.py` compares against it, and the diff is the receipt.
+!/index/order_twin.tsv
+# @PLN251 R2: the reads of a body's facts before they are final — the same reason.
+!/index/row_reads.tsv
 # (Cap-Safe): the reviewed list of ungated stdlib functions is committed — every one is
 # admitted in every sandbox, so the list IS the review, and
 # `the_ungated_stdlib_surface_is_the_reviewed_list` compares against it.
@@ -221,3 +226,5 @@ tests/docs/features/*.bin
 # bench/portal/local.py: every bench measurement this checkout took, per routine — the
 # committed history (bench/portal/results) holds full runs only.
 bench/portal/local/
+# @PLN249 probes/unit_alone.py: the root it writes beside the program it probes
+.unit-alone-*.loft

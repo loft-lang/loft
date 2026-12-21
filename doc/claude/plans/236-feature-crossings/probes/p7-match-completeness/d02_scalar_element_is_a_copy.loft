@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The same section's example: `match ns { [n, ..] => { n += 76; }, _ => { } }` leaves `ns` unchanged.
+fn main() { ns = [1, 2]; match ns { [n, ..] => { n += 76; println("{n}"); }, _ => { } } println("{ns[0]}"); }
+// EXPECT: 1
+// WAS: the doc's example used `n = 77`, which (P-CapNoAssign) refuses; the doc now shows `+=` (stale claim corrected).

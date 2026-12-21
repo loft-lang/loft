@@ -29,3 +29,4 @@ registered	@F17	The port reads a named argument in its call-argument production.
 registered	@PLN102	The port files a coded diagnostic in its diagnostics collector.	lib/loft_syntax/src/diagnostics.loft
 registered	@PLN131	the port owes it: a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1003	the port owes it: a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@PLN251	A token's part in a mention set (`Lexer::mention_of`) is read off the syntax tree by the header sweep's `note_mentions`, which sits in the definitions file.	selfhost/src/el_definitions.loft

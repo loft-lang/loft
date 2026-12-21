@@ -2,9 +2,44 @@
 
 ## Status
 
-Open — measured, not built.  The probes in [probes/](probes/) show the defects this plan
-removes, each beside its declared-first twin.  The design is agreed with the @PLN249 stream,
-whose header this plan's sweep produces (§ With @PLN249).
+Open — P0 and P1 built on `firewall02-pln250` (2026-12-18), not merged.  Every probe in
+[probes/](probes/) answers the same in both orders on both backends, the `use`-cycle pair
+from either entry; each is a suite cell under `rules/calls/F-Order/` (P0, below).  The corpus
+guard (`the_header_sweep_declares_what_every_corpus_program_ends_with`) compares the sweep's
+own part of each declaration and passes; it fails on an injected fault.  Left for P1: the full
+`lil_check` gate and the introspect corpus re-baseline.  The design is agreed
+with the @PLN249 stream, whose header this plan's sweep produces (§ With @PLN249).
+
+What P1 met on the way, each fixed with a guard:
+
+- a diagnostic the header sweep gave was given again by the body sweep (dropped there);
+- a string literal nested two deep inside a hole was not stepped over whole;
+- a module naming its importer's type, declared below the importer's `use` (loft#801,
+  `@FR-F-Surface`): the declaration is bound in the module on the body sweep, where the
+  single walk had adopted a stub; the selfhost binds it the same way;
+- a session parser (the editor's Save) kept each `use`d file's source across a rolled-back
+  compile, so the next compile read the library into a stale source — a defect without the
+  sweep too, which the sweep turned from a stray error into a stopped compile;
+- a lambda first read on the body sweep kept an unknown result in the selfhost (its result is
+  set on every first-pass walk, as `parse_lambda` sets it);
+- a function below its caller was native to that caller on the body sweep, its body not yet
+  read: a projection of its answer bound no container, and a local viewing it was renamed onto
+  the return buffer and freed twice (`Data::bodied_ahead`, `el::bodied`);
+- a sweep released a witness before the release that reads it (`@FR-H-FreeTwice`): the order
+  is enforced at the end of `get_free_vars`, as the sweep changes registration order.
+
+This plan is @PLN251's arc H (the declarations stratum), and P1's remainder continues there
+(owner, 2026-12-18: simplify the model rather than patch the two-pass one site by site):
+
+- the selfhost asks "has a body" in about twenty more elaborator sites (`code[0] is NdNull`)
+  than `el::bodied` covers — each becomes a read through `row_of` (@PLN251 R2), not another
+  `el::bodied` patch;
+- `ds = []; ds += mk()`: the selfhost does not take the appended vector's element type on the
+  first pass, as Rust's `change_var(to, &append_source)` does, and refuses the empty literal.
+  The port is [held/append-retype.patch](held/append-retype.patch) (it makes the four F-Order
+  "empty local grown" cells agree), held until the step that needs it;
+- a suite cell that double-frees with `LOFT_NO_WITNESS_ORDER=1`, for the store records and the
+  checker (STORE_RECORDS.md § Every new defect).
 
 ## Goal
 
@@ -96,16 +131,22 @@ whole-program parse; @PLN249 writes its output as a header.  So:
 - **not subsumed:** `B6` — what a header holds for a default, a constant or a generic body.
   This plan only moves where a default is read.
 
+- **blocking:** @PLN249's lil gate — a file of a `use` cycle built alone equals its cut
+  only after P1 (@PLN249 design § B15, `probes/use_cycle/run.sh` there).
+
 The guard both plans share: after the header sweep of a file, `headers::declaration` of its
 definitions equals what a placed header of that file declares, field for field except the
 facts bodies give (@PLN249 `B5`).
 
 ## Phases
 
-- **P0 — the probes and their cells.**  Each row above as a suite cell under
+- **P0 — the probes and their cells** (built: the `an-empty-local-…` pairs and the
+  `two-files-that-use-each-other-…` cells with their two `f_order_cycle_*_lib` fixtures).  Each row above as a suite cell under
   `rules/calls/F-Order/`, both orders, with the expected values computed by hand; the cycle
   cell as a two-file cell.  The declared-below cells carry `@EXPECT_FAIL` until P1.
-- **P1 — the header sweep** in Rust and in the self-hosted front end, on by default,
+- **P1 — the header sweep** (built; the guard over the corpus is
+  `the_header_sweep_declares_what_every_corpus_program_ends_with`) in Rust and in the
+  self-hosted front end, on by default,
   `LOFT_NO_HEADER_SWEEP=1` to switch it off for bisecting.  Guards: the P0 cells pass in both
   orders on both backends; the sweep's declarations equal `headers::declaration` for every file
   of the suite and of `lil_elab`; `lil_check` agrees.  Re-baselines the introspect corpus.
@@ -127,3 +168,6 @@ facts bodies give (@PLN249 `B5`).
 
 - `formal/calls.md` (F-Order), `formal/calls-history.md` D-call-34.
 - [249-per-file-compile](../249-per-file-compile/README.md): the header, `place_file`, B1–B12.
+- [251-front-end-in-strata](../251-front-end-in-strata/README.md): this plan's sweep as the
+  declarations stratum of a front end read in strata; the body-order case the sweep does not
+  reach.

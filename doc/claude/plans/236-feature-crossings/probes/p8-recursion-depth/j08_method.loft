@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A method's tail call on `self`, writing a field each round.
+struct Counter { total: integer }
+fn step(self: Counter, n: integer) -> integer { if n == 0 { return self.total; } self.total += 1; self.step(n - 1) }
+fn main() { c = Counter { total: 0 }; println("{c.step(100000)}"); }
+// EXPECT: 100000

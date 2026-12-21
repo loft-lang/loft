@@ -239,8 +239,6 @@ fn check_unary_operator_shape(e: el::El, at: integer, name: text, visible: vecto
   ok = if name == "next" {
     len(visible) == 1 && !(el_types::base(result) is TyVoid) && !(result is TyBoolean)
   } else {
-    // (`@FR-F-Spec` — `(self)`, `(self, spec: text)`, or `(self, spec: text, width: integer)`,
-    // which also receives the hole's width.)
     el_types::base(result) is TyText && (len(visible) == 1 || (len(visible) >= 2 && len(visible) <= 3 && el_types::base(visible[1]!.typedef) is TyText && (len(visible) == 2 || el_types::base(visible[2]!.typedef) is TyInteger)))
   };
   // `@FR-F-Spec-One` — a type has ONE `operator to_text`: the type's key names the first

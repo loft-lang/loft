@@ -808,7 +808,20 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
                  statement is that value's scope, as `{ _q = make(1); }` is: the compiler
                  binds it in a block of its own.  `_ = make(1)` is the same discard written
                  out (F-Unread, @C201), and its value dies at the same point.  A discarded variable or member read (`x;`,
-                 `w.d;`) is no death: its owner still holds it.
+                 `w.d;`) is no death: its owner still holds it;
+               - the end of the EXPRESSION that made it, for a fresh value no name holds and
+                 the program only READS — an argument (`len(mk())`, `cnt(mk())`), a
+                 projection's base (`mk()[1].n`, `ms().h.n`), the collection a `for` walks
+                 (once the walk is done), a test (`if len(mk()) > 1`, before an arm runs; a
+                 loop's test at each evaluation).  A statement is that expression, and so is
+                 a test: the value dies before anything after it runs, as if bound in a
+                 block of its own (`x = { t = mk(); len(t) };`), which is how the compiler
+                 holds it (loft#2917).  A value HANDED ON is not read: bound (`r = mk()`),
+                 stored (`b.f = mk()`, a literal's field), appended (`w += mk()`, which
+                 MOVES its elements, H-Move) or returned, it dies with its new holder.  A
+                 bind that can still borrow from the value (`e = mk()[1]`) holds it: the
+                 whole lives as long as that name.  A value an arm makes (`a || len(mk()) > 1`,
+                 `x ?? mk()`) is made only when that arm runs, and dies at the same end.
              ⚠ **A DROP HAS NO SAFE DIRECTION, and a cure discussion that assumes one is
              already wrong.**  For a FREE there is one: never free what might still be held,
              because a leak costs memory and a double free corrupts.  A drop's two failures

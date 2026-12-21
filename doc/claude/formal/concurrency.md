@@ -64,13 +64,21 @@ escapes.
                state), then  for a in src par(b=worker(a), N) { body }  is OBSERVABLY EQUAL to
                the sequential  for a in src { b := worker(a) ; body }  — same b values, same
                order, same result — for every N.  N is a performance knob, not a semantic one.
+  (C-ParInput) the body of a `par` loop writes nothing its workers read — the source and every
+               context argument, by any name of the place (a link, a `&` hand-off, a field or
+               element write, a closure it calls that writes a name held in a cell): such a
+               program is refused.  The context arguments are evaluated once, before the
+               workers run.  Together with (C-Par) this is what makes (C-Det) hold: the
+               sequential loop's worker would read what the round before wrote.
   (C-Impure)   if worker is NOT pure, the result is UNDEFINED across runs/backends/N.  loft does
                not define an interleaving; a data race is a program error, not a language step.
 ```
 
 **In words.** The whole point of `par`: because the worker is a pure function of its element, it
 does not matter what order the threads ran in — position `i` always gets `worker(v[i])` — so a
-`par` loop computes **exactly** what the sequential loop would, just faster. The thread count `N`
+`par` loop computes **exactly** what the sequential loop would, just faster — because the body
+cannot change what the workers read (`(C-ParInput)`: the refusal names the copy to take before
+the loop). The thread count `N`
 never changes the answer. This equivalence is the guarantee, and it holds **only** for a pure
 worker; a worker that reads or writes shared mutable state has no defined behaviour (loft pins no
 interleaving), so such a program is simply wrong — the contract is "make the worker pure," not

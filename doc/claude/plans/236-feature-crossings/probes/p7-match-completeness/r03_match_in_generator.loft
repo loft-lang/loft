@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// GENERATOR: a match whose value is yielded.
+enum Color { Red, Green, Blue }
+fn names(v: vector<Color>) -> iterator<text> { for c in v { yield match c { Red => "r", Green => "g", Blue => "b" }; } }
+fn main() { s = ""; for n in names([Color.Red, Color.Green, Color.Blue]) { s += n; } println(s); }
+// EXPECT: rgb

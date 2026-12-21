@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The same capture made by `if e is Wrap { inner }`, the subject written through a link.
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; l = &e; if e is Wrap { inner } { l = Empty; println("{inner.t} {inner.n}"); } }
+// EXPECT: hello 7
+// WAS (P7-D4, built): P7-D4: 2 store-lifetime violations under the store checks; `hello 7` out of released storage without them.

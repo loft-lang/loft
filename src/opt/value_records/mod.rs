@@ -1526,6 +1526,10 @@ pub fn value_locals_in(
 /// (@PLN164 B2) writes it there, exactly as [`retbuf_uses_ok`] accounts for a phantom that
 /// is no local.  Any other use — an argument, an append, a copy INTO it, a whole-value
 /// read anywhere else — needs the record, so the local keeps its buffer.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per use a local's buffer may have; every other use falls to the keep"
+)]
 pub(crate) fn local_uses_ok(
     body: &Value,
     v: u16,

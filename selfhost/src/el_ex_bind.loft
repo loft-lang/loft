@@ -109,6 +109,19 @@ pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
           return ex(el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), el::cl(e, "OpNullRefSentinel", []), copy), ntp);
         }
       },
+      // A struct-enum is shared as a struct is (`closure_attr_type`), so its bind copies the
+      // same way, and the binding keeps the enum's type (P17-D3).
+      TyEnum { n: ted, is_ref: ter } => {
+        if ter {
+          kt = ir::NdInt { n: el::def(e, ted).known_type };
+          w = el_vars::work_ref(vars, ir::TyEnum { n: ted, is_ref: true, dep: [] });
+          wb = ir::NdVar { n: w };
+          copied = ir::TyEnum { n: ted, is_ref: true, dep: [w] };
+          copy = el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [wb, kt]), el::cl(e, "OpCopyRecord", [x.code, wb, kt]), wb], copied, "materialized_capture_bind");
+          ntp = if x.tp is TyOptional { ir::TyOptional { inner: copied } } else { copied };
+          return ex(el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), el::cl(e, "OpNullRefSentinel", []), copy), ntp);
+        }
+      },
       _ => {}
     }
   }
@@ -1111,8 +1124,9 @@ pub fn widened(e: el::El, vars: el_vars::Vars, op: text, x: Ex, v: integer) -> E
 // `assign_target_taken`): the outer statement's, while this one is parsed.
 pub struct TargetMark {
   name: text,
-  counted: integer,
-  taken: boolean
+  counted: boolean,
+  taken: boolean,
+  counted_var: integer
 }
 
 // `Parser::assign_target` (loft#1816): the local an `=` names as its whole target — written, not
@@ -1121,46 +1135,48 @@ pub struct TargetMark {
 // goes THROUGH the local (`assign_writes_through`: a `&` link, a store text link) reads the
 // binding and is not discounted.  Answers the outer statement's state.
 pub fn target_mention_open(e: el::El, vars: el_vars::Vars, op: text, target: integer) -> TargetMark {
-  outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken };
+  outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken, counted_var: vars.assign_counted_var };
   tn = if op != "=" { "" } else { match e.p.nodes[target] { SName { name: nm, member: tm } => if tm == "" { nm } else { "" }, _ => "" } };
   tv = if tn == "" { -1 } else { el_vars::var(vars, tn) };
   if tv >= 0 && (el_vars::tp(vars, tv) is TyRefVar || vars.store_links.contains(tv) || vars.vars[tv].argument) {
     tn = "";
   }
   vars.assign_discounted = tn;
-  vars.assign_counted = -1;
+  vars.assign_counted = false;
   vars.assign_taken = false;
+  vars.assign_counted_var = -1;
   outer
 }
 
 // `target_mention_open` for a declaration `name: T = v`, whose target is its name.
 pub fn target_mention_open_name(vars: el_vars::Vars, name: text) -> TargetMark {
-  outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken };
+  outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken, counted_var: vars.assign_counted_var };
   tv = if name == "" { -1 } else { el_vars::var(vars, name) };
   vars.assign_discounted = if tv >= 0 && (el_vars::tp(vars, tv) is TyRefVar || vars.store_links.contains(tv) || vars.vars[tv].argument) { "" } else { name };
-  vars.assign_counted = -1;
+  vars.assign_counted = false;
   vars.assign_taken = false;
+  vars.assign_counted_var = -1;
   outer
 }
 
 // `Parser::assign_target_written`'s first half: the target's mention taken back for the lints
 // when its route counted it and left it counted.  `x = x`, erased to nothing, writes nothing.
-// The mention is taken back from the variable the route COUNTED it on (Rust's `target`, the
-// variable the parsed target names): a bind after its block ended moves the spelling to a new
-// binding during the route (`@FR-B-Scope`), and the name read afterwards names that new binding,
-// which the mention was never counted on.
 pub fn target_mention_close(vars: el_vars::Vars, outer: TargetMark, r: Ex) {
   tn = vars.assign_discounted;
-  tv = vars.assign_counted;
+  counted = vars.assign_counted;
   taken = vars.assign_taken;
+  // The local the route counted the use on: a name bound again after its binding's scope ended
+  // (`@FR-B-Scope`) names a new local by the time the statement closes.
+  tv = vars.assign_counted_var;
   vars.assign_discounted = outer.name;
   vars.assign_counted = outer.counted;
   vars.assign_taken = outer.taken;
+  vars.assign_counted_var = outer.counted_var;
   erased = match r.code { NdInsert { items } => len(items) == 0, _ => false };
-  if tn == "" || tv < 0 || taken || erased {
+  if tn == "" || !counted || taken || erased {
     return;
   }
-  if tv < len(vars.vars) && !(el_vars::tp(vars, tv) is TyRefVar) && !vars.store_links.contains(tv) {
+  if tv >= 0 && !(el_vars::tp(vars, tv) is TyRefVar) && !vars.store_links.contains(tv) {
     el_vars::add_target_mention(vars, tv);
   }
 }

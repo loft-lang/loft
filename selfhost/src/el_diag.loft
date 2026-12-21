@@ -9,6 +9,7 @@
 // active `for` loop, format-spec mismatches, and `@FR-I-Narrow` / `@FR-N-Reserve` / `@FR-N-Store`
 // store-type checks.
 
+use scope_capture_adoption;
 use lex::*;
 use ir;
 use syntax;
@@ -42,34 +43,6 @@ struct SynDiagState {
   unread_writes: vector<text>,
   unread_ats: vector<integer>,
   lambda_live_floor: integer = 0,
-  // `&<operand>` nodes standing at the edge of a wider `==` / `!=` operand (`n + &m == 3`): the
-  // comparison does not claim them, so they are refused in identity's words.
-  eq_amps: vector<integer> = [],
-}
-
-// The `&<operand>` at the edge of operand `n` next to a comparison operator — the rightmost leaf
-// of a left operand (`right`), the leftmost of a right one — when `n` is a wider operand (not that
-// `&` itself), else -1: `Parser::parse_operators` records it as a possible identity side, and
-// `refuse_amp_operand` refuses it once the comparison does not take it whole.
-fn eq_edge_amp(p: syntax::Syntax, n: integer?, right: boolean) -> integer {
-  cur = n ?? -1;
-  steps = 0;
-  #decreases len(p.nodes) - steps
-  while cur >= 0 && cur < len(p.nodes) && steps < len(p.nodes) {
-    match p.nodes[cur]! {
-      SBin { l, r } => {
-        cur = if right { r } else { l };
-        steps += 1;
-      },
-      SUnary { op } => {
-        return if op == "&" && steps > 0 { cur } else { -1 };
-      },
-      _ => {
-        return -1;
-      }
-    }
-  }
-  -1
 }
 
 fn is_scalar_syn_type(p: syntax::Syntax, tp_idx: integer?) -> boolean {
@@ -646,8 +619,7 @@ fn walk_allow_amp_expr(
   def: ir::Definition?,
   expr_idx: integer?,
   is_gen: boolean,
-  st: &SynDiagState,
-  check: boolean = true
+  st: &SynDiagState
 ) {
   if expr_idx == null {
     return;
@@ -656,9 +628,7 @@ fn walk_allow_amp_expr(
   match cx.p.nodes[ei]! {
     SUnary { at: uat, op: uop1, e: inner_a } => {
       if uop1 == "&" {
-        if check {
-          check_amp_operand(cx, uat, inner_a, st);
-        }
+        check_amp_operand(cx, uat, inner_a, st);
         if inner_a != null { walk_fn_syn_diags(cx, b, def, inner_a!, is_gen, false, st); }
       } else {
         walk_fn_syn_diags(cx, b, def, ei, is_gen, false, st);
@@ -1282,11 +1252,7 @@ fn walk_fn_syn_diags(
       }
     }
     SUnary { at, op, e: ue } => {
-      if op == "&" && !in_stmt_top && st.eq_amps.contains(idx) {
-        // `Parser::refuse_amp_operand`: recorded as a possible side of `&a == &b`, but part of
-        // a wider operand.
-        el::diag_error(cx, at, "`&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`), and asks identity only as a whole side of `&a == &b`; do not use `&` in an argument or sub-expression");
-      } else if op == "&" && !in_stmt_top {
+      if op == "&" && !in_stmt_top {
         // An inline `&expr` outside a binding RHS, `return &expr`, or call argument is not a general unary operator!
         // `&` binds a live reference, and only as a bind's whole right-hand side (@C77).
         el::diag_error(cx, at, "`&` is not a general operator");
@@ -1469,14 +1435,8 @@ fn walk_fn_syn_diags(
     }
     SBin { op, l, r } => {
       if op == "==" || op == "!=" {
-        // (A whole `&` side is the comparison's own — `identity_compare` judges its operand;
-        // one at the edge of a wider side is refused in identity's words.)
-        le = eq_edge_amp(cx.p, l, true);
-        re = eq_edge_amp(cx.p, r, false);
-        if le >= 0 { st.eq_amps += [le]; }
-        if re >= 0 { st.eq_amps += [re]; }
-        walk_allow_amp_expr(cx, b, def, l, is_gen, st, check: false);
-        walk_allow_amp_expr(cx, b, def, r, is_gen, st, check: false);
+        walk_allow_amp_expr(cx, b, def, l, is_gen, st);
+        walk_allow_amp_expr(cx, b, def, r, is_gen, st);
       } else {
         walk_fn_syn_diags(cx, b, def, l, is_gen, false, st);
         walk_fn_syn_diags(cx, b, def, r, is_gen, false, st);
@@ -1930,32 +1890,35 @@ pub fn int_alias_name(tp: ir::TypeT) -> text {
 
 // `Parser::call`'s last rungs for a free call nothing takes: the program's own function the
 // name is two edits from (`suggest_function_name`, a private standard-library one never
-// offered — `@FR-F-Std`), else "Unknown function"; before them the importer's note and the
-// import cure.  The rungs this port does not take — a lambda's first bind (`is_var`), an
-// operator form called by name — keep the refusal rather than answer differently; the
-// registry's packages are not consulted.
+// offered — `@FR-F-Std`), else "Unknown function".  The rungs before them that this port does
+// not take — a lambda's first bind (`is_var`), a definition another library holds (the
+// import cure and the importer's note), an operator form called by name, the registry's
+// packages — keep the refusal rather than answer differently.
 pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
+  // `Data::import_cure`'s first rung (`@C98`): a bare `use lib;` of a library that passes the
+  // name on brings in only the `lib::` qualifier.
+  q = if is_var { "" } else { bare_use_provider(e, name) };
+  if q != "" {
+    el::diag_error(e, at, "Unknown function {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`");
+    return;
+  }
+  // (Its second rung: a library in between that uses the name without passing it on.)
+  hic = if is_var { "" } else { hidden_import_cure(e, "Unknown function", name) };
+  if hic != "" {
+    el::diag_error(e, at, hic);
+    return;
+  }
   other = false;
   for d in e.b.data.definitions {
+    if d.name == "n_{name}" && d.source != e.source && d.source != el::STD_SOURCE {
+      other = true;
+    }
     if d.name == "#{name}" || d.name.ends_with("_#{name}") {
       other = true;
     }
   }
   if is_var || other {
     el::refuse(e, "a call of an unknown function: {name}");
-    return;
-  }
-  // loft#826 — a name declared by the file that `use`d this one is not a misspelling.
-  note = importer_boundary_note(e, e.source, "n_{name}");
-  if note != "" {
-    el::diag_error(e, at, note);
-    return;
-  }
-  // `Data::import_cure` (`@C98`): a bare `use lib;` of a library that passes the name on, a
-  // library in between that uses it without passing it on, a loaded library nothing imports.
-  cure = import_cure(e, "Unknown function", name);
-  if cure != "" {
-    el::diag_error(e, at, cure);
     return;
   }
   cands: vector<text> = [];
@@ -2013,104 +1976,24 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
     }
   }
   if msg == "" {
-    sug = suggest_type_name(e, name);
+    // A newcomer's habit from another language is suggested, never legal (@C103,
+    // DESIGN_DECISIONS.md).
+    alias = match name { "int" => "integer", "u64" => "integer", "long" => "integer", "double" => "float", "f32" => "single", "str" => "text", "string" => "text", "bool" => "boolean", "char" => "character", _ => "" };
+    cands: vector<text> = [];
+    if alias == "" {
+      for x in e.b.data.definitions {
+        kind = x.def_type == el::DT_STRUCT || x.def_type == el::DT_ENUM || x.def_type == el::DT_ENUM_VALUE || x.def_type == el::DT_TYPE;
+        if kind && !x.name.starts_with("__") && x.name != "Self" && len(x.name) > 1 {
+          cands += [x.name];
+        }
+      }
+    }
+    sug = if alias != "" { alias } else { diagnostics::suggest_similar_capped(name, cands) };
     msg = if sug != "" { "Undefined type {name} — did you mean '{sug}'?" } else { "Undefined type {name}" };
   }
   pos = el::def(e, d).position;
   diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", msg, pos.file, pos.line, pos.pos);
   e.speculative += [d];
-  true
-}
-
-// `Data::unimported_provider` (loft#1769): the qualifier of a LOADED library that passes `name`
-// on while nothing this file imports passes it on to here, or "".  Only a definition of the kind
-// `what` asks about counts, and only when exactly one definition answers; a facade re-exporting
-// it outranks the module declaring it, then the shortest qualifier.
-pub fn unimported_provider(e: el::El, what: text, name: text) -> text {
-  types = what.contains("type") || what.contains("Type") || what.contains("enum");
-  function = what.contains("function");
-  variable = what.contains("variable");
-  keys = if function || !(types || variable) { [name, "n_{name}"] } else { [name] };
-  found = -1;
-  best = "";
-  best_home = true;
-  for u in e.use_names {
-    src = u.source;
-    if src == e.source || src == el::STD_SOURCE || src < 0 || u.name == "" || u.name == "std" {
-      continue;
-    }
-    for x in el::exported_names(e, src) {
-      if !keys.contains(x.key) {
-        continue;
-      }
-      t = el::def(e, x.nr).def_type;
-      fits = if types { t == el::DT_STRUCT || t == el::DT_ENUM || t == el::DT_TYPE || t == el::DT_TYPE_TEMPLATE || t == el::DT_INTERFACE } else if function { t == el::DT_FUNCTION || t == el::DT_DYNAMIC || t == el::DT_GENERIC } else if variable { t == el::DT_CONSTANT } else { t != el::DT_UNKNOWN };
-      if !fits || u.name.contains("::") || el::get_source(e, u.name) != src {
-        continue;
-      }
-      if found >= 0 && found != x.nr {
-        return "";
-      }
-      found = x.nr;
-      home = src == el::def(e, x.nr).source;
-      better = best == "" || (!home && best_home) || (home == best_home && (len(u.name) < len(best) || (len(u.name) == len(best) && u.name < best)));
-      if better {
-        best = u.name;
-        best_home = home;
-      }
-    }
-  }
-  best
-}
-
-// `Data::suggest_type_name`: the declared type a mistyped name is closest to, or "".
-pub fn suggest_type_name(e: el::El, name: text) -> text {
-  // A newcomer's habit from another language is suggested, never legal (@C103,
-  // DESIGN_DECISIONS.md).
-  alias = match name { "int" => "integer", "u64" => "integer", "long" => "integer", "double" => "float", "f32" => "single", "str" => "text", "string" => "text", "bool" => "boolean", "char" => "character", _ => "" };
-  if alias != "" {
-    return alias;
-  }
-  cands: vector<text> = [];
-  for x in e.b.data.definitions {
-    kind = x.def_type == el::DT_STRUCT || x.def_type == el::DT_ENUM || x.def_type == el::DT_ENUM_VALUE || x.def_type == el::DT_TYPE;
-    if kind && !x.name.starts_with("__") && x.name != "Self" && len(x.name) > 1 {
-      cands += [x.name];
-    }
-  }
-  diagnostics::suggest_similar_capped(name, cands)
-}
-
-// `parse_var_inner`'s report of a speculative stub read as a bare VALUE (loft#934): a name that
-// only looked like a type, still unresolved on the second pass and followed by no `.`.  The
-// import cure, the nearest type name or variable, else "Unknown variable"; true where it was
-// reported.  A generic or a method of that name keeps the refusal (false).
-pub fn speculative_stub_value(e: el::El, vars: el_vars::Vars, name: text) -> boolean {
-  for d in e.b.data.definitions {
-    if (d.name == "n_{name}" && d.def_type == el::DT_GENERIC) || (d.name.starts_with("t_") && d.name.ends_with("_{name}")) {
-      return false;
-    }
-  }
-  cure = import_cure(e, "Unknown variable", name);
-  if cure != "" {
-    el::diag_error(e, e.at, cure);
-    return true;
-  }
-  s = suggest_type_name(e, name);
-  if s == "" {
-    cands: vector<text> = [];
-    for v in vars.vars {
-      if el_vars::was_defined(vars, v#index) && !el_types::is_unknown(el_vars::tp(vars, v#index)) {
-        cands += [v.name];
-      }
-    }
-    s = diagnostics::suggest_similar(name, cands);
-  }
-  if s != "" {
-    el::diag_error_coded(e, "unknown-variable", e.at, "Unknown variable '{name}' — did you mean '{s}'?");
-  } else {
-    el::diag_error(e, e.at, "Unknown variable '{name}'");
-  }
   true
 }
 
@@ -2164,8 +2047,18 @@ pub fn bare_use_provider(e: el::El, name: text) -> text {
   ""
 }
 
+// `Data::qualifier_of`: the `use` name a source is known by, a one-segment one first, shortest.
 fn qualifier_of(e: el::El, source: integer) -> text {
-  el::qualifier_of(e, source)
+  best = "";
+  for u in e.use_names {
+    if u.source == source {
+      better = best == "" || (best.contains("::") && !u.name.contains("::")) || (best.contains("::") == u.name.contains("::") && len(u.name) < len(best));
+      if better {
+        best = u.name;
+      }
+    }
+  }
+  best
 }
 
 // `Data::hidden_import_provider` + `hidden_import_cure` (@C98): a library this file imports
@@ -2226,15 +2119,7 @@ pub fn import_cure(e: el::El, what: text, name: text) -> text {
   if q != "" {
     return "{what} {name} — it is in `{q}`, and a bare `use {q};` brings in only the `{q}::` qualifier: write `{q}::{name}`, or import the name with `use {q}::({name});`";
   }
-  hic = hidden_import_cure(e, what, name);
-  if hic != "" {
-    return hic;
-  }
-  uq = unimported_provider(e, what, name);
-  if uq != "" {
-    return "{what} {name} — it is in `{uq}`, which nothing this file imports passes on: import it with `use {uq}::({name});` or `use {uq}::*;`, or write `{uq}::{name}` after `use {uq};`";
-  }
-  ""
+  hidden_import_cure(e, what, name)
 }
 
 // `Data::hidden_import_cure` with `writable_qualifier`: `q` is writable when it is one
@@ -2449,7 +2334,9 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
       capturing: vector<integer> = [];
       for lk in 0..vars.lambdas {
         lam = el::made_nr(e, "n___lambda_{lroot}_{lk}");
-        if lam >= 0 {
+        // (Only the closures this body builds: a nested one is its lambda's — P17-D11.)
+        lfr = if lam >= 0 { el::lambda_frame(e, lam) } else { -1 };
+        if lam >= 0 && (lfr < 0 || lfr == d) {
           crec = el::def(e, lam).closure_record;
           if crec < 0 || crec == el::NONE {
             crec = el::made_nr(e, "__closure_{lroot}_{lk}");
@@ -2464,8 +2351,19 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
           }
         }
       }
-      if len(capturing) >= 2 {
-        pos2 = el::def(e, capturing[1]!).position;
+      // `@FR-L-CapOne` (P17-G4): only closures that can coexist on one run share the cell.
+      body_c = el::def(e, d).code[0] ?? ir::NdNull;
+      no_excl = env_variable("LOFT_NO_EXCLUSIVE_CAPTURERS") != null;
+      second = -1;
+      for ca in capturing {
+        for cb in capturing[ca#index + 1..] {
+          if second < 0 && (no_excl || !scope_capture_adoption::lambdas_are_mutually_exclusive(body_c, ca, cb)) {
+            second = cb;
+          }
+        }
+      }
+      if second >= 0 {
+        pos2 = el::def(e, second).position;
         diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "variable `{mc.name}` is mutated through a closure and captured by {len(capturing)} closures; sharing a mutable variable between closures is not supported — hold the shared state in a struct field instead (e.g. `state = State {{ {mc.name}: ... }}` captured by all closures)", pos2.file, pos2.line, pos2.pos);
       }
     }
@@ -2947,6 +2845,7 @@ fn visibility_def(e: el::El, d_nr: integer) -> integer {
 }
 
 pub fn check_qualified_visibility(e: el::El, lib_source: integer, lib: text, name: text, at: integer) -> boolean {
+  el::note_qualifier(e, lib, lib_source, at);
   if e.first_pass || lib_source < 0 || lib_source == el::STD_SOURCE || lib_source == e.source {
     return false;
   }
@@ -3044,7 +2943,7 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
   def = el::def(e, vd);
   owner_nr = if def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 { visibility_def(e, def.parent) } else { vd };
   owner = el::def(e, owner_nr);
-  if owner.source == el::STD_SOURCE || owner.source == e.source || owner.position.file == e.file || owner.name.starts_with("__") || el::shares_internals(e, owner.position.file, e.file) {
+  if owner.source == el::STD_SOURCE || owner.source == e.source || owner.position.file == e.file || owner.name.starts_with("__") || el::shares_internals(e, owner.position.file, e.file) || el::is_importer_type(e, owner_nr, e.source) {
     return false;
   }
   lib = library_of(owner.position.file);
@@ -3120,4 +3019,44 @@ pub fn reject_duplicate_index(e: el::El, d_nr: integer, a_name: text, a_type: ir
     },
     _ => {}
   }
+}
+
+// `Data::reached_from`: the libraries file `source` reaches — those it names in a `use`, and
+// those a library it reaches names in one.
+pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
+  seen: vector<integer> = [];
+  todo: vector<integer> = [source];
+  #ends "each source is pushed once, when it is first seen"
+  while len(todo) > 0 {
+    s = todo[len(todo) - 1];
+    todo = [for t in todo[0..len(todo) - 1] { t }];
+    for pi in e.applied_imports {
+      lib = pi.lib_source;
+      if pi.for_source == s && lib >= 0 && lib != el::STD_SOURCE && lib != pi.for_source && !seen.contains(lib) {
+        seen += [lib];
+        todo += [lib];
+      }
+    }
+  }
+  seen
+}
+
+// `Parser::check_qualifier_reach` (`@FR-F-Reach`, @C209): refuse each noted qualifier whose library its
+// file does not reach.  Asked after the second pass, when every file's `use`s are applied.
+pub fn check_qualifier_reach(e: el::El) {
+  said: vector<text> = [];
+  for q in e.qualifier_reach {
+    key = "{q.file}:{q.line}:{q.pos}";
+    if said.contains(key) || reached_from(e, q.from).contains(q.lib) {
+      continue;
+    }
+    said += [key];
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", reach_refusal(q.name), q.file, q.line, q.pos);
+  }
+  e.qualifier_reach = [];
+}
+
+// The `@FR-F-Reach` refusal of qualifier `name`, with its cure.
+pub fn reach_refusal(name: text) -> text {
+  "`{name}::` names a library this file does not `use` — another file of the program loading it does not reach this one\n  fix: add `use {name};` to this file"
 }

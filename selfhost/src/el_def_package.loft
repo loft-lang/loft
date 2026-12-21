@@ -32,68 +32,20 @@ use el_walk_replace;
 use el_ir;
 use own;
 use el_definitions;
+use el_diag;
 
 // `parse_file`'s use region: a library is loaded the first time a `use` names it — elaborated
 // under a source of its own, ahead of this file's definitions, as the Rust parser switches to
 // it and resumes this file afterwards — and every `use` queues the import it makes, applied
 // once the region is read (`apply_pending_imports`).
 pub fn use_region(e: el::El, items: vector<integer>) {
-  had_use = false;
-  end_at = -1;
   for it in items {
     match e.p.nodes[it] {
-      SUse { at } => {
-        had_use = true;
-        use_decl(e, it);
-        end_at = at;
-        #decreases len(e.p.src) - end_at
-        while end_at < len(e.p.src) && !(e.p.src[end_at] is Semi) {
-          end_at += 1;
-        }
-      },
+      SUse { at } => { use_decl(e, it); },
       _ => {}
     }
   }
-  if !had_use && !e.default && e.source != el::STD_SOURCE {
-    auto_use_qualified(e);
-  }
-  apply_pending_imports(e, end_at);
-}
-
-// `parse_file`'s Tier-0 lazy auto-`use`: a file with no `use` at all that writes `lib::x` loads
-// the library `lib` names — its qualifier bound, nothing imported, as a bare `use lib;` would —
-// when no definition or library holds that name yet and the library is found.  A file that
-// `use`s anything manages its libraries by hand.  `lib` is any lower-case name before `::` in
-// the code or a text's interpolation (`libscan::scan_qualified_lib_refs`).
-fn auto_use_qualified(e: el::El) {
-  refs: vector<text> = [];
-  for t in e.p.src {
-    i = t#index;
-    match t {
-      Ident { name } => {
-        if i + 1 < len(e.p.src) && e.p.src[i + 1] is Scope && len(name) > 0 && name[0] >= 'a' && name[0] <= 'z' && !refs.contains(name) {
-          refs += [name];
-        }
-      },
-      _ => {}
-    }
-  }
-  for n in refs {
-    if el::use_exists(e, n) || el::def_nr(e, n) >= 0 {
-      continue;
-    }
-    f = lib_path(e, n);
-    if f == "" {
-      continue;
-    }
-    // (A library never loads from the file being read: a package that qualifies a call with
-    // its own name binds the name to itself, loft#656.)
-    if el::absolute(f) == el::absolute(e.file) {
-      el::use_alias(e, n, e.source);
-      continue;
-    }
-    load_library(e, n, "", f);
-  }
+  apply_pending_imports(e);
 }
 
 // One `use`: the library found and loaded, then its import queued.  A bare `use lib;` binds only
@@ -272,6 +224,7 @@ fn load_library(e: el::El, id: text, alias: text, f: text) {
   e.loading += [keep_source];
   el::use_add(e, id);
   el::note_source_file(e, e.source, f);
+  el::key_source(e, e.source, package_key(f));
   if alias != "" {
     el::use_alias(e, alias, e.source);
   }
@@ -390,10 +343,8 @@ fn private_type(e: el::El, n: integer, lib: integer) -> boolean {
   n >= 0 && n < len(e.b.data.definitions) && el::def(e, n).source == lib && !el::def(e, n).pub_visible && (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM || el::def(e, n).def_type == el::DT_TYPE)
 }
 
-// `Parser::apply_pending_imports`: the imports queued for this source.  A name the library does
-// not pass on is reported where the use region ends (`end_at`, the last `use`'s `;`): as not
-// `pub` when the library keeps it (`@FR-F-Surface`), as missing when it has no such name.
-fn apply_pending_imports(e: el::El, end_at: integer) {
+// `Parser::apply_pending_imports`: the imports queued for this source.
+fn apply_pending_imports(e: el::El) {
   cur = e.source;
   now: vector<el::PendingImport> = [];
   later: vector<el::PendingImport> = [];
@@ -422,14 +373,7 @@ fn apply_pending_imports(e: el::El, end_at: integer) {
               e.deferred_imports += [el::PendingImport { for_source: cur, lib_source: pi.lib_source, star: false, names: [n], public: pi.public }];
             }
           } else {
-            miss = el::import_refusal(e, pi.lib_source, n.name, e.file);
-            miss = if miss != "" { miss } else { "Name '{n.name}' not found in library" };
-            if end_at >= 0 {
-              ip = el::pos_at(e, end_at);
-              el::diag_error_pos(e, ip.file, ip.line, ip.pos, miss);
-            } else {
-              el::diag_error(e, -1, miss);
-            }
+            el::refuse(e, "an imported name the library does not pass on");
           }
         }
       }
@@ -479,7 +423,7 @@ fn inline_field(v: text, field: text) -> text {
     body = body[1..];
   }
   if body.ends_with("}}") {
-    body = body[..len(body) - 1];
+    body = body[..size(body) - 1];
   }
   for part in body.split(',') {
     eq = part.find("=");
@@ -630,7 +574,7 @@ fn flag_lib_entry(e: el::El, id: text) -> text {
 // when it is that package (its last name is `id` and it holds a manifest, loft#408), else
 // `<dir>/<id>` — where that directory and its entry exist; "".
 fn manifest_entry_in(dir: text, id: text) -> text {
-  last = if script_dir(dir) == "" { dir } else { dir[len(script_dir(dir)) + 1..] };
+  last = if script_dir(dir) == "" { dir } else { dir[size(script_dir(dir)) + 1..] };
   pkg = if last == id && exists("{dir}/loft.toml") { dir } else { "{dir}/{id}" };
   if !exists(pkg) {
     return "";
@@ -694,7 +638,7 @@ fn package_lib_path(e: el::El, id: text, root: text) -> text {
     }
   }
   if !exists(c) && len(e.file) >= 5 {
-    c = "{e.file[..len(e.file) - 5]}/{id}.loft";
+    c = "{e.file[..size(e.file) - 5]}/{id}.loft";
   }
   if shadowed(c, id, root) {
     c = "";
@@ -846,7 +790,7 @@ fn registry_has(id: text) -> boolean {
 // The last name of a path.
 fn file_name_of(p: text) -> text {
   d = script_dir(p);
-  if d == "" { p } else { p[len(d) + 1..] }
+  if d == "" { p } else { p[size(d) + 1..] }
 }
 
 // `Parser::beside_dir`: the importing file's directory, `.` for a file named without one.
@@ -1021,9 +965,46 @@ pub fn package_root(f: text) -> text {
   ""
 }
 
+// `headers::package_key`: file `f`'s package name and its path inside the package's source
+// directory (the directory of the manifest's `entry`), `::`-joined without `.loft`; the entry
+// file itself is the package's name alone.  "" with no `loft.toml` in the eight directories
+// above it, or a manifest without a name, or a file outside that source directory.
+pub fn package_key(f: text) -> text {
+  d = script_dir(f);
+  #ends "at most eight directories up"
+  for _ in 0..8 {
+    if d == "" {
+      return "";
+    }
+    if exists("{d}/loft.toml") {
+      name = toml_unquote(toml_raw("{d}/loft.toml", "[package]", 0, "name"));
+      if name == "" {
+        return "";
+      }
+      entry = toml_unquote(toml_raw("{d}/loft.toml", "[package]", 0, "entry"));
+      if entry == "" {
+        entry = "src/{name}.loft";
+      }
+      sub_dir = script_dir(entry);
+      base = if sub_dir == "" { d } else { "{d}/{sub_dir}" };
+      if !f.starts_with("{base}/") {
+        return "";
+      }
+      rel = f[size(base) + 1..];
+      if rel.ends_with(".loft") {
+        rel = rel[..size(rel) - 5];
+      }
+      tail = rel.replace("/", "::");
+      return if tail == name { name } else { "{name}::{tail}" };
+    }
+    d = script_dir(d);
+  }
+  ""
+}
+
 // `packages::script_dir`: everything before the last `/`.
 fn script_dir(f: text) -> text {
-  i = len(f) - 1;
+  i = size(f) - 1;
   while i >= 0 && f[i] != '/' {
     i -= 1;
   }
@@ -1034,6 +1015,19 @@ fn script_dir(f: text) -> text {
 fn tests_base_dir(dir: text) -> text {
   i = dir.find("/tests/");
   if i == null { "" } else { dir[..i!] }
+}
+
+// `Parser::unknown_library`: "Unknown library" for a qualifier `name` that names no loaded
+// library — or, when a library file of that name is there to load, the `@FR-F-Reach` (@C209) refusal
+// with its cure, in whatever order the program loads it.  False when this port cannot tell (a
+// library only `LOFT_LIB`, an installed package or the registry could answer): the caller refuses.
+pub fn unknown_library(e: el::El, name: text, at: integer) -> boolean {
+  f = lib_path(e, name);
+  if f == "" {
+    return false;
+  }
+  el::diag_error(e, at, if exists(f) { el_diag::reach_refusal(name) } else { "Unknown library '{name}'" });
+  true
 }
 
 // `Parser::lib_path`'s probes a program outside a package reaches: the project's `lib/`, the
@@ -1058,7 +1052,7 @@ fn lib_path(e: el::El, id: text) -> text {
     f = "{base_dir}/lib/{id}.loft";
   }
   if !exists(f) && len(e.file) >= 5 {
-    f = "{e.file[..len(e.file) - 5]}/{id}.loft";
+    f = "{e.file[..size(e.file) - 5]}/{id}.loft";
   }
   if !exists(f) {
     for l in e.lib_dirs {

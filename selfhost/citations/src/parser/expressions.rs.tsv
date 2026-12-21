@@ -1,11 +1,14 @@
-uncarried	1
+uncarried	0
 port	lib/loft_syntax/src/syntax.loft
+port	selfhost/src/el_buffer_exits.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_place.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_keyed_assign.loft
 port	selfhost/src/el_refhome.loft
+port	selfhost/src/el_ex_frame_release.loft
 registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
@@ -18,7 +21,6 @@ registered	@FR-B-Ref-AnnotationOnly	The port refuses a `&` outside a variable bi
 registered	@FR-B-View-Base	The port decides copy against view for a projection bind in `is_copyable_projection`.	lib/loft_ir/src/binds.loft
 registered	@FR-C-Int	The port's integer-to-integer conversion, width included, is `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-C-Ref	The port's `&τ` to `τ` read on an update is `judge_update_base`.	selfhost/src/el_ex_into.loft
-registered	@FR-C-Var	A variant meets its enum's slot in the port's `convert_store`.	selfhost/src/el_convert.loft
 registered	@FR-Cap-Own	The port's sandbox admission walks the syntax tree and judges a write's provenance there, not at the assignment.	selfhost/src/sandbox.loft
 registered	@FR-Cap-Write	The port's sandbox admission walks the syntax tree and judges an append to a caller's collection there, not at the assignment.	selfhost/src/sandbox.loft
 registered	@FR-E-NullArg	A null operand of a text append makes it null in the port's `concat_operand`.	selfhost/src/el_ex_vector.loft
@@ -32,7 +34,7 @@ registered	@FR-I-Keep	The port keeps a cursor's declared type in `convert_cursor
 registered	@FR-I-LoopWord	The port refuses a link to a loop word in its diagnostics walk (`loop_word_of`).	selfhost/src/el_diag.loft
 registered	@FR-I-Narrow-Opt	The port's checked narrowing to a nullable narrow type is `checked_narrowing`.	selfhost/src/el_ex_cast.loft
 registered	@FR-I-Resume	The port resumes a keyed walk by key in `step_key_last_expr`.	selfhost/src/el_ex_iter_attr.loft
-registered	@FR-I-Snapshot	The port's walk snapshot is taken where the instance is filled (`fill_instance`).	selfhost/src/el_ex_call.loft
+registered	@FR-I-Snapshot	The port's walk snapshot is taken where the instance is filled (`fill_instance`).	selfhost/src/el_ex_instance.loft
 registered	@FR-L-Tuple	The port lays a tuple out as a record where its bytecode writer sizes it.	lib/loft_bgen/src/bgen_tuple.loft
 registered	@FR-N-Coal	The port lowers `v ?? d` and bounds it in `int_range`.	selfhost/src/el_convert.loft
 registered	@FR-N-Default	A discharge through a slot takes the slot's default in the port's `place_through_discharge`.	selfhost/src/el_ex_bind.loft
@@ -41,15 +43,15 @@ registered	@FR-N-Reserve	The port bounds a nullable narrow slot by its usable ra
 registered	@FR-O-Latest	The port's scope pass learns a reassignment from the `Set` nodes it scans (`scan_set`).	selfhost/src/scope_scan_set.loft
 registered	@FR-O-Owner	The port's scope pass gives every store one owner (`scan_set`).	selfhost/src/scope_scan_set.loft
 registered	@FR-R-Const	The port elides a read-only bind's copy after the parse, in the scope check.	selfhost/src/scope_check.loft
-registered	@FR-W-Op	The port's 32-bit operation keeps the low bits in `width32_op`.	selfhost/src/el_ex_call.loft
+registered	@FR-W-Op	The port's 32-bit operation keeps the low bits in `width32_op`.	selfhost/src/el_ex_binary.loft
 registered	loft#1009	The port clamps a compound assignment's result to a narrow alias's range in `guard_compound`.	selfhost/src/el_convert.loft
-registered	loft#1023	A generic instantiated before its body exists takes the pass-2 body in the port's `has_body`.	selfhost/src/el_ex_call.loft
+registered	loft#1023	A generic instantiated before its body exists takes the pass-2 body in the port's `has_body`.	selfhost/src/el_ex_instance.loft
 registered	loft#1266	The members a struct literal fills itself are skipped by the port's group re-index in `fields_at`.	selfhost/src/el_ex_into.loft
 registered	loft#1486	A guarded backing (an append's conditional mint) is the port's `release_guarded_backings`, not a borrow.	selfhost/src/el_vars.loft
 registered	loft#2131	The store a call arm delivers into is joined with the other arms in the port's scope pass (`lift_join_arm_tails`).	selfhost/src/scope_args.loft
 registered	loft#2306	A slice with a nullable bound is absent in the port's `slice`.	selfhost/src/el_ex_vector.loft
 registered	loft#906	The port's return buffer, released once per loop iteration, is unregistered as a work ref in `unregister_work_ref`.	selfhost/src/el_vars.loft
-registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound in its length-locals pass.	selfhost/src/el_length.loft
+registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound where the assignment is read (`el_vars::LenLocal`).	selfhost/src/el_ex_assign.loft
 registered	@PLN163	The copy census (`copy_manifest`) is a Rust-side tool the port does not have.
 registered	@PLN167	The port binds a `&` to a text field or element by its store kind in `link_argument`.	selfhost/src/el_ex_link.loft
 registered	@PLN199	The port marks a `use`d library's functions for the bridge where it numbers them (`fn_number_write`).	selfhost/src/el_ex_object.loft
@@ -87,3 +89,5 @@ registered	loft#2497	the port owes it: the loft-in-loft holdout tests/scripts/24
 registered	@PLN40	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-Compose/a-field-const-on-both-axes-refuses-its-rebind-and-every-write-beneath-refused.loft shows it
 registered	loft#1837	the port owes it: a missing warning (`dead-assignment` / `never-read`, with its `&text` shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#773	the port owes it: the text bridge to a compiled library body, and the work-text temp a call across it takes; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	loft#1961	the port owes it: a body deeper than half the tree-depth limit is refused
+registered	@PLN249	the port places no callee from a header: every callee body is in hand, so `buffer_exits` reads the body	selfhost/src/el_buffer_exits.loft

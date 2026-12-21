@@ -706,12 +706,14 @@ split as the rest of the language:
 
 ```
 match ps { [p, ..] => { p.x = 99; }, _ => { } }   // struct element: ps[0].x is now 99
-match ns { [n, ..] => { n = 77; },   _ => { } }   // scalar element: ns is unchanged
+match ns { [n, ..] => { n += 76; },  _ => { } }   // scalar element: n is 77, ns is unchanged
 ```
 
 Note the one place this differs from an enum arm: a `text` **payload** of a variant is a view
 (above), but a `text` **element** of a vector is a copy. Mutating a captured `..rest` never
-touches the vector it came from, which is what makes it safe to return.
+touches the vector it came from, which is what makes it safe to return.  A capture is never the
+target of `=` (`(P-CapNoAssign)`): give a new value a name of its own; `+=` and a write to a
+part are allowed.
 
 **Element patterns.** Beyond a name, a `_` and a literal, an element of a struct-enum vector
 can be matched by its variant, and a run of elements can be collected into one binding. This is
@@ -741,8 +743,10 @@ A slice arm takes an `if` guard like any other arm.
 An element written **after** a `..` takes the same forms as one before it — a name, `_`, a
 literal or a variant pattern (`[Kw { word }, .., End { e }]` binds `e` from the last element;
 guard `loft-suite/rules/matching/P-Rest/a-named-rest-leaves-room-for-the-fixed-elements-after-it.loft`).
-**One limit worth knowing.** A multi-pattern arm (`A { r }, B { r } => …`, § Match
-expressions) does not accept slice patterns (guard for its nullable partial names:
+A multi-pattern arm (`A { r }, B { r } => …`, § Match expressions) takes slice patterns too:
+`[], [_] => "short"` (guard
+`loft-suite/rules/matching/P-Multi/an-or-pattern-arm-links-its-bindings-over-a-vector-too.loft`);
+a name only some of its patterns bind is nullable (guard
 `tests/scripts/a-name-only-some-listed-patterns-bind-is-nullable.loft`).
 
 ### `is` variant check

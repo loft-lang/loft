@@ -428,19 +428,168 @@ only thing written.
   the cut; `p5`, `p7`, `p15` differ only in type numbers.  The lil stage (`bench/lil_elab.loft`,
   162 functions placed from headers) equals the cut: 8 s against 384 s for the whole build.
 
+### What B8 leaves whole-program
+
+B8 proves the PROGRAM's file: its unit, written with the libraries placed, equals its cut.  A
+library's unit and the shared unit are still facts of the whole program, and the per-file
+build needs both.  The probe is the B8 toy program (`tests/c_emit.rs`
+`a_file_unit_built_from_headers_equals_the_whole_builds_cut`), built whole, then with its
+libraries placed, then with a root that only uses `ld`:
+
+- **What a unit holds is what `main` reaches.**  `ld` built under a root that calls nothing
+  writes no unit at all.  A file's unit must hold what ANOTHER file can call, whoever links it.
+- **A name is decided over the whole program.**  A function's C name is qualified only when
+  another definition shares it (`opt::names::disambiguated_fn_ident`), and a type's ident
+  carries its number when another type shares its name (`Cx::type_ident`).  A file built with
+  other siblings loaded would name its definitions otherwise.
+- **The shared unit holds what the bodies asked for.**  With the libraries placed, the shared
+  unit loses `loft_tp_Box`, `loft_tp_Gt` and `loft_tp_integer` (only `ld`'s bodies name them),
+  the dispatcher `loft_call_0l_z` (`g::walk` calls its `fn` parameter) and the store-load
+  table (`ld::load_into`).  The writer collects these while it writes bodies (`Cx::tp_ids`,
+  `Cx::fn_ids`, `Cx::upgrades`, the dispatchers), so a build with no bodies writes none.
+- **A function no file declares lands in the file of its template.**  An instance, a
+  standard-library function and a generated twin go to the unit of the file at
+  `position.file`, or to the shared unit; the upgrade drain (`__upgrade_drain`, made because
+  `ld` loads a store) to `02_files.loft`'s.  Its body can be a fact of the whole program: the
+  drain lists every type any file loads.
+
+### The invariant of B9 and B10
+
+A file's unit is a function of its own source and the headers of the files it uses.  Every
+function it defines is one of two kinds:
+
+- **owned:** declared in this file (with what its bodies make: a lambda, a field's default, a
+  fill function).  Written once, in this unit, with external linkage, under a name that is a
+  function of its key (README `Q10`).
+- **copied:** a function whose body is the same in every unit that writes it — a
+  standard-library function, an instance, a twin.  Written as a `static` definition in each
+  unit that reaches it (`units::copies_for`), opened by a `/*@LOFT_COPY <name>*/` line.  Not
+  a weak one: a static copy links the same under every object format, the C compiler inlines
+  it, and no loft value compares the address of a C function (a function value is a number).
+  The driver compares the copies' text at the link and refuses two that differ, naming the
+  function and both units: a copy that is not the same everywhere is a whole-program fact
+  this list missed.
+
+Everything else is a fact of the whole program and belongs to the link unit (B9): the type
+table and its `loft_tp_<type>` constants, the function numbers, the dispatchers, the
+store-load tables, the upgrade drain, `main`'s glue.
+
 ### B9 — the link unit from headers (M) — README `P5`
 
-The shared unit — dispatchers, drop cascades, the type table, `main` — written from the headers
-alone.
+The shared unit is written by the program file's build, every other file placed from its
+header: that build runs whenever the program's file or a header it reads moves, and its own
+unit is the program's.  Its input is the headers and what each other file's unit NAMES of it.
+A unit already says that in its C: an `extern const` line per type constant and function
+number.  The driver hands the link build those lines (`LOFT_C_LINK_SEED`, a file; `c::link`),
+which makes each named type's constant and each named function value's number and dispatcher
+arm, the function a root so it is declared; the upgrade drain and the store-load tables come
+from the headers' `@loads`.  Measured on a three-file program (a library's closure called
+through another's function value, a type only a library mints, a standard-library call and a
+generic instance only a library makes): linked from three builds, it answers as the one-unit
+build.
 
 - **Guard:** the linked program's output equals the one-unit build's over the suite's multi-file
-  programs.
+  programs, and a unit that names a constant the link unit does not define fails the link
+  (the omission is loud, never a wrong number).
 
 ### B10 — the driver (M) — README `P6`
 
 A program build walks its files: stale headers first (all at once, `Q9`'s declaration scan),
 then each file whose source moved, and each file that uses a header whose API stamp moved,
-then the link.  The object cache stays `split_build`'s.
+then the link.  The object cache stays `split_build`'s.  The steps, each with its own guard:
+
+- **B10a — a file's unit roots what another file can call.**  In a per-file build the writer
+  starts from `main` and from every loft function of a parsed file that another file can call
+  (`Data::callable_elsewhere`, the predicate `Q11`'s rule reads).  Guard: `ld` built alone
+  writes its unit, and it equals its cut from the whole build rooted the same way.
+- **B10b — names by key.**  In a per-file build a function's C name and a type's ident are
+  functions of their keys, never of which other definitions the program holds.  Guard: two
+  libraries that each define `walk`, each built alone, link.
+- **B10c — copies are weak, and checked.**  The invariant above, in the unit cut.  Guard: two
+  files that instantiate one generic link to one copy; a copy made to differ is refused by
+  name.
+- **What lil showed** (`probes/unit_alone.py` on `selfhost/bench/lil_elab.loft`, eight of its
+  files built alone against the whole build's cut).  The probe builds what the driver builds:
+  a file alone, and files that use each other together, as one job (`run_job`; B7), each
+  member's unit held against its cut.  A member of a cycle built apart from the others is no
+  build the driver makes: a body that reaches a function of another member reads it placed
+  and final there, while in the whole build the two are one group of bodies, read in one
+  order.  Each class, and where it is cured:
+  - a function's name, a type's name and their labels: by key (B10b, `headers::type_names`
+    labels a file as its header does);
+  - the per-type helpers and tables (`loft_show`, `loft_eq`, `loft_ser`/`loft_de`,
+    `loft_enum`, `loft_swap_show`, the sidecars): named by the type's ident in a split build
+    (`Cx::table_suffix`);
+  - the upgrade fills (`__fill_<S>__<f>`), called only by the program's drain: rooted as
+    owned (`Parser::upgrade_fill_defs`);
+  - the `inline` hint (`Cx::hot_helpers`), which follows the loops of every caller: in a
+    per-file build every function another file can call seeds the walk;
+  - the upgrade routine wrappers, made and rooted with the fills; the fills are made in
+    every per-file build, since whether any file loads a store is no fact of the struct's;
+  - the per-field show helper (`loft_showf`) and the order the helpers are written in, by
+    name (`Cx::table_order`);
+  - two types of one layout, `main_vector<Node>` beside `main_vector<Node?>` and `dbref`
+    beside `dbref_borrow`: named apart by `TypeNames::ident`, the key plus what they differ
+    by (the key itself stays, as libraries look types up by it);
+  - **a callee's body facts.**  A caller's checks and lowering read facts of its callee's
+    body: does it write a store, does it answer its buffer on every exit, what does its
+    answer borrow, does it remove from, grow, reassign or swap a `&` parameter, does a `par`
+    worker's helper write the parent, which records does a factory's closure hold.  The whole
+    build reads the body; a file built alone has the callee placed from its header, with no
+    code.  Answering "unknown" there costs the program speed and, where the answer decides
+    a refusal, changes which programs compile — and an answer read as a native's ("writes
+    nothing") is unsound: a `par` worker whose helper writes the parent was accepted, and an
+    element handed beside a container its callee grows was let through.  So **the header
+    carries each body fact a caller reads**, and the per-file build's code and diagnostics
+    equal the whole build's:
+    - parameter writes, reassigns, rebinds and whole writes, return ownership, never-mints,
+      guard-freedom, buffers and closure parameters each have their own header line;
+    - every other fact is one entry of `scopes/placed_facts.rs`: a name and the answer for
+      one function as text, computed where the body is (per function, or once per header
+      write for a summary closed over the call graph), carried as `@fact`, read back by
+      `scopes::placed_fact`.  An answer naming a definition writes `#<nr>`, renumbered to
+      the header's own;
+    - a fact can have readers before the scope pass and after it (`disturbed_params_map`
+      answers the parser's reshape refusals and the scope pass), so the header carries the
+      final body's answer, and beside it, under `<name>@p`, the body-as-parsed answer where
+      that differs (`snapshot_parse_facts`, taken before the scope pass).  A placed callee
+      answers a reader with the parsed one until the scope pass of the parse in hand starts
+      (`Data::scoped`, cleared when a parse starts its first pass: the standard library's
+      files were scope-checked before it);
+    - a parser-only table a caller asks of its callee moves into `Data` to be carried
+      (`compound_place_params`);
+    - every carried fact joins `@api`'s stamp, so a caller rebuilds when one moves;
+    - a caller that asks only whether a callee is a loft function asks
+      `Data::loft_defined`, which a placed function answers yes;
+    - every function another file can call keeps its record ABI (`R-Escape`'s twin
+      split), since its callers are compiled apart from it;
+    - a body a caller COPIES travels in the header as parsed (`Data::body_travels`): a
+      generic template's, which is final from the moment it is placed
+      (`Data::final_templates`, so its instances are not refilled), and that of a function
+      with a declared `&text` parameter, which a caller handing it a text field copies into
+      a store-text instance; the placing program keeps the latter aside
+      (`bodies_elsewhere`), since its code is the other file's unit;
+    - a method on another file's type (`fn fi(self: integer)`) is a member of that type,
+      which a header names only by key: placing adds the member (`adopt_methods`).
+    - a declaration keeps its parameters' variables (up to the trailing work buffers, whose
+      order follows the build): a caller reads its callee's parameter slots from the
+      variable table (`Function::leading_arguments`).
+
+    The guard is `a_placed_callee_answers_its_callers_as_its_body_does`
+    (`tests/ir_schema_roundtrip.rs`) over the cases in `probes/placed/`, each a suite cell
+    split by the probe, naming the rule it guards.
+
+    Measured by `probes/placed_refusals.py`: a program split into a library and a root
+    gives the same diagnostics, and the same root unit, whole and with the library placed.
+    A library function the library's own compile refuses moves back to the root, so the
+    refusal stands in a caller whose callees are placed.  Over the 222 refusal cells of the
+    suite, 178 split and agree; 26 leave nothing to place and 18 refuse outside a function.
+    The store-records checker and the lifetime check (`LOFT_OWN_ORACLE`,
+    `LOFT_LIFETIME_CHECK`) are whole-program observers that change no build: they are run
+    on a whole build.
+  - open: a `sqlite:` plan's static table, which holds type numbers.
+- **B10d — the walk.**  Each file's unit from a front end over its source and the headers
+  (a root that only uses the file, for a library), the link unit last (B9).
 
 - **What a user recompiles for:** each header carries `@api`, a stamp of what the file shows
   other files (`headers::api_stamp`): the declarations another file can reach (`pub`, a
@@ -451,8 +600,53 @@ then the link.  The object cache stays `split_build`'s.
   a comment, a private signature leave it; a `pub` parameter's type, a constant's value, a
   `pub` function added, a `pub` field renamed, and a private change in a `#package` file move
   it.  The users of a file come from the headers' `@use` lines.
+- **A header is binary data, mapped, and every compile writes it (owner, 2026-12-15).**  Today
+  the header is a store image (`ir_store::save_bundle`) that the reader maps
+  (`ir_read::open_bundle`) and then DECODES whole into a `Data`, beside a text sidecar
+  (`.keys`); it is written only under `LOFT_WRITE_HEADERS`.  The driver changes three things:
+  - every front end of a file writes that file's header as it finishes, from the
+    declarations it holds anyway, under a temporary name renamed into place, so a reader
+    in another worker never maps half a file; the users rebuild only when its `@api`
+    stamp moved.  A file no other file can reach writes none: the program's file, with
+    `main` and nothing `pub` (a `#package` file reaches its siblings without `pub`, so it
+    always writes one).  What the link unit needs of that file (B9: the store loads it
+    calls, the types it mints) comes from its own front end, which runs in every build;
+  - the sidecar's lines move into the image, so a header is one file and one mapping;
+  - the reader decodes only the definitions its file names: the image carries an index of
+    its definitions by key, and a lookup decodes one on its first use, as a lazy store
+    fetches one record ([LAZY_STORES.md](../../LAZY_STORES.md)).  Measured first: how
+    much of a file's front end is header decoding today, over lil's files, before the
+    lazy reader is built.
+- **Files are built side by side (owner, 2026-12-15).**  Two phases, each a pool of workers
+  as `c_driver::compile_units` is for the C compiles today:
+  - *headers*: a file's header needs the headers of the files it uses, so they are written
+    in `@use` order, every file whose used headers exist at once; a cycle is one job, its
+    members placed together (B6);
+  - *units*: once the headers exist, each file's front end reads only its own source and
+    headers, so EVERY changed file's front end and C compile can run at the same time, and
+    the link unit (B9) last.
+  A worker is a process, one `loft` per file: the front end keeps state in process-wide
+  statics and thread-locals (565 sites in `src/`), so in-process threads would first need
+  each front end to own all of its state, which this plan does not take on.  The pool's
+  width follows the cores and the memory: a file's front end is measured with its time
+  (below), and the width is chosen so the widest batch fits, with `LOFT_C_UNITS_JOBS` the
+  ceiling as it is for the C compiles.
+- **Each file's cost is kept (owner, 2026-12-15),** so the slow files can be found and made
+  faster later: the driver records, per file key, its front end's time, its C compile's time,
+  its peak memory, its unit's size in bytes and the program it was built for, replacing the file's last row
+  in one table beside the headers (`times.tsv`).  Nothing is printed: a script lists the
+  slowest files from it.  A file served from the cache keeps the row its last build wrote.
+  Memory is the peak resident size of each process, its front end's and its C compile's
+  apart: the kernel reports it when the process is reaped (`wait4`'s `ru_maxrss` on Unix,
+  through the `libc` crate loft already depends on; the process's peak working set on
+  Windows), so measuring costs no sampling and no slower build.  The same number sets the
+  pool's width.
+  The C half can be kept before the driver exists — today's split build already compiles one
+  unit per file (`c_driver::compile_units`) — and is built first.
 - **Guard:** a compiler wrapper counts — one body edited: one front end and one C compile; a
-  field added: the file and its readers; nothing edited: none.
+  field added: the file and its readers; nothing edited: none.  A parallel build's units are
+  byte-identical to a sequential one's, and its wall-clock time on lil is measured against
+  the sum of its files' times.
 
 ### B12 — a library rebuilt per file (M)
 
@@ -472,9 +666,122 @@ library before it starts (`loft-libs-world`'s `hex_ground` guide: seven units, `
 - **Guard:** one body edited in a library: one file compiled; the program's output with the
   per-file objects equals the one-unit build's over the library's own tests; a cold build's
   wall time measured against the one-unit build's.
+- **The tier:** a library unit built for development is the semantics tier (per file, `-O1`,
+  named frames), as a program's is; today it is one `-O3` unit (`c::hosted::build_artifact`).
 - **What it does not cure:** a run with an empty cache still compiles every file once; the
-  gain there is the parallel compile.  An interpreted run that builds no unit before it
-  starts is its own question (README `Q13`).
+  gain there is the parallel compile.  An interpreted run builds no unit before it starts by
+  B14, not by this step.
+
+### B14 — an interpreted run starts at once (S) — README `Q13`, loft#2903
+
+A plain `loft --interpret prog.loft` builds a C unit for every library it loads from the
+package's own tree before the program starts (`src/main.rs`, `pending_native_compile` →
+`native_artifact::cached_or_build_shared_cdylib`); the test runner interprets the same
+libraries and builds nothing (`test_runner.rs`, only a hand-written library is loaded).  On an
+empty cache the build is the whole run: `hex_ground`'s guide, seven units, 48 s cold against
+4 s interpreted, and about four minutes on CI, where every runner is cold.
+
+- **A — the cure.**  An interpreted run never builds a unit before it starts.  It adopts a
+  library's unit when a fresh one is in the cache, and otherwise interprets the library, as
+  the test runner does.  Which builds then make the unit for a later run (one started beside
+  the run, or only an explicit build) is decided by the measurement below, not assumed.
+- **B — the guard's key.**  `LOFT_STORE_GUARD` keys a library unit apart though the unit's C
+  is the same with it and without it (all seven units compared, `LOFT_KEEP_NATIVE_C=1`): it
+  becomes inert for `EnvKey::Unit` and stays keyed for `EnvKey::Parse`, whose cached parse
+  would skip the checks the guard adds to the scope pass (`@FR-Art-Inert`, `src/cache.rs`).
+- **C — the phase a timeout names.**  The unit build sets `timeout::checkpoint_phase`, so a
+  run that times out while building says so, not the last phase set before it.
+- **Guard:** a cold `--interpret` run of a program over an in-tree library writes no
+  `native-auto/` and answers as `--native` does; with a fresh unit in the cache it adopts it;
+  the guard switched on reuses the unit built without it; a build stopped by the bound names
+  its phase.  Measured: the `hex_ground` guide cold, against the 4 s of an interpreted run.
+
+### B15 — a function's text does not depend on the order files load (M) — the lil gate
+
+A file of a `use` cycle is parsed by the first pass while the file that used it is suspended at
+that `use`, so its bodies are read before the other file has declared anything; the second
+pass has every declaration.  What the first pass made from that missing knowledge stays: a
+temp it created (`w.wstate = [for …]` with the field's type still unknown) keeps its number
+though the second pass never uses it, and a closure's record keeps the capture fields the first
+pass gave it.  So the same function compiles to different text by the order `main` names its
+`use`s, and a file built alone, its partner placed from a header before any body, gives the
+text of the other order.  Probe: `probes/use_cycle/run.sh LOFT` (two files, both orders, the C diffed: `sum_in`'s
+closure record differs; empty output once B15 holds).
+
+A `use` cycle is not needed.  A file's body is parsed on the first pass before the bodies of
+the libraries it uses, so a callee of another file has no signature fact the first pass adds at
+its definition: `narrow::slot_of`'s hidden return buffer (a `Slot` record) is missing at
+`el_types::same_element_storage`'s first-pass call, and the second pass mints the caller's
+buffer after every first-pass local.  Placed from its header, `slot_of` has the buffer from the
+start, and the same call mints it in source order (`el_types`, 90 lines, every one a local's
+number; loading `narrow` first from `main` changes nothing).
+
+The cure is @PLN250's header sweep (its P1): no body is read before every item's header is
+declared, so a swept cycle and a placed one reach the body sweep in the same state.  A patch at
+the pass boundary (rebuilding the closure record in the second pass, dropping the unused
+temps) would cure two of the carried artefacts and leave every other read of an undeclared
+type.  The probe is @PLN250's `cyc` row in its C form; it reads empty once P1 is on.  It reads
+empty now, in both walk orders (@PLN251 H2's header sweep); a build without the sweep differs in
+three functions (`fill`'s and `sum_in`'s local numbers, `sum_in`'s closure record).
+
+### B16 — no fact of a callee read from another file's body (M) — the lil gate
+
+A placed function has no code, as a native has, so every test "is this callee a native?" asks
+`Data::is_native_callee`, never the code (17 sites converted).  About 30 sites remain where
+the other branch WALKS the callee's body itself rather than asking `Facts::ask`, which answers
+"unknown" for a body out of sight: `pure_reuse::body_ok`, `effect_confined`, `frame_calls`'
+guard walk, `rebind_place`'s chain, `hoist::fills_its_buffer`, `value_records::layout`'s
+`callee_writes_existing`, `use_analysis`'s taint spread and `write_through_params`, the
+twins and variants copied from a body, and others.  In the whole build they read another
+file's body; in a file built alone the callee is placed and they take the conservative
+branch.  So each is a gate difference in the whole build's favour, and none may simply ask
+`is_native_callee` (an empty body would read as "writes nothing").  Each either reads a header
+fact (as B5 carries what a caller asks of a body) or, for a callee of another file, takes the
+branch a placed one takes — the whole build's `body_seen` (B8) applied to the walk.
+
+Closed so far, each by one of the two answers:
+- **a header fact** — `returns_non_sentinel` (`opt::non_sentinel`), so a non-null twin keyed on
+  a callee's answer is the same alone (`opt_vr_fnvalue`);
+- **out of reach** — the range proof (`range::call_range` with the writer's `enter_home`) and
+  the moved and copy variants (`variants::in_reach`, `lower` and `opt_decode_view`): a callee
+  of another file has its body in a unit compiled apart, so the per-file build reads none of it.
+
+### B17 — a file names only what its `use`s reach (S) — the lil gate, @C209
+
+A file built alone loads only what its own `use`s reach, so a qualifier `L::` on a library
+another file of the program happened to load was refused alone and accepted whole (five lil
+files).  The whole build now refuses it too, in either load order, naming the cure: `formal/calls.md`
+`(F-Reach)`, checked after the second pass over the finished `use` graph
+(`Parser::check_qualifier_reach`).  A file placed from its header records its `use`s as its
+parse would, so what it reaches through a placed library is the same alone and whole
+(`Parser::place_header_group`).  lil's files each name their own `use`s.
+
+### B13 — the costliest files, made cheaper (ongoing, after B10d) (owner, 2026-12-15)
+
+The per-file table (B10d: each file's front-end and C-compile time and peak memory) names the
+files that cost most.  This step works down that list, a few files at a time, so the
+numbers fall release by release:
+
+- **Pick:** the top files of lil's table by time and by memory, front end and C compile
+  apart (a file's C compile is the C writer's output, its front end is loft's own work).
+- **Find where it goes, per file:** the front end's passes timed one by one over that file
+  alone, and its memory by pass (the peak each pass leaves); a profile of the file's front
+  end as PROFILING.md § loft's own compile time takes one; for the C compile, which
+  functions of the unit `cc` spends on (`-ftime-report`) and how large each is.
+- **Read the class, not the file:** a cost that grows faster than the file (a pass
+  quadratic in its functions, a table copied per definition) is a compiler finding, cured
+  in the compiler and guarded by `scripts/scaling-guard.sh` with a shape that has it; a
+  file that is simply large is split as any other (`split-file`).
+- **Ratchet:** the top file's time and memory and the sum over lil are recorded with each
+  round, and a round that raises one says why.
+- **Guard:** a measured fall in the table for the file a round worked on, with the
+  build's output unchanged (byte-identical units).
+- **The same files are lil's first per-file test (owner, 2026-12-15).**  B11's twin is held
+  against these files before any other: lil's front end and C writer, given one of them and
+  the headers it uses, write the same unit and the same header as the Rust compiler, byte
+  for byte, so both compile to the same object (the object cache, keyed by the unit's C,
+  holds one).  The costliest files exercise the most of both compilers, and a file both
+  build identically is one whose speed-up in either is measured on equal output.
 
 ### B11 — loft in loft, and the crossing pass (M) — README `P7`
 
@@ -491,7 +798,9 @@ them to Phase B, `Data::has_loft_body`), and a placed function's written paramet
 shared vectors (`@shared`), the group placement of a cycle (`headers::place_group`) and the
 second read of its values after the layout (`headers::read_values_again`).  A field default's table has its twin
 (`el_definitions::field_table`), but a default lowered into a function of its own
-(`__dflt_<S>_<f>`) numbers `__retbuf` first in lil and last in Rust.  Then the crossing pass: packages,
+(`__dflt_<S>_<f>`) numbers `__retbuf` first in lil and last in Rust.  The per-file twins are held file by file, the
+costliest files of B13's table first: lil's unit and header of a file equal the Rust
+compiler's, byte for byte.  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.
 
 ## What each part buys, measured where it can be

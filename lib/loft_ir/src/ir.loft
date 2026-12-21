@@ -190,6 +190,7 @@ pub struct Attribute {
   pub work_buffer: boolean, // @FR-R-WorkBuffer — a hidden parameter that is a work buffer
   pub pub_field: boolean, // @C140 — a field declared `pub`
   pub name_made: boolean, // C23-R7 — the compiler made this parameter (`Attribute::label`)
+  pub lexeme: boolean, // @PLN35 — a token variant's field a text literal in a slice pattern matches
   pub value: vector<Node>,
   pub check: vector<Node>,
   pub check_message: vector<Node>,
@@ -657,13 +658,15 @@ pub struct RunConst {
 // drops (a reference type pushes as many as the widest text answer needs), the hidden return
 // buffers it allocates in order (-1 a record's, a type number a vector's of that type), its
 // kind — 0 bytecode, 1 a native, 2 a generator — and the drop cascade of its closure record
-// (`OpDropFnRef`, -1 for none).
+// (`OpDropFnRef`, -1 for none).  `work` has bit k set where `hidden[k]` is a WORK buffer
+// (`@FR-R-WorkBuffer`): never the answer, so the call frees it when the callee returns.
 pub struct RunFnRef {
   pub def: integer,
   pub drop: integer,
   pub kind: integer,
   pub cascade: integer,
   pub hidden: vector<integer>,
+  pub work: integer,
 }
 
 // A generator's frame as its definition describes it (`state::gen_facts`), for the coroutine

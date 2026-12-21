@@ -194,12 +194,21 @@ impl Scopes<'_> {
                 };
                 let (returned, opt) = ret.peel_optional();
                 self.pending_join_witness.set(u16::MAX);
+                if crate::parser::vectors::is_keyed(returned) {
+                    return self.keyed_value_call_lift(val, data, returned, opt);
+                }
                 return match returned {
                     Type::Reference(d, _) => {
                         Some(Self::reopt(opt, Type::Reference(*d, Deps::none())))
                     }
                     Type::Enum(d, true, _) => {
                         Some(Self::reopt(opt, Type::Enum(*d, true, Deps::none())))
+                    }
+                    // `@FR-O-Opaque`'s vector exception: every function made a value answers a
+                    // vector in the buffer the call hands it, so the answer is the caller's,
+                    // and the lift is the owner the bound spelling `r = f(v)` already has.
+                    Type::Vector(e, _) if !crate::parser::vector_value_body_off() => {
+                        Some(Self::reopt(opt, Type::Vector(e.clone(), Deps::none())))
                     }
                     _ => None,
                 };
@@ -397,6 +406,28 @@ impl Scopes<'_> {
     /// the temp may legitimately hold the null sentinel, and it is the bound
     /// form — not the non-optional one — that proves this type flows correctly
     /// through slot assignment, `get_free_vars`, and both backends' codegen.
+    /// The lift of a KEYED answer of a call through an unresolved function value.  A keyed
+    /// answer has no run-time bind to decide adopt or copy, so the lift's free is guarded by
+    /// witnesses instead, as the keyed `??` lift's is: it declines where the answer is an
+    /// argument's store.  The arguments are every store the answer can share
+    /// (`use_analysis::value_call_signature`: a keyed lambda copies a capture it answers), so
+    /// a complete set makes the free right on both arms — a minted answer is released, an
+    /// argument's is left.  `None` where the set is incomplete: no lift.
+    fn keyed_value_call_lift(
+        &self,
+        val: &Value,
+        data: &Data,
+        returned: &Type,
+        opt: bool,
+    ) -> Option<Type> {
+        let bases = crate::use_analysis::value_call_witnesses(data, self.d_nr, val)?;
+        if let Some((&first, rest)) = bases.split_first() {
+            self.pending_join_witness.set(first);
+            *self.pending_extra_witnesses.borrow_mut() = rest.to_vec();
+        }
+        Some(Self::reopt(opt, returned.with_deps(&Deps::frame(bases))))
+    }
+
     pub(super) fn reopt(was_optional: bool, tp: Type) -> Type {
         if was_optional { Type::optional(tp) } else { tp }
     }
@@ -611,6 +642,16 @@ impl Scopes<'_> {
                 {
                     if !bases.contains(r) {
                         bases.push(*r);
+                    }
+                    continue;
+                }
+                // A keyed answer of an unresolved value call (`f(b) ?? []`, `f` a parameter)
+                // is minted or an argument's: its arguments are its bases.
+                if let Some(wit) = crate::use_analysis::value_call_witnesses(data, self.d_nr, a) {
+                    for w in wit {
+                        if !bases.contains(&w) {
+                            bases.push(w);
+                        }
                     }
                     continue;
                 }
@@ -1132,7 +1173,7 @@ impl Scopes<'_> {
             // return the untyped `reference` rather than a named struct.  The
             // `JsonValue` constructors are struct-ENUMs and keep their own arm above.
             if lift_owned_return
-                && def.code == Value::Null
+                && data.is_native_callee(*fn_nr)
                 && let Type::Reference(d_nr, dep) = returned
                 && dep.is_empty()
                 && data.def_type(*d_nr) == DefType::Struct
@@ -1220,7 +1261,7 @@ impl Scopes<'_> {
             // Native struct-enum constructors: no body (code == Null), return type
             // is a struct-enum with empty dep (allocates a new store, doesn't borrow).
             // Accessors carry dep=[0] after parser dep-inference and are skipped here.
-            if def.code == Value::Null
+            if data.is_native_callee(*fn_nr)
                 && let Type::Enum(d_nr, true, dep) = returned
                 && dep.is_empty()
             {

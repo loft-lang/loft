@@ -828,6 +828,7 @@ impl Parser {
             if source == u16::MAX && self.own_lib.as_deref() == Some(name) {
                 source = self.data.source;
             }
+            self.note_qualifier(name, source, name_pos);
             if let Some((id, id_pos)) = self.lexer.has_identifier_pos() {
                 call_pos = id_pos;
                 // `@FR-F-Surface` — `lib::name` reaches only what `use lib::*` would.
@@ -920,7 +921,7 @@ impl Parser {
                     "`{name}` is this package's own module, bound by `use self::{name};` — it has no `{name}::` qualifier.\n  The short qualifier is ONE slot shared by every package in the graph, and staying out of it is what `use self::` is for — so it is withheld on purpose, not missing.\n  fix: drop the qualifier (`use self::{name};` already imports its names bare), or bind one with `use self::{name} as <alias>;` and write `<alias>::`.\n  note: an alias DOES take the shared slot, so choose a name no other package would — `{pkg}_{name}` rather than `{name}`."
                 );
             } else {
-                diagnostic!(self.lexer, Level::Error, "Unknown library '{name}'");
+                self.unknown_library(name);
             }
             // Consume a trailing call so the parser does not also choke on the
             // arguments and emit a second, less-helpful error.
@@ -934,7 +935,9 @@ impl Parser {
                     }
                 }
             }
-            return Type::Unknown(0);
+            // Reported: `Never`, as an unknown function's call is, so the expression around it
+            // adds no error of its own.
+            return self.reported_call(code);
         }
         // vector<T>.parse(text) — parse a JSON array into a vector of T.
         if nm == "vector" && self.lexer.has_token("<") {
@@ -3030,6 +3033,9 @@ impl Parser {
         } else {
             self.data.source_nr(source, name)
         };
+        if d_nr == u32::MAX && source == u16::MAX && self.lexer.peek_token("{") {
+            d_nr = self.importer_type(name);
+        }
         // @PLN22 Phase 1 — a qualified `Enum::Variant` resolves WITHIN the
         // qualifier enum via the variant_of chokepoint, NOT the first-wins flat
         // key (which may point at a different enum's same-named variant).
@@ -5043,7 +5049,7 @@ impl Parser {
     /// read in `Formatting` mode, which resumes it — or on the `}` itself when the width's
     /// code read it, for the caller to resume.  The one other reader of this grammar is
     /// that branch; this reads the same tokens and computes nothing.
-    fn skip_format_spec_ahead(&mut self) {
+    pub(super) fn skip_format_spec_ahead(&mut self) {
         self.lexer.set_mode(Mode::Formatting);
         self.lexer.cont();
         if let LexItem::Token(t) = self.lexer.peek().has.clone()

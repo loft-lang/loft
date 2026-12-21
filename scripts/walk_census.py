@@ -45,8 +45,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BASELINE = ROOT / "bench" / "portal" / "walk_census.tsv"
-# A program's compile is bounded; the largest takes two minutes on the debug build.
-BOUND_SECS = 300
+# A program's compile is bounded, to name a hang rather than to time it: the largest
+# (`selfhost/compare/scoped.loft`, the whole self-hosted front end) takes over two minutes on
+# the debug build alone, and CI compiles four at once on four cores, so the bound is twice that.
+BOUND_SECS = 600
 HEADER = (
     "# The walk census baseline (scripts/walk_census.py): per program, each walk it leaves on the\n"
     "# walk table — reason, file, function, loop variable — or `-` for none, or `skip` and why.\n"

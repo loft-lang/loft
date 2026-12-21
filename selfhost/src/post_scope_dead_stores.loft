@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @I60 — Scope & dependency/lifetime tracker (deps): writes that are lost before anything reads them.
+// @I60 — Scope & dependency/lifetime tracker: the lost-write diagnostics after the scope pass
 //
 // @PLN91 — post-scope `lost-write` diagnostics (`src/use_analysis` + `src/effect_confined`):
 //   1. `warn_dead_stores` (`@FR-B-Copy`, `@FR-F-ParamValue`, loft#1840, loft#1864)
@@ -245,7 +245,7 @@ fn compute_vs_copies(b: ir::Bundle, f: ir::Function) -> vector<integer> {
   for v in 0..n {
     lbl = scope_fn::fn_label(f, v);
     if starts_with(lbl, "__vs_src_") {
-      parsed = lbl[9..len(lbl)] as integer ?? -1;
+      parsed = lbl[9..size(lbl)] as integer ?? -1;
       if parsed >= 0 && !out.contains(parsed) {
         out += [parsed];
       }

@@ -1,0 +1,77 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-G-Arg-Share` — a generator shares its arguments with its consumer, who may write them
+// between two steps: a capture of an argument's variant payload, held across a `yield`, keeps
+// what it bound when the consumer replaces the element.  The control: a capture of the
+// generator's own LOCAL, which no consumer can reach, stays a view across the `yield`, and its
+// write reaches the local.  Values by hand.
+//
+// @falsified-at: eb6c43efab — interpret exit 1 -> 0, native exit 1 -> 0: on the control the
+//   capture read the element that replaced its own (`0 0`).
+// @catches: LOFT_NO_VARIANT_VIEW_END — the switch leaves the view open across the `yield`, so
+//   the capture reads the replacing element.
+// CHANNEL: value — each assertion's message names the answer.
+// ARMED: no instrument.
+// HOLDS: the generator-local control, `0 8 8`, on both trees.
+
+struct Box {
+  t: text,
+  n: integer,
+}
+enum E {
+  Empty,
+  Wrap { inner: Box },
+}
+
+fn steps(es: vector<E>) -> iterator < integer > {
+  for e in es {
+    match e {
+      Wrap { inner } => {
+        yield 0; yield inner.n;
+      }, Empty => { yield - 1; }
+    }
+  }
+}
+
+fn local_steps() -> iterator < integer > {
+  e: E = Wrap {
+    inner: Box { t: "hello", n: 7 },
+  };
+  match e {
+    Wrap { inner } => {
+      yield 0; inner.n += 1; yield inner.n;
+    }, Empty => { yield - 1; }
+  }
+  match e {
+    Wrap { inner } => { yield inner.n; }, Empty => { yield - 1; }
+  }
+}
+
+#test
+fn test_an_argument_capture_across_a_yield() {
+  es: vector<E> = [
+    Wrap {
+      inner: Box { t: "hello", n: 7 },
+    },
+  ];
+  s = "";
+  #bound 2
+  for x in steps(es) {
+    if s != "" { s += " "; }
+    s += "{x}";
+    if x == 0 { es[0] = Empty; }
+  }
+  assert(s == "0 7", "the consumer replaced the element: {s}");
+}
+
+#test
+fn test_control_a_generator_local() {
+  s = "";
+  #bound 3
+  for x in local_steps() {
+    if s != "" { s += " "; }
+    s += "{x}";
+  }
+  assert(s == "0 8 8", "a generator's local: {s}");
+}

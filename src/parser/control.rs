@@ -326,6 +326,9 @@ struct RetPromoCtx<'a> {
     /// plain local — binding both would alias the outer call's destination
     /// with its own argument.
     site_value: Option<u16>,
+    /// The buffers the body hands to a call whose callee the body sweep has not read
+    /// (`Parser::body_unread`): none is renamed onto the return buffer on pass 1.
+    unread_call_buffers: &'a std::collections::HashSet<u16>,
     is_plain_fn: bool,
     newrecord_nr: u32,
     jo_arm_skip: &'a std::collections::HashSet<u16>,
@@ -534,18 +537,12 @@ pub(super) struct SliceShape {
     pub(super) total: bool,
 }
 
-/// Do these arms, in order, cover every length a vector can have?  An exact arm covers its
-/// length, a rest arm every length from its minimum, and an arm counts only with total
-/// element patterns and no guard (`total(pat if cond) = false`).  The LAST arm must be one of
-/// them: the chain drops its test as the fallback.  The fallback is `false`: an arm set this
-/// cannot read keeps today's refusal, which names its cure.
+/// Do these arms cover every length a vector can have?  An exact arm covers its length, a
+/// rest arm every length from its minimum, and an arm counts only with total element patterns
+/// and no guard (`total(pat if cond) = false`), wherever it stands: an arm after the cover is
+/// at most unreachable (P7-D5).  The fallback is `false`: an arm set this cannot read keeps
+/// today's refusal, which names its cure.
 pub(super) fn slice_arms_cover_every_length(arms: &[(Option<SliceShape>, bool)]) -> bool {
-    let Some((Some(last), false)) = arms.last() else {
-        return false;
-    };
-    if !last.total {
-        return false;
-    }
     let total: Vec<&SliceShape> = arms
         .iter()
         .filter(|(_, guarded)| !guarded)
@@ -2928,10 +2925,7 @@ impl Parser {
                     };
                     if arm_of_sibling {
                         let same_shape = if let Type::Tuple(elems) = t {
-                            let names: Vec<String> =
-                                elems.iter().map(|e| e.name(&self.data)).collect(); // schema-key — the `__tuple<…>` SCHEMA KEY this compares against
-                            format!("__tuple<{}>", names.join(","))
-                                == self.data.def(synthetic_d_nr).name()
+                            self.data.tuple_key(elems) == self.data.def(synthetic_d_nr).name()
                         } else {
                             false
                         };
@@ -4563,7 +4557,7 @@ impl Parser {
             return None;
         }
         let mut roots = Vec::new();
-        self.keyed_field_leaves_copy_out(tail, &t.without_deps(), &mut roots);
+        self.keyed_field_leaves_copy_out(tail, &t.without_deps(), &mut roots, &mut Vec::new());
         if roots.is_empty() {
             return None;
         }
@@ -4572,27 +4566,59 @@ impl Parser {
         Some(ls)
     }
 
-    fn keyed_field_leaves_copy_out(&mut self, tail: &mut Value, t: &Type, roots: &mut Vec<u16>) {
+    fn keyed_field_leaves_copy_out(
+        &mut self,
+        tail: &mut Value,
+        t: &Type,
+        roots: &mut Vec<u16>,
+        copies: &mut Vec<u16>,
+    ) {
         match tail {
             Value::Return(inner) | Value::Drop(inner) => {
-                self.keyed_field_leaves_copy_out(inner, t, roots);
+                self.keyed_field_leaves_copy_out(inner, t, roots, copies);
             }
-            Value::Span(b) => self.keyed_field_leaves_copy_out(&mut b.1, t, roots),
+            Value::Span(b) => self.keyed_field_leaves_copy_out(&mut b.1, t, roots, copies),
             Value::If(_, a, b) => {
-                self.keyed_field_leaves_copy_out(a, t, roots);
-                self.keyed_field_leaves_copy_out(b, t, roots);
+                self.keyed_field_leaves_copy_out(a, t, roots, copies);
+                self.keyed_field_leaves_copy_out(b, t, roots, copies);
             }
             Value::Block(bl) => {
+                let (r0, c0) = (roots.len(), copies.len());
                 if let Some(last) = bl.operators.last_mut() {
-                    self.keyed_field_leaves_copy_out(last, t, roots);
+                    self.keyed_field_leaves_copy_out(last, t, roots, copies);
+                }
+                // A copy made inside the block is the block's value: the block names it in
+                // place of the source it was copied out of, so the block hands the copy up to
+                // the frame instead of releasing it on its way out (a `match` arm, a `??` arm;
+                // `@FR-H-Free`).
+                if copies.len() > c0
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_NAMES_COPY").is_some())
+                {
+                    let mut ds = bl.result.depend();
+                    ds.retain(|d| !roots[r0..].contains(d));
+                    ds.extend(copies[c0..].iter().copied());
+                    bl.result = bl.result.with_deps(&Deps::frame(ds));
                 }
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last_mut() {
-                    self.keyed_field_leaves_copy_out(last, t, roots);
+                    self.keyed_field_leaves_copy_out(last, t, roots, copies);
                 }
             }
             leaf => {
+                // A CAPTURE the lambda answers (`{ cap }` reads `OpGetDbRef(__closure, k)`, a
+                // field of a captured record `OpGetField` over it, a local the read is bound
+                // to, as a `??` binds its subject) is the closure's store, not the caller's
+                // argument: copied, so a call through the value answers a store the caller
+                // owns, as a record capture's `materialized_view_return` does.
+                if let Some(root) = self.capture_read_root(leaf) {
+                    let tmp = self.materialize_collection_value(leaf, t);
+                    if tmp != u16::MAX {
+                        roots.push(root);
+                        copies.push(tmp);
+                    }
+                    return;
+                }
                 let get_field = self.data.def_nr("OpGetField");
                 if !matches!(leaf, Value::Call(d, _) if *d == get_field) {
                     return;
@@ -4602,9 +4628,41 @@ impl Parser {
                     Some((root, _)) => root,
                     None => u16::MAX,
                 };
-                if self.materialize_collection_value(leaf, t) != u16::MAX {
+                let tmp = self.materialize_collection_value(leaf, t);
+                if tmp != u16::MAX {
                     roots.push(root);
+                    copies.push(tmp);
                 }
+            }
+        }
+    }
+
+    /// The closure variable, when `v` reads a capture of this lambda: `OpGetDbRef` or
+    /// `OpGetField` steps down to `__closure`.  `LOFT_NO_KEYED_CAPTURE_COPY=1` answers none.
+    fn capture_read_root(&self, v: &Value) -> Option<u16> {
+        if self.closure_param == u16::MAX
+            || crate::env_once!(std::env::var_os("LOFT_NO_KEYED_CAPTURE_COPY").is_some())
+        {
+            return None;
+        }
+        let mut at = v.unspan();
+        let mut stepped = false;
+        loop {
+            match at {
+                // A local bound to a capture read carries the closure in its deps (`??`
+                // binds its subject to `__ncc_N` before testing it).
+                Value::Var(x) if !stepped && *x != self.closure_param => {
+                    let named = self.vars.tp(*x).depend().contains(&self.closure_param);
+                    return named.then_some(self.closure_param);
+                }
+                Value::Var(x) => return (stepped && *x == self.closure_param).then_some(*x),
+                Value::Call(d, args)
+                    if matches!(self.data.def(*d).name(), "OpGetDbRef" | "OpGetField") =>
+                {
+                    stepped = true;
+                    at = args.first()?.unspan();
+                }
+                _ => return None,
             }
         }
     }
@@ -4671,6 +4729,31 @@ impl Parser {
         })
     }
 
+    /// `@FR-O-Opaque`'s vector exception — does the tail call through a function value for a
+    /// vector, its answer owned (the classifier asks this only of a tail whose deps are empty)?
+    /// Such a call answers the buffer it hands its target (every function made a value answers
+    /// there), never this function's own `__retbuf`, so the tail delivers a store of its own as
+    /// a `#native` callee does and is copied in (`Delivery::ForwardCopy`).  Left as it was, the
+    /// answer was a store outside the buffer that only the run-time hand-up released: a named
+    /// function forwarding a parameter (`forward_it(f, v) { f(v) }`) and a lambda forwarding a
+    /// capture (`fwd = fn(q) { inner(q) }`, `@PLN239` P4 S7 step 4a).
+    fn tail_calls_through_a_value(&self, tail: &Value) -> bool {
+        // A call through a CAPTURE is a block that reads the value out of the closure record,
+        // then calls it (`captured_fn_ref_call`).
+        let tail = match tail.unspan() {
+            Value::Block(bl) if bl.name == "captured_fn_ref_call" => {
+                bl.operators.last().unwrap_or(tail)
+            }
+            other => other,
+        };
+        let Value::CallRef(v, _) = tail.unspan() else {
+            return false;
+        };
+        !crate::parser::vector_value_body_off()
+            && matches!(Self::fn_slot_type(self.vars.tp(*v)).base(), Type::Function(_, ret, _, consts)
+                if matches!(ret.base(), Type::Vector(..)) && !consts.ret_ref())
+    }
+
     fn classify_vector_delivery(&self, ls: &[u16], l: &[Value], context: &str) -> Delivery {
         if context == "return from block"
             && self.return_views_a_capture(ls, l)
@@ -4710,7 +4793,8 @@ impl Parser {
             // which is pass-stable (unlike its `returned` deps).
             let callee_forwards = matches!(last.unspan(), Value::Call(d, _)
                 if self.callee_forwards_foreign_store(*d));
-            let native_forwarder = Self::tail_forwards_own_store(last, &self.data);
+            let native_forwarder = Self::tail_forwards_own_store(last, &self.data)
+                || self.tail_calls_through_a_value(last);
             if !extra.is_empty() && !callee_forwards {
                 Delivery::Rename(extra)
             } else if native_forwarder {
@@ -10307,26 +10391,13 @@ impl Parser {
     /// not parsed yet (forward ref, `code == Null`) is assumed to CONSUME —
     /// the common multi-site wrapper case #355 needs.
     pub(super) fn callee_forwards_foreign_store(&self, d_nr: u32) -> bool {
-        let def = self.data.def(d_nr);
-        if *def.code() == Value::Null {
-            return false; // unparsed / native stub — assume it consumes.
+        // @PLN249 B10 — a callee placed from its header answers what its body answered.
+        if let Some(fact) =
+            crate::scopes::placed_fact(&self.data, d_nr, crate::scopes::FACT_FORWARDS_FOREIGN)
+        {
+            return fact.is_some();
         }
-        fn tail_forwards(node: &Value, data: &crate::data::Data) -> bool {
-            match node.unspan() {
-                Value::Call(d, _) => {
-                    Parser::collect_hidden_ref_args(node, data).is_empty()
-                        && matches!(
-                            data.def(*d).returned(),
-                            Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-                        )
-                }
-                Value::Block(bl) => bl.operators.last().is_some_and(|o| tail_forwards(o, data)),
-                Value::Insert(ops) => ops.last().is_some_and(|o| tail_forwards(o, data)),
-                Value::Return(inner) => tail_forwards(inner, data),
-                _ => false,
-            }
-        }
-        tail_forwards(def.code(), &self.data)
+        forwards_foreign_store(&self.data, d_nr)
     }
 
     pub(crate) fn collect_hidden_ref_args(val: &Value, data: &crate::data::Data) -> Vec<u16> {
@@ -11280,6 +11351,35 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Ret` — a returned call copied into the return buffer `w` builds its answer in a
+    /// buffer of this frame's own, never in `w`.  `return pass(f(x))` in an arm hands `pass` the
+    /// function's buffer; the copy below then reads the answer into the store it is already in,
+    /// and the local the answer is bound to frees it — the store being handed up, which the
+    /// caller frees again.  A callee that may answer its argument instead makes the copy needed
+    /// on that path, so the call gets a fresh buffer and the copy stays.
+    fn hand_call_a_frame_buffer(&mut self, orig: &mut Value, w: u16) {
+        let Value::Call(f, args) = orig.unspan_mut() else {
+            return;
+        };
+        if (*f as usize) >= self.data.definitions.len() {
+            return;
+        }
+        let Some(i) = self.data.def(*f).hidden_return_buffer_attr() else {
+            return;
+        };
+        if !matches!(args.get(i).map(Value::unspan), Some(Value::Var(b)) if *b == w) {
+            return;
+        }
+        let buf_tp = match self.data.def(*f).attributes()[i].typedef.base() {
+            Type::Reference(c, _) => Type::Reference(*c, Deps::none()),
+            Type::Enum(c, true, _) => Type::Enum(*c, true, Deps::none()),
+            _ => return,
+        };
+        let vr = self.vars.work_refs(&buf_tp, &mut self.lexer);
+        self.vars.mark_caller_hidden_buf(vr);
+        args[i] = Value::Var(vr);
+    }
+
     /// The source of [`Self::unless_source_is_buffer`]'s guard, where there is one.
     fn copy_source_may_be_buffer(&self, orig: &Value, w: u16) -> Option<u16> {
         match orig.unspan() {
@@ -11401,6 +11501,7 @@ impl Parser {
         let kt = self.data.def(td).known_type();
         let copy_d = self.data.def_nr("OpCopyRecord");
         let mut orig = std::mem::replace(tail, Value::Null);
+        self.hand_call_a_frame_buffer(&mut orig, w);
         // A source that may be nothing but cannot be RE-READ, because a user call is in it
         // (loft#2006), is read once into a local first, and the copy tests that local.
         let bind = self.bind_return_source(td, &mut orig);
@@ -12349,11 +12450,12 @@ impl Parser {
             verdict,
             TextReturn::Owned(OwnedVia::UserCall | OwnedVia::ViewOfLocalCall)
         ) {
-            // Both depend on the callee's resolved return signature, so they are
-            // forward-ref-UNSTABLE — promote ONLY for a backward-ref callee
-            // (def_nr precedes this fn's), pass-stable on both passes.
-            return Self::tail_call_op(tail)
-                .is_some_and(|op| self.backward_ref_defnr(op) < self.context);
+            // Both depend on the callee's resolved return signature: promote ONLY where
+            // that signature is final for this walk (`@FR-F-Order`, `row_of`) — an
+            // instance by its template.
+            return Self::tail_call_op(tail).is_some_and(|op| {
+                self.row_of(self.backward_ref_defnr(op)) == super::rows::Row::Final
+            });
         }
         true
     }
@@ -12734,8 +12836,23 @@ impl Parser {
             Value::If(_, t, f) => {
                 self.reads_a_stored_reference(t, bound) || self.reads_a_stored_reference(f, bound)
             }
-            Value::Call(d, _) => *d == self.data.def_nr("OpGetDbRef"),
-            Value::Var(v) => bound.contains(v),
+            // A place INSIDE the linked record reads that store as well (`g.b.defs[d]!`, the
+            // element of a vector the link names): the same record whose home is the caller's
+            // (`@FR-H-RefHome`), one projection further.  `LOFT_NO_LINKED_PLACE_COPY=1` copies
+            // only the link's own read.
+            Value::Call(d, args) => {
+                *d == self.data.def_nr("OpGetDbRef")
+                    || (crate::use_analysis::names_a_place(&self.data, *d)
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_LINKED_PLACE_COPY").is_some()
+                        )
+                        && args
+                            .first()
+                            .is_some_and(|base| self.reads_a_stored_reference(base, bound)))
+            }
+            // The other spelling of a projection: a tuple member of a variable bound to such a
+            // read.
+            Value::TupleGet(v, _) | Value::Var(v) => bound.contains(v),
             _ => false,
         }
     }
@@ -12847,6 +12964,33 @@ impl Parser {
             return false;
         }
         ls.iter().any(|&v| self.var_views_an_argument(v))
+    }
+
+    /// Every local the body passes as the hidden buffer of a call to a function the body
+    /// sweep has not read yet.  Empty outside the body sweep.
+    fn unread_call_buffers(&self, body: &[Value]) -> std::collections::HashSet<u16> {
+        let mut out = std::collections::HashSet::new();
+        if !self.sweeping_bodies() {
+            return out;
+        }
+        for op in body {
+            op.any_node(&mut |n| {
+                if let Value::Call(d, args) = n
+                    && self.body_unread(*d)
+                {
+                    let def = self.data.def(*d);
+                    for (a, attr) in def.attributes().iter().enumerate() {
+                        if attr.hidden
+                            && let Some(Value::Var(v)) = args.get(a).map(Value::unspan)
+                        {
+                            out.insert(*v);
+                        }
+                    }
+                }
+                false
+            });
+        }
+        out
     }
 
     fn site_value_ref(&self, tail: &Value) -> Option<u16> {
@@ -14536,8 +14680,12 @@ impl Parser {
         // answer stores of their own, the renamed local was re-pointed at them, and the
         // caller's buffer answered a store the frame then released (loft#2912).  Not renamed
         // on pass 1, pass 2 decides it on the body it lowers.
-        let unresolved_bind =
-            self.first_pass && self.pass1_unresolved_binds.contains(&(self.context, v));
+        // The same holds for the buffer of a tail call to a function the body sweep has not
+        // read: on the single walk that call was one to a function declared below, which
+        // carried no buffer to rename.
+        let unresolved_bind = self.first_pass
+            && (self.pass1_unresolved_binds.contains(&(self.context, v))
+                || ctx.unread_call_buffers.contains(&v));
         let renamed_too_late = !self.first_pass
             && !self.vars.is_argument(v)
             && self
@@ -14982,6 +15130,7 @@ impl Parser {
             // carries two) must stay a plain local — binding both would
             // alias the outer call's destination with its own argument.
             let site_value = body.last().and_then(|t| self.site_value_ref(t));
+            let unread_call_buffers = self.unread_call_buffers(body);
             let is_plain_fn = !self.data.def(self.context).name().contains("__lambda")
                 && self.data.def_type(self.context) == crate::data::DefType::Function;
             // @PLN85 D-own-1 slice 3 — the per-var verdict sentinel (trace only):
@@ -14996,6 +15145,7 @@ impl Parser {
                 site,
                 ret: &ret,
                 site_value,
+                unread_call_buffers: &unread_call_buffers,
                 is_plain_fn,
                 newrecord_nr,
                 jo_arm_skip: &jo_arm_skip,
@@ -17393,7 +17543,15 @@ impl Parser {
         }
         let v_nr = self.vars.var(VarName::written(name));
         // Through the LINK as well as bare (`@FR-B-Ref-Uniform`) — see the zero-argument twin.
-        let slot_tp = Self::fn_slot_type(self.vars.tp(v_nr)).clone();
+        // A CAPTURE is typed as the outer scope types it NOW: its local here was made on the
+        // first pass and keeps that pass's type, when the captured lambda's answer could still
+        // name its parameter where its published type names none (`@PLN239` P4 S7 step 4a).
+        let slot_tp = match &outer_fnref_type {
+            Some(t) if !self.first_pass && !crate::parser::vector_value_body_off() => {
+                Self::fn_slot_type(t).clone()
+            }
+            _ => Self::fn_slot_type(self.vars.tp(v_nr)).clone(),
+        };
         let through_link = matches!(self.vars.tp(v_nr), Type::RefVar(_));
         let Type::Function(param_types, ret_type, _, param_consts) = slot_tp.clone() else {
             return None;
@@ -17437,9 +17595,19 @@ impl Parser {
         // reads the empty deps this leaves alone.  A local assigned two different lambdas is
         // opaque too and is NOT covered here — the parser cannot see that, and the same free
         // reaches it.
+        //
+        // A VECTOR answer is the exception, and owned: every function made a value answers its
+        // vector in the buffer this call hands it (`@PLN239` P4 S7 — a lambda copies its tail,
+        // a value body or a lambda whose answer may borrow forwards and copies,
+        // `variants::vector_forwarder`), so `u` owns that buffer and its scope exit frees it in
+        // the iteration, where the borrow reading held one store per call to the frame's return
+        // (loft#2922).  A place return (`-> &…`) answers a place, not a buffer, and stays here.
         if self.vars.is_argument(v_nr)
             && crate::data::is_dbref(ret_type.base())
             && ret_type.depend().is_empty()
+            && !(matches!(ret_type.base(), Type::Vector(..))
+                && !param_consts.ret_ref()
+                && !crate::parser::vector_value_body_off())
         {
             let borrows: Vec<u16> = list
                 .iter()
@@ -18799,6 +18967,20 @@ impl Parser {
             let vars = self.data.def(g.def_nr).variables();
             let mut written = crate::fxhash::FxHashSet::default();
             crate::parser::find_written_vars(&g.guard, &self.data, vars, &mut written, &mut cache);
+            // A closure the guard calls writes the captures it writes through (`@FR-L-CapWrite`):
+            // the write sits in the lambda's body, so the guard's own walk does not see it.
+            // Asked of every closure the called variable is given in this function.
+            let body = self.data.def(g.def_nr).code();
+            for f in fn_values_called(&g.guard) {
+                for rhs in values_assigned(body, f) {
+                    written.extend(crate::use_analysis::closure_written_captures(
+                        rhs, &self.data,
+                    ));
+                }
+            }
+            // Every name of one place: a write by a link (a stack link to a plain value has no
+            // dependency on its type to follow) is a write of what it links to (P6-E1's
+            // `same_place_names`, P7's f02).
             let reaches_root = |w: u16| {
                 let mut seen = vec![w];
                 let mut at = 0;
@@ -18807,6 +18989,11 @@ impl Parser {
                         return true;
                     }
                     for d in vars.tp(seen[at]).depend() {
+                        if !seen.contains(&d) {
+                            seen.push(d);
+                        }
+                    }
+                    for d in vars.same_place_names(seen[at]) {
                         if !seen.contains(&d) {
                             seen.push(d);
                         }
@@ -18828,6 +19015,35 @@ impl Parser {
             }
         }
     }
+}
+
+/// The fn-value variables `code` calls (`f(…)` through a `CallRef`).
+fn fn_values_called(code: &Value) -> Vec<u16> {
+    let mut out = Vec::new();
+    code.walk(&mut |n| {
+        if let Value::CallRef(f, _) = n
+            && !out.contains(f)
+        {
+            out.push(*f);
+        }
+    });
+    out
+}
+
+/// Every value `body` assigns to `v` (`Set(v, rhs)`), in order.
+fn values_assigned(body: &Value, v: u16) -> Vec<&Value> {
+    let mut out = Vec::new();
+    collect_assigned(body, v, &mut out);
+    out
+}
+
+fn collect_assigned<'a>(code: &'a Value, v: u16, out: &mut Vec<&'a Value>) {
+    if let Value::Set(x, rhs) = code
+        && *x == v
+    {
+        out.push(rhs);
+    }
+    code.for_each_child(&mut |c| collect_assigned(c, v, out));
 }
 
 /// Is `name` the wrapper block a `match` lowering puts around its arm chain — the subject's
@@ -19015,4 +19231,31 @@ fn fresh_on_every_path(v: &Value, data: &crate::data::Data, set_fresh: &mut Vec<
         }
         _ => false,
     }
+}
+
+/// The body half of [`Parser::callee_forwards_foreign_store`]: does `d_nr`'s tail hand back a
+/// store its callee delivered itself, never one built into the buffer it was handed?  `false`
+/// for a function whose body is not here.
+pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> bool {
+    data.trace_row_read(d_nr, "code", "forwards_foreign_store");
+    let def = data.def(d_nr);
+    if *def.code() == Value::Null {
+        return false; // unparsed / native stub — assume it consumes.
+    }
+    fn tail_forwards(node: &Value, data: &crate::data::Data) -> bool {
+        match node.unspan() {
+            Value::Call(d, _) => {
+                Parser::collect_hidden_ref_args(node, data).is_empty()
+                    && matches!(
+                        data.def(*d).returned(),
+                        Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
+                    )
+            }
+            Value::Block(bl) => bl.operators.last().is_some_and(|o| tail_forwards(o, data)),
+            Value::Insert(ops) => ops.last().is_some_and(|o| tail_forwards(o, data)),
+            Value::Return(inner) => tail_forwards(inner, data),
+            _ => false,
+        }
+    }
+    tail_forwards(def.code(), data)
 }

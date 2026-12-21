@@ -91,8 +91,11 @@ fn run_with(root: &Path, script: &Path, args: &[&str], env: &[(&str, &str)]) -> 
     // default, @PLN203 C9), so the cells ask for that writer by name.
     // These cells read the binary cache beside the program and expect a first run to
     // compile, so they keep their own cache, not the harness's shared one.
+    // The key serves a whole-program build: a per-file build (`LOFT_PER_FILE`) reads headers
+    // no source key holds, so it parses every run.
     cmd.env_remove("LOFT_NO_CACHE")
         .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .env("LOFT_PER_FILE", "0")
         .env("XDG_CACHE_HOME", root.join("cache"))
         .env("LOFT_TIMING", "1")
         .env("LOFT_TIMEOUT", "300");

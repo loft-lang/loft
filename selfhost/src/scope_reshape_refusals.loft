@@ -121,8 +121,13 @@ struct Trace {
   queue: vector<integer>,
   seen: vector<integer>,
   names: boolean,
-  resolved: boolean
+  resolved: boolean,
+  // how many callees below the call the refusal reads (`callee_answers`)
+  depth: integer
 }
+
+// `CALLEE_DEPTH`: how many callees deep `callee_answers` asks before it answers "unknown".
+const CALLEE_DEPTH = 4;
 
 // Queue `next` for tracing when its type can reach the place (`@FR-B-Ref-Reshape`); passing the
 // place itself or the cycle cap clears `resolved`, so refusing stays the fallback.
@@ -190,7 +195,16 @@ fn trace_plain_call(b: ir::Bundle, d: integer, cargs: vector<ir::Node>, pv: inte
           }
         }
       }
-      if !lifted {
+      if !lifted && next == pv {
+        // The container itself is handed over: what the call answers is a place in it, which
+        // the callee's own returns name (`@FR-B-Disturb`).
+        ans = callee_answers(b, d, dep, pf, tr.depth);
+        if ans == 1 {
+          tr.names = true;
+        } else if ans < 0 {
+          tr.resolved = false;
+        }
+      } else if !lifted {
         enqueue(f, next, pv, tr);
       }
     } else if names_element_in(b, carg, pv, pf, f) {
@@ -232,10 +246,93 @@ fn trace_set_rhs(b: ir::Bundle, rhs: ir::Node, pv: integer, pf: integer, f: ir::
   false
 }
 
+// `callee_answers_element_in`: does callee `d`, handed a container whole at parameter `param`,
+// answer an element of the container's field `field` on some return (1), on none (0), or can
+// its returns not be read (-1)?  Each value it returns is asked as an argument is, against the
+// parameter's own place in the callee; a call in it is asked one callee deeper.
+fn callee_answers(b: ir::Bundle, d: integer, param: integer, field: integer, depth: integer) -> integer {
+  if depth >= CALLEE_DEPTH || field == ANY {
+    return -1;
+  }
+  def = b.data.definitions[d];
+  if def == null || def!.def_type != 1 || len(def!.code) == 0 || !scope_fn::is_argument(def!.variables, param) || param >= len(def!.attributes) || def!.attributes[param]!.name != (def!.variables.variables[param]?.name ?? "") {
+    return -1;
+  }
+  f = def!.variables;
+  code = def!.code[0]!;
+  answers: vector<ir::Node> = [];
+  tail = scope_fn::unspan(code);
+  #ends "tail steps into the last operator of its block or insert each round; the IR is a finite tree"
+  while true {
+    match tail {
+      NdBlock { block } => {
+        k = len(block[0].operators);
+        if k == 0 {
+          break;
+        }
+        tail = scope_fn::unspan(block[0].operators[k - 1]!);
+      },
+      NdInsert { items } => {
+        k = len(items);
+        if k == 0 {
+          break;
+        }
+        tail = scope_fn::unspan(items[k - 1]!);
+      },
+      _ => { break; }
+    }
+  }
+  match tail {
+    NdReturn { inner } => { answers += [inner]; },
+    _ => { answers += [tail]; }
+  }
+  returns_in(code, answers);
+  for a in answers {
+    if scope_fn::unspan(a) is NdNull {
+      continue;
+    }
+    // A call answered as it is: what it answers is traced as a bound call's is, one callee
+    // deeper; one it cannot follow names.
+    match scope_fn::unspan(scope_view_walk::arg_target(b, a)) {
+      NdCall { def_nr: cd, args: cargs } => {
+        followed = cd >= 0 && cd < len(b.data.definitions) && !b.data.definitions[cd]!.returned_ref && !b.data.definitions[cd]!.name.starts_with("Op");
+        tr = Trace { queue: [], seen: [], names: false, resolved: true, depth: depth + 1 };
+        if followed {
+          trace_plain_call(b, cd, cargs, param, field, f, tr);
+        }
+        if !followed || tr.names || !tr.resolved || len(tr.queue) > 0 {
+          return 1;
+        }
+      },
+      _ => if arg_references_element_in_at(b, a, param, field, code, f, depth + 1) {
+        return 1;
+      }
+    }
+  }
+  0
+}
+
+// Every `return`'s value in `n`, in walk order.
+fn returns_in(n: ir::Node, out: vector<ir::Node>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdReturn { inner } => { out += [inner]; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    returns_in(c, out);
+  }
+}
+
 // Does argument `arg` name an ELEMENT
 // inside the place the callee disturbs: bound earlier, written into the call (lifted into a
 // temporary), or not a variable at all?
 fn arg_references_element_in(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer, body: ir::Node, f: ir::Function) -> boolean {
+  arg_references_element_in_at(b, arg, pv, pf, body, f, 0)
+}
+
+// `arg_references_element_in`, `depth` callees below the call the refusal reads.
+fn arg_references_element_in_at(b: ir::Bundle, arg: ir::Node, pv: integer, pf: integer, body: ir::Node, f: ir::Function, depth: integer) -> boolean {
   t = target_var(b, arg);
   if t < 0 {
     whole = match scope_fn::unspan(arg) {
@@ -262,7 +359,7 @@ fn arg_references_element_in(b: ir::Bundle, arg: ir::Node, pv: integer, pf: inte
     return true;
   }
   all = sets_of(body);
-  tr = Trace { queue: [t], seen: [t], names: false, resolved: !place_link_temp };
+  tr = Trace { queue: [t], seen: [t], names: false, resolved: !place_link_temp, depth: depth };
   for _ in 0..100000 {
     if len(tr.queue) == 0 {
       break;

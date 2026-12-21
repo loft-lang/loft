@@ -392,56 +392,6 @@ pub(crate) fn mover_roots(
     out
 }
 
-/// Can a value of type `t` hold a record of definition `target`, at any depth — through a
-/// reference, an enum's payload, a collection's elements, a tuple?  A type this walk does not
-/// know answers YES: a miss here would let a loop hold a header something can still move.
-pub(crate) fn type_reaches(data: &Data, t: &Type, target: u32, seen: &mut HashSet<u32>) -> bool {
-    match t {
-        Type::Integer(_)
-        | Type::Boolean
-        | Type::Float
-        | Type::Single
-        | Type::Character
-        | Type::Text(_)
-        | Type::Null
-        | Type::Void
-        | Type::Never
-        | Type::Enum(_, false, _) => false,
-        Type::Reference(d, _)
-        | Type::Enum(d, true, _)
-        | Type::Sorted(d, _, _)
-        | Type::Index(d, _, _)
-        | Type::Radix(d, _, _)
-        | Type::Trie(d, _, _)
-        | Type::Hash(d, _, _) => def_reaches(data, *d, target, seen),
-        Type::Vector(elm, _) | Type::Optional(elm) | Type::RefVar(elm) | Type::Rewritten(elm) => {
-            type_reaches(data, elm, target, seen)
-        }
-        Type::Tuple(elms) => elms.iter().any(|e| type_reaches(data, e, target, seen)),
-        _ => true,
-    }
-}
-
-fn def_reaches(data: &Data, d: u32, target: u32, seen: &mut HashSet<u32>) -> bool {
-    if d == target {
-        return true;
-    }
-    if d as usize >= data.definitions.len() {
-        return true;
-    }
-    if !seen.insert(d) {
-        return false;
-    }
-    data.def(d)
-        .attributes()
-        .iter()
-        .any(|a| type_reaches(data, &a.typedef, target, seen))
-        || data
-            .children_of(d)
-            .into_iter()
-            .any(|c| data.def_type(c) == DefType::EnumValue && def_reaches(data, c, target, seen))
-}
-
 /// `@FR-R-PushRec`'s apart-call clause — the record-push header a loop the gate DECLINES
 /// still holds for the ONE vector it mints into, when nothing else in the body can reach that
 /// vector.  The gate declines a loop that calls a writer: a recursive decoder's
@@ -449,7 +399,7 @@ fn def_reaches(data: &Data, d: u32, target: u32, seen: &mut HashSet<u32>) -> boo
 /// very store `items` lives in.  A header is a record number, a length and a capacity — a
 /// claim elsewhere in the store moves none of them; only an op that names the vector's owner
 /// slot or record can.  So the body is read for MENTIONS: every variable whose type can hold
-/// an element of the vector ([`type_reaches`]) must be FRESH this pass — the element a mint
+/// an element of the vector ([`crate::typedef::type_reaches`]) must be FRESH this pass — the element a mint
 /// answered, the pooled call buffer its pool statement placed or cleared, or the result of a
 /// call handed that buffer as its return buffer, none of which holds a record that existed
 /// before the pass — and the vector itself appears only as the first operand of its own mint
@@ -507,8 +457,10 @@ fn apart_mint(
         _ => return None,
     };
     let fresh = apart_fresh(body, data, stores, vars, &target.path);
-    let reaches =
-        |v: u16| v >= vars.count() || type_reaches(data, vars.tp(v), elem, &mut HashSet::new());
+    let reaches = |v: u16| {
+        v >= vars.count()
+            || crate::typedef::type_reaches(data, vars.tp(v), elem, &mut HashSet::new())
+    };
     let admitted = apart_mentions_ok(body, data, p, &|v| fresh.contains(&v) || !reaches(v));
     if !admitted {
         if std::env::var("LOFT_TRACE_HOIST_DECLINE").is_ok() {
@@ -2354,8 +2306,7 @@ fn view_extent_verdict_inner(
                     // the place — `OpDatabaseNP(buf, tp)` mints into it, `OpNewRecord`, a
                     // copy into it, a free — so it is a rebind; a loft-bodied callee can only
                     // write in place (`(R-Callee)`).
-                    let native = matches!(data.def(*g).code(), Value::Null)
-                        || !data.def(*g).rust().is_empty();
+                    let native = data.is_native_callee(*g) || !data.def(*g).rust().is_empty();
                     // `OpCopyRecord(r, dst, tp)` has the view as its SOURCE: a read of r.
                     if on_r
                         && native

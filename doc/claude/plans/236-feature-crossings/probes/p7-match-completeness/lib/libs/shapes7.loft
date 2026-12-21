@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+pub enum Shape { Dot, Circle { pub r: integer }, Rect { pub w: integer, pub h: integer } }
+pub enum Tone { Low, Mid, High }
+pub struct Pt { pub x: integer, pub y: integer }
+pub fn total(v: vector<integer>) -> integer { match v { [] => 0, [x, ..rest] => x + total(rest) } }
+pub fn area(s: Shape) -> integer { match s { Dot => 0, Circle { r } => r * r * 3, Rect { w, h } => w * h } }

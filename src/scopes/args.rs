@@ -50,6 +50,18 @@ fn lift_view_deps(arg: &Value, data: &Data) -> Option<Vec<u16>> {
         Value::Call(d_nr, cargs) if crate::use_analysis::is_projection_op(data, *d_nr) => {
             lift_view_deps(cargs.first()?, data)
         }
+        // A stored `reference<T>` read (`g.b`) borrows what its holder borrows, as the named
+        // `bb = g.b` does (`ref(B)["g"]`).  Its value is the link itself, so the temp is the one
+        // name holding the LINKED store — the witness a call that may answer this argument needs,
+        // since that record's home is the linked store and never `g`'s (`@FR-H-RefHome`,
+        // loft#2916).  Left unnamed, the oracle's projection arm named `g`, and the bind adopted
+        // and freed the linked record.  `LOFT_NO_LINK_ARG_LIFT=1` leaves it unnamed.
+        Value::Call(d_nr, cargs)
+            if data.def(*d_nr).name() == "OpGetDbRef"
+                && !crate::env_once!(std::env::var_os("LOFT_NO_LINK_ARG_LIFT").is_some()) =>
+        {
+            lift_view_deps(cargs.first()?, data)
+        }
         // A call whose answer lies in the hidden return buffer its caller passes (`n_none(
         // __ref_1)`: every dep of its return names that buffer parameter): its value is in that
         // buffer's store, which the caller owns and frees, so the temp borrows the buffer.  Left
@@ -123,7 +135,15 @@ fn names_place_of(operand: &Value, var: u16, data: &Data) -> bool {
 /// fallback makes.  A call chain deeper than [`WRITES_DEPTH`] answers yes: a copy is never
 /// wrong, only slower.
 pub(crate) fn writes_vector(v: &Value, x: u16, data: &Data) -> bool {
-    writes_vector_at(v, x, data, 0)
+    writes_vector_at(v, x, None, data, 0)
+}
+
+/// [`writes_vector`] for a destination PLACE: also a user call handed the place itself or a
+/// projection prefix of it — `grow(b.v)` or `fill(b.h)` for the place `b.h.v` — at a parameter
+/// the callee may write.  A field or an element is handed as its projection, never as the root
+/// variable, so the root's own test cannot see it (`@FR-E-Asgn-Compound`).
+pub(crate) fn writes_vector_place(v: &Value, place: &Value, data: &Data) -> bool {
+    place_root(place, data).is_some_and(|x| writes_vector_at(v, x, Some(place), data, 0))
 }
 
 const WRITES_DEPTH: u8 = 6;
@@ -144,10 +164,35 @@ const VECTOR_MUTATORS: &[&str] = &[
     "OpReserveVector",
 ];
 
-fn writes_vector_at(v: &Value, x: u16, data: &Data, depth: u8) -> bool {
+fn writes_vector_at(v: &Value, x: u16, place: Option<&Value>, data: &Data, depth: u8) -> bool {
     // A write TARGET reached from `x`: `x` itself or a projection chain rooted in it.
     fn names(a: &Value, x: u16) -> bool {
         a.any_node(&mut |n| matches!(n, Value::Var(y) if *y == x))
+    }
+    // The place itself or a projection prefix of it handed to a call: `b.v` or `b.h` for the
+    // place `b.h.v`.  The root alone is `hands`'s.
+    fn hands_place(a: &Value, place: &Value, data: &Data) -> bool {
+        let mut q = place;
+        loop {
+            if matches!(q.unspan(), Value::Var(_)) {
+                return false;
+            }
+            if crate::parser::fit::same_place(data, a, q) {
+                return true;
+            }
+            match q.unspan() {
+                Value::Call(d, args)
+                    if (*d as usize) < data.definitions.len()
+                        && PLACE_PROJECTIONS.contains(&data.def(*d).name()) =>
+                {
+                    let Some(first) = args.first() else {
+                        return false;
+                    };
+                    q = first;
+                }
+                _ => return false,
+            }
+        }
     }
     // The vector itself handed to a call: `x`, or its `&` (`OpCreateStack(x)`).  An element
     // value (`f(v[0])`) is not the vector.
@@ -173,14 +218,12 @@ fn writes_vector_at(v: &Value, x: u16, data: &Data, depth: u8) -> bool {
                     || (name == "OpMoveVector" && args.get(1).is_some_and(|a| names(a, x)))
             } else {
                 args.iter().enumerate().any(|(k, a)| {
-                    hands(a, x, data)
+                    (hands(a, x, data) || place.is_some_and(|p| hands_place(a, p, data)))
                         && def.attributes.get(k).is_none_or(|p| {
                             !p.constant
                                 && (matches!(p.typedef.base(), Type::RefVar(_))
-                                    || matches!(def.code(), Value::Null)
-                                    || depth >= WRITES_DEPTH
                                     || u16::try_from(k).map_or(true, |kv| {
-                                        writes_vector_at(def.code(), kv, data, depth + 1)
+                                        callee_writes_vector(data, *d, kv, depth + 1)
                                     }))
                         })
                 })
@@ -188,6 +231,49 @@ fn writes_vector_at(v: &Value, x: u16, data: &Data, depth: u8) -> bool {
         }
         _ => false,
     })
+}
+
+/// Does callee `d` write the vector its parameter `k` holds, asked `depth` calls down from the
+/// append?  Past [`WRITES_DEPTH`], and for a callee with no body, it may.  A callee placed from
+/// its header answers as its body did where it was compiled (`FACT_VECTOR_WRITES`, @PLN249
+/// B10), at the same depth: the walk below it stops at the same bound.
+fn callee_writes_vector(data: &Data, d: u32, k: u16, depth: u8) -> bool {
+    if depth > WRITES_DEPTH {
+        return true;
+    }
+    if let Some(answer) = crate::scopes::placed_fact(data, d, crate::scopes::FACT_VECTOR_WRITES) {
+        let want = format!("{k}:");
+        return answer.is_some_and(|a| {
+            a.split(' ').any(|t| {
+                t.strip_prefix(want.as_str())
+                    .is_some_and(|ds| ds.bytes().any(|b| b == b'0' + depth))
+            })
+        });
+    }
+    let code = data.def(d).code();
+    matches!(code, Value::Null) || writes_vector_at(code, k, None, data, depth)
+}
+
+/// The answer a header carries for `d` (`FACT_VECTOR_WRITES`): each parameter `k` the body
+/// writes the vector of at some depth, as `k:<depths>`, each depth from 1 to [`WRITES_DEPTH`]
+/// at which [`callee_writes_vector`] answers yes.
+pub(crate) fn vector_writes_fact(data: &Data, d: u32) -> Option<String> {
+    let code = data.def(d).code();
+    if matches!(code, Value::Null) {
+        return None;
+    }
+    let n = u16::try_from(data.def(d).attributes.len()).unwrap_or(0);
+    let mut out = Vec::new();
+    for k in 0..n {
+        let depths: String = (1..=WRITES_DEPTH)
+            .filter(|&t| writes_vector_at(code, k, None, data, t))
+            .map(|t| char::from(b'0' + t))
+            .collect();
+        if !depths.is_empty() {
+            out.push(format!("{k}:{depths}"));
+        }
+    }
+    (!out.is_empty()).then(|| out.join(" "))
 }
 
 /// The element calls a write can take as its PLACE, and that pass the place on to their first
@@ -1214,7 +1300,13 @@ impl Scopes<'_> {
         self.lift_counter += 1;
         let name = format!("__lift_{}", self.lift_counter);
         let tmp = function.add_temp_var(&name, tp);
-        self.var_scope.insert(tmp, self.scope);
+        // `@FR-H-Free` — a text lift is homed at the function body (scope 1), as `__blk_N` is:
+        // its init is the function root's (`lift_texts`), so the frame's exit frees it once.
+        // It is minted after the operands were scanned, so a break inside a later operand —
+        // a written `#break` taken inside the call — left the block without its free.
+        let text = matches!(tp.base(), Type::Text(_));
+        self.var_scope
+            .insert(tmp, if text { 1 } else { self.scope });
         self.var_order.push(tmp);
         match tp.base() {
             Type::Text(_) => self.lift_texts.push(tmp),
@@ -1327,13 +1419,16 @@ impl Scopes<'_> {
                 .iter()
                 .enumerate()
                 .any(|(k, o)| link_param(k) && names_place_of(o, x, data));
-            let names = Self::names_of_text(x, function);
+            // The names are asked for last: most operands are no text taken by value, and the
+            // answer for one is a fresh vector.
             if !by_value
                 || !text_var
-                || !(linked_before
-                    || ls[j + 1..]
+                || !(linked_before || {
+                    let names = Self::names_of_text(x, function);
+                    ls[j + 1..]
                         .iter()
-                        .any(|later| names.iter().any(|&n| writes_var(later, n, data))))
+                        .any(|later| names.iter().any(|&n| writes_var(later, n, data)))
+                })
             {
                 continue;
             }
@@ -1486,10 +1581,8 @@ impl Scopes<'_> {
                 preamble.push(v_set(x, Value::Var(old)));
             }
             "OpAppendVector" if ls.len() == 3 => {
-                let Some(root) = place_root(&ls[0], data) else {
-                    return;
-                };
-                if !writes_vector(&ls[1], root, data) {
+                // A place rooted in no variable answers no: `writes_vector_place` asks it.
+                if !writes_vector_place(&ls[1], &ls[0], data) {
                     return;
                 }
                 let elem =
@@ -1728,7 +1821,19 @@ impl Scopes<'_> {
         if matches!(callee.returned().base(), Type::Function(..)) {
             return None;
         }
-        if !callee.returns_borrowed_view() {
+        // Asked as the source-free asks it (`may_return_a_borrow`, `@FR-O-Proxy`): a callee whose
+        // dep proxy names only its buffer while the oracle reads a borrow it cannot name
+        // (`Join(base=?)`, a recursive join) still frees only when every argument is named, so an
+        // argument left unbound here cost the caller that free — one record per call (loft#2918).
+        // The oracle's reading counts only for an answer that holds a store: a scalar answer (a
+        // generic instanced at `integer`) has nothing to free and nothing to witness.  It is asked
+        // last, once an argument has passed every cheaper filter.
+        // `LOFT_NO_ORACLE_BORROW_LIFT=1` asks the dep proxy alone.
+        let proxy_borrows = callee.returns_borrowed_view();
+        if !proxy_borrows
+            && (crate::env_once!(std::env::var_os("LOFT_NO_ORACLE_BORROW_LIFT").is_some())
+                || !crate::data::is_dbref(callee.returned().base()))
+        {
             return None;
         }
         if matches!(arg.unspan(), Value::Var(_)) {
@@ -1760,7 +1865,11 @@ impl Scopes<'_> {
         if !crate::data::is_dbref(tp.base()) {
             return None;
         }
-        Some(tp.with_deps(&Deps::frame(lift_view_deps(arg, data)?)))
+        let deps = lift_view_deps(arg, data)?;
+        if !proxy_borrows && !crate::use_analysis::may_return_a_borrow(data, outer_call) {
+            return None;
+        }
+        Some(tp.with_deps(&Deps::frame(deps)))
     }
 
     /// loft#1029 — the work-ref an INLINE-built argument yields, when the callee's return

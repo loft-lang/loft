@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// GENERIC: a rest in a function over `vector<T>`, T a record.
+struct P { k: integer }
+fn n<T>(v: vector<T>) -> integer { match v { [] => 0, [_, ..rest] => 1 + len(rest) } }
+fn main() { println("{n([P { k: 1 }, P { k: 2 }])}"); }
+// EXPECT: 2

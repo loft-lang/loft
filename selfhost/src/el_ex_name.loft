@@ -14,7 +14,6 @@ use el;
 use el_ir;
 use fold;
 use el_vars;
-use el_ex_proof;
 use el_types;
 use el_schema;
 use el_convert;
@@ -45,6 +44,8 @@ use el_ex_bind;
 use el_ex_into;
 use el_ex_deliver;
 use el_diag;
+use el_def_package;
+use el_ex_proof;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -85,7 +86,7 @@ fn assoc_field_type(e: el::El, vars: el_vars::Vars, st: integer) -> ir::TypeT? {
   // (A nullable struct read off its `__nullable<S>` carrier names `S`'s field, `@FR-N-Shape`.)
   if el_ex_base::is_nullable_wrapper(e, nt) {
     cn = match el_types::base(nt) { TyEnum { n: cen } => el::def(e, cen).name, TyReference { n: crn } => el::def(e, crn).name, _ => "" };
-    rd = if len(cn) > 12 { el::def_nr(e, cn[11..len(cn) - 1]) } else { -1 };
+    rd = if len(cn) > 12 { el::def_nr(e, cn[11..size(cn) - 1]) } else { -1 };
   }
   if rd < 0 {
     return null;
@@ -468,7 +469,7 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   for avn2 in arm_names {
     aq = arm_quals[avn2#index]!;
     if aq.ends_with(".") {
-      aq = aq[..len(aq) - 1];
+      aq = aq[..size(aq) - 1];
       if !e.first_pass {
         el::diag_error(e, e.at, "qualify a variant in `is` with `::` (`{aq}::{avn2}`), or write bare `{avn2}`");
       }
@@ -1010,6 +1011,17 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   fd = el::look_written(e, source, "n_{name}");
   if fd >= 0 && el::def(e, fd).def_type == el::DT_FUNCTION {
     el_head_cells::refuse_breaking_fn_value(e, fd, e.at);
+    // (`Parser::fn_value_def`: a vector answer that may borrow a parameter is called through its
+    // value body, whose answer is the caller's — its type names no parameter, `fn_value_return`.)
+    vb = el_ex_closure::value_body(e, fd);
+    if vb != fd {
+      match el_types::function_value_type(e, vb) {
+        TyFunction { args, result, dep, consts } => {
+          return ex(ir::NdInt { n: vb }, ir::TyFunction { args: args, result: el_types::with_deps(el_types::without_deps(result), []), dep: dep, consts: consts });
+        },
+        _ => {}
+      }
+    }
     return ex(ir::NdInt { n: fd }, el_types::function_value_type(e, fd));
   }
   if source >= 0 && qual_lib != "" {
@@ -1092,9 +1104,6 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   if d < 0 {
     el_diag::unknown_variable(e, vars, name, kind);
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
-  } else if !e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && e.speculative.contains(d) && !site_followed_by_dot(e, vars) && el_diag::speculative_stub_value(e, vars, name) {
-    // (The root error reported, the type is poisoned so nothing downstream re-reports it.)
-    return ex(ir::NdNull, ir::TyNever);
   } else {
     el::refuse(e, "a name that is not a variable: {kind}");
   }
@@ -1106,7 +1115,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
 // when it does not.
 pub fn via_enum(e: el::El, lib: text, via: text, member: text) -> integer {
   if !el::use_exists(e, lib) {
-    if !e.first_pass {
+    if !e.first_pass && !el_def_package::unknown_library(e, lib, e.at) {
       el::diag_error(e, e.at, "Unknown library '{lib}'");
     }
     return -1;
@@ -1168,6 +1177,11 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     if !el::use_exists(e, name) {
+      // (`@FR-F-Reach`: a library file of that name is there, so the qualifier is a `use` this
+      // file forgot — reported as a call to an unknown function is, `Never`.)
+      if !e.first_pass && el::def_nr(e, name) < 0 && el_def_package::unknown_library(e, name, e.at) {
+        return ex(ir::NdNull, ir::TyNever);
+      }
       el::refuse(e, "a qualified name");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -1259,14 +1273,17 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // A text read first into a local bind's destination keeps its own type (`parse_var`'s `into`
   // arm); any other read — a `text?` local's too — borrows the variable (`depending`).
   is_text = t is TyText;
-  // A local a guard proved present reads as its base (`narrowed_non_null`).
+  // A local a guard proved present reads as its base (`narrowed_non_null`), and a `&` parameter
+  // or link `&τ?` as `&τ` (`@FR-N-Guard`, `proven_present`: the `&` records the route, the proof
+  // is about the value).
   if vars.present.contains(v) {
-    t = el_ex_proof::proven_present(t);
+    t = match el_types::base(t) { TyRefVar { inner: ppi } => ir::TyRefVar { inner: el_types::base(ppi) }, _ => el_types::base(t) };
   }
   // A whole heap local bound into a heap destination is a copy, made independent of its
   // source.  Only the bare name gets `copy_into`: a `.f`, `[i]`, `#attr` or `as` after it is
-  // another node, a projection that stays a view of its place (`@FR-H-View`), and a method
-  // call's receiver keeps the deps its `[self]` return borrows (loft#1407).
+  // another node, a projection that stays a view of its place (`@FR-H-View`; an index read,
+  // `@FR-B-View-Depth`), and a method call's receiver keeps the deps its `[self]` return borrows
+  // (loft#1407).
   if copy_into >= 0 {
     dd = heap_def(el_vars::tp(vars, copy_into));
     vd = heap_def(el_vars::tp(vars, v));
@@ -1576,12 +1593,12 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
 
 pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, at_tok: integer, base: integer? = null) -> Ex {
   tp = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else if el::def(e, d).def_type == el::DT_ENUM { ir::TyEnum { n: d, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
-  // (`open_literal`, `@FR-N-Guard` × `@FR-E-Record`: the base is read where the literal opens.)
-  uopen = el_ex_proof::update_open(e, vars, base ?? -1);
+  // `@FR-N-Guard` — the facts where the literal opens: its base is reduced there.
+  opened = el_ex_proof::literal_opens(e, vars, base ?? -1);
   if e.first_pass {
     el_ex_literal::first_pass_fields(e, vars, d, fields);
     if base != null {
-      _ = el_ex_proof::base_at_open(e, vars, uopen, base!);
+      _ = el_ex_proof::update_base(e, vars, opened, base!);
     }
     return ex(ir::NdNull, tp);
   }
@@ -1620,7 +1637,8 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
     }
   }
   if base != null {
-    bx = el_ex_proof::base_at_open(e, vars, uopen, base!);
+    // `@FR-E-Record` — the base is reduced before the field values written ahead of it.
+    bx = el_ex_proof::update_base(e, vars, opened, base!);
     bat_tok = el_ex_null::node_start(e, base!);
     if bat_tok <= 0 {
       bat_tok = e.p.nodes[base!].at;

@@ -302,8 +302,8 @@ impl Parser {
                 // A closure's capture is the variable it names (`@FR-L-CapHeap`), read whole out
                 // of the record: a place, as the variable is outside the closure (P17-G6).  A
                 // NULLABLE pointee is refused below, with its reason.
-                && !(self.reads_a_capture_whole(&actual_code)
-                    && !matches!(inner.as_ref(), Type::Optional(_)))
+                && (!self.reads_a_capture_whole(&actual_code)
+                    || matches!(inner.as_ref(), Type::Optional(_)))
                 && !Self::stored_tuple_dest(&actual_code)
                     .is_some_and(|d| d.is_place_read(&self.data))
                 // @PLN219 — an out-of-line field is a place a slot parameter links.
@@ -579,7 +579,7 @@ impl Parser {
             if report
                 && matches!(tp.base(), Type::RefVar(_))
                 && let Value::Var(v) = actual_code.unspan()
-                && matches!(self.vars.tp(*v), Type::RefVar(_))
+                && matches!(self.vars.tp(*v).base(), Type::RefVar(_))
             {
                 let v = *v;
                 self.end_proofs_of(v);
@@ -629,6 +629,8 @@ impl Parser {
                   carry `reopt` and the peel state into each part"
     )]
     pub(super) fn call_dependencies(&mut self, d_nr: u32, types: &[Type]) -> Type {
+        self.data
+            .trace_row_read(d_nr, "returned", "call_dependencies");
         // loft#938 — peel `Optional` before asking the shape question, and put it back on
         // the answer.  Every arm below matches a BARE shape, so a `-> vector<T>?` return
         // matched none of them and fell through the final `else { tp }`, which hands the
@@ -687,16 +689,11 @@ impl Parser {
             // value owns nothing.  Fall back to the buffer this call site allocated
             // (loft#663).
             let mut dp = Self::resolve_deps(types, d.as_attr_indices());
-            // Only a callee that has NOT finished parsing its pass-2 body can have
-            // lost its dep — that is a SELF (`d_nr == context`) or unparsed FORWARD
-            // (`d_nr > context && !pass2_bodies.contains(&d_nr)`).  A backward-ref
-            // callee or a finished monomorph (`pass2_bodies.contains(&d_nr)`) is
-            // already resolved, so an empty dep there is the truth and must be left
-            // alone (the same def_nr ordering test `tret_bind_ok` uses).
-            if dp.is_empty()
-                && (d_nr == self.context
-                    || (d_nr > self.context && !self.pass2_bodies.contains(&d_nr)))
-            {
+            // Only a callee whose row is not final for this walk (`row_of`: itself, or a
+            // body walked later in this pass) can have lost its dep.  A callee walked
+            // before, or a monomorph of a final template, is resolved, so an empty dep
+            // there is the truth and must be left alone.
+            if dp.is_empty() && self.row_of(d_nr) != super::rows::Row::Final {
                 dp = self.caller_vector_retbuf_dep(d_nr, types);
             }
             reopt(Type::Vector(to, Deps::frame(dp)))
@@ -848,6 +845,7 @@ impl Parser {
         // place the callee knows it is handing back its own store, so the borrow reading is
         // now the right one for both arms.  See `formal/closures-history.md` D-clo-13, @PLN150.
         let place_tail = self.tail_is_a_place(def) || self.tail_joins_with_a_place(def);
+        let copies = self.answers_its_buffer(d_nr);
         let kept: Vec<u16> = dep
             .as_attr_indices()
             .iter()
@@ -857,8 +855,9 @@ impl Parser {
                 Some(at) if at.hidden => false,
                 // The caller's own record — a borrow, but only where the tail READS it.
                 Some(at) if at.label() == "__closure" => place_tail,
-                // A visible parameter: the caller maps it through its own argument.
-                Some(_) => true,
+                // A visible parameter: the caller maps it through its own argument — unless
+                // the body is a value body, which answers a copy of it.
+                Some(_) => !copies,
                 // Past the attribute list: the same closure question in a grown spelling.
                 None => place_tail,
             })
@@ -867,6 +866,28 @@ impl Parser {
             return ret;
         }
         ret.with_deps(&crate::data::Deps::attrs(kept))
+    }
+
+    /// `@PLN239` P4 S7 — does `d_nr` answer, through a function value, a record the caller owns
+    /// rather than a parameter it borrows?  A value body (`Parser::fn_value_def`) and a lambda
+    /// answering a record into its return buffer do: `variants::fill_value_bodies` copies each
+    /// exit that answered a parameter.  The value's type then names no parameter, so the
+    /// caller owns and releases what it gets.  Where a lambda's exits cannot all be copied the
+    /// run time still tells a borrowed answer (`State::release_fnref_bufs`), as it does for a
+    /// call through a parameter declared `fn(P) -> P`, whose type names no parameter either.
+    pub(super) fn answers_its_buffer(&self, d_nr: u32) -> bool {
+        let def = self.data.def(d_nr);
+        if crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some()) {
+            return false;
+        }
+        def.synthetic() == Some("value_body")
+            || def.name.starts_with("n___lambda")
+                && def.hidden_return_buffer_attr().is_some()
+                && match def.returned().base() {
+                    Type::Reference(..) => true,
+                    Type::Vector(..) => !crate::parser::vector_value_body_off(),
+                    _ => false,
+                }
     }
 
     /// Is this body's tail a PLACE — a slot, or a field / element / capture read out of one?

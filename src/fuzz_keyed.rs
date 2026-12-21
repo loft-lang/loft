@@ -29,7 +29,6 @@ use crate::scopes;
 use crate::state::State;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Which keyed collection a spec targets. The grammar is parameterized per type
 /// (F2-DESIGN.md § over-unification guard): `index` has a multi-part key and no
@@ -234,8 +233,6 @@ pub fn generate_keyed_summary(spec: &KeyedSpec) -> String {
     s
 }
 
-static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
 /// Run one generated program in-process. `Ok(())` means it compiled, ran, and
 /// every self-check passed. A compiler panic propagates untouched — the
 /// observer (the F2.1 test / libfuzzer) records it.
@@ -262,9 +259,8 @@ pub fn check_generated_with(src: &str, poison: bool) -> Result<(), String> {
     p.database = db;
 
     let tmp = crate::platform::scratch_dir().join(format!(
-        "loft_f2_{}_{}.loft",
-        std::process::id(),
-        TMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        "loft_f2_{}.loft",
+        crate::file_access::scratch_tag()
     ));
     if crate::file_access::write(&tmp, src).is_err() {
         return Ok(()); // an I/O error is a harness condition, not a finding

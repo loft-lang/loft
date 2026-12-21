@@ -7,11 +7,75 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Open — measured, not built.  `P0` is done: [probe.md](probe.md) holds what a build costs
-today and what a file's C unit depends on, with the scripts in [probes/](probes/).  Nothing in
-the compiler is changed yet.  [design.md](design.md) cuts the work into steps: a quick path
-that makes the whole-program build of a large program faster without the header (Part A), then
-the per-file build (Part B), each step with the code it changes and a guard that can fail alone.
+Active — a program builds and links per file (`LOFT_PER_FILE=1`,
+[SPLIT_BUILD.md](../../SPLIT_BUILD.md) § The per-file build).  Built: the split build's
+quick path up to A7, and Part B through B10d — a file's identity and its header (B1, B2), a
+used file placed from its header (B4) with the body facts its callers read (B5), generics,
+defaults and constants (B6), use-cycles placed as one group (B7), one file's front end and C
+(B8), the link unit (B9), units that root what another file can call (B10a), names by key
+(B10b), checked copies (B10c) and the driver (B10d).  On a three-file program a library body
+edit runs one front end and one compile, a body edit of the program's file one compile, each
+answer as the one-unit build (`tests/per_file_build.rs`).
+
+Open, in order:
+
+1. **The lil gate.**  Every lil file built alone must equal its cut of the whole build
+   (`probes/unit_alone.py` over `selfhost/bench/lil_elab.loft`, `LOFT_WALK_ORDER=mention`):
+   195 of 196 do.  `loft_opt::opt_names` equals its cut (§ Q14, cured by C naming a variable by
+   its rank).  The one left, `selfhost::post_scope_dead_stores`, is refused built alone and
+   not in the whole build: it passes `b` and a reference into it to `vp_census_table`, which,
+   placed, "hands `b` to a function value it cannot see into".  The classes cured are in
+   [design.md](design.md) § B10.
+2. **The gate** over the suite and `lil_check`.  lil's three stage tools and its C generator,
+   each built per file (`LOFT_PER_FILE=1 loft --native-c --out <dir>`), answer the whole
+   `lil_check` corpus as the whole-built tools do (`LOFT_LIL_STAGES=<dir>`,
+   `LOFT_LIL_CGEN=<exe>`): every program passes or fails alike, 3116 of 3180 passing.  A test file
+   builds per file too (`loft --tests --native-c`), and the language suite passes on the C
+   backend under `LOFT_PER_FILE=1`: every cell, the ones that load other files built apart.
+   The Rust tests are not yet: with per-file as `--native`'s default, 27 of them fail that pass
+   under `LOFT_PER_FILE=0` — `cc` rejects the linked C (a `memcmp` extern of two types, an
+   undefined `n_word…__wr`), stores outlive their use (`foreign_store`, `n3_parity`), the
+   whole build's answers become refusals (`SqlDb.Rows` field access, a lazy driver), an
+   engine-host restart loses its world, a component library is not found, and the
+   `c_split`/`c_tail`/warm-start tests read what a whole build writes.  The list:
+   `cargo nextest run --release` with and without `LOFT_PER_FILE=0` over `tests/`.
+3. **The production tier** (`--production`, `-O3`, named frames) and **the default switch**,
+   `selfhost/bench/scratch.py::cached_tool` included.
+4. **The header image** — mapped, a sidecar in the image, decoded lazily.
+5. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
+   store guard leaves a unit's key alone, and a unit build names its phase.  It stands on
+   nothing above and keeps `loft-libs-world`'s `hex_ground` guide inside its CI bound.
+6. **A6** (the type table in one unit), **A8** (the hot runtime compiled once), a `sqlite:`
+   plan's static table (it holds type numbers), **B12** (a library rebuilt per file), **B13**
+   (the costliest files; lil's first per-file test is byte-identical) and **B11** (the
+   loft-in-loft twin: lil's unit and header byte-identical to Rust's, the twins it owes, the
+   crossing pass).
+7. The Documentation lines below, then the close.
+
+[probe.md](probe.md) holds what a build cost before; the scripts are in [probes/](probes/).
+
+**Where it applies (owner, 2026-12-15).**  Every build but the closed ones, once the per-file
+build passes its gate (every lil file built alone equals its cut, the linked program answers as
+the one-unit build over the suite and `lil_check`, one edited body costs one front end and one C
+compile):
+
+| build | per file | C | a fault |
+|---|---|---|---|
+| semantics (`--native`) | yes | `-O1`, named frames | stops |
+| production (`--native --production`) | yes | `-O3`, named frames | logged, the run goes on |
+| performance lanes | no | `-O3` | stops |
+| shipped (`--ship`) | no | `-O3`, lean | stops |
+
+**The switch (owner, 2026-12-15): it becomes the default once everything works.**  The push
+that passes the gate also makes it the default of these two builds, the lil tool builds
+(`selfhost/bench/scratch.py::cached_tool`) included, with `LOFT_C_UNITS` and the header
+switches left as the way to turn it off.
+
+The production row is new: today `--production` builds in the semantics tier at `-O1`
+(`c_driver::Tier::Check`).  It keeps its frames, so a fault it logs names its call chain, and
+gets its own `Tier`, chosen with B10d's driver; its flags are in each unit's cache key.  The
+performance lanes stay whole because they measure exactly what `--ship` ships.  A plain native-emit of lil_elab takes 32 minutes and 6.9 GB; one of its files
+built alone takes one to two.
 
 Today the unit of compilation is the program.  `LOFT_C_UNITS=1` cuts the C into one unit per
 file, but only after the whole program is parsed, typed and written; and each unit's text
@@ -27,7 +91,7 @@ changes only when that source or one of those headers does.
 ## Effort + design
 
 - **Effort:** H
-- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10`, `Q12` and `Q13` are open, `Q11` is answered)
+- **Design:** ~ (the invariant and the phases are set; `Q1`–`Q10` and `Q12` are open, `Q11` and `Q13` are answered)
 
 ## The design in one rule
 
@@ -161,16 +225,17 @@ whole-program build, on the interpreter's image and in the C.
 | Item | What | Verify | Status |
 |---|---|---|---|
 | **P0** — the probe | what a build costs, which units an edit reaches, a unit built without the table | [probe.md](probe.md); `probes/table_once.py` answers 3553 | Done |
-| **P1** — the type table in one unit | a file's unit hands the runtime its own pointer to the table and holds no table | `a_split_build_compiles_only_the_units_a_change_reaches` gains "a field added to a struct compiles the unit that owns the table and the units that read the struct" — 9 units today, 2 after; the suite under `LOFT_C_UNITS=1` | Open |
-| **P2** — a type by name in a unit | a unit names a type by a name the link resolves (`Q2`) | the same guard, "a struct added to the first file compiles the units that name it" — 9 today; `probes/splitdiff.py --no-table` reads 0 changed lines for the others | Open |
-| **P3a** — a header written and read, types and plain functions | the record type, local numbers, the table of outside names, the one mapping function, the freshness test; a used file is taken from its header at the `use` (`data.use_exists`, `parser/mod.rs`) | `--emit-image` of the probe program typed through headers equals the image parsed whole; with one number field read unmapped the images differ (the falsifying run); a source made newer than its header is parsed, one made older is not opened (`LOFT_TIMING` counts the parses) | Open |
-| **P3b** — the facts a caller reads | each fact of `Q4` in the header | one cell per fact from the matrix: the user's definitions equal the whole-program ones, and differ when the fact is left out of the header | Open |
-| **P3c** — generics, defaults, constants | the bodies a user must hold | the generic, default and constant cells | Open |
-| **P3d** — files that use each other | `Q3`'s answer built | the cyclic cell; the count of cycles in loft's own tree | Open |
-| **P4** — a file's unit from its source and headers | the front end runs on one file; its rewrites and its C see that file's bodies only | for every file of the probe program and of the self-hosted compiler: the unit equals the one cut from the whole build (`splitdiff.py`: 0 lines) | Open |
-| **P5** — the link step | the shared unit written from headers alone | the linked program's output equals the one-unit build's over the suite's multi-file programs | Open |
-| **P6** — the driver, and the default | one file in, one object and one header out; a program build walks its files and compiles those whose source or headers moved (`Q6`) | a compiler wrapper counts: one body edited → one front-end run and one C compile; a field added → the file and its readers; nothing edited → none | Open |
-| **P7** — the crossing pass | the command crossed with packages, dependencies, `loft test`, the lints, the caches, a moved tree | [probes/](probes/) | Open |
+| **P1** — the type table in one unit | a file's unit hands the runtime its own pointer to the table and holds no table | `a_split_build_compiles_only_the_units_a_change_reaches` gains "a field added to a struct compiles the unit that owns the table and the units that read the struct" — 9 units today, 2 after; the suite under `LOFT_C_UNITS=1` | Open (design.md A6) |
+| **P2** — a type by name in a unit | a unit names a type by a name the link resolves (`Q2`) | the same guard, "a struct added to the first file compiles the units that name it" — 9 today; `probes/splitdiff.py --no-table` reads 0 changed lines for the others | Built in a split build (A7); open: a static table's initialiser |
+| **P3a** — a header written and read, types and plain functions | the record type, local numbers, the table of outside names, the one mapping function, the freshness test; a used file is taken from its header at the `use` (`data.use_exists`, `parser/mod.rs`) | `--emit-image` of the probe program typed through headers equals the image parsed whole; with one number field read unmapped the images differ (the falsifying run); a source made newer than its header is parsed, one made older is not opened (`LOFT_TIMING` counts the parses) | Built (B1, B2, B4) |
+| **P3b** — the facts a caller reads | each fact of `Q4` in the header | one cell per fact from the matrix: the user's definitions equal the whole-program ones, and differ when the fact is left out of the header | Built (B5) |
+| **P3c** — generics, defaults, constants | the bodies a user must hold | the generic, default and constant cells | Built (B6) |
+| **P3d** — files that use each other | `Q3`'s answer built | the cyclic cell; the count of cycles in loft's own tree | Built (B7): a cycle is placed as one group |
+| **P4** — a file's unit from its source and headers | the front end runs on one file; its rewrites and its C see that file's bodies only | for every file of the probe program and of the self-hosted compiler: the unit equals the one cut from the whole build (`splitdiff.py`: 0 lines) | Built (B8); the lil gate is open: 65 of 126 files differ |
+| **P5** — the link step | the shared unit written from headers alone | the linked program's output equals the one-unit build's over the suite's multi-file programs | Built (B9) |
+| **P6** — the driver, and the default | one file in, one object and one header out; a program build walks its files and compiles those whose source or headers moved (`Q6`) | a compiler wrapper counts: one body edited → one front-end run and one C compile; a field added → the file and its readers; nothing edited → none | Driver built (B10a–d); the default is open |
+| **P7** — the crossing pass | the command crossed with packages, dependencies, `loft test`, the lints, the caches, a moved tree | [probes/](probes/) | Open (B11) |
+| **P8** — an interpreted run starts at once (loft#2903) | a run builds no library unit before it starts; it adopts a fresh one or interprets; the store guard does not key a unit apart; a unit build names its phase | design.md B14: a cold `--interpret` run writes no `native-auto/` and answers as `--native`; the `hex_ground` guide cold | Open (B14) |
 
 ## Phase ordering
 
@@ -281,12 +346,53 @@ bodies are 95 % of a used file — so the plan does not count on it.
     `c::hosted::build_artifact`); on an empty cache that is the whole cost of the run
     (`hex_ground`'s guide: 40 s cold, 1.65 s without the units, about four minutes on CI),
     while the test runner's `--interpret --tests` on the same libraries takes 9–10 s.  B12
-    makes a rebuild after an edit cheap; it does not remove the first build.  Open: why the
-    test runner does not pay it, and whether an interpreted run should build units lazily, in
-    the background, or not at all.
+    makes a rebuild after an edit cheap; it does not remove the first build.  Answered by
+    design.md B14 (loft#2903): the test runner interprets the libraries and builds nothing,
+    and an interpreted run does the same unless a fresh unit is in the cache.
+14. **`Q14` — a call through a function value pushes the program's widest text buffers.**
+    Closed without changing the IR: the C writer names each variable by its rank among the
+    ones it writes (`Cx::c_rank`, `var_name`), so the buffers' count no longer reaches a C
+    name and `opt_names` equals its cut.  What the question weighed:  A
+    text-returning call through a function value cannot know its target, so the IR gives it as
+    many hidden `&text` work buffers as the widest function of that signature in the program
+    takes (`Data::fnref_text_buffers`, loft#1116), and the interpreter trims the excess at the
+    call (`State::fn_call_ref`).  A file built apart sees only the files it uses, so it can mint
+    fewer: lil's `opt_names` mints three where the whole program mints four.
+    The C call hands none of them, and the C writer writes none (`fnref_only_texts`, the
+    `(R-WorkBuffer)` function-value clause's `--native` paragraph): `probes/q14` and every
+    function whose buffers come last equal their cut.  What is left is NUMBERING: a local a
+    later pass adds after the buffers (`forward_walk`'s `__walk_len_<n>`, whose name holds its
+    own number) is numbered after them, so `opt_names`' unit differs from its cut in 24 lines,
+    four locals renamed (`v77__walk_len_77` against `v76__walk_len_76`) and nothing else.
+    Each cure changes how a function's variables are numbered or how the call is compiled —
+    the owner's call:
+    - the buffers left out of the IR and reserved by the bytecode compile, which sees the
+      whole program: the parser mints none (`fnref_text_buffer_vars`' five sites and the
+      selfhost parser), and codegen, on its own copy of the variable table
+      (`Stack::function`), finds every text call through a function value before it writes
+      the head, defines that call's buffers there (a call per statement its own, as the
+      parser's counter gives them today: an argument's answer is a view of its buffer), and
+      frees them at every exit, the work the scope pass does for them now; `fn_call_ref`'s
+      trim is unchanged.  The same in `loft_bgen`.  Slots are assigned before codegen
+      (`assign_slots`), so the buffers take slots past them;
+    - the buffers minted by a last IR pass, after every pass that adds a local: it does the
+      scope pass's work for them (the clear at entry, the frees at each exit, a function
+      answering its target's text as its own), or a renumbering moves the parser's buffers to
+      the end and the late passes name their locals without their number — 59 fields of the
+      variable table hold variable numbers, so a renumbering that misses one answers wrong;
+    - a count that depends on the signature alone, a function value of a wider function made
+      through a thunk that takes the fixed count.  No one site makes a function value, and a
+      thunk returning `f`'s text takes `f`'s buffers back through the promotions.
+    Ruled out: the call supplying them at run time (a buffer lent per frame and call site,
+    released at frame end, is a run-time lifetime mechanism), and the program's widest count
+    handed to each file built apart (every header before any unit, and a unit that follows
+    files it does not use — what this plan removes).
 
 ## Cross-arc dependencies
 
+- **@PLN250** — depends on its P1, the header sweep: a file of a `use` cycle compiles to the
+  text of its declared-first order only once no body is read before every header (§ B15);
+  the lil gate (Status, open item 1) closes after it.
 - **@PLN229** — the split build (`src/c/units.rs`, `c_driver::split_build`) is what P1, P2 and
   P4 change; its guards are the ones extended.
 - **@PLN91, @PLN242** — every change is also made in loft-in-loft.  The header's schema is in
@@ -300,7 +406,7 @@ bodies are 95 % of a used file — so the plan does not count on it.
 
 ## Documentation
 
-- `C_BACKEND.md` § The split build — what a unit holds (P1, P2), then the per-file build.
+- `SPLIT_BUILD.md` — what a unit holds (P1, P2), then the per-file build (B10d: written, 44b58e5321).
 - `STARTUP_CACHE.md` — the header beside the two images: what it holds, its key, its off
   switch.
 - `DESIGN_DECISIONS_PLATFORM.md` `@C70` — the decision as P3a leaves it, its guard and sites;
@@ -318,7 +424,7 @@ bodies are 95 % of a used file — so the plan does not count on it.
 
 - [design.md](design.md) — the steps, the quick path first, and the self-hosted elaborator's costs.
 - [probe.md](probe.md) — the measurements.
-- [C_BACKEND.md § The split build](../../C_BACKEND.md#the-split-build-one-unit-per-source-file-opt-in).
+- [SPLIT_BUILD.md](../../SPLIT_BUILD.md).
 - [STARTUP_CACHE.md](../../STARTUP_CACHE.md) — the image format the header reuses.
 - [229-c-release-size.md](../229-c-release-size.md) — the size of a large program's units.
 - [loft-lang/plans#249](https://github.com/loft-lang/plans/issues/249).

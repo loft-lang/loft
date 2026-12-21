@@ -104,7 +104,8 @@ pub(crate) fn growth_args(stmt: &Value, data: &Data) -> Option<Vec<u16>> {
         return None;
     }
     let def = data.def(*d);
-    if !GROWTH_OPS.contains(&def.name()) && matches!(def.code(), Value::Null) {
+    // A placed callee is no native (`Data::is_native`): its loft body is another file's.
+    if !GROWTH_OPS.contains(&def.name()) && data.is_native_callee(*d) {
         return None;
     }
     let vars: Vec<u16> = args
@@ -184,7 +185,7 @@ impl ApartWalk<'_, '_, '_> {
     /// is handed it can only read, and keeps nothing of?
     fn store_free_call(&mut self, d: u32) -> bool {
         let def = self.data.def(d);
-        !matches!(def.code(), Value::Null)
+        !self.data.is_native_callee(d)
             && !crate::data::is_dbref(def.returned())
             && !self.fx.without_schema(|fx| {
                 fx.fresh_guard(|fx| super::hoist::call_writes_store(d, self.data, fx, self.owned))
@@ -708,6 +709,7 @@ pub(crate) fn kept_growth_param(data: &Data, d: u32) -> Option<usize> {
     };
     let owners: HashSet<u16> = [p].into_iter().collect();
     let mut fx = crate::opt::facts::Facts::fresh();
+    fx.set_home(data, d);
     let mut walk = ApartWalk {
         data,
         facts: &facts,

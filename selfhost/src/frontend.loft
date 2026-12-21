@@ -12,9 +12,10 @@ use lex;
 use syntax;
 use diagnostics;
 use el;
+use el_rows;
 use el_definitions;
 use el_expressions;
-use el_ex_call;
+use el_ex_instance;
 use el_ex_match;
 use el_tret;
 use el_buffers;
@@ -54,9 +55,9 @@ fn elab_source(e: el::El, f: text) -> boolean {
     e.lines += [ln];
   }
   e.first_pass = true;
+  el_rows::start_unit(e);
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree!);
+  el_definitions::first_pass_walks(e, tree!);
   el_definitions::between_passes(e);
   // A first pass that met an error reads no bodies: they would be read against definitions
   // the error left unsettled, and answer for it a second time (`parse_file`'s level check).
@@ -76,7 +77,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
 // copy, upgrade and drop cascades.
 fn settle(e: el::El) {
   el_loop_walk::decide(e);
-  el_ex_call::rebuild_stale(e);
+  el_ex_instance::rebuild_stale(e);
   el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);

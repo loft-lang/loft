@@ -40,6 +40,7 @@ use el_ex_proof;
 use el_ex_link;
 use el_ex_null;
 use el_ex_return;
+use el_ex_tuple;
 use el_ex_format;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
@@ -1074,8 +1075,7 @@ pub fn retail(code: ir::Node, tail: ir::Node?, t: ir::TypeT) -> ir::Node? {
 
 // `Parser::arm_expectation`: what the else arm is read against — a plain integer as the
 // default integer, a sized one as nothing in particular, anything else as itself.
-// `ends_in_halt` (`is_halt_call`, `@FR-F-Exit`, @C208 — an exit narrows as a `return` does): the
-// halt call itself (`exit`, `panic`), or a block whose last operator does.
+// `ends_in_halt`: the halt call itself (`exit`, `panic`), or a block whose last operator does.
 pub fn ends_in_halt(e: el::El, n: ir::Node) -> boolean {
   cur = el_ir::unspan(n);
   #ends "cur descends to the last operator of a nested block each round; the IR is a finite tree and any other node returns"

@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN249 B10 — a placed par worker writing through a plain bind is refused (suite: 1918-…)
+// Guards `@FR-C-Impure`: the program answers alike with `m` parsed and placed from its header.
+use m::*;
+
+fn main() {
+  v = [E1918 { inner: I1918 { k: 1 }, list: [I1918 { k: 2 }] }];
+  s = 0;
+  for e in v par(b = w1918a(e), 2) { s += b; }
+  for e in v par(b = w1918b(e), 2) { s += b; }
+  for e in v par(b = w1918c(e), 2) { s += b; }
+  for e in v par(b = w1918d(e), 2) { s += b; }
+  println("{s}");
+}

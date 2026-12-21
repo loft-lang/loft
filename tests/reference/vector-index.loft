@@ -21,8 +21,7 @@ fn test_a_trusted_index_reads_the_element_type() {
   }
   i = 1;
   mid = if i < len(v) { take(v[i]) } else { 0 };   // a guard that proves the bound
-  n = len(v);
-  end = take(v[n - 1]);                  // a local holding the length, v unchanged since
+  end = take(v[-1]);                     // a constant counted from the end
   each = 0;
   for p in v {
     each += take(v[p#index]);            // the counter of a loop over the same vector

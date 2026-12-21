@@ -326,6 +326,7 @@ fn type_lib_of(file: text) -> text {
 }
 
 fn check_type_qual_visibility(e: el::El, lib_source: integer, lib: text, name: text, at: integer) {
+  el::note_qualifier(e, lib, lib_source, at);
   if e.first_pass || lib_source < 0 || lib_source == el::STD_SOURCE || lib_source == e.source {
     return;
   }
@@ -1164,35 +1165,22 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           direct_ifaces = [for ab0 in el::def(e, assoc_h).bounds if ab0 >= 0 && el::def(e, ab0).def_type == el::DT_INTERFACE { ab0 }];
           all_ifaces = el::expand_interface_bounds(e, direct_ifaces);
           matches: vector<integer> = [];
-          owners: vector<integer> = [];
           for aif in all_ifaces {
             ad0 = el::def_nr(e, "{el::def(e, aif).name}.{assoc}");
             if ad0 >= 0 && !matches.contains(ad0) {
               matches += [ad0];
-              owners += [aif];
             }
           }
           if len(matches) == 1 {
             art = el::def(e, matches[0]!).returned[0] ?? ir::TyReference { n: matches[0]!, dep: [] };
             return if nullable { ir::TyOptional { inner: art } } else { art };
           }
-          // `Parser::resolve_typevar_assoc`: none, or two, is reported on the second pass; the
-          // type is then unknown, which the parameter reports as no clear type.
-          if !e.first_pass {
-            if len(matches) > 1 {
-              el::diag_error(e, at, "associated type '{name}.{assoc}' is ambiguous — declared by both '{el::def(e, owners[0]!).name}' and '{el::def(e, owners[1]!).name}'");
-            } else if len(all_ifaces) == 0 {
-              el::diag_error(e, at, "type variable '{name}' has no interface bound — '{name}.{assoc}' requires a bound declaring `type {assoc}`");
-            } else if len(all_ifaces) == 1 {
-              el::diag_error(e, at, "'{el::def(e, all_ifaces[0]!).name}' has no associated type '{assoc}' — declare it with `type {assoc}` in the interface body");
-            } else {
-              bound_names: vector<text> = [for bi in all_ifaces { el::def(e, bi).name }];
-              bn = bound_names.join(" + ");
-              el::diag_error(e, at, "none of '{name}'s bounds ({bn}) declares associated type '{assoc}' — declare it with `type {assoc}` in the interface body");
-            }
+          if e.first_pass {
+            au = ir::TyUnknown { n: 0 };
+            return if nullable { ir::TyOptional { inner: au } } else { au };
           }
-          au = ir::TyUnknown { n: 0 };
-          return if nullable { ir::TyOptional { inner: au } } else { au };
+          el::refuse(e, "an unresolved or ambiguous associated type `{name}.{assoc}`");
+          return null;
         }
         id0 = el::def_nr(e, name);
         if id0 >= 0 && el::def(e, id0).def_type == el::DT_INTERFACE {
@@ -1218,6 +1206,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
       }
       d = if qual >= 0 { qual } else { el::def_nr(e, name) };
+      // `@FR-F-Surface` (`Parser::importer_type`): on the body sweep, a type this file's importer declares.
+      if d < 0 && qual < 0 && e.header_sweep == 2 {
+        d = el::bind_importer_type(e, name, e.source);
+      }
       // `parse_type_inner`'s forward reference: on the first pass a name no definition holds yet
       // takes a stub of this source (`DefType::Unknown`), which its declaration adopts; until
       // then the type is the stub's `Unknown`, which `copy_unknown_fields` resolves after the file.
@@ -1231,15 +1223,6 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       if el::def(e, d).def_type == el::DT_UNKNOWN {
         u = ir::TyUnknown { n: d };
         return if nullable { ir::TyOptional { inner: u } } else { u };
-      }
-      // `@FR-G-Scope`, `@C175` — an interface is a BOUND on a type variable, never a value type.
-      // Reported where the first pass reads the name (the error stops Rust's run there); `Never`
-      // poisons the site, so the call or the assignment that follows adds no second error.
-      if el::def(e, d).def_type == el::DT_INTERFACE {
-        if e.first_pass {
-          el::diag_error(e, at, "`{name}` is an interface, not a type — a value always has a concrete type, and an interface only constrains one.  Take a type variable bounded by it, `fn f<T: {name}>(x: T)`, or name the concrete type");
-        }
-        return ir::TyNever;
       }
       // `@FR-C-Var`: a variant TYPE is a record variant, the variant's own reference — not the
       // enum its values have.  A plain enum's value names no type; Rust refuses it on pass 2.
@@ -1653,6 +1636,21 @@ pub fn any_names_type_var(e: el::El, ts: vector<ir::TypeT>) -> boolean {
   false
 }
 
+// `Parser::shape_mentions_type_var`: does `t`'s SHAPE name a type variable a later instantiation
+// substitutes?  Structural, read off the type alone: an open instance (`Box<T>`) is a record
+// whatever `T` becomes, and an interface's associated type is no variable here.
+pub fn shape_mentions_type_var(e: el::El, t: ir::TypeT) -> boolean {
+  for r in named_defs(e, t) {
+    if is_type_var_placeholder(e, r) {
+      parent = el::def(e, r).parent;
+      if !(parent >= 0 && parent < len(e.b.data.definitions) && el::def(e, parent).def_type == el::DT_INTERFACE) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
 // A type variable's placeholder: a struct with no fields that is its own type.
 pub fn is_type_var_placeholder(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
@@ -1758,9 +1756,24 @@ pub fn is_heap_record(t: ir::TypeT) -> boolean {
   t is TyReference || is_struct_enum(t)
 }
 
-// The name a tuple shape's record is registered under: `__tuple<integer,text>`.
+// `@FR-G-Key` — the name a tuple shape's record is registered under: `__tuple<integer,text>`.  A member that
+// names a library's record or enum (itself, behind `?` or `&`, or as a vector's element) spells
+// it `lib::Name`, so two libraries' types of one name give two records; every other member
+// keeps its key name (loft#2933).
 fn tuple_name(e: el::El, elems: vector<ir::TypeT>) -> text {
-  "__tuple<{join([for t in elems { key_name(e, t) }], ",")}>"
+  "__tuple<{join([for t in elems { tuple_member_key(e, t) }], ",")}>"
+}
+
+fn tuple_member_key(e: el::El, t: ir::TypeT) -> text {
+  match t {
+    TyOptional { inner } => "{tuple_member_key(e, inner)}?",
+    TyRewritten { inner } => tuple_member_key(e, inner),
+    TyRefVar { inner } => "&{tuple_member_key(e, inner)}",
+    TyVector { inner } => if inner is TyUnknown { key_name(e, t) } else { "vector<{tuple_member_key(e, inner)}>" },
+    TyEnum { n } => if is_type_var_placeholder(e, n) { key_name(e, t) } else { declared_identity(e, n) },
+    TyReference { n } => if is_type_var_placeholder(e, n) { key_name(e, t) } else { declared_identity(e, n) },
+    _ => key_name(e, t)
+  }
 }
 
 // The name a definition built from types is keyed by, as the `__tuple<…>` of a tuple shape.  It

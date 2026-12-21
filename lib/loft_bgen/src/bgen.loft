@@ -24,6 +24,7 @@ use narrow;
 use bgen_text;
 use opt_text_borrow;
 use opt_store_text_borrow;
+use types;
 
 // The bytes of one function while they are written.
 pub struct Out {
@@ -106,7 +107,10 @@ fn arguments_size(def: ir::Definition) -> integer {
 // push.  `slots` holds each variable's frame position (65535: none).  `why` names what stopped
 // the writer, "" while the function is still being written whole.
 pub struct Gen {
-  b: ir::Bundle,
+  // The bundle the writer reads, shared and never copied: a writer is made for every
+  // definition, twice per program, and a copy of the whole program each time was most of a
+  // run's start.  The debug type rows it notes land in this bundle directly.
+  b: reference<ir::Bundle>,
   // Each definition's code start, and the natives' names by their number: the image's, until
   // this writer lays the whole program out and numbers the natives itself.
   starts: vector<u32>,

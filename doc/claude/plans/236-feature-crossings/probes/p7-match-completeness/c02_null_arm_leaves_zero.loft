@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// @F29's example: a `null` arm first on an integer subject.  Zero is not absent.
+fn grade(score: integer?) -> text { match score { null => "absent", 90..=100 => "A", 80..90 => "B", _ => "other" } }
+fn main() { z: integer? = 0; a: integer? = null; println("{grade(z)} | {grade(a)} | {grade(90)}"); }
+// EXPECT: other | absent | A

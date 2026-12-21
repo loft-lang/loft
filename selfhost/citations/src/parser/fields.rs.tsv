@@ -11,6 +11,7 @@ port	selfhost/src/el_ex_pattern.loft
 port	selfhost/src/el_ex_store.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_ex_vector.loft
+port	selfhost/src/el_ex_frame_release.loft
 registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	@FR-Cap-Read	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	@FR-Col-Insert	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place.loft
@@ -22,8 +23,6 @@ registered	@FR-Col-Trie	The port refuses every partial key at a lookup (`keyed_i
 registered	loft#1449	The port refuses every partial key at a lookup (`keyed_index`: "a keyed lookup with a partial key"), so the short-key message that names the collection is not reached.
 registered	@FR-Disp-Trigger	The port's `member_inner` takes none of the library rungs: a method no source in scope declares is refused with its "Unknown field" error.
 registered	loft#2393	The port's `member_inner` takes none of the library rungs: a method no source in scope declares is refused with its "Unknown field" error.
-registered	@FR-G-Hold	The port releases an element's generator frames in `element_frame_release`.	selfhost/src/el_ex_base.loft
-registered	@FR-H-Drop-Not	The port releases only an element's generator frames in `element_frame_release`, leaving `OpDrop` to the author.	selfhost/src/el_ex_base.loft
 registered	@FR-I-Resume	The port resumes an ordered keyed walk by key in `resume_range`.	selfhost/src/el_ex_walk.loft
 registered	@FR-O-Deps	The port binds a subscripted call result in `inline_container`.	selfhost/src/el_ex_assign.loft
 registered	@FR-O-Move	The port binds a subscripted call result in `inline_container`.	selfhost/src/el_ex_assign.loft
@@ -44,6 +43,6 @@ registered	loft#1003	the port owes it: a missing warning (the text-slice `..len(
 registered	loft#1461	the port owes it: a missing error cure (`.<number>` on a non-tuple: `(e)` is grouping, index a vector); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1733	the port owes it: a missing error cure (`Sh.Dot { r: 1 }` names the `Sh::Dot {…}` constructor); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#689	the port owes it: a missing error wording (a scalar range over a hash or a spatial: a range needs an ordered collection); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#749	the port owes it: a missing warning (the text-slice `..len(s)` and char-versus-byte units lint); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	loft#749	the port warns where a text bound counts characters (`counts_text_chars`)	selfhost/src/el_length.loft
 registered	@FR-Col-Order-Sign	the port writes a keyed range's reverse bit in `key_range`, which keeps it	selfhost/src/el_ex_loop.loft
 registered	loft#2369	the port owes it: the pointer marker filtered out of a temporary receiver's deps (`receiver_frame_deps`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

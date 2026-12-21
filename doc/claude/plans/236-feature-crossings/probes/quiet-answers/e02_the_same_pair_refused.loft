@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q29 — where the same enum is NOT a number (quiet-answers.md).
+// `k < 3` is taken (e01) and `k == 2` is refused; an integer parameter takes `k` and a float one
+// does not, though `@FR-C-Num` widens an integer to a float.  The way back (`Kind` from 2) and
+// two different enums are refused too.  e05 is the fifth refusal, a local without annotation.
+enum Kind { Hot, Cold, Mild }
+enum Taste { Sweet, Sour }
+fn half(f: float) -> float { f / 2.0 }
+fn name(k: Kind) -> text { "{k}" }
+fn main() {
+  k = Cold;
+  t = Sour;
+  println("{k == 2} {half(k)} {name(2)} {k + t}");
+}
+// REFUSED: No matching operator '==' on 'Kind' and 'integer'
+// REFUSED: expected float, got Kind on argument 1 of call to half
+// REFUSED: expected Kind, got integer on argument 1 of call to name
+// REFUSED: No matching operator '+' on 'Kind' and 'Taste'

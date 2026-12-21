@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// The same 20 000 deep: it stops at 10 000 frames on a development build.
+fn grow(n: integer, acc: text) -> integer { if n == 0 { len(acc) } else { grow(n - 1, acc + "x") } }
+fn main() { println("{grow(20000, "")}"); }
+// EXPECT: 20000
+// TODAY: as documented — `error: call stack overflow — exceeded 10000 stack frames` on the interpreter and
+// `--native`; the answer on `--ship`.

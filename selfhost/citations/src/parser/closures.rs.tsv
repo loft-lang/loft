@@ -1,6 +1,7 @@
 uncarried	0
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_closure.loft
+port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/scope_buffers.loft
 port	selfhost/src/scope_value_struct.loft
 registered	loft#2884	the fn-field write that empties a refilled capture slot is ported in el_ex_object.loft (detach_refilled_slot, closure_field_write)	selfhost/src/el_ex_object.loft
@@ -9,5 +10,5 @@ registered	@FR-L-FieldCall	the fn-field write's plain fn read out of another fie
 registered	@FR-L-OutOfLine	bind_displaced_closure's view bind is ported inline in el_ex_object.loft (closure_field_write)	selfhost/src/el_ex_object.loft
 registered	@FR-H-Drop-Not	release_displaced_closures is ported in el_ex_place.loft	selfhost/src/el_ex_place.loft
 registered	loft#978	merge_dependencies is ported inline at the if join in el_ex_if.loft	selfhost/src/el_ex_if.loft
-registered	@C185	the port owes it: a missing advice (`slow-reference-parameter`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@FR-O-Oracle	the port owes it: an instance's return borrow read off the return-ownership oracle rather than its own leaf walk (`answer_borrows`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)

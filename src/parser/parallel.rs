@@ -160,7 +160,7 @@ impl Parser {
                 // to a parameter the function writes through (`at(c, 1)` bumping `c.calls`).
                 // The worker's store is read-only, so the interpreter panicked and C let the
                 // write land, where the direct `c.calls += 1` is refused.
-                if self.data.def(*d).is_loft_defined() {
+                if self.data.loft_defined(*d) {
                     for (k, a) in args.iter().enumerate() {
                         if let Some(host) = Value::base_var(a)
                             && (self.vars.tp(host).heap_def_nr().is_some()

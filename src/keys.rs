@@ -1799,6 +1799,16 @@ pub fn no_chain_arm_sink() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_CHAIN_ARM_SINK"))
 }
 
+/// `@FR-F-Ret`: a returned branch written out arm by arm takes an arm that is a struct literal's
+/// construction or a `??` chain as a unit — **DEFAULT ON**, both backends, read in the scopes
+/// pass at the return site.  `LOFT_NO_RETURN_UNIT_ARMS=1` declines the whole branch again where
+/// one arm is either: the first bisect step for a double release out of a returned branch whose
+/// other arm hands back a store of the frame.
+pub fn no_return_unit_arms() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_RETURN_UNIT_ARMS"))
+}
+
 /// `@FR-G-Assoc`, `@FR-B-Copy`: `??` is RIGHT-associative, so every operand of a
 /// chain is an ARM whose bind copies — **DEFAULT ON**, both backends, read at PARSE time.
 /// `LOFT_COALESCE_LEFT_ASSOC=1` parses `x ?? y ?? d` as `(x ?? y) ?? d` again, whose subject is
@@ -3900,6 +3910,15 @@ pub fn shared_slot_frame_release() -> bool {
 pub fn loop_capture_group() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_CAPTURE_GROUP"))
+}
+
+/// `LOFT_NO_CAPTURE_ROOT_GROUP=1` — two captures over one root local (a view `p = s.inner`, a
+/// fn alias `pick = fwd`) are grouped by their own names, not by the root's store
+/// (`capture_adoption`, `@FR-L-CapOne`), so each record owns that store and both cascades free it.
+#[must_use]
+pub fn capture_root_group() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_ROOT_GROUP"))
 }
 
 /// `LOFT_NO_BACKED_CAPTURE_STAND_DOWN=1` — a captured local that only names its backings'

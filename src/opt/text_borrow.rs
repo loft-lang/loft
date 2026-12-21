@@ -128,6 +128,7 @@ pub fn borrowed_text_walks(
         return out;
     }
     let mut fx = crate::opt::facts::Facts::fresh();
+    fx.set_home(data, def_nr);
     body.any_node(&mut |n| {
         let Value::Loop(lp) = n else {
             return false;
@@ -231,6 +232,7 @@ pub fn versioned_text_walks(
         None
     };
     let mut fx = crate::opt::facts::Facts::fresh();
+    fx.set_home(data, def_nr);
     body.any_node(&mut |n| {
         let Value::Loop(lp) = n else {
             return false;

@@ -273,6 +273,10 @@ pub fn typedefs(x: Cx, names: text) -> text {
     quoted = [for v in vals { c_string(v) }].join(", ");
     out += "static const char *const loft_enum{e#index}[] = {{ \"\", {quoted} }};\n";
   }
+  // In the order of the lines, not of the type numbers: a type's number follows the order the
+  // build met it in, and a file built alone meets its types in another order than the whole
+  // program (@PLN249's gate).
+  dflts: vector<text> = [];
   for d in x.tables.defaults {
     if !d {
       continue;
@@ -280,12 +284,16 @@ pub fn typedefs(x: Cx, names: text) -> text {
     bytes = types::default_image(x.b.types, d#index);
     count = if len(bytes) > 0 { len(bytes) } else { 1 };
     list = if len(bytes) == 0 { "0" } else { [for v in bytes { "{v as integer}" }].join(", ") };
-    out += "static const uint8_t loft_dflt_{type_ident(x, d#index)}[{count}] = {{ {list} }};\n";
+    dflts += ["static const uint8_t loft_dflt_{type_ident(x, d#index)}[{count}] = {{ {list} }};"];
   }
   if x.tables.default_none {
     // (The name `default_name` gives it — `loft_dflt_<ident>` of `u16::MAX`, as Rust's
     // `default_image` names every type.)
-    out += "static const uint8_t loft_dflt_{type_ident(x, 65535)}[1] = {{ 0 }};\n";
+    dflts += ["static const uint8_t loft_dflt_{type_ident(x, 65535)}[1] = {{ 0 }};"];
+  }
+  dflts.sort();
+  for dl in dflts {
+    out += "{dl}\n";
   }
   // `@FR-R-Apart` instance 2: each record of fixed-length float vectors as its value.
   out += cgen_apart::value_typedefs(x);

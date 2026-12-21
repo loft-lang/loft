@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// A capture taken from a loop variable, the vector's element replaced by index in the body.
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn main() { es: vector<E> = [Wrap { inner: Box { t: "hello", n: 7 } }]; for e in es { match e { Wrap { inner } => { es[0] = Empty; println(inner.t); }, Empty => {} } } }
+// EXPECT: hello
+// WAS (P7-D4, built): `null` on every configuration — P7-D4: the capture reads the element that replaced its own.

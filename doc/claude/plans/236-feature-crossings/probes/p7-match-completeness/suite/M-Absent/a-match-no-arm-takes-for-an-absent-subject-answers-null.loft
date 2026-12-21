@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-M-Absent` (@C210) — arms for every value of `τ` leave the absent one: over a `τ?` with
+// no `null` arm and no `_`, an absent subject selects no arm and the match answers null — an
+// `E?` under an arm for every variant, a `vector?` under `[]` and `[x, ..rest]`, a `boolean?`
+// under `true` and `false` (`(M-Bool)` names the last arm the fallback only for a non-null
+// `boolean`).  The present values answer their arms.  Values by hand.
+//
+// @falsified-at: eb6c43efab — interpret exit 1 -> 0, native exit 1 -> 0: on the control an
+//   absent vector answered `empty` and an absent boolean the last arm, `n`.
+// CHANNEL: value — the assertion's message names each answer.
+// ARMED: no instrument.
+// HOLDS: the enum's line holds on both trees; only the vector's and the boolean's move.
+
+enum E {
+  A,
+  B { k: integer },
+}
+
+fn by_enum(e: E?) -> integer? {
+  match e {
+    A => 1, B { k } => k
+  }
+}
+
+fn by_vector(v: vector<integer> ?) -> text? {
+  match v { [] => "empty", [x, .._] => "has {x}" }
+}
+
+fn by_boolean(b: boolean?) -> text? {
+  match b { true => "y", false => "n" }
+}
+
+fn by_boolean_guarded_null(b: boolean?) -> text? {
+  match b { null if len("x") > 2 => "never", false => "n", true => "y" }
+}
+
+#test
+fn test_a_match_no_arm_takes_for_an_absent_subject_answers_null() {
+  assert(
+    by_enum(null) == null && by_enum(A) == 1 && by_enum(B { k: 5 }) == 5,
+    "enum: {by_enum(null)}"
+  );
+  assert(
+    by_vector(null) == null && by_vector([]) == "empty" && by_vector([3, 4]) == "has 3",
+    "vector: {by_vector(null)}"
+  );
+  assert(
+    by_boolean_guarded_null(null) == null && by_boolean_guarded_null(false) == "n",
+    "a guarded null arm that fails: {by_boolean_guarded_null(null)}"
+  );
+  assert(
+    by_boolean(null) == null && by_boolean(false) == "n" && by_boolean(true) == "y",
+    "boolean: {by_boolean(null)}"
+  );
+}

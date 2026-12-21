@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (P-Atomic): an arm that fails after matching its first element leaves `pos` where it was.
+enum Tok { Kw { k: integer }, Num { n: integer }, End }
+struct Cur { toks: vector<Tok>, pos: integer }
+fn main() { c = Cur { toks: [Kw { k: 7 }, Num { n: 1 }, End], pos: 0 }; r = match c { [Kw { k }, Kw { k: j }] => k + j, _ => -1 }; println("{r} {c.pos}"); }
+// EXPECT: -1 0

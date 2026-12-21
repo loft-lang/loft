@@ -199,6 +199,45 @@ function misbehaves.  They grow only when a concrete mismatch shows that a concl
 state hides is needed.  `selfhost/front/elab_probe.py one <prog>` prints the two front
 ends' lines that differ.
 
+## What one body reads of another
+
+Two switches show what the front end knows about the bodies of a program before it walks
+them, and what one walk reads of a body walked elsewhere.  Both are printed on stderr by
+the Rust front end and by the self-hosted one alike, so `lil_diff` compares them as
+channels (DEBUG_LOFT_IN_LOFT.md § The channels).
+
+- **`LOFT_TRACE_MENTIONS=1`**: when the header sweep ends, one line per function it
+  declared, `mentions <fn>`, a tab, and what its header (past its name) and body mention,
+  sorted, each once: every name, every operator symbol, `as`, `for`, and `"` for a string
+  literal; a string hole's code included and its format spec (`{v:j}`) left out.  These are
+  the edges of the mention graph a body is walked after
+  ([@PLN251 design.md § Mention order](plans/251-front-end-in-strata/design.md)).
+- **`LOFT_TRACE_ROWS=1`**: after each function's walk, one line per read of another body's
+  body-filled column whose row is not final yet, `rows <first|final> <reader> reads <body>
+  <column> at <site>`.  Every such read is a callee walked after its caller; the corpus
+  count is the ratchet `index/row_reads.tsv` (`scripts/row_reads.py`).
+  `LOFT_TRACE_ROWS=all` also reports the reads of a body that is final only because its walk
+  ended first, outside the standard library: every read another walk order could make late.
+  `scripts/late_reads.py` holds them against the mention graph's order.
+
+**The order the bodies are walked in.**  Every body walk — pass 1's body sweep and pass 2's
+final walk — reads each function's body after every body of the same file its mention set
+reaches, groups that reach each other walked as one, roots in source order
+(`src/parser/walk_order.rs`, `selfhost/src/el_walk.loft`, @PLN251 O2 and O3).
+`LOFT_TRACE_RETOWN=1` prints, on stderr, each return class a reader takes from the ownership
+oracle (`use_analysis::return_ownership`): `retown <fn> <class>`, one line per question, in
+the order asked.  Two builds' traces, each sorted and made unique, diffed, name every function
+whose class depends on the walk order; one function answering two classes in one build names a
+class read before its body was final (`@FR-O-Oracle`).
+
+`LOFT_WALK_ORDER=source` walks every body in source order instead, and
+`LOFT_WALK_ORDER=lookahead` keeps mention order for the body sweep alone: both for bisecting a
+difference down to the order.  Diagnostics still print in the
+order a source-order walk finds them (O4).  `LOFT_TRACE_WALK=1` prints each body read ahead of
+where the file puts it: `walk <f> before <g>` in the body sweep, `final <f> before <g>` in pass
+2.  `source` and `lookahead` stay until the machinery the source order needed is gone
+(@PLN251 X5).
+
 ## Inspecting a Specific Function
 
 ### IR inspection with `LOFT_IR`

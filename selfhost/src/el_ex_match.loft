@@ -41,6 +41,7 @@ use el_ex_proof;
 use el_ex_member;
 use el_diag;
 use el_ex_object;
+use el_ex_place;
 
 // One parsed arm: its condition (null for a wildcard), its code and its type.
 // The pattern a `name @ <pattern>` or `name: <pattern>` capture tests, or -1 for any other
@@ -3265,7 +3266,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         continue;
       },
       PWild => { nm = "_"; },
-      // `@FR-P-Point` × `(G-Pat-Group)`: a `( … )` over a tuple element is a TUPLE pattern
+      // `@FR-P-Point` × `@FR-G-Pat-Group`: a `( … )` over a tuple element is a TUPLE pattern
       // testing that one element (`parse_vector_match`, loft#1737) — its temp and bindings
       // minted where it is read, its element read at its position below.
       PTuple { elems: _ } => {

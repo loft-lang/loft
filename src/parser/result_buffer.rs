@@ -355,7 +355,7 @@ pub(super) fn runs_again(data: &Data, calls: &CallGraph) -> Vec<bool> {
     let mut again = vec![false; data.definitions.len()];
     for d in 0..data.definitions.len() as u32 {
         let def = data.def(d);
-        if data.per_file && (def.pub_visible || data.source_shares_package(def.source)) {
+        if data.per_file && data.callable_elsewhere(d) {
             again[d as usize] = true;
         }
         looped(data, def.source, def.code(), false, &mut again);

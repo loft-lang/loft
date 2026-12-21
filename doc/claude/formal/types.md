@@ -159,15 +159,15 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
   (N-Index)    Γ ⊢ v ⇒ vector<τ>, Γ ⊢ i ⇒ Integer   ⟹   Γ ⊢ v[i]  ⇒ τ?       (OOB — no elem)
                EXCEPT an index trusted BY CONTRACT — a constant, an active `for` variable, the
                counter `x#index` of a `for x in v` over the SAME v, a read guarded by
-               `i < len(v)`, integer arithmetic over those and over `len(v)` of the same v or
-               a local holding it (`n = len(v)` assigned once, with v — and every view of it
-               — written by no statement that can run after it: the rest of each enclosing
-               block, and each enclosing loop whole; pass 2 reads this off pass 1's whole
-               body, `length_locals`) (@PLN102 D1, `index_provably_fit`) —
+               `i < len(v)`, integer arithmetic over those and over `len(v)` of the same v
+               (@PLN102 D1, `index_provably_fit`) —
                which reads τ NON-NULL; a genuine overrun there
                faults to null at run time (@C80) and no rule above the runtime sees it.  So a
                nullability cell built on `v[9]` measures nothing: it must index by a plain
-               variable.
+               variable.  A local holding a length is no such index (`n = len(v); v[n - 1]`
+               is τ?): whether it still holds the length would be read from every body the
+               calls after it reach, so the answer would follow declaration order (@PLN251
+               ruling R2).  `v[-1]`, a test against `len(v)` or `!` says it at the site.
   (N-Div)      Γ ⊢ a,b ⇒ Integer                     ⟹   Γ ⊢ a/b, a%b ⇒ Integer?  (÷0 undefined)
   (N-Parse)    Γ ⊢ parse_τ(s)                          ⟹   Γ ⊢ …     ⇒ τ?           (invalid)
   (N-Arith)    Γ ⊢ a,b ⇒ Integer,  op ∈ {+,-,*,&,%}  ⟹   Γ ⊢ a op b ⇒ Integer

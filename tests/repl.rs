@@ -103,6 +103,20 @@ fn multi_line_fn_then_call() {
     assert!(out.contains("42"), "expected 42 in stdout, got {out:?}");
 }
 
+/// `@FR-F-Order` — one input means the same whatever order its items are declared in: an empty
+/// vector grown through a field of a struct declared later in the same input learns its
+/// element type.  Hand-computed: `mk().xs` is `[3, 4]`, so `len 2 * 10 + 4 = 24`.  Read in one
+/// walk, the body met `P` before its header and the call stopped the compiler.
+#[test]
+fn one_input_reads_every_body_after_every_header() {
+    let out = repl(
+        &["repl"],
+        "fn a() -> integer { ds = []; ds += mk().xs; len(ds) * 10 + ds[1]! } \
+         struct P { xs: vector<integer> } fn mk() -> P { P { xs: [3, 4] } }\na()\n:quit\n",
+    );
+    assert!(out.contains("24"), "expected 24 in stdout, got {out:?}");
+}
+
 /// A session may hold MORE THAN ONE lambda.
 ///
 /// Every input minted its lambdas from zero while the previous input's definitions were still

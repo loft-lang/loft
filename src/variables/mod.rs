@@ -635,6 +635,12 @@ pub(crate) struct CaptureBuilds {
     /// Every backing a capture named at ANY of its builds: `backing` keeps the last, while a
     /// record built before a reassignment still holds the earlier one (`@FR-O-Latest`).
     pub(crate) backings_at_builds: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+    /// `(record local, capture)` → the ROOT local whose store the capture named at that build,
+    /// and the root's assignment count when the capture was bound to it: a capture bound as a
+    /// view of another local (`p = s.inner`) or as a fn alias (`pick = fwd`) names that local's
+    /// store, so two captures over one root adopt ONE store (`@FR-L-CapOne`).  A capture that
+    /// is its own root is absent.
+    pub(crate) adopted_root: crate::fxhash::FxHashMap<(u16, u16), (u16, u32)>,
     /// `(record local, capture)` for each build at which the capture was JOIN-bound
     /// (`join_arms_at_build` keeps the arms per capture, whichever build saw them).
     pub(crate) join_bound_builds: crate::fxhash::FxHashSet<(u16, u16)>,
@@ -1635,6 +1641,12 @@ impl Function {
         self.rebind_orig.clone_from(&other.rebind_orig);
         self.owner_witness.clear();
         self.owner_witness.clone_from(&other.owner_witness);
+        // CARRIED: the `&` binds' pairs are what `same_place_names` reads, and `(M-Fixed)`'s
+        // guard check asks it after parsing.  Dropped here, a stack link to a plain value
+        // (`l = &c`, whose type carries no dependency) named no place once the body was
+        // stored, and a guard that wrote `c` through `l` was not refused (P7's f02).
+        self.amp_link_edges.clear();
+        self.amp_link_edges.clone_from(&other.amp_link_edges);
     }
 
     /// The highest `N` among this table's `<prefix><N>` names — the number a work counter must
@@ -2578,8 +2590,21 @@ impl Function {
     pub fn same_place_names(&self, v: u16) -> Vec<u16> {
         let mut out: Vec<u16> = Vec::new();
         let mut todo = vec![v];
+        // A HEAP `&` link publishes its target as a dep on its own type rather than through
+        // `record_amp_link` (`amp_linked_by` says why): those pairs are edges too.
+        let mut edges = self.amp_link_edges.clone();
+        for (l, var) in self.variables.iter().enumerate() {
+            let l = l as u16;
+            if var.amp_link || var.amp_container_link {
+                for t in var.type_def.depend() {
+                    if t != l && !edges.contains(&(l, t)) {
+                        edges.push((l, t));
+                    }
+                }
+            }
+        }
         while let Some(n) = todo.pop() {
-            for &(a, b) in &self.amp_link_edges {
+            for &(a, b) in &edges {
                 let other = if a == n {
                     b
                 } else if b == n {
@@ -2595,7 +2620,7 @@ impl Function {
         }
         if (v as usize) < self.variables.len()
             && self.is_argument(v)
-            && let Type::RefVar(inner) = self.tp(v)
+            && let Type::RefVar(inner) = self.tp(v).base()
         {
             let place = |t: &Type| match t.base() {
                 Type::Reference(d, _) | Type::Enum(d, _, _) => {
@@ -2608,7 +2633,7 @@ impl Function {
                 if p != v
                     && self.is_argument(p)
                     && !out.contains(&p)
-                    && matches!(self.tp(p), Type::RefVar(t) if place(t) == mine)
+                    && matches!(self.tp(p).base(), Type::RefVar(t) if place(t) == mine)
                 {
                     out.push(p);
                 }
@@ -3853,6 +3878,15 @@ impl Function {
             self.variables[v as usize].type_def = type_def.clone();
         }
         self.adopt_remint_deps(&full, type_def);
+        // `@FR-H-Move` — a `??` temp's moved mark is the bind's of THIS pass.  Pass 1 may mint
+        // `??` temps pass 2 does not (and the reverse), so the name `__ncc_3` that held a
+        // moved record join there can be an integer join here: kept, the mark had the scope
+        // pass reset and free an integer slot as a reference, over the next local's bytes.
+        if name == "_ncc"
+            && let Some(v) = self.find(VarName::made(&full))
+        {
+            self.moved_joins.remove(&v);
+        }
         self.add_variable(VarName::made(&full), type_def, lexer)
     }
 
@@ -6478,7 +6512,15 @@ impl Function {
         // that has one.  Leaving it set says "borrows, needs no store" to
         // `gen_set_first_vector_null`, and the callee then receives `DbRef::NULL` where
         // its return buffer belongs (loft#1082).
+        //
+        // `inline_ref` and `caller_hidden_buf` carry the same way, and each site that wants
+        // one marks it after this mint.  A slice's subject named on pass 1 (`inline_ref`: it
+        // borrows) left that mark on the pass-2 return buffer of the same name, a nullable
+        // vector one nothing then minted: the callee wrote into no store and the call
+        // answered null (`b: vector<integer>? = later(k); b![1..]`, `@FR-R-WorkBuffer`).
         self.variables[v as usize].skip_free = false;
+        self.variables[v as usize].caller_hidden_buf = false;
+        self.inline_ref_vars.remove(&v);
         self.trace_work_ref(v, tp);
         self.work_refs.insert(v);
         v
@@ -7738,6 +7780,37 @@ impl Function {
             && v.nullable_line == 0
         {
             v.nullable_line = line;
+        }
+    }
+
+    /// The signature's share of this table: the first `n` arguments, which lead it, under their
+    /// numbers and names — what a caller reads of a function whose body another file holds
+    /// (`headers::declaration`, @PLN249 B10).
+    #[must_use]
+    pub fn leading_arguments(&self, n: usize) -> Function {
+        let n = self
+            .variables
+            .iter()
+            .take_while(|v| v.argument)
+            .count()
+            .min(n);
+        let mut f = Function::new(&self.name, &self.file);
+        f.variables = self.variables[..n].to_vec();
+        let keep = |m: &HashMap<String, u16>| -> HashMap<String, u16> {
+            m.iter()
+                .filter(|&(_, &v)| usize::from(v) < n)
+                .map(|(k, &v)| (k.clone(), v))
+                .collect()
+        };
+        f.names = keep(&self.names);
+        f.made_names = keep(&self.made_names);
+        f
+    }
+
+    /// Every variable's type, to renumber what the types name (`headers::map_definition`).
+    pub fn for_each_type_mut(&mut self, mut f: impl FnMut(&mut Type)) {
+        for v in &mut self.variables {
+            f(&mut v.type_def);
         }
     }
 

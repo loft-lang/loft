@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q30 — an ordering test on a value that is not there (quiet-answers.md).
+// `@FR-E-NullArg`: `==` is definite and an ordering places null at the LOW extreme.  So a person
+// with no age is a minor and is not an adult, a null sorts first, and `null - 3 < 0` is true
+// though `null - 3` is null.  A sum that overflows and a division by zero are null in a
+// non-null `integer` (`@FR-E-Uncomp`), so they are "less than 3" as well.  Nothing warns: the
+// ordering is the written rule.
+struct P { name: text, age: integer? }
+fn minor(p: P) -> boolean { p.age < 18 }
+fn adult(p: P) -> boolean { p.age >= 18 }
+fn main() {
+  a = P { name: "ann", age: 40 };
+  u = P { name: "unknown" };
+  println("minor ann:{minor(a)} unknown:{minor(u)}");
+  println("adult ann:{adult(a)} unknown:{adult(u)}");
+  x: integer? = null;
+  println("int   null<3:{x < 3} 3<null:{3 < x} null<=null:{x <= x} null==null:{x == x}");
+  println("arith null-3<0:{x - 3 < 0} null+1:{x + 1}");
+  big = 9223372036854775807;
+  println("over  max+1<3:{big + 1 < 3} 7/0<3:{7 / 0 < 3}");
+  f: float? = null;
+  println("float null<1.5:{f < 1.5} 1.5<null:{1.5 < f}");
+  t: text? = null;
+  println("text  null<a:{t < "a"} a<null:{"a" < t}");
+  v: vector<integer?> = [5, null, 2];
+  v.sort();
+  println("sort  {v}");
+}
+// EXPECT: minor ann:false unknown:true
+// EXPECT: adult ann:true unknown:false
+// EXPECT: int   null<3:true 3<null:false null<=null:true null==null:true
+// EXPECT: arith null-3<0:true null+1:null
+// EXPECT: over  max+1<3:true 7/0<3:true
+// EXPECT: float null<1.5:true 1.5<null:false
+// EXPECT: text  null<a:true a<null:false
+// EXPECT: sort  [null,2,5]

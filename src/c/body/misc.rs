@@ -65,14 +65,14 @@ impl FnWriter<'_> {
             }
             // The place a store link names (`c = &v[1]`): its `loft_ref`.
             ("OpVarRef", [Value::Var(v)]) if self.store_links[*v as usize] => {
-                Ok(E::new(super::var_name(self.vars.name(*v), *v), K::Ref))
+                Ok(E::new(super::var_name(self.cx, self.d, *v), K::Ref))
             }
             // `@FR-B-RefType-Return` — a stack-backed `&scalar` / `&text` parameter or link
             // returned by a `-> &T` function: its C pointer.
             ("OpVarRef", [Value::Var(v)]) if self.links[*v as usize] => {
                 let lt = crate::c::LinkTarget::of(self.shapes[*v as usize])
                     .ok_or("a stack link of no pointer shape")?;
-                Ok(E::new(super::var_name(self.vars.name(*v), *v), K::Ptr(lt)))
+                Ok(E::new(super::var_name(self.cx, self.d, *v), K::Ptr(lt)))
             }
             ("OpAbsInt", [v]) => {
                 let v = self.expr(v, ind)?;
@@ -491,7 +491,7 @@ impl FnWriter<'_> {
                     && self.links[*v as usize]
                 {
                     return Ok(E::new(
-                        format!("(*{})", super::var_name(self.vars.name(*v), *v)),
+                        format!("(*{})", super::var_name(self.cx, self.d, *v)),
                         K::Ref,
                     ));
                 }

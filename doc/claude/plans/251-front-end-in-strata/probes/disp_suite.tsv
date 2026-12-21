@@ -1,0 +1,19 @@
+# @PLN251 S4 — disp_rules.py over loft-suite at 0b2d29e (3608 cells), `--check`, a debug build with disp_census.patch.
+rule	B-pair	B-rank	C-rank	D-rank	cells(B-rank)	cells(D-rank)
+attic	6	27	26	22	5	3
+rules/binding/B-OutOfLine	1	0	0	0	0	0
+rules/dispatch/D-Rank	0	10	10	4	3	2
+rules/dispatch/Disp-Ambiguous	0	1	0	0	1	0
+rules/dispatch/Disp-Applicable	9	3	3	0	1	0
+rules/dispatch/Disp-Dynamic	3	3	0	0	1	0
+rules/dispatch/Disp-Key	6	0	0	0	0	0
+rules/dispatch/Disp-Match-Equiv	0	2	0	0	1	0
+rules/dispatch/Disp-Select	0	4	0	0	1	0
+rules/dispatch/Disp-Specific	4	8	6	0	5	0
+rules/interfaces/G-Iface	0	4	4	4	2	2
+rules/interfaces/G-Select	0	7	7	5	1	1
+rules/operators/Op-Left	0	1	1	0	1	0
+rules/types/C-Var	6	7	3	0	1	0
+rules/types/T-Syn	3	0	0	0	0	0
+# total calls: B-pair 38 B-rank 77 C-pair 38 C-rank 60 D-rank 35
+# cells: B-pair 11 B-rank 23 C-rank 18 D-rank 8 any-B 29

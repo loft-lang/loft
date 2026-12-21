@@ -40,6 +40,7 @@ use el_ex_into;
 use el_ex_deliver;
 use el_ex_match;
 use el_ex_member;
+use el_diag;
 use el_walk_replace;
 
 // `handle_operator`'s `as`: the target read as a type, the value converted the way an implicit

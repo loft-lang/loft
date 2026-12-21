@@ -1961,7 +1961,7 @@ impl Parser {
             // `closure_attr_type`, so a struct-enum, shared as a struct is, is asked too.  A `&`
             // parameter is excluded before it: that function asks it of its pointee.
             if matches!(tp.base(), Type::RefVar(_))
-                || !matches!(self.closure_attr_type(&tp), Type::Reference(_, d) if !d.is_empty())
+                || !matches!(self.closure_attr_type(&tp).base(), Type::Reference(_, d) if !d.is_empty())
             {
                 continue;
             }
@@ -5921,7 +5921,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 || (is_var
                     && (self.is_amp_vector_local(vec)
                         || matches!(self.vars.tp(vec).base(), Type::RefVar(_)))
-                    && res.iter().any(|p| self.value_may_read_vector_place(vec, p))))
+                    && res.iter().any(|p| self.value_may_read_vector_place(vec, p)))
+                || self.literal_part_may_write_destination(
+                    vec,
+                    val,
+                    is_field,
+                    &res.iter().collect::<Vec<_>>(),
+                ))
         {
             let out_tp = Type::Vector(Box::new(in_t.clone()), Deps::none());
             let out = self.create_unique("vec", &out_tp);
@@ -6967,6 +6973,65 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         })
     }
 
+    /// Whether a part of a literal built for `dest` may WRITE `dest`: the destination — the
+    /// variable or a vector-linked partner of it, or the field's place, or a prefix of that
+    /// place — is an argument of a call that is not a primitive or `#pure`, at a parameter
+    /// that is not `const` (`value_const`, C124), or of a call through a function value.  A
+    /// read anywhere else is no write.  `false` for a field whose place cannot be named: the
+    /// callers then keep the snapshot, which is what they did for it before.
+    fn literal_part_may_write_destination(
+        &self,
+        vec: u16,
+        dest: &Value,
+        is_field: bool,
+        parts: &[&Value],
+    ) -> bool {
+        let field_place = match dest.unspan() {
+            Value::Var(_) => None,
+            _ if is_field => match self.field_place(dest) {
+                Some(p) => Some(p),
+                None => return false,
+            },
+            _ => self.field_place(dest),
+        };
+        let mut names = vec![vec];
+        names.extend(self.vector_link_partner_vars(vec));
+        let names_dest = |n: &Value| match &field_place {
+            Some(place) => {
+                self.field_place(n).is_some_and(|p| p == *place)
+                    || match n {
+                        Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
+                            args.iter().any(|a| {
+                                self.field_place(a).is_some_and(|p| {
+                                    p.0 == place.0
+                                        && p.1.len() < place.1.len()
+                                        && place.1.starts_with(&p.1)
+                                })
+                            })
+                        }
+                        _ => false,
+                    }
+            }
+            None => names.iter().any(|v| Self::mentions_var(n, *v)),
+        };
+        parts.iter().any(|part| {
+            part.any_node(&mut |n| match n {
+                Value::Call(d, args) => {
+                    let def = self.data.def(*d);
+                    let params = def.attributes();
+                    let primitive = matches!(def.code(), Value::Null) && !def.rust().is_empty();
+                    !(primitive || def.purity == crate::data::Purity::Pure)
+                        && args.iter().enumerate().any(|(i, a)| {
+                            params.get(i).is_none_or(|p| !p.value_const)
+                                && a.any_node(&mut |m| names_dest(m))
+                        })
+                }
+                Value::CallRef(_, args) => args.iter().any(|a| a.any_node(&mut |m| names_dest(m))),
+                _ => false,
+            })
+        })
+    }
+
     /// The snapshot a collection build takes of a destination it READS, so its reads resolve
     /// through what the destination held when the statement began.
     ///
@@ -7101,28 +7166,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 None => names.iter().any(|v| Self::mentions_var(n, *v)),
             };
             let user_call = |p: &Value| matches!(p.unspan(), Value::Call(_, _));
-            // The destination is an ARGUMENT of a call that is not a primitive or `#pure`, at
-            // a parameter that is not `const` (`value_const`, C124) — a place the callee may
-            // write through.  A read
-            // anywhere else keeps the snapshot.
-            let writes = parts.iter().any(|part| {
-                part.any_node(&mut |n| match n {
-                    Value::Call(d, args) => {
-                        let def = self.data.def(*d);
-                        let params = def.attributes();
-                        let primitive = matches!(def.code(), Value::Null) && !def.rust().is_empty();
-                        !(primitive || def.purity == crate::data::Purity::Pure)
-                            && args.iter().enumerate().any(|(i, a)| {
-                                params.get(i).is_none_or(|p| !p.value_const)
-                                    && a.any_node(&mut |m| names_dest(self, m))
-                            })
-                    }
-                    Value::CallRef(_, args) => args
-                        .iter()
-                        .any(|a| a.any_node(&mut |m| names_dest(self, m))),
-                    _ => false,
-                })
-            });
+            let writes = {
+                let ro: Vec<&Value> = parts.iter().map(|p| &**p).collect();
+                self.literal_part_may_write_destination(vec, dest, is_field, &ro)
+            };
             // Every record or vector part that names the destination must be a call for the
             // staging to carry it; any other shape keeps the snapshot.
             let vector_elem = matches!(in_t.base(), Type::Vector(_, _));
@@ -11044,6 +11091,9 @@ fn cell_stem(tp: &Type, data: &crate::data::Data) -> Option<String> {
         // P17-R1 stage 1 — a stack value a closure writes is a cell as a scalar is; the cell's
         // `value` is read and written as an ordinary field.
         Type::Tuple(_) if stack_kind_cells() => Some(format!("tuple_{}", stem_of(data, tp))),
+        // `@FR-N-Shape` — a nullable value type (`cell_value_type` keeps the wrapper) gets no
+        // cell of its own: its stem would name the non-null cell's storage.
+        Type::Optional(_) => None,
         _ => None,
     }
 }
@@ -11402,8 +11452,8 @@ fn mark_ref_arguments(
                 .map(|v| variables.name(v).to_string())
         };
         if let Some(name) = name
-            && captured_names.iter().any(|c| *c == name)
-            && !out.iter().any(|s| *s == name)
+            && captured_names.contains(&name)
+            && !out.contains(&name)
         {
             out.push(name);
         }
@@ -11463,6 +11513,10 @@ fn capture_field_of(
     capture_field_of(first, closure_param, data)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match over the IR nodes a closure body can write a capture through"
+)]
 fn walk_for_mutations(
     code: &Value,
     captured_names: &[String],
@@ -11570,7 +11624,7 @@ fn walk_for_mutations(
                 data.def(*d)
                     .attributes()
                     .iter()
-                    .map(|a| matches!(a.typedef, Type::RefVar(_)))
+                    .map(|a| matches!(a.typedef.base(), Type::RefVar(_)))
                     .collect()
             } else {
                 Vec::new()
@@ -13065,7 +13119,7 @@ impl Parser {
             return None;
         };
         let def = self.data.def(*fn_nr);
-        if !def.name().starts_with("n_") || *def.code() == Value::Null {
+        if !def.name().starts_with("n_") || self.data.is_native_callee(*fn_nr) {
             return None;
         }
         // `@FR-N-Shape` — a nullable return keeps the copy, said so rather than left to a

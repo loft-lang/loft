@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe return_declared (`@FR-F-Drop`): a function with no declared return type
+// returns nothing, whatever its tail; its type is never read from its body.  Refused:
+// `Cannot format type void` at the call.
+fn f(x: integer) { x + 1 }
+fn main() { println("r|{f(4)}"); }

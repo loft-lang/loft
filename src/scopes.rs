@@ -115,6 +115,9 @@ mod move_elide;
 mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
+mod placed_facts;
+pub(crate) use placed_facts::*;
+pub use placed_facts::{FactHooks, snapshot_parse_facts};
 mod par_writes;
 mod phase;
 mod places;
@@ -269,8 +272,13 @@ struct Scopes<'s> {
     /// statement's, as a lift is, so a value block's hoist moves them as it moves a lift.
     ncc_lifts: Vec<u16>,
     /// The scope each of `ncc_lifts` belongs to: the statement's, which its bind inside the
-    /// `??` block is one deeper than.  The buffer pairing reads it (`pair_call_buffers`).
+    /// `??` block is one deeper than, or the innermost `read` block's around it.  The buffer
+    /// pairing reads it (`pair_call_buffers`); a value block's hoist carries a temp outward
+    /// while its home lies further out.
     ncc_home: HashMap<u16, u16>,
+    /// The scopes of the `read` blocks being scanned, innermost last: each is one full
+    /// expression's (`@FR-H-Drop`'s read clause, `Parser::release_read_values`).
+    read_blocks: Vec<u16>,
     /// The temps of the `??` blocks a binding being scanned receives as its value (through `if`
     /// arms, block tails and a chain's fallback arms): those stay the binding's
     /// (`ncc_statement_scope`).
@@ -747,6 +755,45 @@ struct Scopes<'s> {
     written_out: Vec<(usize, u16)>,
 }
 
+/// `@FR-F-Order` — the order the scope pass walks the bodies in: callees first, so a caller's
+/// rewrites read what each callee answers once its own rewrites are done (its return's
+/// ownership, the facts a header carries), as a caller built apart reads a callee placed
+/// from its header (@PLN249).  Only the members of one cycle of calls read each other before
+/// they are done, and a cycle never crosses a group of files built together.  Its members go
+/// in source order ([`scope_key`]), not definition order: the numbers follow the order the
+/// files were used in, which a group built on its own does not share with the whole program.
+/// `LOFT_SCOPE_ORDER=def` walks in definition order alone.
+fn scope_order(data: &Data) -> Vec<u32> {
+    let n = data.definitions();
+    if crate::env_once!(std::env::var("LOFT_SCOPE_ORDER").is_ok_and(|v| v == "def")) {
+        return (0..n).collect();
+    }
+    let calls = crate::parser::work_buffer::static_calls(data);
+    let mut groups = crate::parser::work_buffer::callee_first_groups(&calls, n);
+    for g in &mut groups {
+        if g.len() > 1 {
+            g.sort_by_cached_key(|&d| scope_key(data, d));
+        }
+    }
+    groups.concat()
+}
+
+/// Where a definition stands in its source, as one text: its file's name, line, column and
+/// name.  The file's name alone, without its directory: one build reaches a file by a path
+/// relative to its library directory, another by an absolute one.  The self-hosted scope pass
+/// orders by the same text (`scope_check::scope_key`).
+fn scope_key(data: &Data, d: u32) -> String {
+    let def = data.def(d);
+    let file = def.position.file.as_str();
+    format!(
+        "{}\t{:010}{:010}{}",
+        file.rsplit(['/', '\\']).next().unwrap_or(file),
+        def.position.line,
+        def.position.pos,
+        def.name()
+    )
+}
+
 /// Scope / lifetime analysis pass over every function definition.
 ///
 /// # Panics
@@ -756,6 +803,7 @@ struct Scopes<'s> {
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes");
+    data.scoped = true;
     // The functions this call checks: every rewrite below acts on theirs alone.  A function
     // the pass already settled (`variables.done`: an earlier load's, or one decoded from the
     // program cache's image) holds every rewrite's result, and a second run is not a no-op —
@@ -770,6 +818,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // move cannot be observed; on the parser's final bodies, before any rewrite of this pass,
     // and the variants are checked with the rest.
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
+    crate::variants::fill_value_bodies(data);
     fresh.extend(crate::variants::rewrite_program(data, &fresh));
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
@@ -848,7 +897,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     let disturbed =
         crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
     let disturbed = disturbed.as_ref();
-    for d_nr in 0..data.definitions() {
+    for d_nr in scope_order(data) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) || data.def(d_nr).variables.done {
             continue;
         }

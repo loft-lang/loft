@@ -50,10 +50,6 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
       if !el_diag::undefined_type(e, d) {
         el::refuse(e, "an undefined type, or one declared in another file of a cycle");
       }
-    } else if df.source != e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
-      // loft#826 (@C98): a stub a file of a `use` cycle left while its partner was still
-      // loading is judged once every file is in — only the boundary note, which is certain.
-      _ = el_diag::boundary_stub(e, d);
     }
     if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
       copy_unknown_fields(e, d);
@@ -282,7 +278,7 @@ fn copy_unknown_fields(e: el::El, d: integer) {
     match el::def(e, d).returned[0] ?? ir::TyVoid {
       TyUnknown { n } => {
         if n != 0 && n != d && el::def(e, n).def_type != el::DT_TYPE_TEMPLATE && el::def(e, n).def_type != el::DT_UNKNOWN {
-          el::set_returned(e, d, el::def(e, n).returned[0] ?? ir::TyUnknown { n: n });
+          el::set_returned(e, d, named_type(e, n));
         }
       },
       // (…and under a `?` or as a vector's element, as an attribute's: `-> X?`, `-> vector<X>`.)
@@ -299,13 +295,24 @@ fn copy_unknown_fields(e: el::El, d: integer) {
 // `t` with a stub `Unknown(n)` (bare, under a `?` or as a vector's element) replaced by what
 // definition `n` answers once adopted; null where `t` names no adopted stub.  Under a `?` a target
 // that is itself nullable keeps its one `?` (`@FR-N-Idem`).
+// `Data::named_type` (`@FR-F-Order`): the type a declaration's name stands for where a type is
+// written — its `returned`, except a record variant, whose name is its own record while its
+// `returned` is its enum.
+pub fn named_type(e: el::El, d: integer) -> ir::TypeT {
+  ret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: d };
+  if el::def(e, d).def_type == el::DT_ENUM_VALUE && match ret { TyEnum { is_ref } => is_ref, _ => false } {
+    return ir::TyReference { n: d, dep: [] };
+  }
+  ret
+}
+
 fn resolved_stub(e: el::El, t: ir::TypeT) -> ir::TypeT? {
   match t {
     TyUnknown { n } => {
       if n == 0 || el::def(e, n).def_type == el::DT_UNKNOWN || el::def(e, n).def_type == el::DT_TYPE_TEMPLATE {
         return null;
       }
-      el::def(e, n).returned[0]
+      named_type(e, n)
     },
     TyOptional { inner } => {
       r = resolved_stub(e, inner);
@@ -545,8 +552,18 @@ pub fn vector_store_type(e: el::El, t: ir::TypeT, nm: text) {
 // order — a method's dispatcher on the same attribute list is no value (loft#2100).
 fn register_enum(e: el::El, d: integer) {
   num = len(e.b.types);
+  // `register_enum`: a second definition of an enum's name (two libraries' `Sh`) takes its
+  // qualified name, as a second structure does — the layout dump names a type by its row's
+  // name, and two rows of one name are one identity there.  `LOFT_NO_ENUM_QUALIFY=1` keeps it.
+  name = el::def(e, d).name;
+  if !starts_with(name, "__nullable<") && schema_type(e, name) >= 0 && env_variable("LOFT_NO_ENUM_QUALIFY") == null {
+    q = qualified_type_name(e, d);
+    if schema_type(e, q) < 0 {
+      name = q;
+    }
+  }
   e.b.types += [ir::DbType {
-    name: el::def(e, d).name,
+    name: name,
     parts: [ir::PtEnum { values: [] }],
     keys: [],
     complex: false,
@@ -1692,7 +1709,7 @@ fn named_keys(e: el::El, c: integer, name: text) -> vector<ir::KeyField> {
   if open == null {
     return r;
   }
-  inner = name[open! + 1..len(name) - 2];
+  inner = name[open! + 1..size(name) - 2];
   for k in inner.split(',') {
     asc = !starts_with(k, "-");
     f = field_nr(e, key_owner(e, c), if asc { k } else { k[1..] });
@@ -2237,7 +2254,7 @@ fn finish(e: el::El) {
           if linked.contains(content) {
             e.b.types[content].linked = true;
             e.b.types[f.content].parts = [ir::PtOrdered { content: content, keys: if len(keys) > 0 { keys } else { named_keys(e, content, e.b.types[f.content]!.name) } }];
-            e.b.types[f.content].name = "ordered{e.b.types[f.content]!.name[len("sorted")..]}";
+            e.b.types[f.content].name = "ordered{e.b.types[f.content]!.name[size("sorted")..]}";
           }
         },
         _ => {}

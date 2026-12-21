@@ -1,0 +1,14 @@
+diff --git a/src/compile.rs b/src/compile.rs
+index 62eaefda3..5f3f2e364 100644
+--- a/src/compile.rs
++++ b/src/compile.rs
+@@ -792,6 +792,9 @@ pub fn show_code(
+             continue;
+         }
+         if config.phases.ir {
++            if std::env::var_os("LOFT_DBG_DNR").is_some() {
++                writeln!(writer, "def {d_nr} {}", data.def(d_nr).name())?;
++            }
+             write!(writer, "{} ", data.def(d_nr).header(data, d_nr))?;
+             let mut vars = Function::copy(data.def(d_nr).variables());
+             data.show_code(writer, &mut vars, data.def(d_nr).code(), 0, false)?;

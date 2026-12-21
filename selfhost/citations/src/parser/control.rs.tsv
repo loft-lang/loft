@@ -2,9 +2,13 @@ uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_def_fields.loft
+port	selfhost/src/el_def_types.loft
+port	selfhost/src/el_def_place_return.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_cast.loft
 port	selfhost/src/el_ex_copy.loft
@@ -12,6 +16,8 @@ port	selfhost/src/el_ex_deliver.loft
 port	selfhost/src/el_ex_for.loft
 port	selfhost/src/el_ex_generic.loft
 port	selfhost/src/el_ex_if.loft
+port	selfhost/src/el_ex_instance.loft
+port	selfhost/src/el_ex_instance_rewrite.loft
 port	selfhost/src/el_ex_literal.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_match.loft
@@ -30,6 +36,7 @@ port	selfhost/src/el_trace.loft
 port	selfhost/src/el_tret.loft
 port	selfhost/src/scope_free_vars.loft
 port	selfhost/src/scope_place_result.loft
+port	selfhost/src/el_ex_frame_release.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@FR-E-Assert	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
 registered	loft#2090	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
@@ -57,3 +64,6 @@ registered	loft#989	the port owes it: a missing error recovery (a capture list t
 registered	loft#2850	the port answers as Rust on a `for` over a user `next` answering `boolean?` or `vector<integer>?` (measured); no single function carries the rule
 registered	loft#1888	the port owes it: the declared deps of a function whose mid-body `return` hands back one parameter beside a store it made (the buffer alone declared); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@FR-R-Switch	cited on a `LOFT_*` switch's function, which the port does not have: it reads the switch at its default, so it owes no citation for it
+registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
+registered	@C208	the port keeps exit's end of the program in its proof walk	selfhost/src/el_ex_proof.loft
+registered	@FR-F-Exit	the port keeps exit's end of the program in its proof walk	selfhost/src/el_ex_proof.loft

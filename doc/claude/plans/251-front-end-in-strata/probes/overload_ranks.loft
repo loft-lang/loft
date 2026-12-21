@@ -1,0 +1,30 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN251 probe — the control for the census of step S4: nine calls of names with several
+// definitions (@FR-Disp-Specific, @FR-D-Rank, @FR-G-Select).  Today, on --interpret:
+//   r|f-int|w-u8|w-int|m-int-float|q-int|s-int|s-any|p-vector|p-any
+// Built with `disp_census.patch` and run with `LOFT_DBG_DISP=1`, the six calls that more than one
+// definition takes answer under the alternatives of S4 (hand-computed first, then run):
+//   f(5)       exact                          B same     C same     D same
+//   w(b)       exact                          B same     C same     D same
+//   s(5)       exact, beside a generic        B same     C same     D same
+//   m(1, 2)    exact at one position of two   B refused  C same     D same
+//   q(b)       a widening beats a conversion  B refused  C refused  D same
+//   p([1])     one generic under another      B refused  C refused  D refused
+fn f(x: integer) -> text { "f-int" }
+fn f(x: float) -> text { "f-float" }
+fn w(x: integer) -> text { "w-int" }
+fn w(x: u8) -> text { "w-u8" }
+fn m(a: integer, b: float) -> text { "m-int-float" }
+fn m(a: float, b: float) -> text { "m-float-float" }
+fn q(x: integer) -> text { "q-int" }
+fn q(x: float) -> text { "q-float" }
+fn s<T>(x: T) -> text { "s-any" }
+fn s(x: integer) -> text { "s-int" }
+fn p<T>(x: T) -> text { "p-any" }
+fn p<T>(x: vector<T>) -> text { "p-vector" }
+fn main() {
+  b: u8 = 5;
+  println("r|{f(5)}|{w(b)}|{w(5)}|{m(1, 2)}|{q(b)}|{s(5)}|{s("a")}|{p([1])}|{p(1)}");
+}
