@@ -1514,6 +1514,14 @@ fn read_marked(
             u32::MAX
         })
     };
+    // The first key missed names what held it, so a file parsed instead of placed says why.
+    let held_by = |what: &str| {
+        if let Some(why) = missing.borrow_mut().as_mut()
+            && !why.contains(" (in ")
+        {
+            let _ = std::fmt::Write::write_fmt(why, format_args!(" (in {what})"));
+        }
+    };
     let mut out = Vec::new();
     for i in 0..header.own {
         let mut decl = header.data.def(i).clone();
@@ -1536,6 +1544,7 @@ fn read_marked(
                 rows: Some(&rows),
             },
         );
+        held_by(&decl.name);
         decl.source = source;
         out.push(decl);
     }
@@ -1545,12 +1554,14 @@ fn read_marked(
         map_type(&mut tp, &mut Numbers::plain(&mut def_fn, &mut |t| t));
         shared.push((placed[*i as usize], attr.clone(), tp));
     }
+    held_by("a closure's shared vector");
     let mut vectors = Vec::new();
     for tp in &header.vectors {
         let mut tp = tp.clone();
         map_type(&mut tp, &mut Numbers::plain(&mut def_fn, &mut |t| t));
         vectors.push(tp);
     }
+    held_by("a vector a body holds");
     match missing.into_inner() {
         Some(why) => Err(why),
         None => Ok((out, shared, vectors)),
