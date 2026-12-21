@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @FR-G-Type: a library's generic struct or enum names an instance at every type the consumer applies, its own included.
 // @FR-G-Mono: the library's generic functions and methods specialise at the consumer's argument types.
+// @ARGS: --lib tests/lib
 //
 // @PLN165 D10 — a `use`d library's generic structs and enums behave as the same types
 // written in the program: the consumer instantiates them at the library's types and at its
@@ -23,7 +24,6 @@
 //   ARMED: a store load in the file, so a whole build makes each struct's fill routines.
 //   WITNESS: on the control "__fill_gridlib__Tally_Mine___m: an integer expected, a Ref found".
 //   HOLDS: nothing else.
-// @ARGS: --lib tests/lib
 
 use gridlib::*;
 
