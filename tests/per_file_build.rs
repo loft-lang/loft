@@ -2938,3 +2938,48 @@ fn a_vector_a_body_holds_keeps_its_wrapper_when_another_file_is_edited() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// A generic struct's field default that reads the record travels in its file's header as the
+/// template wrote it: each field read deferred to the instance (`Parser::TV_FIELD`), naming the
+/// template by its definition number.  The header maps that number to the placing program's,
+/// as it maps a call's target, so each instance the program makes binds the read
+/// (`bind_instance_code`) in its literals and in its fill function.  `aa`, used first, gives the
+/// program other numbers than `tl`'s header has.  Answers by hand: `m` = `n` + 1, so 8 and 10;
+/// `bump` = `m` + `n`, 15 and 19; after the edit `n` = 70, `m` = 71, `bump` 141.
+/// @falsified-at: 723aa91f49 with the mapping switched off — "__fill_tl__Tally_Mine___m: an
+///   integer expected, a Ref found", the read still naming the header's number 0.
+#[test]
+fn a_placed_generic_structs_default_reads_the_instance_the_program_makes() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_generic_default");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/aa.loft",
+            "pub struct A1 { pub x: integer }\npub struct A2 { pub y: integer }\n\
+             pub fn a3(a: A1) -> integer { a.x + 1 }\npub enum A4 { P, Q }\n",
+        ),
+        (
+            "lib/tl.loft",
+            "pub struct Tally<T> { pub v: T, pub n: integer, pub m: integer = $.n + 1 }\n",
+        ),
+        (
+            "main.loft",
+            "use aa::*;\nuse tl::*;\nstruct Mine { n: integer }\n\
+             fn bump<T>(t: Tally<T>) -> integer { t.m + t.n }\nfn main() {\n  \
+             b = Tally { v: Mine { n: 2 }, n: 7 };\n  c = Tally { v: 5, n: 9 };\n  \
+             println(\"{b.m} {b.v.n} {bump(b)} {c.m} {c.v} {bump(c)} {a3(A1 { x: 1 })}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "8 2 15 10 5 19 2");
+    edit(&dir, "main.loft", "n: 7 }", "n: 70 }");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "71 2 141 10 5 19 2");
+    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    let _ = fa::remove_dir_all(&dir);
+}
