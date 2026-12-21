@@ -4,7 +4,12 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 -->
 # Port spec — @PLN236 P8: recursion depth
 
-For the porter, on `agents-work`.  The Rust change is on `tuxedo-loft2`, on top of the
+**Ported** by the stream that built it (owner, 2026-12-21), on `tuxedo-loft2` in `4c3c27d39f`:
+every section below has its loft twin, and the guard of § 2 was falsified on the port (with the
+drop hook unread, lil refuses `n11` by name).  The spec stays as the map from each Rust change
+to its twin.
+
+Written for the porter, on `agents-work`.  The Rust change is on `tuxedo-loft2`, on top of the
 2026-12-21 join (`origin/tuxedo-join-1221`): `git diff 275fb6784f <P8 tip> -- src/` is the
 authority, and the commits name the tip.  It came out of `@PLN236` P8
 ([p8-recursion-depth.md](../236-feature-crossings/p8-recursion-depth.md)).  The rule:
@@ -72,6 +77,6 @@ hand-computed; `d05`–`d07`, `c02`, `c05` and `n08` answer on `--ship` only, as
 
 ## 5 — suite cells that land with the port
 
-`doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth/suite/R-TailSelf/` — three
-cells for `loft-suite/rules/rewrites/R-TailSelf/`, each passing on this build on both backends
-under `LOFT_DENY_WARNINGS=1`: they land once `lil_check.py` passes both halves on them.
+Three cells, landed in `loft-suite/rules/rewrites/R-TailSelf/` (loft-suite `tuxedo-loft2`
+`2d363ef2`) once `lil_check.py` passed both halves on them: a local with a drop hook, a copy
+the frame holds, a copy the jump cannot hand on.
