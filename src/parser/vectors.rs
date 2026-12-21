@@ -3830,6 +3830,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
             }
         }
+        self.share_record_cells(parent_d, &lambdas);
         // `@FR-L-CapOwn` — if a captured fn-ref local was rebound to another closure later in
         // `parent_d` (after an inner lambda's record had provisionally typed `<name>__clos` to the
         // first lambda's record on pass 1), widen `<name>__clos` to `FN_RECORD` so `_OpDropAll`
@@ -4078,10 +4079,65 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if cell_d_nr == u32::MAX {
                     continue;
                 }
+                // A record's cell is shared at every depth (P17-R1 stage 2, ruled A).
+                let deps = if self.record_cell_name(name).is_some() {
+                    Deps::share_sentinel()
+                } else {
+                    Deps::none()
+                };
                 self.data
-                    .retype_capture_attr(rec, a_nr, Type::Reference(cell_d_nr, Deps::none()));
+                    .retype_capture_attr(rec, a_nr, Type::Reference(cell_d_nr, deps));
             }
         }
+    }
+
+    /// `@FR-L-CapWrite`, P17-R1 stage 2 (ruled A) — a record one closure of `parent_d` replaces
+    /// whole is one cell for every closure over it: one that only reads it, built before the
+    /// writer was parsed, still captures the record itself and is given the cell here.
+    fn share_record_cells(&mut self, parent_d: u32, lambdas: &[u32]) {
+        for name in self.data.def(parent_d).scalars_to_box().to_vec() {
+            for lam in lambdas {
+                let rec = self.data.def(*lam).closure_record();
+                if rec == u32::MAX {
+                    continue;
+                }
+                let a_nr = self.capture_attr(*lam, rec, &name);
+                if a_nr == usize::MAX {
+                    continue;
+                }
+                let tp = self.data.attr_type(rec, a_nr);
+                // The record itself is held as a shared reference, its `?` already taken off.
+                let held = match tp.base() {
+                    Type::Reference(d, _) => Type::Reference(*d, Deps::none()),
+                    Type::Enum(d, true, _) => Type::Enum(*d, true, Deps::none()),
+                    _ => continue,
+                };
+                if boxed_cell_def(&held, &self.data).is_some() {
+                    continue;
+                }
+                let Some(cell_name) = self.record_cell_name(&name) else {
+                    continue;
+                };
+                let cell_d_nr = self.data.made_nr(&cell_name);
+                if cell_d_nr != u32::MAX {
+                    self.data.retype_capture_attr(
+                        rec,
+                        a_nr,
+                        Type::Reference(cell_d_nr, Deps::share_sentinel()),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The cell a captured nullable record `name` of the body being parsed takes, by the type
+    /// its variable has here.
+    fn record_cell_name(&self, name: &str) -> Option<String> {
+        let v = self.vars.var(crate::variables::VarName::written(name));
+        if v == u16::MAX || !nullable_record(self.vars.tp(v), &self.data) {
+            return None;
+        }
+        cell_struct_name(self.vars.tp(v), &self.data)
     }
 
     /// Pass 1, at the end of a body that builds closures — a function's or a lambda's
