@@ -5450,6 +5450,11 @@ use a separate collection or add after the loop"
         skip_validate: bool,
     ) -> Type {
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        // `@FR-L-CapWrite` — a literal built in place leaves the body early; a record's cell
+        // still comes into existence with its first bind.
+        if !self.first_pass && self.stack_kind_cell_base(to).is_some() {
+            *code = self.maybe_prepend_cell_alloc(std::mem::replace(code, Value::Null), to);
+        }
         self.refuse_chained_assignment(op);
         tp
     }
