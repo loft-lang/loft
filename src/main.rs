@@ -7112,7 +7112,10 @@ fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
 
 /// This command again as a whole build (`LOFT_PER_FILE=0`), for a per-file build the C
 /// backend refused, in the program's file or a library's: its exit code.
-fn run_whole() -> i32 {
+fn run_whole(why: &str) -> i32 {
+    if per_file_build::trace() {
+        eprintln!("per-file: refused ({why}); the whole build answers");
+    }
     let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
     let mut cmd = Spawn::new(Program::os(&exe))
         .tree(Tree::Foreground)
@@ -9842,7 +9845,7 @@ fn main() {
             Ok(prepared) => prepared,
             // A library file the C backend refuses: the whole build answers, refusing or
             // falling back as it is asked to.
-            Err(per_file_build::Stop::Refused) => std::process::exit(run_whole()),
+            Err(per_file_build::Stop::Refused(why)) => std::process::exit(run_whole(&why)),
             Err(per_file_build::Stop::Failed(why)) => {
                 eprintln!("{why}");
                 std::process::exit(1);
@@ -11829,18 +11832,14 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                 // no bodies for the files it placed.  The same command runs again whole, which
                 // refuses or falls back as it is asked to.
                 if per_file.is_some() {
-                    std::process::exit(run_whole());
+                    std::process::exit(run_whole(&reason));
                 }
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers
                 // another command (NATIVE.md § Native→interpreter fallback).
                 // A program placed from headers for `--check` (`LOFT_HEADERS`, @PLN249) has no
                 // bodies for its placed files: there is nothing to interpret.
-                if native_requested
-                    || native_required
-                    || ship_build
-                    || p.headers_dir.is_some()
-                {
+                if native_requested || native_required || ship_build || p.headers_dir.is_some() {
                     // A per-file build's library job says it was refused, not failed.
                     if std::env::var_os("LOFT_UNIT_USE").is_some()
                         && let Some(out) = native_emit.as_deref().filter(|o| !o.is_empty())

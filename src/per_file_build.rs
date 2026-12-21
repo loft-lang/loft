@@ -157,9 +157,9 @@ impl Prepared {
 /// A library file that does not compile: its process's diagnostics.
 /// Why a per-file build could not prepare its libraries.
 pub(crate) enum Stop {
-    /// The C backend refused a library file's unit: the whole build answers for the program,
-    /// as it would have been asked to.
-    Refused,
+    /// The C backend refused a library file's unit, saying why: the whole build answers for
+    /// the program, as it would have been asked to.
+    Refused(String),
     /// Anything else, said as it is to be printed.
     Failed(String),
 }
@@ -509,8 +509,8 @@ fn run_job(
         .map_err(|e| format!("{}: {e}", exe.display()))?;
     let ms = start.elapsed().as_millis() as u64;
     if !ran.status.success() {
-        if fa::exists(refusal_marker(&out)) {
-            return Err(Stop::Refused);
+        if let Ok(why) = fa::read_to_string(refusal_marker(&out)) {
+            return Err(Stop::Refused(why));
         }
         return Err(Stop::Failed(
             String::from_utf8_lossy(&ran.stderr).trim_end().to_string(),
