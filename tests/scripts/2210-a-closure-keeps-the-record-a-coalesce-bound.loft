@@ -13,6 +13,7 @@
 //
 // @ARMED: LOFT_POISON=1
 //
+// @catches: LOFT_NO_OWNER_WITNESS — no witness says whose record the coalesce bound, so the closure's store is released twice.
 // @falsified-at: a5703bf91 — main reads the scribble through the escaped closure: "6 8" came
 //   back as "-2401053088876216590 8", and the text record panicked "Store access out of
 //   bounds"; on the interpreter, and the C writer the same under -DLOFT_POISON.
