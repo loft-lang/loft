@@ -341,9 +341,9 @@ fn copy_refusal(
 /// hidden result buffer (a record's, or the `&text` one), an argument the jump already
 /// forwards to the next pass.  A tuple's copy brings backings of its own and is not held.
 pub(crate) fn held_copy(vars: &Function, p: u16) -> Option<u16> {
-    let kind = |t: &Type| match t {
+    let kind = |t: &Type| match t.base() {
         Type::RefVar(inner) => matches!(inner.base(), Type::Text(_)),
-        _ => matches!(t, Type::Text(_)) || matches!(t.base(), Type::Reference(..)),
+        other => matches!(other, Type::Text(_) | Type::Reference(..)),
     };
     if !kind(vars.tp(p)) {
         return None;
