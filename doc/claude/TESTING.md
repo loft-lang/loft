@@ -932,7 +932,8 @@ one).
 
 **The verdict cache** (`selfhost/bench/verdict_cache.py`) answers a program whose stages saw
 the same inputs before.  By default every record is keyed on the Rust binary, so a Rust rebuild
-re-runs the whole corpus.  `--keep-stages` keys the self-hosted stages' records on what they
+re-runs the whole corpus.  A program's own inputs are its file, its `--lib` directories and the
+package each lies in: that package's sources and its `loft.lock`, which pins its registry copies.  `--keep-stages` keys the self-hosted stages' records on what they
 read instead: their `.loft` sources, `default/`, `src/c/`, the stdlib image, and Rust's own run
 of the program (a defined program's `--tests` output; a legacy-plain program's images and
 `--interpret` output).  After a rebuild only Rust's runs, the tool builds and the legacy C
