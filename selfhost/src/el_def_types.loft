@@ -302,7 +302,7 @@ fn constant_def(e: el::El, at: integer, name: text) -> integer {
       e.adopted += [d];
       return d;
     }
-    if d >= 0 {
+    if d >= 0 && el::def(e, d).source == e.source {
       el::refuse(e, "a constant over an existing name");
       return -1;
     }

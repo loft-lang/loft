@@ -1826,8 +1826,12 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
           el_vars::restore_name(vars, al.name, al.nr);
         }
         if done {
-          if !wild && an#index + 1 < len(arms) && !e.first_pass {
-            el::diag_error(e, e.p.nodes[arms[an#index + 1]!].at, "this pattern matches every {el::def(e, pd).name}, so the arm after it can never be selected — move it to the end");
+          if an#index + 1 < len(arms) && !e.first_pass {
+            if wild {
+              el::diag_error(e, e.p.nodes[arms[an#index + 1]!].at, "a `_` arm matches everything, so this arm can never be selected — move `_` to the end");
+            } else {
+              el::diag_error(e, e.p.nodes[arms[an#index + 1]!].at, "this pattern matches every {el::def(e, pd).name}, so the arm after it can never be selected — move it to the end");
+            }
           }
           break;
         }
@@ -2266,13 +2270,16 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   after_rest = false;
   for an in arms {
     match e.p.nodes[an] {
-      SArm { pats, guard, body } => {
+      SArm { pats, guard: arm_guard, body } => {
+        guard = arm_guard;
         if after_rest && !e.first_pass && !(subject_nullable && !null_arm_unguarded && len(pats) == 1 && takes_absence(e, pats[0]!)) {
           el::diag_error(e, e.p.nodes[an].at, "a rest-only slice arm matches every vector, so this arm can never be selected — move it to the end");
         }
         if guard != null && len(vars.cursor) > 0 {
-          el::refuse(e, "a vector match arm with alternatives or a guard");
-          return void;
+          if !e.first_pass {
+            el::diag_error(e, guard!, "a guard is not supported on a cursor match arm — it would advance the cursor before the guard is tested; test inside the arm body instead");
+          }
+          guard = null;
         }
         // `[9, ..] | [1, ..] => …` (or `,`): each alternative its own arm, tested in turn; the
         // first binds the arm's names, a later one binds its own and links each into the

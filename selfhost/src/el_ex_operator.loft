@@ -530,8 +530,8 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
     }
     // Two vectors of one element layout compare by content too, with the vector's own row
     // (`vector_of`); two layouts are compared pair by pair (`mixed_vector_eq`).
-    av = match lhs.tp { TyRefVar { inner } => inner, _ => lhs.tp };
-    bv = match rhs.tp { TyRefVar { inner } => inner, _ => rhs.tp };
+    av = el_types::base(el_types::peel_link(lhs.tp));
+    bv = el_types::base(el_types::peel_link(rhs.tp));
     // `content_eq_type`'s keyed arm: two keyed collections of one type by their records, at
     // the collection's own store type.
     if keyed_kind(av) && !(av is TyOptional) && el_types::is_equal(e, av, bv) {

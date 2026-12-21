@@ -571,7 +571,7 @@ pub fn join(e: el::El, name: text, d: integer) {
     vp = visible_params(e, d);
     recv_id = if dn.starts_with("t_") && len(vp) > 0 { identity(e, vp[0]!) } else { "" };
     plain_recv_key = recv_id != "" && dn == "t_{len(recv_id)}{recv_id}_{name}";
-    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => e.b.data.definitions[rn] != null && (el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_")), _ => false } { 1 }]) > 0;
+    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => e.b.data.definitions[rn] != null && (el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_") || (el::def(e, rn).name.starts_with("t_") && len(vp) > 0 && len(visible_params(e, rn)) > 0 && el_ex_base::type_def_nr(e, el_types::base(visible_params(e, rn)[0]!)) >= 0 && el_ex_base::type_def_nr(e, el_types::base(visible_params(e, rn)[0]!)) == el_ex_base::type_def_nr(e, el_types::base(vp[0]!)))), _ => false } { 1 }]) > 0;
     if plain_recv_key && !has_free_or_same_recv {
       return;
     }

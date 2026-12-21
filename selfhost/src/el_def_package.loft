@@ -39,13 +39,57 @@ use el_diag;
 // it and resumes this file afterwards — and every `use` queues the import it makes, applied
 // once the region is read (`apply_pending_imports`).
 pub fn use_region(e: el::El, items: vector<integer>) {
+  had_use = false;
   for it in items {
     match e.p.nodes[it] {
-      SUse { at } => { use_decl(e, it); },
+      SUse { at } => { had_use = true; use_decl(e, it); },
       _ => {}
     }
   }
+  if !had_use && e.source != el::STD_SOURCE {
+    auto_use_qualified_refs(e);
+  }
   apply_pending_imports(e);
+}
+
+// Tier-0 lazy auto-`use` (`@FR-F-Surface`, `@FR-F-Reach`): in a file without `use` statements,
+// a lowercase `lib::` qualifier loads `lib` (qualifier-only, no bare imports) and records reach.
+fn auto_use_qualified_refs(e: el::El) {
+  refs: vector<text> = [];
+  for ti in 0..len(e.p.src) {
+    if ti + 1 < len(e.p.src) && (e.p.src[ti + 1]! is Scope) {
+      match e.p.src[ti]! {
+        Ident { name } => if len(name) > 0 && name[0] >= 'a' && name[0] <= 'z' && !refs.contains(name) {
+          refs += [name];
+        },
+        _ => {}
+      }
+    }
+  }
+  if len(refs) == 0 {
+    return;
+  }
+  root = package_root(e.file);
+  for name in refs {
+    if el::use_exists(e, name) {
+      lsrc = el::get_source(e, name);
+      if len([for pi in e.applied_imports if pi.for_source == e.source && pi.lib_source == lsrc { 1 }]) == 0 {
+        e.applied_imports += [el::PendingImport { for_source: e.source, lib_source: lsrc, star: false, names: [], public: false }];
+      }
+    } else if el::def_nr(e, name) < 0 {
+      f = if root != "" { package_lib_path(e, name, root) } else { "" };
+      if f == "" {
+        f = lib_path(e, name);
+      }
+      if f != "" {
+        load_library(e, name, "", f);
+        if el::use_exists(e, name) {
+          lsrc = el::get_source(e, name);
+          e.applied_imports += [el::PendingImport { for_source: e.source, lib_source: lsrc, star: false, names: [], public: false }];
+        }
+      }
+    }
+  }
 }
 
 // One `use`: the library found and loaded, then its import queued.  A bare `use lib;` binds only
@@ -372,8 +416,15 @@ fn apply_pending_imports(e: el::El) {
             if e.first_pass {
               e.deferred_imports += [el::PendingImport { for_source: cur, lib_source: pi.lib_source, star: false, names: [n], public: pi.public }];
             }
-          } else {
-            el::refuse(e, "an imported name the library does not pass on");
+          } else if !e.first_pass {
+            lib_name = "";
+            for u in e.use_names {
+              if lib_name == "" && u.source == pi.lib_source {
+                lib_name = u.name;
+              }
+            }
+            qr = el::qualified_refusal(e, pi.lib_source, lib_name, n.name, e.file, spelled: "`use {lib_name}::({n.name})`");
+            el::diag_error(e, -1, if qr != "" { qr } else { "Name '{n.name}' not found in library" });
           }
         }
       }

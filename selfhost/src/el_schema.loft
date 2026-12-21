@@ -813,6 +813,19 @@ pub fn lay_out_late(e: el::El, d: integer) {
   }
 }
 
+// `@C145`, `@FR-H-LongRef`: a function-local `main_vector<T>` born on pass 2 registers
+// `vector<T>` before filling the wrapper and runs `finish` immediately so a linked element
+// (`hash<T[k]>`) promotes the field to `array<T>` and marks `T` linked before codegen walks it.
+pub fn lay_out_vector_wrapper(e: el::El, elm: ir::TypeT, d: integer) {
+  if d < 0 || el::def(e, d).known_type != NO_TYPE || el::def(e, d).def_type != el::DT_STRUCT {
+    return;
+  }
+  t = el_types::without_deps(elm);
+  _ = vector_type(e, content_type(e, t));
+  fill_database(e, d);
+  finish(e);
+}
+
 pub fn lay_out_open_instance(e: el::El, d: integer) {
   if d < 0 || el::def(e, d).known_type != NO_TYPE || !el_types::is_open_instance(e, d) {
     return;

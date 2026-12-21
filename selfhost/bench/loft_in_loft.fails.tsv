@@ -6,33 +6,29 @@
 # joined: loft-suite@2fa0f6d I-Position: P5's crossings graduated; receipts for the 2840, generator and crossing cells
 lib/loft_syntax/tests/loft_syntax_test.loft	fault timeout	refused (fault timeout)
 lib/loft_testkit/tests/loft_testkit_test.loft	fault timeout	refused (fault timeout)
-loft-suite/rules/binding/P-Cap-View/a-pattern-capture-is-a-view-of-the-subjects-place-on-b-views-terms.loft	refused a struct pattern binding of this type: TyOptional	refused (refused a struct pattern binding of this type: TyOptional)
 loft-suite/rules/calls/F-Return/a-function-answers-the-value-its-return-or-its-tail-names.loft	refused a vector `??` on something other than a local or a buffered loft call: other	refused (refused a vector `??` on something other than a local or a buffered loft call: other)
-loft-suite/rules/calls/F-Surface/a-non-pub-function-is-refused-through-the-qualifier.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	refused a vector slice bound to a local that has a store	refused (refused a vector slice bound to a local that has a store)
 loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft	refused a `&` parameter of a tuple	refused (refused a `&` parameter of a tuple)
 loft-suite/rules/collections/Col-Concat/a-concatenation-is-a-new-vector-and-neither-operand-changes-wherever-it-stands.loft	refused a vector literal rebinding a local it reads	refused (refused a vector literal rebinding a local it reads)
 loft-suite/rules/collections/Col-Vec/a-vector-literal-compiles-whatever-it-reaches-is-declared-below.loft	refused a function of no parameters whose body ends in a repeat literal (its pass-1 constant twin)	refused (refused a function of no parameters whose body ends in a repeat literal (its pass-1 constant twin))
 loft-suite/rules/concurrency/C-Arms/2568-parallel-arms-run-at-once.loft	fault exit 1	pass
 loft-suite/rules/formatting/F-Render/1921-a-null-float-element-renders-as-null.loft	refused a vector of an element type the library has no rows for: vector<float?>	refused (refused a vector of an element type the library has no rows for: vector<float?>)
-loft-suite/rules/formatting/F-Spec/a-format-spec-the-renderer-cannot-execute-is-refused.loft	refused a format spec this port does not read: a width written as an expression	refused (refused a format spec this port does not read: a width written as an expression)
-loft-suite/rules/formatting/F-Target/a-lit-of-the-wrong-shape-is-refused.loft	refused a format target's `lit` of another shape	refused (refused a format target's `lit` of another shape)
 loft-suite/rules/heap/H-ClearRelease/a-reused-vector-or-place-releases-what-it-held.loft	fault exit 101	refused Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
 loft-suite/rules/heap/H-CopySelf/a-value-delivered-onto-or-from-inside-its-own-place-keeps-its-value.loft	refused a function returning a record from something other than a literal: if	refused (refused a function returning a record from something other than a literal: if)
 loft-suite/rules/heap/H-FreeTwice/a-temporary-first-bound-in-a-loop-takes-no-store-it-moved-on.loft	refused a record tail that views its argument through a `!` read	refused (refused a record tail that views its argument through a `!` read)
 loft-suite/rules/heap/H-LongRef/a-reference-taken-in-an-append-names-the-destinations-record-through-a-parameter-too.loft	refused an appended record item that reads the vector it is appended to (a snapshot)	refused (refused an appended record item that reads the vector it is appended to (a snapshot))
 loft-suite/rules/interfaces/G-Companion/2711-non-struct-companion-and-place-return.loft	fault exit 1	pass
 loft-suite/rules/interfaces/G-Companion/companion-type-misuse-in-generic-signature-refused.loft	refused an unresolved or ambiguous associated type `T.Item`	refused (refused an unresolved or ambiguous associated type `T.Item`)
-loft-suite/rules/interfaces/G-Regular/a-template-that-names-itself-at-its-own-variables-compiles-on-its-own.loft	refused a variant field binding of this type: TyOptional	refused (refused a variant field binding of this type: TyOptional)
+loft-suite/rules/interfaces/G-Regular/a-template-that-names-itself-at-its-own-variables-compiles-on-its-own.loft	refused a field value its type converts: integer to T#4	refused (refused a field value its type converts: integer to T#4)
 loft-suite/rules/interfaces/G-Sat-Print/the-bound-admits-what-the-formatter-renders.loft	refused a call of `#to_text` on a generator's handle	refused (refused a call of `#to_text` on a generator's handle)
 loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft	refused a value its declared type converts: TyReference to TyUnknown	refused (refused a value its declared type converts: TyReference to TyUnknown)
 loft-suite/rules/interfaces/G-Select/a-generic-ranks-below-a-concrete-match.loft	refused a call of an overload set with an argument of this type: TyReference	refused (refused a call of an overload set with an argument of this type: TyReference)
 loft-suite/rules/iteration/I-Comp/2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft	refused a field append whose item reads the field: through a place that is no local	refused (refused a field append whose item reads the field: through a place that is no local)
 loft-suite/rules/iteration/I-Comp/a-build-that-reads-its-destination-reads-what-it-held.loft	refused a field append whose item hands its record to a call	refused (refused a field append whose item hands its record to a call)
 loft-suite/rules/iteration/I-For/a-for-ends-where-its-source-ends-and-a-format-for-walks-what-a-statement-walks.loft	refused a formatted value of this type: TyVoid	refused (refused a formatted value of this type: TyVoid)
-loft-suite/rules/iteration/I-Map/combinators-cross-closures-views-links-tuples-and-generators.loft	fault FAIL test_closures_nested_and_fn_strings  —  assertion failed: nested + chained combinator	fault test_closures_nested_and_fn_strings: FAIL test_closures_nested_and_fn_strings
+loft-suite/rules/iteration/I-Map/combinators-cross-closures-views-links-tuples-and-generators.loft	fault FAIL test_views_links_temporaries_nrvo_and_self_reads  —  a store was freed twice: store #	fault test_views_links_temporaries_nrvo_and_self_reads: FAIL test_views_links_temporaries_nrvo_and_self_reads
 loft-suite/rules/matching/P-Cap/a-capture-in-or-of-a-group-binds-what-the-group-matched.loft	refused a slice pattern element of this form: PCap	refused (refused a slice pattern element of this form: PCap)
-loft-suite/rules/matching/P-Rep/a-repetition-runs-mid-slice-and-over-a-cursor.loft	refused a slice element before a repetition of this form: PLit	refused (refused a slice element before a repetition of this form: PLit)
+loft-suite/rules/matching/P-Rep/a-repetition-runs-mid-slice-and-over-a-cursor.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/matching/P-Seq/a-tail-after-a-repetition-follows-the-run.loft	refused a cursor pattern element that is a rest, a group or a rule: a repetition with a separator or a rest	refused (refused a cursor pattern element that is a rest, a group or a rule: a repetition with a separator or a rest)
 loft-suite/rules/operational/E-Asgn-Compound/1819-a-compound-assignment-computes-its-operator-on-both-operand-types.loft	refused an assignment to a place that is not a plain local: OpGetRecord	refused (refused an assignment to a place that is not a plain local: OpGetRecord)
 loft-suite/rules/operational/E-Eq/c91-an-identity-compare-refuses-what-it-cannot-ask.loft	refused an identity comparison of something other than two places of one heap type	refused (refused an identity comparison of something other than two places of one heap type)
@@ -45,16 +41,12 @@ loft-suite/rules/tuples/T-Record/a-tuple-member-holds-its-value-everywhere-a-nar
 loft-suite/rules/types/C-Never/2260-a-halt-is-a-value-of-any-type-in-every-value-position.loft	refused a match arm that halts beside a record or collection result	refused (refused a match arm that halts beside a record or collection result)
 loft-suite/rules/types/C-Tuple/a-tuple-converts-member-by-member.loft	refused an argument converted to its parameter: TyTuple to TyTuple	refused (refused an argument converted to its parameter: TyTuple to TyTuple)
 loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft	refused a `??` default of another type: TyFloat for TyInteger	refused (refused a `??` default of another type: TyFloat for TyInteger)
-loft-suite/rules/types/P-Rep-Ty/a-repetition-capture-is-a-dense-vector-of-its-element.loft	refused a slice element before a repetition of this form: PLit	refused (refused a slice element before a repetition of this form: PLit)
+loft-suite/rules/types/P-Rep-Ty/a-repetition-capture-is-a-dense-vector-of-its-element.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/types/P-Rep-Ty/a-repetition-collects-a-heap-field-per-element.loft	refused a projected repetition field of this type: TyVector	refused (refused a projected repetition field of this type: TyVector)
 loft-suite/rules/types/T-Chk-Vec/a-comprehension-body-is-checked-against-the-declared-element.loft	refused a vector of this element type: TyVoid	refused (refused a vector of this element type: TyVoid)
-loft-suite/rules/types/T-Chk-Vec/an-expected-element-type-reaches-every-literal-position.loft	refused a vector answered at another element than the result names: integer for integer(0, 255)	refused (refused a vector answered at another element than the result names: integer for integer(0, 255))
 tests/reference/format-braces-refused.loft	fault exit 1	refused (exit 1)
-tests/reference/skill-constants.loft	refused a constant over an existing name	refused (refused a constant over an existing name)
-tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	refused a field write of this type: TyOptional	pass
-tests/scripts/36-parse-errors.loft	refused a name that is not a variable: `PEUnknown` is an unknown definition	refused (refused a name that is not a variable: `PEUnknown` is an unknown definition)
+tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	refused a tuple field given something other than a tuple of plain scalars and texts	pass
+tests/scripts/36-parse-errors.loft	refused a `for` over this type: TyReference	refused (refused a `for` over this type: TyReference)
 tests/scripts/947-feature-worked-examples.loft	refused a named argument	refused (refused a named argument)
 tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft	fault timeout	refused timeout
-tests/scripts/an-import-list-refuses-a-kept-name-as-not-pub.loft	refused an imported name the library does not pass on	refused (refused an imported name the library does not pass on)
 tests/scripts/store_iter_scratch.loft	stores	pass
-tests/scripts/the-reference-import-forms-are-the-ones-that-compile.loft	refused a call of an unknown function: pubvis_hidden	refused (refused a call of an unknown function: pubvis_hidden)

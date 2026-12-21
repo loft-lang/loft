@@ -1627,11 +1627,11 @@ fn passes_on(el: El, d: integer) -> boolean {
 // reaches only what `use lib::*` would, so a name `lib` has but does not pass on is refused, ""
 // when it passes on (or `lib` lacks it, or is the standard library).  A pass-1 forward stub is
 // not judged.  The owner of a private import is named by the source of the definition it binds.
-pub fn qualified_refusal(el: El, lib_source: integer, lib: text, name: text, user_file: text) -> text {
+pub fn qualified_refusal(el: El, lib_source: integer, lib: text, name: text, user_file: text, spelled: text = "") -> text {
   if lib_source < 0 || lib_source == STD_SOURCE {
     return "";
   }
-  spelling = "`{lib}::{name}`";
+  spelling = if spelled != "" { spelled } else { "`{lib}::{name}`" };
   for k in [name, "n_{name}"] {
     d = source_nr(el, lib_source, k);
     if d < 0 {
