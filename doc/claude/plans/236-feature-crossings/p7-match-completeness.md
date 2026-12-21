@@ -388,6 +388,7 @@ that were wrong carry their old answer on a `// WAS` line.
 | P7-G1 | `true` and `false` are slice elements | — |
 | P7-E1 | `(M-Fixed)` also refuses a guard that writes the subject through a closure's capture or a stack link | `(M-Fixed)` |
 | found | a `[]` handed to a `vector<τ>?` parameter was an internal compiler error (the C backend refused it): the parameter seeds the literal's element type through the `?` | `(L-Null)` |
+| found | `(M-Wild)` held for an enum and a scalar subject only: an arm after `_` over a slice or a tuple was refused as *"Expect token }"*, one after a tuple of only `_` and bindings or a rest-only slice compiled and was never selected, and loft in loft refused none of them (`a13` answered `0`).  Every unguarded arm that takes every value now refuses the arms after it, in both implementations; after a rest-only slice over a `vector?`, one arm that takes absence may follow.  Three corpus programs lost a dead trailing `_` (`35p-iterator-match`, two suite cells) | `(M-Wild)` |
 | docs | `LOFT_CONTROL.md`: the scalar-copy example uses `+=` (a capture is never assigned, `(P-CapNoAssign)`); a multi-pattern arm takes slice patterns | — |
 
 **The choice inside C, ruled by the owner:** a `vector?` or `E?` match with no `null` or `_`

@@ -454,7 +454,9 @@ result = match direction {
 ```
 
 **Enum match:** each arm names a variant. All variants must be covered or a `_` wildcard
-must be present. Or-patterns (`|`) combine variants into a single arm. Struct-enum arms
+must be present. The `_` comes last: an arm written after it, or after any unguarded arm
+that takes every value (a bare name, `x: _`, a tuple pattern of only names and `_`), is refused,
+because it can never be selected. Or-patterns (`|`) combine variants into a single arm. Struct-enum arms
 can destructure fields:
 
 ```
@@ -664,7 +666,9 @@ match v {
 
 Order the arms from the most specific to the least: `[head, ..tail]` already matches every
 vector with at least one element, so an arm below it that also starts with one element would
-never be reached.
+never be reached.  An arm below one that takes every vector — `_`, a name, or `[..rest]` — is refused.  Over a
+`vector<T>?`, `[..rest]` takes every vector that is there, so one arm that takes the absent
+vector (`null` or `_`) may still follow it.
 
 **A slice pattern can fail, so a match on a vector ends with a catch-all — or with arms that
 together cover every length.** One slice arm is never complete on its own, because some length

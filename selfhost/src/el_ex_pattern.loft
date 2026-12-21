@@ -2025,7 +2025,10 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         }
         a = attr_nr(el::def(e, n), name);
         if a < 0 {
-          if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, n).name}"); } // `@FR-M-Total`
+          // (A lower-case name that names nothing meant to bind the subject: the message names
+          // the spelling that does, `name: _` (`@FR-P-Cap`), as Rust's arm recovery does.)
+          cure = if rename_of(e, pn) != "" && el::def_nr(e, name) < 0 { " — to bind the matched value, write `{name}: _`" } else { "" };
+          if !e.first_pass { el::diag_error(e, -1, "'{name}' is not a variant of {el::def(e, n).name}{cure}"); } // `@FR-M-Total`
           return null;
         }
         _ = el_diag::check_visibility(e, "variant", n, a, e.p.nodes[pn].at);

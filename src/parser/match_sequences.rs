@@ -85,6 +85,7 @@ impl Parser {
         // A sub-rule call goes here: `name = rule(cursor)` runs unconditionally, then each arm's
         // cond null-checks `name` (mirrors the hand-form `r = rule(c); if r != null { … }`).
         let mut prechain: Vec<Value> = Vec::new();
+        let mut after_rest = false;
         loop {
             if self.lexer.peek_token("}") {
                 break;
@@ -111,6 +112,9 @@ impl Parser {
             // (loft#2427).  The null arm tests the subject's sentinel; on a dense subject it
             // never matches.
             let mut null_head = false;
+            // A pattern already refused is no rest-only arm (`[..a, ..b]`): its arms after it
+            // are not reported a second time.
+            let errors_before_pattern = self.lexer.diagnostics().error_count();
             if self.lexer.has_token("null") {
                 null_head = true;
                 if !self.first_pass {
@@ -250,9 +254,36 @@ impl Parser {
                 }
                 guard_opt = None;
             }
+            // @FR-M-Wild — an earlier unguarded rest-only arm (`[..r]`) takes every PRESENT
+            // vector: after it an arm can be selected only by the absent subject of a
+            // `vector?` nothing has taken yet, and only if it takes absence (`null`, `_`, a bare
+            // name, `x: _`).  An arm after a `_` is reported by the `has_wildcard` exit below.
+            if after_rest
+                && !has_wildcard
+                && !(subject_nullable && !null_arm_unguarded && (null_head || is_total))
+                && !self.first_pass
+            {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a rest-only slice arm matches every vector, so this arm can never be \
+                     selected — move it to the end"
+                );
+            }
             if is_total && guard_opt.is_none() {
                 has_wildcard = true;
             }
+            after_rest |= guard_opt.is_none()
+                && self.lexer.diagnostics().error_count() == errors_before_pattern
+                && alternatives.is_empty()
+                && matches!(
+                    arm_shapes.as_slice(),
+                    [Some(SliceShape {
+                        min: 0,
+                        exact: false,
+                        total: true
+                    })]
+                );
             null_arm_unguarded |= null_head && guard_opt.is_none();
             // The arm's shapes, one per alternative, in the order the arms are pushed below.
             if arm_shapes.is_empty() {
@@ -360,6 +391,21 @@ impl Parser {
             }
             if has_wildcard {
                 self.lexer.has_token(",");
+                // @FR-M-Wild — the enum and scalar paths' twin: a total `_` or bare binding
+                // takes every vector, so an arm after it can never be selected.  Breaking
+                // straight to the closing brace reported "Expect token }", which named no
+                // wildcard.  The arms after it are parsed as the arms they are.
+                if !self.lexer.peek_token("}") {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "a `_` arm matches everything, so this arm can never be selected \
+                             — move `_` to the end"
+                        );
+                    }
+                    continue;
+                }
                 break;
             }
             self.match_arm_separator();
@@ -1518,12 +1564,23 @@ impl Parser {
         // loft#1682 — a `PatternArm` carries no type; the join reconverts by this list.
         let mut arm_types: Vec<Type> = Vec::new();
         let mut has_wildcard = false;
+        // @FR-M-Wild — an earlier unguarded arm of only `_` and bindings (`(a, _)`) takes every
+        // tuple, as `_` does: the arm read now can never be selected.
+        let mut after_total = false;
         let mut result_type = Type::Void;
         let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
         loop {
             if self.lexer.peek_token("}") {
                 break;
+            }
+            if after_total && !has_wildcard && !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "an arm of only `_` and bindings matches everything, so this arm can never \
+                     be selected — move it to the end"
+                );
             }
             // Every iteration must consume at least one token.  A pattern the element
             // loop below cannot make sense of leaves the cursor parked mid-arm, and
@@ -1616,6 +1673,12 @@ impl Parser {
             if is_wildcard && guard_opt.is_none() {
                 has_wildcard = true;
             }
+            after_total |= guard_opt.is_none()
+                && (is_wildcard
+                    || (!bindings.is_empty()
+                        && elem_conds.is_empty()
+                        && !bad_pattern
+                        && alternatives.is_empty()));
 
             self.expect_match_arm_arrow();
             let mut arm_body = Value::Null;
@@ -1718,6 +1781,19 @@ impl Parser {
             if has_wildcard {
                 self.lexer.has_token(",");
                 self.lexer.has_token(";");
+                // @FR-M-Wild — as in the slice, enum and scalar matches: an arm after a total
+                // `_` can never be selected, and is refused saying so (not "Expect token }").
+                if !self.lexer.peek_token("}") {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "a `_` arm matches everything, so this arm can never be selected \
+                             — move `_` to the end"
+                        );
+                    }
+                    continue;
+                }
                 break;
             }
             if self.lexer.peek_token("}") {
