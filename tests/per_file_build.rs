@@ -1805,6 +1805,52 @@ fn a_placed_generic_calls_a_generic_at_its_own_bound_variables() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A test file runs a placed library function that builds a record in the transient arena:
+/// the library's unit, written by its job as part of a program with no tests, and the test
+/// file's unit agree on `loft_cx`, because every unit of a split build keeps the frames' held
+/// texts (`LOFT_HALT_RELEASE`), which a program that runs tests needs.  Answers by hand:
+/// `mk().v` is 41, `total()` 42.
+/// @falsified-at: HEADSHA with the define left to the program that runs tests — the second run
+///   is "native run killed by signal 11".
+#[test]
+fn a_test_file_runs_a_placed_function_that_builds_a_record() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("test_file_record");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/fl.loft",
+            "pub struct S { pub v: integer }\npub fn mk() -> S { S { v: 41 } }\n\
+             pub fn total() -> integer {\n  mk().v + 1\n}\n",
+        ),
+        (
+            "t.loft",
+            "use fl;\n\nfn test_total() {\n  assert(fl::total() == 42, \"total {fl::total()}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    for run in 1..=2 {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--tests", "--native-c", "--lib", "lib", "t.loft"])
+            .output()
+            .expect("run loft --tests --native-c");
+        assert!(
+            out.status.success(),
+            "run {run} failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// A test file built per file links the units its library files stored, however often it is
 /// run: `times` calls `pair`'s method and uses `one`, a file with no function body, which
 /// `times`'s library job parses and writes a header for.  A job keeps only its members'

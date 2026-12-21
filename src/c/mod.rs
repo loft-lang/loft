@@ -3772,6 +3772,12 @@ fn unit_defines(
             "#define LOFT_LAZY 1\n#ifndef LOFT_HALT_RELEASE\n#define LOFT_HALT_RELEASE 1\n#endif\n",
         );
     }
+    // A split build's unit may be linked into a program that runs tests, whose failed assert
+    // jumps past the unit's frames and releases what they hold (`LOFT_HOLD`): every unit keeps
+    // them, so `loft_cx` has one layout in every unit and a halt frees every frame's texts.
+    if split {
+        out.push_str("#ifndef LOFT_HALT_RELEASE\n#define LOFT_HALT_RELEASE 1\n#endif\n");
+    }
     let runtimes: Vec<&str> = reached
         .iter()
         .filter_map(|&d| in_binary_native(data.def(d).native()))
