@@ -10541,7 +10541,10 @@ impl Parser {
         let outer_context = self.context;
         self.context = f_nr;
         let a_type = self.data.def(d_nr).attributes()[a_nr].typedef.clone();
-        let mut default = self.data.def(d_nr).attributes()[a_nr].value.clone();
+        // A generic instance's default reads its fields as its template deferred them
+        // (`Parser::TV_FIELD`): bound to this instance, as a construction site binds them.
+        let default = self.data.def(d_nr).attributes()[a_nr].value.clone();
+        let mut default = self.bind_instance_code(default, d_nr);
         // The two shapes `object_init` treats apart, treated the same: a struct-enum unit
         // variant builds in a work-ref of its own, every other default reads `$` as the record.
         if let Some(own) = Self::variant_default_ref(&default) {
