@@ -956,6 +956,12 @@ pub struct Run {
   // The closure records that leave the frame; such a record adopts what it captures
   // (`@FR-L-CapOwn`).
   pub leaving: vector<integer>,
+  // `@FR-B-Ref-Write` — the last whole write through a link (`link_write`): the link, its
+  // target and whether the write released the target's old store (`shapes_link_write`).
+  pub has_link_written: boolean = false,
+  pub lw_link: integer = -1,
+  pub lw_target: integer = -1,
+  pub lw_releases: boolean = false,
   pub protected: vector<integer>,
   pub has_call_bracket: boolean,
   pub bracket_nid: integer,

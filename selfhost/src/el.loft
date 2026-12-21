@@ -208,6 +208,12 @@ pub struct GuardCheck {
   pub at: integer
 }
 
+pub struct FnLinkEdge {
+  pub def_nr: integer,
+  pub link: integer,
+  pub target: integer
+}
+
 pub struct SubruleEdge {
   pub from_def: integer,
   pub callee: integer,
@@ -592,7 +598,9 @@ pub struct El {
   // The definitions declared `value struct`: a comparison of two is spelled field by field.
   pub value_structs: vector<integer>,
   pub match_subject_roots: vector<integer> = [],
+  pub absent_subject_matches: vector<ir::Position> = [],
   pub guard_checks: vector<GuardCheck> = [],
+  pub fn_link_edges: vector<FnLinkEdge> = [],
   pub subrule_edges: vector<SubruleEdge> = [],
   pub in_return_type: boolean = false,
   pub in_param_attr: integer = -1,

@@ -131,6 +131,8 @@ struct VW {
   // `variable_links`: a `&` link to a whole variable (`p = &d`), which names that variable and
   // no place inside it, so not even a new value of the variable ends it.
   vlink: vector<boolean>,
+  // Views reading a field inside an enum variant's payload (`@C185`).
+  variant_view: vector<boolean>,
   // `slots_set`: a slot temp set since the link that re-reads it was last relinked
   // (`link_relink`).
   slots_set: vector<boolean>,
@@ -450,6 +452,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     wc_c: [for _ in 0..n { -1 }],
     wc_f: [for _ in 0..n { -1 }],
     vlink: [for _ in 0..n { false }],
+    variant_view: [for _ in 0..n { false }],
     slots_set: [for _ in 0..n { false }],
     shaken: [for _ in 0..n { -1 }],
     shaken_by: [for _ in 0..n { -1 }],
@@ -1026,6 +1029,7 @@ fn leaf_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
     note_uses(w, b, stmt, []);
     callees_id(w, b, stmt, stmt_id);
     shake_written_by_calls(w, b, stmt);
+    yield_hands_arguments_over(w, stmt);
     note_uses(w, b, stmt, early);
   } else {
     disturb_id(w, b, stmt, stmt_id);
@@ -1073,6 +1077,150 @@ fn vdepth(w: VW, v: integer) -> integer {
   if d < 0 { MAXD } else { d }
 }
 
+// `@FR-B-Disturb` (`@FR-B-Ref-Write`): the whole local variables reached through `&` links to a
+// whole local (`l = &e`, `m = &l`).  `LOFT_NO_WHOLE_LINK_EVENT=1` turns it off.
+fn through_whole_links(w: VW, link: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if (env_variable("LOFT_NO_WHOLE_LINK_EVENT") ?? "") != "" || !in_range(w, link) {
+    return out;
+  }
+  if !(scope_fn::base(scope_fn::tp(w.f, link)) is TyRefVar) || scope_fn::is_argument(w.f, link) || (w.view_depth[link] ?? 0) > 0 {
+    return out;
+  }
+  for e in w.open {
+    if e.view == link && e.c != link && e.f == ANY && !scope_fn::has(out, e.c) {
+      out += [e.c];
+    }
+  }
+  out
+}
+
+fn is_db_struct_enum(b: ir::Bundle, tp: integer) -> boolean {
+  if tp < 0 || tp >= len(b.types) || b.types[tp]!.name.starts_with("__nullable<") {
+    return false;
+  }
+  match b.types[tp]!.parts[0] ?? ir::PtBase {
+    PtEnum { values } => {
+      for vp in values {
+        if vp.nr >= 0 && vp.nr < len(b.types) && ((b.types[vp.nr]!.parts[0] ?? ir::PtBase) is PtEnumValue) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn reads_variant_payload(w: VW, b: ir::Bundle, rhs: ir::Node) -> boolean {
+  match scope_fn::unspan(rhs) {
+    NdCall { def_nr, args } => {
+      if scope_args::def_name(b, def_nr) != "OpGetField" || len(args) == 0 {
+        return false;
+      }
+      match scope_fn::unspan(args[0]!) {
+        NdVar { n: bv } => {
+          bt = opt_names::peel_link(scope_fn::tp(w.f, bv));
+          !is_nullable_wrapper_tp(b, bt) && match bt { TyEnum { is_ref } => is_ref, _ => false }
+        },
+        NdCall { def_nr: gd, args: gargs } => {
+          tp = if scope_args::def_name(b, gd) == "OpGetField" { int_arg(gargs, 2) ?? -1 } else { -1 };
+          is_db_struct_enum(b, tp)
+        },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+// `@FR-B-Disturb` (@C185): an overwrite of a struct-enum record ends the open payload views at
+// the record's own depth inside its span, as a reassignment does.
+fn end_variant_views(w: VW, c: integer, f: integer, span: integer, depth: integer, via: integer, has_idx: boolean = false, idx_run: integer = ANY, idx_val: integer = 0) {
+  if (env_variable("LOFT_NO_VARIANT_VIEW_END") ?? "") != "" {
+    return;
+  }
+  targets: vector<integer> = [c] + through_whole_links(w, c);
+  hit_c: vector<integer> = [];
+  hit_f: vector<integer> = [];
+  for e in w.open {
+    if !in_range(w, e.view) || !w.variant_view[e.view]! || (w.view_depth[e.view] ?? -1) != depth {
+      continue;
+    }
+    if has_idx && w.idx_has[e.view]! && w.idx_run[e.view]! == idx_run && w.idx_val[e.view]! != idx_val {
+      continue;
+    }
+    if scope_fn::has(targets, e.c) && (f == ANY || e.f == ANY || (e.f > f && (span < 0 || e.f < f + span))) {
+      dup = false;
+      for hc in hit_c {
+        if hc == e.c && hit_f[hc#index]! == e.f {
+          dup = true;
+        }
+      }
+      if !dup {
+        hit_c += [e.c];
+        hit_f += [e.f];
+      }
+    }
+  }
+  if len(hit_c) == 0 {
+    return;
+  }
+  prev_cause = w.cause;
+  prev_via = w.via;
+  w.cause = REASSIGNED;
+  w.via = via;
+  for hc in hit_c {
+    shake_here(w, hc, hit_f[hc#index]!, depth, true, has_idx: has_idx, idx_run: idx_run, idx_val: idx_val);
+  }
+  w.cause = prev_cause;
+  w.via = prev_via;
+}
+
+fn stmt_has_yield(n: ir::Node) -> boolean {
+  u = scope_fn::unspan(n);
+  if u is NdYield {
+    return true;
+  }
+  for ch in scope_fn::children(u) {
+    if stmt_has_yield(ch) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-G-Arg-Share` — a generator shares its heap arguments with its consumer across `yield`:
+// every `yield` ends variant-payload views rooted at an argument at their own depth.
+fn yield_hands_arguments_over(w: VW, stmt: ir::Node) {
+  if (env_variable("LOFT_NO_VARIANT_VIEW_END") ?? "") != "" || !stmt_has_yield(stmt) {
+    return;
+  }
+  hit_c: vector<integer> = [];
+  hit_f: vector<integer> = [];
+  hit_d: vector<integer> = [];
+  for e in w.open {
+    d = w.view_depth[e.view] ?? -1;
+    if in_range(w, e.view) && w.variant_view[e.view]! && scope_fn::is_argument(w.f, e.c) && d >= 0 {
+      hit_c += [e.c];
+      hit_f += [e.f];
+      hit_d += [d];
+    }
+  }
+  if len(hit_c) == 0 {
+    return;
+  }
+  prev_cause = w.cause;
+  prev_via = w.via;
+  w.cause = REASSIGNED;
+  w.via = -1;
+  for hc in hit_c {
+    shake_here(w, hc, hit_f[hc#index]!, hit_d[hc#index]!, true);
+  }
+  w.cause = prev_cause;
+  w.via = prev_via;
+}
+
 // `shake_places_at` (`shake_places_keyed` at a minimum depth): every open view of `(c, f)` at
 // least `min` element reads below its root is shaken (`shake_here`), and then
 // (`@FR-F-ParamHeap`, `@FR-I-Write`: the route never matters) a removal, growth or re-key
@@ -1083,13 +1231,18 @@ fn vdepth(w: VW, v: integer) -> integer {
 // write to a WHOLE collection moves its elements only, so a sibling that cannot hold such an
 // element has no view among them (loft#2500).
 fn shake_at(w: VW, c: integer, f: integer, min: integer, reassigned: boolean, reach: integer = -1, has_idx: boolean = false, idx_run: integer = ANY, idx_val: integer = 0) {
-  shake_here(w, c, f, min, reassigned, reach, has_idx, idx_run, idx_val);
+  targets: vector<integer> = [c] + through_whole_links(w, c);
+  for tc in targets {
+    shake_here(w, tc, f, min, reassigned, reach, has_idx, idx_run, idx_val);
+  }
   if w.cause == REASSIGNED || len(w.alias_p) == 0 {
     return;
   }
-  for p in w.alias_p {
-    if p == c && (f != ANY || w.alias_moved[p#index]!) {
-      shake_here(w, w.alias_q[p#index]!, ANY, if min < 1 { 1 } else { min }, false);
+  for tc in targets {
+    for p in w.alias_p {
+      if p == tc && (f != ANY || w.alias_moved[p#index]!) {
+        shake_here(w, w.alias_q[p#index]!, ANY, if min < 1 { 1 } else { min }, false);
+      }
     }
   }
 }
@@ -1731,6 +1884,7 @@ fn disturb_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   null_released(w, b, stmt);
   callees_id(w, b, stmt, stmt_id);
   shake_written_by_calls(w, b, stmt);
+  yield_hands_arguments_over(w, stmt);
 }
 
 // The inline disturbance producers: `reshaped_containers` (with `released_children`),
@@ -1809,6 +1963,7 @@ fn producers_seq(w: VW, b: ir::Bundle, ops: vector<ir::Node>) {
             for sl_vw in overwritten_slots(w, q_vw.v, q_vw.f, sz_vw) {
               shake_deeper(w, q_vw.v, sl_vw, q_vw.depth, sz_vw >= 0, has_idx: ri_vw != null, idx_run: if ri_vw != null { ri_vw!.run } else { ANY }, idx_val: if ri_vw != null { ri_vw!.idx } else { 0 });
             }
+            end_variant_views(w, q_vw.v, q_vw.f, sz_vw, q_vw.depth, -1, has_idx: ri_vw != null, idx_run: if ri_vw != null { ri_vw!.run } else { ANY }, idx_val: if ri_vw != null { ri_vw!.idx } else { 0 });
           }
         },
         _ => {}
@@ -1891,6 +2046,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           for sl in overwritten_slots(w, p.v, p.f, 4) {
             shake_deeper(w, p.v, sl, p.depth + 1, true, has_idx: ri0 != null, idx_run: if ri0 != null { ri0!.run } else { ANY }, idx_val: if ri0 != null { ri0!.idx } else { 0 });
           }
+          end_variant_views(w, p.v, p.f, 4, p.depth + 1, -1, has_idx: ri0 != null, idx_run: if ri0 != null { ri0!.run } else { ANY }, idx_val: if ri0 != null { ri0!.idx } else { 0 });
           p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
         }
       } else if nm == "OpCopyRecord" && len(args) == 3 {
@@ -1905,6 +2061,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
             for sl in overwritten_slots(w, q.v, q.f, sz) {
               shake_deeper(w, q.v, sl, q.depth, sz >= 0, has_idx: ri1 != null, idx_run: if ri1 != null { ri1!.run } else { ANY }, idx_val: if ri1 != null { ri1!.idx } else { 0 });
             }
+            end_variant_views(w, q.v, q.f, sz, q.depth, -1, has_idx: ri1 != null, idx_run: if ri1 != null { ri1!.run } else { ANY }, idx_val: if ri1 != null { ri1!.idx } else { 0 });
           }
         }
       } else if nm == "OpChildRecInPlace" && len(args) == 2 {
@@ -1915,6 +2072,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           for sl in overwritten_slots(w, q.v, q.f, 4) {
             shake_deeper(w, q.v, sl, q.depth + 1, true, has_idx: ri0 != null, idx_run: if ri0 != null { ri0!.run } else { ANY }, idx_val: if ri0 != null { ri0!.idx } else { 0 });
           }
+          end_variant_views(w, q.v, q.f, 4, q.depth + 1, -1, has_idx: ri0 != null, idx_run: if ri0 != null { ri0!.run } else { ANY }, idx_val: if ri0 != null { ri0!.idx } else { 0 });
         }
       } else if nm == "OpClearKeyed" && len(args) == 2 {
         // A null written into a tagged `__nullable<S>` slot ends the view of its payload too: at
@@ -2226,6 +2384,9 @@ fn shake_callee(w: VW, b: ir::Bundle, d: integer, args: vector<ir::Node>, fv: in
     for vw in saved_v {
       w.shaken[vw] = saved_sh[vw#index]!;
       w.shaken_by[vw] = saved_by[vw#index]!;
+    }
+    if e.cause == opt_vr_disturb::OVERWRITTEN {
+      end_variant_views(w, base.v, cf, if base.depth == 0 { e.span } else { -1 }, if cd > MAXD { MAXD } else { cd }, d, has_idx: ri_c != null, idx_run: if ri_c != null { ri_c!.run } else { ANY }, idx_val: if ri_c != null { ri_c!.idx } else { 0 });
     }
   }
 }
@@ -2948,6 +3109,7 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   w.open = [for e in w.open if e.view != var { Entry { frame: e.frame, view: e.view, c: e.c, f: e.f } }];
   w.wc_c[var] = -1;
   w.vlink[var] = false;
+  w.variant_view[var] = false;
   w.wc_f[var] = -1;
   w.view_depth[var] = -1;
   w.view_key[var] = "";
@@ -2970,6 +3132,7 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
   if !viewish || w.f.variables[var]!.iteration_source || w.f.variables[var]!.walk_scratch || (scope_fn::is_compiler_generated(w.f, var) && (scope_fn::fn_label(w.f, var).starts_with("_vector_") || scope_fn::fn_label(w.f, var).contains("hash_scratch"))) {
     return;
   }
+  w.variant_view[var] = reads_variant_payload(w, b, rhs);
   if scope_fn::fn_label(w.f, var).starts_with("_mv_") {
     vp = view_source_place_depth(b, rhs);
     if vp != null && vp!.depth == 0 {
