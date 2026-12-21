@@ -598,6 +598,9 @@ pub struct Header {
     /// The compiler build that wrote it (`cache::build_signature`): another build may lay
     /// the same declarations out differently.
     pub build: String,
+    /// The components the file's package binds ([`components_of_file`]): its unit holds what
+    /// the component search found, so another install state builds the file again.
+    pub components: u64,
     /// The libraries the file uses, each as the label it had and the file it was read from:
     /// a reader loads them before the file.
     pub uses: Vec<(String, String)>,
@@ -782,6 +785,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
             .and_then(|f| crate::file_access::metadata(f).ok())
             .map_or(0, |m| m.len()),
         build: crate::cache::build_signature(),
+        components: file_of(data, source).map_or(0, components_of_file),
         uses: uses_of(data, source),
         reaches: reaches_of(data, source),
         imports: imports_of(data, source),
@@ -1461,6 +1465,22 @@ pub fn declaration_of(data: &Data, d: u32) -> Definition {
     whole
 }
 
+/// The components the package of `file` binds (`opt::native_key::component_fingerprint`,
+/// `@FR-Art-Key`): installed or not, and which build.  A file's unit holds what the component
+/// search found — a call into the component, or a refusal naming it — so its header is fresh
+/// only while this is what it was written with.
+#[must_use]
+pub fn components_of_file(file: &str) -> u64 {
+    let package: Vec<String> = std::path::Path::new(file)
+        .ancestors()
+        .skip(1)
+        .find(|d| crate::file_access::exists(d.join("loft.toml")))
+        .map(|d| d.to_string_lossy().to_string())
+        .into_iter()
+        .collect();
+    crate::opt::native_key::component_fingerprint(&package)
+}
+
 /// An outside definition as a header names it: its key as its name, nothing else.
 fn stub(data: &Data, keys: &Keys, d: u32) -> Definition {
     let def = data.def(d);
@@ -1659,8 +1679,8 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     use std::fmt::Write as _;
     crate::ir_store::save_bundle(&header.data, &Stores::new(), path)?;
     let mut keys = format!(
-        "{}\n@source {}\n@build {}\n",
-        header.own, header.source_len, header.build
+        "{}\n@source {}\n@build {}\n@components {}\n",
+        header.own, header.source_len, header.build, header.components
     );
     for (label, file) in &header.uses {
         let _ = writeln!(keys, "@use {label}\t{file}");
@@ -1762,6 +1782,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         type_keys: Vec::new(),
         source_len: 0,
         build: String::new(),
+        components: 0,
         uses: Vec::new(),
         reaches: Vec::new(),
         imports: Vec::new(),
@@ -1788,6 +1809,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.source_len = len.parse().unwrap_or(0);
         } else if let Some(build) = line.strip_prefix("@build ") {
             header.build = build.to_string();
+        } else if let Some(c) = line.strip_prefix("@components ") {
+            header.components = c.parse().unwrap_or(0);
         } else if let Some(u) = line.strip_prefix("@use ") {
             let (label, file) = u.split_once('\t').unwrap_or((u, ""));
             header.uses.push((label.to_string(), file.to_string()));

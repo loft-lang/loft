@@ -219,6 +219,7 @@ impl Parser {
     pub(super) fn lib_path(&mut self, id: &str) -> String {
         // @PLN249 B10d — a per-file build's library process names its one file directly.
         if let Some(f) = crate::per_file::unit_use(id) {
+            self.register_unit_package(&f);
             return f;
         }
         // Under the `wasm` feature, VIRT_FS wins over filesystem lookups.
@@ -1573,6 +1574,28 @@ impl Parser {
                 );
                 false
             }
+        }
+    }
+
+    /// The native part of the package `file` belongs to, registered for a file a per-file
+    /// build's library process names directly: built alone, the file binds the natives a `use`
+    /// of its package binds in the whole build (`[native] component`, `[native] crate`, the C
+    /// libraries).  A package with none is left alone, as a `use` within it leaves it.
+    fn register_unit_package(&mut self, file: &str) {
+        let Some(root) = std::path::Path::new(file)
+            .ancestors()
+            .skip(1)
+            .find(|d| crate::file_access::exists(d.join("loft.toml")))
+            .map(std::path::Path::to_path_buf)
+        else {
+            return;
+        };
+        let manifest = root.join("loft.toml");
+        let Some(m) = self.read_manifest(manifest.to_str().unwrap_or("")) else {
+            return;
+        };
+        if m.native_crate.is_some() || !m.c_libs.is_empty() || !m.c_optional_libs.is_empty() {
+            self.register_native_manifest(&manifest, &root);
         }
     }
 
