@@ -722,6 +722,8 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
     extra = pushed - text_work_buffers(d);
     drop = if extra > 0 { extra * 16 } else { 0 };
     hidden: vector<integer> = [];
+    // Bit k: `hidden[k]` is a work buffer (`@FR-R-WorkBuffer`), freed when the callee returns.
+    work = 0;
     for a in d.attributes {
       if !a.hidden {
         continue;
@@ -734,6 +736,9 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
           }
         }
         TyVector { inner, dep: _ } => {
+          if a.work_buffer && len(hidden) < 63 {
+            work = work | (1 << len(hidden));
+          }
           // The store schema's own entry for the wrapper, by its name.
           // A record element is named as the schema names its type: a type variable's
           // placeholder is `__typevar_<name>` there, not its definition's name.
@@ -769,7 +774,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
     if drop == 0 && len(hidden) == 0 && kind == 0 && cascade < 0 {
       continue;
     }
-    out += [ir::RunFnRef { def: d#index, drop: drop, kind: kind, cascade: cascade, hidden: hidden }];
+    out += [ir::RunFnRef { def: d#index, drop: drop, kind: kind, cascade: cascade, hidden: hidden, work: work }];
   }
   out
 }

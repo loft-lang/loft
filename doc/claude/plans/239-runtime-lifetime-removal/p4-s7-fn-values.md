@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); steps 4–5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c and the removal left; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -247,7 +247,17 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    by two lambda records through two aliases or views of one root (#2927, a static grouping key).
    Through an alias rebound after the capture (#2928) and through a branch's choice beside
    another capture (#2929) the only cures found decide per run, so both are P5's cases
-   ([closures-as-values.md](closures-as-values.md) § What it answers), not S7's.  Next: 4b.
+   ([closures-as-values.md](closures-as-values.md) § What it answers), not S7's.
+   *4b built*: `fn_call_ref_to` keeps the work buffers it allocates apart from the answer
+   buffers (`fnref_work`), and the callee's return frees them outright — `(R-WorkBuffer)`'s
+   function-value clause, *the call mints one per hidden parameter and releases it after the
+   call*, with no comparison against the answer.  The loft-in-loft VM does the same
+   (`fn_work`), told which hidden buffers are work buffers by `RunFnRef.work`, a bit per
+   `hidden` entry.  B over the five cells that carried it: 3093 → 1 (2001: 3092 → 0); the one
+   left is 1328's null answer of a `-> vector?` lambda, 4c's.  Guard: `R-WorkBuffer/2001`, whose
+   flat-records assertion goes red with the free switched off, as do one `O-Buffer` and one
+   `R-Header` cell that call a work-buffer function through a value.  The C backend hands a work buffer the null sentinel and was not on
+   this path.  Next: 4c.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 

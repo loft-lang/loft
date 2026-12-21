@@ -1428,6 +1428,70 @@ impl State {
             }
             (fv, asz)
         };
+        let (hidden_bufs_size, allocated_bufs, work_bufs) = self.push_fnref_hidden(d_nr);
+        // Read closure DbRef from bytes 8..20 of the fn-ref slot.
+        // fn_var is distance from fn_ref slot START to TOS; slot+8 = TOS-(fn_var-8).
+        // NOTE: read closure BEFORE pushing hidden bufs above would have
+        // worked too, but we read it AFTER so the hidden-buf inserts
+        // don't shift our reference points; fn_var is computed against
+        // the PRE-call TOS, so reading it after any put_stack would use
+        // the wrong offset.  The hidden-buf pushes above DO shift TOS,
+        // so we must read closure AFTER them but compute its offset
+        // against the shifted TOS.  Adjust fn_var by hidden_bufs_size.
+        let closure = self.get_var::<DbRef>(fn_var + hidden_bufs_size - 8);
+        // loft#2889, `@FR-L-CapOwn` — the closure is an argument only of a function that
+        // declares one.  A fn field a lambda capturing nothing was written into can still hold
+        // a record: the one a frame's exit made to hand its captured stores to
+        // (`exit_handover`), which the field's release frees.  The call ignores it, as the C
+        // backend's dispatch on the target's own signature does.
+        let has_closure = closure.rec != 0
+            && self
+                .data_ptr
+                .get()
+                .is_none_or(|d| d.def(d_nr as u32).closure_record() != u32::MAX);
+        // Measured, not assumed, for the same reason as the hidden buffers above:
+        // the callee's frame must be told the span these pushes really occupy.
+        let before_closure = self.stack_pos;
+        if has_closure {
+            self.put_stack(closure);
+        }
+        let closure_span = u16::try_from(self.stack_pos - before_closure).unwrap_or(0);
+        let total = arg_size + hidden_bufs_size + closure_span;
+        let code_pos = i64::from(self.fn_positions[d_nr]);
+        // `@FR-G-Call`, loft#2059 — a slot holding a GENERATOR (its def returns `iterator<T>`)
+        // starts one, as `OpCoroutineCreate` does for a named call: the arguments and the
+        // closure become the paused frame, and the handle is the call's value.  Called as an
+        // ordinary function, its first `yield` ran in the caller's frame.
+        if self.data_ptr.get().is_some_and(|d| {
+            matches!(
+                d.def(d_nr as u32).returned().base(),
+                crate::data::Type::Iterator(..)
+            )
+        }) {
+            self.coroutine_create(d_nr as u32, u32::from(total), code_pos as u32);
+            return;
+        }
+        // The depth the callee's frame is about to occupy, recorded BEFORE `fn_call` pushes
+        // it so the two agree by construction rather than by an off-by-one.
+        let frame_depth = u32::try_from(self.call_stack.len()).unwrap_or(u32::MAX);
+        for buf in allocated_bufs {
+            self.fnref_bufs.push((frame_depth, buf));
+        }
+        for buf in work_bufs {
+            self.fnref_work.push((frame_depth, buf));
+        }
+        // loft#1185 — the allocation counter as it stands BEFORE the callee runs.  A store the
+        // callee hands back whose stamp is above this was minted inside the call and has no
+        // owner anywhere; one at or below it was already there (a capture, an argument) and is
+        // somebody else's.  `release_fnref_bufs` is where that comparison is made.
+        self.fnref_calls
+            .push((frame_depth, self.database.stores_allocated));
+        self.fn_call(d_nr as u32, total, code_pos);
+    }
+
+    /// Push the hidden buffers of the function `d_nr` that a call through a function value
+    /// owes it: the stack span they took, the answer buffers, and the work buffers.
+    fn push_fnref_hidden(&mut self, d_nr: usize) -> (u16, Vec<DbRef>, Vec<DbRef>) {
         // PLAN51 V-c interp — when the callee was promoted by `ref_return`
         // (parser/control.rs:3175) it has hidden Reference / Vector /
         // struct-Enum attribute(s) appended to its signature, but the
@@ -1505,64 +1569,7 @@ impl State {
                 hidden_bufs_size += u16::try_from(self.stack_pos - before).unwrap_or(0);
             }
         }
-        // Read closure DbRef from bytes 8..20 of the fn-ref slot.
-        // fn_var is distance from fn_ref slot START to TOS; slot+8 = TOS-(fn_var-8).
-        // NOTE: read closure BEFORE pushing hidden bufs above would have
-        // worked too, but we read it AFTER so the hidden-buf inserts
-        // don't shift our reference points; fn_var is computed against
-        // the PRE-call TOS, so reading it after any put_stack would use
-        // the wrong offset.  The hidden-buf pushes above DO shift TOS,
-        // so we must read closure AFTER them but compute its offset
-        // against the shifted TOS.  Adjust fn_var by hidden_bufs_size.
-        let closure = self.get_var::<DbRef>(fn_var + hidden_bufs_size - 8);
-        // loft#2889, `@FR-L-CapOwn` — the closure is an argument only of a function that
-        // declares one.  A fn field a lambda capturing nothing was written into can still hold
-        // a record: the one a frame's exit made to hand its captured stores to
-        // (`exit_handover`), which the field's release frees.  The call ignores it, as the C
-        // backend's dispatch on the target's own signature does.
-        let has_closure = closure.rec != 0
-            && self
-                .data_ptr
-                .get()
-                .is_none_or(|d| d.def(d_nr as u32).closure_record() != u32::MAX);
-        // Measured, not assumed, for the same reason as the hidden buffers above:
-        // the callee's frame must be told the span these pushes really occupy.
-        let before_closure = self.stack_pos;
-        if has_closure {
-            self.put_stack(closure);
-        }
-        let closure_span = u16::try_from(self.stack_pos - before_closure).unwrap_or(0);
-        let total = arg_size + hidden_bufs_size + closure_span;
-        let code_pos = i64::from(self.fn_positions[d_nr]);
-        // `@FR-G-Call`, loft#2059 — a slot holding a GENERATOR (its def returns `iterator<T>`)
-        // starts one, as `OpCoroutineCreate` does for a named call: the arguments and the
-        // closure become the paused frame, and the handle is the call's value.  Called as an
-        // ordinary function, its first `yield` ran in the caller's frame.
-        if self.data_ptr.get().is_some_and(|d| {
-            matches!(
-                d.def(d_nr as u32).returned().base(),
-                crate::data::Type::Iterator(..)
-            )
-        }) {
-            self.coroutine_create(d_nr as u32, u32::from(total), code_pos as u32);
-            return;
-        }
-        // The depth the callee's frame is about to occupy, recorded BEFORE `fn_call` pushes
-        // it so the two agree by construction rather than by an off-by-one.
-        let frame_depth = u32::try_from(self.call_stack.len()).unwrap_or(u32::MAX);
-        for buf in allocated_bufs {
-            self.fnref_bufs.push((frame_depth, buf));
-        }
-        for buf in work_bufs {
-            self.fnref_work.push((frame_depth, buf));
-        }
-        // loft#1185 — the allocation counter as it stands BEFORE the callee runs.  A store the
-        // callee hands back whose stamp is above this was minted inside the call and has no
-        // owner anywhere; one at or below it was already there (a capture, an argument) and is
-        // somebody else's.  `release_fnref_bufs` is where that comparison is made.
-        self.fnref_calls
-            .push((frame_depth, self.database.stores_allocated));
-        self.fn_call(d_nr as u32, total, code_pos);
+        (hidden_bufs_size, allocated_bufs, work_bufs)
     }
 
     /// The store a fn-ref call site hands a callee for its hidden return buffer of type
