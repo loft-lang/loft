@@ -1968,6 +1968,7 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
 /// program patches it to the made type before it makes the vector's wrapper.  An unpatched
 /// mark panicked in the job that placed the file.  Answers by hand: `total(5)` sums `3 i` for
 /// the even `i` below 5 (18), doubled 36, tripled 54.
+/// @falsified-at: 6d93f9e352 (its vectors not patched) — the edit's job panicked on a mark.
 #[test]
 fn a_vector_of_a_made_type_keeps_its_wrapper_when_another_file_is_edited() {
     let loft = env!("CARGO_BIN_EXE_loft");
