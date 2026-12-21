@@ -1125,7 +1125,9 @@ fn make_store(self: State, at: integer, tp: integer) {
 pub fn database(self: State) {
   pos = self.code_u16();
   db_tp = self.code_u16();
+  crt::set_pc(self.code_pos);
   self.make_store(self.stack_pos - pos, db_tp);
+  crt::set_pc(0);
 }
 
 pub fn database_n_p(self: State) {

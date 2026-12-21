@@ -1383,7 +1383,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           rfi = "";
         }
         e.last_forward_call = "";
+        e.unhinted_set = if !e.first_pass && hd < 0 && source < 0 { el_dispatch::unhinted_set_names(e, name, recv: if len(types) > 0 { types[0] } else { null }) } else { "" };
         x = argument_view(e, vars, el_ex_generic::hinted_argument(e, vars, ae!, eh, d: hd, i: len(list), sofar: types));
+        e.unhinted_set = "";
         e.pending_reduce_fwd_init = prev_rfi;
         if e.first_pass && source < 0 && name == "reduce" && len(list) == 1 && el_types::is_unknown(x.tp) {
           rfi = e.last_forward_call;
@@ -1523,6 +1525,10 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   // types select; any other name, the definition `find_fn` resolves.  A qualified call reaches
   // the overload set of the package it names alone (`source_set`, `@FR-Disp-Key`).
   set = if source < 0 { el_dispatch::own_set(e, name) } else { el_dispatch::source_set(e, source, name) };
+  if e.unhinted_set_refused {
+    e.unhinted_set_refused = false;
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   has_dflt = len(types) > 0 && !(el_types::type_var(e, el_types::base(first)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(first))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, source, name)) > 0;
   // A dispatcher a run-time decided call makes is placed where Rust's lexer then stands: past the
   // token after the call's `)`.
@@ -1533,7 +1539,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   if e.first_pass && (set >= 0 || has_dflt) {
     lits = [for t in types { t#index < len(args) && literal_argument(e, args[t#index]!) }];
   }
-  d = if set >= 0 || has_dflt { el_dispatch::select(e, set, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), only: source, literals: lits) } else { find_fn(e, name, routed_receiver(first, types), source) };
+  d = if set >= 0 || has_dflt { el_dispatch::select(e, set, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), only: source, literals: lits, arg_vals: list) } else { find_fn(e, name, routed_receiver(first, types), source) };
   // (`@FR-F-Std`: a name the program wrote reaches the standard library's `pub` items only.)
   d = if source < 0 { el::written_or_own(e, d, "n_{name}") } else { d };
   // loft#788 — a bare CALL is ambiguous the way a bare name is, and worse: both import orders
@@ -2055,7 +2061,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
           mrfi = "";
         }
         e.last_forward_call = "";
+        e.unhinted_set = if !e.first_pass && hint_nr < 0 { el_dispatch::unhinted_set_names(e, name, recv: x.tp) } else { "" };
         y = el_ex_generic::hinted_argument(e, vars, ae!, eh, d: hint_nr, i: len(list), sofar: types);
+        e.unhinted_set = "";
         e.pending_reduce_fwd_init = prev_mrfi;
         if e.first_pass && name == "reduce" && len(list) == 1 && el_types::is_unknown(y.tp) {
           mrfi = e.last_forward_call;
@@ -2151,10 +2159,20 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // receiver first (`x.m(a)` is `m(x, a)`, `F-Recv`).
   mset = el_dispatch::own_set(e, name);
   mrecv = routed_receiver(x.tp, types);
+  if mset < 0 {
+    mrdef = match el_types::base(el_types::unlink(mrecv)) { TyReference { n: mrn } => mrn, TyEnum { n: men } => men, _ => -1 };
+    if mrdef >= 0 {
+      mset = el_dispatch::source_set(e, el::def(e, el::method_family(e, mrdef)).source, name);
+    }
+  }
+  if e.unhinted_set_refused {
+    e.unhinted_set_refused = false;
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   // (`@FR-G-Default`: a visible interface's default body answers a receiver declaring no `m`.)
   mhas_dflt = !(el_types::type_var(e, el_types::base(mrecv)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(mrecv))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, -1, name)) > 0;
   diag_before = len(e.diags.entries);
-  d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1)) } else { find_fn(e, name, mrecv) };
+  d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), arg_vals: list) } else { find_fn(e, name, mrecv) };
   // `Parser::field`'s routine arm: a method of a type another source declares (a used library's
   // `fn matches(self: Lexer, …)`) is reached through the type's member — the slot's routine
   // where no method spelling of this scope names it (`find_fn` asks this source and the

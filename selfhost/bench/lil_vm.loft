@@ -408,7 +408,9 @@ fn run_batch(manifest_in: text, std_path: text, cli_mode: boolean, run_img_path:
         } else {
           ir::empty_run_image()
         };
-        mark_compiled_stdlib(b!);
+        if rep.is_script {
+          mark_compiled_stdlib(b!);
+        }
         nats = native_table::of(b!);
         st = bgen_image::stream(b!, nats);
         if st.why != "" {

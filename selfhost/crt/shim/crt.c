@@ -223,6 +223,28 @@ static loft_ref loft_crt_get_ref(loft_cx *cx, const int64_t *io, int64_t n) {
     return n < 3 ? loft_ref_null(cx) : loft_crt_ref(cx, io[0], io[1], io[2]);
 }
 
+static int64_t loft_crt_dummy_const = -1;
+static uint32_t loft_crt_cur_pc = 0;
+static uint32_t *loft_crt_alloc_pc = NULL;
+static uint32_t loft_crt_alloc_pc_cap = 0;
+
+static void loft_crt_note_pc(uint32_t nr, uint32_t pc) {
+    if (nr >= loft_crt_alloc_pc_cap) {
+        uint32_t ncap = loft_crt_alloc_pc_cap ? loft_crt_alloc_pc_cap * 2 : 64;
+        while (ncap <= nr) ncap *= 2;
+        uint32_t *grown = (uint32_t *) realloc(loft_crt_alloc_pc, (size_t) ncap * sizeof(uint32_t));
+        if (!grown) return;
+        memset(grown + loft_crt_alloc_pc_cap, 0, (size_t) (ncap - loft_crt_alloc_pc_cap) * sizeof(uint32_t));
+        loft_crt_alloc_pc = grown;
+        loft_crt_alloc_pc_cap = ncap;
+    }
+    loft_crt_alloc_pc[nr] = pc;
+}
+
+void loft_crt_set_pc(int64_t pc) {
+    loft_crt_cur_pc = pc > 0 ? (uint32_t) pc : 0;
+}
+
 /* OpDatabase of a record type, on the variable in `io`: a store it already names is cleared and
  * made again in place, any other variable gets a fresh store; the root is a zeroed record of
  * `bytes`. */
@@ -231,6 +253,7 @@ int64_t loft_crt_database(int64_t *io, int64_t n, int64_t bytes, int64_t tp) {
     LOFT_CRT_TRY_RET(cx, 0);
     loft_ref r = loft_crt_get_ref(cx, io, n);
     loft_database_typed(cx, &r, (uint32_t) bytes, (uint16_t) tp);
+    loft_crt_note_pc(r.store_nr, loft_crt_cur_pc);
     loft_crt_check_store_limit(cx, r.store_nr);
     loft_crt_put_ref(cx, io, n, r);
     LOFT_CRT_END(cx);
@@ -254,6 +277,12 @@ static void loft_crt_stack_span(loft_cx *cx, loft_store_t *s) {
 /* `database_defined`: a fresh stack store of at least `bytes` of frame, pinned to its slot. */
 int64_t loft_crt_stack_new(int64_t *io, int64_t n, int64_t bytes) {
     loft_cx *cx = &loft_main_cx;
+    if (cx->nstores == 0 && loft_crt_dummy_const < 0) {
+        loft_ref c0 = loft_ref_null(cx);
+        loft_database(cx, &c0, 8);
+        cx->stores[c0.store_nr].pinned = 1;
+        loft_crt_dummy_const = c0.store_nr;
+    }
     loft_ref r = loft_ref_null(cx);
     loft_database(cx, &r, (uint32_t) bytes);
     loft_store_t *s = &cx->stores[r.store_nr];
@@ -1237,6 +1266,11 @@ void loft_crt_stack_free(int64_t store) {
     loft_store_t *s = &cx->stores[store];
     s->pinned = 0;
     loft_free_ref(cx, loft_crt_ref(cx, store, LOFT_ST_PRIMARY, 8));
+    if (loft_crt_dummy_const >= 0 && (uint32_t) loft_crt_dummy_const < cx->nstores && cx->stores[loft_crt_dummy_const].live) {
+        cx->stores[loft_crt_dummy_const].pinned = 0;
+        loft_free_ref(cx, loft_crt_ref(cx, loft_crt_dummy_const, LOFT_ST_PRIMARY, 8));
+    }
+    loft_crt_dummy_const = -1;
 }
 
 /* A store's length in 8-byte words (`Store::capacity_words`). */
@@ -1703,6 +1737,7 @@ int64_t loft_crt_database_wrapper(int64_t *io, int64_t n, int64_t bytes, int64_t
         loft_set_u32(cx, &cx->stores[r.store_nr], r.rec, 4, loft_tp_out(cx, (uint16_t) tp));
     } else {
         loft_database_wrapper(cx, (const struct loft_tdesc_s *) loft_crt_types, &r, (uint32_t) bytes, (uint16_t) tp);
+        loft_crt_note_pc(r.store_nr, loft_crt_cur_pc);
     }
     loft_crt_check_store_limit(cx, r.store_nr);
     loft_crt_put_ref(cx, io, n, r);
@@ -3340,7 +3375,51 @@ int64_t loft_crt_type_names(void) {
 /* `store_memory()`: the runtime's own report over the interpreted program's stores. */
 int64_t loft_crt_store_memory(char *out, int64_t cap) {
     loft_cx *cx = &loft_main_cx;
+    uint8_t *hidden = cx->nstores ? (uint8_t *) calloc(cx->nstores, 1) : NULL;
+    if (hidden) {
+        for (uint32_t i = 0; i < cx->nstores; i++) {
+            if (cx->stores[i].live && cx->stores[i].pinned) {
+                hidden[i] = 1;
+                cx->stores[i].live = 0;
+            }
+        }
+    }
     loft_text t = loft_store_memory(cx, loft_crt_tnames, loft_crt_ntnames);
+    if (hidden) {
+        for (uint32_t i = 0; i < cx->nstores; i++) {
+            if (hidden[i]) cx->stores[i].live = 1;
+        }
+        free(hidden);
+    }
+    if (t.p && t.len > 0 && loft_crt_alloc_pc_cap > 0) {
+        loft_text rw = { 0, 0, 0 };
+        size_t pos = 0;
+        while (pos < t.len) {
+            const char *nl = (const char *) memchr(t.p + pos, '\n', t.len - pos);
+            size_t end = nl ? (size_t) (nl - t.p) : t.len;
+            const char *ln = t.p + pos;
+            size_t lnsz = end - pos;
+            uint32_t pc = 0;
+            if (lnsz > 8 && ln[0] == ' ' && ln[1] == ' ' && ln[2] == '#'
+                && memcmp(ln + lnsz - 5, " bc:0", 5) == 0) {
+                char *ep = NULL;
+                unsigned long sid = strtoul(ln + 3, &ep, 10);
+                if (ep > ln + 3 && sid < loft_crt_alloc_pc_cap) pc = loft_crt_alloc_pc[sid];
+            }
+            if (pc != 0) {
+                char tail[32];
+                int tn = snprintf(tail, sizeof tail, " bc:%u", pc);
+                loft_push(cx, &rw, ln, lnsz - 5);
+                loft_push(cx, &rw, tail, (size_t) tn);
+            } else {
+                loft_push(cx, &rw, ln, lnsz);
+            }
+            if (nl) loft_push(cx, &rw, "\n", 1);
+            pos = nl ? end + 1 : t.len;
+        }
+        loft_text_free(cx, &t);
+        t = rw;
+    }
     return loft_crt_out(cx, &t, out, cap);
 }
 

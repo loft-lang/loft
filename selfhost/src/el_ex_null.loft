@@ -1112,6 +1112,34 @@ fn tuple_default_node(e: el::El, t: ir::TypeT) -> ir::Node? {
 // (`panic("<x> is null")`, `x` quoted from the operand's first token, `@FR-N-Present`) where it
 // is not (`@FR-N-Present`, @C160: no default asked, so it
 // reaches a record and a struct enum) — an "ncr" block, the subject held in `_ncr_N` unless
+// `@FR-E-Asgn-Discharge`: `x? op= rhs` reads `x?` (defaulting null) and writes the result to `x`.
+pub fn compound_discharge(e: el::El, vars: el_vars::Vars, qat: integer, op: text, inner: integer, rhs: integer) -> Ex? {
+  v = match e.p.nodes[inner] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
+  if v < 0 {
+    return null;
+  }
+  vt = el_vars::tp(vars, v);
+  sv = el_types::base(el_types::peel_link(vt));
+  if !el_convert::plain_scalar(sv) && !(sv is TyText) {
+    return null;
+  }
+  if e.first_pass {
+    el_ex_place::note_compound_param(e, vars, v, op);
+  }
+  lx = postfix(e, vars, qat, "?", inner);
+  rx = el_ex_assign::expression(e, vars, rhs);
+  if e.first_pass || el_types::is_unknown(lx.tp) || el_types::is_unknown(rx.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  bin = op[..-1];
+  rc = el_ex_operator::builtin_op(e, vars, bin, lx, rx, spelled: op);
+  rc = el_ex_binary::width32_op(e, bin, lx.tp, rx.tp, rc);
+  slot = match vt { TyRefVar { inner } => inner, _ => vt };
+  guarded = el_convert::guard_compound(e, rc.code, slot, slot is TyOptional);
+  conv = el_convert::convert(e, vars, guarded, rc.tp, slot, false) ?? guarded;
+  ex(el_ir::v_set(v, conv), ir::TyVoid)
+}
+
 // it is a local.  The subject's fault-prone operation is made nullable first.
 #long "inherited"
 pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: integer?) -> Ex {

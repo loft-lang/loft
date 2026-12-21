@@ -3010,6 +3010,10 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
         v = el_vars::var(vars, name);
       }
     },
+    SPostfix { at: qat, op: qop, e: qe } => if qop == "?" && qe != null {
+      qres = el_ex_null::compound_discharge(e, vars, qat, op, qe!, rhs);
+      if qres != null { return qres!; }
+    },
     _ => {}
   }
   }

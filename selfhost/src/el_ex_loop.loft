@@ -1494,6 +1494,9 @@ pub fn comprehension_keyed_value(e: el::El, vars: el_vars::Vars, n: integer) -> 
 
 pub fn comprehension_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   declared = if vars.expect_node == n { match el_types::base(vars.expect) { TyVector { inner: dei } => dei, _ => ir::TyUnknown { n: 0 } } } else { ir::TyUnknown { n: 0 } };
+  if el_types::is_unknown(declared) && e.context >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == n {
+    declared = match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyVector { inner: rdei } => rdei, _ => ir::TyUnknown { n: 0 } };
+  }
   v = el_vars::create_unique(vars, "vec", ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] });
   built = comprehension_into(e, vars, v, n, declared: declared, as_value: true);
   vt = if !(built.tp is TyVoid) { built.tp } else { el_vars::tp(vars, v) };
@@ -2150,8 +2153,22 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   lv = loop_var(vars, src_id, if src_id == "_" { "_" } else { id }, if ctd >= 0 { ir::TyReference { n: ctd, dep: [vec] } } else if ranged || sliced || keyed || snap || texted || gen { elem } else { el_types::with_deps(elem, [vec]) });
   ttv = -1;
   tres = -1;
+  tfrom_v = -1;
+  ttill_v = -1;
+  tend_v = -1;
+  tsub_args: vector<ir::Node> = [];
   if texted {
-    ttv = el_vars::create_unique(vars, "for_text", match el_ir::unspan(x.code) { NdVar { n: tsv } => ir::TyText { dep: [tsv] }, _ => x.tp });
+    tsub_args = match el_ir::unspan(x.code) {
+      NdCall { def_nr: tsd, args: tsa } => if el::def(e, tsd).name == "OpGetTextSub" && len(tsa) == 3 { tsa } else { [] },
+      _ => []
+    };
+    traw_t = if len(tsub_args) == 3 { tsub_args[0]! } else { x.code };
+    ttv = el_vars::create_unique(vars, "for_text", match el_ir::unspan(traw_t) { NdVar { n: tsv } => ir::TyText { dep: [tsv] }, _ => x.tp });
+    if len(tsub_args) == 3 {
+      tfrom_v = el_vars::create_unique(vars, "slice_from", ir::TyInteger { spec: i32_spec() });
+      ttill_v = el_vars::create_unique(vars, "slice_till", ir::TyInteger { spec: i32_spec() });
+      tend_v = el_vars::create_unique(vars, "slice_end", count_type(e));
+    }
     tres = el_vars::create_unique(vars, "for_result", ir::TyCharacter);
   }
   vars.active_loops += [lv];
@@ -2166,6 +2183,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   } else if keyed {
     if is_loop_source_place(e, kr!.coll) {
       record_loop_source_places(e, vars, kr!.coll);
+    }
+  } else if texted && len(tsub_args) == 3 {
+    if is_loop_source_place(e, tsub_args[0]!) {
+      record_loop_source_places(e, vars, tsub_args[0]!);
     }
   } else if is_loop_source_place(e, x.code) {
     record_loop_source_places(e, vars, x.code);
@@ -2206,7 +2227,34 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   } else if keyed && !e.first_pass {
     rr_kr = el_ex_walk::resume_range(e, vars, kr!.iter, kr!.start, [ir::NdVar { n: kr!.iter }, kr!.coll, ir::NdInt { n: kr!.on }, ir::NdInt { n: kr!.arg }], kr!.elem, if kr!.partial { "Partial key match" } else { "Iterate keys" }, kr!.ct, el_ex_walk::block_open_pos(e, body!));
   }
+  c_keep_en = vars.expect_node;
+  c_keep_ex = vars.expect;
+  c_keep_et = vars.empty_tail;
+  c_seeded = false;
+  if !el_types::is_unknown(declared) && !(declared is TyVoid) && !is_nullable_wrapper(e, declared) && (el_types::base(declared) is TyVector || keyed_kind(el_types::base(declared)) || el_types::enum_context(e, declared) >= 0 || el_types::base(declared) is TyFunction) {
+    match e.p.nodes[body!] {
+      SBlock { stmts: c_ss } => if len(c_ss) > 0 {
+        match e.p.nodes[c_ss[-1]!] {
+          SStmt { e: c_se, semi: c_semi } => if !c_semi && c_se != null {
+            vars.expect = declared;
+            vars.expect_node = c_se!;
+            if e.p.nodes[c_se!] is SVecLit && el_types::base(declared) is TyVector {
+              vars.empty_tail = c_se!;
+            }
+            c_seeded = true;
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
   b = el_ex_assign::parse_block(e, vars, body!, "for", ir::TyUnknown { n: 0 });
+  if c_seeded {
+    vars.expect = c_keep_ex;
+    vars.expect_node = c_keep_en;
+    vars.empty_tail = c_keep_et;
+  }
   walk_in_tp = if keyed { kr!.ct } else if snap { snap_ct } else if ranged || sliced || texted { ir::TyIterator { step: elem, inner: ir::TyNull } } else { x.tp };
   step_v = el_ex_walk::split_loop_item_view(e, vars, lv, el_vars::tp(vars, lv), walk_in_tp, gen, el_ex_walk::block_after_pos(e, body!), el_ex_walk::body_and_filter(b.code, fc));
   el_walk_replace::finish(
@@ -2455,7 +2503,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     // (A text walk ends on its POSITION, never on the character read: a NUL the text holds is
     // `character`'s null, loft#755.)
     tbrk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
-    steps += [el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: ttv }])]), tbrk, ir::NdNull), el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpSizeText", [ir::NdVar { n: ttv }]), ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
+    tlim_c = if tend_v >= 0 { ir::NdVar { n: tend_v } } else { el::cl(e, "OpSizeText", [ir::NdVar { n: ttv }]) };
+    steps += [el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: ttv }])]), tbrk, ir::NdNull), el_ir::v_if(el::cl(e, "OpLeInt", [tlim_c, ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
   } else if !ranged && !sliced {
     steps += [vector_past_end(e, vec, idx)];
     if rev {
@@ -2624,7 +2673,28 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     items += [ir::NdInsert { items: rw_init_ops }, el_ir::v_loop(steps, "For comprehension")];
     return ex(ir::NdInsert { items: items }, ir::TyVoid);
   }
-  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] } } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(ttv, x_code), el_ir::v_set(tpos, ir::NdInt { n: 0 })] } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else { [el_ir::v_set(vec, x_code), el_ir::v_set(idx, if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
+  texted_init: vector<ir::Node> = if texted && tend_v >= 0 {
+    tsub_c: vector<ir::Node> = match el_ir::unspan(x_code) {
+      NdCall { def_nr: _, args: tsa2 } => if len(tsa2) == 3 { tsa2 } else { tsub_args },
+      _ => tsub_args
+    };
+    tfv_n = ir::NdVar { n: tfrom_v };
+    ttv_n = ir::NdVar { n: ttill_v };
+    tt_n = ir::NdVar { n: ttv };
+    [
+      el_ir::v_set(idx, ir::NdInt { n: 0 }),
+      el_ir::v_set(ttv, tsub_c[0]!),
+      el_ir::v_set(tfrom_v, tsub_c[1]!),
+      el_ir::v_set(ttill_v, tsub_c[2]!),
+      el_ir::v_set(tend_v, el::cl(e, "OpTextSliceEnd", [tt_n, tfv_n, ttv_n])),
+      el_ir::v_set(tpos, el::cl(e, "OpTextSliceStart", [tt_n, tfv_n, ttv_n]))
+    ]
+  } else if texted {
+    [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(ttv, x_code), el_ir::v_set(tpos, ir::NdInt { n: 0 })]
+  } else {
+    []
+  };
+  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] } } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { texted_init } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else { [el_ir::v_set(vec, x_code), el_ir::v_set(idx, if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
   items += [el_ir::v_loop(steps, "For comprehension")];
   if deferred_repoint {
     items += [el_ir::v_set(v, dest)];
@@ -3929,7 +3999,7 @@ pub fn format_for_carried(e: el::El, vars: el_vars::Vars, n: integer) -> boolean
         },
         _ => {}
       }
-      if e.p.nodes[sr] is SRange || vector_call_source(e, sr) {
+      if e.p.nodes[sr] is SRange || vector_call_source(e, sr) || el_ex_vector::slice_target(e, sr) >= 0 {
         return true;
       }
       sv = match e.p.nodes[sr] { SName { name: sn, member: sm } => if sm == "" { el_vars::var(vars, sn) } else { -1 }, _ => -1 };
@@ -4002,10 +4072,11 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   // (A `&vector` local is walked as the vector, `link_as_vector`.)
   st = link_as_vector(st);
   range = e.p.nodes[source] is SRange;
-  call_src = !range && sv < 0 && vector_call_source(e, source);
+  slice_tgt = if !range && sv < 0 { el_ex_vector::slice_target(e, source) } else { -1 };
+  call_src = !range && sv < 0 && slice_tgt < 0 && vector_call_source(e, source);
   walks_text = !range && st is TyText;
   keyed = !range && (st is TyHash || st is TySorted || st is TyIndex);
-  if len(binds) != 1 || par != null || body == null || (!range && !call_src && (sv < 0 || !(st is TyVector || walks_text || keyed))) {
+  if len(binds) != 1 || par != null || body == null || (!range && slice_tgt < 0 && !call_src && (sv < 0 || !(st is TyVector || walks_text || keyed))) {
     el::refuse(e, "a `for` in a format hole over a source other than a vector local or a range");
     return null;
   }
@@ -4016,12 +4087,43 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   lt: ir::TypeT = ir::TyVoid;
   idx = -1;
   rw: el_ex_for::RangeWalk? = null;
+  fss: el_ex_vector::SliceStart? = null;
   pos = -1;
   extra: vector<ir::Node> = [];
   scratch = -1;
   el_d = -1;
   call_hold: ir::Node = ir::NdNull;
-  if call_src {
+  text_sub_x = ex(ir::NdNull, ir::TyVoid);
+  has_text_sub = false;
+  if slice_tgt >= 0 {
+    _ = el_ex_base::start_loop(e, vars);
+    outer_fsl = vars.slice_node;
+    outer_fic = vars.iterable_context;
+    vars.slice_node = slice_tgt;
+    vars.iterable_context = true;
+    sx = el_ex_assign::expression(e, vars, source);
+    vars.iterable_context = outer_fic;
+    vars.slice_node = outer_fsl;
+    if sx.code is NdIter {
+      fss = el_ex_vector::slice_start(e, vars, sx, id);
+      idx = fss!.idx;
+      lt = fss!.elem;
+      init = match fss!.init { NdInsert { items: fsi } => fsi, _ => [fss!.init] };
+    } else if el_types::base(sx.tp) is TyText {
+      walks_text = true;
+      text_sub_x = sx;
+      has_text_sub = true;
+      idx = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
+      el_vars::set_defined(vars, idx);
+      pos = el_vars::add_variable(vars, "{id}#next", count_type(e), el_vars::Written);
+      el_vars::set_defined(vars, pos);
+      lt = ir::TyCharacter;
+      extra = [el_ir::v_set(idx, ir::NdInt { n: 0 })];
+    } else {
+      el::refuse(e, "a `for` in a format hole over a source other than a vector local or a range");
+      return null;
+    }
+  } else if call_src {
     // (`hold_loop_source`: `{id}#index`, the call — its own work refs — then `_vector_N`
     // holding its answer, which the walk reads.)
     idx = el_vars::add_variable(vars, "{id}#index", count_type(e), el_vars::Written);
@@ -4126,10 +4228,44 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   }
   tv = -1;
   res = -1;
+  fmt_end_v = -1;
   if walks_text {
-    tv = el_vars::create_unique(vars, "for_text", ir::TyText { dep: [sv] });
-    res = el_vars::create_unique(vars, "for_result", ir::TyCharacter);
-    init = [el_ir::v_set(tv, ir::NdVar { n: sv }), el_ir::v_set(pos, ir::NdInt { n: 0 })];
+    if has_text_sub {
+      fsub_args: vector<ir::Node> = match el_ir::unspan(text_sub_x.code) {
+        NdCall { def_nr: ftsd, args: ftsa } => if el::def(e, ftsd).name == "OpGetTextSub" && len(ftsa) == 3 { ftsa } else { [] },
+        _ => []
+      };
+      if len(fsub_args) == 3 {
+        fraw_t = fsub_args[0]!;
+        if is_loop_source_place(e, fraw_t) {
+          record_loop_source_places(e, vars, fraw_t);
+        }
+        fsrc_tp = match el_ir::unspan(fraw_t) { NdVar { n: frvn } => ir::TyText { dep: [frvn] }, _ => text_sub_x.tp };
+        tv = el_vars::create_unique(vars, "for_text", fsrc_tp);
+        ffrom_v = el_vars::create_unique(vars, "slice_from", ir::TyInteger { spec: i32_spec() });
+        ftill_v = el_vars::create_unique(vars, "slice_till", ir::TyInteger { spec: i32_spec() });
+        fmt_end_v = el_vars::create_unique(vars, "slice_end", count_type(e));
+        res = el_vars::create_unique(vars, "for_result", ir::TyCharacter);
+        ffv_n = ir::NdVar { n: ffrom_v };
+        ftv_n = ir::NdVar { n: ftill_v };
+        ftt_n = ir::NdVar { n: tv };
+        init = [
+          el_ir::v_set(tv, fraw_t),
+          el_ir::v_set(ffrom_v, fsub_args[1]!),
+          el_ir::v_set(ftill_v, fsub_args[2]!),
+          el_ir::v_set(fmt_end_v, el::cl(e, "OpTextSliceEnd", [ftt_n, ffv_n, ftv_n])),
+          el_ir::v_set(pos, el::cl(e, "OpTextSliceStart", [ftt_n, ffv_n, ftv_n]))
+        ];
+      } else {
+        tv = el_vars::create_unique(vars, "for_text", text_sub_x.tp);
+        res = el_vars::create_unique(vars, "for_result", ir::TyCharacter);
+        init = [el_ir::v_set(tv, text_sub_x.code), el_ir::v_set(pos, ir::NdInt { n: 0 })];
+      }
+    } else {
+      tv = el_vars::create_unique(vars, "for_text", ir::TyText { dep: [sv] });
+      res = el_vars::create_unique(vars, "for_result", ir::TyCharacter);
+      init = [el_ir::v_set(tv, ir::NdVar { n: sv }), el_ir::v_set(pos, ir::NdInt { n: 0 })];
+    }
   }
   vars.active_loops += [lv];
   vars.active_values += [ir::NdNull];
@@ -4170,7 +4306,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   // view of what it borrows included — `{for s in v {s}}`'s `text["s"]`.)
   vt = b.tp;
   el_vars::set_var_type(vars, val, vt);
-  step_v = if range || walks_text { lv } else { el_ex_walk::split_loop_item_view(e, vars, lv, lt, st, false, el_ex_walk::block_after_pos(e, body!), el_ex_walk::body_and_filter(b.code, fc)) };
+  step_v = if range || walks_text || fss != null { lv } else { el_ex_walk::split_loop_item_view(e, vars, lv, lt, st, false, el_ex_walk::block_after_pos(e, body!), el_ex_walk::body_and_filter(b.code, fc)) };
   el_walk_replace::finish(
     e,
     vars,
@@ -4218,9 +4354,16 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   } else if walks_text {
     tt = ir::NdVar { n: tv };
     tbrk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
+    ftlim = if fmt_end_v >= 0 { ir::NdVar { n: fmt_end_v } } else { el::cl(e, "OpSizeText", [tt]) };
     head = [el_ir::v_set(step_v, text_step(e, tv, pos, idx, res)),
       el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [tt])]), tbrk, ir::NdNull),
-      el_ir::v_if(el::cl(e, "OpLeInt", [el::cl(e, "OpSizeText", [tt]), ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
+      el_ir::v_if(el::cl(e, "OpLeInt", [ftlim, ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
+  } else if fss != null {
+    fsnext = el_ex_vector::slice_read(e, vars, fss!);
+    if fsnext == null {
+      return null;
+    }
+    head = [el_ir::v_set(step_v, fsnext!)];
   } else if range {
     head = [el_ir::v_set(step_v, el_ir::v_block(rw!.steps, lt, "Iter range"))];
   } else {

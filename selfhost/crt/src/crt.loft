@@ -164,6 +164,9 @@ fn c_stack_grow(store: integer, bytes: integer);
 fn c_stack_free(store: integer);
 #c "loft_crt_stack_free" "void(int64_t)"
 
+fn c_set_pc(pc: integer);
+#c "loft_crt_set_pc" "void(int64_t)"
+
 fn c_lock_constant(store: integer);
 #c "loft_crt_lock_constant" "void(int64_t)"
 
@@ -407,6 +410,10 @@ pub fn slot_arg_free(store: integer, at: integer) {
 // The run's end: the stack store released.
 pub fn stack_free(store: integer) {
   c_stack_free(store);
+}
+
+pub fn set_pc(pc: integer) {
+  c_set_pc(pc);
 }
 
 // A constant's store (`consts.loft`) pinned and read-only, as `Store::lock_constant` leaves it.
