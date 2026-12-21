@@ -27,13 +27,19 @@ Open, in order:
    the whole-built ones: 3144 of 3207 pass, 63 known, none unexpected (2026-12-21; the one
    unexpected before, `audience_crystal/tests/03-crystal-incr.loft`, was lil's call
    conversion converting the hidden work buffers past a callee's arity).  Built again after
-   edits, the per-file build met five defects, each fixed with a guard in
+   edits, the per-file build met nine defects, each fixed with a guard in
    `tests/per_file_build.rs`: a group job whose second pass read no member again, a
    function's work and transient twins and its body's helpers (`parallel` arms, `par`
    workers, cold exits) written to the shared unit, a vector only a body holds with no wrapper
-   in the link unit, a library with no function body taken for unbuilt, and a body that
-   travels in its header (a `&text` parameter) naming vector wrappers the placing program
-   never made, so the file and every file using it were parsed whole.
+   in the link unit, a library with no function body taken for unbuilt; a body that travels
+   in its header (a `&text` parameter) naming the vector wrappers and the generic instances
+   its parse made, which no placing program had, so the file and every file using it were
+   parsed whole; a body vector of a type the header makes left with its mark; the closure
+   release a placed unit calls dropped from the link unit; and a job storing a placed file's
+   unit over the file's own.  An edit of one body of `el_drop` (outside the cycles) builds in
+   51 s where the whole build of `lil_elab` takes 874 s: its front end 10.7 s, the program's
+   37.6 s, its C compile 1.6 s, 195 headers and 198 units reused; its unit is the whole
+   build's cut byte for byte (2026-12-21).
 3. **The production tier** (`--production`, `-O3`, named frames).  The default switch is
    made: per file is the default of the semantics build and of
    `selfhost/bench/scratch.py::cached_tool`, `LOFT_PER_FILE=0` the way to turn it off.
