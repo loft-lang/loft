@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A tuple result that holds a tuple is a result the jump cannot deliver: the call stays a call, and the
+// warning says so at the definition.
+fn f(n: integer, a: integer) -> ((integer, integer), integer) { if n == 0 { ((a, 1), 2) } else { f(n - 1, a + 1) } }
+fn main() { r = f(500, 0); println("{r.1}"); }
+// EXPECT: warning[tail-call-not-jumped]

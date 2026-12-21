@@ -2747,6 +2747,7 @@ impl Parser {
         if self.first_pass || crate::tail_frame::off() || !crate::keys::tail_warn_enabled() {
             return;
         }
+        self.data.tail_self_admitted.remove(&d_nr);
         let def = &self.data.definitions[d_nr as usize];
         let (d_self, calls) = {
             let own = crate::tail_frame::tail_calls(&def.code, d_nr, &def.variables, &self.data);
@@ -2777,6 +2778,8 @@ impl Parser {
             &crate::tail_frame::declared_params(def),
             d_self,
         ) else {
+            // Admitted: the pass must find this tail call again in the lowered body.
+            self.data.tail_self_admitted.insert(d_nr);
             return;
         };
         let name = self

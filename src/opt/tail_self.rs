@@ -83,10 +83,20 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         {
             continue;
         }
+        let name = def.name().to_string();
         if tail_calls(def.code(), d, def.variables(), data).is_empty() {
+            // The parser found a tail self-call on the source shape and admitted the frame, so
+            // it warned nothing: a lowered body that hides the call (behind a release the
+            // finder does not read as one) would leave a call that stops at `MAX_CALL_DEPTH`
+            // silently, which the rule forbids (@C155).
+            assert!(
+                !data.tail_self_admitted.contains(&d),
+                "internal compiler error — `{name}` calls itself in tail position, but the \
+                 lowered body hides the call from (R-TailSelf); LOFT_NO_TAIL_SELF=1 keeps the \
+                 call — please report this program"
+            );
             continue;
         }
-        let name = def.name().to_string();
         if let Err((clause, why)) = admit_frame_clause(
             def.variables(),
             def.returned(),
