@@ -48,6 +48,20 @@ fn cache_dir_for(script: &std::path::Path) -> PathBuf {
     script.parent().unwrap().join(".loft").join("cache")
 }
 
+/// The cached binaries in `cache_dir` (`native-…`): a split build keeps its unit objects
+/// beside them in `units/`, which is no binary.
+fn cached_binaries(cache_dir: &std::path::Path) -> Vec<PathBuf> {
+    fa::read_dir(cache_dir)
+        .expect("read cache dir")
+        .into_iter()
+        .map(|e| e.os_spelling())
+        .filter(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("native-"))
+        })
+        .collect()
+}
+
 /// The run executed a cached binary: the source-keyed fast path answered, or the binary cache
 /// did (the C build's `[loft-timing] binary-c <name> cache=hit` line).
 fn served_from_cache(stderr: &str) -> bool {
@@ -124,12 +138,7 @@ fn second_run_reuses_safe_cache() {
 
     // The cached binaries: a per-file build keeps its unit objects beside them (`units/`).
     let cache_dir = cache_dir_for(&script);
-    let entries: Vec<_> = fa::read_dir(&cache_dir)
-        .expect("read cache dir")
-        .into_iter()
-        .map(|e| e.os_spelling())
-        .filter(|e| e.to_string_lossy().contains("native-"))
-        .collect();
+    let entries = cached_binaries(&cache_dir);
     assert_eq!(entries.len(), 1, "expected exactly one cached binary");
 
     // Second run — should reuse the cached binary.  A reuse touches the entry (the cache
@@ -150,12 +159,7 @@ fn second_run_reuses_safe_cache() {
         "recompile happened when the cache was usable: {stderr}"
     );
 
-    let entries2: Vec<_> = fa::read_dir(&cache_dir)
-        .expect("read cache dir 2")
-        .into_iter()
-        .map(|e| e.os_spelling())
-        .filter(|e| e.to_string_lossy().contains("native-"))
-        .collect();
+    let entries2 = cached_binaries(&cache_dir);
     assert_eq!(entries2.len(), 1, "expected exactly one cached binary");
     assert_eq!(
         entries[0], entries2[0],
@@ -229,12 +233,10 @@ fn group_writable_cache_is_recompiled() {
     assert!(out.status.success());
 
     let cache_dir = cache_dir_for(&script);
-    let cached = fa::read_dir(&cache_dir)
-        .expect("read cache dir")
+    let cached = cached_binaries(&cache_dir)
         .into_iter()
         .next()
-        .expect("at least one cache file")
-        .os_spelling();
+        .expect("at least one cache file");
 
     // Loosen the cache file's mode to simulate an attacker-friendly cache
     // (group + other write).  The next run must reject it and recompile.
@@ -311,12 +313,10 @@ fn poisoned_cache_binary_is_not_executed() {
     assert!(String::from_utf8_lossy(&out.stdout).contains(marker));
 
     let cache_dir = cache_dir_for(&script);
-    let cached = fa::read_dir(&cache_dir)
-        .expect("read cache dir")
+    let cached = cached_binaries(&cache_dir)
         .into_iter()
         .next()
-        .expect("at least one cache file")
-        .os_spelling();
+        .expect("at least one cache file");
 
     // Replace the cached binary with a "poisoned" shell script that
     // would print an attacker marker if loft ran it.  Make it group-
