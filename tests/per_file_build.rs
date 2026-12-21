@@ -2634,6 +2634,7 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
 /// After an edit of `b`, `a` is placed and the link failed on an undefined symbol.  Answers by
 /// hand: `f` keeps 4, 7 and 5 (16), `plain` the odd 1, 7 and 5 (13): 29, with `Res` dropped
 /// once; `twice(4)` is 8, then 12.
+/// @falsified-at: 88f273530f (the release not kept) — the edit's link named it undefined.
 #[test]
 fn a_placed_files_closure_release_stays_linked_when_another_file_is_edited() {
     let loft = env!("CARGO_BIN_EXE_loft");
