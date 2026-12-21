@@ -462,12 +462,11 @@ impl FnWriter<'_> {
         } else {
             "loft_store_load_url_trusted"
         };
-        let code = match sc {
-            Some(sc) => format!("{f}(cx, {r}, {url}, {sha}{sc})"),
-            None => {
-                let who = name.trim_start_matches("n_");
-                self.with_open_sidecar(&r, who, &format!("{f}(cx, $r, {url}, {sha}$sc)"))
-            }
+        let code = if let Some(sc) = sc {
+            format!("{f}(cx, {r}, {url}, {sha}{sc})")
+        } else {
+            let who = name.trim_start_matches("n_");
+            self.with_open_sidecar(&r, who, &format!("{f}(cx, $r, {url}, {sha}$sc)"))
         };
         Ok(E::new(code, K::Bool))
     }

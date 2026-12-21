@@ -2200,9 +2200,6 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
     Ok(back.len() as u32)
 }
 
-/// Can another file reach a declaration of `source`?  The program's own file with `main` and
-/// nothing `pub` cannot, and writes no header (@PLN249 B10d); a used file always can.
-#[cfg(feature = "mmap")]
 /// The files whose header a build writes ([`check_all`]): every used file not placed from its
 /// header, the program's own only where another file calls into it.
 #[must_use]
@@ -2214,6 +2211,8 @@ pub fn written_sources(data: &Data) -> Vec<u16> {
         .collect()
 }
 
+/// Can another file reach a declaration of `source`?  The program's own file with `main` and
+/// nothing `pub` cannot, and writes no header (@PLN249 B10d); a used file always can.
 fn reachable_from_elsewhere(data: &Data, source: u16) -> bool {
     source != crate::data::MAIN_SOURCE
         || (0..data.definitions())

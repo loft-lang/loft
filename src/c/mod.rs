@@ -1133,7 +1133,7 @@ impl<'a> Cx<'a> {
                  if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores) return 0;\n    \
                  switch (LOFT_KNOWN(cx->stores[r.store_nr])) {\n",
             );
-            for tp in open.iter() {
+            for tp in open {
                 let _ = writeln!(
                     out,
                     "    case {tp}: return &loft_sidecar{};",
