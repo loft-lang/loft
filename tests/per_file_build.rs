@@ -2061,6 +2061,86 @@ fn a_test_file_links_its_libraries_units_on_every_run() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// The files of package `imp`: its entry passes its inner file on and declares the type the
+/// inner file names without importing it (`@FR-F-Surface`, loft#801).
+fn write_importer_package(dir: &Path) {
+    fa::create_dir_all(dir.join("lib/imp/src")).expect("package dir");
+    let files = [
+        (
+            "lib/imp/src/imp.loft",
+            "pub use imp_inner::*;\n\npub struct ImpPub { pub p_n: integer }\n",
+        ),
+        (
+            "lib/imp/src/imp_inner.loft",
+            "fn private_user() -> integer { ImpPub { p_n: 31 }.p_n }\n\n\
+             pub fn imp_pub() -> integer { private_user() }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+}
+
+/// `@FR-F-Surface` — a test file's first per-file build is the whole build and writes every
+/// used file's header, as a program's does, so the next builds place them.  Without them the
+/// next build built each file in a job that parses only what it uses: `imp_inner` alone, which
+/// names its importer's `ImpPub`, did not compile.  Answers by hand: `imp_pub()` is 31.
+/// @falsified-at: HEADSHA with the test runner writing no headers — run 3 failed
+///   "unknown type 'ImpPub'".
+#[test]
+fn a_test_files_first_build_writes_its_libraries_headers() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("test_file_headers");
+    let _ = fa::remove_dir_all(&dir);
+    write_importer_package(&dir);
+    fa::write(
+        dir.join("t.loft"),
+        "use imp;\n\nfn test_imp() {\n  assert(imp::imp_pub() == 31, \"imp: {imp::imp_pub()}\");\n}\n",
+    )
+    .expect("write the test file");
+    for run in 1..=4 {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--tests", "--native-c", "--lib", "lib", "t.loft"])
+            .output()
+            .expect("run loft --tests --native-c");
+        assert!(
+            out.status.success(),
+            "run {run} failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Surface` — a file that names its importer's type is built with that importer: its
+/// header's `@reaches` names the importer, so the two use each other and are one job.  Edited
+/// alone, the inner file was built in a job of its own, which knows no `ImpPub`.  Answers by
+/// hand: `imp_pub()` is 31, and 32 after the edit.
+/// @falsified-at: HEADSHA with the importer's types left out of `@reaches` — the edited build
+///   failed "unknown type 'ImpPub'".
+#[test]
+fn a_file_naming_its_importers_type_is_built_with_it() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("importer_type");
+    let _ = fa::remove_dir_all(&dir);
+    write_importer_package(&dir);
+    fa::write(
+        dir.join("main.loft"),
+        "use imp;\n\nfn main() {\n  println(\"{imp::imp_pub()}\");\n}\n",
+    )
+    .expect("write main");
+    assert_eq!(build(loft, &dir).answer, "31");
+    assert_eq!(build(loft, &dir).answer, "31");
+    edit(&dir, "lib/imp/src/imp_inner.loft", "p_n: 31", "p_n: 32");
+    assert_eq!(build(loft, &dir).answer, "32");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order` (@PLN249's gate) — an edit that sends files which use each other to one library
 /// job reads every function of every one of them on pass 2, whatever name the job reached each
 /// file by.  The job binds each member to a `use` name of its own; when the walk had already
