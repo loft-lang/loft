@@ -385,11 +385,13 @@ fn binding_clash(c: &str, stderr: &str) -> Option<String> {
     // The line is one of the file `cc` compiled: the whole program, or in a split build one
     // unit as `split_build` writes it (the text after its marker line).
     let decl_at = |unit: &[&str]| {
-        unit.get(line_no.checked_sub(1)?)
-            .map(|l| l.trim())
-            .filter(|d| d.starts_with("extern ") && d.contains(&format!("({symbol})(")))
-            .is_some()
-            .then_some(())
+        line_no
+            .checked_sub(1)
+            .and_then(|i| unit.get(i))
+            .is_some_and(|l| {
+                let d = l.trim();
+                d.starts_with("extern ") && d.contains(&format!("({symbol})("))
+            })
     };
     let unit: Vec<&str> = if c.contains(loft::c::SPLIT_UNIT) {
         c.split(loft::c::SPLIT_UNIT)
@@ -397,11 +399,13 @@ fn binding_clash(c: &str, stderr: &str) -> Option<String> {
                 u.split_once("*/\n")
                     .map(|(_, body)| body.lines().collect::<Vec<_>>())
             })
-            .find(|u| decl_at(u).is_some())?
+            .find(|u| decl_at(u))?
     } else {
         c.lines().collect()
     };
-    decl_at(&unit)?;
+    if !decl_at(&unit) {
+        return None;
+    }
     let decl = unit[line_no - 1].trim();
     // The wrapper the declaration sits in: `… n_<loft name>(…) {`.
     let binding = unit[..line_no - 1].iter().rev().find_map(|l| {
@@ -1174,6 +1178,27 @@ fn record_unit_times(
     crate::unit_times::record(&dir, &rows);
 }
 
+/// The compiled units' objects into the unit cache `dir`, and what this build `used` of it
+/// noted (a shared cache) or the rest swept (the program's own).
+fn keep_objects(
+    jobs: &[SplitJob],
+    used: &std::collections::HashSet<std::path::PathBuf>,
+    dir: &std::path::Path,
+) {
+    for job in jobs {
+        if let Some(cached) = &job.cached {
+            publish_object(&job.o, cached, dir);
+        }
+    }
+    if let Some(shared) = shared_cache() {
+        for u in used {
+            note_used(&shared, u);
+        }
+    } else {
+        sweep_unit_objects(dir, used, UNIT_CACHE_KEEP);
+    }
+}
+
 /// A split build (`LOFT_C_UNITS=1`): each unit of `text` (`loft::c::SPLIT_UNIT`
 /// lines) compiled to an object on its own — the shared one owning the runtime's state
 /// (`LOFT_SPLIT_OWN`), every other using it (`LOFT_SPLIT_USE`) — then the objects linked into
@@ -1286,18 +1311,7 @@ fn split_build(
         return Ok(failed);
     }
     if let Some(dir) = cache {
-        for job in &jobs {
-            if let Some(cached) = &job.cached {
-                publish_object(&job.o, cached, dir);
-            }
-        }
-        if let Some(shared) = shared_cache() {
-            for u in &used {
-                note_used(&shared, u);
-            }
-        } else {
-            sweep_unit_objects(dir, &used, UNIT_CACHE_KEEP);
-        }
+        keep_objects(&jobs, &used, dir);
     }
     let mut cmd = cc_spawn(cc);
     cmd.push_args(&flags);

@@ -711,12 +711,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         api: api_stamp(cx, &keys, source),
         bodied: bodied_of(data, &own),
         value_structs: value_structs_of(data, &own),
-        holders: own
-            .iter()
-            .enumerate()
-            .filter(|&(_, &d)| data.def(d).bound_holder)
-            .map(|(i, _)| i as u32)
-            .collect(),
+        holders: holders_of(data, &own),
         writes: written_params(data, &own),
         returns: return_classes(data, &own),
         params: param_facts(data, &own),
@@ -982,6 +977,15 @@ fn closure_params_of(data: &Data, own: &[u32]) -> Vec<(u32, u16, u8)> {
                 .into_iter()
                 .map(move |(p, bits)| (i as u32, p, bits))
         })
+        .collect()
+}
+
+/// [`Header::holders`]: by place among the file's declarations, each bound holder.
+fn holders_of(data: &Data, own: &[u32]) -> Vec<u32> {
+    own.iter()
+        .enumerate()
+        .filter(|&(_, &d)| data.def(d).bound_holder)
+        .map(|(i, _)| i as u32)
         .collect()
 }
 
