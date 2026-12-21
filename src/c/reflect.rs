@@ -85,7 +85,7 @@ fn read_row(s: &mut Stores, kt: u16) -> Row {
             })
             .collect()
     });
-    Row {
+    let row = Row {
         name: text(r.rec, base + at(s, "TypeInfo", "name")),
         kind: st.get_byte(r.rec, base + at(s, "TypeInfo", "kind"), 0),
         size: st.get_int_sized(
@@ -98,7 +98,10 @@ fn read_row(s: &mut Stores, kt: u16) -> Row {
         fields,
         variants,
         keys,
-    }
+    };
+    // One store per type, read and done with: a split build writes the table for every type.
+    s.free(&r);
+    row
 }
 
 /// The data fields of `kt` (`LayoutField::is_data`) as `reflect_field_at` reads them: position,
@@ -273,10 +276,12 @@ impl Cx<'_> {
 /// fact for the loft-written C writer (@PLN91 strand 12, `ir_store::bundle_facts`).
 pub(crate) fn table_of(stores: &Stores) -> String {
     {
-        // The clone keeps the schema and no stores (as `default_image`'s scratch); the answers
-        // are left in it and dropped with it.
+        // The clone keeps the schema and no stores (as `default_image`'s scratch); each row's
+        // store is freed once read (`read_row`).
         let mut scratch = stores.clone();
         scratch.max = 0;
+        // Store #0 is a program's stack store, which is never freed: the rows take later ones.
+        let _stack = scratch.database(1);
         let count = stores.types.len();
         let rows: Vec<Row> = (0..=count)
             .map(|kt| read_row(&mut scratch, kt as u16))
