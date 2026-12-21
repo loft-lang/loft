@@ -1763,6 +1763,60 @@ fn a_test_file_is_built_per_file() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A test file built per file links the units its library files stored, however often it is
+/// run: `times` calls `pair`'s method and uses `one`, a file with no function body, which
+/// `times`'s library job parses and writes a header for.  A job keeps only its members'
+/// headers, as a header is placed with its file's stored unit, and `one` gets a job of its own.
+/// Answers by hand: `times(6, 7)` is 6 * 7 + 1, 43.
+/// @falsified-at: HEADSHA every header the job wrote kept — run 3 has "no unit of
+///   …/lib/one.loft".
+#[test]
+fn a_test_file_links_its_libraries_units_on_every_run() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("test_file_beside");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::create_dir_all(dir.join("sub")).expect("sub dir");
+    let files = [
+        (
+            "lib/pair.loft",
+            "pub struct Pair { pub a: integer, pub b: integer }\n\n\
+             pub fn area(self: Pair) -> integer {\n  self.a * self.b\n}\n",
+        ),
+        ("lib/one.loft", "pub struct One { pub n: integer = 1 }\n"),
+        (
+            "lib/times.loft",
+            "use pair;\nuse one;\n\npub fn times(a: integer, b: integer) -> integer {\n  \
+             p = pair::Pair { a: a, b: b };\n  p.area() + one::One { }.n\n}\n",
+        ),
+        (
+            "sub/t.loft",
+            "use times;\n\nfn test_times() {\n  \
+             assert(times::times(6, 7) == 43, \"times: {times::times(6, 7)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    for run in 1..=4 {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--tests", "--native-c", "sub/t.loft"])
+            .output()
+            .expect("run loft --tests --native-c");
+        assert!(
+            out.status.success(),
+            "run {run} failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order` (@PLN249's gate) — an edit that sends files which use each other to one library
 /// job reads every function of every one of them on pass 2, whatever name the job reached each
 /// file by.  The job binds each member to a `use` name of its own; when the walk had already
