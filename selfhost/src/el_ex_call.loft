@@ -453,7 +453,15 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     return call_args(e, vars, inst, given, types, callback: callback);
   }
-  n = len(def.attributes);
+  // `add_defaults`' arity (@PLN249 B5): a callee's trailing work buffers are Phase B's to hand
+  // out (`el_buffers::patch_callers`), so a call counts the parameters before them.  A callee
+  // that arrives with its buffers — a test group's shared base promoted it — has them while
+  // its callers are read.
+  nwb = 0;
+  for wa in def.attributes {
+    nwb = if wa.work_buffer { nwb + 1 } else { 0 };
+  }
+  n = if len(def.attributes) - nwb < len(given) { len(given) } else { len(def.attributes) - nwb };
   if el_ex_generic::overfilled_call(e, vars, def, given) {
     return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
   }
@@ -471,11 +479,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // The hidden return buffer, whatever local it was renamed after (`RetPromotion::Rename`).
   // A hidden vector buffer (`add_defaults`' vector arm): a fresh `__ref_N` the result is
   // delivered into.  A pooled work buffer (`work_buffer`) is not carried.
-  last_t = if n > 0 { def.attributes[-1].typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+  last_t = if n > 0 { def.attributes[n - 1].typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
   // `add_defaults` hands a fresh work ref to a left-out record, struct-enum or vector parameter
   // with no default that is hidden or compiler-named (`__…`, a dispatcher's forwarded buffer).
-  promoted = n > 0 && (def.attributes[-1].hidden || (starts_with(own::attr_label(def.attributes[-1]!), "__") && el_ir::is_null(def.attributes[-1].value[0] ?? ir::NdNull)));
-  has_retbuf_attr = promoted && (last_t is TyReference || el_types::struct_enum_def(last_t) >= 0 || (last_t is TyVector && !(def.attributes[-1].work_buffer)));
+  promoted = n > 0 && (def.attributes[n - 1].hidden || (starts_with(own::attr_label(def.attributes[n - 1]!), "__") && el_ir::is_null(def.attributes[n - 1].value[0] ?? ir::NdNull)));
+  has_retbuf_attr = promoted && (last_t is TyReference || el_types::struct_enum_def(last_t) >= 0 || (last_t is TyVector && !(def.attributes[n - 1].work_buffer)));
   retbuf = n == len(given) + 1 && has_retbuf_attr;
 
   // `add_defaults`' `&text` and `__brk_<param>` (`@FR-I-Break`) arm: each trailing hidden text

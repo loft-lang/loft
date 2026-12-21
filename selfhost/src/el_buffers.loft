@@ -60,6 +60,14 @@ pub fn promote_work_buffers(e: el::El) {
       }
     }
   }
+  // `seed_placed_work_buffers` (@PLN249 B5): every definition that declares a work buffer is
+  // one whose calls Phase B patches, whatever declared it — a test group's shared base
+  // promoted a library's functions before this file's callers were read.
+  for d in e.b.data.definitions {
+    if !promoted.contains(d#index) && len([for wa in d.attributes if wa.work_buffer { 1 }]) > 0 {
+      promoted += [d#index];
+    }
+  }
   if len(promoted) == 0 {
     return;
   }
