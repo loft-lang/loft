@@ -349,16 +349,47 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           collapsed = fill_forwarder_binds(e, vars, bl, renamed);
         }
         if collapsed == null {
-          el::refuse(e, "a vector local that takes the return buffer, bound from a call");
-          return code;
+          // A local renamed onto `__retbuf` that was re-pointed at a fresh `__vdb` store (e.g.
+          // `v = a; v = v + [7]` in a plain function) is copied into `__retbuf` below, not refused.
+          has_ren_vdb = len([for rvd0 in el_types::deps(el_vars::tp(vars, renamed)) if rvd0 >= 0 && rvd0 < len(vars.vars) && starts_with(el_vars::label(vars, rvd0), "__vdb_") { 1 }]) > 0;
+          if !has_ren_vdb {
+            el::refuse(e, "a vector local that takes the return buffer, bound from a call");
+            return code;
+          }
+        } else {
+          bl = collapsed!;
         }
-        bl = collapsed!;
       }
       if tail != ptail2 && len(bl.operators) > 0 {
         bl.operators[-1] = el_ir::respan(bl.operators[-1]!, retype_tail_blocks(el_ir::unspan(bl.operators[-1]!), el_types::with_deps(el_types::without_deps(el_types::base(result)), [renamed])));
       }
       // (loft#1625, `borrowed_param_deps` → `ref_return(…, MidReturn)`: a parameter — or a field
       // of one — an early exit copies into the buffer is still published, after the buffer.)
+      // A local renamed onto `__retbuf` that was re-pointed at a fresh `__vdb` store (e.g. a
+      // whole-vector copy bind `v = a` in a plain function) is copied back into `__retbuf` at exit.
+      ren_vdb = -1;
+      for rvd in el_types::deps(el_vars::tp(vars, renamed)) {
+        if rvd >= 0 && rvd < len(vars.vars) && starts_with(el_vars::label(vars, rvd), "__vdb_") {
+          ren_vdb = rvd;
+        }
+      }
+      if ren_vdb >= 0 {
+        ren_elm = match el_types::base(result) { TyVector { inner: rei } => rei, _ => ir::TyVoid };
+        ren_rec = element_content(e, ren_elm);
+        if ren_rec >= 0 {
+          ren_orig = el_vars::add_variable(vars, "__retbuf_orig", ir::TyVector { inner: ren_elm, dep: [] }, el_vars::Made);
+          el_vars::set_defined(vars, ren_orig);
+          el_vars::set_skip_free(vars, ren_orig, "retbuf_rebound_copy");
+          bl.operators = [el_ir::v_set(ren_orig, ir::NdVar { n: renamed })] + bl.operators;
+          ren_b = ir::NdVar { n: ren_orig };
+          ren_src = ir::NdVar { n: renamed };
+          ren_own = el_types::with_deps(el_types::without_deps(el_types::base(result)), [renamed]);
+          bl.operators[-1] = el_ir::v_block([
+            el_ir::v_if(el::cl(e, "OpDistinctStore", [ren_src, ren_b]), ir::NdInsert { items: [el::cl(e, "OpClearVector", [ren_b]), el::cl(e, "OpAppendVector", [ren_b, ren_src, ir::NdInt { n: ren_rec }])] }, ir::NdNull),
+            ir::NdReturn { inner: ren_b }
+          ], ren_own, "one_buffer_vec_copy");
+        }
+      }
       rds = [rb];
       for rp in el_ex_copy::early_returned_params(e, vars, bl.operators, renamed) {
         if !rds.contains(rp) {
@@ -1031,7 +1062,8 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           // native `arguments()`, `j.keys()` — `var_bound_from_fresh_call`.)
           fresh_call = el_vars::tp(vars, n) is TyVector && (el_retpromo::syn_bound_from_fresh_call(e, vars.body, el_vars::name_of(vars, n)) || el_retpromo::bound_from_fresh_call(e, vars, code, n));
           views_arg = el_ex_copy::views_an_argument(vars, n) && !marked_vector_borrow(vars, n);
-          if !vars.vars[n].argument && (bound_to_branch(code, n) || vars.sunk_vectors.contains(n) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, n)) || el_ex_copy::views_a_local(vars, n) || views_arg || fresh_call || (el_vars::tp(vars, n) is TyVector && el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, n), false))) {
+          proj_bind = syn_bound_from_projection(e, vars.body, el_vars::name_of(vars, n));
+          if !vars.vars[n].argument && (bound_to_branch(code, n) || vars.sunk_vectors.contains(n) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, n)) || el_ex_copy::views_a_local(vars, n) || proj_bind || views_arg || fresh_call || (el_vars::tp(vars, n) is TyVector && el_ex_copy::appends_call_in_loop(e, vars.body, el_vars::name_of(vars, n), false))) {
             // `Bind`: the local is copied into the buffer at the tail, which the result borrows.
             el_trace::retpromo(e, vars, n, "Bind");
             if !el_types::deps(ret).contains(ba) {
@@ -1144,7 +1176,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     if bk < 0 && len(rvdeps) == 1 && rvdeps[0] != rv && rvdeps[0] >= 0 && rvdeps[0] < len(vars.vars) && starts_with(el_vars::label(vars, rvdeps[0]), "__ref_") && !vars.vars[rvdeps[0]].argument {
       bk = rvdeps[0];
     }
-    if bk < 0 && row >= 0 && (rvdeps.contains(rv) || el_ex_copy::views_an_argument(vars, rv)) {
+    if bk < 0 && row >= 0 {
       // `ref_return` with `materialize_vector_return_into` (loft#2694, loft#2692, @FR-F-Ret):
       // a returned join or argument-borrowing local walks its deps at BlockTail — renaming onto
       // an unplaced backing ahead of `rv`, substituting a trailing `__ref_N`, and copying `rv`
@@ -1274,6 +1306,37 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   }
   bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: buf }]), bl.operators[0]] };
   ir::NdBlock { block: [bl] }
+}
+
+fn syn_is_projection(e: el::El, n: integer) -> boolean {
+  if n < 0 { return false; }
+  match e.p.nodes[n] {
+    SMember { call } => !call,
+    SIndex { range } => !range,
+    STupleGet { index: _ } => true,
+    SParen { e: pe } => pe != null && syn_is_projection(e, pe!),
+    _ => false
+  }
+}
+
+fn syn_bound_from_projection(e: el::El, n: integer, name: text) -> boolean {
+  if n < 0 || e.p.nodes[n] is SLambda {
+    return false;
+  }
+  hit = match e.p.nodes[n] {
+    SLet { name: ln, e: lv } => ln == name && lv != null && syn_is_projection(e, lv!),
+    SAssign { op, target, e: av } => op == "=" && av != null && match e.p.nodes[target] { SName { name: tn, member } => tn == name && member == "", _ => false } && syn_is_projection(e, av!),
+    _ => false
+  };
+  if hit {
+    return true;
+  }
+  for c in el_length::children(e, n) {
+    if syn_bound_from_projection(e, c, name) {
+      return true;
+    }
+  }
+  false
 }
 
 fn count_syn_assigns(e: el::El, n: integer, name: text) -> integer {

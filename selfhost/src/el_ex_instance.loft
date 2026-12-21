@@ -1295,7 +1295,7 @@ fn derive_monomorph_deps(e: el::El, d: integer, g: integer) {
     return;
   }
   roots = answer_borrows(e, f, code, [d, g], whole);
-  if len(roots) == 1 && base != attr_nr(el::def(e, d), f.variables[roots[0]]!.name) {
+  if len(roots) == 1 && base >= 0 && base < len(el::def(e, d).attributes) && base != attr_nr(el::def(e, d), f.variables[roots[0]]!.name) {
     roots = [];
   }
   attrs: vector<integer> = [];

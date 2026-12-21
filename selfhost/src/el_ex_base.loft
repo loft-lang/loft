@@ -758,8 +758,6 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
   match n {
     NdReturn { inner } => match el_ir::unspan(inner) {
       NdVar { n: v } => if v != buf && !vars.vars[v].argument && (el_types::base(el_vars::tp(vars, v)) is TyVector) { ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [ir::NdVar { n: buf }, ir::NdVar { n: v }, ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] } } else { n },
-      // A top-level constant's view (`return NUMS`, `is_const_view`, loft#2585): copied into the
-      // buffer, which is returned — never the write-locked constant store itself.
       // `@FR-O-Buffer` — a call answering a store of its own (a bodiless native, `list_dir`
       // under its capability's `?` too) never writes the buffer: its answer is bound to a local
       // the scope frees and copied in, as a returned local is (`r = read_bytes(p); return r;`).
@@ -771,18 +769,28 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
         el_vars::set_defined(vars, fwd);
         ir::NdInsert { items: [el_ir::v_set(fwd, el_ir::unspan(inner)), el::cl(e, "OpReplaceVector", [ir::NdVar { n: buf }, ir::NdVar { n: fwd }, ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] }
       },
-      NdCall { def_nr: cd } => if el::def(e, cd).name == "OpConstRef" { ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: buf }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: buf }, el_ir::unspan(inner), ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] } } else { n },
+      // A top-level constant's view (`return NUMS`, `is_const_view`, loft#2585) or a vector-answering
+      // call (`return items(view(h, 0))`): copied into the buffer, which is returned.
+      NdCall { def_nr: cd } => if el::def(e, cd).name == "OpConstRef" || (el_types::base(el::def(e, cd).returned[0] ?? ir::TyVoid) is TyVector) { ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: buf }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: buf }, el_ir::unspan(inner), ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] } } else { n },
       // A fresh literal (`return [1]`) is copied into the buffer at its end — its own store
-      // freed — and the block answers the buffer (`materialize_vector_arms_into`).
+      // freed — and the block answers the buffer (`materialize_vector_arms_into`); a vector-typed
+      // call block copies its answer into the buffer likewise.
       NdBlock { block } => {
         lb = literal_backing_store(block[0]);
         bl = block[0];
-        if lb < 0 || lb == buf || len(bl.operators) == 0 {
+        if len(bl.operators) == 0 || lb == buf {
           return n;
         }
         b = ir::NdVar { n: buf };
-        bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: row }]), el::cl(e, "OpFreeRef", [ir::NdVar { n: lb }]), b] };
-        ir::NdReturn { inner: el_ir::respan(inner, ir::NdBlock { block: [bl] }) }
+        if lb >= 0 {
+          bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: row }]), el::cl(e, "OpFreeRef", [ir::NdVar { n: lb }]), b] };
+          return ir::NdReturn { inner: el_ir::respan(inner, ir::NdBlock { block: [bl] }) };
+        }
+        if (el_types::base(bl.result[0] ?? ir::TyVoid) is TyVector) && !el_ex_copy::delivered_into(inner, buf) {
+          bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, bl.operators[-1], ir::NdInt { n: row }]), b] };
+          return ir::NdReturn { inner: el_ir::respan(inner, ir::NdBlock { block: [bl] }) };
+        }
+        n
       },
       _ => n
     },
@@ -2105,8 +2113,10 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   }
   // The type's own method, in its nullability spellings, taking this receiver; a program's
   // `fn Op…` is never a bound's operator (`@FR-Op-Std`, @C132).
+  kname = el_dispatch::identity(e, arg);
   pname = if el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent >= 0 { el::def(e, el::def(e, tn).parent).name } else { tname };
-  for key in ["t_{len(tname)}{tname}_{fname}", "t_{len(tname) + 1}{tname}?_{fname}", "t_{len(pname)}{pname}_{fname}"] {
+  keys = if kname != "" && kname != tname { ["t_{len(kname)}{kname}_{fname}", "t_{len(tname)}{tname}_{fname}", "t_{len(tname) + 1}{tname}?_{fname}", "t_{len(pname)}{pname}_{fname}"] } else { ["t_{len(tname)}{tname}_{fname}", "t_{len(tname) + 1}{tname}?_{fname}", "t_{len(pname)}{pname}_{fname}"] };
+  for key in keys {
     m = el::def_nr(e, key);
     if m >= 0 && receives(e, m, tn) {
       if fname.starts_with("Op") || visible_count(el::def(e, m)) != want {
@@ -3708,7 +3718,7 @@ pub fn registration_name(e: el::El, t: ir::TypeT) -> text {
 // element's row (made where missing).  -1 where a leaf has no row yet.
 pub fn stored_row(e: el::El, t: ir::TypeT) -> integer {
   match t {
-    TyOptional { inner } => if el_types::base(inner) is TyVector { stored_row(e, el_types::base(inner)) } else { -1 },
+    TyOptional { inner } => if el_types::base(inner) is TyVector { stored_row(e, el_types::base(inner)) } else if el_types::nullable_scalar_elem(e, t) != "" { stored_row(e, el_types::base(inner)) } else { -1 },
     TyVector { inner } => {
       // (A narrow element's vector is laid out after the first pass.)
       if match el_types::base(inner) { TyInteger { spec: _ } => el_types::elem_name(e, el_types::base(inner)) != "integer", _ => false } {
@@ -4112,6 +4122,14 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
   if el_types::narrow_vector(t) {
     return el_schema::vector_type(e, el_schema::content_type(e, t));
   }
+  if t is TyVector {
+    evs0 = el_schema::elem_vector_store(e, t, nm);
+    if evs0 >= 0 {
+      return evs0;
+    }
+    ct0 = el_schema::content_type(e, t);
+    return if ct0 >= 0 { el_schema::vector_type(e, ct0) } else { -1 };
+  }
   match t {
     TyTuple { elems: tes } => {
       ttd = el_types::tuple_def_of(e, tes);
@@ -4176,7 +4194,7 @@ pub fn struct_literal_def(e: el::El, n: integer) -> integer {
       // (A library-qualified literal, `ltl::Pt { … }`, is that library's struct — as the lexer
       // resolves the name for Rust; an enum-qualified variant names no `use`, `qualified_def`.)
       d = el::qualified_def(e, name, member);
-      if d >= 0 && el::def(e, d).def_type == el::DT_STRUCT { d } else { -1 }
+      if d >= 0 && el::def(e, d).def_type == el::DT_STRUCT && !el_types::is_open_instance(e, d) { d } else { -1 }
     },
     _ => -1
   }

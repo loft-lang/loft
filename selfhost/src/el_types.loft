@@ -942,6 +942,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               el::refuse(e, "a descending hash key");
               return null;
             }
+            if inner! is TyReference {
+              el_schema::immutable(e, sub, k);
+            }
             el::queue_key_check(e, at, sub, k, name, false);
             names += [ir::NameRef { name: k }];
           }
@@ -949,7 +952,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           return if nullable { ir::TyOptional { inner: h } } else { h };
         }
         for k in keys {
-          el::queue_key_check(e, at, sub, if starts_with(k, "-") { k[1..] } else { k }, name, false);
+          knm = if starts_with(k, "-") { k[1..] } else { k };
+          if inner! is TyReference {
+            el_schema::immutable(e, sub, knm);
+          }
+          el::queue_key_check(e, at, sub, knm, name, false);
         }
         sk: vector<ir::SortKey> = [];
         for k in keys {
@@ -993,6 +1000,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           return null;
         }
         for k in keys {
+          if inner! is TyReference {
+            el_schema::immutable(e, sub, k);
+          }
           el::queue_key_check(e, at, sub, k, name, true);
         }
         c = if name == "trie" { ir::TyTrie { n: sub, key: keys[0], dep: [] } } else { ir::TyRadix { n: sub, names: names, dep: [] } };
@@ -1166,22 +1176,32 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           direct_ifaces = [for ab0 in el::def(e, assoc_h).bounds if ab0 >= 0 && el::def(e, ab0).def_type == el::DT_INTERFACE { ab0 }];
           all_ifaces = el::expand_interface_bounds(e, direct_ifaces);
           matches: vector<integer> = [];
+          match_ifaces: vector<integer> = [];
           for aif in all_ifaces {
             ad0 = el::def_nr(e, "{el::def(e, aif).name}.{assoc}");
             if ad0 >= 0 && !matches.contains(ad0) {
               matches += [ad0];
+              match_ifaces += [aif];
             }
           }
           if len(matches) == 1 {
             art = el::def(e, matches[0]!).returned[0] ?? ir::TyReference { n: matches[0]!, dep: [] };
             return if nullable { ir::TyOptional { inner: art } } else { art };
           }
-          if e.first_pass {
-            au = ir::TyUnknown { n: 0 };
-            return if nullable { ir::TyOptional { inner: au } } else { au };
+          au = ir::TyUnknown { n: 0 };
+          if !e.first_pass {
+            if len(matches) >= 2 {
+              el::diag_error(e, at, "associated type '{name}.{assoc}' is ambiguous — declared by both '{el::def(e, match_ifaces[0]!).name}' and '{el::def(e, match_ifaces[1]!).name}'");
+            } else if len(all_ifaces) == 0 {
+              el::diag_error(e, at, "type variable '{name}' has no interface bound — '{name}.{assoc}' requires a bound declaring `type {assoc}`");
+            } else if len(all_ifaces) == 1 {
+              el::diag_error(e, at, "'{el::def(e, all_ifaces[0]!).name}' has no associated type '{assoc}' — declare it with `type {assoc}` in the interface body");
+            } else {
+              bnames = join([for bi in all_ifaces { el::def(e, bi).name }], " + ");
+              el::diag_error(e, at, "none of '{name}'s bounds ({bnames}) declares associated type '{assoc}' — declare it with `type {assoc}` in the interface body");
+            }
           }
-          el::refuse(e, "an unresolved or ambiguous associated type `{name}.{assoc}`");
-          return null;
+          return if nullable { ir::TyOptional { inner: au } } else { au };
         }
         id0 = el::def_nr(e, name);
         if id0 >= 0 && el::def(e, id0).def_type == el::DT_INTERFACE {
@@ -1224,6 +1244,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       if el::def(e, d).def_type == el::DT_UNKNOWN {
         u = ir::TyUnknown { n: d };
         return if nullable { ir::TyOptional { inner: u } } else { u };
+      }
+      if el::def(e, d).def_type == el::DT_INTERFACE {
+        inm = el::def(e, d).name;
+        el::diag_error(e, at, "`{inm}` is an interface, not a type — a value always has a concrete type, and an interface only constrains one.  Take a type variable bounded by it, `fn f<T: {inm}>(x: T)`, or name the concrete type");
+        return ir::TyNever;
       }
       // `@FR-C-Var`: a variant TYPE is a record variant, the variant's own reference — not the
       // enum its values have.  A plain enum's value names no type; Rust refuses it on pass 2.

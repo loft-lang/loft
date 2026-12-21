@@ -424,7 +424,7 @@ pub fn variant_literal_def(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
     SStructLit { name: _ } => {
       d = literal_variant(e, n);
-      if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0 && !(el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE) { d } else { -1 }
+      if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0 && !(el::def(e, d).parent >= 0 && (el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE || el_types::is_open_instance(e, el::def(e, d).parent))) { d } else { -1 }
     },
     _ => -1
   }
@@ -1497,7 +1497,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     return Built { x: ex(ir::NdNull, if value { el_vars::tp(vars, v) } else { ir::TyVoid }), items: codes1, elem: in_t };
   }
   if needs_append_snap {
-    alinked = len([for lx in vars.vars if (lx.type_def[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 0;
+    alinked = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
     ahoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && tsyn < 0;
     asrow = el_ex_vector::append_row(e, in_t);
     if alinked || !ahoist || asrow < 0 || rows == null {
@@ -1546,7 +1546,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       } else {
         // `snapshot_read_destination` (`@FR-I-Comp`, `@FR-O-Detach`): a non-scalar element whose
         // items are hoistable and unlinked snapshots `v` into `_build_src_N` ahead of the re-mint.
-        linked_any = len([for lx in vars.vars if (lx.type_def[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 0;
+        linked_any = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
         all_hoist = len(recs) == 0 && len(nested) == 0 && !(in_t is TyTuple) && tsyn < 0 && len([for hx in xs if !el_ex_return::hoistable(e, hx.code) { 1 }]) == 0;
         srow = el_ex_vector::append_row(e, in_t);
         if linked_any || !all_hoist || srow < 0 || rows == null {
@@ -1825,7 +1825,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
     }
     if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && rec_reads_dest {
-      linked_rec_any = len([for lx in vars.vars if (lx.type_def[0] ?? ir::TyVoid) is TyRefVar { 1 }]) > 0;
+      linked_rec_any = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
       srow_rec = el_ex_vector::append_row(e, in_t);
       if linked_rec_any || srow_rec < 0 {
         el::refuse(e, "a vector literal rebinding a local it reads");
@@ -2530,7 +2530,7 @@ pub fn hands_place_to_writer(e: el::El, n: ir::Node, place: ir::Node) -> boolean
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
       body = d.code[0] ?? ir::NdNull;
-      if !((body is NdNull && d.rust != "") || d.purity == 1) {
+      if !((body is NdNull && (d.rust != "" || starts_with(d.name, "Op"))) || d.purity == 1) {
         for a in args {
           if (el_ex_place::contains_place_node(e, a, place) || place_prefix(e, a, place)) && (a#index >= len(d.attributes) || !d.attributes[a#index].value_const) {
             return true;
@@ -2586,7 +2586,7 @@ pub fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
       body = d.code[0] ?? ir::NdNull;
-      if !((body is NdNull && d.rust != "") || d.purity == 1) {
+      if !((body is NdNull && (d.rust != "" || starts_with(d.name, "Op"))) || d.purity == 1) {
         for a in args {
           if el_ir::reads_var(a, v) && (a#index >= len(d.attributes) || !d.attributes[a#index].value_const) {
             return true;

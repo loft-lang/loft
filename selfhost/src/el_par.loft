@@ -620,8 +620,8 @@ fn rewrite_whole_binds(e: el::El, n: ir::Node, var: integer, accessor: ir::Node,
 // safety is checked, and a value chosen at run time is refused (loft#1958).
 fn worker_def(e: el::El, worker: integer, elem: ir::TypeT) -> integer {
   match e.p.nodes[worker] {
-    SCall { at: _, f, args } => {
-      if f == null || len(args) == 0 {
+    SCall { at: _, f } => {
+      if f == null {
         return -1;
       }
       match e.p.nodes[f!] {

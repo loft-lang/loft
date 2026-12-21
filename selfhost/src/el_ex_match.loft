@@ -1026,11 +1026,6 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // An arm block answering a written `null` (a variant arm with bindings): its tail is
         // the result's null and the block is typed as the result.
         out[a#index].code = replace_block_null(a.code, nl!, result);
-      } else if hn != null && el_ex_if::ends_in_halt(e, a.code) && !el_ex_call::scalar(rbase) && !(rbase is TyText) {
-        // Beside a record arm the arms' own literal stores are stripped from the join
-        // (`arm_join_type`) — not carried.
-        el::refuse(e, "a match arm that halts beside a record or collection result");
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       } else if hn != null && el_ex_if::ends_in_halt(e, a.code) {
         // `@FR-C-Never`: the halt, then a value of the result type no run reaches.
         out[a#index].code = match a.code {
@@ -2121,7 +2116,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   ex(el_ir::v_block(setup + [m.code], m.tp, "stream match"), m.tp)
 }
 
-fn lexeme_lit_pattern(e: el::El, sed: integer, el0: integer) -> integer {
+pub fn lexeme_lit_pattern(e: el::El, sed: integer, el0: integer) -> integer {
   if sed < 0 {
     return -1;
   }

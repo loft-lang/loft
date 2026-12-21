@@ -809,7 +809,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     if member != "" && el::use_exists(e, name) {
       _ = el_diag::check_qualified_visibility(e, el::get_source(e, name), name, member, if lit_at >= 0 { lit_at } else { e.at });
     }
-    ud0 = el::literal_named_def(e, name, member);
+    ud0 = if member == "" && vars.enum_hint >= 0 && el::variant_of(e, vars.enum_hint, name) >= 0 { el::variant_of(e, vars.enum_hint, name) } else { el::literal_named_def(e, name, member) };
     if ud0 < 0 && member == "" && vars.enum_hint >= 0 {
       ud0 = el::variant_of(e, vars.enum_hint, name);
     }
@@ -821,7 +821,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   }
   vis_at = if lit_at >= 0 { lit_at } else { e.at };
   qual_refused = member != "" && el::use_exists(e, name) && el_diag::check_qualified_visibility(e, el::get_source(e, name), name, member, vis_at);
-  d = el::literal_named_def(e, name, member);
+  d = if member == "" && vars.enum_hint >= 0 && el::variant_of(e, vars.enum_hint, name) >= 0 { el::variant_of(e, vars.enum_hint, name) } else { el::literal_named_def(e, name, member) };
   if d < 0 && member == "" && vars.enum_hint >= 0 {
     d = el::variant_of(e, vars.enum_hint, name);
   }
@@ -1407,6 +1407,12 @@ pub fn keyed_member_write(e: el::El, vars: el_vars::Vars, field_ref: ir::Node, v
 // shape, or a member is no plain scalar or text.
 pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>, r: ir::Node, base: integer, val: ir::Node, vt: ir::TypeT, name: text) -> ir::Node? {
   td = el_types::tuple_def_of(e, elems);
+  if td < 0 && !e.first_pass {
+    td = el_types::tuple_def(e, elems, el::pos_at(e, if e.at >= 0 { e.at } else { 0 }));
+    if td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
+      el_schema::lay_out_late(e, td);
+    }
+  }
   items = match el_ir::unspan(val) { NdTuple { items: vi } => vi, _ => [] };
   vts = match vt { TyTuple { elems: ve } => ve, _ => [] };
   ops: vector<ir::Node> = [];
@@ -1470,7 +1476,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
       ops += el_ex_into::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!, fresh: true);
       continue;
     }
-    is_ptr_mt = mt is TyReference && (el_types::deps(mt).contains(el_types::MARKER) || el_types::deps(el_types::base(ta_tp)).contains(el_types::MARKER));
+    is_ptr_mt = mt is TyReference && (el_types::is_pointer(mt) || el_types::is_pointer(ta_tp));
     ptr_fit = is_ptr_mt && ((m is TyOptional && ht is TyNull) || (ht is TyReference && struct_ref(e, mt) == struct_ref(e, ht)));
     rec_fit = !is_ptr_mt && !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && struct_ref(e, mt) >= 0 && struct_ref(e, mt) == struct_ref(e, ht);
     // (`@FR-C-Var`: a variant literal's record lands in its enum's member.)
@@ -1518,12 +1524,11 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     if !fits {
       return null;
     }
-    if ptr_fit {
-      ops += [el::cl(e, "OpSetDbRef", [r, mpos, if ht is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { item }])];
-    } else if rec_fit || sen_fit {
-      rkt_d = if rec_fit { struct_ref(e, mt) } else { el_types::struct_enum_def(mt) };
+    if ptr_fit || rec_fit || sen_fit {
+      rkt_d = if ptr_fit || rec_fit { struct_ref(e, mt) } else { el_types::struct_enum_def(mt) };
       rkt = ir::NdInt { n: el::def(e, rkt_d).known_type };
-      ops += [el::cl(e, "OpCopyRecord", [item, el::cl(e, "OpGetField", [r, mpos, rkt]), rkt])];
+      src_rec = if ptr_fit && ht is TyNull { el::cl(e, "OpNullRefSentinel", []) } else { item };
+      ops += [el::cl(e, "OpCopyRecord", [src_rec, el::cl(e, "OpGetField", [r, mpos, rkt]), rkt])];
     } else if key_fit {
       kkt = el_schema::keyed_type(e, el_types::without_deps(mt));
       kfref = el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: kkt }]);

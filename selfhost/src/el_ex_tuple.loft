@@ -31,6 +31,7 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_binary;
 use el_ex_match;
 use el_ex_link;
 use el_ex_literal;
@@ -841,9 +842,6 @@ pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::Ty
 }
 
 pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex? {
-  if op != "=" {
-    return null;
-  }
   tse = match e.p.nodes[target] { STupleGet { e: a } => a ?? -1, _ => -1 };
   tix = match e.p.nodes[target] { STupleGet { index: b } => b, _ => -1 };
   if tse < 0 {
@@ -864,7 +862,10 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     return null;
   }
   mt = inner[tix]!;
-  if !(el_convert::plain_scalar(mt) || mt is TyText) {
+  if !(el_convert::plain_scalar(el_types::base(mt)) || mt is TyText) {
+    return null;
+  }
+  if op != "=" && mt is TyText && op != "+=" {
     return null;
   }
   lx = el_ex_assign::expression(e, vars, target);
@@ -893,6 +894,30 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     return null;
   }
   el_vars::in_use(vars, root, true);
+  if op == "+=" && mt is TyText && el_types::base(tx.tp) is TyText {
+    wt = el_vars::work_text(vars);
+    wat = ir::NdVar { n: wt };
+    ops = reads;
+    ops += [
+      el::cl(e, "OpClearText", [wat]),
+      el::cl(e, "OpAppendText", [wat, ir::NdTupleGet { var: w, idx: tix }]),
+      el::cl(e, "OpAppendText", [wat, tx.code]),
+      ir::NdTuplePut { var: w, idx: tix, inner: wat },
+      ir::NdTuplePut { var: root, idx: i0, inner: ir::NdVar { n: w } }
+    ];
+    return ex(el_ir::v_block(ops, ir::TyVoid, "nested_tuple_assign"), ir::TyVoid);
+  }
+  if op != "=" && el_convert::plain_scalar(el_types::base(mt)) {
+    cx = call_op(e, vars, op[..-1], [ir::NdTupleGet { var: w, idx: tix }, tx.code], [mt, tx.tp], spelled: op);
+    if el_types::is_unknown(cx.tp) {
+      return null;
+    }
+    cx = el_ex_binary::width32_op(e, op[..-1], mt, tx.tp, cx);
+    guarded = el_convert::guard_compound(e, cx.code, mt, mt is TyOptional);
+    ops = reads;
+    ops += [ir::NdTuplePut { var: w, idx: tix, inner: guarded }, ir::NdTuplePut { var: root, idx: i0, inner: ir::NdVar { n: w } }];
+    return ex(el_ir::v_block(ops, ir::TyVoid, "nested_tuple_assign"), ir::TyVoid);
+  }
   sv = stored(e, vars, tx, mt);
   if sv == null {
     return null;

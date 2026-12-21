@@ -1343,7 +1343,14 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   list: vector<ir::Node> = [];
   types: vector<ir::TypeT> = [];
   rfi = "";
-  for a in args {
+  pre_hd = if source >= 0 { look(e, source, "n_{name}") } else if el_dispatch::own_set(e, name) < 0 {
+    phd0 = el::def_nr(e, "n_{name}");
+    if phd0 >= 0 { phd0 } else {
+      pposs = el::possible(e, name);
+      if len(pposs) == 1 { pposs[0]! } else { -1 }
+    }
+  } else { -1 };
+  for a in reorder_named_args(e, pre_hd, 0, args) {
     match e.p.nodes[a] {
       SArg { at: aat, name: an, e: ae } => {
         if ae == null {
@@ -2035,7 +2042,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     }
   }
   mrfi = "";
-  for a in args {
+  for a in reorder_named_args(e, if el_dispatch::own_set(e, name) < 0 { hint_nr } else { -1 }, 1, args) {
     match e.p.nodes[a] {
       SArg { at: aat, name: an, e: ae } => {
         if ae == null {
@@ -2389,9 +2396,6 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   // A generator's handle has no definition to dispatch on: only `next` and `exhausted` take it
   // (answered by the caller), so any other call of it is named.
   if el_types::base(first) is TyIterator {
-    if free < 0 {
-      el::refuse(e, "a call of `{name}` on a generator's handle");
-    }
     return free;
   }
   tn = type_def_nr(e, first);
@@ -2678,6 +2682,64 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
     built += [ir::TyUnknown { n: 0 }];
   }
   true
+}
+
+pub fn reorder_named_args(e: el::El, d: integer, pos_base: integer, args: vector<integer>) -> vector<integer> {
+  if d < 0 || len(args) <= 1 {
+    return args;
+  }
+  prefix: vector<integer> = [];
+  named: vector<integer> = [];
+  slots: vector<integer> = [];
+  seen_named = false;
+  out_of_order = false;
+  last_slot = -1;
+  for a in args {
+    match e.p.nodes[a] {
+      SArg { name: an, e: ae } => {
+        if ae == null {
+          return args;
+        }
+        if an == "" {
+          if seen_named {
+            return args;
+          }
+          prefix += [a];
+        } else {
+          seen_named = true;
+          np = attr_nr(el::def(e, d), an);
+          if np < pos_base + len(prefix) || slots.contains(np) {
+            return args;
+          }
+          if np < last_slot {
+            out_of_order = true;
+          }
+          last_slot = np;
+          named += [a];
+          slots += [np];
+        }
+      },
+      _ => {
+        if seen_named {
+          return args;
+        }
+        prefix += [a];
+      }
+    }
+  }
+  if !out_of_order {
+    return args;
+  }
+  n_attrs = len(el::def(e, d).attributes);
+  sorted: vector<integer> = [];
+  for target in 0..n_attrs {
+    for s in slots {
+      if s == target {
+        sorted += [named[s#index]!];
+      }
+    }
+  }
+  prefix + sorted
 }
 
 // `Parser::foreign_member_cure`: the loft spelling of a member another language gives a vector

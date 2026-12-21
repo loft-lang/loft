@@ -1698,7 +1698,7 @@ fn nullable_some_type(e: el::El, c: integer) -> integer {
   schema_type(e, "{e.b.types[c]!.name}::Some")
 }
 
-fn immutable(e: el::El, d: integer, name: text) {
+pub fn immutable(e: el::El, d: integer, name: text) {
   // (A `__nullable<S>` element's keys are its payload's fields.)
   if el::def(e, d).def_type == el::DT_ENUM {
     sd = el_types::key_bearing_def(e, d);

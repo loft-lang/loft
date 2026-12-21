@@ -1005,9 +1005,11 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
           e.b.data.definitions[pvd].returned = [ir::TyVector { inner: el_types::without_deps(pin), dep: [] }];
         }
         e.b.data.definitions[pvd].parent = el_ex_base::type_def_nr(e, el_types::without_deps(pin));
-        if fbn != "" && !e.first_pass {
-          el::refuse(e, "a formatted vector of nullable scalars whose plain vector has no definition yet");
-          return;
+        if fbn != "" {
+          pvk = el_schema::schema_type(e, "vector<{pvn}>");
+          if pvk >= 0 {
+            e.b.data.definitions[pvd].known_type = pvk;
+          }
         }
       }
       if el_ex_base::has_nullable_vec_elem(inner) {

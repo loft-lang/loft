@@ -866,6 +866,15 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         el::diag_error(e, sn_tok, "expected {former_s}the `{named_s}` declared at {pw.file}:{pw.line}:{pw.pos}, got the one declared at {ph.file}:{ph.line}:{ph.pos} — two different types share this name on {ctx_s}{std_cure}");
       }
       conv += [arg];
+    } else if (at is TyTuple) && (pt is TyTuple) {
+      want_te = match pt { TyTuple { elems: wte } => wte, _ => [] };
+      td_arg = el_ex_closure::tuple_declared(e, vars, ex(arg, at), want_te);
+      if td_arg != null {
+        conv += [td_arg!];
+      } else {
+        refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
+        return null;
+      }
     } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || (record_enum(e, at) && plain_kind(pt))) {
       // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
@@ -1339,6 +1348,15 @@ pub fn buffered_loft_call(e: el::El, n: ir::Node) -> boolean {
       }
       last = def.attributes[len(args) - 1]!;
       last.hidden && !last.work_buffer && el_types::base(last.typedef[0] ?? ir::TyVoid) is TyVector
+    },
+    NdCallRef { var, args: _ } => {
+      if e.context < 0 || var < 0 || var >= len(el::def(e, e.context).variables.variables) {
+        return true;
+      }
+      match el_types::base(el::def(e, e.context).variables.variables[var].type_def[0] ?? ir::TyVoid) {
+        TyFunction { result, consts } => el_types::base(result) is TyVector && ((consts >> 32) & 1) == 0,
+        _ => true
+      }
     },
     _ => false
   }

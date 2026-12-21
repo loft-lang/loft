@@ -1736,7 +1736,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // the variant arm typed by its variant, the body borrowing the parameter.)
   if !e.first_pass && !el::def(e, e.context).returned_ref && heap_def(result) >= 0 {
     bt = el_ir::unspan(body_tail(code));
-    if bt is NdCall && under_ncr(bt) {
+    if bt is NdCall && under_ncr(e, bt) {
       el::refuse(e, "a record tail that views its argument through a `!` read");
     }
   }
@@ -2511,9 +2511,9 @@ fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: boole
 }
 
 // Is the place this read chain starts at an `ncr` block (a `!` read)?
-fn under_ncr(n: ir::Node) -> boolean {
+fn under_ncr(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdCall { args } => len(args) > 0 && under_ncr(args[0]!),
+    NdCall { def_nr, args } => starts_with(el::def(e, def_nr).name, "Op") && len(args) > 0 && under_ncr(e, args[0]!),
     NdBlock { block } => block[0].name == "ncr",
     _ => false
   }

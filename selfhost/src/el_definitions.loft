@@ -875,6 +875,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           e.pending_param_stubs = saved_pps;
           return "";
         }
+        if !e.first_pass && el_types::is_unknown(t!) && init == null && (!e.default || !(t! is TyVector)) {
+          el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "Expecting a clear type, found {el_convert::source_type_name(e, t!)}");
+        }
         // `Parser::ref_var_type`: a `&T` parameter is a link to the caller's `T`.  A tuple
         // whose every member a struct field can hold (`ref_tuple_is_record`: no `τ?`, no
         // function, no nested tuple) is a link to its `__tuple<…>` RECORD, as a `&S` is
@@ -882,14 +885,18 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if amp {
           if t! is TyTuple {
             rel = match t! { TyTuple { elems } => elems, _ => [] };
-            rok = len(rel) > 0 && len([for rm in rel if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple { 1 }]) == 0;
+            bad_els = [for rm in rel if (rm is TyOptional) || (el_types::base(rm) is TyFunction) || (el_types::base(rm) is TyRoutine) || (el_types::base(rm) is TyTuple) { rm }];
+            rok = len(rel) > 0 && len(bad_els) == 0;
             // (`Data::tuple_def` mints the record where no earlier use did; a member still
             // unresolved leaves the tuple as written, for the pass that resolves it.)
             rtd = if rok { el_types::tuple_def(e, rel, el::pos_at(e, e.at)) } else { -1 };
             if rtd < 0 && rok && e.first_pass {
               rtd = -2;
             }
-            if rtd == -1 {
+            if !rok && !e.first_pass && len(bad_els) > 0 {
+              bad_nm = el_convert::source_type_name(e, bad_els[0]!);
+              el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "a `&` reference tuple cannot hold a `{bad_nm}` element — a nullable, fn-ref or nested-tuple element has no record form the reference can address; take the tuple by value and return a new one, or use a struct");
+            } else if rtd == -1 && rok {
               e.pending_param_stubs = saved_pps;
               el::refuse(e, "a `&` parameter of a tuple");
               return "";
@@ -1614,13 +1621,10 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // pass then finds no constant, its definition kept.  That pass-1 view is not carried:
     // refused by name, so no later definition is numbered one lower.
     if len(params) == 0 && len(tvars) == 0 && el_def_types::ends_in_repeat_literal(e, body!) {
-      // (Its twin is registered on the first pass as Rust's is — the definition kept although
-      // the second pass finds no constant in it — the function itself refused.)
       if e.first_pass && !(made && starts_with(name, "__dflt_")) && el::made_nr(e, "__const_{el::def(e, e.context).name}") < 0 {
         rcd = el::add_made_def(e, "__const_{el::def(e, e.context).name}", el::def(e, e.context).position, el::DT_CONSTANT);
         e.b.data.definitions[rcd].returned = el::def(e, e.context).returned;
       }
-      el::refuse(e, "a function of no parameters whose body ends in a repeat literal (its pass-1 constant twin)");
     }
     // (A hoisted default is an internal function, `Definition::is_internal`: it gets no twin.)
     if e.first_pass && len(params) == 0 && len(tvars) == 0 && !(made && starts_with(name, "__dflt_")) && el_def_types::sole_vector_literal(e, body!) && el_def_types::const_twin_ok(e, e.context, body!) {

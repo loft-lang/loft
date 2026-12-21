@@ -1555,7 +1555,7 @@ pub fn hoistable(e: el::El, n: ir::Node) -> boolean {
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
       body = d.code[0] ?? ir::NdNull;
-      if !((body is NdNull && d.rust != "") || d.purity == 1) {
+      if !((body is NdNull && (d.rust != "" || starts_with(d.name, "Op"))) || d.purity == 1) {
         return false;
       }
       for a in args {

@@ -1255,7 +1255,7 @@ fn walk_fn_syn_diags(
       if op == "&" && !in_stmt_top {
         // An inline `&expr` outside a binding RHS, `return &expr`, or call argument is not a general unary operator!
         // `&` binds a live reference, and only as a bind's whole right-hand side (@C77).
-        el::diag_error(cx, at, "`&` is not a general operator");
+        el::diag_error(cx, at, "`&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`), and asks identity only as a whole side of `&a == &b`; do not use `&` in an argument or sub-expression");
       }
       if ue != null {
         walk_fn_syn_diags(cx, b, def, ue!, is_gen, false, st);
@@ -1434,7 +1434,12 @@ fn walk_fn_syn_diags(
       }
     }
     SBin { op, l, r } => {
-      if op == "==" || op == "!=" {
+      if (op == "==" || op == "!=") && is_amp_unary(cx.p, l) && is_amp_unary(cx.p, r) {
+        la = match cx.p.nodes[l!]! { SUnary { e: la0 } => la0, _ => null };
+        ra = match cx.p.nodes[r!]! { SUnary { e: ra0 } => ra0, _ => null };
+        if la != null { walk_fn_syn_diags(cx, b, def, la!, is_gen, false, st); }
+        if ra != null { walk_fn_syn_diags(cx, b, def, ra!, is_gen, false, st); }
+      } else if op == "==" || op == "!=" {
         walk_allow_amp_expr(cx, b, def, l, is_gen, st);
         walk_allow_amp_expr(cx, b, def, r, is_gen, st);
       } else {

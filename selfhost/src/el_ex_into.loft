@@ -1898,6 +1898,11 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           list += [ts!];
           found += [fname];
           continue;
+        } else if !el_types::is_pointer(at) && !(at is TyOptional) && struct_ref(e, at) >= 0 && (x.tp is TyNull) {
+          if !e.first_pass {
+            _ = el_convert::nstore_null_report(e, at, "the field", e.p.nodes[fe!].at);
+          }
+          fc = el::cl(e, "OpNullRefSentinel", []);
         } else {
           fc = stored(e, vars, x, at);
         }
@@ -3232,8 +3237,8 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
       return el::cl(e, "OpSetChildRec", [field, x.code, ir::NdInt { n: kt + (if el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 }) }]);
     }
     // A child read from another slot (`t.right = t.left`) or any other record value (`o.g` read
-    // through its tag) is set as it is read: the copy is the set's own (`members.rs:691-705`).
-    if same && (calls(e, xc, "OpRefFromChildRec") || from_tag) {
+    // through its tag, or an `if`/`match` answering the record) is set as it is read.
+    if same {
       return el::cl(e, "OpSetChildRec", [field, x.code, k]);
     }
     el::refuse(e, "an out-of-line field given a value that is no literal, local or fresh call of its record");
@@ -3803,6 +3808,10 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   }
   fna = attr_nr(el::def(e, d), fname);
   fnull = fna >= 0 && (el::def(e, d).attributes[fna]!.typedef[0] ?? ir::TyVoid) is TyOptional;
+  if !fnull && (x.tp is TyNull) {
+    _ = el_convert::nstore_null_report(e, ir::TyVector { inner: inner, dep: [] }, "the field", e.p.nodes[n].at);
+    return [ir::NdNull];
+  }
   // `@FR-R-Place` — "the buffer IS the place": a non-nullable field whose call expression
   // passes `place_buffer_of` is handed the field itself (`place_answer_copy` on a foreign exit).
   if !fnull && el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), ir::TyVector { inner: inner, dep: [] }) {

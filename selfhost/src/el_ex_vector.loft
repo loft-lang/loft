@@ -775,17 +775,17 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   init = ir::NdNull;
   subj = ir::NdNull;
   match x.code { NdIter { create, init: ii } => { subj = create; init = ii; }, _ => {} }
-  // A local rebound to a slice of ITSELF (`t = t[1..]`) keeps that range in place
-  // (`OpKeepRange`): carried for plain scalars.
-  keep = el_ir::unspan(subj) == ir::NdVar { n: v } && scalar_elem && !vars.vars[v].argument;
+  vdeps = el_types::deps(el_vars::tp(vars, v));
+  must_mint = el_vars::rebind_must_mint(vars, v);
+  keep = !must_mint && el_ir::unspan(subj) == ir::NdVar { n: v } && scalar_elem && !vars.vars[v].argument;
   // (`vector_needs_db_at_bind`: a bind that STARTS the local's binding finds it holding nothing,
   // whatever the first pass's dependency list — which names a later `s = other` — says, so the
-  // slice is not written into a store that does not exist, loft#2038.)
-  starts = !vars.vars[v].argument && vars.bind_starts == v && !(el_vars::tp(vars, v) is TyRefVar);
+  // slice is not written into a store that does not exist, loft#2038; a closure-shared or
+  // non-scalar rebind mints a fresh store likewise, `@FR-L-CapRebind`.)
+  starts = !vars.vars[v].argument && (vars.bind_starts == v || must_mint || (!scalar_elem && len(vdeps) > 0)) && !(el_vars::tp(vars, v) is TyRefVar);
   // A plain-scalar slice rebinding a local that holds its store already is cleared and copied
   // into that store (`slice_copy_form` without `needs_db`).
-  vdeps = el_types::deps(el_vars::tp(vars, v));
-  rebind = !keep && !starts && ((!vars.vars[v].argument && len(vdeps) > 0) || hidden_param(e, vars, v)) && scalar_elem;
+  rebind = !must_mint && !keep && !starts && ((!vars.vars[v].argument && len(vdeps) > 0) || hidden_param(e, vars, v)) && scalar_elem;
   if (len(vdeps) > 0 || vars.vars[v].argument) && !keep && !starts && !rebind {
     el::refuse(e, "a vector slice bound to a local that has a store");
     return null;
@@ -848,7 +848,11 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
   // (`insert_new`: the element and the local both borrow the store minted for the slice.)
   el_vars::depend(vars, elm_v, db);
-  el_vars::depend(vars, v, db);
+  if must_mint {
+    el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), [db]));
+  } else {
+    el_vars::depend(vars, v, db);
+  }
   // `slice_copy_form`'s loop for a text or a record element: each element read whole
   // (`Vector Index`), made through the local and written in — the local's elements, and the
   // element temp, borrowing the vector the slice reads.
