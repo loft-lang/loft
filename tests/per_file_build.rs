@@ -1801,8 +1801,8 @@ fn a_companion_type_keeps_its_bound_when_its_interface_is_placed() {
 /// probed for its bridge symbols by the names a whole build gave them, so nothing more is
 /// said.  The first build stores the state; the second places `lb`.
 /// Answers by hand: `lb::twice(21)` is 42.
-/// @falsified-at 498c68465c: the second run exits 2, "the C backend does not carry this
-/// program yet: main: refused on request (LOFT_C_REFUSE)", and runs nothing.
+/// @falsified-at ae2d6a4153 with the fallback's condition put back to any headers directory:
+/// the second run exits 2, "main: refused on request (LOFT_C_REFUSE)", and runs nothing.
 #[test]
 fn a_refused_per_file_build_runs_interpreted_with_its_libraries_whole() {
     let loft = env!("CARGO_BIN_EXE_loft");
