@@ -3017,6 +3017,20 @@ pub(crate) const SPLIT_COPY: &str = "@copy";
 /// A function the program makes from every file — the upgrade drain, which calls each file's
 /// fills, and the register of its upgrade routines — is a fact of the whole program: its body
 /// goes to the link unit (`None`, B9), and each unit that calls it declares it.
+/// `text`, a body written for function `d` — its own or a twin of it (the work twin's `__wr`,
+/// the transient twin's `__tr…`) — marked for `d`'s unit in a split build, as `framed` marks
+/// the function's own body.  A split build takes a twin only for a callee of the caller's own
+/// file (`Cx::body_seen`), so the twin is that file's: in the shared unit, which the link step
+/// writes again without the bodies a cached unit's twins need, an incremental build lost it.
+pub(crate) fn in_its_unit(cx: &Cx, d: u32, text: &str) -> String {
+    match split_file(cx.data, d) {
+        Some(file) if cx.split_units.get() => {
+            format!("\n{SPLIT_FN}{file}*/\n{text}{SPLIT_FN_END}\n")
+        }
+        _ => text.to_string(),
+    }
+}
+
 fn split_file(data: &Data, d: u32) -> Option<&str> {
     let def = data.def(d);
     if data.per_file && matches!(def.name(), "n___upgrade_drain" | "n___upgrade_register") {

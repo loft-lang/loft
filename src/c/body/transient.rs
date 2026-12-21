@@ -335,7 +335,8 @@ impl Cx<'_> {
                     let _ = writeln!(st.protos, "{inner};");
                 }
                 let _ = writeln!(st.protos, "{sig};");
-                let _ = write!(st.bodies, "\n{sig} {{\n{body}}}\n");
+                let text = crate::c::in_its_unit(self, key.d, &format!("\n{sig} {{\n{body}}}\n"));
+                st.bodies.push_str(&text);
                 if trace() {
                     eprintln!("[transient] twin {name}");
                 }
@@ -1156,11 +1157,13 @@ impl Cx<'_> {
             None => (String::new(), ""),
         };
         let _ = writeln!(self.gen_decls.borrow_mut(), "{inner_sig};\n{sig};");
-        let _ = write!(
-            self.gen_bodies.borrow_mut(),
+        let text = format!(
             "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n{push}{mark}{walk_enter}{enter}    {inner}({});\n{leave}{walk_leave}{back}    loft_frame_pop(cx);\n}}\n",
             call.join(", ")
         );
+        self.gen_bodies
+            .borrow_mut()
+            .push_str(&crate::c::in_its_unit(self, d, &text));
         Ok(())
     }
 }
