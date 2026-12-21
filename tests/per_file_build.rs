@@ -2627,6 +2627,7 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
 /// `back(n) = 3 + 3 n + round(n - 1)` and `round(n) = back(n - 1) + 1`; `twice(5)` is 10,
 /// then 15.  The edit of `b` runs `b`'s front end alone, though `c` has no function.
 /// @falsified-at: dc41adcee6 (its wrappers from `vectors` not made) — the second build failed to link.
+/// @falsified-at: 19135874cd (its empty unit for `c` not stored) — the edit of `b` ran `c`'s front end.
 #[test]
 fn a_vector_a_body_holds_keeps_its_wrapper_when_another_file_is_edited() {
     let loft = env!("CARGO_BIN_EXE_loft");
