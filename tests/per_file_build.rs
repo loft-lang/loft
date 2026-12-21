@@ -2468,6 +2468,66 @@ fn a_placed_dependencys_auto_used_names_are_imported() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A library function whose reach the C refuses — `cooked` calls a native with only a Rust
+/// part — is no refusal of a program that does not reach it, parsed or placed: the one-unit
+/// build never writes it, and a per-file build leaves it out of the file's unit
+/// (`c::emit_per_file`).  A program that reaches it placed is refused in the words of the
+/// one-unit build, through the refusal the header carries (`c_refuses`), not by a link that
+/// finds no `cooked`.  Answers by hand: twice(21) = 42.
+/// @falsified-at: <sha1> with the unreached roots written — "raw_of: native raw_of" on the
+///   first build; <sha2> with the fact unread — "`cc` rejected the C", the link failing.
+#[test]
+fn a_placed_function_the_c_refuses_is_refused_only_where_reached() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_c_refused");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/nl.loft",
+            "pub fn twice(x: integer) -> integer { x * 2 }\n\
+             fn raw_of(x: integer) -> integer;\n#native \"loft_probe_raw_of\"\n\
+             pub fn cooked(x: integer) -> integer { raw_of(x) + 1 }\n",
+        ),
+        (
+            "main.loft",
+            "use nl::*;\nfn main() {\n  println(\"t {twice(21)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "t 42");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "t 42");
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
+    edit(&dir, "main.loft", "{twice(21)}", "{twice(21)} {cooked(1)}");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env_remove("LOFT_NO_CACHE")
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .arg("--native")
+        .arg("--lib")
+        .arg("lib")
+        .arg("main.loft")
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert_eq!(run.status.code(), Some(2), "refused: {err}");
+    assert!(
+        err.contains("does not carry this program yet: raw_of: native raw_of")
+            && !err.contains("rejected the C"),
+        "refused as the one-unit build refuses it: {err}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// A lazy driver keeps the buffers its callees take: the runtime calls it on a miss through the
 /// one shape every driver has, which hands no buffer (`work_buffer_def_decline`).  A per-file
 /// build takes every `pub` function to run again, so `kl::pick` takes a buffer for the vector

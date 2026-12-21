@@ -64,6 +64,7 @@ pub mod writes;
 pub fn fact_hooks() -> crate::scopes::FactHooks {
     crate::scopes::FactHooks {
         returns_non_sentinel: non_sentinel::callee_returns_non_sentinel,
+        native_refusal: crate::c::native_refusal,
     }
 }
 
