@@ -7378,6 +7378,25 @@ fn run_tag_command(args: &[String]) -> i32 {
 }
 
 #[expect(clippy::too_many_lines, reason = "inherited")]
+/// Run this command again interpreted (`--interpret` before the arguments it was given) and
+/// exit as that run exits: a per-file default run whose program the C backend refuses has
+/// placed its libraries from their headers, and interpreting needs every body
+/// (NATIVE.md § Native→interpreter fallback).
+fn interpret_whole() -> ! {
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
+    let mut cmd = Spawn::new(Program::os(exe))
+        .tree(Tree::Foreground)
+        .arg("--interpret")
+        .args(std::env::args_os().skip(1));
+    loft::timeout::blocked_on("the interpreted run");
+    let status = cmd.status().unwrap_or_else(|e| {
+        eprintln!("loft: cannot run the program interpreted: {e}");
+        std::process::exit(1);
+    });
+    loft::timeout::unblocked();
+    std::process::exit(status.code().unwrap_or(1));
+}
+
 fn main() {
     // A `#c` binding and a library's C unit write through the C runtime: the bytes they write
     // are a compiled program's, with no `\r\n` for `\n` (`platform::c_stdio_binary`).
@@ -11804,9 +11823,22 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers
                 // another command (NATIVE.md § Native→interpreter fallback).
-                // A program placed from headers (`LOFT_HEADERS`, @PLN249) has no bodies for
-                // its placed files: there is nothing to interpret.
-                if native_requested || native_required || ship_build || p.headers_dir.is_some() {
+                if native_requested || native_required || ship_build {
+                    eprintln!("loft: {reason}");
+                    std::process::exit(2);
+                }
+                // A per-file build placed the libraries from their headers, so this process
+                // holds none of their bodies: the run that interprets parses every file, in a
+                // process of its own.
+                if per_file.is_some() {
+                    if native_utils::loft_source_tree().is_some() {
+                        eprintln!("loft: {reason}; running interpreted instead.");
+                    }
+                    interpret_whole();
+                }
+                // A program placed from headers by request (`LOFT_HEADERS`, @PLN249) has no
+                // bodies for its placed files: there is nothing to interpret.
+                if p.headers_dir.is_some() {
                     eprintln!("loft: {reason}");
                     std::process::exit(2);
                 }

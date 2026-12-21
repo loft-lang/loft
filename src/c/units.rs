@@ -712,7 +712,9 @@ fn exported_fns(
 /// The written `unit` as the units of a split build, each starting with a
 /// `SPLIT_UNIT <name>*/` line: the shared unit first, then one per file in a fixed order.
 /// `runtime_end` closes the runtime in the head: nothing before it is rewritten.  A unit with no
-/// `SPLIT_SHARED` mark is returned as it is.
+/// `SPLIT_SHARED` mark is returned as it is.  The build exports what a unit's callers need
+/// (`into_units_exporting`); this form, exporting nothing more, is the tests'.
+#[cfg(test)]
 pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
     into_units_exporting(unit, runtime_end, &HashSet::new())
 }
