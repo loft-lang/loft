@@ -14,11 +14,14 @@ fn scratch(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("loft-per-file-{name}-{}", std::process::id()))
 }
 
-/// One build: its answer, the library files whose front end it ran, the units it compiled.
+/// One build: its answer, the library files whose front end it ran, the units it compiled, and
+/// each file a job or the link step parsed though its header was there to place
+/// (`LOFT_TRACE_HEADERS`: the file and why its header was not placed).
 struct Step {
     answer: String,
     fronts: Vec<String>,
     compiled: Vec<String>,
+    parsed: Vec<String>,
 }
 
 fn build(loft: &str, dir: &Path) -> Step {
@@ -31,6 +34,7 @@ fn build_from(loft: &str, dir: &Path, lib: &str) -> Step {
         .current_dir(dir)
         .env("LOFT_PER_FILE", "1")
         .env("LOFT_TRACE_PER_FILE", "1")
+        .env("LOFT_TRACE_HEADERS", "1")
         .env_remove("LOFT_NO_CACHE")
         // The program's own object cache, not the harness's shared one: an object another run
         // compiled is not compiled again.
@@ -62,6 +66,13 @@ fn build_from(loft: &str, dir: &Path, lib: &str) -> Step {
         answer: String::from_utf8_lossy(&run.stdout).trim_end().to_string(),
         fronts: named("per-file: front end "),
         compiled: named("per-file: compile "),
+        // A job's own file is its root's `per_file_unit_<n>`, parsed on purpose.
+        parsed: err
+            .lines()
+            .filter_map(|l| l.strip_prefix("[headers] "))
+            .filter(|l| l.contains(" parsed: ") && !l.starts_with("per_file_unit_"))
+            .map(|l| l.replace('\\', "/").replace(&base, ""))
+            .collect(),
     }
 }
 
@@ -1949,6 +1960,52 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
     edit(&dir, "lib/a.loft", "{ x * x }", "{ x * x + 1 }");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "13 [5,10,17] 15 [8,27]");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// A function with a `&text` parameter carries its body in its header (`Data::body_travels`),
+/// and that body names the store wrapper (`main_vector<T>`) of each vector it holds.  A job
+/// that places the file makes each such wrapper from the header's stub, as it makes a tuple:
+/// without that, every job and link step of a file that uses `a` parsed `a` whole, and in a
+/// `use` cycle every file that uses those, which made one edited body cost a whole build.
+/// Answers by hand: `shapes(4, w)` pops jobs 4, 3, 2, 1, 0 (`t` = 10, five names); `twice`
+/// doubles it (20w5), then triples it (30w5); with `t += k.n * 2` it is 60w5.
+#[test]
+fn a_travelling_body_keeps_its_vectors_placed_when_another_file_is_edited() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("travelling_vectors");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "pub struct Job { pub kind: integer, pub n: integer }\n\
+             pub fn shapes(n: integer, why: &text) -> integer {\n  \
+             jobs: vector<Job> = [Job { kind: 1, n: n }];\n  names: vector<text> = [];\n  \
+             t = 0;\n  while len(jobs) > 0 {\n    k = jobs[len(jobs) - 1]!;\n    \
+             jobs.remove(len(jobs) - 1);\n    names += [\"j{k.n}\"];\n    \
+             if k.n > 0 { jobs += [Job { kind: 2, n: k.n - 1 }]; t += k.n; }\n  }\n  \
+             why += \"{len(names)}\";\n  t\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\npub fn twice(n: integer) -> text { w = \"w\"; r = a::shapes(n, w) * 2; \"{r}{w}\" }\n",
+        ),
+        ("main.loft", "use b;\nfn main() {\n  println(\"{b::twice(4)}\");\n}\n"),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "20w5");
+    edit(&dir, "lib/b.loft", "* 2;", "* 3;");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "30w5");
+    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    edit(&dir, "lib/a.loft", "t += k.n;", "t += k.n * 2;");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "60w5");
+    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
     let _ = fa::remove_dir_all(&dir);
 }
 
