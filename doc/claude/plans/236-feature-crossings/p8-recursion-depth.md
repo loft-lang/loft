@@ -8,8 +8,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 **Status: built on `tuxedo-loft2`, 2026-12-21.**  The analysis (2026-12-16, on `15f252548`):
 28 cells on four configurations, 23 right everywhere, 4 that differ between a development
 build and `--ship` exactly as documented, 1 note (P8-N1), no defect.  The second batch
-(2026-12-21, group `n`, 44 cells) ran the analysis's "not run" list and the neighbours of what
-it found: three defects (P8-D1 to D3), all fixed; one gap left open (P8-G1); P8-N1 and the
+(2026-12-21, group `n`, 49 cells) ran the analysis's "not run" list and the neighbours of what
+it found: three defects (P8-D1 to D3) and a gap (P8-G1), all fixed; P8-N1 and the
 stale claim corrected in the user docs and the warning's text.  Every cell is right on the
 interpreter with the store checks on, `--native`, `--native --ship` and the static store
 checker.
@@ -71,7 +71,7 @@ the docs and the warning's text, not a defect.  Corrected: LOFT_DATA.md and CAVE
 | results | `n01`–`n05`, `n25` | a record, a vector, a vector parameter handed back, a tuple of scalars, a tuple holding a text, a tuple holding a tuple | right; the last is warned, as the rule says |
 | where it runs | `n06`–`n10`, `n13`–`n16` | a generator whose body jumps 100 000 deep or recurses 5 000 and 50 000 deep; a `par` worker that jumps or recurses 8 000 deep; `#width 32`; a library's function, generic and generic text instance | right; `n08` stops at the development build's limit and answers on `--ship`, as documented |
 | `operator drop` | `n11`, `n12`, `n17`–`n24` | a hooked local (a struct, an enum, a member's cascade, a vector of hooked elements) released by the jump, in a void body, behind `return f(…)`, with a text, record and generic result | P8-D1, fixed |
-| copies the frame holds | `n26`–`n44` | a value-struct parameter passed on, written, beside a hooked local, handed a fresh value, returned, generic, `V?`, swapped with another; a text parameter appended to on every round or some, in a void body, returned; a tuple parameter | P8-D2 and D3, fixed; `n33` is P8-G1 |
+| copies the frame holds | `n26`–`n49` | a value-struct parameter passed on, written, beside a hooked local, handed a fresh value, returned, generic, `V?`, swapped with another; a text parameter appended to on every round or some, in a void body, returned (as an `if` arm, behind `return`, beside an unwritten text, beside a hooked local); a tuple parameter | P8-D2, D3 and G1, fixed |
 
 The overflow report of a deep halt is the same on both backends: it names the function and its
 line, shows the chain, and says what to write instead (CAVEATS.md § Recursion depth).
@@ -103,7 +103,7 @@ integer jumped, `+=` on a text did not.  Now a copy handed on as itself by every
 seeded once before the loop, left as it is by the jump and released by the return
 (`tail_frame::held_copy`, `opt::tail_self`).  A copy the jump cannot hand on is warned with its
 own reason: a tuple's, which brings its own backings (`n35`), one handed to another parameter
-(`n38`, a swap of copies: the jump makes no move of a copy), and P8-G1.  `n39`–`n44` cross the
+(`n38`, a swap of copies: the jump makes no move of a copy).  `n39`–`n44` cross the
 held copy with `return f(…)`, a value-struct `self` handed on by a method, a nullable record
 result, a text written in a loop before the tail call, two value structs one of them written,
 and a written text beside an unwritten one.
@@ -111,10 +111,13 @@ and a written text beside an unwritten one.
 ## P8-G1 — a written text parameter that is also the result
 
 `fn f(n: integer, s: text) -> text { if n == 0 { return s; } s += "q"; f(n - 1, s) }` (`n33`)
-stays a call, warned.  The parser promotes the copy onto the hidden `&text` result buffer, and
+stayed a call, warned.  The parser promotes the copy onto the hidden `&text` result buffer, and
 the scope pass delivers the call's result in two steps at the top of the body (`__ret_N =
-f(…); copy = __ret_N`, then the temporary's release), a shape the tail finder reads only inside
-a block.  Reading it there means changing the finder and the jump's epilogue together.
+f(…); copy = __ret_N`, then the temporary's release), a shape the tail finder read only inside
+a block.  Now `tail_frame::delivery` reads it there too (the first step is the delivery, the
+call in value position), the jump leaves out the release of that temporary (on the jump's path
+it holds nothing), and the `&text` copy is held.  `n45`–`n49` cross it with an `if` arm, `return
+f(…)`, an unwritten text beside it, a write on some rounds only and a hooked local.
 
 ## Not run
 

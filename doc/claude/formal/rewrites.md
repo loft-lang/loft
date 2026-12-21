@@ -7114,7 +7114,10 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  that copy in the body: a tail call that hands the copy on as itself hands
                  the parameter on, so the copy is made once, before the loop, the jump
                  leaves it as it is, and only the return releases it; every tail call then
-                 hands it on so.  A result held
+                 hands it on so.  A copy that is also the result (the parser puts it in the
+                 result's buffer) is delivered by the last pass where it stands; the call's
+                 result, copied into it in two steps (`tmp = f(…); copy = tmp`), has no
+                 value on the jump's path, so nothing of it is released there.  A result held
                  in a store is DELIVERED as the call would deliver it: through the place the
                  scope pass hands to the `return` — the `&text` buffer, the return buffer,
                  the `__ret_N` temporary, the join's two-step `tmp = E; x = tmp` — which the
@@ -7127,8 +7130,8 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  releases, a text or `&` parameter handed anything but itself, a copy the
                  frame holds handed on by one tail call and another value by another, or
                  handed to another parameter (a swap of copies, which needs a move), a
-                 copy the jump cannot hand on (a tuple's, which brings its own backings; a
-                 written text's that is also the text result), a `&` local, a result of
+                 copy the jump cannot hand on (a tuple's, which brings its own backings), a
+                 `&` local, a result of
                  another kind (a tuple holding a tuple or a closure, a closure), a
                  generator, a `parallel` block or a closure in the body.  It is never left a call silently.  A self-call whose value is
                  bound to a local before it is returned (`r = f(…); r`) is not in tail

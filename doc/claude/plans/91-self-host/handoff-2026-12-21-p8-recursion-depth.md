@@ -14,7 +14,7 @@ copies the frame holds, the reasons a call is warned), and @C155 in
 
 **Acceptance:** every cell of the P8 probe set, on the port:
 `LOFT=<lil runner> doc/claude/plans/236-feature-crossings/probes/p3-field-links/run_probes.sh
-doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth` — 72 cells, every `EXPECT`
+doc/claude/plans/236-feature-crossings/probes/p8-recursion-depth` — 77 cells, every `EXPECT`
 hand-computed; `d05`–`d07`, `c02`, `c05` and `n08` answer on `--ship` only, as documented.
 
 ## 1 — a release the tail finder reads (P8-D1)
@@ -38,8 +38,8 @@ hand-computed; `d05`–`d07`, `c02`, `c05` and `n08` answer on `--ship` only, as
 ## 3 — a copy the frame holds (P8-D2, D3)
 
 - Rust `tail_frame::held_copy(vars, p)`: the local or hidden argument `q` with
-  `promoted_from(q) == p`, a label starting `__tp_`, and `p` and `q` each a text or a record
-  reference (a `&text` copy — the text result's buffer — and a tuple's copy are not held).
+  `promoted_from(q) == p`, a label starting `__tp_`, and `p` a text or a record reference, `q`
+  one of those or a `&text` (the text result's buffer); a tuple's copy is not held.
   `held_copies(vars, params, calls)`: the `(p, q)` pairs some tail call hands `q` at `p`'s index.
 - `admit_frame_at`, per argument that is not the parameter itself: a `Var(q)` with
   `promoted_from(q) == p` is admitted when `held_copy(vars, p) == Some(q)`, else refused —
@@ -57,6 +57,12 @@ hand-computed; `d05`–`d07`, `c02`, `c05` and `n08` answer on `--ship` only, as
   held `p` whose argument is its `q` as it is.  `releases` drops every release (or guard around
   one) whose subject is a held `q`: only the return releases it.  Loft twins:
   `ir_tail_frame.loft`, `ir_tail_self.loft`.
+
+- `tail_frame::delivery`: where the statement that writes the delivery place `x` is the
+  second step of a two-step delivery (`two_step(ops, k, x)` on the operator before it: `tmp =
+  E; x = tmp`), answers `(k, j, tmp)`, so `E` is in value position (P8-G1).
+  `opt::tail_self::releases` drops every release whose subject is the delivery place: on the
+  jump's path it was never written.
 
 ## 4 — the warning's text (P8-N1)
 

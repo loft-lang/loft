@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// The written text returned, beside a local whose type has `operator drop`.
+struct Quiet { id: integer }
+operator drop(self: Quiet) { if self.id < 0 { println("negative"); } }
+fn f(n: integer, s: text) -> text { d = Quiet { id: n }; if n == 0 { return "{s}{d.id}"; } s += "x"; f(n - 1, s) }
+fn main() { r = f(100000, ""); println("{len(r)}"); }
+// EXPECT: 100001

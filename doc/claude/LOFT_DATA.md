@@ -742,7 +742,7 @@ would deliver it, and what the caller owns afterwards is what the call would hav
 What the jump cannot bind the way a call does stays an ordinary call, and
 `warning[tail-call-not-jumped]` names the variable and the cure: an argument that makes a fresh value (`f(n - 1, acc + "x")`) or names a local, a text
 parameter handed another text (`swap(n - 1, b, a)` over two texts or two value structs), a tuple parameter (the
-frame copies it), a text parameter the body writes and also returns, and a result that is a
+frame copies it), and a result that is a
 closure or a tuple holding one or a tuple; a generic is warned about per instance (`swap<text>` where `swap<S>` jumps).  A self-call
 that is an operand (`1 + f(n - 1)`), or whose value is bound to a local before it is returned
 (`r = f(n - 1); r`), is an ordinary call and keeps its frame.

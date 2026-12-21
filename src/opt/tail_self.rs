@@ -325,6 +325,11 @@ fn releases(
         })
         .collect();
     f.extend_from_slice(epi);
+    // On the jump path the delivery place was never written (a two-step delivery's temporary,
+    // released after it is copied out): there is nothing of it to release.
+    if let Some(x) = place {
+        f.retain(|op| !releases_var(op, x));
+    }
     // A held copy is the next pass's parameter: only the return releases it.
     f.retain(|op| !cx.held.iter().any(|&(_, q)| releases_var(op, q)));
     // `@FR-O-Buffer` — the jump hands the function's own return buffer to the next pass as that
