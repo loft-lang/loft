@@ -24,14 +24,16 @@ Open, in order:
    196 of 196 (2026-12-21).  The classes cured are in [design.md](design.md) § B10.
 2. **The gate** over the suite and `lil_check`.  The language suite passes on the C backend
    built per file, 2467 of 2467.  lil's tools built per file answer the `lil_check` corpus as
-   the whole-built ones: 3143 of 3207 pass, 63 known, one unexpected
-   (`audience_crystal/tests/03-crystal-incr.loft`, a defect of lil's batch elaboration: in a
-   batch after `02-gridmesh-equiv.loft` two calls of the library are read as `null`), being
-   fixed.  Built again after edits, the per-file build met four defects, each fixed with a
-   guard in `tests/per_file_build.rs`: a group job whose second pass read no member again, a
+   the whole-built ones: 3144 of 3207 pass, 63 known, none unexpected (2026-12-21; the one
+   unexpected before, `audience_crystal/tests/03-crystal-incr.loft`, was lil's call
+   conversion converting the hidden work buffers past a callee's arity).  Built again after
+   edits, the per-file build met five defects, each fixed with a guard in
+   `tests/per_file_build.rs`: a group job whose second pass read no member again, a
    function's work and transient twins and its body's helpers (`parallel` arms, `par`
    workers, cold exits) written to the shared unit, a vector only a body holds with no wrapper
-   in the link unit, and a library with no function body taken for unbuilt.
+   in the link unit, a library with no function body taken for unbuilt, and a body that
+   travels in its header (a `&text` parameter) naming vector wrappers the placing program
+   never made, so the file and every file using it were parsed whole.
 3. **The production tier** (`--production`, `-O3`, named frames).  The default switch is
    made: per file is the default of the semantics build and of
    `selfhost/bench/scratch.py::cached_tool`, `LOFT_PER_FILE=0` the way to turn it off.
