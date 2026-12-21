@@ -97,15 +97,23 @@ pub(crate) fn seed_drops() -> bool {
     seed().drops
 }
 
-/// The C names of the sidecars the seed names: kept in the link unit, which the units that
-/// load or persist such a store are spliced beside only after it is written.
+/// The C names the link unit keeps for the other units though nothing it writes names them:
+/// the sidecars the seed names, which the units that load or persist such a store are spliced
+/// beside only after it is written, and the closure release ([`Seed::drops`]).
 #[must_use]
-pub(crate) fn seeded_sidecars() -> Vec<String> {
-    seed()
+pub(crate) fn seeded_kept() -> Vec<String> {
+    let s = seed();
+    let mut names: Vec<String> = s
         .sidecars
         .iter()
         .map(|s| format!("loft_sidecar{s}"))
-        .collect()
+        .collect();
+    // The closure release a unit calls: kept and given external linkage, though nothing this
+    // build writes calls it.
+    if s.drops {
+        names.push("loft_drop_closure".to_string());
+    }
+    names
 }
 
 /// The functions the seed names as values, by definition number: roots of the link build, so
