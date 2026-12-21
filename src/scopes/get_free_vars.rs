@@ -2295,11 +2295,11 @@ pub(super) fn readers_before_their_witnesses(ls: &mut Vec<Value>, data: &Data) {
 /// The local a sweep op runs the drop hook of — `if OpConvBoolFromRef(x) <hook>(x) else null`,
 /// listed just before `x`'s release — or `None`.
 fn hook_of(op: &Value, conv: u32) -> Option<u16> {
-    let Value::If(c, t, e) = op.unspan() else {
+    let Value::If(test, then, other) = op.unspan() else {
         return None;
     };
     let (Value::Call(cd, cargs), Value::Call(_, hargs), Value::Null) =
-        (c.unspan(), t.unspan(), e.unspan())
+        (test.unspan(), then.unspan(), other.unspan())
     else {
         return None;
     };

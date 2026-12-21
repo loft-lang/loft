@@ -7533,7 +7533,7 @@ use #count instead"
         else {
             return;
         };
-        let name = crate::variables::author_spelling(self.vars.written_name(r)).to_string();
+        let name = crate::variables::author_spelling(self.vars.written_name(r));
         let mut source = crate::fxhash::FxHashSet::default();
         super::closures::collect_vars_in(vec_expr, &mut source);
         let is_source = source.contains(&r)

@@ -1173,6 +1173,10 @@ fn record_unit_times(
 /// The units to compile run `LOFT_C_UNITS_JOBS` at a time (4 by default), largest first.
 /// Answers the first failing unit's compile (in unit order), else the link's.  gcc and clang
 /// only (`Dialect::Gnu`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one build in order: the units written, compiled in parallel, linked; each step reads the unit list"
+)]
 fn split_build(
     cc: &str,
     flags: &[String],

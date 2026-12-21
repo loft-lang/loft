@@ -153,28 +153,29 @@ impl Run<'_> {
                 Value::Insert(xs) => xs.first().map_or(&Value::Null, Value::unspan),
                 t => t,
             };
-            let Value::Call(d, args) = first else {
+            let Value::Call(callee, args) = first else {
                 continue;
             };
             let [held, fill] = args.as_slice() else {
                 continue;
             };
-            if *d != free_if {
+            if *callee != free_if {
                 continue;
             }
-            let (Value::Call(g, slot), Value::Var(x)) = (held.unspan(), fill.unspan()) else {
+            let (Value::Call(getter, slot), Value::Var(local)) = (held.unspan(), fill.unspan())
+            else {
                 continue;
             };
-            let Some(Value::Var(w)) = slot.first().map(Value::unspan) else {
+            let Some(Value::Var(record)) = slot.first().map(Value::unspan) else {
                 continue;
             };
-            if *g != get_dbref || *w >= function.count() || *x >= function.count() {
+            if *getter != get_dbref || *record >= function.count() || *local >= function.count() {
                 continue;
             }
-            let crate::data::Type::Reference(rec, _) = function.tp(*w).base() else {
+            let crate::data::Type::Reference(rec, _) = function.tp(*record).base() else {
                 continue;
             };
-            let name = function.name(*x).to_string();
+            let name = function.name(*local).to_string();
             let a = crate::scopes::capture_slot(self.data, function, *rec, &name);
             if a == usize::MAX {
                 continue;

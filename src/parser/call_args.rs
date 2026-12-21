@@ -302,8 +302,8 @@ impl Parser {
                 // A closure's capture is the variable it names (`@FR-L-CapHeap`), read whole out
                 // of the record: a place, as the variable is outside the closure (P17-G6).  A
                 // NULLABLE pointee is refused below, with its reason.
-                && !(self.reads_a_capture_whole(&actual_code)
-                    && !matches!(inner.as_ref(), Type::Optional(_)))
+                && (!self.reads_a_capture_whole(&actual_code)
+                    || matches!(inner.as_ref(), Type::Optional(_)))
                 && !Self::stored_tuple_dest(&actual_code)
                     .is_some_and(|d| d.is_place_read(&self.data))
                 // @PLN219 — an out-of-line field is a place a slot parameter links.

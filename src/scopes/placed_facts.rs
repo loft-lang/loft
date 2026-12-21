@@ -338,7 +338,7 @@ fn c_refuses_facts(cx: &FactCx) -> std::collections::HashMap<u32, String> {
         return answers;
     }
     let callees: Vec<std::collections::HashSet<u32>> = (0..data.definitions())
-        .map(|d| crate::debugger::callees(data, d))
+        .map(|d| crate::call_graph::callees(data, d))
         .collect();
     loop {
         let mut grew = false;

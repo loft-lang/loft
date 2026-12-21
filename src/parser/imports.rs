@@ -1088,6 +1088,10 @@ impl Parser {
     /// outside use is loaded or in `failed` (callees first): parsed instead, with why, when a
     /// member has no header fit to place or uses a file that could not be placed.
     #[cfg(feature = "mmap")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one placement in the order the parser's state needs: headers read, placed, then their instances and bound stubs made"
+    )]
     fn place_header_group(
         &mut self,
         dir: &str,

@@ -687,6 +687,10 @@ pub fn write(data: &Data, stores: &Stores, source: u16, hooks: crate::scopes::Fa
 
 /// [`write`] with the whole-program summaries of `cx`, computed once for every file a run
 /// writes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk over the file's declarations and the stubs they name; every part of the header shares its numbering closures"
+)]
 pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header {
     let (data, stores) = (cx.data, cx.stores);
     let own = own_of(data, source);
@@ -1492,7 +1496,7 @@ pub fn declaration_of(data: &Data, d: u32) -> Definition {
     whole
 }
 
-/// The components the package of `file` binds (`opt::native_key::component_fingerprint`,
+/// The components the package of `file` binds (`components::component_fingerprint`,
 /// `@FR-Art-Key`): installed or not, which build, and where.  A file's unit holds what the
 /// component search found — a call into the library at the place it lay, or a refusal naming
 /// it — so its header is fresh only while this is what it was written with.  The place counts
@@ -1513,7 +1517,7 @@ pub fn components_of_file(file: &str) -> u64 {
         .map(|name| crate::components::path(&name))
         .collect();
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    crate::opt::native_key::component_fingerprint(&package).hash(&mut h);
+    crate::components::component_fingerprint(&package).hash(&mut h);
     places.hash(&mut h);
     h.finish()
 }
@@ -2120,6 +2124,10 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
 /// A key a header names that neither the program nor the group defines, or a used library
 /// the program has not loaded: the files are parsed instead.
 #[cfg(feature = "mmap")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the members are numbered, read, placed and adopted in one order each step depends on"
+)]
 pub fn place_group(
     data: &mut Data,
     stores: &Stores,

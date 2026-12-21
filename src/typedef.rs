@@ -539,14 +539,6 @@ fn type_blocked(data: &Data, tp: &Type, seen: &mut Vec<u32>) -> bool {
     }
 }
 
-/// Resolve every pending layout, report the type cycles, and lay the records out.
-///
-/// Answers **true when a type CYCLE was reported**, which the caller needs before it lets
-/// anything else look at these types: a type that contains itself has no finite size, so
-/// `Stores::finish` recurses into the cycle and its `u16` offset accumulator wraps.  That
-/// panic reaches the user as an internal compiler error and takes the buffered diagnostics
-/// with it — including the one naming the cure — so a cyclic program reported nothing at all.
-#[expect(clippy::too_many_lines, reason = "inherited")]
 /// Is `tp` a keyed collection of records — the database types a function's local makes
 /// ([`register_keyed`])?
 #[must_use]
@@ -591,6 +583,14 @@ fn register_keyed(data: &Data, database: &mut Stores, tp: &Type) {
     }
 }
 
+/// Resolve every pending layout, report the type cycles, and lay the records out.
+///
+/// Answers **true when a type CYCLE was reported**, which the caller needs before it lets
+/// anything else look at these types: a type that contains itself has no finite size, so
+/// `Stores::finish` recurses into the cycle and its `u16` offset accumulator wraps.  That
+/// panic reaches the user as an internal compiler error and takes the buffered diagnostics
+/// with it — including the one naming the cure — so a cyclic program reported nothing at all.
+#[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start_def: u32) -> bool {
     // Re-resolve the forward references of everything still waiting for a layout.
     //

@@ -444,6 +444,10 @@ fn ordered_groups(libs: &[Lib]) -> Vec<Vec<usize>> {
 /// Build one group of library files in a process of its own: a root that uses only them, every
 /// other library placed from its header.  Their headers go into the state's header directory,
 /// their units into its unit store, and their front end's cost into the per-file table.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one job's process in order: its root, its run, and the moves of its members' headers and units"
+)]
 fn run_job(
     prepared: &Prepared,
     abs_file: &str,
