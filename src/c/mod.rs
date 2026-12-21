@@ -2795,7 +2795,7 @@ fn emit_unit_with(
         crate::data::checkpoint_def("codegen-c", data, d);
         // @PLN249: a function placed from its file's header has its body in that file's unit;
         // this unit declares it, and the cut reads the mark as that unit's definition.
-        if data.bodied_elsewhere.contains(&d) && !(split && data.def(d).is_c_binding()) {
+        if data.bodied_elsewhere.contains(&d) && !(split && from_declaration(data, d)) {
             // A placed function whose reach the C refuses is not in its file's unit: the build
             // that reaches it is refused as the one-unit build is (`emit_per_file`).
             if let Some(Some(answer)) =
@@ -3073,13 +3073,20 @@ pub(crate) fn in_its_unit(cx: &Cx, d: u32, text: &str) -> String {
     }
 }
 
+/// Is `d` written from its declaration alone — a `#c` binding, or a `#native` with no loft
+/// body (an in-binary forwarder, a prebuilt library's, a component's stub)?  Each is one call,
+/// written `static inline` into its caller (`@FR-R-Inline`): in a per-file build each unit that
+/// reaches it holds its own copy, a placed file's too, as no file's unit exports it.
+fn from_declaration(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    def.is_c_binding() || (def.code() == &Value::Null && !def.native().is_empty())
+}
+
 fn split_file(data: &Data, d: u32) -> Option<&str> {
     let def = data.def(d);
     if data.per_file && matches!(def.name(), "n___upgrade_drain" | "n___upgrade_register") {
         None
-    } else if data.per_file && (def.is_stdlib() || def.is_instance() || def.is_c_binding()) {
-        // A `#c` binding is one call, written into its caller (`@FR-R-Inline`) from its
-        // signature alone: each unit that reaches it holds its own, a placed file's too.
+    } else if data.per_file && (def.is_stdlib() || def.is_instance() || from_declaration(data, d)) {
         Some(SPLIT_COPY)
     } else {
         Some(def.position.file.as_str())
