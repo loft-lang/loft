@@ -3047,7 +3047,8 @@ pub(crate) const SPLIT_FN_END: &str = "/*@LOFT_SPLIT_FN_END*/";
 pub(crate) const SPLIT_COPY: &str = "@copy";
 
 /// The file whose unit a split build writes `d`'s body in.  In a per-file build a function no
-/// one file owns — a standard-library function, a generic's instance — is copied into each unit
+/// one file owns — a standard-library function, a generic's instance, the cascade of a type
+/// spelled from other types (`Data::is_cascade_of_spelled_type`) — is copied into each unit
 /// that calls it ([`SPLIT_COPY`]): a unit is built apart from the program's other files, so the
 /// function cannot be one other unit's.
 ///
@@ -3058,7 +3059,9 @@ fn split_file(data: &Data, d: u32) -> Option<&str> {
     let def = data.def(d);
     if data.per_file && matches!(def.name(), "n___upgrade_drain" | "n___upgrade_register") {
         None
-    } else if data.per_file && (def.is_stdlib() || def.is_instance()) {
+    } else if data.per_file
+        && (def.is_stdlib() || def.is_instance() || data.is_cascade_of_spelled_type(d))
+    {
         Some(SPLIT_COPY)
     } else {
         Some(def.position.file.as_str())
@@ -4073,7 +4076,12 @@ fn per_file_roots(data: &Data, main: u32, own: u16) -> Vec<u32> {
                 && def.type_params.is_empty()
                 && !def.is_instance()
                 && !def.is_stdlib()
-                && ((data.callable_elsewhere(d) && def.source != own) || fills.contains(&d))
+                // A declared type's cascade ends a value of it wherever one ends, as its
+                // `drop` hook does (`Data::callable_elsewhere`): another file's unit calls it.
+                && (((data.callable_elsewhere(d)
+                    || (data.is_synthesized_cascade(d) && !data.is_cascade_of_spelled_type(d)))
+                    && def.source != own)
+                    || fills.contains(&d))
         })
         .chain(program_wide)
         .collect()

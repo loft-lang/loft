@@ -248,7 +248,9 @@ fn recipe(
         }
     };
     let how = match &row.parts {
-        Parts::Vector(c) => format!("vector {}", part(*c, out)?),
+        // An array is the vector of a linked element (`Stores::finish`, `@FR-H-LongRef`):
+        // made as a vector, it is laid out by reference where the program's element is.
+        Parts::Vector(c) | Parts::Array(c) => format!("vector {}", part(*c, out)?),
         Parts::Hash(c, k) | Parts::Radix(c, k) => {
             let kind = if matches!(row.parts, Parts::Hash(..)) {
                 "hash"
@@ -281,6 +283,25 @@ fn recipe(
         Parts::Int(m, n) => format!("int {m} {}", u8::from(*n)),
         Parts::ShortRaw(m, n) => format!("shortraw {m} {}", u8::from(*n)),
         Parts::IntRaw(m, n) => format!("intraw {m} {}", u8::from(*n)),
+        // A tuple's record: its members are one group, laid out by the group's own
+        // alignment and size (`Data::tuple_def`), which the recipe carries.
+        Parts::Struct(fields)
+            if matches!(row.field_groups.as_slice(), [g]
+                if g.kind == crate::database::LinkedFieldKind::Tuple
+                    && g.instance == 0
+                    && g.field_indices.iter().copied().eq(0..fields.len() as u16)) =>
+        {
+            let g = &row.field_groups[0];
+            let mut s = format!("tuple {} {} {}", c_ident(&row.name), g.alignment, g.size);
+            for f in fields {
+                if f.default.is_some() || f.target != u16::MAX {
+                    return None;
+                }
+                let c = part(f.content, out)?;
+                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), u8::from(f.nullable));
+            }
+            s
+        }
         Parts::Struct(fields) if row.field_groups.is_empty() => {
             let mut s = format!("struct {}", c_ident(&row.name));
             for f in fields {
@@ -427,8 +448,16 @@ fn make_type(
             let (m, n) = narrow(&mut words)?;
             stores.int_raw(m, n)
         }
-        "struct" => {
+        "struct" | "tuple" => {
             let name = from_c_ident(words.next()?)?;
+            let group = if kind == "tuple" {
+                Some((
+                    words.next()?.parse::<u8>().ok()?,
+                    words.next()?.parse::<u16>().ok()?,
+                ))
+            } else {
+                None
+            };
             let mut fields = Vec::new();
             for w in words {
                 let mut f = w.split(':');
@@ -447,6 +476,17 @@ fn make_type(
                 if *nullable {
                     stores.set_field_nullable(s, fname, true);
                 }
+            }
+            if let Some((alignment, size)) = group {
+                stores.types[usize::from(s)]
+                    .field_groups
+                    .push(crate::database::LinkedFieldGroup {
+                        kind: crate::database::LinkedFieldKind::Tuple,
+                        instance: 0,
+                        field_indices: (0..fields.len() as u16).collect(),
+                        alignment,
+                        size,
+                    });
             }
             s
         }
