@@ -22,6 +22,11 @@ struct Step {
 }
 
 fn build(loft: &str, dir: &Path) -> Step {
+    build_from(loft, dir, "lib")
+}
+
+/// [`build`] with the library directory `lib`.
+fn build_from(loft: &str, dir: &Path, lib: &str) -> Step {
     let run = loft::platform::process::harness_command(loft)
         .current_dir(dir)
         .env("LOFT_PER_FILE", "1")
@@ -32,7 +37,7 @@ fn build(loft: &str, dir: &Path) -> Step {
         .env_remove("LOFT_NATIVE_CACHE_DIR")
         .arg("--native")
         .arg("--lib")
-        .arg("lib")
+        .arg(lib)
         .arg("main.loft")
         .output()
         .expect("run loft --native");
@@ -1744,5 +1749,87 @@ fn a_test_file_is_built_per_file() {
             && compiled.iter().all(|u| u == "times.loft" || u == "shared"),
         "the units compiled after a body edit: {compiled:?}"
     );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-F-Order` (@PLN249's gate) — an edit that sends files which use each other to one library
+/// job reads every function of every one of them on pass 2, whatever name the job reached each
+/// file by.  The job binds each member to a `use` name of its own; when the walk had already
+/// reached a member by its package name, that second name stayed bound into pass 2, which then
+/// never read the member: `b_lone`'s default `shape::Void`, a unit variant of an enum with a
+/// record variant, kept its pass-1 reading, and the C backend refused the incremental build.
+/// Each `*_lone` function is called by no member, so no body read ahead reaches it, whichever
+/// member the job takes first.  Answers by hand: `top(4)` is `(4 + 300) * 2 + 1`, 609, and 809
+/// once `area` adds 400; the `*_lone` calls take the default, `n` times 10, 100 or 1000; `area`
+/// of a 3 by 5 box and 1 is 16.
+/// @falsified-at: e5fa44f631 — the second build refused `__dflt_b_lone_hint: a reference
+/// expected, a Enum found`.
+#[test]
+fn a_group_job_reads_every_member_again_on_pass_2() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("group_pass_2");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/pk/src")).expect("lib dir");
+    let lone = |name: &str, times: u32| {
+        format!(
+            "pub fn {name}(n: integer, hint: shape::Shape = shape::Void) -> integer {{\n  \
+             match hint {{ Box {{ w, h }} => w * h, _ => n * {times} }}\n}}\n"
+        )
+    };
+    let files = [
+        (
+            "lib/pk/loft.toml",
+            "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n".to_string(),
+        ),
+        ("lib/pk/src/pk.loft", "pub fn hello() -> integer { 1 }\n".to_string()),
+        (
+            "lib/pk/src/shape.loft",
+            "pub enum Shape {\n  Void,\n  Box { pub w: integer, pub h: integer }\n}\n".to_string(),
+        ),
+        (
+            "lib/pk/src/a.loft",
+            format!(
+                "use b;\nuse shape;\npub fn top(n: integer) -> integer {{ b::mid(n) + 1 }}\n{}",
+                lone("a_lone", 10)
+            ),
+        ),
+        (
+            "lib/pk/src/b.loft",
+            format!(
+                "use c;\nuse shape;\npub fn mid(n: integer) -> integer {{ c::area(n) * 2 }}\n{}",
+                lone("b_lone", 100)
+            ),
+        ),
+        (
+            "lib/pk/src/c.loft",
+            format!(
+                "use a;\nuse shape;\n\
+                 pub fn area(n: integer, hint: shape::Shape = shape::Void) -> integer {{\n  \
+                 match hint {{ Box {{ w, h }} => w * h + n, _ => n + 300 }}\n}}\n\
+                 pub fn back(n: integer) -> integer {{ if n > 50 {{ n }} else {{ a::top(n + 50) }} }}\n{}",
+                lone("c_lone", 1000)
+            ),
+        ),
+        (
+            "main.loft",
+            "use a;\nuse b;\nuse c;\nuse shape;\nfn main() {\n  println(\"{a::top(4)} \
+             {a::a_lone(5)} {b::b_lone(6)} {c::c_lone(7)} \
+             {c::area(1, shape::Box { w: 3, h: 5 })}\");\n}\n"
+                .to_string(),
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build_from(loft, &dir, "lib/pk/src");
+    assert_eq!(step.answer, "609 50 600 7000 16");
+    edit(&dir, "lib/pk/src/c.loft", "n + 300", "n + 400");
+    let step = build_from(loft, &dir, "lib/pk/src");
+    assert!(
+        step.fronts.iter().any(|f| f.ends_with("b.loft")),
+        "the edit rebuilt the cycle in one job: {:?}",
+        step.fronts
+    );
+    assert_eq!(step.answer, "809 50 600 7000 16");
     let _ = fa::remove_dir_all(&dir);
 }
