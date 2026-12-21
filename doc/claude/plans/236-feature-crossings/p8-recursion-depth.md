@@ -12,7 +12,7 @@ build and `--ship` exactly as documented, 1 note (P8-N1), no defect.  The second
 it found: three defects (P8-D1 to D3) and a gap (P8-G1), all fixed; P8-N1 and the
 stale claim corrected in the user docs and the warning's text.  Every cell is right on the
 interpreter with the store checks on, `--native`, `--native --ship` and the static store
-checker.  Loft in loft carries the same change (`4c3c27d39f`, the [port
+checker.  Loft in loft carries the same change (`d957085aec`, the [port
 map](../91-self-host/handoff-2026-12-21-p8-recursion-depth.md)): both self-hosted halves pass
 the 23 cells it reaches and the three suite cells, which are in `loft-suite`
 `rules/rewrites/R-TailSelf/`.
@@ -87,10 +87,10 @@ drops as releases, so it saw no tail call: the parser had admitted the frame and
 nothing, the pass left the call, and 100 000 rounds stopped at 10 000 frames — a call left
 SILENTLY, which `(R-TailSelf)` forbids.  The finder now also asks
 `op_sets::is_release_statement`, the reading the C writer and the store records share
-(`0f802a5d4c`); the hooks run once a round, in round order (`n11`: `3,2,1,0`).  The class —
+(`15c083da49`); the hooks run once a round, in round order (`n11`: `3,2,1,0`).  The class —
 a lowered shape that hides a tail call the parser admitted — is now an internal error: the
 parser records what it admits (`Data::tail_self_admitted`) and the pass asserts it finds it
-(`6ff97b1614`).  A census over 7 982 programs (the suite, the test scripts, the libraries,
+(`8c89e2b90b`).  A census over 7 982 programs (the suite, the test scripts, the libraries,
 `selfhost/`, the examples) found no other.
 
 ## P8-D2 and D3 — a parameter the frame holds a copy of
