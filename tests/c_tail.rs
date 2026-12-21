@@ -65,9 +65,11 @@ fn every_exit_answers_and_frees_with_its_tail_shared() {
         "tails shared, a leak: {err}"
     );
     for f in ["n_txt", "n_eff"] {
-        let line = format!("[c-tail]\t{f}\t");
         assert!(
-            err.lines().any(|l| l.starts_with(&line)),
+            err.lines().any(|l| l
+                .strip_prefix("[c-tail]\t")
+                .and_then(|rest| strip_fn(rest, f))
+                .is_some_and(|rest| rest.starts_with('\t'))),
             "`{f}` kept every tail: {err}"
         );
     }
@@ -77,4 +79,16 @@ fn every_exit_answers_and_frees_with_its_tail_shared() {
         !err.contains("[c-tail]"),
         "the switch left the pass on: {err}"
     );
+}
+
+/// `rest` past C function `f`'s name: the name as written, or with the file mark a per-file
+/// build gives every function of a program file (`_m` and eight hex digits, `opt::names`).
+fn strip_fn<'a>(rest: &'a str, f: &str) -> Option<&'a str> {
+    let rest = rest.strip_prefix(f)?;
+    match rest.strip_prefix("_m") {
+        Some(m) if m.len() >= 8 && m.as_bytes()[..8].iter().all(u8::is_ascii_hexdigit) => {
+            Some(&m[8..])
+        }
+        _ => Some(rest),
+    }
 }

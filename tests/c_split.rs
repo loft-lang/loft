@@ -70,12 +70,25 @@ fn check(name: &str, split: &[&str]) {
         "{name} split leaks: {err}"
     );
     for f in split {
-        let line = format!("[c-split] {f}__fr: ");
         assert!(
-            err.lines()
-                .any(|l| l.starts_with(&line) && l.contains(" parts (")),
+            err.lines().any(|l| l
+                .strip_prefix("[c-split] ")
+                .and_then(|rest| strip_fn(rest, f))
+                .is_some_and(|rest| rest.starts_with("__fr: ") && rest.contains(" parts ("))),
             "{name}: `{f}` was not split: {err}"
         );
+    }
+}
+
+/// `rest` past C function `f`'s name: the name as written, or with the file mark a per-file
+/// build gives every function of a program file (`_m` and eight hex digits, `opt::names`).
+fn strip_fn<'a>(rest: &'a str, f: &str) -> Option<&'a str> {
+    let rest = rest.strip_prefix(f)?;
+    match rest.strip_prefix("_m") {
+        Some(m) if m.len() >= 8 && m.as_bytes()[..8].iter().all(u8::is_ascii_hexdigit) => {
+            Some(&m[8..])
+        }
+        _ => Some(rest),
     }
 }
 
