@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A jump that hands a vector parameter on as itself and returns it: the caller's vector comes back,
+// and a write through the result is a write to it.
+fn last(n: integer, v: vector<integer>) -> vector<integer> { if n == 0 { v } else { last(n - 1, v) } }
+fn main() { v = [1, 2, 3]; r = last(100000, v); println("{len(r)} {r[2]} {len(v)}"); }
+// EXPECT: 3 3 3

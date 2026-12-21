@@ -259,10 +259,16 @@ fn binds_a_part(q: u16, params: &[u16], code: &Value, data: &Data, depth: u8) ->
     parts
 }
 
-/// Is `v` a release the scope pass emits at a scope's end — a free, a clear, a closure drop —
-/// or one it guards (`if OpDistinctStore(…) OpFreeRefIfDistinct(…) else null`, the return
-/// buffer's witness test)?
+/// Is `v` a release the scope pass emits at a scope's end — a free, a clear, a closure drop,
+/// a type's drop hook or cascade (`op_sets::is_release_statement`, the reading the C writer
+/// and the store records share) — or one it guards (`if OpDistinctStore(…)
+/// OpFreeRefIfDistinct(…) else null`, the return buffer's witness test)?  A release the jump
+/// does not recognise here hides the tail call behind it, which then stays a call that nothing
+/// warns about (`@FR-R-TailSelf`: a local whose type has `operator drop`).
 pub(crate) fn is_release(data: &Data, v: &Value) -> bool {
+    if crate::op_sets::is_release_statement(data, v) {
+        return true;
+    }
     match v.unspan() {
         Value::Call(op, _) => {
             let name = data.def(*op).name();

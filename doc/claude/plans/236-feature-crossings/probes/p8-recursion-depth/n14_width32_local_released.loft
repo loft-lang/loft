@@ -1,0 +1,8 @@
+#width 32
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// At `#width 32`: a vector local released before each of 100 000 jumps.
+fn churn(n: integer, acc: integer) -> integer { v = [for i in 0..100 { i }]; if n == 0 { acc } else { churn(n - 1, acc + len(v)) } }
+fn main() { println("{churn(100000, 0)}"); }
+// EXPECT: 10000000
