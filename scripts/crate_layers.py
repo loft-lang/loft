@@ -69,7 +69,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "lexer", "lib", "lib_ids", "libscan", "limits", "literal_append", "live_control",
         "live_rebuild", "lockfile", "log_config", "logger", "loop_kernels", "loop_shape",
         "manifest", "migrate_long", "mmap_file", "narrow", "native", "native_bind",
-        "native_build", "net", "net_profile", "null_census", "op_census", "op_layout", "op_sets",
+        "native_build", "net", "net_profile", "null_census", "null_exit", "op_census", "op_layout", "op_sets",
         "ops", "package", "package_layout", "page_metrics", "paged_reader", "par_pool",
         "per_file", "placement", "platform", "platform_census", "png_store", "process_run",
         "pure_reuse", "radix_db", "radix_tree", "registry", "registry_advisories",
