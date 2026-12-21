@@ -1891,7 +1891,8 @@ fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
 /// never `pub`, is the file's to define, since every file holding the type ends it (`@FR-Op-Hook`,
 /// `@FR-Op-Name`); and a
 /// declared binding to a native the binary carries is wrapped in the file's unit.  The first
-/// build stores the library's unit; the second places the file.
+/// build parses every file, so the units it stores hold what `main` reached; an edit of the
+/// library's body then builds its unit in a process of its own, which no `main` reaches.
 /// Answers by hand: with no peer `send` reports false; `[3, 1, 3, 2, 1]` holds 3 distinct
 /// values; `r` holds 7 and is dropped when `main` ends.
 /// @falsified-at FALSIFY_SHA_LINK
@@ -1928,21 +1929,22 @@ fn a_placed_library_links_its_body_types_operators_and_native_bindings() {
     .expect("write a source");
     let want = "sent false\ndistinct 3\nres 7\ndrop 7";
     assert_eq!(build(loft, &dir).answer, want, "the first build");
-    let placed = build(loft, &dir);
-    assert!(
-        placed.fronts.is_empty(),
-        "the second places the library: {:?}",
-        placed.fronts
+    edit(&dir, "lib/nb/src/nb.loft", "n += 1;", "n = n + 1;");
+    let apart = build(loft, &dir);
+    assert_eq!(
+        apart.fronts,
+        ["lib/nb/src/nb.loft"],
+        "the edit builds the library apart"
     );
-    assert_eq!(placed.answer, want, "the placed build");
+    assert_eq!(apart.answer, want, "the build that places the library");
     let _ = fa::remove_dir_all(&dir);
 }
 
 /// @PLN249 — a library file's own build reads its package's manifest, as any lookup of the file
 /// does: a `#c` binding of a package with `[c] optional-libs` is resolved when first called,
 /// so a symbol of an optional library this host lacks, in a function the program never calls,
-/// leaves the program to link and run.  The first build stores the library's unit; the second
-/// places the file.
+/// leaves the program to link and run.  An edit of the library after the first build builds
+/// its unit in a process of its own.
 /// Answers by hand: `ob::twice(21)` is 42.
 /// @falsified-at FALSIFY_SHA_OPT
 #[test]
@@ -1970,57 +1972,73 @@ fn a_library_built_apart_binds_its_optional_c_library_lazily() {
     )
     .expect("write a source");
     assert_eq!(build(loft, &dir).answer, "answer 42", "the first build");
-    assert_eq!(build(loft, &dir).answer, "answer 42", "the placed build");
+    edit(&dir, "lib/ob/src/ob.loft", "{ n * 2 }", "{ 2 * n }");
+    let apart = build(loft, &dir);
+    assert_eq!(
+        apart.fronts,
+        ["lib/ob/src/ob.loft"],
+        "the edit builds the library apart"
+    );
+    assert_eq!(
+        apart.answer, "answer 42",
+        "the build that places the library"
+    );
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// @PLN249 — `loft test` of a file whose library is placed runs the library's stored unit beside
-/// the test program's own, and the two agree on the context's layout: the test program's text
-/// defines a switch (`LOFT_HALT_RELEASE`) the library's unit, written by a program build, does
-/// not, and no field of `loft_cx` may hang on it.  `kb::count_keys` builds a key it only reads,
-/// in the transient arena, whose fields lie past the switch's.  The first run stores the unit;
-/// the second places the file.
-/// Answers by hand: keys of `[1, 2, 1, 3]` are 10, 20, 10, 30: two are 10.
+/// @PLN249 — the units of one link agree on the context's layout: no field of `loft_cx` hangs
+/// on a switch the C writer sets in a unit's own text (`#define LOFT_…`), since a per-file link
+/// joins units written by different builds — a test program's text sets `LOFT_HALT_RELEASE`, a
+/// unit that binds a component sets `LOFT_FFI`, and a library unit written by a program build
+/// sets neither.  Every field after such a field moves, and the units read each other's
+/// context at the wrong offsets (a crash in gridmesh's transient arena under `loft test`).  A
+/// switch every unit of a link writes alike is no hazard: the call-depth cap
+/// (`LOFT_MAX_CALL_DEPTH`, by tier) and a hosted artifact's, which is one unit (`LOFT_HOSTED`).
 /// @falsified-at FALSIFY_SHA_CX
 #[test]
-fn a_test_file_and_its_placed_library_agree_on_the_context_layout() {
-    let loft = env!("CARGO_BIN_EXE_loft");
-    let dir = scratch("cx-layout");
-    let _ = fa::remove_dir_all(&dir);
-    fa::create_dir_all(dir.join("lib")).expect("lib dir");
-    fa::create_dir_all(dir.join("tests")).expect("tests dir");
-    fa::write(
-        dir.join("lib/kb.loft"),
-        "pub struct Key { pub k: integer, pub x: integer }\n\n\
-         pub fn key_of(x: integer) -> Key { Key{k: x * 10, x: x} }\n\n\
-         pub fn count_keys(v: vector<integer>, k: integer) -> integer {\n  n = 0;\n  \
-         for x in v {\n    if key_of(x).k == k {\n      n += 1;\n    }\n  }\n  n\n}\n",
-    )
-    .expect("write a source");
-    fa::write(
-        dir.join("tests/t.loft"),
-        "use kb;\n\n#test\nfn test_counts() {\n  \
-         assert(kb::count_keys([1, 2, 1, 3], 10) == 2, \"two keys of 10\");\n}\n",
-    )
-    .expect("write a source");
-    for run in ["first", "placed"] {
-        let out = loft::platform::process::harness_command(loft)
-            .current_dir(&dir)
-            .env("LOFT_PER_FILE", "1")
-            .env_remove("LOFT_NO_CACHE")
-            .env_remove("LOFT_NATIVE_CACHE_DIR")
-            .args(["test", "--native", "--lib", "lib", "tests/t.loft"])
-            .output()
-            .expect("run loft test");
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert!(
-            out.status.success() && text.contains("test result: ok. 1 passed"),
-            "the {run} run passes: {text}"
-        );
+fn no_field_of_the_context_hangs_on_a_switch_a_unit_sets_in_its_text() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut in_text: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for e in fa::read_dir(root.join("src/c")).expect("src/c") {
+        let name = fa::file_name(&e).unwrap_or_default();
+        if !name.ends_with(".rs") {
+            continue;
+        }
+        let text = fa::read_to_string(root.join("src/c").join(&name)).expect("read a writer");
+        for part in text.split("#define ").skip(1) {
+            let word: String = part
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if word.starts_with("LOFT_") {
+                in_text.insert(word);
+            }
+        }
     }
-    let _ = fa::remove_dir_all(&dir);
+    assert!(
+        in_text.contains("LOFT_FFI"),
+        "the scan finds the writer's switches"
+    );
+    let header = fa::read_to_string(root.join("src/c/loft_cx.h")).expect("read loft_cx.h");
+    let body = header
+        .split_once("\nstruct loft_cx {\n")
+        .and_then(|(_, b)| b.split_once("\n};\n"))
+        .map(|(b, _)| b)
+        .expect("struct loft_cx");
+    let whole_link = ["LOFT_MAX_CALL_DEPTH", "LOFT_HOSTED"];
+    let mut found = Vec::new();
+    for line in body
+        .lines()
+        .filter(|l| l.starts_with("#if") || l.starts_with("#elif"))
+    {
+        for word in line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+            if in_text.contains(word) && !whole_link.contains(&word) {
+                found.push(format!("{word}: {line}"));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "context fields under a unit's own switch: {found:?}"
+    );
 }
