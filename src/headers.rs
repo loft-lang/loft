@@ -435,11 +435,13 @@ fn spelled(def: &Definition) -> bool {
 /// A header stub [`place`] makes the definition of, as the parser makes it wherever it meets
 /// the type, so the reader finds the program's own or makes the one it would: a tuple's record
 /// (`Data::tuple_def`) from the fields its stub keeps, a struct's `__nullable<S>`
-/// (`Data::nullable_enum_for`) from the struct its stub returns.  Every other stub has no
-/// fields and returns nothing.  A stub's return is written plain, so `base` changes nothing
+/// (`Data::nullable_enum_for`) from the struct its stub returns, a vector's store wrapper
+/// (`main_vector<T>`, `Data::vector_def`) from the vector its stub returns.  Every other stub
+/// has no fields and returns nothing.  A stub's return is written plain, so `base` changes nothing
 /// here; it keeps the test seeing through `τ?` (`@FR-N-Shape`).
 fn made_by_reader(stub: &Definition) -> bool {
-    !stub.attributes.is_empty() || matches!(stub.returned.base(), Type::Reference(..))
+    !stub.attributes.is_empty()
+        || matches!(stub.returned.base(), Type::Reference(..) | Type::Vector(..))
 }
 
 /// Marks a header's made stub in a placed declaration until [`place`] has made it.
@@ -803,6 +805,13 @@ fn header_stub(data: &Data, keys: &Keys, d: u32) -> Definition {
         if st != u32::MAX {
             s.returned = Type::Reference(st, crate::data::Deps::none());
         }
+    } else if let [field] = &def.attributes[..]
+        && let Type::Vector(elm, _) = &field.typedef
+        && def.name == data.vector_wrapper_name(elm)
+    {
+        // A body that travels (`Data::body_travels`) names the wrapper of each vector it
+        // holds; a reader that places the file has parsed none of them.
+        s.returned = field.typedef.clone();
     }
     s
 }
@@ -2157,6 +2166,8 @@ fn make_tuples(
         }
         let d = if let Type::Reference(st, _) = *stub.returned.base() {
             data.nullable_enum_for(lexer, st)
+        } else if let Type::Vector(elm, _) = stub.returned.base() {
+            data.vector_def(lexer, elm)
         } else {
             let elems: Vec<Type> = stub.attributes.iter().map(|a| a.typedef.clone()).collect();
             data.tuple_def(lexer, &elems)
