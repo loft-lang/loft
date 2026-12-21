@@ -41,7 +41,8 @@ pub(crate) fn declared_params(def: &Definition) -> Vec<u16> {
 /// values (the kinds the scope pass delivers through a temporary or a buffer); no `&` local; every argument a tail self-call hands to a
 /// parameter held in a store is a pointer the frame does not own (a parameter or a projection
 /// of one), a text or `&` parameter only itself (a parameter is never rebound,
-/// `@FR-F-ParamNoAssign`); no generator, `parallel` block or closure in the body.  A local may be held in a store — the
+/// `@FR-F-ParamNoAssign`), a parameter the frame holds a copy of only that copy, by every
+/// tail call (`held_copy`); no generator, `parallel` block or closure in the body.  A local may be held in a store — the
 /// jump releases it.  `params` is `declared_params`' list.  `Err` names what blocks it, with
 /// the variable and its type, for the refusal's text.
 pub(crate) fn admit_frame(
@@ -107,7 +108,8 @@ pub(crate) fn admit_frame_at(
             ));
         }
     }
-    for call in tail_calls(code, d, vars, data) {
+    let calls = tail_calls(code, d, vars, data);
+    for call in &calls {
         for (i, &p) in params.iter().enumerate() {
             let tp = vars.tp(p);
             if is_scalar(tp) {
@@ -123,6 +125,12 @@ pub(crate) fn admit_frame_at(
             // The refusal is about this ARGUMENT, so it stands on the argument when it has a
             // position of its own; the call's position is the token after its `(`.
             let at = arg.span_pos().copied().or(call.at);
+            if let Some(refused) = copy_refusal(vars, params, &calls, p, arg, data) {
+                return Err((at, refused.0, refused.1));
+            }
+            if copy_of(vars, p, arg).is_some() {
+                continue;
+            }
             // A text and a `&` parameter have no raw pointer move in the bytecode (a text's
             // assignment owns, a `&` assignment writes through), so they pass through only
             // as themselves.
@@ -257,6 +265,113 @@ fn binds_a_part(q: u16, params: &[u16], code: &Value, data: &Data, depth: u8) ->
         false
     });
     parts
+}
+
+/// The frame's copy of parameter `p` that `arg` names, if it names one.
+fn copy_of(vars: &Function, p: u16, arg: &Value) -> Option<u16> {
+    match arg.unspan() {
+        Value::Var(q) if vars.promoted_from(*q) == p => Some(*q),
+        _ => None,
+    }
+}
+
+/// Why a tail call's argument `arg` for parameter `p` blocks the jump, where a copy the frame
+/// holds is involved.  The frame's own copy of the parameter, handed on as itself, is the
+/// parameter the call would bind; then every tail call must hand it on so, because the jump
+/// seeds the copy once (`held_copies`).  Another parameter's copy handed to this one is a swap
+/// of copies, which needs a move the jump does not make.
+fn copy_refusal(
+    vars: &Function,
+    params: &[u16],
+    calls: &[TailCall],
+    p: u16,
+    arg: &Value,
+    data: &Data,
+) -> Option<(&'static str, String)> {
+    let tp = vars.tp(p);
+    if let Some(q) = copy_of(vars, p, arg) {
+        return (held_copy(vars, p) != Some(q)).then(|| {
+            (
+                "a parameter the frame holds a copy of that the jump cannot hand on",
+                format!(
+                    "parameter `{}` (a `{}`) is copied into this frame, and the jump cannot yet \
+                     hand that copy on",
+                    vars.name(p),
+                    tp.source_name(data)
+                ),
+            )
+        });
+    }
+    if let Value::Var(x) = arg.unspan()
+        && let r = vars.promoted_from(*x)
+        && r != p
+        && params.contains(&r)
+    {
+        return Some((
+            "another parameter's copy handed to a parameter",
+            format!(
+                "the call hands parameter `{}` (a `{}`) this frame's copy of parameter `{}`, and \
+                 the jump cannot yet move a copy into another parameter's place",
+                vars.name(p),
+                tp.source_name(data),
+                vars.name(r)
+            ),
+        ));
+    }
+    held_copies(vars, params, calls)
+        .iter()
+        .any(|&(hp, _)| hp == p)
+        .then(|| {
+            (
+                "a parameter the frame holds a copy of, handed another value",
+                format!(
+                    "parameter `{}` (a `{}`) is a copy this frame holds, which another tail call \
+                     hands on as itself; a tail call can hand it on only as itself",
+                    vars.name(p),
+                    tp.source_name(data)
+                ),
+            )
+        })
+}
+
+/// `@FR-R-TailSelf` — the copy this frame holds of parameter `p`, if it holds one the jump
+/// can hand on: the shadow the parser gives a value-struct parameter, or a text parameter the
+/// body writes (`__tp_<name>`, a local seeded from the parameter at entry, the body's uses
+/// renamed to it).  Where the function returns a record copy, the parser promotes it onto
+/// the hidden result buffer, an argument the jump already forwards to the next pass.  Not
+/// held: a tuple's copy, which brings backings of its own, and a text copy promoted onto the
+/// hidden `&text` result buffer, which the scope pass delivers in two steps after the call
+/// (`__ret_N = f(…); copy = __ret_N`) where the tail finder does not look.
+pub(crate) fn held_copy(vars: &Function, p: u16) -> Option<u16> {
+    let kind = |t: &Type| {
+        matches!(t, Type::Text(_) | Type::Reference(..)) || matches!(t.base(), Type::Reference(..))
+    };
+    if !kind(vars.tp(p)) {
+        return None;
+    }
+    (0..vars.count()).find(|&q| {
+        q != p
+            && vars.promoted_from(q) == p
+            && vars.label(q).starts_with("__tp_")
+            && kind(vars.tp(q))
+    })
+}
+
+/// The parameters whose frame copy a tail call hands on as itself, each with that copy:
+/// the jump seeds such a copy once, before its loop, and leaves it to the next pass as the
+/// parameter (`opt::tail_self`).
+pub(crate) fn held_copies(vars: &Function, params: &[u16], calls: &[TailCall]) -> Vec<(u16, u16)> {
+    params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &p)| {
+            let q = held_copy(vars, p)?;
+            calls
+                .iter()
+                .any(|c| matches!(c.args.get(i).map(Value::unspan), Some(Value::Var(x)) if *x == q))
+                .then_some((p, q))
+        })
+        .collect()
 }
 
 /// Is `v` a release the scope pass emits at a scope's end — a free, a clear, a closure drop,

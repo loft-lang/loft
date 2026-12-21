@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A text parameter appended to each round and returned by the last: its copy is the text result's
+// hidden buffer, which the jump cannot hand on yet, so the call stays a call and is warned.
+fn f(n: integer, s: text) -> text { if n == 0 { return s; } s += "q"; f(n - 1, s) }
+fn main() { r = f(500, "a"); println("{len(r)} {r[0..2]}"); }
+// EXPECT: warning[tail-call-not-jumped]: `f` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `s` (a `text`) is copied into this frame

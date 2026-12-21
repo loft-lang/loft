@@ -430,6 +430,14 @@ is refused, as one that changes it by name is.
 compiler with an internal error, or the C backend refused the program.  A non-empty list and a
 non-null parameter were not affected.
 
+**More recursions run as loops, to any depth.**  A function that calls itself as its last step
+now runs as a loop when it holds a local whose type has `operator drop` (the hook still runs once
+a round), when it hands on a value-struct parameter, and when it appends to a text parameter and
+hands it on (`s += "x"; f(n - 1, s)`).  Each of these stopped at 10 000 frames before, and the
+first said nothing about it.  `warning[tail-call-not-jumped]` now gives the right reason for the
+shapes that still stay a call, a tuple parameter among them, and says that the 10 000-frame
+limit belongs to a development build.
+
 **A variant's name means its own record above the enum too.**  `fn area(self: Circle)` written
 above `enum Shape { Circle { … }, … }` was taken as a method on `Shape`, so a call through the
 enum was refused; a field or a return typed `Circle` there was warned about as if it could hold

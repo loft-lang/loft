@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// Two value-struct parameters, one written each round, both handed on as themselves.
+value struct V { a: integer, b: integer }
+fn f(n: integer, p: V, q: V) -> integer { if n == 0 { p.a * 10 + q.a } else { p.a += 1; f(n - 1, p, q) } }
+fn main() { println("{f(100000, V { a: 1, b: 0 }, V { a: 2, b: 0 })}"); }
+// EXPECT: 1000012

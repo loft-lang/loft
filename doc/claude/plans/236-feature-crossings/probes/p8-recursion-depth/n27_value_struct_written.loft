@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A value-struct parameter the body writes each round and passes on: the frame's own value goes on,
+// the caller's stays.
+value struct V { a: integer, b: integer }
+fn f(n: integer, p: V) -> integer { if n == 0 { p.a + p.b } else { p.a += 1; f(n - 1, p) } }
+fn main() { q = V { a: 1, b: 2 }; println("{f(100000, q)} {q.a}"); }
+// EXPECT: 100003 1

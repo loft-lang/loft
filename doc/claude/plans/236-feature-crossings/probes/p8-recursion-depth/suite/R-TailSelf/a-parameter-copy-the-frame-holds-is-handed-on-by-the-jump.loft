@@ -1,0 +1,55 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-TailSelf` — a parameter the frame holds a copy of (a value struct; a text the body
+// writes) is that copy in the body, and a tail call that hands the copy on as itself hands the
+// parameter on: the recursion runs 100 000 deep, each round sees what the round before wrote,
+// and the caller's value is unchanged.  A value struct passed on unwritten, written each round,
+// written beside a hooked local, returned, as a generic's instance, and as a `V?` present and
+// absent; a text appended to on every round and on some, and in a void body.  Values by hand.
+//
+// @falsified-at: 275fb6784f — interpret exit 1 -> 0, native exit 1 -> 0: the call stays a call
+//   (warned with a wrong reason) and stops at 10 000 frames.
+// CHANNEL: value — each assertion's message names the answer.
+// ARMED: no instrument.
+// HOLDS: none — every case recurses past the development build's limit.
+
+value struct V { a: integer, b: integer }
+struct Quiet { id: integer }
+operator drop(self: Quiet) { if self.id < 0 { println("negative"); } }
+
+fn passed_on(n: integer, p: V) -> integer { if n == 0 { p.a + p.b } else { passed_on(n - 1, p) } }
+fn written(n: integer, p: V) -> integer { if n == 0 { p.a + p.b } else { p.a += 1; written(n - 1, p) } }
+fn beside_hook(n: integer, p: V) -> integer { d = Quiet { id: n }; if n == 0 { p.a + d.id } else { p.a += 1; beside_hook(n - 1, p) } }
+fn returned(n: integer, p: V) -> V { if n == 0 { p } else { p.a += 2; returned(n - 1, p) } }
+fn generic<T>(n: integer, p: T, acc: integer) -> integer { if n == 0 { acc } else { generic(n - 1, p, acc + 1) } }
+fn nullable(n: integer, p: V?) -> integer { if n == 0 { if p == null { -1 } else { p!.a } } else { nullable(n - 1, p) } }
+fn appended(n: integer, s: text) -> integer { if n == 0 { return len(s); } s += "x"; appended(n - 1, s) }
+fn some_rounds(n: integer, s: text) -> integer { if n == 0 { return len(s); } if n % 2 == 0 { s += "y"; } some_rounds(n - 1, s) }
+fn into(n: integer, s: text, out: &vector<text>) { if n == 0 { out += [s]; return; } s += "z"; into(n - 1, s, out) }
+
+#test
+fn test_a_value_struct_parameter() {
+  assert(passed_on(100000, V { a: 1, b: 2 }) == 3, "passed on");
+  q = V { a: 1, b: 2 };
+  w = written(100000, q);
+  assert("{w} {q.a}" == "100003 1", "written {w} {q.a}");
+  assert(beside_hook(100000, V { a: 0, b: 0 }) == 100000, "beside a hooked local");
+  q2 = V { a: 1, b: 5 };
+  r = returned(100000, q2);
+  assert("{r.a} {r.b} {q2.a}" == "200001 5 1", "returned {r.a} {r.b} {q2.a}");
+  assert(generic(100000, V { a: 1, b: 2 }, 0) == 100000, "generic instance");
+  e: V? = null;
+  assert("{nullable(100000, V { a: 7, b: 0 })} {nullable(100000, e)}" == "7 -1", "nullable");
+}
+
+#test
+fn test_a_written_text_parameter() {
+  t = "ab";
+  a = appended(100000, t);
+  assert("{a} {t}" == "100002 ab", "appended {a} {t}");
+  assert(some_rounds(100000, "") == 50000, "some rounds");
+  o: vector<text> = [];
+  into(100000, "", o);
+  assert("{len(o)} {len(o[0])}" == "1 100000", "void body {len(o)}");
+}

@@ -7089,7 +7089,7 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
 
 ```
   (R-TailSelf)   In a function whose result is a scalar, nothing, a text, a store-held
-                 value or a tuple of scalars and store-held values (each delivered by
+                 value or a tuple of scalars, texts and store-held values (each delivered by
                  value, as the IR's value records answer a small record), the body is
                  wrapped in a loop and every SELF-call
                  in TAIL position — the value a `return` answers, the value an `if` arm or
@@ -7097,7 +7097,8 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  value of the temporary the scope pass hands to a `return` — binds its
                  arguments to fresh temporaries, RELEASES what the frame owns (its locals
                  held in a store, each declared afresh by the next iteration: the releases
-                 the return would have run, after the reads), binds the parameters from the
+                 the return would have run, a type's `operator drop` among them, after the
+                 reads), binds the parameters from the
                  temporaries, and continues the loop; every other value in that position
                  returns.  A self-call anywhere else stays a call.  A tail call inside a
                  user loop continues the function's loop by the loops between.  In every
@@ -7108,7 +7109,12 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  rebound when the argument is such a pointer — the parameter itself (then
                  nothing moves), another parameter, a projection rooted at one (`p.next`,
                  `v[i]`); a text or `&` parameter only as itself (a text's assignment owns,
-                 a `&` assignment writes through: neither moves a pointer).  A result held
+                 a `&` assignment writes through: neither moves a pointer).  A parameter
+                 the frame holds a COPY of — a value struct, a text the body writes — is
+                 that copy in the body: a tail call that hands the copy on as itself hands
+                 the parameter on, so the copy is made once, before the loop, the jump
+                 leaves it as it is, and only the return releases it; every tail call then
+                 hands it on so.  A result held
                  in a store is DELIVERED as the call would deliver it: through the place the
                  scope pass hands to the `return` — the `&text` buffer, the return buffer,
                  the `__ret_N` temporary, the join's two-step `tmp = E; x = tmp` — which the
@@ -7118,10 +7124,13 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  each INSTANCE — naming the variable, the cost and the cure: a tail
                  self-call in a frame the jump cannot reuse — an argument that MAKES a
                  value (a call, a literal, an operator result) or names a local the jump
-                 releases, a text or `&` parameter handed anything but itself, a parameter
-                 the body REBINDS (the frame then owns its store), a `&` local, a result of
-                 another kind (a tuple, a closure), a generator, a `parallel` block or a
-                 closure in the body.  It is never left a call silently.  A self-call whose value is
+                 releases, a text or `&` parameter handed anything but itself, a copy the
+                 frame holds handed on by one tail call and another value by another, or
+                 handed to another parameter (a swap of copies, which needs a move), a
+                 copy the jump cannot hand on (a tuple's, which brings its own backings; a
+                 written text's that is also the text result), a `&` local, a result of
+                 another kind (a tuple holding a tuple or a closure, a closure), a
+                 generator, a `parallel` block or a closure in the body.  It is never left a call silently.  A self-call whose value is
                  bound to a local before it is returned (`r = f(…); r`) is not in tail
                  position: a call.  Two readers of a body learn the loop: `(O-Oracle)` reads
                  the jump's pointer writes as definitions (a parameter swapped there is one

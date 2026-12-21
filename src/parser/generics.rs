@@ -2794,7 +2794,7 @@ impl Parser {
             .collect();
         let msg = format!(
             "`{name}<{}>` calls itself in tail position, but this call stays an ordinary call, \
-             which stops at 10 000 frames: {why}.  Write the recursion as a loop (`while`), or \
+             which a development build stops at 10 000 frames: {why}.  Write the recursion as a loop (`while`), or \
              keep that value outside the frame",
             shown.join(", ")
         );

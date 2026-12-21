@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A value-struct parameter written and handed on, in a function whose result is a nullable record.
+value struct V { a: integer, b: integer }
+struct Pt { x: integer }
+fn f(n: integer, p: V) -> Pt? { if n == 0 { if p.a > 0 { Pt { x: p.a } } else { null } } else { p.a += 1; f(n - 1, p) } }
+fn main() { r = f(100000, V { a: 0, b: 0 }); println("{r!.x}"); }
+// EXPECT: 100000

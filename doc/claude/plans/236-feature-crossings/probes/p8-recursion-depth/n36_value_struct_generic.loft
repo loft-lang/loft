@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A generic over the parameter's type, instantiated with a value struct, 100 000 deep.
+value struct V { a: integer, b: integer }
+fn g<T>(n: integer, p: T, acc: integer) -> integer { if n == 0 { acc } else { g(n - 1, p, acc + 1) } }
+fn main() { println("{g(100000, V { a: 1, b: 2 }, 0)}"); }
+// EXPECT: 100000

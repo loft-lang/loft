@@ -4341,17 +4341,17 @@ impl Parser {
                         .next();
                 let seen = first.is_some();
                 let refused = first.and_then(|call| {
-                            crate::tail_frame::admit_frame_at(
-                                &self.vars,
-                                def.returned(),
-                                &def.code,
-                                &self.data,
-                                &crate::tail_frame::declared_params(def),
-                                self.context,
-                            )
-                            .err()
-                            .map(|(at, _, why)| (at.or(call.at), why))
-                        });
+                    crate::tail_frame::admit_frame_at(
+                        &self.vars,
+                        def.returned(),
+                        &def.code,
+                        &self.data,
+                        &crate::tail_frame::declared_params(def),
+                        self.context,
+                    )
+                    .err()
+                    .map(|(at, _, why)| (at.or(call.at), why))
+                });
                 // What the parser admits here the pass must find again in the lowered body.
                 if seen && refused.is_none() {
                     self.data.tail_self_admitted.insert(self.context);
@@ -4362,7 +4362,7 @@ impl Parser {
                     let fn_name = def.name().trim_start_matches("n_").to_string();
                     let msg = format!(
                         "`{fn_name}` calls itself in tail position, but this call stays an \
-                         ordinary call, which stops at 10 000 frames: {why}.  Write the \
+                         ordinary call, which a development build stops at 10 000 frames: {why}.  Write the \
                          recursion as a loop (`while`), or keep that value outside the frame"
                     );
                     match at {
