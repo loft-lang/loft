@@ -19,38 +19,38 @@ answer as the one-unit build (`tests/per_file_build.rs`).
 
 Open, in order:
 
-1. **The lil gate.**  Every lil file built alone must equal its cut of the whole build
+1. **The lil gate.**  Every lil file built alone equals its cut of the whole build
    (`probes/unit_alone.py` over `selfhost/bench/lil_elab.loft`, `LOFT_WALK_ORDER=mention`):
-   195 of 196 do.  `loft_opt::opt_names` equals its cut (§ Q14, cured by C naming a variable by
-   its rank).  The one left, `selfhost::post_scope_dead_stores`, is refused built alone and
-   not in the whole build: it passes `b` and a reference into it to `vp_census_table`, which,
-   placed, "hands `b` to a function value it cannot see into".  The classes cured are in
-   [design.md](design.md) § B10.
-2. **The gate** over the suite and `lil_check`.  lil's three stage tools and its C generator,
-   each built per file (`LOFT_PER_FILE=1 loft --native-c --out <dir>`), answer the whole
-   `lil_check` corpus as the whole-built tools do (`LOFT_LIL_STAGES=<dir>`,
-   `LOFT_LIL_CGEN=<exe>`): every program passes or fails alike, 3116 of 3180 passing.  A test file
-   builds per file too (`loft --tests --native-c`), and the language suite passes on the C
-   backend under `LOFT_PER_FILE=1`: every cell, the ones that load other files built apart.
-   The Rust tests are not yet: with per-file as `--native`'s default, 27 of them fail that pass
-   under `LOFT_PER_FILE=0` — `cc` rejects the linked C (a `memcmp` extern of two types, an
-   undefined `n_word…__wr`), stores outlive their use (`foreign_store`, `n3_parity`), the
-   whole build's answers become refusals (`SqlDb.Rows` field access, a lazy driver), an
-   engine-host restart loses its world, a component library is not found, and the
-   `c_split`/`c_tail`/warm-start tests read what a whole build writes.  The list:
-   `cargo nextest run --release` with and without `LOFT_PER_FILE=0` over `tests/`.
-3. **The production tier** (`--production`, `-O3`, named frames) and **the default switch**,
-   `selfhost/bench/scratch.py::cached_tool` included.
-4. **The header image** — mapped, a sidecar in the image, decoded lazily.
-5. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
+   196 of 196 (2026-12-21).  The classes cured are in [design.md](design.md) § B10.
+2. **The gate** over the suite and `lil_check`.  The language suite passes on the C backend
+   built per file, 2467 of 2467.  lil's tools built per file answer the `lil_check` corpus as
+   the whole-built ones: 3143 of 3207 pass, 63 known, one unexpected
+   (`audience_crystal/tests/03-crystal-incr.loft`, a defect of lil's batch elaboration: in a
+   batch after `02-gridmesh-equiv.loft` two calls of the library are read as `null`), being
+   fixed.  Built again after edits, the per-file build met four defects, each fixed with a
+   guard in `tests/per_file_build.rs`: a group job whose second pass read no member again, a
+   function's work and transient twins and its body's helpers (`parallel` arms, `par`
+   workers, cold exits) written to the shared unit, a vector only a body holds with no wrapper
+   in the link unit, and a library with no function body taken for unbuilt.
+3. **The production tier** (`--production`, `-O3`, named frames).  The default switch is
+   made: per file is the default of the semantics build and of
+   `selfhost/bench/scratch.py::cached_tool`, `LOFT_PER_FILE=0` the way to turn it off.
+4. **An edit inside a `use` cycle.**  A cycle is one job, so an edit of one `el_*` file
+   reruns the front end of lil's 74-file elaborator cycle: 2628 s, where the whole build of
+   `lil_elab` takes 871 s.  @PLN250's sweep makes a member buildable alone (its § With
+   @PLN249: B7 subsumed); the driver builds the edited member alone against the other
+   members' headers, and the whole group only when its `@api` moves.  `unit_alone.py` checks
+   a member alone against its cut first.
+5. **The header image** — mapped, a sidecar in the image, decoded lazily.
+6. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
    store guard leaves a unit's key alone, and a unit build names its phase.  It stands on
    nothing above and keeps `loft-libs-world`'s `hex_ground` guide inside its CI bound.
-6. **A6** (the type table in one unit), **A8** (the hot runtime compiled once), a `sqlite:`
+7. **A6** (the type table in one unit), **A8** (the hot runtime compiled once), a `sqlite:`
    plan's static table (it holds type numbers), **B12** (a library rebuilt per file), **B13**
    (the costliest files; lil's first per-file test is byte-identical) and **B11** (the
    loft-in-loft twin: lil's unit and header byte-identical to Rust's, the twins it owes, the
    crossing pass).
-7. The Documentation lines below, then the close.
+8. The Documentation lines below, then the close.
 
 [probe.md](probe.md) holds what a build cost before; the scripts are in [probes/](probes/).
 
