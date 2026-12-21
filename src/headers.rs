@@ -593,6 +593,11 @@ pub struct Header {
     /// (`Data::closure_shared_vectors`): the record's drop walks the vector, and only the
     /// body that made the record knows it is one.
     pub shared: Vec<(u32, String, Type)>,
+    /// The element type of each vector the file's bodies hold (`Data::vector_def` keeps the
+    /// asking file's source on the `vector<T>` definition).  A program that places the file
+    /// makes their store wrappers (`main_vector<T>`) again: the file's unit names their type
+    /// numbers, which the link unit defines, and no declaration of the file names them.
+    pub vectors: Vec<Type>,
     /// The file's own loft functions (by place) from which nothing that registers a function
     /// value's buffer is reachable (`@FR-R-GuardFree`): a caller's frame keeps no guard for a
     /// call of one, and a declaration has no body to ask.
@@ -634,6 +639,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
     let mut defs: Vec<Definition> = Vec::new();
     let mut shared_of = shared_by_place(data, &local);
     let mut shared: Vec<(u32, String, Type)> = Vec::new();
+    let mut vectors: Vec<Type> = Vec::new();
     // The file's declarations, then the stubs they name — a tuple stub's fields name more.
     let mut at = 0;
     while at < own.len() + stubs.len() {
@@ -667,6 +673,29 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
                 rows: Some(&rows),
             },
         );
+        // With the first declaration: a file that declares nothing has no body to hold one.
+        if at == 1 && !own.is_empty() {
+            for d in 0..data.definitions() {
+                let def = data.def(d);
+                if def.source == source
+                    && def.def_type() == crate::data::DefType::Vector
+                    && let Type::Vector(elm, _) = def.returned()
+                {
+                    let mut tp = (**elm).clone();
+                    map_type(
+                        &mut tp,
+                        &mut Numbers {
+                            def: &mut def_fn,
+                            db_type: &mut type_fn,
+                            rows: None,
+                        },
+                    );
+                    if !vectors.contains(&tp) {
+                        vectors.push(tp);
+                    }
+                }
+            }
+        }
         if at <= own.len() {
             decl.source = HEADER_SOURCE;
             let mut mine = shared_of.remove(&(at as u32 - 1)).unwrap_or_default();
@@ -713,6 +742,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         never_mints: never_mints_of(data, &own),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
+        vectors,
         guard_free: guard_free_of(data, &own),
         closure_params: closure_params_of(data, &own),
         buffers: buffers_of(data, &own),
@@ -1431,8 +1461,12 @@ fn read_with(
         false,
         &HashMap::new(),
     )
-    .map(|(decls, _)| decls)
+    .map(|(decls, _, _)| decls)
 }
+
+/// What [`read_marked`] reads of a header: its declarations, its closure records' shared
+/// vectors and its bodies' vectors ([`Header::vectors`]), numbered for the program.
+type Marked = (Vec<Definition>, Vec<(u32, String, Type)>, Vec<Type>);
 
 /// [`read_with`], and with `mark` a tuple stub left as `TUPLE_MARK | stub`, for [`place`]
 /// to make the tuple and patch the number.  `group` numbers the declarations of the other
@@ -1447,7 +1481,7 @@ fn read_marked(
     layout_later: bool,
     mark: bool,
     group: &HashMap<String, u32>,
-) -> Result<(Vec<Definition>, Vec<(u32, String, Type)>), String> {
+) -> Result<Marked, String> {
     let keys = Keys::new(data, stores);
     let (by_key, shared) = definitions_by_key(data, &keys);
     let rows = Rows::of(data, true);
@@ -1511,9 +1545,15 @@ fn read_marked(
         map_type(&mut tp, &mut Numbers::plain(&mut def_fn, &mut |t| t));
         shared.push((placed[*i as usize], attr.clone(), tp));
     }
+    let mut vectors = Vec::new();
+    for tp in &header.vectors {
+        let mut tp = tp.clone();
+        map_type(&mut tp, &mut Numbers::plain(&mut def_fn, &mut |t| t));
+        vectors.push(tp);
+    }
     match missing.into_inner() {
         Some(why) => Err(why),
-        None => Ok((out, shared)),
+        None => Ok((out, shared, vectors)),
     }
 }
 
@@ -1602,6 +1642,9 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
             crate::ir_schema::type_to_json(tp)
         );
     }
+    for tp in &header.vectors {
+        let _ = writeln!(keys, "@vector {}", crate::ir_schema::type_to_json(tp));
+    }
     for k in &header.type_keys {
         keys.push_str(k);
         keys.push('\n');
@@ -1644,6 +1687,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         facts: Vec::new(),
         loads: false,
         shared: Vec::new(),
+        vectors: Vec::new(),
         guard_free: Vec::new(),
         buffers: Vec::new(),
         closure_params: Vec::new(),
@@ -1691,7 +1735,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
 
 /// One line of a header's key file that carries a body fact of a function (`@closure_params`,
 /// `@buffer`, `@guard_free`, `@params`, `@fact`, `@never_mints`, `@returns`, `@writes`,
-/// `@shared`), read into `header`; false for any other line.
+/// `@shared`, `@vector`), read into `header`; false for any other line.
 #[cfg(feature = "mmap")]
 fn read_fact_line(header: &mut Header, line: &str) -> bool {
     if let Some(list) = line.strip_prefix("@closure_params ") {
@@ -1746,6 +1790,10 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
             header
                 .writes
                 .push((i, n.filter_map(|p| u16::try_from(p).ok()).collect()));
+        }
+    } else if let Some(s) = line.strip_prefix("@vector ") {
+        if let Ok(tp) = crate::ir_schema::type_from_json(s) {
+            header.vectors.push(tp);
         }
     } else if let Some(s) = line.strip_prefix("@shared ") {
         let f: Vec<&str> = s.splitn(3, '\t').collect();
@@ -1838,7 +1886,7 @@ pub struct PlacedFile {
 /// A key the header names that the program still has no definition or type of.
 #[cfg(feature = "mmap")]
 pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Result<(), String> {
-    let (decls, shared) = read_marked(
+    let (decls, shared, _) = read_marked(
         &p.header,
         data,
         stores,
@@ -1899,20 +1947,20 @@ pub fn place_group(
         placed_of.push(placed);
     }
     let mut decls_of = Vec::new();
+    let mut vectors_of = Vec::new();
     for ((header, _, _), placed) in group.iter().zip(&placed_of) {
-        decls_of.push(
-            read_marked(
-                header,
-                data,
-                stores,
-                u16::MAX,
-                placed,
-                true,
-                true,
-                &group_keys,
-            )?
-            .0,
-        );
+        let (decls, _, vectors) = read_marked(
+            header,
+            data,
+            stores,
+            u16::MAX,
+            placed,
+            true,
+            true,
+            &group_keys,
+        )?;
+        decls_of.push(decls);
+        vectors_of.push(vectors);
     }
     let mut sources = Vec::new();
     let mut member_files: HashMap<String, u16> = HashMap::new();
@@ -1934,9 +1982,9 @@ pub fn place_group(
         member_files.insert(crate::file_access::plain_canonical_str(file), source);
     }
     data.rebuild_indices();
-    for ((header, _, _), placed) in group.iter().zip(&placed_of) {
+    for (((header, _, _), placed), vectors) in group.iter().zip(&placed_of).zip(&vectors_of) {
         make_tuples(data, stores, lexer, header, placed)?;
-        make_vector_wrappers(data, lexer, placed);
+        make_vector_wrappers(data, lexer, placed, vectors);
         adopt_methods(data, lexer, placed);
     }
     for (((header, file, id), &source), _) in group.iter().zip(&sources).zip(&placed_of) {
@@ -1985,12 +2033,18 @@ pub fn place_group(
     })
 }
 
-/// The store wrapper (`main_vector<T>`) of every vector a placed function's signature names.
+/// The store wrapper (`main_vector<T>`) of every vector a placed function's signature names, and
+/// of each vector its bodies hold (`vectors`, [`Header::vectors`]).
 /// A caller mints a store of that type for a vector it hands over — a work buffer lifted from
 /// the callee's body is one of its parameters — and the parse of the callee's body, which
 /// made the wrapper in a whole build, does not run when the function is placed.
 #[cfg(feature = "mmap")]
-fn make_vector_wrappers(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed: &[u32]) {
+fn make_vector_wrappers(
+    data: &mut Data,
+    lexer: &mut crate::lexer::Lexer,
+    placed: &[u32],
+    vectors: &[Type],
+) {
     let mut elms: Vec<Type> = Vec::new();
     for &d in placed {
         let def = data.def(d);
@@ -2011,6 +2065,11 @@ fn make_vector_wrappers(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed
                 }
                 false
             });
+        }
+    }
+    for elm in vectors {
+        if !elms.contains(elm) {
+            elms.push(elm.clone());
         }
     }
     for elm in &elms {
