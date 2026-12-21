@@ -1903,7 +1903,7 @@ fn a_work_twin_stays_linked_when_another_file_is_edited() {
 /// step writes again from the bodies it parsed, `a`'s helpers were gone after an edit of `b`.
 /// Answers by hand: `sums(6)` is `6 * 2 + 1`; `squares` maps `x * x`, then `x * x + 1` after
 /// the edit of `a`; `twice(5)` is 10, then 15; `cubes([2, 3])` is `x * x * x`.
-/// @falsified-at: 9cc7774554 — the second build failed to link `loft_arm0_0` and `loft_parbody1`.
+/// @falsified-at: 8c10841320 (its mark_helpers call taken out) — the second build failed to link; on 9cc7774554 `loft_arm0_0` and `loft_parbody1` were missing.
 #[test]
 fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
     let loft = env!("CARGO_BIN_EXE_loft");
