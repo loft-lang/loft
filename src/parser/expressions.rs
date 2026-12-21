@@ -12016,7 +12016,14 @@ use a separate collection or add after the loop"
                     // this is: `x: const integer = 1` was refused as a write to itself.
                     self.declaring_const = v_nr;
                 }
-                f_type = tp;
+                // `@FR-L-CapWrite` — a record's cell keeps the slot's own spelling of `S?`: the
+                // annotation names what the author sees, and a literal written into the slot
+                // has to give it its tag (`@FR-L-Null-Which`).
+                f_type = crate::parser::vectors::boxed_cell_def(self.vars.tp(v_nr), &self.data)
+                    .and_then(|c| self.data.def(c).attributes().first())
+                    .map(|value| value.typedef.clone())
+                    .filter(|value| self.data.is_nullable_wrapper(value))
+                    .unwrap_or(tp);
                 got_annotation = true;
                 // @PLN87 #2 — `b: &T = src` IS `b = &src`: flag the reference bind so
                 // the scalar-reference lowering (the `amp_pending` path in
