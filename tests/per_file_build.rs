@@ -3401,8 +3401,8 @@ fn a_test_file_runs_a_placed_function_that_builds_a_record() {
 /// signature (`c::split_file`), and the package's own job writes it bound through the package's
 /// `[c]` shim as the test file's unit does (`Parser::register_unit_package`), so the copies are
 /// one text.  Answers by hand: the shim's `ns_answer` is 42 and `ns_sentinel` -1.
-/// @falsified-at: HEADSHA the binding left to its file's unit — the second run's link misses
-///   `n_native_answer_m…`; HEADSHA the shim not registered for the job — "the per-file build
+/// @falsified-at: 6e526cd61c the binding left to its file's unit — the second run's link misses
+///   `n_native_answer_m…`; 6e526cd61c the shim not registered for the job — "the per-file build
 ///   wrote `n_native_answer_m…` differently".
 #[test]
 fn a_package_test_calls_its_c_bindings_on_every_run() {
