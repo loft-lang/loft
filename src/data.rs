@@ -6464,6 +6464,10 @@ pub struct Data {
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
     pub bodied_elsewhere: HashSet<u32>,
+    /// @PLN249 — the keyed collection types the placed files' functions hold
+    /// (`headers::Header::keyed`): no placed body is parsed here to register them, so the
+    /// layout registers these (`typedef::fill_all`).
+    pub placed_keyed: Vec<Type>,
     /// @PLN250 — the functions the header sweep read with a loft body.  On the body sweep a
     /// caller can reach one before its body is read, and asks it as a parsed one
     /// ([`Data::loft_defined`], [`Data::is_native_callee`]): a body read later in the same
@@ -7661,6 +7665,7 @@ impl Data {
             open_world: false,
             per_file: false,
             bodied_elsewhere: HashSet::new(),
+            placed_keyed: Vec::new(),
             bodied_ahead: HashSet::new(),
             rows: crate::rows::Rows::default(),
             placed_sources: HashSet::new(),
