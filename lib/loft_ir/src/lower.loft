@@ -2903,7 +2903,7 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
   // The arm (`re_arm`), in the order its tests are taken.
   callee = binds::callee_of(b, l.defs, x);
   is_call = (u is NdCall) || (u is NdCallRef);
-  jb = binds::join_base(b, l.own_ops, l.def_nr, f, x, var);
+  jb = binds::join_base(b, l.own_ops, l.defs, l.def_nr, f, x, var);
   join_rec = binds::join_record(binds::first_bind_shape(t));
   hd = own::heap_def_nr(t);
   src = match u { NdVar { n } => n, _ => null };

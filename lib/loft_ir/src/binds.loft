@@ -1358,13 +1358,140 @@ fn protectable_args_of(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Nod
 }
 
 // src/bind_lowering.rs fn join_base — the base a rebind joins on (R1): a choice's
-// whole-variable arm (`choice_var_arm`), else the oracle's `Join` base.
-pub fn join_base(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
+// whole-variable arm (`choice_var_arm`), else the oracle's `Join` base, but for a block that
+// hands over a local of its own (`block_hands_over_its_own`; `LOFT_DISCHARGE_BLOCK_JOIN=1`
+// joins it again).
+pub fn join_base(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
+  join_base_with(b, ops, defs, d, f, value, v, env_variable("LOFT_DISCHARGE_BLOCK_JOIN") == null)
+}
+
+// src/bind_lowering.rs fn join_base_c — the C writer's twin of `join_base`: it keeps the
+// discharge-block exclusion whatever `LOFT_DISCHARGE_BLOCK_JOIN` says.
+pub fn join_base_c(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
+  join_base_with(b, ops, defs, d, f, value, v, true)
+}
+
+fn join_base_with(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer, skip_discharge: boolean) -> integer? {
   cv = choice_var_arm(b, ops, d, f, value, v);
   if cv != null {
     return cv;
   }
+  if skip_discharge && block_hands_over_its_own(b, ops, defs, d, f, value) {
+    return null;
+  }
   own::named_join_base(own::ownership_of(b, ops, d, value))
+}
+
+// src/bind_lowering.rs fn block_hands_over_its_own (`@FR-O-Move`) — a block whose value is a
+// local the block itself bound to a store of its own (`{ t = f(b); if !t { panic } t }`): that
+// first bind already joined, copied or adopted the call's answer, so the block hands over a
+// store nothing else names and the outer bind is the plain one.
+fn block_hands_over_its_own(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node) -> boolean {
+  bops = match unspan_node(value) {
+    NdBlock { block } => block[0]!.operators,
+    _ => [],
+  };
+  if len(bops) == 0 {
+    return false;
+  }
+  w = match unspan_node(bops[len(bops) - 1]!) {
+    NdVar { n } => n,
+    _ => -1,
+  };
+  if w < 0 {
+    return false;
+  }
+  for op in bops {
+    match unspan_node(op) {
+      NdSet { var, inner } => {
+        if var == w && first_arm_takes_a_call(b, ops, defs, d, f, w, inner) {
+          return true;
+        }
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
+// src/bind_lowering.rs fn first_arm, asked one question: does the first bind `v = value` take a
+// CALL's arm (`RecordCopyCall`, `CallRefJoin`, `NullableCallCopy`, `NullableCallJoin`,
+// `OpaqueCallRef`, `CallJoin`, `CallAdopt`, `CallCopy`)?  The arms are tested in `first_arm`'s
+// order, so an earlier arm that is no call's answers `false`.  `nullable_join_first_bind`
+// answers none while a nullable answer has its return buffer (`LOFT_NO_NULLABLE_RETBUF` unset).
+pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  t = tp(f, v);
+  bt = base(t);
+  u = unspan_node(value);
+  if bt is TyText {
+    return false;
+  }
+  ref_or_enum = match bt {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  };
+  if (ref_or_enum || bt is TyIterator) && value is NdNull {
+    return false;
+  }
+  reference = match t {
+    TyReference { n: _, dep: _ } => true,
+    _ => false,
+  };
+  copy_call = match u {
+    NdCall { def_nr, args: _ } => b.data.definitions[def_nr]!.name == "OpCopyRecord",
+    _ => false,
+  };
+  if reference && copy_call {
+    return true;
+  }
+  hd = own::heap_def_nr(bt);
+  src = match value { NdVar { n } => n, _ => -1 };
+  if hd != null && src >= 0 {
+    sd = own::record_copy_source(b, f, v, src);
+    if sd != null && own::copies_as(b, hd!, sd!) {
+      return false;
+    }
+  }
+  no_deps = len(own::tp_depend(f, v)) == 0;
+  if hd != null && no_deps && (owner_witness(f, v) == null || copies_captured_projection(f, v)) && is_copyable_projection(b, value) {
+    return false;
+  }
+  if reference && (value is NdTupleGet) && no_deps && owner_witness(f, v) == null {
+    return false;
+  }
+  if ref_or_enum && (u is NdCallRef) && own::named_join_base(own::ownership_of(b, ops, d, value)) != null {
+    return true;
+  }
+  ret_ref_callref = match u {
+    NdCallRef { var: fv, args: _ } => match base(tp(f, fv)) {
+      TyFunction { args: _, result: _, dep: _, consts } => ((consts >> 32) & 1) != 0,
+      _ => false,
+    },
+    _ => false,
+  };
+  callee = callee_of(b, defs, value);
+  if (ret_ref_callref || (callee != null && b.data.definitions[callee!]!.returned_ref)) && !no_deps {
+    return false;
+  }
+  shape = first_bind_shape(t);
+  shape_rec = match shape {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  };
+  if ret_ref_callref && no_deps && shape_rec {
+    return true;
+  }
+  if opaque_callref_bind(b, defs, t, value) != null {
+    return true;
+  }
+  if shape_rec && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+    return true;
+  }
+  // `first_bind_choice_join` answered: `FirstArm::CallJoin` with the choice's variable as base.
+  !(t is TyOptional) && !(shape is TyOptional) && no_deps && owner_witness(f, v) == null && !f.variables[v]!.view_elided
+    && join_record(shape) != null && choice_var_arm(b, ops, d, f, value, v) != null
 }
 
 // src/bind_lowering.rs fn choice_var_arm (`@FR-B-Copy`) — the variable a CHOICE hands over whole
@@ -3243,7 +3370,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   if (owned_r || buffer_kept) && (!s1 || s1_join)
       && (!stashed || s1_join || (!reads_v && is_call_node(value, true) && callee != null))
       && !plain_source && !var.view_elided {
-    jb = join_base(b, own_ops, d, f, value, v);
+    jb = join_base(b, own_ops, defs, d, f, value, v);
     rec = join_record(shape);
     if jb != null && jb! != own::MAX && jb! != v && rec != null {
       rb.arm = "R1";
