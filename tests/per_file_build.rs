@@ -1810,7 +1810,7 @@ fn a_placed_generic_calls_a_generic_at_its_own_bound_variables() {
 /// file's unit agree on `loft_cx`, because every unit of a split build keeps the frames' held
 /// texts (`LOFT_HALT_RELEASE`), which a program that runs tests needs.  Answers by hand:
 /// `mk().v` is 41, `total()` 42.
-/// @falsified-at: HEADSHA with the define left to the program that runs tests — the second run
+/// @falsified-at: bce86b1890 with the define left to the program that runs tests — the second run
 ///   is "native run killed by signal 11".
 #[test]
 fn a_test_file_runs_a_placed_function_that_builds_a_record() {
