@@ -392,6 +392,7 @@ fn binding_clash(c: &str, stderr: &str) -> Option<String> {
             return None;
         }
         let name = l[l.find(" n_")? + 3..].split('(').next()?;
+        let name = loft::opt::names::without_file_mark(name);
         (!name.is_empty()).then(|| name.to_string())
     })?;
     // The header's own line: the first quoted source line after the note.
@@ -1180,7 +1181,7 @@ fn split_build(
     binary: &std::path::Path,
     link_args: &[String],
     cache: Option<&std::path::Path>,
-) -> std::io::Result<loft::platform::process::Ran> {
+) -> std::io::Result<(loft::platform::process::Ran, Option<String>)> {
     let flags: Vec<String> = flags
         .iter()
         .filter(|f| !f.starts_with("-flto"))
@@ -1262,9 +1263,14 @@ fn split_build(
         objects.len() - jobs.len().min(objects.len()),
     );
     record_unit_times(cache, sizes, &program, &jobs);
-    if let Some(failed) = failed {
+    if let Some((failed, order)) = failed {
+        // The unit `cc` refused, whose lines its errors name (`binding_clash`).
+        let unit = jobs
+            .iter()
+            .find(|j| j.order == order)
+            .and_then(|j| fa::read_to_string(&j.c).ok());
         remove_scratch(&scratch);
-        return Ok(failed);
+        return Ok((failed, unit));
     }
     if let Some(dir) = cache {
         for job in &jobs {
@@ -1294,7 +1300,7 @@ fn split_build(
     let out = run_cc(&mut cmd);
     crate::build_times::link(begin, out.as_ref().ok());
     remove_scratch(&scratch);
-    out
+    out.map(|ran| (ran, None))
 }
 
 /// One unit of a split build to compile: its place in the unit order (which failure is
@@ -1322,7 +1328,7 @@ fn compile_units(
     cc: &str,
     jobs: &mut [SplitJob],
     width: usize,
-) -> std::io::Result<Option<loft::platform::process::Ran>> {
+) -> std::io::Result<Option<(loft::platform::process::Ran, usize)>> {
     jobs.sort_by(|a, b| b.size.cmp(&a.size).then(a.order.cmp(&b.order)));
     let next = std::sync::atomic::AtomicUsize::new(0);
     type Done = (usize, u64, std::io::Result<loft::platform::process::Ran>);
@@ -1362,7 +1368,7 @@ fn compile_units(
             job.cost = Some((ms, r.peak_kib, r.cpu_ms));
         }
         if failed.is_none() && !r.status.success() {
-            failed = Some(r);
+            failed = Some((r, order));
         }
     }
     Ok(failed)
@@ -1623,6 +1629,8 @@ pub(crate) fn build(
     let binary = scratch.join(format!("loft_native_bin_{pid}{exe}"));
     let text = write_source(c, tier, &src)?;
     let obj = scratch.join(format!("loft_native_obj_{pid}.obj"));
+    // A split build's refusal names the lines of the unit `cc` refused, not of `text`.
+    let mut refused_unit: Option<String> = None;
     let out = if text.contains(loft::c::SPLIT_UNIT) && dialect(&cc) == Dialect::Gnu {
         let units = (!no_cache && !linting).then(|| cache_dir.join("units"));
         split_build(
@@ -1634,6 +1642,10 @@ pub(crate) fn build(
             &link_args,
             units.as_deref(),
         )
+        .map(|(ran, unit)| {
+            refused_unit = unit;
+            ran
+        })
     } else {
         let mut cmd = compile_command(&cc, &flags, &src, &binary, &obj, &link_args);
         run_cc(&mut cmd)
@@ -1653,7 +1665,7 @@ pub(crate) fn build(
     if !out.status.success() {
         let _ = fa::remove_file(&binary);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        if let Some(clash) = binding_clash(&text, &stderr) {
+        if let Some(clash) = binding_clash(refused_unit.as_deref().unwrap_or(&text), &stderr) {
             return Err(BuildError::Rejected(clash));
         }
         return Err(BuildError::Rejected(format!(
