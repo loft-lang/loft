@@ -1858,6 +1858,12 @@ pub struct Parser {
     /// capture shares a record or collection with the binding it names (LOFT_LITERALS.md § Closures), so
     /// the closure may write it no more than that binding may.
     pub(crate) capture_const: std::collections::HashSet<String>,
+    /// `@FR-N-Guard` — what the lambda being parsed knows of its captures' presence.
+    pub(crate) capture_proofs: condition_facts::CaptureProofs,
+    /// `@FR-N-Guard` — per definition, the names the lambdas built in it write, at any depth
+    /// ([`Parser::note_relayed_capture_writes`]).  Pass 1 fills it, pass 2 reads it.
+    pub(crate) relayed_capture_writes:
+        std::collections::HashMap<u32, std::collections::HashSet<String>>,
     /// The `capture_const` of each enclosing lambda, restored where `capture_context` is.
     pub(crate) capture_const_saved: Vec<std::collections::HashSet<String>>,
     /// loft#1869 — the closure LAMBDA each fn-ref local of the enclosing scope holds, by name,
@@ -2980,6 +2986,8 @@ impl Parser {
             capture_context: Vec::new(),
             capture_owner: std::collections::HashMap::new(),
             capture_const: std::collections::HashSet::new(),
+            capture_proofs: condition_facts::CaptureProofs::default(),
+            relayed_capture_writes: std::collections::HashMap::new(),
             capture_const_saved: Vec::new(),
             capture_fn_lambda: std::collections::HashMap::new(),
             last_closure_lambda: u32::MAX,

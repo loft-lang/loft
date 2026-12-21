@@ -331,7 +331,13 @@ with the closure's environment in scope.
 
 ## Deviations
 
-**OPEN: 0.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
+**OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
+
+- **`D-Cap-WholeNull`** (loft#2949): a closure's whole write to a captured `S?` or `E?` is lost
+where either side is null.  The write copies into the shared record, and neither a null nor a
+first record can be said that way.  A record draws the `(N-Store)` warning at the write, an enum
+with fields draws nothing.  Waits on a ruling: a cell that holds the handle, or a refusal as
+@C185 gives the `&` form.
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2
 > → 0 → 1, each step a probe pushed one axis off what the oracle below holds fixed, and each

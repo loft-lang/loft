@@ -43,8 +43,8 @@ counts the narrowing warnings against each cell's `WARNS`.  Every `EXPECT` is ha
 
 | Group | Cells | What it crosses | Result |
 |---|---|---|---|
-| `forms/` | 19 | each form that proves: a guard ending in `return`, `exit`, `panic`, `continue`, `break`; the then side; `assert`; `&&`'s and `||`'s right operand; an `\|\|` guard of two and three tests and its else; a match arm's guard; a truthy test; `is` on a nullable struct-enum; the proof read in a nested block, a loop, a closure | 18 right; `a19` (a closure built after the guard) is `D-Guard-Capture` |
-| `kinds/` | 11 | what is proven: a `text?`, a record, a plain enum, a vector, a `&τ?` parameter, a `T?` in a generic; what a test does not prove: a field, an element, a call, a tuple member; a guard on a capture inside a closure | 10 right; `b10` is `D-Guard-Capture` |
+| `forms/` | 19 | each form that proves: a guard ending in `return`, `exit`, `panic`, `continue`, `break`; the then side; `assert`; `&&`'s and `||`'s right operand; an `\|\|` guard of two and three tests and its else; a match arm's guard; a truthy test; `is` on a nullable struct-enum; the proof read in a nested block, a loop, a closure | 19 right |
+| `kinds/` | 11 | what is proven: a `text?`, a record, a plain enum, a vector, a `&τ?` parameter, a `T?` in a generic; what a test does not prove: a field, an element, a call, a tuple member; a guard on a capture inside a closure | 11 right |
 | `sound/` | 24 | each write that must end a proof: an assignment, a nullable call, a `&` hand-off (a call, a closure, a closure handed on), a write in the test (`&&`, `\|\|`), a loop body writing after its read (`for`, `while`, an inner loop, a guard before the loop), a write in a branch, a match arm's body; a guard in a branch or a loop body proves nothing after it; a lambda's own names; a generic instance; an update's base and its field values (E-Record) | 24 right |
 | `present/` | 8 | `x!` on a local, a field, an element chain, a reference, a bare enum; an absent one halts naming the expression; `!=` and prefix `!` beside it | 8 right |
 | `coal/` | 7 | `?? exit`, `?? return`, `?? panic`, `?? break`, `?? continue` narrow the bound name; `?? exit` inline as an argument; a `?? panic` taken | 7 right |
@@ -82,13 +82,9 @@ suite channel sees, so the test counts the notices on both backends.  The slot m
 not reach these (`scripts/slot_reach.tsv`, `PLN236-P6-proof-ends`): it varies no guard and
 no write before the operand it evaluates.
 
-**Waits on a design — `D-Guard-Capture` (loft#2924).**  A proof does not reach a closure's
-capture, whether the guard comes before the closure is built (`a19`) or sits inside the
-body on the capture (`b10`).  A capture is a placeholder var on pass 1 and a closure-record
-field on pass 2, so a proof keyed by the enclosing function's var names neither.  It is
-conservative — one false warning, the value right; `v!` inside the closure is the
-workaround.  The rule says the proof should hold: a capture is the value at the build
-(`(L-CapScalar)`), until the body writes it.
+**A capture (loft#2924).**  A proof reaches a closure's capture, whether the guard comes before
+the closure is built (`a19`) or sits inside the body on the capture (`b10`).  The rule asked for
+it: a capture is the value at the build (`(L-CapScalar)`), until the body writes it.
 
 The port (loft in loft) owes all eight: the spec is
 [91-self-host/handoff-2026-12-16-n-guard-proof-ends.md](../91-self-host/handoff-2026-12-16-n-guard-proof-ends.md),
