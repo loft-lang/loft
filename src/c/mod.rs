@@ -2811,6 +2811,7 @@ fn emit_unit_with(
             }
             continue;
         }
+        let helpers_from = cx.gen_bodies.borrow().len();
         let (sig, body) =
             function(&cx, &crate::twins::TwinKey::plain(d)).map_err(|why| Refusal {
                 function: data.def(d).original_name().clone(),
@@ -2818,6 +2819,7 @@ fn emit_unit_with(
             })?;
         let _ = writeln!(protos, "{};", proto_of(&sig));
         if split && let Some(file) = split_file(data, d) {
+            mark_helpers(&mut cx.gen_bodies.borrow_mut(), helpers_from, file);
             // @PLN229 B1: each function's body goes to the unit of the file it is declared in.
             let _ = write!(
                 bodies,
@@ -3017,6 +3019,33 @@ pub(crate) const SPLIT_COPY: &str = "@copy";
 /// A function the program makes from every file — the upgrade drain, which calls each file's
 /// fills, and the register of its upgrade routines — is a fact of the whole program: its body
 /// goes to the link unit (`None`, B9), and each unit that calls it declares it.
+/// @PLN249 — the helpers written while one function's body was (`bodies` past `from`): its
+/// `parallel` arms and closures, its `par` workers, its cold exits, its lazy fetchers, each
+/// named for its site and called from that body only.  Each run without a file mark goes to
+/// `file`, the function's unit; a run already marked (the function's frame wrapper, a twin)
+/// stays as it is.  Left unmarked, the cut put them in the shared unit, which a per-file
+/// build's link step writes again without the bodies a cached unit's helpers came from.
+fn mark_helpers(bodies: &mut String, from: usize, file: &str) {
+    let tail = bodies.split_off(from);
+    let mut rest = tail.as_str();
+    let own = |text: &str, out: &mut String| {
+        if !text.trim().is_empty() {
+            let _ = write!(out, "\n{SPLIT_FN}{file}*/\n{text}{SPLIT_FN_END}\n");
+        }
+    };
+    while let Some(open) = rest.find(SPLIT_FN) {
+        own(&rest[..open], bodies);
+        let Some(close) = rest[open..].find(SPLIT_FN_END) else {
+            bodies.push_str(&rest[open..]);
+            return;
+        };
+        let end = open + close + SPLIT_FN_END.len();
+        bodies.push_str(&rest[open..end]);
+        rest = &rest[end..];
+    }
+    own(rest, bodies);
+}
+
 /// `text`, a body written for function `d` — its own or a twin of it (the work twin's `__wr`,
 /// the transient twin's `__tr…`) — marked for `d`'s unit in a split build, as `framed` marks
 /// the function's own body.  A split build takes a twin only for a callee of the caller's own

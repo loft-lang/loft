@@ -1895,3 +1895,59 @@ fn a_work_twin_stays_linked_when_another_file_is_edited() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN249's gate — the helpers a function's body has written beside it (its `parallel`
+/// arms, its `par` worker, its cold exits, its lazy fetchers) are in that function's unit, so
+/// an edit of another file leaves them linked; a second file's helpers, numbered from the same
+/// counters in a job of their own, stay apart in theirs.  In the shared unit, which the link
+/// step writes again from the bodies it parsed, `a`'s helpers were gone after an edit of `b`.
+/// Answers by hand: `sums(6)` is `6 * 2 + 1`; `squares` maps `x * x`, then `x * x + 1` after
+/// the edit of `a`; `twice(5)` is 10, then 15; `cubes([2, 3])` is `x * x * x`.
+/// @falsified-at: 9cc7774554 — the second build failed to link `loft_arm0_0` and `loft_parbody1`.
+#[test]
+fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("helpers");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "fn note(n: integer) { assert(n > 0, \"arm saw {n}\"); }\n\
+             pub fn sums(x: integer) -> integer {\n  n = x * 2;\n  \
+             parallel { note(n); note(n + 1); }\n  n + 1\n}\n\
+             fn sq(x: integer) -> integer { x * x }\n\
+             pub fn squares(v: vector<integer>) -> vector<integer> {\n  \
+             out: vector<integer> = [];\n  for x in v par(r = sq(x), 2) { out += [r]; }\n  out\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "pub fn twice(n: integer) -> integer { n * 2 }\n",
+        ),
+        (
+            "lib/c.loft",
+            "fn cube(x: integer) -> integer { x * x * x }\n\
+             fn see(n: integer) { assert(n > 0, \"c arm saw {n}\"); }\n\
+             pub fn cubes(v: vector<integer>) -> vector<integer> {\n  \
+             out: vector<integer> = [];\n  for x in v par(r = cube(x), 2) { out += [r]; }\n  \
+             m = len(v) + 1;\n  parallel { see(m); see(m + 2); }\n  out\n}\n",
+        ),
+        (
+            "main.loft",
+            "use a;\nuse b;\nuse c;\nfn main() {\n  \
+             println(\"{a::sums(6)} {a::squares([2, 3, 4])} {b::twice(5)} {c::cubes([2, 3])}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "13 [4,9,16] 10 [8,27]");
+    edit(&dir, "lib/b.loft", "n * 2", "n * 3");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "13 [4,9,16] 15 [8,27]");
+    edit(&dir, "lib/a.loft", "{ x * x }", "{ x * x + 1 }");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "13 [5,10,17] 15 [8,27]");
+    let _ = fa::remove_dir_all(&dir);
+}
