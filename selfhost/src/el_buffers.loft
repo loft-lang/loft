@@ -144,8 +144,8 @@ fn hands_result_buffer(e: el::El, n: ir::Node, vars: el_vars::Vars, in_container
 }
 
 // `work_buffer_def_decline`: what keeps a definition's locals its own — an entry point no caller
-// hands a buffer, and a drop or copy hook the scope pass calls with the record alone
-// (`@FR-R-WorkBuffer`).
+// hands a buffer, a drop or copy hook the scope pass calls with the record alone, and a lazy
+// driver the runtime calls through the one shape every driver has (`@FR-R-WorkBuffer`).
 fn def_decline(e: el::El, d: integer, taken: vector<integer>) -> boolean {
   def = el::def(e, d);
   // (Every file of the program, a `use`d one included: only the standard library keeps its
@@ -157,10 +157,34 @@ fn def_decline(e: el::El, d: integer, taken: vector<integer>) -> boolean {
   if nm == "n_main" || corpus_entry(def) || ends_with(nm, "_#drop") || ends_with(nm, "_OpDropAll") || ends_with(nm, "_OpDropAllExcept") || ends_with(nm, "_#copy") || starts_with(nm, "n___lambda_") || taken.contains(d) {
     return true;
   }
-  if !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdBlock) {
+  if lazy_driver(def) || !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdBlock) {
     return true;
   }
   suspends(def.code[0] ?? ir::NdNull)
+}
+
+// `Data::is_lazy_driver_candidate`: `lazy_fetch`, or a `lazy_fetch_…` whose first authored
+// parameter is a keyed collection.
+fn lazy_driver(def: ir::Definition) -> boolean {
+  if def.name == "n_lazy_fetch" {
+    return true;
+  }
+  if !starts_with(def.name, "n_lazy_fetch_") {
+    return false;
+  }
+  for a in def.attributes {
+    if !a.hidden {
+      return match el_types::base(a.typedef[0] ?? ir::TyVoid) {
+        TyHash { n: _, names: _, dep: _ } => true,
+        TyIndex { n: _, keys: _, dep: _ } => true,
+        TySorted { n: _, keys: _, dep: _ } => true,
+        TyRadix { n: _, names: _, dep: _ } => true,
+        TyTrie { n: _, key: _, dep: _ } => true,
+        _ => false
+      };
+    }
+  }
+  false
 }
 
 // `Definition::is_corpus_entry_point`: a program function with no authored parameter that
