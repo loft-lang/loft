@@ -2206,6 +2206,23 @@ impl Parser {
                 *code = self.get_field(d_nr, 0, code.clone());
                 return value_tp;
             }
+            // `@FR-L-CapWrite` — a record cell likewise, and the record it answers lies INSIDE
+            // the cell, so the read borrows what it was read through as a field read does.
+            _ if crate::parser::vectors::record_cell_value(&value_tp, &self.data) => {
+                let through = match code.unspan() {
+                    Value::Var(v) => Some(*v),
+                    Value::Call(_, args) => match args.first().map(Value::unspan) {
+                        Some(Value::Var(v)) => Some(*v),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                *code = self.get_field(d_nr, 0, code.clone());
+                return match through {
+                    Some(v) => value_tp.depending(v),
+                    None => value_tp,
+                };
+            }
             _ => return t,
         };
         let op_d_nr = self.data.def_nr(op_name);

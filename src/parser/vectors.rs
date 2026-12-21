@@ -2251,6 +2251,7 @@ or build a local and use that."
                 d_nr,
                 &self.captured_names,
                 &self.capture_owner,
+                self.rebound_captures.get(&d_nr).map_or(&[], Vec::as_slice),
             );
             // Plan-22 phase 02d-ii — ensure a `__cell_<T>` struct
             // exists for every scalar-typed mutated capture, so
@@ -2752,6 +2753,7 @@ or build a local and use that."
                 d_nr,
                 &self.captured_names,
                 &self.capture_owner,
+                self.rebound_captures.get(&d_nr).map_or(&[], Vec::as_slice),
             );
             // Plan-22 phase 02d-ii — ensure a `__cell_<T>` struct
             // exists for every scalar-typed mutated capture, so
@@ -3466,6 +3468,14 @@ or build a local and use that."
             if !mutated.iter().any(|m| m == name) {
                 continue;
             }
+            if nullable_record(tp, &self.data)
+                && !self
+                    .rebound_captures
+                    .get(&lambda_d_nr)
+                    .is_some_and(|r| r.contains(name))
+            {
+                continue;
+            }
             let Some(cell_name) = cell_struct_name(tp, &self.data) else {
                 continue;
             };
@@ -4142,7 +4152,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     .map(|&b| (a, b))
             });
             let capturers = capturing.len();
-            if let Some((_, second)) = pair {
+            // P17-R1 stage 2, ruled A: every closure over a record's cell reads through it.
+            let record_cell = capturing.first().is_some_and(|&lam| {
+                let rec = self.data.def(lam).closure_record();
+                let a = self.capture_attr(lam, rec, name);
+                a != usize::MAX
+                    && boxed_cell_def(&self.data.attr_type(rec, a), &self.data)
+                        .and_then(|c| self.data.def(c).attributes().first())
+                        .is_some_and(|v| record_cell_value(&v.typedef, &self.data))
+            });
+            if let Some((_, second)) = pair
+                && !record_cell
+            {
                 // At the SECOND closure that captures it — the one that makes the variable
                 // shared — not wherever the lexer stands when the function ends (loft#2089).
                 let at = *self.data.def(second).position();
@@ -11068,7 +11089,11 @@ pub(crate) fn cell_struct_name(tp: &Type, data: &crate::data::Data) -> Option<St
     // sentinel (`@FR-N-Store`).  One field cannot be spelled both ways, so the answer is
     // a second cell rather than a widened one, and the dense path is left untouched.
     let (base, nullable) = tp.peel_optional();
-    let stem = cell_stem(base, data)?;
+    let stem = if nullable_record(tp, data) {
+        format!("rec_{}", stem_of(data, base))
+    } else {
+        cell_stem(base, data)?
+    };
     Some(if nullable {
         format!("__cell_opt_{stem}")
     } else {
@@ -11107,6 +11132,32 @@ fn cell_stem(tp: &Type, data: &crate::data::Data) -> Option<String> {
         Type::Optional(_) => None,
         _ => None,
     }
+}
+
+/// `@FR-L-CapWrite`, P17-R1 — is `tp` an `S?` or an `E?` over an enum with fields: a record
+/// whose binding may hold none?  Written whole inside a closure it takes a cell, because the
+/// write changes WHETHER there is a record, which a copy into the shared one cannot say.
+/// `LOFT_NO_NULLABLE_RECORD_CELLS` restores that copy.
+pub(crate) fn nullable_record(tp: &Type, data: &crate::data::Data) -> bool {
+    let (base, true) = tp.peel_optional() else {
+        return false;
+    };
+    let record = match base {
+        Type::Enum(_, fields, _) => *fields,
+        Type::Reference(d, _) => {
+            *d != u32::MAX
+                && data.def(*d).def_type() == DefType::Struct
+                && !data.def(*d).name().starts_with("__")
+        }
+        _ => false,
+    };
+    record && !crate::env_once!(std::env::var_os("LOFT_NO_NULLABLE_RECORD_CELLS").is_some())
+}
+
+/// Is `value`, the type of a cell's field, a record that may be absent — in the author's
+/// spelling, or in the tagged one the field rewrite gives an `S?` slot (`__nullable<S>`)?
+pub(crate) fn record_cell_value(value: &Type, data: &crate::data::Data) -> bool {
+    nullable_record(value, data) || data.is_nullable_wrapper(value)
 }
 
 /// P17-R1 stage 1 — the stack kinds a closure writes take a cell.  `LOFT_NO_STACK_KIND_CELLS`
@@ -11204,7 +11255,8 @@ fn cell_value_type(tp: &Type) -> Type {
             }
         }
         Type::Text(_) => Type::Text(Deps::none()),
-        Type::Enum(d_nr, _, _) => Type::Enum(*d_nr, false, Deps::none()),
+        Type::Enum(d_nr, fields, _) => Type::Enum(*d_nr, *fields, Deps::none()),
+        Type::Reference(d_nr, _) => Type::Reference(*d_nr, Deps::none()),
         other => other.clone(),
     }
 }
@@ -11301,6 +11353,7 @@ fn accumulate_scalars_to_box(
     lambda_d_nr: u32,
     captured_names: &[(String, Type)],
     owner: &std::collections::HashMap<String, u32>,
+    rebound: &[String],
 ) {
     if parent_d_nr == u32::MAX || (parent_d_nr as usize) >= data.definitions.len() {
         return;
@@ -11332,7 +11385,10 @@ fn accumulate_scalars_to_box(
                 | Type::Character
                 | Type::Text(_)
                 | Type::Enum(_, false, _)
-        ) || (matches!(tp.base(), Type::Tuple(_)) && stack_kind_cells());
+        ) || (matches!(tp.base(), Type::Tuple(_)) && stack_kind_cells())
+            // P17-R1 — a nullable record the closure replaces whole: neither a null nor a first
+            // record can be copied into the shared one.  A write INTO it stays a share.
+            || (nullable_record(tp, data) && rebound.iter().any(|n| n == name));
         if !is_scalar {
             continue;
         }
