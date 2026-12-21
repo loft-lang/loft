@@ -2706,7 +2706,10 @@ fn a_placed_files_closure_release_stays_linked_when_another_file_is_edited() {
              if count(plain, xs) == 0 {\n    return null;\n  }\n  \
              count(f, xs) + count(plain, xs)\n}\n",
         ),
-        ("lib/b.loft", "pub fn twice(n: integer) -> integer { n * 2 }\n"),
+        (
+            "lib/b.loft",
+            "pub fn twice(n: integer) -> integer { n * 2 }\n",
+        ),
         (
             "main.loft",
             "use a;\nuse b;\nfn main() {\n  r = a::run(5);\n  println(\"{r} {b::twice(4)}\");\n}\n",
@@ -2720,7 +2723,11 @@ fn a_placed_files_closure_release_stays_linked_when_another_file_is_edited() {
     edit(&dir, "lib/b.loft", "n * 2", "n * 3");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "drop 3\n29 12");
-    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
     let _ = fa::remove_dir_all(&dir);
 }
 
@@ -2750,7 +2757,10 @@ fn a_vector_of_a_made_type_keeps_its_wrapper_when_another_file_is_edited() {
             "lib/b.loft",
             "use a;\npub fn twice(n: integer) -> integer { a::total(n) * 2 }\n",
         ),
-        ("main.loft", "use b;\nfn main() {\n  println(\"{b::twice(5)}\");\n}\n"),
+        (
+            "main.loft",
+            "use b;\nfn main() {\n  println(\"{b::twice(5)}\");\n}\n",
+        ),
     ];
     for (name, text) in files {
         fa::write(dir.join(name), text).expect("write a source");
@@ -2760,7 +2770,11 @@ fn a_vector_of_a_made_type_keeps_its_wrapper_when_another_file_is_edited() {
     edit(&dir, "lib/b.loft", "* 2", "* 3");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "54");
-    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
     let _ = fa::remove_dir_all(&dir);
 }
 
@@ -2781,7 +2795,10 @@ fn a_travelling_body_keeps_its_instances_placed_when_another_file_is_edited() {
     let _ = fa::remove_dir_all(&dir);
     fa::create_dir_all(dir.join("lib")).expect("lib dir");
     let files = [
-        ("lib/c.loft", "pub fn first<T>(v: vector<T>) -> T { v[0] }\n"),
+        (
+            "lib/c.loft",
+            "pub fn first<T>(v: vector<T>) -> T { v[0] }\n",
+        ),
         (
             "lib/a.loft",
             "use c;\nuse d;\npub struct Job { pub n: integer }\n\
@@ -2815,11 +2832,19 @@ fn a_travelling_body_keeps_its_instances_placed_when_another_file_is_edited() {
     edit(&dir, "lib/b.loft", "* 2;", "* 3;");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "318w2 true");
-    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
     edit(&dir, "lib/d.loft", "* 100", "* 1000");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "3018w2 true");
-    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
     let _ = fa::remove_dir_all(&dir);
 }
 
@@ -2852,7 +2877,10 @@ fn a_travelling_body_keeps_its_vectors_placed_when_another_file_is_edited() {
             "lib/b.loft",
             "use a;\npub fn twice(n: integer) -> text { w = \"w\"; r = a::shapes(n, w) * 2; \"{r}{w}\" }\n",
         ),
-        ("main.loft", "use b;\nfn main() {\n  println(\"{b::twice(4)}\");\n}\n"),
+        (
+            "main.loft",
+            "use b;\nfn main() {\n  println(\"{b::twice(4)}\");\n}\n",
+        ),
     ];
     for (name, text) in files {
         fa::write(dir.join(name), text).expect("write a source");
@@ -2862,11 +2890,19 @@ fn a_travelling_body_keeps_its_vectors_placed_when_another_file_is_edited() {
     edit(&dir, "lib/b.loft", "* 2;", "* 3;");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "30w5");
-    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
     edit(&dir, "lib/a.loft", "t += k.n;", "t += k.n * 2;");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "60w5");
-    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
     let _ = fa::remove_dir_all(&dir);
 }
 
@@ -2980,7 +3016,62 @@ fn a_placed_generic_structs_default_reads_the_instance_the_program_makes() {
     edit(&dir, "main.loft", "n: 7 }", "n: 70 }");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "71 2 141 10 5 19 2");
-    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// An interface's associated type in a placed file keeps its bounds' methods: a generic over
+/// the interface calls `ok` and `val` on the `Self.Rows` it gets back.  The header carries the
+/// method stubs keyed in the bound holder's spelling; the placed holder is marked as one from
+/// its bounds (`place_group`), since the parse that marks it does not run.  `first_val` is a
+/// generic of the placed file itself, a type variable bounded the same way.  Answers by hand:
+/// base 2 + 3 = 5 → 50; base -9 + 1 = -8 is not ok → -1; `first_val` 2 + 1 = 3 → 30; after the
+/// edit 2 + 4 = 6 → 60.
+/// @falsified-at: <sha> with the marking switched off — "generic type Src.Rows: field access
+///   requires a concrete type".
+#[test]
+fn a_placed_interfaces_associated_type_keeps_its_bounds_methods() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_assoc_type");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ia.loft",
+            "pub interface Cur {\n  fn ok(self: Self) -> boolean\n  fn val(self: Self) -> integer\n}\n\
+             pub interface Src {\n  type Rows: Cur\n  fn rows(self: Self, n: integer) -> Self.Rows\n}\n\
+             pub struct MyCur { pub n: integer }\n\
+             pub fn ok(self: MyCur) -> boolean { self.n > 0 }\n\
+             pub fn val(self: MyCur) -> integer { self.n * 10 }\n\
+             pub struct MySrc { pub base: integer }\n\
+             pub fn rows(self: MySrc, n: integer) -> MyCur { MyCur { n: self.base + n } }\n\
+             pub fn first_val<S: Src>(s: S) -> integer { s.rows(1).val() }\n",
+        ),
+        (
+            "main.loft",
+            "use ia::*;\nfn total<S: Src>(s: S, n: integer) -> integer {\n  r = s.rows(n);\n  \
+             if !r.ok() { return -1 }\n  r.val()\n}\nfn main() {\n  \
+             println(\"{total(MySrc { base: 2 }, 3)} {total(MySrc { base: -9 }, 1)} \
+             {first_val(MySrc { base: 2 })}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "50 -1 30");
+    edit(&dir, "main.loft", "base: 2 }, 3)", "base: 2 }, 4)");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "60 -1 30");
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
     let _ = fa::remove_dir_all(&dir);
 }
 
