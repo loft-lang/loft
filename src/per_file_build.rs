@@ -36,6 +36,41 @@ pub(crate) struct Prepared {
     units: PathBuf,
     /// How many library files' front ends this build ran.
     pub(crate) front_ends: usize,
+    /// The program's per-file lock ([`hold_state`]), released when this is dropped.
+    _lock: Option<loft::timeout::LockFile>,
+}
+
+/// Hold the per-file state of the program at `state` for this build: its headers, units and
+/// job directories are shared by every build of the program in its directory, and a cold build
+/// clears them, so two builds of one program at once (a test harness, two terminals) take
+/// turns.  The second then finds every file fresh and only links.  A deadline-armed run waits
+/// within its budget ([`loft::timeout::lock_within_budget`]) and fails saying so.  The lock
+/// file lies beside the state, which a cold build removes.  `None` where the lock file cannot
+/// be made: the build goes on as the one build there.
+fn hold_state(state: &Path) -> Result<Option<loft::timeout::LockFile>, Stop> {
+    let Some(parent) = state.parent() else {
+        return Ok(None);
+    };
+    let _ = fa::create_dir_all(parent);
+    let stem = fa::file_name(state).unwrap_or_default();
+    let Ok(f) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(parent.join(format!("{stem}.lock")))
+    else {
+        return Ok(None);
+    };
+    loft::timeout::lock_within_budget(&f, "another build of this program (its per-file state)")
+        .map_err(|waited| {
+            Stop::Failed(format!(
+                "loft: another build of this program held {} for {:.1} s, past this run's \
+                 time budget",
+                state.display(),
+                waited.as_secs_f64()
+            ))
+        })?;
+    Ok(Some(f))
 }
 
 /// A library file the state knows: its key, its source and what its header's `.keys` says.
@@ -182,6 +217,7 @@ pub(crate) fn prepare(
     std_dir: &str,
 ) -> Result<Prepared, Stop> {
     let state = state_dir(abs_file);
+    let lock = hold_state(&state)?;
     let hdr = state.join("hdr");
     let units = state.join("units");
     for d in [&hdr, &units] {
@@ -193,6 +229,7 @@ pub(crate) fn prepare(
         hdr: hdr.clone(),
         units,
         front_ends: 0,
+        _lock: lock,
     };
     let mut libs = known_libs(&state, &hdr);
     let build = loft::cache::build_signature();
