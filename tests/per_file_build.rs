@@ -2245,6 +2245,8 @@ fn a_placed_library_links_a_narrow_vector_its_body_makes() {
 /// file, as a run does, and writes that state: the control, so the directory this reads
 /// cannot be absent for both.
 /// Answers by hand: `lk::twice(21)` is 42, both checks print "ok".
+/// @falsified-at bcf5460757 with a plain check per file: "a plain --check wrote per-file
+/// state".
 #[test]
 fn a_plain_check_prepares_no_per_file_build() {
     let loft = env!("CARGO_BIN_EXE_loft");
