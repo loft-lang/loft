@@ -734,6 +734,12 @@ pub struct State {
     /// Empty on every run that makes no fn-ref call to a buffer-taking callee, which is the
     /// overwhelming majority — the cost when unused is one `is_empty` branch per return.
     fnref_bufs: Vec<(u32, DbRef)>,
+    /// The WORK buffers a fn-ref call site allocated for the callee at each frame depth
+    /// (`@FR-R-WorkBuffer`'s function-value clause: the call mints one per hidden work
+    /// parameter and releases it after the call).  A work buffer is never the answer, so
+    /// unlike `fnref_bufs` nothing is compared at the return: the frame's entries are freed
+    /// when it returns (@PLN239 P4 S7 step 4b).
+    fnref_work: Vec<(u32, DbRef)>,
     /// The allocation counter as each live fn-ref call found it, by callee frame depth.
     ///
     /// Paired with `Store::alloc_serial`, this is what separates a store the callee MINTED
@@ -1178,6 +1184,7 @@ impl State {
             debug: None,
             call_stack: Vec::new(),
             fnref_bufs: Vec::new(),
+            fnref_work: Vec::new(),
             fnref_calls: Vec::new(),
             fnref_borrowed_return: None,
             data_ptr: crate::data_ref::DataRef::NONE,
@@ -1444,6 +1451,7 @@ impl State {
         // `clear(db)` unconditionally → OOB on u16::MAX (allocation.rs:421).
         let mut hidden_bufs_size: u16 = 0;
         let mut allocated_bufs: Vec<DbRef> = Vec::new();
+        let mut work_bufs: Vec<DbRef> = Vec::new();
         // Most callees take no hidden buffer: ask that with a borrow, and take a share of the
         // table only for the loop below, which allocates through `self` while it reads.
         let has_hidden = self
@@ -1482,7 +1490,16 @@ impl State {
                 // return some other way (it minted its own store, or the delivery slot was
                 // rebound to a borrow), and then nothing frees it.  [`Self::fn_return`]
                 // does, against the value that actually came back.
-                allocated_bufs.push(buf);
+                //
+                // A WORK buffer is never the value that comes back (`@FR-R-WorkBuffer`: no
+                // view, copy or link of it leaves the callee's frame), so it is not asked
+                // about: the call releases it when the callee returns, whatever it answered
+                // (`fnref_work`, @PLN239 P4 S7 step 4b).
+                if attr.work_buffer {
+                    work_bufs.push(buf);
+                } else {
+                    allocated_bufs.push(buf);
+                }
                 let before = self.stack_pos;
                 self.put_stack(buf);
                 hidden_bufs_size += u16::try_from(self.stack_pos - before).unwrap_or(0);
@@ -1535,6 +1552,9 @@ impl State {
         let frame_depth = u32::try_from(self.call_stack.len()).unwrap_or(u32::MAX);
         for buf in allocated_bufs {
             self.fnref_bufs.push((frame_depth, buf));
+        }
+        for buf in work_bufs {
+            self.fnref_work.push((frame_depth, buf));
         }
         // loft#1185 — the allocation counter as it stands BEFORE the callee runs.  A store the
         // callee hands back whose stamp is above this was minted inside the call and has no
@@ -1976,6 +1996,9 @@ impl State {
         if !self.fnref_bufs.is_empty() || !self.fnref_calls.is_empty() {
             self.release_fnref_bufs(value);
         }
+        if !self.fnref_work.is_empty() {
+            self.release_fnref_work();
+        }
         crate::walks::end_frame(self.call_stack.len() as u32, &mut self.database.allocations);
         self.call_stack.pop();
     }
@@ -2052,6 +2075,27 @@ impl State {
             .any(|b| b.store_nr == buf.store_nr)
         {
             self.fnref_bufs.push((depth, buf));
+        }
+    }
+
+    /// Free the work buffers [`Self::fn_call_ref`] allocated for the frame now returning.
+    ///
+    /// Each is released outright: the callee never frees a work buffer it was handed (as a
+    /// parameter it takes no exit free, `@FR-R-WorkBuffer`), and never answers one.  Entries
+    /// of a deeper frame that unwound some other way (a coroutine truncation) are dropped, as
+    /// [`Self::release_fnref_bufs`] drops its own.
+    fn release_fnref_work(&mut self) {
+        let depth = u32::try_from(self.call_stack.len())
+            .unwrap_or(u32::MAX)
+            .saturating_sub(1);
+        while let Some(&(d, buf)) = self.fnref_work.last() {
+            if d < depth {
+                break;
+            }
+            self.fnref_work.pop();
+            if d == depth {
+                self.free_ref_db(buf);
+            }
         }
     }
 
@@ -10071,6 +10115,7 @@ impl State {
             debug: None,
             call_stack: Vec::new(),
             fnref_bufs: Vec::new(),
+            fnref_work: Vec::new(),
             fnref_calls: Vec::new(),
             fnref_borrowed_return: None,
             data_ptr: crate::data_ref::DataRef::NONE,
