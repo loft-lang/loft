@@ -4015,7 +4015,7 @@ fn emit_program_counted(
     let mut roots = vec![main];
     let mut keep = std::collections::HashSet::new();
     if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
-        let callable = per_file_roots(data, main);
+        let callable = per_file_roots(data, main, data.def(main).source);
         keep.extend(callable.iter().map(|&d| c_name(data, d)));
         roots.extend(callable);
         // @PLN249 B9 — the function values the other units of the link name, and the
@@ -4047,8 +4047,11 @@ fn emit_program_counted(
 /// or routine wrapper roots its declaring file: the program's drain calls it, whichever files
 /// load a store.  The drain and the register of the upgrade routines root the build that made
 /// them: the link build places the files that load, so no body there calls the drain its unit
-/// holds (`split_file`).
-fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
+/// holds (`split_file`).  The program's own file (`own`, the file of `main` or of the tests)
+/// roots only its upgrade fills: no other file of this link calls its functions, and a
+/// program that uses it builds it as a library of its own.  A binding there no one calls then asks the link for no symbol,
+/// as in the whole build.
+fn per_file_roots(data: &Data, main: u32, own: u16) -> Vec<u32> {
     let fills: std::collections::HashSet<u32> = crate::parser::Parser::upgrade_fill_defs(data)
         .into_iter()
         .collect();
@@ -4068,7 +4071,7 @@ fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
                 && def.type_params.is_empty()
                 && !def.is_instance()
                 && !def.is_stdlib()
-                && (data.callable_elsewhere(d) || fills.contains(&d))
+                && ((data.callable_elsewhere(d) && def.source != own) || fills.contains(&d))
         })
         .chain(program_wide)
         .collect()
@@ -6677,7 +6680,8 @@ fn emit_tests_shaped(
     let mut roots = tests.to_vec();
     let mut keep = std::collections::HashSet::new();
     if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
-        let callable = per_file_roots(data, u32::MAX);
+        let own = tests.first().map_or(u16::MAX, |&t| data.def(t).source);
+        let callable = per_file_roots(data, u32::MAX, own);
         keep.extend(callable.iter().map(|&d| c_name(data, d)));
         roots.extend(callable.into_iter().filter(|d| !tests.contains(d)));
         roots.extend(
