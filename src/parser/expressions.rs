@@ -1096,15 +1096,7 @@ impl Parser {
         // — a nullable local or a nullable native result leaked exactly as the dense one did.
         // `deps_ref` and `with_deps` see through the wrapper themselves.
         if let Value::Set(p, rhs) = node
-            && let Value::Call(d, call_args) = rhs.unspan()
-            // A call handed the caller's hidden return buffer delivers INTO it: the buffer is
-            // the store's owner already, and a second owner freed it again (`@FR-H-FreeTwice`,
-            // a library function shadowing a stdlib name, F-Surface/2331).
-            && (fresh_bind_beside_buffer()
-                || !call_args.iter().any(|a| {
-                    matches!(a.unspan(), Value::Var(b)
-                        if *b < self.vars.count() && self.vars.is_caller_hidden_buf(*b))
-                }))
+            && let Some(returned) = self.fresh_vector_result(rhs.unspan())
             && !self.vars.is_argument(*p)
             && matches!(self.vars.tp(*p).base(), Type::Vector(_, _))
             && self.vars.tp(*p).deps_ref().is_some_and(|d| !d.is_empty())
@@ -1112,10 +1104,7 @@ impl Parser {
             // mint, loft#1486) are not a borrow: the local owns what it names on every path and
             // frees it, so a work-ref owner beside it freed the call's store a second time.
             && (fresh_bind_owner_beside_guarded() || !self.vars.proxy_says_owned(*p))
-            && matches!(self.data.def(*d).returned().base(), Type::Vector(_, deps) if deps.is_empty())
         {
-            // Cloned only here, where the rewrite fires: the checks above run for every bind.
-            let returned = self.data.def(*d).returned().clone();
             let Type::Vector(elm, _) = returned.base() else {
                 return;
             };
@@ -1133,6 +1122,45 @@ impl Parser {
             return;
         }
         node.for_each_child_mut(&mut |c| self.own_fresh_bind_sites(c, owners));
+    }
+
+    /// The declared result of `rhs` when it is a call answering a FRESH vector, one that
+    /// borrows nothing, so whoever binds it owns it: a function whose result is a dep-free
+    /// vector, or any vector a call through a function value answers by value.  Every function
+    /// made a value answers its vector in the buffer the call hands it (`@PLN239` P4 S7,
+    /// `variants::vector_forwarder`), whatever deps its type records; a place return (`-> &…`)
+    /// answers a place, not a buffer.
+    fn fresh_vector_result(&self, rhs: &Value) -> Option<Type> {
+        if let Value::CallRef(v, _) = rhs {
+            return match self.vars.tp(*v).base() {
+                Type::Function(_, ret, _, consts)
+                    if matches!(ret.base(), Type::Vector(..))
+                        && !consts.ret_ref()
+                        && !crate::parser::vector_value_body_off()
+                        && !value_call_owner_off() =>
+                {
+                    Some(ret.with_deps(&Deps::none()))
+                }
+                _ => None,
+            };
+        }
+        let returned = match rhs {
+            // A call handed the caller's hidden return buffer delivers INTO it: the buffer is
+            // the store's owner already, and a second owner freed it again (`@FR-H-FreeTwice`,
+            // a library function shadowing a stdlib name, F-Surface/2331).
+            Value::Call(d, call_args)
+                if fresh_bind_beside_buffer()
+                    || !call_args.iter().any(|a| {
+                        matches!(a.unspan(), Value::Var(b)
+                            if *b < self.vars.count() && self.vars.is_caller_hidden_buf(*b))
+                    }) =>
+            {
+                self.data.def(*d).returned()
+            }
+            _ => return None,
+        };
+        matches!(returned.base(), Type::Vector(_, deps) if deps.is_empty())
+            .then(|| returned.clone())
     }
 
     /// H7 — give a loop-carried return buffer a partner and rotate the two.
@@ -16150,6 +16178,13 @@ fn fresh_bind_owner_beside_guarded() -> bool {
 /// the wrong free the store records must then report.
 fn repr_keeps_deps_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_REPR_KEEPS_DEPS").is_some())
+}
+
+/// `LOFT_NO_VALUE_CALL_OWNER=1` (STORE_RECORDS.md § The checks): `own_fresh_binds` gives no
+/// owner to a call through a function value, so a local that borrows elsewhere holds the
+/// answer by a bare pointer — the leak the store records must then report.
+fn value_call_owner_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_VALUE_CALL_OWNER").is_some())
 }
 
 /// `LOFT_FRESH_BIND_BESIDE_BUFFER=1` (STORE_RECORDS.md § The checks): `own_fresh_binds` gives a

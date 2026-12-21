@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c and the removal left; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c's borrowing-local bind built and its five small frames left, then the removal; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -258,6 +258,23 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    flat-records assertion goes red with the free switched off, as do one `O-Buffer` and one
    `R-Header` cell that call a work-buffer function through a value.  The C backend hands a work buffer the null sentinel and was not on
    this path.  Next: 4c.
+   *4c, the borrowing-local bind, built* (loft#2944, on main on both backends): the bind of a
+   value call's vector answer into a local that views a backing elsewhere is given an owner
+   once the body is complete (`own_fresh_binds`, whose freshness test `fresh_vector_result` now
+   reads any vector a value call answers by value as fresh, by the same rule step 3 types the
+   call by).  The in-order route (`owned_vec_into_buffered`) saw only a borrowing bind parsed
+   BEFORE the value call, so a value call in a loop ahead of `r = field(q)`, in one arm of an
+   `if`, bound before the loop or through a fn-typed parameter held one store per pass until
+   the function returned.  The store records read a known-target vector value call as fresh too,
+   and with the cure off (`LOFT_NO_VALUE_CALL_OWNER`) report the leak; the loft-in-loft front
+   end does the same (`el_expressions::fresh_vector_result`).  Guard:
+   `O-Owner/2944-a-vector-a-value-call-answers-…`, the live-store count inside each of eight
+   shapes at 3 and 30 passes (CAUGHT with the switch; falsified against main).  B over the
+   suite: 1332, 1333 and the guard go to 0; 17 are left, in five programs: `G-Default/default-
+   methods-…` (8), `N-Shape/an-append-after-a-fn-ref-call-…` (6), `F-Return/a-function-answers-…`,
+   `R-FnRefValue/a-fn-ref-dispatch-answers-the-tuple-…` and `O-NoDiverge/1328`'s `-> vector?`
+   lambda answering null (1 each: the dispatch minted the answer buffer and the lambda answered
+   none, so only the hand-up releases it).
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 
