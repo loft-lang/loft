@@ -444,6 +444,36 @@ fn made_by_reader(stub: &Definition) -> bool {
         || matches!(stub.returned.base(), Type::Reference(..) | Type::Vector(..))
 }
 
+/// The key prefix of a generic's instance ([`Keys::def`]).
+const INSTANCE: &str = "instance:";
+
+/// A header stub of a generic's instance: it keeps the instance's parameter types and names
+/// its template as its `parent`, and a program that has no such instance makes it with
+/// `Parser::instantiate_template` (`Placement::pending`).
+fn instance_stub(stub: &Definition) -> bool {
+    stub.name.starts_with(INSTANCE)
+}
+
+/// The template generic instance `d` was made from (`i_<LEN><bindings>_<template>`, a
+/// library's template with `@<library>` in its bindings), or `u32::MAX`.
+fn instance_template(data: &Data, d: u32) -> u32 {
+    let Some(k) = Data::split_key(data.def(d).name()) else {
+        return u32::MAX;
+    };
+    let label = k.spelling.rsplit_once('@').map(|(_, l)| l);
+    (0..data.definitions())
+        .find(|&t| {
+            let def = data.def(t);
+            def.name == k.rest
+                && def.def_type() == crate::data::DefType::Generic
+                && label.map_or(
+                    matches!(def.source, crate::data::STD_SOURCE | crate::data::MAIN_SOURCE),
+                    |l| data.source_label(def.source) == l,
+                )
+        })
+        .unwrap_or(u32::MAX)
+}
+
 /// Marks a header's made stub in a placed declaration until [`place`] has made it.
 const TUPLE_MARK: u32 = 0xF000_0000;
 
@@ -513,6 +543,11 @@ impl<'a> Keys<'a> {
         let def = self.data.def(d);
         if spelled(def) && def.known_type != u16::MAX {
             return format!("type:{}", self.names.key(def.known_type));
+        }
+        // A generic's instance is named by its template and bindings (`D-Key`, @FR-G-Key), the
+        // same in every program, whichever file's call first made it.
+        if def.is_instance() {
+            return format!("{INSTANCE}{}", def.name);
         }
         let label = self.files.of(self.data, def.source);
         if def.parent != u32::MAX && def.parent < self.data.definitions() {
@@ -787,7 +822,16 @@ fn never_mints_of(data: &Data, own: &[u32]) -> Vec<u32> {
 fn header_stub(data: &Data, keys: &Keys, d: u32) -> Definition {
     let mut s = stub(data, keys, d);
     let def = data.def(d);
-    if def.name.starts_with("__tuple<") {
+    if def.is_instance() {
+        let template = instance_template(data, d);
+        if template != u32::MAX {
+            s.parent = template;
+            for a in def.attributes.iter().filter(|a| !a.hidden) {
+                s.attr_names.insert(a.name.clone(), s.attributes.len());
+                s.attributes.push(a.clone());
+            }
+        }
+    } else if def.name.starts_with("__tuple<") {
         s.attributes.clone_from(&def.attributes);
         s.attr_names.clone_from(&def.attr_names);
     } else if let Some(inner) = def
@@ -1503,7 +1547,15 @@ fn read_marked(
         if n < header.own {
             return placed[n as usize];
         }
-        if mark && made_by_reader(header.data.def(n)) {
+        let stub = header.data.def(n);
+        if instance_stub(stub) {
+            if let Some(&d) = by_key.get(&stub.name) {
+                return d;
+            }
+            if mark {
+                return TUPLE_MARK | n;
+            }
+        } else if mark && made_by_reader(stub) {
             return TUPLE_MARK | n;
         }
         let key = &header.data.def(n).name;
@@ -1875,6 +1927,10 @@ pub fn place(
     let placement = place_group(data, stores, lexer, &[(header, file, id)], &|f| {
         by_file.get(f).copied()
     })?;
+    if let Some(p) = placement.pending.first() {
+        // Only the parser makes a generic's instance (`Parser::place_group_of`).
+        return Err(format!("names an instance of {} it cannot make", data.def(p.template).name));
+    }
     Ok(placement.sources[0])
 }
 
@@ -1884,6 +1940,20 @@ pub struct Placement {
     pub sources: Vec<u16>,
     pub defs: Vec<Vec<u32>>,
     pub keys: std::rc::Rc<HashMap<String, u32>>,
+    /// The generic instances the placed declarations name that the program has not made: the
+    /// parser makes each from its template ([`patch_instances`]).
+    pub pending: Vec<PendingInstance>,
+}
+
+/// A generic instance a placed body names (a body that travels, `Data::body_travels`), to be
+/// made by the parser as a call would make it: `template` called with `types`.
+pub struct PendingInstance {
+    /// The group member whose declarations hold its mark.
+    pub member: usize,
+    /// The stub's number in that member's header.
+    pub mark: u32,
+    pub template: u32,
+    pub types: Vec<Type>,
 }
 
 /// A placed file: its header, the definitions its own declarations became and the keys of
@@ -2002,8 +2072,18 @@ pub fn place_group(
         member_files.insert(crate::file_access::plain_canonical_str(file), source);
     }
     data.rebuild_indices();
-    for (((header, _, _), placed), vectors) in group.iter().zip(&placed_of).zip(&vectors_of) {
-        make_tuples(data, stores, lexer, header, placed)?;
+    let mut pending = Vec::new();
+    for (member, (((header, _, _), placed), vectors)) in
+        group.iter().zip(&placed_of).zip(&vectors_of).enumerate()
+    {
+        for (mark, template, types) in make_tuples(data, stores, lexer, header, placed)? {
+            pending.push(PendingInstance {
+                member,
+                mark,
+                template,
+                types,
+            });
+        }
         make_vector_wrappers(data, lexer, placed, vectors);
         adopt_methods(data, lexer, placed);
     }
@@ -2050,6 +2130,7 @@ pub fn place_group(
         sources,
         defs: placed_of,
         keys: std::rc::Rc::new(group_keys),
+        pending,
     })
 }
 
@@ -2107,13 +2188,19 @@ fn make_tuples(
     lexer: &mut crate::lexer::Lexer,
     header: &Header,
     placed: &[u32],
-) -> Result<(), String> {
+) -> Result<Vec<(u32, u32, Vec<Type>)>, String> {
     let keys = Keys::new(data, stores);
     let (by_key, _) = definitions_by_key(data, &keys);
     let mut minted: HashMap<u32, u32> = HashMap::new();
+    let mut pending = Vec::new();
     for n in (header.own..header.data.definitions()).rev() {
         let mut stub = header.data.def(n).clone();
-        if !made_by_reader(&stub) {
+        let instance = instance_stub(&stub);
+        if instance && let Some(&d) = by_key.get(&stub.name) {
+            minted.insert(n, d);
+            continue;
+        }
+        if !instance && !made_by_reader(&stub) {
             continue;
         }
         let mut unknown = None;
@@ -2139,6 +2226,15 @@ fn make_tuples(
         if let Some(key) = unknown {
             return Err(format!("no definition of {key}"));
         }
+        if instance {
+            if stub.parent == u32::MAX {
+                return Err(format!("no template of {}", stub.name));
+            }
+            // The parser makes it (`Placement::pending`); its mark stays until then.
+            let types = stub.attributes.iter().map(|a| a.typedef.clone()).collect();
+            pending.push((n, stub.parent, types));
+            continue;
+        }
         let d = if let Type::Reference(st, _) = *stub.returned.base() {
             data.nullable_enum_for(lexer, st)
         } else if let Type::Vector(elm, _) = stub.returned.base() {
@@ -2159,7 +2255,7 @@ fn make_tuples(
             &mut Numbers::plain(
                 &mut |m: u32| {
                     if m != u32::MAX && m & TUPLE_MARK == TUPLE_MARK {
-                        minted[&(m & !TUPLE_MARK)]
+                        minted.get(&(m & !TUPLE_MARK)).copied().unwrap_or(m)
                     } else {
                         m
                     }
@@ -2169,7 +2265,40 @@ fn make_tuples(
         );
         data.definitions[d as usize] = decl;
     }
-    Ok(())
+    Ok(pending)
+}
+
+/// Each placed declaration's mark of a pending instance (`Placement::pending`) patched to the
+/// instance the parser made: `made` holds, per member, the stub's number and the instance.
+#[cfg(feature = "mmap")]
+pub fn patch_instances(data: &mut Data, placement: &Placement, made: &[(usize, u32, u32)]) {
+    for (member, placed) in placement.defs.iter().enumerate() {
+        let of: HashMap<u32, u32> = made
+            .iter()
+            .filter(|(m, _, _)| *m == member)
+            .map(|&(_, n, d)| (n, d))
+            .collect();
+        if of.is_empty() {
+            continue;
+        }
+        for &d in placed {
+            let mut decl = data.definitions[d as usize].clone();
+            map_definition(
+                &mut decl,
+                &mut Numbers::plain(
+                    &mut |m: u32| {
+                        if m != u32::MAX && m & TUPLE_MARK == TUPLE_MARK {
+                            of.get(&(m & !TUPLE_MARK)).copied().unwrap_or(m)
+                        } else {
+                            m
+                        }
+                    },
+                    &mut |t| t,
+                ),
+            );
+            data.definitions[d as usize] = decl;
+        }
+    }
 }
 
 /// `header`, read into program `data` as file `source`, against the program's own

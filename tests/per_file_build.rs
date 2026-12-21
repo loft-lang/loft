@@ -1963,6 +1963,64 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A body that travels in its header names the generic instances its parse made: the
+/// program that places the file makes each one it lacks from the stub's template and
+/// parameter types (`headers::PendingInstance`), as a call would.  An instance's key is its
+/// template and bindings, not the file that first made it.  The cases: a standard template at
+/// `integer` (`contains`), a library's template (`c::first`) at the file's own struct and at
+/// `integer`, one instance named by both members of a `use` cycle (`a`, `d`), and one the main
+/// program makes as well.  Answers by hand: `tag(4)` is 3 (the first job) + 2 (the only seen
+/// value below 4) + `back(4)`, which is `mark(4)` = 1 * 100 with `m` written, + 1: 106; doubled
+/// 212 with `w2`, tripled 318, and with `* 1000` 1006 * 3 = 3018.
+#[test]
+fn a_travelling_body_keeps_its_instances_placed_when_another_file_is_edited() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("travelling_instances");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        ("lib/c.loft", "pub fn first<T>(v: vector<T>) -> T { v[0] }\n"),
+        (
+            "lib/a.loft",
+            "use c;\nuse d;\npub struct Job { pub n: integer }\n\
+             pub fn tag(n: integer, why: &text) -> integer {\n  \
+             js: vector<Job> = [Job { n: 3 }, Job { n: 4 }];\n  f = c::first(js);\n  \
+             seen: vector<integer> = [2, 5, 7];\n  t = f.n;\n  \
+             for i in 0..n { if seen.contains(i) { t += i; } }\n  \
+             why += \"{c::first(seen)}\";\n  t + d::back(n)\n}\n",
+        ),
+        (
+            "lib/d.loft",
+            "use a;\nuse c;\npub fn mark(n: integer, why: &text) -> integer {\n  \
+             seen: vector<integer> = [1, 4];\n  if seen.contains(n) { why += \"m\"; }\n  \
+             c::first(seen) * 100\n}\n\
+             pub fn back(n: integer) -> integer { w = \"\"; mark(n, w) + len(w) }\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\npub fn twice(n: integer) -> text { w = \"w\"; r = a::tag(n, w) * 2; \"{r}{w}\" }\n",
+        ),
+        (
+            "main.loft",
+            "use b;\nfn main() {\n  v = [9, 8];\n  println(\"{b::twice(4)} {v.contains(8)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "212w2 true");
+    edit(&dir, "lib/b.loft", "* 2;", "* 3;");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "318w2 true");
+    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    edit(&dir, "lib/d.loft", "* 100", "* 1000");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "3018w2 true");
+    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// A function with a `&text` parameter carries its body in its header (`Data::body_travels`),
 /// and that body names the store wrapper (`main_vector<T>`) of each vector it holds.  A job
 /// that places the file makes each such wrapper from the header's stub, as it makes a tuple:

@@ -1041,6 +1041,25 @@ impl Parser {
             &members,
             &|uf| outside.get(uf).copied(),
         )?;
+        // A body that travels in a header names the generic instances its parse made; the
+        // program makes each one it lacks as a call would (`headers::PendingInstance`).
+        let mut made = Vec::new();
+        for p in &placement.pending {
+            let name = self.data.def(p.template).name.clone();
+            let d = self.instantiate_template(p.template, &name, &p.types);
+            if d == u32::MAX {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "internal: placing {} needs `{name}` at {:?}, which could not be made",
+                    nodes[group[p.member]].id,
+                    p.types
+                );
+                continue;
+            }
+            made.push((p.member, p.mark, d));
+        }
+        crate::headers::patch_instances(&mut self.data, &placement, &made);
         for (&m, defs) in group.iter().zip(placement.defs) {
             let n = &mut nodes[m];
             if let Ok(header) = std::mem::replace(&mut n.header, Err(String::new())) {
