@@ -9662,7 +9662,7 @@ fn main() {
     // one a run would use: a live rebuild checks the next incarnation this way, and finds the
     // units the running one left.  Decided
     // here, before any cache is asked: a per-file parse reads headers the bundles' keys do not
-    // hold (`per_file::plan`).  A run handed a header directory (`LOFT_HEADERS`,
+    // hold (`per_file::want`).  A run handed a header directory (`LOFT_HEADERS`,
     // `LOFT_WRITE_HEADERS`, `LOFT_CHECK_HEADERS`) is driven by hand, as a library job of a
     // per-file build is: it reads and writes those headers, never a per-file build's own.  A
     // plain `--check` builds nothing native (`check_ends_before_native`), so it has no units
@@ -9670,7 +9670,10 @@ fn main() {
     let headers_by_hand = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
         .iter()
         .any(|v| std::env::var_os(v).is_some());
+    // A `LOFT_CGEN` build is not per file: the loft-written generator writes the program as one
+    // unit.
     let per_file_wanted = loft::per_file::asked()
+        && std::env::var_os("LOFT_CGEN").is_none()
         && !headers_by_hand
         && native_mode
         && (!check_only || native_requested)
@@ -9688,7 +9691,7 @@ fn main() {
         && script_desugared.is_none()
         && c_driver::c_backend_selected();
     if per_file_wanted {
-        loft::per_file::plan();
+        loft::per_file::want();
     }
     let program_cache_on = loft::cache::program_cache_enabled()
         && script_desugared.is_none()

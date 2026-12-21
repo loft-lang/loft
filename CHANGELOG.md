@@ -350,6 +350,11 @@ recompiles that one file.  The program answers exactly as a whole-program build 
 `LOFT_PER_FILE=0` builds the whole program for `--native` too.  `--native --production` builds
 the whole program as well, now with full optimisation, and keeps the function names a logged
 fault reports.
+**A native program is built file by file.**  `loft --native` compiles each `.loft` file of a
+program on its own, from the declarations of the files it uses, and keeps each file's C unit.
+After an edit only the edited file is compiled again, and a library file's edit costs that one
+file's front end; the program answers exactly as before.  Set `LOFT_PER_FILE=0` to build the
+program in one piece.
 
 **`loft fmt` takes a directory.**  `loft fmt --check src` checks every `.loft` file under `src`
 and names the ones that are not in the canonical format; `--write` formats them.  Build output

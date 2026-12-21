@@ -110,9 +110,10 @@ names agree with every other unit's.
   `LOFT_SCOPE_ORDER=def` walks the scope pass in definition order, for bisecting.
 - **Switches:** it is on for a native C build (a check included) that is not emitted, shipped,
   debugged or built for a page, wasm, ESP or Android, and for each test file
-  `loft --tests --native-c` builds; `LOFT_PER_FILE=0` turns it off, and so does a header
+  `loft --tests --native-c` builds, but not for a build whose C the loft-written generator
+  writes (`LOFT_CGEN`), which writes the program as one unit; `LOFT_PER_FILE=0` turns it off, and so does a header
   directory handed in by hand (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`, `LOFT_CHECK_HEADERS`).  A run that builds per file
-  loads no stdlib or program bundle: their keys hold no headers (`per_file::plan`).
+  loads no stdlib or program bundle: their keys hold no headers (`per_file::want`).
   `LOFT_TRACE_PER_FILE=1` names, on
   stderr, each library front end the build runs and each unit it compiles.  The build hands its
   library processes `LOFT_UNIT_USE=<id>=<label>=<file>` (the root's `use <id>;` is that file,
@@ -124,5 +125,6 @@ names agree with every other unit's.
   build by hand must come from the same binary, or the "placed" files are not placed.
 - **Guard:** `a_per_file_build_runs_again_only_what_an_edit_moved` in
   `tests/per_file_build.rs`.
-- **Open:** the plan's own gate (every self-hosted file built alone equals its cut; the suite
-  under the per-file build) — [plans/249-per-file-compile](plans/249-per-file-compile/README.md).
+- **Gate:** every self-hosted file built alone equals its cut (`probes/unit_alone.py` over
+  `selfhost/bench/lil_elab.loft`), the language suite passes on C, and the `lil_check` corpus
+  answers alike with lil's tools built per file — [plans/249-per-file-compile](plans/249-per-file-compile/README.md).
