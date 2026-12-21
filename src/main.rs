@@ -9653,9 +9653,11 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
-    // @PLN249 — the semantics and production builds of a native program are per file (the
-    // default; `LOFT_PER_FILE=0` builds it whole).  A shipped or debug build and every
-    // emit-only or foreign target stay whole.  A check that asks for the native build
+    // @PLN249 — the semantics build of a native program is per file (the default;
+    // `LOFT_PER_FILE=0` builds it whole).  A production build stays whole: units compiled
+    // apart lose the inlining across them, and a hot loop that calls into the runtime or a
+    // library runs slower (the benches' median routine 1.17x, text search 5.6x).  A shipped or
+    // debug build and every emit-only or foreign target stay whole.  A check that asks for the native build
     // (`--check --native`) builds as a run of the program builds, so the binary it names is the
     // one a run would use: a live rebuild checks the next incarnation this way, and finds the
     // units the running one left.  Decided
@@ -9673,6 +9675,7 @@ fn main() {
         && native_mode
         && (!check_only || native_requested)
         && !ship_build
+        && !production
         && !native_debug
         && native_emit.is_none()
         && emit_c.is_none()

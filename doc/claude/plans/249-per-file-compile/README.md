@@ -62,7 +62,7 @@ compile):
 | build | per file | C | a fault |
 |---|---|---|---|
 | semantics (`--native`) | yes | `-O1`, named frames | stops |
-| production (`--native --production`) | yes | `-O3`, named frames | logged, the run goes on |
+| production (`--native --production`) | no (measured: see below) | `-O3`, named frames | logged, the run goes on |
 | performance lanes | no | `-O3` | stops |
 | shipped (`--ship`) | no | `-O3`, lean | stops |
 
@@ -71,7 +71,15 @@ that passes the gate also makes it the default of these two builds, the lil tool
 (`selfhost/bench/scratch.py::cached_tool`) included, with `LOFT_C_UNITS` and the header
 switches left as the way to turn it off.
 
-The production row is new: today `--production` builds in the semantics tier at `-O1`
+**Production stays whole (measured 2026-12-21 on 2da78c0762).**  The owner's gate for a
+per-file production build was no run-time cost.  Over the 95 routines of `bench/01`–`23`,
+built `--native --production` whole and per file, interleaved rounds on one pinned core: the
+median routine ran 1.17x slower per file, 70 routines more than 2 % slower, 3 faster.  Pure
+arithmetic loops held at 1.00x; loops calling into the runtime or a library lost most (text
+search 5.6x, a hash fill 1.4x, `bench/20` 3.4x): each unit is compiled without `-flto`, so
+nothing inlines across units.  A per-file build linked with `-flto` is the untested way back.
+
+The production row was new: before it `--production` builds in the semantics tier at `-O1`
 (`c_driver::Tier::Check`).  It keeps its frames, so a fault it logs names its call chain, and
 gets its own `Tier`, chosen with B10d's driver; its flags are in each unit's cache key.  The
 performance lanes stay whole because they measure exactly what `--ship` ships.  A plain native-emit of lil_elab takes 32 minutes and 6.9 GB; one of its files

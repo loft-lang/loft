@@ -35,10 +35,10 @@ Four tiers, and the split is deliberate (the owner's rule):
 
 `--native-debug` is the semantics tier at `-O0 -g`, its debug information naming the loft
 source.  The tier's flags are part of the binary's cache key (`c_driver::cc_flags`).  The
-semantics and production builds are per file (each file a unit of its own, built from the
-headers of the files it uses, [SPLIT_BUILD.md](SPLIT_BUILD.md) § The per-file build); the
-performance and shipped tiers build the whole program, since they measure and ship exactly
-what one whole-program compile makes.
+semantics build is per file (each file a unit of its own, built from the headers of the files
+it uses, [SPLIT_BUILD.md](SPLIT_BUILD.md) § The per-file build); the production, performance
+and shipped tiers build the whole program: units compiled apart cannot inline across each
+other, and the production binaries ran slower per file.
 
 **`--ship` is the build a program ships as**, on whichever target the run names: the host
 binary by default, `--native-wasm`, `--html` or `--native-android`.  Each gets reachable-only
