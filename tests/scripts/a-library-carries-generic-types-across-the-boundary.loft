@@ -17,7 +17,8 @@
 //   WITNESS: on the control the consumer's own instance is "Variable '_vec_2' cannot change
 //     type from vector<Mine> to vector<text>".
 //   HOLDS: nothing else.
-// @falsified-at: 2ba1a8e40c — native exit 0 -> 1 (`test_a_store_loader_fills_the_consumers_instance`)
+// @falsified-at: 6781e78d4b with `bind_instance_code` left out of `synth_upgrade_fill` — native
+//   exit 0 -> 1 (`test_a_store_loader_fills_the_consumers_instance`)
 //   CHANNEL: exit on the C backend — the control refuses the file.
 //   ARMED: a store load in the file, so a whole build makes each struct's fill routines.
 //   WITNESS: on the control "__fill_gridlib__Tally_Mine___m: an integer expected, a Ref found".
