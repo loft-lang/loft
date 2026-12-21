@@ -2852,11 +2852,7 @@ impl ViewWalk<'_> {
                 // of `items` saw the copy — `len(items)` answered 1 after `items += [121]` for a
                 // fused push into a variant's vector (the unfused append happened to be spared
                 // because its field NUMBER could not be placed on the enum's type).
-                if self.reads_variant_payload(rhs) {
-                    self.variant_views.insert(*v);
-                } else {
-                    self.variant_views.remove(v);
-                }
+                self.note_variant_view(*v, rhs);
                 let payload_view = self.function.label(*v).starts_with("_mv_");
                 if (self.function.is_amp_container_link(*v) || payload_view)
                     && let Some((place, false)) =
@@ -3422,6 +3418,16 @@ impl ViewWalk<'_> {
                 depth,
                 None,
             );
+        }
+    }
+
+    /// `v` is (re)bound to `rhs`: it is a view [`Self::end_variant_views`] ends when `rhs` reads
+    /// a variant's payload, and stops being one at any other bind.
+    fn note_variant_view(&mut self, v: u16, rhs: &Value) {
+        if self.reads_variant_payload(rhs) {
+            self.variant_views.insert(v);
+        } else {
+            self.variant_views.remove(&v);
         }
     }
 

@@ -816,12 +816,6 @@ impl Parser {
         }
     }
 
-    /// Parse a match expression over a scalar (integer, text, boolean, etc.).
-    /// Builds an if/else chain: `if subject == lit1 { arm1 } else if subject == lit2 { arm2 } else { wildcard }`
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one if/else chain over the arms: each arm's literal, guard and body extend the chain the next arm continues"
-    )]
     /// `@FR-W-Lit` — a decimal literal in a PATTERN is typed as the same literal in an
     /// expression: a plain one is a `single` under the 32-bit regime and a `float` otherwise,
     /// and a suffixed one says its own type.  Typed `float` whatever the width, a match of a
@@ -845,6 +839,12 @@ impl Parser {
         None
     }
 
+    /// Parse a match expression over a scalar (integer, text, boolean, etc.).
+    /// Builds an if/else chain: `if subject == lit1 { arm1 } else if subject == lit2 { arm2 } else { wildcard }`
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one if/else chain over the arms: each arm's literal, guard and body extend the chain the next arm continues"
+    )]
     pub(super) fn parse_scalar_match(
         &mut self,
         subject: Value,
