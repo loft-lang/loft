@@ -11885,6 +11885,9 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             .unwrap_or(std::path::Path::new("."))
             .join(".loft")
             .join("cache");
+        // The program's C is whole now: the per-file state is another build's to use, and a
+        // live rebuild of this program, once it runs, must not wait on it.
+        drop(per_file);
         let t_compile = std::time::Instant::now();
         let built = match c_driver::build(
             &c,

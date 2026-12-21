@@ -2132,3 +2132,61 @@ fn main() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN249 — builds of one program in one directory at once each link a whole program: the
+/// per-file state (headers, units, job directories) is the program's, a cold build clears it,
+/// and a build that ran while another cleared it read a header directory that was gone.  The
+/// builds take turns on it; each answers.  Every round starts cold, with no state.
+/// Answers by hand: `twice(21)` is 42.
+/// @falsified-at FALSIFY_SHA_RACE
+#[test]
+fn builds_of_one_program_at_once_each_answer() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("race");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).unwrap();
+    fa::write(
+        dir.join("lib/rl.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n",
+    )
+    .unwrap();
+    fa::write(
+        dir.join("main.loft"),
+        "use rl;\n\nfn main() {\n    println(\"answer {rl::twice(21)}\");\n}\n",
+    )
+    .unwrap();
+    let mut bad = Vec::new();
+    for round in 0..3 {
+        let _ = fa::remove_dir_all(dir.join(".loft"));
+        let runs: Vec<_> = (0..8)
+            .map(|_| {
+                loft::platform::process::harness_command(loft)
+                    .current_dir(&dir)
+                    .env("LOFT_PER_FILE", "1")
+                    .env_remove("LOFT_NATIVE_CACHE_DIR")
+                    .arg("--native")
+                    .arg("--lib")
+                    .arg("lib")
+                    .arg("main.loft")
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .expect("start loft --native")
+            })
+            .collect();
+        for child in runs {
+            let out = child.wait_with_output().expect("wait for loft");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if !out.status.success() || stdout.trim() != "answer 42" {
+                bad.push(format!(
+                    "round {round}: [{}] {} {}",
+                    out.status,
+                    stdout.trim(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
