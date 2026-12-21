@@ -1768,7 +1768,7 @@ fn a_test_file_is_built_per_file() {
 /// `times`'s library job parses and writes a header for.  A job keeps only its members'
 /// headers, as a header is placed with its file's stored unit, and `one` gets a job of its own.
 /// Answers by hand: `times(6, 7)` is 6 * 7 + 1, 43.
-/// @falsified-at: HEADSHA every header the job wrote kept — run 3 has "no unit of
+/// @falsified-at: 2477f8ffe5 every header the job wrote kept — run 2 has "no unit of
 ///   …/lib/one.loft".
 #[test]
 fn a_test_file_links_its_libraries_units_on_every_run() {
