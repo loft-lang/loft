@@ -11,6 +11,9 @@ use ir;
 use scope_fn;
 use lower;
 
+// `ir::Definition::def_type` of a function.
+const DT_FUNCTION = 1;
+
 fn tp_name(ts: vector<ir::DbType>, k: integer) -> text {
   if k >= 0 && k < len(ts) {
     ts[k]!.name
@@ -562,7 +565,12 @@ fn root_tp_of_var(b: ir::Bundle, f: ir::Function, v: integer) -> integer {
   if v < 0 || v >= len(f.variables) {
     return -1;
   }
-  t = f.variables[v]!.type_def[0] ?? ir::TyVoid;
+  minted_as(b, f.variables[v]!.type_def[0] ?? ir::TyVoid)
+}
+
+// `minted_as`: the root type a store holding a value of `t` is minted as, or no type of the
+// table for a type that names none, an untyped `reference`.
+fn minted_as(b: ir::Bundle, t: ir::TypeT) -> integer {
   bt = scope_fn::base(t);
   match bt {
     TyReference { n } => if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.known_type } else { -1 },
@@ -590,14 +598,44 @@ fn peel_get_field_var(b: ir::Bundle, arg: ir::Node) -> integer {
   }
 }
 
-fn collect_store_roots(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector<integer>) {
+// Is `tp` a type of the program's table?
+fn is_program_type(b: ir::Bundle, tp: integer) -> boolean {
+  tp >= 0 && tp < len(b.types) && tp != 65535
+}
+
+// `minted_roots`: every root type a store of the program can be minted as, as far as its own
+// functions show: the type of each variable and each result outside the standard library.  What
+// a store named only by an untyped `reference` may be.
+fn minted_roots(b: ir::Bundle, out: &vector<integer>) {
+  for d in b.data.definitions {
+    if d.def_type != DT_FUNCTION || ir::is_stdlib_source(d.position.file) {
+      continue;
+    }
+    for v in d.variables.variables {
+      tp = minted_as(b, v.type_def[0] ?? ir::TyVoid);
+      if is_program_type(b, tp) && !scope_fn::has(out, tp) {
+        out += [tp];
+      }
+    }
+    rtp = minted_as(b, d.returned[0] ?? ir::TyVoid);
+    if is_program_type(b, rtp) && !scope_fn::has(out, rtp) {
+      out += [rtp];
+    }
+  }
+}
+
+// The root types the stores of `n` are persisted, loaded or verified as.  `open` is set where
+// one is named by an untyped `reference`, whose root type only the store knows.
+fn collect_store_roots(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector<integer>, open: &boolean) {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) && is_store_sidecar_native(b.data.definitions[def_nr]!.name) && len(args) > 0 {
         v = peel_get_field_var(b, args[0]!);
         tp = root_tp_of_var(b, f, v);
-        if tp >= 0 && tp < len(b.types) && tp != 65535 && !scope_fn::has(out, tp) {
+        if v >= 0 && !is_program_type(b, tp) {
+          open = true;
+        } else if v >= 0 && !scope_fn::has(out, tp) {
           out += [tp];
         }
       }
@@ -605,7 +643,7 @@ fn collect_store_roots(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector
     _ => {}
   }
   for ch in scope_fn::children(u) {
-    collect_store_roots(b, f, ch, out);
+    collect_store_roots(b, f, ch, out, open);
   }
 }
 
@@ -701,10 +739,14 @@ pub fn populate(b: ir::Bundle) {
     return;
   }
   tps: vector<integer> = [];
+  open = false;
   for d in b.data.definitions {
     if len(d.code) > 0 {
-      collect_store_roots(b, d.variables, d.code[0]!, tps);
+      collect_store_roots(b, d.variables, d.code[0]!, tps, open);
     }
+  }
+  if open {
+    minted_roots(b, tps);
   }
   if len(tps) == 0 {
     return;

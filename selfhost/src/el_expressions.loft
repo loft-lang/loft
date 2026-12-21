@@ -1392,9 +1392,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           view_answer = true;
         }
       }
-      // …and so does a slice `match` (or scalar/enum `match`) whose every arm is such a literal: each
+      // …and so does a slice `match` (or scalar/enum `match`) whose every arm is such a literal, or
+      // a call building into a work ref of its own beside them (`built_arms_answer`): each
       // built in its own work ref, handed up as it is (`ref_return` takes no promotion).
-      if built == null && match el_ir::unspan(body_tail(code)) { NdBlock { block: vmt } => vmt[0].name == "vector_match" || vmt[0].name == "scalar_match" || vmt[0].name == "match", _ => false } && cursor_arms_answer(e, vars, body_tail(code)) && view_arm_param(e, vars, body_tail(code)) < 0 {
+      if built == null && match el_ir::unspan(body_tail(code)) { NdBlock { block: vmt } => vmt[0].name == "vector_match" || vmt[0].name == "scalar_match" || vmt[0].name == "match", _ => false } && (cursor_arms_answer(e, vars, body_tail(code)) || built_arms_answer(e, vars, body_tail(code))) && view_arm_param(e, vars, body_tail(code)) < 0 {
         built = code;
         arms_answer = true;
       }
@@ -3698,6 +3699,18 @@ pub fn cursor_arms_answer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolea
       pr = place_root(e, n);
       (nm == "OpGetVector" || nm == "OpGetField") && pr >= 0 && vars.vars[pr].argument && !hidden_param(e, vars, pr)
     },
+    _ => false
+  }
+}
+
+// Is every arm of a `match` a record of its own: a literal in its work ref, or a call that builds
+// into a work ref it is handed (`rec(ns, l, k)`)?  Each is handed up as it is.
+fn built_arms_answer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => built_arms_answer(e, vars, inner),
+    NdIf { cond: _, t, f } => built_arms_answer(e, vars, t) && built_arms_answer(e, vars, f),
+    NdBlock { block } => block[0].name == "Object" || block[0].name == "EnumUnitLit" || (len(block[0].operators) > 0 && built_arms_answer(e, vars, block[0].operators[-1])),
+    NdCall { def_nr, args } => if len(args) == 0 { el::def(e, def_nr).name == "OpNullRefSentinel" } else { hidden_ref_arg(vars, args) >= 0 },
     _ => false
   }
 }

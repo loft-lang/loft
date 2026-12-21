@@ -1210,6 +1210,12 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           // reads the closure record and retires it.)
           if e.first_pass {
             pv = make_capture_placeholder(vars, c);
+            // Pass 1 does not know yet what the body writes, so the proof is the placeholder's,
+            // as a local's, and its first write ends it (`@FR-N-Guard`).
+            if c.present {
+              el_ex_proof::push_present(vars, pv);
+              return ex(ir::NdVar { n: pv }, el_types::base(el_vars::tp(vars, pv)));
+            }
             return ex(ir::NdVar { n: pv }, el_vars::tp(vars, pv));
           }
           return ex(ir::NdNull, c.tp);
@@ -1220,7 +1226,20 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           ctp_dep = el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]);
           return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: cslot }], ctp_dep, "tvcapture"), ctp_dep);
         }
-        return closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
+        cr = closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
+        // `@FR-N-Store`: a shared record's field is its handle, which says nothing of absence;
+        // the capture is as nullable as the variable it names.
+        if !(cr.tp is TyOptional) && c.tp is TyOptional && el_ex_closure::record_type(e, c.tp) {
+          cr.tp = ir::TyOptional { inner: cr.tp };
+        }
+        if cr.tp is TyOptional {
+          ca = attr_nr(el::def(e, e.closure_rec), cslot);
+          in_cell = ca >= 0 && el_cell::cell_of(e, el::def(e, e.closure_rec).attributes[ca]!.typedef[0] ?? ir::TyVoid) >= 0;
+          if el_ex_proof::capture_proven(e, vars, c, in_cell, cr.code) {
+            cr.tp = el_types::base(cr.tp);
+          }
+        }
+        return cr;
       }
     }
   }

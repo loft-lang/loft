@@ -624,7 +624,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
 fn warn_unchecked_variant_field(e: el::El, vars: el_vars::Vars, enum_d: integer, field: text, owning: vector<integer>, total: integer, recv: ir::Node, guarded: boolean) {
   names: vector<text> = [];
   for v in owning {
-    vn = ir::source_name_of_key(el::def(e, v).name);
+    vn = el::def(e, v).name;
     pos = len(names);
     for ex_nm in names {
       if pos == len(names) && vn < ex_nm {
@@ -637,7 +637,7 @@ fn warn_unchecked_variant_field(e: el::El, vars: el_vars::Vars, enum_d: integer,
     return;
   }
   have = join(names, "`, `");
-  display = ir::source_name_of_key(el::def(e, enum_d).name);
+  display = el::def(e, enum_d).name;
   subject = match el_ir::unspan(recv) {
     NdVar { n: sv } => if sv >= 0 && sv < len(vars.vars) {
       raw_nm = el_vars::name_of(vars, sv);

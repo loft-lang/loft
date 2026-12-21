@@ -2332,47 +2332,6 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
   }
   // `Parser::warn_redundant_amp`: a `&` struct parameter never written whole only slows it down.
   el_amp_advice::warn_redundant_amp(e, vars, d, body_at);
-  // `@FR-L-CapWrite` (loft#2089): refuse a mutable boxed scalar captured by 2+ closures.
-  if len(el::def(e, d).scalars_to_box) > 0 && vars.lambdas >= 2 {
-    lroot = el::lambda_root(el::def(e, d).name, el::def(e, d).made);
-    for mc in el::def(e, d).scalars_to_box {
-      capturing: vector<integer> = [];
-      for lk in 0..vars.lambdas {
-        lam = el::made_nr(e, "n___lambda_{lroot}_{lk}");
-        // (Only the closures this body builds: a nested one is its lambda's — P17-D11.)
-        lfr = if lam >= 0 { el::lambda_frame(e, lam) } else { -1 };
-        if lam >= 0 && (lfr < 0 || lfr == d) {
-          crec = el::def(e, lam).closure_record;
-          if crec < 0 || crec == el::NONE {
-            crec = el::made_nr(e, "__closure_{lroot}_{lk}");
-          }
-          if crec >= 0 && crec != el::NONE {
-            for ca in el::def(e, crec).attributes {
-              if ca.name == mc.name {
-                capturing += [lam];
-                break;
-              }
-            }
-          }
-        }
-      }
-      // `@FR-L-CapOne` (P17-G4): only closures that can coexist on one run share the cell.
-      body_c = el::def(e, d).code[0] ?? ir::NdNull;
-      no_excl = env_variable("LOFT_NO_EXCLUSIVE_CAPTURERS") != null;
-      second = -1;
-      for ca in capturing {
-        for cb in capturing[ca#index + 1..] {
-          if second < 0 && (no_excl || !scope_capture_adoption::lambdas_are_mutually_exclusive(body_c, ca, cb)) {
-            second = cb;
-          }
-        }
-      }
-      if second >= 0 {
-        pos2 = el::def(e, second).position;
-        diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "variable `{mc.name}` is mutated through a closure and captured by {len(capturing)} closures; sharing a mutable variable between closures is not supported — hold the shared state in a struct field instead (e.g. `state = State {{ {mc.name}: ... }}` captured by all closures)", pos2.file, pos2.line, pos2.pos);
-      }
-    }
-  }
   // `@FR-R-TailSelf`: warn when a tail-recursive function cannot be lowered to a frame jump.
   warn_fn_tail_not_jumped(e, el_vars::stored(vars), d);
 }
