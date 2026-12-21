@@ -332,7 +332,7 @@
 12_drawing	-	c	R-CTable	3
 12_drawing	-	c	R-Callee	1
 12_drawing	-	c	R-CompleteWrite	14
-12_drawing	-	c	R-Counter	167
+12_drawing	-	c	R-Counter	163
 12_drawing	-	c	R-DischargeInto	1
 12_drawing	-	c	R-ElemFirst	2
 12_drawing	-	c	R-FieldAppend/bare	2
@@ -355,7 +355,7 @@
 12_drawing	-	c	R-LoopSlot	21
 12_drawing	-	c	R-MaskRange	4
 12_drawing	-	c	R-NoThreads	1
-12_drawing	-	c	R-NonSentinelParam	25
+12_drawing	-	c	R-NonSentinelParam	18
 12_drawing	-	c	R-Push	3
 12_drawing	-	c	R-Push/read	3
 12_drawing	-	c	R-Range	87
@@ -878,7 +878,7 @@
 22_expr	-	c	R-BoundedNest/kernel	1
 22_expr	-	c	R-BufferReturn	9
 22_expr	-	c	R-BufferReturn/bind	1
-22_expr	-	c	R-CTail	2
+22_expr	-	c	R-CTail	1
 22_expr	-	c	R-CharWalk	1
 22_expr	-	c	R-CompleteWrite	6
 22_expr	-	c	R-Counter	12
