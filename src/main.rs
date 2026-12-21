@@ -9659,8 +9659,14 @@ fn main() {
     // the program builds, so the binary it names is the one a run would use: a live rebuild
     // checks the next incarnation this way, and finds the units the running one left.  Decided
     // here, before any cache is asked: a per-file parse reads headers the bundles' keys do not
-    // hold (`per_file::plan`).
+    // hold (`per_file::plan`).  A run handed a header directory (`LOFT_HEADERS`,
+    // `LOFT_WRITE_HEADERS`, `LOFT_CHECK_HEADERS`) is driven by hand, as a library job of a
+    // per-file build is: it reads and writes those headers, never a per-file build's own.
+    let headers_by_hand = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some());
     let per_file_wanted = loft::per_file::asked()
+        && !headers_by_hand
         && native_mode
         && !ship_build
         && !native_debug

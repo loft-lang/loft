@@ -108,7 +108,8 @@ names agree with every other unit's.
   `LOFT_SCOPE_ORDER=def` walks the scope pass in definition order, for bisecting.
 - **Switches:** it is on for a native C build (a check included) that is not emitted, shipped,
   debugged or built for a page, wasm, ESP or Android, and for each test file
-  `loft --tests --native-c` builds; `LOFT_PER_FILE=0` turns it off.  A run that builds per file
+  `loft --tests --native-c` builds; `LOFT_PER_FILE=0` turns it off, and so does a header
+  directory handed in by hand (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`, `LOFT_CHECK_HEADERS`).  A run that builds per file
   loads no stdlib or program bundle: their keys hold no headers (`per_file::plan`).
   `LOFT_TRACE_PER_FILE=1` names, on
   stderr, each library front end the build runs and each unit it compiles.  The build hands its
