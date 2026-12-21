@@ -2102,15 +2102,17 @@ impl Cx<'_> {
         // The IR's tuples (`src/value_record.rs`, a tuple the source writes): a parameter of
         // three or more SCALAR members the body only reads goes by pointer the same way — a
         // member the callee owns (a text) is freed by it, which the caller's struct still holds.
-        if !off && !apv {
-            let def = self.data.def(d);
-            let vars = def.variables();
-            for (i, &a) in vars.arguments().iter().enumerate() {
-                if !out.contains(&i)
-                    && matches!(vars.tp(a).base(), Type::Tuple(es)
-                        if es.len() >= 3 && es.iter().all(crate::data::is_scalar))
-                    && crate::value_record::vr_param_read_only(self.data, def.code(), a)
-                {
+        // A function placed from its header (@PLN249) has no body here to ask: its header
+        // carries the answer its own unit was written by (`scopes::FACT_TUPLE_READS`).
+        if !off {
+            let read =
+                match crate::scopes::placed_params(self.data, d, crate::scopes::FACT_TUPLE_READS) {
+                    Some(placed) => placed.into_iter().map(usize::from).collect(),
+                    None if apv => Vec::new(),
+                    None => crate::value_record::tuple_read_params(self.data, d),
+                };
+            for i in read {
+                if !out.contains(&i) {
                     out.push(i);
                 }
             }
@@ -4579,6 +4581,9 @@ fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
         .return_ctype(d, 0)
         .ok_or_else(|| format!("returns {}", type_word(def.returned())))?;
     let mut params = vec!["loft_cx *cx".to_string()];
+    // A tuple the function only reads arrives by pointer, as its own unit declares it
+    // (`Cx::vr_ptr_params`, from the header's fact).
+    let vr_ptr = cx.vr_ptr_params(d);
     for (i, attr) in def.attributes().iter().enumerate() {
         let name = body::param_name(
             &attr.name,
@@ -4594,6 +4599,8 @@ fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
             .ok_or_else(|| format!("parameter of type {}", type_word(tp)))?;
         params.push(if by_ref {
             format!("{} *{name}", held(cx, c))
+        } else if vr_ptr.contains(&i) {
+            format!("const {} *{name}", passed(cx, c))
         } else {
             format!("{} {name}", passed(cx, c))
         });
