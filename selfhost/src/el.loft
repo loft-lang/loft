@@ -37,7 +37,7 @@ pub struct CapWrite {
 }
 
 // The lambdas a lambda's body built (`fn_lambdas` of the lambda): the records' names, kept past
-// the body's end for `share_unchanged_value_captures`.
+// the body's end for `share_unchanged_value_captures` and `box_nested_capture_attrs`.
 pub struct LambdaNest {
   pub lam: integer,
   pub inner: vector<text>
@@ -49,7 +49,16 @@ pub struct Capture {
   pub held_d: integer = -1,
   // A `&` parameter's pointee, bound here or relayed from one (`@FR-L-CapRef`): `tp` holds the
   // pointee, so the link is kept beside it.
-  pub linked: boolean = false
+  pub linked: boolean = false,
+  // `@FR-N-Guard`: proven present where the lambda is written, which holds for the capture.
+  pub present: boolean = false
+}
+
+// `CaptureProofs::reads` (`@FR-N-Guard`): a capture read on pass 2, as the read of its record's
+// field; its proofs are kept under `el_ex_proof::CAPTURE_KEY` plus its place here.
+pub struct CaptureRead {
+  pub code: ir::Node,
+  pub name: text
 }
 
 // `closure_shared_vectors`: a closure record's attribute that shares a captured VECTOR (its
@@ -674,6 +683,10 @@ pub struct El {
   // The lambda being read: the enclosing function's locals it captures, its closure record and
   // the `__closure` parameter they are read through (-1 where there is none yet).
   pub captures: vector<Capture>,
+  // The captures the lambda being read has read, and every write of one, by its own body or a
+  // lambda nested in it (`Parser::relayed_capture_writes`): pass 1 fills it, pass 2 reads it.
+  pub capture_reads: vector<CaptureRead> = [],
+  pub capture_writes: vector<CapWrite> = [],
   pub cap_writes: vector<CapWrite> = [],
   pub lambda_nests: vector<LambdaNest> = [],
   pub shared_vecs: vector<SharedVec>,

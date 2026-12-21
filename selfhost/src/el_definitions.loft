@@ -1657,6 +1657,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
   if e.first_pass {
     // A lambda's nested lambdas outlive its body; a function's value captures settle now.
+    el_ex_closure::box_nested_capture_attrs(e, vars, e.context);
     if starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") {
       e.lambda_nests += [el::LambdaNest { lam: e.context, inner: vars.lambda_recs }];
     } else {

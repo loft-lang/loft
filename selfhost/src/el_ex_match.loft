@@ -898,7 +898,9 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // (So does a vector match at a function's tail: its leaves are what `ref_return` classifies on
   // this pass, `Bind` or `Rename`.)
   vec_tail = node >= 0 && el_types::base(p1_res) is TyVector && el_ex_deliver::tail_syntax(e, vars.body) == node;
-  if e.first_pass && (heap_def(el_types::base(p1_res)) >= 0 || vec_tail) && len(out) > 0 {
+  // (So does a match whose arms build closures: which of them can both be built on one run is
+  // read off this pass's code, `@FR-L-CapOne`.)
+  if e.first_pass && len(out) > 0 && (heap_def(el_types::base(p1_res)) >= 0 || vec_tail || len([for ca in out if builds_closure(ca.code) { 1 }]) > 0) {
     // A wildcard arm is the chain's last value, not an `if` beside a `null`.
     fc = ir::NdNull;
     for a in rev(out) {
@@ -2711,6 +2713,19 @@ fn copied_literal(e: el::El, bl: ir::Block, b: ir::Node, row: integer) -> ir::Bl
   free: vector<ir::Node> = if len(vdb) == 1 { [el::cl(e, "OpFreeRef", [ir::NdVar { n: vdb[0]! }])] } else { [] };
   bl.operators[-1] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, last, ir::NdInt { n: row }])] + free + [b] };
   bl
+}
+
+// Does `n` build a closure — hold an `FnRef`?
+fn builds_closure(n: ir::Node) -> boolean {
+  if n is NdFnRef {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if builds_closure(c) {
+      return true;
+    }
+  }
+  false
 }
 
 // Does an arm's code answer a variable one of its `binds` set?

@@ -37,6 +37,7 @@ use el_ex_vector;
 use el_cell;
 use el_ex_deliver;
 use el_ex_assign;
+use el_ex_proof;
 use el_ex_tuple;
 use el_ex_name;
 use el_ex_bind;
@@ -536,6 +537,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         lv = el_vars::program_var(vars, lc.name);
         loc = outer_capture(e, lc.name);
         lc.linked = if lv >= 0 { el_vars::tp(vars, lv) is TyRefVar } else { loc != null && loc!.linked };
+        lc.present = !lc.linked && if lv >= 0 { vars.present.contains(lv) } else { loc != null && el_ex_proof::capture_present(e, vars, loc!) };
       }
       ctx = e.context;
       in_generic = ctx >= 0 && el::def(e, ctx).def_type == el::DT_GENERIC;
@@ -544,6 +546,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         e.type_vars = [];
       }
       saved_caps = e.captures;
+      saved_reads = e.capture_reads;
+      e.capture_reads = [];
       saved_rec = e.closure_rec;
       saved_var = e.closure_var;
       e.captures = caps;
@@ -581,6 +585,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // `@FR-F-ParamTuple`, `@FR-F-ParamScalar`): its definition is read as one.
       key = el_definitions::parse_function(e, at, nm, params, ret, body, made: true, ret_const: ret_const, short_names: if short { names } else { [] }, hint: hint, short: short, ret_amp: ret_amp);
       e.captures = saved_caps;
+      e.capture_reads = saved_reads;
       e.closure_rec = saved_rec;
       e.closure_var = saved_var;
       e.context = ctx;
@@ -615,6 +620,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // `accumulate_scalars_to_box` reads the captures the body's IR writes
       // (`walk_for_mutations`), a `&` hand-off among them (P17-G7): a scalar one the name walk
       // above did not see written is boxed now, before its record is built.
+      if e.first_pass {
+        el_ex_proof::note_capture_writes(e, ctx, d, rust_mutated_captures(e, d, caps, body!));
+      }
       if e.first_pass && env_variable("LOFT_NO_LAMBDA_CLOSURE_PARENT") == null {
         for mc in rust_mutated_captures(e, d, caps, body!) {
           mcv = el_vars::program_var(vars, mc);
@@ -1050,6 +1058,17 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     if relayed {
       oa = attr_nr(el::def(e, e.closure_rec), oslot);
       opos = field_position(e, e.closure_rec, oslot);
+      // (`@FR-L-CapWrite`: a cell held INLINE is this record's own copy of the value at the
+      // build, `box_nested_capture_attrs` — copied from the cell the enclosing record holds.)
+      cell_tp = el::def(e, rd).attributes[a]!.typedef[0] ?? ir::TyVoid;
+      own_cell = if len(el_types::deps(cell_tp)) == 0 { el_cell::cell_of(e, cell_tp) } else { -1 };
+      if own_cell >= 0 && oa >= 0 {
+        ckt = ir::NdInt { n: el::def(e, own_cell).known_type };
+        oct = el::def(e, e.closure_rec).attributes[oa]!.typedef[0] ?? ir::TyVoid;
+        from = if len(el_types::deps(oct)) == 0 { el::cl(e, "OpGetField", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }, ckt]) } else { el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }]) };
+        ops += [el::cl(e, "OpCopyRecord", [from, el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, ckt]), ckt])];
+        continue;
+      }
       if el_types::base(c.tp) is TyFunction {
         ops += [el::cl(e, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, el::cl(e, "OpGetInt4", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }])])];
         ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, "{cslot}__clos") }, el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, "{oslot}__clos") }])])];
@@ -2439,28 +2458,8 @@ pub fn share_unchanged_value_captures(e: el::El, vars: el_vars::Vars, parent: in
   if el_ir::is_null(code) {
     return;
   }
-  direct: vector<integer> = [];
-  for rn in vars.lambda_recs {
-    dl = el::made_nr(e, "n___lambda_{rn[10..]}");
-    if dl >= 0 && !direct.contains(dl) {
-      direct += [dl];
-    }
-  }
-  nested: vector<integer> = [];
-  todo: vector<integer> = [];
-  for dd in direct {
-    todo += nests_of(e, dd);
-  }
-  ti = 0;
-  #ends "a function joins `nested` once (the contains check) and only then pushes its nests: ti catches up with len(todo)"
-  while ti < len(todo) {
-    tl = todo[ti]!;
-    ti += 1;
-    if !nested.contains(tl) && !direct.contains(tl) {
-      nested += [tl];
-      todo += nests_of(e, tl);
-    }
-  }
+  direct = direct_lambdas(e, vars);
+  nested = nested_lambdas(e, direct);
   names: vector<text> = [];
   for il in direct {
     icr = el::def(e, il).closure_record;
@@ -2512,6 +2511,67 @@ pub fn share_unchanged_value_captures(e: el::El, vars: el_vars::Vars, parent: in
       if sr >= 0 && sr != el::NONE && inline_capture(e, sr, nm) {
         sa = attr_nr(el::def(e, sr), nm);
         e.b.data.definitions[sr].attributes[sa].typedef = [shared];
+      }
+    }
+  }
+}
+
+// The lambdas the body being read built (`fn_lambdas` of its function).
+fn direct_lambdas(e: el::El, vars: el_vars::Vars) -> vector<integer> {
+  direct: vector<integer> = [];
+  for rn in vars.lambda_recs {
+    dl = el::made_nr(e, "n___lambda_{rn[10..]}");
+    if dl >= 0 && !direct.contains(dl) {
+      direct += [dl];
+    }
+  }
+  direct
+}
+
+// Every lambda built inside one of `direct`, at any depth, none of `direct` itself.
+fn nested_lambdas(e: el::El, direct: vector<integer>) -> vector<integer> {
+  nested: vector<integer> = [];
+  todo: vector<integer> = [];
+  for dd in direct {
+    todo += nests_of(e, dd);
+  }
+  ti = 0;
+  #ends "a function joins `nested` once (the contains check) and only then pushes its nests: ti catches up with len(todo)"
+  while ti < len(todo) {
+    tl = todo[ti]!;
+    ti += 1;
+    if !nested.contains(tl) && !direct.contains(tl) {
+      nested += [tl];
+      todo += nests_of(e, tl);
+    }
+  }
+  nested
+}
+
+// `Parser::box_nested_capture_attrs` (loft#1236, `@FR-L-CapWrite`): a lambda nested in another
+// ends first, so its record is laid out before the enclosing lambda is known to write the name
+// both hold.  At the end of the body that boxes the name, the nested records take its cell.
+pub fn box_nested_capture_attrs(e: el::El, vars: el_vars::Vars, parent: integer) {
+  if !e.first_pass || parent < 0 || len(el::def(e, parent).scalars_to_box) == 0 {
+    return;
+  }
+  nested = nested_lambdas(e, direct_lambdas(e, vars));
+  boxed: vector<text> = [for sb in el::def(e, parent).scalars_to_box { sb.name }];
+  for nm in boxed {
+    v = el_vars::program_var(vars, nm);
+    if v >= 0 && (el_vars::tp(vars, v) is TyRefVar) {
+      continue;
+    }
+    for nl in nested {
+      nr = el::def(e, nl).closure_record;
+      na = if nr >= 0 && nr != el::NONE { attr_nr(el::def(e, nr), nm) } else { -1 };
+      if na < 0 {
+        continue;
+      }
+      nt = el::def(e, nr).attributes[na]!.typedef[0] ?? ir::TyVoid;
+      cd = if el_cell::cell_of(e, nt) >= 0 { -1 } else { el::made_nr(e, el_cell::cell_name(e, nt)) };
+      if cd >= 0 {
+        e.b.data.definitions[nr].attributes[na].typedef = [ir::TyReference { n: cd, dep: [] }];
       }
     }
   }
