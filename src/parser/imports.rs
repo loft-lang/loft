@@ -146,6 +146,102 @@ impl Parser {
         crate::file_access::read_to_string(filename).unwrap_or_default()
     }
 
+    /// The trigger half that IMPORTS: each type (`c: Command`) and bare builder (`set(words)`)
+    /// the file names from a trigger-enabled dependency is imported by name once its package
+    /// is loaded, and a package not loaded yet goes to `to_load`.  A parsed dependency makes the
+    /// file resume from its start, so the scan runs again and this imports on that visit; a
+    /// PLACED one (@PLN249) is loaded at once with no resume, so the caller runs this again.
+    pub(super) fn trigger_imports(
+        &mut self,
+        scan_file: &str,
+        type_refs: &[String],
+        bare_calls: &[String],
+        to_load: &mut Vec<String>,
+    ) {
+        // Tier-1, the type half: `c: Command = …` names a type a trigger-enabled
+        // dependency declares.  Local map only (no catalog): a type the file does not
+        // define and no declared package provides stays the ordinary "Undefined type".
+        // A loaded package binds only its `pkg::` qualifier (@C98), so each type that
+        // fired is also imported by name, as `use pkg::(Type);` would — a name the file
+        // reached for, never the whole library.
+        // The import is queued once the package IS loaded: this file resumes from its
+        // start after the dependency has been parsed (`todo_files`), the scan runs
+        // again, and the name then resolves — the same two visits an explicit
+        // `use pkg::(Type);` makes.
+        if !type_refs.is_empty() {
+            let _ = self.trigger_map(scan_file);
+            for t in type_refs.iter().cloned() {
+                let Some(pkg) = self.auto_use_type_map.get(&t).cloned() else {
+                    continue;
+                };
+                if self.data.use_exists(&pkg) {
+                    let lib_source = self.data.get_source(&pkg);
+                    let cur = self.data.source;
+                    if !self.data.import_name(lib_source, cur, &t, &t, false)
+                        && !self.pending_imports.iter().any(|pi| {
+                            pi.for_source == cur
+                                && matches!(&pi.spec, ImportSpec::Names(n) if n.iter().any(|(a, _)| *a == t))
+                        })
+                    {
+                        self.pending_imports.push(PendingImport {
+                            for_source: cur,
+                            lib_source,
+                            spec: ImportSpec::Names(vec![(t.clone(), t)]),
+                            public: false,
+                        });
+                    }
+                } else if !to_load.contains(&pkg) {
+                    to_load.push(pkg);
+                }
+            }
+        }
+        // Tier-1, the builder half: a bare `set(words)` names a function a trigger-enabled
+        // package DECLARES as a builder (`[triggers] builders`).  A name the stdlib or an
+        // already-loaded file defines is never a trigger (the stdlib's `set` would win and a
+        // library cannot take it); the declared packages' map first, then the catalog.  As
+        // for a type, a loaded package binds only its qualifier, so the one name that fired
+        // is imported, as `use pkg::(set);` would — never the library's whole surface.
+        if !bare_calls.is_empty() {
+            let _ = self.trigger_map(scan_file);
+            let mut catalog: Option<std::collections::HashMap<String, String>> = None;
+            // No second look at whether the name is defined: the scan filtered the stdlib's
+            // and the loaded files' names when this file was FIRST read, and its cache is
+            // what every later visit reads.  A look here sees the builder's own definition —
+            // on the visit after the load, and on all of pass 2, which then never loaded the
+            // package, so the builder was called with its pass-1 body (@PLN236 D7).
+            for f in bare_calls.iter().cloned() {
+                let pkg = if let Some(p) = self.auto_use_builder_map.get(&f) {
+                    Some(p.clone())
+                } else {
+                    if catalog.is_none() {
+                        catalog = Some(self.catalog_builder_map());
+                    }
+                    catalog.as_ref().and_then(|c| c.get(&f).cloned())
+                };
+                let Some(pkg) = pkg else { continue };
+                if self.data.use_exists(&pkg) {
+                    let lib_source = self.data.get_source(&pkg);
+                    let cur = self.data.source;
+                    if !self.data.import_name(lib_source, cur, &f, &f, false)
+                        && !self.pending_imports.iter().any(|pi| {
+                            pi.for_source == cur
+                                && matches!(&pi.spec, ImportSpec::Names(n) if n.iter().any(|(a, _)| *a == f))
+                        })
+                    {
+                        self.pending_imports.push(PendingImport {
+                            for_source: cur,
+                            lib_source,
+                            spec: ImportSpec::Names(vec![(f.clone(), f)]),
+                            public: false,
+                        });
+                    }
+                } else if !to_load.contains(&pkg) {
+                    to_load.push(pkg);
+                }
+            }
+        }
+    }
+
     /// Tier-1: build (once, cached) the `method name -> providing package` map
     /// from the current package's declared triggers — `[triggers] enabled` plus
     /// the text-methods derived from its source — and those of its

@@ -4029,88 +4029,12 @@ impl Parser {
                     }
                 }
             }
-            // Tier-1, the type half: `c: Command = …` names a type a trigger-enabled
-            // dependency declares.  Local map only (no catalog): a type the file does not
-            // define and no declared package provides stays the ordinary "Undefined type".
-            // A loaded package binds only its `pkg::` qualifier (@C98), so each type that
-            // fired is also imported by name, as `use pkg::(Type);` would — a name the file
-            // reached for, never the whole library.
-            // The import is queued once the package IS loaded: this file resumes from its
-            // start after the dependency has been parsed (`todo_files`), the scan runs
-            // again, and the name then resolves — the same two visits an explicit
-            // `use pkg::(Type);` makes.
-            if !type_refs.is_empty() {
-                let _ = self.trigger_map(auto_use_scan_file.as_str());
-                for t in type_refs {
-                    let Some(pkg) = self.auto_use_type_map.get(&t).cloned() else {
-                        continue;
-                    };
-                    if self.data.use_exists(&pkg) {
-                        let lib_source = self.data.get_source(&pkg);
-                        let cur = self.data.source;
-                        if !self.data.import_name(lib_source, cur, &t, &t, false)
-                            && !self.pending_imports.iter().any(|pi| {
-                                pi.for_source == cur
-                                    && matches!(&pi.spec, ImportSpec::Names(n) if n.iter().any(|(a, _)| *a == t))
-                            })
-                        {
-                            self.pending_imports.push(PendingImport {
-                                for_source: cur,
-                                lib_source,
-                                spec: ImportSpec::Names(vec![(t.clone(), t)]),
-                                public: false,
-                            });
-                        }
-                    } else if !to_load.contains(&pkg) {
-                        to_load.push(pkg);
-                    }
-                }
-            }
-            // Tier-1, the builder half: a bare `set(words)` names a function a trigger-enabled
-            // package DECLARES as a builder (`[triggers] builders`).  A name the stdlib or an
-            // already-loaded file defines is never a trigger (the stdlib's `set` would win and a
-            // library cannot take it); the declared packages' map first, then the catalog.  As
-            // for a type, a loaded package binds only its qualifier, so the one name that fired
-            // is imported, as `use pkg::(set);` would — never the library's whole surface.
-            if !bare_calls.is_empty() {
-                let _ = self.trigger_map(auto_use_scan_file.as_str());
-                let mut catalog: Option<std::collections::HashMap<String, String>> = None;
-                // No second look at whether the name is defined: the scan filtered the stdlib's
-                // and the loaded files' names when this file was FIRST read, and its cache is
-                // what every later visit reads.  A look here sees the builder's own definition —
-                // on the visit after the load, and on all of pass 2, which then never loaded the
-                // package, so the builder was called with its pass-1 body (@PLN236 D7).
-                for f in bare_calls {
-                    let pkg = if let Some(p) = self.auto_use_builder_map.get(&f) {
-                        Some(p.clone())
-                    } else {
-                        if catalog.is_none() {
-                            catalog = Some(self.catalog_builder_map());
-                        }
-                        catalog.as_ref().and_then(|c| c.get(&f).cloned())
-                    };
-                    let Some(pkg) = pkg else { continue };
-                    if self.data.use_exists(&pkg) {
-                        let lib_source = self.data.get_source(&pkg);
-                        let cur = self.data.source;
-                        if !self.data.import_name(lib_source, cur, &f, &f, false)
-                            && !self.pending_imports.iter().any(|pi| {
-                                pi.for_source == cur
-                                    && matches!(&pi.spec, ImportSpec::Names(n) if n.iter().any(|(a, _)| *a == f))
-                            })
-                        {
-                            self.pending_imports.push(PendingImport {
-                                for_source: cur,
-                                lib_source,
-                                spec: ImportSpec::Names(vec![(f.clone(), f)]),
-                                public: false,
-                            });
-                        }
-                    } else if !to_load.contains(&pkg) {
-                        to_load.push(pkg);
-                    }
-                }
-            }
+            self.trigger_imports(
+                auto_use_scan_file.as_str(),
+                &type_refs,
+                &bare_calls,
+                &mut to_load,
+            );
             // Resolve every path first (before a `switch` changes the cwd), then
             // load with the proven todo_files + use_add + switch shape.
             let mut resolved: Vec<(String, String)> = Vec::new();
@@ -4138,10 +4062,12 @@ impl Parser {
                     resolved.push((n, f));
                 }
             }
+            let mut placed = false;
             for (name, f) in resolved {
                 // @PLN249 B4 — placed from a fresh header, the library is loaded.
                 self.place_at(&name, &f);
                 if self.data.use_exists(&name) {
+                    placed = true;
                     continue;
                 }
                 let cur = self.lexer.pos().file.to_string();
@@ -4149,6 +4075,15 @@ impl Parser {
                 self.use_add_file(&name, &f);
                 self.record_use_path(&name, &f);
                 self.switch_to_dep(&f);
+            }
+            // A placed library resumes nothing, so its trigger imports are queued now.
+            if placed {
+                self.trigger_imports(
+                    auto_use_scan_file.as_str(),
+                    &type_refs,
+                    &bare_calls,
+                    &mut Vec::new(),
+                );
             }
         }
         // The dependencies are resolved: a manifest read on the way is reported as itself

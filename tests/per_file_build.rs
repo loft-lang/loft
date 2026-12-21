@@ -2411,6 +2411,63 @@ fn a_placed_interfaces_associated_type_keeps_its_bounds_methods() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A type and a builder a trigger-enabled dependency declares are imported into the file that
+/// names them without a `use` (auto-use), when the dependency is placed from its header as when
+/// it is parsed.  A parsed dependency makes the file resume from its start and the scan queues
+/// the imports on that visit; a placed one resumes nothing, so the imports are queued once it is
+/// placed (`Parser::trigger_imports`).  Answers by hand: `bag` keeps each word once, so
+/// ["b", "a", "b"] holds 2, and ["c", "b", "a", "c"] after the edit holds 3.
+/// @falsified-at: <sha> with the queue after a placement switched off — "Undefined type Tag —
+///   it is in `wl`, which nothing this file imports passes on".
+#[test]
+fn a_placed_dependencys_auto_used_names_are_imported() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_auto_use");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("wl/src")).expect("wl dir");
+    let files = [
+        (
+            "loft.toml",
+            "[package]\nname = \"au\"\nversion = \"0.1.0\"\n\n[dependencies]\nwl = { path = \"wl\" }\n",
+        ),
+        (
+            "wl/loft.toml",
+            "[package]\nname = \"wl\"\nversion = \"0.1.0\"\n\n[triggers]\nenabled = true\nbuilders = [\"bag\"]\n",
+        ),
+        (
+            "wl/src/wl.loft",
+            "pub struct Tag { pub key: text }\n\
+             pub fn bag(words: vector<text>) -> sorted<Tag[key]> {\n  out: sorted<Tag[key]> = [];\n  \
+             for w in words { if !out[w] { out += [Tag { key: w }]; } }\n  out\n}\n",
+        ),
+        (
+            "main.loft",
+            "struct Entry { key: text, names: sorted<Tag[key]> }\nfn main() {\n  \
+             e = Entry { key: \"k\", names: bag([\"b\", \"a\", \"b\"]) };\n  \
+             println(\"{e.key} {len(e.names)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build_from(loft, &dir, "wl");
+    assert_eq!(step.answer, "k 2");
+    edit(
+        &dir,
+        "main.loft",
+        "[\"b\", \"a\", \"b\"]",
+        "[\"c\", \"b\", \"a\", \"c\"]",
+    );
+    let step = build_from(loft, &dir, "wl");
+    assert_eq!(step.answer, "k 3");
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// A lazy driver keeps the buffers its callees take: the runtime calls it on a miss through the
 /// one shape every driver has, which hands no buffer (`work_buffer_def_decline`).  A per-file
 /// build takes every `pub` function to run again, so `kl::pick` takes a buffer for the vector
