@@ -2196,7 +2196,8 @@ fn builds_of_one_program_at_once_each_answer() {
 /// unit carries the recipe of the element's raw narrow type (`vector<u16>` holds `ShortRaw`
 /// elements), and the link build makes it from that.  The edit after the first build builds the
 /// library apart, which no `main` reaches.  Answers by hand: `0 + 3 + 6 + 9` is 18.
-/// @falsified-at FALSIFY_SHA_RAW
+/// @falsified-at c414435b13 with no `ShortRaw` arm in the recipe writer: `loft_tp_main__vector_…ShortRaw…`
+/// undefined at the link.
 #[test]
 fn a_placed_library_links_a_narrow_vector_its_body_makes() {
     let loft = env!("CARGO_BIN_EXE_loft");
