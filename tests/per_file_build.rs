@@ -1899,7 +1899,8 @@ fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
 /// @falsified-at e1b3690359 three ways at once, each named by the link: the link build making no
 /// type from a recipe (`loft_tp_hash<nb::Seen>[0]` undefined), an operator not callable elsewhere
 /// (`t_3Res__drop_m7d76a2c2` undefined), a native binding rooted only with a body
-/// (`n_send_m7d76a2c2` undefined).
+/// (`n_send_m7d76a2c2` undefined).  @falsified-at e8d82d03a2 with a `#c` binding not rooted:
+/// `n_magnitude_m7d76a2c2` undefined.
 #[test]
 fn a_placed_library_links_its_body_types_operators_and_native_bindings() {
     let loft = env!("CARGO_BIN_EXE_loft");
