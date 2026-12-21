@@ -3156,8 +3156,8 @@ fn a_placed_dependencys_auto_used_names_are_imported() {
 /// (`c::emit_per_file`).  A program that reaches it placed is refused in the words of the
 /// one-unit build, through the refusal the header carries (`c_refuses`), not by a link that
 /// finds no `cooked`.  Answers by hand: twice(21) = 42.
-/// @falsified-at: <sha1> with the unreached roots written — "raw_of: native raw_of" on the
-///   first build; <sha2> with the fact unread — "`cc` rejected the C", the link failing.
+/// @falsified-at: 2d826f8f41 with the unreached roots written — "raw_of: native raw_of" on the
+///   first build; 2d826f8f41 with the fact unread — "`cc` rejected the C", the link failing.
 #[test]
 fn a_placed_function_the_c_refuses_is_refused_only_where_reached() {
     let loft = env!("CARGO_BIN_EXE_loft");
