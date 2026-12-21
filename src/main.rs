@@ -9653,12 +9653,13 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
-    // @PLN249 — a native program built file by file (`LOFT_PER_FILE`).  A shipped or debug
-    // build and every emit-only or foreign target stay whole.  A check (`--check --native`)
-    // builds as a run of the program builds, so the binary it names is the one a run would
-    // use: a live rebuild checks the next incarnation this way, and finds the units the
-    // running one left.  Decided here, before any cache is asked: a per-file parse reads
-    // headers the bundles' keys do not hold (`per_file::plan`).
+    // @PLN249 — the semantics and production builds of a native program are per file (the
+    // default; `LOFT_PER_FILE=0` builds it whole).  A shipped or debug build and every
+    // emit-only or foreign target stay whole.  A check (`--check --native`) builds as a run of
+    // the program builds, so the binary it names is the one a run would use: a live rebuild
+    // checks the next incarnation this way, and finds the units the running one left.  Decided
+    // here, before any cache is asked: a per-file parse reads headers the bundles' keys do not
+    // hold (`per_file::plan`).
     let per_file_wanted = loft::per_file::asked()
         && native_mode
         && !ship_build
@@ -11795,6 +11796,8 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             c_driver::Tier::Debug
         } else if ship_build {
             c_driver::Tier::Release
+        } else if production {
+            c_driver::Tier::Production
         } else {
             c_driver::Tier::Check
         };

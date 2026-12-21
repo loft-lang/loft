@@ -781,8 +781,8 @@ pub(crate) fn run_tests(
 ) -> i32 {
     let native_mode = backend != TestBackend::Interpreter;
     let native_c = backend == TestBackend::NativeC;
-    // @PLN249 — on the C backend a per-file run builds each test file per file, so no stdlib
-    // bundle is loaded: its key holds no headers (`per_file::plan`).
+    // @PLN249 — on the C backend each test file is built per file (the default), so no
+    // stdlib bundle is loaded: its key holds no headers (`per_file::plan`).
     if native_c && loft::per_file::asked() {
         loft::per_file::plan();
     }

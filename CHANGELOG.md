@@ -338,6 +338,13 @@ no longer told to drop its `&`.
 
 ### New
 
+**`--native` builds a program one file at a time.**  Each library file is compiled once into a
+unit of its own, and an edit rebuilds only the files it reaches: a change inside a function body
+recompiles that one file.  The program answers exactly as a whole-program build does.  A
+`--ship` build still compiles the whole program as one, for the fastest binary;
+`LOFT_PER_FILE=0` builds the whole program for `--native` too.  `--native --production` now
+compiles with full optimisation and keeps the function names a logged fault reports.
+
 **`loft fmt` takes a directory.**  `loft fmt --check src` checks every `.loft` file under `src`
 and names the ones that are not in the canonical format; `--write` formats them.  Build output
 (`native-auto`, `target`) and dot directories are left alone.

@@ -58,7 +58,8 @@ unit, whatever the switch says.
 
 ## The per-file build: each file built apart
 
-`LOFT_PER_FILE=1` builds a native program file by file (@PLN249).  The program's directory
+A native program is built file by file (@PLN249): `--native` and `--native --production`
+build so by default, and `LOFT_PER_FILE=0` builds the program whole.  The program's directory
 keeps, per program, the headers of its library files and each library file's C unit
 (`.loft/per-file/<program>/`: `hdr/`, `units/`, and `main.uses`, the files the program's own
 file uses).  A build then runs:
@@ -82,7 +83,7 @@ file uses).  A build then runs:
 A fresh state, or one written by another loft, is a whole build that writes every header and
 unit.  So the first per-file run after loft itself is rebuilt places nothing: a check of the
 per-file build runs the program twice, and only the second run tests placement.  A stored unit
-is named by what it was generated from besides its source (`per_file::unit_inputs`: the
+is named by what it was generated from besides its source (`per_file_build::unit_inputs`: the
 switches that change generated code, and the components its package binds, found or absent,
 and where); a unit stored under other inputs is built again.  Where the C backend refuses any
 part of a per-file build, the same command runs again whole (`LOFT_PER_FILE=0`), which answers
@@ -105,8 +106,11 @@ names agree with every other unit's.
   walks callees first (`scopes::scope_order`), so only the members of one cycle of calls read
   each other unfinished, and a cycle never crosses a group of files built together.
   `LOFT_SCOPE_ORDER=def` walks the scope pass in definition order, for bisecting.
-- **Switches:** `LOFT_PER_FILE=1` turns it on, for a native C build (a check included) that is
-  not emitted, shipped, debugged or built for a page or wasm.  `LOFT_TRACE_PER_FILE=1` names, on
+- **Switches:** it is on for a native C build (a check included) that is not emitted, shipped,
+  debugged or built for a page, wasm, ESP or Android, and for each test file
+  `loft --tests --native-c` builds; `LOFT_PER_FILE=0` turns it off.  A run that builds per file
+  loads no stdlib or program bundle: their keys hold no headers (`per_file::plan`).
+  `LOFT_TRACE_PER_FILE=1` names, on
   stderr, each library front end the build runs and each unit it compiles.  The build hands its
   library processes `LOFT_UNIT_USE=<id>=<label>=<file>` (the root's `use <id>;` is that file,
   labelled as the program labels it), `LOFT_SOURCE_ROOTS` ([REPRODUCIBLE_OUTPUT.md](REPRODUCIBLE_OUTPUT.md)),

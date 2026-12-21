@@ -326,7 +326,8 @@ turns it off; guard `a_parted_function_releases_through_its_table` in `tests/c_e
 
 A development build can write one C unit per source file and compile only the units an edit
 changed (`LOFT_C_UNITS=1`), or build each file in a process of its own from the headers of the
-files it uses (`LOFT_PER_FILE=1`): [SPLIT_BUILD.md](SPLIT_BUILD.md).
+files it uses, which `--native` does by default (`LOFT_PER_FILE=0` turns it off):
+[SPLIT_BUILD.md](SPLIT_BUILD.md).
 
 ## The model
 

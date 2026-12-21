@@ -117,15 +117,40 @@ fn header_file(hdr: &Path, label: &str) -> PathBuf {
     hdr.join(format!("{}.hdr", label.replace("::", ".")))
 }
 
+/// What a library file's unit is generated from besides its source and this build
+/// (`@FR-Art-Key`): the switches that change generated code
+/// (`native_key::generation_switches`) and the components the file's package binds, each
+/// found or absent with the build stamped beside it (`native_key::component_fingerprint`) and
+/// where it was found: the C holds what the search found, a refusal or a call to that place.  A stored unit is named by it, so one
+/// generated from other inputs is not found and its file is built again
+/// ([`unit_file`]).
+#[must_use]
+fn unit_inputs(file: &str) -> String {
+    let package: Vec<String> = std::path::Path::new(file)
+        .ancestors()
+        .skip(1)
+        .find(|d| fa::exists(d.join("loft.toml")))
+        .map(|d| d.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
+    // The C calls a component where this build found it, so where it lies is an input too.
+    let places: Vec<String> = package
+        .iter()
+        .filter_map(|dir| loft::native_build::prebuilt_native_lib(dir))
+        .collect();
+    format!(
+        "{:016x}{:016x}{:016x}",
+        loft::opt::native_key::generation_switches(),
+        loft::opt::native_key::component_fingerprint(&package),
+        loft::cache::stable_hash(&places.iter().map(String::as_bytes).collect::<Vec<_>>())
+    )
+}
+
 /// The stored unit of library file `path`, generated from what its unit is generated from now
-/// besides its source (`per_file::unit_inputs`, `@FR-Art-Key`): a unit stored under other
+/// besides its source ([`unit_inputs`], `@FR-Art-Key`): a unit stored under other
 /// inputs is no unit of this build's, so its file is built again.
 fn unit_file(units: &Path, path: &str) -> PathBuf {
-    units.join(format!(
-        "{}{}.c",
-        unit_prefix(path),
-        loft::per_file::unit_inputs(path)
-    ))
+    units.join(format!("{}{}.c", unit_prefix(path), unit_inputs(path)))
 }
 
 /// The start of every stored unit's name of library file `path`, whatever it was generated
@@ -607,7 +632,9 @@ fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
     // A unit stored under other inputs is never read again.
     let prefix = unit_prefix(path);
     for old in fa::read_dir(units).unwrap_or_default() {
-        if fa::has_extension(&old, "c") && old.file_name().is_some_and(|n| n.starts_with(&prefix)) {
+        if fa::has_extension(&old, "c")
+            && fa::file_name(&old).is_some_and(|n| n.starts_with(&prefix))
+        {
             let _ = fa::remove_file(&old);
         }
     }

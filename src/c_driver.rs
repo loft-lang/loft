@@ -9,14 +9,17 @@
 use loft::file_access as fa;
 use loft::platform::process::{Program, Spawn};
 
-/// How a C build is compiled: the three tiers `--native`, `--ship` and
-/// `--native-debug` name on the rustc path.
+/// How a C build is compiled: the tiers `--native`, `--native --production`, `--ship` and
+/// `--native-debug` name (NATIVE.md § Optimisation tiers).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Tier {
     /// A semantics run: a quick compile, every check kept.
     Check,
     /// A shipped binary: fully optimised.
     Release,
+    /// A production run (`--production`): fully optimised, and a fault still names the frames
+    /// it fired under, since it is logged and the run goes on.
+    Production,
     /// Debug info and no optimisation, for a debugger.
     Debug,
 }
@@ -137,6 +140,7 @@ fn cc_flags(tier: Tier) -> Vec<String> {
     match tier {
         Tier::Check => flags.extend(["-O1".into(), "-DLOFT_CALL_CHAIN".into()]),
         Tier::Release => flags.push("-O3".into()),
+        Tier::Production => flags.extend(["-O3".into(), "-DLOFT_CALL_CHAIN".into()]),
         Tier::Debug => flags.extend(["-O0".into(), "-g".into(), "-DLOFT_CALL_CHAIN".into()]),
     }
     if env_on("LOFT_POISON") {

@@ -539,7 +539,8 @@ pub fn host_triple() -> String {
 /// A hash that is the same on every toolchain: these values are written into a COMMITTED
 /// file (the stdlib stamp, a unit's key), and `DefaultHasher` promises
 /// stability only within one Rust release.
-pub(crate) fn stable_hash(parts: &[&[u8]]) -> u64 {
+#[must_use]
+pub fn stable_hash(parts: &[&[u8]]) -> u64 {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     for p in parts {

@@ -233,7 +233,7 @@ pub(crate) fn contributing_fingerprint(contributing: &[String]) -> u64 {
 /// the component was installed must not be adopted after.  Where the library lies is not part
 /// of it: a hosted unit opens the component where the running loft finds it
 /// (`HostedTable::component`).  `@FR-Art-Key`.
-pub(crate) fn component_fingerprint(contributing: &[String]) -> u64 {
+pub fn component_fingerprint(contributing: &[String]) -> u64 {
     use std::hash::{Hash, Hasher};
     // Which component and which build of it — not where it lies: a hosted unit opens it where
     // the running loft finds it (`HostedTable::component`, loft#2654), so its code does not hold
@@ -262,7 +262,7 @@ pub(crate) fn component_fingerprint(contributing: &[String]) -> u64 {
 /// ([`crate::cache::env_signature`] with [`crate::cache::EnvKey::Unit`]).  A cure switch, a
 /// width, a generator's own switch all change the code a unit is generated with, so a unit built
 /// under one setting is never adopted under another.
-pub(crate) fn generation_switches() -> u64 {
+pub fn generation_switches() -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     crate::cache::env_signature(crate::cache::EnvKey::Unit).hash(&mut h);
