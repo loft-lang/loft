@@ -34,6 +34,7 @@ use el_ex_copy;
 use el_retpromo;
 use ir_pass_tree;
 use scope_fn;
+use binds;
 use el_ex_literal;
 
 // A `vector<T>?` local's type.
@@ -148,7 +149,9 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     // a vector local of its own returns it as it stands, in its own store; a parameter's was
     // copied into the buffer at its `return`.)
     // (A dense vector's `null` tail the same: Rust answers the sentinel, nothing promoted.)
-    null_tail = (result is TyOptional || el_types::base(result) is TyVector) && (el_ir::is_null(tail) || match tail { NdCall { def_nr: ntd, args: nta } => len(nta) == 0 && el::def(e, ntd).name == "OpNullRefSentinel", _ => false });
+    // (…and so does one ending in `return null`, whose block is typed by the `return`.)
+    ntail = match tail { NdReturn { inner: nri } => el_ir::unspan(nri), _ => tail };
+    null_tail = (result is TyOptional || el_types::base(result) is TyVector) && (el_ir::is_null(ntail) || match ntail { NdCall { def_nr: ntd, args: nta } => len(nta) == 0 && el::def(e, ntd).name == "OpNullRefSentinel", _ => false });
     // `@FR-N-Road` — a `-> vector<T>?` whose tail is `null` publishes its buffer: every exit
     // answers it (a null exit marked absent), so the signature names the buffer as the vector
     // return's does (`LOFT_NO_NULL_TAIL_DELIVERY=1` leaves the declared deps).
@@ -167,7 +170,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       // its `return` merged the parameter on the first pass and names the buffer now.)
       dense_buf = false;
       // (A slice exit, `return a[0..k]`, is a fresh build of its own as a literal is.)
-      if !dense_buf && el_ex_copy::returns_in(nmids) == el_ex_copy::literal_returns(nmids) + slice_returns(nmids) + el_ex_copy::local_vector_returns(vars, nmids) + el_ex_copy::null_returns_in(e, nmids) + el_ex_copy::buffer_returns(nmids, rb) {
+      if !dense_buf && el_ex_copy::returns_in(nmids) == el_ex_copy::literal_returns(nmids) + slice_returns(nmids) + el_ex_copy::local_vector_returns(vars, nmids) + el_ex_copy::null_returns_in(e, nmids) + el_ex_copy::buffer_returns(nmids, rb) + el_ex_copy::forward_returns_in(e, vars, nmids) {
         null_exits = true;
         // (An exit answering the buffer makes the body borrow what it handed back.)
         if el_ex_copy::buffer_returns(nmids, rb) > 0 {
@@ -1077,14 +1080,19 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   if tcd >= 0 && el_expressions::forwards_foreign_store(e, tcd, 0) {
     return code;
   }
+  // (…and so is a tail call that borrows nothing and is handed no buffer: no buffer of this
+  // body among its arguments, none of its own to take, and a result with no deps — a generic
+  // instance answering a fresh store, `xs.reduce([], f)`: `ls` and `extra` both empty.)
+  tc_args = match tail { NdCall { args: tca } => tca, _ => [] };
+  if tcd >= 0 && len(hidden_ref_args(e, vars, tail)) == 0 && (binds::hidden_return_buffer_attr(el::def(e, tcd)) ?? -1) < 0 && len([for ta in tc_args if el_ir::reads_var(ta, rb) { 1 }]) == 0 && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 {
+    return code;
+  }
   // `classify_vector_delivery`'s `ForwardCopy` for a tail calling through a function value for
   // a vector (`tail_calls_through_a_value`, `@FR-O-Opaque`'s vector exception): the call answers
   // the buffer it hands its target, never this function's, so it runs into `__fwd` and the
   // buffer adopts it (`emit_forward_copy_409`).  A call through a CAPTURE is the
   // "captured_fn_ref_call" block, the call its last operator.
-  tcr_call = match tail { NdBlock { block: tcb } => if tcb[0].name == "captured_fn_ref_call" && len(tcb[0].operators) > 0 { el_ir::unspan(tcb[0].operators[-1]!) } else { tail }, _ => tail };
-  tcr = match tcr_call { NdCallRef { var: tcv } => tcv, _ => -1 };
-  if tcr >= 0 && rb >= 0 && ba >= 0 && !own::vector_value_body_off() && match el_types::base(el_vars::tp(vars, tcr)) { TyFunction { result: tfr, consts: tfc } => el_types::base(tfr) is TyVector && len(el_types::deps(el_types::base(tfr))) == 0 && (tfc & (1 << 32)) == 0, _ => false } {
+  if rb >= 0 && ba >= 0 && el_ex_base::calls_through_a_value(vars, tail) {
     fc_elm = match el_types::base(result) { TyVector { inner: fce } => fce, _ => ir::TyVoid };
     fc_tp = el_ex_vector::append_row(e, fc_elm);
     fc_fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: fc_elm, dep: [] }, el_vars::Made);
@@ -1703,7 +1711,11 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   }
   tail = el_ir::unspan(bl.operators[-1]!);
   // A `null` tail of a `τ?` result delivers its mid-body vector returns into the buffer (`@FR-N-Road`).
-  if result is TyOptional && (if e.first_pass { syntax_all_null_arms(e, tail_syntax(e, vars.body)) } else { all_leaves_null(e, tail) }) {
+  // (A `return null;` is such a tail: the block is typed by the `return`, `is_null_exit`.)
+  ntail = match tail { NdReturn { inner: ntr } => el_ir::unspan(ntr), _ => tail };
+  stail = tail_syntax(e, vars.body);
+  stail = if stail >= 0 { match e.p.nodes[stail] { SJump { kind: sjk, e: sje } => if sjk == "return" && sje != null { sje! } else { stail }, _ => stail } } else { stail };
+  if result is TyOptional && (if e.first_pass { syntax_all_null_arms(e, stail) } else { all_leaves_null(e, ntail) }) {
     non_null_rets = el_ex_copy::returns_in(bl.operators) > el_ex_copy::null_returns_in(e, bl.operators) + param_proj_returns_in(e, vars, bl.operators);
     if e.first_pass {
       if non_null_rets && ba >= 0 {

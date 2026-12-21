@@ -1497,7 +1497,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         rhs = if len(ahs) > 0 { ahs } else { [h] };
         rbs = if len(abounds) > 0 { abounds } else { [bound] };
         if len([for rb in rbs if el_types::type_var(e, el_types::peel_link(rb)) >= 0 { 1 }]) == 0 {
-          return ir::NdInt { n: el_ex_generic::instantiate_template_lambda(e, ctx_d, lfd, rhs, rbs) };
+          return ir::NdInt { n: el_ex_generic::instantiate_template_lambda(e, vars, ctx_d, lfd, rhs, rbs) };
         }
       }
       n

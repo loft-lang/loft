@@ -930,7 +930,12 @@ fn substitute_many(e: el::El, tp: ir::TypeT, hs: vector<integer>, bounds: vector
   el_types::close_open(e, cur, vbinds)
 }
 
-pub fn instantiate_closure_record(e: el::El, rec: integer, owner: text, hs: vector<integer>, bounds: vector<ir::TypeT>) -> integer {
+// `@FR-G-Mono`, `@FR-L-CapHeap`, loft#2947: each field takes the storage of the capture's type in this
+// instance.  The template's field is already the stored form, which does not say what it
+// stores: a captured `vector<T>` and a captured `T` are both a reference to `T`'s definition
+// there.  The capture's own type is the variable of that name in the instance being filled
+// (`vars`); a field no variable names keeps the substituted template field.
+pub fn instantiate_closure_record(e: el::El, vars: el_vars::Vars, rec: integer, owner: text, hs: vector<integer>, bounds: vector<ir::TypeT>) -> integer {
   name = "{el::def(e, rec).name}_in_{owner}";
   existing = el::made_nr(e, name);
   if existing >= 0 {
@@ -941,7 +946,8 @@ pub fn instantiate_closure_record(e: el::El, rec: integer, owner: text, hs: vect
   e.b.data.definitions[r].synthetic = "closure_instance";
   e.b.data.definitions[r].returned = [ir::TyReference { n: r, dep: [] }];
   for a in el::def(e, rec).attributes {
-    f_tp = substitute_many(e, a.typedef[0] ?? ir::TyVoid, hs, bounds);
+    cv = el_vars::var(vars, a.name, el_vars::Written);
+    f_tp = if cv >= 0 && !el_definitions::mentions_type_var(e, el_vars::tp(vars, cv)) { el_vars::tp(vars, cv) } else { substitute_many(e, a.typedef[0] ?? ir::TyVoid, hs, bounds) };
     stored = el_ex_closure::closure_attr_type(e, f_tp);
     ca = el::attribute(a.name, stored);
     ca.value_const = a.value_const;
@@ -952,7 +958,7 @@ pub fn instantiate_closure_record(e: el::El, rec: integer, owner: text, hs: vect
   r
 }
 
-pub fn instantiate_template_lambda(e: el::El, owner_d: integer, d: integer, hs: vector<integer>, bounds: vector<ir::TypeT>) -> integer {
+pub fn instantiate_template_lambda(e: el::El, vars: el_vars::Vars, owner_d: integer, d: integer, hs: vector<integer>, bounds: vector<ir::TypeT>) -> integer {
   owner = if owner_d >= 0 { el::def(e, owner_d).name } else { "anon" };
   name = "{el::def(e, d).name}_in_{owner}";
   inst = el::made_nr(e, name);
@@ -961,7 +967,7 @@ pub fn instantiate_template_lambda(e: el::El, owner_d: integer, d: integer, hs: 
     pos = ir::Position { ..el::def(e, d).position };
     inst = el::add_made_def(e, name, pos, el::DT_FUNCTION);
     e.b.data.definitions[inst].synthetic = "lambda_instance";
-    rec_inst = if rec >= 0 && rec != el::NONE { instantiate_closure_record(e, rec, owner, hs, bounds) } else { el::NONE };
+    rec_inst = if rec >= 0 && rec != el::NONE { instantiate_closure_record(e, vars, rec, owner, hs, bounds) } else { el::NONE };
     e.b.data.definitions[inst].closure_record = rec_inst;
     for a in el::def(e, d).attributes {
       a_tp = substitute_many(e, a.typedef[0] ?? ir::TyVoid, hs, bounds);
@@ -995,7 +1001,7 @@ pub fn instantiate_template_lambda(e: el::El, owner_d: integer, d: integer, hs: 
 }
 
 pub fn lower_template_closure_block(e: el::El, vars: el_vars::Vars, owner_d: integer, cfd: integer, cfw: integer, hs: vector<integer>, bounds: vector<ir::TypeT>) -> ir::Node {
-  inst_c = instantiate_template_lambda(e, owner_d, cfd, hs, bounds);
+  inst_c = instantiate_template_lambda(e, vars, owner_d, cfd, hs, bounds);
   for cbd in vars.closure_bound_d {
     if cbd == cfd {
       vars.closure_bound_d[cbd#index] = inst_c;
@@ -1061,6 +1067,9 @@ fn make_owned_lambda_answer(e: el::El, vars: el_vars::Vars, x: ir::Node, owned_t
   el_vars::set_defined(vars, rv);
   if vec_row >= -1 && (owned_tp is TyVector) {
     binds += [el_ir::v_set(rv, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: rv }, ir::NdVar { n: src }, ir::NdInt { n: vec_row }])];
+  } else if vec_row >= 0 && scope_fn::is_keyed(owned_tp) {
+    // Source first, destination second, as the keyed local's own assignment spells it.
+    binds += [el_ir::v_set(rv, ir::NdNull), el::cl(e, "OpReplaceKeyed", [ir::NdVar { n: src }, ir::NdVar { n: rv }, ir::NdInt { n: vec_row }])];
   } else {
     binds += [el_ir::v_set(rv, ir::NdVar { n: src })];
   }
@@ -1093,13 +1102,18 @@ pub fn lambda_instance_returns_own(e: el::El, inst: integer) {
   }
   ret = el::def(e, inst).returned[0] ?? ir::TyVoid;
   rp = match ret { TyOptional { inner } => inner, _ => ret };
-  if !el_definitions::takes_ret_buffer(e, rp) {
-    return;
-  }
+  // By name: `__closure` is a hidden reference attribute too, so the general
+  // `hidden_return_buffer_attr` reads every capturing lambda as buffered.
   for a in el::def(e, inst).attributes {
     if own::attr_label(a) == "__retbuf" {
+      lambda_instance_delivers(e, inst, ret, a#index);
       return;
     }
+  }
+  // A keyed answer takes no buffer, and is copied by the same bind (the twin copies a keyed
+  // capture at its exit).
+  if !el_definitions::takes_ret_buffer(e, rp) && !scope_fn::is_keyed(ret) {
+    return;
   }
   owned_tp = el_types::without_deps(rp);
   vec_row = match owned_tp {
@@ -1115,7 +1129,7 @@ pub fn lambda_instance_returns_own(e: el::El, inst: integer) {
       }
       el_ex_vector::append_row(e, ve)
     },
-    _ => -2
+    _ => if scope_fn::is_keyed(owned_tp) { keyed_row(e, owned_tp) } else { -2 }
   };
   vars = el_vars::load(el::def(e, inst).variables);
   code = el::def(e, inst).code[0] ?? ir::NdNull;
@@ -1444,4 +1458,119 @@ pub fn inst_attr_type(e: el::El, t0: ir::TypeT, pos: ir::Position) -> ir::TypeT 
     _ => t
   };
   el_types::box_fn_tuple_return(e, r)
+}
+
+// The keyed type a keyed answer is copied as; -2 where it has none (a plain bind then).
+fn keyed_row(e: el::El, t: ir::TypeT) -> integer {
+  kt = el_schema::keyed_type(e, el_types::without_deps(t));
+  if kt < 0 || kt == el::NO_TYPE { -2 } else { kt }
+}
+
+// `@FR-G-Mono`, `@FR-R-WorkBuffer`, loft#2947: an instance whose answer the template could type (a vector
+// that names no type variable) has the return buffer every lambda answering a vector takes,
+// and every exit answers it, as its concrete twin's do.  A lambda written in a template is a
+// template too, so the exit delivery stood down for it; each exit's leaves (through the arms
+// of an `if` and the tail of a block) are copied into the buffer here: a variable only where
+// it is not the buffer's store, and a leaf that already answers the buffer, or a written
+// `null`, as it stands.  The signature then names the buffer, as the twin's does.
+fn lambda_instance_delivers(e: el::El, inst: integer, ret: ir::TypeT, a: integer) {
+  rb = el_types::base(match ret { TyOptional { inner } => inner, _ => ret });
+  if !(rb is TyVector) {
+    return;
+  }
+  elm = match rb { TyVector { inner: ve } => ve, _ => ir::TyVoid };
+  vars = el_vars::load(el::def(e, inst).variables);
+  buf = el_vars::var(vars, "__retbuf", el_vars::Made);
+  if buf < 0 || buf >= len(vars.vars) || !vars.vars[buf]!.argument {
+    return;
+  }
+  cx = Delivery { buf: buf, elm_tp: el_ex_vector::append_row(e, elm), tp: ir::TyVector { inner: elm, dep: [buf] } };
+  code = deliver_returns(e, cx, el::def(e, inst).code[0] ?? ir::NdNull);
+  match code {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if len(bl.operators) > 0 {
+        bl.operators = bl.operators[..len(bl.operators) - 1] + [deliver_leaf(e, cx, bl.operators[-1]!)];
+        code = ir::NdBlock { block: [bl] };
+      }
+    },
+    _ => {}
+  }
+  e.b.data.definitions[inst].code = [code];
+  e.b.data.definitions[inst].returned = [el_types::with_deps(ret, [a])];
+}
+
+// The copy of a template lambda instance's exits into its return buffer.
+struct Delivery { buf: integer, elm_tp: integer, tp: ir::TypeT }
+
+// Every `return x` in `n`: its leaves delivered.
+fn deliver_returns(e: el::El, cx: Delivery, n: ir::Node) -> ir::Node {
+  match n {
+    NdReturn { inner } => ir::NdReturn { inner: deliver_leaf(e, cx, inner) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: deliver_returns(e, cx, inner) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for x in args { deliver_returns(e, cx, x) }] },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { deliver_returns(e, cx, x) }] },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { deliver_returns(e, cx, x) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { deliver_returns(e, cx, x) }] },
+    NdBlock { block } => {
+      b = block[0]!;
+      b.operators = [for x in b.operators { deliver_returns(e, cx, x) }];
+      ir::NdBlock { block: [b] }
+    },
+    NdLoop { block } => {
+      b = block[0]!;
+      b.operators = [for x in b.operators { deliver_returns(e, cx, x) }];
+      ir::NdLoop { block: [b] }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: deliver_returns(e, cx, cond), t: deliver_returns(e, cx, t), f: deliver_returns(e, cx, f) },
+    NdDrop { inner } => ir::NdDrop { inner: deliver_returns(e, cx, inner) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: deliver_returns(e, cx, inner) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: deliver_returns(e, cx, inner) },
+    _ => n
+  }
+}
+
+// The leaves of an exit's value: the arms of an `if`, the tail of a block, each copied into
+// the buffer unless it already answers it.  A call that answers through a return buffer of
+// its own is handed this one, and nothing is copied (a copy would read the buffer it just
+// cleared).
+fn deliver_leaf(e: el::El, cx: Delivery, n: ir::Node) -> ir::Node {
+  if el_convert::null_source(e, n) {
+    return n;
+  }
+  match n {
+    NdReturn => n,
+    NdVar { n: b } => if b == cx.buf { n } else { deliver_copy(e, cx, n) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: deliver_leaf(e, cx, inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: deliver_leaf(e, cx, t), f: deliver_leaf(e, cx, f) },
+    NdBlock { block } => {
+      b = block[0]!;
+      if len(b.operators) > 0 {
+        b.operators = b.operators[..len(b.operators) - 1] + [deliver_leaf(e, cx, b.operators[-1]!)];
+      }
+      ir::NdBlock { block: [b] }
+    },
+    NdInsert { items } => if len(items) > 0 { ir::NdInsert { items: items[..len(items) - 1] + [deliver_leaf(e, cx, items[-1]!)] } } else { n },
+    NdCall { def_nr, args } => {
+      bi = binds::hidden_return_buffer_attr(el::def(e, def_nr)) ?? -1;
+      if bi >= 0 && bi < len(args) && (args[bi]! is NdVar) {
+        return ir::NdCall { def_nr: def_nr, args: args[..bi] + [ir::NdVar { n: cx.buf }] + args[bi + 1..] };
+      }
+      deliver_copy(e, cx, n)
+    },
+    _ => deliver_copy(e, cx, n)
+  }
+}
+
+// `x` copied into the buffer: cleared and appended to, a variable only where it is not the
+// buffer's own store.
+fn deliver_copy(e: el::El, cx: Delivery, x: ir::Node) -> ir::Node {
+  buf = ir::NdVar { n: cx.buf };
+  clear = el::cl(e, "OpClearVector", [buf]);
+  append = el::cl(e, "OpAppendVector", [buf, x, ir::NdInt { n: cx.elm_tp }]);
+  ops: vector<ir::Node> = match el_ir::unspan(x) {
+    NdVar { n: s } => [el_ir::v_if(el::cl(e, "OpDistinctStore", [ir::NdVar { n: s }, buf]), ir::NdInsert { items: [clear, append] }, ir::NdNull)],
+    _ => [clear, append]
+  };
+  el_ir::v_block(ops + [buf], cx.tp, "one_buffer_vec_copy")
 }

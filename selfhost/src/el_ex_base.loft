@@ -21,6 +21,7 @@ use diagnostics;
 use binds;
 use types;
 use el_buffer_exits;
+use own;
 
 // An expression's IR and type.
 pub struct Ex {
@@ -733,12 +734,43 @@ pub fn alloc_temps(e: el::El, n: ir::Node, v: integer, temps: vector<integer>) {
 // `{ OpReplaceVector(buf, v, row); return buf }`, through blocks, loops, `if` arms, inserts and
 // a bind's value.  A nullable vector local is the same local one `?` down (`el_types::base`):
 // read as optional it would be returned in the frame's own store (loft#1618).
+// `call_answers_own_store` with its `?` peeled: a bodiless callee with a Rust body answering a
+// vector — a store of its own, never the buffer it is handed.  The null sentinel is a null exit.
+pub fn answers_own_store(e: el::El, d: integer, nargs: integer) -> boolean {
+  def = el::def(e, d);
+  if def.name == "OpNullRefSentinel" || (starts_with(def.name, "OpConv") && ends_with(def.name, "FromNull")) {
+    return false;
+  }
+  dret = el_types::base(def.returned[0] ?? ir::TyVoid);
+  el_ir::is_null(def.code[0] ?? ir::NdNull) && def.rust != "" && dret is TyVector && len(el_types::deps(dret)) == 0
+}
+
+// `tail_calls_through_a_value`: a call through a function value for a vector its own — a
+// capture's is the "captured_fn_ref_call" block, the call its last operator.  It answers the
+// buffer it hands its target, never this function's (`@FR-O-Opaque`'s vector exception).
+pub fn calls_through_a_value(vars: el_vars::Vars, n: ir::Node) -> boolean {
+  call = match el_ir::unspan(n) { NdBlock { block: cb } => if cb[0].name == "captured_fn_ref_call" && len(cb[0].operators) > 0 { el_ir::unspan(cb[0].operators[-1]!) } else { el_ir::unspan(n) }, _ => el_ir::unspan(n) };
+  cv = match call { NdCallRef { var: cr } => cr, _ => -1 };
+  cv >= 0 && !own::vector_value_body_off() && match el_types::base(el_vars::tp(vars, cv)) { TyFunction { result: tfr, consts: tfc } => el_types::base(tfr) is TyVector && len(el_types::deps(el_types::base(tfr))) == 0 && (tfc & (1 << 32)) == 0, _ => false }
+}
+
 pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, row: integer) -> ir::Node {
   match n {
     NdReturn { inner } => match el_ir::unspan(inner) {
       NdVar { n: v } => if v != buf && !vars.vars[v].argument && (el_types::base(el_vars::tp(vars, v)) is TyVector) { ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [ir::NdVar { n: buf }, ir::NdVar { n: v }, ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] } } else { n },
       // A top-level constant's view (`return NUMS`, `is_const_view`, loft#2585): copied into the
       // buffer, which is returned — never the write-locked constant store itself.
+      // `@FR-O-Buffer` — a call answering a store of its own (a bodiless native, `list_dir`
+      // under its capability's `?` too) never writes the buffer: its answer is bound to a local
+      // the scope frees and copied in, as a returned local is (`r = read_bytes(p); return r;`).
+      // `LOFT_NO_MID_FORWARD_DELIVERY=1` returns the call's store again.
+      _ if (match el_ir::unspan(inner) { NdCall { def_nr: fcd, args: fca } => answers_own_store(e, fcd, len(fca)), _ => false } || calls_through_a_value(vars, inner)) && env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null => {
+        // (Typed by the function's own element, the buffer's: a cast answers a bare `vector`.)
+        fwd_elm = match el_types::base(el_vars::tp(vars, buf)) { TyVector { inner: fwe } => fwe, _ => ir::TyVoid };
+        fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: fwd_elm, dep: [] }, el_vars::Made);
+        el_vars::set_defined(vars, fwd);
+        ir::NdInsert { items: [el_ir::v_set(fwd, el_ir::unspan(inner)), el::cl(e, "OpReplaceVector", [ir::NdVar { n: buf }, ir::NdVar { n: fwd }, ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] }
+      },
       NdCall { def_nr: cd } => if el::def(e, cd).name == "OpConstRef" { ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: buf }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: buf }, el_ir::unspan(inner), ir::NdInt { n: row }]), ir::NdReturn { inner: ir::NdVar { n: buf } }] } } else { n },
       // A fresh literal (`return [1]`) is copied into the buffer at its end — its own store
       // freed — and the block answers the buffer (`materialize_vector_arms_into`).

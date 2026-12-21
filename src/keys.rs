@@ -3880,7 +3880,8 @@ pub fn handed_host_borrows() -> bool {
 
 /// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture
 /// or a parameter as it is, which its signature reads as a store the call made: the caller
-/// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883).
+/// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883, loft#2947).
+/// An instance with a return buffer answers its own store instead of the buffer.
 #[must_use]
 pub fn lambda_instance_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

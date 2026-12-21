@@ -2610,8 +2610,9 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
     NdCall { def_nr: _ } => dest < 0 || !el_ir::reads_var(first, dest),
     NdIf { cond: _ } => dest < 0 || !el_ir::reads_var(first, dest),
     // (…and so is a generic struct's field, the `tvfield` read each instance closes into that
-    // `OpGetField`, or a `{ … }` block answering a vector view.)
-    NdBlock { block: fb } => (fb[0].name == "tvfield" || fb[0].name == "block") && (dest < 0 || !el_ir::reads_var(first, dest)),
+    // `OpGetField`, a template lambda's capture, the `tvcapture` read each instance closes into
+    // its closure record's field, or a `{ … }` block answering a vector view.)
+    NdBlock { block: fb } => (fb[0].name == "tvfield" || fb[0].name == "tvcapture" || fb[0].name == "block") && (dest < 0 || !el_ir::reads_var(first, dest)),
     _ => false
   };
   if !e.first_pass && (!ok_first || (!is_scalar(elm) && !(elm is TyText) && !(elm is TyVector) && struct_ref(e, elm) < 0 && !el_convert::struct_enum(elm))) {

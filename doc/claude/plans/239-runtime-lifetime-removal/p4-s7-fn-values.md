@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c's borrowing-local bind and null exit built and two small frames left, then the removal; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c's borrowing-local bind, null exit and template lambda built and one frame left (`R-FnRefValue`'s tuple), then the removal; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -285,11 +285,39 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    `reassociate_coalesce_chains` recognised a vector chain by `OpNot(OpVectorIsNull(v))` but
    rebuilt it with the record test `OpConvBoolFromRef`, which reads an absent slot as present,
    so `f() ?? d` kept a null answer (loft#2946, on main for a null local returned; fixed with
-   the test its type reads; guard `N-Coal/2946-…`).  B over the suite: 17 → 9, the null class
+   the test its type reads; guard `N-Coal/2946-…`).  A body ending in `return null;` did not
+   name the buffer in its signature (a `null` tail did), so its callers freed the answer and then
+   the buffer it is; the null-tail delivery's gate now reads a `return` of `null` as the tail, and
+   the null exit answers the buffer only where the signature names it — either alone prevents
+   the double free (guard `N-Road/a-nullable-vectors-null-exit-reads-null-at-every-call-site`,
+   falsified against the head before them).  B over the suite: 17 → 9, the null class
    gone; left are `G-Default`'s interface-default `fold_entries` lambda (8) and `R-FnRefValue`'s
    tuple (1).  No cell catches `LOFT_NO_NULL_EXIT_BUFFER` while M11 stands: the hand-up still
    frees the buffer the null exit leaves, so the records and checker legs land with M11's
    removal, where that buffer is the leak.
+   *4c, the template lambda, built*: a lambda written in a generic function is a template, and
+   the exit delivery stands down for it; its instance now delivers as its concrete twin does
+   (`lambda_instance_delivers`, `@FR-G-Mono`).  An instance whose vector answer the template
+   could type has the return buffer, and each exit's leaves are copied into it (a call that
+   answers through a buffer is handed this one); a keyed answer is copied into a local of the
+   instance's own.  The matrix (a captured `vector<text>`, `vector<T>`, `hash`, `if` arms, an
+   early `return`, a nullable answer, a forwarded call, a bound local, the parameter, an
+   interface default's `reduce` lambda) found three defects beside the B: the instance handed
+   the caller the captured store, which it freed (a double free, loft#2947, on main); the
+   instance's closure record typed a captured `vector<T>` as its element (the template's stored
+   field reads as `T`; the C backend refused, the interpreter wrote to a constant store); and a
+   bind around a capture read lost its copy when the read was re-lowered.  Guard
+   `G-Mono/2947-…` (`@catches: LOFT_NO_LAMBDA_INSTANCE_COPY`, falsified against main).  B over
+   the suite: 9 → 1, `R-FnRefValue`'s tuple left.
+   *4c, an early exit through a value*: a function whose signature names its buffer answers it
+   on every exit, but an early `return g(x)` through a function value was returned as it stood
+   and only the hand-up released it (2 B in a probe the suite did not hold).  The exit walk now
+   binds such a call — and a bodiless native answering a vector of its own, `parse`, `list_dir`,
+   whose early return leaked outright (on main) — to a local and copies it in
+   (`LOFT_NO_MID_FORWARD_DELIVERY`).  The null exit answers its buffer only where the signature
+   names it; elsewhere it stays the null handle (an `if` arm beside a `parse` arm freed the
+   buffer twice).  Guard `O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer`
+   (the leak; the sentinel reads the value call).  B over the suite stays 1.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 
