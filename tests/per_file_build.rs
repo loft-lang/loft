@@ -1794,3 +1794,50 @@ fn a_companion_type_keeps_its_bound_when_its_interface_is_placed() {
     assert_eq!(second.answer, "a=false b=true");
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @C102 — a default run the C backend refuses runs interpreted however it was built: a
+/// per-file build that placed a library from its header has no bodies for it, so the
+/// command runs again as a whole build, which falls back and says so once.  Its library is
+/// probed for its bridge symbols by the names a whole build gave them, so nothing more is
+/// said.  The first build stores the state; the second places `lb`.
+/// Answers by hand: `lb::twice(21)` is 42.
+/// @falsified-at 498c68465c: the second run exits 2, "the C backend does not carry this
+/// program yet: main: refused on request (LOFT_C_REFUSE)", and runs nothing.
+#[test]
+fn a_refused_per_file_build_runs_interpreted_with_its_libraries_whole() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("refused");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/lb.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use lb;\n\nfn main() {\n  println(\"answer {lb::twice(21)}\");\n}\n",
+    )
+    .expect("write a source");
+    assert_eq!(build(loft, &dir).answer, "answer 42");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_C_REFUSE", "main")
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "main.loft"])
+        .output()
+        .expect("run loft");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "the refused run interprets: {err}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), "answer 42");
+    assert_eq!(
+        err.lines().collect::<Vec<_>>(),
+        [
+            "loft: the C backend does not carry this program yet: main: refused on request \
+          (LOFT_C_REFUSE); running interpreted instead."
+        ],
+        "one line says why, and nothing else is said"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

@@ -7110,6 +7110,23 @@ fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
 // LSP server gives editors, reachable from the shell for scripts and agents.
 // Human-readable by default; `--json` for structured output (mirrors `loft api`).
 
+/// This command again as a whole build (`LOFT_PER_FILE=0`), for a per-file build the C
+/// backend refused: its exit code.
+fn run_whole() -> i32 {
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
+    let mut cmd = Spawn::new(Program::os(&exe))
+        .tree(Tree::Foreground)
+        .env("LOFT_PER_FILE", "0")
+        .args(std::env::args_os().skip(1));
+    match cmd.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("loft: cannot run {} again as a whole build: {e}", exe.display());
+            1
+        }
+    }
+}
+
 /// Return the stdlib `default/` directory using [`project_dir`], matching the runtime
 /// loader's resolution across a dev tree (`target/<profile>` stripped), an installed
 /// prefix (`<prefix>/share/loft/default` preferred over `<prefix>/default`), and an
@@ -11797,15 +11814,24 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers
                 // another command (NATIVE.md § Native→interpreter fallback).
-                // A program placed from headers (`LOFT_HEADERS`, @PLN249) has no bodies for
-                // its placed files: there is nothing to interpret.
-                if native_requested || native_required || ship_build || p.headers_dir.is_some() {
+                // A program placed from headers for `--check` (`LOFT_HEADERS`, @PLN249) has no
+                // bodies for its placed files: there is nothing to interpret.
+                if native_requested
+                    || native_required
+                    || ship_build
+                    || (p.headers_dir.is_some() && per_file.is_none())
+                {
                     eprintln!("loft: {reason}");
                     std::process::exit(2);
                 }
                 // Any other run interprets, saying why in a source checkout — whoever runs
                 // there can act on the reason — and silently from a release, as the
                 // no-compiler fallback below does (NATIVE.md § Native→interpreter fallback).
+                // A per-file build placed its library files without their bodies: the same
+                // command runs again as a whole build, which falls back as this one would.
+                if per_file.is_some() && !p.data.placed_sources.is_empty() {
+                    std::process::exit(run_whole());
+                }
                 if native_utils::loft_source_tree().is_some() {
                     eprintln!("loft: {reason}; running interpreted instead.");
                 }

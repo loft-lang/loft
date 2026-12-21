@@ -373,6 +373,16 @@ pub fn disambiguated_fn_ident(
     data: &crate::data::Data,
     def: &crate::data::Definition,
 ) -> String {
+    fn_ident(dups, data, def, data.per_file)
+}
+
+/// [`disambiguated_fn_ident`], with the per-file build's file suffix only where `per_file`.
+fn fn_ident(
+    dups: &HashSet<String>,
+    data: &crate::data::Data,
+    def: &crate::data::Definition,
+    per_file: bool,
+) -> String {
     let name = def.name();
     // A body-less standard-library definition is never emitted: its calls link to the function
     // the runtime provides for that bare name (`c::native_c`).  A library may define a free
@@ -384,7 +394,7 @@ pub fn disambiguated_fn_ident(
     // @PLN249 B10b — a per-file build compiles a file apart from the program's others, so a
     // function's name may not depend on which other files define the same name: every one
     // outside the standard library carries its file, which every program loads whole.
-    let by_file = data.per_file && !def.is_stdlib();
+    let by_file = per_file && !def.is_stdlib();
     let base = if (dups.contains(name) || by_file) && !runtime_provided {
         // FNV-1a over the defining file's NAME (`source_name::name`, REPRODUCIBLE_OUTPUT.md):
         // the same in every checkout and run, and the same in a placed worker, which is handed
@@ -448,6 +458,7 @@ pub fn library_bridge_ident(data: &Data, exports: &HashSet<u32>, d_nr: u32) -> S
     } else {
         HashSet::new()
     };
+    // A per-file build's file suffix is no part of it: the artifact is built whole.
     // The library's own name leads (@C97: a library's public symbols live under its module):
     // the host looks a bridge up by name across every library it loaded, so two libraries that
     // each export `open` must not answer to one symbol (loft#2507).  `source_label` is the
@@ -456,7 +467,7 @@ pub fn library_bridge_ident(data: &Data, exports: &HashSet<u32>, d_nr: u32) -> S
     format!(
         "{}__{}",
         rust_fn_ident(&data.source_label(data.def(d_nr).source)),
-        disambiguated_fn_ident(&dups, data, data.def(d_nr))
+        fn_ident(&dups, data, data.def(d_nr), false)
     )
 }
 
