@@ -6506,6 +6506,11 @@ pub struct Data {
     /// @PLN249 B6 — the generic templates placed from a header with their body: final from
     /// the start, so an instance made from one is never rebuilt from a later pass's body.
     pub final_templates: HashSet<u32>,
+    /// `@FR-R-TailSelf` — the functions (and generic instances) whose source shape the parser
+    /// found calling itself in tail position and admitted as a jump, so it warned nothing.
+    /// The pass asserts it finds a tail call in each of their lowered bodies: one it cannot
+    /// find would stay a call that nothing warned about (`opt::tail_self::rewrite_program`).
+    pub tail_self_admitted: HashSet<u32>,
     /// @PLN249 B10 — the `Parse` facts (`scopes::placed_facts::Phase`) of this program's own
     /// functions, taken before the scope pass, and whether they were.
     pub parse_facts: HashMap<(u32, &'static str), String>,
@@ -7668,6 +7673,7 @@ impl Data {
             scoped: false,
             compound_place_params: HashMap::new(),
             final_templates: HashSet::new(),
+            tail_self_admitted: HashSet::new(),
             parse_facts: HashMap::new(),
             parse_facts_taken: false,
             walk_effects: HashMap::new(),

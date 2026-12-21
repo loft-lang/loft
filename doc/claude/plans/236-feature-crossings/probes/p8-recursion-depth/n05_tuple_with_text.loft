@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P8 — recursion depth (p8-recursion-depth.md).
-// A tuple result that holds a text is a result of another kind: the call stays a call and is warned.
+// A tuple result that holds a text is delivered by the jump, 100 000 deep.
 fn tt(n: integer, s: text) -> (integer, text) { if n == 0 { (n, s) } else { tt(n - 1, s) } }
-fn main() { r = tt(5000, "ab"); println("{r.0} {r.1}"); }
-// EXPECT: warning[tail-call-not-jumped]
+fn main() { r = tt(100000, "ab"); println("{r.0} {r.1}"); }
+// EXPECT: 0 ab

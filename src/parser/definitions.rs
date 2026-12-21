@@ -4335,11 +4335,12 @@ impl Parser {
                 let def = &self.data.definitions[ctx];
                 // At the call the refusal names, or — for a reason the whole frame carries —
                 // the first tail call.
-                let refused =
+                let first =
                     crate::tail_frame::tail_calls(&def.code, self.context, &self.vars, &self.data)
                         .into_iter()
-                        .next()
-                        .and_then(|call| {
+                        .next();
+                let seen = first.is_some();
+                let refused = first.and_then(|call| {
                             crate::tail_frame::admit_frame_at(
                                 &self.vars,
                                 def.returned(),
@@ -4351,6 +4352,12 @@ impl Parser {
                             .err()
                             .map(|(at, _, why)| (at.or(call.at), why))
                         });
+                // What the parser admits here the pass must find again in the lowered body.
+                if seen && refused.is_none() {
+                    self.data.tail_self_admitted.insert(self.context);
+                } else {
+                    self.data.tail_self_admitted.remove(&self.context);
+                }
                 if let Some((at, why)) = refused {
                     let fn_name = def.name().trim_start_matches("n_").to_string();
                     let msg = format!(
