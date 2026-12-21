@@ -1910,7 +1910,7 @@ pub fn unknown_function(e: el::El, at: integer, name: text, is_var: boolean) {
   }
   other = false;
   for d in e.b.data.definitions {
-    if d.name == "n_{name}" && d.source != e.source && d.source != el::STD_SOURCE {
+    if d.name == "n_{name}" && d.source != e.source && d.source != el::STD_SOURCE && d.pub_visible {
       other = true;
     }
     if d.name == "#{name}" || d.name.ends_with("_#{name}") {
@@ -2148,7 +2148,7 @@ fn last_segment(q: text) -> text {
 pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) {
   other = name == "_";
   for d in e.b.data.definitions {
-    if (d.name == name || d.name == "n_{name}") && d.source != e.source && d.source != el::STD_SOURCE {
+    if d.def_type != el::DT_UNKNOWN && (d.name == name || d.name == "n_{name}") && d.source != e.source && d.source != el::STD_SOURCE && d.pub_visible {
       other = true;
     }
     if d.name == "n_{name}" && d.def_type == el::DT_GENERIC {

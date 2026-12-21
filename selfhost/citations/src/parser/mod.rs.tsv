@@ -71,7 +71,6 @@ registered	loft#918	The text-return promotion runs once both passes are done in 
 registered	@PLN233	Cited on the snapshot only the `LOFT_RETURN_DRIFT` switch reads, which the port does not have.
 registered	loft#1883	The port reads a tuple field's place under a link in `stored_tuple_dest_node` (`tuple_field_place`).	selfhost/src/el_ex_link.loft
 registered	@FR-B-Ref-Alias	The port refuses a link through a local first bound as a copy in its syntax diagnostics walk.	selfhost/src/el_diag.loft
-registered	@FR-I-Comp	A build that reads the vector it fills is staged by the port's `literal_reads_dest`.	selfhost/src/el_ex_literal.loft
 registered	loft#1923	A vector literal that receives a chain or a subscript is never built into the bound local in the port's assignment, beside the issue.	selfhost/src/el_ex_assign.loft
 registered	@FR-G-Companion	An associated type's bound names resolve in the port's type resolution.	selfhost/src/el_types.loft
 registered	@FR-E-Record	An anonymous record's fields are read by the port's syntax parser (`anon_struct`), which admits no shorthand.	lib/loft_syntax/src/syntax.loft
@@ -100,7 +99,6 @@ registered	loft#1816	The target of the `=` being lowered is taken back from its 
 registered	loft#931	The implicit-narrowing warning stands down for an explicit cast in the port's conversion, beside the issue.	selfhost/src/el_convert.loft
 registered	@PLN116	The postfix `x?` default is the port's null module, which cites the plan.	selfhost/src/el_ex_null.loft
 registered	@C118	A null collection local handed by `&` is given its slot in the port's `link_argument`.	selfhost/src/el_ex_link.loft
-registered	@FR-O-Detach	A tuple rebound from its own members reads them from a snapshot in the port's `snapshot_tuple_self_read`.	selfhost/src/el_ex_tuple.loft
 registered	loft#2261	A tuple rebound from its own members reads them from a snapshot in the port's `snapshot_tuple_self_read`, beside the issue.	selfhost/src/el_ex_tuple.loft
 registered	loft#1003	The port's diagnostics carry no fix edits: the deletion span of a redundant coalesce is host tooling it does not replace.
 registered	@FR-E-Asgn-Discharge	The assignment dispatcher peels a postfix `x?` place and refuses `a ?? d` in the port's assignment.	selfhost/src/el_ex_assign.loft

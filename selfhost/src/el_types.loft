@@ -669,6 +669,7 @@ pub fn deps(t: ir::TypeT) -> vector<integer> {
 pub fn is_pointer(t: ir::TypeT) -> boolean {
   match base(t) {
     TyReference { n: _, dep } => dep.contains(MARKER),
+    TyEnum { n: _, is_ref, dep } => is_ref && dep.contains(MARKER),
     _ => false
   }
 }

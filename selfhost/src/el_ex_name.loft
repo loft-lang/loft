@@ -1101,7 +1101,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
       }
     }
   }
-  if d < 0 {
+  if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
     el_diag::unknown_variable(e, vars, name, kind);
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   } else {

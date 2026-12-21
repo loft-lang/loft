@@ -1269,7 +1269,7 @@ fn patch_short_tret_calls(e: el::El, vars: el_vars::Vars, n: ir::Node, promoted:
 
 fn derive_monomorph_deps(e: el::El, d: integer, g: integer) {
   rt = el::def(e, d).returned[0] ?? ir::TyVoid;
-  rb = el_types::base(rt);
+  rb = el_types::base(el_types::peel_link(rt));
   if len(el_types::deps(rt)) != 0 || !(rb is TyText || el_ex_assign::dbref_type(rb)) {
     return;
   }
@@ -2012,7 +2012,7 @@ pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector
 pub fn answer_borrows(e: el::El, f: ir::Function, code: ir::Node, selfs: vector<integer>, whole: boolean) -> vector<integer> {
   params: vector<integer> = [];
   for v in f.variables {
-    t = el_types::base(v.type_def[0] ?? ir::TyVoid);
+    t = el_types::base(el_types::peel_link(v.type_def[0] ?? ir::TyVoid));
     if v.argument && !own::label_of(v).starts_with("__") && (t is TyText || el_ex_assign::dbref_type(t)) {
       params += [v#index];
     }
