@@ -45,12 +45,15 @@ def fields(src):
 
 
 def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return
     structs = with_read = own = required = 0
     for root in sys.argv[1:]:
         for path in sorted(pathlib.Path(root).rglob("*.loft")):
             if not path.is_file():
                 continue
-            text = re.sub(r"//[^\n]*", "", path.read_text(errors="replace"))
+            text = re.sub(r"//[^\n]*", "", path.read_text(encoding="utf-8", errors="replace"))
             for m in STRUCT.finditer(text):
                 structs += 1
                 decl = []
