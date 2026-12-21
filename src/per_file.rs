@@ -57,10 +57,28 @@ pub fn seed() -> Option<String> {
         .map(|c| c.seed.clone())
 }
 
-/// `LOFT_PER_FILE`: build a native program file by file (set and not `0`).
+/// `LOFT_PER_FILE`: build a native program file by file (set and not `0`).  A shipped build,
+/// a performance lane and every emit-only mode stay whole whatever this says: the caller
+/// decides which runs it applies to.
 #[must_use]
 pub fn asked() -> bool {
     crate::env_once!(std::env::var("LOFT_PER_FILE").is_ok_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// Set once this process knows the program it builds is built per file, before any cache is
+/// asked: the stdlib and program bundles are keyed without the headers a per-file parse reads,
+/// so such a run loads neither ([`planned`]).
+static PLANNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This process builds its program per file: [`planned`] answers `true` from now on.
+pub fn plan() {
+    PLANNED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Was [`plan`] called: is the program this process builds built per file?
+#[must_use]
+pub fn planned() -> bool {
+    PLANNED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The directory this build writes the headers of the files it parsed into: the per-file

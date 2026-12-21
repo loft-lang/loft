@@ -7121,7 +7121,10 @@ fn run_whole() -> i32 {
     match cmd.status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(e) => {
-            eprintln!("loft: cannot run {} again as a whole build: {e}", exe.display());
+            eprintln!(
+                "loft: cannot run {} again as a whole build: {e}",
+                exe.display()
+            );
             1
         }
     }
@@ -9647,6 +9650,28 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
+    // @PLN249 — a native program built file by file (`LOFT_PER_FILE`).  A shipped or debug
+    // build, a check and every emit-only or foreign target stay whole.  Decided here, before any
+    // cache is asked: a per-file parse reads headers the bundles' keys do not hold
+    // (`per_file::plan`).
+    let per_file_wanted = loft::per_file::asked()
+        && native_mode
+        && !ship_build
+        && !native_debug
+        && !check_only
+        && native_emit.is_none()
+        && emit_c.is_none()
+        && emit_c_bodies.is_none()
+        && html_out.is_none()
+        && native_wasm.is_none()
+        && native_esp.is_none()
+        && native_android.is_none()
+        && tests_dir.is_none()
+        && script_desugared.is_none()
+        && c_driver::c_backend_selected();
+    if per_file_wanted {
+        loft::per_file::plan();
+    }
     let program_cache_on = loft::cache::program_cache_enabled()
         && script_desugared.is_none()
         && !script_mode
@@ -9812,30 +9837,15 @@ fn main() {
     if native_mode {
         build_times::start();
     }
-    let per_file = (loft::per_file::asked()
-        && native_mode
-        && !ship_build
-        && !native_debug
-        && !check_only
-        && native_emit.is_none()
-        && emit_c.is_none()
-        && emit_c_bodies.is_none()
-        && html_out.is_none()
-        && native_wasm.is_none()
-        && native_esp.is_none()
-        && native_android.is_none()
-        && tests_dir.is_none()
-        && script_desugared.is_none()
-        && c_driver::c_backend_selected())
-    .then(
-        || match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
+    let per_file = per_file_wanted.then(|| {
+        match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
             Ok(prepared) => prepared,
             Err(why) => {
                 eprintln!("{why}");
                 std::process::exit(1);
             }
-        },
-    );
+        }
+    });
     if let Some(prepared) = &per_file {
         let hdr = prepared.hdr.to_string_lossy().to_string();
         loft::per_file::set(hdr.clone(), per_file_build::link_seed(prepared));
