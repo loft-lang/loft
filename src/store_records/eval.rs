@@ -175,11 +175,11 @@ impl Run<'_> {
                 continue;
             };
             let name = function.name(*x).to_string();
-            let a = crate::scopes::capture_slot(self.data, function, *rec, &name);
-            if a == usize::MAX {
+            let attr = crate::scopes::capture_slot(self.data, function, *rec, &name);
+            if attr == usize::MAX {
                 continue;
             }
-            let held_as_pointer = matches!(self.data.attr_type(*rec, a).base(), crate::data::Type::Reference(_, deps) if !deps.is_empty());
+            let held_as_pointer = matches!(self.data.attr_type(*rec, attr).base(), crate::data::Type::Reference(_, deps) if !deps.is_empty());
             if !held_as_pointer {
                 found.push(name);
             }

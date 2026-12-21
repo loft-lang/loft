@@ -11452,8 +11452,8 @@ fn mark_ref_arguments(
                 .map(|v| variables.name(v).to_string())
         };
         if let Some(name) = name
-            && captured_names.iter().any(|c| *c == name)
-            && !out.iter().any(|s| *s == name)
+            && captured_names.contains(&name)
+            && !out.contains(&name)
         {
             out.push(name);
         }
@@ -11513,6 +11513,10 @@ fn capture_field_of(
     capture_field_of(first, closure_param, data)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match over the IR nodes a closure body can write a capture through"
+)]
 fn walk_for_mutations(
     code: &Value,
     captured_names: &[String],
