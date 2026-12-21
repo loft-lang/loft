@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q28 — the parameter's twin of d01 is refused (quiet-answers.md).
+// `@FR-F-Default` binds a default to the EARLIER parameters only, so a default that reads a
+// parameter below it does not compile.  The field form of the same sentence answers 0.
+fn two(n: integer = m, m: integer = 2) -> integer { n + m }
+fn main() { println("{two()}"); }
+// REFUSED: Unknown variable 'm'

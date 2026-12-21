@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q29 — the annotation decides (quiet-answers.md).
+// `n: integer = k` stores 2 (e01).  A local that is an integer by its first value refuses the
+// same enum, naming the `as`.  One pair of types, two answers by how the local was declared.
+enum Kind { Hot, Cold, Mild }
+fn main() {
+  k = Cold;
+  n = 0;
+  n = k;
+  println("{n}");
+}
+// REFUSED: Variable 'n' cannot change type from integer to Kind
