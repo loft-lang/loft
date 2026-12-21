@@ -616,12 +616,19 @@ fn run_job(
     }
     let c = fa::read_to_string(&out).map_err(|e| e.to_string())?;
     let mut stored: HashSet<String> = HashSet::new();
+    let own: HashSet<String> = members
+        .iter()
+        .map(|m| fa::plain_canonical_str(&m.path))
+        .collect();
     for (name, body) in units_of(&c) {
         let Some(path) = name.strip_prefix("file ") else {
             continue;
         };
         let path = fa::plain_canonical_str(path);
-        if Path::new(&path) == root || body.contains(loft::c::SPLIT_PLACED) {
+        // Only a member's unit is this job's to store.  A placed file's unit here holds only
+        // what its header carries a body for (a default's function, a field's fill), and its
+        // own build's unit holds that and the rest.
+        if !own.contains(&path) || body.contains(loft::c::SPLIT_PLACED) {
             continue;
         }
         store_unit(

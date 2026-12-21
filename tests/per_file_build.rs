@@ -2627,6 +2627,55 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A job stores only its own members' units.  The job of `c` places `a`, whose header carries
+/// the body of `index`'s default (`tp: Ty = Void`, a function of its own): the job writes a unit
+/// for `a` holding that function alone, and storing it replaced `a`'s own unit, so a later
+/// link missed `a`'s functions.  Answers by hand: `index(5)` is 5, `index(5, true, Int {7})`
+/// is 1012: 1017; with the first doubled, 1022.  `a`'s stored unit is the same text after the
+/// edit of `c`.
+#[test]
+fn a_job_leaves_a_placed_files_unit_alone() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("job_own_units");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "pub enum Ty { Void, Int { pub bits: integer }, Txt { pub width: integer } }\n\
+             pub fn size(t: Ty) -> integer {\n  \
+             match t { Void => 0, Int { bits } => bits, Txt { width } => width * 10 }\n}\n\
+             pub fn index(n: integer, named: boolean = false, tp: Ty = Void) -> integer {\n  \
+             n + size(tp) + if named { 1000 } else { 0 }\n}\n",
+        ),
+        (
+            "lib/c.loft",
+            "use a;\npub fn plain(n: integer) -> integer { a::index(n) + a::index(n, true, a::Ty::Int { bits: 7 }) }\n",
+        ),
+        ("main.loft", "use c;\nfn main() {\n  println(\"{c::plain(5)}\");\n}\n"),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "1017");
+    let a_unit = || -> String {
+        let units = dir.join(".loft/per-file/main/units");
+        let entry = fa::read_dir(&units)
+            .expect("units")
+            .into_iter()
+            .find(|e| fa::file_name(e).is_some_and(|n| n.starts_with("a-")))
+            .expect("a's unit");
+        fa::read_to_string(units.join(fa::file_name(&entry).unwrap_or_default())).expect("read")
+    };
+    let before = a_unit();
+    edit(&dir, "lib/c.loft", "a::index(n) +", "a::index(n) * 2 +");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "1022");
+    assert!(a_unit() == before, "the job of `c` rewrote `a`'s unit");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// A placed file's unit that releases a function value's closure record calls
 /// `loft_drop_closure`, which the link unit defines: the seed names it, and the link program
 /// keeps it with external linkage though nothing it writes calls it.  The release is written
