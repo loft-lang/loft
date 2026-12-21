@@ -2099,9 +2099,9 @@ pub fn place_group(
     data.rebuild_indices();
     let mut pending = Vec::new();
     for (member, (((header, _, _), placed), vectors)) in
-        group.iter().zip(&placed_of).zip(&vectors_of).enumerate()
+        group.iter().zip(&placed_of).zip(&mut vectors_of).enumerate()
     {
-        for (mark, template, types) in make_tuples(data, stores, lexer, header, placed)? {
+        for (mark, template, types) in make_tuples(data, stores, lexer, header, placed, vectors)? {
             pending.push(PendingInstance {
                 member,
                 mark,
@@ -2213,6 +2213,7 @@ fn make_tuples(
     lexer: &mut crate::lexer::Lexer,
     header: &Header,
     placed: &[u32],
+    vectors: &mut [Type],
 ) -> Result<Vec<(u32, u32, Vec<Type>)>, String> {
     let keys = Keys::new(data, stores);
     let (by_key, _) = definitions_by_key(data, &keys);
@@ -2289,6 +2290,22 @@ fn make_tuples(
             ),
         );
         data.definitions[d as usize] = decl;
+    }
+    // A vector a body holds may be of a tuple or a `__nullable<S>` the header made.
+    for tp in vectors {
+        map_type(
+            tp,
+            &mut Numbers::plain(
+                &mut |m: u32| {
+                    if m != u32::MAX && m & TUPLE_MARK == TUPLE_MARK {
+                        minted.get(&(m & !TUPLE_MARK)).copied().unwrap_or(m)
+                    } else {
+                        m
+                    }
+                },
+                &mut |t| t,
+            ),
+        );
     }
     Ok(pending)
 }

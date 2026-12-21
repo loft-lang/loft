@@ -2627,6 +2627,45 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A vector a body holds may be of a type the header itself makes, here `Shape?`
+/// (`__nullable<Shape>`): its `@vector` line names that type by a mark, and the placing
+/// program patches it to the made type before it makes the vector's wrapper.  An unpatched
+/// mark panicked in the job that placed the file.  Answers by hand: `total(5)` sums `3 i` for
+/// the even `i` below 5 (18), doubled 36, tripled 54.
+#[test]
+fn a_vector_of_a_made_type_keeps_its_wrapper_when_another_file_is_edited() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("made_type_vectors");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "struct Shape { v: integer, key: text }\n\
+             fn shape(i: integer) -> Shape? {\n  \
+             if i % 2 == 0 { Shape { v: i * 3, key: \"k{i}\" } } else { null }\n}\n\
+             pub fn total(n: integer) -> integer {\n  shapes: vector<Shape?> = [];\n  \
+             for i in 0..n { shapes += [shape(i)]; }\n  t = 0;\n  \
+             for s in shapes { if s { t += s.v; } }\n  t\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\npub fn twice(n: integer) -> integer { a::total(n) * 2 }\n",
+        ),
+        ("main.loft", "use b;\nfn main() {\n  println(\"{b::twice(5)}\");\n}\n"),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "36");
+    edit(&dir, "lib/b.loft", "* 2", "* 3");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "54");
+    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// A body that travels in its header names the generic instances its parse made: the
 /// program that places the file makes each one it lacks from the stub's template and
 /// parameter types (`headers::PendingInstance`), as a call would.  An instance's key is its
