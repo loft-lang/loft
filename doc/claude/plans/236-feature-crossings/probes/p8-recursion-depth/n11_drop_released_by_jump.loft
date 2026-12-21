@@ -1,0 +1,22 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A local whose type has `operator drop` is released before each jump, after the arguments read it,
+// and the last round's at the return: the hook runs once a round, in round order.
+fn trace_path() -> text { "p8_drop_trace.tmp" }
+fn note(s: text) {
+  f = file(trace_path());
+  cur = f.content() ?? "";
+  if cur != "" { cur += ","; }
+  cur += s;
+  bytes: vector<u8> = [];
+  for c in cur { bytes += [c as u8 ?? 0]; }
+  if !write_bytes(trace_path(), bytes) { println("trace write failed"); }
+}
+fn reset() { empty: vector<u8> = []; if !write_bytes(trace_path(), empty) { println("trace init failed"); } }
+fn drain() -> text { f = file(trace_path()); cur = f.content() ?? ""; reset(); cur }
+struct DH { id: integer }
+operator drop(self: DH) { note("{self.id}"); }
+fn r(n: integer, acc: integer) -> integer { d = DH { id: n }; if n == 0 { acc + d.id } else { r(n - 1, acc + d.id) } }
+fn main() { reset(); t = r(3, 0); println("{t} {drain()}"); }
+// EXPECT: 6 3,2,1,0

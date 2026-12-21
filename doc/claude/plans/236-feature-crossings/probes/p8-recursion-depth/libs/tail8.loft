@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+pub fn count8(n: integer, acc: integer) -> integer { if n == 0 { acc } else { count8(n - 1, acc + 1) } }
+pub fn cnt8<T>(v: vector<T>, i: integer, acc: integer) -> integer { if i >= len(v) { acc } else { cnt8(v, i + 1, acc + 1) } }
+pub fn pick8<S>(n: integer, a: S, b: S) -> S { if n == 0 { a } else { pick8(n - 1, b, a) } }

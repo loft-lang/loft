@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A `par` worker whose recursion keeps its frames, up to 8 000 deep on a worker thread: inside the limit.
+fn up(n: integer) -> integer { if n == 0 { 0 } else { 1 + up(n - 1) } }
+fn work(x: integer) -> integer { up(x * 2000) }
+fn main() { s = 0; for x in [1, 2, 3, 4] par(r = work(x), 2) { s += r; } println("{s}"); }
+// EXPECT: 20000

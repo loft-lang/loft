@@ -1,0 +1,9 @@
+#width 32
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// At `#width 32`: a jump 100 000 deep, and fib(40) carried by a jump.
+fn count(n: integer, acc: integer) -> integer { if n == 0 { acc } else { count(n - 1, acc + 1) } }
+fn fib(n: integer, a: integer, b: integer) -> integer { if n == 0 { a } else { fib(n - 1, b, a + b) } }
+fn main() { println("{count(100000, 0)} {fib(40, 0, 1)}"); }
+// EXPECT: 100000 102334155

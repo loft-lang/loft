@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A jump in a function whose result is a record: the last round builds it, 100 000 deep.
+struct Pt { x: integer, y: integer }
+fn walk(n: integer, acc: integer) -> Pt { if n == 0 { Pt { x: acc, y: 7 } } else { walk(n - 1, acc + 2) } }
+fn main() { r = walk(100000, 0); println("{r.x} {r.y}"); }
+// EXPECT: 200000 7
