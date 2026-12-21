@@ -2124,6 +2124,9 @@ fn no_field_of_the_context_hangs_on_a_switch_a_unit_sets_in_its_text() {
 /// @falsified-at 94c61f775e two ways: a check kept whole (`!check_only` back in the per-file
 /// decision) leaves no per-file state; a library job handed `LOFT_CHECK_WORLD` refuses the world,
 /// and the first incarnation runs out its 400 ticks unswapped.
+/// Unix only, as engine_host_kernel's swap cells: the build swap is a POSIX host's
+/// (`LOFT_SW_CAN` in loft_engine.h).
+#[cfg(unix)]
 #[test]
 fn a_live_rebuild_builds_per_file_and_checks_the_world_in_the_program() {
     let loft = env!("CARGO_BIN_EXE_loft");
