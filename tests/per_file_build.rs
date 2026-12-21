@@ -1884,3 +1884,143 @@ fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
     assert_eq!(err.trim(), "", "nothing is said");
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN249 — a library file built apart and placed links everything its unit needs from the
+/// program's link unit, as the whole build does: a type only its bodies make (a `hash<S[k]>`
+/// local) is made by the link build from the recipe the unit carries; a type's `operator drop`,
+/// never `pub`, is the file's to define, since every file holding the type ends it (`@FR-Op-Hook`,
+/// `@FR-Op-Name`); and a
+/// declared binding to a native the binary carries is wrapped in the file's unit.  The first
+/// build stores the library's unit; the second places the file.
+/// Answers by hand: with no peer `send` reports false; `[3, 1, 3, 2, 1]` holds 3 distinct
+/// values; `r` holds 7 and is dropped when `main` ends.
+/// @falsified-at FALSIFY_SHA_LINK
+#[test]
+fn a_placed_library_links_its_body_types_operators_and_native_bindings() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("links");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/nb/src")).expect("lib dir");
+    fa::write(
+        dir.join("lib/nb/loft.toml"),
+        "[library]\nname = \"nb\"\nversion = \"0.0.1\"\nentry = \"src/nb.loft\"\n\n\
+         [native]\nin_binary = true\n",
+    )
+    .expect("write a manifest");
+    fa::write(
+        dir.join("lib/nb/src/nb.loft"),
+        "pub fn send(msg: text) -> boolean;\n#native \"n_kernel_client_send\"\n\n\
+         struct Seen { ix: integer }\n\n\
+         pub fn distinct(v: vector<integer>) -> integer {\n  seen: hash<Seen[ix]> = [];\n  \
+         n = 0;\n  for x in v {\n    if !seen[x] {\n      seen += [Seen{ix: x}];\n      \
+         n += 1;\n    }\n  }\n  n\n}\n\n\
+         pub struct Res { pub n: integer }\n\n\
+         operator drop(self: Res) { println(\"drop {self.n}\"); }\n\n\
+         pub fn res(n: integer) -> Res { Res{n: n} }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use nb;\n\nfn main() {\n  println(\"sent {nb::send(\"1:x\")}\");\n  \
+         println(\"distinct {nb::distinct([3, 1, 3, 2, 1])}\");\n  r = nb::res(7);\n  \
+         println(\"res {r.n}\");\n}\n",
+    )
+    .expect("write a source");
+    let want = "sent false\ndistinct 3\nres 7\ndrop 7";
+    assert_eq!(build(loft, &dir).answer, want, "the first build");
+    let placed = build(loft, &dir);
+    assert!(
+        placed.fronts.is_empty(),
+        "the second places the library: {:?}",
+        placed.fronts
+    );
+    assert_eq!(placed.answer, want, "the placed build");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 — a library file's own build reads its package's manifest, as any lookup of the file
+/// does: a `#c` binding of a package with `[c] optional-libs` is resolved when first called,
+/// so a symbol of an optional library this host lacks, in a function the program never calls,
+/// leaves the program to link and run.  The first build stores the library's unit; the second
+/// places the file.
+/// Answers by hand: `ob::twice(21)` is 42.
+/// @falsified-at FALSIFY_SHA_OPT
+#[test]
+fn a_library_built_apart_binds_its_optional_c_library_lazily() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("optional");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/ob/src")).expect("lib dir");
+    fa::write(
+        dir.join("lib/ob/loft.toml"),
+        "[library]\nname = \"ob\"\nversion = \"0.0.1\"\nentry = \"src/ob.loft\"\n\n\
+         [c]\noptional-libs = \"libloft_absent_guard.so.1\"\n",
+    )
+    .expect("write a manifest");
+    fa::write(
+        dir.join("lib/ob/src/ob.loft"),
+        "fn absent(n: integer) -> integer;  #c \"loft_absent_guard_sym\" \"int(int)\"\n\n\
+         pub fn probe(n: integer) -> integer { absent(n) }\n\n\
+         pub fn twice(n: integer) -> integer { n * 2 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use ob;\n\nfn main() {\n  println(\"answer {ob::twice(21)}\");\n}\n",
+    )
+    .expect("write a source");
+    assert_eq!(build(loft, &dir).answer, "answer 42", "the first build");
+    assert_eq!(build(loft, &dir).answer, "answer 42", "the placed build");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 — `loft test` of a file whose library is placed runs the library's stored unit beside
+/// the test program's own, and the two agree on the context's layout: the test program's text
+/// defines a switch (`LOFT_HALT_RELEASE`) the library's unit, written by a program build, does
+/// not, and no field of `loft_cx` may hang on it.  `kb::count_keys` builds a key it only reads,
+/// in the transient arena, whose fields lie past the switch's.  The first run stores the unit;
+/// the second places the file.
+/// Answers by hand: keys of `[1, 2, 1, 3]` are 10, 20, 10, 30: two are 10.
+/// @falsified-at FALSIFY_SHA_CX
+#[test]
+fn a_test_file_and_its_placed_library_agree_on_the_context_layout() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("cx-layout");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::create_dir_all(dir.join("tests")).expect("tests dir");
+    fa::write(
+        dir.join("lib/kb.loft"),
+        "pub struct Key { pub k: integer, pub x: integer }\n\n\
+         pub fn key_of(x: integer) -> Key { Key{k: x * 10, x: x} }\n\n\
+         pub fn count_keys(v: vector<integer>, k: integer) -> integer {\n  n = 0;\n  \
+         for x in v {\n    if key_of(x).k == k {\n      n += 1;\n    }\n  }\n  n\n}\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("tests/t.loft"),
+        "use kb;\n\n#test\nfn test_counts() {\n  \
+         assert(kb::count_keys([1, 2, 1, 3], 10) == 2, \"two keys of 10\");\n}\n",
+    )
+    .expect("write a source");
+    for run in ["first", "placed"] {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["test", "--native", "--lib", "lib", "tests/t.loft"])
+            .output()
+            .expect("run loft test");
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success() && text.contains("test result: ok. 1 passed"),
+            "the {run} run passes: {text}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
