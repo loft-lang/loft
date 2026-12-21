@@ -428,25 +428,15 @@ fn make_type(
                 stores.index(c, &key)
             }
         }
-        "byte" => {
+        "byte" | "short" | "int" | "shortraw" | "intraw" => {
             let (m, n) = narrow(&mut words)?;
-            stores.byte(m, n)
-        }
-        "short" => {
-            let (m, n) = narrow(&mut words)?;
-            stores.short(m, n)
-        }
-        "int" => {
-            let (m, n) = narrow(&mut words)?;
-            stores.int(m, n)
-        }
-        "shortraw" => {
-            let (m, n) = narrow(&mut words)?;
-            stores.short_raw(m, n)
-        }
-        "intraw" => {
-            let (m, n) = narrow(&mut words)?;
-            stores.int_raw(m, n)
+            match kind {
+                "byte" => stores.byte(m, n),
+                "short" => stores.short(m, n),
+                "int" => stores.int(m, n),
+                "shortraw" => stores.short_raw(m, n),
+                _ => stores.int_raw(m, n),
+            }
         }
         "struct" | "tuple" => {
             let name = from_c_ident(words.next()?)?;
