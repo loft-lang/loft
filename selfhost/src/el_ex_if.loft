@@ -109,21 +109,25 @@ pub fn arm_expect(e: el::El, vars: el_vars::Vars, arm: integer, expected: ir::Ty
     }
     return;
   }
-  if !rec && !keyed_kind(el_types::base(expected)) {
+  vec_exp = !(expected is TyOptional) && match el_types::base(expected) { TyVector { inner: vei } => el_types::type_var(e, el_types::base(vei)) < 0, _ => false };
+  if !rec && !vec_exp && !keyed_kind(el_types::base(expected)) {
     return;
   }
   // (A bare arm — a `match` arm's `[…]` — is the literal itself.)
-  at = if (e.p.nodes[arm] is SVecLit || e.p.nodes[arm] is SIf) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
-  // (A NESTED `if` arm under a keyed expectation takes it too — an `else if` is one — its own
-  // arms read against it.)
-  if at >= 0 && e.p.nodes[at] is SIf && keyed_kind(el_types::base(expected)) {
+  at = if (e.p.nodes[arm] is SVecLit || e.p.nodes[arm] is SComprehension || e.p.nodes[arm] is SIf) { arm } else { el_ex_deliver::tail_syntax(e, arm) };
+  // (A NESTED `if` arm under a keyed or vector expectation takes it too — an `else if` is one —
+  // its own arms read against it.)
+  if at >= 0 && e.p.nodes[at] is SIf && (keyed_kind(el_types::base(expected)) || vec_exp) {
     vars.expect_node = at;
     vars.expect = expected;
     return;
   }
-  if at >= 0 && match e.p.nodes[at] { SVecLit { items } => len(items) > 0 || keyed_kind(el_types::base(expected)), _ => false } {
+  if at >= 0 && match e.p.nodes[at] { SVecLit { items } => len(items) > 0 || keyed_kind(el_types::base(expected)) || vec_exp, SComprehension { at: _ } => vec_exp, _ => false } {
     vars.expect_node = at;
     vars.expect = expected;
+    if vec_exp && match e.p.nodes[at] { SVecLit { items } => len(items) == 0, _ => false } {
+      vars.empty_tail = at;
+    }
   }
 }
 

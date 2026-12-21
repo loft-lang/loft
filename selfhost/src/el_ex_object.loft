@@ -1650,7 +1650,7 @@ pub fn write_at(e: el::El, at: ir::Attribute, r: ir::Node, pos: ir::Node, val: i
     el::refuse(e, "a field write of this type: {type_kind(at.typedef[0] ?? ir::TyVoid)}");
     return ir::NdNull;
   }
-  el::cl(e, op, [r, pos, val])
+  el::cl(e, op, [r, pos, if op == "OpSetDbRef" && (el_ir::unspan(val) is NdNull) { el::cl(e, "OpNullRefSentinel", []) } else { val }])
 }
 
 // `NarrowIntKind::set_op`.
@@ -1680,7 +1680,8 @@ pub fn write_op(at: ir::Attribute) -> text {
     TySingle => "OpSetSingle",
     TyCharacter => "OpSetCharacter",
     TyIterator { step: _ } => "OpSetDbRef",
-    TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpSetEnum" },
+    TyReference { n: _, dep } => if dep.contains(el_types::MARKER) { "OpSetDbRef" } else { "" },
+    TyEnum { n: _, is_ref, dep } => if is_ref { if dep.contains(el_types::MARKER) { "OpSetDbRef" } else { "" } } else { "OpSetEnum" },
     _ => ""
   }
 }

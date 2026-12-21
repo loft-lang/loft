@@ -660,6 +660,13 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         head_conds += [va!.fcond!];
       }
       binds += va!.binds;
+    } else if match e.p.nodes[h] { PLit { e: hle } => hle != null, _ => false } {
+      hle = match e.p.nodes[h] { PLit { e: hl0 } => hl0!, _ => -1 };
+      if !e.first_pass {
+        hlit = pattern_literal(e, vars, hle);
+        heq = el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), hlit);
+        head_conds += [heq.code];
+      }
     } else {
       el::refuse(e, "a slice element before a repetition of this form: {syn_kind(e, h)}");
       return null;
@@ -1172,7 +1179,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                   read = rtag!.code;
                   ft = rtag!.tp;
                 }
-              } else if el_types::base(ft) is TyVector && !(ft is TyOptional) {
+              } else if el_types::base(ft) is TyVector {
                 vsrc = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(el_types::without_deps(ft), if vsrc >= 0 { [vsrc] } else { [] });
               } else if rec_view {
@@ -1573,7 +1580,11 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
               // (The wrapper is made late on the first pass: the field is admitted there, read raw.)
               nfirst = e.first_pass && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
               opt_ref = ft is TyOptional && match el_types::base(ft) { TyReference { n: orn, dep: ordp } => !ordp.contains(el_types::MARKER) && orn >= 0, _ => false } && struct_ref(e, el_types::base(ft)) >= 0;
-              ptr_ref = match el_types::base(ft) { TyReference { n: prn, dep: prdp } => prdp.contains(el_types::MARKER) && prn >= 0, _ => false };
+              ptr_ref = match el_types::base(ft) {
+                TyReference { n: prn, dep: prdp } => prdp.contains(el_types::MARKER) && prn >= 0,
+                TyEnum { n: prn, is_ref: pris, dep: prdp } => pris && prdp.contains(el_types::MARKER) && prn >= 0,
+                _ => false
+              };
               if nwrap >= 0 || nfirst {
                 nsroot = el_ex_match::match_borrow_source(e, vars, subj);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });

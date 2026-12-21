@@ -2164,6 +2164,28 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   if v < 0 || scope_fn::is_argument(f, v) {
     return false;
   }
+  // A self-reading comprehension / `map` / `filter` snapshots its destination into a block-scoped
+  // `_build_src_N` and redirects `OpSetDbRef(___clos_N, _, v)` onto that snapshot (`@FR-I-Comp`,
+  // `@FR-O-Detach`).  The comprehension block owns and frees `_build_src_N`'s store at block exit.
+  for rv in 0..scope_fn::count(f) {
+    if scope_capture_builds::is_record_local(f, rv) && match scope_fn::base(scope_fn::tp(f, rv)) { TyReference { n: rrn } => rrn == record, _ => false } {
+      rcaps = scope_scan::list_of(builds.adopted, rv);
+      has_v = false;
+      has_snap = false;
+      for rc in rcaps {
+        cv = rc / 65536;
+        if cv == v {
+          has_v = true;
+        }
+        if scope_fn::fn_label(f, cv).starts_with("_build_src_") {
+          has_snap = true;
+        }
+      }
+      if len(rcaps) > 0 && !has_v && has_snap {
+        return false;
+      }
+    }
+  }
   // A capture no statement of this frame assigns is a RELAY from an enclosing closure record,
   // no binding of this frame (loft#2504).
   if !scope_fn::has(builds.assigned, v) && env_variable("LOFT_NO_RELAY_CAPTURE_BORROW") == null {

@@ -3084,7 +3084,7 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   nm = el_types::elem_name(e, out);
   if nm != "" && el_schema::wants_vector_def(e, nm) {
     el_schema::make_vector_def(e, out, nm, el::pos_at(e, at), true);
-    el_schema::lay_out_late(e, el::def_nr(e, "main_vector<{nm}>"));
+    el_schema::lay_out_vector_wrapper(e, out, el::def_nr(e, "main_vector<{nm}>"));
   }
   push = el_ex_literal::push_op(out);
   // The element kinds carried: a plain scalar (pushed), a nullable scalar, a text (a record of
@@ -3190,7 +3190,6 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   }
   comp = el_vars::create_unique(vars, "comp", out);
   el_vars::set_defined(vars, comp);
-  ops = el_ex_literal::literal_store(e, vars, res, rows!);
   w = ir::NdVar { n: res };
   steps: vector<ir::Node> = [el_ir::v_set(step_v, nx!), vector_past_end(e, mv, idx)];
   if step_v != elm_v {
@@ -3217,7 +3216,9 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   }
   el_walk_replace::record_combinator(e, vars, list[0]!, types[0]!, -1, mv, elm_v, step_v);
   fill = if fv >= 0 { ir::NdInsert { items: [el_ir::v_set(mv, list[0]!), el_ir::v_set(fv, list[1]!)] } } else { el_ir::v_set(mv, list[0]!) };
-  ops += [fill, el_ir::v_set(idx, ir::NdInt { n: -1 }), el_ir::v_loop(steps, "For comprehension"), w];
+  cparts: vector<ir::Node> = [fill, el_ir::v_set(idx, ir::NdInt { n: -1 }), el_ir::v_loop(steps, "For comprehension")];
+  snap = combinator_self_snapshot(e, vars, cparts);
+  ops = snap + el_ex_literal::literal_store(e, vars, res, rows!) + cparts + [w];
   bt = el_vars::tp(vars, res);
   ex(el_ir::v_block(ops, bt, "Vector comprehension"), bt)
 }
@@ -3300,7 +3301,7 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   nm = el_types::elem_name(e, in_elem);
   if nm != "" && el_schema::wants_vector_def(e, nm) {
     el_schema::make_vector_def(e, in_elem, nm, el::pos_at(e, at), true);
-    el_schema::lay_out_late(e, el::def_nr(e, "main_vector<{nm}>"));
+    el_schema::lay_out_vector_wrapper(e, in_elem, el::def_nr(e, "main_vector<{nm}>"));
   }
   push = el_ex_literal::push_op(in_elem);
   if !answers_bool {
@@ -3368,7 +3369,6 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   // (`parse_filter` mints the kept element's `_comp_N` before the result's store.)
   comp = el_vars::create_unique(vars, "comp", if in_text || in_rec || in_vec { el_types::with_deps(plain, [elm_v]) } else { in_elem });
   el_vars::set_defined(vars, comp);
-  ops = el_ex_literal::literal_store(e, vars, res, rows!);
   w = ir::NdVar { n: res };
   steps: vector<ir::Node> = [
     el_ir::v_set(step_v, nx!),
@@ -3400,7 +3400,9 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   }
   el_walk_replace::record_combinator(e, vars, list[0]!, types[0]!, -1, mv, elm_v, step_v);
   fill = if fv >= 0 { ir::NdInsert { items: [el_ir::v_set(mv, list[0]!), el_ir::v_set(fv, list[1]!)] } } else { el_ir::v_set(mv, list[0]!) };
-  ops += [fill, el_ir::v_set(idx, ir::NdInt { n: -1 }), el_ir::v_loop(steps, "For comprehension"), w];
+  cparts: vector<ir::Node> = [fill, el_ir::v_set(idx, ir::NdInt { n: -1 }), el_ir::v_loop(steps, "For comprehension")];
+  snap = combinator_self_snapshot(e, vars, cparts);
+  ops = snap + el_ex_literal::literal_store(e, vars, res, rows!) + cparts + [w];
   bt = el_vars::tp(vars, res);
   ex(el_ir::v_block(ops, bt, "Vector comprehension"), bt)
 }
@@ -3555,7 +3557,6 @@ fn non_vector_map_or_filter(e: el::El, vars: el_vars::Vars, at: integer, list: v
   }
   comp = el_vars::create_unique(vars, "comp", if !is_map && (text_out || rec_out || enum_out || vec_out) { el_types::with_deps(el_types::without_deps(out), [elm_v]) } else { out });
   el_vars::set_defined(vars, comp);
-  ops = el_ex_literal::literal_store(e, vars, res, rows!);
   w = ir::NdVar { n: res };
   steps: vector<ir::Node> = [for_next, break_if_null];
   if len(keep_nv) > 0 {
@@ -3585,13 +3586,64 @@ fn non_vector_map_or_filter(e: el::El, vars: el_vars::Vars, at: integer, list: v
     steps += [el::cl(e, push, el_ex_literal::push_args(e, vars, out, w, ir::NdVar { n: comp }))];
   }
   fill = if fv >= 0 { ir::NdInsert { items: [source_fill, el_ir::v_set(fv, list[1]!)] } } else { source_fill };
-  ops += [fill, create_iter, el_ir::v_loop(steps, "For comprehension")];
+  cparts: vector<ir::Node> = [fill, create_iter, el_ir::v_loop(steps, "For comprehension")];
+  snap = combinator_self_snapshot(e, vars, cparts);
+  ops = snap + el_ex_literal::literal_store(e, vars, res, rows!) + cparts;
   if scratch >= 0 {
     ops += [el::cl(e, "OpFreeScratch", [ir::NdVar { n: scratch }]), el_ir::v_set(scratch, el::cl(e, "OpNullRefSentinel", []))];
   }
   ops += [w];
   bt = el_vars::tp(vars, res);
   ex(el_ir::v_block(ops, bt, "Vector comprehension"), bt)
+}
+
+// `@FR-I-Map`, `@FR-I-Filter`, `@FR-I-Comp`, `@FR-O-Detach` — a block-valued combinator assigned
+// into a vector local (`vals = s.map(|e| e.v + vals[0])`) reuses its per-site `__vdb` across loop
+// passes, so clearing `__vdb` at the head of the block would wipe `vals` before `parts` read it.
+// Snapshot `vals` into `_build_src_N` ahead of `literal_store` and redirect every read onto it.
+fn combinator_self_snapshot(e: el::El, vars: el_vars::Vars, parts: &vector<ir::Node>) -> vector<ir::Node> {
+  if e.first_pass || !vars.bind_rhs || vars.assign_target < 0 || vars.assign_target >= len(vars.vars) {
+    return [];
+  }
+  target = vars.assign_target;
+  target_elem = match el_types::base(el_vars::tp(vars, target)) {
+    TyVector { inner: tei } => tei,
+    _ => return []
+  };
+  names: vector<integer> = [target];
+  for ed in vars.link_edges {
+    if ed.target == target && !names.contains(ed.link) {
+      names += [ed.link];
+    }
+    if ed.link == target && !names.contains(ed.target) {
+      names += [ed.target];
+    }
+  }
+  reads = false;
+  for nm_v in names {
+    for p in parts {
+      if el_ir::reads_var(p, nm_v) {
+        reads = true;
+      }
+    }
+  }
+  if !reads {
+    return [];
+  }
+  srows = el_ex_base::vector_rows(e, target_elem, 0, true);
+  srow = el_ex_vector::append_row(e, target_elem);
+  if srows == null || srow < 0 {
+    return [];
+  }
+  src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(target_elem), dep: [] });
+  el_vars::set_defined(vars, src);
+  snap = el_ex_literal::literal_store(e, vars, src, srows!) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: src }, ir::NdVar { n: target }, ir::NdInt { n: srow }])];
+  for nm_v in names {
+    for pi in 0..len(parts) {
+      parts[pi] = el_ex_base::rename_reads(parts[pi]!, nm_v, src);
+    }
+  }
+  snap
 }
 
 // `Parser::reduce_is_special`: scalar and `text` accumulators fold in place; heap accumulators
