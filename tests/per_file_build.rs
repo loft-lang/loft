@@ -2500,3 +2500,62 @@ fn a_plain_check_prepares_no_per_file_build() {
     assert_eq!(step.answer, "809 50 600 7000 16");
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-R-BufferReturn` (@PLN249's gate) — a function's work twin (`__wr`, the body that fills
+/// its caller's buffer) is in the unit of the function's file, so an edit of another file
+/// leaves it linked.  A split build takes a twin only for a callee of the caller's own file;
+/// written to the shared unit, which the link step writes again from bodies it does not have,
+/// the twin `a`'s cached unit calls was gone after an edit of `b`, and the link failed.
+/// Answers by hand: `shows([1, 5, k])` is `small1`, `big5` and `small<k>` for `k` below 3;
+/// `twice(k)` doubles, then triples once `b` is edited; the edit of `a` spells `BIG`.
+/// @falsified-at: 150860162e — the second build failed to link `n_show…__wr`.
+#[test]
+fn a_work_twin_stays_linked_when_another_file_is_edited() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("work_twin");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "fn show(n: integer) -> text {\n  if n > 2 { \"big{n}\" } else { \"small{n}\" }\n}\n\
+             pub fn shows(v: vector<integer>) -> text {\n  acc = \"\";\n  \
+             for x in v { acc += show(x); }\n  acc\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "pub fn twice(n: integer) -> integer { n * 2 }\n",
+        ),
+        (
+            "main.loft",
+            "use a;\nuse b;\nfn main() {\n  \
+             for k in 0..3 { println(\"{a::shows([1, 5, k])} {b::twice(k)}\"); }\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(
+        step.answer,
+        "small1big5small0 0\nsmall1big5small1 2\nsmall1big5small2 4"
+    );
+    edit(&dir, "lib/b.loft", "n * 2", "n * 3");
+    let step = build(loft, &dir);
+    assert!(
+        !step.fronts.iter().any(|f| f.ends_with("a.loft")),
+        "the edit of `b` ran `a`'s front end again: {:?}",
+        step.fronts
+    );
+    assert_eq!(
+        step.answer,
+        "small1big5small0 0\nsmall1big5small1 3\nsmall1big5small2 6"
+    );
+    edit(&dir, "lib/a.loft", "\"big{n}\"", "\"BIG{n}\"");
+    let step = build(loft, &dir);
+    assert_eq!(
+        step.answer,
+        "small1BIG5small0 0\nsmall1BIG5small1 3\nsmall1BIG5small2 6"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
