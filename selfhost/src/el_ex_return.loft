@@ -223,7 +223,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             ocall = rename_var(ocall, oref, obuf);
             el_vars::unregister_work_ref(vars, oref);
           }
-          return ex(ir::NdReturn { inner: buffer_chain(ocall, obuf, el::def(e, e.context).returned[0] ?? result) }, ir::TyNever);
+          return ex(ir::NdReturn { inner: buffer_chain(e, ocall, obuf, el::def(e, e.context).returned[0] ?? result) }, ir::TyNever);
         }
         orow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner: ori } => ori, _ => ir::TyVoid });
         if oref >= 0 && orow >= 0 {
@@ -1039,7 +1039,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
       e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep + [a])];
     }
     if chain {
-      return ex(ir::NdReturn { inner: buffer_chain(x, w, el::def(e, d).returned[0] ?? result) }, ir::TyNever);
+      return ex(ir::NdReturn { inner: buffer_chain(e, x, w, el::def(e, d).returned[0] ?? result) }, ir::TyNever);
     }
     return ex(ir::NdReturn { inner: x }, ir::TyNever);
   }
@@ -1582,7 +1582,17 @@ pub fn all_hoistable(e: el::El, l: vector<ir::Node>) -> boolean {
 // `{ w = call; w }`.
 // A `τ?` result keeps the declared type, borrows and all (`chain_site_set_shape`'s `other`
 // arm); a record or a vector borrows `w`.
-pub fn buffer_chain(call: ir::Node, w: integer, result: ir::TypeT) -> ir::Node {
+// A callee whose return borrows a visible parameter (`fn id(p: S) -> S { p }`, `S["p"]`) delivers
+// nothing on that path: the value that comes back is the argument's store, so the chain's `Set`
+// would alias `w` to it and the free of the lifted argument after the chain would release what
+// `w` names (`@FR-F-Ret`).  Left as the bare call, the site binds it as any other call result.
+pub fn buffer_chain(e: el::El, call: ir::Node, w: integer, result: ir::TypeT) -> ir::Node {
+  match el_ir::unspan(call) {
+    NdCall { def_nr } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) && own::returns_borrowed_view(el::def(e, def_nr)) {
+      return call;
+    },
+    _ => {}
+  }
   // (`chain_site_set_shape`: a record or a vector result is typed as borrowing `w`; any other —
   // a `τ?`, a struct enum's `Type::Enum` — is the declared result as it stands.)
   own = if result is TyReference || result is TyVector { el_types::with_deps(el_types::without_deps(result), [w]) } else { result };
@@ -1826,7 +1836,7 @@ pub fn bind_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, w: integer,
   el_trace::retpromo(e, vars, w, "Bind");
   if call {
     el_vars::unregister_work_ref(vars, w);
-    return buffer_chain(rename_var(x, w, buf), buf, ret);
+    return buffer_chain(e, rename_var(x, w, buf), buf, ret);
   }
   if e.first_pass {
     return x;
