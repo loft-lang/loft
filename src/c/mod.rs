@@ -4036,7 +4036,8 @@ fn emit_program_counted(
 }
 
 /// @PLN249 B10 — the functions a per-file build writes beside what `main` reaches: every
-/// loft function of a file parsed here that another file can call (`Data::callable_elsewhere`).
+/// loft function of a file parsed here that another file can call (`Data::callable_elsewhere`),
+/// a declared binding to a native among them (its wrapper, which callers in other files name).
 /// A file's unit is then a function of its own source and the headers it reads, never of what
 /// the program it was built for happens to call: the program that links it may call more.
 /// A generic's template is no function until it is instantiated, and an instance or a
@@ -4059,7 +4060,8 @@ fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
             d != main
                 && def.def_type == DefType::Function
                 && def.rust.is_empty()
-                && def.code != Value::Null
+                // A body, or a binding to a native (`#native "n_…"`): its wrapper is the file's.
+                && (def.code != Value::Null || !def.native().is_empty())
                 && def.type_params.is_empty()
                 && !def.is_instance()
                 && !def.is_stdlib()
