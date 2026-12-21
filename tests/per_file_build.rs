@@ -3313,7 +3313,7 @@ fn a_test_file_links_its_libraries_units_on_every_run() {
 /// bounds through their method stubs, which the placement makes for each placed bound holder
 /// (`create_bound_method_stubs`) before it makes the instances a placed body names.  Answers by
 /// hand: `swap_last(7, ["y", "z"])` is `pair_up("z", 7)`, `z:7`, and `z:8` after the edit.
-/// @falsified-at: HEADSHA with the placed holders' stubs left out — "'B' does not satisfy
+/// @falsified-at: 5820edee98 with the placed holders' stubs left out — "'B' does not satisfy
 ///   interface 'Printable': it has no text rendering".
 #[test]
 fn a_placed_generic_calls_a_generic_at_its_own_bound_variables() {
