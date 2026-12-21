@@ -2085,7 +2085,7 @@ fn write_importer_package(dir: &Path) {
 /// used file's header, as a program's does, so the next builds place them.  Without them the
 /// next build built each file in a job that parses only what it uses: `imp_inner` alone, which
 /// names its importer's `ImpPub`, did not compile.  Answers by hand: `imp_pub()` is 31.
-/// @falsified-at: HEADSHA with the test runner writing no headers — run 3 failed
+/// @falsified-at: 1200cbf93d with the test runner writing no headers — run 3 failed
 ///   "unknown type 'ImpPub'".
 #[test]
 fn a_test_files_first_build_writes_its_libraries_headers() {
@@ -2121,7 +2121,7 @@ fn a_test_files_first_build_writes_its_libraries_headers() {
 /// header's `@reaches` names the importer, so the two use each other and are one job.  Edited
 /// alone, the inner file was built in a job of its own, which knows no `ImpPub`.  Answers by
 /// hand: `imp_pub()` is 31, and 32 after the edit.
-/// @falsified-at: HEADSHA with the importer's types left out of `@reaches` — the edited build
+/// @falsified-at: 1200cbf93d with the importer's types left out of `@reaches` — the edited build
 ///   failed "unknown type 'ImpPub'".
 #[test]
 fn a_file_naming_its_importers_type_is_built_with_it() {
