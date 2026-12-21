@@ -840,6 +840,22 @@ impl Parser {
         self.place_at(id, &f);
     }
 
+    /// A per-file job's `use per_file_unit_<n>` of a file this pass already loaded under its
+    /// own name is that library (loft#1080): the name is aliased onto it, on each pass at the
+    /// same `use`, and the file is never read a second time.
+    pub(super) fn alias_unit_use(&mut self, id: &str) {
+        if self.data.use_exists(id) {
+            return;
+        }
+        let Some(f) = crate::per_file::unit_use(id) else {
+            return;
+        };
+        if let Some(lib) = self.source_loaded_from(&f) {
+            self.data.use_alias(id, lib);
+            self.record_use_path(id, &f);
+        }
+    }
+
     /// [`Parser::place_from_header`] for a library `id` already resolved to file `f`: every
     /// site that would load a used file asks this first, and finds the library loaded when
     /// it was placed.
@@ -872,10 +888,20 @@ impl Parser {
     fn place_file(&mut self, dir: &str, id: &str, f: &str) -> Result<(), String> {
         // A file already loaded under another name is that library, as a parse binds it
         // (loft#1080): the name is aliased onto it, never placed a second time.
+        // Only a PLACED file's second name stays bound across pass 2 (`preload_use`): a placed
+        // file is never read again.  A parsed one is read again on pass 2, where the walk must
+        // reach it by the name it reached it by on pass 1; bound ahead, its second name made
+        // pass 2 skip the file, and every default and body in it kept its pass-1 reading
+        // (`@FR-F-Order`, @PLN249's gate: a group job of files that use each other).
         if let Some(lib) = self.source_loaded_from(f) {
             if !self.data.use_exists(id) {
                 self.data.use_alias(id, lib);
-                self.data.preload_use(id, lib);
+                if self
+                    .placed_files
+                    .contains(&crate::file_access::plain_canonical_str(f))
+                {
+                    self.data.preload_use(id, lib);
+                }
                 self.record_use_path(id, f);
             }
             return Ok(());

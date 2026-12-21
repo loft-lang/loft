@@ -3757,6 +3757,7 @@ impl Parser {
                         self.bind_own_module(&id, &pkg, &f, lib_alias.as_ref(), spec, "");
                         continue;
                     }
+                    self.alias_unit_use(&id);
                     // @PLN249 B4 — a library with a fresh header is placed from it, and is
                     // then bound below as a loaded library is.
                     self.place_from_header(&id);
