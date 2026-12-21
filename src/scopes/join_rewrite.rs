@@ -102,6 +102,16 @@ pub(super) fn reassociate_coalesce_chains(code: &mut Value, function: &mut Funct
     // chain was never recognised as one).
     let not_op = data.def_nr("OpNot");
     let vec_null = data.def_nr("OpVectorIsNull");
+    // The test a rebuilt arm asks, in the spelling its type reads: a vector's absence can be
+    // the marker in its slot (`vector::is_absent_collection`), which the record test
+    // `OpConvBoolFromRef` reads as present — `opt() ?? d` then took a null answer (@FR-N-Coal).
+    let test_of = move |v: u16, tp: &Type| {
+        if matches!(tp.base(), Type::Vector(_, _)) && not_op != u32::MAX && vec_null != u32::MAX {
+            Value::Call(not_op, vec![Value::Call(vec_null, vec![Value::Var(v)])])
+        } else {
+            Value::Call(present, vec![Value::Var(v)])
+        }
+    };
     let is_present = move |c: &Value, v: u16| {
         let names = |x: &Value| matches!(x.unspan(), Value::Var(y) if *y == v);
         match c.unspan() {
@@ -195,7 +205,7 @@ pub(super) fn reassociate_coalesce_chains(code: &mut Value, function: &mut Funct
     // variable — one of those needs a temp of its own, and such a chain keeps its form.
     fn right_assoc(
         ops: &[(Value, u16)],
-        present: u32,
+        present: &dyn Fn(u16, &Type) -> Value,
         tp: &Type,
         function: &mut Function,
         counter: &mut u32,
@@ -207,7 +217,7 @@ pub(super) fn reassociate_coalesce_chains(code: &mut Value, function: &mut Funct
             // that copies.
             if let Value::Var(x) = o.unspan() {
                 acc = Value::If(
-                    Box::new(Value::Call(present, vec![Value::Var(*x)])),
+                    Box::new(present(*x, tp)),
                     Box::new(o.clone()),
                     Box::new(acc),
                 );
@@ -232,7 +242,7 @@ pub(super) fn reassociate_coalesce_chains(code: &mut Value, function: &mut Funct
                 operators: vec![
                     v_set(held, o.clone()),
                     Value::If(
-                        Box::new(Value::Call(present, vec![Value::Var(held)])),
+                        Box::new(present(held, tp)),
                         Box::new(Value::Var(held)),
                         Box::new(acc),
                     ),
@@ -288,10 +298,10 @@ pub(super) fn reassociate_coalesce_chains(code: &mut Value, function: &mut Funct
             // The REST of the chain is right-associated too where its operands allow it
             // (loft#1612): stripped alone it keeps the hoisted form, whose temp views the
             // operand it chose — `a = a ?? x ?? d` with `a` absent bound `a` to `x`'s store.
-            let rest = right_assoc(&ops[1..], present, &dest_tp, function, counter)
+            let rest = right_assoc(&ops[1..], &test_of, &dest_tp, function, counter)
                 .map_or_else(|| strip_head(val), Some)?;
             return Some(Value::If(
-                Box::new(Value::Call(present, vec![Value::Var(dest)])),
+                Box::new(test_of(dest, &dest_tp)),
                 Box::new(arm(Value::Insert(Vec::new()))),
                 Box::new(arm(v_set(dest, rest))),
             ));
@@ -312,7 +322,7 @@ pub(super) fn reassociate_coalesce_chains(code: &mut Value, function: &mut Funct
         }
         Some(v_set(
             dest,
-            right_assoc(&ops, present, &dest_tp, function, counter)?,
+            right_assoc(&ops, &test_of, &dest_tp, function, counter)?,
         ))
     };
     walk(code, &mut |n| rewrite(n, function, &mut counter));

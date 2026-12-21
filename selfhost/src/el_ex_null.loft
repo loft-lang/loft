@@ -195,8 +195,11 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       return ex(el_ir::v_block([el_ir::v_set(held, read), el_ir::v_if(present, h, d.code)], lhs, "ncc"), lhs);
     }
     // A native call answers a fresh vector: held in a `__ncc_N` of its own type (nulled before
-    // its statement), the result borrowing the holder.
-    native = el_ex_call::fresh_native_call(e, x.code);
+    // its statement), the result borrowing the holder.  So does a call through a function value,
+    // whose vector answer is the caller's (`@FR-R-WorkBuffer`'s function-value clause): the
+    // holder owns it and the scope pass frees it.
+    value_call = owned_value_call(vars, x.code);
+    native = el_ex_call::fresh_native_call(e, x.code) || value_call;
     if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && !native {
       el::refuse(e, "a vector `??` on something other than a local or a buffered loft call: {el_ex_call::node_kind(e, x.code)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -226,7 +229,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       // frame's caller-minted buffers, or none — is the value the `??` block must free: the
       // holder is no never-freed hand-off but an inline ref (nulled before the statement, not
       // allocated), which the scope pass frees.  The pass that sees the subject decides.
-      owned_vector = len([for od in el_types::deps(lhs) if od < 0 || od >= len(vars.vars) || !vars.vars[od].caller_hidden_buf { od }]) == 0;
+      owned_vector = value_call || len([for od in el_types::deps(lhs) if od < 0 || od >= len(vars.vars) || !vars.vars[od].caller_hidden_buf { od }]) == 0;
       if owned_vector {
         vars.vars[held].skip_free = false;
         el_vars::mark_inline(vars, held, "build_null_coalesce_default_inner");
@@ -1672,4 +1675,16 @@ pub fn not_null_field_name(e: el::El, node: integer, tp: ir::TypeT) -> text {
 // A node as an optional node.
 fn ex_node(n: ir::Node) -> ir::Node? {
   n
+}
+
+// Does `n` call a function value whose vector answer is the caller's: a by-value vector result,
+// not a borrowed one, with value bodies on?
+fn owned_value_call(vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCallRef { var: fv } => match el_types::base(el_vars::tp(vars, fv)) {
+      TyFunction { result: fr, consts: fc } => el_types::base(fr) is TyVector && (fc & (1 << 32)) == 0 && !own::vector_value_body_off(),
+      _ => false
+    },
+    _ => false
+  }
 }

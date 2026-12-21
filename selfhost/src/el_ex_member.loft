@@ -896,12 +896,16 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
   pts: vector<ir::TypeT> = [];
   rt = ir::TyVoid;
   fconsts = 0;
+  // (`capturing_fnref_var`: only a slot whose value carries a closure has a record an
+  // out-of-range return dep can name.)
+  capturing = false;
   match ft {
-    TyFunction { args: fa, result, consts } => {
+    TyFunction { args: fa, result, dep: fdep, consts } => {
       // A closure-carrying value is called as any other: the record rides in the value.
       pts = fa;
       rt = result;
       fconsts = consts;
+      capturing = len(fdep) > 0;
     },
     _ => {}
   }
@@ -1000,7 +1004,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     ds: vector<integer> = [];
     for a in el_types::deps(rt) {
       if a >= len(pts) {
-        if !ds.contains(v) {
+        if capturing && !ds.contains(v) {
           ds += [v];
         }
         continue;
