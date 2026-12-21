@@ -2417,7 +2417,7 @@ fn a_placed_interfaces_associated_type_keeps_its_bounds_methods() {
 /// the imports on that visit; a placed one resumes nothing, so the imports are queued once it is
 /// placed (`Parser::trigger_imports`).  Answers by hand: `bag` keeps each word once, so
 /// ["b", "a", "b"] holds 2, and ["c", "b", "a", "c"] after the edit holds 3.
-/// @falsified-at: <sha> with the queue after a placement switched off — "Undefined type Tag —
+/// @falsified-at: 01371f3dfd with the queue after a placement switched off — "Undefined type Tag —
 ///   it is in `wl`, which nothing this file imports passes on".
 #[test]
 fn a_placed_dependencys_auto_used_names_are_imported() {
