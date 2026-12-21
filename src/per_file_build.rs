@@ -722,9 +722,26 @@ pub(crate) fn splice(
     let mut paths: Vec<String> = placed.into_iter().collect();
     paths.sort_unstable();
     for path in &paths {
-        let text = fa::read_to_string(unit_file(&prepared.units, path)).map_err(|_| {
+        let want = unit_file(&prepared.units, path);
+        let text = fa::read_to_string(&want).map_err(|_| {
+            // What is stored for the file under other inputs, if anything: a unit another
+            // build stored under its own switches tells a missing unit from a moved one.
+            let prefix = unit_prefix(path);
+            let others: Vec<String> = fa::read_dir(&prepared.units)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(fa::file_name)
+                .filter(|n| n.starts_with(&prefix))
+                .collect();
             format!(
-                "the per-file build has no unit of {path}; remove {} and build again",
+                "the per-file build has no unit of {path} ({} wanted; stored: {}); remove {} \
+                 and build again",
+                fa::file_name(&want).unwrap_or_default(),
+                if others.is_empty() {
+                    "none".to_string()
+                } else {
+                    others.join(", ")
+                },
                 prepared.state.display()
             )
         })?;
