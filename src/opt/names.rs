@@ -410,6 +410,20 @@ pub fn disambiguated_fn_ident(
     rust_fn_ident(&base)
 }
 
+/// The function name inside an identifier [`disambiguated_fn_ident`] made: `ident` without the
+/// defining file's suffix (`_m<hash>`, `_made_m<hash>`), for a message that names the function
+/// as the program spells it.
+#[must_use]
+pub fn without_file_suffix(ident: &str) -> &str {
+    let Some((head, hash)) = ident.rsplit_once("_m") else {
+        return ident;
+    };
+    if hash.len() != 8 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return ident;
+    }
+    head.strip_suffix("_made").unwrap_or(head)
+}
+
 /// The identifier a LIBRARY artifact exports function `d_nr`'s bridge under
 /// (`loft_shared_<this>`), given the library's export set `exports` (loft#2180).
 ///
