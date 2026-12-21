@@ -604,9 +604,10 @@ pub struct Header {
     /// The libraries the file uses, each as the label it had and the file it was read from:
     /// a reader loads them before the file.
     pub uses: Vec<(String, String)>,
-    /// The files the file's bodies call into without using them, each as its label and file: a
-    /// method another file of the package declares, reached by `(Disp-Trigger)`.  A build of
-    /// the file alone needs them parsed beside it; they are no part of its namespace.
+    /// The files the file reaches without using them, each as its label and file: a method
+    /// another file of the package declares, reached by `(Disp-Trigger)`, and an importer whose
+    /// type the file names (`@FR-F-Surface`).  A build of the file alone needs them parsed beside
+    /// it; they are no part of its namespace.
     pub reaches: Vec<(String, String)>,
     /// The imports applied into the file: a used library's label, the name and the name it
     /// is bound as (`None` for `::*`), and whether it passes on (`pub use`).
@@ -1288,8 +1289,8 @@ fn static_callees(v: &Value, out: &mut Vec<u32>) {
     v.for_each_child(&mut |c| static_callees(c, out));
 }
 
-/// The files whose functions the bodies of file `source` call without the file using them
-/// ([`Header::reaches`]), by label and file.
+/// The files whose functions the bodies of file `source` call, or whose types it names from an
+/// importer, without the file using them ([`Header::reaches`]), by label and file.
 fn reaches_of(data: &Data, source: u16) -> Vec<(String, String)> {
     let used = data.uses_of(source);
     let mut sources: Vec<u16> = (0..data.definitions())
@@ -1299,6 +1300,7 @@ fn reaches_of(data: &Data, source: u16) -> Vec<(String, String)> {
             static_callees(data.def(d).code(), &mut out);
             out
         })
+        .chain(data.importer_types_of(source))
         .map(|c| data.def(c).source)
         .filter(|&s| {
             s != source

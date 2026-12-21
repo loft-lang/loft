@@ -16311,6 +16311,16 @@ impl Data {
         u32::MAX
     }
 
+    /// `@FR-F-Surface` — the types file `source` names from an importer
+    /// ([`Self::bind_importer_type`]): each one's file is no use of `source`'s, yet a build of
+    /// `source` alone needs it.
+    pub fn importer_types_of(&self, source: u16) -> impl Iterator<Item = u32> + '_ {
+        self.importer_types
+            .iter()
+            .filter(move |(_, s, _)| *s == source)
+            .map(|&(_, _, d)| d)
+    }
+
     /// `@FR-F-Surface` — was `d` bound in `source` by [`Self::bind_importer_type`]: a type the
     /// module names from its importer, which the single walk made the module's own by adopting
     /// its stub, so the module reaches its fields as the declaring file does.

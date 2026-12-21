@@ -1437,6 +1437,15 @@ pub(crate) fn run_tests(
                 p.data.observes_entries = !native_mode;
                 let scopes_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if !has_errors {
+                        // @PLN249 B10 — the facts a header carries that its readers take before
+                        // the scope pass, as the program path (`main`) takes them.
+                        if loft::per_file::write_dir().is_some() {
+                            loft::scopes::snapshot_parse_facts(
+                                &mut p.data,
+                                &p.database,
+                                crate::fact_hooks(),
+                            );
+                        }
                         scopes::check(&mut p.data, &mut p.database);
                     }
                 }));
@@ -1490,6 +1499,17 @@ pub(crate) fn run_tests(
                 file_result.errors.extend(round_errors.iter().cloned());
 
                 if round_errors.is_empty() {
+                    // @PLN249 B2 — each used file's header written, as the program path
+                    // (`main`) writes them: a test file's first per-file build is the whole
+                    // build, and the next one places the files from what it wrote.
+                    #[cfg(feature = "mmap")]
+                    if loft::per_file::write_dir().is_some() {
+                        for line in
+                            loft::headers::check_all(&p.data, &p.database, crate::fact_hooks())
+                        {
+                            eprintln!("{line}");
+                        }
+                    }
                     final_round = Some((p, start_def, true));
                     break;
                 }
