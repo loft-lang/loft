@@ -2795,7 +2795,7 @@ fn emit_unit_with(
         crate::data::checkpoint_def("codegen-c", data, d);
         // @PLN249: a function placed from its file's header has its body in that file's unit;
         // this unit declares it, and the cut reads the mark as that unit's definition.
-        if data.bodied_elsewhere.contains(&d) {
+        if data.bodied_elsewhere.contains(&d) && !(split && data.def(d).is_c_binding()) {
             // A placed function whose reach the C refuses is not in its file's unit: the build
             // that reaches it is refused as the one-unit build is (`emit_per_file`).
             if let Some(Some(answer)) =
@@ -3077,7 +3077,9 @@ fn split_file(data: &Data, d: u32) -> Option<&str> {
     let def = data.def(d);
     if data.per_file && matches!(def.name(), "n___upgrade_drain" | "n___upgrade_register") {
         None
-    } else if data.per_file && (def.is_stdlib() || def.is_instance()) {
+    } else if data.per_file && (def.is_stdlib() || def.is_instance() || def.is_c_binding()) {
+        // A `#c` binding is one call, written into its caller (`@FR-R-Inline`) from its
+        // signature alone: each unit that reaches it holds its own, a placed file's too.
         Some(SPLIT_COPY)
     } else {
         Some(def.position.file.as_str())

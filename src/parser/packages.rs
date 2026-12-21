@@ -1579,8 +1579,9 @@ impl Parser {
 
     /// The native part of the package `file` belongs to, registered for a file a per-file
     /// build's library process names directly: built alone, the file binds the natives a `use`
-    /// of its package binds in the whole build (`[native] component`, `[native] crate`, the C
-    /// libraries).  A package with none is left alone, as a `use` within it leaves it.
+    /// of its package binds in the whole build (`[native] component`, `[native] crate`, its `[c]`
+    /// shim, the C libraries) — a `#c` binding is written for the shim it is bound through
+    /// (`c::bound_by`).  A package with none is left alone, as a `use` within it leaves it.
     fn register_unit_package(&mut self, file: &str) {
         let Some(root) = std::path::Path::new(file)
             .ancestors()
@@ -1594,7 +1595,11 @@ impl Parser {
         let Some(m) = self.read_manifest(manifest.to_str().unwrap_or("")) else {
             return;
         };
-        if m.native_crate.is_some() || !m.c_libs.is_empty() || !m.c_optional_libs.is_empty() {
+        if m.native_crate.is_some()
+            || !m.c_shim.is_empty()
+            || !m.c_libs.is_empty()
+            || !m.c_optional_libs.is_empty()
+        {
             self.register_native_manifest(&manifest, &root);
         }
     }
