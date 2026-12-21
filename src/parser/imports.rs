@@ -935,11 +935,17 @@ impl Parser {
         if let Some(lib) = self.source_loaded_from(f) {
             if !self.data.use_exists(id) {
                 self.data.use_alias(id, lib);
-                if self
+                let placed = self
                     .placed_files
-                    .contains(&crate::file_access::plain_canonical_str(f))
-                {
+                    .contains(&crate::file_access::plain_canonical_str(f));
+                if placed {
                     self.data.preload_use(id, lib);
+                }
+                if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+                    eprintln!(
+                        "[headers] {id} names the {} file loaded as source {lib}",
+                        if placed { "placed" } else { "parsed" }
+                    );
                 }
                 self.record_use_path(id, f);
             }
