@@ -1236,8 +1236,7 @@ fn free_text(s: scope_scan::Scopes, v: integer) -> ir::Node {
   ir::NdCall { def_nr: s.ops.free_text, args: [ir::NdVar { n: v }] }
 }
 
-// port: free_vars.rs fn sink_borrowing_branch — `tmp = <branch>` written out per arm when an
-// arm hands up a borrow of a store this frame frees at exit (loft#2021, `@FR-F-Ret`); empty for
+// `tmp = <branch>` written out per arm when an arm hands up a borrow of a store this frame frees at exit (loft#2021, `@FR-F-Ret`); empty for
 // any other value, which binds whole.  The tail's temp and the block tail's hoist both ask it.
 fn sink_borrowing_branch(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, expr: ir::Node, f: ir::Function) -> vector<ir::Node> {
   if scope_args::is_value_branch(expr) && branch_arm_borrows_a_frame_local(s, b, expr, f) && sinkable(s, expr) {

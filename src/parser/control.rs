@@ -11376,7 +11376,7 @@ impl Parser {
         if !matches!(args.get(i).map(Value::unspan), Some(Value::Var(b)) if *b == w) {
             return;
         }
-        let buf_tp = match &self.data.def(*f).attributes()[i].typedef {
+        let buf_tp = match self.data.def(*f).attributes()[i].typedef.base() {
             Type::Reference(c, _) => Type::Reference(*c, Deps::none()),
             Type::Enum(c, true, _) => Type::Enum(*c, true, Deps::none()),
             _ => return,

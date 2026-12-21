@@ -33,8 +33,8 @@ use el_ex_into;
 use ir_same_read;
 use ir_vr_shape;
 
-// port: control.rs hand_call_a_frame_buffer — a returned call copied into the return buffer
-// `rb` builds its answer in a buffer of this frame's own, never in `rb`: handed `rb`, the copy
+// A returned call copied into the return buffer `rb` builds its answer in a buffer of this
+// frame's own, never in `rb`: handed `rb`, the copy
 // read the answer into the store it was already in and the bound local's free released the
 // store being handed up (`@FR-F-Ret`).
 fn hand_call_a_frame_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer) -> ir::Node {
