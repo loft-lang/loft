@@ -9630,6 +9630,28 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
+    // @PLN249 B10d — a native C build is built file by file unless `LOFT_PER_FILE=0`, decided
+    // here, before the program cache is: a per-file build's parse reads the headers it placed.
+    // A `LOFT_CGEN` build is not: the loft-written generator writes the program as one unit.
+    let per_file_wanted = loft::per_file::asked()
+        && std::env::var_os("LOFT_CGEN").is_none()
+        && native_mode
+        && !ship_build
+        && !native_debug
+        && !check_only
+        && native_emit.is_none()
+        && emit_c.is_none()
+        && emit_c_bodies.is_none()
+        && html_out.is_none()
+        && native_wasm.is_none()
+        && native_esp.is_none()
+        && native_android.is_none()
+        && tests_dir.is_none()
+        && script_desugared.is_none()
+        && c_driver::c_backend_selected();
+    if per_file_wanted {
+        loft::per_file::want();
+    }
     let program_cache_on = loft::cache::program_cache_enabled()
         && script_desugared.is_none()
         && !script_mode
@@ -9795,22 +9817,7 @@ fn main() {
     if native_mode {
         build_times::start();
     }
-    let per_file = (loft::per_file::asked()
-        && native_mode
-        && !ship_build
-        && !native_debug
-        && !check_only
-        && native_emit.is_none()
-        && emit_c.is_none()
-        && emit_c_bodies.is_none()
-        && html_out.is_none()
-        && native_wasm.is_none()
-        && native_esp.is_none()
-        && native_android.is_none()
-        && tests_dir.is_none()
-        && script_desugared.is_none()
-        && c_driver::c_backend_selected())
-    .then(
+    let per_file = per_file_wanted.then(
         || match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
             Ok(prepared) => prepared,
             Err(why) => {

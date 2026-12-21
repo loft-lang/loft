@@ -58,7 +58,7 @@ unit, whatever the switch says.
 
 ## The per-file build: each file built apart
 
-`LOFT_PER_FILE=1` builds a native program file by file (@PLN249).  The program's directory
+A native C build is built file by file (@PLN249).  The program's directory
 keeps, per program, the headers of its library files and each library file's C unit
 (`.loft/per-file/<program>/`: `hdr/`, `units/`, and `main.uses`, the files the program's own
 file uses).  A build then runs:
@@ -92,8 +92,11 @@ names agree with every other unit's.
   walks callees first (`scopes::scope_order`), so only the members of one cycle of calls read
   each other unfinished, and a cycle never crosses a group of files built together.
   `LOFT_SCOPE_ORDER=def` walks the scope pass in definition order, for bisecting.
-- **Switches:** `LOFT_PER_FILE=1` turns it on, for a native C build that is not emitted,
-  shipped, debugged or built for a page, wasm or tests.  `LOFT_TRACE_PER_FILE=1` names, on
+- **Switches:** it is the default of a native C build that is not emitted, shipped, debugged
+  or built for a page or wasm, and of `loft test --native-c` — not of a build whose C the
+  loft-written generator writes (`LOFT_CGEN`), which writes the program as one unit; `LOFT_PER_FILE=0` builds such a
+  program as one front end instead, for bisecting.  The program cache is off for a per-file
+  build, whose parse reads the headers it placed; an interpreted run keeps it.  `LOFT_TRACE_PER_FILE=1` names, on
   stderr, each library front end the build runs and each unit it compiles.  The build hands its
   library processes `LOFT_UNIT_USE=<id>=<label>=<file>` (the root's `use <id>;` is that file,
   labelled as the program labels it), `LOFT_SOURCE_ROOTS` ([REPRODUCIBLE_OUTPUT.md](REPRODUCIBLE_OUTPUT.md)),
@@ -104,5 +107,6 @@ names agree with every other unit's.
   build by hand must come from the same binary, or the "placed" files are not placed.
 - **Guard:** `a_per_file_build_runs_again_only_what_an_edit_moved` in
   `tests/per_file_build.rs`.
-- **Open:** the plan's own gate (every self-hosted file built alone equals its cut; the suite
-  under the per-file build) — [plans/249-per-file-compile](plans/249-per-file-compile/README.md).
+- **Gate:** every self-hosted file built alone equals its cut (`probes/unit_alone.py` over
+  `selfhost/bench/lil_elab.loft`), the language suite passes on C, and the `lil_check` corpus
+  answers alike with lil's tools built per file — [plans/249-per-file-compile](plans/249-per-file-compile/README.md).

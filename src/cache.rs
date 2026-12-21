@@ -264,7 +264,7 @@ pub fn program_cache_enabled() -> bool {
     cache_decision(
         std::env::var_os("LOFT_NO_CACHE").is_some_and(|v| !v.is_empty())
             || std::env::var_os("LOFT_VP_CENSUS").is_some()
-            || crate::per_file::asked()
+            || crate::per_file::wanted()
             || ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
                 .iter()
                 .any(|v| std::env::var_os(v).is_some()),

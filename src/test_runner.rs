@@ -781,6 +781,11 @@ pub(crate) fn run_tests(
 ) -> i32 {
     let native_mode = backend != TestBackend::Interpreter;
     let native_c = backend == TestBackend::NativeC;
+    // A `LOFT_CGEN` run is built as one unit: the loft-written generator writes no per-file unit.
+    let per_file_build = native_c && loft::per_file::asked() && std::env::var_os("LOFT_CGEN").is_none();
+    if per_file_build {
+        loft::per_file::want();
+    }
     use crate::data::DefType;
     use std::collections::BTreeMap;
 
@@ -1279,7 +1284,7 @@ pub(crate) fn run_tests(
             // @PLN249 — on the C backend a test file is built file by file as a program is
             // (`LOFT_PER_FILE`): its library files' headers and units are brought up to date
             // first, then the file is parsed with them placed and its unit linked beside theirs.
-            let per_file = if native_c && loft::per_file::asked() {
+            let per_file = if per_file_build {
                 match crate::per_file_build::prepare(
                     &abs_file,
                     &file_lib_dirs,
