@@ -32,7 +32,7 @@ def run(loft, mode, path):
 
 def verdict(loft, mode, path):
     tags = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("// ") and ": " in line:
             key, text = line[3:].split(": ", 1)
             tags.setdefault(key, []).append(text)
@@ -47,6 +47,9 @@ def verdict(loft, mode, path):
 
 
 def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return
     loft = str(pathlib.Path(sys.argv[1]).resolve())
     here = pathlib.Path(__file__).resolve().parent
     files = [pathlib.Path(a).resolve() for a in sys.argv[2:]] or sorted(here.glob("*.loft"))
