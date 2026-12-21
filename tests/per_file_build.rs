@@ -2634,6 +2634,7 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
 /// `use` cycle every file that uses those, which made one edited body cost a whole build.
 /// Answers by hand: `shapes(4, w)` pops jobs 4, 3, 2, 1, 0 (`t` = 10, five names); `twice`
 /// doubles it (20w5), then triples it (30w5); with `t += k.n * 2` it is 60w5.
+/// @falsified-at: 9404d48852 (a vector stub not made by the reader) — `a` and `b` were parsed.
 #[test]
 fn a_travelling_body_keeps_its_vectors_placed_when_another_file_is_edited() {
     let loft = env!("CARGO_BIN_EXE_loft");
