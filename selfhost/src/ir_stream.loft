@@ -736,6 +736,11 @@ fn rewrite(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<
   v3 = match v2 {
     NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c, counts))] },
     NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c, counts))] },
+    NdSpan { pos, inner: si } => match si {
+      NdBlock { block } => ir::NdSpan { pos: pos, inner: ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c, counts))] } },
+      NdLoop { block } => ir::NdSpan { pos: pos, inner: ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c, counts))] } },
+      _ => v2
+    },
     _ => v2
   };
   walker_call(b, ops, f, v3, fresh, fname, c, counts, scope)

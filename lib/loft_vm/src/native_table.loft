@@ -29,6 +29,8 @@ pub fn of(b: ir::Bundle) -> vector<text> {
     };
     if d.c_sig != "" && bodyless {
       out += [d.name];
+    } else if d.native != "" && bodyless && !d.native.starts_with("loft_shared_") && !out.contains(d.native) {
+      out += [d.native];
     }
   }
   out

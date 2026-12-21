@@ -1367,6 +1367,81 @@ pub fn join_base(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, valu
   own::named_join_base(own::ownership_of(b, ops, d, value))
 }
 
+// `join_base_c` — the C writer's twin of `join_base`, skipping a discharge block whose own
+// first bind already joined, copied or adopted the call's answer.
+pub fn join_base_c(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
+  cv = choice_var_arm(b, ops, d, f, value, v);
+  if cv != null {
+    return cv;
+  }
+  if block_hands_over_its_own(b, ops, defs, d, f, value) {
+    return null;
+  }
+  own::named_join_base(own::ownership_of(b, ops, d, value))
+}
+
+// `block_hands_over_its_own` (`@FR-O-Move`) — a block whose value is a local the block itself
+// bound to a store of its own.
+fn block_hands_over_its_own(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node) -> boolean {
+  bl = match own::bare(value) {
+    NdBlock { block } => block[0],
+    _ => null,
+  };
+  if bl == null || len(bl!.operators) == 0 {
+    return false;
+  }
+  w = match own::bare(bl!.operators[len(bl!.operators) - 1]!) {
+    NdVar { n } => n,
+    _ => -1,
+  };
+  if w < 0 || !in_range(f, w) {
+    return false;
+  }
+  for op in bl!.operators {
+    match own::bare(op) {
+      NdSet { var: sv, inner: e } => if sv == w && first_arm_hands_over_own(b, ops, defs, d, f, w, e) {
+        return true;
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
+fn first_arm_hands_over_own(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, w: integer, e: ir::Node) -> boolean {
+  vtp = tp(f, w);
+  bs = base(vtp);
+  u = own::bare(e);
+  if u is NdNull || u is NdVar || u is NdTupleGet {
+    return false;
+  }
+  if (vtp is TyReference) && match u { NdCall { def_nr, args: _ } => b.data.definitions[def_nr]!.name == "OpCopyRecord", _ => false } {
+    return true;
+  }
+  unwitnessed = has_no_deps(vtp) && (owner_witness(f, w) == null || copies_captured_projection(f, w));
+  if own::heap_def_nr(vtp) != null && unwitnessed && is_copyable_projection(b, e) {
+    return false;
+  }
+  rec_bs = (bs is TyReference) || match bs { TyEnum { n: _, is_ref, dep: _ } => is_ref, _ => false };
+  if (u is NdCallRef) && rec_bs && own::named_join_base(own::ownership_of(b, ops, d, e)) != null {
+    return true;
+  }
+  if opaque_callref_bind(b, defs, vtp, e) != null {
+    return true;
+  }
+  shape = first_bind_shape(vtp);
+  rec_shape = (base(shape) is TyReference) || match base(shape) { TyEnum { n: _, is_ref, dep: _ } => is_ref, _ => false };
+  callee = callee_of(b, defs, e);
+  if rec_shape && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+    cdef = b.data.definitions[callee!]!;
+    return !cdef.returned_ref;
+  }
+  if join_record(shape) != null && !(shape is TyOptional) && unwitnessed && !f.variables[w]!.view_elided && choice_var_arm(b, ops, d, f, e, w) != null {
+    return true;
+  }
+  false
+}
+
 // src/bind_lowering.rs fn choice_var_arm (`@FR-B-Copy`) — the variable a CHOICE hands over whole
 // on one of its arms (`class = bound ?? Owned`) while every other arm answers a store of its own
 // or null: the rebind joins on it.  Null for anything else — a second such variable, or an arm

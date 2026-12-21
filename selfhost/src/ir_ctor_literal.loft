@@ -812,8 +812,8 @@ fn runs(b: ir::Bundle) -> boolean {
   (env_variable("LOFT_NO_CTOR_LITERAL") ?? "0") == "0" && !b.open_world
 }
 
-pub fn rewrite_program(b: ir::Bundle) -> integer {
-  if !runs(b) {
+pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> integer {
+  if !runs(b) || observes_entries {
     return 0;
   }
   ctors: vector<Ctor> = [];

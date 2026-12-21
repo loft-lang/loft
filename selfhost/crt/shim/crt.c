@@ -2997,6 +2997,15 @@ void loft_crt_enter_source_dir(const char *dir, int64_t dir_len, int64_t program
     loft_program_relative = (int) program_relative;
     const char *env = getenv("LOFT_PATHS");
     if (env) loft_program_relative = (env[0] == 'p' || env[0] == 'P');
+    {
+        loft_cx *cx = &loft_main_cx;
+        cx->h_policy_read = 1;
+        cx->h_untagged = getenv("LOFT_NO_HASH_TAG") != 0;
+        cx->h_no_inline = cx->h_untagged || getenv("LOFT_NO_HASH_INLINE") != 0;
+        cx->h_no_narrow = getenv("LOFT_NO_HASH_NARROW") != 0;
+        cx->h_trace = getenv("LOFT_CRT_TRACE_HASH_LAYOUT") != 0;
+        LOFT_PUB_SET(loft_fs_loft_swap_in_traced, getenv("LOFT_CRT_TRACE_STORE_SWAP") != 0 ? 1 : 0);
+    }
 #if defined(LOFT_POSIX)
     if (loft_program_relative && *loft_anchor && chdir(loft_anchor) != 0) {}
 #elif defined(_WIN32)
@@ -3005,6 +3014,11 @@ void loft_crt_enter_source_dir(const char *dir, int64_t dir_len, int64_t program
 }
 
 void loft_crt_leave_source_dir(void) {
+    {
+        loft_cx *cx = &loft_main_cx;
+        cx->h_trace = 0;
+        LOFT_PUB_SET(loft_fs_loft_swap_in_traced, 0);
+    }
 #if defined(LOFT_POSIX)
     if (loft_crt_has_saved_cwd && chdir(loft_crt_saved_cwd) != 0) {}
 #elif defined(_WIN32)

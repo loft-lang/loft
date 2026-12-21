@@ -68,13 +68,13 @@ use call_groups;
 
 // Every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
-pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
+pub fn check(b: ir::Bundle, from: integer, observes_entries: boolean = false) -> vector<text> {
   unused_ivs: vector<scope::Intervals> = [];
-  check_with_ivs(b, from, unused_ivs)
+  check_with_ivs(b, from, unused_ivs, observes_entries: observes_entries)
 }
 
 #long "inherited"
-pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Intervals>) -> vector<text> {
+pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Intervals>, observes_entries: boolean = false) -> vector<text> {
   refused: vector<text> = [];
   all_reasons = (env_variable("LOFT_SCOPE_ALL_REASONS") ?? "0") != "0";
   ops = scope_scan::ops_of(b);
@@ -89,7 +89,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   scope_variants::rewrite_program(b, from);
   // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites; the
   // clauses not carried refuse their function.
-  reuse = scope_pure_reuse::rewrite_program(b, from, free);
+  reuse = scope_pure_reuse::rewrite_program(b, from, free, observes_entries: observes_entries);
   #decreases len(b.data.definitions) - len(free)
   while len(free) < len(b.data.definitions) {
     free += [true];

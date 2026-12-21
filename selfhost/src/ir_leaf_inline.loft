@@ -1130,8 +1130,8 @@ fn calls_a_leaf(n: ir::Node, caller: integer, leaf_of: vector<integer>) -> boole
 
 // Every admitted leaf call inlined and the bodies
 // reduced; answers how many calls were inlined.
-pub fn rewrite_program(b: ir::Bundle) -> integer {
-  if env_on("LOFT_NO_INLINE_LEAF") || b.open_world || profiled() {
+pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> integer {
+  if env_on("LOFT_NO_INLINE_LEAF") || b.open_world || observes_entries || profiled() {
     return 0;
   }
   leaves: vector<Leaf> = [];
