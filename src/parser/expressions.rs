@@ -2104,6 +2104,10 @@ impl Parser {
             // scalar-into-boxed-scalar overwrite this guard exists for, and without the peel
             // the flip is reverted on the first `x = â¦` in the body.
             && (value_attr.typedef.base().is_equal(tp.base())
+                || self.data.same_nullable_struct(&value_attr.typedef, tp).is_some()
+                || self.data.nullable_struct_payload(&value_attr.typedef).is_some_and(
+                    |s| matches!(tp.base(), Type::Reference(d, _) if *d == s),
+                )
                 || (matches!(value_attr.typedef.base(), Type::Integer(_))
                     && matches!(tp.base(), Type::Integer(_))))
         {
@@ -14467,7 +14471,9 @@ use a separate collection or add after the loop"
         }
         let cell = crate::parser::vectors::boxed_cell_def(self.vars.tp(v), &self.data)?;
         let value = self.data.def(cell).attributes().first()?;
-        matches!(value.typedef.base(), Type::Tuple(_)).then_some(v)
+        (matches!(value.typedef.base(), Type::Tuple(_))
+            || crate::parser::vectors::record_cell_value(&value.typedef, &self.data))
+        .then_some(v)
     }
 
     /// Plan-22 phase 02d-iii.d — prepend cell allocation when a
