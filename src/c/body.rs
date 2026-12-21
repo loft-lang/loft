@@ -5730,6 +5730,10 @@ impl FnWriter<'_> {
         }
         self.dc_before(v, ind);
         if self.append_site(v, ind)? {
+            // The twin grew the vector as the plain append does, so the headers held for it
+            // are derived again here (`@FR-R-Header`'s growth half) — under a span too, which
+            // `append_site` reads through.
+            self.refresh_grown_header(v, ind);
             return Ok(());
         }
         // `@FR-E-Report` — an assignment or `return` of a located value (an inlined leaf's
