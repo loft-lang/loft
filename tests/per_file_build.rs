@@ -3307,3 +3307,45 @@ fn a_test_file_links_its_libraries_units_on_every_run() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// A placed generic whose body calls another generic at its own bound type variables is made
+/// as the parse makes it: `swap_last`'s `B` and `A` stand in for `pair_up`'s `Printable`
+/// bounds through their method stubs, which the placement makes for each placed bound holder
+/// (`create_bound_method_stubs`) before it makes the instances a placed body names.  Answers by
+/// hand: `swap_last(7, ["y", "z"])` is `pair_up("z", 7)`, `z:7`, and `z:8` after the edit.
+/// @falsified-at: HEADSHA with the placed holders' stubs left out — "'B' does not satisfy
+///   interface 'Printable': it has no text rendering".
+#[test]
+fn a_placed_generic_calls_a_generic_at_its_own_bound_variables() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_bound_vars");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/gl.loft",
+            "pub fn pair_up<K: Printable, V: Printable>(k: K, v: V) -> text { \"{k}:{v}\" }\n\
+             pub fn swap_last<A: Printable, B: Printable>(a: A, bs: vector<B>) -> text {\n  \
+             pair_up(bs[len(bs) - 1], a)\n}\n",
+        ),
+        (
+            "main.loft",
+            "use gl::*;\n\nfn main() {\n  v: vector<text> = [\"y\", \"z\"];\n  \
+             println(swap_last(7, v));\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "z:7");
+    edit(&dir, "main.loft", "swap_last(7, v)", "swap_last(8, v)");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "z:8");
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

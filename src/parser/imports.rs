@@ -1080,6 +1080,20 @@ impl Parser {
             &members,
             &|uf| outside.get(uf).copied(),
         )?;
+        // A placed bound holder's method stubs, made as its file's parse made them
+        // (`create_bound_method_stubs`): the header carries the holder and its bounds, and its
+        // methods are keyed to the stubs (`Data::method_key`), which an instance made below
+        // looks up when it checks a bound the holder stands in for.
+        let holders: Vec<(u32, Vec<u32>)> = placement
+            .defs
+            .iter()
+            .flatten()
+            .filter(|&&d| self.data.def(d).bound_holder && !self.data.def(d).bounds.is_empty())
+            .map(|&d| (d, self.data.def(d).bounds.clone()))
+            .collect();
+        for (holder, bounds) in holders {
+            self.create_bound_method_stubs(holder, &bounds);
+        }
         // A body that travels in a header names the generic instances its parse made; the
         // program makes each one it lacks as a call would (`headers::PendingInstance`).
         let mut made = Vec::new();
