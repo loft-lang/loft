@@ -83,6 +83,9 @@ struct Keys {
     /// those its bodies call into without using (`@reaches`).
     uses: Vec<(String, String)>,
     api: String,
+    /// The file declares a loft function with a body (`@bodied`): only then does its unit hold
+    /// anything.
+    bodied: bool,
 }
 
 fn read_keys(path: &Path) -> Option<Keys> {
@@ -92,6 +95,7 @@ fn read_keys(path: &Path) -> Option<Keys> {
         build: String::new(),
         uses: Vec::new(),
         api: String::new(),
+        bodied: false,
     };
     for line in text.lines() {
         if let Some(v) = line.strip_prefix("@source ") {
@@ -107,6 +111,8 @@ fn read_keys(path: &Path) -> Option<Keys> {
             }
         } else if let Some(v) = line.strip_prefix("@api ") {
             keys.api = v.to_string();
+        } else if line.starts_with("@bodied ") {
+            keys.bodied = true;
         }
     }
     Some(keys)
@@ -460,6 +466,7 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
                 build: String::new(),
                 uses: Vec::new(),
                 api: String::new(),
+                bodied: false,
             }),
         );
     }
@@ -778,6 +785,16 @@ pub(crate) fn splice(
     head.extend(tail);
     check_copies(&head)?;
     record_program_uses(data, prepared);
+    // A library with no function body has no unit in the C: it is stored empty, as a job
+    // stores such a member's, or the next build takes the file for one a failed build left
+    // with a header and no unit, and runs its front end again.
+    for lib in known_libs(&prepared.state, &prepared.hdr) {
+        if lib.keys.as_ref().is_some_and(|k| !k.bodied)
+            && !fa::exists(unit_file(&prepared.units, &lib.path))
+        {
+            store_unit(&prepared.units, &lib.path, "")?;
+        }
+    }
     Ok(head.concat())
 }
 

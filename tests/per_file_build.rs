@@ -2625,7 +2625,7 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
 /// `use` cycle.  Answers by hand: `nested(3)` sums `i + 10 i` for `i` below 3 (33);
 /// `others(2)` is 100 + 101; `pairs(3)` sums `k + 7 k` (24); `round(3)` is 14, with
 /// `back(n) = 3 + 3 n + round(n - 1)` and `round(n) = back(n - 1) + 1`; `twice(5)` is 10,
-/// then 15.
+/// then 15.  The edit of `b` runs `b`'s front end alone, though `c` has no function.
 /// @falsified-at: dc41adcee6 (its wrappers from `vectors` not made) — the second build failed to link.
 #[test]
 fn a_vector_a_body_holds_keeps_its_wrapper_when_another_file_is_edited() {
@@ -2674,5 +2674,12 @@ fn a_vector_a_body_holds_keeps_its_wrapper_when_another_file_is_edited() {
     edit(&dir, "lib/b.loft", "n * 2", "n * 3");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "33 201 24 14 15");
+    // `c` declares no function, so the whole build cut it no unit: it is stored empty, and the
+    // edit of `b` runs `b`'s front end alone.
+    assert!(
+        step.fronts.iter().all(|f| f.ends_with("b.loft")),
+        "an edit of `b` ran other front ends: {:?}",
+        step.fronts
+    );
     let _ = fa::remove_dir_all(&dir);
 }
