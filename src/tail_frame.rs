@@ -337,14 +337,13 @@ fn copy_refusal(
 /// `@FR-R-TailSelf` — the copy this frame holds of parameter `p`, if it holds one the jump
 /// can hand on: the shadow the parser gives a value-struct parameter, or a text parameter the
 /// body writes (`__tp_<name>`, a local seeded from the parameter at entry, the body's uses
-/// renamed to it).  Where the function returns a record copy, the parser promotes it onto
-/// the hidden result buffer, an argument the jump already forwards to the next pass.  Not
-/// held: a tuple's copy, which brings backings of its own, and a text copy promoted onto the
-/// hidden `&text` result buffer, which the scope pass delivers in two steps after the call
-/// (`__ret_N = f(…); copy = __ret_N`) where the tail finder does not look.
+/// renamed to it).  Where the function returns the copy, the parser promotes it onto the
+/// hidden result buffer (a record's, or the `&text` one), an argument the jump already
+/// forwards to the next pass.  A tuple's copy brings backings of its own and is not held.
 pub(crate) fn held_copy(vars: &Function, p: u16) -> Option<u16> {
-    let kind = |t: &Type| {
-        matches!(t, Type::Text(_) | Type::Reference(..)) || matches!(t.base(), Type::Reference(..))
+    let kind = |t: &Type| match t {
+        Type::RefVar(inner) => matches!(inner.base(), Type::Text(_)),
+        _ => matches!(t, Type::Text(_)) || matches!(t.base(), Type::Reference(..)),
     };
     if !kind(vars.tp(p)) {
         return None;
@@ -420,7 +419,10 @@ fn is_delivery_place(x: u16, vars: &Function) -> bool {
 /// instantiation, before that) — `x` a delivery place, preceded by releases (and line markers)
 /// only, preceded at `ops[m]` by the statement that WRITES `x` — `x = E` itself, or an `if`
 /// whose arms write it.  Every `x = E` in that statement puts `E` in value position, with those
-/// releases as the epilogue a jump must run.  Answers `(m, j, x)`.
+/// releases as the epilogue a jump must run.  Answers `(m, j, x)`.  Where that statement is the
+/// second step of a two-step delivery (`tmp = E; x = tmp`: a text result's buffer written from
+/// the call's temporary, which is released after), the first step is the delivery: answers
+/// `(m - 1, j, tmp)`, `E` in value position.
 pub(crate) fn delivery(
     ops: &[Value],
     vars: &Function,
@@ -447,7 +449,15 @@ pub(crate) fn delivery(
         return None;
     }
     let m = m - 1;
-    writes_place(&ops[m], *x).then_some((m, j, *x))
+    if !writes_place(&ops[m], *x) {
+        return None;
+    }
+    if let Some(k) = ops[..m].iter().rposition(|op| !is_line(op))
+        && let Some(tmp) = two_step(ops, k, *x, vars)
+    {
+        return Some((k, j, tmp));
+    }
+    Some((m, j, *x))
 }
 
 /// The join lowering delivers in two steps — `tmp = E; x = tmp`, `tmp` a compiler

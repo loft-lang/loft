@@ -426,7 +426,7 @@ non-null parameter were not affected.
 **More recursions run as loops, to any depth.**  A function that calls itself as its last step
 now runs as a loop when it holds a local whose type has `operator drop` (the hook still runs once
 a round), when it hands on a value-struct parameter, and when it appends to a text parameter and
-hands it on (`s += "x"; f(n - 1, s)`).  Each of these stopped at 10 000 frames before, and the
+hands it on (`s += "x"; f(n - 1, s)`), returning it at the end or not.  Each of these stopped at 10 000 frames before, and the
 first said nothing about it.  `warning[tail-call-not-jumped]` now gives the right reason for the
 shapes that still stay a call, a tuple parameter among them, and says that the 10 000-frame
 limit belongs to a development build.

@@ -6,7 +6,8 @@
 // parameter on: the recursion runs 100 000 deep, each round sees what the round before wrote,
 // and the caller's value is unchanged.  A value struct passed on unwritten, written each round,
 // written beside a hooked local, returned, as a generic's instance, and as a `V?` present and
-// absent; a text appended to on every round and on some, and in a void body.  Values by hand.
+// absent; a text appended to on every round and on some, in a void body, and returned (the copy is
+// then the text result's buffer, delivered in two steps after the call).  Values by hand.
 //
 // @falsified-at: 275fb6784f — interpret exit 1 -> 0, native exit 1 -> 0: the call stays a call
 //   (warned with a wrong reason) and stops at 10 000 frames.
@@ -26,6 +27,7 @@ fn generic<T>(n: integer, p: T, acc: integer) -> integer { if n == 0 { acc } els
 fn nullable(n: integer, p: V?) -> integer { if n == 0 { if p == null { -1 } else { p!.a } } else { nullable(n - 1, p) } }
 fn appended(n: integer, s: text) -> integer { if n == 0 { return len(s); } s += "x"; appended(n - 1, s) }
 fn some_rounds(n: integer, s: text) -> integer { if n == 0 { return len(s); } if n % 2 == 0 { s += "y"; } some_rounds(n - 1, s) }
+fn text_result(n: integer, s: text) -> text { if n == 0 { return s; } s += "q"; text_result(n - 1, s) }
 fn into(n: integer, s: text, out: &vector<text>) { if n == 0 { out += [s]; return; } s += "z"; into(n - 1, s, out) }
 
 #test
@@ -52,4 +54,7 @@ fn test_a_written_text_parameter() {
   o: vector<text> = [];
   into(100000, "", o);
   assert("{len(o)} {len(o[0])}" == "1 100000", "void body {len(o)}");
+  t2 = "a";
+  r = text_result(100000, t2);
+  assert("{len(r)} {r[0..2]} {t2}" == "100001 aq a", "text result {len(r)}");
 }

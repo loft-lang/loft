@@ -165,8 +165,8 @@ and its vector form at the whole-value writes, the accessor's lowering
 **Decision.** A self-call in tail position is a jump that reuses the frame (`(R-TailSelf)`,
 [formal/rewrites.md](formal/rewrites.md)).  Where the frame cannot be reused — an argument that
 makes a fresh value or names a local for a store-held parameter, a text or `&` parameter handed
-anything but itself, a parameter whose frame copy the jump cannot hand on (a tuple's, a written
-text that is also the result), a `&` local, a result of a kind the scope pass delivers through no
+anything but itself, a parameter whose frame copy the jump cannot hand on (a tuple's), a `&`
+local, a result of a kind the scope pass delivers through no
 place (a closure, a tuple holding one or a tuple), a generator, a `parallel` block or a closure in
 the body — the call stays an ordinary call and `warning[tail-call-not-jumped]` says so at the
 call (for a generic, at each instance), naming the variable, the cost (a development build stops
