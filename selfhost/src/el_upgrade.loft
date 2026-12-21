@@ -13,6 +13,7 @@ use el_ir;
 use el_vars;
 use el_expressions;
 use el_ex_base;
+use el_types;
 
 pub fn synth_upgrade_drain(e: el::El) {
   loads: vector<integer> = [];
@@ -124,10 +125,11 @@ fn wrap_list(l: vector<ir::Node>, loads: vector<integer>, drain: integer) -> vec
 }
 
 // `synth_upgrade_fills`' selection: a stored field of a program struct whose declared default is
-// neither absent, a constant, nor a literal (`fold_declared_default`).
+// neither absent, a constant, nor a literal (`fold_declared_default`).  An open instance
+// (`Box<T>` inside a template) is no stored type.
 fn needs_fills(e: el::El) -> boolean {
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_STRUCT || d.known_type == el::NO_TYPE || starts_with(d.name, "__") {
+    if d.def_type != el::DT_STRUCT || d.known_type == el::NO_TYPE || starts_with(d.name, "__") || el_types::is_open_instance(e, d#index) {
       continue;
     }
     for a in d.attributes {

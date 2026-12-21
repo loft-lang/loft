@@ -10498,9 +10498,12 @@ impl Parser {
     pub(crate) fn synth_upgrade_fills(&mut self) {
         let mut todo: Vec<(u32, usize)> = Vec::new();
         for d_nr in 0..self.data.definitions() {
+            // An open instance (`Box<T>` inside a template) is no stored type: a store holds
+            // the concrete instances its monomorphs name, each with fills of its own.
             if self.data.def_type(d_nr) != DefType::Struct
                 || self.data.def(d_nr).known_type() == u16::MAX
                 || self.data.def(d_nr).name().starts_with("__")
+                || self.data.is_open_instance(d_nr)
             {
                 continue;
             }
