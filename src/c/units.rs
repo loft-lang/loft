@@ -587,7 +587,18 @@ pub fn parts_as_copies(text: &str) -> String {
         for line in part.split_inclusive('\n') {
             let bare = without_storage(line);
             if depth == 0 && is_definition(bare) && function_name(bare).is_some() {
+                // The lines directly above the head that lead into it (a `#define` its body
+                // uses, a comment) go with it.
+                let mut lead = chunk.len();
+                for l in chunk.split_inclusive('\n').rev() {
+                    if !(l.starts_with("#define") || l.starts_with("/*") || l.starts_with("//")) {
+                        break;
+                    }
+                    lead -= l.len();
+                }
+                let led = chunk.split_off(lead);
                 flush(out, &mut chunk);
+                chunk = led;
             }
             if line.starts_with("#if") {
                 depth += 1;
@@ -956,7 +967,8 @@ mod tests {
         let text = format!(
             "\nstatic void p_cold0(loft_cx *cx) {{\n  f();\n}}\n\nstatic inline void q__wr(void) {{\n}}\n\
              {SPLIT_FN}one.loft*/\nvoid wrap(void) {{\n}}\n{SPLIT_FN_END}\n\
-             #if X\nstatic void r(void) {{\n}}\n#else\nstatic void r(void) {{\n}}\n#endif\n"
+             #if X\nstatic void r(void) {{\n}}\n#else\nstatic void r(void) {{\n}}\n#endif\n\
+             #define S 1\nstatic void s(void) {{\n  S;\n}}\n#undef S\n"
         );
         let out = parts_as_copies(&text);
         let (shared, files, copies) = by_file(&out);
@@ -969,7 +981,15 @@ mod tests {
             Some("\nvoid wrap(void) {\n}\n")
         );
         let defines: Vec<Vec<String>> = copies.iter().map(|c| c.defines.clone()).collect();
-        assert_eq!(defines, [vec!["p_cold0"], vec!["q__wr"], vec!["r", "r"]]);
+        assert_eq!(
+            defines,
+            [vec!["p_cold0"], vec!["q__wr"], vec!["r", "r"], vec!["s"]]
+        );
+        assert!(
+            copies[3].text.starts_with("\n#define S 1\n"),
+            "a `#define` above a head goes with it: {:?}",
+            copies[3].text
+        );
     }
 
     #[test]
