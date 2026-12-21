@@ -87,13 +87,25 @@ fn header_file(hdr: &Path, label: &str) -> PathBuf {
     hdr.join(format!("{}.hdr", label.replace("::", ".")))
 }
 
-/// The stored unit of library file `path`.
+/// The stored unit of library file `path`, generated from what its unit is generated from now
+/// besides its source (`per_file::unit_inputs`, `@FR-Art-Key`): a unit stored under other
+/// inputs is no unit of this build's, so its file is built again.
 fn unit_file(units: &Path, path: &str) -> PathBuf {
+    units.join(format!(
+        "{}{}.c",
+        unit_prefix(path),
+        loft::per_file::unit_inputs(path)
+    ))
+}
+
+/// The start of every stored unit's name of library file `path`, whatever it was generated
+/// from.
+fn unit_prefix(path: &str) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut h);
     let stem = fa::file_stem(Path::new(path)).unwrap_or_default();
-    units.join(format!("{stem}-{:016x}.c", h.finish()))
+    format!("{stem}-{:016x}-", h.finish())
 }
 
 fn remove_header(hdr: &Path, label: &str) {
@@ -143,11 +155,32 @@ impl Prepared {
 ///
 /// # Errors
 /// A library file that does not compile: its process's diagnostics.
+/// Why a per-file build could not prepare its libraries.
+pub(crate) enum Stop {
+    /// The C backend refused a library file's unit: the whole build answers for the program,
+    /// as it would have been asked to.
+    Refused,
+    /// Anything else, said as it is to be printed.
+    Failed(String),
+}
+
+impl From<String> for Stop {
+    fn from(why: String) -> Stop {
+        Stop::Failed(why)
+    }
+}
+
+/// Where a library job's process records that the C backend refused its unit: beside the C it
+/// was asked to write (`--native-emit <out>`), so the driver tells a refusal from a failure.
+pub(crate) fn refusal_marker(out: &Path) -> PathBuf {
+    with_ext(out, "refused")
+}
+
 pub(crate) fn prepare(
     abs_file: &str,
     lib_flags: &[String],
     std_dir: &str,
-) -> Result<Prepared, String> {
+) -> Result<Prepared, Stop> {
     let state = state_dir(abs_file);
     let hdr = state.join("hdr");
     let units = state.join("units");
@@ -298,11 +331,11 @@ fn run_level(
     groups: &[Vec<usize>],
     libs: &[Lib],
     jobs: &[usize],
-) -> Result<usize, String> {
+) -> Result<usize, Stop> {
     let width = crate::c_driver::units_jobs().max(1);
     let begin = std::time::Instant::now();
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let results: std::sync::Mutex<Vec<(usize, Result<crate::build_times::Proc, String>)>> =
+    let results: std::sync::Mutex<Vec<(usize, Result<crate::build_times::Proc, Stop>)>> =
         std::sync::Mutex::new(Vec::with_capacity(jobs.len()));
     std::thread::scope(|s| {
         for _ in 0..width.min(jobs.len()) {
@@ -323,7 +356,7 @@ fn run_level(
         .into_inner()
         .map_err(|_| "a build thread panicked".to_string())?;
     if all.len() != jobs.len() {
-        return Err("a build thread panicked".into());
+        return Err(Stop::Failed("a build thread panicked".into()));
     }
     all.sort_by_key(|(k, _)| *k);
     let mut procs = Vec::with_capacity(all.len());
@@ -435,7 +468,7 @@ fn run_job(
     lib_flags: &[String],
     job: usize,
     members: &[&Lib],
-) -> Result<crate::build_times::Proc, String> {
+) -> Result<crate::build_times::Proc, Stop> {
     let work = prepared.state.join("jobs").join(job.to_string());
     let _ = fa::remove_dir_all(&work);
     let new_hdr = work.join("hdr");
@@ -476,7 +509,12 @@ fn run_job(
         .map_err(|e| format!("{}: {e}", exe.display()))?;
     let ms = start.elapsed().as_millis() as u64;
     if !ran.status.success() {
-        return Err(String::from_utf8_lossy(&ran.stderr).trim_end().to_string());
+        if fa::exists(refusal_marker(&out)) {
+            return Err(Stop::Refused);
+        }
+        return Err(Stop::Failed(
+            String::from_utf8_lossy(&ran.stderr).trim_end().to_string(),
+        ));
     }
     for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
         if let Some(name) = fa::file_name(&entry) {
@@ -531,6 +569,16 @@ fn run_job(
 
 fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
     let f = unit_file(units, path);
+    // A unit stored under other inputs is never read again.
+    let prefix = unit_prefix(path);
+    for old in fa::read_dir(units).unwrap_or_default() {
+        if old
+            .file_name()
+            .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".c"))
+        {
+            let _ = fa::remove_file(&old);
+        }
+    }
     let tmp = with_ext(&f, &format!("{}.tmp", crate::file_access::scratch_tag()));
     fa::write(&tmp, text).map_err(|e| e.to_string())?;
     fa::rename(&tmp, &f).map_err(|e| e.to_string())

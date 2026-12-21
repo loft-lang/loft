@@ -122,3 +122,32 @@ pub fn unit_use(id: &str) -> Option<String> {
 pub fn unit_label(id: &str) -> Option<String> {
     unit_uses().get(id).map(|(l, _)| l.clone())
 }
+
+/// What a library file's unit is generated from besides its source and this build
+/// (`@FR-Art-Key`): the switches that change generated code
+/// (`native_key::generation_switches`) and the components the file's package binds, each
+/// found or absent with the build stamped beside it (`native_key::component_fingerprint`) and
+/// where it was found: the C holds what the search found, a refusal or a call to that place.  A stored unit is named by it, so one
+/// generated from other inputs is not found and its file is built again
+/// (`per_file_build::unit_file`).
+#[must_use]
+pub fn unit_inputs(file: &str) -> String {
+    let package: Vec<String> = std::path::Path::new(file)
+        .ancestors()
+        .skip(1)
+        .find(|d| crate::file_access::exists(d.join("loft.toml")))
+        .map(|d| d.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
+    // The C calls a component where this build found it, so where it lies is an input too.
+    let places: Vec<String> = package
+        .iter()
+        .filter_map(|dir| crate::native_build::prebuilt_native_lib(dir))
+        .collect();
+    format!(
+        "{:016x}{:016x}{:016x}",
+        crate::opt::native_key::generation_switches(),
+        crate::opt::native_key::component_fingerprint(&package),
+        crate::cache::stable_hash(&places.iter().map(String::as_bytes).collect::<Vec<_>>())
+    )
+}

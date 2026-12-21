@@ -2791,6 +2791,18 @@ fn emit_unit_with(
     if split {
         link::seed_link(&cx);
     }
+    // @PLN249: a file placed from its header calls its package's prebuilt library from its own
+    // unit, out of this one's reach; the program still opens it and builds the runtime that
+    // resolves its symbols (`LOFT_FFI`), as a whole build of the file's calls does.
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if data.placed_sources.contains(&def.source)
+            && !def.native().is_empty()
+            && let Some(lib) = prebuilt_library(data, def.native())
+        {
+            cx.ffi_libs.borrow_mut().insert(lib);
+        }
+    }
     for &d in &fns {
         crate::data::checkpoint_def("codegen-c", data, d);
         // @PLN249: a function placed from its file's header has its body in that file's unit;

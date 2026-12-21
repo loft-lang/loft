@@ -1841,3 +1841,46 @@ fn a_refused_per_file_build_runs_interpreted_with_its_libraries_whole() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN249 — a per-file build answers as the whole build does when a library file's own build
+/// refuses a function the program never reaches: a library's unit roots every function another
+/// file may call, so its build meets a refusal the program's whole build never makes.  The
+/// whole build answers; with `--native` it runs the program natively.  The first build stores
+/// the state, so the second runs the library's own build.
+/// Answers by hand: `lb::twice(21)` is 42.
+/// @falsified-at 722c638962: exit 1, the library job's refusal printed as a failure, nothing
+/// run.
+#[test]
+fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("unreached");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/lb.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n\
+         pub fn unused(n: integer) -> integer { n + 1 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use lb;\n\nfn main() {\n  println(\"answer {lb::twice(21)}\");\n}\n",
+    )
+    .expect("write a source");
+    // The first build stores the state; the switch re-keys the library's unit, whose own
+    // build then refuses `unused`.
+    assert_eq!(build(loft, &dir).answer, "answer 42");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_C_REFUSE", "unused")
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--native", "--lib", "lib", "main.loft"])
+        .output()
+        .expect("run loft");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "the program runs: {err}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), "answer 42");
+    assert_eq!(err.trim(), "", "nothing is said");
+    let _ = fa::remove_dir_all(&dir);
+}

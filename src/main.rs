@@ -7111,7 +7111,7 @@ fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
 // Human-readable by default; `--json` for structured output (mirrors `loft api`).
 
 /// This command again as a whole build (`LOFT_PER_FILE=0`), for a per-file build the C
-/// backend refused: its exit code.
+/// backend refused, in the program's file or a library's: its exit code.
 fn run_whole() -> i32 {
     let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
     let mut cmd = Spawn::new(Program::os(&exe))
@@ -9840,7 +9840,10 @@ fn main() {
     let per_file = per_file_wanted.then(|| {
         match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
             Ok(prepared) => prepared,
-            Err(why) => {
+            // A library file the C backend refuses: the whole build answers, refusing or
+            // falling back as it is asked to.
+            Err(per_file_build::Stop::Refused) => std::process::exit(run_whole()),
+            Err(per_file_build::Stop::Failed(why)) => {
                 eprintln!("{why}");
                 std::process::exit(1);
             }
@@ -11821,6 +11824,13 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             Ok(c) => c,
             Err(r) => {
                 let reason = r.message();
+                // A per-file build answers as the whole build does: the whole build is the
+                // meaning, and a per-file one may root more than the program reaches and has
+                // no bodies for the files it placed.  The same command runs again whole, which
+                // refuses or falls back as it is asked to.
+                if per_file.is_some() {
+                    std::process::exit(run_whole());
+                }
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers
                 // another command (NATIVE.md § Native→interpreter fallback).
@@ -11829,19 +11839,23 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                 if native_requested
                     || native_required
                     || ship_build
-                    || (p.headers_dir.is_some() && per_file.is_none())
+                    || p.headers_dir.is_some()
                 {
+                    // A per-file build's library job says it was refused, not failed.
+                    if std::env::var_os("LOFT_UNIT_USE").is_some()
+                        && let Some(out) = native_emit.as_deref().filter(|o| !o.is_empty())
+                    {
+                        let _ = fa::write(
+                            per_file_build::refusal_marker(std::path::Path::new(out)),
+                            &reason,
+                        );
+                    }
                     eprintln!("loft: {reason}");
                     std::process::exit(2);
                 }
                 // Any other run interprets, saying why in a source checkout — whoever runs
                 // there can act on the reason — and silently from a release, as the
                 // no-compiler fallback below does (NATIVE.md § Native→interpreter fallback).
-                // A per-file build placed its library files without their bodies: the same
-                // command runs again as a whole build, which falls back as this one would.
-                if per_file.is_some() && !p.data.placed_sources.is_empty() {
-                    std::process::exit(run_whole());
-                }
                 if native_utils::loft_source_tree().is_some() {
                     eprintln!("loft: {reason}; running interpreted instead.");
                 }
