@@ -586,7 +586,9 @@ pub(crate) fn link_seed(prepared: &Prepared) -> String {
                 fa::read_to_string(prepared.units.join(fa::file_name(&e).unwrap_or_default()))
             {
                 for line in text.lines().filter(|l| {
-                    l.starts_with("extern const ") || loft::c::dispatcher_code(l).is_some()
+                    l.starts_with("extern const ")
+                        || loft::c::dispatcher_code(l).is_some()
+                        || *l == loft::c::DROP_CLOSURE
                 }) {
                     seed.push_str(line);
                     seed.push('\n');
