@@ -1322,7 +1322,7 @@ pub(crate) fn run_tests(
                 // `@C173` — a `--lib` given to `loft test` outranks a pin, as in a run.
                 p.flag_lib_dirs = flag_lib_dirs.to_vec();
                 if let Some(prepared) = &per_file {
-                    p.headers_dir = Some(prepared.hdr.to_string_lossy().to_string());
+                    p.headers_dir = prepared.place_from();
                     p.data.per_file = true;
                 }
                 // @PLN86 / #631 — apply the package's `[sandbox]` policy so admission runs

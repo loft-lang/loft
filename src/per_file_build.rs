@@ -36,6 +36,8 @@ pub(crate) struct Prepared {
     units: PathBuf,
     /// How many library files' front ends this build ran.
     pub(crate) front_ends: usize,
+    /// The build is whole: every file is parsed, and it writes every header and unit again.
+    whole: bool,
 }
 
 /// A library file the state knows: its key, its source and what its header's `.keys` says.
@@ -140,6 +142,13 @@ fn state_dir(abs_file: &str) -> PathBuf {
 }
 
 impl Prepared {
+    /// The directory the program's parse places library files from: none for a whole build,
+    /// which parses every file, so a header another build of the program writes meanwhile is
+    /// not placed before that build has stored its unit.
+    pub(crate) fn place_from(&self) -> Option<String> {
+        (!self.whole).then(|| self.hdr.to_string_lossy().to_string())
+    }
+
     /// The program's roots, as its library processes are handed them: the process that links
     /// the program names its files from them too, so every process names a file alike.
     pub(crate) fn roots(&self) -> loft::source_name::Roots {
@@ -173,6 +182,7 @@ pub(crate) fn prepare(
         hdr: hdr.clone(),
         units,
         front_ends: 0,
+        whole: false,
     };
     let mut libs = known_libs(&state, &hdr);
     let build = loft::cache::build_signature();
@@ -182,11 +192,18 @@ pub(crate) fn prepare(
             .any(|l| l.keys.as_ref().is_some_and(|k| k.build != build))
     {
         // No build finished here, or another loft wrote it: every header and unit is the
-        // whole build's to write again.
-        let _ = fa::remove_dir_all(&state);
+        // whole build's to write again.  Its files go, its directories stay: another build of
+        // this program may be writing into them now, each file staged apart and renamed into
+        // place, and finds them there.
+        let _ = fa::remove_file(state.join("main.uses"));
         for d in [&prepared.hdr, &prepared.units] {
-            fa::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+            for entry in fa::read_dir(d).unwrap_or_default() {
+                if let Some(name) = fa::file_name(&entry) {
+                    let _ = fa::remove_file(d.join(name));
+                }
+            }
         }
+        prepared.whole = true;
         crate::build_times::reused_libraries(0, true);
         return Ok(prepared);
     }
@@ -455,7 +472,11 @@ fn run_job(
     job: usize,
     members: &[&Lib],
 ) -> Result<crate::build_times::Proc, String> {
-    let work = prepared.state.join("jobs").join(job.to_string());
+    // A directory no other build of the program writes at the same time.
+    let work = prepared
+        .state
+        .join("jobs")
+        .join(format!("{job}-{}", fa::scratch_tag()));
     let _ = fa::remove_dir_all(&work);
     let new_hdr = work.join("hdr");
     fa::create_dir_all(&new_hdr).map_err(|e| e.to_string())?;

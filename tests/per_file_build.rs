@@ -2141,6 +2141,64 @@ fn a_file_naming_its_importers_type_is_built_with_it() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// Runs of one program at the same time share its per-file state: each answers, whether the
+/// state is cold (each a whole build, writing every header and unit) or each finds a library
+/// edited (each running that file's job).  A whole build keeps the state's directories and
+/// places nothing, and a job works in a directory of its own process.  Answers by hand:
+/// `lc::sum(4)` is 4 + 100, 104, and 4 + 200 after the edit.
+/// @falsified-at: HEADSHA with the whole build removing the state's directory — a run failed
+///   "…/hdr: No such file or directory".
+#[test]
+fn runs_of_one_program_at_once_share_its_state() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("runs_at_once");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/lc.loft"),
+        "pub fn sum(n: integer) -> integer {\n  n + 100\n}\n",
+    )
+    .expect("write lc");
+    fa::write(
+        dir.join("main.loft"),
+        "use lc;\n\nfn main() {\n  println(\"{lc::sum(4)}\");\n}\n",
+    )
+    .expect("write main");
+    let at_once = |want: &str, round: &str| {
+        let children: Vec<_> = (0..6)
+            .map(|_| {
+                loft::platform::process::harness_command(loft)
+                    .current_dir(&dir)
+                    .env("LOFT_PER_FILE", "1")
+                    .env_remove("LOFT_NO_CACHE")
+                    .env_remove("LOFT_NATIVE_CACHE_DIR")
+                    .args(["--native", "--lib", "lib", "main.loft"])
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .expect("spawn loft")
+            })
+            .collect();
+        for child in children {
+            let out = child.wait_with_output().expect("wait");
+            assert!(
+                out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == want,
+                "{round}: {}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    };
+    for round in 0..3 {
+        let _ = fa::remove_dir_all(dir.join(".loft"));
+        at_once("104", &format!("cold round {round}"));
+    }
+    edit(&dir, "lib/lc.loft", "n + 100", "n + 200");
+    at_once("204", "after the edit");
+    at_once("204", "placed");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order` (@PLN249's gate) — an edit that sends files which use each other to one library
 /// job reads every function of every one of them on pass 2, whatever name the job reached each
 /// file by.  The job binds each member to a `use` name of its own; when the walk had already

@@ -9847,8 +9847,8 @@ fn main() {
     });
     if let Some(prepared) = &per_file {
         let hdr = prepared.hdr.to_string_lossy().to_string();
-        loft::per_file::set(hdr.clone(), per_file_build::link_seed(prepared));
-        p.headers_dir = Some(hdr);
+        loft::per_file::set(hdr, per_file_build::link_seed(prepared));
+        p.headers_dir = prepared.place_from();
     }
     p.data.per_file = per_file.is_some()
         || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
