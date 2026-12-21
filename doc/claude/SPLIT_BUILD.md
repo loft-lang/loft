@@ -80,7 +80,13 @@ file uses).  A build then runs:
    that reaches it; two copies that differ refuse the build by name.
 
 A fresh state, or one written by another loft, is a whole build that writes every header and
-unit.  So one body edit of a library file costs that file's front end and one compile; a body
+unit.  So the first per-file run after loft itself is rebuilt places nothing: a check of the
+per-file build runs the program twice, and only the second run tests placement.  A stored unit
+is named by what it was generated from besides its source (`per_file::unit_inputs`: the
+switches that change generated code, and the components its package binds, found or absent,
+and where); a unit stored under other inputs is built again.  Where the C backend refuses any
+part of a per-file build, the same command runs again whole (`LOFT_PER_FILE=0`), which answers
+as it is asked to; `LOFT_TRACE_PER_FILE` names the refusal.  So one body edit of a library file costs that file's front end and one compile; a body
 edit of the program's file costs its unit's compile.  A library process names every file as
 the program does: by the program's label for it and from the program's roots, so its unit's C
 names agree with every other unit's.
