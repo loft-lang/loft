@@ -8,17 +8,25 @@
 
 use super::{Deps, Parser, Type, Value, v_block, v_if, v_set};
 
-/// The variable each arm of a joined value ends in, pushed to `out`; `false` when an arm ends in
-/// anything else — a call or a projection, which names no holder of its own here.
-fn arm_holders(value: &Value, out: &mut Vec<u16>) -> bool {
+/// The variable that holds the record each arm of a joined value ends in, pushed to `out`: the
+/// variable itself, or the one a field or element read ends at (a literal built as a tagged slot
+/// is read back out of its temp).  `false` when an arm ends in anything else, such as a call,
+/// whose record nothing here names a holder for.
+fn arm_holders(value: &Value, data: &crate::data::Data, out: &mut Vec<u16>) -> bool {
     match value.unspan() {
         Value::Var(v) => {
             out.push(*v);
             true
         }
-        Value::If(_, t, e) => arm_holders(t, out) && arm_holders(e, out),
-        Value::Block(b) => b.operators.last().is_some_and(|v| arm_holders(v, out)),
-        Value::Insert(ops) => ops.last().is_some_and(|v| arm_holders(v, out)),
+        Value::If(_, t, e) => arm_holders(t, data, out) && arm_holders(e, data, out),
+        Value::Block(b) => b
+            .operators
+            .last()
+            .is_some_and(|v| arm_holders(v, data, out)),
+        Value::Insert(ops) => ops.last().is_some_and(|v| arm_holders(v, data, out)),
+        Value::Call(d, args) if crate::use_analysis::is_projection_op(data, *d) => {
+            args.first().is_some_and(|v| arm_holders(v, data, out))
+        }
         _ => false,
     }
 }
@@ -133,7 +141,7 @@ impl Parser {
     fn name_coalesced(&mut self, value: Value, tp: &Type, list: &mut Vec<Value>) -> Value {
         let mut holders = Vec::new();
         let named = matches!(value.unspan(), Value::Block(bl) if bl.name == "ncc"
-            && bl.operators.last().is_some_and(|tail| arm_holders(tail, &mut holders)));
+            && bl.operators.last().is_some_and(|tail| arm_holders(tail, &self.data, &mut holders)));
         if self.first_pass
             || !named
             || crate::env_once!(std::env::var_os("LOFT_NO_COALESCE_NAME").is_some())
