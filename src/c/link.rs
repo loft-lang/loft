@@ -279,6 +279,8 @@ fn recipe(
         Parts::Byte(m, n) => format!("byte {m} {}", u8::from(*n)),
         Parts::Short(m, n) => format!("short {m} {}", u8::from(*n)),
         Parts::Int(m, n) => format!("int {m} {}", u8::from(*n)),
+        Parts::ShortRaw(m, n) => format!("shortraw {m} {}", u8::from(*n)),
+        Parts::IntRaw(m, n) => format!("intraw {m} {}", u8::from(*n)),
         Parts::Struct(fields) if row.field_groups.is_empty() => {
             let mut s = format!("struct {}", c_ident(&row.name));
             for f in fields {
@@ -416,6 +418,14 @@ fn make_type(
         "int" => {
             let (m, n) = narrow(&mut words)?;
             stores.int(m, n)
+        }
+        "shortraw" => {
+            let (m, n) = narrow(&mut words)?;
+            stores.short_raw(m, n)
+        }
+        "intraw" => {
+            let (m, n) = narrow(&mut words)?;
+            stores.int_raw(m, n)
         }
         "struct" => {
             let name = from_c_ident(words.next()?)?;

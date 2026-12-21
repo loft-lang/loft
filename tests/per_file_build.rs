@@ -2191,3 +2191,46 @@ fn builds_of_one_program_at_once_each_answer() {
     let _ = fa::remove_dir_all(&dir);
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// @PLN249, `@FR-L-Narrow` — a narrow vector only a placed library's body makes links: its
+/// unit carries the recipe of the element's raw narrow type (`vector<u16>` holds `ShortRaw`
+/// elements), and the link build makes it from that.  The edit after the first build builds the
+/// library apart, which no `main` reaches.  Answers by hand: `0 + 3 + 6 + 9` is 18.
+/// @falsified-at FALSIFY_SHA_RAW
+#[test]
+fn a_placed_library_links_a_narrow_vector_its_body_makes() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("raw");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).unwrap();
+    fa::write(
+        dir.join("lib/rw.loft"),
+        "pub fn spread(n: integer) -> integer {
+    v: vector<u16> = [];
+    for i in 0..n { v += [((i * 3) & 65535) as u16]; }
+    t = 0;
+    for x in v { t += x; }
+    t
+}
+",
+    )
+    .unwrap();
+    fa::write(
+        dir.join("main.loft"),
+        "use rw;\n\nfn main() {\n    println(\"spread {rw::spread(4)}\");\n}\n",
+    )
+    .unwrap();
+    assert_eq!(build(loft, &dir).answer, "spread 18", "the first build");
+    edit(&dir, "lib/rw.loft", "t += x;", "t = t + x;");
+    let apart = build(loft, &dir);
+    assert_eq!(
+        apart.fronts,
+        ["lib/rw.loft"],
+        "the edit builds the library apart"
+    );
+    assert_eq!(
+        apart.answer, "spread 18",
+        "the build that places the library"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
