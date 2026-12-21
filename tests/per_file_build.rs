@@ -1890,11 +1890,12 @@ fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
 /// local) is made by the link build from the recipe the unit carries; a type's `operator drop`,
 /// never `pub`, is the file's to define, since every file holding the type ends it (`@FR-Op-Hook`,
 /// `@FR-Op-Name`); and a
-/// declared binding to a native the binary carries is wrapped in the file's unit.  The first
+/// declared binding to a native the binary carries, or to a C function (`#c`), is wrapped in
+/// the file's unit.  The first
 /// build parses every file, so the units it stores hold what `main` reached; an edit of the
 /// library's body then builds its unit in a process of its own, which no `main` reaches.
 /// Answers by hand: with no peer `send` reports false; `[3, 1, 3, 2, 1]` holds 3 distinct
-/// values; `r` holds 7 and is dropped when `main` ends.
+/// values; `r` holds 7 and is dropped when `main` ends; `labs(-5)` is 5.
 /// @falsified-at e1b3690359 three ways at once, each named by the link: the link build making no
 /// type from a recipe (`loft_tp_hash<nb::Seen>[0]` undefined), an operator not callable elsewhere
 /// (`t_3Res__drop_m7d76a2c2` undefined), a native binding rooted only with a body
@@ -1914,6 +1915,7 @@ fn a_placed_library_links_its_body_types_operators_and_native_bindings() {
     fa::write(
         dir.join("lib/nb/src/nb.loft"),
         "pub fn send(msg: text) -> boolean;\n#native \"n_kernel_client_send\"\n\n\
+         pub fn magnitude(n: integer) -> integer;\n#c \"labs\" \"long(long)\"\n\n\
          struct Seen { ix: integer }\n\n\
          pub fn distinct(v: vector<integer>) -> integer {\n  seen: hash<Seen[ix]> = [];\n  \
          n = 0;\n  for x in v {\n    if !seen[x] {\n      seen += [Seen{ix: x}];\n      \
@@ -1927,10 +1929,10 @@ fn a_placed_library_links_its_body_types_operators_and_native_bindings() {
         dir.join("main.loft"),
         "use nb;\n\nfn main() {\n  println(\"sent {nb::send(\"1:x\")}\");\n  \
          println(\"distinct {nb::distinct([3, 1, 3, 2, 1])}\");\n  r = nb::res(7);\n  \
-         println(\"res {r.n}\");\n}\n",
+         println(\"res {r.n}\");\n  println(\"magnitude {nb::magnitude(-5)}\");\n}\n",
     )
     .expect("write a source");
-    let want = "sent false\ndistinct 3\nres 7\ndrop 7";
+    let want = "sent false\ndistinct 3\nres 7\nmagnitude 5\ndrop 7";
     assert_eq!(build(loft, &dir).answer, want, "the first build");
     edit(&dir, "lib/nb/src/nb.loft", "n += 1;", "n = n + 1;");
     let apart = build(loft, &dir);

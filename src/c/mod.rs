@@ -4062,8 +4062,9 @@ fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
             d != main
                 && def.def_type == DefType::Function
                 && def.rust.is_empty()
-                // A body, or a binding to a native (`#native "n_…"`): its wrapper is the file's.
-                && (def.code != Value::Null || !def.native().is_empty())
+                // A body, or a binding to a native (`#native "n_…"`) or to a C function (`#c
+                // "sym" "sig"`): its wrapper is the file's.
+                && (def.code != Value::Null || !def.native().is_empty() || !def.c_symbol.is_empty())
                 && def.type_params.is_empty()
                 && !def.is_instance()
                 && !def.is_stdlib()
