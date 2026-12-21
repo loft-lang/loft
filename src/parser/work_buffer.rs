@@ -332,6 +332,11 @@ impl Parser {
         if def.label().starts_with("n___lambda_") {
             return Some("a lambda");
         }
+        // A lazy driver is called by the runtime on a miss, through the one shape every driver
+        // has (`Data::lazy_fetch_drivers`): no caller there hands it a buffer.
+        if self.data.is_lazy_driver_candidate(d) {
+            return Some("a lazy driver");
+        }
         if addr_taken.contains(&d) {
             return Some("its address is taken");
         }
