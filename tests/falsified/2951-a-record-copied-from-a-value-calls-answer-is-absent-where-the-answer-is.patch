@@ -1,0 +1,13 @@
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -11847,7 +11847,8 @@
+         // The same call through a function VALUE (`return f(n)`, `f: fn(integer) -> S?`): its
+         // answer may be absent the same way, and the slot's type says so where a definition
+         // cannot.
+-        if call_test
++        if false
++            && call_test
+             && let Some(Type::Optional(_)) = self.value_call_answer(src)
+         {
+             let tp = self.value_call_answer(src).map(Type::without_deps)?;

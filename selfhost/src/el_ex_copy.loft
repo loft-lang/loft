@@ -158,7 +158,15 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
     block_deps = match x { NdBlock { block: xb } => el_types::deps(xb[0].result[0] ?? ir::TyVoid), _ => [] };
     // (Only where the arm's value IS a read: an arm answering a call's own result owns that
     // store, and the deps on its block are the join's — `@FR-O-Complete`.)
-    if bare_opt_call {
+    // (The same call through a function value, `f(n)` with `f: fn(integer) -> S?`: the slot's
+    // type says it may answer nothing, and the answer is read once into `__ret_root_N`.)
+    vc_ans = el_ex_base::value_call_answer(vars, x);
+    if vc_ans != null && vc_ans! is TyOptional {
+      vr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(vc_ans!));
+      el_vars::set_defined(vars, vr);
+      binds = [el_ir::v_set(vr, x)];
+      src = ir::NdVar { n: vr };
+    } else if bare_opt_call {
       hv = el_vars::create_unique(vars, "_ret_src", ir::TyOptional { inner: ir::TyReference { n: td, dep: [] } });
       el_vars::set_defined(vars, hv);
       binds = [el_ir::v_set(hv, x)];

@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c's borrowing-local bind, null exit and template lambda built and one frame left (`R-FnRefValue`'s tuple), then the removal; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c built — no hand-up left over the suite — then the removal; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -318,6 +318,17 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    names it; elsewhere it stays the null handle (an `if` arm beside a `parse` arm freed the
    buffer twice).  Guard `O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer`
    (the leak; the sentinel reads the value call).  B over the suite stays 1.
+   *4c, an explicit record return through a fn-ref parameter, built*: `R-FnRefValue`'s last B
+   is `first_of(f) -> Pt { return f(4); }`.  The tail `{ f(4) }` copies a call through a fn-ref
+   parameter into the buffer (loft#1185's leg); the explicit `return` asked four reasons to copy
+   and lacked that fifth, so it handed the callee's own store up and the caller freed its empty
+   buffer (`LOFT_NO_RETURN_FNREF_COPY`).  Its matrix found that the copy of a `-> S?` answer
+   through a function value was untested on the tail already, so a miss was a record of
+   defaults (loft#2951, silent, on main): the return-source bind knew a direct call answering
+   `S?` and not the same call through a value (`LOFT_NO_RET_CALL_TEST`).  Guards
+   `O-Buffer/an-explicit-return-through-a-fn-ref-parameter-…` (the sentinel; the live-store
+   counts once M11 is gone) and `N-Road/2951-…` (falsified against the head).  **B over the
+   suite: 1 → 0**, 2473 cells.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 
