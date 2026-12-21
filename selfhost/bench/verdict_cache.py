@@ -340,8 +340,48 @@ def _prune_old_epochs(root, current_oracle, tops=("oracle", "verdicts")):
             pass
 
 
+_PKG_MEMO = {}
+
+
+def _package_root(p):
+    """The package `p` (a file or a directory) belongs to: the nearest directory at or above it
+    holding a `loft.toml`, below the checkout's root (the directory with `.git`); `None` outside
+    any package."""
+    d = os.path.dirname(p) if os.path.isfile(p) else p
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return None
+        if os.path.isfile(os.path.join(d, "loft.toml")):
+            return d
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def _package_digest(pkg):
+    """A package's sources and its `loft.lock`, whose pins name the registry copies its
+    dependencies load (a registry version's directory never changes)."""
+    with _MEMO_LOCK:
+        hit = _PKG_MEMO.get(pkg)
+    if hit is not None:
+        return hit
+    h = hashlib.sha256()
+    _walk_digest(h, pkg, pkg)
+    lock = os.path.join(pkg, "loft.lock")
+    if os.path.isfile(lock):
+        h.update(b"loft.lock\0")
+        _hash_path(h, lock)
+    out = h.hexdigest()
+    with _MEMO_LOCK:
+        _PKG_MEMO[pkg] = out
+    return out
+
+
 def prog_digest(path, libs=()):
-    """Content digest of `realpath(path)` (including canonical path string for assert literals) and `libs`."""
+    """Content digest of `realpath(path)` (including canonical path string for assert literals) and `libs`,
+    and of the package each of them lies in (`_package_digest`): a program inside a package loads
+    the package's files and its locked dependencies with no `--lib` naming them."""
     rp = os.path.realpath(path)
     try:
         st = os.stat(rp)
@@ -361,6 +401,10 @@ def prog_digest(path, libs=()):
     for lib in sorted(os.path.abspath(d) for d in libs):
         if os.path.isdir(lib):
             _walk_digest(h, lib, lib)
+    pkgs = {_package_root(x) for x in (rp, *(os.path.abspath(d) for d in libs))}
+    for pkg in sorted(x for x in pkgs if x):
+        h.update(pkg.encode("utf-8"))
+        h.update(_package_digest(pkg).encode("utf-8"))
     out = h.hexdigest()[:24]
     if sig is not None:
         with _MEMO_LOCK:
