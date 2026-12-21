@@ -3002,10 +3002,14 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   // (Arms that hand back several locals — a `??` over two value-struct parameters' shadows,
   // `__tp_o ?? __tp_self` — leave `ref_return`'s `ls` to the tail's own type: the one local it
   // names is renamed, as Rust's `classify_ret_promotion` does.)
-  if v == -1 && tail is NdIf && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 1 {
+  if (v == -1 || (e.first_pass && work_ref(vars, v))) && tail is NdIf && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 1 {
     tdv = el_types::deps(vars.tail_tp[0]!)[0]!;
     if tdv >= 0 && tdv < len(vars.vars) {
-      v = if e.first_pass && !vars.vars[tdv].argument && starts_with(el_vars::label(vars, tdv), "__ncc_") && len(el_types::deps(el_vars::tp(vars, tdv))) == 0 && !el_ex_if::made_in_loop(e, vars, tdv) { tdv } else { rename_candidate(e, vars, code, ir::NdVar { n: tdv }) };
+      if e.first_pass && !vars.vars[tdv].argument && starts_with(el_vars::label(vars, tdv), "__ncc_") && len(el_types::deps(el_vars::tp(vars, tdv))) == 0 && !el_ex_if::made_in_loop(e, vars, tdv) {
+        v = tdv;
+      } else if v == -1 {
+        v = rename_candidate(e, vars, code, ir::NdVar { n: tdv });
+      }
     }
   }
   // (`@FR-P-Rule`: a cursor rule answering its sub-rule's capture, `[LP, x: num, RP] => x`, has
@@ -3034,9 +3038,13 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   if was_match && tail is NdIf {
     _ = el_ex_into::branch_params(vars, tail, mps);
   }
-  if was_match && v == -1 && len(match_deps) == 1 && match_deps[0]! < len(vars.vars) && (len(mps) == 0 || !work_ref(vars, match_deps[0]!)) {
+  if was_match && (v == -1 || (e.first_pass && work_ref(vars, v))) && len(match_deps) == 1 && match_deps[0]! < len(vars.vars) && (len(mps) == 0 || !work_ref(vars, match_deps[0]!)) {
     md0 = match_deps[0]!;
-    v = if !vars.vars[md0].argument && starts_with(el_vars::label(vars, md0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, md0))) == 0 && !el_ex_if::made_in_loop(e, vars, md0) { md0 } else { rename_candidate(e, vars, code, ir::NdVar { n: md0 }) };
+    if !vars.vars[md0].argument && starts_with(el_vars::label(vars, md0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, md0))) == 0 && !el_ex_if::made_in_loop(e, vars, md0) {
+      v = md0;
+    } else if v == -1 {
+      v = rename_candidate(e, vars, code, ir::NdVar { n: md0 });
+    }
   }
   if was_match && v < 0 && len(mps) > 0 && len(match_deps) > 1 {
     mnon: vector<integer> = [for md in match_deps if md >= 0 && md < len(vars.vars) && !vars.vars[md].argument && len(el_types::deps(el_vars::tp(vars, md))) == 0 && !el_ex_if::made_in_loop(e, vars, md) { md }];

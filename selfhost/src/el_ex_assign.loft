@@ -3068,7 +3068,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return el_ex_loop::comprehension_filed(e, vars, rhs!, kcur0, [el_ir::v_set(v, ir::NdNull)], ir::NdVar { n: v });
   }
   if e.p.nodes[rhs!] is SComprehension {
-    return el_ex_loop::comprehension_into(e, vars, v, rhs!);
+    comp_decl = match el_types::base(kcur0) { TyVector { inner: cv_in } => cv_in, _ => ir::TyUnknown { n: 0 } };
+    return el_ex_loop::comprehension_into(e, vars, v, rhs!, declared: comp_decl);
   }
   // A struct literal that receives a call (`s = S { n: s.n + 1 }.me()`) is first parsed by
   // `parse_object` as built in place, its fields that read `s` staged in `__ref_N`s; the
@@ -3157,6 +3158,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
     if !el_vars::change_var_type(e, vars, v, el_types::unrewritten(o.tp)) {
       el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
+    }
+    if v >= 0 {
+      el_vars::set_defined(vars, v);
     }
     return ex(o.code, ir::TyVoid);
   }

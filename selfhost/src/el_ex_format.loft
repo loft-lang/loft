@@ -1280,8 +1280,16 @@ fn own_render(e: el::El, t: ir::TypeT) -> integer {
   if od.def_type != el::DT_STRUCT && od.def_type != el::DT_ENUM {
     return -1;
   }
-  tts0 = ir::kept_hook(e.b.data, el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text"), o, -1);
-  tts = if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(od.name)}{od.name}_to_text") };
+  raw_tts0 = el::def_nr(e, "t_{len(od.name)}{od.name}_#to_text");
+  if raw_tts0 < 0 && od.source >= 0 {
+    raw_tts0 = el::source_nr(e, od.source, "t_{len(od.name)}{od.name}_#to_text");
+  }
+  tts0 = ir::kept_hook(e.b.data, raw_tts0, o, -1);
+  raw_tts = el::def_nr(e, "t_{len(od.name)}{od.name}_to_text");
+  if raw_tts < 0 && od.source >= 0 {
+    raw_tts = el::source_nr(e, od.source, "t_{len(od.name)}{od.name}_to_text");
+  }
+  tts = if tts0 >= 0 { tts0 } else { raw_tts };
   if tts < 0 || !el::def(e, tts).operator_form {
     return -1;
   }

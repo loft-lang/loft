@@ -615,6 +615,8 @@ pub struct El {
   // The bases (syntax nodes) of the self-updates written in place (`staged_self_update`): no
   // copy of the base is built, so the copy refusal does not judge it.
   pub staged_bases: vector<integer> = [],
+  pub unhinted_set: text = "",
+  pub unhinted_set_refused: boolean = false,
   // the functions the program declares whose definition elaboration refused: a call of one is
   // not refused again, as a call of an unknown function
   pub declined: vector<text>,
