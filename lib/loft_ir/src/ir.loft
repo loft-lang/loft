@@ -544,6 +544,9 @@ pub struct Bundle {
   // host's own store holds them, and how many.  The loft writer's own builder (`consts.loft`)
   // lays a store out as the C runtime does, a valid store with other bytes.
   pub consts: vector<ImageConst>,
+  // `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
+  // the parser admitted, which the pass must find again in the lowered body.
+  pub tail_self_admitted: vector<integer>,
 }
 
 // The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,

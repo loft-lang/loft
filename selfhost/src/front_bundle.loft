@@ -25,7 +25,18 @@ pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
   elaborated.lazy_refusal = image.lazy_refusal;
   elaborated.open_world = image.open_world;
   elaborated.consts = image.consts;
+  // The standard library's admitted tail self-calls (`@FR-R-TailSelf`), beside the program's own.
+  elaborated.tail_self_admitted = [for x in image.tail_self_admitted if !has(elaborated.tail_self_admitted, x) { x }] + elaborated.tail_self_admitted;
   elaborated
+}
+
+fn has(v: vector<integer>, x: integer) -> boolean {
+  for y in v {
+    if y == x {
+      return true;
+    }
+  }
+  false
 }
 
 // A standalone snapshot of `b`'s definitions and types in its own store, so post-scope lints can

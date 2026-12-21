@@ -552,7 +552,7 @@ pub(crate) const DBTYPE_LINKED: u32 = 33;
 /// the program declared `#cwd` at `BUNDLE_CWD`.
 pub(crate) const BUNDLE_DATA: u32 = 0;
 pub(crate) const BUNDLE_TYPES: u32 = 32; // right after the inlined 32-byte `Data`
-pub(crate) const BUNDLE_CWD: u32 = 88;
+pub(crate) const BUNDLE_CWD: u32 = 92;
 /// `c_libraries: vector<ImageCLib>` (@PLN91 strand 12): the program's C libraries, for the
 /// loft-written C writer's `#c` bindings.
 pub(crate) const BUNDLE_C_LIBRARIES: u32 = 36;
@@ -574,10 +574,13 @@ pub(crate) const BUNDLE_LAZY_DRIVERS: u32 = 76;
 pub(crate) const BUNDLE_LAZY_REFUSAL: u32 = 80;
 /// `Data::open_world` (@PLN91 strand 12): an open program takes no whole-program rewrite, so
 /// the loft-written C writer plans no value records for it, as `Cx::value_records` plans none.
-pub(crate) const BUNDLE_OPEN_WORLD: u32 = 89;
+pub(crate) const BUNDLE_OPEN_WORLD: u32 = 93;
 /// `consts: vector<ImageConst>` (@PLN91 strand 12): each built constant's store words as the
 /// unit spells them (`c::const_words`), for the loft-written C writer.
 pub(crate) const BUNDLE_CONSTS: u32 = 84;
+/// `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
+/// the parser admitted, which the loft-written pass must find again in the lowered body.
+pub(crate) const BUNDLE_TAIL_SELF_ADMITTED: u32 = 88;
 /// The bundle root's size in bytes, and its claim in words (see `DATA_ROOT_WORDS`).
 pub(crate) const BUNDLE_STRIDE: u32 = 96;
 
@@ -2072,6 +2075,10 @@ mod tests {
         assert_eq!(pos(ids.bundle, "lazy_refusal"), BUNDLE_LAZY_REFUSAL);
         assert_eq!(pos(ids.bundle, "open_world"), BUNDLE_OPEN_WORLD);
         assert_eq!(pos(ids.bundle, "consts"), BUNDLE_CONSTS);
+        assert_eq!(
+            pos(ids.bundle, "tail_self_admitted"),
+            BUNDLE_TAIL_SELF_ADMITTED
+        );
         assert_eq!(
             u32::from(stores.size(ids.image_sql_plan)),
             IMAGESQLPLAN_STRIDE

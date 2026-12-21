@@ -7,7 +7,8 @@
 // tail position binds its arguments to fresh temporaries, runs the frame's releases, binds the
 // parameters from the temporaries and continues the loop.  The predicate is `ir_tail_frame`'s.
 // A function whose lowered body shows no shape to jump from — an internal compiler error in
-// Rust — is refused by name.  `LOFT_NO_TAIL_SELF=1` keeps the calls.
+// Rust — is refused by name, and so is one whose tail self-call the parser admitted
+// (`Data::tail_self_admitted`) and the lowered body hides.  `LOFT_NO_TAIL_SELF=1` keeps the calls.
 
 use ir;
 use scope_fn;
@@ -30,6 +31,81 @@ struct Cx {
   free_ref_if_distinct: integer,
   null_ref: integer,
   jumps: integer,
+  // The parameters whose frame copy every tail call hands on as itself, each with that copy, as
+  // `[p, q]` (`ir_tail_frame::held_copies`): the copy is seeded once, before the loop, the jump
+  // leaves it to the next pass as the parameter, and only the return releases it.
+  held: vector<vector<integer>>,
+}
+
+fn is_held(cx: Cx, p: integer, q: integer) -> boolean {
+  for h in cx.held {
+    if h[0]! == p && h[1]! == q {
+      return true;
+    }
+  }
+  false
+}
+
+// `releases_var`: is `op` a release (or a guard around one) whose subject is the variable `q`?
+fn releases_var(op: ir::Node, q: integer) -> boolean {
+  match scope_fn::unspan(op) {
+    NdIf { t } => releases_var(t, q),
+    NdInsert { items } => {
+      for it in items {
+        if releases_var(it, q) {
+          return true;
+        }
+      }
+      false
+    },
+    NdCall { args } => len(args) > 0 && is_var_node(args[0]!, q),
+    _ => false
+  }
+}
+
+fn is_var_node(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => x == v,
+    _ => false
+  }
+}
+
+// `is_seed`: is `op` one of the statements that seed the frame's copy `copy` of parameter
+// `param` at entry: its declaration (`copy = null`), a text's `copy = param`, a record's mint
+// and copy (`OpDatabase(copy, …)`, `OpCopyRecord(param, copy, …)`), or a `V?` parameter's
+// guarded fill?
+fn is_seed(b: ir::Bundle, op: ir::Node, param: integer, copy: integer) -> boolean {
+  match scope_fn::unspan(op) {
+    NdSet { var: x, inner } => x == copy && (scope_fn::unspan(inner) is NdNull || is_var_node(inner, param)),
+    NdCall { def_nr, args } => {
+      name = ir_pass_tree::def_name(b, def_nr);
+      if name == "OpDatabase" {
+        return len(args) > 0 && is_var_node(args[0]!, copy);
+      }
+      name == "OpCopyRecord" && len(args) == 3 && is_var_node(args[0]!, param) && is_var_node(args[1]!, copy)
+    },
+    NdIf { cond, t, f } => {
+      tested = match scope_fn::unspan(cond) { NdCall { args } => len(args) == 1 && is_var_node(args[0]!, param), _ => false };
+      if !tested || !(scope_fn::unspan(f) is NdNull) {
+        return false;
+      }
+      fill: vector<ir::Node> = match scope_fn::unspan(t) {
+        NdInsert { items } => items,
+        NdBlock { block } => block[0]!.operators,
+        _ => []
+      };
+      if len(fill) == 0 {
+        return false;
+      }
+      for o in fill {
+        if !is_seed(b, o, param, copy) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
 }
 
 fn vtype(b: ir::Bundle, cx: Cx, v: integer) -> ir::TypeT {
@@ -214,12 +290,28 @@ fn releases(b: ir::Bundle, ops: vector<ir::Node>, from: integer, to: integer, ep
     }
   }
   f += epi;
+  // On the jump path the delivery place was never written (a two-step delivery's temporary,
+  // released after it is copied out): there is nothing of it to release.
+  if place >= 0 {
+    f = [for op in f if !releases_var(op, place) { op }];
+  }
+  // A held copy is the next pass's parameter: only the return releases it.
+  f = [for op in f if !holds_released(cx, op) { op }];
   if frees_buffer() {
     return f;
   }
   vars = b.data.definitions[cx.dv]!.variables;
   f = [for op in f if !releases_return_buffer(b, vars, op) { op }];
   f
+}
+
+fn holds_released(cx: Cx, op: ir::Node) -> boolean {
+  for h in cx.held {
+    if releases_var(op, h[1]!) {
+      return true;
+    }
+  }
+  false
 }
 
 // One level of spans off a node: its position and its inner node.
@@ -407,7 +499,8 @@ fn jump(b: ir::Bundle, args: vector<ir::Node>, epi: vector<ir::Node>, depth: int
     if t < 0 || a == null {
       break;
     }
-    if (ir_pass_tree::var_of(a!) ?? -1) == p && scope_fn::unspan(a!) is NdVar {
+    av = ir_pass_tree::var_of(a!) ?? -1;
+    if scope_fn::unspan(a!) is NdVar && (av == p || is_held(cx, p, av)) {
       continue;
     }
     if ir_tail_frame::is_dbref_slot(cgen_types::base(vtype(b, cx, p))) {
@@ -449,6 +542,20 @@ fn rewrite_body(b: ir::Bundle, code: ir::Node, voids: boolean, cx: Cx) -> ir::No
     entry = [for op in ops if is_entry(b, f, op) { op }];
     ops = [for op in ops if !is_entry(b, f, op) { op }];
   }
+  // `@FR-R-TailSelf` — a held copy is seeded ONCE, before the loop: the next pass's parameter
+  // is this pass's copy, which a re-seed from the parameter would overwrite with the caller's
+  // value.
+  for h in cx.held {
+    p = h[0]!;
+    q = h[1]!;
+    seed = [for op in ops if is_seed(b, op, p, q) { op }];
+    if len(seed) == 0 {
+      cx.jumps = -1;
+      return code;
+    }
+    ops = [for op in ops if !is_seed(b, op, p, q) { op }];
+    entry += seed;
+  }
   pos = if voids { P_VOID } else { P_RETURN };
   body = block(b, ops, pos, [], 0, cx);
   if voids {
@@ -486,7 +593,14 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     }
     d = def#index;
     code = def.code[0]!;
-    if len(ir_tail_frame::tail_calls(b, code, d, def.variables)) == 0 {
+    calls = ir_tail_frame::tail_calls(b, code, d, def.variables);
+    if len(calls) == 0 {
+      // The parser admitted a tail self-call on the source shape, so it warned nothing: a
+      // lowered body that hides the call would leave a call that stops at the call depth
+      // limit silently, which the rule forbids (@C155).
+      if scope_fn::has(b.tail_self_admitted, d) {
+        refused += ["{def.name}: tail_self: a self-call in tail position the parser admitted and the lowered body hides"];
+      }
       continue;
     }
     params = ir_tail_frame::declared_params(def);
@@ -510,8 +624,13 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     for t in temp_types {
       temps += [ir_pass_tree::add_unique(b.data.definitions[d]!.variables, "tail", t, scope)];
     }
-    cx = Cx { d: d, dv: d, params: params, temps: temps, put_ref: put_ref, free_ref_if_distinct: fid, null_ref: null_ref, jumps: 0 };
+    held = ir_tail_frame::held_copies(def.variables, params, calls);
+    cx = Cx { d: d, dv: d, params: params, temps: temps, put_ref: put_ref, free_ref_if_distinct: fid, null_ref: null_ref, jumps: 0, held: held };
     code = rewrite_body(b, code, voids, cx);
+    if cx.jumps < 0 {
+      refused += ["{def.name}: tail_self: no entry seed for the frame's copy of a parameter it hands on"];
+      continue;
+    }
     if cx.jumps == 0 {
       refused += ["{def.name}: tail_self: a self-call in tail position the lowered body shows no shape for"];
       continue;
