@@ -179,6 +179,14 @@ impl Cx<'_> {
                 if buf { "b" } else { "" },
                 list.join(", ")
             );
+            // Kept with no function of this signature to call, its switch reads neither the
+            // context nor the arguments: said used, so the lint reports none of them.
+            if self.split_units.get() {
+                out.push_str("    (void) cx;\n");
+                for i in 0..params.len() {
+                    let _ = writeln!(out, "    (void) a{i};");
+                }
+            }
             // A hosted unit's value carries the interpreter's number: the unit's own function is
             // found by it, any other is the program's, called in the interpreter.
             out.push_str("#ifdef LOFT_HOSTED\n    int64_t loft_ud = loft_funit(cx, f.d);\n");
