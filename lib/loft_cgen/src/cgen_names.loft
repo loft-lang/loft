@@ -13,7 +13,6 @@ use opt_names;
 
 const FUNCTION = 1;
 const DYNAMIC = 2;
-const GENERIC = 9;
 
 // How often a name is defined as a function.
 struct Seen {
@@ -164,46 +163,9 @@ pub fn twin_name(b: ir::Bundle, dups: vector<boolean>, t: Twin) -> text {
   out
 }
 
-// The name a function's author wrote (`Definition::original_name`, `source_name_of_key`).
+// The name a function's author wrote (`Definition::original_name`), decoded in `binds`.
 pub fn original_name(d: ir::Definition) -> text {
-  if d.def_type != FUNCTION && d.def_type != GENERIC {
-    return d.name;
-  }
-  source_name_of_key(d.name)
-}
-
-fn source_name_of_key(name: text) -> text {
-  key = name;
-  // An instance's key holds its template's key, decoded in turn.
-  for _ in 0..name.size() {
-    if key.starts_with("n_") {
-      rest = key[2..key.size()];
-      at = rest.find("@");
-      if at != null {
-        return rest[0..at];
-      }
-    }
-    kind = binds::split_key_kind(key);
-    if kind == binds::KEY_NONE {
-      return if key.size() >= 2 { key[2..key.size()] } else { key };
-    }
-    // `<k>_<LEN><spelling>_<rest>`: the name after the spelling.
-    body = key[2..key.size()];
-    digits = 0;
-    for ch in body {
-      if ch < '0' || ch > '9' {
-        break;
-      }
-      digits += 1;
-    }
-    n = body[0..digits] as integer ?? 0;
-    rest = body[digits + n + 1..body.size()];
-    if kind != binds::KEY_INSTANCE {
-      return rest;
-    }
-    key = rest;
-  }
-  key
+  binds::original_name(d)
 }
 
 // `Data::def_nr("n_main")` (`get_or_std`): the program's own `main` — the definition of that
