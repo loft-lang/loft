@@ -3448,7 +3448,7 @@ fn a_package_test_calls_its_c_bindings_on_every_run() {
 /// no loft body is written from its declaration (`c::from_declaration`), and each unit that
 /// reaches it holds its own copy.  Answers by hand: no kernel runs, so `client_send` sends
 /// nothing and answers false both ways.
-/// @falsified-at: HEADSHA with only `#c` bindings copied — the second run's link misses
+/// @falsified-at: a1006b9a9f with only `#c` bindings copied — the second run's link misses
 ///   `n_client_send_m…`.
 #[test]
 fn a_package_test_calls_its_in_binary_natives_on_every_run() {
