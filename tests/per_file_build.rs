@@ -2615,3 +2615,64 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
     assert_eq!(step.answer, "13 [5,10,17] 15 [8,27]");
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN249's gate — a vector a file's bodies hold keeps its store wrapper (`main_vector<T>`)
+/// in a program that places the file: the header lists it (`Header::vectors`) and placing the
+/// file makes the wrapper again, so the link unit defines the type number the file's unit
+/// names.  No declaration names such a vector, so after an edit of `b` the link unit, written
+/// by a program that places `a` and `d`, had no `main_vector<a::P>` and no type table.  The
+/// vectors cover a nested one, another file's struct, a tuple with a struct, and a file of a
+/// `use` cycle.  Answers by hand: `nested(3)` sums `i + 10 i` for `i` below 3 (33);
+/// `others(2)` is 100 + 101; `pairs(3)` sums `k + 7 k` (24); `round(3)` is 14, with
+/// `back(n) = 3 + 3 n + round(n - 1)` and `round(n) = back(n - 1) + 1`; `twice(5)` is 10,
+/// then 15.
+/// @falsified-at: fc25855e26 — the second build failed to link `loft_tp_main__vector…`.
+#[test]
+fn a_vector_a_body_holds_keeps_its_wrapper_when_another_file_is_edited() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("body_vectors");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "use c;\nuse d;\npub struct P { pub x: integer }\n\
+             pub fn nested(n: integer) -> integer {\n  vv: vector<vector<P>> = [];\n  \
+             for i in 0..n { vv += [[P { x: i }, P { x: i * 10 }]]; }\n  t = 0;\n  \
+             for row in vv { for p in row { t += p.x; } }\n  t\n}\n\
+             pub fn others(n: integer) -> integer {\n  qs: vector<c::Q> = [];\n  \
+             for i in 0..n { qs += [c::Q { y: i + 100 }]; }\n  t = 0;\n  \
+             for q in qs { t += q.y; }\n  t\n}\n\
+             pub fn pairs(n: integer) -> integer {\n  ps: vector<(integer, P)> = [];\n  \
+             for i in 0..n { ps += [(i, P { x: i * 7 })]; }\n  t = 0;\n  \
+             for (k, p) in ps { t += k + p.x; }\n  t\n}\n\
+             pub fn round(n: integer) -> integer { if n <= 0 { 0 } else { d::back(n - 1) + 1 } }\n",
+        ),
+        (
+            "lib/b.loft",
+            "pub fn twice(n: integer) -> integer { n * 2 }\n",
+        ),
+        ("lib/c.loft", "pub struct Q { pub y: integer }\n"),
+        (
+            "lib/d.loft",
+            "use a;\npub struct R { pub z: integer }\n\
+             pub fn back(n: integer) -> integer {\n  rs: vector<R> = [];\n  \
+             for i in 0..3 { rs += [R { z: i + n }]; }\n  t = 0;\n  \
+             for r in rs { t += r.z; }\n  t + a::round(n - 1)\n}\n",
+        ),
+        (
+            "main.loft",
+            "use a;\nuse b;\nfn main() {\n  \
+             println(\"{a::nested(3)} {a::others(2)} {a::pairs(3)} {a::round(3)} {b::twice(5)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "33 201 24 14 10");
+    edit(&dir, "lib/b.loft", "n * 2", "n * 3");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "33 201 24 14 15");
+    let _ = fa::remove_dir_all(&dir);
+}
