@@ -12,6 +12,7 @@ use state;
 use fill;
 use crt;
 use natives;
+use native_names;
 use binds;
 use own;
 use gen_facts;
@@ -180,7 +181,12 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
         return false;
       }
       if sp < 0 {
-        s.stop("not carried: {img.natives[idx] ?? "native {idx}"}");
+        nm = img.natives[idx] ?? "native {idx}";
+        if idx >= len(native_names::stdlib_names()) {
+          s.stop("native function `{nm}` not loaded");
+        } else {
+          s.stop("not carried: {nm}");
+        }
       } else {
         s.stack_pos = sp;
       }

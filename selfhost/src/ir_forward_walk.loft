@@ -296,12 +296,12 @@ struct Count { n: integer }
 // Every admitted walk in `v` rewritten, children first.
 // The counted loop it leaves is one `@FR-R-Rotate` and `@FR-R-LoopSlot` apply to as they do to
 // `for i in 0..n`.
-fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, c: Count) -> ir::Node {
+fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, fname: text, v: ir::Node, c: Count) -> ir::Node {
   kids = scope_fn::children(v);
   if len(kids) == 0 {
     return v;
   }
-  v2 = ir_pass_tree::with_children(v, [for k in kids { rewrite_in(b, ops, f, k, c) }]);
+  v2 = ir_pass_tree::with_children(v, [for k in kids { rewrite_in(b, ops, f, fname, k, c) }]);
   bl = match v2 { NdBlock { block } => block[0]!, _ => return v2 };
   wm = match_walk(ops, bl);
   if wm == null {
@@ -340,12 +340,12 @@ fn rewrite_in(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, c: Count) -
   }
   if why != "" {
     if trace() {
-      eprintln("forward-walk: {f.name} {scope_fn::name(f, w.lv)} declined: {why}");
+      eprintln("forward-walk: {fname} {scope_fn::name(f, w.lv)} declined: {why}");
     }
     return v2;
   }
   if trace() {
-    eprintln("forward-walk: {f.name} {scope_fn::name(f, w.lv)} counted");
+    eprintln("forward-walk: {fname} {scope_fn::name(f, w.lv)} counted");
   }
   int_tp = scope_fn::tp(f, w.idx);
   ln = ir_pass_tree::add_unique(f, "walk_len", int_tp, bl.scope);
@@ -411,7 +411,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     }
     d_nr = d#index;
     c = Count { n: 0 };
-    code = rewrite_in(b, ops, d.variables, d.code[0]!, c);
+    code = rewrite_in(b, ops, d.variables, d.name, d.code[0]!, c);
     if c.n > 0 {
       b.data.definitions[d_nr].code = [code];
       ir_pass_tree::relayout(b, d_nr);

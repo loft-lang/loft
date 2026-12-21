@@ -400,6 +400,8 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     sh = ir_vr_plan::callee_shape(b, w, vr, d, tp);
     if sh.ok {
       w.cands += [sh.callee];
+    } else if (env_variable("LOFT_TRACE_IR_VALUEREC") ?? "") != "" {
+      eprintln("[ir-valuerec] {def_name(b, d)}: not a candidate: {sh.why}");
     }
   }
   for p in vr.params {
@@ -424,18 +426,36 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
     for f in functions {
       _ = ir_vr_plan::plan_into(b, w, vr, f, has_cand(w, f), v);
     }
+    trace_vr = (env_variable("LOFT_TRACE_IR_VALUEREC") ?? "") != "";
     for c in w.cands {
       if !scope_fn::has(v.called, c.d) {
+        if trace_vr {
+          eprintln("[ir-valuerec] {def_name(b, c.d)}: nothing in loft calls it");
+        }
         ir_vr_shape::add(v.bad_fns, c.d);
       }
     }
     i = 0;
     #decreases len(w.params) - (i + 2)
     while i + 2 < len(w.params) {
-      if !scope_fn::has(v.called, w.params[i]!) {
+      if !scope_fn::has(v.called, w.params[i]!) && !pair_in(v.bad_params, w.params[i]!, w.params[i + 1]!) {
         v.bad_params += [w.params[i]!, w.params[i + 1]!];
       }
       i += 3;
+    }
+    if trace_vr {
+      printed_bp: vector<integer> = [];
+      bi = 0;
+      #decreases len(v.bad_params) - (bi + 1)
+      while bi + 1 < len(v.bad_params) {
+        bpd = v.bad_params[bi]!;
+        bpi = v.bad_params[bi + 1]!;
+        if !pair_in(printed_bp, bpd, bpi) {
+          printed_bp += [bpd, bpi];
+          eprintln("[ir-valuerec] {def_name(b, bpd)}: parameter {bpi} declines (at a site, or by its own body)");
+        }
+        bi += 2;
+      }
     }
     if len(v.bad_fns) == 0 && len(v.bad_params) == 0 {
       break;

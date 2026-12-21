@@ -3180,7 +3180,7 @@ fn tuple_callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, 
   }
   vars.call_at = at;
   vars.call_tok = at;
-  cr = el_ex_call::call_args(e, vars, d, [ub!.code], [ub!.tp]);
+  cr = el_ex_call::call_args(e, vars, d, [ub!.code], [ub!.tp], callback: true);
   vars.call_at = -2;
   if cr == null {
     return null;
@@ -3197,7 +3197,7 @@ fn callback_call(e: el::El, vars: el_vars::Vars, at: integer, d: integer, elm_v:
   }
   vars.call_at = at;
   vars.call_tok = at;
-  cr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: elm_v }], [elm_t]);
+  cr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: elm_v }], [elm_t], callback: true);
   vars.call_at = -2;
   if cr == null {
     return null;
@@ -3813,7 +3813,7 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   } else {
     vars.call_at = at;
     vars.call_tok = at;
-    fcr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: acc }, elem_arg], [acc_type, if rtub != null { rtub!.tp } else { elm_t }]);
+    fcr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: acc }, elem_arg], [acc_type, if rtub != null { rtub!.tp } else { elm_t }], callback: true);
     vars.call_at = -2;
     if fcr == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -4298,7 +4298,7 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   } else {
     vars.call_at = at;
     vars.call_tok = at;
-    cr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: elm }], [in_elem]);
+    cr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: elm }], [in_elem], callback: true);
     vars.call_at = -2;
     if cr == null {
       return ex(ir::NdNull, rt);

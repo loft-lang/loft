@@ -370,13 +370,13 @@ fn arg_start(e: el::El, sn: integer) -> integer {
   if xn >= 0 { el_ex_null::node_start(e, xn) } else { -1 }
 }
 
-pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
+pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>, callback: boolean = false) -> Ex? {
   outer_pres = vars.arg_pres;
   outer_posts = vars.arg_posts;
   vars.arg_pres = [];
   vars.arg_posts = [];
   break_mark = len(vars.break_check_flags);
-  r = call_args_at(e, vars, d, given, types);
+  r = call_args_at(e, vars, d, given, types, callback);
   pres = vars.arg_pres;
   posts = vars.arg_posts;
   vars.arg_pres = outer_pres;
@@ -404,7 +404,7 @@ pub fn call_args(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::N
 }
 
 #long "inherited"
-fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex? {
+fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::Node>, types: vector<ir::TypeT>, callback: boolean) -> Ex? {
   call_arg_syn = [for s in vars.arg_syntax { s }];
   call_site_tok = vars.call_tok;
   def = el::def(e, d);
@@ -451,7 +451,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       }
       return null;
     }
-    return call_args(e, vars, inst, given, types);
+    return call_args(e, vars, inst, given, types, callback: callback);
   }
   n = len(def.attributes);
   if el_ex_generic::overfilled_call(e, vars, def, given) {
@@ -537,7 +537,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       }
     }
     // One re-entry with every default filled in: an ordinary call on purpose, never deep.
-    filled = call_args(e, vars, d, g2, t2);
+    filled = call_args(e, vars, d, g2, t2, callback: callback);
     return filled;
   }
   // `add_defaults`' general arm: a parameter the call leaves out takes its declared default,
@@ -603,7 +603,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       }
     }
     // One re-entry with every default filled in, as the text buffers above.
-    filled = call_args(e, vars, d, g2, t2);
+    filled = call_args(e, vars, d, g2, t2, callback: callback);
     return filled;
   }
   if n != len(given) && !retbuf {
@@ -924,7 +924,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     list = copied;
   }
-  el_rows::trace_read(e, d, "returned", "call_dependencies");
+  if !callback {
+    el_rows::trace_read(e, d, "returned", "call_dependencies");
+  }
   ret = def.returned[0];
   if retbuf {
     // `add_defaults`: the hidden return buffer is a fresh `__ref_N` of the result's record, and

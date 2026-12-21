@@ -93,7 +93,7 @@ fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<t
   }
 }
 
-pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_ivs: vector<scope::Intervals> = []) -> vector<text> {
+pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_ivs: vector<scope::Intervals> = [], observes_entries: boolean = false) -> vector<text> {
   sops = scope::ops_of(b);
   empty_iv = scope::intervals(ir::NdNull, b.data.definitions[0]!.variables, sops);
   ivs: vector<scope::Intervals> = [];
@@ -114,7 +114,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
   ir_arg_copy::rewrite_program(b);
   ir_param_value_copy::rewrite_program(b);
   s0 = snap_codes(b, upto); refused += ir_value_record::rewrite_program(b); refresh_live(b, upto, sops, s0, non_node, false, ivs);
-  s1 = snap_codes(b, upto); _ = ir_leaf_inline::rewrite_program(b); refresh_live(b, upto, sops, s1, non_node, false, ivs);
+  s1 = snap_codes(b, upto); _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, s1, non_node, false, ivs);
   s2 = snap_codes(b, upto); refused += ir_tail_self::rewrite_program(b); refresh_live(b, upto, sops, s2, non_node, false, ivs);
   _ = ir_buffer_guards::rewrite_program(b);
   _ = ir_param_rebind::rewrite_program(b);
@@ -122,7 +122,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
   _ = ir_alias_guards::rewrite_program(b);
   ir_zero_count::rewrite_program(b);
   ir_exp_pow::rewrite_program(b);
-  s3 = snap_codes(b, upto); _ = ir_ctor_literal::rewrite_program(b); refresh_live(b, upto, sops, s3, non_node, false, ivs);
+  s3 = snap_codes(b, upto); _ = ir_ctor_literal::rewrite_program(b, observes_entries: observes_entries); refresh_live(b, upto, sops, s3, non_node, false, ivs);
   s4 = snap_codes(b, upto); n4 = snap_nodes(b, upto); _ = ir_stream::rewrite_program(b); refresh_live(b, upto, sops, s4, n4, true, ivs);
   s5 = snap_codes(b, upto); _ = ir_quiet_log::rewrite_program(b); refresh_live(b, upto, sops, s5, non_node, false, ivs);
   s6 = snap_codes(b, upto); n6 = snap_nodes(b, upto); _ = scope_loop_kernel::rewrite_program(b); refresh_live(b, upto, sops, s6, n6, true, ivs);
@@ -163,7 +163,7 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
 }
 
 // `close_program`'s passes over `b`, in order.  Answers the functions a pass refuses by name.
-pub fn close_program(b: ir::Bundle) -> vector<text> {
+pub fn close_program(b: ir::Bundle, observes_entries: boolean = false) -> vector<text> {
   refused: vector<text> = [];
   // Transcribed passes are called here, in `close_program`'s order: sync_capture_ownership,
   // ledger_sites, arg_copy, value_record, leaf_inline, tail_self, zero_count, exp_pow,
@@ -183,7 +183,7 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   refused += ir_value_record::rewrite_program(b);
   // `@FR-R-InlineLeaf` (with `R-MaskRange`, `R-SingleUse`, `R-ScaleFold` inside the inlined
   // bodies) — after the value records, so a leaf it inlines is final.
-  _ = ir_leaf_inline::rewrite_program(b);
+  _ = ir_leaf_inline::rewrite_program(b, observes_entries: observes_entries);
   // `@FR-R-TailSelf` — a self-call in tail position of a function is a jump to its entry.
   refused += ir_tail_self::rewrite_program(b);
   // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one answer.
@@ -199,7 +199,7 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // `@FR-R-ExpPow` — `pow(E, x)` is `exp(x)`.
   ir_exp_pow::rewrite_program(b);
   // `@FR-R-CtorLiteral` — a constructor's call is its literal.
-  _ = ir_ctor_literal::rewrite_program(b);
+  _ = ir_ctor_literal::rewrite_program(b, observes_entries: observes_entries);
   // `@FR-R-Stream` — a vector built only to be walked once is not built: the walk runs at the
   // push.  Before the forward walk, which reshapes the walks it matches.
   _ = ir_stream::rewrite_program(b);

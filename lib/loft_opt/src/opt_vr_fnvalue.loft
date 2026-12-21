@@ -295,7 +295,7 @@ pub fn targets(b: ir::Bundle, t: Targets, d: integer, p: integer) -> vector<inte
   if env_variable("LOFT_TRACE_FN_PARAM_TARGETS") != null {
     name = b.data.definitions[d]!.name;
     if why == "" {
-      eprintln("fn-param-targets {name}#{p}: {[for o in out { b.data.definitions[o]!.name }]}");
+      eprintln("fn-param-targets {name}#{p}: {[for o in out { b.data.definitions[o]!.name }].join(", ")}");
     } else {
       eprintln("fn-param-targets {name}#{p}: any — {why}");
     }

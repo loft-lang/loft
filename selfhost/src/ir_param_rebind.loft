@@ -23,6 +23,8 @@ struct Ops {
   sentinel: integer,
   mint: integer,
   null_ref: integer,
+  alias: integer,
+  distinct: integer,
   own_ops: own::Ops
 }
 
@@ -652,10 +654,206 @@ fn apply_node(b: ir::Bundle, snapshot: ir::Node, d: integer, n: ir::Node, param:
   }
 }
 
+struct EntryPut {
+  c: integer,
+  w: integer,
+  at: integer
+}
+
+fn entry_pair(op: ir::Node, ops: Ops) -> WitnessPair? {
+  match scope_fn::unspan(op) {
+    NdSet { var: witness, inner: val } => match scope_fn::unspan(val) {
+      NdCall { def_nr: al, args } => if al == ops.alias && len(args) == 1 {
+        p = ir_pass_tree::var_of(args[0]!) ?? -1;
+        if p >= 0 { WitnessPair { c: p, w: witness } } else { null }
+      } else { null },
+      _ => null
+    },
+    NdCall { def_nr: put, args } => if put == ops.put && len(args) == 2 {
+      w = ir_pass_tree::var_of(args[0]!) ?? -1;
+      p = ir_pass_tree::var_of(args[1]!) ?? -1;
+      if p >= 0 && w >= 0 { WitnessPair { c: p, w: w } } else { null }
+    } else { null },
+    _ => null
+  }
+}
+
+fn list_of(n: ir::Node) -> vector<ir::Node>? {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => block[0]!.operators,
+    NdLoop { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => null
+  }
+}
+
+fn entry_puts(top: vector<ir::Node>, f: ir::Function, ops: Ops) -> vector<EntryPut> {
+  out: vector<EntryPut> = [];
+  for op in top {
+    pr = entry_pair(op, ops);
+    if pr != null && pr!.c != pr!.w && pr!.c < len(f.variables) && pr!.w < len(f.variables) {
+      vc = f.variables[pr!.c]!;
+      vw = f.variables[pr!.w]!;
+      if vc.argument && !vw.argument && !vc.captured && !vw.captured && !(scope_fn::base(vc.type_def[0] ?? ir::TyVoid) is TyRefVar) {
+        out += [EntryPut { c: pr!.c, w: pr!.w, at: op#index }];
+      }
+    }
+  }
+  out
+}
+
+fn is_compare(n: ir::Node, c: integer, w: integer, ops: Ops) -> boolean {
+  ops.distinct >= 0 && (call_is_2(n, ops.distinct, c, w) || call_is_2(n, ops.distinct, w, c))
+}
+
+fn has_compare(n: ir::Node, c: integer, w: integer, ops: Ops) -> boolean {
+  if is_compare(n, c, w, ops) {
+    return true;
+  }
+  for ch in scope_fn::children(n) {
+    if has_compare(ch, c, w, ops) {
+      return true;
+    }
+  }
+  false
+}
+
+fn has_write_slot(b: ir::Bundle, n: ir::Node, w: integer) -> boolean {
+  if binds::writes_slot_here(b, n, w, false) {
+    return true;
+  }
+  for ch in scope_fn::children(n) {
+    if has_write_slot(b, ch, w) {
+      return true;
+    }
+  }
+  false
+}
+
+fn has_rebind_slot(b: ir::Bundle, n: ir::Node, c: integer) -> boolean {
+  if rebinds_slot(b, n, c) {
+    return true;
+  }
+  for ch in scope_fn::children(n) {
+    if has_rebind_slot(b, ch, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn fold_compares_stmts(stmts: vector<ir::Node>, c: integer, w: integer, ops: Ops, changed: &boolean) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for s in stmts {
+    drop = match scope_fn::unspan(s) {
+      NdIf { cond, t: _, f: other } => is_compare(cond, c, w, ops) && (scope_fn::unspan(other) is NdNull),
+      _ => false
+    };
+    if drop {
+      changed = true;
+      continue;
+    }
+    out += [fold_compares_node(s, c, w, ops, changed)];
+  }
+  out
+}
+
+fn fold_compares_node(n: ir::Node, c: integer, w: integer, ops: Ops, changed: &boolean) -> ir::Node {
+  rebuilt = match n {
+    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, fold_compares_stmts(block[0]!.operators, c, w, ops, changed))] },
+    NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, fold_compares_stmts(block[0]!.operators, c, w, ops, changed))] },
+    NdInsert { items } => ir::NdInsert { items: fold_compares_stmts(items, c, w, ops, changed) },
+    _ => {
+      kids = scope_fn::children(n);
+      if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for ch in kids { fold_compares_node(ch, c, w, ops, changed) }]) }
+    }
+  };
+  match rebuilt {
+    NdIf { cond, t: _, f: other } => if is_compare(cond, c, w, ops) {
+      changed = true;
+      return other;
+    },
+    _ => if !(rebuilt is NdSpan) && is_compare(rebuilt, c, w, ops) {
+      changed = true;
+      return ir::NdBoolean { b: false };
+    }
+  }
+  rebuilt
+}
+
+fn fold_kept_params(b: ir::Bundle, ops: Ops, report: boolean) -> integer {
+  if ir_buffer_guards::env_set("LOFT_NO_KEPT_PARAM_GUARDS") || ops.distinct < 0 {
+    return 0;
+  }
+  total = 0;
+  for d in b.data.definitions {
+    if !ir_pass_tree::has_body(d)
+      || d.name.starts_with("Op")
+      || d.rust != ""
+      || d.native != ""
+      || (scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyIterator) {
+      continue;
+    }
+    d_nr = d#index;
+    code = d.code[0]!;
+    top0 = list_of(code);
+    if top0 == null {
+      continue;
+    }
+    candidates = entry_puts(top0!, d.variables, ops);
+    if len(candidates) == 0 {
+      continue;
+    }
+    folded: vector<integer> = [];
+    for cand in candidates {
+      top = list_of(code);
+      if top == null {
+        break;
+      }
+      compares_before = false;
+      witness_moves = false;
+      for op in top! {
+        at = op#index;
+        if at <= cand.at && has_compare(op, cand.c, cand.w, ops) {
+          compares_before = true;
+        }
+        null_init = match scope_fn::unspan(op) {
+          NdSet { var: x, inner: v } => x == cand.w && (scope_fn::unspan(v) is NdNull),
+          _ => false
+        };
+        if at != cand.at && !(at < cand.at && null_init) && has_write_slot(b, op, cand.w) {
+          witness_moves = true;
+        }
+      }
+      if compares_before || witness_moves {
+        continue;
+      }
+      changed = false;
+      trial = fold_compares_node(code, cand.c, cand.w, ops, changed);
+      if !changed || has_rebind_slot(b, trial, cand.c) {
+        continue;
+      }
+      code = trial;
+      folded += [cand.c];
+    }
+    if len(folded) > 0 {
+      b.data.definitions[d_nr].code = [code];
+      if report {
+        for c in folded {
+          eprintln("param-kept\t{d.name}\t{scope_fn::name(d.variables, c)}");
+        }
+      }
+      total += len(folded);
+    }
+  }
+  total
+}
+
 pub fn rewrite_program(b: ir::Bundle) -> integer {
   if ir_buffer_guards::env_set("LOFT_NO_PARAM_REBIND_OWNER") {
     return 0;
   }
+  report = (env_variable("LOFT_PARAM_REBIND") ?? "") == "report";
   ops = Ops {
     field: lower::find(b, "OpGetField") ?? -1,
     guarded: lower::find(b, "OpFreeRefIfDistinct") ?? -1,
@@ -664,12 +862,14 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     sentinel: lower::find(b, "OpInitRefSentinel") ?? -1,
     mint: lower::find(b, "OpDatabase") ?? -1,
     null_ref: lower::find(b, "OpNullRefSentinel") ?? -1,
+    alias: lower::find(b, "OpRefAlias") ?? -1,
+    distinct: lower::find(b, "OpDistinctStore") ?? -1,
     own_ops: own::ops_of(b)
   };
+  total = fold_kept_params(b, ops, report);
   if ops.guarded < 0 || ops.put < 0 || ops.free < 0 {
-    return 0;
+    return total;
   }
-  total = 0;
   for d in b.data.definitions {
     if !ir_pass_tree::has_body(d)
       || d.name.starts_with("Op")
