@@ -131,7 +131,7 @@ fn header_file(hdr: &Path, label: &str) -> PathBuf {
 /// What a library file's unit is generated from besides its source and this build
 /// (`@FR-Art-Key`): the switches that change generated code
 /// (`native_key::generation_switches`) and the components the file's package binds, each
-/// found or absent with the build stamped beside it (`native_key::component_fingerprint`) and
+/// found or absent with the build stamped beside it (`components::component_fingerprint`) and
 /// where it was found: the C holds what the search found, a refusal or a call to that place.  A stored unit is named by it, so one
 /// generated from other inputs is not found and its file is built again
 /// ([`unit_file`]).
@@ -152,7 +152,7 @@ fn unit_inputs(file: &str) -> String {
     format!(
         "{:016x}{:016x}{:016x}",
         loft::opt::native_key::generation_switches(),
-        loft::opt::native_key::component_fingerprint(&package),
+        loft::components::component_fingerprint(&package),
         loft::cache::stable_hash(&places.iter().map(String::as_bytes).collect::<Vec<_>>())
     )
 }
@@ -534,6 +534,10 @@ fn ordered_groups(libs: &[Lib]) -> Vec<Vec<usize>> {
 /// Build one group of library files in a process of its own: a root that uses only them, every
 /// other library placed from its header.  Their headers go into the state's header directory,
 /// their units into its unit store, and their front end's cost into the per-file table.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one job's process in order: its root, its run, and the moves of its members' headers and units"
+)]
 fn run_job(
     prepared: &Prepared,
     abs_file: &str,

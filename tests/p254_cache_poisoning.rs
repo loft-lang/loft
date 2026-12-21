@@ -55,10 +55,7 @@ fn cached_binaries(cache_dir: &std::path::Path) -> Vec<PathBuf> {
         .expect("read cache dir")
         .into_iter()
         .map(|e| e.os_spelling())
-        .filter(|p| {
-            p.file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("native-"))
-        })
+        .filter(|p| fa::file_name(p.as_path()).is_some_and(|n| n.starts_with("native-")))
         .collect()
 }
 

@@ -9,6 +9,7 @@
 //! Building an artifact is the C backend's (`c::hosted::build_artifact`); the key both use
 //! is `opt::native_key`.
 
+use crate::components::component_fingerprint;
 use crate::data::Data;
 use crate::database::Stores;
 #[cfg(feature = "native-extensions")]
@@ -16,9 +17,8 @@ use crate::host_abi::LAYOUT_FP_SYMBOL;
 use crate::host_abi::{HOST_ABI, HostTable, LibArg};
 use crate::keys::DbRef;
 use crate::opt::native_key::{
-    artifact_sources, auto_cdylib_stem, component_fingerprint, contributing_fingerprint,
-    generation_switches, library_export_set, mix_fp, platform_cdylib_name, source_content_hash,
-    source_newer_than,
+    artifact_sources, auto_cdylib_stem, contributing_fingerprint, generation_switches,
+    library_export_set, mix_fp, platform_cdylib_name, source_content_hash, source_newer_than,
 };
 use std::collections::HashSet;
 

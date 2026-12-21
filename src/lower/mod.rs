@@ -19,23 +19,12 @@ pub mod hand_over;
 pub use crate::opt::keyed_place;
 pub mod switches;
 
-/// The header facts the layers above the scope pass answer (`scopes::FactHooks`), for the
-/// driver to hand to a header's write.
-#[must_use]
-pub fn fact_hooks() -> crate::scopes::FactHooks {
-    crate::scopes::FactHooks {
-        returns_non_sentinel: crate::opt::non_sentinel::callee_returns_non_sentinel,
-        tuple_reads: tuple_read_facts,
-        native_refusal: crate::c::native_refusal,
-    }
-}
-
 /// `scopes::FACT_TUPLE_READS` of every function with a body here: what `c::Cx::vr_ptr_params`
 /// answers for it in an open program, where no value record is planned — the tuples its body
 /// only reads (`value_record::tuple_read_params`), none for a function `@FR-R-Apart` instance
 /// 2 twins, whose call site writes its own arguments.  Before the scope pass no plan is made:
 /// the bodies are not final, and no reader asks then.
-fn tuple_read_facts(
+pub fn tuple_read_facts(
     data: &crate::data::Data,
     stores: &crate::database::Stores,
 ) -> std::collections::HashMap<u32, String> {

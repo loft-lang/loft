@@ -414,7 +414,8 @@ fn assigned_in(code: &Value, p: u16) -> bool {
 /// Memoised per definition for the generation run (see [`NnMemo`]); a cycle answers false at the re-entry,
 /// which only declines.  A native (no body) answers false; a callee placed from its header
 /// answers as its header says, the answer its body gave where it was compiled (@PLN249 B16).
-pub(crate) fn callee_returns_non_sentinel(data: &Data, d_nr: u32) -> bool {
+#[must_use]
+pub fn callee_returns_non_sentinel(data: &Data, d_nr: u32) -> bool {
     if let Some(placed) =
         crate::scopes::placed_fact(data, d_nr, crate::scopes::FACT_RETURNS_NON_SENTINEL)
     {

@@ -4225,7 +4225,7 @@ fn emit_per_file(
         }
         let before = unwritten.len();
         for &f in &refused {
-            let above = crate::debugger::interpret_set(data, f);
+            let above = crate::call_graph::reaching(data, f);
             unwritten.extend(roots.iter().copied().filter(|d| above.contains(d)));
         }
         if unwritten.len() == before {

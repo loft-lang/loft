@@ -10061,7 +10061,7 @@ fn main() {
         // @PLN249 B10 — the facts a header carries that its readers take before the scope pass.
         if loft::per_file::write_dir().is_some() || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
         {
-            loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, loft::lower::fact_hooks());
+            loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, fact_hooks());
         }
         scopes::check(&mut p.data, &mut p.database);
         // @PLN91 — `LOFT_EMIT_SCOPED=<out.store>`: the image right AFTER the scope pass, before
@@ -10121,7 +10121,7 @@ fn main() {
     // @PLN249 B2 — each used file's header written, or read back against this program.
     #[cfg(feature = "mmap")]
     if std::env::var_os("LOFT_CHECK_HEADERS").is_some() || loft::per_file::write_dir().is_some() {
-        for line in loft::headers::check_all(&p.data, &p.database, loft::lower::fact_hooks()) {
+        for line in loft::headers::check_all(&p.data, &p.database, fact_hooks()) {
             eprintln!("{line}");
         }
     }
@@ -12615,6 +12615,16 @@ mod compat_withdrawn_tests {
             None,
             "nothing left to compare"
         );
+    }
+}
+
+/// The header facts the later layers answer (`scopes::FactHooks`), handed to a header's write
+/// by the driver, which may name every layer.
+fn fact_hooks() -> loft::scopes::FactHooks {
+    loft::scopes::FactHooks {
+        returns_non_sentinel: loft::opt::non_sentinel::callee_returns_non_sentinel,
+        tuple_reads: loft::lower::tuple_read_facts,
+        native_refusal: loft::c::native_refusal,
     }
 }
 

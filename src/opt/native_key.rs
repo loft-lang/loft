@@ -226,37 +226,6 @@ pub(crate) fn contributing_fingerprint(contributing: &[String]) -> u64 {
     h.finish()
 }
 
-/// The components the artifact's C binds (@PLN205): each one a contributing package names with
-/// `[native] component`, with the library `components::path` finds for it and the loft-ffi
-/// fingerprint stamped beside that library (`.loft-build-fp`), or as absent.  The C bakes in
-/// what it found — a refusal naming the component, or a call into it — so a unit built before
-/// the component was installed must not be adopted after.  Where the library lies is not part
-/// of it: a hosted unit opens the component where the running loft finds it
-/// (`HostedTable::component`).  `@FR-Art-Key`.
-pub fn component_fingerprint(contributing: &[String]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    // Which component and which build of it — not where it lies: a hosted unit opens it where
-    // the running loft finds it (`HostedTable::component`, loft#2654), so its code does not hold
-    // the place.
-    let mut ids: Vec<(String, bool, Option<u64>)> = contributing
-        .iter()
-        .filter_map(|dir| crate::native_build::component_of(dir))
-        .map(|name| {
-            let lib = crate::components::path(&name);
-            let stamp = lib
-                .as_deref()
-                .and_then(|l| std::path::Path::new(l).parent())
-                .and_then(crate::cache::native_artifact_stamped_fp);
-            (name, lib.is_some(), stamp)
-        })
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    ids.hash(&mut h);
-    h.finish()
-}
-
 /// Every `LOFT_*` switch set in this process that counts for a unit (`@FR-Art-Key`,
 /// `@FR-Art-Inert`): the environment key the program cache uses, asked for a unit
 /// ([`crate::cache::env_signature`] with [`crate::cache::EnvKey::Unit`]).  A cure switch, a
@@ -463,7 +432,7 @@ pub(crate) fn load_linked_packages(_data: &Data, _export_set: &HashSet<u32>) {}
 /// What a library file's unit is generated from besides its source and this build
 /// (`@FR-Art-Key`): the switches that change generated code ([`generation_switches`]) and the
 /// components the file's package binds, each found or absent with the build stamped beside it
-/// ([`component_fingerprint`]) and where it was found: the C holds what the search found, a
+/// ([`crate::components::component_fingerprint`]) and where it was found: the C holds what the search found, a
 /// refusal or a call to that place.  A stored unit is named by it, so one generated from other
 /// inputs is not found and its file is built again (`per_file_build::unit_file`).
 #[must_use]
@@ -483,7 +452,7 @@ pub fn unit_inputs(file: &str) -> String {
     format!(
         "{:016x}{:016x}{:016x}",
         generation_switches(),
-        component_fingerprint(&package),
+        crate::components::component_fingerprint(&package),
         crate::cache::stable_hash(&places.iter().map(String::as_bytes).collect::<Vec<_>>())
     )
 }

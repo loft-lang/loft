@@ -125,7 +125,7 @@ pub(crate) struct FactCx<'a> {
 }
 
 /// The facts whose answer a layer above this one computes, handed in by the driver
-/// (`lower::fact_hooks`): the scope pass may not name the optimiser or the lowering.
+/// (the driver's `fact_hooks`): the scope pass may not name the optimiser or the lowering.
 #[derive(Clone, Copy)]
 pub struct FactHooks {
     /// Does the function answer a non-sentinel value on every exit?
@@ -352,7 +352,7 @@ fn c_refuses_facts(cx: &FactCx) -> std::collections::HashMap<u32, String> {
         return answers;
     }
     let callees: Vec<std::collections::HashSet<u32>> = (0..data.definitions())
-        .map(|d| crate::debugger::callees(data, d))
+        .map(|d| crate::call_graph::callees(data, d))
         .collect();
     loop {
         let mut grew = false;
