@@ -1,11 +1,7 @@
 # The order twin's rows (scripts/order_twin.py, @FR-F-Order): every program whose
 # functions in another order answer otherwise.  A ratchet: per kind the count may fall
 # and may not rise.  Rewrite with `scripts/order_twin.py --write` over the whole corpus.
-# 509 programs: refused 8, value 12, diagnostic 0, lowering 227
-tests/scripts/1017b-a-conditional-borrow-into-its-own-binding.loft	all	lowering	state n_test_a_borrow_of_another_local_is_still_copied
-tests/scripts/1017b-a-conditional-borrow-into-its-own-binding.loft	runs	lowering	state n_test_a_borrow_of_another_local_is_still_copied
-tests/scripts/1026-generic-discharged-null-return.loft	all	value	interpret: exit 0 -> 1, output
-tests/scripts/1026-generic-discharged-null-return.loft	runs	value	interpret: exit 0 -> 1, output
+# 509 programs: refused 0, value 0, diagnostic 0, lowering 133
 tests/scripts/12-collections.loft	all	lowering	ownership n_main
 tests/scripts/12-collections.loft	runs	lowering	ownership n_main
 tests/scripts/127-keyed-indexed-set.loft	all	lowering	ownership n_main
@@ -14,32 +10,16 @@ tests/scripts/1272-a-remove-inside-a-keyed-range.loft	all	lowering	ownership n_t
 tests/scripts/1272-a-remove-inside-a-keyed-range.loft	runs	lowering	ownership n_test_1272_a_descending_range_removes_correctly
 tests/scripts/1274-a-bound-is-satisfied-by-signature-not-name.loft	all	lowering	state n_nmul
 tests/scripts/1274-a-bound-is-satisfied-by-signature-not-name.loft	runs	lowering	state n_nmul
-tests/scripts/1338-an-early-text-return-is-delivered-through-the-caller-buffer.loft	all	lowering	state n___lambda_d8_0
-tests/scripts/1338-an-early-text-return-is-delivered-through-the-caller-buffer.loft	runs	lowering	state n___lambda_d8_0
 tests/scripts/134-persist-copy-key-order.loft	all	lowering	ownership n_prefix_of
 tests/scripts/134-persist-copy-key-order.loft	runs	lowering	ownership n_prefix_of
 tests/scripts/134-trie-paged-layout.loft	all	lowering	ownership n_keys_of
 tests/scripts/134-trie-paged-layout.loft	runs	lowering	ownership n_keys_of
-tests/scripts/1343-a-boolean-match-with-both-arms-is-exhaustive.loft	all	lowering	state n_c2
-tests/scripts/1343-a-boolean-match-with-both-arms-is-exhaustive.loft	runs	lowering	state n_c2
-tests/scripts/1357-every-text-buffer-a-frame-mints-is-released.loft	all	refused	thread 'main' (3226592) panicked at src/state/codegen.rs:4574:9:
-tests/scripts/1357-every-text-buffer-a-frame-mints-is-released.loft	runs	refused	thread 'main' (3226640) panicked at src/state/codegen.rs:4574:9:
-tests/scripts/1549-a-pooled-buffer-releases-its-previous-occupant.loft	all	lowering	state n_mk_chain
-tests/scripts/1549-a-pooled-buffer-releases-its-previous-occupant.loft	runs	lowering	state n_mk_chain
-tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft	all	lowering	state n_j8
-tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft	runs	lowering	state n_j8
-tests/scripts/157-a-read-only-record-local-keeps-the-view.loft	all	lowering	state n_pick
-tests/scripts/157-a-read-only-record-local-keeps-the-view.loft	runs	lowering	state n_pick
-tests/scripts/157-a-struct-return-builds-into-the-callers-buffer.loft	all	lowering	state n_wrap
-tests/scripts/157-a-struct-return-builds-into-the-callers-buffer.loft	runs	lowering	state n_wrap
-tests/scripts/157-group-push.loft	all	lowering	state n_g4_side
-tests/scripts/157-group-push.loft	runs	lowering	state n_g4_side
+tests/scripts/157-group-push.loft	all	lowering	ownership n_g9
+tests/scripts/157-group-push.loft	runs	lowering	ownership n_g9
 tests/scripts/157-record-ptr.loft	all	lowering	state n_main
 tests/scripts/157-record-ptr.loft	runs	lowering	state n_main
 tests/scripts/157-reset-capacity.loft	all	lowering	ownership n_escapes
 tests/scripts/157-reset-capacity.loft	runs	lowering	ownership n_escapes
-tests/scripts/158-char-walk.loft	all	lowering	state n_main
-tests/scripts/158-char-walk.loft	runs	lowering	state n_main
 tests/scripts/158-field-mint.loft	all	lowering	ownership n_f9
 tests/scripts/158-field-mint.loft	runs	lowering	ownership n_f9
 tests/scripts/158-iteration-base.loft	all	lowering	ownership n_w6
@@ -50,97 +30,48 @@ tests/scripts/158-mint-window.loft	all	lowering	ownership n_m7
 tests/scripts/158-mint-window.loft	runs	lowering	ownership n_m7
 tests/scripts/158-nested-field.loft	all	lowering	ownership n_n11
 tests/scripts/158-nested-field.loft	runs	lowering	ownership n_n11
-tests/scripts/158-push-window.loft	all	lowering	state n_f3_mk
-tests/scripts/164-a-literal-exit-writes-its-chains-buffer.loft	all	lowering	state n_find
-tests/scripts/164-a-literal-exit-writes-its-chains-buffer.loft	runs	lowering	state n_digits
-tests/scripts/164-buffer-is-the-place.loft	all	lowering	state n_a4
-tests/scripts/164-buffer-is-the-place.loft	runs	lowering	state n_a4
 tests/scripts/164-element-place.loft	all	lowering	state n_main
 tests/scripts/164-element-place.loft	runs	lowering	ownership n_copy_pts
-tests/scripts/164-forward-tuple.loft	all	lowering	state n_fp
-tests/scripts/164-forward-tuple.loft	runs	lowering	state n_fp
-tests/scripts/164-view-field.loft	all	lowering	state n_p11
-tests/scripts/164-view-field.loft	runs	lowering	state n_p11
 tests/scripts/167-a-frame-reader-decodes-a-linked-narrow-local.loft	all	lowering	ownership n_reported
 tests/scripts/167-a-frame-reader-decodes-a-linked-narrow-local.loft	runs	lowering	ownership n_reported
-tests/scripts/174-a-slice-is-a-vector-wherever-a-vector-is-expected.loft	all	lowering	state n_main
-tests/scripts/174-a-slice-is-a-vector-wherever-a-vector-is-expected.loft	runs	lowering	state n_main
-tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft	all	lowering	state n_j5
-tests/scripts/1990-a-nullable-result-that-joins-a-dense-leaf-returns-in-registers.loft	runs	lowering	state n_j5
-tests/scripts/2016-a-chain-site-whose-callee-returns-its-parameter-copies-what-it-hands-up.loft	all	lowering	state n_c1
-tests/scripts/2016-a-chain-site-whose-callee-returns-its-parameter-copies-what-it-hands-up.loft	runs	lowering	state n_c1
-tests/scripts/2021-a-returned-branch-arm-that-borrows-a-lifted-argument-copies-what-it-hands-up.loft	all	value	interpret: exit 0 -> 1
-tests/scripts/2021-a-returned-branch-arm-that-borrows-a-lifted-argument-copies-what-it-hands-up.loft	runs	value	interpret: exit 0 -> 1
 tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	all	lowering	ownership n_main
 tests/scripts/2045-a-local-bound-to-owned-and-borrowed-stores-releases-each-once.loft	runs	lowering	ownership n_main
 tests/scripts/2177-a-malformed-image-answers-every-paged-load.loft	all	lowering	ownership n_main
 tests/scripts/2177-a-malformed-image-answers-every-paged-load.loft	runs	lowering	ownership n_main
 tests/scripts/2178-a-paged-load-relocates-an-enum-variants-payload.loft	all	lowering	ownership n_main
 tests/scripts/2178-a-paged-load-relocates-an-enum-variants-payload.loft	runs	lowering	ownership n_main
-tests/scripts/2225-a-text-if-is-one-value-wherever-it-goes.loft	all	lowering	state n_call_vs_call
-tests/scripts/2225-a-text-if-is-one-value-wherever-it-goes.loft	runs	lowering	state n_call_vs_call
 tests/scripts/2237-a-key-order-image-converts-on-every-backend.loft	all	lowering	ownership n_test_a_whole_load_walks_every_collection_null_first
 tests/scripts/2237-a-key-order-image-converts-on-every-backend.loft	runs	lowering	ownership n_test_a_whole_load_walks_every_collection_null_first
-tests/scripts/239-a-bracketed-bind-takes-the-copy-variant.loft	all	lowering	state n_shapes
-tests/scripts/239-a-bracketed-bind-takes-the-copy-variant.loft	runs	lowering	state n_shapes
-tests/scripts/239-a-call-over-a-live-buffer-answers-it.loft	all	lowering	state n_wrap
-tests/scripts/239-a-call-over-a-live-buffer-answers-it.loft	runs	lowering	state n_wrap
-tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	all	lowering	state n_wrap
-tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft	runs	lowering	state n_wrap
-tests/scripts/239-a-local-stored-back-moves-its-store-into-the-callee.loft	all	lowering	state n_early
-tests/scripts/239-a-local-stored-back-moves-its-store-into-the-callee.loft	runs	lowering	state n_early
-tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft	all	lowering	state n_canon
-tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft	runs	lowering	state n_canon
+tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft	all	lowering	ownership n_cut
+tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft	runs	lowering	ownership n_cut
 tests/scripts/2484-a-walk-over-a-fresh-keyed-collection-views-its-records.loft	all	lowering	ownership n_h_nested
 tests/scripts/2484-a-walk-over-a-fresh-keyed-collection-views-its-records.loft	runs	lowering	ownership n_h_nested
 tests/scripts/2485-a-write-from-a-nested-block-keeps-its-loop-binding.loft	all	lowering	state n_below
 tests/scripts/2485-a-write-from-a-nested-block-keeps-its-loop-binding.loft	runs	lowering	state n_below
-tests/scripts/2490-an-early-return-of-a-small-record-literal-is-its-tuple.loft	all	lowering	state n_forward
-tests/scripts/2490-an-early-return-of-a-small-record-literal-is-its-tuple.loft	runs	lowering	state n_forward
-tests/scripts/2493-a-block-arm-ending-in-a-local-joins-an-optional-result.loft	all	lowering	state n_rec
-tests/scripts/2493-a-block-arm-ending-in-a-local-joins-an-optional-result.loft	runs	lowering	state n_rec
 tests/scripts/2494-a-tuple-text-member-read-off-a-tuple-borrows-in-a-str-slot.loft	all	lowering	ownership n_test_a_field_member_into_a_borrowing_call
 tests/scripts/2494-a-tuple-text-member-read-off-a-tuple-borrows-in-a-str-slot.loft	runs	lowering	ownership n_test_a_field_member_into_a_borrowing_call
-tests/scripts/2705-enum-match-with-null-arm-widens-to-optional.loft	all	lowering	state n___lambda_struct_enum_hash_in_call_args_0
-tests/scripts/2705-enum-match-with-null-arm-widens-to-optional.loft	runs	lowering	state n___lambda_struct_enum_hash_in_call_args_0
 tests/scripts/2707-collection-place-return-assign-and-append.loft	all	lowering	state n_main
 tests/scripts/2707-collection-place-return-assign-and-append.loft	runs	lowering	ownership n_main
-tests/scripts/36-parse-errors.loft	all	value	interpret: exit 0 -> 1, output
-tests/scripts/36-parse-errors.loft	runs	value	interpret: exit 0 -> 1, output
-tests/scripts/55-stack-trace.loft	all	lowering	state n_main
-tests/scripts/55-stack-trace.loft	runs	lowering	state n_main
 tests/scripts/682-closure-capture-borrow.loft	all	lowering	ownership n_c682_loop_elem
 tests/scripts/682-closure-capture-borrow.loft	runs	lowering	ownership n_c682_loop_elem
-tests/scripts/687-mutated-text-param-capture.loft	all	lowering	state n_main
-tests/scripts/687-mutated-text-param-capture.loft	runs	lowering	state n_main
-tests/scripts/85-yield-resume.loft	all	lowering	state n_rect_mvp
-tests/scripts/85-yield-resume.loft	runs	lowering	state n_rect_mvp
-tests/scripts/947-feature-worked-examples.loft	all	refused	Error: Unknown variable 'c' at <prog>:<pos>
-tests/scripts/947-feature-worked-examples.loft	runs	refused	Error: Unknown variable 'c' at <prog>:<pos>
-tests/scripts/981-split-ownership-return.loft	all	lowering	state n_i981_pick
-tests/scripts/981-split-ownership-return.loft	runs	lowering	state n_i981_pick
+tests/scripts/947-feature-worked-examples.loft	all	lowering	state n___dflt_seq947_at
+tests/scripts/947-feature-worked-examples.loft	runs	lowering	state n___dflt_seq947_at
 tests/scripts/a-builder-rebinds-into-its-own-return-buffer.loft	all	lowering	ownership n_shift
 tests/scripts/a-builder-rebinds-into-its-own-return-buffer.loft	runs	lowering	ownership n_shift
-tests/scripts/a-byte-range-of-a-vector-copied-one-at-a-time-is-one-append.loft	all	lowering	ownership n_v17
-tests/scripts/a-byte-range-of-a-vector-copied-one-at-a-time-is-one-append.loft	runs	lowering	ownership n_v17
-tests/scripts/a-call-two-wrappers-share-is-made-once.loft	all	lowering	state n_c10
-tests/scripts/a-call-two-wrappers-share-is-made-once.loft	runs	lowering	state n_grown
-tests/scripts/a-chain-exit-hands-the-placed-buffer-through.loft	all	lowering	state n_chain1
-tests/scripts/a-chain-exit-hands-the-placed-buffer-through.loft	runs	lowering	state n_chain1
+tests/scripts/a-chain-exit-hands-the-placed-buffer-through.loft	all	lowering	ownership n_read_list
+tests/scripts/a-chain-exit-hands-the-placed-buffer-through.loft	runs	lowering	ownership n_read_list
 tests/scripts/a-comprehension-over-a-keyed-collection-walks-its-snapshot.loft	all	lowering	ownership n_test_hash_nested_and_repeated
 tests/scripts/a-comprehension-over-a-keyed-collection-walks-its-snapshot.loft	runs	lowering	ownership n_test_hash_nested_and_repeated
 tests/scripts/a-consumer-definition-of-a-carried-signature-is-a-redefinition.loft	all	lowering	state n_hit
 tests/scripts/a-consumer-definition-of-a-carried-signature-is-a-redefinition.loft	runs	lowering	state n_hit
 tests/scripts/a-copied-group-indexes-its-own-records.loft	all	lowering	ownership n_g6
 tests/scripts/a-copied-group-indexes-its-own-records.loft	runs	lowering	ownership n_g6
-tests/scripts/a-decoded-text-is-read-where-it-lies.loft	all	lowering	state n_dec
-tests/scripts/a-decoded-text-is-read-where-it-lies.loft	runs	lowering	state n_dec
-tests/scripts/a-decoded-value-is-read-at-its-position.loft	all	lowering	state n_checked
-tests/scripts/a-decoded-value-is-read-at-its-position.loft	runs	lowering	state n_checked
+tests/scripts/a-decoded-text-is-read-where-it-lies.loft	all	lowering	ownership n_get
+tests/scripts/a-decoded-text-is-read-where-it-lies.loft	runs	lowering	ownership n_get
+tests/scripts/a-decoded-value-is-read-at-its-position.loft	all	lowering	ownership n_find_in
+tests/scripts/a-decoded-value-is-read-at-its-position.loft	runs	lowering	ownership n_find_in
 tests/scripts/a-field-path-handed-to-a-tuple-parameter-is-read-at-the-call.loft	all	lowering	ownership n_hit
 tests/scripts/a-field-path-handed-to-a-tuple-parameter-is-read-at-the-call.loft	runs	lowering	ownership n_hit
-tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft	all	lowering	state n_main
-tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft	runs	lowering	state n_main
 tests/scripts/a-function-value-fills-its-callers-record.loft	all	lowering	state n_main
 tests/scripts/a-generator-yields-a-tuple-with-a-text-member-on-both-backends.loft	all	lowering	state n_main
 tests/scripts/a-generator-yields-a-tuple-with-a-text-member-on-both-backends.loft	runs	lowering	state n_main
@@ -148,49 +79,18 @@ tests/scripts/a-hash-walk-is-in-key-order-across-widths-and-removals.loft	all	lo
 tests/scripts/a-hash-walk-is-in-key-order-across-widths-and-removals.loft	runs	lowering	ownership n_w1
 tests/scripts/a-hash-walked-unordered-repeats-its-order.loft	all	lowering	ownership n_main
 tests/scripts/a-hash-walked-unordered-repeats-its-order.loft	runs	lowering	ownership n_main
-tests/scripts/a-join-arms-order-does-not-change-the-callers-lowering.loft	all	lowering	state n_run_by_match
-tests/scripts/a-join-arms-order-does-not-change-the-callers-lowering.loft	runs	lowering	state n_run_by_match
 tests/scripts/a-kept-vector-field-follows-its-appends-across-calls.loft	all	lowering	ownership n_get
 tests/scripts/a-kept-vector-field-follows-its-appends-across-calls.loft	runs	lowering	ownership n_get
 tests/scripts/a-keyed-entry-agrees-across-key-widths-and-removals.loft	all	lowering	ownership n_k3
 tests/scripts/a-keyed-entry-agrees-across-key-widths-and-removals.loft	runs	lowering	ownership n_k3
-tests/scripts/a-later-declared-call-is-never-handed-the-return-buffer.loft	all	lowering	state n_condition
-tests/scripts/a-later-declared-call-is-never-handed-the-return-buffer.loft	runs	lowering	state n_condition
-tests/scripts/a-library-exports-an-overload-set.loft	all	lowering	state n_test_own_other_spelling_joins
-tests/scripts/a-library-exports-an-overload-set.loft	runs	lowering	state n_test_own_other_spelling_joins
-tests/scripts/a-library-function-is-a-value-under-its-qualified-name.loft	all	lowering	state n_main
-tests/scripts/a-library-function-is-a-value-under-its-qualified-name.loft	runs	lowering	state n_main
-tests/scripts/a-lifted-call-result-adopts-like-a-named-bind.loft	all	lowering	state n_c1
-tests/scripts/a-lifted-call-result-adopts-like-a-named-bind.loft	runs	lowering	state n_c1
 tests/scripts/a-lookup-a-get-or-insert-repeats-is-made-once.loft	all	lowering	ownership n_main
 tests/scripts/a-lookup-a-get-or-insert-repeats-is-made-once.loft	runs	lowering	ownership n_main
 tests/scripts/a-match-binding-borrows-its-text-while-the-stores-differ.loft	all	lowering	state n_enc
 tests/scripts/a-match-binding-borrows-its-text-while-the-stores-differ.loft	runs	lowering	state n_enc
-tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft	all	lowering	state n_c7b
-tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft	runs	lowering	state n_c7b
 tests/scripts/a-null-key-orders-first-in-every-keyed-collection.loft	all	lowering	ownership n_test_a_descending_key_puts_its_null_last
 tests/scripts/a-null-key-orders-first-in-every-keyed-collection.loft	runs	lowering	ownership n_test_a_descending_key_puts_its_null_last
-tests/scripts/a-nullable-call-temp-keeps-the-pooled-buffer-it-displaces.loft	all	lowering	state t_4text_capture
-tests/scripts/a-nullable-call-temp-keeps-the-pooled-buffer-it-displaces.loft	runs	lowering	state t_4text_capture
-tests/scripts/a-nullable-vector-result-returns-null-from-every-exit.loft	all	lowering	state n_main
-tests/scripts/a-nullable-vector-result-returns-null-from-every-exit.loft	runs	lowering	state n_main
-tests/scripts/a-par-workers-record-results-reach-the-caller-with-their-stores.loft	all	refused	error: par() worker shape → OpNewRecord — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disall
-tests/scripts/a-par-workers-record-results-reach-the-caller-with-their-stores.loft	runs	refused	error: par() worker shape → OpNewRecord — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disall
-tests/scripts/a-placed-call-copies-an-answer-from-elsewhere.loft	all	lowering	state n_main
-tests/scripts/a-placed-call-copies-an-answer-from-elsewhere.loft	runs	lowering	state n_main
-tests/scripts/a-pooled-buffers-texts-are-refilled-in-their-slots.loft	all	lowering	state n_mk_fwd
-tests/scripts/a-pure-call-made-twice-is-computed-once.loft	all	lowering	state n_parse_s_head
-tests/scripts/a-pure-call-made-twice-is-computed-once.loft	runs	lowering	state n_tally
 tests/scripts/a-rebind-from-a-fresh-result-exchanges-the-stores.loft	all	lowering	ownership n_step_outer
 tests/scripts/a-rebind-from-a-fresh-result-exchanges-the-stores.loft	runs	lowering	ownership n_step_outer
-tests/scripts/a-rebind-from-a-fresh-result-moves-on-both-backends.loft	all	value	interpret: exit 0 -> 0, output
-tests/scripts/a-rebind-from-a-fresh-result-moves-on-both-backends.loft	runs	value	interpret: exit 0 -> 0, output
-tests/scripts/a-rebind-hands-the-displaced-store-to-the-call.loft	all	value	interpret: exit 0 -> 1
-tests/scripts/a-rebind-hands-the-displaced-store-to-the-call.loft	runs	value	interpret: exit 0 -> 1
-tests/scripts/a-rebound-literal-local-copies-a-call-answering-an-argument.loft	all	lowering	state n_always_the_argument
-tests/scripts/a-rebound-literal-local-copies-a-call-answering-an-argument.loft	runs	lowering	state n_always_the_argument
-tests/scripts/a-record-of-fixed-vectors-travels-as-a-value.loft	all	lowering	state n_d4
-tests/scripts/a-record-of-fixed-vectors-travels-as-a-value.loft	runs	lowering	state n_d4
 tests/scripts/a-record-that-owns-no-heap-is-copied-as-its-bytes.loft	all	lowering	ownership n_main
 tests/scripts/a-record-that-owns-no-heap-is-copied-as-its-bytes.loft	runs	lowering	ownership n_main
 tests/scripts/a-record-written-into-an-element-is-addressed-once.loft	all	lowering	ownership n_set_in
@@ -199,26 +99,18 @@ tests/scripts/a-return-borrowing-two-parameters-with-a-call-delivers-once.loft	a
 tests/scripts/a-return-borrowing-two-parameters-with-a-call-delivers-once.loft	runs	lowering	ownership n_remap
 tests/scripts/a-returned-field-of-an-owned-local-hands-its-store-over.loft	all	lowering	state n_run_all
 tests/scripts/a-returned-field-of-an-owned-local-hands-its-store-over.loft	runs	lowering	state n_run_all
-tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	all	lowering	state n_pass_on
-tests/scripts/a-text-call-result-is-read-from-its-work-buffer.loft	runs	lowering	state n_pass_on
-tests/scripts/a-text-of-a-slice-reads-the-span-in-place.loft	all	lowering	state n_counted
-tests/scripts/a-text-of-a-slice-reads-the-span-in-place.loft	runs	lowering	state n_counted
 tests/scripts/a-value-read-and-dropped-is-built-outside-the-store.loft	all	lowering	ownership n_get_text
 tests/scripts/a-value-read-and-dropped-is-built-outside-the-store.loft	runs	lowering	ownership n_get_text
-tests/scripts/a-variant-exit-builds-into-the-callers-buffer.loft	all	lowering	state n_hit2
-tests/scripts/a-variant-exit-builds-into-the-callers-buffer.loft	runs	lowering	state n_hit2
+tests/scripts/a-variant-exit-builds-into-the-callers-buffer.loft	all	lowering	ownership n_main
+tests/scripts/a-variant-exit-builds-into-the-callers-buffer.loft	runs	lowering	ownership n_main
 tests/scripts/a-vector-built-across-a-writing-call-keeps-its-elements.loft	all	lowering	ownership n_leaves
 tests/scripts/a-vector-built-across-a-writing-call-keeps-its-elements.loft	runs	lowering	ownership n_leaves
 tests/scripts/a-vector-copied-element-by-element-is-one-append.loft	all	lowering	ownership n_v15
 tests/scripts/a-vector-copied-element-by-element-is-one-append.loft	runs	lowering	ownership n_v15
 tests/scripts/a-vector-field-of-a-view-reads-through-its-address.loft	all	lowering	ownership n_set_first
 tests/scripts/a-vector-field-of-a-view-reads-through-its-address.loft	runs	lowering	ownership n_set_first
-tests/scripts/a-vector-of-raw-scalars-is-written-as-one-block.loft	all	lowering	state n_main
-tests/scripts/a-vector-of-raw-scalars-is-written-as-one-block.loft	runs	lowering	state n_main
 tests/scripts/an-append-twin-writes-through-its-callers-window.loft	all	lowering	state n_enc
 tests/scripts/an-append-twin-writes-through-its-callers-window.loft	runs	lowering	state n_enc
-tests/scripts/an-appended-call-result-arrives-from-every-exit.loft	all	lowering	state n_main
-tests/scripts/an-appended-call-result-arrives-from-every-exit.loft	runs	lowering	state n_main
 tests/scripts/an-index-walk-steps-from-its-hint-only-while-it-holds.loft	all	lowering	ownership n_test_a_plain_walk
 tests/scripts/an-index-walk-steps-from-its-hint-only-while-it-holds.loft	runs	lowering	ownership n_test_a_plain_walk
 tests/scripts/golden-images-paged.loft	all	lowering	ownership n_test_a_sorted_range
@@ -227,18 +119,14 @@ tests/scripts/golden-images-whole.loft	all	lowering	state n_test_a_sorted
 tests/scripts/golden-images-whole.loft	runs	lowering	state n_test_a_sorted
 tests/scripts/pln105-expose-iterate.loft	all	lowering	ownership n_main
 tests/scripts/pln105-expose-iterate.loft	runs	lowering	ownership n_main
-tests/scripts/pln125-a2c-companion.loft	all	lowering	state n_label_of
-tests/scripts/pln125-a2c-companion.loft	runs	lowering	state n_label_of
-tests/scripts/pln133-optional-unify.loft	all	refused	error: Expect token ;
-tests/scripts/pln133-optional-unify.loft	runs	refused	thread 'main' (3290534) panicked at src/state/codegen.rs:4574:9:
-tests/scripts/return-borrow-of-mutated-arg.loft	all	lowering	state n_rb_level2_used
-tests/scripts/return-borrow-of-mutated-arg.loft	runs	lowering	state n_rb_level2_used
+tests/scripts/pln125-a2c-companion.loft	all	lowering	state n_plain_relayed_width
+tests/scripts/pln125-a2c-companion.loft	runs	lowering	state n_plain_relayed_width
 tests/scripts/store_compact_b2.loft	all	lowering	ownership n_main
 tests/scripts/store_compact_b2.loft	runs	lowering	ownership n_main
 tests/scripts/store_compact_kinds.loft	all	lowering	ownership n_main
 tests/scripts/store_compact_kinds.loft	runs	lowering	ownership n_main
-tests/scripts/store_iter_scratch.loft	all	value	interpret: exit 0 -> 0, output
-tests/scripts/store_iter_scratch.loft	runs	value	interpret: exit 0 -> 0, output
+tests/scripts/store_iter_scratch.loft	all	lowering	ownership n_out_nested
+tests/scripts/store_iter_scratch.loft	runs	lowering	ownership n_out_nested
 tests/scripts/store_load_smoke.loft	all	lowering	ownership n_keys_of
 tests/scripts/store_load_smoke.loft	runs	lowering	ownership n_keys_of
 tests/scripts/store_persist_smoke.loft	all	lowering	ownership n_record_keys
@@ -247,5 +135,3 @@ tests/scripts/store_persist_sorted.loft	all	lowering	ownership n_sorted_keys
 tests/scripts/store_persist_sorted.loft	runs	lowering	ownership n_sorted_keys
 tests/scripts/store_rebuild_b1.loft	all	lowering	ownership n_main
 tests/scripts/store_rebuild_b1.loft	runs	lowering	ownership n_main
-tests/scripts/tail-capture-lifted-arg.loft	all	lowering	state n_sl_lift_wrap
-tests/scripts/tail-capture-lifted-arg.loft	runs	lowering	state n_sl_lift_wrap

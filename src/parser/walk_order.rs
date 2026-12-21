@@ -159,16 +159,18 @@ fn groups(edges: &[Vec<usize>]) -> Vec<usize> {
 }
 
 impl Parser {
-    /// Is the body sweep to read in mention order?  `LOFT_WALK_ORDER=mention` or `lookahead`.
+    /// Is the body sweep to read in mention order?  Yes, unless `LOFT_WALK_ORDER=source`,
+    /// the source-order walk kept for bisecting.
     fn walks_in_mention_order() -> bool {
-        crate::env_once!(
-            std::env::var("LOFT_WALK_ORDER").is_ok_and(|v| v == "mention" || v == "lookahead")
-        )
+        crate::env_once!(std::env::var("LOFT_WALK_ORDER").map_or(true, |v| v != "source"))
     }
 
-    /// Are the final walks to read in mention order too?  `LOFT_WALK_ORDER=mention`.
+    /// Are the final walks to read in mention order too?  Yes, unless `LOFT_WALK_ORDER` is
+    /// `source`, or `lookahead` (mention order for the body sweep alone).
     fn walks_final_in_mention_order() -> bool {
-        crate::env_once!(std::env::var("LOFT_WALK_ORDER").is_ok_and(|v| v == "mention"))
+        crate::env_once!(
+            std::env::var("LOFT_WALK_ORDER").map_or(true, |v| v != "source" && v != "lookahead")
+        )
     }
 
     /// A final walk starts: with no body of it read, and what it reports after what came

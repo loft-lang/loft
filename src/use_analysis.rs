@@ -3397,7 +3397,13 @@ pub fn own_of_code(kind: u8, base: u16) -> Own {
 /// Public, test-facing entry: the ownership class of function `d_nr`'s return.
 #[must_use]
 pub fn return_ownership(data: &Data, d_nr: u32) -> Own {
-    Ownership::new(data).return_ownership(d_nr)
+    let c = Ownership::new(data).return_ownership(d_nr);
+    // `LOFT_TRACE_RETOWN=1`: each class a caller reads, by function — two builds' traces
+    // diffed name the function whose summary depends on who asked (`@FR-O-Oracle`).
+    if crate::env_once!(std::env::var_os("LOFT_TRACE_RETOWN").is_some()) {
+        eprintln!("retown {} {c:?}", data.def(d_nr).name);
+    }
+    c
 }
 
 /// @PLN103 P1.5 — how a function DELIVERS a heap (vector / reference) return, and

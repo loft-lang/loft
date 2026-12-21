@@ -44,17 +44,17 @@ PROBES = os.path.join(ROOT, "doc", "claude", "plans", "251-front-end-in-strata",
 KINDS = ("refused", "value", "diagnostic", "lowering")
 RANK = {k: i for i, k in enumerate(KINDS)}
 
-# Each control and the worst kind its twins must read (@PLN251 steps.md T2).  These change at
-# step O6, where the `value` rows turn `same`: the prediction is edited in that commit.
+# Each control and the worst kind its twins must read (@PLN251 steps.md T2).  `hook_order` reads
+# `same` once bodies are walked in mention order (O6); `LOFT_WALK_ORDER=source` reads `value`.
 CONTROLS = {
-    "hook_order.loft": "value",
-    "hook_order_first.loft": "value",
+    "hook_order.loft": "same",
+    "hook_order_first.loft": "same",
     # `same` from @PLN250's header sweep on; the build before it reads `value` (`plainnull`
     # against `opt-null`), as @PLN251's design measured.
     "index_trust.loft": "same",
     "index_trust_first.loft": "same",
     "cycle_order.loft": "lowering",
-    "const_arg_below.loft": "lowering",
+    "const_arg_below.loft": "same",
     "local_join.loft": "same",
     "late_local_target.loft": "same",
     "declared_null.loft": "same",
