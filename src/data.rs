@@ -15010,7 +15010,7 @@ impl Data {
     /// helpers after it — `lazy_fetch_row`, `lazy_fetch_query` — and under a
     /// name-only rule each of those was read as a malformed driver and poisoned
     /// the whole lazy path, including the perfectly good driver beside it.
-    fn is_lazy_driver_candidate(&self, d_nr: u32) -> bool {
+    pub(crate) fn is_lazy_driver_candidate(&self, d_nr: u32) -> bool {
         let def = self.def(d_nr);
         if def.def_type != DefType::Function {
             return false;

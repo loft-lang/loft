@@ -21,6 +21,8 @@ refused after a pattern that takes every record (P7-D8).  One gap (P7-G1).  One 
 (P7-R1), not built.  The catalogue's claims hold; two of the user doc's are stale.  Nothing in
 loft was changed.**
 
+**Built 2026-12-21 on `tuxedo-loft2`: every defect, the gap and the ruling — § Built.**
+
 The pass is defined in [README.md § The families](README.md#the-families-in-risk-order):
 `[]` and `[x, ..rest]` complete a match; a scalar `match` with a hole says so.  Rules:
 `formal/matching.md`.  Cells: [probes/p7-match-completeness/](probes/p7-match-completeness/),
@@ -364,6 +366,33 @@ the right answer as a page.  Nothing is the browser's own.
 
 Group `r` with `main` above what it uses.  The `lib/` cells as browser pages.  A cursor match
 in a `par` worker.
+
+## Built
+
+On `tuxedo-loft2`, 2026-12-21, on the 2026-12-21 join.  Every cell right on the interpreter with
+the store checks on, `--native`, `--native --ship` and the static store checker: the 120 hand
+cells (eight added: `k08`–`k15`), `q1/` 15, `absent/` 36, `present/` 34, `lib/` 4.  The cells
+that were wrong carry their old answer on a `// WAS` line.
+
+| | What was built | Rule |
+|---|---|---|
+| P7-R1 | an absent subject matches `null` and `_` only, every kind of subject | `(M-Absent)`, @C210 |
+| P7-D1 | the `(M-Bool)` fallback for a non-null `boolean`, or a `boolean?` with a `null` arm beside `true` and `false`; a `null` arm on a `boolean?` tests absence with `==` | `(M-Bool)`, `(M-Absent)` |
+| P7-D2 | a nullable subject's match that no `null` or `_` arm takes answers `τ?`, so `(N-Store)` reports it, naming the subject's cure (a `null` arm or `_`, or `!` after the subject); `examples/front_end.loft` writes `match nodes[i]! { … }` | `(M-Absent)`, `(N-Store)` |
+| P7-D3 | a generic slice element reads at the instance's stride | `(G-Mono)` |
+| P7-D4 | a whole write through a link to a local is the event on that local; an overwrite of an enum ends its payload's views, in the body, in a callee and at a generator's `yield` (switches `LOFT_NO_WHOLE_LINK_EVENT`, `LOFT_NO_VARIANT_VIEW_END`); the heap graphs read a link's write-back, so the checker reports `f08`, `f13`, `k04`, `k05` with the cure off (`own_sweep.py`: CAUGHT) | `(B-Disturb)`, `(G-Arg-Share)`, `(B-Ref-Write)` |
+| P7-D5 | the slice cover is asked of the unguarded slice arms wherever they stand | `(M-Total)` |
+| P7-D6 | fixed on the join by the (F-Order) work | `(F-Order)` |
+| P7-D7 | a decimal literal pattern is a `single` at 32 bits | `(W-Lit)` |
+| P7-D8 | a struct pattern over an `R?` does not take the absent record | `(M-Absent)` |
+| P7-G1 | `true` and `false` are slice elements | — |
+| P7-E1 | `(M-Fixed)` also refuses a guard that writes the subject through a closure's capture or a stack link | `(M-Fixed)` |
+| found | a `[]` handed to a `vector<τ>?` parameter was an internal compiler error (the C backend refused it): the parameter seeds the literal's element type through the `?` | `(L-Null)` |
+| docs | `LOFT_CONTROL.md`: the scalar-copy example uses `+=` (a capture is never assigned, `(P-CapNoAssign)`); a multi-pattern arm takes slice patterns | — |
+
+**Still the owner's:** the choice inside C — a `vector?` or `E?` match with no `null` or `_`
+arm answers null and is reported where the null lands (built, the default), or is refused
+*"missing: null"*.
 
 ## For the builder stream
 

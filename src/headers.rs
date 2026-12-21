@@ -569,6 +569,11 @@ pub struct Header {
     /// a value is copied, compared and stored inline, and `Data::is_value_struct` is a set
     /// beside the declarations, not a field of one, so a placed struct carries it here.
     pub value_structs: Vec<u32>,
+    /// The file's own bound HOLDERS (by place): its interfaces' associated types and its
+    /// generics' type variables (`Definition::bound_holder`).  A method on one is keyed with
+    /// the holder's spelling (`Data::key_type_name`), so a placed holder must still be one for
+    /// a caller to find the stubs its bounds made; the image carries no such flag.
+    pub holders: Vec<u32>,
     /// The parameters each of those functions writes through, where it writes any
     /// (`use_analysis::callee_written_params`): a caller's view of what it handed over is
     /// copied when the callee may write it, and a declaration has no body to ask.
@@ -706,6 +711,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         api: api_stamp(cx, &keys, source),
         bodied: bodied_of(data, &own),
         value_structs: value_structs_of(data, &own),
+        holders: holders_of(data, &own),
         writes: written_params(data, &own),
         returns: return_classes(data, &own),
         params: param_facts(data, &own),
@@ -885,6 +891,9 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         .extend(header.bodied.iter().map(|&i| placed[i as usize]));
     data.value_structs
         .extend(header.value_structs.iter().map(|&i| placed[i as usize]));
+    for &i in &header.holders {
+        data.mark_bound_holder(placed[i as usize]);
+    }
     for &d in placed {
         let source = data.def(d).source;
         data.placed_sources.insert(source);
@@ -968,6 +977,15 @@ fn closure_params_of(data: &Data, own: &[u32]) -> Vec<(u32, u16, u8)> {
                 .into_iter()
                 .map(move |(p, bits)| (i as u32, p, bits))
         })
+        .collect()
+}
+
+/// [`Header::holders`]: by place among the file's declarations, each bound holder.
+fn holders_of(data: &Data, own: &[u32]) -> Vec<u32> {
+    own.iter()
+        .enumerate()
+        .filter(|&(_, &d)| data.def(d).bound_holder)
+        .map(|(i, _)| i as u32)
         .collect()
 }
 
@@ -1562,6 +1580,10 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = header.value_structs.iter().map(u32::to_string).collect();
         let _ = writeln!(keys, "@value {}", list.join(" "));
     }
+    if !header.holders.is_empty() {
+        let list: Vec<String> = header.holders.iter().map(u32::to_string).collect();
+        let _ = writeln!(keys, "@holders {}", list.join(" "));
+    }
     for (i, w) in &header.writes {
         let list: Vec<String> = w.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@writes {i} {}", list.join(" "));
@@ -1637,6 +1659,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         api: 0,
         bodied: Vec::new(),
         value_structs: Vec::new(),
+        holders: Vec::new(),
         writes: Vec::new(),
         returns: Vec::new(),
         params: Vec::new(),
@@ -1682,6 +1705,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.bodied = list.split(' ').filter_map(|n| n.parse().ok()).collect();
         } else if let Some(list) = line.strip_prefix("@value ") {
             header.value_structs = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+        } else if let Some(list) = line.strip_prefix("@holders ") {
+            header.holders = list.split(' ').filter_map(|n| n.parse().ok()).collect();
         } else if !read_fact_line(&mut header, line) {
             header.type_keys.push(line.to_string());
         }
@@ -2178,6 +2203,17 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
 /// Can another file reach a declaration of `source`?  The program's own file with `main` and
 /// nothing `pub` cannot, and writes no header (@PLN249 B10d); a used file always can.
 #[cfg(feature = "mmap")]
+/// The files whose header a build writes ([`check_all`]): every used file not placed from its
+/// header, the program's own only where another file calls into it.
+#[must_use]
+pub fn written_sources(data: &Data) -> Vec<u16> {
+    files_of(data)
+        .into_iter()
+        .map(|(source, _)| source)
+        .filter(|&s| !data.placed_sources.contains(&s) && reachable_from_elsewhere(data, s))
+        .collect()
+}
+
 fn reachable_from_elsewhere(data: &Data, source: u16) -> bool {
     source != crate::data::MAIN_SOURCE
         || (0..data.definitions())
@@ -2211,13 +2247,13 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
     let mut out = Vec::new();
     let files = FileKeys::new(data);
     let mut cx = crate::scopes::FactCx::new(data, stores, hooks);
+    let written = written_sources(data);
     for (source, _) in files_of(data) {
         // A key's `::` is no part of a file name on every system.
         let label = files.of(data, source);
         let file = label.replace("::", ".");
         if let Some(dir) = &write_dir
-            && !data.placed_sources.contains(&source)
-            && reachable_from_elsewhere(data, source)
+            && written.contains(&source)
         {
             let path = format!("{dir}/{file}.hdr");
             if let Err(e) = save_in_place(&write_with(&mut cx, source), &path) {

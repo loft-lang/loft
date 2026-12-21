@@ -69,11 +69,16 @@ fn check(name: &str, split: &[&str]) {
         !err.contains("stores not freed"),
         "{name} split leaks: {err}"
     );
+    // A per-file build names a function with its file's suffix (`n_main_m<hash>`).
+    let split_fn = |l: &str| {
+        let rest = l.strip_prefix("[c-split] ")?;
+        let (c_name, _) = rest.split_once("__fr: ")?;
+        rest.contains(" parts (")
+            .then(|| loft::opt::names::without_file_suffix(c_name).to_string())
+    };
     for f in split {
-        let line = format!("[c-split] {f}__fr: ");
         assert!(
-            err.lines()
-                .any(|l| l.starts_with(&line) && l.contains(" parts (")),
+            err.lines().any(|l| split_fn(l).as_deref() == Some(*f)),
             "{name}: `{f}` was not split: {err}"
         );
     }

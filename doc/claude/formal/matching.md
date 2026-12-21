@@ -74,8 +74,22 @@ it needs no null test of its own. What the compiler did instead was ask `Type::E
 WRAPPER: `[Id { x }]` over a `vector<Tok?>` was a parse error naming nothing, and the unit
 spelling `[Id]` degraded into a bare-name BINDING that matched every element, absent ones
 included (loft#1410 — `Parser::pattern_variant_enum` is the one home that answers this
-question now).  A subject that is absent falls to the `_` arm, and where there is none the
-match answers null, which `(N-Store)` then reports at the slot it reaches.
+question now).
+
+```
+  (M-Absent)   an ABSENT subject — of any kind: a scalar, a text, an enum, a record, a vector —
+               matches a `null` arm and `_` (or a bare name) only, never a value pattern: no
+               literal (`false` included), no variant, no struct pattern and no slice pattern
+               (`[]` included: an absent vector is no empty one).  Where neither arm is written
+               the match answers null, its type is `τ?`, and `(N-Store)` reports it at the slot
+               it reaches.  A `null` arm tests absence and nothing else.
+```
+
+**In words.**  Absence is a value of its own, as `==` already says (`null == false` is
+`false`, an absent vector does not equal `[]`).  One sentence then holds for every kind of
+subject: `null` takes the absent one wherever it is written, `_` takes it when no `null` arm
+did, and a match with neither says in its type that it can answer null — over a `boolean?`, an
+`E?`, an `R?` and a `vector?` alike (@C210).
 
 ### Exhaustiveness is checked at compile time
 
@@ -85,14 +99,16 @@ match answers null, which `(N-Store)` then reports at the slot it reaches.
                ("match on E is not exhaustive — missing: …"), NOT a runtime fault.
   (M-Bool)     a match on a BOOLEAN whose arms name `true` and `false`, each unguarded, is
                exhaustive the same way: no value falls through, so nothing about the match is
-               nullable.  A guarded arm can fail and is not part of the domain.
+               nullable.  A guarded arm can fail and is not part of the domain.  A `boolean?`
+               has a third value, which `(M-Absent)` gives to `null` or `_` alone.
 ```
 
 **In words.** The compiler proves a `match` handles every case: if you add a variant to an enum,
 every `match` that forgot it stops compiling with a precise "missing: …" message (verified). This
 is the load-bearing guarantee — a `match` can never fall through to nothing at runtime, so there
 is no "unmatched value" runtime error in loft's model; the exhaustiveness is discharged
-statically, before the program runs.
+statically, before the program runs.  Over a `τ?` the arms for every value of `τ` still leave
+the absent one (`(M-Absent)`): that match answers null, and its type says so.
 
 `(M-Bool)` is the same guarantee for the one scalar whose whole domain a match can spell.  It
 was written after the compiler answered the other way: a wildcard-less scalar match carries a

@@ -379,12 +379,34 @@ fn binding_clash(c: &str, stderr: &str) -> Option<String> {
     let mut parts = head.rsplitn(3, ':');
     let _col = parts.next()?;
     let line_no: usize = parts.next()?.trim().parse().ok()?;
-    let unit: Vec<&str> = c.lines().collect();
-    let decl = unit.get(line_no.checked_sub(1)?)?.trim();
-    if symbol.is_empty() || !decl.starts_with("extern ") || !decl.contains(&format!("({symbol})("))
-    {
+    if symbol.is_empty() {
         return None;
     }
+    // The line is one of the file `cc` compiled: the whole program, or in a split build one
+    // unit as `split_build` writes it (the text after its marker line).
+    let decl_at = |unit: &[&str]| {
+        line_no
+            .checked_sub(1)
+            .and_then(|i| unit.get(i))
+            .is_some_and(|l| {
+                let d = l.trim();
+                d.starts_with("extern ") && d.contains(&format!("({symbol})("))
+            })
+    };
+    let unit: Vec<&str> = if c.contains(loft::c::SPLIT_UNIT) {
+        c.split(loft::c::SPLIT_UNIT)
+            .filter_map(|u| {
+                u.split_once("*/\n")
+                    .map(|(_, body)| body.lines().collect::<Vec<_>>())
+            })
+            .find(|u| decl_at(u))?
+    } else {
+        c.lines().collect()
+    };
+    if !decl_at(&unit) {
+        return None;
+    }
+    let decl = unit[line_no - 1].trim();
     // The wrapper the declaration sits in: `… n_<loft name>(…) {`.
     let binding = unit[..line_no - 1].iter().rev().find_map(|l| {
         let l = l.trim_end();
@@ -392,6 +414,7 @@ fn binding_clash(c: &str, stderr: &str) -> Option<String> {
             return None;
         }
         let name = l[l.find(" n_")? + 3..].split('(').next()?;
+        let name = loft::opt::names::without_file_suffix(name);
         (!name.is_empty()).then(|| name.to_string())
     })?;
     // The header's own line: the first quoted source line after the note.
@@ -1155,6 +1178,27 @@ fn record_unit_times(
     crate::unit_times::record(&dir, &rows);
 }
 
+/// The compiled units' objects into the unit cache `dir`, and what this build `used` of it
+/// noted (a shared cache) or the rest swept (the program's own).
+fn keep_objects(
+    jobs: &[SplitJob],
+    used: &std::collections::HashSet<std::path::PathBuf>,
+    dir: &std::path::Path,
+) {
+    for job in jobs {
+        if let Some(cached) = &job.cached {
+            publish_object(&job.o, cached, dir);
+        }
+    }
+    if let Some(shared) = shared_cache() {
+        for u in used {
+            note_used(&shared, u);
+        }
+    } else {
+        sweep_unit_objects(dir, used, UNIT_CACHE_KEEP);
+    }
+}
+
 /// A split build (`LOFT_C_UNITS=1`): each unit of `text` (`loft::c::SPLIT_UNIT`
 /// lines) compiled to an object on its own — the shared one owning the runtime's state
 /// (`LOFT_SPLIT_OWN`), every other using it (`LOFT_SPLIT_USE`) — then the objects linked into
@@ -1267,18 +1311,7 @@ fn split_build(
         return Ok(failed);
     }
     if let Some(dir) = cache {
-        for job in &jobs {
-            if let Some(cached) = &job.cached {
-                publish_object(&job.o, cached, dir);
-            }
-        }
-        if let Some(shared) = shared_cache() {
-            for u in &used {
-                note_used(&shared, u);
-            }
-        } else {
-            sweep_unit_objects(dir, &used, UNIT_CACHE_KEEP);
-        }
+        keep_objects(&jobs, &used, dir);
     }
     let mut cmd = cc_spawn(cc);
     cmd.push_args(&flags);
@@ -1881,6 +1914,15 @@ mod tests {
             binding_clash(CLASH_UNIT, "/t/u.c:4:5: error: expected ';'\n"),
             None
         );
+        // A split build (a per-file build is one): `cc` names a unit's own file and line, and
+        // the binding's C name carries its file (`opt::names`); the message gives its name.
+        let split = format!(
+            "{m}shared*/\nint shared_x;\n\n\n\n{m}file clash.loft*/\n{}",
+            CLASH_UNIT.replace("n_c_memcmp(", "n_c_memcmp_medd0037f("),
+            m = loft::c::SPLIT_UNIT
+        );
+        let msg = binding_clash(&split, gcc).expect("the split unit's line is read");
+        assert!(msg.contains("`#c` binding `c_memcmp` declares"), "{msg}");
     }
 
     /// The release tier compiles each `[c] shim` the unit links from the sources it names after

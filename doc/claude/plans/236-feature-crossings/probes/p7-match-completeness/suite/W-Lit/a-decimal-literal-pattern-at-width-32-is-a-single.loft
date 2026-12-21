@@ -1,0 +1,31 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-W-Lit` — under `#width 32` a plain `float` is a `single`, and a decimal literal in a
+// PATTERN is typed as the same literal in an expression: a scalar arm and a tuple element both
+// match.  Values by hand.
+//
+// @falsified-at: eb6c43efab — interpret exit 1 -> 0, native exit 1 -> 0: on the control the
+//   pattern's literal stayed a 64-bit float and both matches were refused.
+// CHANNEL: value — each assertion's message names the answer.
+// ARMED: no instrument.
+// HOLDS: the wildcard arms, which no literal decides.
+
+#width 32
+
+fn tup(t: (float, integer)) -> text {
+  match t { (1.5, n) => "t{n}", _ => "o" }
+}
+
+fn sc(x: float) -> text {
+  match x { 0.5 => "half", 0.0 => "zero", _ => "other" }
+}
+
+#test
+fn test_a_decimal_literal_pattern_at_width_32() {
+  assert(tup((1.5, 2)) == "t2" && tup((2.5, 3)) == "o", "tuple: {tup((1.5, 2))} {tup((2.5, 3))}");
+  assert(
+    sc(0.5) == "half" && sc(0.0) == "zero" && sc(9.0) == "other",
+    "scalar: {sc(0.5)} {sc(0.0)} {sc(9.0)}"
+  );
+}

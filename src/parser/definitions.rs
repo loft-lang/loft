@@ -10498,9 +10498,12 @@ impl Parser {
     pub(crate) fn synth_upgrade_fills(&mut self) {
         let mut todo: Vec<(u32, usize)> = Vec::new();
         for d_nr in 0..self.data.definitions() {
+            // An instance whose arguments still name a type variable is never a record a store
+            // holds: a per-file build is handed one by a library's header.
             if self.data.def_type(d_nr) != DefType::Struct
                 || self.data.def(d_nr).known_type() == u16::MAX
                 || self.data.def(d_nr).name().starts_with("__")
+                || self.data.is_open_instance(d_nr)
             {
                 continue;
             }
@@ -10541,7 +10544,10 @@ impl Parser {
         let outer_context = self.context;
         self.context = f_nr;
         let a_type = self.data.def(d_nr).attributes()[a_nr].typedef.clone();
-        let mut default = self.data.def(d_nr).attributes()[a_nr].value.clone();
+        // An instance of a generic struct reads its own fields where its template's default
+        // reads the template's (`Parser::TV_FIELD`), as a construction site's default does.
+        let default = self.data.def(d_nr).attributes()[a_nr].value.clone();
+        let mut default = self.bind_instance_code(default, d_nr);
         // The two shapes `object_init` treats apart, treated the same: a struct-enum unit
         // variant builds in a work-ref of its own, every other default reads `$` as the record.
         if let Some(own) = Self::variant_default_ref(&default) {

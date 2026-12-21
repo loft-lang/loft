@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).  @FR-G-Mono, @FR-P-Rest.
+// GENERIC: the VALUES a slice pattern reads in a function over `vector<T>`, by the kind of `T`:
+// the second element (a stride past slot 0) and the rest's last.  P7-D3 read them at the type
+// variable's placeholder width, so only element 0 came out right.
+struct P { x: integer, y: integer }
+fn second<T: Printable>(v: vector<T>) -> text { match v { [_, b, ..rest] => "{b}/{len(rest)}", _ => "-" } }
+fn last_of_rest<T: Printable>(v: vector<T>) -> text { match v { [_, ..rest] => match rest { [.., z] => "{z}", _ => "e" }, _ => "-" } }
+fn main() {
+  println("{second([4, 5, 6])} {second([1.5, 2.5])} {second(["x", "y", "z"])} {last_of_rest([7, 8, 9])} {last_of_rest(["p", "q"])} {len([P { x: 1, y: 2 }, P { x: 3, y: 4 }])}");
+}
+// EXPECT: 5/1 2.5/0 y/1 9 q 2

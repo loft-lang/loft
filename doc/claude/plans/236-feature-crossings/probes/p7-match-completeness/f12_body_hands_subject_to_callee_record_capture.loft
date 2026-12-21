@@ -7,4 +7,4 @@ enum E { Empty, Wrap { inner: Box } }
 fn wipe(x: &E) { x = Empty; }
 fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; r = match e { Wrap { inner } => { wipe(e); "{inner.t} {inner.n}" }, Empty => "empty" }; println(r); }
 // EXPECT: hello 7
-// TODAY: `null 0` on every configuration — P7-D4: the capture reads the fields of a variant that is no longer there.
+// WAS (P7-D4, built): `null 0` on every configuration — P7-D4: the capture reads the fields of a variant that is no longer there.

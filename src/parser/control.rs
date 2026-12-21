@@ -537,18 +537,12 @@ pub(super) struct SliceShape {
     pub(super) total: bool,
 }
 
-/// Do these arms, in order, cover every length a vector can have?  An exact arm covers its
-/// length, a rest arm every length from its minimum, and an arm counts only with total
-/// element patterns and no guard (`total(pat if cond) = false`).  The LAST arm must be one of
-/// them: the chain drops its test as the fallback.  The fallback is `false`: an arm set this
-/// cannot read keeps today's refusal, which names its cure.
+/// Do these arms cover every length a vector can have?  An exact arm covers its length, a
+/// rest arm every length from its minimum, and an arm counts only with total element patterns
+/// and no guard (`total(pat if cond) = false`), wherever it stands: an arm after the cover is
+/// at most unreachable (P7-D5).  The fallback is `false`: an arm set this cannot read keeps
+/// today's refusal, which names its cure.
 pub(super) fn slice_arms_cover_every_length(arms: &[(Option<SliceShape>, bool)]) -> bool {
-    let Some((Some(last), false)) = arms.last() else {
-        return false;
-    };
-    if !last.total {
-        return false;
-    }
     let total: Vec<&SliceShape> = arms
         .iter()
         .filter(|(_, guarded)| !guarded)
@@ -18973,6 +18967,20 @@ impl Parser {
             let vars = self.data.def(g.def_nr).variables();
             let mut written = crate::fxhash::FxHashSet::default();
             crate::parser::find_written_vars(&g.guard, &self.data, vars, &mut written, &mut cache);
+            // A closure the guard calls writes the captures it writes through (`@FR-L-CapWrite`):
+            // the write sits in the lambda's body, so the guard's own walk does not see it.
+            // Asked of every closure the called variable is given in this function.
+            let body = self.data.def(g.def_nr).code();
+            for f in fn_values_called(&g.guard) {
+                for rhs in values_assigned(body, f) {
+                    written.extend(crate::use_analysis::closure_written_captures(
+                        rhs, &self.data,
+                    ));
+                }
+            }
+            // Every name of one place: a write by a link (a stack link to a plain value has no
+            // dependency on its type to follow) is a write of what it links to (P6-E1's
+            // `same_place_names`, P7's f02).
             let reaches_root = |w: u16| {
                 let mut seen = vec![w];
                 let mut at = 0;
@@ -18981,6 +18989,11 @@ impl Parser {
                         return true;
                     }
                     for d in vars.tp(seen[at]).depend() {
+                        if !seen.contains(&d) {
+                            seen.push(d);
+                        }
+                    }
+                    for d in vars.same_place_names(seen[at]) {
                         if !seen.contains(&d) {
                             seen.push(d);
                         }
@@ -19002,6 +19015,35 @@ impl Parser {
             }
         }
     }
+}
+
+/// The fn-value variables `code` calls (`f(…)` through a `CallRef`).
+fn fn_values_called(code: &Value) -> Vec<u16> {
+    let mut out = Vec::new();
+    code.walk(&mut |n| {
+        if let Value::CallRef(f, _) = n
+            && !out.contains(f)
+        {
+            out.push(*f);
+        }
+    });
+    out
+}
+
+/// Every value `body` assigns to `v` (`Set(v, rhs)`), in order.
+fn values_assigned(body: &Value, v: u16) -> Vec<&Value> {
+    let mut out = Vec::new();
+    collect_assigned(body, v, &mut out);
+    out
+}
+
+fn collect_assigned<'a>(code: &'a Value, v: u16, out: &mut Vec<&'a Value>) {
+    if let Value::Set(x, rhs) = code
+        && *x == v
+    {
+        out.push(rhs);
+    }
+    code.for_each_child(&mut |c| collect_assigned(c, v, out));
 }
 
 /// Is `name` the wrapper block a `match` lowering puts around its arm chain — the subject's

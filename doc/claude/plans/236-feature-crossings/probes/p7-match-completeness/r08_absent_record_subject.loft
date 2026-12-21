@@ -6,4 +6,4 @@
 struct R { k: integer, v: integer }
 fn main() { h: hash<R[k]> = [R { k: 1, v: 7 }]; a = match h[9] { R { k, v } => k * 0 + v, _ => -1 }; b = match h[1] { R { k, v } => k * 0 + v, _ => -1 }; println("{a} {b}"); }
 // EXPECT: -1 7
-// TODAY: refused — "this pattern matches every R, so the arm after it can never be selected" — P7-D8: the cover of `R` is taken for the cover of `R?`.
+// WAS (P7-D8, built): refused — "this pattern matches every R, so the arm after it can never be selected" — P7-D8: the cover of `R` is taken for the cover of `R?`.

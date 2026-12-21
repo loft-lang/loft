@@ -617,6 +617,10 @@ pub(super) struct ViewWalk<'a> {
     /// valid, where a link to a field (`d = &cv.data`) loses its slot when `cv` is reassigned.
     /// The element views below it still end; only the link itself is spared.
     variable_links: HashSet<u16>,
+    /// The views of a place inside an enum VARIANT's payload (`inner` of `match e { Wrap {
+    /// inner } => … }`, [`Self::reads_variant_payload`]): [`Self::end_variant_views`] ends
+    /// them at an overwrite of the enum, which keeps the views of an ordinary in-line field.
+    variant_views: HashSet<u16>,
     /// `@FR-F-ParamHeap` — for each heap parameter, the other parameters that may name the same
     /// store ([`crate::data::store_sharing_params`]): a removal or growth through one ends the
     /// element views of the others, whatever name the write went through (`@FR-I-Write`).
@@ -882,6 +886,7 @@ impl ViewWalk<'_> {
             stepped: None,
             whole_container: HashMap::default(),
             variable_links: HashSet::default(),
+            variant_views: HashSet::default(),
             param_aliases,
             shaken: HashMap::default(),
             out: HashMap::default(),
@@ -1673,6 +1678,7 @@ impl ViewWalk<'_> {
                     None,
                 );
             }
+            self.end_variant_views(w.place, w.size, w.at, None);
         }
         // A null written into a tagged slot ends every view inside it, and the view OF the
         // slot's payload too (`cleared_tagged_slots`), so the shake starts AT the slot's depth.
@@ -1898,6 +1904,7 @@ impl ViewWalk<'_> {
         // A callee's write is a callee's shake: on loft#2349's path it lands after the reads
         // an argument completes before the call, as a growth one frame down does.
         self.shake_written_by_calls(stmt);
+        self.yield_hands_arguments_over(stmt);
         let established = established_stores(
             stmt,
             self.function,
@@ -2121,6 +2128,9 @@ impl ViewWalk<'_> {
             self.call_opaque = opaque;
             for place in places {
                 self.shake_plain_places(place, at, cause, callee);
+            }
+            if cause == ViewCause::Overwritten {
+                self.end_variant_views(place, span, at, callee);
             }
             self.call_opaque = false;
         }
@@ -2842,6 +2852,7 @@ impl ViewWalk<'_> {
                 // of `items` saw the copy — `len(items)` answered 1 after `items += [121]` for a
                 // fused push into a variant's vector (the unfused append happened to be spared
                 // because its field NUMBER could not be placed on the enum's type).
+                self.note_variant_view(*v, rhs);
                 let payload_view = self.function.label(*v).starts_with("_mv_");
                 if (self.function.is_amp_container_link(*v) || payload_view)
                     && let Some((place, false)) =
@@ -3336,6 +3347,172 @@ impl ViewWalk<'_> {
         }
     }
 
+    /// `@FR-B-Disturb` — *"an event made THROUGH a view or a link is the event on the place that
+    /// view names"*: the places `places` reaches through a `&` link to a whole local variable
+    /// (`l = &e`; a link to that link names `e` too, its open entry copied from `l`'s).
+    /// `l = Empty` gives `e` a new value and `wipe(l)` overwrites it, so a view of `e` meets
+    /// the event as it does under `e`'s own name.  A reassignment is followed as well: it is
+    /// the link's TARGET that takes the value (`@FR-B-Ref-Write`).  Only a link naming a whole
+    /// variable is followed, at the place's own field; a link into a field or an element
+    /// is not read here.
+    fn through_whole_links(&self, places: &HashSet<(u16, u32)>) -> Vec<(u16, u32)> {
+        let mut out: Vec<(u16, u32)> = Vec::new();
+        if crate::env_once!(std::env::var_os("LOFT_NO_WHOLE_LINK_EVENT").is_some()) {
+            return out;
+        }
+        for &(link, field) in places {
+            if !matches!(self.function.tp(link).base(), Type::RefVar(_))
+                || self.function.is_argument(link)
+                || self.view_depth.get(&link).is_some_and(|&d| d != 0)
+            {
+                continue;
+            }
+            for &(w, c, cf) in self.open.iter().flatten() {
+                if w == link
+                    && c != link
+                    && cf == ANY_FIELD
+                    && !places.contains(&(c, field))
+                    && !out.contains(&(c, field))
+                {
+                    out.push((c, field));
+                }
+            }
+        }
+        out
+    }
+
+    /// `@FR-G-Arg-Share` — a generator's heap argument is shared with its consumer, which may
+    /// write it between two steps: an element or a field given a whole record there is
+    /// `(B-Disturb)`'s overwrite, made while the body waits at a `yield`.  So every `yield`
+    /// ends the payload views rooted at an argument, as [`Self::end_variant_views`] ends them
+    /// at an overwrite in the body: a capture read after the `yield` reads what it bound.
+    /// Shaken after the `yield`'s own operand is read, as a callee's write is.
+    fn yield_hands_arguments_over(&mut self, stmt: &Value) {
+        if self.variant_views.is_empty()
+            || crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_VIEW_END").is_some())
+        {
+            return;
+        }
+        let mut yields = false;
+        stmt.walk(&mut |v| {
+            if matches!(v, Value::Yield(_)) {
+                yields = true;
+            }
+        });
+        if !yields {
+            return;
+        }
+        let hit: Vec<((u16, u32), u8)> = self
+            .open
+            .iter()
+            .flatten()
+            .filter(|(v, c, _)| self.variant_views.contains(v) && self.function.is_argument(*c))
+            .filter_map(|(v, c, f)| self.view_depth.get(v).map(|&d| ((*c, *f), d)))
+            .collect();
+        for (place, depth) in hit {
+            self.shake_places_keyed_here(
+                &HashSet::from_iter([place]),
+                ViewCause::Reassigned,
+                None,
+                &HashMap::default(),
+                depth,
+                None,
+            );
+        }
+    }
+
+    /// `v` is (re)bound to `rhs`: it is a view [`Self::end_variant_views`] ends when `rhs` reads
+    /// a variant's payload, and stops being one at any other bind.
+    fn note_variant_view(&mut self, v: u16, rhs: &Value) {
+        if self.reads_variant_payload(rhs) {
+            self.variant_views.insert(v);
+        } else {
+            self.variant_views.remove(&v);
+        }
+    }
+
+    /// Does `rhs` read a field of an enum VARIANT's payload — `OpGetField` on a struct-enum
+    /// local, or on a struct-enum field of a record?  What a pattern capture of a variant
+    /// field binds (`inner` of `Wrap { inner }`), and the views [`Self::end_variant_views`] ends.
+    fn reads_variant_payload(&self, rhs: &Value) -> bool {
+        let Value::Call(d, args) = rhs.unspan() else {
+            return false;
+        };
+        if self.data.def(*d).name() != "OpGetField" {
+            return false;
+        }
+        match args.first().map(Value::unspan) {
+            Some(Value::Var(b)) => {
+                matches!(self.function.tp(*b).peel_link(), Type::Enum(_, true, _))
+            }
+            Some(Value::Call(g, gargs)) if self.data.def(*g).name() == "OpGetField" => {
+                match (gargs.get(2).map(Value::unspan), self.database) {
+                    (Some(Value::Int(tp)), Some(db)) => {
+                        u16::try_from(*tp).is_ok_and(|t| db.is_struct_enum(t))
+                    }
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// `@FR-B-Disturb` — a place inside an enum VARIANT's payload lies in the record's own bytes
+    /// only while the record holds that variant.  A whole record written over the enum at
+    /// `place` (`span` bytes; the whole variable for `ANY_FIELD`) may hold another variant, and
+    /// which one is a run-time fact, so the overwrite ends the payload's views at the record's
+    /// own depth too, as a reassignment does — where the view of an ordinary in-line field
+    /// stays and reads the new value (@C185).  `match e { Wrap { inner } => { wipe(e); inner.n
+    /// } }` then reads what `inner` bound, as it does after `e = Empty`.  A view whose field the
+    /// walk could not place is read as inside; one of another literal index (`at`) is not.
+    fn end_variant_views(
+        &mut self,
+        place: (u16, u32),
+        span: Option<u32>,
+        at: ContainerAt,
+        via: Option<u32>,
+    ) {
+        let (depth, index) = (at.depth, at.index);
+        if self.variant_views.is_empty()
+            || crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_VIEW_END").is_some())
+        {
+            return;
+        }
+        let mut targets = vec![place];
+        targets.extend(self.through_whole_links(&HashSet::from_iter([place])));
+        let inside: HashSet<(u16, u32)> = self
+            .open
+            .iter()
+            .flatten()
+            .filter(|(v, c, f)| {
+                self.variant_views.contains(v)
+                    && self.view_depth.get(v) == Some(&depth)
+                    && !index.is_some_and(|(run, i)| {
+                        self.view_index
+                            .get(v)
+                            .is_some_and(|&(r, j)| r == run && j != i)
+                    })
+                    && targets.iter().any(|&(tc, tf)| {
+                        *c == tc
+                            && (tf == ANY_FIELD
+                                || *f == ANY_FIELD
+                                || (*f > tf && span.is_none_or(|s| *f < tf.saturating_add(s))))
+                    })
+            })
+            .map(|(_, c, f)| (*c, *f))
+            .collect();
+        if !inside.is_empty() {
+            self.shake_places_keyed_here(
+                &inside,
+                ViewCause::Reassigned,
+                via,
+                &HashMap::default(),
+                depth,
+                None,
+            );
+        }
+    }
+
     /// Does `view` name the CONTAINER at `place` itself, so that `cause` does not end it?
     ///
     /// Three of `(B-Disturb)`'s four events — a removal, a growth, a re-key — move the
@@ -3379,6 +3556,14 @@ impl ViewWalk<'_> {
         min_depth: u8,
         reach: Option<u8>,
     ) {
+        let linked = self.through_whole_links(places);
+        let widened: HashSet<(u16, u32)>;
+        let places = if linked.is_empty() {
+            places
+        } else {
+            widened = places.iter().copied().chain(linked).collect();
+            &widened
+        };
         self.shake_places_keyed_here(places, cause, via, removal_keys, min_depth, reach);
         // A removal, growth or re-key through a heap parameter is one through every parameter
         // that may name the same store (`@FR-F-ParamHeap`, `g(buf, buf)`; `@FR-I-Write`: the

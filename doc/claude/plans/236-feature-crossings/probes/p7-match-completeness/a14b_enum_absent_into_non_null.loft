@@ -7,4 +7,4 @@ enum Color { Red, Green, Blue }
 fn n(c: Color?) -> text { match c { Red => "red", Green => "green", Blue => "blue" } }
 fn main() { c: Color? = null; println(n(c)); }
 // EXPECT: warning: a nullable
-// TODAY: prints null and gives no warning — P7-D2: a function typed `text` answers null, silently.
+// WAS (P7-D2, built): prints null and gives no warning — P7-D2: a function typed `text` answers null, silently.

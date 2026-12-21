@@ -638,3 +638,37 @@ fn a_refused_package_beside_the_program_does_not_stop_it() {
     );
     let _ = fa::remove_dir_all(&sibling);
 }
+
+/// `@FR-Disp-Trigger`: a builder trigger imports its library's types a field names bare
+/// (`sorted<Bag[key]>`) in a per-file build too, where the library is placed from its header
+/// at once instead of parsed while the program's file waits.  The first build stores the
+/// state; the second places `builder_pkg`.  By hand: `bag` keeps "apple" and "pear" once, so
+/// `2 true`.
+/// @falsified-at: 6781e78d4b — the second `--native` per-file build: "Undefined type Bag — it
+///   is in `builder_pkg`, which nothing this file imports passes on".
+#[test]
+fn a_builders_types_are_imported_when_its_library_is_placed() {
+    let dir = project(
+        "placed",
+        "struct Basket { names: sorted<Bag[key]>, tag: text }\n\
+         fn main() {\n  k = Basket { names: bag([\"pear\", \"apple\", \"pear\"]), tag: \"t\" };\n  \
+         println(\"{k.names.size()} {k.names.has(\\\"apple\\\")}\");\n}\n",
+    );
+    for build in ["first", "second"] {
+        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .arg("--native")
+            .arg(dir.join("p.loft"))
+            .env("LOFT_TIMEOUT", "120")
+            .env("LOFT_PER_FILE", "1")
+            .current_dir(empty_cwd())
+            .output()
+            .expect("spawn loft");
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stdout).trim_end() == "2 true",
+            "[{build} build]\n{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

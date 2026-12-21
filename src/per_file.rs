@@ -57,10 +57,28 @@ pub fn seed() -> Option<String> {
         .map(|c| c.seed.clone())
 }
 
-/// `LOFT_PER_FILE`: build a native program file by file (set and not `0`).
+/// `LOFT_PER_FILE`: build a native program file by file (set and not `0`).  A shipped build,
+/// a performance lane and every emit-only mode stay whole whatever this says: the caller
+/// decides which runs it applies to.
 #[must_use]
 pub fn asked() -> bool {
     crate::env_once!(std::env::var("LOFT_PER_FILE").is_ok_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// Set once this process knows the program it builds is built per file, before any cache is
+/// asked: the stdlib and program bundles are keyed without the headers a per-file parse reads,
+/// so such a run loads neither ([`planned`]).
+static PLANNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This process builds its program per file: [`planned`] answers `true` from now on.
+pub fn plan() {
+    PLANNED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Was [`plan`] called: is the program this process builds built per file?
+#[must_use]
+pub fn planned() -> bool {
+    PLANNED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The directory this build writes the headers of the files it parsed into: the per-file
@@ -103,4 +121,33 @@ pub fn unit_use(id: &str) -> Option<String> {
 #[must_use]
 pub fn unit_label(id: &str) -> Option<String> {
     unit_uses().get(id).map(|(l, _)| l.clone())
+}
+
+/// What a library file's unit is generated from besides its source and this build
+/// (`@FR-Art-Key`): the switches that change generated code
+/// (`native_key::generation_switches`) and the components the file's package binds, each
+/// found or absent with the build stamped beside it (`native_key::component_fingerprint`) and
+/// where it was found: the C holds what the search found, a refusal or a call to that place.  A stored unit is named by it, so one
+/// generated from other inputs is not found and its file is built again
+/// (`per_file_build::unit_file`).
+#[must_use]
+pub fn unit_inputs(file: &str) -> String {
+    let package: Vec<String> = std::path::Path::new(file)
+        .ancestors()
+        .skip(1)
+        .find(|d| crate::file_access::exists(d.join("loft.toml")))
+        .map(|d| d.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
+    // The C calls a component where this build found it, so where it lies is an input too.
+    let places: Vec<String> = package
+        .iter()
+        .filter_map(|dir| crate::native_build::prebuilt_native_lib(dir))
+        .collect();
+    format!(
+        "{:016x}{:016x}{:016x}",
+        crate::opt::native_key::generation_switches(),
+        crate::opt::native_key::component_fingerprint(&package),
+        crate::cache::stable_hash(&places.iter().map(String::as_bytes).collect::<Vec<_>>())
+    )
 }

@@ -6,4 +6,4 @@ struct Box { t: text, n: integer }
 enum E { Empty, Wrap { inner: Box } }
 fn main() { es: vector<E> = [Wrap { inner: Box { t: "hello", n: 7 } }]; for e in es { match e { Wrap { inner } => { es[0] = Empty; println(inner.t); }, Empty => {} } } }
 // EXPECT: hello
-// TODAY: `null` on every configuration — P7-D4: the capture reads the element that replaced its own.
+// WAS (P7-D4, built): `null` on every configuration — P7-D4: the capture reads the element that replaced its own.

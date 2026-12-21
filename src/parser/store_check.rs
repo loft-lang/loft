@@ -773,6 +773,12 @@ impl Parser {
         } else {
             String::new()
         };
+        // `@FR-M-Absent` — a match whose null is its absent subject, which no arm takes: the
+        // lowered chain has no place of its own, its subject's (the first inside it) is on the
+        // `match`'s line.
+        if let Some(text) = first_place(code).and_then(|at| self.absent_subject_cure(&at, place)) {
+            return Some((text, code.span_pos().copied()));
+        }
         if self.has_null_arm(code) {
             let text = format!(
                 "a branch here answers `null`: if that is a real answer{}; if it cannot happen, \
@@ -786,6 +792,21 @@ impl Parser {
             return Some((text, code.span_pos().copied()));
         }
         self.leaf_cure(code, &declare, place)
+    }
+
+    /// `@FR-M-Absent` — the cure for a null that is a match's absent subject, which no arm
+    /// takes: the match at `at`'s line is one [`Parser::absent_subject_matches`] recorded.
+    fn absent_subject_cure(&self, at: &Position, place: bool) -> Option<String> {
+        self.absent_subject_matches
+            .iter()
+            .any(|m| m.file == at.file && m.line == at.line)
+            .then(|| {
+                format!(
+                    "the match's subject may be absent and no arm takes it: add a `null` arm{}, \
+                     or write `!` after the subject when the program guarantees it is there",
+                    if place { "" } else { " or `_`" }
+                )
+            })
     }
 
     /// [`Self::null_cure`] for the value positions of `code` — an `if`'s arms, a block's tail
@@ -1081,7 +1102,14 @@ impl Parser {
              give `?? <value>`"
                 .to_string()
         };
-        let cure = cure.map_or(generic, str::to_string);
+        // A store that names no cure of its own (a function's tail, `n_store_violation`) may
+        // still be a match whose absent subject no arm takes.
+        let absent = if cure.is_none() {
+            at.and_then(|at| self.absent_subject_cure(at, false))
+        } else {
+            None
+        };
+        let cure = cure.map(str::to_string).or(absent).unwrap_or(generic);
         if crate::keys::nstore_softens(narrow) {
             let msg = diagnostic_format(
                 Level::Warning,
@@ -1191,4 +1219,19 @@ impl Parser {
 /// (`@FR-T-Absent`).
 fn may_declare_nullable(what: &str, nm: &str) -> bool {
     !what.starts_with("parameter") && what != "the yielded value" && !nm.starts_with('(')
+}
+
+/// The first place written in `v`, its own or, depth first, its first descendant's: where a
+/// lowered construct that has no place of its own was written.
+fn first_place(v: &Value) -> Option<crate::lexer::Position> {
+    if let Value::Span(b) = v {
+        return Some(b.0);
+    }
+    let mut out = None;
+    v.for_each_child(&mut |c| {
+        if out.is_none() {
+            out = first_place(c);
+        }
+    });
+    out
 }

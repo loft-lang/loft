@@ -563,6 +563,65 @@ fn copies_for(body: &str, copies: &[Copy], by_name: &HashMap<&str, usize>) -> St
     out
 }
 
+/// `text` — the parts the bodies wrote beside themselves (a body's cold arms, its closures, a
+/// callee's work twin) — with each function no mark gives a file made a copy ([`SPLIT_COPY`]),
+/// for a per-file build (@PLN249).  A unit that build stores is used again by builds that do
+/// not write its bodies, and so not their parts either: each unit carries its own copy of every
+/// part it names.  A function already marked keeps its mark; a definition inside a
+/// preprocessor conditional stays with the one that opened it.
+#[must_use]
+pub fn parts_as_copies(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 8);
+    let mut cursor = text;
+    let stretch = |out: &mut String, part: &str| {
+        let mut chunk = String::new();
+        let mut depth = 0usize;
+        let flush = |out: &mut String, chunk: &mut String| {
+            if chunk.trim().is_empty() {
+                out.push_str(chunk);
+            } else {
+                let _ = write!(out, "\n{SPLIT_FN}{SPLIT_COPY}*/\n{chunk}{SPLIT_FN_END}\n");
+            }
+            chunk.clear();
+        };
+        for line in part.split_inclusive('\n') {
+            let bare = without_storage(line);
+            if depth == 0 && is_definition(bare) && function_name(bare).is_some() {
+                // The lines directly above the head that lead into it (a `#define` its body
+                // uses, a comment) go with it.
+                let mut lead = chunk.len();
+                for l in chunk.split_inclusive('\n').rev() {
+                    if !(l.starts_with("#define") || l.starts_with("/*") || l.starts_with("//")) {
+                        break;
+                    }
+                    lead -= l.len();
+                }
+                let led = chunk.split_off(lead);
+                flush(out, &mut chunk);
+                chunk = led;
+            }
+            if line.starts_with("#if") {
+                depth += 1;
+            } else if line.starts_with("#endif") {
+                depth = depth.saturating_sub(1);
+            }
+            chunk.push_str(line);
+        }
+        flush(out, &mut chunk);
+    };
+    while let Some(open) = cursor.find(SPLIT_FN) {
+        stretch(&mut out, &cursor[..open]);
+        let marked = &cursor[open..];
+        let end = marked
+            .find(SPLIT_FN_END)
+            .map_or(marked.len(), |e| e + SPLIT_FN_END.len());
+        out.push_str(&marked[..end]);
+        cursor = &marked[end..];
+    }
+    stretch(&mut out, cursor);
+    out
+}
+
 /// `rest` — the unit past its `SPLIT_SHARED` mark — cut into what no file owns, each file's
 /// functions and the copies (`SPLIT_COPY`), in the order the writer wrote them.
 fn by_file(rest: &str) -> (String, BTreeMap<String, String>, Vec<Copy>) {
@@ -571,7 +630,12 @@ fn by_file(rest: &str) -> (String, BTreeMap<String, String>, Vec<Copy>) {
     let mut copies: Vec<Copy> = Vec::new();
     let mut cursor = rest;
     while let Some(open) = cursor.find(SPLIT_FN) {
-        shared.push_str(&cursor[..open]);
+        // The newlines around a mark are no one's: kept, the shared unit's text (and so its
+        // object's key) would change with how many functions the files wrote.
+        let gap = &cursor[..open];
+        if !gap.trim().is_empty() {
+            shared.push_str(gap);
+        }
         let after = &cursor[open + SPLIT_FN.len()..];
         let Some(name_end) = after.find("*/") else {
             break;
@@ -900,6 +964,38 @@ pub(crate) fn into_units_exporting(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// @PLN249 — every part a body wrote beside itself becomes a copy of its own; a function
+    /// the writer marked keeps its mark, and a conditional stays one copy.
+    #[test]
+    fn a_bodys_parts_are_copies_each_unit_carries() {
+        let text = format!(
+            "\nstatic void p_cold0(loft_cx *cx) {{\n  f();\n}}\n\nstatic inline void q__wr(void) {{\n}}\n\
+             {SPLIT_FN}one.loft*/\nvoid wrap(void) {{\n}}\n{SPLIT_FN_END}\n\
+             #if X\nstatic void r(void) {{\n}}\n#else\nstatic void r(void) {{\n}}\n#endif\n\
+             #define S 1\nstatic void s(void) {{\n  S;\n}}\n#undef S\n"
+        );
+        let out = parts_as_copies(&text);
+        let (shared, files, copies) = by_file(&out);
+        assert!(
+            shared.trim().is_empty(),
+            "nothing is left to the shared unit: {shared:?}"
+        );
+        assert_eq!(
+            files.get("one.loft").map(String::as_str),
+            Some("\nvoid wrap(void) {\n}\n")
+        );
+        let defines: Vec<Vec<String>> = copies.iter().map(|c| c.defines.clone()).collect();
+        assert_eq!(
+            defines,
+            [vec!["p_cold0"], vec!["q__wr"], vec!["r", "r"], vec!["s"]]
+        );
+        assert!(
+            copies[3].text.starts_with("\n#define S 1\n"),
+            "a `#define` above a head goes with it: {:?}",
+            copies[3].text
+        );
+    }
 
     #[test]
     fn a_function_line_names_its_function_and_a_variable_none() {

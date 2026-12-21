@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// P7-D4's control for the yield: a capture of a generator's LOCAL, which no consumer can reach, is read after a
+// `yield` as a view (`(G-Arg-Share)` names the arguments only).
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn steps() -> iterator<integer> { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; match e { Wrap { inner } => { yield 0; inner.n += 1; yield inner.n; }, Empty => { yield -1; } } match e { Wrap { inner } => { yield inner.n; }, Empty => { yield -1; } } }
+fn main() { s = ""; for x in steps() { if s != "" { s += " "; } s += "{x}"; } println(s); }
+// EXPECT: 0 8 8

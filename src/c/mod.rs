@@ -2791,6 +2791,18 @@ fn emit_unit_with(
     if split {
         link::seed_link(&cx);
     }
+    // @PLN249: a file placed from its header calls its package's prebuilt library from its own
+    // unit, out of this one's reach; the program still opens it and builds the runtime that
+    // resolves its symbols (`LOFT_FFI`), as a whole build of the file's calls does.
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if data.placed_sources.contains(&def.source)
+            && !def.native().is_empty()
+            && let Some(lib) = prebuilt_library(data, def.native())
+        {
+            cx.ffi_libs.borrow_mut().insert(lib);
+        }
+    }
     for &d in &fns {
         crate::data::checkpoint_def("codegen-c", data, d);
         // @PLN249: a function placed from its file's header has its body in that file's unit;
@@ -2935,9 +2947,18 @@ fn emit_unit_with(
     if calls_drop {
         out.push_str(&cx.drop_code(&fns));
     }
-    out.push_str(&cx.gen_bodies.borrow());
+    // @PLN249: a per-file build stores each file's unit for builds that do not write its
+    // bodies again, so the parts those bodies wrote are copies in every unit that names them.
+    let parts = |text: &str| {
+        if split && data.per_file {
+            units::parts_as_copies(text)
+        } else {
+            text.to_string()
+        }
+    };
+    out.push_str(&parts(&cx.gen_bodies.borrow()));
     out.push_str(&bodies);
-    out.push_str(&cx.tr_bodies());
+    out.push_str(&parts(&cx.tr_bodies()));
     // The unit's tables, for the runtime (`loft_tn`, `loft_cl`, the lazy drivers): a generated
     // `main` binds them before it starts.  Written last, so it can name every function.
     let mut bind = String::from(

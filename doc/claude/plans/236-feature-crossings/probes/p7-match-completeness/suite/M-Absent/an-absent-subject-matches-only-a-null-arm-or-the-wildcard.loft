@@ -1,0 +1,134 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-M-Absent` (@C210) — an absent subject takes a `null` arm, else `_`, and no value arm,
+// whatever its kind: `[]` does not take an absent vector, `false` does not take an absent
+// boolean, a struct pattern does not take an absent record, a variant does not take an absent
+// enum, `""` and `0` do not take an absent text or number.  The `null` arm is live wherever it
+// is written, and it takes the absent value only (`false` stays `false`); with `true` and
+// `false` beside it the match is complete, typed `text` with no warning (scored with
+// `LOFT_DENY_WARNINGS=1`).  One function per kind and arm order; the present values beside
+// each absent one, values by hand.
+//
+// @falsified-at: eb6c43efab — refused at compile on the control (a `null` arm after `[]` and
+//   `[x, ..rest]`, and one after a struct pattern over an `R?`, were refused); with those two
+//   functions taken out it answers `empty` for an absent vector and `absent` for `false`.
+// CHANNEL: value — every assertion's message names the function and its answer.
+// ARMED: no instrument.
+// HOLDS: `a-match-no-arm-takes-for-an-absent-subject-answers-null.loft` beside it.
+
+struct R {
+  n: integer,
+}
+enum E {
+  A,
+  B { k: integer },
+}
+
+fn vec_null_first(v: vector<integer> ?) -> text {
+  match v { null => "absent", [] => "empty", [x, ..rest] => "has {x}+{len(rest)}" }
+}
+
+fn vec_null_last(v: vector<integer> ?) -> text {
+  match v { [] => "empty", [x, ..rest] => "has {x}+{len(rest)}", null => "absent" }
+}
+
+fn vec_wild(v: vector<integer> ?) -> text {
+  match v { [] => "empty", [x] => "one {x}", _ => "other" }
+}
+
+fn bool_null_first(b: boolean?) -> text {
+  match b { null => "absent", false => "n", true => "y" }
+}
+
+fn bool_null_last(b: boolean?) -> text {
+  match b { false => "n", true => "y", null => "absent" }
+}
+
+fn bool_null_between(b: boolean?) -> text {
+  match b { false => "n", null => "absent", true => "y" }
+}
+
+fn bool_wild(b: boolean?) -> text {
+  match b { true => "y", _ => "other" }
+}
+
+fn rec_null_last(r: R?) -> text {
+  match r {
+    R { n } => "r {n}", null => "absent"
+  }
+}
+
+fn rec_wild(r: R?) -> text {
+  match r {
+    R { n } => "r {n}", _ => "other"
+  }
+}
+
+fn enum_null_last(e: E?) -> text {
+  match e {
+    A => "a", B { k } => "b {k}", null => "absent"
+  }
+}
+
+fn text_null(t: text?) -> text {
+  match t { "" => "empty", null => "absent", _ => "other" }
+}
+
+fn number_null(i: integer?) -> text {
+  match i { 0 => "zero", null => "absent", _ => "other" }
+}
+
+#test
+fn test_an_absent_subject_matches_only_a_null_arm_or_the_wildcard() {
+  assert(
+    vec_null_first(null) == "absent" && vec_null_first([]) == "empty" && vec_null_first([7, 1]) == "has 7+1",
+    "vector, null first: {vec_null_first(null)} {vec_null_first([])}"
+  );
+  assert(
+    vec_null_last(null) == "absent" && vec_null_last([]) == "empty" && vec_null_last([7]) == "has 7+0",
+    "vector, null last: {vec_null_last(null)} {vec_null_last([])}"
+  );
+  assert(
+    vec_wild(null) == "other" && vec_wild([]) == "empty" && vec_wild([4]) == "one 4",
+    "vector, wildcard: {vec_wild(null)} {vec_wild([])}"
+  );
+  assert(
+    bool_null_first(null) == "absent" && bool_null_first(false) == "n" && bool_null_first(true) == "y",
+    "boolean, null first: {bool_null_first(null)} {bool_null_first(false)}"
+  );
+  assert(
+    bool_null_last(null) == "absent" && bool_null_last(false) == "n" && bool_null_last(true) == "y",
+    "boolean, null last: {bool_null_last(null)} {bool_null_last(false)}"
+  );
+  assert(
+    bool_null_between(null) == "absent" && bool_null_between(false) == "n" && bool_null_between(
+      true
+    ) == "y",
+    "boolean, null between: {bool_null_between(null)} {bool_null_between(false)}"
+  );
+  assert(
+    bool_wild(null) == "other" && bool_wild(false) == "other" && bool_wild(true) == "y",
+    "boolean, wildcard: {bool_wild(null)}"
+  );
+  assert(
+    rec_null_last(null) == "absent" && rec_null_last(R { n: 3 }) == "r 3",
+    "record, null last: {rec_null_last(null)}"
+  );
+  assert(
+    rec_wild(null) == "other" && rec_wild(R { n: 4 }) == "r 4",
+    "record, wildcard: {rec_wild(null)}"
+  );
+  assert(
+    enum_null_last(null) == "absent" && enum_null_last(A) == "a" && enum_null_last(B { k: 2 }) == "b 2",
+    "enum, null last: {enum_null_last(null)}"
+  );
+  assert(
+    text_null(null) == "absent" && text_null("") == "empty" && text_null("x") == "other",
+    "text: {text_null(null)} {text_null(\"\")}"
+  );
+  assert(
+    number_null(null) == "absent" && number_null(0) == "zero" && number_null(5) == "other",
+    "integer: {number_null(null)} {number_null(0)}"
+  );
+}

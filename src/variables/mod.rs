@@ -1641,6 +1641,12 @@ impl Function {
         self.rebind_orig.clone_from(&other.rebind_orig);
         self.owner_witness.clear();
         self.owner_witness.clone_from(&other.owner_witness);
+        // CARRIED: the `&` binds' pairs are what `same_place_names` reads, and `(M-Fixed)`'s
+        // guard check asks it after parsing.  Dropped here, a stack link to a plain value
+        // (`l = &c`, whose type carries no dependency) named no place once the body was
+        // stored, and a guard that wrote `c` through `l` was not refused (P7's f02).
+        self.amp_link_edges.clear();
+        self.amp_link_edges.clone_from(&other.amp_link_edges);
     }
 
     /// The highest `N` among this table's `<prefix><N>` names — the number a work counter must

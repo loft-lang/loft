@@ -7,4 +7,4 @@ enum E { Empty, Wrap { inner: Box } }
 fn show(b: Box) -> text { b.t }
 fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; l = &e; r = match e { Wrap { inner } => { l = Empty; show(inner) }, Empty => "empty" }; println(r); }
 // EXPECT: hello
-// TODAY: P7-D4: `USE AFTER FREE (read)` under the store checks; `hello` out of released storage without them.
+// WAS (P7-D4, built): P7-D4: `USE AFTER FREE (read)` under the store checks; `hello` out of released storage without them.

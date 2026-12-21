@@ -7110,6 +7110,29 @@ fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
 // LSP server gives editors, reachable from the shell for scripts and agents.
 // Human-readable by default; `--json` for structured output (mirrors `loft api`).
 
+/// This command again as a whole build (`LOFT_PER_FILE=0`), for a per-file build the C
+/// backend refused, in the program's file or a library's: its exit code.
+fn run_whole(why: &str) -> i32 {
+    if per_file_build::trace() {
+        eprintln!("per-file: refused ({why}); the whole build answers");
+    }
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
+    let mut cmd = Spawn::new(Program::os(&exe))
+        .tree(Tree::Foreground)
+        .env("LOFT_PER_FILE", "0")
+        .args(std::env::args_os().skip(1));
+    match cmd.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!(
+                "loft: cannot run {} again as a whole build: {e}",
+                exe.display()
+            );
+            1
+        }
+    }
+}
+
 /// Return the stdlib `default/` directory using [`project_dir`], matching the runtime
 /// loader's resolution across a dev tree (`target/<profile>` stripped), an installed
 /// prefix (`<prefix>/share/loft/default` preferred over `<prefix>/default`), and an
@@ -9630,6 +9653,28 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
+    // @PLN249 — a native program built file by file (`LOFT_PER_FILE`).  A shipped or debug
+    // build, a check and every emit-only or foreign target stay whole.  Decided here, before any
+    // cache is asked: a per-file parse reads headers the bundles' keys do not hold
+    // (`per_file::plan`).
+    let per_file_wanted = loft::per_file::asked()
+        && native_mode
+        && !ship_build
+        && !native_debug
+        && !check_only
+        && native_emit.is_none()
+        && emit_c.is_none()
+        && emit_c_bodies.is_none()
+        && html_out.is_none()
+        && native_wasm.is_none()
+        && native_esp.is_none()
+        && native_android.is_none()
+        && tests_dir.is_none()
+        && script_desugared.is_none()
+        && c_driver::c_backend_selected();
+    if per_file_wanted {
+        loft::per_file::plan();
+    }
     let program_cache_on = loft::cache::program_cache_enabled()
         && script_desugared.is_none()
         && !script_mode
@@ -9795,30 +9840,18 @@ fn main() {
     if native_mode {
         build_times::start();
     }
-    let per_file = (loft::per_file::asked()
-        && native_mode
-        && !ship_build
-        && !native_debug
-        && !check_only
-        && native_emit.is_none()
-        && emit_c.is_none()
-        && emit_c_bodies.is_none()
-        && html_out.is_none()
-        && native_wasm.is_none()
-        && native_esp.is_none()
-        && native_android.is_none()
-        && tests_dir.is_none()
-        && script_desugared.is_none()
-        && c_driver::c_backend_selected())
-    .then(
-        || match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
+    let per_file = per_file_wanted.then(|| {
+        match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
             Ok(prepared) => prepared,
-            Err(why) => {
+            // A library file the C backend refuses: the whole build answers, refusing or
+            // falling back as it is asked to.
+            Err(per_file_build::Stop::Refused(why)) => std::process::exit(run_whole(&why)),
+            Err(per_file_build::Stop::Failed(why)) => {
                 eprintln!("{why}");
                 std::process::exit(1);
             }
-        },
-    );
+        }
+    });
     if let Some(prepared) = &per_file {
         let hdr = prepared.hdr.to_string_lossy().to_string();
         loft::per_file::set(hdr.clone(), per_file_build::link_seed(prepared));
@@ -11794,12 +11827,28 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             Ok(c) => c,
             Err(r) => {
                 let reason = r.message();
+                // A per-file build answers as the whole build does: the whole build is the
+                // meaning, and a per-file one may root more than the program reaches and has
+                // no bodies for the files it placed.  The same command runs again whole, which
+                // refuses or falls back as it is asked to.
+                if per_file.is_some() {
+                    std::process::exit(run_whole(&reason));
+                }
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers
                 // another command (NATIVE.md § Native→interpreter fallback).
-                // A program placed from headers (`LOFT_HEADERS`, @PLN249) has no bodies for
-                // its placed files: there is nothing to interpret.
+                // A program placed from headers for `--check` (`LOFT_HEADERS`, @PLN249) has no
+                // bodies for its placed files: there is nothing to interpret.
                 if native_requested || native_required || ship_build || p.headers_dir.is_some() {
+                    // A per-file build's library job says it was refused, not failed.
+                    if std::env::var_os("LOFT_UNIT_USE").is_some()
+                        && let Some(out) = native_emit.as_deref().filter(|o| !o.is_empty())
+                    {
+                        let _ = fa::write(
+                            per_file_build::refusal_marker(std::path::Path::new(out)),
+                            &reason,
+                        );
+                    }
                     eprintln!("loft: {reason}");
                     std::process::exit(2);
                 }

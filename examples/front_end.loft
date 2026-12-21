@@ -167,7 +167,7 @@ fn apply(op: Op, a: integer, b: integer) -> integer {
 }
 
 fn eval(nodes: vector<Node>, i: integer, env: hash<Binding[name]>) -> integer {
-  match nodes[i] {
+  match nodes[i]! {
     Lit { v } => v,
     Var { name } => {
       b = env[name];
@@ -186,7 +186,7 @@ fn eval(nodes: vector<Node>, i: integer, env: hash<Binding[name]>) -> integer {
 }
 
 fn show(nodes: vector<Node>, i: integer) -> text {
-  match nodes[i] {
+  match nodes[i]! {
     Lit { v } => "{v}",
     Var { name } => name,
     Neg { e } => "-{show(nodes, e)}",
@@ -209,7 +209,7 @@ fn lit_of(nodes: vector<Node>, i: integer) -> integer? {
 // update `Bin { l: fl, r: fr, ..node }` would need the base's tag checked against `Bin`'s,
 // which is loft-lang/plans#202 P2b — on a struct it is `S { l: fl, r: fr, ..node }` today.
 fn fold(p: Parser, i: integer) -> integer {
-  match p.nodes[i] {
+  match p.nodes[i]! {
     Lit { v } => i,
     Var { name } => i,
     Neg { e } => {

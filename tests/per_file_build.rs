@@ -1746,3 +1746,141 @@ fn a_test_file_is_built_per_file() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-G-Companion` (@PLN249) — a method called on an interface's companion type in a
+/// generic body resolves against the companion's bound when the interface's file is placed
+/// from its header, as when it is parsed: the companion stays a bound holder, so the call
+/// finds the stub its bound made.  The second build places `ifc` and `imp`.
+/// Answers by hand: `pick` doubles `k`, and `ok` asks for more than 3: `k` 1 gives 2 (false),
+/// `k` 7 gives 14 (true).
+/// @falsified-at 83dd1c6a17: the second build refuses `r.ok()`, "generic type Db.Rows: field
+/// access requires a concrete type".
+#[test]
+fn a_companion_type_keeps_its_bound_when_its_interface_is_placed() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("companion");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ifc.loft",
+            "pub interface Cur {\n  fn ok(self: Self) -> boolean\n}\n\n\
+             pub interface Db {\n  type Rows: Cur\n  fn pick(self: Self) -> Self.Rows\n}\n",
+        ),
+        (
+            "lib/imp.loft",
+            "use ifc::*;\n\npub struct MyCur { pub n: integer }\n\
+             pub fn ok(self: MyCur) -> boolean { self.n > 3 }\n\n\
+             pub struct MyDb { pub k: integer }\n\
+             pub fn pick(self: MyDb) -> MyCur { MyCur { n: self.k * 2 } }\n",
+        ),
+        (
+            "main.loft",
+            "use ifc::*;\nuse imp::*;\n\nfn check <D: Db> (d: D) -> boolean {\n  r = d.pick();\n  \
+             r.ok()\n}\n\nfn main() {\n  println(\"a={check(MyDb { k: 1 })} b={check(MyDb { k: 7 })}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let first = build(loft, &dir);
+    assert_eq!(first.answer, "a=false b=true");
+    let second = build(loft, &dir);
+    assert!(
+        second.fronts.is_empty(),
+        "the second build places every library: {:?}",
+        second.fronts
+    );
+    assert_eq!(second.answer, "a=false b=true");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @C102 — a default run the C backend refuses runs interpreted however it was built: a
+/// per-file build that placed a library from its header has no bodies for it, so the
+/// command runs again as a whole build, which falls back and says so once.  Its library is
+/// probed for its bridge symbols by the names a whole build gave them, so nothing more is
+/// said.  The first build stores the state; the second places `lb`.
+/// Answers by hand: `lb::twice(21)` is 42.
+/// @falsified-at ae2d6a4153 with the fallback's condition put back to any headers directory:
+/// the second run exits 2, "main: refused on request (LOFT_C_REFUSE)", and runs nothing.
+#[test]
+fn a_refused_per_file_build_runs_interpreted_with_its_libraries_whole() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("refused");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/lb.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use lb;\n\nfn main() {\n  println(\"answer {lb::twice(21)}\");\n}\n",
+    )
+    .expect("write a source");
+    assert_eq!(build(loft, &dir).answer, "answer 42");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_C_REFUSE", "main")
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "main.loft"])
+        .output()
+        .expect("run loft");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "the refused run interprets: {err}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), "answer 42");
+    assert_eq!(
+        err.lines().collect::<Vec<_>>(),
+        [
+            "loft: the C backend does not carry this program yet: main: refused on request \
+          (LOFT_C_REFUSE); running interpreted instead."
+        ],
+        "one line says why, and nothing else is said"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 — a per-file build answers as the whole build does when a library file's own build
+/// refuses a function the program never reaches: a library's unit roots every function another
+/// file may call, so its build meets a refusal the program's whole build never makes.  The
+/// whole build answers; with `--native` it runs the program natively.  The first build stores
+/// the state, so the second runs the library's own build.
+/// Answers by hand: `lb::twice(21)` is 42.
+/// @falsified-at de6c01281b with the driver's arm for a refused library job exiting 1: exit 1,
+/// nothing run.
+#[test]
+fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("unreached");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/lb.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n\
+         pub fn unused(n: integer) -> integer { n + 1 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use lb;\n\nfn main() {\n  println(\"answer {lb::twice(21)}\");\n}\n",
+    )
+    .expect("write a source");
+    // The first build stores the state; the switch re-keys the library's unit, whose own
+    // build then refuses `unused`.
+    assert_eq!(build(loft, &dir).answer, "answer 42");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_C_REFUSE", "unused")
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--native", "--lib", "lib", "main.loft"])
+        .output()
+        .expect("run loft");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "the program runs: {err}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), "answer 42");
+    assert_eq!(err.trim(), "", "nothing is said");
+    let _ = fa::remove_dir_all(&dir);
+}

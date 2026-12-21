@@ -781,6 +781,11 @@ pub(crate) fn run_tests(
 ) -> i32 {
     let native_mode = backend != TestBackend::Interpreter;
     let native_c = backend == TestBackend::NativeC;
+    // @PLN249 — on the C backend a per-file run builds each test file per file, so no stdlib
+    // bundle is loaded: its key holds no headers (`per_file::plan`).
+    if native_c && loft::per_file::asked() {
+        loft::per_file::plan();
+    }
     use crate::data::DefType;
     use std::collections::BTreeMap;
 
@@ -1286,7 +1291,10 @@ pub(crate) fn run_tests(
                     &stdlib_dir_of(default_dir),
                 ) {
                     Ok(prepared) => Some(prepared),
-                    Err(why) => {
+                    // A library file the C backend refuses: the test file is built whole,
+                    // which answers for it as a whole build does.
+                    Err(crate::per_file_build::Stop::Refused(_)) => None,
+                    Err(crate::per_file_build::Stop::Failed(why)) => {
                         println!("  FAIL  {display_name}  ({why})");
                         dir_fail += 1;
                         total_files += 1;

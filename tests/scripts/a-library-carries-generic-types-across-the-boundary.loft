@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @FR-G-Type: a library's generic struct or enum names an instance at every type the consumer applies, its own included.
 // @FR-G-Mono: the library's generic functions and methods specialise at the consumer's argument types.
+// @ARGS: --lib tests/lib
 //
 // @PLN165 D10 — a `use`d library's generic structs and enums behave as the same types
 // written in the program: the consumer instantiates them at the library's types and at its
@@ -17,7 +18,12 @@
 //   WITNESS: on the control the consumer's own instance is "Variable '_vec_2' cannot change
 //     type from vector<Mine> to vector<text>".
 //   HOLDS: nothing else.
-// @ARGS: --lib tests/lib
+// @falsified-at: 6781e78d4b with `bind_instance_code` left out of `synth_upgrade_fill` — native
+//   exit 0 -> 1 (`test_a_store_loader_fills_the_consumers_instance`)
+//   CHANNEL: exit on the C backend — the control refuses the file.
+//   ARMED: a store load in the file, so a whole build makes each struct's fill routines.
+//   WITNESS: on the control "__fill_gridlib__Tally_Mine___m: an integer expected, a Ref found".
+//   HOLDS: nothing else.
 
 use gridlib::*;
 
@@ -71,4 +77,16 @@ fn test_the_consumers_generics_take_the_librarys() {
   a = wrap(grid([1, 2], 1));
   b = Wrap { g: grid(["x"], 1), tag: "t" };
   assert(a.g.height() == 2 && b.g.at(0) == "x" && b.tag == "t", "{a.g.height()}");
+}
+
+// `@FR-F-Default-Field` — a program that loads a store gets a routine that fills each struct's
+// computed default (a store upgrade calls it), and the consumer's own instance of the library's
+// `Tally` reads its own `n` there: `m` is `n + 1`.
+#test
+fn test_a_store_loader_fills_the_consumers_instance() {
+  b = Tally { v: Mine { n: 2 }, n: 7 };
+  if b.n < 0 {
+    assert(store_load(b, "never.store"), "not reached");
+  }
+  assert(b.m == 8, "{b.m}");
 }

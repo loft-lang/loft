@@ -23,6 +23,7 @@ impl Parser {
         &mut self,
         subject: Value,
         subject_type: &Type,
+        subject_nullable: bool,
         code: &mut Value,
     ) -> Type {
         self.state_route("parse_vector_match");
@@ -57,7 +58,10 @@ impl Parser {
                 self.vars.depend(v, d);
             }
         }
-        let elm_size = Value::Int(self.element_store_size(&elm_tp));
+        let elm_size = match self.type_var_elem_stride(&elm_tp) {
+            Some(stride) => Value::Int(stride),
+            None => Value::Int(self.element_store_size(&elm_tp)),
+        };
         // @PLN35 P-Cap-View — a heap element view's borrow-dep must name the SUBJECT's
         // source var (the caller's param/local), not the internal `_match_subj` copy `v`,
         // so the return-ownership chain reaches the caller's value. Fall back to `v` when
@@ -71,6 +75,8 @@ impl Parser {
         // loft#1682 — a `PatternArm` carries no type; the join reconverts by this list.
         let mut arm_types: Vec<Type> = Vec::new();
         let mut has_wildcard = false;
+        // An unguarded `null` arm: what takes an absent subject when no `_` does (`@FR-M-Absent`).
+        let mut null_arm_unguarded = false;
         // `(M-Total)`'s vector clause — each arm's length shape beside whether it is guarded, in
         // the arms' order, so the set can be asked whether it covers every length.
         let mut shapes: Vec<(Option<SliceShape>, bool)> = Vec::new();
@@ -104,7 +110,9 @@ impl Parser {
             // arm head matched none of `[`, `_` or a bare name, and the match did not parse
             // (loft#2427).  The null arm tests the subject's sentinel; on a dense subject it
             // never matches.
+            let mut null_head = false;
             if self.lexer.has_token("null") {
+                null_head = true;
                 if !self.first_pass {
                     cond = self.null_test(Value::Var(v), subject_type, false);
                 }
@@ -154,6 +162,22 @@ impl Parser {
                         conds.extend(cond_i);
                     },
                 );
+                // `@FR-M-Absent` (@C210): an absent subject matches `null` and `_` only.  A
+                // slice pattern asks for a length, and an absent vector reads as length 0, so
+                // without this `[]` took it; every slice pattern of a `vector?` arm first asks
+                // that the subject is there.
+                if subject_nullable && !self.first_pass {
+                    let there = self.null_test(Value::Var(v), subject_type, true);
+                    if let Some(there) = there {
+                        cond = Some(match cond.take() {
+                            Some(c) => v_if(there.clone(), c, Value::Boolean(false)),
+                            None => there.clone(),
+                        });
+                        for (_, conds_i) in &mut alternatives {
+                            conds_i.insert(0, there.clone());
+                        }
+                    }
+                }
             } else if let Some(id) = self.lexer.has_identifier() {
                 if id == "_" {
                     is_total = true;
@@ -229,6 +253,7 @@ impl Parser {
             if is_total && guard_opt.is_none() {
                 has_wildcard = true;
             }
+            null_arm_unguarded |= null_head && guard_opt.is_none();
             // The arm's shapes, one per alternative, in the order the arms are pushed below.
             if arm_shapes.is_empty() {
                 shapes.push((None, guard_opt.is_some()));
@@ -349,10 +374,18 @@ impl Parser {
         // `[x, ..rest]`.  The last arm's test is then dropped as the fallback, as a `_`'s is,
         // so the join is not nullable.  Without either, a subject would fall through with no
         // arm selected; reject it statically, mirroring the enum exhaustiveness gate.
+        //
+        // The cover is asked of the unguarded slice arms wherever they stand: an arm after them
+        // (a guarded one, or the `null` arm a `vector?` needs) is at most unreachable, and it
+        // used to unmake the cover because only the last arm was read (P7-D5).  Over a
+        // `vector?` the lengths leave one value out, the absent one (`@FR-M-Absent`): an
+        // unguarded `null` arm covers it, and without one the match answers null for it, as a
+        // complete match over an `E?` does, its type saying so.
         let lengths_total =
             !has_wildcard && self.match_cursor.is_none() && slice_arms_cover_every_length(&shapes);
-        let exhaustive = has_wildcard || lengths_total;
-        if !self.first_pass && !exhaustive {
+        let absent_taken = !subject_nullable || null_arm_unguarded;
+        let exhaustive = has_wildcard || (lengths_total && absent_taken);
+        if !self.first_pass && !exhaustive && !lengths_total {
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -363,11 +396,18 @@ impl Parser {
         // Build if-else chain from arms
         let has_null_arm = std::mem::replace(&mut self.null_literal_arms, saved_null_arms) > 0;
         self.type_null_arms(arms.iter_mut().map(|a| &mut a.code), &mut result_type);
-        let fallback = if exhaustive {
+        // Every subject reaches some unguarded arm when the match is exhaustive, so what
+        // reaches an unguarded LAST arm is what it takes: its test is dropped, as a `_`'s is.
+        let last_unguarded = matches!(shapes.last(), Some((_, false)));
+        let fallback = if exhaustive && last_unguarded {
             arms.pop().unwrap().code
         } else {
             self.null_value(&result_type)
         };
+        if lengths_total && !absent_taken && !self.first_pass && Self::null_arm_widens(&result_type)
+        {
+            result_type = Type::optional(result_type);
+        }
         let chain = chain_pattern_arms(arms, fallback, &result_type);
         let mut block_ops = if subject_var.is_some() {
             Vec::new()
@@ -1274,8 +1314,8 @@ impl Parser {
                 } else if let Some(n) = self.lexer.has_long() {
                     let v = n as i64;
                     Value::Long(if negate { -v } else { v })
-                } else if let Some(n) = self.lexer.has_float() {
-                    Value::Float(if negate { -n } else { n })
+                } else if let Some((v, _)) = self.pattern_decimal(negate) {
+                    v
                 } else if let Some(s) = self.lexer.has_cstring() {
                     Value::Text(s)
                 } else if self.lexer.has_token("true") {

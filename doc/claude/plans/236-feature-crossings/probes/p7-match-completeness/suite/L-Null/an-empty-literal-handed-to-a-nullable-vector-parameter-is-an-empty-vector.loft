@@ -1,0 +1,59 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-Null` — `layout(τ) = layout(τ?)`: a `vector<τ>?` parameter holds what a `vector<τ>`
+// one holds, so a `[]` handed to it is an empty vector of the parameter's element, built the
+// way the dense parameter's is.  Every argument position: a free function, a method, an
+// element of a nested vector; a record element, a text element; beside a `null` and a
+// non-empty literal in the same statement, and in statements of their own.  Values by hand:
+// each function answers -1 for an absent vector and its length otherwise, so an empty vector
+// (0) and an absent one (-1) are told apart.
+//
+// @falsified-at: eb6c43efab — interpret exit 1 -> 0, native exit 1 -> 0: on the control the
+//   first `f([])` is an internal compiler error (`Incorrect var … on n_test_…`); the C backend
+//   refused the program (`the construct Null`).
+// CHANNEL: value — each assertion's message names the call and its answer.
+// ARMED: no instrument.
+// HOLDS: a non-empty literal and `null` alone held on the control; only `[]` moves.
+
+struct R {
+  n: integer,
+}
+struct S {
+  k: integer,
+}
+
+fn count(v: vector<integer> ?) -> integer {
+  if v == null { -1 } else { len(v) }
+}
+fn records(v: vector<R> ?) -> integer {
+  if v == null { -1 } else { len(v) }
+}
+fn texts(v: vector<text> ?) -> integer {
+  if v == null { -1 } else { len(v) }
+}
+fn nested(v: vector<vector<integer>> ?) -> integer {
+  if v == null { -1 } else { len(v) }
+}
+fn plus(self: S, v: vector<integer> ?) -> integer {
+  if v == null { -1 } else { self.k + len(v) }
+}
+
+#test
+fn test_an_empty_literal_handed_to_a_nullable_vector_parameter_is_an_empty_vector() {
+  a = count([]);
+  assert(a == 0, "count([]): {a}");
+  b = count(null);
+  c = count([]);
+  assert(b == -1 && c == 0, "count(null), count([]) apart: {b} {c}");
+  assert(
+    "{count([])} {count(null)} {count([7, 1])}" == "0 -1 2",
+    "one statement: {count([])} {count(null)} {count([7, 1])}"
+  );
+  assert(count([])+count(null)+count([3]) == 0, "one sum: 0 - 1 + 1");
+  assert(records([]) == 0 && records([R { n: 3 }]) == 1, "records: {records([])}");
+  assert(texts([]) == 0 && texts(["x", "y"]) == 2, "texts: {texts([])}");
+  assert(nested([]) == 0 && nested([[1], []]) == 2, "nested: {nested([])} {nested([[1], []])}");
+  s = S { k: 4 };
+  assert(s.plus([]) == 4 && s.plus([1, 2]) == 6, "method: {s.plus([])} {s.plus([1, 2])}");
+}

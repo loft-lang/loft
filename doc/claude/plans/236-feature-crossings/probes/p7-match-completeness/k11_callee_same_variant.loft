@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// P7-D4: the callee writes the SAME variant.  Whether an overwrite keeps the variant is a run-time fact, so a
+// payload capture ends at every overwrite and keeps what it bound, as after `e = …` by name (`(B-Disturb)`).
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn re(x: &E) { x = Wrap { inner: Box { t: "bye", n: 1 } }; }
+fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; r = match e { Wrap { inner } => { re(e); "{inner.t} {inner.n}" }, Empty => "empty" }; println(r); }
+// EXPECT: hello 7
+// WAS (P7-D4, built): `bye 1` — the capture read the new record, where the by-name write keeps the old.
