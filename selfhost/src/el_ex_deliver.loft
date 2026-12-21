@@ -149,6 +149,18 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     // copied into the buffer at its `return`.)
     // (A dense vector's `null` tail the same: Rust answers the sentinel, nothing promoted.)
     null_tail = (result is TyOptional || el_types::base(result) is TyVector) && (el_ir::is_null(tail) || match tail { NdCall { def_nr: ntd, args: nta } => len(nta) == 0 && el::def(e, ntd).name == "OpNullRefSentinel", _ => false });
+    // `@FR-N-Road` — a `-> vector<T>?` whose tail is `null` publishes its buffer: every exit
+    // answers it (a null exit marked absent), so the signature names the buffer as the vector
+    // return's does (`LOFT_NO_NULL_TAIL_DELIVERY=1` leaves the declared deps).
+    nta = attr_nr(el::def(e, d), "__retbuf");
+    if null_tail && !e.first_pass && result is TyOptional && nta >= 0 && env_variable("LOFT_NO_NULL_TAIL_DELIVERY") == null {
+      match el_types::base(result) {
+        TyVector { inner: nte } => {
+          e.b.data.definitions[d].returned = [ir::TyOptional { inner: ir::TyVector { inner: nte, dep: [nta] } }];
+        },
+        _ => {}
+      }
+    }
     if null_tail && len(bl.operators) > 0 {
       nmids = bl.operators[0..len(bl.operators) - 1];
       // (A dense result's buffer exit — a parameter copied in — is carried as the `τ?` one is:

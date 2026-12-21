@@ -53,6 +53,7 @@ use scope_compact;
 use scope_host_store;
 use scope_host_result;
 use scope_rebind_place;
+use scope_null_exit;
 use scope_stored_refs;
 use scope_capture_takeover;
 use scope_return_field;
@@ -333,6 +334,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
         }
         code = rb.code;
       }
+      // `@FR-N-Road`'s null-arm clause — a `-> vector<T>?` function's null exit answers its
+      // buffer marked absent.
+      code = scope_null_exit::rewrite(b, d, code, ph.function);
       // `@FR-R-Const` (after `rebind_place`).
       code = scope_const_fn::rewrite(b, d_nr, code, ph.function);
       // `@FR-R-CopyView` (after `return_field`, `rebind_place` and `const_fn`, refused above

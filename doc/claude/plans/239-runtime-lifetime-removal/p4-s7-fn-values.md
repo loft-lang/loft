@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c's borrowing-local bind built and its five small frames left, then the removal; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c's borrowing-local bind and null exit built and two small frames left, then the removal; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -275,6 +275,21 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    `R-FnRefValue/a-fn-ref-dispatch-answers-the-tuple-…` and `O-NoDiverge/1328`'s `-> vector?`
    lambda answering null (1 each: the dispatch minted the answer buffer and the lambda answered
    none, so only the hand-up releases it).
+   *4c, the null exit, built*: a `-> vector<T>?` function's null exit answers its buffer marked
+   absent, as a null local returned already did (`null_exit::rewrite`, after `rebind_place`;
+   `@FR-N-Road`'s null-arm sentence).  Every exit then answers the buffer, so the owner of the
+   answer is the caller's on every arm.  The sentinel over a matrix of null forms (`return
+   null`, a null arm of the tail `if` or `match`, a nullable local tail, a forwarded call, a
+   null in a loop) reads 0 B where each read 3 per 3 calls; keyed and record answers never
+   reached M11.  The absent buffer showed a second spelling of null to the coalesce:
+   `reassociate_coalesce_chains` recognised a vector chain by `OpNot(OpVectorIsNull(v))` but
+   rebuilt it with the record test `OpConvBoolFromRef`, which reads an absent slot as present,
+   so `f() ?? d` kept a null answer (loft#2946, on main for a null local returned; fixed with
+   the test its type reads; guard `N-Coal/2946-…`).  B over the suite: 17 → 9, the null class
+   gone; left are `G-Default`'s interface-default `fold_entries` lambda (8) and `R-FnRefValue`'s
+   tuple (1).  No cell catches `LOFT_NO_NULL_EXIT_BUFFER` while M11 stands: the hand-up still
+   frees the buffer the null exit leaves, so the records and checker legs land with M11's
+   removal, where that buffer is the leak.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 
