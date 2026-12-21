@@ -628,7 +628,9 @@ old auto-`τ?` reading. Design record:
             ⚠ ONE exception: READING a `τ?` owes a test for its absence, and there is no way
             to read one without it.  The `??` operator is that read: its `__ncc_` ops are the
             OPERATOR's road and not the TYPE's.  A `null` ARM is the other thing only a `τ?`
-            can write, and a delivery leaves it `null`.  A COPY is not excepted: a whole-record
+            can write, and a delivery leaves it `null`: into a collection's return buffer that
+            is the buffer marked ABSENT and answered, so every arm answers the buffer the
+            caller owns (`null_exit::rewrite`).  A COPY is not excepted: a whole-record
             copy tests its source whatever the source is typed — a bind, a rebind, the copy a
             `return` makes of a local (`Parser::materialize_return_into`) — because a slot typed
             dense can hold the null `(N-Store)` let into it, and a copy of nothing is nothing.
