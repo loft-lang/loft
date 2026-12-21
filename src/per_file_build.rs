@@ -83,6 +83,8 @@ struct Keys {
     /// those its bodies call into without using (`@reaches`).
     uses: Vec<(String, String)>,
     api: String,
+    /// The components the file's package binds (`headers::components_of_file`).
+    components: Option<u64>,
     /// The file declares a loft function with a body (`@bodied`): only then does its unit hold
     /// anything.
     bodied: bool,
@@ -95,6 +97,7 @@ fn read_keys(path: &Path) -> Option<Keys> {
         build: String::new(),
         uses: Vec::new(),
         api: String::new(),
+        components: None,
         bodied: false,
     };
     for line in text.lines() {
@@ -102,6 +105,8 @@ fn read_keys(path: &Path) -> Option<Keys> {
             keys.source_len = v.trim().parse().unwrap_or(0);
         } else if let Some(v) = line.strip_prefix("@build ") {
             keys.build = v.to_string();
+        } else if let Some(v) = line.strip_prefix("@components ") {
+            keys.components = v.trim().parse().ok();
         } else if let Some(v) = line
             .strip_prefix("@use ")
             .or_else(|| line.strip_prefix("@reaches "))
@@ -185,7 +190,9 @@ fn fresh(hdr: &Path, lib: &Lib) -> bool {
     let h = header_file(hdr, &lib.label);
     let len = fa::metadata(&lib.path).map_or(u64::MAX, |m| m.len());
     let modified = |p: &Path| fa::modified(p).ok();
-    keys.source_len == len && modified(&h) >= modified(Path::new(&lib.path))
+    keys.source_len == len
+        && modified(&h) >= modified(Path::new(&lib.path))
+        && keys.components == Some(loft::headers::components_of_file(&lib.path))
 }
 
 /// The state directory of program `abs_file`.
@@ -466,6 +473,7 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
                 build: String::new(),
                 uses: Vec::new(),
                 api: String::new(),
+                components: None,
                 bodied: false,
             }),
         );
