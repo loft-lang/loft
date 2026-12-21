@@ -2407,14 +2407,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           return ex(if len(pre_ops) == 0 { put_vc } else { ir::NdInsert { items: pre_ops + [put_vc] } }, ir::TyVoid);
         }
         // (A `τ?` scalar member is written as its `τ` is: `u.0 = 5`.)
-        if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || mt is TyText) {
+        if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || el_types::base(mt) is TyText) {
           // (`stored` makes a `null` the member type's own null, as a field write does, so the
           // slot holds null rather than nothing — loft#1282.)
           sv = stored(e, vars, tx, mt);
           if sv != null {
             rhs_val = sv!;
             // port: expressions.rs parse_assign_inner (`tuple_member_owned_copy` + text fill ahead of `TuplePut`)
-            put_val = if mt is TyText {
+            put_val = if (el_types::base(mt) is TyText) {
               el_ex_tuple::text_member_put_copy(e, vars, rhs_val, mt, pre_ops)
             } else {
               el_convert::guard_range(e, rhs_val, mt, tx.tp, mt is TyOptional)

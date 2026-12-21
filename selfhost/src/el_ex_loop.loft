@@ -381,7 +381,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
               }
             }
             if pvar != "" {
-              prv = el_vars::add_variable(vars, pvar, count_type(e), el_vars::Made);
+              prv = el_vars::add_variable(vars, pvar, count_type(e));
               el_vars::set_defined(vars, prv);
             }
           },

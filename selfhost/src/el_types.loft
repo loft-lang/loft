@@ -408,14 +408,38 @@ pub fn with_deps(t: ir::TypeT, deps: vector<integer>) -> ir::TypeT {
 // the program never reaches here — refused all the same.
 fn type_limit(e: el::El, n: integer) -> ir::IntegerSpec? {
   match e.p.nodes[n] {
-    SLimit { lo, hi } => {
+    SLimit { at: lat, lo, hi } => {
       l = bound(e, lo);
       h = bound(e, hi);
-      if l == null || h == null || l! < -2147483647 || l! > 2147483647 || h! < -2147483647 || h! > 4294967295 || l! > h! {
+      if l == null || h == null {
         el::refuse(e, "a limit bound outside the range a limit carries");
         return null;
       }
-      ir::IntegerSpec { min: l!, max: h!, not_null: false, forced_size: 0 }
+      refused = false;
+      min_v = l!;
+      max_v = h!;
+      if min_v < -2147483647 || min_v > 2147483647 {
+        refused = true;
+        if !e.first_pass {
+          el::diag_error(e, if lo != null { e.p.nodes[lo!].at } else { lat }, "lower bound {min_v} is outside the range `limit(...)` can carry (-2147483647 to 2147483647); declare it plain `integer`, which holds the full 64-bit range, and check the bound in code");
+        }
+      }
+      if max_v < -2147483647 || max_v > 4294967295 {
+        refused = true;
+        if !e.first_pass {
+          el::diag_error(e, if hi != null { e.p.nodes[hi!].at } else { lat }, "upper bound {max_v} is outside the range `limit(...)` can carry (-2147483647 to 4294967295); declare it plain `integer`, which holds the full 64-bit range, and check the bound in code");
+        }
+      }
+      if !refused && min_v > max_v {
+        refused = true;
+        if !e.first_pass {
+          el::diag_error(e, lat, "`limit({min_v}, {max_v})` holds no value: the lower bound is above the upper one; write the smaller bound first");
+        }
+      }
+      if refused {
+        return ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 };
+      }
+      ir::IntegerSpec { min: min_v, max: max_v, not_null: false, forced_size: 0 }
     },
     _ => null
   }

@@ -927,6 +927,11 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
       out[oa#index].tp = result;
     }
   }
+  if !e.first_pass && (el_types::base(result) is TyFloat || el_types::base(result) is TySingle) {
+    for oa in out {
+      out[oa#index].code = el_ex_if::widen_numeric_code(e, vars, oa.code, oa.tp, result);
+    }
+  }
   // A record result with a `null` arm is `τ?` on both passes (`@FR-N-Join`) — over a scalar or a
   // text subject.  An enum's `match` (plain or struct) widens only where `null_arm_widens` says,
   // a non-null scalar: its record join keeps the arms' type (`match c { Red => FInt { … },
@@ -1861,12 +1866,12 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
           if len(alts) == 1 {
             // One pattern: its bindings ahead of the arms; `_` answers its code as it is.
             hoisted += al.binds;
-            out += [SMArm { guard: test, code: if wild { b.code } else { el_ir::v_block([b.code], b.tp, "struct_match") } }];
+            out += [SMArm { guard: test, code: if wild { b.code } else { el_ir::v_block([b.code], b.tp, "struct_match") }, tp: b.tp }];
           } else if test == null {
-            out += [SMArm { guard: null, code: el_ir::v_block(al.binds + [b.code], b.tp, "struct_match") }];
+            out += [SMArm { guard: null, code: el_ir::v_block(al.binds + [b.code], b.tp, "struct_match"), tp: b.tp }];
           } else {
             cond = if len(al.binds) == 0 { test! } else { el_ir::v_block(al.binds + [test!], ir::TyBoolean, "match_guard") };
-            out += [SMArm { guard: el_ir::v_if(ir::NdBoolean { b: true }, cond, ir::NdBoolean { b: false }), code: el_ir::v_block([b.code], b.tp, "struct_match") }];
+            out += [SMArm { guard: el_ir::v_if(ir::NdBoolean { b: true }, cond, ir::NdBoolean { b: false }), code: el_ir::v_block([b.code], b.tp, "struct_match"), tp: b.tp }];
           }
         }
         for al in rev(arm_names) {
@@ -1927,6 +1932,11 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
       out[a#index].code = widen_bare_fn_ref(a.code, rbase);
     }
   }
+  if (rbase is TyFloat) || (rbase is TySingle) {
+    for a in out {
+      out[a#index].code = el_ex_if::widen_numeric_code(e, vars, a.code, a.tp, result);
+    }
+  }
   if !(rbase is TyVoid) && !(rbase is TyNull) && !(rbase is TyNever) && (out[-1] ?? SMArm { guard: null, code: ir::NdNull }).guard != null {
     fb = match_fallback(e, rbase);
     if fb == null {
@@ -1975,6 +1985,10 @@ pub fn match_borrow_source(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integ
 // ranges — unless the arm provably fits a NAMED-width sibling (`arm_fits_named_width`: a
 // constant, a narrower width), which then answers in that width.
 pub fn join_int_arm(e: el::El, vars: el_vars::Vars, result: ir::TypeT, arm: Ex) -> ir::TypeT {
+  nj = if unsettled(result) { null } else { el_ex_if::numeric_arm_join(result, arm.tp) };
+  if nj != null {
+    return nj!;
+  }
   if unsettled(result) || result is TyOptional || arm.tp is TyOptional {
     return el_ex_if::int_arm_union(e, result, arm.tp) ?? result;
   }
@@ -2414,22 +2428,20 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           if !e.first_pass && match el_ir::unspan(ab.code) { NdBlock { block: aobk } => aobk[0].name == "Object", _ => false } && el_types::base(ab.tp) is TyReference {
             ab = ex(ab.code, el_types::without_deps(ab.tp));
           }
-          if !e.first_pass && el_ex_if::ends_in_halt(e, ab.code) {
-            el::refuse(e, "a vector match arm that halts");
-            return void;
-          }
           if ab.tp is TyNull {
             has_null_arm = true;
           }
-          if arm_settles(result, ab.tp) {
-            result = ab.tp;
+          if !el_ex_if::ends_in_halt(e, ab.code) {
+            if arm_settles(result, ab.tp) {
+              result = ab.tp;
+            }
+            avjt = el_vars::variant_join(e, result, ab.tp);
+            if avjt != null {
+              result = avjt!;
+            }
+            result = join_fn_arm(result, ab);
+            result = join_int_arm(e, vars, result, ab);
           }
-          avjt = el_vars::variant_join(e, result, ab.tp);
-          if avjt != null {
-            result = avjt!;
-          }
-          result = join_fn_arm(result, ab);
-          result = join_int_arm(e, vars, result, ab);
           for anm in rev(arm_names) {
             el_vars::restore_name(vars, anm.name, anm.nr);
           }
@@ -2442,7 +2454,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             } else if len(al.binds) > 0 {
               acode = el_ir::v_block(al.binds + [ab.code], ab.tp, "slice_binding");
             }
-            out += [SMArm { guard: acond, code: acode }];
+            out += [SMArm { guard: acond, code: acode, tp: ab.tp }];
             null_arm += [ab.tp is TyNull && acode is NdNull];
             arm_unguarded += [ag == null];
           }
@@ -2542,30 +2554,26 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         if !e.first_pass && match el_ir::unspan(b.code) { NdBlock { block: obk } => obk[0].name == "Object", _ => false } && el_types::base(b.tp) is TyReference {
           b = ex(b.code, el_types::without_deps(b.tp));
         }
-        // `@FR-C-Never`'s typed halt in a vector match (`type_null_arms` over the slice arms) is
-        // not carried.
-        if !e.first_pass && el_ex_if::ends_in_halt(e, b.code) {
-          el::refuse(e, "a vector match arm that halts");
-          return void;
-        }
         if b.tp is TyNull {
           has_null_arm = true;
         }
-        if arm_settles(result, b.tp) {
-          result = b.tp;
+        if !el_ex_if::ends_in_halt(e, b.code) {
+          if arm_settles(result, b.tp) {
+            result = b.tp;
+          }
+          // (Two variants of one struct enum join to the enum, `@FR-C-Var`.)
+          vjt = el_vars::variant_join(e, result, b.tp);
+          if vjt != null {
+            result = vjt!;
+          }
+          result = join_fn_arm(result, b);
+          result = join_int_arm(e, vars, result, b);
         }
-        // (Two variants of one struct enum join to the enum, `@FR-C-Var`.)
-        vjt = el_vars::variant_join(e, result, b.tp);
-        if vjt != null {
-          result = vjt!;
-        }
-        result = join_fn_arm(result, b);
-        result = join_int_arm(e, vars, result, b);
         for nm in rev(names) {
           el_vars::restore_name(vars, nm.name, nm.nr);
         }
         acode0 = if len(binds) == 0 { b.code } else { el_ir::v_block(binds + [b.code], b.tp, "slice_binding") };
-        out += [SMArm { guard: cond, code: acode0 }];
+        out += [SMArm { guard: cond, code: acode0, tp: b.tp }];
         null_arm += [b.tp is TyNull && acode0 is NdNull];
         arm_unguarded += [guard == null];
         // A text arm answering an element it bound is a view of the subject: the match borrows
@@ -2590,8 +2598,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   // own, a literal arm binding the local to the literal's store (`sink_bind_arms`).
   sink_to = vars.assign_target;
   sunk = false;
+  res_elm = match el_types::base(result) { TyVector { inner: rve } => rve, _ => elm };
   if !e.first_pass && bind && len(vars.cursor) == 0 && el_types::base(result) is TyVector && sink_to >= 0 && !vars.vars[sink_to].argument {
-    sb = sink_bind_arms(e, vars, out, elm, sink_to);
+    sb = sink_bind_arms(e, vars, out, res_elm, sink_to);
     if sb != null {
       out = sb!.arms;
       result = ir::TyVoid;
@@ -2620,7 +2629,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
     if len(arms) > 0 {
       vars.buffer_arms_at += [arms[0]!];
     }
-    tb = buffer_arms(e, vars, out, elm);
+    tb = buffer_arms(e, vars, out, res_elm);
     if tb == null {
       el::refuse(e, "a vector match answering a record or a vector");
       return void;
@@ -2708,6 +2717,29 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   if el_types::base(result) is TyFunction {
     for a in out {
       out[a#index].code = widen_bare_fn_ref(a.code, el_types::base(result));
+    }
+  }
+  if !e.first_pass && (el_types::base(result) is TyFloat || el_types::base(result) is TySingle) {
+    for a in out {
+      out[a#index].code = el_ex_if::widen_numeric_code(e, vars, a.code, a.tp, result);
+    }
+  }
+  if !e.first_pass && !(el_types::base(result) is TyVoid) && !(el_types::base(result) is TyNull) && !(el_types::base(result) is TyNever) {
+    vhn = el_ex_if::halt_null(e, result);
+    if vhn != null {
+      for a in out {
+        if el_ex_if::ends_in_halt(e, a.code) {
+          out[a#index].code = match a.code {
+            NdBlock { block } => {
+              vhb = block[0];
+              vhb.operators += [vhn!];
+              vhb.result = [result];
+              ir::NdBlock { block: [vhb] }
+            },
+            _ => el_ir::v_block([a.code, vhn!], result, "halt")
+          };
+        }
+      }
     }
   }
   // The last arm is the chain's end when exhaustive and unguarded; otherwise fall back to the result's null.

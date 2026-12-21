@@ -73,6 +73,10 @@ pub fn identity(e: el::El, t: ir::TypeT) -> text {
       sp = if el_types::is_unknown(inner) { "" } else { identity(e, inner) };
       if sp == "" { "" } else { "vector<{sp}>" }
     },
+    TyIterator { step, keeps } => {
+      sp = if el_types::is_unknown(step) { "" } else { identity(e, step) };
+      if sp == "" { "" } else { "iterator<{sp}{keeps_render(keeps)}>" }
+    },
     // A keyed collection: the element's declared name and the key list as Rust's `{:?}` writes
     // it (`identity_spelling`).
     TyHash { n, names } => "hash<{declared(e, n)},[{join([for k in names { "\"{k.name}\"" }], ", ")}]>",
@@ -106,6 +110,19 @@ pub fn identity(e: el::El, t: ir::TypeT) -> text {
 // A sort key list as Rust's `{:?}` of `Vec<(String, bool)>` writes it: `("x", true), …`.
 fn sort_keys(keys: vector<ir::SortKey>) -> text {
   join([for k in keys { "(\"{k.name}\", {k.asc})" }], ", ")
+}
+
+fn keeps_render(keeps: integer) -> text {
+  if keeps == 0 {
+    return "";
+  }
+  parts: vector<text> = [];
+  if (keeps & 1) != 0 { parts += ["#count"]; }
+  if (keeps & 16) != 0 { parts += ["#index"]; }
+  if (keeps & 2) != 0 { parts += ["#last"]; }
+  if (keeps & 4) != 0 { parts += ["#break"]; }
+  if (keeps & 8) != 0 { parts += ["#remove"]; }
+  "[{join(parts, ", ")}]"
 }
 
 // The type variables `t` names, appended to `out` in order of first appearance.

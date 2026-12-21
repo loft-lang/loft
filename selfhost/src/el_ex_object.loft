@@ -281,7 +281,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       vfs: vector<integer> = [];
       vd = -1;
       match e.p.nodes[it] {
-        SStructLit { name: vn, fields: vf } => { vfs = vf; vd = el::def_nr(e, vn); },
+        SStructLit { name: vn, fields: vf } => { vfs = vf; vd = if el::variant_of(e, sen, vn) >= 0 { el::variant_of(e, sen, vn) } else { el::def_nr(e, vn) }; },
         _ => {}
       }
       // (`record_fields_placeable`: a variant holding a collection is built apart and copied
@@ -640,7 +640,21 @@ pub fn update_writes(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, fi
 // (@PLN165 D4).  A place's declared type (`expected`) is the context a generic literal standing
 // there takes its instance from (loft#2731).
 #long "inherited"
-pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, expected: ir::TypeT = ir::TyUnknown { n: 0 }, base: integer? = null) -> integer {
+pub fn literal_instance(e: el::El, vars: el_vars::Vars, d_in: integer, fields: vector<integer>, expected: ir::TypeT = ir::TyUnknown { n: 0 }, base: integer? = null) -> integer {
+  if d_in < 0 {
+    return -1;
+  }
+  d = if el_types::is_open_instance(e, d_in) {
+    if el::def(e, d_in).def_type == el::DT_ENUM_VALUE && el::def(e, d_in).parent >= 0 && el::def(e, el::def(e, d_in).parent).instance_of >= 0 {
+      el::variant_of(e, el::def(e, el::def(e, d_in).parent).instance_of, el::def(e, d_in).name)
+    } else if el::def(e, d_in).instance_of >= 0 {
+      el::def(e, d_in).instance_of
+    } else {
+      d_in
+    }
+  } else {
+    d_in
+  };
   if d < 0 {
     return -1;
   }

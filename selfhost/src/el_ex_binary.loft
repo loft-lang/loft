@@ -68,6 +68,17 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   if !e.first_pass && is_comparison(op) && match e.p.nodes[l] { SBin { op: lop } => is_comparison(lop), _ => false } {
     el::diag_error(e, at, "comparison operators do not chain — `{op}` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`)");
   }
+  if !e.first_pass && op == "**" {
+    match e.p.nodes[l] {
+      SUnary { at: uat, op: uop, e: ue } => {
+        base_lit = e.p.nodes[ue] is SInt || e.p.nodes[ue] is SLong || e.p.nodes[ue] is SWide || e.p.nodes[ue] is SFloat || e.p.nodes[ue] is SDouble || e.p.nodes[ue] is SSingle;
+        if uop == "-" && !base_lit {
+          el::diag_warn(e, "unary-minus-binds-tighter", uat, "`-x ** y` parses as `(-x) ** y` — the leading `-` binds to `x` as a sign (tighter than `**`), not `-(x ** y)`");
+        }
+      },
+      _ => {}
+    }
+  }
   if op == "+" {
     return el_ex_vector::plus_run(e, vars, at, l, r);
   }

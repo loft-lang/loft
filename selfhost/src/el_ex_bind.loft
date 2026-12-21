@@ -681,6 +681,9 @@ pub fn sink_arms(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
     vars.sunk_vectors += [v];
   }
   sunk = sink_arm(e, vars, v, el_ir::clone_node(x.code), el_ir::clone_type(x.tp));
+  if (x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) && (el_types::base(el_vars::tp(vars, v)) is TyVector) {
+    el_vars::set_var_type(vars, v, ir::TyOptional { inner: el_vars::tp(vars, v) });
+  }
   if !e.first_pass {
     owners: vector<integer> = [];
     arm_bind_stores(e, vars, sunk, v, owners);
@@ -802,13 +805,15 @@ pub fn sink_arm(e: el::El, vars: el_vars::Vars, v: integer, n: ir::Node, t: ir::
       if el_vars::is_compiler_generated(vars, src) {
         return el_ir::v_set(v, cn);
       }
-      // The arm a `??` takes where its subject is present copies it as present.
-      ct = el_ir::clone_type(el_types::base(el_vars::tp(vars, src)));
+      // The arm a `??` takes where its subject is present copies it as present; an `if`/`match`
+      // whose joined result is `vector<T>?` keeps the optionality on the local.
+      src_base = el_types::base(el_vars::tp(vars, src));
+      ct = el_ir::clone_type(if (t is TyOptional) { ir::TyOptional { inner: src_base } } else { src_base });
       vec_copy_bind_code(e, vars, v, ex(cn, ct))
     },
     _ => {
       cn = el_ir::clone_node(n);
-      ct = el_ir::clone_type(el_types::base(t));
+      ct = el_ir::clone_type(if (t is TyOptional) { t } else { el_types::base(t) });
       if copies_whole_vector(e, vars, cn) {
         return vec_copy_bind_code(e, vars, v, ex(cn, ct));
       }

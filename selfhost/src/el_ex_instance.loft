@@ -131,7 +131,7 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
   // A keyed collection is bound as the collection it is (`@FR-G-Sat-Eq`: `==` compares its
   // content, `OpEqContent`).
   keyed = keyed_kind(bound) && !(bound is TyVector);
-  if !(el_ex_generic::scalar_type(bound) || nullable_ok || bound is TyText || record || plain_enum || struct_enum || scalar_vec || scalar_tuple || keyed) || (bound is TyOptional && !nullable_ok) || el_dispatch::identity(e, bound) == "" {
+  if !(el_ex_generic::scalar_type(bound) || nullable_ok || bound is TyText || record || plain_enum || struct_enum || scalar_vec || scalar_tuple || keyed || bound is TyIterator) || (bound is TyOptional && !nullable_ok) || el_dispatch::identity(e, bound) == "" {
     // A reference says which definition kind it names: a struct-enum variant, a tuple's or a
     // nullable's synthetic record, a type variable not yet bound.
     kind = match bound { TyReference { n } => "TyReference of a {def_kind(el::def(e, n))}", _ => type_kind(bound) };

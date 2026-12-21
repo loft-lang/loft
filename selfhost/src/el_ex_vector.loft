@@ -853,6 +853,15 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   } else {
     el_vars::depend(vars, v, db);
   }
+  self_lead: vector<ir::Node> = [];
+  if el_ir::reads_var(subj, v) || el_ir::reads_var(init, v) {
+    old_v = el_vars::create_unique(vars, "_slice_self", el_types::without_deps(el_vars::tp(vars, v)));
+    el_vars::set_skip_free(vars, old_v, "slice_self");
+    el_vars::mark_inline(vars, old_v, "slice_self");
+    self_lead = [el_ir::v_set(old_v, ir::NdVar { n: v })];
+    subj = el_ex_base::rename_reads(subj, v, old_v);
+    init = el_ex_base::rename_reads(init, v, old_v);
+  }
   // `slice_copy_form`'s loop for a text or a record element: each element read whole
   // (`Vector Index`), made through the local and written in — the local's elements, and the
   // element temp, borrowing the vector the slice reads.
@@ -939,7 +948,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
       write,
       el::cl(e, "OpFinishRecord", [ir::NdVar { n: v }, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])
     ];
-    head: vector<ir::Node> = [
+    head: vector<ir::Node> = self_lead + [
       el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
       el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
       el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
@@ -956,7 +965,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     return ir::NdInsert { items: head + [el_ir::v_if(ir::NdVar { n: nflag }, absent_backing(e, vars, v, db, r), ir::NdInsert { items: copied })] };
   }
   sview = el::cl(e, "OpSliceView", [ir::NdVar { n: v }, subj, ir::NdVar { n: lov }, ir::NdVar { n: hiv }, ir::NdInt { n: rec }]);
-  head = [
+  head = self_lead + [
     el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
     el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
     el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),

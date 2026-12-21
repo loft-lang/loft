@@ -7,27 +7,19 @@
 lib/loft_syntax/tests/loft_syntax_test.loft	fault timeout	refused (fault timeout)
 lib/loft_testkit/tests/loft_testkit_test.loft	fault timeout	refused (fault timeout)
 loft-suite/rules/calls/F-Return/a-function-answers-the-value-its-return-or-its-tail-names.loft	fault FAIL test_a_lambda_declared_nullable_heap_accepts_a_non_null_tail  —  a store was freed tw	fault test_a_lambda_declared_nullable_heap_accepts_a_non_null_tail: FAIL test_a_lambda_declared_nullable_heap_accepts_a_non_null_tail
-loft-suite/rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	fault FAIL test_a_self_slice_takes_a_fresh_store  —  assertion failed: scalar: 3 0	fault test_a_self_slice_takes_a_fresh_store: FAIL test_a_self_slice_takes_a_fresh_store
-loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft	refused a limit bound outside the range a limit carries	refused (refused a limit bound outside the range a limit carries)
+loft-suite/rules/closures/L-FnAbsent/102-expected-errors.loft	fault exit 1	refused (exit 1)
 loft-suite/rules/concurrency/C-Arms/2568-parallel-arms-run-at-once.loft	fault exit 1	pass
-loft-suite/rules/heap/H-ClearRelease/a-reused-vector-or-place-releases-what-it-held.loft	fault exit 101	refused Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
 loft-suite/rules/heap/H-CopySelf/a-value-delivered-onto-or-from-inside-its-own-place-keeps-its-value.loft	refused a function returning a record from something other than a literal: if	refused (refused a function returning a record from something other than a literal: if)
 loft-suite/rules/heap/H-LongRef/a-reference-taken-in-an-append-names-the-destinations-record-through-a-parameter-too.loft	refused an appended record item that reads the vector it is appended to (a snapshot)	refused (refused an appended record item that reads the vector it is appended to (a snapshot))
-loft-suite/rules/interfaces/G-Regular/a-template-that-names-itself-at-its-own-variables-compiles-on-its-own.loft	refused a field value its type converts: integer to T#4	refused (refused a field value its type converts: integer to T#4)
-loft-suite/rules/interfaces/G-Sat-Print/the-bound-admits-what-the-formatter-renders.loft	refused a generic instance at this type: TyIterator	refused (refused a generic instance at this type: TyIterator)
+loft-suite/rules/interfaces/G-Sat-Print/the-bound-admits-what-the-formatter-renders.loft	refused a generic body holding a `OpFormatDatabase` over the variable	refused (refused a generic body holding a `OpFormatDatabase` over the variable)
 loft-suite/rules/interfaces/G-Select/a-generic-ranks-below-a-concrete-match.loft	refused a call of an overload set with an argument of this type: TyReference	refused (refused a call of an overload set with an argument of this type: TyReference)
 loft-suite/rules/iteration/I-Comp/a-build-that-reads-its-destination-reads-what-it-held.loft	refused a vector literal rebinding a local it reads	refused (refused a vector literal rebinding a local it reads)
 loft-suite/rules/matching/P-Cap/a-capture-in-or-of-a-group-binds-what-the-group-matched.loft	refused a slice pattern element of this form: PCap	refused (refused a slice pattern element of this form: PCap)
-loft-suite/rules/rewrites/R-ElemFirst/a-row-is-built-in-its-element-filling-its-own-vector.loft	refused a vector `??` on something other than a local or a buffered loft call: call OpGetVector	refused (refused a vector `??` on something other than a local or a buffered loft call: call OpGetVector)
 loft-suite/rules/tuples/T-Destr/a-returned-tuple-is-destructured-once-into-any-place.loft	refused a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scal	refused (refused a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scal)
 loft-suite/rules/tuples/T-Proj/102b-pass1-expected-errors.loft	fault exit 1	refused (exit 1)
-loft-suite/rules/tuples/T-Record/a-tuple-member-holds-its-value-everywhere-a-narrow-one-or-a-text.loft	refused a write to a tuple member that is no plain scalar, or a text member appended	refused (refused a write to a tuple member that is no plain scalar, or a text member appended)
-loft-suite/rules/types/C-Never/2260-a-halt-is-a-value-of-any-type-in-every-value-position.loft	refused a vector match arm that halts	refused (refused a vector match arm that halts)
-loft-suite/rules/types/C-Tuple/a-tuple-converts-member-by-member.loft	refused a vector item of another type than the first: (integer, float) then (integer, integer)	refused (refused a vector item of another type than the first: (integer, float) then (integer, integer))
-loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft	refused `if` arms of different types: TyInteger, TyFloat	refused (refused `if` arms of different types: TyInteger, TyFloat)
-loft-suite/rules/types/P-Rep-Ty/a-repetition-collects-a-heap-field-per-element.loft	refused a vector answered at another element than the result names: Tok for vector<integer>	refused (refused a vector answered at another element than the result names: Tok for vector<integer>)
+loft-suite/rules/types/C-Tuple/a-tuple-converts-member-by-member.loft	fault FAIL test_a_tuple_variable_converts_each_member  —  assertion failed: tuple members: 2.5 2	refused a tuple expected, a Void found
+loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft	fault FAIL test_a_match_joins_whichever_arm_is_wide  —  assertion failed: tuple/vector/text: 0.0	refused a float expected, a Int found
 tests/reference/format-braces-refused.loft	fault exit 1	refused (exit 1)
 tests/scripts/36-parse-errors.loft	fault exit 1	refused (exit 1)
-tests/scripts/947-feature-worked-examples.loft	fault exit 1	refused (exit 1)
-tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft	fault timeout	refused timeout
-tests/scripts/store_iter_scratch.loft	stores	pass
+tests/scripts/947-feature-worked-examples.loft	stopped n_store_reclaim	pass
+tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft	agree	refused timeout

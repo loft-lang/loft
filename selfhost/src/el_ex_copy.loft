@@ -1222,7 +1222,8 @@ pub fn stray_returns(ops: vector<ir::Node>, buf: integer) -> integer {
 // `buf` (`materialize_vector_arms_into`).
 pub fn delivered_into(n: ir::Node, buf: integer) -> boolean {
   match el_ir::unspan(n) {
-    NdBlock { block } => match el_ir::last(block[0].operators) {
+    NdBlock { block } => match el_ir::unspan(el_ir::last(block[0].operators)) {
+      NdVar { n: bv } => bv == buf,
       NdInsert { items } => len(items) > 0 && el_ir::unspan(items[-1] ?? ir::NdNull) == ir::NdVar { n: buf },
       _ => false
     },

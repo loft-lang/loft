@@ -1117,7 +1117,8 @@ pub fn element_of_path(e: el::El, n: ir::Node) -> boolean {
         return false;
       }
       base = el_ir::unspan(args[0]!);
-      base is NdVar || field_path(e, base) || element_of_path(e, base)
+      ncc_base = match base { NdBlock { block } => block[0].name == "ncc", _ => false };
+      base is NdVar || field_path(e, base) || element_of_path(e, base) || ncc_base
     },
     _ => false
   }
@@ -1573,7 +1574,9 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
             }
           },
           TyReference { n: mrd } => {
-            if !(ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
+            if el_types::is_pointer(ta.typedef[0]) {
+              items += [el::cl(e, "OpGetDbRef", [r, mpos])];
+            } else if !(ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
               items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, mrd).known_type }])];
             } else if e.first_pass && (ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
               items += [ir::NdNull];
@@ -3382,7 +3385,7 @@ pub fn retype_note(e: el::El, vars: el_vars::Vars) -> text {
 }
 
 // One arm of a plain struct's match: its test (null where it always matches) and its code.
-pub struct SMArm { pub guard: ir::Node?, pub code: ir::Node }
+pub struct SMArm { pub guard: ir::Node?, pub code: ir::Node, pub tp: ir::TypeT = ir::TyVoid }
 
 // `pattern_binding`: a fresh `name#N` for a pattern's binding, the spelling naming it until the
 // arm ends (`names` keeps what it named before).

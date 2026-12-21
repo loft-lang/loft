@@ -1319,6 +1319,40 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       conv = wide + [x];
       continue;
     }
+    if el_types::is_unknown(declared) && el_types::base(in_t) is TyTuple && el_types::base(x.tp) is TyTuple && !el_types::is_equal(e, in_t, x.tp) {
+      tj_lit = el_ex_if::join_tuple_arms(e, in_t, x.tp);
+      if tj_lit != null {
+        tjw = match tj_lit! { TyTuple { elems: tjwe } => tjwe, _ => [] };
+        if len(tjw) > 0 {
+          wide_tup: vector<Ex> = [];
+          ok_wt = true;
+          for y in conv {
+            if e.first_pass || el_types::is_equal(e, y.tp, tj_lit!) {
+              wide_tup += [ex(y.code, tj_lit!)];
+            } else {
+              cy_t = el_ex_closure::tuple_declared(e, vars, y, tjw);
+              if cy_t == null {
+                ok_wt = false;
+              } else {
+                wide_tup += [ex(cy_t!, tj_lit!)];
+              }
+            }
+          }
+          if ok_wt {
+            in_t = tj_lit!;
+            conv = wide_tup;
+          }
+        }
+      }
+    }
+    if !e.first_pass && !el_types::is_equal(e, in_t, x.tp) && (in_t is TyTuple) && (x.tp is TyTuple) {
+      in_te = match in_t { TyTuple { elems: ite } => ite, _ => [] };
+      tdc = el_ex_closure::tuple_declared(e, vars, x, in_te);
+      if tdc != null {
+        conv += [ex(tdc!, in_t)];
+        continue;
+      }
+    }
     ubtd = if e.first_pass { -1 } else { match x.tp { TyReference { n: ubn } => if starts_with(el::def(e, ubn).name, "__tuple<") { ubn } else { -1 }, _ => -1 } };
     if ubtd >= 0 {
       match in_t {

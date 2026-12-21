@@ -3016,6 +3016,15 @@ static int loft_crt_has_saved_cwd = 0;
 static char loft_crt_anchor_buf[4096];
 
 void loft_crt_enter_source_dir(const char *dir, int64_t dir_len, int64_t program_relative) {
+    {
+        loft_cx *cx = &loft_main_cx;
+        const char *ml = getenv("LOFT_CRT_MEMORY_LIMIT");
+        int ok = 0;
+        if (ml) {
+            loft_heap_limit = loft_heap_parse_limit(cx, ml, &ok);
+            if (!ok) loft_heap_limit = 0;
+        }
+    }
 #if defined(LOFT_POSIX)
     if (getcwd(loft_crt_saved_cwd, sizeof loft_crt_saved_cwd)) loft_crt_has_saved_cwd = 1;
     else loft_crt_has_saved_cwd = 0;
