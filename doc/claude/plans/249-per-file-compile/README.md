@@ -39,7 +39,18 @@ Open, in order:
    unit over the file's own.  An edit of one body of `el_drop` (outside the cycles) builds in
    51 s where the whole build of `lil_elab` takes 874 s: its front end 10.7 s, the program's
    37.6 s, its C compile 1.6 s, 195 headers and 198 units reused; its unit is the whole
-   build's cut byte for byte (2026-12-21).
+   build's cut byte for byte (2026-12-21).  The Rust test suite built per file met more,
+   each fixed with a guard (2026-12-21): a placed generic struct's field default naming its
+   template by the header's number (with loft#2948, a fill function reading the template's
+   default unbound); an open instance given a fill; the reflection table's scratch stores
+   left alive; a lazy driver handing a placed callee's work buffer on; a refused build that
+   did not fall back to the whole interpreted run; a `#c` binding clash reported from the
+   whole text, not the refused unit; a placed associated type that lost its bound's methods;
+   a placed dependency's auto-used names left unimported; a library function the C refuses
+   (a native with only a Rust part) refusing programs that never reach it, and, placed,
+   reached without the refusal (the `c_refuses` fact); and a package's component — its
+   install, its build and its place — missing from the header's key, its natives
+   unregistered in the library's process, `loft_ffi_sym` missing from the program's runtime.
 3. **The production tier** (`--production`, `-O3`, named frames).  The default switch is
    made: per file is the default of the semantics build and of
    `selfhost/bench/scratch.py::cached_tool`, `LOFT_PER_FILE=0` the way to turn it off.
