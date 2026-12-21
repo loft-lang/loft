@@ -657,6 +657,12 @@ pub struct Header {
     /// makes their store wrappers (`main_vector<T>`) again: the file's unit names their type
     /// numbers, which the link unit defines, and no declaration of the file names them.
     pub vectors: Vec<Type>,
+    /// Each keyed collection type a local of the file's functions holds (`hash`, `index`,
+    /// `sorted`, `spatial`, `trie` of a record): a program that places the file registers their
+    /// database types as it registers a parsed function's (`typedef::register_keyed`) — the
+    /// file's unit names their type numbers, which the link unit defines, and no declaration of
+    /// the file names them.
+    pub keyed: Vec<Type>,
     /// The file's own loft functions (by place) from which nothing that registers a function
     /// value's buffer is reachable (`@FR-R-GuardFree`): a caller's frame keeps no guard for a
     /// call of one, and a declaration has no body to ask.
@@ -699,6 +705,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
     let mut shared_of = shared_by_place(data, &local);
     let mut shared: Vec<(u32, String, Type)> = Vec::new();
     let mut vectors: Vec<Type> = Vec::new();
+    let mut keyed: Vec<Type> = Vec::new();
     // The file's declarations, then the stubs they name — a tuple stub's fields name more.
     let mut at = 0;
     while at < own.len() + stubs.len() {
@@ -753,6 +760,25 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
                         vectors.push(tp);
                     }
                 }
+                if def.source == source && def.def_type() == crate::data::DefType::Function {
+                    for v in 0..def.variables.count() {
+                        let mut tp = def.variables.tp(v).base().clone();
+                        if !crate::typedef::is_keyed(&tp) {
+                            continue;
+                        }
+                        map_type(
+                            &mut tp,
+                            &mut Numbers {
+                                def: &mut def_fn,
+                                db_type: &mut type_fn,
+                                rows: None,
+                            },
+                        );
+                        if !keyed.contains(&tp) {
+                            keyed.push(tp);
+                        }
+                    }
+                }
             }
         }
         if at <= own.len() {
@@ -803,6 +829,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
         vectors,
+        keyed,
         guard_free: guard_free_of(data, &own),
         closure_params: closure_params_of(data, &own),
         buffers: buffers_of(data, &own),
@@ -1563,12 +1590,18 @@ fn read_with(
         false,
         &HashMap::new(),
     )
-    .map(|(decls, _, _)| decls)
+    .map(|(decls, ..)| decls)
 }
 
 /// What [`read_marked`] reads of a header: its declarations, its closure records' shared
-/// vectors and its bodies' vectors ([`Header::vectors`]), numbered for the program.
-type Marked = (Vec<Definition>, Vec<(u32, String, Type)>, Vec<Type>);
+/// vectors, its bodies' vectors ([`Header::vectors`]) and keyed collections
+/// ([`Header::keyed`]), numbered for the program.
+type Marked = (
+    Vec<Definition>,
+    Vec<(u32, String, Type)>,
+    Vec<Type>,
+    Vec<Type>,
+);
 
 /// [`read_with`], and with `mark` a tuple stub left as `TUPLE_MARK | stub`, for [`place`]
 /// to make the tuple and patch the number.  `group` numbers the declarations of the other
@@ -1672,9 +1705,16 @@ fn read_marked(
         vectors.push(tp);
     }
     held_by("a vector a body holds");
+    let mut keyed = Vec::new();
+    for tp in &header.keyed {
+        let mut tp = tp.clone();
+        map_type(&mut tp, &mut Numbers::plain(&mut def_fn, &mut |t| t));
+        keyed.push(tp);
+    }
+    held_by("a keyed collection a body holds");
     match missing.into_inner() {
         Some(why) => Err(why),
-        None => Ok((out, shared, vectors)),
+        None => Ok((out, shared, vectors, keyed)),
     }
 }
 
@@ -1766,6 +1806,9 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     for tp in &header.vectors {
         let _ = writeln!(keys, "@vector {}", crate::ir_schema::type_to_json(tp));
     }
+    for tp in &header.keyed {
+        let _ = writeln!(keys, "@keyed {}", crate::ir_schema::type_to_json(tp));
+    }
     for k in &header.type_keys {
         keys.push_str(k);
         keys.push('\n');
@@ -1810,6 +1853,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         loads: false,
         shared: Vec::new(),
         vectors: Vec::new(),
+        keyed: Vec::new(),
         guard_free: Vec::new(),
         buffers: Vec::new(),
         closure_params: Vec::new(),
@@ -1918,6 +1962,10 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
     } else if let Some(s) = line.strip_prefix("@vector ") {
         if let Ok(tp) = crate::ir_schema::type_from_json(s) {
             header.vectors.push(tp);
+        }
+    } else if let Some(s) = line.strip_prefix("@keyed ") {
+        if let Ok(tp) = crate::ir_schema::type_from_json(s) {
+            header.keyed.push(tp);
         }
     } else if let Some(s) = line.strip_prefix("@shared ") {
         let f: Vec<&str> = s.splitn(3, '\t').collect();
@@ -2031,7 +2079,7 @@ pub struct PlacedFile {
 /// A key the header names that the program still has no definition or type of.
 #[cfg(feature = "mmap")]
 pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Result<(), String> {
-    let (decls, shared, _) = read_marked(
+    let (decls, shared, ..) = read_marked(
         &p.header,
         data,
         stores,
@@ -2094,7 +2142,7 @@ pub fn place_group(
     let mut decls_of = Vec::new();
     let mut vectors_of = Vec::new();
     for ((header, _, _), placed) in group.iter().zip(&placed_of) {
-        let (decls, _, vectors) = read_marked(
+        let (decls, _, vectors, keyed) = read_marked(
             header,
             data,
             stores,
@@ -2106,6 +2154,7 @@ pub fn place_group(
         )?;
         decls_of.push(decls);
         vectors_of.push(vectors);
+        data.placed_keyed.extend(keyed);
     }
     let mut sources = Vec::new();
     let mut member_files: HashMap<String, u16> = HashMap::new();

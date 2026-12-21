@@ -1954,6 +1954,59 @@ fn a_package_test_calls_its_in_binary_natives_on_every_run() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A placed function's local keyed collections — `hash`, `index`, `sorted` and `spatial` of a
+/// record — have their database types in the program that places it: the header carries the
+/// keyed types its functions' locals hold (`Header::keyed`) and the layout registers them
+/// (`typedef::register_keyed`), as it registers a parsed function's, so the link unit defines
+/// the type numbers the file's unit names.  Answers by hand: `[3, 1, 3, 2, 1]` holds three
+/// distinct keys, `[5, 5, 4]` two, whichever collection counts them.
+/// @falsified-at: HEADSHA with the placed keyed types left unregistered — the second build's
+///   link misses `loft_tp_hash<gm::Acc>[0]`.
+#[test]
+fn a_placed_functions_keyed_locals_have_their_types() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_keyed_locals");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let count = |kind: &str| {
+        format!(
+            "pub fn {kind}_count(xs: vector<integer>) -> integer {{\n  \
+             h: {kind}<Acc[k]> = [];\n  \
+             for x in xs {{ if !h[x] {{ h += [Acc {{ k: x, n: 1 }}]; }} }}\n  len(h)\n}}\n"
+        )
+    };
+    let lib = format!(
+        "pub struct Acc {{ pub k: integer, pub n: integer }}\n{}{}{}{}",
+        count("hash"),
+        count("index"),
+        count("sorted"),
+        count("spatial")
+    );
+    let files = [
+        ("lib/gm.loft", lib.as_str()),
+        (
+            "main.loft",
+            "use gm;\n\nfn main() {\n  xs = [3, 1, 3, 2, 1];\n  \
+             println(\"{gm::hash_count(xs)} {gm::index_count(xs)} {gm::sorted_count(xs)} \
+             {gm::spatial_count(xs)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "3 3 3 3");
+    edit(&dir, "main.loft", "[3, 1, 3, 2, 1]", "[5, 5, 4]");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "2 2 2 2");
+    assert!(
+        step.parsed.is_empty(),
+        "files parsed, not placed: {:?}",
+        step.parsed
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// A test file built per file links the units its library files stored, however often it is
 /// run: `times` calls `pair`'s method and uses `one`, a file with no function body, which
 /// `times`'s library job parses and writes a header for.  A job keeps only its members'

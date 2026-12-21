@@ -547,6 +547,50 @@ fn type_blocked(data: &Data, tp: &Type, seen: &mut Vec<u32>) -> bool {
 /// panic reaches the user as an internal compiler error and takes the buffered diagnostics
 /// with it — including the one naming the cure — so a cyclic program reported nothing at all.
 #[expect(clippy::too_many_lines, reason = "inherited")]
+/// Is `tp` a keyed collection of records — the database types a function's local makes
+/// ([`register_keyed`])?
+#[must_use]
+pub fn is_keyed(tp: &Type) -> bool {
+    matches!(
+        tp,
+        Type::Hash(..) | Type::Index(..) | Type::Sorted(..) | Type::Radix(..) | Type::Trie(..)
+    )
+}
+
+/// The database type of the keyed collection `tp` a function's local holds, registered once its
+/// record is laid out.
+fn register_keyed(data: &Data, database: &mut Stores, tp: &Type) {
+    let content = |c: u32| Some(data.def(c).known_type).filter(|&t| t != u16::MAX);
+    match tp {
+        Type::Hash(c, key, _) => {
+            if let Some(c_tp) = content(*c) {
+                database.hash(c_tp, key);
+            }
+        }
+        Type::Index(c, key, _) => {
+            if let Some(c_tp) = content(*c) {
+                database.index(c_tp, key);
+            }
+        }
+        Type::Sorted(c, key, _) => {
+            if let Some(c_tp) = content(*c) {
+                database.sorted(c_tp, key);
+            }
+        }
+        Type::Radix(c, key, _) => {
+            if let Some(c_tp) = content(*c) {
+                database.spatial(c_tp, key);
+            }
+        }
+        Type::Trie(c, key, _) => {
+            if let Some(c_tp) = content(*c) {
+                database.trie(c_tp, key);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start_def: u32) -> bool {
     // Re-resolve the forward references of everything still waiting for a layout.
     //
@@ -819,34 +863,15 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
             // has a DENSE local somewhere in the program: that one registers it in time and
             // the nullable one inherits a correct layout.
             let tp = data.def(d_nr).variables.tp(v).base().clone();
-            match tp {
-                Type::Hash(c, key, _) => {
-                    let c_tp = data.def(c).known_type;
-                    if c_tp != u16::MAX {
-                        database.hash(c_tp, &key);
-                    }
-                }
-                Type::Index(c, key, _) => {
-                    let c_tp = data.def(c).known_type;
-                    if c_tp != u16::MAX {
-                        database.index(c_tp, &key);
-                    }
-                }
-                Type::Radix(c, key, _) => {
-                    let c_tp = data.def(c).known_type;
-                    if c_tp != u16::MAX {
-                        database.spatial(c_tp, &key);
-                    }
-                }
-                Type::Trie(c, key, _) => {
-                    let c_tp = data.def(c).known_type;
-                    if c_tp != u16::MAX {
-                        database.trie(c_tp, &key);
-                    }
-                }
-                _ => {}
+            if !matches!(tp, Type::Sorted(..)) {
+                register_keyed(data, database, &tp);
             }
         }
+    }
+    // A placed file's functions hold keyed collections no body parsed here registered: the
+    // file's unit names their types (`headers::Header::keyed`).
+    for tp in data.placed_keyed.clone() {
+        register_keyed(data, database, &tp);
     }
     record_reference_targets(data, database);
     report_unknown_key_fields(data, lexer);
