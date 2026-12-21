@@ -10055,7 +10055,7 @@ fn main() {
         // @PLN249 B10 — the facts a header carries that its readers take before the scope pass.
         if loft::per_file::write_dir().is_some() || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
         {
-            loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, loft::opt::fact_hooks());
+            loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, loft::lower::fact_hooks());
         }
         scopes::check(&mut p.data, &mut p.database);
         // @PLN91 — `LOFT_EMIT_SCOPED=<out.store>`: the image right AFTER the scope pass, before
@@ -10115,7 +10115,7 @@ fn main() {
     // @PLN249 B2 — each used file's header written, or read back against this program.
     #[cfg(feature = "mmap")]
     if std::env::var_os("LOFT_CHECK_HEADERS").is_some() || loft::per_file::write_dir().is_some() {
-        for line in loft::headers::check_all(&p.data, &p.database, loft::opt::fact_hooks()) {
+        for line in loft::headers::check_all(&p.data, &p.database, loft::lower::fact_hooks()) {
             eprintln!("{line}");
         }
     }

@@ -257,6 +257,67 @@ fn a_file_built_with_the_files_its_methods_come_from() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-R-ValueRecord`'s pointer clause across files: a tuple of three or more scalars that a
+/// function only reads goes to it by pointer, and a caller in another file, which holds the
+/// function's header and no body, writes its argument and the prototype as the function's own
+/// unit declares it (the header's `tuple_reads` fact).  `quad` reads both tuples, `bump` writes
+/// its own (by value: the caller's `t.0` stays 1.5), `pair` has two members and `named` a text
+/// member (both by value).  By hand: `[0.5, 1.5+10, 2+20, 3+3+7]`; `1.5+4+5` is 10.5; `bump`
+/// answers `101.5+4+5`; `3*1.5` is 4.5; `n:3.5`.  The edit makes `span` write its tuple: it
+/// then takes it by value, and the program's file is compiled again with it.
+/// @falsified-at 2e36e67a7 the placed prototype taking every tuple by value: the second build's
+/// C is rejected (`incompatible type for argument 3 of n_quad`).
+#[test]
+fn a_tuple_a_placed_function_reads_goes_by_pointer() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("tuple-reads");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/geo.loft",
+            "pub fn quad(acc: vector<float>, a: (float, float, float), b: (float, float, float), n: integer) {\n  \
+             acc += [a.0 + b.0, a.1 + b.1, a.2 + b.2 + n as float];\n}\n\n\
+             pub fn span(a: (float, float, float)) -> float {\n  a.0 + a.1 + a.2\n}\n\n\
+             pub fn bump(a: (float, float, float), k: float) -> float {\n  a.0 = a.0 + k;\n  a.0 + a.1 + a.2\n}\n\n\
+             pub fn pair(a: (float, float)) -> float {\n  a.0 * a.1\n}\n\n\
+             pub fn named(a: (float, text, float)) -> text {\n  \"{a.1}:{a.0 + a.2}\"\n}\n",
+        ),
+        (
+            "main.loft",
+            "use geo;\n\nfn main() {\n  acc = [0.5];\n  x = 1.5;\n  \
+             geo::quad(acc, (x, 2.0, 3.0), (10.0, 20.0, x * 2.0), 7);\n  t = (x, 4.0, 5.0);\n  \
+             println(\"{acc} {geo::span(t)} {geo::bump(t, 100.0)} {t.0} {geo::pair((3.0, x))} \
+             {geo::named((x, \"n\", 2.0))}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let answer = "[0.5,11.5,22,13] 10.5 110.5 1.5 4.5 n:3.5";
+    assert_eq!(build(loft, &dir).answer, answer, "the whole build");
+    assert_eq!(
+        build(loft, &dir).answer,
+        answer,
+        "geo placed from its header"
+    );
+    edit(
+        &dir,
+        "lib/geo.loft",
+        "-> float {\n  a.0 + a.1 + a.2\n}",
+        "-> float {\n  a.0 = a.0 + 0.0;\n  a.0 + a.1 + a.2\n}",
+    );
+    let moved = build(loft, &dir);
+    assert_eq!(moved.answer, answer, "span takes its tuple by value");
+    assert_eq!(moved.fronts, ["lib/geo.loft"]);
+    assert!(
+        moved.compiled.iter().any(|f| f == "main.loft"),
+        "the caller is written again for the parameter's new form: {:?}",
+        moved.compiled
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// The C unit of each file of `out`, by the file's name without its directory: a file reached
 /// through another `use` is named by its path as that `use` found it.
 fn file_units(out: &Path) -> std::collections::BTreeMap<String, String> {

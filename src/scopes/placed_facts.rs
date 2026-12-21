@@ -92,6 +92,14 @@ pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
 /// answers a store the caller never owns; absent when it may not be placed.
 pub(crate) const FACT_BUFFER_EXITS: &str = "buffer_exits";
 
+/// The tuple parameters a function takes by pointer in C, their positions: three or more
+/// scalar members the body only reads, in a function with no apart twin
+/// (`value_record::tuple_read_params`, `@FR-R-ValueRecord`'s pointer clause).  A caller writes
+/// its argument and the prototype by this answer, which must be the one the function's own
+/// unit was written by: C does not check a call against a definition in another unit.
+/// Absent: every tuple goes by value.
+pub(crate) const FACT_TUPLE_READS: &str = "tuple_reads";
+
 /// The hidden return buffer of `d` for which `answer` holds, as a list.
 fn buffer_where(cx: &FactCx, d: u32, answer: fn(&Data, u32, usize) -> bool) -> Option<String> {
     let b = cx.data.def(d).hidden_return_buffer_attr()?;
@@ -112,11 +120,13 @@ pub(crate) struct FactCx<'a> {
 }
 
 /// The facts whose answer a layer above this one computes, handed in by the driver
-/// (`opt::fact_hooks`): the scope pass may not name the optimiser.
+/// (`lower::fact_hooks`): the scope pass may not name the optimiser or the lowering.
 #[derive(Clone, Copy)]
 pub struct FactHooks {
     /// Does the function answer a non-sentinel value on every exit?
     pub returns_non_sentinel: fn(&Data, u32) -> bool,
+    /// [`FACT_TUPLE_READS`] of every function with a body here.
+    pub tuple_reads: fn(&Data, &Stores) -> std::collections::HashMap<u32, String>,
 }
 
 impl<'a> FactCx<'a> {
@@ -291,6 +301,10 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_RETURNS_NON_SENTINEL,
         compute: Compute::One(|cx, d| flag((cx.hooks.returns_non_sentinel)(cx.data, d))),
+    },
+    Fact {
+        name: FACT_TUPLE_READS,
+        compute: Compute::All(|cx| (cx.hooks.tuple_reads)(cx.data, cx.stores)),
     },
     Fact {
         name: FACT_KEEPS_CLOSURE,

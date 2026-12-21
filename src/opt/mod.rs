@@ -58,15 +58,6 @@ pub mod viewer_let_go;
 pub mod witness_null;
 pub mod writes;
 
-/// The header facts this layer answers (`scopes::FactHooks`), for the driver to hand to a
-/// header's write.
-#[must_use]
-pub fn fact_hooks() -> crate::scopes::FactHooks {
-    crate::scopes::FactHooks {
-        returns_non_sentinel: non_sentinel::callee_returns_non_sentinel,
-    }
-}
-
 /// Forget every analysis memo: the range analysis's call memo (keyed by a definition's
 /// address) and the non-null analysis's answers (keyed by its number) are facts about ONE
 /// program, and the next program a process compiles names other functions by the same
