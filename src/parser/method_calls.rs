@@ -30,8 +30,13 @@ impl Parser {
     /// `vector<T>` parameter): the literal cannot be built at an abstract element type, and
     /// seeding it wrongly fails `min_of([3, 1, 2])`.  An unresolved placeholder does not seed
     /// either — it is the parser's, not the author's.
+    ///
+    /// Read through `base()`, as [`crate::data::is_collection`] and `is_keyed` are: a
+    /// `vector<τ>?` holds exactly what a `vector<τ>` holds (`@FR-L-Null`), so its literal is
+    /// built the same way.  Matched bare, a `[]` handed to a `vector<τ>?` parameter had no
+    /// element type and stayed the value-less placeholder: the frame lost its slot.
     pub(crate) fn seeds_vector_hint(&self, expected: &Type) -> bool {
-        match expected {
+        match expected.base() {
             Type::Vector(elem, _) => {
                 !elem.is_unknown()
                     && !elem.any_node(&mut |t| t.is_unknown())
