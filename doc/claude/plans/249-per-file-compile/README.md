@@ -21,16 +21,24 @@ Open, in order:
 
 1. **The lil gate.**  Every lil file built alone must equal its cut of the whole build
    (`probes/unit_alone.py` over `selfhost/bench/lil_elab.loft`, `LOFT_WALK_ORDER=mention`):
-   195 of 196 do.  The one left, `loft_opt::opt_names`, is § Q14: four locals numbered after a
-   function-reference call's text buffers, which are counted over the whole program; the code
-   is the same up to their names, and the cure waits on the owner's call there.  The
-   classes cured are in [design.md](design.md) § B10.
+   195 of 196 do.  `loft_opt::opt_names` equals its cut (§ Q14, cured by C naming a variable by
+   its rank).  The one left, `selfhost::post_scope_dead_stores`, is refused built alone and
+   not in the whole build: it passes `b` and a reference into it to `vp_census_table`, which,
+   placed, "hands `b` to a function value it cannot see into".  The classes cured are in
+   [design.md](design.md) § B10.
 2. **The gate** over the suite and `lil_check`.  lil's three stage tools and its C generator,
    each built per file (`LOFT_PER_FILE=1 loft --native-c --out <dir>`), answer the whole
    `lil_check` corpus as the whole-built tools do (`LOFT_LIL_STAGES=<dir>`,
    `LOFT_LIL_CGEN=<exe>`): every program passes or fails alike, 3116 of 3180 passing.  A test file
    builds per file too (`loft --tests --native-c`), and the language suite passes on the C
    backend under `LOFT_PER_FILE=1`: every cell, the ones that load other files built apart.
+   The Rust tests are not yet: with per-file as `--native`'s default, 27 of them fail that pass
+   under `LOFT_PER_FILE=0` — `cc` rejects the linked C (a `memcmp` extern of two types, an
+   undefined `n_word…__wr`), stores outlive their use (`foreign_store`, `n3_parity`), the
+   whole build's answers become refusals (`SqlDb.Rows` field access, a lazy driver), an
+   engine-host restart loses its world, a component library is not found, and the
+   `c_split`/`c_tail`/warm-start tests read what a whole build writes.  The list:
+   `cargo nextest run --release` with and without `LOFT_PER_FILE=0` over `tests/`.
 3. **The production tier** (`--production`, `-O3`, named frames) and **the default switch**,
    `selfhost/bench/scratch.py::cached_tool` included.
 4. **The header image** — mapped, a sidecar in the image, decoded lazily.
@@ -341,7 +349,10 @@ bodies are 95 % of a used file — so the plan does not count on it.
     makes a rebuild after an edit cheap; it does not remove the first build.  Answered by
     design.md B14 (loft#2903): the test runner interprets the libraries and builds nothing,
     and an interpreted run does the same unless a fresh unit is in the cache.
-14. **`Q14` — a call through a function value pushes the program's widest text buffers.**  A
+14. **`Q14` — a call through a function value pushes the program's widest text buffers.**
+    Closed without changing the IR: the C writer names each variable by its rank among the
+    ones it writes (`Cx::c_rank`, `var_name`), so the buffers' count no longer reaches a C
+    name and `opt_names` equals its cut.  What the question weighed:  A
     text-returning call through a function value cannot know its target, so the IR gives it as
     many hidden `&text` work buffers as the widest function of that signature in the program
     takes (`Data::fnref_text_buffers`, loft#1116), and the interpreter trims the excess at the
