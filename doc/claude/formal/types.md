@@ -270,7 +270,9 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                A lambda's parameters and locals are its own names: no proof of the enclosing
                function reaches them.  A capture is the value at the closure's build
                (closures.md (L-CapScalar), (L-CapHeap)), so a proof that holds there holds
-               for the capture until the body writes it (deviation `D-Guard-Capture`).  Under
+               for the capture, and a guard in the body proves the capture as it proves a
+               local.  A body that writes the capture, itself or in a lambda nested in it,
+               gets neither: when the closure runs again it may meet its own write.  Under
                `LOFT_DEV_SOFT_HALT` (opt-in log-and-continue for debugging) a failed assert
                continues, and the null it did not stop flows on as an un-narrowed one would.
   (N-Match)    match e { null ⇒ …,  x: _ ⇒ …(x:τ)… }   eliminates τ?, binds the τ arm.
@@ -924,14 +926,7 @@ capture typing is a new *source* of the types loft already has; `match` also sta
 
 ## Deviations
 
-**OPEN: 1.**
-
-- **`D-Guard-Capture`** (loft#2924): a guard's proof does not reach a closure's capture.  A closure <!-- doc-lint: ok -->
-built after `if v == null { return; }` reads `v` as `τ?`, and so does a guard on the capture
-inside the body: each read draws a false `(N-Store)` warning, the value right.  A capture is
-a placeholder var on pass 1 and a closure-record field on pass 2, so a proof keyed by the
-enclosing function's var names neither.  Conservative; waits on a design.  Cells `a19`, `b10`
-in [plans/236-feature-crossings/probes/p6-presence-narrowing/](../plans/236-feature-crossings/probes/p6-presence-narrowing/).
+**OPEN: 0.**
 
 `D-types-36` (loft#2006) holds: the copy a `return` makes tests its source at every <!-- doc-lint: ok -->
 root — a local, a field path, a call (bound first), an element or keyed read (re-read), a

@@ -1141,9 +1141,28 @@ impl Parser {
                         || matches!(ct.base(), Type::Enum(_, true, _))
                 });
             t = captured_collection_tp.unwrap_or_else(|| self.data.attr_type(closure_d_nr, fnr));
+            // `@FR-N-Store` — a shared record's attribute is its handle, which says nothing of
+            // absence; the capture is as nullable as the variable it names.  A whole write keeps
+            // the handle's type: it lands in the shared record, which holds no null, so a value
+            // that may be null still draws its warning there.
+            if !matches!(t, Type::Optional(_))
+                && !self.at_binding_name()
+                && let Some(d) = t.heap_def_nr()
+                && self.capture_context.iter().any(|(n, ct)| {
+                    n == name
+                        && matches!(ct, Type::Optional(_))
+                        && ct.base().heap_def_nr() == Some(d)
+                })
+            {
+                t = Type::Optional(Box::new(t));
+            }
             // closure record is a struct — add __closure as dep so the
             // store allocation stays alive while derived text/references are in use.
             t = t.depending(self.closure_param);
+            if matches!(t, Type::Optional(_)) && self.capture_proven(name, closure_d_nr, fnr, code)
+            {
+                t = proven_present(&t);
+            }
         } else if name == "_" && self.at_binding_name() {
             // loft#795 — `_` is the DISCARD, not a variable: nothing ever reads it, so
             // each `_ = …` gets its own slot rather than re-binding one shared `_`.
@@ -1427,7 +1446,17 @@ impl Parser {
                     self.vars.set_value_const(v_nr);
                 }
                 self.var_usages(v_nr, true);
-                t = ctype;
+                // Pass 1 does not know yet what the body writes, so the proof is the
+                // placeholder's, as a local's, and its first write ends it (`@FR-N-Guard`).
+                if v_nr != u16::MAX
+                    && !self.at_binding_name()
+                    && self.capture_proofs.holds_at_build(name)
+                {
+                    self.narrowed_non_null.push(v_nr);
+                    t = proven_present(&ctype);
+                } else {
+                    t = ctype;
+                }
                 *code = Value::Var(v_nr);
             } else {
                 *code = self.get_field(closure_d_nr, fnr, Value::Var(self.closure_param));

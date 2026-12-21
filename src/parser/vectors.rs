@@ -1832,6 +1832,7 @@ impl Parser {
         // lambda, it does not exist here, so the lambda cannot reach it — a read in the body is
         // refused as it is outside, and a write binds a local of the lambda's own.  Offered, a
         // loop body's local was shared with the closure after the loop.
+        let mut links: Vec<String> = Vec::new();
         let mut ctx: Vec<(String, Type)> = outer_vars
             .program_names_and_types()
             .into_iter()
@@ -1843,7 +1844,10 @@ impl Parser {
                     || !self.binding_ended_in(outer_vars, outer_context, v)
             })
             .map(|(n, t)| match t {
-                Type::RefVar(inner) => (n, *inner),
+                Type::RefVar(inner) => {
+                    links.push(n.clone());
+                    (n, *inner)
+                }
                 other => (n, other),
             })
             // A capture's deps are the ENCLOSING function's variable numbers, which name
@@ -1860,6 +1864,7 @@ impl Parser {
                 }
             })
             .collect();
+        self.capture_proofs.links.extend(links);
         let mut owner: std::collections::HashMap<String, u32> = ctx
             .iter()
             .map(|(n, _)| (n.clone(), outer_context))
@@ -2045,10 +2050,11 @@ or build a local and use that."
         let outer_assign_replaces = std::mem::replace(&mut self.assign_replaces, false);
         let outer_append_dest = std::mem::replace(&mut self.append_dest, u16::MAX);
         // `@FR-N-Guard` — a lambda is a function of its own: no proof of the enclosing one
-        // reaches its names, which are numbered apart.
-        let outer_facts = self.take_facts();
+        // reaches its names, which are numbered apart; its captures keep the proofs that hold
+        // at the build.
+        let outer_facts = self.enter_lambda_facts();
         let tp = self.parse_lambda_body(code);
-        self.restore_facts(outer_facts);
+        self.leave_lambda_facts(outer_facts);
         self.in_bind_rhs = outer_bind_rhs;
         self.assign_target = outer_assign_target;
         self.assign_replaces = outer_assign_replaces;
@@ -2233,6 +2239,7 @@ or build a local and use that."
         // takes the lambda's capture list instead.
         if !self.captured_names.is_empty() {
             collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
+            self.note_relayed_capture_writes(outer_context, d_nr);
             // Plan-22 phase 02d-i (2026-05-12): accumulate scalar
             // mutated-captures onto the parent function's
             // `scalars_to_box` field.  Phase 02d-iii will use this
@@ -2416,10 +2423,11 @@ or build a local and use that."
         let outer_assign_replaces = std::mem::replace(&mut self.assign_replaces, false);
         let outer_append_dest = std::mem::replace(&mut self.append_dest, u16::MAX);
         // `@FR-N-Guard` — a lambda is a function of its own: no proof of the enclosing one
-        // reaches its names, which are numbered apart.
-        let outer_facts = self.take_facts();
+        // reaches its names, which are numbered apart; its captures keep the proofs that hold
+        // at the build.
+        let outer_facts = self.enter_lambda_facts();
         let tp = self.parse_lambda_short_body(code, expect_close);
-        self.restore_facts(outer_facts);
+        self.leave_lambda_facts(outer_facts);
         self.in_bind_rhs = outer_bind_rhs;
         self.assign_target = outer_assign_target;
         self.assign_replaces = outer_assign_replaces;
@@ -2732,6 +2740,7 @@ or build a local and use that."
         // takes the lambda's capture list instead.
         if !self.captured_names.is_empty() {
             collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
+            self.note_relayed_capture_writes(outer_context, d_nr);
             // Plan-22 phase 02d-i (2026-05-12): accumulate scalar
             // mutated-captures onto the parent function's
             // `scalars_to_box` field.  Phase 02d-iii will use this
