@@ -2627,6 +2627,50 @@ fn a_functions_helpers_stay_linked_when_another_file_is_edited() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// A placed file's unit that releases a function value's closure record calls
+/// `loft_drop_closure`, which the link unit defines: the seed names it, and the link program
+/// keeps it with external linkage though nothing it writes calls it.  The release is written
+/// where the program has a closure record with a cascade (a captured value with a drop hook).
+/// After an edit of `b`, `a` is placed and the link failed on an undefined symbol.  Answers by
+/// hand: `f` keeps 4, 7 and 5 (16), `plain` the odd 1, 7 and 5 (13): 29, with `Res` dropped
+/// once; `twice(4)` is 8, then 12.
+#[test]
+fn a_placed_files_closure_release_stays_linked_when_another_file_is_edited() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("closure_release");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "pub struct Res { pub n: integer }\n\
+             pub operator drop(self: Res) { println(\"drop {self.n}\"); }\n\
+             fn count(f: fn(integer) -> boolean, xs: vector<integer>) -> integer {\n  \
+             c = 0;\n  for x in xs { if f(x) { c += x; } }\n  c\n}\n\
+             pub fn run(n: integer) -> integer? {\n  base = Res { n: 3 };\n  \
+             f = fn(i: integer) -> boolean { i > base.n };\n  \
+             plain = fn(i: integer) -> boolean { i % 2 == 1 };\n  xs = [1, 4, 7, n];\n  \
+             if count(plain, xs) == 0 {\n    return null;\n  }\n  \
+             count(f, xs) + count(plain, xs)\n}\n",
+        ),
+        ("lib/b.loft", "pub fn twice(n: integer) -> integer { n * 2 }\n"),
+        (
+            "main.loft",
+            "use a;\nuse b;\nfn main() {\n  r = a::run(5);\n  println(\"{r} {b::twice(4)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "drop 3\n29 8");
+    edit(&dir, "lib/b.loft", "n * 2", "n * 3");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "drop 3\n29 12");
+    assert!(step.parsed.is_empty(), "files parsed, not placed: {:?}", step.parsed);
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// A vector a body holds may be of a type the header itself makes, here `Shape?`
 /// (`__nullable<Shape>`): its `@vector` line names that type by a mark, and the placing
 /// program patches it to the made type before it makes the vector's wrapper.  An unpatched

@@ -4126,7 +4126,7 @@ fn emit_program_counted(
         // @PLN249 B9 — the function values the other units of the link name, and the
         // sidecars: nothing this build writes names one a placed file's load reads.
         roots.extend(link::seeded_functions(data));
-        keep.extend(link::seeded_sidecars());
+        keep.extend(link::seeded_kept());
     }
     let mut out = emit_unit_shaped(data, stores, &roots, shape)?;
     let ledger = ledger_table(data, &mut out);
@@ -6804,7 +6804,7 @@ fn emit_tests_shaped(
                 .into_iter()
                 .filter(|d| !tests.contains(d)),
         );
-        keep.extend(link::seeded_sidecars());
+        keep.extend(link::seeded_kept());
     }
     let mut out = format!(
         "#define LOFT_HALT_RELEASE 1\n{}",
