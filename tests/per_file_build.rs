@@ -1848,8 +1848,8 @@ fn a_refused_per_file_build_runs_interpreted_with_its_libraries_whole() {
 /// whole build answers; with `--native` it runs the program natively.  The first build stores
 /// the state, so the second runs the library's own build.
 /// Answers by hand: `lb::twice(21)` is 42.
-/// @falsified-at 722c638962: exit 1, the library job's refusal printed as a failure, nothing
-/// run.
+/// @falsified-at de6c01281b with the driver's arm for a refused library job exiting 1: exit 1,
+/// nothing run.
 #[test]
 fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
     let loft = env!("CARGO_BIN_EXE_loft");
