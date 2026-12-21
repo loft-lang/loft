@@ -1041,6 +1041,21 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     a = attr_nr(el::def(e, rd), cslot);
     cv = el_vars::program_var(vars, c.name);
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
+    // `@FR-L-CapWrite` — a relayed cell held INLINE is this record's own copy of the value at
+    // the build (`box_nested_capture_attrs`), taken from the cell the enclosing record holds: a
+    // shared pointer there, or that record's own copy.  Asked before the plain inline capture,
+    // which reads the enclosing slot as the record itself.
+    cell_tp = if a >= 0 { el::def(e, rd).attributes[a]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+    own_cell = if !el_types::is_pointer(cell_tp) { el_cell::cell_of(e, cell_tp) } else { -1 };
+    oa = if relayed { attr_nr(el::def(e, e.closure_rec), oslot) } else { -1 };
+    if own_cell >= 0 && oa >= 0 {
+      ckt = ir::NdInt { n: el::def(e, own_cell).known_type };
+      opos = ir::NdInt { n: field_position(e, e.closure_rec, oslot) };
+      oct = el::def(e, e.closure_rec).attributes[oa]!.typedef[0] ?? ir::TyVoid;
+      from = if !el_types::is_pointer(oct) { el::cl(e, "OpGetField", [ir::NdVar { n: e.closure_var }, opos, ckt]) } else { el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, opos]) };
+      ops += [el::cl(e, "OpCopyRecord", [from, el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, ckt]), ckt])];
+      continue;
+    }
     // `@FR-L-CapScalar` — an inline capture is a copy the record owns, not a store it shares:
     // the variable stays its frame's own.
     if inline_capture(e, rd, cslot) && (cv >= 0 || relayed) {
@@ -1056,19 +1071,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
       vars.cap_of_v += [cv];
     }
     if relayed {
-      oa = attr_nr(el::def(e, e.closure_rec), oslot);
       opos = field_position(e, e.closure_rec, oslot);
-      // (`@FR-L-CapWrite`: a cell held INLINE is this record's own copy of the value at the
-      // build, `box_nested_capture_attrs` — copied from the cell the enclosing record holds.)
-      cell_tp = el::def(e, rd).attributes[a]!.typedef[0] ?? ir::TyVoid;
-      own_cell = if len(el_types::deps(cell_tp)) == 0 { el_cell::cell_of(e, cell_tp) } else { -1 };
-      if own_cell >= 0 && oa >= 0 {
-        ckt = ir::NdInt { n: el::def(e, own_cell).known_type };
-        oct = el::def(e, e.closure_rec).attributes[oa]!.typedef[0] ?? ir::TyVoid;
-        from = if len(el_types::deps(oct)) == 0 { el::cl(e, "OpGetField", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }, ckt]) } else { el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }]) };
-        ops += [el::cl(e, "OpCopyRecord", [from, el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, ckt]), ckt])];
-        continue;
-      }
       if el_types::base(c.tp) is TyFunction {
         ops += [el::cl(e, "OpSetInt4", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, el::cl(e, "OpGetInt4", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: opos }])])];
         ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, "{cslot}__clos") }, el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, "{oslot}__clos") }])])];
@@ -2569,9 +2572,10 @@ pub fn box_nested_capture_attrs(e: el::El, vars: el_vars::Vars, parent: integer)
         continue;
       }
       nt = el::def(e, nr).attributes[na]!.typedef[0] ?? ir::TyVoid;
+      // (One that writes the name, itself or through a lambda nested in it, shares the cell.)
       cd = if el_cell::cell_of(e, nt) >= 0 { -1 } else { el::made_nr(e, el_cell::cell_name(e, nt)) };
       if cd >= 0 {
-        e.b.data.definitions[nr].attributes[na].typedef = [ir::TyReference { n: cd, dep: [] }];
+        e.b.data.definitions[nr].attributes[na].typedef = [ir::TyReference { n: cd, dep: if el_ex_proof::writes_capture(e, nl, nm) { [el_types::MARKER] } else { [] } }];
       }
     }
   }

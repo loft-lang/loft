@@ -379,7 +379,8 @@ fn note_capture_write(e: el::El, d: integer, name: text) {
   }
 }
 
-fn writes_capture(e: el::El, d: integer, name: text) -> boolean {
+// Does lambda `d` write its capture `name`, itself or through a lambda nested in it?
+pub fn writes_capture(e: el::El, d: integer, name: text) -> boolean {
   for cw in e.capture_writes {
     if cw.d == d && cw.name == name {
       return true;
