@@ -101,6 +101,13 @@ impl<'a> TypeNames<'a> {
             .unwrap_or_else(|| self.data.source_label(source))
     }
 
+    /// Is type `tp` named by the definition that declares it (a struct, an enum, a variant),
+    /// rather than spelled from other types?
+    #[must_use]
+    pub fn is_declared(&self, tp: u16) -> bool {
+        self.declared.contains_key(&tp)
+    }
+
     /// The key of type `tp`.
     #[must_use]
     pub fn key(&self, tp: u16) -> String {

@@ -158,12 +158,13 @@ struct loft_cx {
     LOFT_JMP_BUF test_jmp;
     int in_test;
     loft_text fail_msg;
-#if defined(LOFT_HALT_RELEASE)
+    /* `LOFT_HALT_RELEASE`'s held frames.  Present whether or not a unit defines it: a unit's
+     * text defines it (a test program, a lazy driver), and the units of one link, built apart
+     * (@PLN249), must agree on every offset of this struct. */
     struct loft_held_frame *held;
     size_t nheld;
     size_t capheld;
     size_t lazy_held_floor;
-#endif
     LOFT_JMP_BUF *lazy_jmp;
     loft_text lazy_fault;
 #if defined(LOFT_CALL_CHAIN)

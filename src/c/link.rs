@@ -12,8 +12,9 @@
 //! type table, each function value's number and dispatcher arm, each dispatcher.  A name no unit
 //! of the link defines fails the link, loudly, never as a wrong number.
 
-use super::{Cx, c_name};
+use super::{Cx, c_ident, c_name};
 use crate::data::{Data, DefType};
+use crate::database::{BASE_TYPES, Parts, Stores};
 use std::collections::HashMap;
 
 /// What the other units of the link name: the idents of the types and the C names of the
@@ -27,6 +28,9 @@ pub(crate) struct Seed {
     pub(crate) calls: Vec<String>,
     /// The suffixes of the sidecars the units' loads and persists name (`loft_sidecar<suffix>`).
     pub(crate) sidecars: Vec<String>,
+    /// How to make each type a unit names that no declaration makes, by its ident
+    /// ([`recipe_comment`]): what [`adopt_seed_types`] reads.
+    pub(crate) recipes: HashMap<String, String>,
 }
 
 /// The `extern const` lines of `text`, sorted into the types and the function values they name.
@@ -36,6 +40,17 @@ pub(crate) fn seed_of(text: &str) -> Seed {
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("extern const uint32_t loft_tp_") {
             seed.types.push(rest.trim_end_matches(';').to_string());
+        } else if let Some(list) = line
+            .strip_prefix(RECIPE_OPEN)
+            .and_then(|r| r.trim_end().strip_suffix("*/"))
+        {
+            for r in list.split('|') {
+                if let Some((id, how)) = r.trim().split_once(' ') {
+                    seed.recipes
+                        .entry(id.to_string())
+                        .or_insert_with(|| how.to_string());
+                }
+            }
         } else if let Some(rest) = line.strip_prefix("extern const int64_t loft_fnid_") {
             seed.fns.push(rest.trim_end_matches(';').to_string());
         } else if let Some(rest) = line.strip_prefix("extern const loft_sidecar loft_sidecar") {
@@ -179,6 +194,258 @@ pub(crate) fn seed_link(cx: &Cx) {
             }
         }
     }
+}
+
+/// Opens the line of recipes before an extern line of a type ([`recipe_comment`]).
+pub const RECIPE_OPEN: &str = "/* @type ";
+
+/// @PLN249 — how to make type `tp` and each type it is made of, for a program that builds the
+/// file apart: a type only a file's bodies use is made by no declaration the program places
+/// (a `hash<S[k]>` local, a vector a body returns), yet its unit names it and the link unit
+/// must define its number and its row.  A comment line before the type's extern line, which a
+/// unit takes with the line (`units::head_items`), so each unit that names the type carries
+/// it; `ident kind args…`, `|` between types.  A declared or base
+/// type needs none: the program makes it.  Empty where a part has no recipe: the link then
+/// names the type, as it did before.
+pub(crate) fn recipe_comment(cx: &Cx, names: &crate::lib_ids::TypeNames, tp: u16) -> String {
+    let mut out = Vec::new();
+    if recipe(cx, names, tp, &mut out, 0).is_none() || out.is_empty() {
+        return String::new();
+    }
+    format!("{RECIPE_OPEN}{} */\n", out.join(" | "))
+}
+
+/// Push the recipe of `tp` and of its parts onto `out`, parts first; `None` where one has none.
+fn recipe(
+    cx: &Cx,
+    names: &crate::lib_ids::TypeNames,
+    tp: u16,
+    out: &mut Vec<String>,
+    depth: u8,
+) -> Option<()> {
+    if tp < BASE_TYPES || names.is_declared(tp) {
+        return Some(());
+    }
+    let id = cx.type_ident(tp);
+    if out.iter().any(|r| r.split(' ').next() == Some(id.as_str())) {
+        return Some(());
+    }
+    if depth > 16 {
+        return None;
+    }
+    let stores = cx.stores;
+    let row = stores.types.get(usize::from(tp))?;
+    let part = |c: u16, out: &mut Vec<String>| {
+        recipe(cx, names, c, out, depth + 1).map(|()| cx.type_ident(c))
+    };
+    let key_name = |c: u16, f: u16| -> Option<String> {
+        match &stores.types.get(usize::from(stores.key_owner(c)))?.parts {
+            Parts::Struct(fs) | Parts::EnumValue(_, fs) => {
+                Some(c_ident(&fs.get(usize::from(f))?.name))
+            }
+            _ => None,
+        }
+    };
+    let how = match &row.parts {
+        Parts::Vector(c) => format!("vector {}", part(*c, out)?),
+        Parts::Hash(c, k) | Parts::Radix(c, k) => {
+            let kind = if matches!(row.parts, Parts::Hash(..)) {
+                "hash"
+            } else {
+                "spatial"
+            };
+            let mut s = format!("{kind} {}", part(*c, out)?);
+            for &f in k {
+                s.push(' ');
+                s.push_str(&key_name(*c, f)?);
+            }
+            s
+        }
+        Parts::Sorted(c, k) | Parts::Index(c, k) => {
+            let kind = if matches!(row.parts, Parts::Sorted(..)) {
+                "sorted"
+            } else {
+                "index"
+            };
+            let mut s = format!("{kind} {}", part(*c, out)?);
+            for &(f, asc) in k {
+                s.push_str(&format!(" {}:{}", key_name(*c, f)?, u8::from(asc)));
+            }
+            s
+        }
+        Parts::Trie(c, f) => format!("trie {} {}", part(*c, out)?, key_name(*c, *f)?),
+        Parts::Byte(m, n) => format!("byte {m} {}", u8::from(*n)),
+        Parts::Short(m, n) => format!("short {m} {}", u8::from(*n)),
+        Parts::Int(m, n) => format!("int {m} {}", u8::from(*n)),
+        Parts::Struct(fields) if row.field_groups.is_empty() => {
+            let mut s = format!("struct {}", c_ident(&row.name));
+            for f in fields {
+                if f.default.is_some() || f.target != u16::MAX {
+                    return None;
+                }
+                let c = part(f.content, out)?;
+                s.push_str(&format!(
+                    " {}:{c}:{}",
+                    c_ident(&f.name),
+                    u8::from(f.nullable)
+                ));
+            }
+            s
+        }
+        _ => return None,
+    };
+    out.push(format!("{id} {how}"));
+    Some(())
+}
+
+/// [`c_ident`] read back.
+fn from_c_ident(s: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut it = s.chars();
+    while let Some(ch) = it.next() {
+        if ch != '_' {
+            out.push(ch);
+            continue;
+        }
+        match it.next()? {
+            '_' => out.push('_'),
+            'u' => {
+                let hex: String = it.by_ref().take(6).collect();
+                out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+            }
+            h => {
+                let hex: String = std::iter::once(h).chain(it.next()).collect();
+                out.push(char::from(u8::from_str_radix(&hex, 16).ok()?));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// @PLN249 — make in the program's `stores` every type the link's units name that the
+/// program's own parse did not make, by the recipes the units carry ([`recipe_comment`]), so
+/// the link unit defines its number and row.  Run before the link unit is written.
+pub fn adopt_seed_types(data: &Data, stores: &mut Stores) {
+    let s = seed();
+    if s.recipes.is_empty() {
+        return;
+    }
+    let mut have: HashMap<String, u16> = {
+        let names = crate::headers::type_names(data, stores);
+        (0..u16::try_from(stores.types.len()).unwrap_or(u16::MAX))
+            .map(|tp| (c_ident(&names.ident(tp)), tp))
+            .collect()
+    };
+    let mut made = false;
+    let trace = std::env::var_os("LOFT_TRACE_PER_FILE").is_some();
+    for ident in &s.types {
+        if !have.contains_key(ident) {
+            let tp = make_type(ident, &s.recipes, stores, &mut have, 0);
+            if trace {
+                match tp {
+                    Some(tp) => eprintln!("per-file: type {ident} made as {tp}"),
+                    None => eprintln!(
+                        "per-file: type {ident} not made ({})",
+                        s.recipes.get(ident).map_or("no recipe", String::as_str)
+                    ),
+                }
+            }
+            made |= tp.is_some();
+        }
+    }
+    if made {
+        stores.finish();
+    }
+}
+
+/// The program's type of `ident`: its own, else made by its recipe.
+fn make_type(
+    ident: &str,
+    recipes: &HashMap<String, String>,
+    stores: &mut Stores,
+    have: &mut HashMap<String, u16>,
+    depth: u8,
+) -> Option<u16> {
+    if let Some(&tp) = have.get(ident) {
+        return Some(tp);
+    }
+    if depth > 16 {
+        return None;
+    }
+    let mut words = recipes.get(ident)?.split(' ');
+    let kind = words.next()?;
+    let mut part =
+        |w: Option<&str>, stores: &mut Stores| make_type(w?, recipes, stores, have, depth + 1);
+    let narrow = |w: &mut std::str::Split<'_, char>| -> Option<(i32, bool)> {
+        Some((w.next()?.parse().ok()?, w.next()? == "1"))
+    };
+    let tp = match kind {
+        "vector" => {
+            let c = part(words.next(), stores)?;
+            stores.vector(c)
+        }
+        "hash" | "spatial" | "trie" => {
+            let c = part(words.next(), stores)?;
+            let key: Vec<String> = words.map(from_c_ident).collect::<Option<_>>()?;
+            match kind {
+                "hash" => stores.hash(c, &key),
+                "spatial" => stores.spatial(c, &key),
+                _ => stores.trie(c, key.first()?),
+            }
+        }
+        "sorted" | "index" => {
+            let c = part(words.next(), stores)?;
+            let key: Vec<(String, bool)> = words
+                .map(|w| {
+                    let (f, asc) = w.split_once(':')?;
+                    Some((from_c_ident(f)?, asc == "1"))
+                })
+                .collect::<Option<_>>()?;
+            if kind == "sorted" {
+                stores.sorted(c, &key)
+            } else {
+                stores.index(c, &key)
+            }
+        }
+        "byte" => {
+            let (m, n) = narrow(&mut words)?;
+            stores.byte(m, n)
+        }
+        "short" => {
+            let (m, n) = narrow(&mut words)?;
+            stores.short(m, n)
+        }
+        "int" => {
+            let (m, n) = narrow(&mut words)?;
+            stores.int(m, n)
+        }
+        "struct" => {
+            let name = from_c_ident(words.next()?)?;
+            let mut fields = Vec::new();
+            for w in words {
+                let mut f = w.split(':');
+                let fname = from_c_ident(f.next()?)?;
+                let c = part(f.next(), stores)?;
+                fields.push((fname, c, f.next()? == "1"));
+            }
+            // A row of this name the program has is another type: two can share a name only
+            // under different keys, and this one is not the program's to rename.
+            if stores.has_type(&name) {
+                return None;
+            }
+            let s = stores.structure(&name, 0);
+            for (fname, c, nullable) in &fields {
+                stores.field(s, fname, *c);
+                if *nullable {
+                    stores.set_field_nullable(s, fname, true);
+                }
+            }
+            s
+        }
+        _ => return None,
+    };
+    have.insert(ident.to_string(), tp);
+    Some(tp)
 }
 
 /// Reads a dispatcher's code back into its shapes ([`Cx::sig_code`]): each parameter's passing

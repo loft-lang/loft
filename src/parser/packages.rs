@@ -217,8 +217,11 @@ impl Parser {
     }
 
     pub(super) fn lib_path(&mut self, id: &str) -> String {
-        // @PLN249 B10d — a per-file build's library process names its one file directly.
+        // @PLN249 B10d — a per-file build's library process names its one file directly; its
+        // package's manifest is read as any lookup of the file reads it, so the file's `#c`
+        // bindings take the package's libraries (an optional one is resolved when first called).
         if let Some(f) = crate::per_file::unit_use(id) {
+            self.register_manifest_in_ancestors(&f);
             return f;
         }
         // Under the `wasm` feature, VIRT_FS wins over filesystem lookups.

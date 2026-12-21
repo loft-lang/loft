@@ -11797,6 +11797,11 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         } else {
             c_driver::Tier::Check
         };
+        // A per-file build's link unit defines every type the other units name, the ones only
+        // their files' bodies made among them.
+        if per_file.is_some() {
+            loft::c::adopt_seed_types(&p.data, &mut state.database);
+        }
         let ann =
             test_runner::parse_annotations(&fa::read_to_string(&abs_file).unwrap_or_default());
         let expected = |name: &str| ann.expected_failure(name);
