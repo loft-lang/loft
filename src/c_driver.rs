@@ -1155,6 +1155,27 @@ fn record_unit_times(
     crate::unit_times::record(&dir, &rows);
 }
 
+/// After a split build compiled its units: each fresh object into the cache `dir`, and the
+/// objects this build used marked as used (in the shared cache) or the rest swept (in a private one).
+fn publish_units(
+    dir: &std::path::Path,
+    jobs: &[SplitJob],
+    used: &std::collections::HashSet<std::path::PathBuf>,
+) {
+    for job in jobs {
+        if let Some(cached) = &job.cached {
+            publish_object(&job.o, cached, dir);
+        }
+    }
+    if let Some(shared) = shared_cache() {
+        for u in used {
+            note_used(&shared, u);
+        }
+    } else {
+        sweep_unit_objects(dir, used, UNIT_CACHE_KEEP);
+    }
+}
+
 /// A split build (`LOFT_C_UNITS=1`): each unit of `text` (`loft::c::SPLIT_UNIT`
 /// lines) compiled to an object on its own — the shared one owning the runtime's state
 /// (`LOFT_SPLIT_OWN`), every other using it (`LOFT_SPLIT_USE`) — then the objects linked into
@@ -1267,18 +1288,7 @@ fn split_build(
         return Ok(failed);
     }
     if let Some(dir) = cache {
-        for job in &jobs {
-            if let Some(cached) = &job.cached {
-                publish_object(&job.o, cached, dir);
-            }
-        }
-        if let Some(shared) = shared_cache() {
-            for u in &used {
-                note_used(&shared, u);
-            }
-        } else {
-            sweep_unit_objects(dir, &used, UNIT_CACHE_KEEP);
-        }
+        publish_units(dir, &jobs, &used);
     }
     let mut cmd = cc_spawn(cc);
     cmd.push_args(&flags);
