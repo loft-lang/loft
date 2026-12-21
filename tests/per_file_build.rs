@@ -2281,7 +2281,7 @@ fn a_plain_check_prepares_no_per_file_build() {
         let err = String::from_utf8_lossy(&run.stderr).to_string();
         assert!(run.status.success(), "the check failed: {err}");
         assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "ok");
-        dir.join(".loft/per-file").exists()
+        fa::exists(dir.join(".loft/per-file"))
     };
     assert!(!check(false), "a plain --check wrote per-file state");
     assert!(
