@@ -40,6 +40,7 @@ use el_ex_copy;
 use el_head_cells;
 use el_diag;
 use el_ex_deliver;
+use post_scope_lints;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_into;
@@ -4516,7 +4517,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   x.tp = el_ex_bind::record_copy_type(e, vars, v, rhs!, x.tp);
   x.code = el_ex_bind::discharge_copy_typed(e, rhs!, x);
   if v >= 0 && !el_ex_bind::is_link(e, rhs!) {
-    x = el_ex_bind::materialize_capture_bind(e, vars, x);
+    x = el_ex_bind::materialize_capture_bind(e, vars, x, post_scope_lints::syn_node_at(e.p, rhs!));
   }
   // (`parse_assign_op_inner`'s `@FR-B-Copy` mark for a text, which a declared bind reaches as an
   // inferred one does: a text read out of a place is a COPY of it.)

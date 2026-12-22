@@ -2273,7 +2273,10 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           if ab.tp is TyNull {
             has_null_arm = true;
           }
-          if arm_settles(result, ab.tp) {
+          aslot_join = if e.first_pass || unsettled(result) { null } else { slot_beside_record(e, result, ab) };
+          if aslot_join != null {
+            result = aslot_join!;
+          } else if arm_settles(result, ab.tp) {
             result = ab.tp;
           }
           avjt = el_vars::variant_join(e, result, ab.tp);
@@ -2295,6 +2298,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               acode = el_ir::v_block(al.binds + [ab.code], ab.tp, "slice_binding");
             }
             out += [SMArm { guard: acond, code: acode }];
+            slot_arms += [if el_ex_base::is_nullable_wrapper(e, ab.tp) { ab.tp } else { ir::TyVoid }];
             null_arm += [ab.tp is TyNull && acode is NdNull];
           }
           if el_types::base(result) is TyText && len(alts) > 0 && answers_binding(ab.code, alts[0]!.binds) {

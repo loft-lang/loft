@@ -576,7 +576,11 @@ impl<'a> Frame<'a> {
 
     fn member_owner(&self, root: u16) -> Refusal {
         let holder = self.member_container(root).unwrap_or(root);
-        if self.caller_holds(holder) {
+        // The closure record is an argument too, but what it holds is a capture, not something
+        // the caller passed.
+        if self.func.label(holder) == "__closure" {
+            Refusal::Captured(holder)
+        } else if self.caller_holds(holder) {
             Refusal::Caller(holder)
         } else {
             Refusal::Container(root)

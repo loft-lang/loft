@@ -41,6 +41,7 @@ use el_ex_name;
 use el_ex_into;
 use el_ex_iter_attr;
 use el_ex_link;
+use post_scope_lints;
 
 // `collection_bind_source`'s copy verdicts for a vector source: a bare variable, or a one-level
 // field read off a record local that owns its store.
@@ -97,7 +98,7 @@ pub fn discharge_copy_typed(e: el::El, rhs: integer, x: Ex) -> ir::Node {
 // hands over whole — the capture itself, or a branch, a `match` or a `??` with an arm that is.  The
 // copy is a work-ref's, which the frame frees; one serves every arm, since one arm runs.  Any
 // other arm keeps what it has.  `LOFT_NO_CAPTURE_ARM_COPY=1` copies the bare capture alone.
-pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex, at: integer) -> Ex {
   if e.first_pass || e.closure_var < 0 {
     return x;
   }
@@ -118,6 +119,9 @@ pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   };
   bare = reads_a_capture_whole(e, x.code);
   if !bare && (!hands_over_a_capture(e, vars, x.code) || env_variable("LOFT_NO_CAPTURE_ARM_COPY") != null) {
+    return x;
+  }
+  if post_scope_lints::refuse_captured_copy(e, at, shaped) {
     return x;
   }
   w = if bare { el_vars::work_ref(vars, shaped) } else { el_vars::work_ref_p2(vars, shaped) };
