@@ -174,6 +174,19 @@ pub(super) fn reassigned_ref_params(data: &Data, d_nr: u32) -> HashSet<u16> {
     out
 }
 
+/// [`ViewWalk::reassigned`]: each callee's answer, kept for one walk.
+type Reassigned = std::cell::RefCell<HashMap<u32, HashSet<u16>>>;
+
+/// [`reassigned_ref_params`] of `d` through the walk's memo.
+fn reassigned_of(data: &Data, memo: &Reassigned, d: u32) -> HashSet<u16> {
+    if let Some(got) = memo.borrow().get(&d) {
+        return got.clone();
+    }
+    let got = reassigned_ref_params(data, d);
+    memo.borrow_mut().insert(d, got.clone());
+    got
+}
+
 /// @PLN130 F9 — every container variable `stmt` reshapes THROUGH A CALL: passed as a `&`
 /// argument to a callee that removes from that parameter.
 ///
@@ -553,6 +566,9 @@ pub(super) struct ViewWalk<'a> {
     /// The member puts that only fill an absent member ([`absent_member_fills`]), found once
     /// over the whole body: the walk hands an `if`'s arm over without its guard.
     absent_fills: HashSet<*const Value>,
+    /// Each callee's [`reassigned_ref_params`], asked once per walk: the walk meets one
+    /// callee at many calls, and no body changes while it runs.
+    reassigned: Reassigned,
     /// One frame per open block: the views the block OWNS, and the container each one views.
     /// A view dies when the block that owns its VARIABLE closes — which is where the variable
     /// was first bound, not necessarily where this binding was written (see `bound_at`).
@@ -889,6 +905,7 @@ impl ViewWalk<'_> {
             function,
             data,
             absent_fills: absent_member_fills(code, data),
+            reassigned: Reassigned::default(),
             open: vec![seeds.to_vec()],
             bound_at: seeds.iter().map(|(v, _, _)| (*v, 0)).collect(),
             view_keys: HashMap::default(),
@@ -1724,6 +1741,7 @@ impl ViewWalk<'_> {
             self.data,
             Establish::Inline,
             &self.absent_fills,
+            &self.reassigned,
         );
         if let Some(t) = self.null_released(stmt) {
             established.insert(t);
@@ -1923,6 +1941,7 @@ impl ViewWalk<'_> {
             self.data,
             Establish::Callees,
             &self.absent_fills,
+            &self.reassigned,
         );
         self.shake(&established, ViewCause::Reassigned, None);
     }
@@ -2605,7 +2624,7 @@ impl ViewWalk<'_> {
         self.disturbed.is_some_and(|m| m.contains_key(&d))
             || self.cross_frame.is_some_and(|m| m.contains_key(&d))
             || (self.data.def(d).is_loft_defined()
-                && reassigned_ref_params(self.data, d).iter().any(|i| {
+                && reassigned_of(self.data, &self.reassigned, d).iter().any(|i| {
                     args.get(usize::from(*i))
                         .is_some_and(|a| matches!(peel_stack_ref(a, self.data), Value::Var(_)))
                 }))
@@ -3985,6 +4004,7 @@ fn established_stores(
     data: &Data,
     which: Establish,
     absent_fills: &HashSet<*const Value>,
+    reassigned: &Reassigned,
 ) -> HashSet<u16> {
     let mut out: HashSet<u16> = HashSet::default();
     // @FR-L-Null — `.base()` at each of the three record tests below: a `?` is a compile-time
@@ -4019,7 +4039,7 @@ fn established_stores(
     stmt.walk(&mut |v| match v {
         // A call that reassigns one of its `&` parameters displaces the caller's store.
         Value::Call(d, args) if data.def(*d).is_loft_defined() && !inline => {
-            let reassigned = reassigned_ref_params(data, *d);
+            let reassigned = reassigned_of(data, reassigned, *d);
             for (i, arg) in args.iter().enumerate() {
                 if !u16::try_from(i).is_ok_and(|i| reassigned.contains(&i)) {
                     continue;
