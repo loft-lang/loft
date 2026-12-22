@@ -3922,10 +3922,10 @@ use a separate collection or add after the loop"
     /// in after the call ([`Self::place_answer_copy`]).  A store the callee minted is never
     /// such an answer: it would be the caller's to free, and placed it would be nobody's.
     /// `@FR-F-Order` — a body this walk has not finished holds the last pass's reading, so
-    /// it is asked nothing: the callee declines (`Parser::body_final`).
+    /// it is asked nothing: the callee declines (`Parser::row_of`).
     pub(super) fn callee_buffer_exits(&self, d_nr: u32, active: &mut Vec<u32>) -> Option<bool> {
         buffer_exits(&self.data, &self.database, d_nr, active, &|d| {
-            self.body_final(d)
+            self.row_of(d) == crate::rows::Row::Final
         })
     }
 

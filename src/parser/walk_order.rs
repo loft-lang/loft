@@ -197,17 +197,9 @@ impl Parser {
         self.sweeping_bodies() && self.read_later(e)
     }
 
-    /// `@FR-F-Order` — has this pass's walk finished body `e` before the one being read: is
-    /// its row final ([`crate::rows::Row::Final`]), and, placed from a header, one the whole
-    /// program's walk would have read by now?  A body that is not holds the last pass's
-    /// reading, or in a lone job the whole program's final one where the whole program holds
-    /// the last pass's: a question of its code waits for it.
-    pub(super) fn body_final(&self, e: u32) -> bool {
-        self.row_of(e) == crate::rows::Row::Final && !self.read_later(e)
-    }
-
     /// [`Self::walks_later`] on either walk of the bodies: the body sweep or a final walk.
-    fn read_later(&self, e: u32) -> bool {
+    /// Such a function's row is late (`Parser::row_of`), as the whole program's is.
+    pub(super) fn read_later(&self, e: u32) -> bool {
         let d = self.context;
         (self.sweeping_bodies() || (!self.first_pass && Self::walks_final_in_mention_order()))
             && self.walk.placed.contains(&e)
