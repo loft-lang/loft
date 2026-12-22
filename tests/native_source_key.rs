@@ -721,7 +721,7 @@ fn an_edited_library_is_never_served_from_the_source_key() {
 /// parsed one is: once the program's own file is edited, the next build places the library
 /// instead of parsing it, and the binary that build makes must still miss when the library
 /// changes.  Answers by hand: `dep_value()` is 28 until it is edited to 777.
-/// @falsified-at: HEADSHA with a placed file left out of the sources — the run after the
+/// @falsified-at: 1e9b1d864b with a placed file left out of the sources — the run after the
 ///   library's edit was served `d=28 b` from the key.
 // approved exemption: the source-keyed fast path is off on Windows by design (main.rs: DLL staging reads the parse); Windows substitute: `the_fast_path_declines_on_windows`
 #[cfg(not(windows))]
