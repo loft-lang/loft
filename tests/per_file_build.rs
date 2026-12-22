@@ -24,6 +24,8 @@ struct Step {
     alone: Vec<String>,
     compiled: Vec<String>,
     parsed: Vec<String>,
+    /// What the library jobs parsed besides their members (`job: [headers] <id> parsed:`).
+    job_parsed: Vec<String>,
 }
 
 fn build(loft: &str, dir: &Path) -> Step {
@@ -82,6 +84,12 @@ fn build_with(loft: &str, dir: &Path, lib: &str, env: &[(&str, &str)]) -> Step {
         parsed: err
             .lines()
             .filter_map(|l| l.strip_prefix("[headers] "))
+            .filter(|l| l.contains(" parsed: ") && !l.starts_with("per_file_unit_"))
+            .map(|l| l.replace('\\', "/").replace(&base, ""))
+            .collect(),
+        job_parsed: err
+            .lines()
+            .filter_map(|l| l.strip_prefix("job: [headers] "))
             .filter(|l| l.contains(" parsed: ") && !l.starts_with("per_file_unit_"))
             .map(|l| l.replace('\\', "/").replace(&base, ""))
             .collect(),
@@ -4179,6 +4187,9 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
 /// - the partner's body travels (a written `&text` parameter) and calls the member: `tag(4,
 ///   "x")` writes "xt" and adds its length to 40 — 42, then 402;
 /// - the partner's signature names the member's type: `show(make(4))` is 40 + 1 — 41, then 401.
+/// @falsified-at 6650336cd0 two ways: `bind_late` binding nothing — the third shape's lone job
+/// failed and the group ran; the parsed-file rule kept for a lone job — the job parsed `a`
+/// ("uses d, which this program parses").
 #[test]
 fn a_member_and_its_partner_naming_each_other_are_built_alone() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -4220,6 +4231,12 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
             step.fronts,
             ["lib/d.loft"],
             "{name}: built alone, nothing after"
+        );
+        // The partner is placed, not parsed: the job read only its member.
+        assert!(
+            step.job_parsed.is_empty(),
+            "{name}: the job parsed {:?}",
+            step.job_parsed
         );
         let _ = fa::remove_dir_all(&dir);
     }
