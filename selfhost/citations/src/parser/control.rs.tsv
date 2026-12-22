@@ -64,6 +64,5 @@ registered	loft#989	the port owes it: a missing error recovery (a capture list t
 registered	loft#2850	the port answers as Rust on a `for` over a user `next` answering `boolean?` or `vector<integer>?` (measured); no single function carries the rule
 registered	loft#1888	the port owes it: the declared deps of a function whose mid-body `return` hands back one parameter beside a store it made (the buffer alone declared); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@FR-R-Switch	cited on a `LOFT_*` switch's function, which the port does not have: it reads the switch at its default, so it owes no citation for it
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
 registered	@C208	the port keeps exit's end of the program in its proof walk	selfhost/src/el_ex_proof.loft
 registered	@FR-F-Exit	the port keeps exit's end of the program in its proof walk	selfhost/src/el_ex_proof.loft

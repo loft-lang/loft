@@ -20,7 +20,6 @@ registered	@FR-F-Bound	the port reads, type-checks and builds the #bound check i
 registered	@C202	the port has no shipped tier, so a marker is always checked
 registered	@FR-E-Assert	the port fails a marker's check with the same `n_assert` call	selfhost/src/el_ex_assign.loft
 registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
-registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
 registered	loft#1040	A deferred `par` is kept and expanded in the port's par module (`expand_deferred_par`), which carries the issue.	selfhost/src/el_par.loft
 registered	@FR-B-Ref-AnnotationOnly	The port refuses a `&` outside a bind site in its syntax diagnostics walk, which carries the rule.	selfhost/src/el_diag.loft
 registered	@FR-B-Ref-StoredRef	The port admits a `&` as a struct-literal field's value on the field's type in its syntax diagnostics walk, which carries the rule.	selfhost/src/el_diag.loft

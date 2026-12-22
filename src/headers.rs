@@ -899,7 +899,7 @@ fn header_stub(data: &Data, keys: &Keys, d: u32) -> Definition {
             s.returned = Type::Reference(st, crate::data::Deps::none());
         }
     } else if let [field] = &def.attributes[..]
-        && let Type::Vector(elm, _) = &field.typedef
+        && let Type::Vector(elm, _) = field.typedef.base()
         && def.name == data.vector_wrapper_name(elm)
     {
         // A body that travels (`Data::body_travels`) names the wrapper of each vector it
