@@ -97,7 +97,13 @@ fn read_keys(path: &Path) -> Option<Keys> {
 
 /// A header's file in `hdr`, by its file key (`::` written `.`).
 fn header_file(hdr: &Path, label: &str) -> PathBuf {
-    hdr.join(format!("{}.hdr", label.replace("::", ".")))
+    hdr.join(format!("{}.hdr", header_stem(label)))
+}
+
+/// A label as its header's file name holds it: a key's `::` is no part of a file name on every
+/// system (`headers::check_all` writes `<stem>.hdr`).
+fn header_stem(label: &str) -> String {
+    label.replace("::", ".")
 }
 
 /// The stored unit of library file `path`.
@@ -554,12 +560,12 @@ fn run_job(
     }
     // Only a member's header is this job's to keep: a header is placed with its file's stored
     // unit, and a file this job only used has no unit stored here.
-    let labels: HashSet<&str> = members.iter().map(|m| m.label.as_str()).collect();
+    let stems: HashSet<String> = members.iter().map(|m| header_stem(&m.label)).collect();
     for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
         if let Some(name) = fa::file_name(&entry)
             && name
                 .split_once(".hdr")
-                .is_some_and(|(label, _)| labels.contains(label))
+                .is_some_and(|(stem, _)| stems.contains(stem))
         {
             let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
         }
