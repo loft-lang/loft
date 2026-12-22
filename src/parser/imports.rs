@@ -56,6 +56,16 @@ impl Parser {
         // A `pub` the use region consumed belongs to the file being left; that file is
         // re-parsed from its start when it resumes.
         self.pub_taken = false;
+        // One file, one name: a position names its file, and a test of two positions for one
+        // file compares names (a call of a function declared in another file waits for pass 2,
+        // `Parser::call`).  Read under a second spelling, a file's bodies stood in another file
+        // than its declarations.
+        let f = self
+            .file_names
+            .entry(crate::file_access::plain_canonical_str(f))
+            .or_insert_with(|| f.to_string())
+            .clone();
+        let f = f.as_str();
         if std::env::var("LOFT_LIB_ORDER").is_ok() {
             eprintln!(
                 "[liborder] switch {} -> {} (from {})",
