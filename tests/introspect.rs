@@ -278,6 +278,34 @@ fn show_ownership_is_deterministic() {
     assert_eq!(ownership(&[]), ownership(&[]));
 }
 
+/// One program's emission is the same in every run (REPRODUCIBLE_OUTPUT.md): five links kept past
+/// one removal add five locals, and their order decides their slots.  Answered in a map's order,
+/// four runs agreed by chance one time in 120 cubed.
+/// @falsified-at: 2cae5619bc — four runs, four different emissions (the keeps' null-inits in a
+/// map's order); main's slots did not depend on that order.
+#[test]
+fn link_keeps_emit_the_same_bytecode_every_run() {
+    let program = workspace_root().join("tests/data/link_keeps_order.loft");
+    let run = || {
+        let out = loft::platform::process::harness_command(loft_bin())
+            .arg("introspect")
+            .arg(&program)
+            .current_dir(workspace_root())
+            .output()
+            .expect("failed to invoke loft binary");
+        assert!(out.status.success(), "introspect failed");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let first = run();
+    assert!(
+        first.contains("__link_keep_"),
+        "the links are kept:\n{first}"
+    );
+    for _ in 0..3 {
+        assert_eq!(first, run(), "one program, two emissions");
+    }
+}
+
 /// `LOFT_STORES=timeline` distinguishes a large WORKING SET from a leak — the
 /// disambiguation `=warn` cannot make. A clean program: peak > 0, `NO leak`.
 #[test]
