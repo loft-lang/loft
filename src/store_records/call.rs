@@ -2952,36 +2952,38 @@ fn heap_view_param(data: &Data, d: u32, j: usize) -> bool {
             ))
 }
 
-/// Does `d` read its parameter `j` in a top-level statement after the first one that writes a
-/// whole value through its `&` parameter `i` (`p = v`, or the record copied into it in place,
-/// `OpCopyRecord(v, p, …)`)?  A read inside that same statement is not seen, which can only miss
+/// Does `callee` read its parameter `read` in a top-level statement after the first one that
+/// writes a whole value through its `&` parameter `written` (`p = v`, or the record copied into
+/// it in place, `OpCopyRecord(v, p, …)`)?  A read inside that same statement is not seen, which can only miss
 /// a finding.
-fn reads_param_after_write(data: &Data, d: u32, i: usize, j: usize) -> bool {
-    let (Ok(p), Ok(q)) = (u16::try_from(i), u16::try_from(j)) else {
+fn reads_param_after_write(data: &Data, callee: u32, written: usize, read: usize) -> bool {
+    let (Ok(written), Ok(read)) = (u16::try_from(written), u16::try_from(read)) else {
         return false;
     };
-    let Value::Block(b) = data.def(d).code.unspan() else {
+    let Value::Block(body) = data.def(callee).code.unspan() else {
         return false;
     };
-    let Some(at) = b.operators.iter().position(|op| {
-        op.any_node(&mut |n| match n {
-            Value::Set(v, rhs) => {
-                *v == p
-                    && !matches!(rhs.unspan(), Value::Call(c, _)
-                        if matches!(data.def(*c).name(), "OpCreateStack" | "OpVarRef"))
+    let names = |op: u32, name: &str| data.def(op).name() == name;
+    let Some(at) = body.operators.iter().position(|stmt| {
+        stmt.any_node(&mut |node| match node {
+            Value::Set(var, rhs) => {
+                *var == written
+                    && !matches!(rhs.unspan(), Value::Call(op, _)
+                        if names(*op, "OpCreateStack") || names(*op, "OpVarRef"))
             }
-            Value::Call(c, a) => {
-                data.def(*c).name() == "OpCopyRecord"
-                    && matches!(a.get(1).map(Value::unspan), Some(Value::Var(v)) if *v == p)
+            Value::Call(op, args) => {
+                names(*op, "OpCopyRecord")
+                    && matches!(args.get(1).map(Value::unspan),
+                        Some(Value::Var(var)) if *var == written)
             }
             _ => false,
         })
     }) else {
         return false;
     };
-    b.operators[at + 1..]
+    body.operators[at + 1..]
         .iter()
-        .any(|op| op.any_node(&mut |n| matches!(n, Value::Var(v) if *v == q)))
+        .any(|stmt| stmt.any_node(&mut |node| matches!(node, Value::Var(var) if *var == read)))
 }
 
 /// Is parameter `p` of `d` a `&` link to a store a whole write can replace?
