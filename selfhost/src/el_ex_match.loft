@@ -2465,7 +2465,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   // (A RECORD match BOUND to a local (`one = match v { [first, ..] => first, _ => P {…} }`)
   // answers its arms as they stand: the local views the element binding, typed by it
   // (`["first#1"]`), and each literal arm builds its own record.)
-  bound_record = bind && el_types::base(result) is TyReference && !(result is TyOptional);
+  // (…and so do arms joined to the pointer of a tagged slot, each read through its tag above.)
+  slot_joined = !el_ex_base::is_nullable_wrapper(e, result) && len([for st in slot_arms if el_ex_base::is_nullable_wrapper(e, st) { 1 }]) > 0;
+  bound_record = bind && el_types::base(result) is TyReference && (!(result is TyOptional) || slot_joined);
   if !sunk && !record_tail && !bound_record && !opt_vec_tail {
   if !e.first_pass && len(vars.cursor) == 0 && (el_types::base(result) is TyReference || el_types::base(result) is TyVector) {
     // (Delivered arm by arm into the buffer, as Rust's `Materialize` of a match tail is — the
