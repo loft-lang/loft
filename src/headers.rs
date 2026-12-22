@@ -1731,6 +1731,15 @@ type Marked = (
     Vec<Type>,
 );
 
+/// @PLN249 B18 — the key prefixes of the files a lone job builds, whose functions are
+/// declared later than a partner's header is read: a partner's key under one is a late mark.
+fn late_prefixes(data: &Data, keys: &Keys) -> Vec<String> {
+    data.lone_sources
+        .iter()
+        .map(|&s| format!("{}::", keys.files.of(data, s)))
+        .collect()
+}
+
 /// [`read_with`], and with `mark` a tuple stub left as `TUPLE_MARK | stub`, for [`place`]
 /// to make the tuple and patch the number.  `group` numbers the declarations of the other
 /// files placed with this one (`place_group`), by key: the program has none of them yet.
@@ -1739,6 +1748,11 @@ type Marked = (
 /// again — a made stub's key may be held by several definitions (a type variable's wrapper
 /// is keyed `main_vector{vector:vector<typevar>}` whichever generic's variable it holds).
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one closure maps every key of the header over the read's lookups (`by_key`, `group`, \
+              `shared`, the late prefixes); parted, each part takes them all"
+)]
 fn read_marked(
     header: &Header,
     data: &Data,
@@ -1752,12 +1766,7 @@ fn read_marked(
 ) -> Result<Marked, String> {
     let keys = Keys::new(data, stores);
     let (by_key, shared) = definitions_by_key(data, &keys);
-    // The key prefixes of the files a lone job builds, whose functions are declared later.
-    let late: Vec<String> = data
-        .lone_sources
-        .iter()
-        .map(|&s| format!("{}::", keys.files.of(data, s)))
-        .collect();
+    let late = late_prefixes(data, &keys);
     let rows = Rows::of(data, true);
     let mut types: HashMap<String, u16> = HashMap::new();
     for t in 0..u16::try_from(stores.types.len()).unwrap_or(u16::MAX) {
