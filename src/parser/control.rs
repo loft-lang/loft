@@ -3061,7 +3061,11 @@ impl Parser {
             // is the float (`numeric_join`).  The arm keeps its own type, and the site that owns
             // the join converts the narrower siblings to it — `parse_if` its then arm, a `match`
             // the arms it already assembled (`join_open_arm`).
-            let numeric_widen = arm_of_sibling && Self::numeric_join(result, t).is_some();
+            let numeric_widen = arm_of_sibling
+                && (Self::numeric_join(result, t).is_some()
+                    // `@FR-L-Null-Which` — a record beside a `match`'s slot arms keeps its type
+                    // the same way: the join moves to the pointer (`join_null_tuple_arm`).
+                    || self.slot_match_pointer(result, t).is_some());
             // @FR-F-Block — the arms of a construct in STATEMENT position yield nothing
             // anybody reads, so their types need not agree.  Only one ORDER used to compile:
             // a void THEN arm makes the expected type `void`, which accepts any else arm,
