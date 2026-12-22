@@ -160,9 +160,28 @@ spreadsheet model), and the first ordering test turns it into a definite yes.  A
 C keeps the meaning that was ruled and makes the site say it, the way a nullable stored into a
 non-null slot already warns (`(N-Store)`) and a nullable in a format hole does (ruling W in
 this plan).  It does not reach the overflow row: there the null sits in a non-null `integer`,
-and no type at the site shows it.  **Cost, not counted**: how many ordering sites have a `τ?`
-operand.  That is an assumption C rests on — that the count is small enough for a warning to
-be read — and it wants a census before C is built.
+and no type at the site shows it.
+
+**Cost, counted 2026-12-22** on tuxedo-loft2 @ a4820a70b1
+([`q30_census.patch`](probes/quiet-answers/q30_census.patch),
+[`q30_census_agg.py`](probes/quiet-answers/q30_census_agg.py)): 4,651 programs, each site
+counted once.  C warns at 192 of 26,914 ordering sites (0.7 %); 77 of them are in code that is
+not a test of null itself:
+
+| Corpus | Orderings | With a `τ?` operand |
+|---|---|---|
+| loft in loft (`selfhost/`, `lib/loft_*`) | 17,370 | 38 |
+| the published libraries | 4,650 | 18 |
+| moros | 132 | 10 |
+| tile-world-game | 1,392 | 4 |
+| the standard library (`default/`) | 71 | 4 |
+| the in-tree libraries | 111 | 1 |
+| the language suite and `tests/` | 2,905 | 115 |
+| installed registry releases the games use | 283 | 2 |
+
+The shapes: an element read (`v[i] < x`, which `(N-Index)` types `τ?`), a field declared
+`τ?`, and a call that answers `τ?` (`inner.find("://") >= 0`).  The standard library's four
+are its sort's `keys[j] < keys[i]`, where only the library can act on them.
 
 ## Checked, and one rule
 
@@ -179,7 +198,7 @@ eight positions with `k04` as their cell.
 
 ## Not looked at
 
-- An operand count for Q29 and a site count for Q30 (above).
+- An operand count for Q29 (above).
 - A struct-enum beside an integer, and an enum through a generic's `T`.
 - `init(…)` and `computed(…)` fields against Q28's order (`tests/scripts/49-init-fields.loft`
   has a `computed` field that an `init` reads).

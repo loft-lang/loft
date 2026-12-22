@@ -1,0 +1,26 @@
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index 30d7f01b0f..d5bd9fc70f 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -7260,6 +7260,21 @@ impl Parser {
+             }
+             self.eq_rhs_at = outer_rhs;
+             self.known_var_or_type(&second_code, &second_pos);
++            if !self.first_pass
++                && matches!(operator, "<" | "<=" | ">" | ">=")
++                && std::env::var_os("LOFT_Q30_CENSUS").is_some()
++            {
++                let lo = matches!(ctp, Type::Optional(_));
++                let ro = matches!(second_type, Type::Optional(_));
++                eprintln!(
++                    "Q30SITE {} {}:{} {operator} L={lo} R={ro} lt={:?} rt={:?}",
++                    if lo || ro { "OPT" } else { "plain" },
++                    second_pos.file,
++                    second_pos.line,
++                    ctp.base(),
++                    second_type.base()
++                );
++            }
+             let right_amp = self.amp_identity.take().and_then(|amp| {
+                 let end = self.lexer.peek_pos();
+                 if amp.start == (second_pos.line, second_pos.pos) && amp.end == (end.line, end.pos)
