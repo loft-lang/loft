@@ -833,10 +833,14 @@ units, after the edit, equal a fresh build's:
 1. **A function's calls in its header**: `@calls <i> <own key> <callee key>…`, operators left
    out.  A placed function's edges are read into the call graph (`Data::calls_elsewhere`,
    `work_buffer::static_calls`) — `a_header_names_what_its_functions_call`.
-2. **The partner placed when the member's first pass ends** (`LOFT_LONE_MEMBER=1`).  A
-   partner whose header uses the member is deferred at the member's `use` of it — every `use`
-   of it loads nothing on pass 1 — and placed by `Parser::place_deferred`, which opens
-   `between_passes`; there alone its use of the parsed member is allowed.
+2. **The partner placed at the member's `use`, its references into the member bound late**
+   (`LOFT_LONE_MEMBER=1`).  In a lone job (`Data::lone_sources`, the files `LOFT_UNIT_USE`
+   binds) a partner may use the parsed member; a key of the member's that no definition
+   answers yet is placed as a late mark (`headers::LATE_MARK`, the header's own number), and
+   `headers::bind_late` binds every mark when the member's header sweep ends
+   (`Parser::bind_late_places`).  The member's pass 1 sees the partner's types, and a key the
+   member no longer declares refuses the job —
+   `a_member_and_its_partner_naming_each_other_are_built_alone`.
 3. **The cross-file cycle test in the job**: `Parser::refuse_lone_cycles` closes each final
    pass (`reparse_main`) and refuses with `per_file::LONE_REFUSED` when a group of the call
    graph joins a member function to another file's.
@@ -856,7 +860,9 @@ opened.
 A function whose `&text` parameter is written carries its body in its header
 (`Data::body_travels`), so an edit to that body moves the file's `@api` and builds its group.
 
-`unit_alone.py` does not yet build a cycle member alone.
+`unit_alone.py --lone` builds each member of a use cycle by itself against the others' headers
+and holds its unit against the whole build's cut; a member the headers put in a cross-file
+call cycle is reported as built with its group.
 
 **Measured reach** (a call graph read from the sources of lil's 74-file cycle,
 2026-12-22): 3493 functions, 255 of them in cross-file call cycles — one of 251 functions
