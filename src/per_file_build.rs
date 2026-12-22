@@ -621,6 +621,11 @@ fn run_job(
             String::from_utf8_lossy(&ran.stderr).trim_end().to_string(),
         ));
     }
+    // A trace asked of the run is asked of its jobs: what a job's front end says reaches the
+    // terminal as the run's own front end would say it.
+    if trace() || std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+        eprint!("{}", String::from_utf8_lossy(&ran.stderr));
+    }
     // Only a member's header is this job's to keep: a header is placed with its file's stored
     // unit, and a file this job only used has no unit stored here.
     let labels: HashSet<&str> = members.iter().map(|m| m.label.as_str()).collect();
