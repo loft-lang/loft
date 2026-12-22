@@ -178,6 +178,13 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  and not only with its sibling: `if p { return |…| e.a; } return |…| e.a;`
                  builds one record inside the arm and one after it, never in opposite arms, and
                  the arm's return is what says the second cannot follow the first.
+                 A capture whose value a BRANCH chose (`a = if c { fwd } else { inner }`, or
+                 `if c { a = fwd }`) may hold any closure an arm names, so its record and one
+                 that captures `fwd` may adopt one store.  Of the records that may, each that is
+                 only called in the scope it was built in BORROWS, whichever arm ran; the one
+                 that leaves owns, and where none leaves the frame releases the closure.  One
+                 record that holds the closure both by its own name and through the branch owns
+                 it through the name.
   (L-CapTuple)   a tuple LITERAL with two or more closure members that capture one shared value
                  is REFUSED.  A tuple's members are released one by one, so (L-CapOne) has no
                  owner to pick: whichever member owned the value, a member released before the
@@ -187,7 +194,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  whether it is returned or kept in the frame.  A SCALAR capture is copied into
                  each record (L-CapScalar) and is not shared.  The cures the refusal names: one
                  closure that takes a selector argument, or a struct that holds the value with
-                 plain methods.
+                 plain methods.  A captured fn local that holds another local's closure, through
+                 an alias or a branch, shares THAT value: capturing `al` after `al = fwd` counts
+                 as capturing `fwd`, here and in (L-CapFields).
   (L-CapFields)  two closure FIELDS of one struct that capture one shared value are REFUSED,
                  for the reason (L-CapTuple) gives: the fields are released apart — an
                  overwrite of one field releases that field's record alone — so no one of them
@@ -349,7 +358,15 @@ with the closure's environment in scope.
 
 ## Deviations
 
-**OPEN: 0.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
+**OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
+
+- **D-clo-53** — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas that
+  may share a closure through a branch (`a = if c { fwd } else { inner }`, one lambda over `a`,
+  one over `fwd`, then `if d { g } else { g2 }`): which one leaves and what it holds are both
+  facts of the run.  Built before the branch, the closure is released twice, and the run stops
+  on it; built each in its own arm, one is leaked where `d` holds and `c` does not.  One lambda
+  that chooses inside (`fn(q) { if d { a(q) * 2 } else { fwd(q) * 3 } }`) has an owner and is
+  the workaround.  Closes with closures as values (@PLN239 P5).
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2
 > → 0 → 1, each step a probe pushed one axis off what the oracle below holds fixed, and each

@@ -2164,6 +2164,11 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   if v < 0 || scope_fn::is_argument(f, v) {
     return false;
   }
+  // loft#2929 — a closure a branch may have chosen for another record as well: this one never
+  // leaves, so the frame, or the one record that leaves, releases it.
+  if scope_fn::has(builds.branch_shared, record * 65536 + v) {
+    return false;
+  }
   // A self-reading comprehension / `map` / `filter` snapshots its destination into a block-scoped
   // `_build_src_N` and redirects `OpSetDbRef(___clos_N, _, v)` onto that snapshot (`@FR-I-Comp`,
   // `@FR-O-Detach`).  The comprehension block owns and frees `_build_src_N`'s store at block exit.

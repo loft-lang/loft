@@ -3924,6 +3924,15 @@ pub fn capture_root_group() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_ROOT_GROUP"))
 }
 
+/// `LOFT_NO_BRANCH_SHARED_BORROW=1` — a closure a branch chose is grouped by its own name, not by
+/// the closures its arms name (`borrow_branch_shared`, `@FR-L-CapOne`), so the record that
+/// captures it and one that captures an arm's closure directly both free that closure.
+#[must_use]
+pub fn branch_shared_borrow() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_BRANCH_SHARED_BORROW"))
+}
+
 /// `LOFT_NO_BACKED_CAPTURE_STAND_DOWN=1` — a captured local that only names its backings'
 /// stores keeps its own frame-end release beside theirs (`rebound_captures`): the last pass's
 /// store is then freed twice where the leaving record holds an earlier one.

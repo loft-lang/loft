@@ -8372,7 +8372,39 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
             }),
         }
-        out.retain(|v| self.is_shared_capture(*v));
+        self.shared_captures(&out)
+    }
+
+    /// `@FR-L-CapTuple`, `@FR-L-CapFields` — the values behind the captured locals `caps` that
+    /// another closure may share.  A fn local bound from another (`al = fwd`, `a = if c { fwd }
+    /// else { inner }`) holds that one's closure, so capturing it shares what it names too
+    /// (loft#2929).
+    fn shared_captures(&self, caps: &[u16]) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        let mut work: Vec<u16> = caps
+            .iter()
+            .rev()
+            .copied()
+            .filter(|v| self.is_shared_capture(*v))
+            .collect();
+        while let Some(v) = work.pop() {
+            if out.contains(&v) {
+                continue;
+            }
+            out.push(v);
+            if let Type::Function(_, _, deps, ..) = self.vars.tp(v).base() {
+                work.extend(deps.entries().filter_map(|e| match e {
+                    crate::data::DepEntry::Attr(d)
+                        if d < self.vars.count()
+                            && matches!(self.vars.tp(d).base(), Type::Function(..))
+                            && self.fn_local_captures(d) =>
+                    {
+                        Some(d)
+                    }
+                    _ => None,
+                }));
+            }
+        }
         out
     }
 
@@ -8416,12 +8448,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let caps: Vec<u16> = self
             .closure_captures
             .get(&(false, self.context, w))
-            .map(|cs| {
-                cs.iter()
-                    .copied()
-                    .filter(|v| self.is_shared_capture(*v))
-                    .collect()
-            })
+            .map(|cs| self.shared_captures(cs))
             .unwrap_or_default();
         if caps.is_empty() {
             return;
