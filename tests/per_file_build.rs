@@ -3628,6 +3628,8 @@ fn a_placed_functions_keyed_locals_have_their_types() {
 /// six calls down and answers "may", which the header carried for the integer as
 /// `vector_writes 0:6` (`@FR-N-Shape`: a scalar holds no vector).  Answers by hand: `user(3)`
 /// is `(3 + 1) * 2` = 8, then `(3 * 10 + 1) * 2` = 62.
+/// @falsified-at: 838d443de2 with the scalar test switched off — the front ends after the edit
+///   were `["lib/h.loft", "lib/u.loft"]`.
 #[test]
 fn a_body_handing_a_scalar_on_leaves_its_users_alone() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -3666,6 +3668,8 @@ fn a_body_handing_a_scalar_on_leaves_its_users_alone() {
 /// reads the prebuilt value (`@FR-H-ConstRecord`), never those numbers, so the edit must not
 /// rebuild `k`'s user `u`.  Answers by hand: `OV[0] + user(1)` is `5 + (1 + 30) * 2` = 67,
 /// then `5 + (1 + 40) * 2` = 87.
+/// @falsified-at: efc35ad3c3 with the constant's own frame switched off — the front ends after
+///   the edit were `["lib/k.loft", "lib/u.loft"]`.
 #[test]
 fn a_constants_temporaries_leave_its_users_alone() {
     let loft = env!("CARGO_BIN_EXE_loft");
