@@ -1188,7 +1188,7 @@ impl Parser {
                 .insert(crate::file_access::plain_canonical_str(&n.file));
             // A placed file is a source of the program as a parsed one is: the key a native
             // run is served from holds its hash.
-            if self.track_sources && !self.parsed_sources.iter().any(|s| *s == n.file) {
+            if self.track_sources && !self.parsed_sources.contains(&n.file) {
                 self.parsed_sources.push(n.file.clone());
             }
             self.record_use_path(&n.id, &n.file);
