@@ -544,7 +544,7 @@ fn type_blocked(data: &Data, tp: &Type, seen: &mut Vec<u32>) -> bool {
 #[must_use]
 pub fn is_keyed(tp: &Type) -> bool {
     matches!(
-        tp,
+        tp.base(),
         Type::Hash(..) | Type::Index(..) | Type::Sorted(..) | Type::Radix(..) | Type::Trie(..)
     )
 }
@@ -553,7 +553,7 @@ pub fn is_keyed(tp: &Type) -> bool {
 /// record is laid out.
 fn register_keyed(data: &Data, database: &mut Stores, tp: &Type) {
     let content = |c: u32| Some(data.def(c).known_type).filter(|&t| t != u16::MAX);
-    match tp {
+    match tp.base() {
         Type::Hash(c, key, _) => {
             if let Some(c_tp) = content(*c) {
                 database.hash(c_tp, key);

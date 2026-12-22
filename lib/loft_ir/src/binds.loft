@@ -1409,7 +1409,7 @@ pub fn join_base(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: i
   join_base_with(b, ops, defs, d, f, value, v, env_variable("LOFT_DISCHARGE_BLOCK_JOIN") == null)
 }
 
-// src/bind_lowering.rs fn join_base_c — the C writer's twin of `join_base`: it keeps the
+// The C writer's twin of `join_base`: it keeps the
 // discharge-block exclusion whatever `LOFT_DISCHARGE_BLOCK_JOIN` says.
 pub fn join_base_c(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
   join_base_with(b, ops, defs, d, f, value, v, true)
@@ -1426,7 +1426,7 @@ fn join_base_with(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: 
   own::named_join_base(own::ownership_of(b, ops, d, value))
 }
 
-// src/bind_lowering.rs fn block_hands_over_its_own (`@FR-O-Move`) — a block whose value is a
+// A block hands over its own store (`@FR-O-Move`) when its value is a
 // local the block itself bound to a store of its own (`{ t = f(b); if !t { panic } t }`): that
 // first bind already joined, copied or adopted the call's answer, so the block hands over a
 // store nothing else names and the outer bind is the plain one.
@@ -1458,7 +1458,7 @@ fn block_hands_over_its_own(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: in
   false
 }
 
-// src/bind_lowering.rs fn first_arm, asked one question: does the first bind `v = value` take a
+// The first-bind arm, asked one question: does the first bind `v = value` take a
 // CALL's arm (`RecordCopyCall`, `CallRefJoin`, `NullableCallCopy`, `NullableCallJoin`,
 // `OpaqueCallRef`, `CallJoin`, `CallAdopt`, `CallCopy`)?  The arms are tested in `first_arm`'s
 // order, so an earlier arm that is no call's answers `false`.  `nullable_join_first_bind`
