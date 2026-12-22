@@ -4,7 +4,9 @@
 // @PLN236 Q28 — what a field reads before its own default has run (quiet-answers.md).
 // "The record as it stands" (`@FR-F-Default-Field`) is storage nothing has written: a number reads
 // 0 — in an `integer?` too, where it is a PRESENT 0 and not null — a boolean false, a vector
-// empty, a struct its fields as 0; a text and an enum read null inside a non-null type.
+// empty, a struct its fields as 0; a text and an enum read null inside a non-null type.  Those
+// were the answers before the ruling; ruled B (quiet-answers.md § Q28), every struct here is
+// refused where it is declared.
 enum Kind { Hot, Cold, Mild }
 struct Pt { x: integer, y: integer }
 struct I { a: integer = $.b, b: integer = 2 }
@@ -29,13 +31,4 @@ fn main() {
   v = V {}; println("vector    a:{v.a} b:{v.b}");
   s = S {}; println("struct    a:{s.a} b.x:{s.b.x}");
 }
-// EXPECT: integer   a:0 b:2
-// EXPECT: integer?  a:0 b:2 a==null:false
-// EXPECT: float     a:0 b:2.5
-// EXPECT: boolean   a:false b:true
-// EXPECT: text      a:[null] b:[late]
-// EXPECT: character a:[] b:[z]
-// EXPECT: enum      a:null b:Mild
-// EXPECT: u8        a:0 b:7
-// EXPECT: vector    a:0 b:[1,2,3]
-// EXPECT: struct    a:0 b.x:4
+// REFUSED: the default of `a` reads `b`, whose own default is declared below it
