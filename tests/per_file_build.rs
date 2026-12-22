@@ -4593,7 +4593,8 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
 ///
 /// @falsified-at 6650336cd0 two ways: `bind_late` binding nothing — the third shape's lone job
 /// failed and the group ran; the parsed-file rule kept for a lone job — the job parsed `a`
-/// ("uses d, which this program parses").
+/// ("uses d, which this program parses").  At fa8d81651e with the late vector elements made at
+/// placement — `lone_vector`'s job stopped on an index out of bounds and the group ran.
 #[test]
 fn a_member_and_its_partner_naming_each_other_are_built_alone() {
     let loft = env!("CARGO_BIN_EXE_loft");
