@@ -865,7 +865,7 @@ pub fn key_bearing_def(e: el::El, c: integer) -> integer {
 #long "inherited"
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
   match e.p.nodes[n] {
-    STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, inline_size, not_null, assoc, nullable } => {
+    STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, inline_size, not_null, assoc, nullable, keyed } => {
       if inline_size != null && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_TYPE) {
         sz_tok = match e.p.nodes[inline_size!] { SInt { at: sat } => sat, _ => at };
         sz_pos = el::pos_at(e, sz_tok);
@@ -1004,7 +1004,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // text key for a trie, the coordinate axes for a spatial index; neither takes a direction.
       // A spatial index is the shared radix kind, its key fields the Morton-interleaved axes
       // (@PLN48 S2, the plan's `RADIX_TREE.md` § 8); it names at least one axis
-      // (`@FR-Col-Spatial`), so an empty `[]` takes the refusal below.
+      // (`@FR-Col-Spatial`): an empty `[]` is the keyed-collection error every kind gets
+      // (`el_diag::check_syn_type`), and no `[…]` at all the coordinate error below.
       if (name == "trie" || name == "spatial") && member == "" && len(args) == 1 && !elem_null && len(keys) > 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
         inner = parse_type(e, args[0]);
         if inner == null {
@@ -1040,7 +1041,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         c = if name == "trie" { ir::TyTrie { n: sub, key: keys[0], dep: [] } } else { ir::TyRadix { n: sub, names: names, dep: [] } };
         return if nullable { ir::TyOptional { inner: c } } else { c };
       }
-      if name == "spatial" && member == "" && len(args) == 1 && !elem_null && len(keys) == 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
+      if name == "spatial" && member == "" && len(args) == 1 && !elem_null && !keyed && len(keys) == 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
         _ = parse_type(e, args[0]);
         el::diag_error(e, at, "spatial<T[x, y]> needs coordinate key fields, e.g. spatial<Mob[x, y]>");
         return ir::TyUnknown { n: 0 };

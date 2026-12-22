@@ -52,7 +52,7 @@ pub enum Syn {
   // ── types ──
   // A named type: `name[::member]<args>[deps] limit(lo, hi) not null .assoc ?`.  `keys` holds a
   // collection's key fields, a descending one written `-name`.
-  STy { pub at: integer, pub name: text, pub member: text, pub args: vector<integer>, pub elem_null: boolean, pub keys: vector<text>, pub deps: vector<text>, pub limit: integer?, pub inline_size: integer? = null, pub not_null: boolean, pub assoc: text, pub nullable: boolean },
+  STy { pub at: integer, pub name: text, pub member: text, pub args: vector<integer>, pub elem_null: boolean, pub keys: vector<text>, pub deps: vector<text>, pub limit: integer?, pub inline_size: integer? = null, pub not_null: boolean, pub assoc: text, pub nullable: boolean, pub keyed: boolean = false },
   SLimit { pub at: integer, pub lo: integer?, pub hi: integer? },
   STyTuple { pub at: integer, pub elems: vector<integer> },
   STyFn { pub at: integer, pub args: vector<integer>, pub ret: integer?, pub ret_amp: boolean = false, pub ret_const: boolean = false },
@@ -341,11 +341,13 @@ fn named_ty(p: Syntax) -> integer? {
       member = member_of(p, n);
       args: vector<integer> = [];
       keys: vector<text> = [];
+      keyed = false;
       if a != null {
         match p.nodes[a] {
-          STy { args: aa, keys: kk } => {
+          STy { args: aa, keys: kk, keyed: kd } => {
             args = aa;
             keys = kk;
+            keyed = kd;
           },
           _ => {}
         }
@@ -354,7 +356,7 @@ fn named_ty(p: Syntax) -> integer? {
       if s != null {
         assoc = name_of(p, s);
       }
-      add(p, STy { at: at, name: name, member: member, args: args, elem_null: false, keys: keys, deps: [], limit: l, inline_size: sz, not_null: nn != null, assoc: assoc, nullable: q != null })
+      add(p, STy { at: at, name: name, member: member, args: args, elem_null: false, keys: keys, deps: [], limit: l, inline_size: sz, not_null: nn != null, assoc: assoc, nullable: q != null, keyed: keyed })
     },
     _ => null
   }
@@ -370,7 +372,7 @@ fn ty_args(p: Syntax) -> integer? {
     [Lt, e: ty, (rest: more_ty)*, (nn: not_null)?, (ks: key_spec)?, _g: close_angle] => {
       args = [e];
       args += rest;
-      add(p, STy { at: at, name: "", member: "", args: args, elem_null: false, keys: texts(p, items(p, ks)), deps: [], limit: null, not_null: nn != null, assoc: "", nullable: false })
+      add(p, STy { at: at, name: "", member: "", args: args, elem_null: false, keys: texts(p, items(p, ks)), deps: [], limit: null, not_null: nn != null, assoc: "", nullable: false, keyed: ks != null })
     },
     _ => null
   }
@@ -726,8 +728,8 @@ fn with_deps(p: Syntax, t: integer, d: integer?) -> integer {
   if d == null {
     return t;
   }
-  if p.nodes[t] is STy { at, name, member, args, elem_null, keys, limit, not_null, assoc, nullable } {
-    return add(p, STy { at: at, name: name, member: member, args: args, elem_null: elem_null, keys: keys, deps: texts(p, items(p, d)), limit: limit, not_null: not_null, assoc: assoc, nullable: nullable });
+  if p.nodes[t] is STy { at, name, member, args, elem_null, keys, limit, not_null, assoc, nullable, keyed } {
+    return add(p, STy { at: at, name: name, member: member, args: args, elem_null: elem_null, keys: keys, deps: texts(p, items(p, d)), limit: limit, not_null: not_null, assoc: assoc, nullable: nullable, keyed: keyed });
   }
   t
 }

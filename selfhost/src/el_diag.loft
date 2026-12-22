@@ -155,11 +155,11 @@ fn check_syn_type(e: el::El, tp_idx: integer?) {
     return;
   }
   nd = e.p.nodes[tp_idx!]!;
-  if nd is STy { at, name, args, keys, not_null } {
+  if nd is STy { at, name, args, keys, not_null, keyed } {
     if not_null {
       el::diag_advice(e, "not-null-deprecated", at, "`not null` is deprecated and has no effect — a type is non-null by default now");
     }
-    if name != "spatial" && is_keyed_collection_name(name) && len(args) > 0 && len(keys) == 0 {
+    if (name != "spatial" || keyed) && is_keyed_collection_name(name) && len(args) > 0 && len(keys) == 0 {
       el::diag_error(e, at, "a keyed collection needs at least one key field");
     }
     for a in args {

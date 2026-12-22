@@ -509,7 +509,10 @@ fn collect_fnref_mutated(e: el::El, n: ir::Node, out: &vector<text>) {
 fn body_modifies_any(e: el::El, vtypes: vector<ir::TypeT>, amp_links: vector<integer>, amp_containers: vector<integer>, n: ir::Node, direct: vector<integer>, field_targets: vector<integer>, seen: &vector<integer>) -> boolean {
   u = el_ir::unspan(n);
   match u {
-    NdSet { var } => if direct.contains(var) && len(amp_link_bind(e, vtypes, amp_links, amp_containers, u)) == 0 { return true; },
+    // A set of the parameter itself is a write however its value is spelled (`slot#remove`
+    // is `slot = <the next node>`, `slot = &slot.next` re-points it); a set of a local link
+    // that reaches the parameter is a write only when it is no bind (`find_written_vars`).
+    NdSet { var } => if direct.contains(var) && (var == direct[0]! || len(amp_link_bind(e, vtypes, amp_links, amp_containers, u)) == 0) { return true; },
     NdTuplePut { var } => if field_targets.contains(var) { return true; },
     NdBlock { block } => {
       bnm = block[0].name;
