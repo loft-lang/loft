@@ -1709,9 +1709,14 @@ impl Parser {
         // null (interpreter), or rustc refused the `()` (native).  `0 => { [] }` was right.
         let saved_expected = self.expected.clone();
         self.seed_leaving_value_hint(expected);
-        let t = self.expression(arm_code);
+        let mut t = self.expression(arm_code);
         self.expected = saved_expected;
         self.arm_convert_reported = false;
+        // `@FR-L-Null-Which` — a slot arm beside a dense sibling is read through its tag, as a
+        // block arm's tail is (`block_result`).
+        if self.slot_beside_dense(&t, expected) {
+            self.read_arm_through_tag(arm_code, &mut t);
+        }
         // loft#2188 — a bare arm is a block arm without the braces, so a call that may hand
         // back an argument is lifted here as `block_result` lifts a block arm's: on both passes
         // (pass 1 reports its type), and before the unknown-expected exit, because the FIRST arm
