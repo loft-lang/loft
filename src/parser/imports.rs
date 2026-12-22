@@ -943,9 +943,12 @@ impl Parser {
     /// A key the member no longer declares refuses the job, and the driver builds the group.
     #[cfg(feature = "mmap")]
     pub(super) fn bind_late_places(&mut self) {
-        if let Err(why) =
-            crate::headers::bind_late(&mut self.data, &self.database, &self.placed_headers)
-        {
+        if let Err(why) = crate::headers::bind_late(
+            &mut self.data,
+            &self.database,
+            &mut self.lexer,
+            &self.placed_headers,
+        ) {
             diagnostic!(
                 self.lexer,
                 Level::Fatal,
@@ -1257,7 +1260,12 @@ impl Parser {
                 m.insert(mark, d);
             }
         }
-        for ((&m, defs), made) in group.iter().zip(placement.defs).zip(made_of) {
+        for (((&m, defs), made), late_vectors) in group
+            .iter()
+            .zip(placement.defs)
+            .zip(made_of)
+            .zip(placement.late_vectors)
+        {
             let n = &mut nodes[m];
             if let Ok(header) = std::mem::replace(&mut n.header, Err(String::new())) {
                 self.placed_headers.push(crate::headers::PlacedFile {
@@ -1265,6 +1273,7 @@ impl Parser {
                     defs,
                     keys: placement.keys.clone(),
                     made,
+                    late_vectors,
                 });
             }
             let n = &nodes[m];

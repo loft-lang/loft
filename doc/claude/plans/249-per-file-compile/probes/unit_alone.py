@@ -203,17 +203,25 @@ def build_alone(loft, libs, program, work, hdr, members, lone=False):
     # Beside the program: a file is named from the program's directory in what a build
     # writes (`source_name`), and the driver builds a file's unit for that program.
     root = os.path.join(os.path.dirname(program), f".unit-alone-{os.getpid()}-{tag}.loft")
+    binds = []
     with open(root, "w", encoding="utf-8") as f:
         # A program names a file of a library directory by its name alone; the label is the
-        # package's (`selfhost::report`).
-        for _, label, _ in members:
-            f.write(f"use {label.split('::')[-1]};\n")
+        # package's (`selfhost::report`).  A lone member is named as the driver's job names
+        # it (`run_job`): `per_file_unit_<n>` bound to the file by `LOFT_UNIT_USE`, which is
+        # what tells the job which file it builds and which it places.
+        for j, (file, label, _) in enumerate(members):
+            if lone:
+                f.write(f"use per_file_unit_{j};\n")
+                binds.append(f"per_file_unit_{j}={label}={os.path.abspath(file)}")
+            else:
+                f.write(f"use {label.split('::')[-1]};\n")
         f.write("\nfn main() {\n}\n")
     alone = os.path.join(work, f"alone-{tag}.c")
     try:
         env = {"LOFT_HEADERS": held}
         if lone:
             env["LOFT_LONE_MEMBER"] = "1"
+            env["LOFT_UNIT_USE"] = ";".join(binds)
         emit(loft, libs, root, alone, env, work)
         return alone, None
     except Refused as e:

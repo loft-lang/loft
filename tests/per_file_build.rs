@@ -4587,7 +4587,9 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
 ///   `back` multiplying by 100 makes it 401;
 /// - the partner's body travels (a written `&text` parameter) and calls the member: `tag(4,
 ///   "x")` writes "xt" and adds its length to 40 — 42, then 402;
-/// - the partner's signature names the member's type: `show(make(4))` is 40 + 1 — 41, then 401.
+/// - the partner's signature names the member's type: `show(make(4))` is 40 + 1 — 41, then 401;
+/// - the partner takes a vector of the member's type, whose wrapper waits for the binding:
+///   `tag(4)` totals `[Job { n: 4 }]` as 40 + 1 — 41; a second job of 1 makes it 51.
 ///
 /// @falsified-at 6650336cd0 two ways: `bind_late` binding nothing — the third shape's lone job
 /// failed and the group ran; the parsed-file rule kept for a lone job — the job parsed `a`
@@ -4616,6 +4618,13 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
             "use a;\npub struct Thing { pub v: integer }\npub fn make(n: integer) -> Thing { Thing { v: n * 10 } }\n",
             "use a;\nfn main() {\n  println(\"{a::tag(4)}\");\n}\n",
             ("41", "n * 10", "n * 100", "401"),
+        ),
+        (
+            "lone_vector",
+            "use d;\npub fn total(v: vector<d::Job>) -> integer {\n  t = 0;\n  for j in v { t += j.n * 10; }\n  t + 1\n}\n",
+            "use a;\npub struct Job { pub n: integer }\npub fn tag(n: integer) -> integer { a::total([Job { n: n }]) }\n",
+            "use d;\nfn main() {\n  println(\"{d::tag(4)}\");\n}\n",
+            ("41", "[Job { n: n }]", "[Job { n: n }, Job { n: 1 }]", "51"),
         ),
     ];
     for (name, a, d, main, (first, from, to, second)) in cases {

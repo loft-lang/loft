@@ -1025,6 +1025,10 @@ fn adopt_methods(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed: &[u32
         let Some(name) = Data::split_key(def.name()).map(|k| k.rest.to_string()) else {
             continue;
         };
+        // A method of a lone job's member type is adopted once [`bind_late`] has bound it.
+        if holds_late(&def.attributes[0].typedef) {
+            continue;
+        }
         let type_nr = data.referent_def_nr(&def.attributes[0].typedef);
         if type_nr == u32::MAX || data.def(type_nr).source == def.source {
             continue;
@@ -2224,6 +2228,9 @@ pub struct Placement {
     /// Per member, each stub the placement made a definition for, by its number in the
     /// member's header ([`PlacedFile::made`]); a pending instance joins it once made.
     pub made: Vec<HashMap<u32, u32>>,
+    /// Per member, the vector element types that name a member of a lone job, still marked
+    /// ([`PlacedFile::late_vectors`]).
+    pub late_vectors: Vec<Vec<Type>>,
 }
 
 /// A generic instance a placed body names (a body that travels, `Data::body_travels`), to be
@@ -2247,6 +2254,9 @@ pub struct PlacedFile {
     /// wrapper, a struct's `__nullable<S>`, a generic's instance): its number in the header and
     /// the definition, which [`read_values_again`] reads it as.
     pub made: HashMap<u32, u32>,
+    /// @PLN249 B18 — the vector element types of the file that name a member of a lone job,
+    /// still marked: [`bind_late`] binds them and makes their wrappers.
+    pub late_vectors: Vec<Type>,
 }
 
 /// @PLN249 B18 — bind every late mark in the placed files' declarations ([`LATE_MARK`]) to the
@@ -2254,37 +2264,49 @@ pub struct PlacedFile {
 ///
 /// # Errors
 /// A key still without a definition: the member no longer declares what a partner names.
-pub fn bind_late(data: &mut Data, stores: &Stores, placed: &[PlacedFile]) -> Result<(), String> {
+#[cfg(feature = "mmap")]
+pub fn bind_late(
+    data: &mut Data,
+    stores: &Stores,
+    lexer: &mut crate::lexer::Lexer,
+    placed: &[PlacedFile],
+) -> Result<(), String> {
     if data.lone_sources.is_empty() {
         return Ok(());
     }
     let (by_key, _) = definitions_by_key(data, &Keys::new(data, stores));
     let mut missing: Option<String> = None;
     for p in placed {
+        let late = std::cell::Cell::new(false);
+        let mut bind = |m: u32| {
+            if m == u32::MAX || m & TUPLE_MARK != LATE_MARK {
+                return m;
+            }
+            late.set(true);
+            let key = &p.header.data.def(m & !LATE_MARK).name;
+            by_key.get(key).copied().unwrap_or_else(|| {
+                missing.get_or_insert_with(|| format!("no definition of {key}"));
+                u32::MAX
+            })
+        };
+        // What placement left for the binding (`holds_late`): the wrappers of the vectors and
+        // the methods that name the member's types, made now as placement makes the others.
+        let mut bound = Vec::new();
         for &d in &p.defs {
             let mut decl = data.definitions[d as usize].clone();
-            let mut late = false;
-            map_definition(
-                &mut decl,
-                &mut Numbers::plain(
-                    &mut |m: u32| {
-                        if m == u32::MAX || m & TUPLE_MARK != LATE_MARK {
-                            return m;
-                        }
-                        late = true;
-                        let key = &p.header.data.def(m & !LATE_MARK).name;
-                        by_key.get(key).copied().unwrap_or_else(|| {
-                            missing.get_or_insert_with(|| format!("no definition of {key}"));
-                            u32::MAX
-                        })
-                    },
-                    &mut |t| t,
-                ),
-            );
-            if late {
+            late.set(false);
+            map_definition(&mut decl, &mut Numbers::plain(&mut bind, &mut |t| t));
+            if late.get() {
                 data.definitions[d as usize] = decl;
+                bound.push(d);
             }
         }
+        let mut vectors = p.late_vectors.clone();
+        for tp in &mut vectors {
+            map_type(tp, &mut Numbers::plain(&mut bind, &mut |t| t));
+        }
+        make_vector_wrappers(data, lexer, &bound, &vectors);
+        adopt_methods(data, lexer, &bound);
     }
     missing.map_or(Ok(()), Err)
 }
@@ -2415,6 +2437,7 @@ pub fn place_group(
     data.rebuild_indices();
     let mut pending = Vec::new();
     let mut made = Vec::new();
+    let mut late_vectors = Vec::new();
     for (member, (((header, _, _), placed), vectors)) in group
         .iter()
         .zip(&placed_of)
@@ -2431,7 +2454,7 @@ pub fn place_group(
             });
         }
         made.push(minted);
-        make_vector_wrappers(data, lexer, placed, vectors);
+        late_vectors.push(make_vector_wrappers(data, lexer, placed, vectors));
         adopt_methods(data, lexer, placed);
     }
     for (((header, file, id), &source), _) in group.iter().zip(&sources).zip(&placed_of) {
@@ -2489,7 +2512,26 @@ pub fn place_group(
         keys: std::rc::Rc::new(group_keys),
         pending,
         made,
+        late_vectors,
     })
+}
+
+/// @PLN249 B18 — whether `tp` names a key of a member a lone job builds ([`LATE_MARK`]): what
+/// such a type makes (a vector's wrapper, a method on it) waits for [`bind_late`].
+#[cfg(feature = "mmap")]
+fn holds_late(tp: &Type) -> bool {
+    let mut late = false;
+    map_type(
+        &mut tp.clone(),
+        &mut Numbers::plain(
+            &mut |m: u32| {
+                late |= m != u32::MAX && m & TUPLE_MARK == LATE_MARK;
+                m
+            },
+            &mut |t| t,
+        ),
+    );
+    late
 }
 
 /// The store wrapper (`main_vector<T>`) of every vector a placed function's signature names, and
@@ -2498,12 +2540,14 @@ pub fn place_group(
 /// the callee's body is one of its parameters — and the parse of the callee's body, which
 /// made the wrapper in a whole build, does not run when the function is placed.
 #[cfg(feature = "mmap")]
+/// An element type that names a member of a lone job is left out and answered: [`bind_late`]
+/// makes its wrapper once it is bound.
 fn make_vector_wrappers(
     data: &mut Data,
     lexer: &mut crate::lexer::Lexer,
     placed: &[u32],
     vectors: &[Type],
-) {
+) -> Vec<Type> {
     let mut elms: Vec<Type> = Vec::new();
     for &d in placed {
         let def = data.def(d);
@@ -2531,9 +2575,11 @@ fn make_vector_wrappers(
             elms.push(elm.clone());
         }
     }
+    let (late, elms): (Vec<Type>, Vec<Type>) = elms.into_iter().partition(holds_late);
     for elm in &elms {
         data.vector_def(lexer, elm);
     }
+    late
 }
 
 /// What [`make_tuples`] answers: the generic instances left for the parser to make (each
