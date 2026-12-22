@@ -1069,6 +1069,12 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
       if !own::is_projection_op(b, def_nr) || len(args) == 0 {
         return null;
       }
+      // `@FR-B-Disturb` over `@FR-L-CapHeap` — a captured record is a container its fields are
+      // places in: the chain is rooted at the closure record (`projection_walk_depth`).
+      cap = own::captured_place(b, args[0]!);
+      if cap != null {
+        return cap!.v;
+      }
       // A bare-variable discharge (`va!.p`) is `va` itself (`discharged_variable`).
       av = own::var_of(args[0]!) ?? own::discharged_variable(args[0]!);
       if av != null { slot_read_var(b, av!, slot_vars, slot_reads) } else { projection_container_walk(b, args[0], slot_vars, slot_reads) }
