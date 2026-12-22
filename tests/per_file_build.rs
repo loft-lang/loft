@@ -4722,7 +4722,9 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
 /// @falsified-at 7cd5ec5aec with `walks_later` answering false — `lone_later`'s stored unit
 /// minted `__work_c1` as `v9`, where the fresh build has `b`.  At 732d6fa529 two ways, each
 /// making `lone_late_body`'s `@api` move and the group run: `row_of` answering final for a
-/// placed function read later, and `buffer_exits` asking every body.
+/// placed function read later, and `buffer_exits` asking every body.  At f4461ec2fc with the
+/// chained call's buffer taken as its last argument — `lone_chain_buffer`'s stored unit of `a`
+/// differed from a fresh build's.
 #[test]
 fn a_member_built_alone_sees_a_partner_read_later_as_declared() {
     let loft = env!("CARGO_BIN_EXE_loft");
