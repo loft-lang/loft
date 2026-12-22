@@ -552,11 +552,14 @@ impl Scopes<'_> {
             && Self::is_value_branch(value)
             && !matches!(function.tp(v), Type::RefVar(_))
             // Written out, a call arm's owner block becomes `v = call`: the binding is then the
-            // call's only owner.  A never-freed holder (a `??` over a subject that views on one
-            // path and mints on another) releases nothing, so the store the mint arm made had
-            // no owner (`@FR-O-Complete`); kept as a value, the owner block keeps it.
+            // call's only owner.  A never-freed holder with no owner witness (a `??` over a
+            // subject that views on one path and mints on another) has nothing that releases
+            // for it, so the store the mint arm made had no owner (`@FR-O-Complete`); kept as a
+            // value, the owner block keeps it.  A witnessed local is never-freed too, but its
+            // witness releases what it mints (`@FR-O-Witness`).
             // `LOFT_NO_HOLDER_ARM_OWNERS=1` writes it out.
             && (!function.is_skip_free(v)
+                || function.owner_witness(v).is_some()
                 || crate::env_once!(std::env::var_os("LOFT_NO_HOLDER_ARM_OWNERS").is_some()))
             && matches!(
                 function.tp(v).base(),
