@@ -89,8 +89,8 @@ Open, in order:
    back is `place_file`'s rule that a placed file uses placed files only (a member built
    alone today reads "uses d, which this program parses"): with a partner placed, a placed
    function reaches a parsed one, and `work_buffer::reaches` and the body walks of B16 answer
-   for a callee they cannot follow back.  The header would carry each function's reach into
-   its cycle's other files, and every such question would read it.
+   for a callee they cannot follow back.  The design, its rule (a member none of whose
+   functions is in a cross-file call cycle) and its steps: [design.md § B18](design.md).
 5. **The header image** — mapped, a sidecar in the image, decoded lazily.
 6. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
    store guard leaves a unit's key alone, and a unit build names its phase.  It stands on

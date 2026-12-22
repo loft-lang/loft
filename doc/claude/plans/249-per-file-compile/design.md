@@ -805,6 +805,54 @@ costliest files of B13's table first: lil's unit and header of a file equal the 
 compiler's, byte for byte.  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.
 
+### B18 — a member of a `use` cycle built alone (M) — the gate's cost leg
+
+A cycle is one job today, so a body edit in one member reruns every member's front end (lil's
+elaborator cycle: 74 files, 781 s of an 875 s build).  Built alone, the member is parsed and
+its partners are placed from their headers.
+
+**The invariant.**  A member built alone reads of each partner what the whole build reads of
+it: the partner's declarations and its body facts (B5), which its header holds.  That holds
+when the partner's facts do not depend on what the edit changed.  A partner's fact that reads
+a member's function is a function of that function's `@api`; the driver already rebuilds the
+whole group when a member's `@api` moves.  It does not hold across a **cross-file call
+cycle** — functions of two files that reach each other.  There the facts are one fixpoint
+over every function of the loop, and a partner's old fact can hold up a value that the whole
+build, reading the edited body, no longer reaches (a "may write" that only the loop itself
+supports).  The member's unit would be sound but would differ from its cut.
+
+**The rule.**  A dirty member is built alone when no function of its file is in a call cycle
+with a function of another file; otherwise its group is built whole, as now.  The job knows
+both: the member's new bodies and, from each partner's header, each partner function's
+direct callees.  After the job, a member whose `@api` moved rebuilds the group (the existing
+rule), which also covers a partner that calls an edited function.
+
+**What it needs, in order** — each step falsified on the two-file cycle of
+`a_travelling_body_keeps_its_instances_placed_when_another_file_is_edited` before lil:
+
+1. **A function's callees in its header** (`static_callees`, by key), read into the call
+   graph for a placed function (`work_buffer::CallGraph`, `result_buffer::runs_again`): a
+   placed partner that calls back into the parsed member answers `reaches` as its body did.
+   Until then `place_file`'s rule stands — a placed file uses placed files only — because a
+   placed function with no edges reaches nothing.
+2. **The partner placed after the member's header sweep.**  The sweep meets the member's
+   `use` of a partner before the member declares anything, and the partner's header names
+   the member's functions by key (`no definition of d::n_back`).  The partner's own
+   declarations are numbered at the `use`, as a group member's are (`place_group`), and its
+   keys into the member are bound once the member's sweep has declared them.
+3. **The cross-file cycle test** in the job, from the graph of step 1; a member in such a
+   cycle answers "build the group", and the driver does.
+4. **The driver** builds a dirty member alone when every other member's header is fresh, and
+   `unit_alone.py` gains a mode that builds a cycle member alone and holds it against its cut.
+
+**Measured reach** (a call graph read from the sources of lil's 74-file cycle,
+2026-12-22): 3493 functions, 255 of them in cross-file call cycles — one of 251 functions
+over 37 files and one of 4.  So 37 of the 74 files can be built alone; `el_ex_for`, with 6 of
+its 19 functions in the large cycle, cannot.  Narrowing the rule from "a function of the
+file" to "a function whose facts the edit reaches" needs every fixpoint fact computed twice
+(the partners' loop facts seeded from the header and from nothing) — one site per fixpoint
+analysis, each silent when omitted; not proposed.
+
 ## What each part buys, measured where it can be
 
 | Edit | Today | After Part A (estimate, to be measured) | After Part B |
