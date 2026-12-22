@@ -2413,38 +2413,12 @@ pub fn arm_defines(n: ir::Node, v: integer) -> boolean {
   }
 }
 
-fn defining_call_node(n: ir::Node) -> ir::Node? {
-  match el_ir::unspan(n) {
-    NdCall { def_nr: _, args: _ } => n,
-    NdBlock { block } => {
-      bl = block[0]!;
-      if bl.name != "ncr" || len(bl.operators) == 0 {
-        return null;
-      }
-      tv = match el_ir::unspan(bl.operators[-1]!) { NdVar { n: tn } => tn, _ => -1 };
-      if tv < 0 {
-        return null;
-      }
-      for o in bl.operators {
-        match el_ir::unspan(o) {
-          NdSet { var: sv, inner: sr } => if sv == tv && (el_ir::unspan(sr) is NdCall) {
-            return sr;
-          },
-          _ => {}
-        }
-      }
-      null
-    },
-    _ => null
-  }
-}
-
 // The definition the call binding local `v` names (`v = f(…)`, `defining_call_node`), or -1.
 fn defining_call_def(ops: vector<ir::Node>, v: integer) -> integer {
   for op in ops {
     match el_ir::unspan(op) {
       NdSet { var, inner } => if var == v {
-        dc = defining_call_node(inner);
+        dc = el_ex_base::defining_call_node(inner);
         if dc != null {
           return match el_ir::unspan(dc!) { NdCall { def_nr } => def_nr, _ => -1 };
         }
@@ -2518,7 +2492,7 @@ fn call_buffer_of(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, v: inte
     match el_ir::unspan(op) {
       NdSet { var, inner } => {
         if var == v {
-          dc = defining_call_node(inner);
+          dc = el_ex_base::defining_call_node(inner);
           return if dc == null { -1 } else {
             match el_ir::unspan(dc!) { NdCall { args } => match el_ir::unspan(args[-1] ?? ir::NdNull) { NdVar { n: cr } => if starts_with(el_vars::label(vars, cr), "__ref_") { cr } else { -1 }, _ => -1 }, _ => -1 }
           };
@@ -3845,7 +3819,7 @@ fn collapse_defining_call(vars: el_vars::Vars, bl: ir::Block, v: integer) -> ir:
   ats: vector<integer> = [];
   for o in bl.operators {
     match el_ir::unspan(o) {
-      NdSet { var, inner } => if var == v && defining_call_node(inner) != null {
+      NdSet { var, inner } => if var == v && el_ex_base::defining_call_node(inner) != null {
         ats += [o#index];
       },
       _ => {}
@@ -3883,7 +3857,7 @@ fn collapse_defining_call(vars: el_vars::Vars, bl: ir::Block, v: integer) -> ir:
   for at in ats {
     match el_ir::unspan(bl.operators[at]!) {
       NdSet { var, inner } => {
-        dc = defining_call_node(inner);
+        dc = el_ex_base::defining_call_node(inner);
         if dc == null {
           return null;
         }

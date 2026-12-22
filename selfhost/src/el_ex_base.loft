@@ -864,9 +864,40 @@ pub fn literal_backing_store(b: ir::Block) -> integer {
   if len(ds) == 1 { ds[0] } else { -1 }
 }
 
+// The call a bind's value IS: the value itself, or the call a `?? return` block binds to the
+// temp it answers (`{ _ncr_1 = f(…, __ref_1); if absent { return … }; _ncr_1 }`) — the guard only
+// leaves, so the bind holds that call's answer and nothing else.  Null for any other value.
+pub fn defining_call_node(n: ir::Node) -> ir::Node? {
+  match el_ir::unspan(n) {
+    NdCall { def_nr: _, args: _ } => n,
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name != "ncr" || len(bl.operators) == 0 || env_variable("LOFT_NO_NCR_COLLAPSE") != null {
+        return null;
+      }
+      tv = match el_ir::unspan(bl.operators[-1]!) { NdVar { n: tn } => tn, _ => -1 };
+      if tv < 0 {
+        return null;
+      }
+      for o in bl.operators {
+        match el_ir::unspan(o) {
+          NdSet { var: sv, inner: sr } => if sv == tv && (el_ir::unspan(sr) is NdCall) {
+            return sr;
+          },
+          _ => {}
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+// Is `v` bound anywhere in `n` from a call — `v = f(…)`, or `v = f(…) ?? return …`, whose value
+// is that call's answer (`defining_call_node`)?
 pub fn bound_from_call(n: ir::Node, v: integer) -> boolean {
   match n {
-    NdSet { var, inner } => (var == v && el_ir::unspan(inner) is NdCall) || bound_from_call(inner, v),
+    NdSet { var, inner } => (var == v && defining_call_node(inner) != null) || bound_from_call(inner, v),
     NdSpan { inner } => bound_from_call(inner, v),
     NdBlock { block } => { for o in block[0].operators { if bound_from_call(o, v) { return true; } } false },
     NdLoop { block } => { for o in block[0].operators { if bound_from_call(o, v) { return true; } } false },
