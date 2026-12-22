@@ -652,9 +652,9 @@ for the same view held in a local (`r = b.inner; r`), a pattern capture (`Span {
 or a walking local; a vector result copies a field or an element of the parameter.  No answer
 changes; the cost is the answered subtree per call, so a walk that calls such a helper at every
 node (`fn unspan(n: Nd) -> Nd { at = n; while at is Span { … at = inner } at }`) is quadratic in
-the tree.  Measured: two thirds of loft in
-loft's elaboration time on its largest test programs.  Probe and its cases that must keep the
-copy: `loft-suite/rules/ownership/O-Move/a-view-of-a-parameter-is-answered-as-its-borrow.loft`.
+the tree; it is most of loft in loft's elaboration time on its largest test programs.  The
+routine `expr_unspan` (`bench/22_expr`) measures it against a Rust twin that answers the borrow.
+Probe and its cases that must keep the copy: `loft-suite/rules/ownership/O-Move/a-view-of-a-parameter-is-answered-as-its-borrow.loft`.
 
 Every earlier deviation is closed; the record — `D-own-57` back to
 the first — is in [ownership-history.md](ownership-history.md).  One shape keeps a store: a
