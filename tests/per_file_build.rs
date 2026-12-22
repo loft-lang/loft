@@ -3701,3 +3701,55 @@ fn a_constants_temporaries_leave_its_users_alone() {
     assert_eq!(step.fronts, ["lib/k.loft"], "the front ends after a body edit");
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN249's gate — a file inside a package is keyed `pk::h` (`manifest::package_key`) and its
+/// header file is `pk.h.hdr`: a job keeps the header of each of its own files under that name,
+/// so the next build places `h` and does not run its front end again, nor its users'.  Answers
+/// by hand: `user(3)` is `(3 + 1) * 2` = 8, then `(3 + 2) * 2` = 10.
+#[test]
+fn a_package_files_job_keeps_its_header() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("package_header_kept");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/pk/src")).expect("lib dir");
+    let files = [
+        (
+            "lib/pk/loft.toml",
+            "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n",
+        ),
+        ("lib/pk/src/pk.loft", "pub fn hello() -> integer { 1 }\n"),
+        (
+            "lib/pk/src/h.loft",
+            "pub fn f(x: integer) -> integer { x + 1 }\n",
+        ),
+        (
+            "lib/pk/src/u.loft",
+            "use h;\npub fn user(n: integer) -> integer { h::f(n) * 2 }\n",
+        ),
+        (
+            "main.loft",
+            "use u;\nfn main() {\n  println(\"{u::user(3)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build_from(loft, &dir, "lib/pk/src");
+    assert_eq!(step.answer, "8");
+    edit(&dir, "lib/pk/src/h.loft", "x + 1", "x + 2");
+    let step = build_from(loft, &dir, "lib/pk/src");
+    assert_eq!(step.answer, "10");
+    assert_eq!(
+        step.fronts,
+        ["lib/pk/src/h.loft"],
+        "the front ends after a body edit"
+    );
+    let step = build_from(loft, &dir, "lib/pk/src");
+    assert_eq!(step.answer, "10");
+    assert!(
+        step.fronts.is_empty(),
+        "the front ends of a build after it: {:?}",
+        step.fronts
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
