@@ -1189,6 +1189,22 @@ pub(crate) fn answers_a_store(answer: &Type) -> bool {
     }
 }
 
+/// `@PLN239` P4 S7 — does `d_nr` answer a record the caller owns rather than a parameter it
+/// borrows, though its type says it borrows one?  A value body (`Parser::fn_value_def`) and a
+/// lambda answering a record into its return buffer do: [`fill_value_bodies`] copies each exit
+/// that answered a parameter (`@FR-O-Opaque`).  `Parser::fn_value_return` publishes such a
+/// value's type with no parameter named, and a `par` queue adopts such a worker's answer.
+pub(crate) fn answers_a_copy(data: &Data, d_nr: u32) -> bool {
+    let def = data.def(d_nr);
+    if crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some()) {
+        return false;
+    }
+    def.synthetic() == Some("value_body")
+        || def.name.starts_with("n___lambda")
+            && def.hidden_return_buffer_attr().is_some()
+            && answers_a_store(def.returned())
+}
+
 /// `@FR-O-Opaque`, `@PLN239` P4 S7 — does a call through a value of function type `tp` answer a
 /// store its caller owns, whichever function the value holds?  A record or a vector answer of a
 /// non-place, non-keyed function type does: every function made a value answers one

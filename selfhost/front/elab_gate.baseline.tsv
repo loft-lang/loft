@@ -5,7 +5,7 @@
 # moves it, with the reason.
 suite	3677c2843812db12f07c39dbb94de7bbd20df4ee
 
-layer	elab	agree	2217	of	2987
+layer	elab	agree	2218	of	2987
 elab	differ	lib/code.loft
 elab	differ	lib/loft_bgen/src/loft_bgen.loft
 elab	refused	lib/loft_cgen/src/cgen_split.loft
@@ -542,7 +542,6 @@ elab	differ	loft-suite/rules/ownership/O-Move/a-callee-that-may-answer-an-argume
 elab	differ	loft-suite/rules/ownership/O-Move/a-copied-answer-frees-its-source-only-where-the-callee-made-it.loft
 elab	differ	loft-suite/rules/ownership/O-Move/a-join-arm-call-that-may-answer-its-argument-frees-it-once.loft
 elab	differ	loft-suite/rules/ownership/O-Move/a-member-of-a-tuple-argument-handed-back-is-the-callers.loft
-elab	differ	loft-suite/rules/ownership/O-NoDiverge/1328-a-fn-ref-rebind-frees-the-store-it-displaces-a-records-or-a-vectors.loft
 elab	differ	loft-suite/rules/ownership/O-NoDiverge/2452-a-returned-join-of-two-nullable-fields-is-a-whole-copy.loft
 elab	differ	loft-suite/rules/ownership/O-NoDiverge/a-copy-at-a-bind-is-the-same-copy-on-both-backends.loft
 elab	differ	loft-suite/rules/ownership/O-Opaque/2922-a-vector-through-a-fn-typed-parameter-is-the-callers-to-free.loft
