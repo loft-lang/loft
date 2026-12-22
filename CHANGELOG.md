@@ -16,6 +16,13 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A plain bind of a field reached through a reference is a copy.**  `dev = self.win.dev`,
+where `win` is a `reference<Window>`, gives `dev` its own copy of the field, as a plain bind of
+any field does: a write through `dev` no longer reaches `self.win.dev`.  Where the field owns a
+resource, such as a GPU device, the copy is refused at the write; for a plain record, a write
+that is lost this way is reported.  Bind with `&` to work on the field in place:
+`dev = &self.win.dev`.  graphics 0.16.4 does this.
+
 **A tuple holds no `reference<T>`.**  A tuple member is a value, so `(integer, reference<Node>?)`
 is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored
 null read as present.  Put the pair in a struct whose field is the reference: `struct Link { k:
