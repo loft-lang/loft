@@ -1928,9 +1928,22 @@ fn has_continue(n: ir::Node) -> boolean {
   false
 }
 
-// The variable a free releases.
+// The variable a free releases, in either spelling: the free itself, or the free behind
+// `OpDistinctStore(v, b)` guards on that same local (a call that may answer in one of several
+// buffers, `@FR-H-FreeTwice`).  `LOFT_NO_GUARDED_RELEASE_VAR=1` reads only the plain call.
 pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
+    NdIf { cond, t, f } => {
+      if scope_fn::unspan(f) is NdNull && env_variable("LOFT_NO_GUARDED_RELEASE_VAR") == null {
+        gv = match scope_fn::unspan(cond) {
+          NdCall { def_nr: gd, args: ga } => if gd == s.ops.distinct_store { match scope_fn::unspan(ga[0] ?? ir::NdNull) { NdVar { n: gw } => gw, _ => -1 } } else { -1 },
+          _ => -1
+        };
+        if gv >= 0 && scope_free_op_var(s, t) == gv {
+          return gv;
+        }
+      }
+    },
     NdCall { def_nr, args } => {
       if is_free(s, def_nr) {
         match scope_fn::unspan(args[0] ?? ir::NdNull) {

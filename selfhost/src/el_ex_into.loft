@@ -2579,7 +2579,72 @@ pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_re
       _ => {}
     }
   }
-  [el_ir::v_set(src, value), write]
+  named: vector<ir::Node> = [];
+  bound = name_coalesced(e, vars, value, sd, named);
+  named + [el_ir::v_set(src, bound), write]
+}
+
+// `arm_holders`: the variables that hold the records a `??`'s arms answer; false where an arm
+// ends in none.
+fn arm_holders(e: el::El, n: ir::Node, out: vector<integer>) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: hv } => { out += [hv]; true },
+    NdIf { cond: _, t: ht, f: hf } => arm_holders(e, ht, out) && arm_holders(e, hf, out),
+    NdBlock { block: hb } => len(hb[0].operators) > 0 && arm_holders(e, hb[0].operators[-1]!, out),
+    NdInsert { items: hi } => len(hi) > 0 && arm_holders(e, hi[-1]!, out),
+    NdCall { def_nr: hd, args: ha } => len(ha) > 0 && ["OpGetField", "OpGetVector", "OpVectorRef", "OpGetRecord", "OpRefFromChildRec", "OpGetDbRef"].contains(el::def(e, hd).name) && arm_holders(e, ha[0]!, out),
+    _ => false
+  }
+}
+
+// `captured_arms`: the closure record behind each arm of a branch that is a captured record read
+// whole.
+fn captured_arms(e: el::El, n: ir::Node, out: vector<integer>) {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t: ct, f: cf } => { captured_arms(e, ct, out); captured_arms(e, cf, out); },
+    NdBlock { block: cb } => if len(cb[0].operators) > 0 { captured_arms(e, cb[0].operators[-1]!, out); },
+    NdInsert { items: ci } => if len(ci) > 0 { captured_arms(e, ci[-1]!, out); },
+    NdCall { def_nr: cd, args: ca } => if len(ca) == 2 && el::def(e, cd).name == "OpGetDbRef" {
+      match el_ir::unspan(ca[0]!) {
+        NdVar { n: cv } => if !out.contains(cv) { out += [cv]; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+}
+
+// `name_coalesced` (`@FR-O-Complete`): a `??` hands on the record of the arm it took, and each
+// arm's record has its holder already; a branch over a captured record the same.  The choice is
+// named first, as a view of every holder, and the owning stash copies from the name.  Every
+// other value comes back as it was.
+fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, list: vector<ir::Node>) -> ir::Node {
+  if e.first_pass || env_variable("LOFT_NO_COALESCE_NAME") != null {
+    return value;
+  }
+  holders: vector<integer> = [];
+  named = match el_ir::unspan(value) {
+    NdBlock { block: nb } => if nb[0].name == "ncc" {
+      len(nb[0].operators) > 0 && arm_holders(e, nb[0].operators[-1]!, holders)
+    } else {
+      captured_arms(e, value, holders);
+      len(holders) > 0
+    },
+    NdIf => {
+      captured_arms(e, value, holders);
+      len(holders) > 0
+    },
+    _ => false
+  };
+  if !named {
+    return value;
+  }
+  nv = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
+  for h in holders {
+    el_vars::depend(vars, nv, h);
+  }
+  list += [el_ir::v_set(nv, value)];
+  ir::NdVar { n: nv }
 }
 
 // `read_through_tag` (`emit_nullable_slot_read`, `@FR-L-Null-Tag`): a tagged `__nullable<S>`
