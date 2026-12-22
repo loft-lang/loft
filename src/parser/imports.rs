@@ -8,6 +8,13 @@
 
 use super::{DefType, Level, Parser, diagnostic_format, other_sep, script_dir, sep_str};
 
+/// Why a header is not placed while the file it uses is parsed (`Parser::place_file`).
+const USES_PARSED: &str = "which this program parses";
+
+/// The start of the refusal that tells the per-file driver a member built alone must be built
+/// with its group (@PLN249 B18).
+pub(crate) const LONE_REFUSED: &str = "a member built alone needs its group:";
+
 /**
 The number of defined reserved text worker variables. A worker variable is needed when
 two texts are added or a formatting text is used, and the result is used as a parameter to a call.
@@ -743,6 +750,10 @@ impl Parser {
         // @PLN249 B4 — a module with a fresh header is placed, and then bound below as one
         // already loaded.
         self.place_at(&key, f);
+        if self.is_deferred(&key) {
+            self.lexer.has_token(";");
+            return;
+        }
         let existing = if self.data.use_exists(&key) {
             Some(self.data.get_source(&key))
         } else {
@@ -917,10 +928,51 @@ impl Parser {
         if !self.declares() || self.data.use_exists(id) || !crate::file_access::exists(f) {
             return;
         }
-        if let Err(why) = self.place_file(&dir, id, f)
-            && std::env::var_os("LOFT_TRACE_HEADERS").is_some()
-        {
-            eprintln!("[headers] {id} parsed: {why}");
+        if let Err(why) = self.place_file(&dir, id, f) {
+            // @PLN249 B18 — a partner of a member built alone uses the member, which this
+            // job parses: its header names the member's functions, which the member has not
+            // declared yet.  It is placed when the first pass ends, and nothing loads it now.
+            if crate::per_file::lone_member() && self.first_pass && why.ends_with(USES_PARSED) {
+                if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+                    eprintln!("[headers] {id} placed after pass 1: {why}");
+                }
+                self.deferred_places.push((id.to_string(), f.to_string()));
+                return;
+            }
+            if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+                eprintln!("[headers] {id} parsed: {why}");
+            }
+        }
+    }
+
+    /// Is library `id` one [`Self::place_deferred`] places: every `use` of it on the first
+    /// pass loads nothing.
+    pub(super) fn is_deferred(&self, id: &str) -> bool {
+        self.deferred_places.iter().any(|(i, _)| i == id)
+    }
+
+    /// @PLN249 B18 — place the partners the first pass deferred ([`Self::place_at`]), now
+    /// that the member built alone has declared what their headers name; their use of the
+    /// parsed member is allowed here alone.  A placed function keeps the calls its header
+    /// names (`headers::placed_calls`), so the call graph stays whole.  A partner that cannot
+    /// be placed fails the job, which the driver then builds as a group.
+    #[cfg(feature = "mmap")]
+    pub(super) fn place_deferred(&mut self) {
+        let Some(dir) = self.headers_dir.clone() else {
+            return;
+        };
+        for (id, f) in std::mem::take(&mut self.deferred_places) {
+            self.placing_deferred = true;
+            let placed = self.place_file(&dir, &id, &f);
+            self.placing_deferred = false;
+            match placed {
+                Ok(()) => self.record_use_path(&id, &f),
+                Err(why) => diagnostic!(
+                    self.lexer,
+                    Level::Fatal,
+                    "{LONE_REFUSED} {id} could not be placed: {why}"
+                ),
+            }
         }
     }
 
@@ -1007,11 +1059,12 @@ impl Parser {
                 for (used, used_file) in &h.uses {
                     if self.source_loaded_from(used_file).is_none() {
                         todo.push((used.clone(), used_file.clone()));
-                    } else if !self
-                        .placed_files
-                        .contains(&crate::file_access::plain_canonical_str(used_file))
+                    } else if !self.placing_deferred
+                        && !self
+                            .placed_files
+                            .contains(&crate::file_access::plain_canonical_str(used_file))
                     {
-                        header = Err(format!("uses {used}, which this program parses"));
+                        header = Err(format!("uses {used}, {USES_PARSED}"));
                         break;
                     }
                 }
@@ -1062,7 +1115,7 @@ impl Parser {
                 .iter()
                 .find(|u| !group.contains(u) && failed.contains_key(u))
             {
-                return Err(format!("uses {}, which this program parses", nodes[*u].id));
+                return Err(format!("uses {}, {USES_PARSED}", nodes[*u].id));
             }
         }
         let members: Vec<(&crate::headers::Header, &str, &str)> = group

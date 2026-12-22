@@ -244,6 +244,9 @@ impl Parser {
         // worker" only fills as pass 1 reaches each par site.  Promote those here, so
         // the boxing lands before `reserve_late_return_buffers` hands the now-heap
         // return its `__retbuf` and before the H5 snapshot counts attributes.
+        // @PLN249 B18 — a lone member's partners, now that it declared what they name.
+        #[cfg(feature = "mmap")]
+        self.place_deferred();
         self.between_passes();
         let pass1_attr_counts: Vec<usize> = (0..self.data.definitions.len())
             .map(|d| self.data.attributes(d as u32))

@@ -1035,6 +1035,12 @@ pub struct Parser {
     /// @PLN249 — the files placed from their headers (canonical paths): a file placed must
     /// use placed files only (`place_file`).
     placed_files: std::collections::HashSet<String>,
+    /// @PLN249 B18 — the partners of a member built alone placed when the first pass ends
+    /// (`Parser::place_deferred`), by name and file.
+    deferred_places: Vec<(String, String)>,
+    /// Set while [`Self::deferred_places`] are placed: their use of the parsed member is
+    /// allowed then alone.
+    placing_deferred: bool,
     /// @PLN249 — each placed file's header, kept until the program has laid out its types
     /// (`headers::read_values_again`, `between_passes`).
     #[cfg_attr(
@@ -2952,6 +2958,8 @@ impl Parser {
             pkg_dep_cache: std::collections::HashMap::new(),
             use_paths: std::collections::HashMap::new(),
             placed_files: std::collections::HashSet::new(),
+            deferred_places: Vec::new(),
+            placing_deferred: false,
             placed_headers: Vec::new(),
             file_sources: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
@@ -3841,6 +3849,11 @@ impl Parser {
                     // second sentence is the one that reads like the answer.  So the level
                     // is snapshotted across the search and the specific refusal is left to
                     // speak alone.
+                    // @PLN249 B18 — placed when the first pass ends.
+                    if self.is_deferred(&id) {
+                        self.lexer.has_token(";");
+                        continue;
+                    }
                     let level_before = self.lexer.diagnostics().level();
                     let f = self.lib_path(&id);
                     let refused = self.lexer.diagnostics().level() == Level::Fatal
@@ -4176,6 +4189,9 @@ impl Parser {
                     self.place_at(&name, &f);
                     if self.data.use_exists(&name) {
                         placed_any = true;
+                        continue;
+                    }
+                    if self.is_deferred(&name) {
                         continue;
                     }
                     let cur = self.lexer.pos().file.to_string();
