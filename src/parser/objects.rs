@@ -6558,11 +6558,16 @@ impl Parser {
     /// itself (`@FR-L-CapHeap`), read as `OpGetDbRef(__closure, slot)`, which the projection
     /// walk does not take for a field.  `x = A { a: ea(x) + 1 }` inside the closure reads the
     /// record the variant reset clears, so it stages as the same rebind outside does (P17-D3).
+    /// A place inside the captured record (`h.v = A { a: ea(h.v) + 1 }`, a cell's value) is that
+    /// slot's too: any other read of the slot counts as a read of it.
     /// `None` for anything else, which keeps the literal's behaviour for every other place.
     fn capture_slot_place(&self, code: &Value) -> Option<(u16, u32)> {
         let Value::Call(d, a) = code.unspan() else {
             return None;
         };
+        if crate::use_analysis::is_projection_op(&self.data, *d) {
+            return self.capture_slot_place(a.first()?);
+        }
         if self.closure_param == u16::MAX || self.data.def(*d).name() != "OpGetDbRef" {
             return None;
         }
