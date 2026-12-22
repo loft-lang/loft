@@ -2495,6 +2495,15 @@ impl<'a> Ownership<'a> {
             self.ret_memo.insert(d_nr, (c, usize::MAX));
             return c;
         }
+        // `@FR-O-Move` — a tail local that walks one parameter answers that parameter's borrow,
+        // as the parser decided on the same verdict; on the parser's bodies its binds are still
+        // the copies the walk clause turns into views later in the scope pass.
+        if let Some(base) = crate::copy_view::walks_into_return(self.data, d_nr) {
+            let c = Own::Borrowed { base };
+            self.ret_memo.insert(d_nr, (c, usize::MAX));
+            span_put_return_class(self.data, d_nr, c);
+            return c;
+        }
         let tail = fn_body_tail(&def.code);
         // No loft body (native op / `#rust` stdlib): no intraprocedural join to
         // recover — the flattened canonical fact is exact. Its base is the first
@@ -4988,6 +4997,11 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
     // written: each answers a visible parameter, a projection of one, or null, with no local
     // between — a native's canonical fact stands as it is.
     if !def.is_loft_defined() || matches!(def.code, Value::Null) {
+        return true;
+    }
+    // `@FR-O-Move` — a walking tail local answers a view of the parameter it walks on every
+    // path, the one local between an exit and a parameter that names no store of its own.
+    if crate::copy_view::walks_into_return(data, fn_nr).is_some() {
         return true;
     }
     let mut direct = true;

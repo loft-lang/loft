@@ -37,6 +37,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         return;
     }
     if !matches!(data.def(d_nr).code().unspan(), Value::Block(_)) {
+        returned_walk(data, d_nr);
         return;
     }
     let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
@@ -110,6 +111,42 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         }
     }
     walk_clause(&mut code, data, d_nr, &frees, trace);
+    data.definitions[d_nr as usize].code = code;
+}
+
+/// The walk clause over a body the scope pass gave a prelude, `{ x = null; … }` then the body
+/// block: it declares a local the body answers at its tail ahead of the block, which is where a
+/// walk returned as a borrow of a parameter lives (`@FR-O-Move`).  The plain clause admits no
+/// returned local, so only the walk clause is asked, of the block; a null init of a local that
+/// becomes a view is a view's init too.
+fn returned_walk(data: &mut Data, d_nr: u32) {
+    let Value::Insert(ops) = data.def(d_nr).code().unspan() else {
+        return;
+    };
+    let Some((last, prelude)) = ops.split_last() else {
+        return;
+    };
+    if !matches!(last.unspan(), Value::Block(_))
+        || !prelude.iter().all(
+            |p| matches!(p.unspan(), Value::Set(_, rhs) if matches!(rhs.unspan(), Value::Null)),
+        )
+    {
+        return;
+    }
+    let n = ops.len() - 1;
+    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    if let Value::Insert(ops) = &mut code {
+        let mut body = std::mem::replace(&mut ops[n], Value::Null);
+        let frees = crate::const_fn::free_ops(data);
+        walk_clause(
+            &mut body,
+            data,
+            d_nr,
+            &frees,
+            crate::keys::trace_copy_view(),
+        );
+        ops[n] = body;
+    }
     data.definitions[d_nr as usize].code = code;
 }
 
@@ -675,9 +712,32 @@ fn steps_inside(code: &Value, range: &[&Value], steps: &[u16], frees: &[u32]) ->
     })
 }
 
+/// The variable a walk bind `t = …` binds: `a` for `t = a`, and for the spelling this pass
+/// rewrites it to, `t = OpGetField(a, 0, tp)` with `tp` `a`'s own record — the view of `a`
+/// itself, which a projection of `a`'s first field is not (its type is the field's).  `None`
+/// for any other right-hand side.
+fn bind_source(rhs: &Value, vars: &Function, data: &Data) -> Option<u16> {
+    match rhs.unspan() {
+        Value::Var(a) => Some(*a),
+        Value::Call(f, args) if data.def(*f).name() == "OpGetField" => match args.as_slice() {
+            [Value::Var(a), Value::Int(0), Value::Int(tp)] => walk_record(vars.tp(*a))
+                .filter(|(d, _)| i32::from(data.def(*d).known_type()) == *tp)
+                .map(|_| *a),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The fresh sources of walk cursor `t` — every non-null `Set(t, Var(a))` but one from a step
 /// local — or `None` when some set of `t` is neither such a bind nor a step.
-fn walk_sources(code: &Value, t: u16, data: &Data, step_locals: &[u16]) -> Option<Vec<u16>> {
+fn walk_sources(
+    code: &Value,
+    t: u16,
+    vars: &Function,
+    data: &Data,
+    step_locals: &[u16],
+) -> Option<Vec<u16>> {
     let mut sources = Vec::new();
     let mut steps = 0;
     let mut ok = true;
@@ -686,11 +746,11 @@ fn walk_sources(code: &Value, t: u16, data: &Data, step_locals: &[u16]) -> Optio
             && *x == t
             && !is_null_value(rhs, data)
         {
-            match rhs.unspan() {
-                Value::Var(a) if step_locals.contains(a) => steps += 1,
-                Value::Var(a) => sources.push(*a),
-                r if is_self_step(r, t, data) => steps += 1,
-                _ => ok = false,
+            match bind_source(rhs, vars, data) {
+                Some(a) if step_locals.contains(&a) => steps += 1,
+                Some(a) => sources.push(a),
+                None if is_self_step(rhs, t, data) => steps += 1,
+                None => ok = false,
             }
         }
     });
@@ -968,66 +1028,34 @@ fn walk_clause(code: &mut Value, data: &mut Data, d_nr: u32, frees: &[u32], trac
     }
     for t in cands {
         let vars = data.def(d_nr).variables();
-        let verdict = (|| -> Result<(u32, Vec<u16>, Vec<u16>), &'static str> {
-            if vars.is_argument(t) || vars.is_captured(t) {
-                return Err("a parameter or a captured local");
-            }
-            let (rd, _) = walk_record(vars.tp(t)).ok_or("not a record")?;
-            let steps = step_locals(code, t, rd, vars, data, frees)
-                .ok_or("a local bound to its child is not only read")?;
-            let sources = walk_sources(code, t, data, &steps)
-                .ok_or("not a walk: a set that is not a bind or a self step")?;
-            let w = vars.owner_witness(t);
-            if !walk_only_read(code, t, w, None, data, frees, false) {
-                return Err("written, returned, stored or handed on");
-            }
-            let range =
-                live_range(code, t, frees).ok_or("mentioned outside the block that binds it")?;
-            if !steps_inside(code, &range, &steps, frees) {
-                return Err("a local bound to its child is mentioned outside the walk");
-            }
-            // Each bind is judged on its own segment — from it to the next bind of `t` — against
-            // its own source: a second walk's source may be written while the first walk runs.
-            let reach = Reach::new(data, rd);
-            let mut at = 0;
-            let mut current = sources[0];
-            let mut segment: Vec<&Value> = Vec::new();
-            let mut segments: Vec<(u16, Vec<&Value>)> = Vec::new();
-            for st in &range {
-                if let Value::Set(x, rhs) = st.unspan()
-                    && *x == t
-                    && let Value::Var(a) = rhs.unspan()
-                {
-                    segments.push((current, std::mem::take(&mut segment)));
-                    at += 1;
-                    current = *a;
-                    continue;
+        // `@FR-O-Move` — a walk answered at the function's tail is admitted where the return
+        // already borrows every parameter it walks: the parser answered that borrow on this
+        // same verdict (`walk_view_of_argument`), so the walk must be the view it promised.
+        let def = data.def(d_nr);
+        let borrowed: Vec<u16> = def
+            .returned()
+            .depend()
+            .iter()
+            .filter_map(|&a| {
+                let name = &def.attributes().get(a as usize)?.name;
+                vars.arguments().into_iter().find(|&v| vars.name(v) == name)
+            })
+            .collect();
+        let tail = if borrowed.is_empty() {
+            None
+        } else {
+            without_tail_exit(code, t)
+        };
+        let verdict = match &tail {
+            Some(stripped) => walk_verdict(stripped, vars, data, t, frees).and_then(|ok| {
+                if ok.1.iter().all(|s| borrowed.contains(s)) {
+                    Ok(ok)
+                } else {
+                    Err("returned, and a source is not a parameter the return borrows")
                 }
-                segment.push(st);
-            }
-            segments.push((current, segment));
-            if at + 1 != sources.len() {
-                return Err("a bind nested below the block that binds it");
-            }
-            for (src, seg) in &segments {
-                if !walk_source_ok(vars, data, rd, *src, seg, frees) {
-                    return Err("a source that is neither the caller's nor an undisturbed owner");
-                }
-                let cx = WalkCx {
-                    vars,
-                    data,
-                    reach: &reach,
-                    t,
-                    w,
-                    steps: &steps,
-                    frees,
-                };
-                if let Some(why) = seg.iter().find_map(|s| walk_disturbs(s, &cx, &[*src])) {
-                    return Err(why);
-                }
-            }
-            Ok((rd, sources, steps))
-        })();
+            }),
+            None => walk_verdict(code, vars, data, t, frees),
+        };
         match verdict {
             Ok((rd, sources, steps)) => {
                 apply_walk(code, data, d_nr, frees, t, rd, &sources, &steps);
@@ -1043,6 +1071,198 @@ fn walk_clause(code: &mut Value, data: &mut Data, d_nr: u32, frees: &[u32], trac
             Err(why) => walk_declined(data.def(d_nr).name(), vars.name(t), why, trace),
         }
     }
+}
+
+/// The walk clause's admission of cursor `t` over `code`: the cursor's record, its fresh
+/// sources and its step locals, or the clause that declines it.  `code` is the function body,
+/// or that body with its tail exit removed (`without_tail_exit`) where the tail answers `t`.
+fn walk_verdict(
+    code: &Value,
+    vars: &Function,
+    data: &Data,
+    t: u16,
+    frees: &[u32],
+) -> Result<(u32, Vec<u16>, Vec<u16>), &'static str> {
+    if vars.is_argument(t) || vars.is_captured(t) {
+        return Err("a parameter or a captured local");
+    }
+    let (rd, _) = walk_record(vars.tp(t)).ok_or("not a record")?;
+    let steps = step_locals(code, t, rd, vars, data, frees)
+        .ok_or("a local bound to its child is not only read")?;
+    let sources = walk_sources(code, t, vars, data, &steps)
+        .ok_or("not a walk: a set that is not a bind or a self step")?;
+    let w = vars.owner_witness(t);
+    if !walk_only_read(code, t, w, None, data, frees, false) {
+        return Err("written, returned, stored or handed on");
+    }
+    let range = live_range(code, t, frees).ok_or("mentioned outside the block that binds it")?;
+    if !steps_inside(code, &range, &steps, frees) {
+        return Err("a local bound to its child is mentioned outside the walk");
+    }
+    // Each bind is judged on its own segment — from it to the next bind of `t` — against
+    // its own source: a second walk's source may be written while the first walk runs.
+    let reach = Reach::new(data, rd);
+    let mut at = 0;
+    let mut current = sources[0];
+    let mut segment: Vec<&Value> = Vec::new();
+    let mut segments: Vec<(u16, Vec<&Value>)> = Vec::new();
+    for st in &range {
+        if let Value::Set(x, rhs) = st.unspan()
+            && *x == t
+            && let Some(a) = bind_source(rhs, vars, data)
+        {
+            segments.push((current, std::mem::take(&mut segment)));
+            at += 1;
+            current = a;
+            continue;
+        }
+        segment.push(st);
+    }
+    segments.push((current, segment));
+    if at + 1 != sources.len() {
+        return Err("a bind nested below the block that binds it");
+    }
+    for (src, seg) in &segments {
+        if !walk_source_ok(vars, data, rd, *src, seg, frees) {
+            return Err("a source that is neither the caller's nor an undisturbed owner");
+        }
+        let cx = WalkCx {
+            vars,
+            data,
+            reach: &reach,
+            t,
+            w,
+            steps: &steps,
+            frees,
+        };
+        if let Some(why) = seg.iter().find_map(|s| walk_disturbs(s, &cx, &[*src])) {
+            return Err(why);
+        }
+    }
+    Ok((rd, sources, steps))
+}
+
+/// `code` with its tail exit removed where that exit answers `t` (`… ; t` or `return t`), the
+/// one read a returned walk adds; `None` for any other tail.
+fn without_tail_exit(code: &Value, t: u16) -> Option<Value> {
+    let Value::Block(bl) = code.unspan() else {
+        return None;
+    };
+    let last = bl.operators.last()?;
+    let answers_t = |v: &Value| matches!(v.unspan(), Value::Var(x) if *x == t);
+    let tail = match last.unspan() {
+        Value::Return(r) => answers_t(r),
+        other => answers_t(other),
+    };
+    if !tail {
+        return None;
+    }
+    let mut stripped = (**bl).clone();
+    if let Some(l) = stripped.operators.last_mut() {
+        *l = Value::Null;
+    }
+    Some(Value::Block(Box::new(stripped)))
+}
+
+/// `@FR-O-Move` — the parameter function `d_nr` answers the borrow of through a walking tail
+/// local, where its return names that parameter: the oracle's reading of what the parser
+/// decided with [`walk_view_of_argument`], asked of the body as the parser left it.  `None` for
+/// every other function, which the oracle classes from its body as before.
+pub fn walks_into_return(data: &Data, d_nr: u32) -> Option<u16> {
+    let def = data.def(d_nr);
+    // After the scope pass the body may sit under its prelude (`returned_walk`).
+    let bl = match def.code().unspan() {
+        Value::Block(bl) => bl,
+        Value::Insert(ops) => match ops.split_last() {
+            Some((last, prelude))
+                if prelude.iter().all(
+                    |p| matches!(p.unspan(), Value::Set(_, r) if matches!(r.unspan(), Value::Null)),
+                ) =>
+            {
+                match last.unspan() {
+                    Value::Block(bl) => bl,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let t = match bl.operators.last()?.unspan() {
+        Value::Var(t) => *t,
+        Value::Return(r) => match r.unspan() {
+            Value::Var(t) => *t,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let vars = def.variables();
+    if vars.is_argument(t) || def.returned().depend().is_empty() {
+        return None;
+    }
+    let p = walk_view_of_argument(&bl.operators, vars, data, t)?;
+    let name = vars.name(p);
+    def.returned()
+        .depend()
+        .iter()
+        .any(|&a| {
+            def.attributes()
+                .get(a as usize)
+                .is_some_and(|at| at.name == name)
+        })
+        .then_some(p)
+}
+
+/// `@FR-O-Move` with `@FR-R-CopyView`'s walk clause — the parameter a function's tail local
+/// `t` is a walking view of, where the walk clause admits `t` once its tail exit is set aside
+/// and every source of the walk is that one parameter.  The return then borrows the parameter
+/// and the callee copies nothing; `None` keeps the copy into the return buffer.  `body` is the
+/// function's statements as the parser holds them.
+pub fn walk_view_of_argument(body: &[Value], vars: &Function, data: &Data, t: u16) -> Option<u16> {
+    if !crate::keys::copy_view_enabled()
+        || !crate::keys::copy_view_walk_enabled()
+        || vars.is_argument(t)
+        || walk_record(vars.tp(t)).is_none()
+    {
+        return None;
+    }
+    // A cheap screen before the body is cloned: some set of `t` binds a parameter.
+    let mut binds_argument = false;
+    for s in body {
+        s.walk(&mut |n| {
+            if let Value::Set(x, rhs) = n
+                && *x == t
+                && bind_source(rhs, vars, data).is_some_and(|a| vars.is_argument(a))
+            {
+                binds_argument = true;
+            }
+        });
+    }
+    if !binds_argument {
+        return None;
+    }
+    let mut exits = false;
+    for s in &body[..body.len().saturating_sub(1)] {
+        s.walk(&mut |n| exits |= matches!(n, Value::Return(_)));
+    }
+    if exits {
+        return None;
+    }
+    let code = Value::Block(Box::new(crate::data::Block {
+        name: "walk view",
+        operators: body.to_vec(),
+        result: Type::Void,
+        scope: 0,
+        var_size: 0,
+    }));
+    let stripped = without_tail_exit(&code, t)?;
+    let frees = crate::const_fn::free_ops(data);
+    let (_, sources, _) = walk_verdict(&stripped, vars, data, t, &frees).ok()?;
+    let p = sources[0];
+    (sources.iter().all(|&s| s == p)
+        && vars.is_argument(p)
+        && !matches!(vars.tp(p), Type::RefVar(_)))
+    .then_some(p)
 }
 
 #[expect(
