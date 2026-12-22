@@ -743,7 +743,7 @@ pub fn promoted_vector_refill(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::No
   PrePost { some: true, pre: pre, post: post, waits: waits }
 }
 
-// port: scopes/drops.rs fn displaced_capture (`@FR-H-Drop` over `@FR-L-CapWrite`) — the release
+// port: fn displaced_capture (`@FR-H-Drop` over `@FR-L-CapWrite`) — the release
 // a write of a CELL's `S?` owes the record it displaces, to run just before the write: a
 // captured local is a local, whichever side of the closure writes it.  The cascade asks the tag
 // itself.  Null where nothing is owed.

@@ -2358,7 +2358,7 @@ pub fn vector_value_body_off() -> boolean {
   env_variable("LOFT_NO_VECTOR_VALUE_BODY") != null
 }
 
-// port: use_analysis.rs fn captured_place (`@FR-L-CapHeap`) — the place of a CAPTURED record or
+// port: fn captured_place (`@FR-L-CapHeap`) — the place of a CAPTURED record or
 // collection, read through the pointer the closure record holds (`OpGetDbRef(__closure, slot)`):
 // the closure record's variable, and an offset whose high half is the pointer's slot, so the
 // fields of two captures never read as one place.  Null for every other value.
