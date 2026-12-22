@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q29 — `e01` with the conversion written at every position (quiet-answers.md): what a
+// program says under B, where a plain enum becomes an integer only by `as integer`
+// (`@FR-Op-EnumNum`).  It answers what `e01` answers today, on every rule, and the Q29 prototype
+// (`q29_census.patch` with `LOFT_Q29_RULE=B` or `C`) refuses none of it.  A `u8` slot takes
+// `k as u8`: `k as integer` into it is a narrowing, refused as any integer is.
+enum Kind { Hot, Cold, Mild }
+struct R { n: integer }
+fn plus(n: integer) -> integer { n + 100 }
+fn opt(n: integer?) -> integer { n ?? -1 }
+fn small(n: u8) -> integer { n + 0 }
+fn ret(k: Kind) -> integer { k as integer }
+fn main() {
+  k = Cold;
+  v = [10, 20, 30, 40];
+  println("argument integer:{plus(k as integer)} integer?:{opt(k as integer)} u8:{small(k as u8)}");
+  println("operator k+1:{(k as integer) + 1} 1+k:{1 + (k as integer)} k*10:{(k as integer) * 10} -k:{-(k as integer)} k<3:{(k as integer) < 3}");
+  n: integer = k as integer;
+  r = R { n: k as integer };
+  s = R { n: 0 };
+  s.n = k as integer;
+  println("store    local:{n} field:{r.n} assigned:{s.n} return:{ret(k)}");
+  w: vector<integer> = [k as integer, k as integer];
+  v += [k as integer];
+  c = 5;
+  c += k as integer;
+  println("element  literal:{w} appended:{v[4]} compound:{c} index:{v[k as integer]}");
+  for i in 0..(Mild as integer) { println("range    {i}"); }
+}
+// EXPECT: argument integer:102 integer?:2 u8:2
+// EXPECT: operator k+1:3 1+k:3 k*10:20 -k:-2 k<3:true
+// EXPECT: store    local:2 field:2 assigned:2 return:2
+// EXPECT: element  literal:[2,2] appended:2 compound:7 index:30
+// EXPECT: range    0
+// EXPECT: range    1
+// EXPECT: range    2

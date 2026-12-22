@@ -16,7 +16,7 @@ word at the site asks for?**
 | Candidate | The quiet answer | The rule that gives it | Status |
 |---|---|---|---|
 | Q28 | a default that reads a field declared below it reads storage nothing wrote: 0, an empty vector, or a null inside a non-null type | `(F-Default-Field)` | ruled B (2026-12-22): a default reads a field above it or one with no default, through computed fields too; anything else refused where declared; built |
-| Q29 | a plain enum is its variant number wherever an integer is expected — at some positions, and refused at others | `(C-Var)`, `(Op-EnumNum)` | the owner's call; recommended: `as integer`, everywhere |
+| Q29 | a plain enum is its variant number wherever an integer is expected — at some positions, and refused at others | `(C-Var)`, `(Op-EnumNum)` | the owner's call; recommended: `as integer`, everywhere (B); counted and run: three suite cells change |
 | Q30 | a value that is not there is "less than" every value, a sum that overflowed included | `(E-NullArg)`, `(E-Uncomp)` | ruled C (2026-12-22): the order kept, `ordering-of-a-nullable` warns at the site; built |
 
 None of the three is a defect.  Each is a WRITTEN rule, and the interpreter and the C backend
@@ -26,9 +26,10 @@ the builder stream with the cells that state it.
 
 **Measured** 2026-12-18 on `laptop-superinstructions` at `bad793d9d`, a debug build, on
 `--interpret` and `--native`.  Every probe carries what it prints today in its header, and
-[`probes/quiet-answers/check.py`](probes/quiet-answers/check.py) runs all fourteen on both
-backends in half a minute (14 of 14 as stated; a bent expectation reads `MOVED`).  The
-alternatives below are read off the rules, not run: none of them is built.
+[`probes/quiet-answers/check.py`](probes/quiet-answers/check.py) runs all sixteen on both
+backends in half a minute (16 of 16 as stated on `43663810f0`; a bent expectation reads
+`MOVED`).  Q28's and Q30's rulings are built; Q29's alternatives are run by a prototype behind a
+switch (§ Q29), not built.
 
 ## Q28 — a default reads a field its own default has not filled
 
@@ -137,14 +138,32 @@ conversion happened.
 **Recommended: B.**  `as integer` is the spelling `(Op-EnumNum)` already defines, and `==`, the
 float slot and the inferred local already ask for it: B gives the pair one answer.  With the
 `as` written, `names[k as integer]` is still off by one, but the reader sees a number being
-made and the rule that says which.  C keeps the two answers.  **Cost, partly counted**: the
-conversion census @PLN251 step S5 ran over 4,609 programs shows `OpConvIntFromEnum` at 897
-sites; 3 are a store through an argument, all suite cells that state the conversion (`cv5`,
-`f(Co.Green)`, `tag1932`), 10 are a written `as integer`, and 884 are operands, which that
-census cannot split: `a == B` between two values of one enum is lowered through the same
-operator as `k + 1`.  The operand count wants one more column in
-[`conv_census.patch`](../251-front-end-in-strata/probes/conv_census.patch) (the other
-operand's type) and is not taken here.
+made and the rule that says which.  C keeps the two answers: `n: integer = k` taken and `k == 2`
+refused, and `e04`'s store into an `integer?` field still parts the backends.
+
+**Cost, counted** 2026-12-22 on tuxedo-loft2 at `43663810f0`
+([`q29_prototype.patch`](probes/quiet-answers/q29_prototype.patch) with `LOFT_Q29_CENSUS=1`,
+[`q29_census_agg.py`](probes/quiet-answers/q29_census_agg.py)): 5,226 programs — the tree, the
+language suite, the published libraries and the three games — every one reaching the second
+pass, 495 sites where a plain enum becomes an integer, each counted once:
+
+| Where | Sites | Under B |
+|---|---|---|
+| an operator over two values of one enum (`a == b`, `d > North`) | 478 | kept: no integer is in the text |
+| a written `as integer` | 10 | kept |
+| an argument, a declared bind | 6 | refused: three suite cells that state this conversion (`Disp-Specific` `cv5`, `C-Var`, `T-Sub/1932`) |
+| `k + 1`, `-k`, `c += k`, `v[k]`, `[k, k]`, `0..Mild`, a return, a field | 0 | nobody writes one outside these probes |
+
+**The alternatives, run.**  The same patch with `LOFT_Q29_RULE=B` or `C` refuses an implicit
+conversion where each rule would, everywhere but an operator over two values of one enum and a
+written `as`.  On `e01`, B refuses all twenty conversions and C the eight at an operator, an
+index and a range; `e04` is refused under B and still parts the backends under C.
+[`e06`](probes/quiet-answers/e06_every_position_with_as_integer_written.loft), `e01` with the
+conversion written, answers what `e01` answers today under A, B and C on both backends — with
+one spelling to learn: a `u8` slot takes `k as u8`, since `k as integer` into it is a narrowing.
+Over the 309 programs with a conversion of their own, B refuses only the three cells above (a
+reference receiver, `self == Red` with `self: &Colour`, is one enum too; the prototype missed
+it), and C refuses none.
 
 ## Q30 — a missing value passes every "less than" test
 

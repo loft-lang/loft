@@ -1,0 +1,158 @@
+diff --git a/src/parser/call_args.rs b/src/parser/call_args.rs
+index 6682422691..616545529d 100644
+--- a/src/parser/call_args.rs
++++ b/src/parser/call_args.rs
+@@ -434,7 +434,13 @@ impl Parser {
+                     arg_at.as_ref(),
+                 )
+             } else {
+-                self.convert_admitting(&mut actual_code, actual_type, &tp)
++                // Q29 prototype: an operator over two values of one plain enum.
++                let outer_same = self.q29_same_enum;
++                self.q29_same_enum |= types.len() == 2
++                    && matches!((types[0].base(), types[1].base()), (Type::Enum(a, false, _), Type::Enum(b, false, _)) if a == b);
++                let ok = self.convert_admitting(&mut actual_code, actual_type, &tp);
++                self.q29_same_enum = outer_same;
++                ok
+             };
+             if accepted && report {
+                 let pos = arg_pos
+diff --git a/src/parser/calls.rs b/src/parser/calls.rs
+index c9fe2d9504..c73136886b 100644
+--- a/src/parser/calls.rs
++++ b/src/parser/calls.rs
+@@ -1349,7 +1349,21 @@ impl Parser {
+         list: &[Value],
+         types: &[Type],
+     ) -> Type {
++        if !self.first_pass
++            && std::env::var_os("LOFT_Q29_CENSUS").is_some()
++            && types.iter().any(|t| matches!(t.base(), Type::Enum(_, false, _)))
++        {
++            let p = self.lexer.pos();
++            eprintln!("Q29OP {}:{} {op} types={:?}", p.file, p.line, types.iter().map(|t| t.base().clone()).collect::<Vec<_>>());
++        }
++        let outer_same = self.q29_same_enum;
++        self.q29_same_enum = types.len() == 2
++            && matches!(types[0].base(), Type::Enum(_, false, _))
++            && types[0].base() == types[1].base()
++            || types.len() == 2
++                && matches!((types[0].base(), types[1].base()), (Type::Enum(a, false, _), Type::Enum(b, false, _)) if a == b);
+         let tp = self.call_op_as(code, op, op, list, types);
++        self.q29_same_enum = outer_same;
+         if matches!(op, "==" | "!=")
+             && !self.first_pass
+             && crate::env_once!(std::env::var_os("LOFT_TRACE_EQ_IDENTITY").is_some())
+diff --git a/src/parser/convert.rs b/src/parser/convert.rs
+index b80224e22f..044f8750ab 100644
+--- a/src/parser/convert.rs
++++ b/src/parser/convert.rs
+@@ -129,6 +129,7 @@ impl Parser {
+     /// `convert` returns; after a REFUSAL (a narrow width) it returns `true`, because the
+     /// refusal has been reported and the caller's generic "cannot assign" would be a second
+     /// diagnostic for one store.
++    #[track_caller]
+     pub(crate) fn convert_store(
+         &mut self,
+         code: &mut Value,
+@@ -171,6 +172,7 @@ impl Parser {
+     /// (a tuple literal's member, an index): where there was silence yesterday an ERROR
+     /// today refuses a program that compiled, which the freeze forbids; a warning is the
+     /// strict gain, and raising the tier is COMPATIBILITY.md's process.
++    #[track_caller]
+     pub(crate) fn convert_store_lenient(
+         &mut self,
+         code: &mut Value,
+@@ -188,6 +190,7 @@ impl Parser {
+         self.convert_store_as(code, is_type, should, ctx)
+     }
+ 
++    #[track_caller]
+     pub(super) fn convert_store_as(
+         &mut self,
+         code: &mut Value,
+@@ -221,6 +224,7 @@ impl Parser {
+     /// condition, an overload trial, `&&`/`||` operands — so @FR-N-Store has nothing to say
+     /// and is not asked.  Every admitting caller is one of those and is named at its site; a
+     /// caller that should admit and does not gets a spurious warning, which the corpus shows.
++    #[track_caller]
+     pub(crate) fn convert_admitting(
+         &mut self,
+         code: &mut Value,
+@@ -1162,6 +1166,33 @@ impl Parser {
+     #[track_caller]
+     #[expect(clippy::too_many_lines, reason = "inherited")]
+     pub(crate) fn convert(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
++        if !self.first_pass
++            && std::env::var_os("LOFT_Q29_CENSUS").is_some()
++            && matches!(is_type.base(), Type::Enum(_, false, _))
++            && matches!(should.base(), Type::Integer(..))
++        {
++            let at = std::panic::Location::caller();
++            let p = self.lexer.pos();
++            eprintln!("Q29CONV {}:{} caller={}:{}", p.file, p.line, at.file(), at.line());
++        }
++        if !self.first_pass
++            && matches!(is_type.base(), Type::Enum(_, false, _))
++            && matches!(should.base(), Type::Integer(..))
++            && !self.q29_same_enum
++            && let Ok(rule) = std::env::var("LOFT_Q29_RULE")
++        {
++            let caller = std::panic::Location::caller();
++            let written_as = caller.file().ends_with("operators.rs") && caller.line() == 6791;
++            let at_operator = caller.file().ends_with("call_args.rs") && caller.line() == 437
++                || caller.file().ends_with("fields.rs") && caller.line() == 2859;
++            if !written_as && (rule == "B" || rule == "C" && at_operator) {
++                diagnostic!(
++                    self.lexer,
++                    Level::Error,
++                    "Q29 {rule}: a plain enum becomes an integer only by `as integer`"
++                );
++            }
++        }
+         self.convert_cursor_keeps(code, is_type, should);
+         // `@FR-N-Intro`, `@FR-C-Never` — a value typed `null` that is not the literal itself is
+         // an `if` or `match` whose other arms never finish (`if c { return x } else { null }`):
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 1eb51fec18..d003272555 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -6616,6 +6616,17 @@ use a separate collection or add after the loop"
+             && !matches!(s_type, Type::Optional(_))
+             && matches!(s_type.base(), Type::Enum(_, false, _))
+         {
++            if !self.first_pass && std::env::var_os("LOFT_Q29_CENSUS").is_some() {
++                let p = self.lexer.pos();
++                eprintln!("Q29CONV {}:{} caller=declared-bind", p.file, p.line);
++            }
++            if !self.first_pass && std::env::var("LOFT_Q29_RULE").is_ok_and(|r| r == "B") {
++                diagnostic!(
++                    self.lexer,
++                    Level::Error,
++                    "Q29 B: a plain enum becomes an integer only by `as integer`"
++                );
++            }
+             *code = self.cl("OpConvIntFromEnum", std::slice::from_ref(code));
+             s_type = crate::data::I64.clone();
+         }
+diff --git a/src/parser/mod.rs b/src/parser/mod.rs
+index e6b74b79f3..fb17b50f51 100644
+--- a/src/parser/mod.rs
++++ b/src/parser/mod.rs
+@@ -2084,6 +2084,8 @@ pub struct Parser {
+     /// field reads is a `$` used WHOLE — passed on, or a method's receiver — which reads every
+     /// field of the record, those not filled yet among them.
+     pub(crate) init_dollar_uses: u32,
++    /// Q29 prototype: the operator being resolved takes two values of one plain enum.
++    pub(crate) q29_same_enum: bool,
+     pub(crate) init_dollar_field_reads: u32,
+     /// @PLN196 — while a field default that reads `$` and builds a value is re-parsed into a
+     /// function of its own, the struct whose record `$` is there: inside that function `$`
+@@ -3060,6 +3062,7 @@ impl Parser {
+             default_path_reads: Vec::new(),
+             init_reads_record: false,
+             init_dollar_uses: 0,
++            q29_same_enum: false,
+             init_dollar_field_reads: 0,
+             dollar_record: None,
+             upgrade_fills: false,
