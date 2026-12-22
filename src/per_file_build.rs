@@ -615,8 +615,15 @@ fn run_job(
         .iter()
         .map(|m| m.path.rsplit(['/', '\\']).next().unwrap_or(&m.path))
         .collect();
+    // A use-cycle's job reads as its first file and how many more: a cycle of dozens of
+    // files named in full would fill the report.
+    let what = match names.as_slice() {
+        [one] => (*one).to_string(),
+        [first, rest @ ..] => format!("{first} and {} more of its use cycle", rest.len()),
+        [] => String::new(),
+    };
     Ok(crate::build_times::Proc {
-        what: names.join("+"),
+        what,
         wall_ms: ms,
         cpu_ms: ran.cpu_ms,
         peak_kib: ran.peak_kib,
