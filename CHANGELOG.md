@@ -16,6 +16,11 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A tuple holds no `reference<T>`.**  A tuple member is a value, so `(integer, reference<Node>?)`
+is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored
+null read as present.  Put the pair in a struct whose field is the reference: `struct Link { k:
+integer, r: reference<Node>? }`.  A record held by value, `(integer, Leaf?)`, is unchanged.
+
 **An absent value matches only `null` and `_`.**  A `match` on a `vector?`, `boolean?`, record
 or enum that may be null no longer lets an absent value take a value arm: `[]` does not take an
 absent vector, `false` does not take an absent `boolean`, and a struct pattern does not take an

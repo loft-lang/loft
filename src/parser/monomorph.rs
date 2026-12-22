@@ -604,10 +604,7 @@ impl Parser {
         if !self.data.is_placeholder_instance(d) {
             return u32::MAX;
         }
-        let Some(key) = Data::split_key(self.data.def(d).name()) else {
-            return u32::MAX;
-        };
-        let template = self.data.def_nr(key.rest);
+        let template = self.data.instance_key_target(d);
         if template == u32::MAX || self.data.def_type(template) != DefType::Generic {
             return u32::MAX;
         }

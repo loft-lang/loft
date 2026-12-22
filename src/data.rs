@@ -14128,6 +14128,27 @@ impl Data {
             })
     }
 
+    /// The definition an instance's key (`i_<spelling>_<name>`) names: its template, looked up
+    /// in the instance's OWN source, the template's library, where the instance is made.  The
+    /// source being parsed need not import the name: a qualified call (`gl::wrap(7)`, @C98)
+    /// instantiates a generic whose body calls another of its library's generics, and a lookup
+    /// in the caller's scope found nothing there (loft#2952).  Falls back to the caller's scope
+    /// (and the standard library) for an instance made outside its template's source.
+    /// `u32::MAX` for a definition that is not an instance.
+    #[must_use]
+    pub fn instance_key_target(&self, d_nr: u32) -> u32 {
+        let Some(def) = self.definitions.get(d_nr as usize) else {
+            return u32::MAX;
+        };
+        let Some(key) = Self::split_key(&def.name).filter(|k| k.kind == KeyKind::Instance) else {
+            return u32::MAX;
+        };
+        match self.def_names.get(key.rest, def.source) {
+            Some(t) => t,
+            None => self.def_nr(key.rest),
+        }
+    }
+
     /// An instance of a generic FUNCTION bound to a type VARIABLE (`i_1U_n_hole`), minted while
     /// another template's body was parsed: `relay<U>` calling `hole(u)` binds `hole`'s `T` to
     /// `U`.  It is the function-side twin of [`Self::is_open_instance`] — a stand-in for its

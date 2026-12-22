@@ -2945,6 +2945,25 @@ fn creates_stack_of(e: el::El, n: ir::Node, p: integer) -> boolean {
   false
 }
 
+// port: data.rs fn instance_key_target
+// The definition an instance's key names, looked up in the instance's own source — its
+// template's library — before the caller's scope, which need not import it (loft#2952).
+pub fn instance_key_target(e: el::El, d: integer) -> integer {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return -1;
+  }
+  cd = el::def(e, d);
+  if binds::split_key_kind(cd.name) != 3 {
+    return -1;
+  }
+  rest = binds::split_key_rest(cd.name);
+  if rest == "" {
+    return -1;
+  }
+  t = el::source_nr(e, cd.source, rest);
+  if t < 0 { el::def_nr(e, rest) } else { t }
+}
+
 pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
   if d < 0 || d >= len(e.b.data.definitions) {
     return -1;
@@ -2963,7 +2982,7 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
     return -1;
   }
   rest = binds::split_key_rest(cd.name);
-  t = if rest == "" { -1 } else { el::def_nr(e, rest) };
+  t = instance_key_target(e, d);
   if t < 0 && rest != "" {
     t = el::def_nr(e, "n_{rest}");
   }

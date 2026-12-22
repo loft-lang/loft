@@ -2908,8 +2908,7 @@ fn backward_ref_defnr(e: el::El, op: integer) -> integer {
     cd = el::def(e, op);
     if cd.def_type == el::DT_FUNCTION {
       if binds::split_key_kind(cd.name) == 3 {
-        rest = binds::split_key_rest(cd.name);
-        tmpl = if rest == "" { -1 } else { el::def_nr(e, rest) };
+        tmpl = el_ex_base::instance_key_target(e, op);
         if tmpl >= 0 && el::def(e, tmpl).def_type == el::DT_GENERIC {
           return tmpl;
         }

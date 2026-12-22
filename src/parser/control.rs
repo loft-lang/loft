@@ -12501,11 +12501,8 @@ impl Parser {
         if (op as usize) < self.data.definitions.len() {
             let def = self.data.def(op);
             // `D-Key` — an instance's key names its template outright.
-            if def.def_type() == DefType::Function
-                && let Some(key) = crate::data::Data::split_key(def.name())
-                    .filter(|k| k.kind == crate::data::KeyKind::Instance)
-            {
-                let tmpl = self.data.def_nr(key.rest);
+            if def.def_type() == DefType::Function {
+                let tmpl = self.data.instance_key_target(op);
                 if tmpl != u32::MAX && self.data.def_type(tmpl) == DefType::Generic {
                     return tmpl;
                 }
