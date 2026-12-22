@@ -677,7 +677,10 @@ fn an_edited_stdlib_is_never_served_from_the_source_key() {
     let _ = fa::remove_dir_all(&root);
 }
 
-/// Cell 6 — an edited `--lib` dependency is never served from the source key.
+/// Cell 6 — an edited `--lib` dependency is never served from the source key, whether the
+/// build that made the binary parsed the library or placed it from its header (6b).
+/// 6b: @falsified-at: 1e9b1d864b with a placed file left out of the sources — the run after the
+///   library's edit was served `d=28 b` from the key.
 // approved exemption: the source-keyed fast path is off on Windows by design (main.rs: DLL staging reads the parse); Windows substitute: `the_fast_path_declines_on_windows`
 #[cfg(not(windows))]
 #[test]
@@ -715,18 +718,11 @@ fn an_edited_library_is_never_served_from_the_source_key() {
     );
     assert_eq!(r.source_key(), "miss", "{}", r.stderr);
     let _ = fa::remove_dir_all(&root);
-}
 
-/// Cell 6b — a library a per-file build placed from its header is a source of the key as a
-/// parsed one is: once the program's own file is edited, the next build places the library
-/// instead of parsing it, and the binary that build makes must still miss when the library
-/// changes.  Answers by hand: `dep_value()` is 28 until it is edited to 777.
-/// @falsified-at: 1e9b1d864b with a placed file left out of the sources — the run after the
-///   library's edit was served `d=28 b` from the key.
-// approved exemption: the source-keyed fast path is off on Windows by design (main.rs: DLL staging reads the parse); Windows substitute: `the_fast_path_declines_on_windows`
-#[cfg(not(windows))]
-#[test]
-fn a_placed_library_edited_is_never_served_from_the_source_key() {
+    // Cell 6b — a library a per-file build placed from its header is a source of the key as
+    // a parsed one is: once the program's own file is edited, the next build places the
+    // library instead of parsing it, and the binary that build makes must still miss when
+    // the library changes.  Answers by hand: `dep_value()` is 28 until it is edited to 777.
     let root = fresh_root("placed");
     let lib = root.join("lib");
     fa::create_dir_all(&lib).expect("lib dir");
