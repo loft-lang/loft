@@ -92,7 +92,7 @@ rest hold it already in a narrower form or get it from the same steps
 | generic struct `Box<T>`, `T` a fn type | works | unchanged; `vector<T>` with `T` a fn type takes S3's width at instantiation |
 | `vector<fn>` | refused (`@C116`) | THIS plan, S0–S13 |
 | `vector<Struct>` with a capturing fn field, `hash<Row[key]>`, `sorted`, every keyed collection of such rows | refused (`@C75`'s collection clause); non-capturing rows work | S12: the row's child records live in the collection's store and S6's walk releases them; one step for all, since every collection names its content type through the same `database.vector(content)` family |
-| `vector<(text, fn)>`, a tuple element holding a capturing lambda | **answers `null`, no diagnostic, both backends, on main** (`probes/holders/v1_vector_of_tuple_fn.loft`); the non-capturing tuple answers right | a defect to file and fix first (S0's rule), then the S12 cascade covers the tuple's child records as a struct's |
+| `vector<(text, fn)>`, a tuple element holding a capturing lambda | **answers `null`, no diagnostic, both backends, on main** (loft#2959) (`probes/holders/v1_vector_of_tuple_fn.loft`); the non-capturing tuple answers right | a defect to file and fix first (S0's rule), then the S12 cascade covers the tuple's child records as a struct's |
 | a closure under `par` | a writing one refused | unchanged |
 
 ## Composition matrix — Stage A

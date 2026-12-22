@@ -216,7 +216,7 @@ cascade to reach them.
   element as a struct variable's release does; `@C75`'s collection clause is removed.
 - A **tuple element** (`vector<(text, fn)>`): the tuple builder's `OpChildRecInPlace` path
   (`src/parser/fields.rs:3275`) writes the member into the element's record; the defect of
-  README § The other holders (a capturing member answers `null`) is filed and fixed BEFORE
+  README § The other holders (a capturing member answers `null`, loft#2959) is fixed BEFORE
   this, as S0's rule says, since it is a wrong answer today and not a refusal.
 - An **enum variant** with a fn field as an element: the variant's payload walk
   (`allocation.rs:641`) reaches the slot; nothing to add once the struct row works.
