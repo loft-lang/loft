@@ -827,23 +827,36 @@ both: the member's new bodies and, from each partner's header, each partner func
 direct callees.  After the job, a member whose `@api` moved rebuilds the group (the existing
 rule), which also covers a partner that calls an edited function.
 
-**What it needs, in order** — each step falsified on the two-file cycle of
-`a_travelling_body_keeps_its_instances_placed_when_another_file_is_edited` before lil:
+**How it is built** — each part guarded in `tests/per_file_build.rs` by a two-file cycle whose
+units, after the edit, equal a fresh build's:
 
-1. **A function's callees in its header** (`static_callees`, by key), read into the call
-   graph for a placed function (`work_buffer::CallGraph`, `result_buffer::runs_again`): a
-   placed partner that calls back into the parsed member answers `reaches` as its body did.
-   Until then `place_file`'s rule stands — a placed file uses placed files only — because a
-   placed function with no edges reaches nothing.
-2. **The partner placed after the member's header sweep.**  The sweep meets the member's
-   `use` of a partner before the member declares anything, and the partner's header names
-   the member's functions by key (`no definition of d::n_back`).  The partner's own
-   declarations are numbered at the `use`, as a group member's are (`place_group`), and its
-   keys into the member are bound once the member's sweep has declared them.
-3. **The cross-file cycle test** in the job, from the graph of step 1; a member in such a
-   cycle answers "build the group", and the driver does.
-4. **The driver** builds a dirty member alone when every other member's header is fresh, and
-   `unit_alone.py` gains a mode that builds a cycle member alone and holds it against its cut.
+1. **A function's calls in its header**: `@calls <i> <own key> <callee key>…`, operators left
+   out.  A placed function's edges are read into the call graph (`Data::calls_elsewhere`,
+   `work_buffer::static_calls`) — `a_header_names_what_its_functions_call`.
+2. **The partner placed when the member's first pass ends** (`LOFT_LONE_MEMBER=1`).  A
+   partner whose header uses the member is deferred at the member's `use` of it — every `use`
+   of it loads nothing on pass 1 — and placed by `Parser::place_deferred`, which opens
+   `between_passes`; there alone its use of the parsed member is allowed.
+3. **The cross-file cycle test in the job**: `Parser::refuse_lone_cycles` closes each final
+   pass (`reparse_main`) and refuses with `per_file::LONE_REFUSED` when a group of the call
+   graph joins a member function to another file's.
+4. **The driver** (`per_file_build::build_level`): a group with one dirty member runs it alone
+   unless the last headers' `@calls` put it in a cross-file call cycle (`in_call_cycles`), and
+   builds the group when the lone job fails (any failure: a refusal, or a partner reached by
+   no `use` — `@reaches`, a type a file names) or the member's `@api` moved.
+   `LOFT_NO_LONE_MEMBER=1` builds every group whole —
+   `a_member_whose_calls_stay_in_its_file_is_built_alone`,
+   `a_member_in_a_cycle_of_calls_across_files_is_built_with_its_group`.
+
+A unit is the same text whichever process wrote it: the C writer names a frame's file from
+the program roots a job is handed (`source_name::program_roots`), and a stored unit's marker
+names its file from the roots (`per_file_build::stored_unit`), not by the path its process
+opened.
+
+A function whose `&text` parameter is written carries its body in its header
+(`Data::body_travels`), so an edit to that body moves the file's `@api` and builds its group.
+
+`unit_alone.py` does not yet build a cycle member alone.
 
 **Measured reach** (a call graph read from the sources of lil's 74-file cycle,
 2026-12-22): 3493 functions, 255 of them in cross-file call cycles — one of 251 functions
