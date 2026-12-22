@@ -42,3 +42,24 @@ function captures onto the hidden return buffer.  With it off (`Parser::classify
 answers `Bind`), the local keeps its own store and the return copies it into the buffer, so a
 rebind after the capture, built apart, displaces no store the frame minted for the buffer.  The
 bisect step for a leak of one store per rebind in a function that returns a captured local.
+
+## A capture the closure writes
+
+**`LOFT_NO_NULLABLE_RECORD_CELLS=1`** (`@FR-L-CapWrite`, parse time, BOTH backends) copies a
+closure's whole write to a captured `S?` or `E?` into the shared record, so a null or a first
+record is lost — with it off (`vectors.rs`, `record_cell_value`), the local lives in a cell every
+closure over it reads through.  The bisect step for a nullable record that reads differently
+inside a closure and outside it.  Guard
+`L-CapWrite/2949-a-nullable-record-a-closure-writes-is-the-functions-variable.loft`.
+**`LOFT_NO_CELL_DISPLACE=1`** (`@FR-H-Drop`, the scope pass, BOTH backends) writes such a cell
+without releasing the record it displaces, so its `operator drop` never runs
+(`Scopes::displaced_capture`).  Guard
+`H-Drop/2949-a-closure-that-replaces-a-captured-record-releases-it-once.loft`.
+**`LOFT_NO_CLOSURE_CALL_WRITES=1`** (`@FR-B-Copy`, `@FR-L-CapWrite`, the view walk, BOTH backends)
+reads a call that may run a closure built in the function as writing none of its captures, so
+`x = h[0]!; f(); x` reads what `f` wrote to `h[0]`.  Guard
+`B-Copy/2949-a-bind-holds-its-value-when-a-closure-call-writes-the-place.loft`.
+**`LOFT_NO_CAPTURE_PLACE=1`** (`@FR-B-Disturb`, `@FR-L-CapHeap`, the scope pass, BOTH backends)
+names no place for a record read through a closure's capture (`use_analysis::captured_place`), so
+a view of one inside the closure is not copied ahead of the write that changes it.  Guard
+`B-Disturb/2949-a-view-of-a-captured-collection-is-taken-before-its-element-is-written.loft`.

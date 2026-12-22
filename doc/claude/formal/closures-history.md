@@ -1751,3 +1751,23 @@ Closed entries moved here from the rules chapter's register (RELEASE.md § 5b), 
 ## The closure record closures.md's OPEN line carried until 2026-10-05
 
 `D-clo-50` (opened and CLOSED 2026-10-06, loft#1874); `D-clo-48` (opened 2026-10-05, CLOSED 2026-10-06, loft#1869); `D-clo-49` (opened 2026-10-05, CLOSED 2026-10-06, loft#1877); `D-clo-47` (opened and CLOSED 2026-10-05, loft#1867); `D-clo-46` (opened and CLOSED 2026-10-05, loft#1862); `D-clo-45` (opened and CLOSED 2026-09-28, loft#1725); `D-clo-44` (opened and CLOSED 2026-09-28, loft#1715); `D-clo-43` (opened and CLOSED 2026-09-27, found with loft#1700); `D-clo-42` (opened and CLOSED 2026-09-24, loft#1659); `D-clo-41` (opened and CLOSED 2026-09-24, loft#1658); `D-clo-40` (opened and CLOSED 2026-09-23, loft#1642); `D-clo-39` (opened and CLOSED 2026-09-23; `D-clo-38`, loft#1624, opened and CLOSED the same day; `D-clo-36` and `D-clo-37` opened 2026-09-22 with `D-clo-35` and CLOSED 2026-09-23; `D-clo-27` closed 2026-09-12).
+
+## `D-Cap-WholeNull` (loft#2949), closed 2026-12-22
+
+A closure's whole write to a captured `S?` or `E?` was lost where either side was null: the write
+copied into the shared record, and neither a null nor a first record can be said that way.  Closed
+by P17-R1 (one cell per name a closure writes), which ruling A of stage 2 extends to every closure
+over the name: the variable lives in a cell record `__cell_opt_rec_<type>` holding the tagged slot
+a nullable field has, so the field's write and read paths serve it.
+
+Building it met five defects beside it, each on released `main`:
+
+- a place inside a captured record was no place to the view walk, so `x = h[0]!; h[0] = h[1]!`
+  inside a closure swapped nothing (`use_analysis::captured_place`);
+- a closure's CALL was no write to a bind held across it (`view_walk`, `closure_written`);
+- a literal written to a captured slot read the slot it had already begun to fill
+  (`capture_slot_place`);
+- a `??`, `if` or `match` arm that is a captured record was released by the slot write that copied
+  it (`nullable_slots::captured_arms`);
+- a `??` temp handed out of an arm was released in it where the callee takes several buffers, no
+  closure involved (`insert_free::scope_free_op_var`).
