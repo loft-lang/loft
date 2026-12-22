@@ -261,13 +261,23 @@ fn exe_identity_of(release: bool, mtime: &dyn Fn() -> String) -> u64 {
 /// key does not hold, and writing or checking them is the parse's own work.
 #[must_use]
 pub fn program_cache_enabled() -> bool {
+    source_key_enabled()
+        && !crate::per_file::wanted()
+        && !["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some())
+}
+
+/// Whether a native run may be served from its sources' key, and a native build writes the
+/// key for the next run (@PLN166 B3): [`program_cache_enabled`] without its per-file half.  A
+/// per-file build keeps no whole-program bundle, but its binary is as much a function of the
+/// sources as a whole build's, so its manifest is written without the bundle
+/// (`startup_cache::save_source_manifest`).
+#[must_use]
+pub fn source_key_enabled() -> bool {
     cache_decision(
         std::env::var_os("LOFT_NO_CACHE").is_some_and(|v| !v.is_empty())
-            || std::env::var_os("LOFT_VP_CENSUS").is_some()
-            || crate::per_file::wanted()
-            || ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
-                .iter()
-                .any(|v| std::env::var_os(v).is_some()),
+            || std::env::var_os("LOFT_VP_CENSUS").is_some(),
     )
 }
 
