@@ -14546,6 +14546,33 @@ impl Parser {
                 substitute: false,
             };
         }
+        // `@FR-O-Move` with `@FR-R-CopyView`'s walk clause — a tail local that WALKS one
+        // parameter (`at = n; while at is Span { … at = inner } at`) answers a view rooted at
+        // it, so the return borrows that parameter: no buffer, no copy, the caller's bind
+        // decides (`@FR-F-Ret`, `@FR-B-View`).  The walk clause later makes the local the view
+        // this promises, on the same verdict (`copy_view::walk_view_of_argument`).  A return
+        // nobody has settled yet is copied, as the attribute rung above copies it.
+        if !transitive
+            && ctx.site == RetSite::BlockTail
+            && !is_work_ref
+            && !self.ret_site_unsettled
+            && matches!(
+                ctx.ret.ret_promo_base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            && let Some(p) =
+                crate::copy_view::walk_view_of_argument(body, &self.vars, &self.data, v)
+            && let Some(a) = self
+                .data
+                .def(self.context)
+                .attr_names
+                .get(self.vars.name(p))
+        {
+            return RetPromotion::MergeAttr {
+                a: *a as u16,
+                chain_site: false,
+            };
+        }
         // A reassigned returned LOCAL must NOT be NRVO-promoted — but a NAMED
         // local at a vector fn's body tail still DELIVERS: it falls through to
         // the `Bind` copy leg (reassignment is irrelevant to a single
@@ -15249,9 +15276,24 @@ impl Parser {
                 newrecord_nr,
                 jo_arm_skip: &jo_arm_skip,
             };
+            // The parameters a walking tail local's view justifies (the walk rung of
+            // `classify_ret_promotion`): its own deps may not name them, since its binds were
+            // typed as copies, so the stale-dep prune below reads them here.
+            let mut walk_borrowed: Vec<u16> = Vec::new();
             for (e_idx, v) in expanded.iter().enumerate() {
                 let verdict =
                     self.classify_ret_promotion(*v, e_idx >= direct_count, body, &dep, &ctx);
+                if let RetPromotion::MergeAttr { a, .. } = verdict
+                    && !self.vars.is_argument(*v)
+                    && self
+                        .data
+                        .def(self.context)
+                        .attributes()
+                        .get(a as usize)
+                        .is_some_and(|at| at.name != self.vars.name(*v))
+                {
+                    walk_borrowed.push(a);
+                }
                 if rr {
                     eprintln!("[rr]   v={} verdict={verdict:?}", self.vars.name(*v));
                 }
@@ -15691,6 +15733,7 @@ impl Parser {
                 // corruption when it was wrongly pruned).
                 (tail_copied || !expanded.contains(&var)) && !self.body_return_borrows(body, var)
             })
+            .filter(|(a, _, _)| tail_copied || !walk_borrowed.contains(a))
             .map(|(a, _, _)| a)
             .collect();
             // `@FR-F-Ret` — a mid-body `return` sees its own value only, so a dep it does not
