@@ -699,7 +699,7 @@ whole program twice: the header sweep declares every item of every file — each
 signature, with its body stepped over — and the body sweep then reads each body, so no body is
 read before any header, across files and across a `use` cycle.  A file is one
 source however it is reached: a library that `use`s the program's own file reads the program's
-declarations, not a second copy of them (loft#2941).  A field's default is read with
+declarations, not a second copy of them.  A field's default is read with
 its struct's header; one that calls a function whose body is not read yet is lowered into a
 function of its own, which is sound whatever that body turns out to need.  The facts only a body
 gives — a callee's hidden buffers, a result inferred from a body — are known on the second pass,
