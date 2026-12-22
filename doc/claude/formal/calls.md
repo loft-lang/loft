@@ -85,12 +85,22 @@ site.)
                it answers what that argument would.
   (F-Default-Field)  a field's `= e` default fills the field at EACH construction that omits
                it, after every field that construction writes and in declaration order, with
-               `$` bound to the record as it stands.  Any `e` well-formed as that field's value
-               is well-formed as its default, `$` reads included.  A store upgrade fills a field
-               the stored records lack in the same way, record by record (plans/196).
+               `$` bound to the record as it stands — so a default (`= e` or `init(e)`) reads,
+               directly or through a computed field, only a field declared above it or a field
+               with no default.  A read of one filled after it — a default or a computed field
+               declared below, the field itself, or `$` used whole — is refused at the
+               declaration.  Any other `e` well-formed as that field's value is well-formed as
+               its default.  A store upgrade fills a field the stored records lack in the same
+               way, record by record (plans/196).
 ```
 
-**In words.** A default is shorthand for writing the argument yourself, with the earlier
+**In words.** A field default is read top-down: whatever it reads is already filled, because
+it is declared above or never filled at all — `a: integer = $.c * 2, c: integer = 7` would
+read `c` before its default, so the declaration says `c` first (the refusal and the shapes that
+stay: `loft-suite/rules/calls/F-Default-Field/a-default-that-reads-a-field-filled-after-it-is-refused.loft`,
+`a-default-reads-the-fields-filled-before-it.loft`).
+
+A default is shorthand for writing the argument yourself, with the earlier
 arguments already in hand.  The compiler either replays the default's expression at the call site
 (substituting the call's own arguments for the earlier parameters) or lowers it into a small
 function that takes them — which one is an implementation choice, and neither may change the

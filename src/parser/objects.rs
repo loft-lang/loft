@@ -797,6 +797,7 @@ impl Parser {
         {
             if self.init_field_tracking {
                 self.init_reads_record = true;
+                self.init_dollar_uses += 1;
             }
             *code = Value::Var(0);
             return Type::Reference(record, crate::data::Deps::none());
@@ -812,6 +813,7 @@ impl Parser {
             // reads the record must be recognised as one in BOTH passes.
             if self.init_field_tracking {
                 self.init_reads_record = true;
+                self.init_dollar_uses += 1;
             }
             *code = Value::Var(0);
             return Type::Reference(self.context, crate::data::Deps::none());

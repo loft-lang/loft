@@ -15,7 +15,7 @@ word at the site asks for?**
 
 | Candidate | The quiet answer | The rule that gives it | Status |
 |---|---|---|---|
-| Q28 | a default that reads a field declared below it reads storage nothing wrote: 0, an empty vector, or a null inside a non-null type | `(F-Default-Field)` | the owner's call; recommended: refuse it where declared |
+| Q28 | a default that reads a field declared below it reads storage nothing wrote: 0, an empty vector, or a null inside a non-null type | `(F-Default-Field)` | ruled B (2026-12-22): a default reads a field above it or one with no default, through computed fields too; anything else refused where declared; built |
 | Q29 | a plain enum is its variant number wherever an integer is expected — at some positions, and refused at others | `(C-Var)`, `(Op-EnumNum)` | the owner's call; recommended: `as integer`, everywhere |
 | Q30 | a value that is not there is "less than" every value, a sum that overflowed included | `(E-NullArg)`, `(E-Uncomp)` | ruled C (2026-12-22): the order kept, `ordering-of-a-nullable` warns at the site; built |
 
@@ -62,7 +62,7 @@ An `init` field that reads a `computed` field below it goes further
 2026-12-22 on main eb6c43efab and on tuxedo-loft2 5ee3652d32): `a: integer init($.b * 5)` above
 `b: integer computed($.c)` stops the interpreter with "Write to read-only store" and answers
 `null` in a non-null `integer` on the C backend.  With `b` above `a` both backends answer 15.
-B refuses it where the struct is declared; under A it is a crash and a silent null to repair.
+B refuses it where the struct is declared, so neither answer is reachable.
 
 The parameter's twin of the same sentence does not compile: `(F-Default)` binds a default to
 the EARLIER parameters, and `fn two(n: integer = m, m: integer = 2)` is refused, `Unknown
@@ -87,6 +87,16 @@ default, three reads of a field below — two of a field with no default, which 
 one that is the refused cycle already (`attic/scripts/72-parse-error-caveats.loft`).  No
 program changes.  The published libraries and the games (re-counted 2026-12-22): 1,479 structs, no
 `$` read in any default.
+
+**Ruled B (2026-12-22), built.**  The walk goes through computed fields: `a: integer computed($.c)`
+above `b: integer init($.a)` with `c: integer = 7` below would read `c` unfilled, so `b` is
+refused naming `c` "through `a`"; a computed field's own reads stay free, since a read of it
+after construction sees every field filled.  A `$` used whole (an argument, a method's receiver)
+reads the field being filled, so it is refused too — no program has one.  The rule:
+`(F-Default-Field)`; the cells: `loft-suite/rules/calls/F-Default-Field/a-default-that-reads-a-field-filled-after-it-is-refused.loft`
+(eight refused shapes, falsified at eb6c43efab) and `a-default-reads-the-fields-filled-before-it.loft`
+(the shapes that stay, with their values).  Re-counted at the build over the tree, the suite and
+the published libraries: the cycle above is the only program refused.
 
 ## Q29 — a plain enum is a number where an integer is expected
 

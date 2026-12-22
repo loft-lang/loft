@@ -35,6 +35,28 @@ pub(crate) struct ForwardedArgs {
     hidden_types: Vec<Type>,
 }
 
+/// `@FR-F-Default-Field` — what fills a struct field at a construction that omits it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fill {
+    /// Nothing: the construction writes it, or it holds its null.
+    Written,
+    /// Its `= e` or `init(e)`, in declaration order.
+    Default,
+    /// Not filled: its `computed(e)` is replayed at each read.
+    Computed,
+}
+
+/// One field of a struct declaration, as `check_default_order` reads it.
+struct FieldFill {
+    name: String,
+    at: Position,
+    fill: Fill,
+    /// The fields its expression reads through `$`.
+    reads: Vec<String>,
+    /// Whether its expression uses `$` whole (passed on, or a method's receiver).
+    whole: bool,
+}
+
 impl Parser {
     /// A keyed collection whose key field is the wrong TYPE for its kind is refused at
     /// DECLARATION, naming the kind that does key on it (`@FR-Col-Spatial`, `@FR-Col-Trie`).
@@ -7347,6 +7369,9 @@ impl Parser {
         // Each field's NAME with the position it starts at — what a diagnostic about the
         // SHAPE of the declaration has to point at.
         let mut field_at: Vec<(String, crate::lexer::Position)> = Vec::new();
+        // `@FR-F-Default-Field`: every field in declaration order, with what fills it and the
+        // fields its expression reads through `$` (`check_default_order`).
+        let mut fills: Vec<FieldFill> = Vec::new();
         loop {
             // @PLN187 (C140) — a field is private to its file; `pub` shows it.
             let is_pub = self.lexer.has_token("pub");
@@ -7371,6 +7396,8 @@ impl Parser {
             }
             self.lexer.token(":");
             self.init_field_deps.clear();
+            self.init_dollar_uses = 0;
+            self.init_dollar_field_reads = 0;
             field_at.push((a_name.clone(), field_pos));
             // `crate::limits`: a struct holds at most 300 fields.
             if field_at.len() == self.data.limits.count as usize + 1 && self.first_pass {
@@ -7391,9 +7418,29 @@ impl Parser {
             if is_const {
                 self.mark_const_field(d_nr, &a_name);
             }
-            if !self.init_field_deps.is_empty() {
+            let a = self.data.attr(d_nr, &a_name);
+            let fill = if a == usize::MAX {
+                Fill::Written
+            } else {
+                let at = &self.data.def(d_nr).attributes()[a];
+                if at.constant {
+                    Fill::Computed
+                } else if at.init || at.value != Value::Null {
+                    Fill::Default
+                } else {
+                    Fill::Written
+                }
+            };
+            if !self.init_field_deps.is_empty() && fill != Fill::Computed {
                 init_deps.push((a_name.clone(), self.init_field_deps.clone(), field_pos));
             }
+            fills.push(FieldFill {
+                name: a_name.clone(),
+                at: field_pos,
+                fill,
+                reads: self.init_field_deps.clone(),
+                whole: self.init_dollar_uses > self.init_dollar_field_reads,
+            });
             if !self.lexer.has_token(",") || self.lexer.peek_token("}") {
                 break;
             }
@@ -7415,7 +7462,8 @@ impl Parser {
         self.advise_group_same_key(d_nr, &field_at);
         // #91: check for circular init dependencies (second pass, all fields known).
         if !self.first_pass {
-            self.check_circular_init(&init_deps);
+            let circular = self.check_circular_init(&init_deps);
+            self.check_default_order(&fills, &circular);
         }
         self.context = context;
         self.cur_type_vars.clear();
@@ -8991,9 +9039,13 @@ impl Parser {
         }
     }
 
-    /// #91: DFS cycle detection on init field dependencies.
-    fn check_circular_init(&mut self, init_deps: &[(String, Vec<String>, Position)]) {
+    /// #91: DFS cycle detection on init field dependencies.  Answers the fields it reported.
+    fn check_circular_init(
+        &mut self,
+        init_deps: &[(String, Vec<String>, Position)],
+    ) -> HashSet<String> {
         let names: HashSet<String> = init_deps.iter().map(|(n, _, _)| n.clone()).collect();
+        let mut reported = HashSet::new();
         for (start, deps, start_pos) in init_deps {
             let mut visited: Vec<String> = vec![start.clone()];
             let mut stack = deps.clone();
@@ -9009,6 +9061,7 @@ impl Parser {
                         start_pos,
                         &format!("circular init dependency: {path}"),
                     );
+                    reported.insert(start.clone());
                     break;
                 }
                 if names.contains(&dep) && !visited.contains(&dep) {
@@ -9017,6 +9070,83 @@ impl Parser {
                         stack.extend(subdeps.clone());
                     }
                 }
+            }
+        }
+        reported
+    }
+
+    /// `@FR-F-Default-Field` — defaults fill in declaration order, so a default reads,
+    /// directly or through a computed field, only a field declared above it or a field with
+    /// no default; any other read sees a field not filled yet, and is refused here, at the
+    /// field whose default reads it.  A `$` used whole reads every field, the field itself
+    /// among them.  A field the cycle check already reported is left to that message.
+    fn check_default_order(&mut self, fills: &[FieldFill], circular: &HashSet<String>) {
+        let index = |name: &str| fills.iter().position(|f| f.name == name);
+        for (i, f) in fills.iter().enumerate() {
+            if f.fill != Fill::Default || circular.contains(&f.name) {
+                continue;
+            }
+            // Walk the reads, through computed fields declared above, to the first that is
+            // not filled yet; `via` is the computed fields the walk passed.
+            let mut seen: Vec<usize> = vec![i];
+            let mut todo: Vec<(usize, Vec<String>)> = vec![(i, Vec::new())];
+            let mut found: Option<String> = None;
+            while let Some((k, via)) = todo.pop() {
+                let through = if via.is_empty() {
+                    String::new()
+                } else {
+                    format!(" through `{}`", via.join("` and `"))
+                };
+                if fills[k].whole {
+                    found = Some(format!(
+                        "passes `$` whole{through}, which reads `{}` itself before it is filled \
+                         — read the fields it needs, `$.field`",
+                        f.name
+                    ));
+                    break;
+                }
+                for r in &fills[k].reads {
+                    let Some(j) = index(r) else { continue };
+                    let g = &fills[j];
+                    if g.fill == Fill::Written || seen.contains(&j) && j != i {
+                        continue;
+                    }
+                    if j == i {
+                        found = Some(format!("reads `{r}` itself{through}, before it is filled"));
+                    } else if j > i && g.fill == Fill::Default {
+                        found = Some(format!(
+                            "reads `{r}`{through}, whose own default is declared below it — \
+                             declare `{r}` above `{}`: defaults fill in declaration order",
+                            f.name
+                        ));
+                    } else if j > i {
+                        found = Some(format!(
+                            "reads `{r}`{through}, a computed field declared below it — declare \
+                             `{r}` above `{}`: a default reads only fields declared above it, or \
+                             fields with no default",
+                            f.name
+                        ));
+                    } else if g.fill == Fill::Computed {
+                        seen.push(j);
+                        let mut v = via.clone();
+                        v.push(r.clone());
+                        todo.push((j, v));
+                        continue;
+                    } else {
+                        continue;
+                    }
+                    break;
+                }
+                if found.is_some() {
+                    break;
+                }
+            }
+            if let Some(what) = found {
+                self.lexer.pos_diagnostic(
+                    Level::Error,
+                    &f.at,
+                    &format!("the default of `{}` {what}", f.name),
+                );
             }
         }
     }
@@ -9674,7 +9804,10 @@ impl Parser {
         if self.lexer.has_keyword("computed") || self.lexer.has_keyword("virtual") {
             self.enter_field_table(d_nr, a_name);
             is_computed = true;
-            // Computed field: calculate on every access, no store space.
+            // Computed field: calculate on every access, no store space.  Its `$` reads are
+            // tracked: a default that reads it reads them (`check_default_order`).
+            self.init_field_tracking = true;
+            self.init_field_deps.clear();
             self.lexer.token("(");
             let tp = self.expression(value);
             if a_type.is_unknown() {
@@ -9684,6 +9817,7 @@ impl Parser {
                 self.convert(value, &tp, a_type);
             }
             self.lexer.token(")");
+            self.init_field_tracking = false;
         }
         if self.lexer.has_keyword("init") {
             self.enter_field_table(d_nr, a_name);
