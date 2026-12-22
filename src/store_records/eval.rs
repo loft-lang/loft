@@ -1484,6 +1484,17 @@ impl Run<'_> {
     /// install of `x` names that one variable; `None` for a link to a field or an element, or
     /// one re-pointed between variables.
     pub(super) fn link_install(&self, x: u16) -> Option<u16> {
+        self.link_install_from(x, &mut Vec::new())
+    }
+
+    /// `link_install`, `seen` holding the links already followed: `m = &l` of a local link
+    /// `l` names `l`'s own target (`@FR-B-Ref-Write`: a whole write through `m` is a write of
+    /// the place `l` names), so the chain is followed, each link once.
+    fn link_install_from(&self, x: u16, seen: &mut Vec<u16>) -> Option<u16> {
+        if seen.contains(&x) {
+            return None;
+        }
+        seen.push(x);
         let data = self.data;
         // A link to a store-backed kind: a scalar or text link holds no store to release.  A
         // fn-ref is one: a capturing closure's value names its record's store, so a write
@@ -1508,10 +1519,16 @@ impl Run<'_> {
         }
         let mut target: Option<u16> = None;
         let mut other = false;
+        let mut via: Vec<u16> = Vec::new();
         /// Is `a` a `&` parameter of this function (a `RefVar`, peeled of its `?`)?
         fn names_link_param(a: &Value, vars: &crate::variables::Function) -> bool {
             let Value::Var(v) = a else { return false };
             vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
+        }
+        /// Is `a` a local `&` link of this function (not a parameter)?
+        fn names_local_link(a: &Value, vars: &crate::variables::Function) -> bool {
+            let Value::Var(v) = a else { return false };
+            !vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
         }
         fn walk(
             node: &Value,
@@ -1520,6 +1537,7 @@ impl Run<'_> {
             vars: &crate::variables::Function,
             target: &mut Option<u16>,
             other: &mut bool,
+            via: &mut Vec<u16>,
         ) {
             if let Value::Set(set, rhs) = node
                 && *set == link
@@ -1552,6 +1570,23 @@ impl Run<'_> {
                             _ => *other = true,
                         }
                     }
+                    // `m = &l` of a local link `l` copies its pointer: resolved below to the
+                    // place `l` names.  `LOFT_RECORDS_NO_LINK_CHAIN=1` reads it as a re-point.
+                    Value::Call(op, args)
+                        if data.def(*op).name() == "OpVarRef"
+                            && !crate::env_once!(
+                                std::env::var_os("LOFT_RECORDS_NO_LINK_CHAIN").is_some()
+                            )
+                            && args
+                                .first()
+                                .is_some_and(|a| names_local_link(a.unspan(), vars)) =>
+                    {
+                        if let Some(Value::Var(l)) = args.first().map(Value::unspan)
+                            && !via.contains(l)
+                        {
+                            via.push(*l);
+                        }
+                    }
                     // A re-point to another place (`p = &v[i]`, `p = &o.f`, `p = q`).
                     Value::Call(op, _)
                         if matches!(
@@ -1564,7 +1599,7 @@ impl Run<'_> {
                     _ => {}
                 }
             }
-            node.for_each_child(&mut |c| walk(c, link, data, vars, target, other));
+            node.for_each_child(&mut |c| walk(c, link, data, vars, target, other, via));
         }
         let vars = &data.def(self.d_nr).variables;
         walk(
@@ -1574,7 +1609,14 @@ impl Run<'_> {
             vars,
             &mut target,
             &mut other,
+            &mut via,
         );
+        for l in via {
+            match self.link_install_from(l, seen) {
+                Some(t) if target.is_none_or(|p| p == t) => target = Some(t),
+                _ => other = true,
+            }
+        }
         if other { None } else { target }
     }
 
