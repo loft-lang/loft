@@ -241,6 +241,13 @@ pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
   fn_label(f, v).starts_with("_") && !binds::is_value_param_shadow(f, v)
 }
 
+// port: variables/mod.rs fn is_hidden_container (`@FR-B-Disturb`) — is `v` a container no
+// statement of the author's can name?  A temp of the lowering is; the `__closure` parameter is
+// not: what a lambda reads through it are the places of the variables it captured.
+pub fn is_hidden_container(f: ir::Function, v: integer) -> boolean {
+  is_compiler_generated(f, v) && !(is_argument(f, v) && fn_label(f, v) == "__closure")
+}
+
 // port: variables/mod.rs fn label (`@FR-B-Name`) — the name when the compiler made it, empty
 // for one the program wrote.
 pub fn fn_label(f: ir::Function, v: integer) -> text {

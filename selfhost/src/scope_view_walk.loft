@@ -164,6 +164,9 @@ struct VW {
   dmap: vector<opt_vr_disturb::DPlace>,
   dhas: vector<boolean>,
   copy_rule_on: boolean,
+  // `@FR-B-Copy`, `@FR-L-CapWrite`: the locals the closures built here write when they are
+  // called, what a call that reaches one of them may write (`call_reaches_a_closure`).
+  closure_written: vector<integer>,
   copy_rule: vector<boolean>,
   plain_binds: vector<boolean>,
   cw_done: vector<boolean>,
@@ -424,6 +427,10 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
       }
     }
   }
+  by_closures: vector<integer> = [];
+  if has_fn_var_in(f) && env_variable("LOFT_NO_CLOSURE_CALL_WRITES") == null {
+    closure_written_captures(b, code, cw_done, cw_mask, by_closures);
+  }
   crule: vector<boolean> = [for _ in 0..n { false }];
   if copy_on {
     for v in copy_rule_set(b, code, f, cw_done, cw_mask) {
@@ -471,6 +478,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     dmap: dmap,
     dhas: dhas,
     copy_rule_on: copy_on,
+    closure_written: by_closures,
     copy_rule: crule,
     plain_binds: [for _ in 0..n { false }],
     cw_done: cw_done,
@@ -1412,7 +1420,7 @@ fn resolve(w: VW, container: integer, field: integer) -> Root {
     outer = if use_step { w.step_c[0]! } else { w.open[k]!.c };
     outer_field = if use_step { w.step_f[0]! } else { w.open[k]!.f };
     through_capture = scope_fn::is_pattern_capture(w.f, outer) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
-    if outer == c || (scope_fn::is_compiler_generated(w.f, outer) && !through_capture) {
+    if outer == c || (scope_fn::is_hidden_container(w.f, outer) && !through_capture) {
       return Root { c: c, f: f, depth: depth, hops: hops, has_outer_idx: has_outer_idx, outer_idx_has: outer_idx_has, outer_idx_run: outer_idx_run, outer_idx_val: outer_idx_val };
     }
     if w.maybe_own[c] ?? false {
@@ -3154,11 +3162,11 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
       NdCall { def_nr: tgd, args: tga } => if tgd >= 0 && tgd < len(b.data.definitions) && b.data.definitions[tgd]!.name == "OpGetText" && len(tga) == 2 {
         tx = match scope_fn::unspan(tga[0]!) { NdVar { n: txn } => txn, _ => -1 };
         toff = match scope_fn::unspan(tga[1]!) { NdInt { n: ton } => ton, _ => -1 };
-        if tx >= 0 && toff >= 0 && !scope_fn::is_compiler_generated(w.f, tx) {
+        if tx >= 0 && toff >= 0 && !scope_fn::is_hidden_container(w.f, tx) {
           places += [VPlace { v: tx, f: toff, depth: 0 }];
         } else {
           tvp = view_source_place_depth(b, tga[0]!);
-          if tvp != null && tvp!.v >= 0 && !scope_fn::is_compiler_generated(w.f, tvp!.v) {
+          if tvp != null && tvp!.v >= 0 && !scope_fn::is_hidden_container(w.f, tvp!.v) {
             places += [VPlace { v: tvp!.v, f: tvp!.f, depth: 0 }];
           }
         }
@@ -3345,6 +3353,14 @@ fn view_source_place_depth_at(b: ir::Bundle, value: ir::Node, call_depth: intege
   slot_reads: vector<ir::Node> = [];
   for _ in 0..100000 {
     u = scope_fn::unspan(cur);
+    if elems > 0 || field != ANY {
+      // `@FR-B-Disturb` over `@FR-L-CapHeap` — a captured record is a container its fields are
+      // places in, as a parameter is.
+      cap = own::captured_place(b, u);
+      if cap != null {
+        return VPlace { v: cap!.v, f: if field == ANY { cap!.f } else { cap!.f + field }, depth: elems };
+      }
+    }
     match u {
       NdBlock { block } => {
         bl = block[0]!;
@@ -3872,7 +3888,7 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
             _ => {}
           }
           ap = opt_vr_disturb::named_place(b, arg_in);
-          if ap.v >= 0 && !scope_fn::is_compiler_generated(f, ap.v) {
+          if ap.v >= 0 && !scope_fn::is_hidden_container(f, ap.v) {
             ed = if ap.depth < 1 { 1 } else { ap.depth };
             merged_cr = false;
             for o in out {
@@ -3902,7 +3918,7 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
         p_idx = if len(rdeps) > 0 { rdeps[0]! } else { 0 };
         if p_idx >= 0 && p_idx < len(args) {
           bp = opt_vr_disturb::call_arg_place(b, args[p_idx]!);
-          if bp.v >= 0 && !scope_fn::is_compiler_generated(f, bp.v) {
+          if bp.v >= 0 && !scope_fn::is_hidden_container(f, bp.v) {
             cplaces: vector<VPlace> = [];
             if len(cdef.code) > 0 {
               collect_callee_param_vplaces(b, cdef.code[0]!, p_idx, 0, cplaces);
@@ -4018,7 +4034,7 @@ fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, dept
   // parameter's shadow): a member read off it is the author's projection (loft#2880).
   made_tuple = (cgen_types::base(scope_fn::tp(f, c)) is TyTuple) && env_variable("LOFT_NO_TUPLE_MEMBER_PLACE") == null;
   through_cap = scope_fn::is_pattern_capture(f, c) && env_variable("LOFT_NO_NESTED_CAPTURE_VIEW") == null;
-  if scope_fn::is_compiler_generated(f, c) && !through_cap && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
+  if scope_fn::is_hidden_container(f, c) && !through_cap && !((cgen_types::base(scope_fn::tp(f, c)) is TyVector) && len(own::tp_depend(f, c)) > 0) && !made_tuple {
     return;
   }
   for o in out {
@@ -4480,7 +4496,60 @@ fn walk_written_calls(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_m
 }
 
 fn call_writes_below(w: VW, b: ir::Bundle, n: ir::Node) -> boolean {
-  w.copy_rule_on && len(call_written_roots(b, n, w.cw_done, w.cw_mask)) > 0
+  w.copy_rule_on && (len(w.closure_written) > 0 && call_reaches_a_closure(w, b, n) || len(call_written_roots(b, n, w.cw_done, w.cw_mask)) > 0)
+}
+
+// May the call `n` run a closure built here: a call through a function value, or one handed a
+// function value or a record that can hold one?  Errs toward yes, which costs a copy.
+fn call_reaches_a_closure(w: VW, b: ir::Bundle, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCallRef => true,
+    NdCall { def_nr, args } => {
+      if scope_args::def_name(b, def_nr).starts_with("Op") {
+        return false;
+      }
+      for a in args {
+        if hands_a_closure(w, a) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn hands_a_closure(w: VW, n: ir::Node) -> boolean {
+  u = scope_fn::unspan(n);
+  hands = match u {
+    NdFnRef => true,
+    NdVar { n: v } => {
+      vt = scope_fn::base(opt_names::peel_link(scope_fn::tp(w.f, v)));
+      vt is TyFunction || scope_fn::holds_dbref(vt)
+    },
+    _ => false
+  };
+  if hands {
+    return true;
+  }
+  for c in scope_fn::children(u) {
+    if hands_a_closure(w, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn reaches_a_closure_in(w: VW, b: ir::Bundle, n: ir::Node) -> boolean {
+  if call_reaches_a_closure(w, b, n) {
+    return true;
+  }
+  for c in scope_fn::children(scope_fn::unspan(n)) {
+    if reaches_a_closure_in(w, b, c) {
+      return true;
+    }
+  }
+  false
 }
 
 fn has_any_plain_bind(w: VW) -> boolean {
@@ -4525,6 +4594,13 @@ fn shake_written_by_calls(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
   roots: vector<integer> = [];
   collect_stmt_call_roots(w, b, stmt, roots);
+  if len(w.closure_written) > 0 && reaches_a_closure_in(w, b, stmt) {
+    for cr in w.closure_written {
+      if !scope_fn::has(roots, cr) {
+        roots += [cr];
+      }
+    }
+  }
   if len(roots) == 0 {
     return;
   }

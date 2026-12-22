@@ -1903,6 +1903,8 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
 fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent: integer) {
   for sb in el::def(e, parent).scalars_to_box {
     capturing: vector<integer> = [];
+    // P17-R1 stage 2, ruled A: every closure over a record's cell reads through it.
+    record_cell = false;
     for rec_nm in vars.lambda_recs {
       rec = el::made_nr(e, rec_nm);
       clam = el::made_nr(e, "n___lambda_{rec_nm[10..]}");
@@ -1910,6 +1912,11 @@ fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent:
       cfr = if clam >= 0 { el::lambda_frame(e, clam) } else { -1 };
       if rec >= 0 && (cfr < 0 || cfr == parent) && len([for a in el::def(e, rec).attributes if a.name == sb.name { 1 }]) > 0 {
         capturing += [clam];
+        for ra in el::def(e, rec).attributes {
+          if ra.name == sb.name && (el_cell::holds_a_record(e, ra.typedef[0] ?? ir::TyVoid) || el_cell::nullable_record(e, ra.typedef[0] ?? ir::TyVoid)) {
+            record_cell = true;
+          }
+        }
       }
     }
     // `@FR-L-CapOne` — closures that cannot both be built on one run (opposite arms, or an
@@ -1928,7 +1935,7 @@ fn reject_shared_mutable_scalar_captures(e: el::El, vars: el_vars::Vars, parent:
         }
       }
     }
-    if second >= 0 {
+    if second >= 0 && !record_cell {
       lam = second;
       pos = if lam >= 0 { el::def(e, lam).position } else { el::def(e, parent).position };
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "variable `{sb.name}` is mutated through a closure and captured by {len(capturing)} closures; sharing a mutable variable between closures is not supported — hold the shared state in a struct field instead (e.g. `state = State {{ {sb.name}: ... }}` captured by all closures)", pos.file, pos.line, pos.pos);

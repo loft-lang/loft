@@ -158,6 +158,12 @@ fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   cur = dest;
   #ends "cur steps into the first argument of a field or element read each round; the IR is a finite tree"
   while true {
+    // `@FR-L-CapOwn` — a captured variable's record, named through the closure record: the frame
+    // the variable lives in releases what is placed there, as it does for a place of its own.
+    cap = own::captured_place(b, cur);
+    if cap != null {
+      return scope_fn::fn_label(f, cap!.v) == "__closure" && opt_vr_leaves::owns_droppable(b, scope_fn::base(scope_fn::tp(f, cap!.v)));
+    }
     match scope_fn::unspan(cur) {
       NdCall { def_nr, args } => {
         nm = scope_args::def_name(b, def_nr);

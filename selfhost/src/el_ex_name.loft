@@ -1276,7 +1276,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   // A boxed local reads its cell's value (`auto_deref_boxed_scalar`).
   bc = el_cell::cell_of(e, t);
   if bc >= 0 {
-    return el_cell::read(e, vars, ir::NdVar { n: v }, bc);
+    return el_cell::read(e, ir::NdVar { n: v }, bc);
   }
   if el_ex_vector::store_text_link(vars, v) {
     return ex(el::cl(e, "OpGetText", [el::cl(e, "OpVarRef", [ir::NdVar { n: v }]), ir::NdInt { n: 0 }]), ir::TyText { dep: [v] });
@@ -1714,7 +1714,7 @@ pub fn closure_capture_read(e: el::El, vars: el_vars::Vars, rec: integer, cvar: 
   }
   cc = el_cell::cell_of(e, el::def(e, rec).attributes[a]!.typedef[0] ?? ir::TyVoid);
   if cc >= 0 {
-    return el_cell::read(e, vars, got!, cc);
+    return el_cell::read(e, got!, cc);
   }
   cat = el::def(e, rec).attributes[a]!.typedef[0] ?? ir::TyVoid;
   if el_ex_base::is_nullable_wrapper(e, cat) && el_ex_closure::inline_capture(e, rec, cslot) {

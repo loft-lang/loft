@@ -2357,3 +2357,43 @@ pub fn enum_place_reset(b: ir::Bundle, place: ir::Node, kt: integer) -> vector<i
 pub fn vector_value_body_off() -> boolean {
   env_variable("LOFT_NO_VECTOR_VALUE_BODY") != null
 }
+
+// port: use_analysis.rs fn captured_place (`@FR-L-CapHeap`) — the place of a CAPTURED record or
+// collection, read through the pointer the closure record holds (`OpGetDbRef(__closure, slot)`):
+// the closure record's variable, and an offset whose high half is the pointer's slot, so the
+// fields of two captures never read as one place.  Null for every other value.
+pub struct CapPlace {
+  pub v: integer,
+  pub f: integer,
+}
+
+pub fn captured_place(b: ir::Bundle, value: ir::Node) -> CapPlace? {
+  match value {
+    NdSpan { pos: _, inner } => captured_place(b, inner),
+    NdCall { def_nr, args } => {
+      if len(args) != 2 || def_name(b, def_nr) != "OpGetDbRef" || env_variable("LOFT_NO_CAPTURE_PLACE") != null {
+        return null;
+      }
+      cv = var_through(args[0]!);
+      slot = int_through(args[1]!);
+      if cv < 0 || slot < 0 { null } else { CapPlace { v: cv, f: (slot + 1) * 65536 } }
+    },
+    _ => null
+  }
+}
+
+fn var_through(n: ir::Node) -> integer {
+  match n {
+    NdSpan { pos: _, inner } => var_through(inner),
+    NdVar { n: v } => v,
+    _ => -1
+  }
+}
+
+fn int_through(n: ir::Node) -> integer {
+  match n {
+    NdSpan { pos: _, inner } => int_through(inner),
+    NdInt { n: i } => i,
+    _ => -1
+  }
+}

@@ -242,9 +242,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   vars.field_place_at = match e.p.nodes[target] { SMember { at: fpa } => fpa, _ => -1 };
   keep_fph = vars.field_place_host;
   vars.field_place_host = -1;
-  vars.cell_place = e.p.nodes[target] is SName;
   p = el_ex_assign::expression(e, vars, target);
-  vars.cell_place = false;
   place_host = vars.field_place_host;
   vars.field_place_at = keep_fpa;
   vars.field_place_host = keep_fph;

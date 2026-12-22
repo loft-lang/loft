@@ -456,9 +456,6 @@ pub struct Vars {
   // The member an assignment writes (its token): a fn field there is a place, not a read
   // that keeps the closure (`@FR-L-FieldCall`).
   pub field_place_at: integer = -1,
-  // The name being read is the target of a write: a record cell answers its slot, untouched
-  // (`el_cell::read`).
-  pub cell_place: boolean = false,
   // The struct whose fn field that member is, as its read found it (`set_field_check`'s `d_nr`):
   // a local's record, a nested field's or a `&` parameter's alike; -1 when the place is none.
   pub field_place_host: integer = -1,
