@@ -2,7 +2,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// The locals a call or a closure writes through, for the view walk (`scope_view_walk`): the
+// @I60 — the scope and lifetime tracker.  The locals a call or a closure writes through, for
+// the view walk (`scope_view_walk`): the
 // variables a call's arguments root in, the fields a callee writes through its parameters
 // (followed into the calls it makes), and the captures a closure's body writes.  A view of
 // one of them is copied at its bind (`@FR-B-Copy`), and a call that writes one shakes its
