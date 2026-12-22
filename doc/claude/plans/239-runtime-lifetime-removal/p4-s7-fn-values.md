@@ -449,9 +449,23 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    still skips an old `@guard_free` line) and its emission pins
    (formal/rewrites-history.md).  Nothing new was needed: the suite on the C backend with the
    hand-up off failed nothing it had not failed before, and the call-leaf and branch-arm cells
-   now falsify on `c` too.  Left: the `par` workers (`loft_fnref_minted`), then step 5.
+   now falsify on `c` too.
+   *The `par` workers.*  A queue calls its worker by name, so no value body stood between a
+   worker answering its element and the queue's free of each answer: the C backend asked
+   `loft_fnref_minted` per row.  The queue now calls the worker's value body wherever its answer
+   borrows an argument (`Parser::par_worker_value`, `el_par::par_worker_value`, on the plain and
+   the generic path), so every answer is the queue's, and the C backend reads that at compile
+   time (`worker_answers_its_own`): adopted where the worker answers a copy or names no
+   argument, kept where no value body exists (a generic instance, `LOFT_NO_VALUE_BODY=1`), where
+   a worker mixing a borrowed and a fresh answer leaks the fresh one, the recoverable direction.
+   `loft_fnref_minted` is gone.  The interpreter and loft in loft's runner make the same
+   decision per run, by store number and by serial, and also for a tuple's members, which no
+   value body covers: that is M16 in the register, its own step.  Guard
+   `O-Opaque/a-par-worker-answering-what-it-was-handed-answers-a-store-the-queue-owns`.
+   Left: the op `OpFreeRefOrHandUp` (now the plain free), M16, then step 5.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
-   a call through a function value answers a value the caller owns.
+   a call through a function value answers a value the caller owns, and a `par` worker's answer
+   is its queue's.
 
 ## Cells
 

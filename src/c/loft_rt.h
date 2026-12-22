@@ -4465,16 +4465,6 @@ static LOFT_NOINLINE void loft_release_run(loft_cx *cx, void *fr, const loft_rel
     }
 }
 
-/* A `par` worker's answer: a store made after `since` — the call minted it — rather than an
- * argument or a capture that predates it (or the closure's own record)?  A null counts as
- * minted. */
-static int loft_fnref_minted(loft_cx *cx, loft_ref r, uint64_t since, loft_ref clos) {
-    if (r.store_nr == 0xFFFF || r.rec == 0 || r.store_nr >= cx->nstores) return 1;
-    if (clos.store_nr != 0xFFFF && r.store_nr == clos.store_nr) return 0;
-    if (!cx->stores[r.store_nr].live) return 1;
-    return cx->stores[r.store_nr].serial > since;
-}
-
 /* vector::clear_vector: an absent slot becomes the empty vector; a present one length 0. */
 static void loft_vec_clear(loft_cx *cx, loft_ref v) {
     if (v.store_nr == 0xFFFF || v.rec == 0 || v.pos == 0) return;

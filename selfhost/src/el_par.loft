@@ -24,6 +24,7 @@ use scope_par_writes;
 use el_closure_flow;
 use opt_length;
 use el_vp_census;
+use el_ex_closure;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -410,6 +411,11 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   if !e.first_pass && d >= 0 && (el_types::base(ret) is TyFunction) && worker_returns_capturing_closure(el::def(e, d).code[0] ?? ir::NdNull) {
     el::diag_error(e, match e.p.nodes[par] { SPar { at: pa2 } => pa2, _ => w_at }, "a parallel worker cannot return a capturing closure — its captured state lives in the worker thread's store and cannot cross back.  Return a non-capturing function reference, or compute the result directly in the worker.");
     worker_invalid = true;
+  }
+  vd = par_worker_value(e, d, ret);
+  if vd != d {
+    d = vd;
+    ret = el_types::with_deps(el_types::without_deps(ret), []);
   }
   if !e.first_pass && d >= 0 {
     chain = scope_par_writes::worker_calls_parent_write_deep(e.b, d);
@@ -1133,6 +1139,18 @@ fn arg_root_var(n: ir::Node) -> integer {
   -1
 }
 
+// `Parser::par_worker_value` (`@FR-O-Opaque`): the worker a `par` queue calls.  A worker
+// answering a store whose answer borrows an argument (the element it was handed, a context
+// argument) is called through its value body, which copies the answer into a store of its own,
+// as a call through a function value does; its answer's type then names no argument, and every
+// worker answer is the queue's to adopt.  `d` itself otherwise.
+fn par_worker_value(e: el::El, d: integer, ret: ir::TypeT) -> integer {
+  if d < 0 || e.first_pass || !own::answers_a_store(ret) {
+    return d;
+  }
+  el_ex_closure::value_body(e, d)
+}
+
 fn par_result_borrows(vars: el_vars::Vars, b_type: ir::TypeT, elem_var: integer, extras: vector<ir::Node>) -> ir::TypeT {
   deps = el_types::deps(b_type);
   if len(deps) == 0 {
@@ -1572,6 +1590,11 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
       if dchain != "" {
         el::diag_error(e, -1, "par() worker {dchain} — a par worker's captured state is READ-ONLY: a write to shared parent state is a data race, which loft disallows rather than run.  Return the value from the worker and accumulate it in the fold body instead.");
       }
+    }
+    vw = par_worker_value(e, w_d, ret_tp);
+    if vw != w_d {
+      w_d = vw;
+      ret_tp = el_types::with_deps(el_types::without_deps(ret_tp), []);
     }
     workers += [w_d];
     rets += [ret_tp];

@@ -900,14 +900,7 @@ impl Parser {
     /// caller owns and releases what it gets — as it does for a call through a parameter
     /// declared `fn(P) -> P`, whose type names no parameter either (`@FR-O-Opaque`).
     pub(super) fn answers_its_buffer(&self, d_nr: u32) -> bool {
-        let def = self.data.def(d_nr);
-        if crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some()) {
-            return false;
-        }
-        def.synthetic() == Some("value_body")
-            || def.name.starts_with("n___lambda")
-                && def.hidden_return_buffer_attr().is_some()
-                && crate::variants::answers_a_store(def.returned().base())
+        crate::variants::answers_a_copy(&self.data, d_nr)
     }
 
     /// Is this body's tail a PLACE — a slot, or a field / element / capture read out of one?

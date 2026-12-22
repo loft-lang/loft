@@ -1987,6 +1987,16 @@ pub fn never_mints(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
   all_returns_answer_param(b, d, d.code[0]!) && answers_a_parameter(b, d, d.code[0]!, 0)
 }
 
+// `variants::answers_a_copy`: does `def` answer a copy of a parameter its type says it borrows?
+// A value body and a lambda answering a record into its return buffer do: each exit that answered
+// a parameter copies it (`@FR-O-Opaque`), so a caller, or a `par` queue, owns what it gets.
+pub fn answers_a_copy(def: ir::Definition) -> boolean {
+  if env_variable("LOFT_NO_VALUE_BODY") != null {
+    return false;
+  }
+  def.synthetic == "value_body" || def.name.starts_with("n___lambda") && hidden_return_buffer_attr(def) != null && own::answers_a_store(def.returned[0] ?? ir::TyVoid)
+}
+
 // src/use_analysis.rs fn answers_its_buffer — does `fn_nr` answer its hidden return buffer on
 // every exit?  A caller handing a local as that buffer (S1) then gets back the store the local
 // held, or one minted into its null.  The reuse summary `answers_live_buffer` is the one home.

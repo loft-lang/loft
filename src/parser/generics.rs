@@ -2741,6 +2741,7 @@ impl Parser {
         for (id, args) in sites {
             let (worker, ret_type, elem_tp, extra_types) =
                 self.resolve_deferred_par_worker(d_nr, id, bindings);
+            let (worker, ret_type) = self.par_worker_value(worker, ret_type);
             plans.push((id, args, worker, ret_type, elem_tp, extra_types));
         }
         // Now the monomorph's frame: the lowering creates its own index / length / result

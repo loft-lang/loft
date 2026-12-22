@@ -68,9 +68,10 @@ everything.  It chooses no owner among holders, so it needs no § Allowed row (@
 | M8 | Call-bracket free protection, a per-store count | — none: no store carries the count and no free reads it; each case is answered by the compiler (the `B-Ref-Source` refusal of a plain parameter's hand-off, the `B-Ref-Reshape` refusal).  The row keeps the floor at the two no-op natives the self-host port's native numbering still names | `protect_store_frees` / `unprotect_store_frees` (`default/01_code.loft`, `src/native.rs`) |
 | M9 | Generator argument holds, a count | a free deferred to the last of the caller's scope and the generator frame (`@FR-G-Arg-Rebind`) | `Store.frame_holds`, `hold_for_frame` (`src/database/allocation.rs`), `loft_hold_for_frame` |
 | M10 | Generator frame holds, a count | a generator frame and its heap locals freed by the last holder (`@FR-G-Hold`) | `OpCoroutineRetain`, `free_coroutine`, `loft_gen_free` |
-| M11 | Fn-ref return hand-up, a table and an allocation-serial test | which store a `par` worker's answer is: the C backend's workers only — the interpreter and the C call sites take it from the compiler (`@FR-O-Opaque`: every function made a value answers a store its caller owns) | `loft_fnref_minted` (`src/c/loft_rt.h`, `src/c/body/par.rs`), the hand-up leg of `OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry` (siblings of M3: a free unless the store is the one handed up, or the entry store) |
+| M11 | Fn-ref return hand-up, a table and an allocation-serial test | — none left: both backends take it from the compiler (`@FR-O-Opaque`: every function made a value, and every `par` worker, answers a store its caller owns); the row counts the op names still to go | the hand-up leg of `OpFreeRefOrHandUp` (now the plain free `OpFreeRefIfDistinct` does), `OpFreeRefUnlessEntry` (siblings of M3: a free unless the store is the one handed up, or the entry store) |
 | M12 | Liveness skips that mask a defect | a cascade or free skipped because another path already released the store | `drop_fn_ref` (`src/state/mod.rs`), `loft_drop_closure` (`src/c/fnval.rs`), `free_coroutine`'s locals — no pattern counts them: read the diff |
 | M13 | Allocator parking: five caches | park or pool a freed carrier instead of freeing it, by a table: the slice carriers (`loft_slice_take`/`give`), the fn-ref park (`loft_park_take`/`put`), the work-text park (`loft_wpark_take`/`put`), the text pool (`loft_tp_take`/`give`), the kept blocks (`loft_keep_take`/`give`) | `src/c/loft_rt.h`, `src/c/loft_text.h` (C only) |
+| M16 | `par` worker store boundary, a store-number test | whether a store a `par` worker's answer names is the queue's to free or the caller's: by its number against the stores the caller had before the dispatch (the interpreter), by its serial (loft in loft's runner); the C backend reads it from the compiler (`@FR-O-Opaque`: a worker borrowing an argument is called through its value body) | `revive_record_chain` (`src/parallel.rs`), `ParJob.since` (`lib/loft_vm/src/natives.loft`) |
 
 ### Watched — counted, not deciders
 
@@ -99,8 +100,7 @@ which asks store identity: right for these shapes too, only slower and opaque.
 ### What M11 answers, which its replacement must keep
 
 When a frame entered through a function value returns a store, the compiler now answers each
-point below on both backends; only the C backend's `par` workers still ask `loft_fnref_minted`
-whether a worker's answer was made during its call:
+point below on both backends (the `par` queue's own question is M16's):
 
 - **The call site's return buffers are freed, except the one handed back.**  `fn_call_ref`
   allocates them; the kept one is matched by STORE, not by the whole `DbRef`, because a callee
