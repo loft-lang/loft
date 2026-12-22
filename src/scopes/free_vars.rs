@@ -6,8 +6,9 @@
 //! out, around the value leaving with it.
 
 use super::capture_adoption::{
-    capture_store_adopters, free_record_in_omitting_arms, link_written_closure_records,
-    record_store_leaves_frame,
+    ArmLetsGo, arm_released_records, arm_value_delivers_record, capture_store_adopters,
+    free_record_in_omitting_arms, link_written_closure_records, record_store_leaves_frame,
+    stage_arm_calls,
 };
 use super::handoff::promoted_ret_buffer;
 use super::insert_free::{
@@ -172,41 +173,102 @@ impl Scopes<'_> {
                 // the caller's) and so appears in no group, yet it is delivered by the same
                 // branch and owes the same per-arm release.  Gating on the groups left those
                 // records with no free anywhere, which `check_ref_leaks` reports as a leak.
-                for v in 0..function.next_var() {
-                    if function.is_argument(v) {
-                        continue;
-                    }
+                let leaving: Vec<u16> = (0..function.next_var())
+                    .filter(|&v| {
+                        !function.is_argument(v)
+                            && matches!(function.tp(v).base(), Type::Reference(r, _)
+                                if data.def(*r).label().starts_with("__closure_"))
+                            && record_store_leaves_frame(data, function, self.d_nr, v)
+                            && !link_delivered.contains(&v)
+                    })
+                    .collect();
+                let mut released = arm_released_records(
+                    data,
+                    function,
+                    self.d_nr,
+                    &self.capture_build_backing,
+                    &adopters,
+                    &leaving,
+                );
+                released.retain(|v, _| !link_delivered.contains(v));
+                if !released.is_empty()
+                    && crate::keys::arm_capture_release()
+                    && let Type::Function(..) = tp.base()
+                {
+                    stage_arm_calls(&mut copy, data, &mut || {
+                        self.ret_temp_counter += 1;
+                        let name = format!("__ret_arm_{}", self.ret_temp_counter);
+                        // Not in `var_order`: the return hands its value out, so no sweep owes
+                        // it a release.
+                        let tmp = function.add_temp_var(&name, &tp.without_deps());
+                        self.var_scope.insert(tmp, self.scope);
+                        tmp
+                    });
+                }
+                for (&v, holders) in &released {
                     let Type::Reference(rec_def, _) = function.tp(v) else {
                         continue;
                     };
-                    if !data.def(*rec_def).label().starts_with("__closure_")
-                        || !record_store_leaves_frame(data, function, self.d_nr, v)
-                        || link_delivered.contains(&v)
-                    {
-                        continue;
-                    }
-                    // Nulling is owed only where another record can hold the SAME store: there
-                    // the cascade would reach a capture the delivered record still needs.  A
-                    // sole adopter — and a record that adopts nothing at all — wants the plain
-                    // release, whose cascade is either correct or empty.
+                    // Nulling is owed only for a store another record of the frame releases or
+                    // hands out: there the cascade would reach a capture that record still
+                    // needs.  Every other capture is this record's own to release.
                     let shared = adopters
                         .values()
                         .any(|g| g.len() > 1 && g.iter().any(|(l, _, _)| *l == v));
-                    let mut release: Vec<Value> = Vec::new();
-                    if shared {
-                        for off in record_capture_slots(body, v, set_dbref) {
-                            release.push(Value::Call(
-                                set_dbref,
-                                vec![
-                                    Value::Var(v),
-                                    Value::Int(off),
-                                    Value::Call(null_ref, Vec::new()),
-                                ],
-                            ));
+                    let lets_go = ArmLetsGo::new(
+                        data,
+                        function,
+                        self.d_nr,
+                        &self.capture_build_backing,
+                        &adopters,
+                        &released,
+                        v,
+                    );
+                    let slots = record_capture_slots(body, v, set_dbref);
+                    let own_slots: Vec<(usize, i32)> = if crate::keys::arm_capture_release() {
+                        (0..data.attributes(*rec_def))
+                            .map(|a| {
+                                let at = self.database.position(
+                                    data.def(*rec_def).known_type(),
+                                    &data.attr_name(*rec_def, a),
+                                );
+                                (a, i32::from(at))
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let release = |arm: &Value| {
+                        if holders
+                            .iter()
+                            .any(|&h| arm_value_delivers_record(arm, h, function, body))
+                        {
+                            return Vec::new();
                         }
-                    }
-                    release.push(call("OpFreeRef", v, data));
-                    free_record_in_omitting_arms(&mut copy, v, function, tp, &release);
+                        let mut ops: Vec<Value> = slots
+                            .iter()
+                            .filter(|&&off| {
+                                let answer = own_slots
+                                    .iter()
+                                    .find(|&&(_, at)| at == off)
+                                    .and_then(|&(a, _)| lets_go.releases(a, arm, function, body));
+                                !answer.unwrap_or(!shared)
+                            })
+                            .map(|&off| {
+                                Value::Call(
+                                    set_dbref,
+                                    vec![
+                                        Value::Var(v),
+                                        Value::Int(off),
+                                        Value::Call(null_ref, Vec::new()),
+                                    ],
+                                )
+                            })
+                            .collect();
+                        ops.push(call("OpFreeRef", v, data));
+                        ops
+                    };
+                    free_record_in_omitting_arms(&mut copy, v, function, body, tp, &release);
                     self.arm_released_records.insert(v);
                     touched = true;
                 }

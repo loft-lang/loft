@@ -1,0 +1,536 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The closure records a return releases inside its arms, and what each of them lets go of there
+// (`@FR-L-CapOwn`, `@FR-L-CapOne`): decided store by store and arm by arm, from the text.
+use ir;
+use ir_pass_tree;
+use scope_capture_adoption;
+use scope_capture_builds;
+use scope_fn;
+use scope_handles;
+use scope_scan;
+
+// One capture slot of a released record: whether the record adopted it (`known`), the local it
+// captured, the records that hold the same store, and whether this record releases it where the
+// arm hands out none of them.
+pub struct SlotRule {
+  pub off: integer,
+  pub known: boolean,
+  pub c: integer,
+  pub others: vector<integer>,
+  pub keeps: boolean
+}
+
+// What releasing record `v` takes in an arm: nothing where the arm may hand out one of
+// `holders`, which hold the record as a capture.
+pub struct ArmRelease {
+  pub v: integer,
+  pub holders: vector<integer>,
+  pub slots: vector<SlotRule>,
+  pub shared: boolean,
+  pub code: ir::Node,
+  pub set_dbref: integer,
+  pub null_ref: integer,
+  pub free_ref: integer
+}
+
+// The statements that release the record in the arm whose value is `arm`.
+pub fn arm_ops(rel: ArmRelease, arm: ir::Node, f: ir::Function) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for h in rel.holders {
+    if scope_capture_adoption::arm_value_delivers_record(arm, h, f, rel.code) {
+      return out;
+    }
+  }
+  for sl in rel.slots {
+    if !slot_released(rel, sl, arm, f) {
+      out += [ir::NdCall { def_nr: rel.set_dbref, args: [ir::NdVar { n: rel.v }, ir::NdInt { n: sl.off }, ir::NdCall { def_nr: rel.null_ref, args: [] }] }];
+    }
+  }
+  out += [ir::NdCall { def_nr: rel.free_ref, args: [ir::NdVar { n: rel.v }] }];
+  out
+}
+
+fn slot_released(rel: ArmRelease, sl: SlotRule, arm: ir::Node, f: ir::Function) -> boolean {
+  if !sl.known {
+    return !rel.shared;
+  }
+  if !sl.keeps {
+    return false;
+  }
+  av = ir_pass_tree::var_of(arm);
+  if av != null && av! == sl.c {
+    return false;
+  }
+  for o in sl.others {
+    if scope_capture_adoption::arm_value_delivers_record(arm, o, f, rel.code) {
+      return false;
+    }
+  }
+  true
+}
+
+// The release of record `v` with the slots `offs` its builds write, for each arm to ask.
+pub fn arm_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, adopters: vector<scope_capture_adoption::Adopters>, released: vector<scope_scan::VarList>, v: integer, offs: vector<integer>) -> ArmRelease {
+  shared = false;
+  for g in adopters {
+    if len(g.locals) > 1 && scope_fn::has(g.locals, v) {
+      shared = true;
+    }
+  }
+  slots: vector<SlotRule> = [for off in offs { SlotRule { off: off, known: false, c: -1, others: [], keeps: false } }];
+  if env_variable("LOFT_NO_ARM_CAPTURE_RELEASE") == null {
+    held = held_closures(s, b, f, adopters);
+    for g in adopters {
+      for l in g.locals {
+        if l == v {
+          known_slot(s, b, f, g, l#index, released, held, slots);
+        }
+      }
+    }
+  }
+  ArmRelease { v: v, holders: scope_scan::list_of(released, v), slots: slots, shared: shared, code: s.def_code, set_dbref: s.ops.set_dbref, null_ref: s.ops.null_ref_sentinel, free_ref: s.ops.free_ref }
+}
+
+fn known_slot(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_capture_adoption::Adopters, o: integer, released: vector<scope_scan::VarList>, held: vector<HeldClosure>, slots: vector<SlotRule>) {
+  v = g.locals[o]!;
+  record = g.records[o]!;
+  a = g.attrs[o]!;
+  off = scope_handles::position(b, b.data.definitions[record]!.known_type, b.data.definitions[record]!.attributes[a]!.name);
+  c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
+  others: vector<integer> = [for l in g.locals if l != v { l }];
+  is_fn = c >= 0 && scope_fn::base(scope_fn::tp(f, c)) is TyFunction;
+  keeps = true;
+  if c >= 0 && !is_fn && scope_capture_builds::adoption_build_is_conditional(s.capture_build_backing, c) {
+    // The frame releases this store itself on the runs no record is there to, and the arm
+    // leaves none there.
+    keeps = false;
+  } else if in_lists(released, captured_record(f, s.def_code, c)) {
+    keeps = false;
+  } else if len(others) == 0 {
+    keeps = true;
+  } else if scope_capture_adoption::group_leaver_is_per_run(s, b, f, g) {
+    keeps = false;
+  } else if scope_capture_adoption::group_is_pairwise_exclusive(s.def_code, g) {
+    keeps = true;
+  } else if scope_capture_adoption::group_every_record_leaves(s, b, f, g) {
+    keeps = g.locals[0]! == v;
+  } else {
+    owners = adoption_owners(s, b, f, g, held);
+    keeps = !scope_capture_adoption::shared_owner_slot(g, owners[0]!) && g.locals[owners[0]!]! == v;
+  }
+  // The records an arm may hand out that hold the store or reach it.
+  leaving: vector<integer> = [];
+  for w in others {
+    scope_scan::set_add(leaving, w);
+    for x in records_reaching(held, w) {
+      if x != v {
+        scope_scan::set_add(leaving, x);
+      }
+    }
+  }
+  for sl in slots {
+    if sl.off == off {
+      sl.known = true;
+      sl.c = c;
+      sl.others = leaving;
+      sl.keeps = keeps;
+    }
+  }
+}
+
+fn in_lists(ls: vector<scope_scan::VarList>, v: integer) -> boolean {
+  for e in ls {
+    if v >= 0 && e.v == v {
+      return true;
+    }
+  }
+  false
+}
+
+// The closure record captured fn local `c` holds on EVERY run, or -1: `c` and each local it was
+// bound from is bound once, to a lambda or to another fn local.
+fn captured_record(f: ir::Function, code: ir::Node, c: integer) -> integer {
+  at = c;
+  for _i in 0..scope_fn::count(f) {
+    if at < 0 || at >= scope_fn::count(f) || !(scope_fn::base(scope_fn::tp(f, at)) is TyFunction) {
+      return -1;
+    }
+    rhs: vector<ir::Node> = [];
+    binds_of(code, at, rhs);
+    if len(rhs) != 1 {
+      return -1;
+    }
+    match scope_fn::unspan(tail_of(rhs[0]!)) {
+      NdFnRef { var: w } => {
+        return if w != scope_fn::NONE && scope_capture_builds::is_record_local(f, w) { w } else { -1 };
+      },
+      NdVar { n } => { at = n; },
+      _ => { return -1; }
+    }
+  }
+  -1
+}
+
+// The value a block or an insert ends in.
+fn tail_of(v: ir::Node) -> ir::Node {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => if len(block[0]!.operators) == 0 { v } else { tail_of(block[0]!.operators[len(block[0]!.operators) - 1]!) },
+    NdInsert { items } => if len(items) == 0 { v } else { tail_of(items[len(items) - 1]!) },
+    _ => v
+  }
+}
+
+// Every value but null that local `v` is assigned in `n`.
+fn binds_of(n: ir::Node, v: integer, out: vector<ir::Node>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x, inner } => if x == v && !(scope_fn::unspan(inner) is NdNull) {
+      out += [inner];
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    binds_of(ch, v, out);
+  }
+}
+
+// The walk behind `possible_records`: a name to follow, and the place in the text its value was
+// taken at.
+struct Holding {
+  code: ir::Node,
+  f: ir::Function,
+  looped: boolean,
+  place: integer,
+  vars: vector<integer>,
+  before: vector<integer>,
+  records: vector<integer>
+}
+
+// Every closure record captured fn local `c` may hold on some run.  A bind further on in the text
+// cannot be the value taken, unless a loop comes round.
+pub fn possible_records(f: ir::Function, code: ir::Node, c: integer) -> vector<integer> {
+  h = Holding { code: code, f: f, looped: has_loop(code), place: 0, vars: [c], before: [LAST], records: [] };
+  k = 0;
+  // A name is followed once per place, and a program has finitely many of both.
+  for _i in 0..LAST {
+    if k >= len(h.vars) {
+      break;
+    }
+    v = h.vars[k]!;
+    if v >= 0 && v < scope_fn::count(f) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction {
+      h.place = 0;
+      follow(h, code, v, h.before[k]!);
+    }
+    k += 1;
+  }
+  h.records
+}
+
+const LAST = 1000000000;
+
+fn follow(h: Holding, n: ir::Node, v: integer, before: integer) {
+  h.place += 1;
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x, inner } => if x == v && h.place < before {
+      add_tails(h, inner, if h.looped { LAST } else { h.place });
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    follow(h, ch, v, before);
+  }
+}
+
+fn add_tails(h: Holding, n: ir::Node, from: integer) {
+  match scope_fn::unspan(tail_of(n)) {
+    NdVar { n: w } => {
+      known = false;
+      for x in h.vars {
+        if x == w && h.before[x#index]! == from {
+          known = true;
+        }
+      }
+      if !known {
+        h.vars += [w];
+        h.before += [from];
+      }
+    },
+    NdFnRef { var: w } => if w != scope_fn::NONE {
+      scope_scan::set_add(h.records, w);
+    },
+    NdIf { cond, t, f: e } => {
+      add_tails(h, t, from);
+      add_tails(h, e, from);
+    },
+    _ => {}
+  }
+}
+
+fn has_loop(n: ir::Node) -> boolean {
+  u = scope_fn::unspan(n);
+  if u is NdLoop {
+    return true;
+  }
+  for ch in scope_fn::children(u) {
+    if has_loop(ch) {
+      return true;
+    }
+  }
+  false
+}
+
+// The closure records a return releases in its arms, in local order, each with the records that
+// may hold it as a capture.  `leaving` are the records the return delivers on some path; a
+// closure they captured is among them where the lambda that captured it is not built on every
+// run, since its release went to a record that may never exist.
+pub fn arm_released_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, adopters: vector<scope_capture_adoption::Adopters>, leaving: vector<integer>) -> vector<scope_scan::VarList> {
+  out: vector<scope_scan::VarList> = [for v in leaving { scope_scan::VarList { v: v, items: [] } }];
+  if env_variable("LOFT_NO_ARM_CAPTURE_RELEASE") != null {
+    return out;
+  }
+  held = held_closures(s, b, f, adopters);
+  // A store with an owner per arm is released in the arms by every one of them, so an owner
+  // that leaves inside another closure is stood down where that closure stays.
+  for g in adopters {
+    if len(g.locals) < 2 || scope_capture_adoption::group_is_pairwise_exclusive(s.def_code, g) || scope_capture_adoption::group_every_record_leaves(s, b, f, g) || scope_capture_adoption::group_leaver_is_per_run(s, b, f, g) {
+      continue;
+    }
+    owners = adoption_owners(s, b, f, g, held);
+    if len(owners) > 1 {
+      for o in owners {
+        if !in_lists(out, g.locals[o]!) {
+          out += [scope_scan::VarList { v: g.locals[o]!, items: [] }];
+        }
+      }
+    }
+  }
+  // To a fixed point: a closure captured by a captured closure ends with it.  Each round but
+  // the last adds a record, so there are at most as many rounds as pairs.
+  for _i in 0..len(held) + 1 {
+    grew = false;
+    for h in held {
+      if h.conditional && in_lists(out, h.holder) && !in_lists(out, h.w) {
+        out += [scope_scan::VarList { v: h.w, items: [] }];
+        grew = true;
+      }
+    }
+    if !grew {
+      break;
+    }
+  }
+  for e in out {
+    e.items = records_reaching(held, e.v);
+  }
+  sorted: vector<scope_scan::VarList> = [];
+  for v in 0..scope_fn::count(f) {
+    for e in out {
+      if e.v == v {
+        sorted += [e];
+      }
+    }
+  }
+  sorted
+}
+
+// A closure record captured by closure record `holder`, and whether it is certain and that
+// lambda not built on every run.
+pub struct HeldClosure {
+  pub w: integer,
+  pub holder: integer,
+  pub conditional: boolean
+}
+
+// port: held_closures
+pub fn held_closures(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, adopters: vector<scope_capture_adoption::Adopters>) -> vector<HeldClosure> {
+  held: vector<HeldClosure> = [];
+  for g in adopters {
+    for r in g.locals {
+      c = scope_fn::var(f, scope_capture_builds::capture_name(b, f, g.records[r#index]!, g.attrs[r#index]!));
+      if c < 0 || !(scope_fn::base(scope_fn::tp(f, c)) is TyFunction) {
+        continue;
+      }
+      w = captured_record(f, s.def_code, c);
+      if w >= 0 && w != r {
+        held += [HeldClosure { w: w, holder: r, conditional: scope_fn::has(s.capture_build_backing.built_conditionally, c) }];
+      }
+      for p in possible_records(f, s.def_code, c) {
+        if p != r {
+          held += [HeldClosure { w: p, holder: r, conditional: false }];
+        }
+      }
+    }
+  }
+  held
+}
+
+// port: records_reaching — the records that may reach closure record `w`
+// through the closures they captured, in local order.
+pub fn records_reaching(held: vector<HeldClosure>, w: integer) -> vector<integer> {
+  work = [w];
+  k = 0;
+  #ends "each record is added to work once, and k passes one of them a round"
+  while k < len(work) {
+    for h in held {
+      if h.w == work[k]! && !work.contains(h.holder) {
+        work += [h.holder];
+      }
+    }
+    k += 1;
+  }
+  out = [for x in work[1..] { x }];
+  sort(out);
+  out
+}
+
+// port: adoption_owners — the members of a store's group that KEEP it
+// (`@FR-L-CapOwn`, `@FR-L-CapOne`): of the records that leave with the value a return hands out,
+// exactly one, whichever arm runs.  The single owner where that holds of it, else the smallest
+// set that has one in each arm, else the single owner still: a leak, never a second release.
+pub fn adoption_owners(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, g: scope_capture_adoption::Adopters, held: vector<HeldClosure>) -> vector<integer> {
+  first = scope_capture_adoption::adoption_owner_index(s, b, f, g);
+  n = len(g.locals);
+  if env_variable("LOFT_NO_ARM_CAPTURE_RELEASE") != null || len(held) == 0 || n > 8 {
+    return [first];
+  }
+  // One entry per arm: the members that leave with it.
+  arms: vector<scope_scan::VarList> = [];
+  for arm in scope_capture_adoption::returned_records_by_arm(s, b, f) {
+    leave: vector<integer> = [];
+    for l in g.locals {
+      out = scope_fn::has(arm.items, l);
+      for r in records_reaching(held, l) {
+        out = out || scope_fn::has(arm.items, r);
+      }
+      if out {
+        leave += [l#index];
+      }
+    }
+    if len(leave) > 0 {
+      arms += [scope_scan::VarList { v: arm.v, items: leave }];
+    }
+  }
+  best = [first];
+  if one_in_each(arms, best) {
+    return best;
+  }
+  found = false;
+  sets = 1;
+  for _i in 0..n {
+    sets *= 2;
+  }
+  for set in 1..sets {
+    bits: vector<integer> = [];
+    rest = set;
+    usable = true;
+    for i in 0..n {
+      if rest % 2 == 1 {
+        bits += [i];
+        usable = usable && !scope_capture_adoption::shared_owner_slot(g, i);
+      }
+      rest = rest / 2;
+    }
+    if usable && (!found || len(bits) < len(best)) && one_in_each(arms, bits) {
+      best = bits;
+      found = true;
+    }
+  }
+  best
+}
+
+fn one_in_each(arms: vector<scope_scan::VarList>, owners: vector<integer>) -> boolean {
+  for arm in arms {
+    k = 0;
+    for i in arm.items {
+      if scope_fn::has(owners, i) {
+        k += 1;
+      }
+    }
+    if k != 1 {
+      return false;
+    }
+  }
+  true
+}
+
+// port: stage_arm_calls — each arm of `op` whose value is a call that
+// brings back no closure of this frame gets a local of its own, so a release placed after the
+// call runs after what it reads: `if d { g } else { pick(len(x)) }`.
+pub fn stage_arm_calls(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, op: ir::Node, tp: ir::TypeT) -> ir::Node {
+  match op {
+    NdSpan { pos, inner } => if inner is NdCall { stage_leaf(s, b, f, op, tp) } else { ir::NdSpan { pos: pos, inner: stage_arm_calls(s, b, f, inner, tp) } },
+    NdDrop { inner } => ir::NdDrop { inner: stage_arm_calls(s, b, f, inner, tp) },
+    NdIf { cond, t, f: e } => {
+      th = stage_arm_calls(s, b, f, t, tp);
+      ir::NdIf { cond: cond, t: th, f: stage_arm_calls(s, b, f, e, tp) }
+    },
+    NdBlock { block } => if len(block[0]!.operators) == 0 { op } else {
+      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, stage_last(s, b, f, block[0]!.operators, tp))] }
+    },
+    NdInsert { items } => if len(items) == 0 { op } else { ir::NdInsert { items: stage_last(s, b, f, items, tp) } },
+    _ => stage_leaf(s, b, f, op, tp)
+  }
+}
+
+fn stage_leaf(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, op: ir::Node, tp: ir::TypeT) -> ir::Node {
+  if !brings_no_closure(b, op) {
+    return op;
+  }
+  tmp = stage_var(s, f, tp);
+  ir::NdInsert { items: [ir::NdSet { var: tmp, inner: op }, ir::NdVar { n: tmp }] }
+}
+
+fn stage_last(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ops: vector<ir::Node>, tp: ir::TypeT) -> vector<ir::Node> {
+  k = len(ops);
+  last = ops[k - 1]!;
+  out: vector<ir::Node> = [for o in ops[0..k - 1] { o }];
+  if brings_no_closure(b, last) {
+    tmp = stage_var(s, f, tp);
+    out += [ir::NdSet { var: tmp, inner: last }, ir::NdVar { n: tmp }];
+  } else {
+    out += [stage_arm_calls(s, b, f, last, tp)];
+  }
+  out
+}
+
+// Not in `var_order`: the return hands its value out, so no sweep owes it a release.
+fn stage_var(s: scope_scan::Scopes, f: ir::Function, tp: ir::TypeT) -> integer {
+  s.ret_temp_counter += 1;
+  tmp = scope_fn::add_temp_var(f, "__ret_arm_{s.ret_temp_counter}", scope_fn::without_deps(tp));
+  scope_scan::set_scope_of(s, tmp, s.scope);
+  tmp
+}
+
+// Is `n` a call of a loft function none of whose parameters can carry a closure?
+fn brings_no_closure(b: ir::Bundle, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr: d } => {
+      def = b.data.definitions[d]!;
+      if def.def_type != 1 || !def.name.starts_with("n_") {
+        return false;
+      }
+      for a in def.attributes {
+        if !holds_no_closure(a.typedef[0] ?? ir::TyVoid) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// Can a value of this type hold no closure, read off the type alone?
+fn holds_no_closure(tp: ir::TypeT) -> boolean {
+  match scope_fn::base(tp) {
+    TyInteger => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyText => true,
+    TyVector { inner } => holds_no_closure(inner),
+    _ => false
+  }
+}

@@ -734,6 +734,19 @@ impl CaptureBuilds {
     }
 }
 
+/// The values a fn local may have been assigned, one per arm of a branch.
+#[derive(Clone, Default, Debug)]
+pub struct FnSources {
+    /// The fn locals named.
+    pub named: Vec<u16>,
+    /// The assignments counted here.
+    pub binds: u32,
+    /// A lambda that captures nothing: it has no closure to release.
+    pub plain: bool,
+    /// A value with a closure and no name of its own: a capturing lambda, a call's answer.
+    pub unnamed: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct Function {
     /// The closure-build facts the scope pass's free emitter decided on, kept for the static
@@ -1125,6 +1138,9 @@ pub struct Function {
     /// fn-ref local → the one capturing lambda it is assigned (`u32::MAX`: several, or another
     /// value) — [`Function::note_fn_lambda`], loft#1869.
     fn_lambda_map: HashMap<u16, u32>,
+    /// fn-ref local → what its assignments so far may have given it
+    /// ([`Function::note_fn_sources`], loft#2929).
+    fn_sources: HashMap<u16, FnSources>,
     /// @PLN87 P2.1 — reassignment-locality.  Maps a user-visible heap PARAMETER
     /// (whole-binding-reassigned in the body) → its `__orig` witness var, a
     /// skip-free work-ref holding the param's caller-supplied DbRef captured at
@@ -1297,6 +1313,7 @@ impl Function {
             done: false,
             closure_var_map: HashMap::new(),
             fn_lambda_map: HashMap::new(),
+            fn_sources: HashMap::new(),
             rebind_orig: BTreeMap::new(),
             owner_witness: HashMap::new(),
         }
@@ -1637,6 +1654,7 @@ impl Function {
         self.fn_lambda_map.clear();
         self.fn_lambda_map.clone_from(&other.fn_lambda_map);
         other.fn_lambda_map.clear();
+        self.fn_sources = std::mem::take(&mut other.fn_sources);
         // @PLN87 P2.1 — carry the parsed pass's rebind-witness map into the
         // stored function so `scopes::check` can emit the function-exit
         // `OpFreeRefIfDistinct`.  Cleared first so a re-parse can't leave a
@@ -1760,6 +1778,7 @@ impl Function {
             done: other.done,
             closure_var_map: other.closure_var_map.clone(),
             fn_lambda_map: other.fn_lambda_map.clone(),
+            fn_sources: other.fn_sources.clone(),
             rebind_orig: other.rebind_orig.clone(),
             owner_witness: other.owner_witness.clone(),
         }
@@ -7578,6 +7597,25 @@ impl Function {
                 }
             })
             .or_insert(l);
+    }
+
+    /// loft#2929 — add what one more assignment may give fn-ref local `fn_ref`.  Asked while the
+    /// body is parsed (`Parser::capture_chosen_closures`), so the numbers are the parser's.
+    pub fn note_fn_sources(&mut self, fn_ref: u16, given: FnSources) {
+        let entry = self.fn_sources.entry(fn_ref).or_default();
+        for n in given.named {
+            if n != fn_ref && !entry.named.contains(&n) {
+                entry.named.push(n);
+            }
+        }
+        entry.binds += 1;
+        entry.plain |= given.plain;
+        entry.unnamed |= given.unnamed;
+    }
+
+    /// What the assignments of `fn_ref` so far may have given it.
+    pub fn fn_sources(&self, fn_ref: u16) -> Option<&FnSources> {
+        self.fn_sources.get(&fn_ref)
     }
 
     /// An instance's copy of the variable table names the instance's lambda where the template

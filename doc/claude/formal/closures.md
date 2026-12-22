@@ -184,7 +184,16 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  only called in the scope it was built in BORROWS, whichever arm ran; the one
                  that leaves owns, and where none leaves the frame releases the closure.  One
                  record that holds the closure both by its own name and through the branch owns
-                 it through the name.
+                 it through the name.  A lambda that captures such a choice therefore captures
+                 the closures it was chosen from as well, each by its own name, and holds them
+                 as long as it lives.
+                 Where a function answers one of several records, exactly one OWNS the store in
+                 each arm: of the records that leave with that arm's value — the one handed
+                 out, and every closure it reaches through its captures — one.  That is one
+                 record in every arm where it can be, and different records in different arms
+                 where it cannot (`g` reaches the store through `m`, `h` holds it: `m` owns it
+                 where `g` leaves, `h` where `h` does).  A record that stays lets go, in that
+                 arm, of what leaves, and releases the rest after the arm's value is made.
   (L-CapTuple)   a tuple LITERAL with two or more closure members that capture one shared value
                  is REFUSED.  A tuple's members are released one by one, so (L-CapOne) has no
                  owner to pick: whichever member owned the value, a member released before the
@@ -350,13 +359,14 @@ with the closure's environment in scope.
 
 **OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-53** — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas that
-  may share a closure through a branch (`a = if c { fwd } else { inner }`, one lambda over `a`,
-  one over `fwd`, then `if d { g } else { g2 }`): which one leaves and what it holds are both
-  facts of the run.  Built before the branch, the closure is released twice, and the run stops
-  on it; built each in its own arm, one is leaked where `d` holds and `c` does not.  One lambda
-  that chooses inside (`fn(q) { if d { a(q) * 2 } else { fwd(q) * 3 } }`) has an owner and is
-  the workaround.  Closes with closures as values (@PLN239 P5).
+- **D-clo-53** — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas and
+  the closure they may share has no name of its own, or a name that does not hold it on every run:
+  an arm of the choice is a lambda literal (`a = if c { fwd } else { fn(q) { q + k } }`), `fwd` is
+  bound again under a condition, the answer is held in a local first (`r = if d { g } else { h };
+  r`), or a lambda built in a loop is returned from it (loft#2960).  The caller reads a released closure, or
+  one is leaked.  The workaround: give each closure its own name before the branch, and return the
+  branch itself (`oth = fn(q) { q + k }; a = if c { fwd } else { oth }; …; if d { g } else { h }`).
+  Closes with closures as values (@PLN239 P5).
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2
 > → 0 → 1, each step a probe pushed one axis off what the oracle below holds fixed, and each
