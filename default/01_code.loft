@@ -2656,6 +2656,15 @@ pub fn insert < T > (self: vector<T>, index: integer, elem: T) {
 }
 #builtin
 
+/// `a < b` with a missing value first: the order `sort`, `sort_by`, `min_by` and `max_by` keep,
+/// spelled out (`@FR-E-NullArg` orders a null below every value).  A null is less than any
+/// value and not less than another null.
+fn null_first_less < T: Ordered > (a: T?, b: T?) -> boolean {
+  if a == null { return b != null; }
+  if b == null { return false; }
+  a < b
+}
+
 /// Sort a vector in place, ascending: `sort(v)` or `v.sort()`.  Takes any element with a `<`
 /// (`Ordered`) — a struct defining `op <` sorts by it — and is stable: elements that compare
 /// equal keep their order.  A null element sorts first.
@@ -2676,7 +2685,7 @@ pub fn sort < T: Ordered > (self: vector<T>) {
       i = lo;
       j = mid;
       while i < mid || j < hi {
-        if j >= hi || (i < mid && !(src[j] < src[i])) {
+        if j >= hi || (i < mid && !null_first_less(src[j], src[i])) {
           dst += src[i..i + 1];
           i += 1;
         } else {
@@ -2724,7 +2733,7 @@ pub fn sort_by < T, K: Ordered > (self: vector<T>, key: fn(T) -> K) {
       i = lo;
       j = mid;
       while i < mid || j < hi {
-        if j >= hi || (i < mid && !(keys[j] < keys[i])) {
+        if j >= hi || (i < mid && !null_first_less(keys[j], keys[i])) {
           kd += keys[i..i + 1];
           pd += pos[i..i + 1];
           i += 1;
@@ -2757,7 +2766,7 @@ pub fn min_by < T, K: Ordered > (self: vector<T>, key: fn(T) -> K) -> T? {
   keys: vector<K> = [];
   for x in self {
     keys += [key(x)];
-    if at < 0 || keys[x#index] < keys[at] { at = x#index; }
+    if at < 0 || null_first_less(keys[x#index], keys[at]) { at = x#index; }
   }
   self[at]
 }
@@ -2769,7 +2778,7 @@ pub fn max_by < T, K: Ordered > (self: vector<T>, key: fn(T) -> K) -> T? {
   keys: vector<K> = [];
   for x in self {
     keys += [key(x)];
-    if at < 0 || keys[at] < keys[x#index] { at = x#index; }
+    if at < 0 || null_first_less(keys[at], keys[x#index]) { at = x#index; }
   }
   self[at]
 }

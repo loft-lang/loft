@@ -200,6 +200,11 @@ const CODES: &[(&str, &str)] = &[
         "coalesce-of-a-test",
         "fn main() { k = 3; print(\"{k == 1 ?? 5}\"); }",
     ),
+    // `@FR-E-NullArg` — an ordering with a `τ?` operand: a null orders below every value.
+    (
+        "ordering-of-a-nullable",
+        "fn get() -> integer? { null } fn main() { x = get(); print(\"{x < 3}\"); }",
+    ),
     (
         "coalesce-default-type-mismatch",
         "fn main() { n: integer? = null; print(\"{n ?? \\\"x\\\"}\"); }",

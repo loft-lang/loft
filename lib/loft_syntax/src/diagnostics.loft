@@ -249,7 +249,7 @@ fn by_walk(d: Diagnostics) -> vector<DiagEntry> {
   for e in d.entries {
     at = len(out);
     #decreases at
-    while at > 0 && out[at - 1].walk > e.walk {
+    while at > 0 && out[at - 1]!.walk > e.walk {
       at -= 1;
     }
     out.insert(at, e);

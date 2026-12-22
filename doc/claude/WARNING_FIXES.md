@@ -73,6 +73,18 @@ absence means:
   answer (`(N-Default)`).  It is never the right way to silence a value that should not be
   null — that is `!`.
 
+### A nullable compared with `<`
+
+`ordering-of-a-nullable`: a null orders below every value, so `p.age < 18` is true for a
+person with no age and `p.age >= 18` is false.  Say which answer a missing value should get:
+
+- **It should fail the test:** `age != null && age < 18`, or a guard clause before it.
+- **It has a stand-in:** `(age ?? 0) < 18`.
+- **It cannot be missing here:** `v[i]! < x` — an index the code keeps in range, a lookup a
+  test just made.
+- **The null-first order is the point** (a sort): spell it, as the standard library's sorts
+  do — `if a == null { b != null } else if b == null { false } else { a < b }`.
+
 ### The null comes from a field of a nullable read
 
 `v[nr].name` warns about the `.name` because `v[nr]` was `τ?`.  Fix the read, not the field:

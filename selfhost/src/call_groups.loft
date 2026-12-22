@@ -56,22 +56,22 @@ pub fn callee_first_groups(b: ir::Bundle) -> vector<Group> {
     while len(work) > 0 {
       top = len(work) - 1;
       d = work[top].d;
-      at = work[top].at;
+      at = work[top]!.at;
       cs = graph[d].cs;
       if at < len(cs) {
         work[top].at = at + 1;
-        c = cs[at];
+        c = cs[at]!;
         if c < 0 || c >= n {
           continue;
         }
-        if index[c] < 0 {
+        if index[c]! < 0 {
           index[c] = next;
           low[c] = next;
           next += 1;
           stack += [c];
           on_stack[c] = true;
           work += [Visit { d: c, at: 0 }];
-        } else if on_stack[c] && index[c] < low[d] {
+        } else if on_stack[c] && index[c]! < low[d]! {
           low[d] = index[c];
         }
         continue;
@@ -79,7 +79,7 @@ pub fn callee_first_groups(b: ir::Bundle) -> vector<Group> {
       work.remove(top);
       if top > 0 {
         p = work[top - 1].d;
-        if low[d] < low[p] {
+        if low[d]! < low[p]! {
           low[p] = low[d];
         }
       }

@@ -1080,7 +1080,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
       v = el_vars::add_variable(vars, a.name, a.typedef, el_vars::kind_of(a.name_made));
       el_vars::become_argument(vars, v);
       el_vars::mark_user_named(vars, v, "mark_declared_parameters");
-      if vars.vars[v].uses > 0 {
+      if vars.vars[v]!.uses > 0 {
         el_vars::in_use(vars, v, false);
       }
       if a.constant {

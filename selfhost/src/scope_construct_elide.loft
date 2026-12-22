@@ -189,7 +189,7 @@ fn prescan(n: ir::Node, co: ConstructOps, con: vector<integer>, sc: Scan) {
       if k < 0 {
         sc.bind_v += [v];
         sc.bind_at += [sc.idx];
-      } else if sc.bind_at[k] < sc.idx {
+      } else if sc.bind_at[k]! < sc.idx {
         sc.bind_at[k] = sc.idx;
       }
     },
@@ -249,17 +249,17 @@ pub fn construct_move_rewrite(code: ir::Node, con: vector<integer>, co: Construc
     if vpath != sc.dest_path[k] {
       continue;
     }
-    cvar = sc.container[k];
+    cvar = sc.container[k]!;
     if cvar < 0 || scope_fn::has(bad, cvar) {
       continue;
     }
-    vorder = if kd >= 0 { sc.db_order[kd] } else { -1 };
+    vorder = if kd >= 0 { sc.db_order[kd]! } else { -1 };
     kb = find(sc.bind_v, cvar);
-    if kb >= 0 && vorder >= 0 && sc.bind_at[kb] > vorder {
+    if kb >= 0 && vorder >= 0 && sc.bind_at[kb]! > vorder {
       continue;
     }
     kc = find(sc.db_v, cvar);
-    ok = if kc >= 0 && vorder >= 0 { sc.db_order[kc] < vorder } else { kc < 0 && vorder >= 0 };
+    ok = if kc >= 0 && vorder >= 0 { sc.db_order[kc]! < vorder } else { kc < 0 && vorder >= 0 };
     if !ok {
       continue;
     }

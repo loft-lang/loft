@@ -475,7 +475,7 @@ pub fn rebind_safe_literal(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>
       // shadow; the parameter is the one it stands for.
       for sh in vars.promoted_shadows {
         if sh == p {
-          p = vars.promoted_params[sh#index];
+          p = vars.promoted_params[sh#index]!;
         }
       }
       if p >= 0 && vars.vars[p].argument {

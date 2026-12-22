@@ -16,6 +16,13 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**Comparing a value that may be missing with `<` warns.**  A missing value orders below every
+value, so `p.age < 18` is true for a person with no age, and `x - 3 < 0` is true when `x` is
+missing.  That order is unchanged; `<`, `<=`, `>` and `>=` with an operand that may be null now
+say so at the line.  Test it first (`age != null && age < 18`), give it a stand-in
+(`(age ?? 0) < 18`), or write `!` where it cannot be missing.  Across the libraries and games
+we checked, 77 comparisons outside tests warn.
+
 **A tuple holds no `reference<T>`.**  A tuple member is a value, so `(integer, reference<Node>?)`
 is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored
 null read as present.  Put the pair in a struct whose field is the reference: `struct Link { k:
