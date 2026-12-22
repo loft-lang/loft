@@ -983,9 +983,6 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               el::refuse(e, "a descending hash key");
               return null;
             }
-            if inner! is TyReference {
-              el_schema::immutable(e, sub, k);
-            }
             el::queue_key_check(e, at, sub, k, name, false);
             names += [ir::NameRef { name: k }];
           }
@@ -994,9 +991,6 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
         for k in keys {
           knm = if starts_with(k, "-") { k[1..] } else { k };
-          if inner! is TyReference {
-            el_schema::immutable(e, sub, knm);
-          }
           el::queue_key_check(e, at, sub, knm, name, false);
         }
         sk: vector<ir::SortKey> = [];
@@ -1041,9 +1035,6 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           return null;
         }
         for k in keys {
-          if inner! is TyReference {
-            el_schema::immutable(e, sub, k);
-          }
           el::queue_key_check(e, at, sub, k, name, true);
         }
         c = if name == "trie" { ir::TyTrie { n: sub, key: keys[0], dep: [] } } else { ir::TyRadix { n: sub, names: names, dep: [] } };

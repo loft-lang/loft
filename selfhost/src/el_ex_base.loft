@@ -4529,7 +4529,7 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
   // An operand poisoned by a reported error: the error named the cause, and this would name a
   // second one that is not there.
   if len([for t in types if el_types::has_unknown(t) { 1 }]) > 0 && diagnostics::error_count(e.diags) > 0 {
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   }
   // `parse_operators`' nullable vector arm: `a + b` over a `vector<T>?` has no defined result
   // for a null operand, so it is refused with the discharge that works.
@@ -4544,7 +4544,7 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
     cure = operator_cure(e, written, wt);
     on = if len(wt) == 2 { "'{el_convert::source_type_name(e, wt[0]!)}' and '{el_convert::source_type_name(e, wt[1]!)}'" } else { "'{el_convert::source_type_name(e, wt[0]!)}'" };
     el::diag_error(e, -1, "No matching operator '{written}' on {on}{cure}");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   }
   kinds = "";
   for t in types {

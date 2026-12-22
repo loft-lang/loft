@@ -1552,7 +1552,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     e.unhinted_set_refused = false;
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  has_dflt = len(types) > 0 && !(el_types::type_var(e, el_types::base(first)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(first))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, source, name)) > 0;
+  first_tv = if len(types) > 0 { el_types::type_var(e, el_types::base(el_types::peel_link(first))) } else { -1 };
+  has_dflt = len(types) > 0 && !(first_tv >= 0 && len(el::def(e, first_tv).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, source, name)) > 0;
   // A dispatcher a run-time decided call makes is placed where Rust's lexer then stands: past the
   // token after the call's `)`.
   // On the first pass a struct literal's type is still marked as built in place (`Rewritten`),
@@ -1581,7 +1582,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   if d < 0 && set >= 0 {
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   }
   if d < 0 && source < 0 && name == "next" && len(types) == 1 {
     d = el_ex_null::cursor_step(e, types[0]!);
@@ -1663,7 +1664,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     by_name = if len(types) > 0 { el_ex_format::hook_called_by_name(e, name, first) } else { "" };
     if by_name != "" {
       el::diag_error(e, at, by_name);
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      return ex(ir::NdNull, ir::TyNever);
     }
     if el_dispatch::report_failed_generic_bounds(e, source, set, name, types, at) {
       return ex(ir::NdNull, ir::TyNever);
@@ -2199,7 +2200,8 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // (`@FR-G-Default`: a visible interface's default body answers a receiver declaring no `m`.)
-  mhas_dflt = !(el_types::type_var(e, el_types::base(mrecv)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(mrecv))).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, -1, name)) > 0;
+  mrecv_tv = el_types::type_var(e, el_types::base(el_types::peel_link(mrecv)));
+  mhas_dflt = !(mrecv_tv >= 0 && len(el::def(e, mrecv_tv).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, -1, name)) > 0;
   diag_before = len(e.diags.entries);
   d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), arg_vals: list) } else { find_fn(e, name, mrecv) };
   // `Parser::field`'s routine arm: a method of a type another source declares (a used library's
@@ -2211,7 +2213,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   if d < 0 && (mset >= 0 || len(e.diags.entries) > diag_before) {
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   }
   if d >= 0 && (mset >= 0 || mhas_dflt) {
     mdef_sc = el_dispatch::defer_set_call(e, -1, name, list, types, d);

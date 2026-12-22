@@ -2542,6 +2542,19 @@ fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT
   el::diag_error(e, -1, "no definition of `{name}` takes ({shown}) — declared: {declared}{cure}");
 }
 
+fn set_contains(e: el::El, set: integer, d: integer) -> boolean {
+  if set < 0 {
+    return false;
+  }
+  for a in el::def(e, set).attributes {
+    match a.typedef[0] {
+      TyRoutine { n } => if n == d { return true; },
+      _ => {}
+    }
+  }
+  false
+}
+
 // `only`: a qualified call's library, whose own members alone it reaches (-1: every member).
 pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos: ir::Position, only: integer = -1, literals: vector<boolean> = [], arg_vals: vector<ir::Node> = []) -> integer {
   args = routed(types);
@@ -2574,6 +2587,12 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
       return dynamic_dispatcher(e, set, name, args, decided, pos, one);
     }
   }
+  if one == -1 && only < 0 && len(args) > 0 {
+    ld = ladder(e, name, types);
+    if ld >= 0 && el::def(e, ld).def_type != el::DT_DYNAMIC && !set_contains(e, set, ld) {
+      return ld;
+    }
+  }
   if one < 0 && !e.first_pass {
     report_selection(e, set, name, types, minimal, only, arg_vals: arg_vals);
   }
@@ -2584,7 +2603,7 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
 // overload set whose routed arguments mention a type variable is stamped `"tvselect"` so each
 // instance re-selects at its concrete argument types.
 pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, selected: integer) -> el_ex_base::Ex? {
-  if selected < 0 || e.context < 0 || el::def(e, e.context).def_type != el::DT_GENERIC || !el_types::any_names_type_var(e, routed(types)) {
+  if selected < 0 || e.context < 0 || el::def(e, e.context).def_type != el::DT_GENERIC || el::def(e, selected).name.contains("#g") || !el_types::any_names_type_var(e, routed(types)) {
     return null;
   }
   ret = if el::def(e, selected).def_type == el::DT_GENERIC {
@@ -2650,7 +2669,8 @@ fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: intege
     }
   }
   if name != "" {
-    on_holder = len(args) > 0 && el_types::type_var(e, el_types::base(args[0]!)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(args[0]!))).bounds) > 0;
+    arg0_tv = if len(args) > 0 { el_types::type_var(e, el_types::base(el_types::peel_link(args[0]!))) } else { -1 };
+    on_holder = arg0_tv >= 0 && len(el::def(e, arg0_tv).bounds) > 0;
     defaults = if on_holder { [] } else { el_ex_base::visible_iface_defaults(e, only, name) };
     // `@FR-G-Default`: where visible interface defaults take part, the concrete method on the
     // receiver ranks beside them, so a concrete override always beats a `GENERIC` default.

@@ -1636,6 +1636,10 @@ fn passes_on(el: El, d: integer) -> boolean {
   def(el, d).pub_visible || def(el, d).def_type == DT_UNKNOWN || el.name_only.contains(d)
 }
 
+pub fn can_reach_from(el: El, lib: integer, key: text, d: integer, into: integer) -> boolean {
+  d >= 0 && (lib == into || lib == STD_SOURCE || (passes_on(el, d) && !is_private_import(el, lib, key, d)) || shared_with(el, lib, key, d, into))
+}
+
 // port: qualified_refusal / surface_refusal — loft#1848, @FR-F-Surface: `lib::name`
 // reaches only what `use lib::*` would, so a name `lib` has but does not pass on is refused, ""
 // when it passes on (or `lib` lacks it, or is the standard library).  A pass-1 forward stub is

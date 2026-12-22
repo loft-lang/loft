@@ -2608,7 +2608,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             }
             out += [SMArm { guard: acond, code: acode, tp: ab.tp }];
             slot_arms += [if el_ex_base::is_nullable_wrapper(e, ab.tp) { ab.tp } else { ir::TyVoid }];
-            null_arm += [ab.tp is TyNull && acode is NdNull];
+            null_arm += [ab.tp is TyNull && ((el_ir::unspan(ab.code) is NdNull) || el_convert::convert_null_leaves(e, ab.code, ir::NdNull, ir::TyNull) != null)];
             arm_unguarded += [ag == null];
           }
           if el_types::base(result) is TyText && len(alts) > 0 && answers_binding(ab.code, alts[0]!.binds) {
@@ -2730,7 +2730,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         acode0 = if len(binds) == 0 { b.code } else { el_ir::v_block(binds + [b.code], b.tp, "slice_binding") };
         out += [SMArm { guard: cond, code: acode0, tp: b.tp }];
         slot_arms += [if el_ex_base::is_nullable_wrapper(e, b.tp) { b.tp } else { ir::TyVoid }];
-        null_arm += [b.tp is TyNull && acode0 is NdNull];
+        null_arm += [b.tp is TyNull && ((el_ir::unspan(b.code) is NdNull) || el_convert::convert_null_leaves(e, b.code, ir::NdNull, ir::TyNull) != null)];
         arm_unguarded += [guard == null];
         // A text arm answering an element it bound is a view of the subject: the match borrows
         // `_match_subj_N` (`join_arm_into`).

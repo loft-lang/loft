@@ -511,7 +511,19 @@ fn body_modifies_any(e: el::El, vtypes: vector<ir::TypeT>, amp_links: vector<int
   match u {
     NdSet { var } => if direct.contains(var) && len(amp_link_bind(e, vtypes, amp_links, amp_containers, u)) == 0 { return true; },
     NdTuplePut { var } => if field_targets.contains(var) { return true; },
-    NdBlock { block } => if block[0].name == "tvfieldset" && len(block[0].operators) > 2 && reads_any(block[0].operators[2]!, field_targets) { return true; },
+    NdBlock { block } => {
+      bnm = block[0].name;
+      bops = block[0].operators;
+      if bnm == "tvfieldset" && len(bops) > 2 && reads_any(bops[2]!, field_targets) {
+        return true;
+      }
+      if bnm == "tvparamset" && len(bops) > 0 && direct.contains(match el_ir::unspan(bops[0]!) { NdInt { n: pvn } => pvn, _ => -1 }) {
+        return true;
+      }
+      if (bnm == "tvinsert" || bnm == "tvreverse") && len(bops) > 0 && reads_any(bops[0]!, field_targets) {
+        return true;
+      }
+    },
     NdCallRef { var: fv, args } => {
       fps = if fv >= 0 && fv < len(vtypes) { match el_types::base(vtypes[fv]!) { TyFunction { args: fa } => fa, _ => [] } } else { [] };
       for a in args {

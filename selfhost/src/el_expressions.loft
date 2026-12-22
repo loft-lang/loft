@@ -4383,6 +4383,7 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     dep += [ba];
   }
   e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep)];
+  prune_copied_tail_params(e, bl.operators);
   // The first pass's literal is still a `null`: the arms are judged on the second.
   if e.first_pass {
     for bv1 in el_ex_deliver::branch_arms(el_ir::unspan(el_ir::last(bl.operators)), []) {

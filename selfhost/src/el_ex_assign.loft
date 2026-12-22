@@ -4809,7 +4809,7 @@ fn owned_vec_into_buffered(e: el::El, vars: el_vars::Vars, op: text, v: integer,
     return null;
   }
   ov_call = match el_ir::unspan(x.code) {
-    NdCall { def_nr: ovd } => !((el::def(e, ovd).code[0] ?? ir::NdNull) is NdNull && el::def(e, ovd).native != ""),
+    NdCall { def_nr: ovd } => !starts_with(el::def(e, ovd).name, "Op") && !((el::def(e, ovd).code[0] ?? ir::NdNull) is NdNull && el::def(e, ovd).native != ""),
     NdCallRef { var: _ } => true,
     NdBlock { block: ovb } => ovb[0].name == "reduce",
     _ => false

@@ -1916,6 +1916,9 @@ pub fn has_tvnull(n: ir::Node) -> boolean {
     NdBlock { block } => block[0].name == "tvnull" || len([for op in block[0].operators if has_tvnull(op) { 1 }]) > 0,
     NdLoop { block } => len([for op in block[0].operators if has_tvnull(op) { 1 }]) > 0,
     NdInsert { items } => len([for op in items if has_tvnull(op) { 1 }]) > 0,
+    NdTuple { items } => len([for op in items if has_tvnull(op) { 1 }]) > 0,
+    NdCall { args } => len([for op in args if has_tvnull(op) { 1 }]) > 0,
+    NdSet { inner } => has_tvnull(inner),
     NdIf { cond, t, f } => has_tvnull(cond) || has_tvnull(t) || has_tvnull(f),
     NdReturn { inner } => has_tvnull(inner),
     _ => false

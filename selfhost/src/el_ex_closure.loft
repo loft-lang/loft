@@ -2449,7 +2449,11 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     heap_member = !(is_scalar(wb2) || wb2 is TyText);
     c = if nested_sub != null { nested_sub } else if wb2 is TyTuple { null } else if heap_member && ht is TyNull {
       if !(w is TyOptional) && !e.first_pass { _ = el_convert::nstore_null_report(e, w, e.nstore_what, e.at); }
-      el::cl(e, "OpNullRefSentinel", [])
+      if el_types::type_var(e, wb2) >= 0 {
+        el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(w), "tvnull")
+      } else {
+        el::cl(e, "OpNullRefSentinel", [])
+      }
     } else if heap_member {
       if ht is TyOptional && !(w is TyOptional) && !e.first_pass { _ = el_convert::n_store_violation(e, ht, w, e.nstore_what, e.at); }
       src

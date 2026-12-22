@@ -896,7 +896,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   // expects of it (`parse_object`'s expected type).
   wt = if el::def(e, d).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
   ob = object_fresh(e, vars, d, fields, wt);
-  if !e.first_pass && qual_refused { ex(ir::NdNull, ir::TyUnknown { n: 0 }) } else { ob }
+  if !e.first_pass && qual_refused { ex(ir::NdNull, ir::TyNever) } else { ob }
 }
 
 // The fresh-record build of a literal of `d`: on the first pass its fields read, answering the
@@ -1509,7 +1509,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     iter_fit = !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyIterator && ht is TyIterator;
     fits = (mt is TyInteger && ht is TyInteger) || (mt is TyText && ht is TyText) || (mt is TyBoolean && ht is TyBoolean) || (mt is TyFloat && ht is TyFloat) || (mt is TySingle && ht is TySingle) || (mt is TyCharacter && ht is TyCharacter) || ptr_fit || rec_fit || sen_fit || pen_fit || vec_fit || key_fit || fn_fit || iter_fit;
     item = items[m#index]!;
-    if (m is TyOptional) && (ht is TyNull) {
+    if (m is TyOptional) && ((ht is TyNull) || (el_ir::unspan(item) is NdNull)) {
       if mt is TyText {
         item = el::cl(e, "OpConvTextFromNull", []);
         fits = true;

@@ -117,7 +117,7 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
     if ch == -2 {
       return -1;
     }
-    if ch >= 0 && ch != key {
+    if ch >= 0 && ch != key && el::can_reach_from(e, el::def(e, ch).source, el::def(e, ch).name, ch, e.source) {
       ans0 = operator_def(e, ch, form, lt, 2);
       if ans0 >= 0 && el::def(e, ans0).def_type != el::DT_GENERIC && el_dispatch::definition_ranks(e, ans0, routed) == null {
         return -1;
@@ -149,16 +149,26 @@ pub fn find_op_method(e: el::El, form: text, tp: ir::TypeT) -> integer {
   holder = len(td.bounds) > 0 && el_types::type_var(e, ir::TyReference { n: tn, dep: [] }) >= 0;
   base = if td.instance_of >= 0 { el::def(e, td.instance_of).name } else if holder { "{td.name}#g" } else { td.name };
   sig = if tp is TyOptional { "{base}?" } else { base };
-  d = el::def_nr(e, "t_{len(sig)}{sig}_{opk}");
+  sk = "t_{len(sig)}{sig}_{opk}";
+  d = el::def_nr(e, sk);
   if d < 0 && fam_src >= 0 {
-    d = el::source_nr(e, fam_src, "t_{len(sig)}{sig}_{opk}");
+    cand = el::source_nr(e, fam_src, sk);
+    if el::can_reach_from(e, fam_src, sk, cand, e.source) {
+      d = cand;
+    }
   }
   if d >= 0 {
     return d;
   }
   other = if sig == base { "{base}?" } else { base };
-  d2 = el::def_nr(e, "t_{len(other)}{other}_{opk}");
-  if d2 < 0 && fam_src >= 0 { el::source_nr(e, fam_src, "t_{len(other)}{other}_{opk}") } else { d2 }
+  ok = "t_{len(other)}{other}_{opk}";
+  d2 = el::def_nr(e, ok);
+  if d2 < 0 && fam_src >= 0 {
+    cand2 = el::source_nr(e, fam_src, ok);
+    if el::can_reach_from(e, fam_src, ok, cand2, e.source) { cand2 } else { -1 }
+  } else {
+    d2
+  }
 }
 
 pub fn operator_of(e: el::El, form: text, lt0: ir::TypeT, arity: integer) -> integer {
