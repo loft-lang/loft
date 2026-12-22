@@ -543,7 +543,17 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       }
       csl = el_ex_return::tag_leaves(e, vars, slot_c.code, slot_c.tp, cpt);
       if csl != null {
-        return ex(if is_nullable_wrapper(e, t.tp) { el_ir::v_if(c.code, csl!, f.code) } else { el_ir::v_if(c.code, t.code, csl!) }, cpt);
+        // The join borrows what the record arm does too, and a call arm of a view join gets its
+        // home in this frame (`own_joined_call_arms`).
+        cjd = el_types::deps(slot_c.tp);
+        for cx in outside_deps(e, ptr_c.code, el_types::deps(ptr_c.tp)) {
+          if !cjd.contains(cx) {
+            cjd += [cx];
+          }
+        }
+        cjt = ir::TyOptional { inner: ir::TyReference { n: payload, dep: cjd } };
+        cjoined = if is_nullable_wrapper(e, t.tp) { el_ir::v_if(c.code, csl!, f.code) } else { el_ir::v_if(c.code, t.code, csl!) };
+        return ex(if len(cjd) > 0 { own_join_arm(e, vars, cjoined, cjt) } else { cjoined }, cjt);
       }
     }
   }
