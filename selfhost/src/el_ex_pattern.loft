@@ -2011,8 +2011,13 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   }
   // `@FR-L-Null-Which` — a slot arm beside a dense sibling is no conversion either: the match
   // reads it through its tag at the join, as a block arm's tail is left to (`parse_block`).
-  if is_nullable_wrapper(e, x.tp) && !is_nullable_wrapper(e, expected) && struct_ref(e, el_types::base(expected)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(x.tp)) {
-    return x;
+  // Either may come first: a record beside slot arms moves the join to the pointer.
+  if is_nullable_wrapper(e, x.tp) != is_nullable_wrapper(e, expected) {
+    slot_tp = if is_nullable_wrapper(e, x.tp) { x.tp } else { expected };
+    rec_tp = if is_nullable_wrapper(e, x.tp) { expected } else { x.tp };
+    if struct_ref(e, el_types::base(rec_tp)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(slot_tp)) {
+      return x;
+    }
   }
   // `@FR-C-Var` — an arm that is a variant of the enum the expected type is (or a sibling variant
   // of it) is no conversion question: it keeps its own type, and the match joins the arms to
