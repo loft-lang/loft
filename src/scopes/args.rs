@@ -238,6 +238,9 @@ fn writes_vector_at(v: &Value, x: u16, place: Option<&Value>, data: &Data, depth
 /// its header answers as its body did where it was compiled (`FACT_VECTOR_WRITES`, @PLN249
 /// B10), at the same depth: the walk below it stops at the same bound.
 fn callee_writes_vector(data: &Data, d: u32, k: u16, depth: u8) -> bool {
+    if scalar_param(data, d, k) {
+        return false;
+    }
     if depth > WRITES_DEPTH {
         return true;
     }
@@ -254,6 +257,16 @@ fn callee_writes_vector(data: &Data, d: u32, k: u16, depth: u8) -> bool {
     matches!(code, Value::Null) || writes_vector_at(code, k, None, data, depth)
 }
 
+/// Is parameter `k` of `d` a scalar?  A scalar holds no vector, so no call writes one through
+/// it, whatever the walk's bound would answer; asked first, the header's fact stays silent on
+/// it and a body that starts handing it on leaves its file's `@api` alone.
+fn scalar_param(data: &Data, d: u32, k: u16) -> bool {
+    data.def(d)
+        .attributes
+        .get(usize::from(k))
+        .is_some_and(|p| crate::data::is_scalar(&p.typedef))
+}
+
 /// The answer a header carries for `d` (`FACT_VECTOR_WRITES`): each parameter `k` the body
 /// writes the vector of at some depth, as `k:<depths>`, each depth from 1 to [`WRITES_DEPTH`]
 /// at which [`callee_writes_vector`] answers yes.
@@ -264,7 +277,7 @@ pub(crate) fn vector_writes_fact(data: &Data, d: u32) -> Option<String> {
     }
     let n = u16::try_from(data.def(d).attributes.len()).unwrap_or(0);
     let mut out = Vec::new();
-    for k in 0..n {
+    for k in (0..n).filter(|&k| !scalar_param(data, d, k)) {
         let depths: String = (1..=WRITES_DEPTH)
             .filter(|&t| writes_vector_at(code, k, None, data, t))
             .map(|t| char::from(b'0' + t))
