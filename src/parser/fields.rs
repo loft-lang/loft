@@ -1155,6 +1155,7 @@ impl Parser {
                     return Type::Enum(dnr, true, crate::data::Deps::none());
                 }
             }
+            self.note_dollar_field(dnr, fnr, code);
             *code = Self::replace_record_ref(expr, &code.clone());
             let dep = Self::receiver_frame_deps(&t);
             t = self.data.attr_type(dnr, fnr);

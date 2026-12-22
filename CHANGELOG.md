@@ -29,6 +29,13 @@ say so at the line.  Test it first (`age != null && age < 18`), give it a stand-
 (`(age ?? 0) < 18`), or write `!` where it cannot be missing.  Across the libraries and games
 we checked, 77 comparisons outside tests warn.
 
+**A field default reads only fields filled before it.**  Defaults are filled in the order the
+fields are declared, so `struct S { a: integer = $.b, b: integer = 2 }` gave `a` the value 0:
+`b` had not been filled yet.  That is now an error where the struct is declared; move `b` above
+`a`.  The same holds for a read through a computed field, and for a default that passes `$`
+whole.  A field with no default can still be read from anywhere.  No library or game we checked
+has such a default.
+
 **A tuple holds no `reference<T>`.**  A tuple member is a value, so `(integer, reference<Node>?)`
 is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored
 null read as present.  Put the pair in a struct whose field is the reference: `struct Link { k:

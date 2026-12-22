@@ -452,8 +452,11 @@ value, so writing `x[i]` leaves `t.v` unchanged ([formal/binding.md](formal/bind
 Defaults are applied in DECLARATION order, and `$` reads the record as it stands at that
 moment. A field the construction site supplies is already written, whichever order the two
 are declared in — which is what makes the `Object` example below work. A field left to its
-OWN default is not: `struct S { a: integer = $.b, b: integer = 2 }` gives `a = 0`, because
-`b`'s default has not run yet. Declare the field being read first.
+OWN default is not filled yet, so a default reads, directly or through a computed field, only
+a field declared above it or a field with no default: `struct S { a: integer = $.b, b: integer
+= 2 }` is refused where it is declared — declare `b` first.  A `$` passed whole (an argument, a
+method's receiver) reads the field being filled itself, and is refused the same way
+(`(F-Default-Field)`).
 
 In default/computed expressions, `$` refers to the record:
 ```

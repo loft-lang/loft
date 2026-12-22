@@ -2079,6 +2079,12 @@ pub struct Parser {
     /// the record" and did not, and the function pass 1 left behind held a `$` no frame
     /// ever allocated (loft#1086).
     pub(crate) init_reads_record: bool,
+    /// `@FR-F-Default-Field` — while a field's default or computed value is parsed, how many
+    /// times it names `$`, and how many of those are a field read (`$.x`).  More names than
+    /// field reads is a `$` used WHOLE — passed on, or a method's receiver — which reads every
+    /// field of the record, those not filled yet among them.
+    pub(crate) init_dollar_uses: u32,
+    pub(crate) init_dollar_field_reads: u32,
     /// @PLN196 — while a field default that reads `$` and builds a value is re-parsed into a
     /// function of its own, the struct whose record `$` is there: inside that function `$`
     /// is its first parameter, `self`.
@@ -3053,6 +3059,8 @@ impl Parser {
             default_paths: Vec::new(),
             default_path_reads: Vec::new(),
             init_reads_record: false,
+            init_dollar_uses: 0,
+            init_dollar_field_reads: 0,
             dollar_record: None,
             upgrade_fills: false,
             in_par_body: false,
