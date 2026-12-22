@@ -33,7 +33,7 @@ backends and in loft-in-loft, with the element's layout and every copy and relea
 
 - **Effort:** M (Rust) + M (the loft-in-loft twins: `lib/loft_ir`, `lib/loft_cgen`,
   `lib/loft_vm`, `selfhost/src/el_ex_*.loft`)
-- **Design:** ✓ below, and step by step with code references in [design.md](design.md) (S0–S12; the sub-arcs map onto them: P0 = S0, P1 = S1–S3, P2 = S4–S5, P3 = S6, P4 = S5, P5 = S11, P6 = S12, P7 = S9, the flip of the default S10 closes P2–P4)
+- **Design:** ✓ below, and step by step with code references in [design.md](design.md) (S0–S12; the sub-arcs map onto them: P0 = S0, P1 = S1–S3, P2 = S4–S5, P3 = S6, P4 = S5, P5 = S11, P6 = S12, P7 = S9, the flip of the default S10 closes P2–P4, P9 = S13)
 - **Last touched:** 2026-12-22
 
 ## The design, in the words a programmer predicts it with
@@ -96,7 +96,8 @@ Every cell asserts the value, the vector's length and no leak, hand-computed.
 | **P6** — a struct carrying a closure as an element (loft#318) | `@C75`'s collection clause; `cascade_fn_fields` (`src/parser/definitions.rs:11291`) | a `vector<Stepper>` with capturing fields passes, its drop cascade releases each closure once | Open |
 | **P7** — loft-in-loft twins | `selfhost/src/el_ex_object.loft:1012` (`CAPTURING_IN_COLLECTION`, `fn_ref_source_captures`), `el_ex_literal.loft:2056`, `lib/loft_ir/src/own.loft`, `lib/loft_cgen/src/cgen_deliver.loft` | `selfhost/bench/lil_check.py` on every new cell: both halves `agree` and `pass`; `loft_in_loft.fails.tsv` does not grow | Open |
 | **P8** — the crossing pass | [STABILITY_METHOD.md § The feature crossing pass](../../STABILITY_METHOD.md) | `probes/` under this plan's directory once it has one: handler tables from Lua and OCaml idioms, an element closure inside a generator, under `par` (refused), in a library's `[c]` unit | Open |
-| **P9** — documentation | § Documentation | every line marked with its commit | Open |
+| **P9** — the flags removed | [design.md](design.md) S13 | `grep -rn CLOSURE_ELEMENTS` finds only this plan; every S0 cell unchanged; the feature has no switch and the refusal no mention of one | Open |
+| **P10** — documentation | § Documentation | every line marked with its commit | Open |
 
 Each phase lands on both backends in one change, or not at all (`@C170`), and with its P7
 twin, or not at all (CLAUDE.md § Every change is also made in loft-in-loft).
@@ -109,7 +110,9 @@ twin, or not at all (CLAUDE.md § Every change is also made in loft-in-loft).
    that call or drop an element are what P3 and P4 turn green.
 3. P5 and P6 are independent of each other and both need P3.
 4. P7 runs beside every phase, never after: a cell is committed only with its twin.
-5. P8 before P9; the pass finds the sentences P9 writes.
+5. P8 before P9: the crossing pass runs with the bisect switch still there, as its own
+   cell; P9 then removes the switch, and P10 writes the sentences P8 found.  The feature is
+   refused until S10, switchable only between S10 and S13, and plain after.
 
 ## Open design questions
 

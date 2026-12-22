@@ -8,7 +8,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 The companion of [README.md](README.md): what each step changes, where, why it cannot break a
 program that compiles today, and what reads red when it is done wrong.  The steps are
 ordered so that every one lands behind the switch of S1 until S10 flips the default; until
-then nothing a program sees changes, and each step's guard runs with the switch on.
+then nothing a program sees changes, and each step's guard runs with the switch on.  The
+switch is scaffolding: S13 removes it, so the feature is refused today, on by a bisect switch
+only while the crossing pass runs, and ordinary functionality with no flag at the end.
 
 - [The one sentence per fact](#the-one-sentence-per-fact)
 - [The steps](#the-steps)
@@ -180,8 +182,8 @@ for both halves on every cell of S0, or `selfhost/bench/loft_in_loft.fails.tsv` 
 
 ### S10 — the default flips (S)
 
-**Change.**  The switch becomes `LOFT_NO_CLOSURE_ELEMENTS=1` (the bisect form, default on);
-the refusal's one home (`vectors.rs:8483`) keeps only the local and call sources, with the
+**Change.**  The switch becomes `LOFT_NO_CLOSURE_ELEMENTS=1` (the bisect form, default on,
+kept only until S13); the refusal's one home (`vectors.rs:8483`) keeps only the local and call sources, with the
 field's cure text (`FN_FIELD_CURE`, `closures.rs:20`) adapted to the element;
 `tests/parse_errors.rs:3035` (`gh247_*`) asserts the narrowed refusal;
 `tests/threading_chars.rs:872` asserts that a WRITING closure under `par` is still refused
@@ -212,6 +214,19 @@ after S6's walk covers the element's child records.
 **Safe because** the struct's own record layout does not change.  **Red when** a
 `vector<Stepper>` whose field captures a vector releases a capture twice or never
 (`LOFT_STRICT_STORES=1`, the store records).
+
+### S13 — the flags removed (XS)
+
+**Change.**  Once the crossing pass (README P8) is green: `LOFT_NO_CLOSURE_ELEMENTS` and
+every test of it go; the line in `doc/claude/BOTH_BACKEND_SWITCHES.md` goes; the parser
+sites of S1, S4 and S7 lose their switch branch so one code path remains; the refusal keeps
+only the local and call sources (§ What stays refused) and its text names no switch.  A
+capturing closure in a collection is then ordinary functionality, as a closure in a struct
+field is today: no flag, no option, nothing to read in `--help`.
+**Safe because** the switch's on-path is what S10 made the default and S0–S12 proved; the
+off-path it deletes is the refusal, which the crossing pass ran once more as the switch's
+own cell.  **Red when** `grep -rn CLOSURE_ELEMENTS src/ lib/ selfhost/ tests/ doc/` finds
+anything but this plan's record, or a cell of S0 changes its answer after the deletion.
 
 ## The fan-out lists
 
