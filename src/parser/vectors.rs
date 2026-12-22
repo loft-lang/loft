@@ -1837,6 +1837,7 @@ impl Parser {
             .program_names_and_types()
             .into_iter()
             .filter(|(n, _)| !self.first_bind_targets.contains(n))
+            .filter(|(n, _)| !self.lambda_self_targets.iter().any(|(t, _, _)| t == n))
             .filter(|(n, _)| {
                 let v = outer_vars.var(crate::variables::VarName::written(n));
                 v == u16::MAX

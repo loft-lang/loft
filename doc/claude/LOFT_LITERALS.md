@@ -194,6 +194,14 @@ copy), are allowed.  Two closure fields of one struct follow the same rule
 (`@FR-L-CapFields`): `H { f: fn() { … v … }, g: fn() { … v … } }`, or the same two
 fields assigned one after the other, is refused; two separate structs over `v` are not.
 
+**A lambda does not use the name it is being assigned to** (`@FR-L-CapSelf`).
+`fact = fn(n: integer) -> integer { if n <= 1 { 1 } else { n * fact(n - 1) } }` is refused,
+whether `fact` held a function before or not: a lambda captures its variables when it is
+built, so it would call the earlier `fact`, not itself.  For recursion declare a file-scope
+`fn fact(…)`.  To wrap the earlier function, give it a name of its own first:
+`base = log; log = fn(s: text) -> text { base("[x] {s}") }`.  A rebinding of a value that is
+not a function is not refused: a lambda there reads the earlier value, as above.
+
 **Who frees a shared capture (#682).**  A struct-reference or collection capture
 travels as a DbRef, so exactly one owner must reclaim the store.  Which one depends
 on where the capture came from, and the language does the bookkeeping for you:

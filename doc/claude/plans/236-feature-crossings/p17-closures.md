@@ -554,7 +554,7 @@ what the cycle's merges moved.  Three groups of cells had gone stale and were re
 
 - P17-D5: `x04`; P17-D9 and P17-D7's `generic/t09` (a lambda that writes a captured
   `T`): each a written capture the ruling makes a link, built with P17-R1.
-- The gap P17-G2 (`i09`), a feature candidate.
+- The gap P17-G2 (`i09`): answered by Q31, ruled C — the refusal stands and now covers a rebinding too (`(L-CapSelf)`).
 - `docs/` holds, 18 of 18.
 
 **P17-D6 fixed on this branch.**  Every route is refused at compile time: `p13`, `p13b`,
@@ -587,7 +587,7 @@ the guard through the body, as `is` does (`LOFT_NO_ARM_VARIANT_PROOF`); guard
 | P17-D9 | Defect (silent) | a function value written inside a closure is the closure's own | 6 matrix cells | the compiler; settled by P17-R1 |
 | P17-D10 | Defect (silent) | a `hash`, `sorted` or `index` literal that reads the name it is assigned to reads it empty — with no closure in the program | `cross/x09` | **fixed**: the literal's staged reads of its destination move to its head and the `=` clear goes after them, at a local, a field, a `&` parameter and a captured local in a lambda (`LOFT_NO_KEYED_STAGE_CLEAR`); guard `E-Asgn/a-keyed-literal-that-reads-the-collection-it-replaces-reads-it-before-the-clear` |
 | P17-G1 | Gap | a captured record or collection PARAMETER written whole inside a closure is refused (*"Cannot replace the whole value of the captured parameter"*), where a scalar parameter is admitted and stays the function's own | 8 matrix cells | admitted under P17-R1: the parameter rebinds |
-| P17-G2 | Gap, told | a function value cannot call itself through its name; the message names the cure | `idiom/i09` | a feature candidate, on evidence |
+| P17-G2 | Gap, told | a function value cannot call itself through its name; the message names the cure | `idiom/i09` | **answered** by Q31 (ruled C): refused, bound or not, `(L-CapSelf)` |
 | P17-G3 | Gap, and its message | two counters, each over a variable of its own, kept in two values of ONE struct type are refused; the message says each variable is *"captured by 2 closures"*, which it is not.  Two struct types are admitted | `refused/r10`, `r10b` | **fixed**: the refusal counts each closure's own captures, not the record one fn field's closures share (`LOFT_NO_OWN_CAPTURE_COUNT`); guard `L-CapWrite/two-counters-kept-in-one-struct-type-are-two-closures-over-a-variable-each` |
 | P17-G4 | Gap | @C74 counts the closures in a function's text: two that cannot both be built — an arm that returns, and the code after it — are refused, where `(L-CapOne)` already knows they are exclusive | `refused/r11`; 5 `arms-return` cells | **fixed**: @C74 asks `(L-CapOne)`'s exclusivity walk, keyed by lambda (`LOFT_NO_EXCLUSIVE_CAPTURERS`); @C74's text narrowed to closures that can coexist; guard `L-CapWrite/closures-that-cannot-both-be-built-may-write-one-scalar` |
 | P17-G5 | Gap, addressed to the wrong side | a caller that builds a library's struct with a capturing closure in its field makes the library's own function — one that fills the field from a parameter, not called — stop compiling, at a line of the library, with a plan tag and *"not yet supported"* in the message | `library/l09` | **fixed**: a fn parameter written into a closure-holding field keeps its function number, as a named function does — a capturing argument is already refused at the call (`LOFT_NO_KEPT_PARAM_FIELD`); no diagnostic is left to address; guard `L-Escape/a-function-parameter-kept-in-a-field-compiles-whatever-the-callers-build` |

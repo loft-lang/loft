@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN236 Q31 — the same line, with `fact` bound once before (quiet-answers.md).
-// The lambda reads `fact` as it was at the build (`@FR-L-CapHeap`), the placeholder answering 0, so `fact(5)` is
-// 5 * 0 and `fib(10)` is 0 + 0.  Python, JavaScript and Go answer 120 and 55.  Nothing warns,
-// though the refusal in `r01` says a lambda "cannot call the variable it is being assigned to".
-// EXPECT: 0 0
+// Before the ruling the lambda read `fact` as it was at the build (`@FR-L-CapHeap`), the
+// placeholder answering 0, so `fact(5)` was 0 and `fib(10)` 0, with no word; Python, JavaScript
+// and Go answer 120 and 55.  Ruled C: refused, bound or not (`@FR-L-CapSelf`).
+// REFUSED: 'fact' is the variable this lambda is being assigned to
 fn main() {
   fact = fn(n: integer) -> integer { 0 };
   fact = fn(n: integer) -> integer { if n <= 1 { 1 } else { n * fact(n - 1) } };

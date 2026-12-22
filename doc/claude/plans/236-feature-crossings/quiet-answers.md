@@ -262,6 +262,15 @@ name outside these probes and P17's `i09`.
 C's cures run today: a file-scope `fn` answers 120 on both backends, and `r03`'s `base = log`
 answers what the wrapper does.
 
+**Ruled C (2026-12-22), built.**  `(L-CapSelf)` in [closures.md](../../formal/closures.md): a
+lambda built on the right-hand side of `name = …` does not capture `name` where it is the name's
+first binding or a rebinding of a function value, and a call or a read of it there is refused,
+naming a file-scope `fn` for recursion and `base = name` for a wrapper.  A rebinding of a data
+value is not refused.  `r02` and `r03` are now refused; the suite cells are under
+`closures/L-CapSelf/` (the refusal at every form and depth, and what the rule leaves running).
+Re-checked at the build over the 5,226 programs of Q29's census against `1989494a32`: no
+program's errors change.
+
 ## Checked, and one rule
 
 | What | The rule | Finding | Probe |

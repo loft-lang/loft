@@ -24,6 +24,32 @@ fn store_text_view(data: &crate::data::Data, v: &Value) -> bool {
 }
 
 impl Parser {
+    /// `@FR-L-CapSelf` — the refusal for `name` used inside a lambda built on the right-hand
+    /// side of `name = …`: its first binding, where the name holds nothing yet, or a rebinding
+    /// of a function value, where the capture would be the previous function.  `None` outside
+    /// such a lambda, a use in the assignment's own statement included.
+    pub(crate) fn lambda_self_use(&self, name: &str) -> Option<String> {
+        let (_, _, bound) = self
+            .lambda_self_targets
+            .iter()
+            .rev()
+            .find(|(t, ctx, _)| t == name && *ctx != self.context)?;
+        Some(if *bound {
+            format!(
+                "'{name}' is the variable this lambda is being assigned to — a lambda captures \
+                 its variables when it is created, so here it would use the previous '{name}', \
+                 not itself; for recursion declare a file-scope 'fn {name}(…)', and to wrap the \
+                 previous function give it a name of its own first ('base = {name}')"
+            )
+        } else {
+            format!(
+                "'{name}' is not bound yet — a lambda captures its variables when it is created, \
+                 so it cannot use the variable it is being assigned to; for recursion declare a \
+                 file-scope 'fn {name}(…)'"
+            )
+        })
+    }
+
     /// `@FR-F-ParamText` — a `text` parameter is bound to the argument's VALUE at the call.  An
     /// argument that is a view of a store (`f(w, w.rs[0].name)`) would follow that store: a
     /// callee growing it moves the bytes under the view, and the parameter reads garbage or
@@ -610,6 +636,10 @@ impl Parser {
                 types[0].base().source_name(&self.data)
             );
             self.reported_call(code)
+        } else if let Some(msg) = self.lambda_self_use(name) {
+            // `@FR-L-CapSelf`: the name a lambda is being assigned to is no capture of it.
+            diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+            self.reported_call(code)
         } else if types.iter().any(|t| matches!(t.base(), Type::Never))
             && self.lexer.diagnostics().error_count() > 0
         {
@@ -697,15 +727,6 @@ impl Parser {
                     if let Some((msg, _)) = by_name {
                         // `@FR-Op-Name` — `plus(a, b)` names an operator, reached by its form.
                         diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
-                    } else if self.first_bind_targets.iter().any(|t| t == name) {
-                        diagnostic_at!(
-                            self.lexer,
-                            name_pos,
-                            Level::Error,
-                            "'{name}' is not bound yet — a lambda captures its variables when it \
-                             is created, so it cannot call the variable it is being assigned to; \
-                             for recursion declare a file-scope 'fn {name}(…)'"
-                        );
                     } else if let Some(note) = self.importer_boundary_note(&format!("n_{name}")) {
                         diagnostic_at!(self.lexer, name_pos, Level::Error, "{note}");
                     } else if let Some(msg) =
