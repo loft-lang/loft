@@ -622,9 +622,12 @@ fn run_job(
         ));
     }
     // A trace asked of the run is asked of its jobs: what a job's front end says reaches the
-    // terminal as the run's own front end would say it.
+    // terminal, each line marked `job: ` — a job parses its own files on purpose, and its trace
+    // read as the run's would say the run parsed them.
     if trace() || std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
-        eprint!("{}", String::from_utf8_lossy(&ran.stderr));
+        for line in String::from_utf8_lossy(&ran.stderr).lines() {
+            eprintln!("job: {line}");
+        }
     }
     // Only a member's header is this job's to keep: a header is placed with its file's stored
     // unit, and a file this job only used has no unit stored here.
