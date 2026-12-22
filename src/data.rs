@@ -6463,7 +6463,7 @@ pub struct Data {
     /// @PLN249 B5 — the functions placed from a header (`headers::place`) that have a loft
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
-    pub bodied_elsewhere: HashSet<u32>,
+    pub bodied_elsewhere: crate::fxhash::FxHashSet<u32>,
     /// @PLN249 — the keyed collection types the placed files' functions hold
     /// (`headers::Header::keyed`): no placed body is parsed here to register them, so the
     /// layout registers these (`typedef::fill_all`).
@@ -6472,7 +6472,7 @@ pub struct Data {
     /// caller can reach one before its body is read, and asks it as a parsed one
     /// ([`Data::loft_defined`], [`Data::is_native_callee`]): a body read later in the same
     /// walk is a body all the same (`@FR-F-Order`).
-    pub bodied_ahead: HashSet<u32>,
+    pub bodied_ahead: crate::fxhash::FxHashSet<u32>,
     /// @PLN251 — the walks that have ended, for [`Data::row`] (`crate::rows`).
     pub(crate) rows: crate::rows::Rows,
     /// @PLN249 B10d — the files this program placed from their headers: their header is the
@@ -7659,9 +7659,9 @@ impl Data {
             limits: crate::limits::Limits::default(),
             open_world: false,
             per_file: false,
-            bodied_elsewhere: HashSet::new(),
+            bodied_elsewhere: crate::fxhash::FxHashSet::default(),
             placed_keyed: Vec::new(),
-            bodied_ahead: HashSet::new(),
+            bodied_ahead: crate::fxhash::FxHashSet::default(),
             rows: crate::rows::Rows::default(),
             placed_sources: HashSet::new(),
             written_elsewhere: HashMap::new(),

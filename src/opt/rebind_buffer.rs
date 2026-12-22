@@ -212,12 +212,21 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         }
         // `re_bind` walks the body it is asked about, so the decisions are made on the
         // original and the patch applied to a copy, decided again on the copy's addresses.
-        if chosen(def.code(), data, d, def.variables()).is_empty() {
+        // Nothing rewrites a body until the patch is stored, so each walk asks its ownership
+        // questions inside one memo span (`defs_memo_scope`), as the emitters do.
+        let none = {
+            let _defs = crate::use_analysis::defs_memo_scope(data, d);
+            chosen(def.code(), data, d, def.variables()).is_empty()
+        };
+        if none {
             continue;
         }
         let mut code = def.code().clone();
-        let at_sets = chosen(&code, data, d, def.variables());
-        let n = patch(&mut code, data, &at_sets, def.variables());
+        let n = {
+            let _defs = crate::use_analysis::defs_memo_scope(data, d);
+            let at_sets = chosen(&code, data, d, def.variables());
+            patch(&mut code, data, &at_sets, def.variables())
+        };
         if n > 0 {
             data.definitions[d as usize].code = code;
         }
