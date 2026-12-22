@@ -11,10 +11,6 @@ use super::{DefType, Level, Parser, diagnostic_format, other_sep, script_dir, se
 /// Why a header is not placed while the file it uses is parsed (`Parser::place_file`).
 const USES_PARSED: &str = "which this program parses";
 
-/// The start of the refusal that tells the per-file driver a member built alone must be built
-/// with its group (@PLN249 B18).
-pub(crate) const LONE_REFUSED: &str = "a member built alone needs its group:";
-
 /**
 The number of defined reserved text worker variables. A worker variable is needed when
 two texts are added or a formatting text is used, and the result is used as a parameter to a call.
@@ -978,11 +974,15 @@ impl Parser {
                 .iter()
                 .find(|&&d| user(d) && !members.contains(&self.data.def(d).source))
             {
-                let (a, b) = (self.data.def(inside).name.clone(), self.data.def(outside).name.clone());
+                let (a, b) = (
+                    self.data.def(inside).name.clone(),
+                    self.data.def(outside).name.clone(),
+                );
                 diagnostic!(
                     self.lexer,
                     Level::Fatal,
-                    "{LONE_REFUSED} {a} and {b} of another file call each other"
+                    "{} {a} and {b} of another file call each other",
+                    crate::per_file::LONE_REFUSED
                 );
                 return;
             }
@@ -1014,7 +1014,8 @@ impl Parser {
                 Err(why) => diagnostic!(
                     self.lexer,
                     Level::Fatal,
-                    "{LONE_REFUSED} {id} could not be placed: {why}"
+                    "{} {id} could not be placed: {why}",
+                    crate::per_file::LONE_REFUSED
                 ),
             }
         }

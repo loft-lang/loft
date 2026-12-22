@@ -550,7 +550,10 @@ impl<'a> Cx<'a> {
             source_lines: false,
             trace_sites: crate::keys::c_trace_sites(),
             open: false,
-            source_roots: data.source_roots(None),
+            // The roots a job or a placed worker is handed, as the function names take them
+            // (`opt::names`), else the program's own: a file is named alike in every process.
+            source_roots: crate::source_name::program_roots()
+                .unwrap_or_else(|| data.source_roots(None)),
             type_idents: std::cell::OnceCell::new(),
             const_idents: std::cell::OnceCell::new(),
             tuples: std::cell::RefCell::new(Vec::new()),

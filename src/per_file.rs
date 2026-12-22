@@ -111,6 +111,10 @@ fn unit_uses() -> &'static HashMap<String, (String, String)> {
     })
 }
 
+/// The start of the refusal that tells the per-file driver a member built alone must be built
+/// with its group (@PLN249 B18).
+pub const LONE_REFUSED: &str = "a member built alone needs its group:";
+
 /// `LOFT_LONE_MEMBER=1`, set by the per-file build for the process that builds ONE member of a
 /// `use` cycle while the other members keep their headers (@PLN249 B18): a partner whose
 /// header uses the member is placed once the member's first pass has declared what the
