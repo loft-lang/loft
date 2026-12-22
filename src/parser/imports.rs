@@ -945,6 +945,50 @@ impl Parser {
         }
     }
 
+    /// @PLN249 B18 — a member built alone reads its partners' facts from their headers, which
+    /// were computed against the member's old bodies.  Across a call cycle that joins one of
+    /// its functions to another file's, those facts are one fixpoint with the member's, so the
+    /// old ones may hold up what the new bodies no longer do: the job refuses, and the driver
+    /// builds the group.  Asked once the second pass has read the member's bodies; a placed
+    /// function's edges are its header's calls (`headers::placed_calls`).
+    #[cfg(feature = "mmap")]
+    pub(super) fn refuse_lone_cycles(&mut self) {
+        if !crate::per_file::lone_member() {
+            return;
+        }
+        let members: std::collections::HashSet<u16> = crate::per_file::unit_ids()
+            .iter()
+            .map(|id| self.data.get_source(id))
+            .filter(|&s| s != u16::MAX)
+            .collect();
+        let calls = crate::parser::work_buffer::static_calls(&self.data);
+        let n = self.data.definitions();
+        let user = |d: u32| {
+            let s = self.data.def(d).source;
+            s != crate::data::STD_SOURCE && s != crate::data::MAIN_SOURCE
+        };
+        for group in crate::parser::work_buffer::callee_first_groups(&calls, n) {
+            let Some(&inside) = group
+                .iter()
+                .find(|&&d| members.contains(&self.data.def(d).source))
+            else {
+                continue;
+            };
+            if let Some(&outside) = group
+                .iter()
+                .find(|&&d| user(d) && !members.contains(&self.data.def(d).source))
+            {
+                let (a, b) = (self.data.def(inside).name.clone(), self.data.def(outside).name.clone());
+                diagnostic!(
+                    self.lexer,
+                    Level::Fatal,
+                    "{LONE_REFUSED} {a} and {b} of another file call each other"
+                );
+                return;
+            }
+        }
+    }
+
     /// Is library `id` one [`Self::place_deferred`] places: every `use` of it on the first
     /// pass loads nothing.
     pub(super) fn is_deferred(&self, id: &str) -> bool {

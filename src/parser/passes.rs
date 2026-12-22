@@ -266,6 +266,9 @@ impl Parser {
                 Vec::new()
             };
             self.reparse_main(filename, content, default);
+            // @PLN249 B18 — a lone member in a cross-file call cycle is built with its group.
+            #[cfg(feature = "mmap")]
+            self.refuse_lone_cycles();
             crate::timeout::checkpoint_phase("parse/settle-returns");
             // `@FR-O-Borrow-Final`: a caller typed against a return pass 2 then changed.  The
             // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.

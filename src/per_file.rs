@@ -120,6 +120,14 @@ pub fn lone_member() -> bool {
     crate::env_once!(std::env::var_os("LOFT_LONE_MEMBER").is_some())
 }
 
+/// The names `LOFT_UNIT_USE` binds ([`unit_uses`]): the files this job builds.
+#[must_use]
+pub fn unit_ids() -> Vec<String> {
+    let mut ids: Vec<String> = unit_uses().keys().cloned().collect();
+    ids.sort();
+    ids
+}
+
 /// The file `use <id>;` is bound to ([`unit_uses`]).
 #[must_use]
 pub fn unit_use(id: &str) -> Option<String> {
