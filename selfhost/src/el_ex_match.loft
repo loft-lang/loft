@@ -2050,6 +2050,14 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
       }
       return if len(hoisted) > 0 { ex(el_ir::v_block(hoisted + [fc], result, "match"), result) } else { ex(fc, result) };
     }
+    if match_at >= 0 && el_types::base(result) is TyReference && len(out) > 0 {
+      rc = ir::NdNull;
+      for a in rev(out) {
+        rc = if a.guard == null { a.code } else { el_ir::v_if(a.guard!, a.code, rc) };
+      }
+      vars.p1_match_at += [match_at];
+      vars.p1_match_chain += [rc];
+    }
     return ex(ir::NdNull, result);
   }
   chain = ir::NdNull;

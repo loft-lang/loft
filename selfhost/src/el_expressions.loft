@@ -3004,10 +3004,37 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
       NdBlock { block: mb } => if mb[0].name == "scalar_match" && len(mb[0].operators) > 0 && el_ir::unspan(mb[0].operators[-1]!) is NdIf { tail = el_ir::unspan(mb[0].operators[-1]!); was_match = true; match_deps = el_types::deps(mb[0].result[0] ?? ir::TyVoid); },
       _ => {}
     }
+    // A match over a struct enum answers `null` on the first pass: its arms, kept by the match,
+    // are what Rust's `ls` reads (a call arm's hidden `__ref_N`).
+    if tail is NdNull {
+      ts = el_ex_deliver::tail_syntax(e, vars.body);
+      if ts >= 0 {
+        match e.p.nodes[ts] {
+          SMatch { at: ma } => {
+            for k in 0..len(vars.p1_match_at) {
+              if vars.p1_match_at[k] == ma {
+                tail = vars.p1_match_chain[k]!;
+                was_match = true;
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    }
   }
   vars.match_tail = was_match;
   v = if tail is NdIf { arms_rename_candidate(e, vars, code, tail) } else { rename_candidate(e, vars, code, tail) };
   vars.match_tail = false;
+  // (A match whose arms all stand aside — a call of this function itself, `null`, a fresh
+  // literal — names the self-call's buffer: Rust's `ls` is `["__ref_1"]` there, and only a local
+  // answered by another arm takes the buffer from it.)
+  if was_match && e.first_pass && v == -2 && tail is NdIf {
+    sb = self_call_buffer(e, vars, tail);
+    if sb >= 0 {
+      v = sb;
+    }
+  }
   // (Arms that hand back several locals — a `??` over two value-struct parameters' shadows,
   // `__tp_o ?? __tp_self` — leave `ref_return`'s `ls` to the tail's own type: the one local it
   // names is renamed, as Rust's `classify_ret_promotion` does.)
@@ -3166,6 +3193,21 @@ pub fn arms_rename_candidate(e: el::El, vars: el_vars::Vars, code: ir::Node, n: 
     // it takes no buffer and leaves the rename to them (`if c { w } else { fresh }`).
     NdVar { n: pv } => if vars.vars[pv].argument && attr_nr(el::def(e, e.context), el_vars::name_of(vars, pv)) >= 0 { -3 } else if !vars.vars[pv].argument && !starts_with(el_vars::label(vars, pv), "_") && !ls_views_local(e, vars, [pv]) && el_ex_copy::views_an_argument(vars, pv) { -4 } else { rename_candidate(e, vars, code, n) },
     _ => rename_candidate(e, vars, code, n)
+  }
+}
+
+// The hidden buffer a call of this function itself is handed in a pass-1 match arm, the first
+// in arm order; -1 for none.
+fn self_call_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  match n {
+    NdSpan { pos: _, inner } => self_call_buffer(e, vars, inner),
+    NdIf { cond: _, t, f } => {
+      a = self_call_buffer(e, vars, t);
+      if a >= 0 { a } else { self_call_buffer(e, vars, f) }
+    },
+    NdBlock { block } => if len(block[0].operators) > 0 { self_call_buffer(e, vars, el_ir::last(block[0].operators)) } else { -1 },
+    NdCall { def_nr, args } => if def_nr == e.context { hidden_ref_arg(vars, args) } else { -1 },
+    _ => -1
   }
 }
 
