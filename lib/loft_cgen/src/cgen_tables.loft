@@ -209,9 +209,11 @@ fn copy_table(x: Cx) -> text {
       max = c#index;
     }
   }
+  // An empty table is still an array: a split build's unit declares it as the shared unit
+  // defines it (`CWriter::copy_table`).
   if !any {
     if x.tables.names {
-      return "static const loft_tdesc *const loft_types = 0;\nstatic const uint32_t loft_ntypes = 0;\n";
+      return "static const loft_tdesc loft_types[1] = {{{{ 0 }}}};\nstatic const uint32_t loft_ntypes = 0;\n";
     }
     return "";
   }

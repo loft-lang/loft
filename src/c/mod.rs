@@ -1623,9 +1623,13 @@ impl<'a> Cx<'a> {
             .union(&self.described.borrow())
             .copied()
             .collect();
+        // An empty table is still an array: a unit of a split build declares it as the shared
+        // unit defines it, and whether the program needs a row is the whole program's question,
+        // which a job that builds one member of a `use` cycle (@PLN249 B18) answers without its
+        // partners' bodies.
         if types.is_empty() {
             return if self.names_types.get() {
-                "static const loft_tdesc *const loft_types = 0;\nstatic const uint32_t loft_ntypes = 0;\n".to_string()
+                "static const loft_tdesc loft_types[1] = {{ 0 }};\nstatic const uint32_t loft_ntypes = 0;\n".to_string()
             } else {
                 String::new()
             };

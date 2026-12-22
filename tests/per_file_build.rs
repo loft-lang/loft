@@ -4597,7 +4597,11 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
 /// - the partner's `with_deps` answers through its ret buffer, whose attribute the returned
 ///   local `w` names: the whole program reads its delivery off the body and hands it `frame`
 ///   as a work buffer, the job reads it from the header (`@returns`).  `renum` multiplies the
-///   positive deps of `[1, 0, 2]` by 10, then by 100.
+///   positive deps of `[1, 0, 2]` by 10, then by 100;
+/// - the member's own bodies need no type descriptor while the partner's do (`a::total` frees
+///   the vector of `PlaceStep`s it walks): the job's program has no table rows, and its unit
+///   still declares `loft_types` as the array the whole program's shared unit defines.  `total(3)`
+///   is 1 + 6 × (0 + 1 + 2) — 19, then 20.
 ///
 /// @falsified-at 6650336cd0 two ways: `bind_late` binding nothing — the third shape's lone job
 /// failed and the group ran; the parsed-file rule kept for a lone job — the job parsed `a`
@@ -4662,6 +4666,13 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
                 "frame += [r * 100];",
                 "[100,0,200] 3",
             ),
+        ),
+        (
+            "lone_types",
+            "use d;\npub struct PlaceStep { pub kind: integer, pub struct_tp: integer, pub offset: integer }\npub fn total(n: integer) -> integer {\n  t = d::tag();\n  for s in d::steps(n) { t += s.kind + s.struct_tp + s.offset; }\n  t\n}\n",
+            "use a;\npub fn steps(n: integer) -> vector<a::PlaceStep> {\n  out: vector<a::PlaceStep> = [];\n  for i in 0..n { out += [a::PlaceStep { kind: i, struct_tp: i * 2, offset: i * 3 }]; }\n  out\n}\npub fn tag() -> integer { 1 }\n",
+            "use a;\nuse d;\nfn main() {\n  println(\"{a::total(3)} {len(d::steps(2))}\");\n}\n",
+            ("19 2", "integer { 1 }", "integer { 2 }", "20 2"),
         ),
     ];
     for (name, a, d, main, (first, from, to, second)) in cases {
