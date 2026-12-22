@@ -755,7 +755,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
                 let def = data.def(d);
                 if def.source == source
                     && def.def_type() == crate::data::DefType::Vector
-                    && let Type::Vector(elm, _) = def.returned()
+                    && let Type::Vector(elm, _) = def.returned().base()
                 {
                     let mut tp = (**elm).clone();
                     map_type(
