@@ -4041,6 +4041,17 @@ pub fn text_payload_mirror(e: el::El, vars: el_vars::Vars, v: integer, assign_co
 }
 
 #long "inherited"
+// A plain number type, not null: an `integer`, a `float` or a `single` is settled on the first
+// pass, so a declaration's conversion between them is decided there.
+fn numeric_scalar(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    _ => false
+  }
+}
+
 pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean = false) -> Ex {
   if !special && !value_const && tn != null && rhs != null && match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false } {
     ro = match e.p.nodes[rhs!] { SUnary { e: ue } => ue ?? -1, _ => -1 };
@@ -4477,11 +4488,15 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     db = el_types::base(declared!);
     c = if db is TyVector || el_convert::struct_enum(db) { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, el_types::without_deps(db)) };
   }
-  // The first pass's value is the second pass's to convert where its type is still settling.
-  if c == null && e.first_pass { c = x.code; }
+  // The first pass's value is the second pass's to convert where its type is still settling.  A
+  // numeric value into a numeric declaration has settled (`integer ⊔ float` is `float` on either
+  // pass), so it is refused on the first pass, as Rust's is: a file with a pass-1 error runs no
+  // second pass, and the refusal would be lost.
+  num_settled = numeric_scalar(x.tp) && numeric_scalar(declared!);
+  if c == null && e.first_pass && !num_settled { c = x.code; }
   if c == null {
     if len([for de1 in e.diags.entries[diag_rhs0..] if de1.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
-      if !e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {
+      if (!e.first_pass || num_settled) && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {
         el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {el_ex_base::display_type_name(e, declared!)} to {el_ex_base::display_type_name(e, x.tp)}; use a new variable name or cast with 'as'");
       } else {
         refuse_known(e, x.tp, "a value its declared type converts: {type_kind(x.tp)} to {type_kind(declared!)}");
