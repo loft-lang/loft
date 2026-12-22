@@ -960,7 +960,8 @@ impl Run<'_> {
     }
 
     /// `@FR-O-Opaque`, @PLN239 P4 S7 — a function a call through a value reaches (a lambda, or
-    /// a function's value body `__vb_…`) answers a record in the buffer the call hands it, never
+    /// a function's value body `__vb_…`) answers a record (or an enum whose variants hold fields)
+    /// in the buffer the call hands it, never
     /// a store one of its parameters holds: the caller of the value frees what it answers
     /// (`variants::value_call_answers_owned`), and the parameter's owner would free it again.
     /// A vector is copied into the buffer where its return is lowered, after the IR read here,
@@ -970,10 +971,11 @@ impl Run<'_> {
         let def = self.data.def(self.d_nr);
         let reached = def.name.starts_with("__vb_")
             || def.name.starts_with("n___lambda") && !def.name.contains('@');
-        let answer = def.returned.peel_optional().0;
+        let answer = def.returned.peel_optional().0.base();
         if !reached
             || def.returned_ref
-            || !matches!(answer.base(), crate::data::Type::Reference(..))
+            || !crate::variants::answers_a_store(answer)
+            || matches!(answer, crate::data::Type::Vector(..))
             || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_ANSWER").is_some())
         {
             return;

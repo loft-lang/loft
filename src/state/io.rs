@@ -2332,17 +2332,8 @@ impl State {
             return;
         }
         let dst = self.get_var::<DbRef>(pos);
-        // @PLN150 — `COPY_FREE_SOURCE` claims the source is a callee's fresh temporary nobody
-        // else frees.  When the value came back through a fn-ref that is a PER-RUN fact, and
-        // `release_fnref_bufs` has just answered it with the `alloc_serial` comparison no
-        // static dep list can make.  A store that predates the call is a capture: copy from it
-        // and leave it alone.  Measured without this: `fn fwd(f, v) -> P { r = f(v); r }` over
-        // a capture-returning lambda frees the CALLER'S capture on the first call and reads
-        // freed bytes on every one after (`plans/150-fnref-return-ownership`).
         // Whether this copy is an exchange site (`ReBind::exchange`, no `OpDatabase` before it)
-        // is what the bytecode says, before a borrowed answer clears the flag below: that
-        // clearing decides whether the source may be given up, not whether the destination
-        // still needs a store or a reset.
+        // is what the bytecode says.
         let exchange_site = raw_tp & crate::keys::COPY_FREE_SOURCE != 0;
         // @PLN239 P4 S6a — an exchange whose answer the callee never made: the copy lands in
         // the kept store and gives no source up.
@@ -2352,12 +2343,6 @@ impl State {
             raw_tp & crate::keys::COPY_TP_MASK
         } else {
             raw_tp
-        };
-        let raw_tp = match self.take_fnref_borrowed_return() {
-            Some(b) if b.store_nr == src.store_nr && !crate::keys::no_fnref_borrowed_return() => {
-                raw_tp & !crate::keys::COPY_FREE_SOURCE
-            }
-            _ => raw_tp,
         };
         // STORE_MODEL D43 — `ReBind::exchange`: no `OpDatabase` reset the destination, which
         // still holds `v`'s old value.  A given-up answer is exchanged into it as it stands,
@@ -2438,36 +2423,13 @@ impl State {
     /// `OpBindFnRefResult` — bind the record a fn-ref call with an UNRESOLVED target handed
     /// back into the owned slot `pos` (`@FR-O-Owner`, `@FR-B-Copy`, `@FR-O-Unknown`).
     ///
-    /// No static fact says whose store that is: the target is chosen at run time, and a fn
-    /// type records nothing about what its function's return borrows (`@FR-O-Opaque`).
-    /// `release_fnref_bufs` has just answered it for this one call, by the `alloc_serial`
-    /// stamp against the snapshot taken when the call began:
-    ///
-    /// - a store that PREDATES the call is a capture or an argument, owned further up — copy
-    ///   it into a fresh store at `pos`, and leave the source alone;
-    /// - anything else was minted by the call (its own mint, or the buffer this call site
-    ///   allocated) — adopt it, and take it OFF this frame's hand-up list, so the local is its
-    ///   one owner and its free at scope exit is the release.  Left on the list as well, the
-    ///   store had two owners, and the list held one entry per call until the frame ended.
-    ///
-    /// A null `src` is adopted as the null it is.
+    /// The body a function value names answers the store of the call's return buffer on every
+    /// exit (`@FR-O-Opaque`), so the answer is the call's own: the local adopts it, and its
+    /// free at scope exit is the release.  A null `src` is adopted as the null it is.
     pub fn bind_fn_ref_result(&mut self) {
         let pos = self.code::<u16>();
-        let tp = self.code::<u16>();
-        let code_pos = self.code_pos;
+        let _tp = self.code::<u16>();
         let src = self.get_stack::<DbRef>();
-        let borrowed = self
-            .take_fnref_borrowed_return()
-            .is_some_and(|b| b.store_nr == src.store_nr);
-        if borrowed && src.rec != 0 {
-            self.alloc_record_at(pos, tp, code_pos);
-            let new_dst = self.get_var::<DbRef>(pos);
-            self.do_copy_record(src, new_dst, tp);
-            return;
-        }
-        if src.store_nr != u16::MAX {
-            self.disown_fnref_buf(src.store_nr);
-        }
         *self.mut_var::<DbRef>(pos) = src;
     }
 

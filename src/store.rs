@@ -653,10 +653,8 @@ pub struct Store {
     /// Which allocation this slot is, on `Stores`' monotonic counter.
     ///
     /// Slot NUMBERS are reused, so `store_nr` alone cannot answer *"is this the same store I
-    /// saw earlier?"* — and two questions in the fn-ref return path need exactly that: whether
-    /// a returned store was minted DURING a call (`State::release_fnref_bufs`, loft#1185), and
-    /// whether a remembered handle still names what it named when it was remembered. The
-    /// counter never repeats within a run, so a comparison against a snapshot answers both.
+    /// saw earlier?"*.  The counter never repeats within a run, so the dumps and traces that
+    /// name a store by it name one allocation, never a later occupant of the same slot.
     ///
     /// Stamped where the slot goes live, beside `created_at`, which records WHERE rather than
     /// WHEN.
