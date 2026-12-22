@@ -1225,8 +1225,8 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
     }
     return if param_nullable { EXACT } else { LOSSY };
   }
-  ia = identity(e, a);
-  b = if ia != "" && ia == identity(e, p) {
+  ia = atom_identity(e, a);
+  b = if ia != "" && ia == atom_identity(e, p) {
     EXACT
   } else if param_is_ref {
     en_d = match a { TyEnum { n: edn, is_ref } => if is_ref { edn } else { -1 }, _ => -1 };
@@ -2307,7 +2307,7 @@ fn pattern_instance(e: el::El, general: ir::TypeT, specific: ir::TypeT, vars: &v
 // `identity` with a type variable spelled by its placeholder's name, as Rust spells any declared
 // type: the opaque atom `pattern_instance` compares.  Changed: `identity` answers "" for a
 // variable, which this port uses to mean "no key".
-fn atom_identity(e: el::El, t: ir::TypeT) -> text {
+pub fn atom_identity(e: el::El, t: ir::TypeT) -> text {
   h = el_types::type_var(e, t);
   if h >= 0 {
     return el::def(e, h).name;
@@ -2546,7 +2546,7 @@ fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT
 pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos: ir::Position, only: integer = -1, literals: vector<boolean> = [], arg_vals: vector<ir::Node> = []) -> integer {
   args = routed(types);
   for t in args {
-    if !(el_types::base(t) is TyNull) && identity(e, t) == "" {
+    if !(el_types::base(t) is TyNull) && atom_identity(e, t) == "" {
       // `Selection::NotDecidable` takes the name's ladder (`select_fn`): a vector of an element
       // declared below reaches the vector's method.
       ld = ladder(e, name, types);
@@ -2559,10 +2559,6 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
       }
       return -1;
     }
-  }
-  if len(e.type_vars) > 0 {
-    el::refuse(e, "a call of an overload set inside a generic");
-    return -1;
   }
   minimal = minimal_taking(e, set, args, only, literals, name: name);
   one = if len(minimal) == 0 { -1 } else if len(minimal) > 1 { -2 } else { minimal[0]! };
@@ -2582,6 +2578,42 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
     report_selection(e, set, name, types, minimal, only, arg_vals: arg_vals);
   }
   if one < 0 { -1 } else { one }
+}
+
+// `@FR-G-Select` (`Parser::defer_set_call`): inside a template body (`DT_GENERIC`), a call to an
+// overload set whose routed arguments mention a type variable is stamped `"tvselect"` so each
+// instance re-selects at its concrete argument types.
+pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, selected: integer) -> el_ex_base::Ex? {
+  if selected < 0 || e.context < 0 || el::def(e, e.context).def_type != el::DT_GENERIC || !el_types::any_names_type_var(e, routed(types)) {
+    return null;
+  }
+  ret = if el::def(e, selected).def_type == el::DT_GENERIC {
+    b = el_ex_generic::template_binding(e, selected, types);
+    if b == null {
+      ir::TyUnknown { n: 0 }
+    } else {
+      ab = associated_bindings(e, selected, b!);
+      fb = el_ex_generic::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
+      el_types::open_instance_bindings(e, selected, fb.vars, fb.types);
+      tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
+      el_types::close_open(e, substitute_all(el::def(e, selected).returned[0] ?? ir::TyUnknown { n: 0 }, fb), tbinds)
+    }
+  } else {
+    el::def(e, selected).returned[0] ?? ir::TyUnknown { n: 0 }
+  };
+  if el_types::is_unknown(ret) {
+    return null;
+  }
+  ret0 = el_types::without_deps(ret);
+  if e.first_pass {
+    return el_ex_base::ex(ir::NdNull, ret0);
+  }
+  ops: vector<ir::Node> = [
+    ir::NdInt { n: source },
+    ir::NdInt { n: e.source },
+    ir::NdText { s: name }
+  ] + [for v in list { el_ir::v_block([v], types[v#index] ?? ir::TyVoid, "tvselectarg") }];
+  el_ex_base::ex(el_ir::v_block(ops, ret0, "tvselect"), ret0)
 }
 
 // The name's ladder (`select_fn`), where the overload set cannot decide:

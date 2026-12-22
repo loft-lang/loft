@@ -2442,7 +2442,8 @@ fn spec_token(p: Syntax) -> integer? {
 
 fn not_hole_end(p: Syntax) -> integer? {
   t = p.src[p.pos];
-  if t is RBrace || t is End || t is StrHole || t is Str { null } else { p.pos }
+  non_pad_sep = (t is Comma || t is Colon || t is Semi) && !(p.pos > 0 && (p.src[p.pos - 1] is Colon));
+  if t is RBrace || t is End || t is StrHole || t is Str || non_pad_sep { null } else { p.pos }
 }
 
 // ── match and patterns ───────────────────────────────────────────────────────────────────────

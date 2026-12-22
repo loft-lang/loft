@@ -599,7 +599,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
           }
           ls += sst;
           ls += [el::cl(e, "OpAppendVector", [ir::NdVar { n: src }, p.code, ir::NdInt { n: row }])];
-          writes = [for op in writes { if local { el_ex_place::replace_field_reads(op, rec, pos, src) } else { el_ex_place::replace_place_node(e, op, p.code, src) } }];
+          writes = [for op in writes { replace_field_keeping_ref_places(e, op, local, rec, pos, p.code, src) }];
         }
         // (The staging asks after the snapshot took the field's reads: values that read
         // nothing of the record any more are written as they stand.)
@@ -737,7 +737,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       if !e.first_pass {
         htp = if hsr >= 0 { ir::TyReference { n: hsr, dep: [] } } else if hsen >= 0 { ir::TyEnum { n: hsen, is_ref: true, dep: [] } } else { el_types::without_deps(x.tp) };
         htmp = if hsr >= 0 || hsen >= 0 { el_vars::work_ref_p2(vars, htp) } else { el_vars::work_ref(vars, htp) };
-        ls += [el_ir::v_set(htmp, x.code)];
+        snap_lead += [el_ir::v_set(htmp, x.code)];
         x = ex(ir::NdVar { n: htmp }, htp);
       }
     }
@@ -893,4 +893,98 @@ fn indexes_root(e: el::El, n: integer, rname: text) -> boolean {
     }
   }
   false
+}
+
+pub fn all_call_items(e: el::El, items: vector<integer>) -> boolean {
+  len(items) > 0 && len([for it in items if !(e.p.nodes[it] is SCall || match e.p.nodes[it] { SMember { call: mc } => mc, _ => false }) { 1 }]) == 0
+}
+
+fn replace_ref_place_field(e: el::El, n: ir::Node, local: boolean, rec: integer, pos: integer, target: ir::Node, src: integer) -> ir::Node {
+  if local {
+    match el_ir::unspan(n) {
+      NdCall { args } => if len(args) == 3 && el_ir::unspan(args[0]!) == ir::NdVar { n: rec } && el_ir::unspan(args[1]!) == ir::NdInt { n: pos } {
+        return n;
+      },
+      _ => {}
+    }
+  } else if el_ex_place::same_place_node(e, n, target) {
+    return n;
+  }
+  match n {
+    NdSpan { pos: sp, inner } => ir::NdSpan { pos: sp, inner: replace_ref_place_field(e, inner, local, rec, pos, target, src) },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      step = nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpGetField";
+      if step && len(args) > 0 {
+        ir::NdCall { def_nr: def_nr, args: [replace_ref_place_field(e, args[0]!, local, rec, pos, target, src)] + [for a in args[1..] { replace_field_keeping_ref_places(e, a, local, rec, pos, target, src) }] }
+      } else {
+        replace_field_keeping_ref_places(e, n, local, rec, pos, target, src)
+      }
+    },
+    _ => replace_field_keeping_ref_places(e, n, local, rec, pos, target, src)
+  }
+}
+
+fn replace_field_keeping_ref_places(e: el::El, n: ir::Node, local: boolean, rec: integer, pos: integer, target: ir::Node, src: integer) -> ir::Node {
+  match n {
+    NdSpan { pos: sp, inner } => ir::NdSpan { pos: sp, inner: replace_field_keeping_ref_places(e, inner, local, rec, pos, target, src) },
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpSetDbRef" && len(args) == 3 {
+      ir::NdCall { def_nr: def_nr, args: [
+        replace_field_keeping_ref_places(e, args[0]!, local, rec, pos, target, src),
+        replace_field_keeping_ref_places(e, args[1]!, local, rec, pos, target, src),
+        replace_ref_place_field(e, args[2]!, local, rec, pos, target, src)
+      ] }
+    } else if local {
+      if len(args) == 3 && el_ir::unspan(args[0]!) == ir::NdVar { n: rec } && el_ir::unspan(args[1]!) == ir::NdInt { n: pos } {
+        ir::NdVar { n: src }
+      } else {
+        ir::NdCall { def_nr: def_nr, args: [for a in args { replace_field_keeping_ref_places(e, a, local, rec, pos, target, src) }] }
+      }
+    } else if el_ex_place::same_place_node(e, n, target) {
+      ir::NdVar { n: src }
+    } else {
+      ir::NdCall { def_nr: def_nr, args: [for a in args { replace_field_keeping_ref_places(e, a, local, rec, pos, target, src) }] }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: replace_field_keeping_ref_places(e, cond, local, rec, pos, target, src), t: replace_field_keeping_ref_places(e, t, local, rec, pos, target, src), f: replace_field_keeping_ref_places(e, f, local, rec, pos, target, src) },
+    NdBlock { block } => {
+      b = block[0]!;
+      b.operators = [for o in b.operators { replace_field_keeping_ref_places(e, o, local, rec, pos, target, src) }];
+      ir::NdBlock { block: [b] }
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: replace_field_keeping_ref_places(e, inner, local, rec, pos, target, src) },
+    _ => if local { el_ex_place::replace_field_reads(n, rec, pos, src) } else { el_ex_place::replace_place_node(e, n, target, src) }
+  }
+}
+
+pub fn check_vec_append_bare_elem(e: el::El, vars: el_vars::Vars, kvt: ir::TypeT, x: Ex) -> boolean {
+  inner = match el_types::base(kvt) { TyVector { inner: vi } => vi, _ => return false };
+  if el_types::is_unknown(x.tp) || (el_types::base(el_types::peel_link(x.tp)) is TyVector) {
+    return false;
+  }
+  xb = el_types::base(el_types::peel_link(x.tp));
+  ib = el_types::base(inner);
+  holds = el_types::is_equal(e, el_types::without_deps(xb), el_types::without_deps(ib)) || variant_of(e, ib, xb) || (el_convert::plain_scalar(xb) && el_convert::plain_scalar(ib) && el_convert::convert(e, vars, x.code, xb, ib, false) != null);
+  if !holds {
+    return false;
+  }
+  el::diag_error(e, e.at, "vector `+= elem` is ambiguous; use `+= [elem]` to push one element, or `+= other_vec` (typeof must match) to concatenate");
+  true
+}
+
+pub fn nullable_vec_senum_elem_set(e: el::El, rd_place: ir::Node, pb: ir::TypeT, x: Ex) -> Ex? {
+  sed = el_types::struct_enum_def(pb);
+  dsp = if calls(e, rd_place, "OpGetField") { match rd_place { NdCall { args: dfa } => el_ir::unspan(dfa[0] ?? ir::NdNull), _ => rd_place } } else { rd_place };
+  if sed < 0 || (x.tp is TyOptional) || !(calls(e, dsp, "OpGetVector") || calls(e, dsp, "OpVectorRef")) {
+    return null;
+  }
+  matches_se = el_types::struct_enum_def(el_types::base(x.tp)) == sed || match el_types::base(x.tp) { TyReference { n: vn } => vn >= 0 && el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == sed, _ => false };
+  if !matches_se {
+    return null;
+  }
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  xc = el_ir::unspan(x.code);
+  fresh = match xc { NdCall { def_nr: xd } => starts_with(el::def(e, xd).name, "n_") && !el_ir::is_null(el::def(e, xd).code[0] ?? ir::NdNull) && !el::def(e, xd).returned_ref && !returns_argument_view(el::def(e, xd)), _ => false };
+  ex(el::cl(e, "OpCopyRecord", [x.code, rd_place, ir::NdInt { n: el::def(e, sed).known_type + (if fresh { 32768 } else { 0 }) }]), ir::TyVoid)
 }

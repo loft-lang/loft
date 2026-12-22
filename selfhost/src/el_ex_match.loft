@@ -3938,6 +3938,12 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
 // sequences `( A B | C )` (`SliceGroupKind::Alt`), or -1.
 pub fn alt_group(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
+    PCap { pat } => if pat == null { -1 } else {
+      match e.p.nodes[pat!] {
+        PGroup { seqs, quant } => if quant == "?" || (quant == "" && (len(seqs) > 1 || (len(seqs) == 1 && seq_width(e, seqs) >= 1))) { pat! } else { -1 },
+        _ => -1
+      }
+    },
     PGroup { seqs, quant } => if quant == "?" || (quant == "" && len(seqs) > 1 && seq_width(e, seqs) > 1) { n } else { -1 },
     _ => -1
   }

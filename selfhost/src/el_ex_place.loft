@@ -1475,9 +1475,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     if op == "=" && !field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) >= 0 && (calls(e, rd_place, "OpGetVector") || calls(e, rd_place, "OpVectorRef")) && (!(e.p.nodes[rhs] is SStructLit) || grouped_vector_elem(e, vars, rd_place)) {
       return record_place_write(e, vars, rd_place, pb, x);
     }
+    if op == "=" && !field_place && el_ex_append::nullable_vec_senum_elem_set(e, rd_place, pb, x) != null { return el_ex_append::nullable_vec_senum_elem_set(e, rd_place, pb, x)!; }
     // …and a NULLABLE record of the element's own struct (`v[i] = mp(0)`, `mp -> P?`): the
-    // non-null slot takes the type's default where it is absent (`convert`'s `?? S {}`, held as
-    // a record `??` holds it), then the copy.
+    // non-null slot takes the type's default where it is absent, then the copy.
     if op == "=" && !field_place && struct_ref(e, pb) >= 0 && x.tp is TyOptional && struct_ref(e, el_types::base(x.tp)) == struct_ref(e, pb) && el::def(e, struct_ref(e, pb)).def_type == el::DT_STRUCT && (calls(e, rd_place, "OpGetVector") || calls(e, rd_place, "OpVectorRef")) {
       xd = el_ex_null::coalesce_with(e, vars, x, el_ex_object::object_expr(e, vars, el::def(e, struct_ref(e, pb)).name, "", [], null));
       if e.first_pass {
@@ -3506,6 +3506,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     kkt = el_schema::keyed_type(e, el_types::without_deps(el_types::base(kvt)));
     return ex(ir::NdInsert { items: [el::cl(e, "OpFillKeyed", [ir::NdVar { n: v }, x.code, ir::NdInt { n: kkt }, ir::NdInt { n: kkt }, ir::NdInt { n: 65535 }])] }, ir::TyVoid);
   }
+  if bin == "+" && el_ex_append::check_vec_append_bare_elem(e, vars, kvt, x) { el_vars::drop_use(vars, v); return ex(ir::NdInsert { items: [] }, ir::TyVoid); }
   if !el_ex_call::scalar(sv) || sv is TyVoid {
     el::refuse(e, "a compound assignment to a local of this type: {type_kind(sv)}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -4469,6 +4470,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     TyEnum { n: dhn } => { vars.enum_hint = dhn; },
     _ => {}
   }
+  diag_rhs0 = len(e.diags.entries);
   x = el_ex_assign::expression(e, vars, rhs!);
   vars.enum_hint = keep_decl_hint;
   vars.wide_lit_ok = keep_decl_wlo;
@@ -4623,11 +4625,9 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     c = if db is TyVector || el_convert::struct_enum(db) { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, el_types::without_deps(db)) };
   }
   // The first pass's value is the second pass's to convert where its type is still settling.
-  if c == null && e.first_pass {
-    c = x.code;
-  }
+  if c == null && e.first_pass { c = x.code; }
   if c == null {
-    if !diagnostics::has_errors(e.diags) {
+    if len([for de1 in e.diags.entries[diag_rhs0..] if de1.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
       if !e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {
         el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {el_ex_base::display_type_name(e, declared!)} to {el_ex_base::display_type_name(e, x.tp)}; use a new variable name or cast with 'as'");
       } else {
@@ -4790,7 +4790,7 @@ fn field_vec_lit_assign(e: el::El, vars: el_vars::Vars, p: Ex, rhs: integer) -> 
   finner = match el_types::base(p.tp) { TyVector { inner: pvi } => pvi, _ => ir::TyVoid };
   fpush = el_ex_literal::push_op(finner) != "";
   fitems: vector<integer> = match e.p.nodes[rhs] { SVecLit { items: fits } => fits, _ => [] };
-  if !(froot >= 0 && frd >= 0 && (el::def(e, frd).def_type == el::DT_STRUCT || el::def(e, frd).def_type == el::DT_ENUM_VALUE) && (fpush || !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) || (!e.first_pass && el_ex_append::other_name_reads(e, vars, fplace, froot, finner, fitems)))) {
+  if !(froot >= 0 && frd >= 0 && (el::def(e, frd).def_type == el::DT_STRUCT || el::def(e, frd).def_type == el::DT_ENUM_VALUE) && (fpush || el_ex_append::all_call_items(e, fitems) || !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) || (!e.first_pass && el_ex_append::other_name_reads(e, vars, fplace, froot, finner, fitems)))) {
     return null;
   }
   fa2 = el_ex_append::field_append(e, vars, p, rhs);

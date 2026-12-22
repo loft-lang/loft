@@ -583,6 +583,7 @@ pub fn hands_to_call(e: el::El, n: ir::Node, v: integer) -> boolean {
       false
     },
     NdIf { cond, t, f } => hands_to_call(e, cond, v) || hands_to_call(e, t, v) || hands_to_call(e, f, v),
+    NdBlock { block } => len([for bo in block[0].operators if hands_to_call(e, bo, v) { 1 }]) > 0,
     _ => false
   }
 }

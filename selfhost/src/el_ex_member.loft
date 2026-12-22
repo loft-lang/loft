@@ -385,14 +385,12 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       // `tuple_member_not_a_literal` (`@FR-T-Proj`): a record-backed tuple's member is a literal
       // index and nothing else — reported once: a member the syntax walk already named on this
       // line (`got .name`) is not reported again.
-      if !e.first_pass {
-        n0 = len(e.diags.entries);
-        el::diag_error(e, -1, "Tuple element access requires a numeric index (e.g. .0, .1)");
-        if len(e.diags.entries) > n0 {
-          nl = e.diags.entries[n0]!;
-          if len([for pe in e.diags.entries if pe#index < n0 && pe.file == nl.file && pe.line == nl.line && pe.message.starts_with("Tuple element access requires a numeric index") { 1 }]) > 0 {
-            e.diags.entries = [for ke in e.diags.entries if ke#index < n0 { ke }];
-          }
+      n0 = len(e.diags.entries);
+      el::diag_error(e, -1, "Tuple element access requires a numeric index (e.g. .0, .1)");
+      if len(e.diags.entries) > n0 {
+        nl = e.diags.entries[n0]!;
+        if len([for pe in e.diags.entries if pe#index < n0 && pe.file == nl.file && pe.line == nl.line && pe.message.starts_with("Tuple element access requires a numeric index") { 1 }]) > 0 {
+          e.diags.entries = [for ke in e.diags.entries if ke#index < n0 { ke }];
         }
       }
     } else if other {
@@ -1674,6 +1672,12 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   _ = el_diag::refuse_unpublished_method(e, d, source >= 0, qual_lib, at);
+  if (set >= 0 || has_dflt) {
+    def_sc = el_dispatch::defer_set_call(e, source, name, list, types, d);
+    if def_sc != null {
+      return def_sc!;
+    }
+  }
   if el_ex_generic::hinted_literal(e, d, args, 0, built) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -2208,6 +2212,12 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if d < 0 && (mset >= 0 || len(e.diags.entries) > diag_before) {
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if d >= 0 && (mset >= 0 || mhas_dflt) {
+    mdef_sc = el_dispatch::defer_set_call(e, -1, name, list, types, d);
+    if mdef_sc != null {
+      return mdef_sc!;
+    }
   }
   // (A builtin the receiver's TYPE decides, met where no definition takes the receiver — `ix.len()`
   // counts an `index`'s entries — is the call spelling's, `x.m()` being `m(x)`.)

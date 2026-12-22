@@ -1068,7 +1068,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
   }
   reads_dest = false;
-  if append && !e.first_pass {
+  has_store0 = v >= 0 && (len([for dv_s in el_types::deps(el_vars::tp(vars, v)) if dv_s != v { 1 }]) > 0 || vars.vars[v].argument);
+  if (append || (has_store0 && !value && !vars.vars[v].argument)) && !e.first_pass {
     for x in xs {
       if el_ir::reads_var(x.code, v) {
         reads_dest = true;
@@ -1402,8 +1403,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // a `__ref_p2_N` (its answer then copied into the new element).  A record part that is a call
   // reading the destination is staged whether or not the call may write it (loft#2335).
   scalar_elem = el_convert::plain_scalar(el_types::base(in_t)) || el_types::base(in_t) is TyText;
-  record_elem = struct_ref(e, el_types::base(in_t)) >= 0 || el_types::base(in_t) is TyVector;
-  own_buf_append = append && !e.first_pass && v >= 0 && (vars.amp_vectors.contains(v) || vars.vec_links.contains(v) || (el_types::base(el_vars::tp(vars, v)) is TyRefVar)) && may_read_vec_place(e, vars, v, xs, recs);
+  record_elem = struct_ref(e, el_types::base(in_t)) >= 0 || el_convert::struct_enum(el_types::base(in_t)) || el_types::base(in_t) is TyVector;
+  own_buf_append = append && !e.first_pass && v >= 0 && (vars.amp_vectors.contains(v) || vars.vec_links.contains(v) || (len(recs) == 0 && (el_types::base(el_vars::tp(vars, v)) is TyRefVar))) && may_read_vec_place(e, vars, v, xs, recs);
   // `literal_part_may_write_destination` (`@FR-E-Asgn-Compound`): a part that may WRITE the
   // destination makes the literal a value of its own, appended after it is built, so the
   // place's old value is read first (`scope_args::read_compound_place_first`).
@@ -1445,7 +1446,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       s4 += [ex(ir::NdVar { n: tmp }, x.tp)];
     }
     xs = s4;
-  } else if !own_buf_append && reads_dest {
+  } else if append && !own_buf_append && reads_dest {
     if !el_ex_return::build_vals_carry(e, vars, v, in_t, xs) {
       needs_append_snap = true;
     } else {
@@ -1807,7 +1808,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // A literal of ONE record item on a local no `&` links to is carried: the vector is copied
       // into a `_build_src_N` of its own store before anything grows, and the item's reads go
       // to the copy (`literal_reads_dest`'s snapshot).  The store is minted on the second pass.
-      if append && v >= 0 {
+      if append && v >= 0 && own_out < 0 && !e.first_pass && holds_vector_literal(e, it) {
         reads_self = false;
         for op in fl! {
           if op#index >= 2 && el_ir::reads_var(op, v) {
@@ -1815,34 +1816,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
           }
         }
         if reads_self {
-          linked = false;
-          for lx in vars.vars {
-            if (lx.type_def[0] ?? ir::TyVoid) is TyRefVar {
-              linked = true;
-            }
-          }
-          row = el_ex_vector::append_row(e, in_t);
-          // (An item with a vector literal of its own stages that literal's items first,
-          // `stage_append_fields`: not carried.)
-          // (The function's RETURNED vector, renamed onto the hidden buffer, is snapshotted as a
-          // local is; a true parameter is not carried.)
-          if len(order) != 1 || linked || row < 0 || (vars.vars[v].argument && !hidden_param(e, vars, v)) {
-            el::refuse(e, "an appended record item that reads the vector it is appended to (a snapshot)");
-            return refused_build();
-          }
-          // `stage_append_fields`: where the item's vector-literal field pushes a value reading the
-          // vector, every value those pushes take (no literal) is staged into a `__ref_N` first,
-          // in source order, ahead of the first push.
-          if !e.first_pass && holds_vector_literal(e, it) {
-            fl = stage_pushes(e, vars, fl!, elm, v);
-          }
-          src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
-          if !e.first_pass {
-            snap = literal_store(e, vars, src, r);
-            snap += [el::cl(e, "OpAppendVector", [ir::NdVar { n: src }, w, ir::NdInt { n: row }])];
-            ls = snap + ls;
-          }
-          fl = [for op in fl! { if op#index >= 2 { rename_reads(op, v, src) } else { op } }];
+          fl = stage_pushes(e, vars, fl!, elm, v);
         }
       }
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
@@ -1857,6 +1831,20 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
       }
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+    }
+    if append && v >= 0 && own_out < 0 && !e.first_pass && rec_reads_dest {
+      srow_app = el_ex_vector::append_row(e, in_t);
+      if srow_app < 0 {
+        el::refuse(e, "an appended record item that reads the vector it is appended to (a snapshot)");
+        return refused_build();
+      }
+      asrc2 = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
+      el_vars::set_defined(vars, asrc2);
+      for arwi in rec_write_idxs {
+        ls[arwi] = rename_reads_keeping_ref_places(e, ls[arwi]!, v, asrc2);
+      }
+      asnap2 = literal_store(e, vars, asrc2, r) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: asrc2 }, w, ir::NdInt { n: srow_app }])];
+      ls = ls[..old_staged_len] + asnap2 + ls[old_staged_len..];
     }
     if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && rec_reads_dest {
       linked_rec_any = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
@@ -2713,4 +2701,49 @@ fn stage_field_pushes(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>, e
   }
   // (The staged sets, gathered over every push, go before the first.)
   out[..first] + staged + out[first..]
+}
+
+fn is_place_step_op(nm: text) -> boolean {
+  nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpGetField"
+}
+
+fn rename_ref_place_var(e: el::El, n: ir::Node, from: integer, to: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rename_ref_place_var(e, inner, from, to) },
+    NdVar { n: vn } => if vn == from { n } else { n },
+    NdCall { def_nr, args } => if is_place_step_op(el::def(e, def_nr).name) && len(args) > 0 {
+      ir::NdCall { def_nr: def_nr, args: [rename_ref_place_var(e, args[0]!, from, to)] + [for a in args[1..] { rename_reads_keeping_ref_places(e, a, from, to) }] }
+    } else {
+      rename_reads_keeping_ref_places(e, n, from, to)
+    },
+    _ => rename_reads_keeping_ref_places(e, n, from, to)
+  }
+}
+
+// `@FR-H-LongRef` (loft#2163): rename reads of `from` to `to`, sparing the place root of `OpSetDbRef`.
+pub fn rename_reads_keeping_ref_places(e: el::El, n: ir::Node, from: integer, to: integer) -> ir::Node {
+  match n {
+    NdVar { n: vn } => if vn == from { ir::NdVar { n: to } } else { n },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rename_reads_keeping_ref_places(e, inner, from, to) },
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpSetDbRef" && len(args) == 3 {
+      ir::NdCall { def_nr: def_nr, args: [
+        rename_reads_keeping_ref_places(e, args[0]!, from, to),
+        rename_reads_keeping_ref_places(e, args[1]!, from, to),
+        rename_ref_place_var(e, args[2]!, from, to)
+      ] }
+    } else {
+      ir::NdCall { def_nr: def_nr, args: [for a in args { rename_reads_keeping_ref_places(e, a, from, to) }] }
+    },
+    NdCallRef { var, args } => ir::NdCallRef { var: if var == from { to } else { var }, args: [for a in args { rename_reads_keeping_ref_places(e, a, from, to) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: rename_reads_keeping_ref_places(e, cond, from, to), t: rename_reads_keeping_ref_places(e, t, from, to), f: rename_reads_keeping_ref_places(e, f, from, to) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: rename_reads_keeping_ref_places(e, inner, from, to) },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { rename_reads_keeping_ref_places(e, x, from, to) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { rename_reads_keeping_ref_places(e, x, from, to) }] },
+    NdBlock { block } => {
+      b = block[0]!;
+      b.operators = [for o in b.operators { rename_reads_keeping_ref_places(e, o, from, to) }];
+      ir::NdBlock { block: [b] }
+    },
+    _ => rename_reads(n, from, to)
+  }
 }

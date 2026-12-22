@@ -81,11 +81,14 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     gi += 1;
   }
   head_len = gi;
-  g = elems[gi] ?? -1;
+  raw_g = elems[gi] ?? -1;
+  group_cap = match e.p.nodes[raw_g] { PCap { name } => name, _ => "" };
+  g = el_ex_match::alt_group(e, raw_g);
   seqs: vector<integer> = [];
   quant = "";
   match e.p.nodes[g] { PGroup { seqs: gs, quant: gq } => { seqs = gs; quant = gq; }, _ => {} }
   optional = quant == "?";
+  single_seq = len(seqs) == 1;
   // The branches.
   branches: vector<el_ex_match::AltBranch> = [];
   for q in seqs {
@@ -99,7 +102,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       vname = "";
       vfields: vector<integer> = [];
       match e.p.nodes[pn] {
-        PName { name, member, fields } => { if member == "" { vname = name; vfields = fields; } },
+        PName { name, member, fields } => { vname = if member != "" { member } else { name }; vfields = fields; },
         _ => {}
       }
       a = if vname == "" { -1 } else { attr_nr(el::def(e, sed), vname) };
@@ -117,16 +120,27 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       for f in vfields {
         match e.p.nodes[f] {
           PFieldPat { name: fname, pat } => {
+            bind_nm = fname;
+            is_wild = false;
             if pat != null {
-              el::refuse(e, "a field pattern with a sub-pattern");
-              return null;
+              if e.p.nodes[pat!] is PWild {
+                is_wild = true;
+              } else {
+                bind_nm = rename_of(e, pat!);
+                if bind_nm == "" {
+                  el::refuse(e, "a field pattern with a sub-pattern");
+                  return null;
+                }
+              }
             }
             fa = if vd < 0 { -1 } else { attr_nr(el::def(e, vd), fname) };
             if fa < 0 {
               el::refuse(e, "a field the variant does not declare");
               return null;
             }
-            br.caps += [el_ex_match::AltCap { name: fname, pos: pos, vd: vd, fa: fa, ft: el::def(e, vd).attributes[fa]!.typedef[0] }];
+            if !is_wild {
+              br.caps += [el_ex_match::AltCap { name: bind_nm, pos: pos, vd: vd, fa: fa, ft: el::def(e, vd).attributes[fa]!.typedef[0] }];
+            }
           },
           _ => {}
         }
@@ -137,7 +151,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   if optional {
     branches += [el_ex_match::AltBranch { discs: [], caps: [] }];
   }
-  if !optional && head_len > 0 {
+  if !optional && !single_seq && head_len > 0 {
     if !e.first_pass { el::diag_error(e, -1, "a multi-element alternation `( … | … )` is the whole slice pattern — it cannot follow fixed elements"); } // `@FR-P-Opt`
     return null;
   }
@@ -149,7 +163,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     match e.p.nodes[el0] {
       PRest { name } => { has_rest = true; rest = name; },
       _ => {
-        if has_rest || !optional {
+        if has_rest || (!optional && !single_seq) {
           el::refuse(e, "a slice element after an alternation group of this form");
           return null;
         }
@@ -321,10 +335,41 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     names += [el_vars::VarName { name: nm, nr: el_vars::var(vars, nm) }];
     el_vars::set_name(vars, nm, mv);
   }
+  if group_cap != "" {
+    end_v = el_vars::create_unique(vars, "grp_end", count_type(e));
+    el_vars::set_defined(vars, end_v);
+    end_acc: ir::Node = ir::NdInt { n: head_len };
+    gk = len(branches) - 1;
+    while gk >= 0 {
+      end_acc = el_ir::v_if(bconds[gk]!, ir::NdInt { n: head_len + len(branches[gk]!.discs) }, end_acc);
+      gk -= 1;
+    }
+    binds += [el_ir::v_set(end_v, end_acc)];
+    gvec_tp = ir::TyVector { inner: elm, dep: [] };
+    gbind_tp = if optional { ir::TyOptional { inner: gvec_tp } } else { gvec_tp };
+    gv = pattern_bind(vars, group_cap, gbind_tp, names);
+    if !e.first_pass {
+      gm = slice_vector(e, vars, sv, elm, gv, ir::NdInt { n: head_len }, ir::NdVar { n: end_v }, 1, null);
+      if gm == null {
+        return null;
+      }
+      binds += [gm!];
+      if optional {
+        gbuilt = el_vars::tp(vars, gv);
+        gdeps = el_types::deps(gbuilt);
+        if len(gdeps) > 0 {
+          gabs = el::cl(e, "OpEqInt", [ir::NdVar { n: end_v }, ir::NdInt { n: head_len }]);
+          gnull = el::cl(e, "OpSetInt4", [ir::NdVar { n: gdeps[0]! }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]);
+          binds += [el_ir::v_if(gabs, gnull, ir::NdNull)];
+        }
+        el_vars::set_var_type(vars, gv, ir::TyOptional { inner: gbuilt });
+      }
+    }
+  }
   if rest != "" {
     pv = el_vars::create_unique(vars, "alt_pos", count_type(e));
     el_vars::set_defined(vars, pv);
-    acc: ir::Node = ir::NdInt { n: 0 };
+    acc: ir::Node = ir::NdInt { n: head_len };
     k = len(branches) - 1;
     while k >= 0 {
       acc = el_ir::v_if(bconds[k]!, ir::NdInt { n: head_len + len(branches[k]!.discs) }, acc);
