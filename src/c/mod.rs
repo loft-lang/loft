@@ -4157,6 +4157,8 @@ fn emit_program_counted(
             // sidecars: nothing this build writes names one a placed file's load reads.
             let seeded = link::seeded_functions(data);
             let (out, unwritten) = emit_per_file(data, stores, &[main], &callable, &seeded, shape)?;
+            // One duplicate-name table for every name kept, not one per name.
+            let _fn_dups = FnDupsScope::enter(data);
             keep.extend(
                 callable
                     .iter()
@@ -6923,6 +6925,8 @@ fn emit_tests_shaped(
             .filter(|d| !tests.contains(d))
             .collect();
         let (out, unwritten) = emit_per_file(data, stores, tests, &others, &seeded, shape)?;
+        // One duplicate-name table for every name kept, not one per name.
+        let _fn_dups = FnDupsScope::enter(data);
         keep.extend(
             callable
                 .iter()
