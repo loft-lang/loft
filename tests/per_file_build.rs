@@ -3092,6 +3092,8 @@ fn a_constants_temporaries_leave_its_users_alone() {
 /// header file is `pk.h.hdr`: a job keeps the header of each of its own files under that name,
 /// so the next build places `h` and does not run its front end again, nor its users'.  Answers
 /// by hand: `user(3)` is `(3 + 1) * 2` = 8, then `(3 + 2) * 2` = 10.
+/// @falsified-at: 3b8054e0dd with the keep step comparing the key itself — the front ends after the
+///   edit were `["lib/pk/src/h.loft", "lib/pk/src/u.loft"]`.
 #[test]
 fn a_package_files_job_keeps_its_header() {
     let loft = env!("CARGO_BIN_EXE_loft");
