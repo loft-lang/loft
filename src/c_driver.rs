@@ -450,6 +450,28 @@ fn binding_clash(c: &str, stderr: &str) -> Option<String> {
     Some(msg)
 }
 
+/// The text of a unit the compiler reads: the unit without the driver's directive lines
+/// (`/* link: */`, `/* shim-archive: */`, `/* shim-source: */`, `/* bound: */` and a shim's
+/// heading), which name where this checkout keeps a program's inputs and are never compiled.
+/// A unit is keyed by it, so its object, and the C file name the object records, are the same
+/// wherever the program is built (REPRODUCIBLE_OUTPUT.md).
+fn compiled_text(c: &str) -> String {
+    const DIRECTIVES: [&str; 5] = [
+        "/* link: ",
+        "/* shim-archive: ",
+        "/* shim-source: ",
+        "/* bound: ",
+        "/* `[c] shim` of package ",
+    ];
+    let mut out = String::with_capacity(c.len());
+    for l in c.split_inclusive('\n') {
+        if !DIRECTIVES.iter().any(|d| l.starts_with(d)) {
+            out.push_str(l);
+        }
+    }
+    out
+}
+
 fn marked(c: &str, kind: &str) -> std::collections::HashSet<String> {
     let open = format!("/* {kind}: ");
     c.lines()
@@ -1283,7 +1305,7 @@ fn split_build(
         };
         let mut unit_flags = flags.clone();
         unit_flags.push(role.to_string());
-        let key = build_key(body, cc, &unit_flags, &[]);
+        let key = build_key(&compiled_text(body), cc, &unit_flags, &[]);
         let o = src_dir.join(format!("u-{key}.o"));
         if objects.contains(&o) {
             // the same C in the same role twice: one object holds it
