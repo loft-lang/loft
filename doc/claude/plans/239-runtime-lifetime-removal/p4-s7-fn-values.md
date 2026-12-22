@@ -384,12 +384,14 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    the keyed answers and place returns step 3 leaves on the witness).
    *An exit that is a call answering the parameter* was the next kept shape: a recursion ending
    in its parameter (`down(a, k - 1)`), or a call to a function answering its argument
-   (`same(a)`).  A dense answer copies the call's answer into the buffer where it is answered;
-   an optional one cannot (its null test would read the call twice, and a bound local is the
-   general record bind), so its call goes to the callee's own value body with this buffer —
-   itself for a recursion, else `__vb_<callee>`, made where no value asked for one
-   (`copies_call_leaf`, `chain_targets`; `LOFT_NO_CALL_LEAF_COPY`).  Nothing is bound, so
-   nothing is decided at run time.  Guard `O-Opaque/a-function-value-whose-exit-is-a-call-
+   (`same(a)`).  A recursion calls the value body itself with its buffer, so it stays a tail
+   call.  Another call's dense answer is copied into the buffer where it is answered; an
+   optional one cannot be (its null test would read the call twice, and a bound local is the
+   general record bind), so the call goes to `__vb_<callee>` with this buffer, made where no
+   value asked for one (`copies_call_leaf`, `chain_targets`; `LOFT_NO_CALL_LEAF_COPY`).  Only
+   value bodies take it: a copy variant that copied a self call's answer lost the tail call
+   (`R-TailSelf`'s held result overflowed the stack).  Nothing is bound, so nothing is decided
+   at run time.  Guard `O-Opaque/a-function-value-whose-exit-is-a-call-
    answering-its-parameter-answers-a-store-its-caller-owns`: with the switch the records read
    `wrong-end` in each kept body, and the run answers alike while M11 copies the borrow.
    *Owed before the removal:* a record value body the copy cannot take is a wrong free once
