@@ -16189,7 +16189,12 @@ impl BufferExits<'_> {
                     matches!(args.get(1).map(Value::unspan), Some(Value::Int(0)))
                         && args.first().is_some_and(|a| self.answers(a))
                 } else if def.name.starts_with("n_") {
-                    args.last().is_some_and(|a| self.answers(a))
+                    // The argument in the callee's return-buffer slot: the work buffers
+                    // `patch_callers_in` appends after it come last once every body is read,
+                    // and the answer must not depend on whether they are there yet.
+                    def.hidden_return_buffer_attr()
+                        .and_then(|i| args.get(i))
+                        .is_some_and(|a| self.answers(a))
                         && buffer_exits(self.data, self.database, *d, self.active, self.final_body)
                             == Some(false)
                 } else {

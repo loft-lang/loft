@@ -4713,7 +4713,11 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
 /// - the body: whether `a::backings` may hand its field `out.recs` to `d::confined` as the
 ///   buffer is asked of `confined`'s body, which the whole program's second pass has not read
 ///   yet: it declines, and so does the job, whose header says the body fills (`Parser::row_of`
-///   answers late for it).  `[30,40]`, and `m` from 6 to 9.
+///   answers late for it).  `[30,40]`, and `m` from 6 to 9;
+/// - the header's answer: `confined` ends in a call of `settle`, whose in-place local `scratch`
+///   becomes a work buffer appended to that call after the second pass.  The whole program asks
+///   `confined` before, the header after: the chained call's buffer is the argument in
+///   `settle`'s return-buffer slot either way, not the last one.  The same answers.
 ///
 /// @falsified-at 7cd5ec5aec with `walks_later` answering false — `lone_later`'s stored unit
 /// minted `__work_c1` as `v9`, where the fresh build has `b`.  At 732d6fa529 two ways, each
@@ -4734,6 +4738,13 @@ fn a_member_built_alone_sees_a_partner_read_later_as_declared() {
             "lone_late_body",
             "use d;\npub struct Out { pub n: integer, pub recs: vector<integer>, pub m: integer }\npub fn backings(k: integer) -> Out {\n  out = Out { n: k, recs: [], m: k * 2 };\n  out.recs = d::confined(k);\n  out\n}\n",
             "use a;\npub struct W { pub seen: vector<integer>, pub backings: integer }\npub fn confined(k: integer) -> vector<integer> {\n  if k < 0 {\n    return [];\n  }\n  w = W { seen: [k, k + 1], backings: k };\n  settle(w)\n}\nfn settle(w: W) -> vector<integer> {\n  [for x in w.seen { x * 10 }]\n}\npub fn extra() -> integer { 2 }\n",
+            "use d;\nuse a;\nfn main() {\n  o = a::backings(3);\n  println(\"{o.n} {o.recs} {o.m} {d::extra()}\");\n}\n",
+            ("3 [30,40] 6 2", "m: k * 2", "m: k * 3", "3 [30,40] 9 2"),
+        ),
+        (
+            "lone_chain_buffer",
+            "use d;\npub struct Out { pub n: integer, pub recs: vector<integer>, pub m: integer }\npub fn backings(k: integer) -> Out {\n  out = Out { n: k, recs: [], m: k * 2 };\n  out.recs = d::confined(k);\n  out\n}\n",
+            "use a;\npub struct W { pub seen: vector<integer>, pub grow: vector<integer> }\nfn conf(w: W) -> vector<integer> {\n  [for x in w.seen { x * 10 }]\n}\nfn settle(w: W) -> vector<integer> {\n  scratch: vector<integer> = [];\n  for x in w.seen { scratch += [x]; }\n  if len(scratch) > 5 {\n    return [];\n  }\n  loop_out: vector<integer> = [];\n  while true {\n    out = conf(w);\n    grew = false;\n    if len(w.grow) < 2 {\n      w.grow += [len(out)];\n      grew = true;\n    }\n    if !grew {\n      loop_out = out;\n      break;\n    }\n  }\n  loop_out\n}\npub fn confined(k: integer) -> vector<integer> {\n  if k < 0 {\n    return [];\n  }\n  w = W { seen: [k, k + 1], grow: [] };\n  settle(w)\n}\npub fn extra() -> integer { 2 }\n",
             "use d;\nuse a;\nfn main() {\n  o = a::backings(3);\n  println(\"{o.n} {o.recs} {o.m} {d::extra()}\");\n}\n",
             ("3 [30,40] 6 2", "m: k * 2", "m: k * 3", "3 [30,40] 9 2"),
         ),
