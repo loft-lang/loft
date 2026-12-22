@@ -4604,9 +4604,9 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
 /// ("uses d, which this program parses").  At fa8d81651e with the late vector elements made at
 /// placement — `lone_vector`'s job stopped on an index out of bounds and the group ran.  At
 /// ae7c220c94 with the placed functions left out of the walk — `lone_walk`'s unit minted
-/// `state`'s `__work_c1` before `tail`.  At the commit after with `heap_return_delivery`
-/// reading a placed function's attributes — `lone_delivery`'s job kept `frame` a local, its
-/// `@api` moved and the group ran.
+/// `state`'s `__work_c1` before `tail`.  At e097cfd06b with `heap_return_delivery` reading
+/// a placed function's attributes — `lone_delivery`'s job kept `frame` a local, its `@api`
+/// moved, the group ran, and `a`'s stored unit differed from a fresh build's.
 #[test]
 fn a_member_and_its_partner_naming_each_other_are_built_alone() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -4748,5 +4748,54 @@ fn a_member_in_a_cycle_of_calls_across_files_is_built_with_its_group() {
         step.alone
     );
     assert_eq!(step.fronts, ["lib/p.loft", "lib/q.loft"]);
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 — a group job reads each file under one name.  The job binds its members by their
+/// absolute paths (`LOFT_UNIT_USE`) and `d`'s `use a` finds `a` from the project as
+/// `lib/a.loft`: read under both, `a`'s bodies stood in another file than its declarations, so
+/// `depend`'s call of itself waited for pass 2 as a call of another file's function does and
+/// numbered its buffer after `_vec_1`, where the whole program numbers it before.  `d` gains a
+/// function (its `@api` moves, the group runs); `total` sums `[1, 0, 2]`, 3.
+///
+/// @falsified-at the commit before with `switch_to_dep` reading a file under the name its `use`
+/// spelled — `a`'s stored unit numbered `depend`'s `_vec_1` 5 where a fresh build has 6.
+#[test]
+fn a_group_job_reads_each_file_under_one_name() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("one_name");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "use d;\npub enum T { Txt { pub dep: vector<integer> }, Opt { pub inner: T }, Num }\npub fn depend(t: T) -> vector<integer> {\n  match t { Txt { dep } => dep, Opt { inner } => depend(inner), _ => [] }\n}\npub fn mark(m: d::Mark) -> integer { m.v }\n",
+        ),
+        (
+            "lib/d.loft",
+            "use a;\npub struct Mark { pub v: integer }\npub fn total(tp: a::T) -> integer {\n  t = 0;\n  for r in a::depend(tp) { t += r; }\n  t\n}\npub fn extra() -> integer { 2 }\n",
+        ),
+        (
+            "main.loft",
+            "use d;\nuse a;\nfn main() {\n  println(\"{d::total(a::T::Opt { inner: a::T::Txt { dep: [1, 0, 2] } })} {a::mark(d::Mark { v: 3 })}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "3 3");
+    let step = edit_and_compare_cuts(
+        loft,
+        &dir,
+        "lib/d.loft",
+        "pub fn extra() -> integer { 2 }",
+        "pub fn extra() -> integer { 2 }\npub fn more() -> integer { 4 }",
+    );
+    assert_eq!(step.answer, "3 3");
+    assert!(
+        step.fronts.iter().any(|f| f == "lib/a.loft"),
+        "the group ran: {:?}",
+        step.fronts
+    );
     let _ = fa::remove_dir_all(&dir);
 }

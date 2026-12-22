@@ -1048,6 +1048,11 @@ pub struct Parser {
     /// The source the first pass gave each file it loaded (canonical path): the second pass
     /// loads the file at the same number (`use_add_file`).
     file_sources: std::collections::HashMap<String, u16>,
+    /// The name each file was first read under in this process, by canonical path: a file a
+    /// `use` reaches by another spelling (a per-file job binds a member by its absolute path,
+    /// and a partner's `use` finds it from the project) is read under the first, so every
+    /// position in it names it alike (`switch_to_dep`).
+    file_names: std::collections::HashMap<String, String>,
     /// loft#968 — packages already reported as resolved-but-undeclared, so one `use`
     /// speaks once.  Deliberately NOT carried by [`Self::seed_from`]: it is a parse-time
     /// side map driving a diagnostic the base parse has already emitted.  Gated with its
@@ -2958,6 +2963,7 @@ impl Parser {
             placed_files: std::collections::HashSet::new(),
             placed_headers: Vec::new(),
             file_sources: std::collections::HashMap::new(),
+            file_names: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
             undeclared_reported: std::collections::HashSet::new(),
             #[cfg(feature = "registry")]
