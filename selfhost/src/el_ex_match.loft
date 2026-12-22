@@ -1313,31 +1313,30 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         // in every alternative too; its name is no member capture, so no alternative promotes it.
         root_names: vector<el_vars::VarName> = [];
         root_binds: vector<ir::Node> = [];
+        root_alias = false;
         pat0 = pats[0]!;
         root_nm = match e.p.nodes[pat0] { PCap { name: rcn, at_sign: rca } => if rca { "" } else { rcn }, _ => el_ex_pattern::rename_of(e, pat0) };
         if root_nm != "" {
-          // A tuple VARIABLE holding no record has no place a view can name: a copy would lose
-          // the arm's writes, so it is refused.  Every other capture is bound as the struct
-          // path binds its root capture: a view of the place, never freed.
+          // A tuple VARIABLE holding no record: the capture is a second name for the variable,
+          // so the arm reads and writes the subject's own place (`Parser::capture_aliases`).
+          // Every other capture is bound as the struct path binds its root capture: a view of
+          // the place, never freed.
           if place == null && !e.first_pass {
             match el_ir::unspan(x.code) {
               NdVar { n: sv } => {
-                sdecl = el_vp_census::declared(vars, sv);
-                shown = el_vp_census::author_spelling(el_vars::written_name_of(vars, sdecl));
-                if vars.vars[sdecl].argument {
-                  el::diag_error(e, e.p.nodes[pat0].at, "a capture of the whole tuple parameter `{shown}` is refused — declare it `{shown}: &(…)` to match the caller's tuple, or bind its members by name");
-                } else {
-                  el::diag_error(e, e.p.nodes[pat0].at, "a capture of the whole tuple variable `{shown}` is refused — link it first (`r = &{shown};`) and match `r`, or bind its members by name");
-                }
+                root_names += [el_vars::VarName { name: root_nm, nr: el_vars::var(vars, root_nm) }];
+                el_vars::set_name(vars, root_nm, sv);
+                vars.capture_aliases += [el_vars::CaptureAlias { name: root_nm, nr: sv }];
+                root_alias = true;
               },
               _ => {}
             }
           }
-          if place == null {
+          if !root_alias && place == null {
             rcv = pattern_bind(vars, root_nm, el_vars::tp(vars, tmp), root_names);
             el_vars::set_defined(vars, rcv);
             root_binds = [el_ir::v_set(rcv, ir::NdVar { n: tmp })];
-          } else {
+          } else if !root_alias {
             rbt = el_types::base(place!.tp);
             rsrc = match_borrow_source(e, vars, place!.code);
             rcv = pattern_bind(vars, root_nm, if rsrc >= 0 { el_types::with_deps(el_types::without_deps(rbt), [rsrc]) } else { rbt }, root_names);
@@ -1444,6 +1443,9 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         for tal in rev(arm_names) {
           el_vars::restore_name(vars, tal.name, tal.nr);
         }
+        if root_alias {
+          vars.capture_aliases.remove(len(vars.capture_aliases) - 1);
+        }
         first_code = if len(tbinds) > 0 && tg == null { el_ir::v_block(tbinds + [b.code], b.tp, "tuple_binding") } else { b.code };
         if arm_settles(result, b.tp) {
           result = b.tp;
@@ -1463,10 +1465,10 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         }
         // (An arm that only binds matches everything, but is no wildcard: the arms after it
         // are still read, as Rust's loop reads them; nor is a guarded or multi-pattern one.)
-        if cond == null && len(tbinds) > 0 && tg == null && len(alts) == 0 {
+        if cond == null && (len(tbinds) > 0 || root_alias) && tg == null && len(alts) == 0 {
           after_total = true;
         }
-        if cond == null && len(tbinds) == 0 && tg == null && len(alts) == 0 {
+        if cond == null && len(tbinds) == 0 && !root_alias && tg == null && len(alts) == 0 {
           wild_seen = true;
           refuse_arms_after_total(e, arms, an#index);
           break;
@@ -1479,12 +1481,13 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
   // accumulator on the first pass already (`if_tail_yields_text` sees through `tuple_match`), and
   // a text answer bound to a local writes into it per arm (`text_branch_into`).
   rbase = el_types::base(result);
-  if !e.first_pass && !(rbase is TyVoid) && !(rbase is TyNull) && !el_ex_call::scalar(rbase) && !(rbase is TyText) && !(rbase is TyFunction) {
+  if !e.first_pass && !(rbase is TyVoid) && !(rbase is TyNull) && !el_ex_call::scalar(rbase) && !(rbase is TyText) && !(rbase is TyFunction) && !(rbase is TyTuple) {
     el::refuse(e, "a tuple match answering this type: {type_kind(result)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   chain = ir::NdNull;
-  if !wild_seen && !(rbase is TyVoid) && !(rbase is TyNull) {
+  // (An arm that only binds takes every tuple, so the chain never reaches a fallback after it.)
+  if !wild_seen && !after_total && !(rbase is TyVoid) && !(rbase is TyNull) {
     // (A function type's null is the empty fn-ref, `match_fallback`'s.)
     fb = if rbase is TyFunction { match_fallback(e, rbase) } else { el_convert::null_of(e, rbase) };
     if fb == null {

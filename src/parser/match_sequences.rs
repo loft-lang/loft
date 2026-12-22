@@ -1621,41 +1621,36 @@ impl Parser {
                 if id == "_" {
                     is_wildcard = true;
                 } else if Self::is_binding_name(&id) {
-                    // A tuple VARIABLE that holds no record has no place a view can name: a
-                    // copy would lose the arm's writes (`@FR-P-Cap-View`), so it is refused.
+                    // `@FR-P-Cap-View` over a tuple VARIABLE that holds no record: the
+                    // capture is a second name for the variable, so the arm reads and writes
+                    // the subject's own place.  It has no variable of its own;
+                    // `@FR-P-CapNoAssign` knows it by its name (`capture_aliases`).
                     if !has_place
                         && let Value::Var(sv) = subject.unspan()
                         && !self.first_pass
                     {
-                        let declared = self.vp_declared(*sv);
-                        let shown =
-                            crate::variables::author_spelling(self.vars.written_name(declared));
-                        if self.vars.is_argument(declared) {
-                            diagnostic!(
-                                self.lexer,
-                                Level::Error,
-                                "a capture of the whole tuple parameter `{shown}` is refused — declare it `{shown}: &(…)` to match the caller's tuple, or bind its members by name"
-                            );
-                        } else {
-                            diagnostic!(
-                                self.lexer,
-                                Level::Error,
-                                "a capture of the whole tuple variable `{shown}` is refused — link it first (`r = &{shown};`) and match `r`, or bind its members by name"
-                            );
+                        let sv = *sv;
+                        let before = self.vars.var(crate::variables::VarName::written(&id));
+                        self.vars
+                            .set_name(crate::variables::VarName::written(&id), sv);
+                        self.pattern_binds_pending
+                            .push((id.clone(), (before != u16::MAX).then_some(before)));
+                        self.capture_aliases
+                            .push((id.clone(), sv, self.pattern_bind_frames.len()));
+                        root_capture = Some(sv);
+                    } else {
+                        // Bound as the struct path binds its root capture: a view, never a copy.
+                        let mut hoisted = Vec::new();
+                        let bind_nr = self
+                            .bind_root_capture(&id, &cap_value, &cap_type, &mut hoisted)
+                            .unwrap_or(u16::MAX);
+                        root_set = hoisted.first().cloned();
+                        if self.first_pass {
+                            self.tuple_capture_matches.insert(capture_key);
                         }
-                        bad_pattern = true;
+                        bindings.extend(hoisted);
+                        root_capture = Some(bind_nr);
                     }
-                    // Bound as the struct path binds its root capture: a view, never a copy.
-                    let mut hoisted = Vec::new();
-                    let bind_nr = self
-                        .bind_root_capture(&id, &cap_value, &cap_type, &mut hoisted)
-                        .unwrap_or(u16::MAX);
-                    root_set = hoisted.first().cloned();
-                    if self.first_pass {
-                        self.tuple_capture_matches.insert(capture_key);
-                    }
-                    bindings.extend(hoisted);
-                    root_capture = Some(bind_nr);
                     if self.lexer.has_token(":") {
                         if matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "_")
                         {
@@ -1745,7 +1740,7 @@ impl Parser {
             }
             after_total |= guard_opt.is_none()
                 && (is_wildcard
-                    || (!bindings.is_empty()
+                    || ((!bindings.is_empty() || root_capture.is_some())
                         && elem_conds.is_empty()
                         && !bad_pattern
                         && alternatives.is_empty()));

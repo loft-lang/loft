@@ -2529,6 +2529,11 @@ impl Parser {
         let Some(frame) = self.pattern_bind_frames.pop() else {
             return;
         };
+        let depth = self.pattern_bind_frames.len();
+        self.capture_aliases.retain(|(_, _, d)| *d < depth);
+        if self.capture_aliases.is_empty() {
+            self.alias_spelled.clear();
+        }
         for (name, before) in frame.into_iter().rev() {
             match before {
                 Some(v) => {
