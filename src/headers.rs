@@ -1765,7 +1765,7 @@ type Marked = (
 /// ([`PlacedFile::made`]): read again, a stub is that definition, never one found by its key
 /// again — a made stub's key may be held by several definitions (a type variable's wrapper
 /// is keyed `main_vector{vector:vector<typevar>}` whichever generic's variable it holds).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn read_marked(
     header: &Header,
     data: &Data,

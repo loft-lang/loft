@@ -4187,6 +4187,7 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
 /// - the partner's body travels (a written `&text` parameter) and calls the member: `tag(4,
 ///   "x")` writes "xt" and adds its length to 40 — 42, then 402;
 /// - the partner's signature names the member's type: `show(make(4))` is 40 + 1 — 41, then 401.
+///
 /// @falsified-at 6650336cd0 two ways: `bind_late` binding nothing — the third shape's lone job
 /// failed and the group ran; the parsed-file rule kept for a lone job — the job parsed `a`
 /// ("uses d, which this program parses").
