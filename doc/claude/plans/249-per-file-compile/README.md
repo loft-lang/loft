@@ -65,20 +65,24 @@ Open, in order:
    from its header missing from the sources a native run is keyed by, so an edit of it was
    served the old binary (per file, the program's sources are now recorded and keyed;
    the whole-program cache stays off).  The native script, directory and library suites pass
-   three times over from a cold state, and the full test run has no red of its own.
+   three times over from a cold state, and the full test run has no red of its own.  A body
+   edit inside lil's elaborator cycle (2026-12-22) met five more, each fixed with a guard: a
+   package file's header never kept by its job (written `pk.h.hdr`, kept as `pk::h`), so every
+   later build ran the file's users again and each of their jobs parsed the file whole; and
+   an `@api` that moved on a body-only edit — a scalar parameter given `vector_writes`, the
+   stored pairs in the order the walk found them, a `par_write` answer's witness chain, and a
+   constant's temporaries numbered after the constants parsed before it.
 3. **The production tier** (`--production`, `-O3`, named frames).  The default switch is
    made: per file is the default of the semantics build and of
    `selfhost/bench/scratch.py::cached_tool`, `LOFT_PER_FILE=0` the way to turn it off.
 4. **An edit inside a `use` cycle.**  A cycle is one job, so an edit of one body of
-   `el_ex_for` reruns the front end of lil's 74-file elaborator cycle: 842 s, where the whole
-   build of `lil_elab` takes 874 s — the group job 797 s, then four files outside the cycle
-   (`el_drop`, `el_contract`, `el_upgrade`, `el_walk_position`) because a member's `@api`
-   moved on a body-only edit (2026-12-21; its unit is the whole build's cut byte for byte).
-   @PLN250's sweep makes a member buildable alone (its § With @PLN249: B7 subsumed); the
-   driver builds the edited member alone against the other members' headers, and the whole
-   group only when its `@api` moves.  `unit_alone.py` checks a member alone against its cut
-   first.  Which body fact moves the `@api` is read first (`LOFT_TRACE_PER_FILE` names the
-   rebuilt users; the headers' `@api` lines differ before and after).
+   `el_ex_for` reruns the front end of lil's 74-file elaborator cycle: 823 s, where the whole
+   build of `lil_elab` takes 875 s — the group job 781 s, and no file outside the cycle (the
+   `@api` holds nothing a body-only edit moves; 2026-12-22).  @PLN250's sweep makes a member
+   buildable alone (its § With @PLN249: B7 subsumed); the driver builds the edited member
+   alone against the other members' headers, and the whole group only when its `@api` moves.
+   `unit_alone.py` checks a member alone against its cut first.  `LOFT_TRACE_HEADERS` prints
+   what each `@api` stamp is made of, so a stamp that moves names its fact.
 5. **The header image** — mapped, a sidecar in the image, decoded lazily.
 6. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
    store guard leaves a unit's key alone, and a unit build names its phase.  It stands on
