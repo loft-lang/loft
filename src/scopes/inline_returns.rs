@@ -137,7 +137,13 @@ impl Scopes<'_> {
             let target = data.def(target_nr);
             target.code != Value::Null
                 && !target.returns_borrowed_view()
-                && target.monomorph_return_is_fresh(null_ref, target_nr)
+                && if crate::env_once!(
+                    std::env::var_os("LOFT_NO_VALUE_CALL_BUFFER_FRESH").is_some()
+                ) {
+                    target.monomorph_return_is_fresh(null_ref, target_nr)
+                } else {
+                    target.value_call_return_is_fresh(null_ref, target_nr)
+                }
         })
     }
 

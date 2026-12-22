@@ -5791,11 +5791,30 @@ impl Definition {
 
     #[must_use]
     pub fn monomorph_return_is_fresh(&self, null_ref: u32, self_nr: u32) -> bool {
+        self.return_sites_are_fresh(null_ref, self_nr, self.value_return_buffer_var())
+    }
+
+    /// [`Self::monomorph_return_is_fresh`] for this function reached THROUGH A FUNCTION VALUE
+    /// (`@FR-O-Opaque`): the call through the value allocates the return buffer it hands the
+    /// target, so a body answering that buffer (`-> P["__retbuf"]`, a capture copied into
+    /// it) answers a store the call owns.  The promoted-buffer reading that refuses it — the
+    /// caller copies out of its OWN buffer — is a direct call's; a call through a value has
+    /// no buffer of the caller's to copy out of.
+    #[must_use]
+    pub fn value_call_return_is_fresh(&self, null_ref: u32, self_nr: u32) -> bool {
+        let buf = self.value_return_buffer_var().or_else(|| {
+            let a = self.hidden_return_buffer_attr()?;
+            let v = self.variables.var(self.attributes[a].var_name());
+            (v != u16::MAX && self.returned.depend() == [u16::try_from(a).ok()?]).then_some(v)
+        });
+        self.return_sites_are_fresh(null_ref, self_nr, buf)
+    }
+
+    fn return_sites_are_fresh(&self, null_ref: u32, self_nr: u32, buf: Option<u16>) -> bool {
         if self.returned_ref {
             return false;
         }
         let vars = &self.variables;
-        let buf = self.value_return_buffer_var();
         let mut seen_return = false;
         let mut all_fresh = true;
         let sites = self.return_sites();

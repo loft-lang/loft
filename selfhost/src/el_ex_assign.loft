@@ -1989,6 +1989,58 @@ fn note_pass1_untyped_bind(e: el::El, vars: el_vars::Vars, op: text, v: integer,
 
 
 #long "inherited"
+// Is `v` the function's own return buffer under a local's name — the hidden buffer attribute
+// renamed onto it (a lambda's tail local, grown into the buffer on the first pass)?
+fn buffer_arg_var(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if v < 0 || !vars.vars[v].argument || !(el_types::base(el_vars::tp(vars, v)) is TyVector) {
+    return false;
+  }
+  rba = binds::hidden_return_buffer_attr(el::def(e, e.context));
+  rba != null && el::def(e, e.context).attributes[rba!]!.name == el_vars::name_of(vars, v)
+}
+
+// The refill of the function's own return buffer `v` from `code`, a block minting its value:
+// the value staged in a `_refvec_rhs` of its own, then `v` cleared and refilled from it.  Empty
+// where `v` is not the buffer, `code` does not mint, or the switch is set.
+fn buffer_arg_refill(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) -> vector<ir::Node> {
+  if !buffer_arg_var(e, vars, v) || !block_mints_its_value(e, code) || env_variable("LOFT_NO_BUFFER_ARG_REFILL") != null {
+    return [];
+  }
+  bvi = match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: bvi0 } => bvi0, _ => ir::TyVoid };
+  brec = el_ex_vector::append_row(e, bvi);
+  brows = vector_rows(e, bvi, 0, true);
+  if brows == null || brec < 0 {
+    return [];
+  }
+  btmp = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: bvi, dep: [] });
+  el_vars::set_defined(vars, btmp);
+  bls = el_ex_literal::literal_store(e, vars, btmp, brows!);
+  bls += [el::cl(e, "OpAppendVector", [ir::NdVar { n: btmp }, code, ir::NdInt { n: brec }]), el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, ir::NdVar { n: btmp }, ir::NdInt { n: brec }])];
+  bls
+}
+
+// Is `n` a block whose value lives in stores it mints itself: every var its result names is
+// handed to an `OpDatabase` among its operators?
+fn block_mints_its_value(e: el::El, n: ir::Node) -> boolean {
+  bl = match el_ir::unspan(n) { NdBlock { block: bb } => bb[0], _ => return false };
+  ds = el_types::deps(bl.result[0] ?? ir::TyVoid);
+  if len(ds) == 0 {
+    return false;
+  }
+  for d in ds {
+    found = false;
+    for o in bl.operators {
+      if match el_ir::unspan(o) { NdCall { def_nr: od, args: oa } => el::def(e, od).name == "OpDatabase" && len(oa) > 0 && match el_ir::unspan(oa[0]!) { NdVar { n: on } => on == d, _ => false }, _ => false } {
+        found = true;
+      }
+    }
+    if !found {
+      return false;
+    }
+  }
+  true
+}
+
 fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target_in: integer, rhs: integer?, var_override: integer = -1) -> Ex {
   target = target_in;
   via_link = -1;
@@ -3216,6 +3268,17 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
+  // `@FR-O-Buffer` — an `=` into the function's own return buffer, where the buffer is a local
+  // it was renamed onto (a lambda's tail local, grown into the buffer on the first pass), from a
+  // block whose value lives in a store it mints (a comprehension, a `map`): the buffer is the
+  // caller's store, so it is refilled as a `&vector` write refills, never rebound.  A call, or a
+  // block whose value is a work ref a call fills, fills the buffer itself.
+  if op == "=" && !e.first_pass {
+    brefill = buffer_arg_refill(e, vars, v, x.code);
+    if len(brefill) > 0 {
+      return ex(ir::NdInsert { items: brefill }, ir::TyVoid);
+    }
+  }
   if op == "=" && ended_bind != v {
     el_head_cells::note_assign_rhs_pass1(e, vars, v, declaring, amp_rhs, rhs!, x);
   }
