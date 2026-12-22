@@ -4122,7 +4122,7 @@ fn edit_and_compare_cuts(loft: &str, dir: &Path, file: &str, from: &str, to: &st
 /// calls into `a`.  `twice(4)`: `tag(4, "w")` is 3 + 2 (the `seen` index below 4) plus
 /// `back(4)` = `mark(4, "")` (1 × 1000, `why` gets "m") + 1 = 1006, tripled 3018, `why` "w2".
 /// The edit adds 7 to `back`: 3039.  The unit `d` stores is the one a fresh build cuts.
-/// @falsified-at 61613bb24e with the lone plan off (`LOFT_NO_LONE_MEMBER=1`) — the edit ran
+/// @falsified-at 68ff346dfa with the lone plan off (`LOFT_NO_LONE_MEMBER=1`) — the edit ran
 /// `a` and `d` together, not `d` alone.
 #[test]
 fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
@@ -4174,8 +4174,8 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
 /// with them.  `p::ping` and `q::pong` call each other: `ping(5)` reaches `pong` at 4, 2 and 0,
 /// each pushed, and returns the length 3.  The edit adds 10 to that: 13.  The lone front end
 /// refuses, the group runs, and every unit is the one a fresh build cuts.
-/// @falsified-at 61613bb24e with `refuse_lone_cycles` returning at once — `p.c` stored after
-/// the edit had `ping` LOFT_HOT_INLINE where a fresh build has it `static inline`.
+/// @falsified-at 68ff346dfa with `refuse_lone_cycles` returning at once — `p`'s unit stored
+/// after the edit had `ping` LOFT_HOT_INLINE where a fresh build has it `static inline`.
 #[test]
 fn a_member_in_a_cycle_of_calls_across_files_is_built_with_its_group() {
     let loft = env!("CARGO_BIN_EXE_loft");
