@@ -1896,11 +1896,26 @@ impl Parser {
             result_type = Type::optional(result_type);
         }
 
-        *code = v_block(
-            vec![v_set(tmp, subject), chain],
-            result_type.clone(),
-            "tuple_match",
-        );
+        // `@FR-B-Scope` — a vector element's work ref is the place a capture views, so it is
+        // declared in the match's own block, where the arms read it: set ahead of the copy of
+        // the element, not inside the copy's block.
+        let mut ops = Vec::with_capacity(3);
+        let mut subject = subject;
+        if has_place
+            && let Value::Var(w) = &cap_value
+            && let Value::Block(b) = subject.unspan()
+            && b.name == "tuple_unbox"
+            && b.operators.len() == 2
+            && matches!(b.operators[0].unspan(), Value::Set(sw, _) if sw == w)
+        {
+            let mut b_ops = b.operators.clone();
+            let reads = b_ops.pop().unwrap();
+            ops.push(b_ops.pop().unwrap());
+            subject = reads;
+        }
+        ops.push(v_set(tmp, subject));
+        ops.push(chain);
+        *code = v_block(ops, result_type.clone(), "tuple_match");
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
         self.own_joined_call_arms(code, &result_type);
