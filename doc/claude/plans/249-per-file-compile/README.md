@@ -85,7 +85,12 @@ Open, in order:
    buildable alone (its § With @PLN249: B7 subsumed); the driver builds the edited member
    alone against the other members' headers, and the whole group only when its `@api` moves.
    `unit_alone.py` checks a member alone against its cut first.  `LOFT_TRACE_HEADERS` prints
-   what each `@api` stamp is made of, so a stamp that moves names its fact.
+   what each `@api` stamp is made of, so a stamp that moves names its fact.  What holds it
+   back is `place_file`'s rule that a placed file uses placed files only (a member built
+   alone today reads "uses d, which this program parses"): with a partner placed, a placed
+   function reaches a parsed one, and `work_buffer::reaches` and the body walks of B16 answer
+   for a callee they cannot follow back.  The header would carry each function's reach into
+   its cycle's other files, and every such question would read it.
 5. **The header image** — mapped, a sidecar in the image, decoded lazily.
 6. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
    store guard leaves a unit's key alone, and a unit build names its phase.  It stands on
