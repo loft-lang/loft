@@ -7723,6 +7723,10 @@ impl Data {
     }
 
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one initialiser per field of `Data`, in the order the struct declares them"
+    )]
     pub fn new() -> Data {
         Data {
             definitions: Vec::new(),
