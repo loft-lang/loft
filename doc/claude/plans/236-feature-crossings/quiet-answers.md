@@ -57,6 +57,13 @@ first".  So one declaration answers three ways by where `b` stands and who write
 | `vector<integer>` | empty (`len` 0) | |
 | a struct | its fields as 0 | |
 
+An `init` field that reads a `computed` field below it goes further
+([`d04`](probes/quiet-answers/d04_an_init_reads_a_computed_field_below.loft), measured
+2026-12-22 on main eb6c43efab and on tuxedo-loft2 5ee3652d32): `a: integer init($.b * 5)` above
+`b: integer computed($.c)` stops the interpreter with "Write to read-only store" and answers
+`null` in a non-null `integer` on the C backend.  With `b` above `a` both backends answer 15.
+B refuses it where the struct is declared; under A it is a crash and a silent null to repair.
+
 The parameter's twin of the same sentence does not compile: `(F-Default)` binds a default to
 the EARLIER parameters, and `fn two(n: integer = m, m: integer = 2)` is refused, `Unknown
 variable 'm'` ([`d03`](probes/quiet-answers/d03_a_parameter_default_refuses_it.loft)).  And the
@@ -78,7 +85,8 @@ true.  **Cost, counted**
 `selfhost/`, `examples/`, `tests/` and the suite): 10,686 structs, 8 with a `$` read in a
 default, three reads of a field below — two of a field with no default, which B keeps, and
 one that is the refused cycle already (`attic/scripts/72-parse-error-caveats.loft`).  No
-program changes.
+program changes.  The published libraries and the games (re-counted 2026-12-22): 1,479 structs, no
+`$` read in any default.
 
 ## Q29 — a plain enum is a number where an integer is expected
 
@@ -200,6 +208,4 @@ eight positions with `k04` as their cell.
 
 - An operand count for Q29 (above).
 - A struct-enum beside an integer, and an enum through a generic's `T`.
-- `init(…)` and `computed(…)` fields against Q28's order (`tests/scripts/49-init-fields.loft`
-  has a `computed` field that an `init` reads).
 - Text against a number, `character` arithmetic, and collections compared with `<`.
