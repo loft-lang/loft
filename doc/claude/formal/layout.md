@@ -207,10 +207,15 @@ The keyed refinement is [collections.md](collections.md) `(Col-Axis)`.
   (L-Ref)     a stored COLLECTION field (Vector, Hash, Sorted, Ordered, Index, Spatial, Trie)
               is a 4-byte RECORD POINTER into its own store.  A stored `reference<T>` field is
               the full 12-byte DbRef (Parts::DbRef, alignment 4): it may name a record in any
-              store.  A ChildRec is a 4-byte co-located rec id; a fn-ref field is a 4-byte
-              function id, followed by the ChildRec of its closure record where the program
-              assigns a capturing lambda to that field (4 bytes where it never does, 8 where it
-              does).  An embedded struct field is inline (L-Struct), not a pointer.  A
+              store.  A ChildRec is a 4-byte co-located rec id.  A fn-typed slot in ANY record
+              — a struct field, a tuple member, a struct-enum variant's field, a collection
+              element, a field of a collection's row — is ONE holder: the 4-byte function id,
+              followed by the ChildRec of the closure record where the program writes a
+              capturing lambda at that slot, in the holding record's own store and typed by the
+              id (4 bytes where it never does, 8 where it does; which holder the slot is never
+              changes what the closure captures, how it is called, or that its record lives and
+              dies with the record that holds the slot).  An embedded struct field is inline
+              (L-Struct), not a pointer.  A
               collection's ELEMENT stride is width(element), which for a record element is its
               size (L-Align: a multiple of its alignment) — or the 4-byte record id where the
               program links the element type (heap.md H-LongRef).
@@ -226,7 +231,11 @@ The keyed refinement is [collections.md](collections.md) `(Col-Axis)`.
 **In words.** A collection field holds a small (4-byte) pointer, not the data inline, and a
 `reference<T>` field holds a whole pointer because its target may be in another store. The data lives in the target store; the collection's per-element stride is the element's
 own width — so a change to an element's width (e.g. the nested-vector stride, #477) is a layout
-change even though the field pointer is unchanged.
+change even though the field pointer is unchanged.  A closure's record goes where its holder's
+record is, whatever that holder is: the struct field and the tuple member carry it today, the
+collection element is refused a capturing lambda (@C116, @C75) so its slot is the 4-byte form,
+and [plans/252](../plans/252-closure-elements/README.md) gives the element the 8-byte form of
+this same sentence rather than a layout of its own.
 
 ```
   (L-OutOfLine) a struct or struct-enum field whose type would contain its host — the field's
@@ -545,8 +554,22 @@ layout, and `f#read` infers a record count from the same width.
 
 ## Deviations
 
-**OPEN: 0.**  The closed record — `D-layout-1` to `-12` — is in
+**OPEN: 1.**  The closed record — `D-layout-1` to `-12` — is in
 [layout-history.md](layout-history.md).
+
+### D-layout-13 — OPEN (2026-12-22, loft#2959): a tuple element's closure record is dropped
+- **Violates:** `L-Ref` (the holder sentence: a capturing lambda written at a fn-typed slot
+  has its record beside the id, in the holding record's store).
+- **Where:** `src/parser/collections.rs` (the vector literal) and `src/parser/vectors.rs`
+  (`fn_ref_slot_set`): both refuse a capturing lambda only when the ELEMENT type is
+  `Type::Function`, so a tuple element `(text, fn)` passes, and the tuple builder's
+  `OpChildRecInPlace` member write (`src/parser/fields.rs:3275`) has no record to write into.
+- **Effect:** `vector<(text, fn(integer) -> integer)>` holding a capturing lambda answers
+  `null` from the member call, both backends, no diagnostic (silent-wrong).
+- **Status:** OPEN.
+- **Removal:** refuse the shape with @C116's text (the 4-byte form, as every collection
+  element is today), or carry the record as plans/252 S12 says; either makes the slot one of
+  the two forms the rule allows.
 
 ## Conformance
 

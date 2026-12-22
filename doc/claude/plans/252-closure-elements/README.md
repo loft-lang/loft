@@ -171,7 +171,7 @@ twin, or not at all (CLAUDE.md § Every change is also made in loft-in-loft).
 
 ## Documentation
 
-- `doc/claude/formal/layout.md` L-Ref gains the general sentence: a fn-typed slot in ANY
+- ✓ `doc/claude/formal/layout.md` L-Ref carries the general sentence (and `D-layout-13` the tuple deviation, loft#2959): a fn-typed slot in ANY
   record is 4 bytes, 8 where a capturing lambda is written at it, the record beside the id in
   the holder's store and typed by the id; the per-holder lines (field, tuple, element) cite
   it instead of stating it again.
