@@ -36,6 +36,13 @@ fields are declared, so `struct S { a: integer = $.b, b: integer = 2 }` gave `a`
 whole.  A field with no default can still be read from anywhere.  No library or game we checked
 has such a default.
 
+**A lambda cannot call the name it is being assigned to.**  `fact = fn(n: integer) -> integer {
+… n * fact(n - 1) }` reads like recursion, but when `fact` already held a function the lambda
+called that earlier function: `fact(5)` answered 0, with no warning.  This is now an error,
+whether `fact` held something before or not.  For recursion, declare a file-scope `fn fact(…)`;
+to wrap the earlier function, give it a name of its own first (`base = log`).  Across the
+libraries and games we checked, no program wrote this.
+
 **A simple enum is a number only where `as` says so.**  `enum Kind { Hot, Cold, Mild }` used to
 turn into its variant number silently in some places: `plus(k)` for an `integer` parameter,
 `k + 1`, `list[k]`, `n: integer = k`.  Variants count from 1, so `list[k]` read one row past the

@@ -13067,6 +13067,23 @@ use a separate collection or add after the loop"
                 if let Some(name) = &first_bind {
                     self.first_bind_targets.push(name.clone());
                 }
+                // `@FR-L-CapSelf`: a rebinding of a function value is no capture of the lambdas
+                // on its right-hand side either.
+                let self_target = first_bind.clone().map(|n| (n, false)).or_else(|| {
+                    if op == "="
+                        && let Value::Var(v) = to.unspan()
+                        && self.vars.exists(*v)
+                        && matches!(self.vars.tp(*v).base(), Type::Function(..))
+                    {
+                        Some((self.vars.name(*v).to_string(), true))
+                    } else {
+                        None
+                    }
+                });
+                if let Some((name, bound)) = &self_target {
+                    self.lambda_self_targets
+                        .push((name.clone(), self.context, *bound));
+                }
                 let starts = if op == "="
                     && let Value::Var(v) = to.unspan()
                     && (first_bind.is_some()
@@ -13095,6 +13112,9 @@ use a separate collection or add after the loop"
                 self.declaring_const = u16::MAX;
                 if first_bind.is_some() {
                     self.first_bind_targets.pop();
+                }
+                if self_target.is_some() {
+                    self.lambda_self_targets.pop();
                 }
                 if starts {
                     self.binding_starts.pop();

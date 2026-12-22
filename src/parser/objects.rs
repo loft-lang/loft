@@ -1651,7 +1651,10 @@ impl Parser {
                     // exist. Say what it is and what to write; the receiver types are listed
                     // because a bare name can be a method on several.
                     let receivers = self.method_receivers_named(name);
-                    if let Some(msg) = self.generic_value_refusal(name) {
+                    if let Some(msg) = self.lambda_self_use(name) {
+                        // `@FR-L-CapSelf`: the name a lambda is being assigned to.
+                        diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+                    } else if let Some(msg) = self.generic_value_refusal(name) {
                         diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
                     } else if !receivers.is_empty() {
                         let on = receivers.join("`, `");
@@ -2032,7 +2035,10 @@ impl Parser {
                         // VALUE is wanted (a fn-ref argument, `map(v, f)`). Naming what it is
                         // beats reporting that the file's own function does not exist.
                         let receivers = self.method_receivers_named(name);
-                        if let Some(msg) = self.generic_value_refusal(name) {
+                        if let Some(msg) = self.lambda_self_use(name) {
+                            // `@FR-L-CapSelf`: the name a lambda is being assigned to.
+                            diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+                        } else if let Some(msg) = self.generic_value_refusal(name) {
                             diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
                         } else if receivers.is_empty() {
                             if let Some(msg) =
@@ -3886,7 +3892,10 @@ impl Parser {
                 } else {
                     crate::diagnostics::suggest_similar(&name, &candidates)
                 };
-                if let Some(msg) =
+                if let Some(msg) = self.lambda_self_use(&name) {
+                    // `@FR-L-CapSelf`: the name a lambda is being assigned to.
+                    diagnostic_at!(self.lexer, pos, Level::Error, "{msg}");
+                } else if let Some(msg) =
                     self.data
                         .import_cure("Unknown variable", &name, self.data.source)
                 {

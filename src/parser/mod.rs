@@ -746,6 +746,11 @@ pub struct Parser {
     /// name is not a capture there (`go = fn(i) { go(i - 1) }`); a rebinding is not listed and
     /// captures the previous value as usual.
     pub(crate) first_bind_targets: Vec<String>,
+    /// `@FR-L-CapSelf` — every name a lambda on the right-hand side of the assignment being
+    /// parsed may not capture: its FIRST binding (`bound` false), or a rebinding of a function
+    /// value (`bound` true), each with the function context the assignment is parsed in, so a
+    /// use inside a lambda built there is told apart from one in the statement itself.
+    pub(crate) lambda_self_targets: Vec<(String, u32, bool)>,
     /// Where each variable is first bound: pass 1 records `(function, variable)` → the
     /// position of the statement whose left-hand side CREATED the variable, and both passes
     /// read it back to tell a first binding from a rebinding.
@@ -2775,6 +2780,7 @@ impl Parser {
             unlink_word: false,
             amp_present: None,
             first_bind_targets: Vec::new(),
+            lambda_self_targets: Vec::new(),
             first_bind_at: HashMap::new(),
             earlier_views: HashMap::new(),
             update_literals: HashSet::new(),
