@@ -36,6 +36,13 @@ fields are declared, so `struct S { a: integer = $.b, b: integer = 2 }` gave `a`
 whole.  A field with no default can still be read from anywhere.  No library or game we checked
 has such a default.
 
+**A simple enum is a number only where `as` says so.**  `enum Kind { Hot, Cold, Mild }` used to
+turn into its variant number silently in some places: `plus(k)` for an `integer` parameter,
+`k + 1`, `list[k]`, `n: integer = k`.  Variants count from 1, so `list[k]` read one row past the
+one meant.  Each of these is now an error that names the cure, `k as integer`.  Comparing and
+ordering two values of one enum (`d > North`, `sort`) needs no `as`.  Across the libraries and
+games we checked, no program converts an enum this way.
+
 **A tuple holds no `reference<T>`.**  A tuple member is a value, so `(integer, reference<Node>?)`
 is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored
 null read as present.  Put the pair in a struct whose field is the reference: `struct Link { k:

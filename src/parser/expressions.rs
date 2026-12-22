@@ -6603,11 +6603,9 @@ use a separate collection or add after the loop"
                 self.refuse_link_into_record_place(&rhs_pos);
             }
         }
-        // `@FR-T-Sub` / `@FR-C-Var` — a plain enum converts to its integer tag at EVERY checking
-        // position, and a local DECLARED `integer` is one: the argument, return, field and
-        // element positions took `Colour.Green` as 2 while `y: integer = Colour.Green` (and a
-        // reassignment of `y`, and an `if` joining into it) was refused as a re-type
-        // (loft#1932).  The conversion is the one `convert` emits at those positions.
+        // `@FR-Op-EnumNum` — a plain enum is no integer at any position, a local DECLARED
+        // `integer` included: `y: integer = Colour.Green` says `as integer`.  Refused here with
+        // that cure, and typed as the integer it asks for, so the re-type check says nothing more.
         if op == "="
             && let Value::Var(v) = to.unspan()
             && *v < self.vars.count()
@@ -6616,7 +6614,9 @@ use a separate collection or add after the loop"
             && !matches!(s_type, Type::Optional(_))
             && matches!(s_type.base(), Type::Enum(_, false, _))
         {
-            *code = self.cl("OpConvIntFromEnum", std::slice::from_ref(code));
+            let declared = self.vars.tp(*v).clone();
+            let local = self.vars.name(*v).to_string();
+            self.refuse_enum_as_number(&s_type, &declared, &local, &rhs_pos);
             s_type = crate::data::I64.clone();
         }
         // `@FR-Cap-Own` — note whether this assignment to a sandboxed local is a struct literal

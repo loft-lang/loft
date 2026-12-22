@@ -11,6 +11,23 @@ use super::{
 };
 
 impl Parser {
+    /// Two operands, each a value of the same plain enum (a `&E` included); a `never` operand
+    /// is a value of the other's enum (`@FR-C-Never`).
+    fn one_plain_enum(types: &[Type]) -> bool {
+        let plain = |t: &Type| match t.peel_link().base() {
+            Type::Enum(d, false, _) => Some(*d),
+            _ => None,
+        };
+        let never = |t: &Type| matches!(t.base(), Type::Never);
+        types.len() == 2
+            && match (plain(&types[0]), plain(&types[1])) {
+                (Some(l), Some(r)) => l == r,
+                (Some(_), None) => never(&types[1]),
+                (None, Some(_)) => never(&types[0]),
+                (None, None) => false,
+            }
+    }
+
     /// Convert and validate each positional argument for a call.
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn process_call_args(
@@ -434,7 +451,14 @@ impl Parser {
                     arg_at.as_ref(),
                 )
             } else {
-                self.convert_admitting(&mut actual_code, actual_type, &tp)
+                // `@FR-Op-EnumNum` — the standard library orders and compares two values of one
+                // plain enum through their variant numbers: the program wrote no integer.
+                let asked = self.enum_number_asked;
+                self.enum_number_asked |=
+                    self.data.def(d_nr).name().starts_with("Op") && Self::one_plain_enum(types);
+                let accepted = self.convert_admitting(&mut actual_code, actual_type, &tp);
+                self.enum_number_asked = asked;
+                accepted
             };
             if accepted && report {
                 let pos = arg_pos

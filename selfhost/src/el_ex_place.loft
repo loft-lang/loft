@@ -4494,6 +4494,13 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // second pass, and the refusal would be lost.
   num_settled = numeric_scalar(x.tp) && numeric_scalar(declared!);
   if c == null && e.first_pass && !num_settled { c = x.code; }
+  // `@FR-Op-EnumNum`: a plain enum is no integer, a local declared `integer` included — refused
+  // with the cure where the value starts, as Rust's `refuse_enum_as_number` reports it.
+  if c == null && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::base(x.tp)) && el_types::base(declared!) is TyInteger {
+    dn = el_convert::source_type_name(e, el_types::base(declared!));
+    el::diag_error(e, el_ex_null::node_start(e, rhs!), "expected {dn}, got {el_convert::source_type_name(e, el_types::base(x.tp))} on `{name}`, declared `{dn}`{el_convert::enum_number_cure(e, x.tp, declared!)}");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   if c == null {
     if len([for de1 in e.diags.entries[diag_rhs0..] if de1.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
       if (!e.first_pass || num_settled) && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {

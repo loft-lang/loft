@@ -484,6 +484,10 @@ pub struct El {
   // `Data::source`: 0 the standard library, 1 the program
   pub source: integer,
   pub first_pass: boolean,
+  // `Parser::enum_number_asked` (`@FR-Op-EnumNum`): the program asks for a plain enum's variant
+  // number here — an operator over two values of one enum, which the standard library answers
+  // through their numbers.  Anywhere else a plain enum is no integer (`el_convert::convert_value`).
+  pub enum_number_asked: boolean = false,
   // `Parser::header_sweep` (`@FR-F-Order`, @PLN250): pass 1 walks the program twice — 1 the
   // header sweep, which declares every item and steps over each function body; 2 the body
   // sweep, which reads each body into the definition the header sweep made; 0 otherwise.

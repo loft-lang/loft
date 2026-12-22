@@ -2864,10 +2864,11 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 Some(&index_start),
             )
         {
+            let cure = self.enum_number_cure(&index_t, &crate::data::I32);
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "Invalid index type {} on vector",
+                "Invalid index type {} on vector{cure}",
                 index_t.show(&self.data, &self.vars)
             );
         }

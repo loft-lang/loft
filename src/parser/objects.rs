@@ -5676,6 +5676,28 @@ impl Parser {
             till_tp = crate::data::I64.clone();
             crate::data::I64.clone()
         } else {
+            // `@FR-Op-EnumNum` — a number range that ends at a plain enum asks for its variant
+            // number without an `as`: refused at the range, naming the cure, and the end read
+            // as that number so the lowering's own test says nothing more.
+            if !open_end
+                && matches!(in_type.base(), Type::Integer(..))
+                && !matches!(till_tp, Type::Optional(_))
+                && matches!(till_tp.base(), Type::Enum(_, false, _))
+            {
+                if !self.first_pass {
+                    let cure = self.enum_number_cure(&till_tp, &in_type);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a range of `{}` ends at a `{}`{cure}",
+                        in_type.base().source_name(&self.data),
+                        till_tp.base().source_name(&self.data)
+                    );
+                }
+                let end = std::mem::replace(&mut till, Value::Null);
+                till = self.cl("OpConvIntFromEnum", &[end]);
+                till_tp = crate::data::I64.clone();
+            }
             in_type
         };
         // The end's type as written, for the element type's join below (`till_tp` is moved
