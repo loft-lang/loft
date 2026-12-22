@@ -9,6 +9,7 @@ port	selfhost/src/el_expressions.loft
 port	selfhost/src/el_keyed_assign.loft
 port	selfhost/src/el_refhome.loft
 port	selfhost/src/el_ex_frame_release.loft
+registered	@FR-N-Dense	the port asks an appended item in the routine every record item passes	selfhost/src/el_ex_into.loft
 registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc

@@ -333,6 +333,19 @@ pub fn text_value_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Ty
   el_ir::v_block(tls, ir::TyReference { n: el::def_nr(e, "reference"), dep: [wt] }, "text_ref")
 }
 
+// The link to a record place no local holds: a carrier that borrows it, and the link to the carrier.
+pub fn place_carrier(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::TypeT, reason: text) -> ir::Node {
+  wv = el_vars::work_ref(vars, el_types::base(at));
+  if !e.first_pass {
+    el_vars::set_skip_free(vars, wv, reason);
+    // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
+    // one does not (P5-D2).  Its `skip_free` is set on the second pass only, where a pooled
+    // name cannot be another pass's owned temp (COMPILER.md, the counter-coupling hazard).
+    el_vars::set_place_argument_link(vars, wv);
+  }
+  ir::NdInsert { items: [el_ir::v_set(wv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])] }
+}
+
 // `Parser::convert`'s `RefVar` arm for an argument handed to a `&T` parameter: a local holding a
 // `T` is linked (`OpCreateStack`), and a local that is itself a `&T` link is forwarded as it is
 // (a link to the link would point at this frame's slot).  A place — a field, an element, a tuple
@@ -543,15 +556,7 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg_in: ir::Node, at: ir::T
     if (same || senum_opt_slot || opt_record || opt_both) && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {
       // (Typed as the place's read with its `?` peeled: `convert` peels a nullable source
       // before it reaches the link arm, so the work ref is `ref(S)["t"]`, never `…?`.)
-      wv = el_vars::work_ref(vars, el_types::base(at));
-      if !e.first_pass {
-        el_vars::set_skip_free(vars, wv, reason);
-        // The carrier links the place (`@FR-B-Ref-Lvalue`): a value struct's bind copies, this
-        // one does not (P5-D2).  Its `skip_free` is set on the second pass only, where a pooled
-        // name cannot be another pass's owned temp (COMPILER.md, the counter-coupling hazard).
-        el_vars::set_place_argument_link(vars, wv);
-      }
-      return ir::NdInsert { items: [el_ir::v_set(wv, arg), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])] };
+      return place_carrier(e, vars, arg, at, reason);
     }
     // (A vector's TUPLE element handed to a `&(…)` parameter, `step(rows[1], 5)` — `@FR-T-Ref-Src`: the element is
     // its `__tuple<…>` record in the vector's store, held in a second-pass work ref borrowing the

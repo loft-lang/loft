@@ -5171,7 +5171,7 @@ impl Parser {
             // `__nullable<S>`: one notion, two spellings, and the hint has to answer for the
             // JOIN, not for the destination.  The two arms of the `if` this builds must have
             // the SAME shape, and reaching the dense target is a separate step the assignment
-            // site already does (`nullable_to_dense_assign` unwraps the payload and copies).
+            // site already does (`read_through_tag`, then the `(N-Store)` store).
             //
             // Hinted with the dense `S`, `?? S { … }` built a bare `S` record beside a
             // `__nullable<S>` one, and the payload projection over the join then read the
