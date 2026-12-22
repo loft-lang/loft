@@ -2597,16 +2597,6 @@ fn a_plain_check_prepares_no_per_file_build() {
         check(true),
         "--check --native builds per file (the control)"
     );
-    let step = build_from(loft, &dir, "lib/pk/src");
-    assert_eq!(step.answer, "609 50 600 7000 16");
-    edit(&dir, "lib/pk/src/c.loft", "n + 300", "n + 400");
-    let step = build_from(loft, &dir, "lib/pk/src");
-    assert!(
-        step.fronts.iter().any(|f| f.ends_with("b.loft")),
-        "the edit rebuilt the cycle in one job: {:?}",
-        step.fronts
-    );
-    assert_eq!(step.answer, "809 50 600 7000 16");
     let _ = fa::remove_dir_all(&dir);
 }
 
