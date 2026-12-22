@@ -51,7 +51,8 @@ use el_def_fields;
 
 // `Parser::parse_constant`, `const NAME = value;`: a definition of its own (`DefType::Constant`),
 // positioned where the parser stands on the `;`, typed by its value and holding the value's code,
-// which every use inlines.  The value is read with no frame of its own, on both passes, and the
+// which every use inlines.  The value is read in a frame of its own, its temporaries numbered from
+// zero whatever was parsed before it, on both passes, and the
 // second pass's value and type replace the first's, which read an incomplete definition table
 // (`@FR-F-Order`).  A declared type, and a
 // value other than a plain scalar or a literal text — a vector, a record, a text assembled in a

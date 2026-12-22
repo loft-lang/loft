@@ -3621,3 +3621,79 @@ fn a_placed_functions_keyed_locals_have_their_types() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN249's gate — a body-only edit rebuilds its own file and no user: the file's `@api`
+/// holds what a caller compiles against, so a fact no caller can read must not move it.  `f`
+/// starts handing its `integer` parameter on to `helper`; the walk of what a call writes stops
+/// six calls down and answers "may", which the header carried for the integer as
+/// `vector_writes 0:6` (`@FR-N-Shape`: a scalar holds no vector).  Answers by hand: `user(3)`
+/// is `(3 + 1) * 2` = 8, then `(3 * 10 + 1) * 2` = 62.
+#[test]
+fn a_body_handing_a_scalar_on_leaves_its_users_alone() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("scalar_handed_on");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/h.loft",
+            "pub fn helper(x: integer) -> integer { x * 10 }\n\
+             pub fn f(x: integer) -> integer { x + 1 }\n",
+        ),
+        (
+            "lib/u.loft",
+            "use h;\npub fn user(n: integer) -> integer { h::f(n) * 2 }\n",
+        ),
+        (
+            "main.loft",
+            "use u;\nfn main() { println(\"{u::user(3)}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "8");
+    edit(&dir, "lib/h.loft", "{ x + 1 }", "{ helper(x) + 1 }");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "62");
+    assert_eq!(step.fronts, ["lib/h.loft"], "the front ends after a body edit");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249's gate — a vector constant's initialiser numbers its temporaries in a frame of its
+/// own: in the whole build `o`'s constant is parsed before `k`'s, while `k` built alone (after
+/// an edit of one of its bodies) is the first, and both must write the same `@api`.  A use
+/// reads the prebuilt value (`@FR-H-ConstRecord`), never those numbers, so the edit must not
+/// rebuild `k`'s user `u`.  Answers by hand: `OV[0] + user(1)` is `5 + (1 + 30) * 2` = 67,
+/// then `5 + (1 + 40) * 2` = 87.
+#[test]
+fn a_constants_temporaries_leave_its_users_alone() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("constant_temporaries");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        ("lib/o.loft", "pub const OV = [5, 6, 7];\n"),
+        (
+            "lib/k.loft",
+            "pub const KV = [30, 40];\npub fn kf(x: integer) -> integer { x + KV[0] }\n",
+        ),
+        (
+            "lib/u.loft",
+            "use k;\npub fn user(n: integer) -> integer { k::kf(n) * 2 }\n",
+        ),
+        (
+            "main.loft",
+            "use o;\nuse u;\nfn main() { println(\"{o::OV[0] + u::user(1)}\"); }\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "67");
+    edit(&dir, "lib/k.loft", "x + KV[0]", "x + KV[1]");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "87");
+    assert_eq!(step.fronts, ["lib/k.loft"], "the front ends after a body edit");
+    let _ = fa::remove_dir_all(&dir);
+}

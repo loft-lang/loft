@@ -39,7 +39,7 @@ use crate::variables::Function;
 /// `carried` when the callee copies the references argument `home` CARRIES into `holder`
 /// (`fn put(o: Bag, v: vector<H>) { o.items = v }`): the call site judges the holds its own
 /// argument carries, not the argument's record.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct ParamPair {
     holder: u16,
     home: u16,
@@ -197,6 +197,12 @@ fn param_pairs(data: &Data, database: &Stores) -> (Vec<u32>, HashMap<u32, Vec<Pa
         if !changed {
             break;
         }
+    }
+    // A function's pairs are a set: held sorted, every build reads them in one order, the
+    // order the fixpoint found them in being the walk's and not the program's.  A header
+    // carries them in that order too, so the edit of another body never moves its `@api`.
+    for ps in pairs.values_mut() {
+        ps.sort();
     }
     (functions, pairs)
 }
