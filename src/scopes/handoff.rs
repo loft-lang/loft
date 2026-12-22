@@ -847,6 +847,14 @@ pub(crate) fn copy_hands_off(dest: &Value, function: &Function, data: &Data) -> 
         let Value::Call(d, args) = cur.unspan() else {
             return false;
         };
+        // `@FR-L-CapOwn` — a captured variable's record, named through the closure record: the
+        // frame the variable lives in releases what is placed there, as it does for a place of
+        // its own.  Unanswered, `v = mk(2)` in a closure released the value here and again there.
+        if crate::use_analysis::captured_place(data, cur).is_some() {
+            return matches!(args.first().map(Value::unspan), Some(Value::Var(cv))
+                if function.label(*cv) == "__closure"
+                    && data.type_owns_droppable_anywhere(function.tp(*cv).base()));
+        }
         if *d != get_field_d && *d != get_vector_d && *d != vector_ref_d {
             return false;
         }
