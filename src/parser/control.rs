@@ -2881,6 +2881,18 @@ impl Parser {
                 } else {
                     t
                 }
+            } else if (context == "else"
+                || ((context == "if" || context == "match_arm") && !result.is_unknown()))
+                && self.slot_beside_dense(t, result)
+            {
+                // `@FR-L-Null-Which` — the sibling arm is a dense `S`: this arm's slot is read
+                // through its tag before it is held to that type.  Converted as it stood, the
+                // payload was taken past a tag nothing tested, and an absent slot answered a
+                // record of defaults.
+                let mut tt = t.clone();
+                self.read_arm_through_tag(&mut l[last], &mut tt);
+                read_tail = tt;
+                &read_tail
             } else {
                 t
             };

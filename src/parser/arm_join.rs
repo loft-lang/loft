@@ -213,6 +213,15 @@ impl Parser {
                 && other.without_deps() == pointer.without_deps())
     }
 
+    /// Is `slot` a tagged `__nullable<S>` and the sibling arm's type the plain `S`?
+    pub(super) fn slot_beside_dense(&self, slot: &Type, sibling: &Type) -> bool {
+        self.tagged_pointer_type(sibling).is_none()
+            && !matches!(sibling, Type::Optional(_))
+            && self
+                .tagged_pointer_type(slot)
+                .is_some_and(|(_, p)| p.base().without_deps() == sibling.without_deps())
+    }
+
     /// What an `if`/`match` arm contributes to its branch JOIN: the deps it borrows from
     /// OUTSIDE itself (loft#978).
     ///
