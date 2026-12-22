@@ -122,6 +122,11 @@ pub(crate) struct FactCx<'a> {
     hooks: FactHooks,
     all: std::collections::HashMap<&'static str, std::collections::HashMap<u32, String>>,
     _spans: [crate::data::ScopedSpan; 3],
+    /// The parameter walks' caches over one header pass (`headers::params_of`): each kept
+    /// answer is one no root can change.
+    pub(crate) param_walks: [std::collections::HashMap<u32, Vec<bool>>; 3],
+    /// Per definition, does its call graph reach a call cycle (`headers::params_of`)?
+    pub(crate) reaches_cycle: Option<Vec<bool>>,
 }
 
 /// The facts whose answer a layer above this one computes, handed in by the driver
@@ -144,6 +149,8 @@ impl<'a> FactCx<'a> {
             stores,
             hooks,
             all: std::collections::HashMap::new(),
+            param_walks: Default::default(),
+            reaches_cycle: None,
             _spans: [
                 crate::parser::param_writes_summary_lazy(data),
                 crate::use_analysis::written_params_summary_lazy(data),
@@ -207,10 +214,7 @@ pub(crate) const FACTS: &[Fact] = &[
     },
     Fact {
         name: FACT_SWAPS,
-        compute: Compute::One(|cx, d| {
-            let n = u16::try_from(cx.data.def(d).attributes().len()).unwrap_or(0);
-            list((0..n).filter(|&p| super::nested_ref_args::swaps_ref_param(cx.data, d, p)))
-        }),
+        compute: Compute::All(|cx| super::nested_ref_args::swap_facts(cx.data)),
     },
     Fact {
         name: FACT_WHOLE_REF,
