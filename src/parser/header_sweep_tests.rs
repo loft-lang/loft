@@ -62,16 +62,59 @@ fn differences(program: &str) -> Vec<String> {
 
 /// `file` parsed with the standard library, `libs` its `--lib` directories.
 fn parsed(file: &str, libs: &[String]) -> Parser {
+    parsed_on(file, libs, None)
+}
+
+/// `parsed`, with the standard library warm-loaded from `stdlib` when one is given — the
+/// startup cache's path, which `loft test` takes for every file — instead of parsed again.
+fn parsed_on(file: &str, libs: &[String], stdlib: Option<&str>) -> Parser {
     let mut p = Parser::new();
     p.lib_dirs = libs.to_vec();
     p.flag_lib_dirs = libs
         .iter()
         .map(|l| crate::file_access::plain_canonical_str(l))
         .collect();
-    p.parse_dir("default", true, false)
-        .expect("the standard library");
+    if !stdlib.is_some_and(|path| warm_stdlib(&mut p, path)) {
+        p.parse_dir("default", true, false)
+            .expect("the standard library");
+    }
     p.parse(file, false);
     p
+}
+
+/// The standard library parsed once and written as a startup-cache bundle, for a test that
+/// parses many programs on it.  `None` where the build has no bundles (no `mmap`).
+#[cfg(feature = "mmap")]
+fn stdlib_bundle() -> Option<String> {
+    let mut p = Parser::new();
+    p.parse_dir("default", true, false)
+        .expect("the standard library");
+    let path =
+        std::env::temp_dir().join(format!("loft-header-sweep-{}.bundle", std::process::id()));
+    let path = path.to_string_lossy().to_string();
+    crate::ir_store::save_bundle(&p.data, &p.database, &path).ok()?;
+    Some(path)
+}
+
+#[cfg(not(feature = "mmap"))]
+fn stdlib_bundle() -> Option<String> {
+    None
+}
+
+#[cfg(feature = "mmap")]
+fn warm_stdlib(p: &mut Parser, path: &str) -> bool {
+    match crate::ir_read::open_bundle_into(path, &mut p.database) {
+        Ok(data) => {
+            p.data = data;
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(feature = "mmap"))]
+fn warm_stdlib(_p: &mut Parser, _path: &str) -> bool {
+    false
 }
 
 /// Each definition of a parsed program whose signature after the header sweep differs from
@@ -249,6 +292,9 @@ fn corpus() -> Vec<(String, Vec<String>)> {
 #[test]
 fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
     let programs = corpus();
+    // The corpus is thousands of programs: each warm-loads the standard library, as `loft
+    // test` does, instead of parsing `default/` again.
+    let stdlib = stdlib_bundle();
     let jobs = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(4);
@@ -265,7 +311,7 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
                         let Some((file, libs)) = programs.get(i) else {
                             break;
                         };
-                        let p = parsed(file, libs);
+                        let p = parsed_on(file, libs, stdlib.as_deref());
                         if p.lexer.diagnostics().level() >= crate::diagnostics::Level::Error
                             || p.swept_declarations.is_empty()
                         {
@@ -284,6 +330,9 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
                 .expect("a worker");
         }
     });
+    if let Some(path) = &stdlib {
+        let _ = crate::file_access::remove_file(path);
+    }
     let found = found.into_inner().unwrap();
     let n = parsed_count.into_inner();
     assert!(
