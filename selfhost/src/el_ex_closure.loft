@@ -2399,23 +2399,41 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       }
     }
   }
+  base_tw = el_convert::nstore_place_what(e);
+  prev_tw = e.nstore_what;
   held = -1;
   if len(lit) != len(want) {
     lit_tails = tuple_literal_tails(x.code);
     needs_rebuild = tuple_needs_rebuild(e, have, want, lit_tails);
-    if !needs_rebuild {
+    if !needs_rebuild || e.first_pass {
       for w in want {
         ht0 = have[w#index]!;
         wb0 = el_types::base(w);
+        e.nstore_what = "element {w#index} of {base_tw}";
+        match wb0 {
+          TyTuple { elems: sub_w0 } => {
+            ok_sub0 = (el_types::base(ht0) is TyTuple) && tuple_declared(e, vars, ex(ir::NdVar { n: 0 }, el_types::base(ht0)), sub_w0) != null;
+            if !ok_sub0 {
+              e.nstore_what = prev_tw;
+              return null;
+            }
+          },
+          _ => {}
+        }
         if (is_scalar(wb0) || wb0 is TyText) && !(ht0 is TyNull) {
-          if !el_types::is_equal(e, el_types::base(ht0), wb0) && stored(e, vars, ex(ir::NdVar { n: 0 }, ht0), w) == null {
+          if !el_types::is_equal(e, ht0, w) && stored(e, vars, ex(ir::NdVar { n: 0 }, ht0), w) == null {
+            e.nstore_what = prev_tw;
             return null;
           }
+        } else if !e.first_pass && !(wb0 is TyTuple) && ht0 is TyOptional && !(w is TyOptional) {
+          _ = el_convert::n_store_violation(e, ht0, w, e.nstore_what, e.at);
         }
+        e.nstore_what = prev_tw;
       }
       return x.code;
     }
     held = el_vars::create_unique(vars, "_tconv", x.tp);
+    el_vars::set_var_type(vars, held, x.tp);
   }
   out: vector<ir::Node> = [];
   for w in want {
@@ -2423,12 +2441,21 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     src = if held >= 0 { ir::NdTupleGet { var: held, idx: i } } else { lit[i]! };
     ht = have[i]!;
     wb2 = el_types::base(w);
+    e.nstore_what = "element {i} of {base_tw}";
     nested_sub = match wb2 { TyTuple { elems: sub_w2 } => if el_types::base(ht) is TyTuple { tuple_declared(e, vars, ex(src, el_types::base(ht)), sub_w2) } else { null }, _ => null };
     heap_member = !(is_scalar(wb2) || wb2 is TyText);
-    c = if nested_sub != null { nested_sub } else if wb2 is TyTuple { null } else if heap_member && ht is TyNull { el::cl(e, "OpNullRefSentinel", []) } else if heap_member { src } else if ht is TyNull {
+    c = if nested_sub != null { nested_sub } else if wb2 is TyTuple { null } else if heap_member && ht is TyNull {
+      if !(w is TyOptional) && !e.first_pass { _ = el_convert::nstore_null_report(e, w, e.nstore_what, e.at); }
+      el::cl(e, "OpNullRefSentinel", [])
+    } else if heap_member {
+      if ht is TyOptional && !(w is TyOptional) && !e.first_pass { _ = el_convert::n_store_violation(e, ht, w, e.nstore_what, e.at); }
+      src
+    } else if ht is TyNull {
+      if !(w is TyOptional) && !e.first_pass { _ = el_convert::nstore_null_report(e, w, e.nstore_what, e.at); }
       nv0 = el_convert::null_of(e, el_types::without_deps(el_types::base(w)));
       if nv0 != null && !e.first_pass && w is TyOptional { el_convert::guard_range(e, nv0!, w, ir::TyNull, true) } else { nv0 }
     } else { stored(e, vars, ex(src, ht), w) };
+    e.nstore_what = prev_tw;
     if c == null {
       return null;
     }

@@ -308,7 +308,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       return ex(ir::NdNull, ir::TyNever);
     },
     TyNever => {
-      if !e.first_pass && match e.p.nodes[re!] { SName { name: urn, member: urm } => urm == "" && el_vars::var(vars, urn) < 0 && el::def_nr(e, urn) < 0, _ => false } {
+      if !e.first_pass && match e.p.nodes[re!] { SName { name: urn, member: urm } => urm == "" && (el_vars::var(vars, urn) < 0 || (!el_vars::was_defined(vars, el_vars::var(vars, urn)) && !vars.vars[el_vars::var(vars, urn)].argument)) && el::def_nr(e, urn) < 0, _ => false } {
         el::diag_error(e, at, "Field of unknown variable");
       }
       return ex(ir::NdNull, ir::TyNever);
@@ -328,6 +328,12 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   }
   // The diagnostic names the receiver's TYPE as the author writes it, never the def that
   // represents it — a fn-ref's `i32`, a tuple's `__tuple<…>` (loft#1500, loft#1498).
+  if d < 0 && !call && (el_types::base(rt) is TyFunction) {
+    if !e.first_pass {
+      el::diag_error(e, -1, "Unknown field {display_type_name(e, el_types::base(rt))}.{name}");
+    }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   if d < 0 && foreign_member_cure(x.tp, name) != "" {
     if !e.first_pass {
       el::diag_error(e, -1, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {foreign_member_cure(x.tp, name)}");

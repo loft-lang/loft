@@ -2386,6 +2386,12 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     return ex(ir::NdNull, ir::TyVoid);
   }
   vars.active_values = vars.active_values[..-1];
+  if b.tp is TyVoid {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[body!].at, "comprehension body must produce a value — the `{{ … }}` after `for … in …` cannot be empty");
+    }
+    b = ex(ir::NdInt { n: 0 }, ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
+  }
   in_t = if el_types::base(b.tp) is TyTuple { el_types::normalize_stored_tuple_type(b.tp) } else { el_types::without_deps(b.tp) };
   conv_body = b.code;
   if !el_types::is_unknown(declared) && !(declared is TyVoid) {

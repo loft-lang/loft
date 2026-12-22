@@ -367,6 +367,12 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     }
     return ex(el_ir::v_block([el_ir::v_set(held_t, xc), tpick], xtp, "ncc"), rt_t);
   }
+  if lhs is TyFunction {
+    if !e.first_pass {
+      el::diag_error(e, -1, "`??` has nothing to test — a function value has no null.  To fall back to another function, check the index (`if i < len(fs) {{ fs[i] }} else {{ d }}`), or keep the function in a struct field and discharge the struct (`(acts[k] ?? fallback).f(x)`)");
+    }
+    return ex(d.code, lhs);
+  }
   // A plain enum's value is a scalar here: its null is the zero ordinal (`OpConvBoolFromEnum`).
   if !el_convert::plain_scalar(lhs) && !el_convert::plain_enum(lhs) {
     el::refuse(e, "a `??` on this type: {type_kind(lhs)}");

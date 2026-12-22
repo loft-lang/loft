@@ -1886,6 +1886,18 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           // A tuple field is set member by member (`tuple_field_set`) — a call's `__tuple<…>` of
           // other member types read out first, its members converted (`@FR-C-Num`).
           xu = if e.first_pass { x } else { el_ex_tuple::unbox_for_declared(e, vars, x, el_types::base(at)) };
+          if !e.first_pass && (xu.tp is TyTuple) && !el_types::is_equal(e, xu.tp, el_types::base(at)) {
+            prev_fw = e.nstore_what;
+            prev_fat = e.at;
+            e.nstore_what = "the field";
+            e.at = e.p.nodes[fe!].at;
+            td_f = el_ex_closure::tuple_declared(e, vars, xu, match el_types::base(at) { TyTuple { elems: fte } => fte, _ => [] });
+            e.nstore_what = prev_fw;
+            e.at = prev_fat;
+            if td_f != null {
+              xu = ex(td_f!, el_types::base(at));
+            }
+          }
           ts = el_ex_object::tuple_field_set(e, vars, match el_types::base(at) { TyTuple { elems: te } => te, _ => [] }, r, field_position(e, d, fname), xu.code, xu.tp, "tuple_field_set");
           if ts == null {
             el::refuse(e, "a tuple field given something other than a tuple of plain scalars and texts");

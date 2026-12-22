@@ -271,6 +271,23 @@ pub fn same_element_storage(a: ir::TypeT, b: ir::TypeT) -> boolean {
   }
 }
 
+pub fn mixed_int_concat_how(a: ir::TypeT, b: ir::TypeT) -> text {
+  match base(a) {
+    TyInteger { spec: sa } => match base(b) {
+      TyInteger { spec: sb } => {
+        an = a is TyOptional;
+        bn = b is TyOptional;
+        aw = narrow::byte_width(sa, an);
+        bw = narrow::byte_width(sb, bn);
+        off = aw <= 4 && narrow::slot_of(sa, an, aw, true).min != narrow::slot_of(sb, bn, bw, true).min;
+        if aw == bw && !off { "" } else if aw == bw { "both store their elements in {aw} byte(s), but at different offsets" } else { "one stores its elements in {aw} byte(s) and the other in {bw}" }
+      },
+      _ => ""
+    },
+    _ => ""
+  }
+}
+
 fn def_carries_closure_in(e: el::El, d: integer, seen: &vector<integer>) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) || seen.contains(d) {
     return false;

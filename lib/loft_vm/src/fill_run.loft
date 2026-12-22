@@ -243,11 +243,17 @@ fn run_to(img: ir::RunImage, s: state::State, end: integer) {
   }
 }
 
-// A `par` block's arms, run one after another where Rust runs them on threads.  Each arm is
-// code of the running function that ends in its `OpReturn`: it runs on the stack as the block
-// found it, and the stack, the top and the frame are put back after it, as each of Rust's
-// workers starts from a snapshot of the parent's stack.  What an arm writes to a store stays
-// written (Rust's worker writes to a copy).
+struct ParArmState {
+  done: boolean,
+  code_pos: integer,
+  stack_pos: integer,
+  stack: vector<u8>,
+  frames: vector<state::CallFrame>,
+  ctx: StepCtx,
+}
+
+// A `par` block's arms, run cooperatively in interleaved slices so an arm waiting on a later arm
+// (e.g. `@FR-C-Arms`, loft#2568) makes forward progress without OS-thread races on `loft_main_cx`.
 fn par_block(img: ir::RunImage, s: state::State) {
   resume = s.code_pos;
   arms: vector<integer> = [];
@@ -268,20 +274,74 @@ fn par_block(img: ir::RunImage, s: state::State) {
   args_base = frame.args_base;
   args_size = frame.args_size;
   snapshot = crt::stack_read_bytes(s.stk, 0, top);
+  base_par = len(s.par_depths);
+  base_bufs = len(s.fn_bufs);
+  base_work = len(s.fn_work);
+  base_calls = len(s.fn_calls);
+  base_dest = len(s.dest_calls);
+  states: vector<ParArmState> = [];
   for arm in arms {
-    if s.stopped {
-      break;
-    }
-    s.arm_depth = depth;
-    s.code_pos = arm;
-    run_to(img, s, -1);
-    s.native = -1;
-    // The arm's return dropped the frame and moved the top: both as they were.
-    s.depth = depth - 1;
-    s.push_frame(d_nr, call_pos, args_base, args_size);
-    crt::stack_code_bytes(s.stk, 0, snapshot, 0, top);
-    s.stack_pos = top;
+    states += [ParArmState {
+      done: false,
+      code_pos: arm,
+      stack_pos: top,
+      stack: crt::stack_read_bytes(s.stk, 0, top),
+      frames: [state::CallFrame { d_nr: d_nr, call_pos: call_pos, args_base: args_base, args_size: args_size }],
+      ctx: new_step_ctx(img),
+    }];
   }
+  remaining = len(states);
+  #ends "every arm either hits PAR_ARM_DONE or s.stopped terminates the loop"
+  while remaining > 0 && !s.stopped {
+    for ai in 0..len(states) {
+      if s.stopped || states[ai]!.done {
+        continue;
+      }
+      s.arm_depth = depth;
+      s.code_pos = states[ai]!.code_pos;
+      s.stack_pos = states[ai]!.stack_pos;
+      crt::stack_code_bytes(s.stk, 0, states[ai]!.stack, 0, len(states[ai]!.stack));
+      s.depth = depth - 1;
+      for fr in states[ai]!.frames {
+        s.push_frame(fr.d_nr, fr.call_pos, fr.args_base, fr.args_size);
+      }
+      steps = 0;
+      arm_done = false;
+      #ends "the arm hits PAR_ARM_DONE, s.stopped, or finishes its quantum at a clean frame boundary"
+      while !s.stopped {
+        if steps >= 1024 && len(s.par_depths) == base_par && len(s.fn_bufs) == base_bufs && len(s.fn_work) == base_work && len(s.fn_calls) == base_calls && len(s.dest_calls) == base_dest && len(s.fnref_dest) == 0 {
+          break;
+        }
+        op = s.code_u8();
+        if op == 255 {
+          op = 255 + s.code_u8();
+        }
+        if exec_fetched_op(img, s, op, states[ai]!.ctx) {
+          arm_done = true;
+          break;
+        }
+        steps += 1;
+      }
+      s.native = -1;
+      if arm_done || s.stopped {
+        states[ai].done = true;
+        remaining -= 1;
+      } else {
+        states[ai].code_pos = s.code_pos;
+        states[ai].stack_pos = s.stack_pos;
+        states[ai].stack = crt::stack_read_bytes(s.stk, 0, s.stack_pos);
+        saved_fr: vector<state::CallFrame> = [];
+        for fk in (depth - 1)..s.depth {
+          saved_fr += [s.frame_at(fk)];
+        }
+        states[ai].frames = saved_fr;
+      }
+    }
+  }
+  s.depth = depth - 1;
+  s.push_frame(d_nr, call_pos, args_base, args_size);
+  crt::stack_code_bytes(s.stk, 0, snapshot, 0, top);
+  s.stack_pos = top;
   s.arm_depth = outer;
   s.code_pos = resume;
 }

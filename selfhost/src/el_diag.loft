@@ -2271,7 +2271,7 @@ fn is_amp_param_syn(e: el::El, params: vector<integer>, pnm: text) -> boolean {
 }
 
 // Check unused parameters/locals (`never-read`) and unmodified `const` primitive parameters.
-pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer, params: vector<integer>) {
+pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer, params: vector<integer>, body_clean: boolean = true) {
   body_node = el::def(e, d).code[0] ?? ir::NdNull;
   body_at = e.p.nodes[body_syn].at;
   for v in vars.vars {
@@ -2332,6 +2332,9 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
   }
   // `Parser::warn_redundant_amp`: a `&` struct parameter never written whole only slows it down.
   el_amp_advice::warn_redundant_amp(e, vars, d, body_at);
+  if body_clean {
+    el_amp_advice::check_amp_modified(e, vars, d, [for pi in params { e.p.nodes[pi]!.at }], [for pi in params { match e.p.nodes[pi]! { syntax::SParam { name: pn } => pn, _ => "" } }]);
+  }
   // `@FR-R-TailSelf`: warn when a tail-recursive function cannot be lowered to a frame jump.
   warn_fn_tail_not_jumped(e, el_vars::stored(vars), d);
 }

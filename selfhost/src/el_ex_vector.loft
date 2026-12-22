@@ -2604,7 +2604,16 @@ pub fn vector_concat(e: el::El, vars: el_vars::Vars, dest: integer, a: Ex, parts
   elm = match vt { TyVector { inner } => inner, _ => ir::TyVoid };
   // (`@FR-B-Ref-Uniform`: an operand reached through a `&` link is the vector it names.)
   for p in parts {
-    if !el_types::is_unknown(p.tp) && !el_types::is_equal(e, el_types::without_deps(el_types::peel_link(p.tp)), vt) {
+    pt_p = el_types::without_deps(el_types::peel_link(p.tp));
+    if !el_types::is_unknown(p.tp) && !el_types::is_equal(e, pt_p, vt) {
+      pelm = match pt_p { TyVector { inner: pi } => pi, _ => ir::TyVoid };
+      how = el_types::mixed_int_concat_how(elm, pelm);
+      if how != "" {
+        if !e.first_pass {
+          el::diag_error(e, -1, "cannot concatenate `{el_convert::source_type_name(e, el_types::peel_link(a.tp))}` with `{el_convert::source_type_name(e, el_types::peel_link(p.tp))}` — {how}, and a concatenation copies element BYTES, so the copied values would be wrong.  Append element by element instead, which converts each value: `for x in <source> {{ <dest> += [x]; }}` — with the checked cast inside the brackets if that step narrows (`[(x as u8?) ?? 0]`)");
+        }
+        continue;
+      }
       el::refuse(e, "a concatenation of vectors of different element types");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

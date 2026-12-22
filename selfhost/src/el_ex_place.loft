@@ -1584,7 +1584,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     // (A choice — `c.tp = match c.tp { Opt { inner } => inner, _ => c.tp }` — is `copy_ref`'s
     // general source: read once through `stage_source_inside_place`, which copies it out of the
     // place it may lie inside before the write releases that place, `@FR-H-CopySelf`.)
-    if !e.first_pass && (xc is NdIf || match xc { NdBlock { block: cb } => cb[0].name != "Object" && cb[0].name != "EnumUnitLit", _ => false }) {
+    if !e.first_pass && (xc is NdIf || xc is NdCall || match xc { NdBlock { block: cb } => cb[0].name != "Object" && cb[0].name != "EnumUnitLit", _ => false }) {
       skt = el::def(e, sed).known_type;
       return ex(el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, el_ir::unspan(p.code), x.code, sed, skt), el_ir::unspan(p.code), ir::NdInt { n: skt }]), ir::TyVoid);
     }
@@ -1622,7 +1622,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       if e.first_pass || el_types::is_unknown(sxd.tp) {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      return ex(el::cl(e, "OpCopyRecord", [sxd.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, sed).known_type }]), ir::TyVoid);
+      return ex(el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, el_ir::unspan(p.code), sxd.code, sed, el::def(e, sed).known_type), el_ir::unspan(p.code), ir::NdInt { n: el::def(e, sed).known_type }]), ir::TyVoid);
     }
   }
   // A keyed FIELD written whole from a keyed value (`b.h = h`, `b.h = mk_h(3)`): replaced in,

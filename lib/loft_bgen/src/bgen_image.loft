@@ -352,6 +352,13 @@ fn c_int_code(src: text) -> text {
   ""
 }
 
+fn c_ret_code(src: text) -> text {
+  n = c_words(src.trim());
+  if n == "double" { return "f64"; }
+  if n == "float" { return "f32"; }
+  c_int_code(src)
+}
+
 fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
   match bgen::base(t) {
     TyVoid => if allow_void { "v" } else { "" },
@@ -359,6 +366,8 @@ fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
     TyEnum { n: _, is_ref, dep: _ } => if is_ref { "" } else { "b" },
     TyCharacter => "c",
     TyInteger { spec: _ } => "i",
+    TyFloat => if allow_void { "f" } else { "" },
+    TySingle => if allow_void { "g" } else { "" },
     // A text ARGUMENT crosses as a `char *` (`c_call::dispatch`); a text answer is not carried.
     TyText { dep: _ } => if allow_void { "" } else { "t" },
     _ => "",
@@ -384,7 +393,7 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
   if open < 0 || !sig.ends_with(")") {
     return "";
   }
-  ret = c_int_code(sig[0..open]);
+  ret = c_ret_code(sig[0..open]);
   if ret == "" {
     return "";
   }

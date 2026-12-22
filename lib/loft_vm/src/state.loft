@@ -153,6 +153,14 @@ pub struct State {
   pub lazy_p: vector<integer>,
   pub lazy_n: vector<integer>,
   pub lazy_why: vector<text>,
+  pub bind_s: vector<integer>,
+  pub bind_r: vector<integer>,
+  pub bind_p: vector<integer>,
+  pub bind_src: vector<text>,
+  pub sidecars: vector<ir::RunSidecar>,
+  pub sidecar_ix: vector<integer>,
+  pub oldest: text,
+  pub bridge: text,
   // `@C177`, `@FR-F-Mode` — registered `operator to_text` display overrides (`ov_tps`, `ov_fns`, `ov_plans`)
   // and pending markers when `format_database` / `format_stack_database` yields to `fill_run`.
   pub ov_tps: vector<integer>,
@@ -371,7 +379,7 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_bufs: [], fn_work: [], fn_calls: [], fn_borrowed: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [] };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_bufs: [], fn_work: [], fn_calls: [], fn_borrowed: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [] };
   ptab = natives::par_natives(img);
   for i in 0..len(img.natives) {
     name = img.natives[i] ?? "";
@@ -1862,6 +1870,20 @@ pub fn get_record(self: State) {
     crt::keyed_find(self.lio, rs, rr, rp, kind, db_tp, no_keys);
   } else {
     crt::hash_find(self.lio, rs, rr, rp, db_tp, no_keys);
+  }
+  if no_keys == 1 && (self.lio[0] ?? NULL_STORE) == NULL_STORE && len(self.bind_s) > 0 {
+    kp = self.key_parts[(self.kfacts[f + 2] ?? -1) + 1] ?? natives::KP_INT;
+    is_t = kp == natives::KP_TEXT;
+    tk = if is_t { crt::stack_str(self.stk, at + 16) } else { "" };
+    ik = if is_t { 0 } else { crt::stack_get(crt::SW_I64, self.stk, at + 16) ?? 0 };
+    if self.try_lazy_fetch(rs, rr, rp, ik, tk, is_t) {
+      _ = natives::push_keys(self.key_parts, self.kfacts[f + 2] ?? -1, self.stk, no_keys, at + 16 + bytes);
+      if kind != 0 {
+        crt::keyed_find(self.lio, rs, rr, rp, kind, db_tp, no_keys);
+      } else {
+        crt::hash_find(self.lio, rs, rr, rp, db_tp, no_keys);
+      }
+    }
   }
   crt::set_slot_ref(self.stk, at, self.lio[0] ?? NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0);
   self.stack_pos += 16;
