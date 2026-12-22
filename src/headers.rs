@@ -1626,6 +1626,7 @@ fn read_with(
         layout_later,
         false,
         &HashMap::new(),
+        &HashMap::new(),
     )
     .map(|(decls, ..)| decls)
 }
@@ -1643,6 +1644,10 @@ type Marked = (
 /// [`read_with`], and with `mark` a tuple stub left as `TUPLE_MARK | stub`, for [`place`]
 /// to make the tuple and patch the number.  `group` numbers the declarations of the other
 /// files placed with this one (`place_group`), by key: the program has none of them yet.
+/// `made` holds what an earlier read of this header made each of its stubs into
+/// ([`PlacedFile::made`]): read again, a stub is that definition, never one found by its key
+/// again — a made stub's key may be held by several definitions (a type variable's wrapper
+/// is keyed `main_vector{vector:vector<typevar>}` whichever generic's variable it holds).
 #[allow(clippy::too_many_arguments)]
 fn read_marked(
     header: &Header,
@@ -1653,6 +1658,7 @@ fn read_marked(
     layout_later: bool,
     mark: bool,
     group: &HashMap<String, u32>,
+    made: &HashMap<u32, u32>,
 ) -> Result<Marked, String> {
     let keys = Keys::new(data, stores);
     let (by_key, shared) = definitions_by_key(data, &keys);
@@ -1665,6 +1671,8 @@ fn read_marked(
     let mut def_fn = |n: u32| {
         if n < header.own {
             return placed[n as usize];
+        } else if let Some(&d) = made.get(&n) {
+            return d;
         }
         let stub = header.data.def(n);
         if instance_stub(stub) {
@@ -2083,6 +2091,9 @@ pub struct Placement {
     /// The generic instances the placed declarations name that the program has not made: the
     /// parser makes each from its template ([`patch_instances`]).
     pub pending: Vec<PendingInstance>,
+    /// Per member, each stub the placement made a definition for, by its number in the
+    /// member's header ([`PlacedFile::made`]); a pending instance joins it once made.
+    pub made: Vec<HashMap<u32, u32>>,
 }
 
 /// A generic instance a placed body names (a body that travels, `Data::body_travels`), to be
@@ -2102,6 +2113,10 @@ pub struct PlacedFile {
     pub header: Header,
     pub defs: Vec<u32>,
     pub keys: std::rc::Rc<HashMap<String, u32>>,
+    /// Each stub of the header the placement made a definition for (a tuple, a vector's
+    /// wrapper, a struct's `__nullable<S>`, a generic's instance): its number in the header and
+    /// the definition, which [`read_values_again`] reads it as.
+    pub made: HashMap<u32, u32>,
 }
 
 /// @PLN249 — the values in placed file `p`'s declarations (a field default, a check, a
@@ -2125,6 +2140,7 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
         false,
         false,
         &p.keys,
+        &p.made,
     )?;
     data.closure_shared_vectors
         .extend(shared.into_iter().map(|(d, attr, tp)| ((d, attr), tp)));
@@ -2192,6 +2208,7 @@ pub fn place_group(
             true,
             true,
             &group_keys,
+            &HashMap::new(),
         )?;
         decls_of.push(decls);
         vectors_of.push(vectors);
@@ -2227,13 +2244,15 @@ pub fn place_group(
     }
     data.rebuild_indices();
     let mut pending = Vec::new();
+    let mut made = Vec::new();
     for (member, (((header, _, _), placed), vectors)) in group
         .iter()
         .zip(&placed_of)
         .zip(&mut vectors_of)
         .enumerate()
     {
-        for (mark, template, types) in make_tuples(data, stores, lexer, header, placed, vectors)? {
+        let (instances, minted) = make_tuples(data, stores, lexer, header, placed, vectors)?;
+        for (mark, template, types) in instances {
             pending.push(PendingInstance {
                 member,
                 mark,
@@ -2241,6 +2260,7 @@ pub fn place_group(
                 types,
             });
         }
+        made.push(minted);
         make_vector_wrappers(data, lexer, placed, vectors);
         adopt_methods(data, lexer, placed);
     }
@@ -2288,6 +2308,7 @@ pub fn place_group(
         defs: placed_of,
         keys: std::rc::Rc::new(group_keys),
         pending,
+        made,
     })
 }
 
@@ -2335,6 +2356,11 @@ fn make_vector_wrappers(
     }
 }
 
+/// What [`make_tuples`] answers: the generic instances left for the parser to make (each
+/// stub's number, its template and its types), and each stub it made a definition for.
+#[cfg(feature = "mmap")]
+type Made = (Vec<(u32, u32, Vec<Type>)>, HashMap<u32, u32>);
+
 /// The tuples member `header`'s declarations name, made as the parser makes them, and each
 /// declaration's tuple mark patched to the tuple's number: innermost first, which is last in
 /// the header (a tuple's fields name the tuples inside it after it).
@@ -2346,7 +2372,7 @@ fn make_tuples(
     header: &Header,
     placed: &[u32],
     vectors: &mut [Type],
-) -> Result<Vec<(u32, u32, Vec<Type>)>, String> {
+) -> Result<Made, String> {
     let keys = Keys::new(data, stores);
     let (by_key, _) = definitions_by_key(data, &keys);
     let mut minted: HashMap<u32, u32> = HashMap::new();
@@ -2439,7 +2465,7 @@ fn make_tuples(
             ),
         );
     }
-    Ok(pending)
+    Ok((pending, minted))
 }
 
 /// Each placed declaration's mark of a pending instance (`Placement::pending`) patched to the

@@ -1174,13 +1174,20 @@ impl Parser {
             made.push((p.member, p.mark, d));
         }
         crate::headers::patch_instances(&mut self.data, &placement, &made);
-        for (&m, defs) in group.iter().zip(placement.defs) {
+        let mut made_of = placement.made;
+        for &(member, mark, d) in &made {
+            if let Some(m) = made_of.get_mut(member) {
+                m.insert(mark, d);
+            }
+        }
+        for ((&m, defs), made) in group.iter().zip(placement.defs).zip(made_of) {
             let n = &mut nodes[m];
             if let Ok(header) = std::mem::replace(&mut n.header, Err(String::new())) {
                 self.placed_headers.push(crate::headers::PlacedFile {
                     header,
                     defs,
                     keys: placement.keys.clone(),
+                    made,
                 });
             }
             let n = &nodes[m];
