@@ -1017,7 +1017,8 @@ mod tests {
     /// directive lines reach the linked units once, in the shared unit, whatever item follows
     /// them in the head, and so does the comment that heads them.  Here the typedef after them
     /// is named by no unit and is dropped.
-    /// @falsified-at 8857f4eb03: no unit carries the `/* link: */` line.
+    /// @falsified-at 8857f4eb03: no unit carries the `/* link: */` line.  At 3a5877f104 with the
+    /// comment left in the head: it rode with the dropped typedef, and no unit carried it.
     #[test]
     fn the_link_directives_stay_with_the_shared_unit() {
         let directives = "/* `[c] shim` of package p, 1 sources */\n/* shim-archive: /p/libx.a */\n/* link: /p/libx.a */\n/* shim-source: /p/x.c */\n/* bound: libx.dylib */\n";
