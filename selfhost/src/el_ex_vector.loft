@@ -1143,9 +1143,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
       "a value of type {el_convert::source_type_name(e, bt)} cannot be indexed: `[…]` belongs to vector, text and the keyed collections"
     } else { "" };
     if msg != "" {
-      if !e.first_pass {
-        el::diag_error(e, -1, msg);
-      }
+      el::diag_error(e, -1, msg);
     } else if !el_types::is_unknown(x.tp) {
       el::refuse(e, "an index into something other than a vector: {type_kind(x.tp)}");
     }

@@ -562,6 +562,15 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
           }
           vars.expect_node = outer_en1;
           vars.expect = outer_ex1.tp;
+          if d >= 0 && a >= 0 {
+            ab1 = el_types::base(at);
+            xb1 = el_types::base(fx_p1.tp);
+            a_st1 = el_convert::plain_scalar(ab1) || el_convert::plain_enum(ab1) || (ab1 is TyText);
+            x_st1 = el_convert::plain_scalar(xb1) || el_convert::plain_enum(xb1) || (xb1 is TyText);
+            if a_st1 && x_st1 && ((ab1 is TyText) != (xb1 is TyText) || (ab1 is TyBoolean) != (xb1 is TyBoolean) || (ab1 is TyCharacter) != (xb1 is TyCharacter)) {
+              el_convert::field_store_refusal(e, fx_p1.tp, at, "{el::def(e, d).name}.{fname}", e.p.nodes[fi].at);
+            }
+          }
           // A function-valued field's `__fn_ref_tmp` is minted on this pass too
           // (`fn_ref_slot_dnr`), so the variables number alike.
           if el_types::base(at) is TyFunction {

@@ -86,7 +86,13 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       register_enum(e, d#index);
     }
   }
-  recursive_structs(e, start_def);
+  found_cycle = value_cycles(e, start_def);
+  if recursive_structs(e, start_def) {
+    found_cycle = true;
+  }
+  if found_cycle {
+    return;
+  }
   note_stored_ref_targets(e);
   synth_nullable_struct_fields(e);
   // A unit variant of a struct enum is a record too: its one field, `enum`, holds its ordinal.
@@ -1139,11 +1145,72 @@ fn link_shared_nullable_views(e: el::El, d: integer) {
   }
 }
 
+fn inline_field_defs(t: ir::TypeT, out: &vector<integer>) {
+  match el_types::base(t) {
+    TyReference { n, dep } => if !dep.contains(el_types::MARKER) { out += [n]; },
+    TyRewritten { inner } => inline_field_defs(inner, out),
+    TyTuple { elems } => for m in elems { inline_field_defs(m, out); },
+    TyEnum { n } => { out += [n]; },
+    _ => {}
+  }
+}
+
+fn has_value_cycle(e: el::El, d: integer, visiting: vector<integer>) -> boolean {
+  if visiting.contains(d) {
+    return true;
+  }
+  next_vis = visiting + [d];
+  df = el::def(e, d);
+  if df.def_type == el::DT_ENUM {
+    for c in 0..len(e.b.data.definitions) {
+      cd = el::def(e, c);
+      if cd.parent == d && cd.def_type == el::DT_ENUM_VALUE && has_value_cycle(e, c, next_vis) {
+        return true;
+      }
+    }
+    return false;
+  }
+  for a in df.attributes {
+    if a.constant || out_of_line(e, d, a#index) {
+      continue;
+    }
+    children: vector<integer> = [];
+    inline_field_defs(a.typedef[0] ?? ir::TyVoid, children);
+    for ch in children {
+      ct = el::def(e, ch).def_type;
+      if (ct == el::DT_STRUCT || ct == el::DT_ENUM || ct == el::DT_ENUM_VALUE) && has_value_cycle(e, ch, next_vis) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn value_cycles(e: el::El, start_def: integer) -> boolean {
+  found = false;
+  for d in start_def..len(e.b.data.definitions) {
+    df = el::def(e, d);
+    if (df.def_type != el::DT_STRUCT && df.def_type != el::DT_ENUM) || el_types::is_open_instance(e, d) {
+      continue;
+    }
+    if has_value_cycle(e, d, []) {
+      found = true;
+      if starts_with(df.name, "__") || starts_with(df.name, "Self") {
+        continue;
+      }
+      noun = if df.def_type == el::DT_ENUM { "Enum" } else { "Struct" };
+      el::diag_error(e, -1, "{noun} '{df.name}' contains itself (directly or indirectly) — use reference<{df.name}> to break the cycle");
+    }
+  }
+  found
+}
+
 // `typedef::fill_all`'s `@FR-T-Recursive` pass: a struct whose recursion runs through a non-null
 // out-of-line field has no finite value — every one contains another — so each such field of a
 // struct the program wrote is the program's error.  (An enum's other variants end its recursion,
 // so only a struct host is asked.)
-fn recursive_structs(e: el::El, start_def: integer) {
+fn recursive_structs(e: el::El, start_def: integer) -> boolean {
+  found = false;
   for d in 0..len(e.b.data.definitions) {
     df = el::def(e, d);
     if d < start_def || df.def_type != el::DT_STRUCT || starts_with(df.name, "__") || starts_with(df.name, "Self") || df.name.contains("<") {
@@ -1158,10 +1225,12 @@ fn recursive_structs(e: el::El, start_def: integer) {
       if target < 0 || !reaches_present(e, target, d) {
         continue;
       }
+      found = true;
       tn = el::def(e, target).name;
       el::diag_error(e, -1, "`{df.name}.{a.name}: {tn}` makes every {df.name} contain another {df.name} — make it `{tn}?`");
     }
   }
+  found
 }
 
 // `Data::reaches_through_present_fields`: does struct `from` reach `goal` through non-null struct
@@ -2378,6 +2447,7 @@ fn finish_type(e: el::El, t: integer) {
   if e.b.types[t].size != NO_TYPE {
     return;
   }
+  e.b.types[t].size = 0;
   if e.b.types[t].parts[0] is PtEnum {
     finish_enum(e, t);
     return;

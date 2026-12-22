@@ -329,12 +329,19 @@ fn tail_reads_the_closure(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolea
 pub fn discharge_seeded(e: el::El, code: ir::Node) -> ir::Node? {
   items: vector<ir::Node> = match code { NdInsert { items: di } => di, _ => [code] };
   if len(items) == 0 {
-    return null;
+    return code;
   }
   last = el_ir::unspan(items[-1]!);
   match last {
+    NdBlock { block } => if block[0].name == "Vector" {
+      return code;
+    },
     NdCall { def_nr, args } => {
-      if el::def(e, def_nr).name != "OpSetInt" || len(args) != 3 {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpFillKeyed" || nm == "OpAppendVector" || nm == "OpFinishRecord" || starts_with(nm, "OpPush") {
+        return code;
+      }
+      if nm != "OpSetInt" || len(args) != 3 {
         return null;
       }
       acc = args[0]!;

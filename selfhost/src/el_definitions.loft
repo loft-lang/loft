@@ -1032,6 +1032,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             dv = d!;
           }
         }
+        if el::declares(e) && an != "_" && len([for da in arguments if da.name == an { 1 }]) > 0 {
+          el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "Double attribute '{name}.{an}'");
+        }
         arguments += [Argument { name: an, typedef: t!, constant: fixed, dflt: dv }];
       },
       _ => {}

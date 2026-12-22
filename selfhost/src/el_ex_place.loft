@@ -1077,65 +1077,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   vars.self_read = outer_self;
   vars.self_stage = outer_stage;
   pt = p.tp;
-  // `@FR-B-Ref-Uniform` (`@FR-Col-Insert`) — `o.v += w` of two vectors appends `w`'s elements.
-  if op == "+=" && el_types::base(pt) is TyVector && el_types::base(x.tp) is TyVector && !compound_slot_holds_null(e, vars, p.code, pt) {
-    elem = match el_types::base(pt) { TyVector { inner } => inner, _ => ir::TyVoid };
-    xelem = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
-    if !el_types::is_equal(e, elem, xelem) {
-      refuse_known(e, x.tp, "a vector appended a vector of another element type: {type_kind(xelem)}");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    match x.tp {
-      TyOptional { inner: fxin } => {
-        fcure_a = if e.first_pass { "" } else { el_convert::null_cure(e, vars, x.code, "the appended value", el_convert::source_type_name(e, fxin), false) };
-        _ = el_convert::nstore_unwrap_report(e, fxin, el_types::base(pt), "the appended value", e.at, cure_for: fcure_a);
-      },
-      _ => {}
-    }
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    row = el_ex_vector::append_row(e, elem);
-    if row < 0 {
-      el::refuse(e, "a vector append of this element type: {type_kind(elem)}");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    // (Answered as a one-statement insert, as Rust's is: spliced, its end takes the line marker
-    // a following statement on the same line keeps.)
-    // (Into a member of a linked group, its other members re-indexed: `group_reindexed_append`.)
-    return ex(ir::NdInsert { items: el_ex_into::group_reindexed_append(e, vars, el_ir::unspan(p.code), el::cl(e, "OpAppendVector", [el_ir::unspan(p.code), x.code, ir::NdInt { n: row }])) }, ir::TyVoid);
-  }
-  // `@FR-Col-Insert` (`@FR-Col-Insert`, loft#1159): `o.h += vec_expr` fills a keyed field from a
-  // vector of its element record via `OpFillKeyed(parent, vec, knr, struct_kt, field_nr)`.
-  if op == "+=" && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && !(pt is TyOptional) && keyed_kind(el_types::base(el_types::peel_link(x.tp))) && !(el_types::base(el_types::peel_link(x.tp)) is TyVector) {
-    if !e.first_pass {
-      dest_nm = el_convert::source_type_name(e, el_types::without_deps(el_types::base(pt)));
-      elem_nm = el::def(e, el_types::keyed_elem(el_types::base(pt))).name;
-      el::diag_error(e, e.at, "cannot append a whole `{dest_nm}` to another — a keyed collection's `+=` takes one `{elem_nm}` element written `[…]`, or a `vector<{elem_nm}>` of them");
-    }
-    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
-  }
-  if op == "+=" && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && !(pt is TyOptional) && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && calls(e, el_ir::unspan(p.code), "OpGetField") {
-    kxelem = match el_types::base(x.tp) { TyVector { inner: kxi } => kxi, _ => ir::TyVoid };
-    if struct_ref(e, el_types::base(kxelem)) >= 0 && el_types::keyed_elem(el_types::base(pt)) == struct_ref(e, el_types::base(kxelem)) {
-      if e.first_pass {
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      kf = keyed_fill_op(e, vars, el_ir::unspan(p.code), x.code);
-      if kf != null {
-        return ex(ir::NdInsert { items: [kf!] }, ir::TyVoid);
-      }
-    }
-  }
-  // …and a generic struct's keyed field, its deferred `tvfield` read, files at its instance
-  // (`lower_open_field_set`'s append, the `tvfieldset` block's fifth operand).
-  if op == "+=" && is_tvfield && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && !(pt is TyOptional) && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) {
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    tvo = match el_ir::unspan(p.code) { NdBlock { block: tvb } => tvb[0].operators, _ => [] };
-    if len(tvo) == 3 {
-      return ex(el_ir::v_block([tvo[0]!, tvo[1]!, tvo[2]!, x.code, ir::NdInt { n: 1 }], ir::TyVoid, "tvfieldset"), ir::TyVoid);
+  // `@FR-Col-Insert` (`@FR-B-Ref-Read`) — collection `+=` routes in `el_ex_append`.
+  if op == "+=" {
+    pca = el_ex_append::place_collection_append(e, vars, p, x, is_tvfield);
+    if pca != null {
+      return pca!;
     }
   }
   // `@FR-E-Asgn-Compound` at a RECORD or STRUCT-ENUM place (loft#1819, @C92).
@@ -3395,50 +3341,11 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   if bin == "+" && el_ex_literal::is_file(e, vt) {
     return el_ex_vector::file_append(e, vars, v, rhs, x);
   }
-  // `v += w` of two vectors resolves to `OpAppendVector` (`+=` is `Append`), its element row
-  // the narrow-aware one every append takes (`append_elem_tp`): `w`'s elements copied in.
-  // (Through a link — `dst: &vector<T>` — the vector the link names takes the elements.)
-  lvt = match vt { TyRefVar { inner: lvi } => if (lvi is TyVector) { lvi } else { vt }, _ => vt };
-  if bin == "+" && lvt is TyVector && e.first_pass && el_types::is_unknown(x.tp) {
-    return ex(ir::NdNull, ir::TyVoid);
-  }
-  // (`@FR-Op-Left`: a `&vector` source appends the vector it names — `o += w` reads through
-  // the link, `@FR-B-Ref-Read`.)
-  if bin == "+" && lvt is TyVector && el_types::base(el_types::peel_link(x.tp)) is TyVector {
-    elem = match lvt { TyVector { inner } => inner, _ => ir::TyVoid };
-    xelem = match el_types::base(el_types::peel_link(x.tp)) { TyVector { inner } => inner, _ => ir::TyVoid };
-    if !el_types::is_equal(e, elem, xelem) {
-      refuse_known(e, x.tp, "a vector appended a vector of another element type: {type_kind(xelem)}");
-      return ex(ir::NdNull, ir::TyVoid);
+  if bin == "+" {
+    lca = el_ex_append::local_collection_append(e, vars, v, vt, rhs, x);
+    if lca != null {
+      return lca!;
     }
-    x_unlinked = el_types::unlink(x.tp);
-    if (x_unlinked is TyOptional) && !(vt is TyOptional) && !(match vt { TyRefVar { inner: rvi } => rvi is TyOptional, _ => false }) {
-      match x_unlinked {
-        TyOptional { inner: lxin } => {
-          lcure_a = if e.first_pass { "" } else { el_convert::null_cure(e, vars, x.code, "the appended value", el_convert::source_type_name(e, lxin), false) };
-          _ = el_convert::nstore_unwrap_report(e, lxin, el_types::base(lvt), "the appended value", e.p.nodes[rhs].at, cure_for: lcure_a);
-        },
-        _ => {}
-      }
-    }
-    // (`a += a` appends the vector to itself — `OpAppendVector(a, a, <row>)`, which reads its
-    // length first.  A value that reads or writes `a` is appended as it stands: where it writes
-    // `a`, the scope pass reads the old contents first (`@FR-E-Asgn-Compound`,
-    // `scope_args::read_compound_place_first`).)
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    rec = el_ex_vector::append_row(e, elem);
-    if rec < 0 {
-      el::refuse(e, "a vector append of this element type: {type_kind(elem)}");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    el_vars::drop_use(vars, v);
-    // (A plain local's is answered as a one-statement insert, as Rust's is: spliced, its end takes
-    // the line marker a following statement on the same line keeps — as the field's append is.
-    // Through a `&` link it is the bare call.)
-    lapp = el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, x.code, ir::NdInt { n: rec }]);
-    return ex(if (vt is TyRefVar) { lapp } else { ir::NdInsert { items: [lapp] } }, ir::TyVoid);
   }
   // A link to a scalar (`n: &integer`) is read and written as the scalar it names, and a `τ?`
   // local steps as its `τ` does (`x += 1` is `OpAddInt`, the local keeping its `?`).
@@ -3484,30 +3391,6 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
     return ex(el_ir::v_set(v, rc.code), ir::TyVoid);
   }
-  // `keyed_local_fill`: a vector of the collection's records added to a keyed local
-  // (`h += w`) is filed record by record — `OpFillKeyed(h, w, <keyed>, <keyed>, 65535)` in an
-  // `Insert` of its own.  (Rust's `0x8000` give-away bit — `call_gives_away_its_store` — is not
-  // carried: a call answering into this frame's `__ref_N` gives nothing away.)  Pass 1 emits
-  // nothing.
-  kvt = el_types::peel_link(vt);
-  if bin == "+" && keyed_kind(el_types::base(kvt)) && !(el_types::base(kvt) is TyVector) && !(kvt is TyOptional) && keyed_kind(el_types::base(el_types::peel_link(x.tp))) && !(el_types::base(el_types::peel_link(x.tp)) is TyVector) {
-    el_vars::drop_use(vars, v);
-    if !e.first_pass {
-      dest_nm2 = el_convert::source_type_name(e, el_types::without_deps(el_types::base(kvt)));
-      elem_nm2 = el::def(e, el_types::keyed_elem(el_types::base(kvt))).name;
-      el::diag_error(e, e.at, "cannot append a whole `{dest_nm2}` to another — a keyed collection's `+=` takes one `{elem_nm2}` element written `[…]`, or a `vector<{elem_nm2}>` of them");
-    }
-    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
-  }
-  if bin == "+" && keyed_kind(kvt) && !(kvt is TyOptional) && match el_types::base(el_types::peel_link(x.tp)) { TyVector { inner: kvi } => struct_ref(e, kvi) >= 0 && struct_ref(e, kvi) == el_types::keyed_elem(el_types::base(kvt)), _ => false } && !(el_ir::unspan(x.code) is NdInsert) {
-    el_vars::drop_use(vars, v);
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    kkt = el_schema::keyed_type(e, el_types::without_deps(el_types::base(kvt)));
-    return ex(ir::NdInsert { items: [el::cl(e, "OpFillKeyed", [ir::NdVar { n: v }, x.code, ir::NdInt { n: kkt }, ir::NdInt { n: kkt }, ir::NdInt { n: 65535 }])] }, ir::TyVoid);
-  }
-  if bin == "+" && el_ex_append::check_vec_append_bare_elem(e, vars, kvt, x) { el_vars::drop_use(vars, v); return ex(ir::NdInsert { items: [] }, ir::TyVoid); }
   if !el_ex_call::scalar(sv) || sv is TyVoid {
     el::refuse(e, "a compound assignment to a local of this type: {type_kind(sv)}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -4708,7 +4591,7 @@ fn keyed_field_in_group(e: el::El, vars: el_vars::Vars, kplace: ir::Node) -> boo
 }
 
 // `OpFillKeyed(parent, src, knr, struct_kt, field_nr)` for `kplace = OpGetField(parent, off, knr)`.
-fn keyed_fill_op(e: el::El, vars: el_vars::Vars, kplace: ir::Node, src: ir::Node, keyed_src: boolean = false, tp_override: integer = -1) -> ir::Node? {
+pub fn keyed_fill_op(e: el::El, vars: el_vars::Vars, kplace: ir::Node, src: ir::Node, keyed_src: boolean = false, tp_override: integer = -1) -> ir::Node? {
   args = match kplace { NdCall { args: pa } => pa, _ => [] };
   if len(args) != 3 {
     return null;

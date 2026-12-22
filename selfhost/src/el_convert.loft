@@ -2015,3 +2015,47 @@ pub fn convert_cursor_keeps(e: el::El, code: ir::Node, is_type: ir::TypeT, shoul
   }
   code
 }
+
+// `Function::reject_retype`: report an incompatible variable retype with targeted advice.
+pub fn reject_retype(e: el::El, vars: el_vars::Vars, var_nr: integer, var_tp: ir::TypeT, type_def: ir::TypeT, at: integer) {
+  if (type_def is TyNever) || (var_tp is TyNever) {
+    return;
+  }
+  if e.first_pass && (el_types::type_has_unresolved(var_tp) || el_types::type_has_unresolved(type_def)) {
+    return;
+  }
+  nm = el_vars::written_name_of(vars, var_nr);
+  vt0 = el_types::without_deps(var_tp);
+  td0 = el_types::without_deps(type_def);
+  if (td0 is TyOptional) && !(vt0 is TyOptional) && el_types::is_equal(e, vt0, el_types::base(td0)) {
+    base = source_type_name(e, vt0);
+    el::diag_error(e, at, "Variable '{nm}' cannot change type from {base} to {source_type_name(e, td0)}; discharge the null where it is produced: `?` (the type's default) or `?? <default>`, or declare it `{base}?` to let it hold null (do NOT cast with `as`: `as {base}` is refused for the same reason this store is, and `as {base}?` returns here)");
+    return;
+  }
+  if (vt0 is TySingle) && (td0 is TyFloat) {
+    el::diag_error(e, at, "Variable '{nm}' cannot change type from single to float; a bare decimal literal is `float` — write it with the `f` suffix (`1.5f`), or cast the value with `as single`");
+    return;
+  }
+  var_scalar = plain_scalar(vt0) || plain_enum(vt0) || (vt0 is TyText);
+  td_scalar = plain_scalar(td0) || plain_enum(td0) || (td0 is TyText);
+  if vars.annotated.contains(var_nr) && var_scalar && td_scalar {
+    declared = source_type_name(e, vt0);
+    el::diag_error(e, at, "Variable '{nm}' cannot change type from {declared} to {source_type_name(e, td0)}; it is declared `{declared}` — cast the value with `as {declared}`");
+    return;
+  }
+  el::diag_error(e, at, "Variable '{nm}' cannot change type from {source_type_name(e, vt0)} to {source_type_name(e, td0)}; use a new variable name or cast with 'as'");
+}
+
+// `Parser::field_store_refusal`: a wrong-typed field store with its cast or declaration cure.
+pub fn field_store_refusal(e: el::El, s_type: ir::TypeT, f_type: ir::TypeT, field: text, at: integer) {
+  got = source_type_name(e, s_type);
+  want = source_type_name(e, f_type);
+  target = if field == "" { "a field" } else { "field {field}" };
+  if el_types::base(f_type) is TyVector {
+    el::diag_error(e, at, "Cannot assign {got} to {target} of type {want} — build the value at the field's type (declare it `: {want}` where it is made)");
+  } else if plain_scalar(el_types::base(f_type)) && plain_scalar(el_types::base(s_type)) {
+    el::diag_error(e, at, "Cannot assign {got} to {target} of type {want} — use 'as {want}' to cast explicitly");
+  } else {
+    el::diag_error(e, at, "Cannot assign {got} to {target} of type {want}");
+  }
+}

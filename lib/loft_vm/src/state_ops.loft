@@ -721,8 +721,12 @@ pub fn c_call_native(self: state::State, idx: integer) {
   args = parts[1] ?? "";
   ret = parts[2] ?? "v";
   answer = parts[3] ?? "v";
-  // Each argument's stack bytes: a text's view (`t`) sixteen, every scalar eight.
-  n = args.size() + (args.size() - args.replace("t", "").size());
+  // Each argument's stack bytes: a text view (`t`) or vector ref (`v`, `V`) sixteen, every scalar eight.
+  n = 0;
+  for k in 0..args.size() {
+    ch = args[k..k + 1];
+    n += if ch == "t" || ch == "v" || ch == "V" { 2 } else { 1 };
+  }
   if !self.can_pop(8 * n) {
     return;
   }

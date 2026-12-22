@@ -378,6 +378,11 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         }
       } else if in_ad is TyOptional && el_types::struct_enum_def(el_types::base(in_ad)) >= 0 && (x.tp is TyNull || match el_types::base(x.tp) { TyReference { n: vn } => el::def(e, vn).def_type == el::DT_ENUM_VALUE && el::def(e, vn).parent == el_types::struct_enum_def(el_types::base(in_ad)), _ => false }) {
       } else if (el_convert::plain_scalar(in_ad) || el_types::base(in_ad) is TyText) && el_types::is_equal(e, el_types::without_deps(el_types::base(in_ad)), el_types::without_deps(el_types::base(x.tp))) {
+        if !e.first_pass && x.tp is TyOptional && !(in_ad is TyOptional) {
+          ew_fv = "element {it#index} of this vector literal";
+          ecure_fv = el_convert::null_cure(e, vars, x.code, ew_fv, el_convert::source_type_name(e, el_types::base(x.tp)), false);
+          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_ad, ew_fv, e.at, cure_for: ecure_fv, never_error: true);
+        }
         x = ex(x.code, in_ad);
       } else {
         fcx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_ad) ?? ir::NdNull };

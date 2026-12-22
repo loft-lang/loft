@@ -213,7 +213,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       // literal copied in at the end (`one_buffer_vec_copy`); the body answers the buffer, typed
       // as borrowing a parameter an early exit hands back.
       lit_tail = match tail { NdBlock { block: tb } => tb[0].name == "Vector", _ => false };
-      allowed_nulls = if result is TyOptional { el_ex_copy::null_returns_in(e, mids) } else { 0 };
+      allowed_nulls = el_ex_copy::null_returns_in(e, mids);
       if tail_buf < 0 && lit_tail && row >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 {
         if tail_store >= 0 {
           el_trace::retpromo(e, vars, tail_store, "Bind");
@@ -713,6 +713,11 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
           on_views_arg = el_ex_copy::views_an_argument(vars, on) && !marked_vector_borrow(vars, on);
           if !vars.vars[on].argument && !starts_with(el_vars::label(vars, on), "_") && el_vars::tp(vars, on) is TyVector && !bound_to_branch(code, on) && !vars.sunk_vectors.contains(on) && !branch_bound_syntax(e, vars.body, onm) && !el_ex_copy::views_a_local(vars, on) && !on_views_arg && !fresh_ocall && !el_ex_copy::appends_call_in_loop(e, vars.body, onm, false) && el_ex_copy::child_allocs(e, vars, code, on) < 2 {
             rename_onto(e, vars, rb, on);
+          } else if !vars.vars[on].argument && el_vars::tp(vars, on) is TyVector && !on_views_arg && !el_ex_copy::views_a_local(vars, on) {
+            el_trace::retpromo(e, vars, on, "Bind");
+            if ba >= 0 && !el_types::deps(oret).contains(ba) {
+              e.b.data.definitions[d].returned = [el_types::with_deps(oret, el_types::deps(oret) + [ba])];
+            }
           }
         },
         _ => {}
@@ -815,7 +820,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         // `split_nullable_vector_tail` (`@FR-N-Shape`): a NULLABLE vector local at the tail keeps
         // its store; where it is null the body answers the sentinel, where present it is copied
         // into the buffer and the store it was built in freed.
-        ntl = if len(ob.operators) > 0 { match el_ir::unspan(ob.operators[-1]) { NdVar { n: ntv } => if !vars.vars[ntv].argument && nullable_vector(el_vars::tp(vars, ntv)) { ntv } else { -1 }, _ => -1 } } else { -1 };
+        ntl = if len(ob.operators) > 0 { match el_ir::unspan(ob.operators[-1]) { NdVar { n: ntv } => if !vars.vars[ntv].argument && (nullable_vector(el_vars::tp(vars, ntv)) || el_vars::tp(vars, ntv) is TyVector) { ntv } else { -1 }, _ => -1 } } else { -1 };
         nrow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
         nbk = if ntl >= 0 { el_ex_copy::literal_backing(vars, ntl) } else { -1 };
         if nbk < 0 && ntl >= 0 {
@@ -827,6 +832,10 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         }
         if ntl >= 0 && nrow >= 0 && nbk >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
           el_trace::retpromo(e, vars, ntl, "Bind");
+          nret0 = el::def(e, d).returned[0];
+          if ba >= 0 && !el_types::deps(nret0).contains(ba) {
+            e.b.data.definitions[d].returned = [el_types::with_deps(nret0, el_types::deps(nret0) + [ba])];
+          }
           b = ir::NdVar { n: rb };
           copy = ir::NdInsert { items: [el::cl(e, "OpClearVector", [b]), el::cl(e, "OpAppendVector", [b, ir::NdVar { n: ntl }, ir::NdInt { n: nrow }]), el::cl(e, "OpFreeRef", [ir::NdVar { n: nbk }]), b] };
           ob.operators[-1] = el_ir::respan(ob.operators[-1], el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdVar { n: ntl }]), el::cl(e, "OpNullRefSentinel", []), copy));

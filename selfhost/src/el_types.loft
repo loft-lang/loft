@@ -1040,6 +1040,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         c = if name == "trie" { ir::TyTrie { n: sub, key: keys[0], dep: [] } } else { ir::TyRadix { n: sub, names: names, dep: [] } };
         return if nullable { ir::TyOptional { inner: c } } else { c };
       }
+      if name == "spatial" && member == "" && len(args) == 1 && !elem_null && len(keys) == 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
+        _ = parse_type(e, args[0]);
+        el::diag_error(e, at, "spatial<T[x, y]> needs coordinate key fields, e.g. spatial<Mob[x, y]>");
+        return ir::TyUnknown { n: 0 };
+      }
       // `sub_type`'s iterator arm: a generator's or cursor's `iterator<T>` / `iterator<T[#count, ...]>`,
       // the bracket listing the attributes the cursor keeps, one bit each (`@FR-I-Keep`).
       if name == "iterator" && member == "" && len(args) == 1 && !elem_null && len(dl) == 0 && limit == null && !not_null && assoc == "" {

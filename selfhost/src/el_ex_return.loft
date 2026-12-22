@@ -56,16 +56,20 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
 
 #long "inherited"
 fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: integer) -> Ex {
-  if kind == "break" && x == null {
-    return ex(ir::NdBreak { n: 0 }, ir::TyNever);
+  if kind == "break" {
+    if len(vars.active_loops) == 0 && vars.whiles == 0 {
+      el::diag_error(e, jump_at, "Cannot break outside a loop");
+    }
+    if x == null {
+      return ex(ir::NdBreak { n: 0 }, ir::TyNever);
+    }
+    return jump_inner(e, vars, "return", x, jump_at);
   }
   if kind == "continue" {
+    if len(vars.active_loops) == 0 && vars.whiles == 0 {
+      el::diag_error(e, jump_at, "Cannot continue outside a loop");
+    }
     return ex(ir::NdContinue { n: 0 }, ir::TyNever);
-  }
-  // (`break <value>` returns the value from the enclosing function: loft's loops are
-  // void-typed, so Rust desugars it to `return <value>`.)
-  if kind == "break" {
-    return jump_inner(e, vars, "return", x, jump_at);
   }
   if kind == "return" {
     result = el::def(e, e.context).returned[0];
@@ -166,9 +170,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if el_types::base(result) is TyReference || (el_types::struct_enum_def(result) >= 0 && !(result is TyOptional)) || (el_types::struct_enum_def(result) >= 0 && !(v.tp is TyNull)) {
       return record_return(e, vars, v, result);
     }
-    // `return null` from a `vector<T>?` or a struct-enum `E?` function answers the reference
-    // null sentinel and delivers nothing into the buffer.
-    if result is TyOptional && (el_types::base(result) is TyVector || el_types::struct_enum_def(result) >= 0) && v.tp is TyNull {
+    // `return null` from a vector or struct-enum function answers the reference null sentinel
+    // and delivers nothing into the buffer.
+    if (el_types::base(result) is TyVector || el_types::struct_enum_def(el_types::base(result)) >= 0) && v.tp is TyNull {
       return ex(ir::NdReturn { inner: el::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
     }
     // A text is returned as it is, the declared result borrowing what the value borrows
@@ -661,7 +665,11 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if result is TyVoid && v.tp is TyVoid {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
-    if v.tp is TyNull && (result is TyOptional) && keyed_kind(el_types::base(result)) && !(el_types::base(result) is TyVector) {
+    if result is TyVoid && !(e.first_pass && el_types::is_unknown(v.tp)) {
+      el::diag_error(e, jump_at, "Expect no expression after return");
+      return ex(ir::NdReturn { inner: ir::NdNull }, ir::TyNever);
+    }
+    if v.tp is TyNull && keyed_kind(el_types::base(result)) && !(el_types::base(result) is TyVector) {
       return ex(ir::NdReturn { inner: el::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
     }
     // loft#1625 (`borrowed_param_deps` → `ref_return(…, MidReturn)`): an explicit `return` of a
@@ -803,8 +811,11 @@ fn ncr_projection_root(e: el::El, x: ir::Node) -> integer {
 pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -> Ex {
   rb = el_vars::var(vars, "__retbuf", el_vars::Made);
   if rb < 0 {
-    if !e.first_pass && v.tp is TyNull && result is TyOptional && el::def(e, e.context).def_type == el::DT_GENERIC && el_types::type_var(e, el_types::base(result)) >= 0 {
+    if !e.first_pass && v.tp is TyNull && el::def(e, e.context).def_type == el::DT_GENERIC && el_types::type_var(e, el_types::base(result)) >= 0 {
       return ex(ir::NdReturn { inner: el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(result), "tvnull") }, ir::TyNever);
+    }
+    if v.tp is TyNull {
+      return ex(ir::NdReturn { inner: el::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
     }
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
@@ -813,8 +824,8 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   if e.first_pass && el_types::is_unknown(el_types::base(v.tp)) {
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
-  // `return null` from a `τ?` record result answers the null sentinel and delivers nothing.
-  if v.tp is TyNull && result is TyOptional {
+  // `return null` from a record or struct-enum result answers the null sentinel and delivers nothing.
+  if v.tp is TyNull {
     return ex(ir::NdReturn { inner: el::cl(e, "OpNullRefSentinel", []) }, ir::TyNever);
   }
   d = e.context;

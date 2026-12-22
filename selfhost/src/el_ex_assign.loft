@@ -3811,7 +3811,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   el_ex_bind::rebuild_call_deps(e, vars, v, op, x);
   if !promoted_text && !el_vars::change_var_type(e, vars, v, bound_tp) {
-    el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
+    el_convert::reject_retype(e, vars, v, prev_tp, bound_tp, e.at);
   }
   el_ex_bind::first_vector_bind(e, vars, v, bound_tp, at);
   ov_res = owned_vec_into_buffered(e, vars, op, v, prev_tp, x);

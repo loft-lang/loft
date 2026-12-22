@@ -1919,6 +1919,13 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           fc = stored(e, vars, x, at);
         }
         if fc == null {
+          ab2 = el_types::base(at);
+          xb2 = el_types::base(x.tp);
+          if !el_types::is_unknown(xb2) && !el_types::is_unknown(ab2) && el_types::type_var(e, xb2) < 0 && el_types::type_var(e, ab2) < 0 && (el_convert::plain_scalar(ab2) || el_convert::plain_enum(ab2) || (ab2 is TyText)) && (el_convert::plain_scalar(xb2) || el_convert::plain_enum(xb2) || (xb2 is TyText)) {
+            el_convert::field_store_refusal(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at);
+            found += [fname];
+            continue;
+          }
           refuse_known(e, x.tp, "a field value its type converts: {display_type_name(e, x.tp)} to {display_type_name(e, at)}");
           return null;
         }
@@ -3915,10 +3922,11 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
       }
     }
   }
-  // (A field path through inline records — `d0.tiles.proto` — is a place as a field of a local
-  // is: Rust appends from the path read as written; so is any call answering a vector.)
+  // (A field path through inline records — `d0.tiles.proto` — or through a call's returned record
+  // — `flow_layout_full(…).boxes` — is appended from the path read as written; so is any call
+  // answering a vector.)
   is_vec_call = match el_ir::unspan(x.code) { NdCall { def_nr } => el::def(e, def_nr).name != "OpGetField", _ => false };
-  whole = copies_whole_vector(e, vars, x.code) || is_vec_call || (calls(e, x.code, "OpGetField") && el_ex_base::field_path(e, el_ir::unspan(x.code)));
+  whole = copies_whole_vector(e, vars, x.code) || is_vec_call || field_of_call_or_path(e, x.code);
   // (A field of an unwrapped nullable local — `xs: rep!.xs` — is that local's place: the
   // `ncr` block answers the variable, its null case a panic.)
   if !whole && match el_ir::unspan(x.code) { NdCall { def_nr: gd, args: ga } => el::def(e, gd).name == "OpGetField" && len(ga) == 3 && match el_ir::unspan(ga[0]!) { NdBlock { block: nb } => nb[0].name == "ncr" && len(nb[0].operators) > 0 && (el_ir::unspan(el_ir::last(nb[0].operators)) is NdVar), _ => false }, _ => false } {
@@ -3961,6 +3969,20 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   // (A NULLABLE field takes the whole-value replace, `OpReplaceVector`: an absent source leaves
   // it absent, as `lower_vec_copy_bind` writes a nullable destination.)
   [el::cl(e, if fnull { "OpReplaceVector" } else { "OpAppendVector" }, [place, x.code, ir::NdInt { n: rec }])]
+}
+
+fn field_of_call_or_path(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if (nm == "OpGetField" && len(args) == 3) || (nm == "OpGetDbRef" && len(args) == 2) || ((nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) == 3) {
+        base = el_ir::unspan(args[0]!);
+        return (base is NdVar) || (base is NdCallRef) || (base is NdBlock) || field_of_call_or_path(e, base) || match base { NdCall { def_nr: bd } => !starts_with(el::def(e, bd).name, "Op"), _ => false };
+      }
+      false
+    },
+    _ => false
+  }
 }
 
 // The literal `n` written into field `fname` of the record `v` under construction (place `r`,

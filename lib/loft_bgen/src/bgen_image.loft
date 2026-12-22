@@ -359,6 +359,23 @@ fn c_ret_code(src: text) -> text {
   c_int_code(src)
 }
 
+fn c_vec_ok(inner: ir::TypeT) -> boolean {
+  match inner {
+    TyOptional { inner: _ } => false,
+    TyInteger { spec } => {
+      codes = spec.max - spec.min + 2;
+      w = if spec.forced_size > 0 { spec.forced_size } else if codes <= 256 { 1 } else if codes <= 65536 { 2 } else { 8 };
+      w >= 4 || spec.min == 0
+    },
+    TyBoolean => true,
+    TyCharacter => true,
+    TyFloat => true,
+    TySingle => true,
+    TyReference { n: _, dep: _ } => true,
+    _ => false,
+  }
+}
+
 fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
   match bgen::base(t) {
     TyVoid => if allow_void { "v" } else { "" },
@@ -370,8 +387,64 @@ fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
     TySingle => if allow_void { "g" } else { "" },
     // A text ARGUMENT crosses as a `char *` (`c_call::dispatch`); a text answer is not carried.
     TyText { dep: _ } => if allow_void { "" } else { "t" },
+    TyVector { inner, dep: _ } => if allow_void || !c_vec_ok(inner) { "" } else { "v" },
     _ => "",
   }
+}
+
+fn plan_c_args(letters: vector<text>, cparams: vector<text>) -> text? {
+  p = len(letters);
+  a = len(cparams);
+  if a < p || a > 2 * p {
+    return null;
+  }
+  ways: vector<integer> = [for _ in 0..(p + 1) * (a + 1) { 0 }];
+  ways[p * (a + 1) + a] = 1;
+  i = p - 1;
+  while i >= 0 {
+    ch = letters[i]!;
+    c = a - 1;
+    while c >= 0 {
+      cp = cparams[c]!;
+      w = 0;
+      if ch == "t" {
+        if cp == "p" { w = ways[(i + 1) * (a + 1) + c + 1]!; }
+      } else if ch == "v" {
+        if cp == "p" {
+          if c + 1 < a && cparams[c + 1]! != "p" {
+            w += ways[(i + 1) * (a + 1) + c + 2]!;
+          }
+          w += ways[(i + 1) * (a + 1) + c + 1]!;
+        }
+      } else if cp != "" {
+        w = ways[(i + 1) * (a + 1) + c + 1]!;
+      }
+      ways[i * (a + 1) + c] = if w > 2 { 2 } else { w };
+      c -= 1;
+    }
+    i -= 1;
+  }
+  if ways[0]! == 0 {
+    return null;
+  }
+  out = "";
+  c = 0;
+  for lch in letters {
+    k = lch#index;
+    if lch == "v" {
+      if c + 1 < a && cparams[c + 1]! != "p" && ways[(k + 1) * (a + 1) + c + 2]! > 0 {
+        out += "V";
+        c += 2;
+      } else {
+        out += "v";
+        c += 1;
+      }
+    } else {
+      out += lch;
+      c += 1;
+    }
+  }
+  out
 }
 
 fn run_image_c_call(b: ir::Bundle, name: text) -> text {
@@ -398,9 +471,6 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     return "";
   }
   inner = sig[open + 1..sig.size() - 1].trim();
-  // Each C parameter's class (`c_signature::options`): an integer width, or `p` a pointer — where
-  // a loft `text` crosses as a NUL-terminated copy (`CArg::TextPointer`) and a scalar as the
-  // handle convention (`PGconn *` held as an `integer`).
   cparams: vector<text> = [];
   if inner != "" && inner != "void" {
     for piece in inner.split(',') {
@@ -412,7 +482,7 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
       cparams += [pc];
     }
   }
-  args = "";
+  letters: vector<text> = [];
   for a in def.attributes {
     if own::attr_label(a).starts_with("__") || a.name.starts_with("#") {
       continue;
@@ -421,15 +491,9 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     if ch == "" {
       return "";
     }
-    cp = cparams[args.size()] ?? "";
-    if cp == "" || (ch == "t" && cp != "p") {
-      return "";
-    }
-    args += ch;
+    letters += [ch];
   }
-  if args.size() != len(cparams) {
-    return "";
-  }
+  args = plan_c_args(letters, cparams) ?? return "";
   answer = c_slot_letter(def.returned[0] ?? ir::TyVoid, true);
   if answer == "" {
     return "";

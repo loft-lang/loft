@@ -889,7 +889,7 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
     loft_cx *cx = &loft_main_cx;
     if (okn < 1) return 0;
     ok[0] = -1;
-    if (nargs < 0 || nargs > 8 || idx < 0 || idx >= LOFT_CRT_CCALLS || symlen <= 0) return 0;
+    if (nargs < 0 || nargs > 16 || idx < 0 || idx >= LOFT_CRT_CCALLS || symlen <= 0) return 0;
     void *f = loft_crt_cfn[idx];
     if (!f) {
         /* What the process has loaded, by the runtime's own lookup (`dlsym` on POSIX, every
@@ -900,40 +900,61 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
         if (!f) return 0;
         loft_crt_cfn[idx] = f;
     }
-    int64_t a[8] = { 0 };
+    int64_t a[16] = { 0 };
     /* A text argument (`t`) is its 16-byte view; C reads to the first NUL, so it gets a
-     * NUL-terminated copy that outlives the call (`c_call::dispatch`'s `CArg::TextPointer`). */
-    char *owned[8] = { 0 };
+     * NUL-terminated copy that outlives the call (`c_call::dispatch`'s `CArg::TextPointer`).
+     * A vector argument (`v`, or `V` with its element count) is its 16-byte `loft_ref`. */
+    char *owned[16] = { 0 };
+    int64_t owned_n = 0;
     int64_t bytes = 0;
-    for (int64_t k = 0; k < nargs; k++) bytes += args[k] == 't' ? 16 : 8;
+    int64_t c_nargs = 0;
+    for (int64_t k = 0; k < nargs; k++) {
+        char ak = args[k];
+        bytes += (ak == 't' || ak == 'v' || ak == 'V') ? 16 : 8;
+        c_nargs += (ak == 'V') ? 2 : 1;
+    }
+    if (c_nargs > 16) return 0;
     int64_t at = top - bytes;
+    int64_t ci = 0;
     for (int64_t k = 0; k < nargs; k++) {
         const uint8_t *q = loft_crt_slot_at(cx, stk, at);
         if (args[k] == 't') {
             loft_str v;
             memcpy(&v, q, sizeof v);
             size_t len = loft_str_is_null(cx, v) ? 0 : v.len;
-            owned[k] = (char *) malloc(len + 1);
-            if (!owned[k]) {
-                for (int64_t j = 0; j < k; j++) free(owned[j]);
+            char *buf = (char *) malloc(len + 1);
+            if (!buf) {
+                for (int64_t j = 0; j < owned_n; j++) free(owned[j]);
                 return 0;
             }
-            if (len) memcpy(owned[k], v.p, len);
-            owned[k][len] = 0;
-            a[k] = (int64_t) (intptr_t) owned[k];
+            owned[owned_n++] = buf;
+            if (len) memcpy(buf, v.p, len);
+            buf[len] = 0;
+            a[ci++] = (int64_t) (intptr_t) buf;
             at += 16;
             continue;
         }
-        if (args[k] == 'b') { uint8_t v; memcpy(&v, q, 1); a[k] = v; }
-        else if (args[k] == 'c') { uint32_t v; memcpy(&v, q, 4); a[k] = v; }
-        else { memcpy(&a[k], q, 8); }
+        if (args[k] == 'v' || args[k] == 'V') {
+            loft_ref vr;
+            memcpy(&vr, q, sizeof vr);
+            a[ci++] = (int64_t) (intptr_t) loft_cvec_ptr(cx, vr);
+            if (args[k] == 'V') a[ci++] = (int64_t) loft_vec_len(cx, vr);
+            at += 16;
+            continue;
+        }
+        if (args[k] == 'b') { uint8_t v; memcpy(&v, q, 1); a[ci++] = v; }
+        else if (args[k] == 'c') { uint32_t v; memcpy(&v, q, 4); a[ci++] = v; }
+        else { memcpy(&a[ci++], q, 8); }
         at += 8;
     }
     if (ret_bits == 65) {
         typedef double (*d0)(void);
-        typedef double (*d8)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-        double dr = (nargs == 0) ? ((d0) f)() : ((d8) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
-        for (int64_t k = 0; k < nargs; k++) free(owned[k]);
+        typedef double (*d16)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+                              int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+        double dr = (c_nargs == 0) ? ((d0) f)()
+            : ((d16) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+                        a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
+        for (int64_t k = 0; k < owned_n; k++) free(owned[k]);
         ok[0] = 0;
         int64_t bits = 0;
         memcpy(&bits, &dr, 8);
@@ -941,20 +962,25 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
     }
     if (ret_bits == 33) {
         typedef float (*g0)(void);
-        typedef float (*g8)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
-        float fr = (nargs == 0) ? ((g0) f)() : ((g8) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
-        for (int64_t k = 0; k < nargs; k++) free(owned[k]);
+        typedef float (*g16)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+                             int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+        float fr = (c_nargs == 0) ? ((g0) f)()
+            : ((g16) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+                        a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
+        for (int64_t k = 0; k < owned_n; k++) free(owned[k]);
         ok[0] = 0;
         uint32_t bits = 0;
         memcpy(&bits, &fr, 4);
         return (int64_t) bits;
     }
     typedef int64_t (*f0)(void);
-    typedef int64_t (*f8)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+    typedef int64_t (*f16)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t,
+                           int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
     int64_t r;
-    if (nargs == 0) r = ((f0) f)();
-    else r = ((f8) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
-    for (int64_t k = 0; k < nargs; k++) free(owned[k]);
+    if (c_nargs == 0) r = ((f0) f)();
+    else r = ((f16) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
+                       a[8], a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
+    for (int64_t k = 0; k < owned_n; k++) free(owned[k]);
     ok[0] = 0;
     switch (ret_bits) {
     case 0: return 0;

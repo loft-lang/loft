@@ -441,6 +441,45 @@ def _exec_env_sig(cenv, check_df):
     return [bool(check_df), [[k, cenv.get(k, "")] for k in keys if cenv.get(k)]]
 
 
+def _pkg_shim_sos(f, libs):
+    """Built `[c] shim` shared objects (`native-auto/lib*_shim_*.so` / `.dylib`) for `f`'s package
+    and any `--lib` package directories."""
+    cand_dirs = []
+    cur = os.path.dirname(os.path.abspath(f))
+    for _ in range(3):
+        if os.path.isfile(os.path.join(cur, "loft.toml")):
+            cand_dirs.append(cur)
+            break
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    for d in libs:
+        ad = os.path.abspath(d)
+        for p in (ad, os.path.dirname(ad)):
+            if os.path.isfile(os.path.join(p, "loft.toml")) and p not in cand_dirs:
+                cand_dirs.append(p)
+    out = []
+    for p in cand_dirs:
+        na = os.path.join(p, "native-auto")
+        if os.path.isdir(na):
+            for pat in ("lib*_shim_*.so", "lib*_shim_*.dylib", "*_shim_*.dll"):
+                for so in sorted(glob.glob(os.path.join(na, pat)), key=os.path.getmtime):
+                    if so not in out:
+                        out.append(so)
+    return tuple(out)
+
+
+def _with_preload_shims(vm_env, shims):
+    if not shims or os.name == "nt":
+        return vm_env
+    key = "DYLD_INSERT_LIBRARIES" if sys.platform == "darwin" else "LD_PRELOAD"
+    sep = ":"
+    prev = [x for x in vm_env.get(key, "").split(sep) if x]
+    merged = list(prev) + [s for s in shims if s not in prev]
+    return {**vm_env, key: sep.join(merged)}
+
+
 def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, run_cwd, timeout, *,
                                mode, user_args, native_fns, out_w, check_df, cacheable):
     """Compile `got_c` via the shared emitted-C hash cache (`LOFT_NATIVE_CACHE_DIR`) and execute
@@ -448,7 +487,9 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
     with open(got_c, "rb") as fh:
         c_bytes = fh.read()
     cc_prog = cenv.get("LOFT_CC") or cenv.get("CC") or "cc"
-    c_key = scratch.emitted_c_key(c_bytes, RUNTIME_DIR, cc_prog)
+    shims = _pkg_shim_sos(f, libs)
+    cc_libs = ("-lm", "-lpthread", "-ldl", *(x for s in shims for x in (s, f"-Wl,-rpath,{os.path.dirname(s)}")))
+    c_key = scratch.emitted_c_key(c_bytes, RUNTIME_DIR, cc_prog, libs=cc_libs)
     exe_suffix = ".exe" if os.name == "nt" else ""
     rel_name = f"native-c-{c_key}{exe_suffix}"
     cache_dir = scratch.shared_native_cache_dir(ROOT, cenv)
@@ -462,7 +503,7 @@ def _compile_and_run_emitted_c(f, libs, loft, got_c, cenv, exec_env, exec_cwd, r
             return cached_v
 
     rc_cc, exe, err_cc, _ = scratch.compile_emitted_c(
-        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, cwd=run_cwd,
+        ROOT, got_c, RUNTIME_DIR, cenv, timeout, cc=cc_prog, libs=cc_libs, cwd=run_cwd,
     )
     no_cache = bool(cenv.get("LOFT_NO_CACHE") or cenv.get("LOFT_NATIVE_NO_CACHE"))
     try:
@@ -714,7 +755,7 @@ def _run_cgen_half(f, libs, loft, cgen, st_path, got_c, cenv, exec_env, exec_cwd
     native_fns = [fn for fn in cand_fns if fn not in ignore_fns and fn not in fail_fns and fn not in peeled_fns]
     if not native_fns:
         return "pass"
-    if user_args and native_fns == ["main"]:
+    if "main" in native_fns:
         rc_c, _, err_c = _proc([cgen, st_path, got_c, RUNTIME_DIR], tool_env, timeout, cwd=run_cwd)
         if rc_c != 0 or not os.path.exists(got_c):
             cwhat = _clean_cell(re.sub(r"^.*cgen: not carried: (\w+: )?", "", (err_c.strip().splitlines() or ["no unit"])[-1]))[:100]
@@ -1092,7 +1133,8 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                 verdict_cache.tests_oracle(ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp)
                 if use_vc else _proc([loft, "--interpret" if is_script else "--tests", f], cenv, cell_timeout, cwd=run_cwd)
             )
-            rc_g, out_g, err_g = _proc([vm_exe, "--batch-run", m2_run, std], vm_env, cell_timeout, cwd=run_cwd)
+            vm_run_env = _with_preload_shims(vm_env, _pkg_shim_sos(f, libs))
+            rc_g, out_g, err_g = _proc([vm_exe, "--batch-run", m2_run, std], vm_run_env, cell_timeout, cwd=run_cwd)
             front, discovered_fns = _eval_vm_output(is_script, check_df, rc_w, out_w_cached, rc_g, out_g, err_g)
             if use_vc and "timeout" not in front:
                 stage_updates["lil_closed_vm"] = {
