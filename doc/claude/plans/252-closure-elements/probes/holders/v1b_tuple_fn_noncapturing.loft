@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Probe of plans/252 § The other holders: which closure holders work today, on both backends.
+fn main() { ts: vector<(text, fn(integer) -> integer)> = [("by", |x| { x + 1 })]; println("{ts[0].1(4)}"); }

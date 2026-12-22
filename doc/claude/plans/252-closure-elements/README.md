@@ -68,6 +68,25 @@ backends and in loft-in-loft, with the element's layout and every copy and relea
    a guard of that narrower refusal); `==` on two fn elements compares the function id and
    the records structurally, one sentence added beside `(L-Apply)`.
 
+## The other holders
+
+Every place a closure can live is the same shape: a 4-byte function id, and where the
+program puts a capturing lambda there, the closure record co-located at the id's side,
+typed from the id.  The vector element of this plan is the one holder that lacks it; the
+rest hold it already in a narrower form or get it from the same steps
+([design.md](design.md)).  Probed on both backends (`probes/holders/`):
+
+| holder | today | after this plan |
+|---|---|---|
+| struct field | works; one `__closure_rec` child per field; lambdas of DIFFERENT capture shapes across instances and on reassignment answer right under strict stores | unchanged for the program; S4's one writer serves field and element, so the per-field `assigned_lambda_d_nr` can give way to the same table (a later XS) |
+| tuple member | works (`OpChildRecInPlace`) | unchanged |
+| enum variant field | works, called as `.step(…)` on the matched value; a pattern binding of it is refused (`@FR-L-FieldCall`) | unchanged |
+| generic struct `Box<T>`, `T` a fn type | works | unchanged; `vector<T>` with `T` a fn type takes S3's width at instantiation |
+| `vector<fn>` | refused (`@C116`) | THIS plan, S0–S13 |
+| `vector<Struct>` with a capturing fn field, `hash<Row[key]>`, `sorted`, every keyed collection of such rows | refused (`@C75`'s collection clause); non-capturing rows work | S12: the row's child records live in the collection's store and S6's walk releases them; one step for all, since every collection names its content type through the same `database.vector(content)` family |
+| `vector<(text, fn)>`, a tuple element holding a capturing lambda | **answers `null`, no diagnostic, both backends, on main** (`probes/holders/v1_vector_of_tuple_fn.loft`); the non-capturing tuple answers right | a defect to file and fix first (S0's rule), then the S12 cascade covers the tuple's child records as a struct's |
+| a closure under `par` | a writing one refused | unchanged |
+
 ## Composition matrix — Stage A
 
 The axes this touches, each a `/tmp` probe on `--interpret` before P1, then graduated:
