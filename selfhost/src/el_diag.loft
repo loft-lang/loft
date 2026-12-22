@@ -1255,7 +1255,7 @@ fn walk_fn_syn_diags(
       if op == "&" && !in_stmt_top {
         // An inline `&expr` outside a binding RHS, `return &expr`, or call argument is not a general unary operator!
         // `&` binds a live reference, and only as a bind's whole right-hand side (@C77).
-        el::diag_error(cx, at, "`&` is not a general operator");
+        el::diag_error(cx, at, "`&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`), and asks identity only as a whole side of `&a == &b`; do not use `&` in an argument or sub-expression");
       }
       if ue != null {
         walk_fn_syn_diags(cx, b, def, ue!, is_gen, false, st);
@@ -1434,7 +1434,12 @@ fn walk_fn_syn_diags(
       }
     }
     SBin { op, l, r } => {
-      if op == "==" || op == "!=" {
+      if (op == "==" || op == "!=") && is_amp_unary(cx.p, l) && is_amp_unary(cx.p, r) {
+        la = match cx.p.nodes[l!]! { SUnary { e: la0 } => la0, _ => null };
+        ra = match cx.p.nodes[r!]! { SUnary { e: ra0 } => ra0, _ => null };
+        if la != null { walk_fn_syn_diags(cx, b, def, la!, is_gen, false, st); }
+        if ra != null { walk_fn_syn_diags(cx, b, def, ra!, is_gen, false, st); }
+      } else if op == "==" || op == "!=" {
         walk_allow_amp_expr(cx, b, def, l, is_gen, st);
         walk_allow_amp_expr(cx, b, def, r, is_gen, st);
       } else {
@@ -1575,6 +1580,7 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
   if tree < 0 || tree >= len(e.p.nodes) {
     return;
   }
+  check_number_separators(e);
   items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
   seen_types: vector<text> = [];
   known_globals: vector<text> = ["len", "assert", "panic", "print", "println", "eprint", "eprintln", "sizeof"];
@@ -1666,6 +1672,9 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         }
       }
       SEnum { at, name: ename, variants } => {
+        if !is_camel_style(ename) {
+          el::diag_error(e, at, "Expect enum definitions to be in camel case style");
+        }
         if seen_types.contains(ename) {
           el::diag_error(e, at, "Enum `{ename}` conflicts with a type of the same name");
         } else {
@@ -1695,6 +1704,9 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         }
       }
       SAlias { at, name: aname, tp: atp } => {
+        if !e.default && !is_camel_style(aname) {
+          el::diag_error(e, at, "Expect type definitions to be in camel case style");
+        }
         check_syn_type(e, atp);
         if seen_types.contains(aname) {
           el::diag_error(e, at, "type '{aname}' conflicts with a type of the same name");
@@ -2266,7 +2278,7 @@ fn is_amp_param_syn(e: el::El, params: vector<integer>, pnm: text) -> boolean {
 }
 
 // Check unused parameters/locals (`never-read`) and unmodified `const` primitive parameters.
-pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer, params: vector<integer>) {
+pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer, params: vector<integer>, body_clean: boolean = true) {
   body_node = el::def(e, d).code[0] ?? ir::NdNull;
   body_at = e.p.nodes[body_syn].at;
   for v in vars.vars {
@@ -2327,46 +2339,8 @@ pub fn check_fn_used_and_const(e: el::El, vars: el_vars::Vars, d: integer, body_
   }
   // `Parser::warn_redundant_amp`: a `&` struct parameter never written whole only slows it down.
   el_amp_advice::warn_redundant_amp(e, vars, d, body_at);
-  // `@FR-L-CapWrite` (loft#2089): refuse a mutable boxed scalar captured by 2+ closures.
-  if len(el::def(e, d).scalars_to_box) > 0 && vars.lambdas >= 2 {
-    lroot = el::lambda_root(el::def(e, d).name, el::def(e, d).made);
-    for mc in el::def(e, d).scalars_to_box {
-      capturing: vector<integer> = [];
-      for lk in 0..vars.lambdas {
-        lam = el::made_nr(e, "n___lambda_{lroot}_{lk}");
-        // (Only the closures this body builds: a nested one is its lambda's — P17-D11.)
-        lfr = if lam >= 0 { el::lambda_frame(e, lam) } else { -1 };
-        if lam >= 0 && (lfr < 0 || lfr == d) {
-          crec = el::def(e, lam).closure_record;
-          if crec < 0 || crec == el::NONE {
-            crec = el::made_nr(e, "__closure_{lroot}_{lk}");
-          }
-          if crec >= 0 && crec != el::NONE {
-            for ca in el::def(e, crec).attributes {
-              if ca.name == mc.name {
-                capturing += [lam];
-                break;
-              }
-            }
-          }
-        }
-      }
-      // `@FR-L-CapOne` (P17-G4): only closures that can coexist on one run share the cell.
-      body_c = el::def(e, d).code[0] ?? ir::NdNull;
-      no_excl = env_variable("LOFT_NO_EXCLUSIVE_CAPTURERS") != null;
-      second = -1;
-      for ca in capturing {
-        for cb in capturing[ca#index + 1..] {
-          if second < 0 && (no_excl || !scope_capture_adoption::lambdas_are_mutually_exclusive(body_c, ca, cb)) {
-            second = cb;
-          }
-        }
-      }
-      if second >= 0 {
-        pos2 = el::def(e, second).position;
-        diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "variable `{mc.name}` is mutated through a closure and captured by {len(capturing)} closures; sharing a mutable variable between closures is not supported — hold the shared state in a struct field instead (e.g. `state = State {{ {mc.name}: ... }}` captured by all closures)", pos2.file, pos2.line, pos2.pos);
-      }
-    }
+  if body_clean {
+    el_amp_advice::check_amp_modified(e, vars, d, [for pi in params { e.p.nodes[pi]!.at }], [for pi in params { match e.p.nodes[pi]! { syntax::SParam { name: pn } => pn, _ => "" } }]);
   }
   // `@FR-R-TailSelf`: warn when a tail-recursive function cannot be lowered to a frame jump.
   warn_fn_tail_not_jumped(e, el_vars::stored(vars), d);
@@ -2405,6 +2379,87 @@ fn is_upper_const_style(nm: text) -> boolean {
     }
   }
   true
+}
+
+fn is_camel_style(nm: text) -> boolean {
+  if len(nm) == 0 || (nm[0] >= 'a' && nm[0] <= 'z') {
+    return false;
+  }
+  for c in nm {
+    if c == '_' {
+      return false;
+    }
+  }
+  true
+}
+
+fn is_num_digit(b: integer, hex: boolean) -> boolean {
+  (b >= 48 && b <= 57) || (hex && ((b >= 65 && b <= 70) || (b >= 97 && b <= 102)))
+}
+
+fn check_number_separators(e: el::El) {
+  for ti in 0..len(e.p.src) {
+    tk = e.p.src[ti]!;
+    is_num = tk is Int || tk is Long || tk is Float || tk is Single;
+    if !is_num {
+      continue;
+    }
+    ln = e.p.line[ti] ?? 0;
+    cl = e.p.col[ti] ?? 0;
+    if ln <= 0 || ln > len(e.lines) || cl <= 0 {
+      continue;
+    }
+    s = e.lines[ln - 1]!;
+    n = s.size();
+    pos = cl - 1;
+    if pos >= n {
+      continue;
+    }
+    hex = false;
+    if pos + 2 <= n && s.byte_at(pos) == 48 {
+      b1 = s.byte_at(pos + 1);
+      if b1 == 120 || b1 == 88 || b1 == 98 || b1 == 66 || b1 == 111 || b1 == 79 {
+        hex = b1 == 120 || b1 == 88;
+        pos += 2;
+      }
+    }
+    prev_digit = false;
+    #decreases n - pos
+    while pos < n {
+      b = s.byte_at(pos);
+      if is_num_digit(b, hex) {
+        prev_digit = true;
+        pos += 1;
+      } else if b == 95 {
+        next_digit = pos + 1 < n && is_num_digit(s.byte_at(pos + 1), hex);
+        if !(prev_digit && next_digit) {
+          el::diag_error(e, ti, "Misplaced '_' in number literal — separators go between digits");
+          pos += 1;
+          #decreases n - pos
+          while pos < n && s.byte_at(pos) == 95 {
+            pos += 1;
+          }
+        } else {
+          pos += 1;
+        }
+        prev_digit = false;
+      } else if b == 46 {
+        if pos + 1 < n && s.byte_at(pos + 1) == 46 {
+          break;
+        }
+        prev_digit = false;
+        pos += 1;
+      } else if !hex && (b == 101 || b == 69) {
+        prev_digit = false;
+        pos += 1;
+        if pos < n && (s.byte_at(pos) == 43 || s.byte_at(pos) == 45) {
+          pos += 1;
+        }
+      } else {
+        break;
+      }
+    }
+  }
 }
 
 fn keyed_tvar_of_syn_type(p: syntax::Syntax, tp_idx: integer?, tv_names: vector<text>) -> text {

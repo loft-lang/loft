@@ -2881,6 +2881,18 @@ impl Parser {
                 } else {
                     t
                 }
+            } else if (context == "else"
+                || ((context == "if" || context == "match_arm") && !result.is_unknown()))
+                && self.slot_beside_dense(t, result)
+            {
+                // `@FR-L-Null-Which` — the sibling arm is a dense `S`: this arm's slot is read
+                // through its tag before it is held to that type.  Converted as it stood, the
+                // payload was taken past a tag nothing tested, and an absent slot answered a
+                // record of defaults.
+                let mut tt = t.clone();
+                self.read_arm_through_tag(&mut l[last], &mut tt);
+                read_tail = tt;
+                &read_tail
             } else {
                 t
             };
@@ -3049,7 +3061,11 @@ impl Parser {
             // is the float (`numeric_join`).  The arm keeps its own type, and the site that owns
             // the join converts the narrower siblings to it — `parse_if` its then arm, a `match`
             // the arms it already assembled (`join_open_arm`).
-            let numeric_widen = arm_of_sibling && Self::numeric_join(result, t).is_some();
+            let numeric_widen = arm_of_sibling
+                && (Self::numeric_join(result, t).is_some()
+                    // `@FR-L-Null-Which` — a record beside a `match`'s slot arms keeps its type
+                    // the same way: the join moves to the pointer (`join_null_tuple_arm`).
+                    || self.slot_match_pointer(result, t).is_some());
             // @FR-F-Block — the arms of a construct in STATEMENT position yield nothing
             // anybody reads, so their types need not agree.  Only one ORDER used to compile:
             // a void THEN arm makes the expected type `void`, which accepts any else arm,
@@ -3381,7 +3397,7 @@ impl Parser {
                 && matches!(result, Type::Optional(_))
                 && let Type::Vector(elm, _) = result.ret_promo_base()
                 && (matches!(t.base(), Type::Null)
-                    || l.last().is_some_and(|x| self.is_null_value(x)))
+                    || l.last().is_some_and(|x| self.is_null_exit(x)))
                 && let Some((buf_attr, buf_var)) = self.return_buffer()
                 && !crate::env_once!(std::env::var_os("LOFT_NO_NULL_TAIL_DELIVERY").is_some())
             {
@@ -4718,14 +4734,29 @@ impl Parser {
     /// parse passes), so a local minted off this answer is safe. One home for the
     /// fact because both delivery selectors ask it, and must answer alike.
     fn tail_forwards_own_store(tail: &Value, data: &crate::data::Data) -> bool {
+        Self::call_answers_own_store(tail, data, false)
+    }
+
+    /// The question [`Self::tail_forwards_own_store`] asks, and with `exit` the one an EARLY
+    /// exit of a vector function asks: a bodiless callee answering a VECTOR whose declared type
+    /// names no argument, whatever its `?` (`list_dir` under its capability, `parse`).  A
+    /// field or element read (`OpGetField` → `reference[v1]`) answers a view of its argument,
+    /// never a store of its own.  The tail selector asks the wider question only of a tail
+    /// whose deps are empty; the exit walk has no deps to ask, so the declaration answers.
+    fn call_answers_own_store(tail: &Value, data: &crate::data::Data, exit: bool) -> bool {
         matches!(tail.unspan(), Value::Call(d, _) if {
             let cd = data.def(*d);
             *cd.code() == Value::Null
                 && (!cd.native().is_empty() || !cd.rust().is_empty())
-                && matches!(
-                    cd.returned(),
-                    Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-                )
+                && if exit {
+                    let ret = cd.returned().ret_promo_base();
+                    matches!(ret, Type::Vector(_, _)) && ret.depend().is_empty()
+                } else {
+                    matches!(
+                        cd.returned(),
+                        Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
+                    )
+                }
         })
     }
 
@@ -4737,6 +4768,23 @@ impl Parser {
     /// answer was a store outside the buffer that only the run-time hand-up released: a named
     /// function forwarding a parameter (`forward_it(f, v) { f(v) }`) and a lambda forwarding a
     /// capture (`fwd = fn(q) { inner(q) }`, `@PLN239` P4 S7 step 4a).
+    /// What a call through a function value answers, as its slot's `fn(…) -> τ` declares it:
+    /// `τ` for a `CallRef` (or the block a call through a capture is), `None` for anything
+    /// else.
+    fn value_call_answer(&self, v: &Value) -> Option<&Type> {
+        let v = match v.unspan() {
+            Value::Block(bl) if bl.name == "captured_fn_ref_call" => bl.operators.last()?,
+            other => other,
+        };
+        let Value::CallRef(f, _) = v.unspan() else {
+            return None;
+        };
+        match Self::fn_slot_type(self.vars.tp(*f)) {
+            Type::Function(_, ret, _, _) => Some(ret),
+            _ => None,
+        }
+    }
+
     fn tail_calls_through_a_value(&self, tail: &Value) -> bool {
         // A call through a CAPTURE is a block that reads the value out of the closure record,
         // then calls it (`captured_fn_ref_call`).
@@ -11805,10 +11853,21 @@ impl Parser {
         // Only a callee answering `S?`: a dense answer may be a view of an argument (`_ => n`),
         // which a local bound here would own and release (O-Borrow-Final 2660b), and it is
         // not the absent answer this binds for.
+        let call_test = !crate::env_once!(std::env::var_os("LOFT_NO_RET_CALL_TEST").is_some());
+        // The same call through a function VALUE (`return f(n)`, `f: fn(integer) -> S?`): its
+        // answer may be absent the same way, and the slot's type says so where a definition
+        // cannot.
+        if call_test && let Some(Type::Optional(_)) = self.value_call_answer(src) {
+            let tp = self.value_call_answer(src).map(Type::without_deps)?;
+            let v = self.create_unique("_ret_root", &tp);
+            self.vars.defined(v);
+            let call = std::mem::replace(src, Value::Var(v));
+            return Some(crate::data::v_set(v, call));
+        }
         let bare_call = matches!(src.unspan(), Value::Call(d, _)
             if !self.data.def(*d).name().starts_with("Op")
                 && matches!(self.data.def(*d).returned(), Type::Optional(_)))
-            && !crate::env_once!(std::env::var_os("LOFT_NO_RET_CALL_TEST").is_some());
+            && call_test;
         if !bare_call && !read(self, src) {
             return self.bind_call_block_source(td, src);
         }
@@ -11869,10 +11928,24 @@ impl Parser {
     /// inside a construct, so the sentinel cannot be a comprehension's loop; anything else
     /// answers no and the tail takes the delivery it took before.
     fn is_null_value(&self, v: &Value) -> bool {
+        Self::written_null(&self.data, v)
+    }
+
+    /// A body's last statement that answers `null`: the value itself, or a `return` of it
+    /// (`fn f() -> vector<T>? { return null; }`, whose block is typed by the `return`).
+    fn is_null_exit(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Return(x) => self.is_null_value(x),
+            x => self.is_null_value(x),
+        }
+    }
+
+    /// [`Self::is_null_value`] where only the definitions are at hand.
+    pub(super) fn written_null(data: &crate::data::Data, v: &Value) -> bool {
         match v.unspan() {
             Value::Null => true,
             Value::Call(d, a) if a.is_empty() => {
-                let n = self.data.def(*d).name();
+                let n = data.def(*d).name();
                 n == "OpNullRefSentinel" || (n.starts_with("OpConv") && n.ends_with("FromNull"))
             }
             _ => false,
@@ -12472,11 +12545,8 @@ impl Parser {
         if (op as usize) < self.data.definitions.len() {
             let def = self.data.def(op);
             // `D-Key` — an instance's key names its template outright.
-            if def.def_type() == DefType::Function
-                && let Some(key) = crate::data::Data::split_key(def.name())
-                    .filter(|k| k.kind == crate::data::KeyKind::Instance)
-            {
-                let tmpl = self.data.def_nr(key.rest);
+            if def.def_type() == DefType::Function {
+                let tmpl = self.data.instance_key_target(op);
                 if tmpl != u32::MAX && self.data.def_type(tmpl) == DefType::Generic {
                     return tmpl;
                 }
@@ -14036,6 +14106,35 @@ impl Parser {
                     // materialiser delivers it (clear+append+free the __vdb), leaving
                     // the block yielding __retbuf; wrap it back in the `return`.
                     self.materialize_vector_arms_into(elm, inner.unspan_mut(), buf_var);
+                } else if !self.is_null_value(inner)
+                    && (Self::call_answers_own_store(inner, &self.data, true)
+                        || self.tail_calls_through_a_value(inner))
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_MID_FORWARD_DELIVERY").is_some())
+                {
+                    // `@FR-O-Buffer` — a function whose signature names the buffer answers it on
+                    // every exit.  A call that answers a store of its own (a `#native` one, a
+                    // call through a function value) never writes the buffer, so the exit binds
+                    // its answer to a local the scope frees and copies that in, as it does a
+                    // returned local (`r = read_bytes(p); return r;`).  Returned as it stood,
+                    // the caller read the buffer and never freed the call's store.
+                    // `LOFT_NO_MID_FORWARD_DELIVERY=1` returns the call's store again.
+                    let fwd = self.create_var(
+                        VarName::made("__fwd"),
+                        &Type::Vector(Box::new(elm.clone()), Deps::none()),
+                    );
+                    if fwd != u16::MAX {
+                        let call = std::mem::replace(inner.as_mut(), Value::Null);
+                        let rec_tp = self.append_elem_tp(elm);
+                        let replace = self.cl(
+                            "OpReplaceVector",
+                            &[Value::Var(buf_var), Value::Var(fwd), Value::Int(rec_tp)],
+                        );
+                        *op = Value::Insert(vec![
+                            crate::data::v_set(fwd, call),
+                            replace,
+                            Value::Return(Box::new(Value::Var(buf_var))),
+                        ]);
+                    }
                 } else if matches!(inner.unspan(), Value::If(_, _, _)) {
                     // A mid-body `return <branch>` — a `??` chain is one — delivers ARM BY ARM,
                     // the same walk the tail takes: each arm's own value is copied into the
@@ -15909,10 +16008,20 @@ impl Parser {
                     // which no mid-body exit reached.
                     //
                     // loft#1977 — and a stored `reference<T>` read, whose record no frame owns.
+                    //
+                    // `@FR-O-Buffer` — and a call through a fn-ref PARAMETER: it answers a
+                    // store of its own (or the caller's closure's capture), never the buffer
+                    // this function was handed.  The tail selector copies it (loft#1185's
+                    // leg); returned bare here, the caller freed its empty buffer and only
+                    // the run-time hand-up released the answer.
                     if self.return_projects_into_local(&v)
                         || self.return_copies_a_leasing_value(&v)
                         || self.return_views_a_capture(ls, std::slice::from_ref(&v))
                         || self.return_reads_a_stored_reference(&v)
+                        || (Self::tail_calls_a_fnref_parameter(&v, &self.vars)
+                            && !crate::env_once!(
+                                std::env::var_os("LOFT_NO_RETURN_FNREF_COPY").is_some()
+                            ))
                     {
                         // The returned expression points INTO something this
                         // function frees — a field of an inline call's temporary

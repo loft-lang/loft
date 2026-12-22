@@ -453,7 +453,15 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     return call_args(e, vars, inst, given, types, callback: callback);
   }
-  n = len(def.attributes);
+  // `add_defaults`' arity (@PLN249 B5): a callee's trailing work buffers are Phase B's to hand
+  // out (`el_buffers::patch_callers`), so a call counts the parameters before them.  A callee
+  // that arrives with its buffers — a test group's shared base promoted it — has them while
+  // its callers are read.
+  nwb = 0;
+  for wa in def.attributes {
+    nwb = if wa.work_buffer { nwb + 1 } else { 0 };
+  }
+  n = if len(def.attributes) - nwb < len(given) { len(given) } else { len(def.attributes) - nwb };
   if el_ex_generic::overfilled_call(e, vars, def, given) {
     return el_ex_generic::arity_error_result(e, def, def.returned[0] ?? ir::TyVoid, call_site_tok, "Too many parameters for {el_dispatch::original_name(def.name)}");
   }
@@ -471,11 +479,11 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // The hidden return buffer, whatever local it was renamed after (`RetPromotion::Rename`).
   // A hidden vector buffer (`add_defaults`' vector arm): a fresh `__ref_N` the result is
   // delivered into.  A pooled work buffer (`work_buffer`) is not carried.
-  last_t = if n > 0 { def.attributes[-1].typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
+  last_t = if n > 0 { def.attributes[n - 1].typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
   // `add_defaults` hands a fresh work ref to a left-out record, struct-enum or vector parameter
   // with no default that is hidden or compiler-named (`__…`, a dispatcher's forwarded buffer).
-  promoted = n > 0 && (def.attributes[-1].hidden || (starts_with(own::attr_label(def.attributes[-1]!), "__") && el_ir::is_null(def.attributes[-1].value[0] ?? ir::NdNull)));
-  has_retbuf_attr = promoted && (last_t is TyReference || el_types::struct_enum_def(last_t) >= 0 || (last_t is TyVector && !(def.attributes[-1].work_buffer)));
+  promoted = n > 0 && (def.attributes[n - 1].hidden || (starts_with(own::attr_label(def.attributes[n - 1]!), "__") && el_ir::is_null(def.attributes[n - 1].value[0] ?? ir::NdNull)));
+  has_retbuf_attr = promoted && (last_t is TyReference || el_types::struct_enum_def(last_t) >= 0 || (last_t is TyVector && !(def.attributes[n - 1].work_buffer)));
   retbuf = n == len(given) + 1 && has_retbuf_attr;
 
   // `add_defaults`' `&text` and `__brk_<param>` (`@FR-I-Break`) arm: each trailing hidden text
@@ -613,6 +621,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   // `process_call_args`: each argument converted to its parameter (`Parser::convert`).
   conv: vector<ir::Node> = [];
   for a in def.attributes {
+    // (The trailing work buffers past `n` are Phase B's to hand out: nothing is given for them.)
+    if a#index >= n {
+      break;
+    }
     if retbuf && a#index == n - 1 {
       continue;
     }
@@ -866,6 +878,15 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         el::diag_error(e, sn_tok, "expected {former_s}the `{named_s}` declared at {pw.file}:{pw.line}:{pw.pos}, got the one declared at {ph.file}:{ph.line}:{ph.pos} — two different types share this name on {ctx_s}{std_cure}");
       }
       conv += [arg];
+    } else if (at is TyTuple) && (pt is TyTuple) {
+      want_te = match pt { TyTuple { elems: wte } => wte, _ => [] };
+      td_arg = el_ex_closure::tuple_declared(e, vars, ex(arg, at), want_te);
+      if td_arg != null {
+        conv += [td_arg!];
+      } else {
+        refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
+        return null;
+      }
     } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || (record_enum(e, at) && plain_kind(pt))) {
       // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
@@ -1339,6 +1360,15 @@ pub fn buffered_loft_call(e: el::El, n: ir::Node) -> boolean {
       }
       last = def.attributes[len(args) - 1]!;
       last.hidden && !last.work_buffer && el_types::base(last.typedef[0] ?? ir::TyVoid) is TyVector
+    },
+    NdCallRef { var, args: _ } => {
+      if e.context < 0 || var < 0 || var >= len(el::def(e, e.context).variables.variables) {
+        return true;
+      }
+      match el_types::base(el::def(e, e.context).variables.variables[var].type_def[0] ?? ir::TyVoid) {
+        TyFunction { result, consts } => el_types::base(result) is TyVector && ((consts >> 32) & 1) == 0,
+        _ => true
+      }
     },
     _ => false
   }

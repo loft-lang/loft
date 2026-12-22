@@ -385,9 +385,11 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 return (layout.md L-Null-Tag keeps such a τ in a record of its own); a value
                 written into the slot after it is a new τ.  A value written over a PRESENT τ
                 is written into it, so a reference reads the new value.
-  (H-RefElem)   a reference is a struct field, never a collection's element: `vector`,
-                `sorted` and the keyed kinds refuse `reference<T>` elements.  Wrapped in a
-                struct (`struct Ref { r: reference<T> }`, `vector<Ref>`) it is a field again.
+  (H-RefElem)   a reference is a struct field, never a collection's element or a tuple's
+                member: `vector`, `sorted` and the keyed kinds refuse `reference<T>` elements,
+                and a tuple type refuses a `reference<T>` member wherever it is written.
+                Wrapped in a struct (`struct Ref { r: reference<T> }`, `vector<Ref>`) it is a
+                field again.
   (H-RefHome)   a record a stored reference names lives as long as the store of its holder.
                 Where the record's home — the variable holding it — would end first, a named
                 local held from an enclosing block moves out to that block (a loop pass

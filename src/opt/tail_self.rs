@@ -483,6 +483,17 @@ fn block(
         }
         (None, None) => Vec::new(),
     };
+    // The value a match arm's bindings are released after (`value_before_releases`): the
+    // value stays where it is, and a jump from inside it runs those releases first.
+    let held = if pos == Some(Pos::Keep) {
+        value_before_releases(&ops, cx)
+    } else {
+        None
+    };
+    let held_frees: Vec<Value> = match held {
+        Some(k) => releases(&ops, k + 1, ops.len(), epi, None, cx),
+        None => Vec::new(),
+    };
     let vtail = if pos == Some(Pos::Void) {
         void_tail(&ops, cx.data)
     } else {
@@ -524,6 +535,8 @@ fn block(
             }
         } else if Some(i) == vtail {
             value(op, Pos::Void, &trailing, depth, cx)
+        } else if Some(i) == held {
+            value(op, Pos::Keep, &held_frees, depth, cx)
         } else if let Some(p) = pos
             && Some(i) == last
         {
@@ -542,6 +555,41 @@ fn block(
         }
     }
     out
+}
+
+/// The index of the value of a block in value position that ends in releases with no delivery
+/// place between — `V; OpFreeText(_mv_op_1)`, how a match arm that binds a text field ends:
+/// the scope pass releases the binding after the value is made, and the block answers `V`.
+/// `None` for a block whose last operator is its value, or that delivers through a place
+/// (`delivery`, `ret_pattern`), which carry their own releases.
+fn value_before_releases(ops: &[Value], cx: &Cx) -> Option<usize> {
+    if !is_release(cx.data, &ops[last_value(ops)?])
+        || delivery(ops, cx.vars, cx.data, true).is_some()
+        || ret_pattern(ops, cx.vars, cx.data).is_some()
+    {
+        return None;
+    }
+    void_tail(ops, cx.data)
+}
+
+/// A block's operators in value position `pos`, and whether the block still yields a value the
+/// caller must `return`.  In `Return` position a block that ends in releases keeps its value in
+/// place (`Pos::Keep`) and is returned whole, so the path that does not jump runs them too;
+/// one whose value is the jump itself yields nothing.
+fn value_block(
+    ops: Vec<Value>,
+    pos: Pos,
+    epi: &[Value],
+    depth: usize,
+    cx: &mut Cx,
+) -> (Vec<Value>, bool) {
+    if pos == Pos::Return && value_before_releases(&ops, cx).is_some() {
+        let ops = block(ops, Some(Pos::Keep), epi, depth, cx);
+        let yields = !ops.last().is_some_and(is_jump);
+        (ops, yields)
+    } else {
+        (block(ops, Some(pos), epi, depth, cx), false)
+    }
 }
 
 /// The statement that writes the delivery place `x`: every `x = E` — and the first half of
@@ -667,7 +715,11 @@ fn value(v: Value, pos: Pos, epi: &[Value], depth: usize, cx: &mut Cx) -> Value 
         ),
         Value::Block(mut b) => {
             let ops = std::mem::take(&mut b.operators);
-            b.operators = block(ops, Some(pos), epi, depth, cx);
+            let (ops, yields) = value_block(ops, pos, epi, depth, cx);
+            b.operators = ops;
+            if yields {
+                return Value::Return(Box::new(Value::Block(b)));
+            }
             if pos == Pos::Return {
                 b.result = Type::Never;
             }
@@ -675,7 +727,14 @@ fn value(v: Value, pos: Pos, epi: &[Value], depth: usize, cx: &mut Cx) -> Value 
         }
         // The `Insert` the scope pass splices around an arm: `Finder::value` reads it as a
         // block, so it is rewritten as one (loft#2208).
-        Value::Insert(items) => Value::Insert(block(items, Some(pos), epi, depth, cx)),
+        Value::Insert(items) => {
+            let (items, yields) = value_block(items, pos, epi, depth, cx);
+            if yields {
+                Value::Return(Box::new(Value::Insert(items)))
+            } else {
+                Value::Insert(items)
+            }
+        }
         Value::Return(e) => value(*e, Pos::Return, &[], depth, cx),
         mut other => {
             statement(&mut other, epi, depth, cx);

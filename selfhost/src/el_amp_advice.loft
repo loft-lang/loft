@@ -344,3 +344,163 @@ pub fn warn_redundant_amp(e: el::El, vars: el_vars::Vars, d: integer, body_at: i
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "slow-reference-parameter", "`&` on parameter `{a.name}` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it", at.file, at.line, at.pos);
   }
 }
+
+fn op_writes_first(nm: text) -> boolean {
+  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm.starts_with("OpAppend") || nm.starts_with("OpClear") || nm.starts_with("OpInsert") || nm.starts_with("OpPrepend") || nm == "OpFreeRef" || nm == "OpDatabase" || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpHashAdd" || nm == "OpHashRemove" || nm == "OpMoveChildRec" || nm == "OpChildRecInPlace" || nm == "OpAdoptVector" || nm == "OpSliceVector" || nm == "OpPreAllocVector"
+}
+
+fn op_writes_second(nm: text) -> boolean {
+  nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpReplaceVector" || nm == "OpFillKeyed" || nm == "OpIndexGroup"
+}
+
+fn reads_any(n: ir::Node, targets: vector<integer>) -> boolean {
+  for t in targets {
+    if el_ir::reads_var(n, t) {
+      return true;
+    }
+  }
+  false
+}
+
+fn body_modifies_any(e: el::El, vtypes: vector<ir::TypeT>, n: ir::Node, direct: vector<integer>, field_targets: vector<integer>, seen: &vector<integer>) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var } => if direct.contains(var) { return true; },
+    NdTuplePut { var } => if field_targets.contains(var) { return true; },
+    NdBlock { block } => if block[0].name == "tvfieldset" && len(block[0].operators) > 3 && reads_any(block[0].operators[3]!, field_targets) { return true; },
+    NdCallRef { var: fv, args } => {
+      fps = if fv >= 0 && fv < len(vtypes) { match el_types::base(vtypes[fv]!) { TyFunction { args: fa } => fa, _ => [] } } else { [] };
+      for a in args {
+        if a#index < len(fps) && (el_types::base(fps[a#index]!) is TyRefVar) && reads_any(a, field_targets) {
+          return true;
+        }
+      }
+    },
+    NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+      cd = el::def(e, def_nr);
+      nm = cd.name;
+      if len(args) > 0 && op_writes_first(nm) && reads_any(args[0]!, field_targets) {
+        return true;
+      }
+      if len(args) > 1 && op_writes_second(nm) && reads_any(args[1]!, field_targets) {
+        return true;
+      }
+      for a in args {
+        if a#index < len(cd.attributes) && (el_types::base(cd.attributes[a#index]!.typedef[0] ?? ir::TyVoid) is TyRefVar) && reads_any(a, field_targets) {
+          return true;
+        }
+      }
+      if has_code(e, def_nr) {
+        for a in args {
+          if a#index < len(cd.attributes) && reads_any(a, field_targets) && callee_modifies_param(e, def_nr, a#index, seen) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if body_modifies_any(e, vtypes, c, direct, field_targets, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+fn callee_modifies_param(e: el::El, d: integer, p_idx: integer, seen: &vector<integer>) -> boolean {
+  key = d * 64 + p_idx;
+  if seen.contains(key) || !has_code(e, d) {
+    return false;
+  }
+  seen += [key];
+  cvs = el::def(e, d).variables.variables;
+  vts = [for v in cvs { v.type_def[0] ?? ir::TyVoid }];
+  ft = [p_idx];
+  for vt in vts {
+    if el_types::deps(vt).contains(p_idx) && !ft.contains(vt#index) {
+      ft += [vt#index];
+    }
+  }
+  for vt in vts {
+    for d1 in el_types::deps(vt) {
+      if ft.contains(d1) && !ft.contains(vt#index) {
+        ft += [vt#index];
+      }
+    }
+  }
+  body_modifies_any(e, vts, el::def(e, d).code[0]!, [p_idx], ft, seen)
+}
+
+pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks: vector<integer>, param_names: vector<text>) {
+  dd = el::def(e, d);
+  body = dd.code[0] ?? ir::NdNull;
+  rrp = returned_ref_param(e, d);
+  lroot = el::lambda_root(dd.name, dd.made);
+  own_vts = [for v in vars.vars { el_vars::tp(vars, v#index) }];
+  for a in dd.attributes {
+    a_nr = a#index;
+    if a.hidden || a.value_const || a.name == "self" || (dd.returned_ref && (rrp == a_nr || dd.def_type == el::DT_GENERIC)) {
+      continue;
+    }
+    var = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+    if var < 0 || var >= len(vars.vars) {
+      continue;
+    }
+    vtp = el_vars::tp(vars, var);
+    inner = match vtp { TyRefVar { inner: vi } => vi, _ => { continue; } };
+    if (el_types::base(inner) is TyTuple) || (match el_types::base(inner) { TyReference { n: trn } => trn >= 0 && trn < len(e.b.data.definitions) && starts_with(el::def(e, trn).name, "__tuple<"), _ => false }) {
+      continue;
+    }
+    if len([for mc in dd.scalars_to_box if mc.name == a.name { 1 }]) > 0 || len([for mc in dd.mutated_captures if mc.name == a.name { 1 }]) > 0 {
+      continue;
+    }
+    wlinks = whole_var_links(e, body, var);
+    if len(wlinks) > 0 || len([for le in vars.link_edges if le.target == var { 1 }]) > 0 {
+      continue;
+    }
+    lam_writes = false;
+    for lk in 0..vars.lambdas {
+      lam = el::made_nr(e, "n___lambda_{lroot}_{lk}");
+      if lam >= 0 && has_code(e, lam) {
+        lcvs = el::def(e, lam).variables.variables;
+        lvts = [for lv in lcvs { lv.type_def[0] ?? ir::TyVoid }];
+        for lv in lcvs {
+          if lv.name == a.name || lv.name == "__closure" {
+            seen_l: vector<integer> = [];
+            if body_modifies_any(e, lvts, el::def(e, lam).code[0]!, [lv#index], [lv#index], seen_l) {
+              lam_writes = true;
+            }
+          }
+        }
+      }
+    }
+    if lam_writes {
+      continue;
+    }
+    ft = [var];
+    for vt in own_vts {
+      if el_types::deps(vt).contains(var) && !ft.contains(vt#index) {
+        ft += [vt#index];
+      }
+    }
+    for vt in own_vts {
+      for d1 in el_types::deps(vt) {
+        if ft.contains(d1) && !ft.contains(vt#index) {
+          ft += [vt#index];
+        }
+      }
+    }
+    seen: vector<integer> = [];
+    if body_modifies_any(e, own_vts, body, [var], ft, seen) {
+      continue;
+    }
+    tok = -1;
+    for pn in param_names {
+      if pn == a.name {
+        tok = param_toks[pn#index]!;
+      }
+    }
+    el::diag_error(e, tok, "Parameter '{a.name}' has & but is never modified; remove the &");
+  }
+}

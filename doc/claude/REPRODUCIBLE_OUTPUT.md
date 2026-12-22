@@ -46,6 +46,8 @@ A few lines of the C are instructions to the C driver, not program: `/* link: â€
 ``/* `[c] shim` of package â€¦ */`` line before them.  They name the files the driver links and
 compiles where this checkout keeps them, so they hold absolute paths, and nothing of them is
 compiled.  `repro-output.sh` compares the C without them, and the executables whole.  A
+per-file build keys each unit by its text without them (`compiled_text`), so a unit's object,
+and the C file name the object records, are the same in any directory.  A
 program's own table of the shims it links (`loft_clibs`) holds each library's file name; a
 hosted unit, which opens its shims by path (`loft_host_bind_libraries`), holds the path.
 

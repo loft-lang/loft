@@ -737,6 +737,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_VIEW_TEMP_TRANSITION_GUARD` — a rebind's displaced free releases a frame temporary's store.
 - `LOFT_NO_CAPTURED_VIEW_BORROWS` — a record adopts a view the loop binds again; the frame frees a view.
 - `LOFT_NO_PASS_CAPTURE_RECORD` — a record an earlier pass built keeps a pass's own capture from release (a leak).
+- `LOFT_NO_VALUE_CALL_OWNER` — a borrowing local holds a value call's answer by a bare pointer (a leak per call).
 - `LOFT_NO_FKEEP_REBUILD_DETACH` — a rebuild's release leaves the `__fkeep_N` snapshot naming the record.  Two closure records
 built over a loop-reassigned capture between the same two assignments group by the store
 they adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`);
@@ -979,8 +980,7 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Phases
 
-1. **Records beside the checker.**  Built, as an observer (`src/store_records.rs`): `LOFT_STORE_TABLE=<fn>`
-   prints them, `LOFT_OWN_ORACLE=check-records` reports their findings, `own_sweep.py --oracle check-records` counts them.
+1. **Records beside the checker.**  Built, as an observer: `src/store_records.rs`.
 2. **The lowering decided once.**  Built for the store effect: `bind_lowering` decides every
    assignment's arm and displaced free, the bytecode writer and the records read only that,
    and the C writer is held to it by the census gate above.  Not built: the decision as a node

@@ -356,6 +356,25 @@ pub fn duplicate_fn_names(data: &Data) -> HashSet<String> {
     dups
 }
 
+/// The function name a C identifier was made from, its file mark (`_m<8 hex>`, which
+/// [`disambiguated_fn_ident`] adds in a per-file build) taken off: what a message to the
+/// program's author names.  An identifier without the mark is returned whole.
+#[must_use]
+pub fn without_file_mark(ident: &str) -> &str {
+    let Some(at) = ident.len().checked_sub(10) else {
+        return ident;
+    };
+    let (name, mark) = ident.split_at(at);
+    if mark.starts_with("_m")
+        && mark[2..].bytes().all(|b| b.is_ascii_hexdigit())
+        && !name.is_empty()
+    {
+        name
+    } else {
+        ident
+    }
+}
+
 /// The Rust identifier emitted for function `def`.  Unique names keep their
 /// bare ident (stable existing output); a name in `dups` gets a short content
 /// hash of its defining FILE appended — two same-named fns can only come from

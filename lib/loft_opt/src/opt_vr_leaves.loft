@@ -97,7 +97,7 @@ fn leaf_walk(b: ir::Bundle, sz: vector<integer>, v: ir::Node, num: integer, loca
 pub fn collect_leaves(b: ir::Bundle, body: ir::Node, sz: vector<integer>, locals: vector<integer>, own: boolean) -> Leaves {
   out = empty_leaves(len(sz));
   skip: vector<boolean> = [for _ in sz { false }];
-  cl_walk(b, sz, loop_shape::unspan(body), 0, locals, own, out, skip);
+  cl_walk(b, sz, body, 0, locals, own, out, skip);
   if own {
     leaf_walk(b, sz, body, 0, locals, out);
   }
@@ -106,6 +106,10 @@ pub fn collect_leaves(b: ir::Bundle, body: ir::Node, sz: vector<integer>, locals
 
 fn cl_walk(b: ir::Bundle, sz: vector<integer>, n: ir::Node, num: integer, locals: vector<integer>, own: boolean, out: Leaves, skip: vector<boolean>) {
   match n {
+    NdSpan { pos: _, inner } => {
+      cl_walk(b, sz, inner, num, locals, own, out, skip);
+      return;
+    },
     NdBlock { block } => {
       bl = block[0]!;
       if own && opt_vr_shape::object_own_return(bl) >= 0 {
@@ -132,11 +136,35 @@ fn cl_walk(b: ir::Bundle, sz: vector<integer>, n: ir::Node, num: integer, locals
     },
     _ => {},
   }
-  cs = kids(n);
   c = num + 1;
-  for k in cs {
-    cl_walk(b, sz, k, c, locals, own, out, skip);
-    c += sz[c]!;
+  match n {
+    NdCall { def_nr: _, args } => for k in args { cl_walk(b, sz, k, c, locals, own, out, skip); c += sz[c]!; },
+    NdCallRef { var: _, args } => for k in args { cl_walk(b, sz, k, c, locals, own, out, skip); c += sz[c]!; },
+    NdBlock { block } => for k in block[0]!.operators { cl_walk(b, sz, k, c, locals, own, out, skip); c += sz[c]!; },
+    NdLoop { block } => for k in block[0]!.operators { cl_walk(b, sz, k, c, locals, own, out, skip); c += sz[c]!; },
+    NdInsert { items } => for k in items { cl_walk(b, sz, k, c, locals, own, out, skip); c += sz[c]!; },
+    NdTuple { items } => for k in items { cl_walk(b, sz, k, c, locals, own, out, skip); c += sz[c]!; },
+    NdParallel { arms } => for k in arms { cl_walk(b, sz, k, c, locals, own, out, skip); c += sz[c]!; },
+    NdSet { var: _, inner } => cl_walk(b, sz, inner, c, locals, own, out, skip),
+    NdReturn { inner } => cl_walk(b, sz, inner, c, locals, own, out, skip),
+    NdDrop { inner } => cl_walk(b, sz, inner, c, locals, own, out, skip),
+    NdYield { inner } => cl_walk(b, sz, inner, c, locals, own, out, skip),
+    NdTuplePut { var: _, idx: _, inner } => cl_walk(b, sz, inner, c, locals, own, out, skip),
+    NdIf { cond, t, f } => {
+      cl_walk(b, sz, cond, c, locals, own, out, skip);
+      c += sz[c]!;
+      cl_walk(b, sz, t, c, locals, own, out, skip);
+      c += sz[c]!;
+      cl_walk(b, sz, f, c, locals, own, out, skip);
+    },
+    NdIter { create, next, init } => {
+      cl_walk(b, sz, create, c, locals, own, out, skip);
+      c += sz[c]!;
+      cl_walk(b, sz, next, c, locals, own, out, skip);
+      c += sz[c]!;
+      cl_walk(b, sz, init, c, locals, own, out, skip);
+    },
+    _ => {},
   }
 }
 
@@ -144,12 +172,13 @@ fn cl_walk(b: ir::Bundle, sz: vector<integer>, n: ir::Node, num: integer, locals
 // loop body, of a `Drop`.
 pub fn dropped_reads(body: ir::Node, sz: vector<integer>) -> vector<boolean> {
   out: vector<boolean> = [for _ in sz { false }];
-  dr_walk(loop_shape::unspan(body), 0, true, sz, out);
+  dr_walk(body, 0, true, sz, out);
   out
 }
 
 fn dr_walk(n: ir::Node, num: integer, used: boolean, sz: vector<integer>, out: vector<boolean>) {
   match n {
+    NdSpan { pos: _, inner } => dr_walk(inner, num, used, sz, out),
     NdVar { n: _ } => {
       if !used {
         out[num] = true;
@@ -160,40 +189,50 @@ fn dr_walk(n: ir::Node, num: integer, used: boolean, sz: vector<integer>, out: v
       tail_used = used && !opt_vr_shape::result_void(bl);
       c = num + 1;
       for op in bl.operators {
-        dr_walk(loop_shape::unspan(op), c, tail_used && op#index + 1 == len(bl.operators), sz, out);
+        dr_walk(op, c, tail_used && op#index + 1 == len(bl.operators), sz, out);
         c += sz[c]!;
       }
     },
     NdLoop { block } => {
       c = num + 1;
       for op in block[0]!.operators {
-        dr_walk(loop_shape::unspan(op), c, false, sz, out);
+        dr_walk(op, c, false, sz, out);
         c += sz[c]!;
       }
     },
     NdIf { cond, t, f } => {
       c0 = num + 1;
-      dr_walk(loop_shape::unspan(cond), c0, true, sz, out);
+      dr_walk(cond, c0, true, sz, out);
       c1 = c0 + sz[c0]!;
-      dr_walk(loop_shape::unspan(t), c1, used, sz, out);
+      dr_walk(t, c1, used, sz, out);
       c2 = c1 + sz[c1]!;
-      dr_walk(loop_shape::unspan(f), c2, used, sz, out);
+      dr_walk(f, c2, used, sz, out);
     },
     NdInsert { items } => {
       c = num + 1;
       for op in items {
-        dr_walk(loop_shape::unspan(op), c, used && op#index + 1 == len(items), sz, out);
+        dr_walk(op, c, used && op#index + 1 == len(items), sz, out);
         c += sz[c]!;
       }
     },
-    NdDrop { inner } => dr_walk(loop_shape::unspan(inner), num + 1, false, sz, out),
-    _ => {
-      c = num + 1;
-      for k in kids(n) {
-        dr_walk(k, c, true, sz, out);
-        c += sz[c]!;
-      }
+    NdDrop { inner } => dr_walk(inner, num + 1, false, sz, out),
+    NdCall { def_nr: _, args } => { c = num + 1; for k in args { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
+    NdCallRef { var: _, args } => { c = num + 1; for k in args { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
+    NdTuple { items } => { c = num + 1; for k in items { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
+    NdParallel { arms } => { c = num + 1; for k in arms { dr_walk(k, c, true, sz, out); c += sz[c]!; } },
+    NdSet { var: _, inner } => dr_walk(inner, num + 1, true, sz, out),
+    NdReturn { inner } => dr_walk(inner, num + 1, true, sz, out),
+    NdYield { inner } => dr_walk(inner, num + 1, true, sz, out),
+    NdTuplePut { var: _, idx: _, inner } => dr_walk(inner, num + 1, true, sz, out),
+    NdIter { create, next, init } => {
+      c0 = num + 1;
+      dr_walk(create, c0, true, sz, out);
+      c1 = c0 + sz[c0]!;
+      dr_walk(next, c1, true, sz, out);
+      c2 = c1 + sz[c1]!;
+      dr_walk(init, c2, true, sz, out);
     },
+    _ => {},
   }
 }
 
@@ -212,17 +251,39 @@ pub fn is_presence_test(name: text, args: vector<ir::Node>, local: integer) -> b
 // `HoldGraph`: which locals each local's binds may hand on, as `[holder, held, …]`.
 pub fn hold_graph(body: ir::Node) -> vector<integer> {
   edges: vector<integer> = [];
-  hg_walk(loop_shape::unspan(body), edges);
+  hg_walk(body, edges);
   edges
 }
 
 fn hg_walk(n: ir::Node, edges: vector<integer>) {
   match n {
-    NdSet { var, inner } => hg_leaves(var, inner, edges),
+    NdSpan { pos: _, inner } => hg_walk(inner, edges),
+    NdSet { var, inner } => {
+      hg_leaves(var, inner, edges);
+      hg_walk(inner, edges);
+    },
+    NdCall { def_nr: _, args } => for k in args { hg_walk(k, edges); },
+    NdCallRef { var: _, args } => for k in args { hg_walk(k, edges); },
+    NdBlock { block } => for k in block[0]!.operators { hg_walk(k, edges); },
+    NdLoop { block } => for k in block[0]!.operators { hg_walk(k, edges); },
+    NdInsert { items } => for k in items { hg_walk(k, edges); },
+    NdTuple { items } => for k in items { hg_walk(k, edges); },
+    NdParallel { arms } => for k in arms { hg_walk(k, edges); },
+    NdReturn { inner } => hg_walk(inner, edges),
+    NdDrop { inner } => hg_walk(inner, edges),
+    NdYield { inner } => hg_walk(inner, edges),
+    NdTuplePut { var: _, idx: _, inner } => hg_walk(inner, edges),
+    NdIf { cond, t, f } => {
+      hg_walk(cond, edges);
+      hg_walk(t, edges);
+      hg_walk(f, edges);
+    },
+    NdIter { create, next, init } => {
+      hg_walk(create, edges);
+      hg_walk(next, edges);
+      hg_walk(init, edges);
+    },
     _ => {},
-  }
-  for k in kids(n) {
-    hg_walk(k, edges);
   }
 }
 
@@ -294,8 +355,31 @@ pub fn identity_turns_on_path(edges: vector<integer>, args: vector<ir::Node>) ->
 // `release_uses`: the uses of local `v` a release-side call accounts.  `moot` per variable: a
 // value local or a converted build's work-ref, which no store holds; a store-identity test whose
 // every other operand is moot releases nothing on any path (loft#2014).
+pub fn arg_chain_is(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => arg_chain_is(inner, v),
+    NdVar { n: w } => w == v,
+    NdCall { def_nr: _, args } => len(args) > 0 && arg_chain_is(args[0]!, v),
+    _ => false,
+  }
+}
+
+pub fn args_touch_var(args: vector<ir::Node>, v: integer) -> boolean {
+  for a in args {
+    if arg_chain_is(a, v) {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn release_uses(edges: vector<integer>, name: text, args: vector<ir::Node>, v: integer, settled: boolean, moot: vector<boolean>) -> integer {
   identity = name == "OpFreeRefIfDistinct" || name == "OpDistinctStore";
+  arg_v0 = len(args) > 0 && opt_vr_shape::is_var(args[0]!) && opt_vr_shape::var_of(args[0]!) == v;
+  arg_v1 = len(args) > 1 && opt_vr_shape::is_var(args[1]!) && opt_vr_shape::var_of(args[1]!) == v;
+  if !arg_v0 && !(identity && arg_v1) {
+    return 0;
+  }
   if identity && identity_turns_on_path(edges, args) {
     others: vector<integer> = [];
     for a in args {
@@ -312,8 +396,6 @@ pub fn release_uses(edges: vector<integer>, name: text, args: vector<ir::Node>, 
       }
     }
   }
-  arg_v0 = len(args) > 0 && opt_vr_shape::is_var(args[0]!) && opt_vr_shape::var_of(args[0]!) == v;
-  arg_v1 = len(args) > 1 && opt_vr_shape::is_var(args[1]!) && opt_vr_shape::var_of(args[1]!) == v;
   first = arg_v0 && !settled && (name == "OpFreeRef" || name == "OpFreeRefIfDistinct" || name == "OpCopyRecord" || name == "OpDistinctStore");
   (if first { 1 } else { 0 }) + (if identity && arg_v1 { 1 } else { 0 })
 }
@@ -321,11 +403,12 @@ pub fn release_uses(edges: vector<integer>, name: text, args: vector<ir::Node>, 
 // `converted_build_ref`: is local `w` the work-ref an `Object` build the value form converts
 // (`objects`, per node number) ends in?
 pub fn converted_build_ref(body: ir::Node, sz: vector<integer>, objects: vector<boolean>, w: integer) -> boolean {
-  cb_walk(loop_shape::unspan(body), 0, sz, objects, w)
+  cb_walk(body, 0, sz, objects, w)
 }
 
 fn cb_walk(n: ir::Node, num: integer, sz: vector<integer>, objects: vector<boolean>, w: integer) -> boolean {
   match n {
+    NdSpan { pos: _, inner } => return cb_walk(inner, num, sz, objects, w),
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "Object" && (objects[num] ?? false) && len(bl.operators) > 0 && opt_vr_shape::is_var(opt_vr_shape::last_op(bl.operators)) && opt_vr_shape::var_of(opt_vr_shape::last_op(bl.operators)) == w {
@@ -335,11 +418,34 @@ fn cb_walk(n: ir::Node, num: integer, sz: vector<integer>, objects: vector<boole
     _ => {},
   }
   c = num + 1;
-  for k in kids(n) {
-    if cb_walk(k, c, sz, objects, w) {
-      return true;
-    }
-    c += sz[c]!;
+  match n {
+    NdCall { def_nr: _, args } => for k in args { if cb_walk(k, c, sz, objects, w) { return true; } c += sz[c]!; },
+    NdCallRef { var: _, args } => for k in args { if cb_walk(k, c, sz, objects, w) { return true; } c += sz[c]!; },
+    NdBlock { block } => for k in block[0]!.operators { if cb_walk(k, c, sz, objects, w) { return true; } c += sz[c]!; },
+    NdLoop { block } => for k in block[0]!.operators { if cb_walk(k, c, sz, objects, w) { return true; } c += sz[c]!; },
+    NdInsert { items } => for k in items { if cb_walk(k, c, sz, objects, w) { return true; } c += sz[c]!; },
+    NdTuple { items } => for k in items { if cb_walk(k, c, sz, objects, w) { return true; } c += sz[c]!; },
+    NdParallel { arms } => for k in arms { if cb_walk(k, c, sz, objects, w) { return true; } c += sz[c]!; },
+    NdSet { var: _, inner } => return cb_walk(inner, c, sz, objects, w),
+    NdReturn { inner } => return cb_walk(inner, c, sz, objects, w),
+    NdDrop { inner } => return cb_walk(inner, c, sz, objects, w),
+    NdYield { inner } => return cb_walk(inner, c, sz, objects, w),
+    NdTuplePut { var: _, idx: _, inner } => return cb_walk(inner, c, sz, objects, w),
+    NdIf { cond, t, f } => {
+      if cb_walk(cond, c, sz, objects, w) { return true; }
+      c += sz[c]!;
+      if cb_walk(t, c, sz, objects, w) { return true; }
+      c += sz[c]!;
+      return cb_walk(f, c, sz, objects, w);
+    },
+    NdIter { create, next, init } => {
+      if cb_walk(create, c, sz, objects, w) { return true; }
+      c += sz[c]!;
+      if cb_walk(next, c, sz, objects, w) { return true; }
+      c += sz[c]!;
+      return cb_walk(init, c, sz, objects, w);
+    },
+    _ => {},
   }
   false
 }
@@ -497,6 +603,10 @@ fn vf_field(b: ir::Bundle, arg: ir::Node, v: integer, offs: vector<integer>) -> 
 
 fn vf_walk(b: ir::Bundle, n: ir::Node, num: integer, sz: vector<integer>, v: integer, offs: vector<integer>, out: vector<boolean>) {
   match n {
+    NdSpan { pos: _, inner } => {
+      vf_walk(b, inner, num, sz, v, offs, out);
+      return;
+    },
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
         c = num + 1;
@@ -511,9 +621,34 @@ fn vf_walk(b: ir::Bundle, n: ir::Node, num: integer, sz: vector<integer>, v: int
     _ => {},
   }
   c2 = num + 1;
-  for k in kids(n) {
-    vf_walk(b, k, c2, sz, v, offs, out);
-    c2 += sz[c2]!;
+  match n {
+    NdCall { def_nr: _, args } => for k in args { vf_walk(b, k, c2, sz, v, offs, out); c2 += sz[c2]!; },
+    NdCallRef { var: _, args } => for k in args { vf_walk(b, k, c2, sz, v, offs, out); c2 += sz[c2]!; },
+    NdBlock { block } => for k in block[0]!.operators { vf_walk(b, k, c2, sz, v, offs, out); c2 += sz[c2]!; },
+    NdLoop { block } => for k in block[0]!.operators { vf_walk(b, k, c2, sz, v, offs, out); c2 += sz[c2]!; },
+    NdInsert { items } => for k in items { vf_walk(b, k, c2, sz, v, offs, out); c2 += sz[c2]!; },
+    NdTuple { items } => for k in items { vf_walk(b, k, c2, sz, v, offs, out); c2 += sz[c2]!; },
+    NdParallel { arms } => for k in arms { vf_walk(b, k, c2, sz, v, offs, out); c2 += sz[c2]!; },
+    NdSet { var: _, inner } => vf_walk(b, inner, c2, sz, v, offs, out),
+    NdReturn { inner } => vf_walk(b, inner, c2, sz, v, offs, out),
+    NdDrop { inner } => vf_walk(b, inner, c2, sz, v, offs, out),
+    NdYield { inner } => vf_walk(b, inner, c2, sz, v, offs, out),
+    NdTuplePut { var: _, idx: _, inner } => vf_walk(b, inner, c2, sz, v, offs, out),
+    NdIf { cond, t, f } => {
+      vf_walk(b, cond, c2, sz, v, offs, out);
+      c2 += sz[c2]!;
+      vf_walk(b, t, c2, sz, v, offs, out);
+      c2 += sz[c2]!;
+      vf_walk(b, f, c2, sz, v, offs, out);
+    },
+    NdIter { create, next, init } => {
+      vf_walk(b, create, c2, sz, v, offs, out);
+      c2 += sz[c2]!;
+      vf_walk(b, next, c2, sz, v, offs, out);
+      c2 += sz[c2]!;
+      vf_walk(b, init, c2, sz, v, offs, out);
+    },
+    _ => {},
   }
 }
 
@@ -521,12 +656,16 @@ fn vf_walk(b: ir::Bundle, n: ir::Node, num: integer, sz: vector<integer>, v: int
 // build ends in it.
 pub fn converted_build_refs(body: ir::Node, sz: vector<integer>, objects: vector<boolean>, nv: integer) -> vector<boolean> {
   out: vector<boolean> = [for _ in 0..nv { false }];
-  cbs_walk(loop_shape::unspan(body), 0, sz, objects, out);
+  cbs_walk(body, 0, sz, objects, out);
   out
 }
 
 fn cbs_walk(n: ir::Node, num: integer, sz: vector<integer>, objects: vector<boolean>, out: vector<boolean>) {
   match n {
+    NdSpan { pos: _, inner } => {
+      cbs_walk(inner, num, sz, objects, out);
+      return;
+    },
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "Object" && (objects[num] ?? false) && len(bl.operators) > 0 && opt_vr_shape::is_var(opt_vr_shape::last_op(bl.operators)) {
@@ -539,9 +678,34 @@ fn cbs_walk(n: ir::Node, num: integer, sz: vector<integer>, objects: vector<bool
     _ => {},
   }
   c = num + 1;
-  for k in kids(n) {
-    cbs_walk(k, c, sz, objects, out);
-    c += sz[c]!;
+  match n {
+    NdCall { def_nr: _, args } => for k in args { cbs_walk(k, c, sz, objects, out); c += sz[c]!; },
+    NdCallRef { var: _, args } => for k in args { cbs_walk(k, c, sz, objects, out); c += sz[c]!; },
+    NdBlock { block } => for k in block[0]!.operators { cbs_walk(k, c, sz, objects, out); c += sz[c]!; },
+    NdLoop { block } => for k in block[0]!.operators { cbs_walk(k, c, sz, objects, out); c += sz[c]!; },
+    NdInsert { items } => for k in items { cbs_walk(k, c, sz, objects, out); c += sz[c]!; },
+    NdTuple { items } => for k in items { cbs_walk(k, c, sz, objects, out); c += sz[c]!; },
+    NdParallel { arms } => for k in arms { cbs_walk(k, c, sz, objects, out); c += sz[c]!; },
+    NdSet { var: _, inner } => cbs_walk(inner, c, sz, objects, out),
+    NdReturn { inner } => cbs_walk(inner, c, sz, objects, out),
+    NdDrop { inner } => cbs_walk(inner, c, sz, objects, out),
+    NdYield { inner } => cbs_walk(inner, c, sz, objects, out),
+    NdTuplePut { var: _, idx: _, inner } => cbs_walk(inner, c, sz, objects, out),
+    NdIf { cond, t, f } => {
+      cbs_walk(cond, c, sz, objects, out);
+      c += sz[c]!;
+      cbs_walk(t, c, sz, objects, out);
+      c += sz[c]!;
+      cbs_walk(f, c, sz, objects, out);
+    },
+    NdIter { create, next, init } => {
+      cbs_walk(create, c, sz, objects, out);
+      c += sz[c]!;
+      cbs_walk(next, c, sz, objects, out);
+      c += sz[c]!;
+      cbs_walk(init, c, sz, objects, out);
+    },
+    _ => {},
   }
 }
 

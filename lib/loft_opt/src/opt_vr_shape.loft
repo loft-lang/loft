@@ -79,16 +79,42 @@ pub fn kids(n: ir::Node) -> vector<ir::Node> {
 // The subtree sizes of `body` in pre-order over the span-contracted tree.
 pub fn sizes(body: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
-  _ = fill_sizes(loop_shape::unspan(body), out);
+  _ = fill_sizes(body, out);
   out
 }
 
 fn fill_sizes(n: ir::Node, out: vector<integer>) -> integer {
+  match n {
+    NdSpan { pos: _, inner } => return fill_sizes(inner, out),
+    _ => {},
+  }
   at_n = len(out);
   out += [0];
   total = 1;
-  for c in kids(n) {
-    total += fill_sizes(c, out);
+  match n {
+    NdCall { def_nr: _, args } => for c in args { total += fill_sizes(c, out); },
+    NdCallRef { var: _, args } => for c in args { total += fill_sizes(c, out); },
+    NdBlock { block } => for c in block[0]!.operators { total += fill_sizes(c, out); },
+    NdLoop { block } => for c in block[0]!.operators { total += fill_sizes(c, out); },
+    NdInsert { items } => for c in items { total += fill_sizes(c, out); },
+    NdTuple { items } => for c in items { total += fill_sizes(c, out); },
+    NdParallel { arms } => for c in arms { total += fill_sizes(c, out); },
+    NdSet { var: _, inner } => { total += fill_sizes(inner, out); },
+    NdReturn { inner } => { total += fill_sizes(inner, out); },
+    NdDrop { inner } => { total += fill_sizes(inner, out); },
+    NdYield { inner } => { total += fill_sizes(inner, out); },
+    NdTuplePut { var: _, idx: _, inner } => { total += fill_sizes(inner, out); },
+    NdIf { cond, t, f } => {
+      total += fill_sizes(cond, out);
+      total += fill_sizes(t, out);
+      total += fill_sizes(f, out);
+    },
+    NdIter { create, next, init } => {
+      total += fill_sizes(create, out);
+      total += fill_sizes(next, out);
+      total += fill_sizes(init, out);
+    },
+    _ => {},
   }
   out[at_n] = total;
   total
@@ -531,19 +557,46 @@ pub fn local_surely_present(c: Ctx, v: integer, seen: vector<integer>) -> boolea
   binds > 0 && present
 }
 
+fn is_null_node(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => is_null_node(inner),
+    NdNull => true,
+    _ => false,
+  }
+}
+
 fn collect_binds(n: ir::Node, out: Binds) {
-  u = loop_shape::unspan(n);
-  match u {
+  match n {
+    NdSpan { pos: _, inner } => collect_binds(inner, out),
     NdSet { var, inner } => {
-      if !(loop_shape::unspan(inner) is NdNull) {
+      if !is_null_node(inner) {
         out.v += [var];
         out.rhs += [inner];
       }
+      collect_binds(inner, out);
+    },
+    NdCall { def_nr: _, args } => for k in args { collect_binds(k, out); },
+    NdCallRef { var: _, args } => for k in args { collect_binds(k, out); },
+    NdBlock { block } => for k in block[0]!.operators { collect_binds(k, out); },
+    NdLoop { block } => for k in block[0]!.operators { collect_binds(k, out); },
+    NdInsert { items } => for k in items { collect_binds(k, out); },
+    NdTuple { items } => for k in items { collect_binds(k, out); },
+    NdParallel { arms } => for k in arms { collect_binds(k, out); },
+    NdReturn { inner } => collect_binds(inner, out),
+    NdDrop { inner } => collect_binds(inner, out),
+    NdYield { inner } => collect_binds(inner, out),
+    NdTuplePut { var: _, idx: _, inner } => collect_binds(inner, out),
+    NdIf { cond, t, f } => {
+      collect_binds(cond, out);
+      collect_binds(t, out);
+      collect_binds(f, out);
+    },
+    NdIter { create, next, init } => {
+      collect_binds(create, out);
+      collect_binds(next, out);
+      collect_binds(init, out);
     },
     _ => {},
-  }
-  for k in kids(u) {
-    collect_binds(k, out);
   }
 }
 
@@ -674,12 +727,12 @@ pub fn bind_shapes(c: Ctx) -> vector<integer> {
 }
 
 fn bs_walk(c: Ctx, n: ir::Node, shapes: vector<integer>, null_bound: vector<boolean>, unwidened: vector<boolean>) {
-  u = loop_shape::unspan(n);
-  match u {
+  match n {
+    NdSpan { pos: _, inner } => bs_walk(c, inner, shapes, null_bound, unwidened),
     NdSet { var, inner } => {
       if is_null_sentinel(c.b, inner) {
         null_bound[var] = true;
-      } else if !(loop_shape::unspan(inner) is NdNull) {
+      } else if !is_null_node(inner) {
         s = value_shape(c, inner);
         if s >= 0 && !opt_vr_layout::is_nullable_layout(s) && !widens(c, inner) {
           unwidened[var] = true;
@@ -687,11 +740,30 @@ fn bs_walk(c: Ctx, n: ir::Node, shapes: vector<integer>, null_bound: vector<bool
         e = shapes[var]!;
         shapes[var] = if e == -2 { s } else if e < 0 || s < 0 { -1 } else { join_layout(e, s) };
       }
+      bs_walk(c, inner, shapes, null_bound, unwidened);
+    },
+    NdCall { def_nr: _, args } => for k in args { bs_walk(c, k, shapes, null_bound, unwidened); },
+    NdCallRef { var: _, args } => for k in args { bs_walk(c, k, shapes, null_bound, unwidened); },
+    NdBlock { block } => for k in block[0]!.operators { bs_walk(c, k, shapes, null_bound, unwidened); },
+    NdLoop { block } => for k in block[0]!.operators { bs_walk(c, k, shapes, null_bound, unwidened); },
+    NdInsert { items } => for k in items { bs_walk(c, k, shapes, null_bound, unwidened); },
+    NdTuple { items } => for k in items { bs_walk(c, k, shapes, null_bound, unwidened); },
+    NdParallel { arms } => for k in arms { bs_walk(c, k, shapes, null_bound, unwidened); },
+    NdReturn { inner } => bs_walk(c, inner, shapes, null_bound, unwidened),
+    NdDrop { inner } => bs_walk(c, inner, shapes, null_bound, unwidened),
+    NdYield { inner } => bs_walk(c, inner, shapes, null_bound, unwidened),
+    NdTuplePut { var: _, idx: _, inner } => bs_walk(c, inner, shapes, null_bound, unwidened),
+    NdIf { cond, t, f } => {
+      bs_walk(c, cond, shapes, null_bound, unwidened);
+      bs_walk(c, t, shapes, null_bound, unwidened);
+      bs_walk(c, f, shapes, null_bound, unwidened);
+    },
+    NdIter { create, next, init } => {
+      bs_walk(c, create, shapes, null_bound, unwidened);
+      bs_walk(c, next, shapes, null_bound, unwidened);
+      bs_walk(c, init, shapes, null_bound, unwidened);
     },
     _ => {},
-  }
-  for k in kids(u) {
-    bs_walk(c, k, shapes, null_bound, unwidened);
   }
 }
 

@@ -35,7 +35,7 @@ mod tidy;
 pub(crate) mod tls;
 mod unicode;
 mod units;
-pub use link::{RECIPE_OPEN as TYPE_RECIPE, adopt_seed_types, dispatcher_code};
+pub use link::{DROP_CLOSURE, RECIPE_OPEN as TYPE_RECIPE, adopt_seed_types, dispatcher_code};
 pub use units::COPY_MARK;
 mod wide_ledger;
 
@@ -323,6 +323,9 @@ pub(crate) struct Cx<'a> {
     key_types: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// The root types a `store_persist_copy` writes an image of: one sidecar each.
     sidecars: std::cell::RefCell<std::collections::BTreeSet<u16>>,
+    /// The roots a store named only by an untyped `reference` is persisted or loaded as: its
+    /// own type picks the sidecar at run time (`loft_sidecar_open`).
+    open_sidecars: std::cell::RefCell<Option<std::collections::BTreeSet<u16>>>,
     /// Every type the unit writes to or reads from a file (`loft_ser{tp}` / `loft_de{tp}`).
     ser_types: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// The Unicode tables the unit reads (`crate::c::unicode`).
@@ -571,6 +574,7 @@ impl<'a> Cx<'a> {
             eq_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             key_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             sidecars: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            open_sidecars: std::cell::RefCell::new(None),
             ser_types: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             unicode: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             gen_decls: std::cell::RefCell::new(String::new()),
@@ -882,10 +886,14 @@ impl<'a> Cx<'a> {
     }
 
     /// The root type a store holding a value of `tp` is minted as — a keyed local's collection,
-    /// a record's type, a vector's `main_vector<T>` — or `None`.
+    /// a record's type, a vector's `main_vector<T>` — or `None`, an untyped `reference`'s
+    /// answer: only the store itself knows (`open_sidecars`).
     pub(crate) fn root_type(&self, tp: &Type, source: u16) -> Option<u16> {
         match tp.base() {
-            Type::Reference(d, _) | Type::Enum(d, true, _) => Some(self.data.def(*d).known_type()),
+            Type::Reference(d, _) | Type::Enum(d, true, _) => {
+                let nr = self.data.def(*d).known_type();
+                (nr != u16::MAX).then_some(nr)
+            }
             Type::Vector(elm, _) => {
                 let nr = self.data.owned_vector_type(elm, source);
                 (nr != u16::MAX).then_some(nr)
@@ -911,6 +919,34 @@ impl<'a> Cx<'a> {
     /// file an older placement's tries again?
     pub(crate) fn load_walks_type(&self, tp: u16) -> bool {
         self.holds_stored_refs(tp) || self.holds_trie(tp)
+    }
+
+    /// Prepare the sidecar of every root a store named by an untyped `reference` can have
+    /// (`ir_store::sidecar_roots`), so the store's own type picks among them at run time as the
+    /// interpreter reads it.  A root whose layout this backend cannot copy is left out, and
+    /// `loft_sidecar_open` refuses a store of it aloud.  A per-file build cannot name them: the
+    /// store may be minted in a file it does not see, so the whole build answers.
+    pub(crate) fn open_roots(&self) -> Result<(), String> {
+        if self.data.per_file {
+            return Err("a store whose type only the whole program knows".into());
+        }
+        if self.open_sidecars.borrow().is_some() {
+            return Ok(());
+        }
+        let mut open = std::collections::BTreeSet::new();
+        for tp in crate::ir_store::sidecar_roots(self.data, self.stores) {
+            self.name_types();
+            self.describe_type(tp);
+            if self.copy_type(tp).is_err() {
+                continue;
+            }
+            self.name_types();
+            self.upgrade_of(tp);
+            let _ = self.sidecar_of(tp);
+            open.insert(tp);
+        }
+        *self.open_sidecars.borrow_mut() = Some(open);
+        Ok(())
     }
 
     /// The C name of the sidecar a `store_persist_copy` of a store minted as `tp` writes.
@@ -1089,6 +1125,25 @@ impl<'a> Cx<'a> {
                 } else {
                     "0, 0".to_string()
                 }
+            );
+        }
+        if let Some(open) = self.open_sidecars.borrow().as_ref() {
+            out.push_str(
+                "static const loft_sidecar *loft_sidecar_open(loft_cx *cx, loft_ref r, const char *who) {\n    \
+                 if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores) return 0;\n    \
+                 switch (LOFT_KNOWN(cx->stores[r.store_nr])) {\n",
+            );
+            for tp in open {
+                let _ = writeln!(
+                    out,
+                    "    case {tp}: return &loft_sidecar{};",
+                    self.table_suffix(*tp)
+                );
+            }
+            out.push_str(
+                "    default: break;\n    }\n    \
+                 fprintf(stderr, \"%s: refusing a value whose type this program has no layout for.\\n\", who);\n    \
+                 return 0;\n}\n",
             );
         }
         out
@@ -2102,15 +2157,17 @@ impl Cx<'_> {
         // The IR's tuples (`src/value_record.rs`, a tuple the source writes): a parameter of
         // three or more SCALAR members the body only reads goes by pointer the same way — a
         // member the callee owns (a text) is freed by it, which the caller's struct still holds.
-        if !off && !apv {
-            let def = self.data.def(d);
-            let vars = def.variables();
-            for (i, &a) in vars.arguments().iter().enumerate() {
-                if !out.contains(&i)
-                    && matches!(vars.tp(a).base(), Type::Tuple(es)
-                        if es.len() >= 3 && es.iter().all(crate::data::is_scalar))
-                    && crate::value_record::vr_param_read_only(self.data, def.code(), a)
-                {
+        // A function placed from its header (@PLN249) has no body here to ask: its header
+        // carries the answer its own unit was written by (`scopes::FACT_TUPLE_READS`).
+        if !off {
+            let read =
+                match crate::scopes::placed_params(self.data, d, crate::scopes::FACT_TUPLE_READS) {
+                    Some(placed) => placed.into_iter().map(usize::from).collect(),
+                    None if apv => Vec::new(),
+                    None => crate::value_record::tuple_read_params(self.data, d),
+                };
+            for i in read {
+                if !out.contains(&i) {
                     out.push(i);
                 }
             }
@@ -2807,7 +2864,18 @@ fn emit_unit_with(
         crate::data::checkpoint_def("codegen-c", data, d);
         // @PLN249: a function placed from its file's header has its body in that file's unit;
         // this unit declares it, and the cut reads the mark as that unit's definition.
-        if data.bodied_elsewhere.contains(&d) {
+        if data.bodied_elsewhere.contains(&d) && !(split && from_declaration(data, d)) {
+            // A placed function whose reach the C refuses is not in its file's unit: the build
+            // that reaches it is refused as the one-unit build is (`emit_per_file`).
+            if let Some(Some(answer)) =
+                crate::scopes::placed_fact(data, d, crate::scopes::FACT_C_REFUSES)
+                && let Some((function, why)) = answer.split_once(": ")
+            {
+                return Err(Refusal {
+                    function: function.to_string(),
+                    why: why.to_string(),
+                });
+            }
             let sig = placed_prototype(&cx, d).map_err(|why| Refusal {
                 function: data.def(d).original_name().clone(),
                 why,
@@ -2823,6 +2891,7 @@ fn emit_unit_with(
             }
             continue;
         }
+        let helpers_from = cx.gen_bodies.borrow().len();
         let (sig, body) =
             function(&cx, &crate::twins::TwinKey::plain(d)).map_err(|why| Refusal {
                 function: data.def(d).original_name().clone(),
@@ -2830,6 +2899,7 @@ fn emit_unit_with(
             })?;
         let _ = writeln!(protos, "{};", proto_of(&sig));
         if split && let Some(file) = split_file(data, d) {
+            mark_helpers(&mut cx.gen_bodies.borrow_mut(), helpers_from, file);
             // @PLN229 B1: each function's body goes to the unit of the file it is declared in.
             let _ = write!(
                 bodies,
@@ -2870,9 +2940,11 @@ fn emit_unit_with(
     // reading it (every runtime function does, `@PLN226`), so gcc and clang are told not to
     // report those there — and only there, the program's own functions after it are reported.
     // `LOFT_C_LINT=all` lifts it.  A piece of the runtime's state (`LOFT_STATE`, @PLN229 B1a)
-    // whose only reader is a function the unit does not call is unused the same way.
+    // whose only reader is a function the unit does not call is unused the same way, and so is
+    // a constant table only such a function reads (a unit of a program built per file carries
+    // the process helpers whether or not it starts a child).
     out.push_str(
-        "#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n#pragma GCC diagnostic ignored \"-Wunused-variable\"\n#endif\n",
+        "#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Wunused-function\"\n#pragma GCC diagnostic ignored \"-Wunused-parameter\"\n#pragma GCC diagnostic ignored \"-Wunused-variable\"\n#pragma GCC diagnostic ignored \"-Wunused-const-variable\"\n#endif\n",
     );
     if let Some(define) = split::above_define() {
         out.push_str(&define);
@@ -2955,7 +3027,9 @@ fn emit_unit_with(
         &cx.tr_bodies(),
     ]
     .iter()
-    .any(|t| t.contains("loft_drop_closure("));
+    .any(|t| t.contains("loft_drop_closure("))
+        // The link unit defines it for a placed file's unit that calls it.
+        || link::seed_drops();
     if calls_drop {
         out.push_str(&cx.drop_code(&fns));
     }
@@ -3043,18 +3117,74 @@ pub(crate) const SPLIT_FN_END: &str = "/*@LOFT_SPLIT_FN_END*/";
 pub(crate) const SPLIT_COPY: &str = "@copy";
 
 /// The file whose unit a split build writes `d`'s body in.  In a per-file build a function no
-/// one file owns — a standard-library function, a generic's instance — is copied into each unit
+/// one file owns — a standard-library function, a generic's instance, the cascade of a type
+/// spelled from other types (`Data::is_cascade_of_spelled_type`) — is copied into each unit
 /// that calls it ([`SPLIT_COPY`]): a unit is built apart from the program's other files, so the
 /// function cannot be one other unit's.
 ///
 /// A function the program makes from every file — the upgrade drain, which calls each file's
 /// fills, and the register of its upgrade routines — is a fact of the whole program: its body
 /// goes to the link unit (`None`, B9), and each unit that calls it declares it.
+/// @PLN249 — the helpers written while one function's body was (`bodies` past `from`): its
+/// `parallel` arms and closures, its `par` workers, its cold exits, its lazy fetchers, each
+/// named for its site and called from that body only.  Each run without a file mark goes to
+/// `file`, the function's unit; a run already marked (the function's frame wrapper, a twin)
+/// stays as it is.  Left unmarked, the cut put them in the shared unit, which a per-file
+/// build's link step writes again without the bodies a cached unit's helpers came from.
+fn mark_helpers(bodies: &mut String, from: usize, file: &str) {
+    let tail = bodies.split_off(from);
+    let mut rest = tail.as_str();
+    let own = |text: &str, out: &mut String| {
+        if !text.trim().is_empty() {
+            let _ = write!(out, "\n{SPLIT_FN}{file}*/\n{text}{SPLIT_FN_END}\n");
+        }
+    };
+    while let Some(open) = rest.find(SPLIT_FN) {
+        own(&rest[..open], bodies);
+        let Some(close) = rest[open..].find(SPLIT_FN_END) else {
+            bodies.push_str(&rest[open..]);
+            return;
+        };
+        let end = open + close + SPLIT_FN_END.len();
+        bodies.push_str(&rest[open..end]);
+        rest = &rest[end..];
+    }
+    own(rest, bodies);
+}
+
+/// `text`, a body written for function `d` — its own or a twin of it (the work twin's `__wr`,
+/// the transient twin's `__tr…`) — marked for `d`'s unit in a split build, as `framed` marks
+/// the function's own body.  A split build takes a twin only for a callee of the caller's own
+/// file (`Cx::body_seen`), so the twin is that file's: in the shared unit, which the link step
+/// writes again without the bodies a cached unit's twins need, an incremental build lost it.
+pub(crate) fn in_its_unit(cx: &Cx, d: u32, text: &str) -> String {
+    match split_file(cx.data, d) {
+        Some(file) if cx.split_units.get() => {
+            format!("\n{SPLIT_FN}{file}*/\n{text}{SPLIT_FN_END}\n")
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// Is `d` written from its declaration alone — a `#c` binding, or a `#native` with no loft
+/// body (an in-binary forwarder, a prebuilt library's, a component's stub)?  Each is one call,
+/// written `static inline` into its caller (`@FR-R-Inline`): in a per-file build each unit that
+/// reaches it holds its own copy, a placed file's too, as no file's unit exports it.
+fn from_declaration(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    def.is_c_binding() || (def.code() == &Value::Null && !def.native().is_empty())
+}
+
 fn split_file(data: &Data, d: u32) -> Option<&str> {
     let def = data.def(d);
     if data.per_file && matches!(def.name(), "n___upgrade_drain" | "n___upgrade_register") {
         None
-    } else if data.per_file && (def.is_stdlib() || def.is_instance()) {
+    } else if data.per_file
+        && (def.is_stdlib()
+            || def.is_instance()
+            || data.is_cascade_of_spelled_type(d)
+            || from_declaration(data, d))
+    {
         Some(SPLIT_COPY)
     } else {
         Some(def.position.file.as_str())
@@ -3749,6 +3879,12 @@ fn unit_defines(
             "#define LOFT_LAZY 1\n#ifndef LOFT_HALT_RELEASE\n#define LOFT_HALT_RELEASE 1\n#endif\n",
         );
     }
+    // A split build's unit may be linked into a program that runs tests, whose failed assert
+    // jumps past the unit's frames and releases what they hold (`LOFT_HOLD`): every unit keeps
+    // them, so `loft_cx` has one layout in every unit and a halt frees every frame's texts.
+    if split {
+        out.push_str("#ifndef LOFT_HALT_RELEASE\n#define LOFT_HALT_RELEASE 1\n#endif\n");
+    }
     let runtimes: Vec<&str> = reached
         .iter()
         .filter_map(|&d| in_binary_native(data.def(d).native()))
@@ -3774,7 +3910,10 @@ fn unit_defines(
     if cx.browser && !cx.lazy.get() {
         out.push_str("#define LOFT_NO_JUMPS 1\n");
     }
-    if !cx.ffi_libs.borrow().is_empty() {
+    // A split build's runtime serves units it does not write: a placed file's unit may call
+    // into a library's native part this build never sees (`loft_ffi_sym`), as it may run a
+    // process.
+    if split || !cx.ffi_libs.borrow().is_empty() {
         out.push_str("#define LOFT_FFI 1\n");
     }
     if cx.frames.get() {
@@ -4010,18 +4149,25 @@ fn emit_program_counted(
     }
     let (main, call) = program_main(data, stores, main)?;
     dump_ir(data);
-    let mut roots = vec![main];
     let mut keep = std::collections::HashSet::new();
-    if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
-        let callable = per_file_roots(data, main);
-        keep.extend(callable.iter().map(|&d| c_name(data, d)));
-        roots.extend(callable);
-        // @PLN249 B9 — the function values the other units of the link name, and the
-        // sidecars: nothing this build writes names one a placed file's load reads.
-        roots.extend(link::seeded_functions(data));
-        keep.extend(link::seeded_sidecars());
-    }
-    let mut out = emit_unit_shaped(data, stores, &roots, shape)?;
+    let mut out =
+        if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
+            let callable = per_file_roots(data, main, data.def(main).source);
+            // @PLN249 B9 — the function values the other units of the link name, and the
+            // sidecars: nothing this build writes names one a placed file's load reads.
+            let seeded = link::seeded_functions(data);
+            let (out, unwritten) = emit_per_file(data, stores, &[main], &callable, &seeded, shape)?;
+            keep.extend(
+                callable
+                    .iter()
+                    .filter(|d| !unwritten.contains(d))
+                    .map(|&d| c_name(data, d)),
+            );
+            keep.extend(link::seeded_kept());
+            out
+        } else {
+            emit_unit_shaped(data, stores, &[main], shape)?
+        };
     let ledger = ledger_table(data, &mut out);
     let _ = write!(
         out,
@@ -4035,6 +4181,59 @@ fn emit_program_counted(
     Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
 }
 
+/// @PLN249 — a per-file unit: `own` are the roots the program itself runs (its `main`, the
+/// tests), `callable` and `seeded` the ones written because another file's unit may call or
+/// name them.  A function the C backend refuses is no refusal of the build while nothing in
+/// `own` reaches it — the one-unit build never writes what the program does not reach, so it
+/// never refuses it there — and the roots that reach it are left unwritten, as the one-unit
+/// build leaves them.  A refused function `own` reaches stays the build's refusal.  Answers
+/// the unit and the roots left unwritten.
+fn emit_per_file(
+    data: &Data,
+    stores: &Stores,
+    own: &[u32],
+    callable: &[u32],
+    seeded: &[u32],
+    shape: &UnitShape,
+) -> Result<(String, std::collections::HashSet<u32>), Refusal> {
+    let mut unwritten = std::collections::HashSet::new();
+    loop {
+        let roots: Vec<u32> = own
+            .iter()
+            .chain(callable)
+            .chain(seeded)
+            .copied()
+            .filter(|d| !unwritten.contains(d))
+            .collect();
+        let refusal = match emit_unit_shaped(data, stores, &roots, shape) {
+            Ok(out) => return Ok((out, unwritten)),
+            Err(r) => r,
+        };
+        // The function refused, or a placed one whose reach holds that refusal.
+        let placed_holds = |d: u32| {
+            crate::scopes::placed_fact(data, d, crate::scopes::FACT_C_REFUSES)
+                .flatten()
+                .and_then(|a| a.split_once(": "))
+                .is_some_and(|(f, _)| f == refusal.function)
+        };
+        let refused: Vec<u32> = (0..data.definitions())
+            .filter(|&d| *data.def(d).original_name() == refusal.function || placed_holds(d))
+            .collect();
+        let reached = crate::opt::names::reachable_functions(data, own);
+        if refused.is_empty() || refused.iter().any(|d| reached.contains(d)) {
+            return Err(refusal);
+        }
+        let before = unwritten.len();
+        for &f in &refused {
+            let above = crate::call_graph::reaching(data, f);
+            unwritten.extend(roots.iter().copied().filter(|d| above.contains(d)));
+        }
+        if unwritten.len() == before {
+            return Err(refusal);
+        }
+    }
+}
+
 /// @PLN249 B10 — the functions a per-file build writes beside what `main` reaches: every
 /// loft function of a file parsed here that another file can call (`Data::callable_elsewhere`),
 /// a declared binding to a native among them (its wrapper, which callers in other files name).
@@ -4045,8 +4244,11 @@ fn emit_program_counted(
 /// or routine wrapper roots its declaring file: the program's drain calls it, whichever files
 /// load a store.  The drain and the register of the upgrade routines root the build that made
 /// them: the link build places the files that load, so no body there calls the drain its unit
-/// holds (`split_file`).
-fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
+/// holds (`split_file`).  The program's own file (`own`, the file of `main` or of the tests)
+/// roots only its upgrade fills: no other file of this link calls its functions, and a
+/// program that uses it builds it as a library of its own.  A binding there no one calls then asks the link for no symbol,
+/// as in the whole build.
+fn per_file_roots(data: &Data, main: u32, own: u16) -> Vec<u32> {
     let fills: std::collections::HashSet<u32> = crate::parser::Parser::upgrade_fill_defs(data)
         .into_iter()
         .collect();
@@ -4060,12 +4262,18 @@ fn per_file_roots(data: &Data, main: u32) -> Vec<u32> {
             d != main
                 && def.def_type == DefType::Function
                 && def.rust.is_empty()
-                // A body, or a binding to a native (`#native "n_…"`): its wrapper is the file's.
-                && (def.code != Value::Null || !def.native().is_empty())
+                // A function with a body: one written from its declaration alone is every
+                // unit's own copy (`from_declaration`, `split_file`).
+                && def.code != Value::Null
                 && def.type_params.is_empty()
                 && !def.is_instance()
                 && !def.is_stdlib()
-                && (data.callable_elsewhere(d) || fills.contains(&d))
+                // A declared type's cascade ends a value of it wherever one ends, as its
+                // `drop` hook does (`Data::callable_elsewhere`): another file's unit calls it.
+                && (((data.callable_elsewhere(d)
+                    || (data.is_synthesized_cascade(d) && !data.is_cascade_of_spelled_type(d)))
+                    && def.source != own)
+                    || fills.contains(&d))
         })
         .chain(program_wide)
         .collect()
@@ -4579,6 +4787,9 @@ fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
         .return_ctype(d, 0)
         .ok_or_else(|| format!("returns {}", type_word(def.returned())))?;
     let mut params = vec!["loft_cx *cx".to_string()];
+    // A tuple the function only reads arrives by pointer, as its own unit declares it
+    // (`Cx::vr_ptr_params`, from the header's fact).
+    let vr_ptr = cx.vr_ptr_params(d);
     for (i, attr) in def.attributes().iter().enumerate() {
         let name = body::param_name(
             &attr.name,
@@ -4594,6 +4805,8 @@ fn placed_prototype(cx: &Cx, d: u32) -> Result<String, String> {
             .ok_or_else(|| format!("parameter of type {}", type_word(tp)))?;
         params.push(if by_ref {
             format!("{} *{name}", held(cx, c))
+        } else if vr_ptr.contains(&i) {
+            format!("const {} *{name}", passed(cx, c))
         } else {
             format!("{} {name}", passed(cx, c))
         });
@@ -4679,16 +4892,8 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
         if let Some((pkg_dir, lib)) = prebuilt_library(cx.data, def.native()) {
             return library_native(cx, d, ret, &pkg_dir, &lib);
         }
-        // A native loft's own binary implements is never unloaded there: the stub would answer
-        // what the interpreter never does, so a native the runtime does not carry refuses.
-        if crate::native::FUNCTIONS
-            .iter()
-            .any(|(name, _)| *name == def.native())
-        {
-            return Err(format!(
-                "native {} (in loft's binary; the C runtime does not carry it)",
-                def.original_name()
-            ));
+        if let Some(why) = native_refusal(cx.data, d) {
+            return Err(why);
         }
         return unloaded_native(cx, d, ret);
     }
@@ -6104,6 +6309,92 @@ fn forwarded_native(
     Ok((sig, body))
 }
 
+/// The reason a C build that is no page refuses the body-less `#native` function `d`, or `None`
+/// when the C carries it: the runtime or a library's C part implements it, or it is an
+/// installed component's, whose call names what is missing (`unloaded_native`).  The one
+/// decision the writer of the native and a placed caller's `c_refuses` fact both read
+/// (`scopes::placed_facts`).
+#[must_use]
+pub fn native_refusal(data: &Data, d: u32) -> Option<String> {
+    let def = data.def(d);
+    if def.code() != &Value::Null
+        || def.native().is_empty()
+        || in_binary_native(def.native()).is_some()
+        || prebuilt_library(data, def.native()).is_some()
+    {
+        return None;
+    }
+    // A native loft's own binary implements is never unloaded there: the stub would answer
+    // what the interpreter never does, so a native the runtime does not carry refuses.
+    if crate::native::FUNCTIONS
+        .iter()
+        .any(|(name, _)| *name == def.native())
+    {
+        return Some(format!(
+            "native {} (in loft's binary; the C runtime does not carry it)",
+            def.original_name()
+        ));
+    }
+    if component_unbuildable(data, def).is_some() {
+        return None;
+    }
+    // Any other native is a Rust crate's, which a C build never links (`native_build::c_target`):
+    // the interpreter's "cdylib missing or stale / a poisoned call index" reading does not apply
+    // to a call the C makes by name, so the message says what does.
+    // The package by the crate the symbol was registered from, else by the manifest above the
+    // function's own source: a hand-written cdylib (`[library] native`) registers no crate.
+    let library = data
+        .native_symbol_crates
+        .get(def.native())
+        .map(|krate| {
+            data.native_packages
+                .iter()
+                .find(|(c, _)| c.replace('-', "_") == *krate)
+                .map_or_else(|| krate.clone(), |(_, pkg_dir)| package_identity(pkg_dir).0)
+        })
+        .or_else(|| {
+            std::path::Path::new(def.position().file.as_str())
+                .ancestors()
+                .skip(1)
+                .find(|d| crate::file_access::exists(d.join("loft.toml")))
+                .map(|d| package_identity(&d.to_string_lossy()).0)
+        });
+    // A Rust-only native part is refused here, at build, rather than compiled into a stub
+    // that panics at the call: such a release is deprecated (its native part is Rust,
+    // which loft does not build), and a newer release of the library has a C part.
+    let Some(library) = library else {
+        return Some(format!(
+            "native {} (its library has only a Rust native part, which loft does not build \
+             — take a release of it with a C part)",
+            def.original_name()
+        ));
+    };
+    let package = library
+        .split_whitespace()
+        .next()
+        .unwrap_or(&library)
+        .to_string();
+    Some(format!(
+        "native {} (its library, {library}, has only a Rust native part, which loft does \
+         not build — that release is deprecated; take a newer {package} with a C part: \
+         loft install {package})",
+        def.original_name()
+    ))
+}
+
+/// Why a native of a package whose natives are a component (@PLN205) cannot be built: such a
+/// package is installed, never rebuilt, so its call says what is missing.
+fn component_unbuildable(data: &Data, def: &crate::data::Definition) -> Option<String> {
+    data.native_symbol_crates
+        .get(def.native())
+        .and_then(|krate| {
+            data.native_packages
+                .iter()
+                .find(|(c, _)| c.replace('-', "_") == *krate)
+        })
+        .and_then(|(_, pkg_dir)| crate::native_build::unbuildable_native_reason(pkg_dir))
+}
+
 fn unloaded_native(cx: &Cx, d: u32, ret: CType) -> Result<(String, String), String> {
     let def = cx.data.def(d);
     // A body-less declaration has no variables: its parameters are its attributes.
@@ -6119,66 +6410,12 @@ fn unloaded_native(cx: &Cx, d: u32, ret: CType) -> Result<(String, String), Stri
         }
     );
     // A package whose natives are a component (@PLN205) is installed, never rebuilt: say what
-    // is missing.
-    let unbuildable = cx
-        .data
-        .native_symbol_crates
-        .get(def.native())
-        .and_then(|krate| {
-            cx.data
-                .native_packages
-                .iter()
-                .find(|(c, _)| c.replace('-', "_") == *krate)
-        })
-        .and_then(|(_, pkg_dir)| crate::native_build::unbuildable_native_reason(pkg_dir));
-    // Any other native is a Rust crate's, which a C build never links (`native_build::c_target`):
-    // the interpreter's "cdylib missing or stale / a poisoned call index" reading does not apply
-    // to a call the C makes by name, so the message says what does.
-    // The package by the crate the symbol was registered from, else by the manifest above the
-    // function's own source: a hand-written cdylib (`[library] native`) registers no crate.
-    let library = cx
-        .data
-        .native_symbol_crates
-        .get(def.native())
-        .map(|krate| {
-            cx.data
-                .native_packages
-                .iter()
-                .find(|(c, _)| c.replace('-', "_") == *krate)
-                .map_or_else(|| krate.clone(), |(_, pkg_dir)| package_identity(pkg_dir).0)
-        })
-        .or_else(|| {
-            std::path::Path::new(def.position().file.as_str())
-                .ancestors()
-                .skip(1)
-                .find(|d| crate::file_access::exists(d.join("loft.toml")))
-                .map(|d| package_identity(&d.to_string_lossy()).0)
-        });
-    let msg = if let Some(why) = unbuildable {
-        format!("native function {}: {why}", def.native())
-    } else {
-        // A Rust-only native part is refused here, at build, rather than compiled into a stub
-        // that panics at the call: such a release is deprecated (its native part is Rust,
-        // which loft does not build), and a newer release of the library has a C part.
-        let Some(library) = library else {
-            return Err(format!(
-                "native {} (its library has only a Rust native part, which loft does not build \
-                 — take a release of it with a C part)",
-                def.original_name()
-            ));
-        };
-        let package = library
-            .split_whitespace()
-            .next()
-            .unwrap_or(&library)
-            .to_string();
-        return Err(format!(
-            "native {} (its library, {library}, has only a Rust native part, which loft does \
-             not build — that release is deprecated; take a newer {package} with a C part: \
-             loft install {package})",
-            def.original_name()
-        ));
+    // is missing.  Every other native reaching here is refused (`native_refusal`).
+    let Some(why) = component_unbuildable(cx.data, def) else {
+        return Err(native_refusal(cx.data, d)
+            .unwrap_or_else(|| format!("native {} (no C implementation)", def.original_name())));
     };
+    let msg = format!("native function {}: {why}", def.native());
     let mut out = String::new();
     // Each attribute `a<i>`; the store context `declared_params` puts first is `cx`.
     for i in 0..params.len() - 1 {
@@ -6671,23 +6908,33 @@ fn emit_tests_shaped(
     // the interpreter — and `argv[0]` stays the executable (loft#2905).
     // A per-file build roots what another file can call and what the link names, as a
     // program's build does (`emit_program_counted`).
-    let mut roots = tests.to_vec();
     let mut keep = std::collections::HashSet::new();
-    if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment) {
-        let callable = per_file_roots(data, u32::MAX);
-        keep.extend(callable.iter().map(|&d| c_name(data, d)));
-        roots.extend(callable.into_iter().filter(|d| !tests.contains(d)));
-        roots.extend(
-            link::seeded_functions(data)
-                .into_iter()
-                .filter(|d| !tests.contains(d)),
+    let unit = if data.per_file && split_units_asked(shape.browser || shape.wasm || shape.fragment)
+    {
+        let own = tests.first().map_or(u16::MAX, |&t| data.def(t).source);
+        let callable = per_file_roots(data, u32::MAX, own);
+        let seeded: Vec<u32> = link::seeded_functions(data)
+            .into_iter()
+            .filter(|d| !tests.contains(d))
+            .collect();
+        let others: Vec<u32> = callable
+            .iter()
+            .copied()
+            .filter(|d| !tests.contains(d))
+            .collect();
+        let (out, unwritten) = emit_per_file(data, stores, tests, &others, &seeded, shape)?;
+        keep.extend(
+            callable
+                .iter()
+                .filter(|d| !unwritten.contains(d))
+                .map(|&d| c_name(data, d)),
         );
-        keep.extend(link::seeded_sidecars());
-    }
-    let mut out = format!(
-        "#define LOFT_HALT_RELEASE 1\n{}",
-        emit_unit_shaped(data, stores, &roots, shape)?
-    );
+        keep.extend(link::seeded_kept());
+        out
+    } else {
+        emit_unit_shaped(data, stores, tests, shape)?
+    };
+    let mut out = format!("#define LOFT_HALT_RELEASE 1\n{unit}");
     let _ = write!(
         out,
         "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    volatile int failed = 0;\n    volatile uint64_t loft_mark = 0;\n    const char *volatile loft_only = argc > 1 ? argv[1] : 0;\n    if (argc > 1) {{ argv[1] = argv[0]; argv++; argc--; }}\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    {}\n    cx->in_test = 1;\n",

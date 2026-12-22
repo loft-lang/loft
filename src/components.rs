@@ -108,3 +108,34 @@ pub fn missing(name: &str) -> String {
         dirs.join(", ")
     )
 }
+
+/// The components the artifact's C binds (@PLN205): each one a contributing package names with
+/// `[native] component`, with the library `components::path` finds for it and the loft-ffi
+/// fingerprint stamped beside that library (`.loft-build-fp`), or as absent.  The C bakes in
+/// what it found — a refusal naming the component, or a call into it — so a unit built before
+/// the component was installed must not be adopted after.  Where the library lies is not part
+/// of it: a hosted unit opens the component where the running loft finds it
+/// (`HostedTable::component`).  `@FR-Art-Key`.
+pub fn component_fingerprint(contributing: &[String]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    // Which component and which build of it — not where it lies: a hosted unit opens it where
+    // the running loft finds it (`HostedTable::component`, loft#2654), so its code does not hold
+    // the place.
+    let mut ids: Vec<(String, bool, Option<u64>)> = contributing
+        .iter()
+        .filter_map(|dir| crate::native_build::component_of(dir))
+        .map(|name| {
+            let lib = crate::components::path(&name);
+            let stamp = lib
+                .as_deref()
+                .and_then(|l| std::path::Path::new(l).parent())
+                .and_then(crate::cache::native_artifact_stamped_fp);
+            (name, lib.is_some(), stamp)
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    ids.hash(&mut h);
+    h.finish()
+}

@@ -9653,15 +9653,32 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
-    // @PLN249 — a native program built file by file (`LOFT_PER_FILE`).  A shipped or debug
-    // build and every emit-only or foreign target stay whole.  A check (`--check --native`)
-    // builds as a run of the program builds, so the binary it names is the one a run would
-    // use: a live rebuild checks the next incarnation this way, and finds the units the
-    // running one left.  Decided here, before any cache is asked: a per-file parse reads
-    // headers the bundles' keys do not hold (`per_file::plan`).
+    // @PLN249 — the semantics build of a native program is per file (the default;
+    // `LOFT_PER_FILE=0` builds it whole).  A production build stays whole: units compiled
+    // apart lose the inlining across them, and a hot loop that calls into the runtime or a
+    // library runs slower (the benches' median routine 1.17x, text search 5.6x).  A shipped or
+    // debug build and every emit-only or foreign target stay whole.  A check that asks for the native build
+    // (`--check --native`) builds as a run of the program builds, so the binary it names is the
+    // one a run would use: a live rebuild checks the next incarnation this way, and finds the
+    // units the running one left.  Decided
+    // here, before any cache is asked: a per-file parse reads headers the bundles' keys do not
+    // hold (`per_file::want`).  A run handed a header directory (`LOFT_HEADERS`,
+    // `LOFT_WRITE_HEADERS`, `LOFT_CHECK_HEADERS`) is driven by hand, as a library job of a
+    // per-file build is: it reads and writes those headers, never a per-file build's own.  A
+    // plain `--check` builds nothing native (`check_ends_before_native`), so it has no units
+    // to prepare.
+    let headers_by_hand = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some());
+    // A `LOFT_CGEN` build is not per file: the loft-written generator writes the program as one
+    // unit.
     let per_file_wanted = loft::per_file::asked()
+        && std::env::var_os("LOFT_CGEN").is_none()
+        && !headers_by_hand
         && native_mode
+        && (!check_only || native_requested)
         && !ship_build
+        && !production
         && !native_debug
         && native_emit.is_none()
         && emit_c.is_none()
@@ -9674,15 +9691,18 @@ fn main() {
         && script_desugared.is_none()
         && c_driver::c_backend_selected();
     if per_file_wanted {
-        loft::per_file::plan();
+        loft::per_file::want();
     }
-    let program_cache_on = loft::cache::program_cache_enabled()
+    // The source key (@PLN166 B3) holds where the program cache does, and in a per-file build
+    // too: it needs the sources, not the whole-program bundle.
+    let source_key_on = loft::cache::source_key_enabled()
         && script_desugared.is_none()
         && !script_mode
         && !introspect_mode
         && emit_image.is_none()
         && emit_run_image.is_none();
-    p.track_sources = program_cache_on;
+    let program_cache_on = source_key_on && loft::cache::program_cache_enabled();
+    p.track_sources = source_key_on;
     // @PLN11 G2/M6 — on a warm hit with LOFT_CODEGEN_STORE, the cache is loaded
     // as a SKELETON (def table only) and the mmap'd bundle store is returned
     // here so codegen reads bodies straight from it (no read_data body rebuild).
@@ -9758,7 +9778,7 @@ fn main() {
         && !introspect_mode
         && !sandbox_check_mode
         && native_lib_paths.is_empty()
-        && program_cache_on
+        && source_key_on
         && !p.sandbox_is_active()
         && !platform::stages_dlls_beside_binary()
         && !native_cache_bypassed()
@@ -10044,7 +10064,7 @@ fn main() {
         // @PLN249 B10 — the facts a header carries that its readers take before the scope pass.
         if loft::per_file::write_dir().is_some() || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
         {
-            loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, loft::opt::fact_hooks());
+            loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, fact_hooks());
         }
         scopes::check(&mut p.data, &mut p.database);
         // @PLN91 — `LOFT_EMIT_SCOPED=<out.store>`: the image right AFTER the scope pass, before
@@ -10104,7 +10124,7 @@ fn main() {
     // @PLN249 B2 — each used file's header written, or read back against this program.
     #[cfg(feature = "mmap")]
     if std::env::var_os("LOFT_CHECK_HEADERS").is_some() || loft::per_file::write_dir().is_some() {
-        for line in loft::headers::check_all(&p.data, &p.database, loft::opt::fact_hooks()) {
+        for line in loft::headers::check_all(&p.data, &p.database, fact_hooks()) {
             eprintln!("{line}");
         }
     }
@@ -10542,6 +10562,20 @@ fn main() {
     // Skipped when a library took the dev-interpret-on-edit path (caching the
     // interpreted image would pin it and suppress the post-edit rebuild check)
     // and when a cdylib served only part of its exports.
+    // A per-file build keeps no bundle; its manifest alone keys its binary for the next run.
+    if per_file.is_some() && source_key_on && !any_dev_interpret && !any_partial_native {
+        loft::startup_cache::save_source_manifest(
+            &p,
+            &abs_file,
+            &cache_key_dirs,
+            &default_str,
+            start_def,
+            &loft::startup_cache::AutoNative {
+                ctx: &loft::startup_cache::native_lib_context(html_out.is_some(), ships_live_tier),
+                libs: &auto_native_libs,
+            },
+        );
+    }
     if program_cache_on && !program_warm && !any_dev_interpret && !any_partial_native {
         if loft::keys::env_set("LOFT_TRACE_WARM") && p.lib_dirs != cache_key_dirs {
             eprintln!(
@@ -11795,6 +11829,8 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             c_driver::Tier::Debug
         } else if ship_build {
             c_driver::Tier::Release
+        } else if production {
+            c_driver::Tier::Production
         } else {
             c_driver::Tier::Check
         };
@@ -11935,7 +11971,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         // The next run of this program under the same inputs execs the binary without
         // parsing, as a rustc build's does (@PLN166 B3).
         if durable
-            && program_cache_on
+            && source_key_on
             && !has_auto_native
             && !any_dev_interpret
             && std::env::var_os("LOFT_CGEN").is_none()
@@ -12596,6 +12632,16 @@ mod compat_withdrawn_tests {
             None,
             "nothing left to compare"
         );
+    }
+}
+
+/// The header facts the later layers answer (`scopes::FactHooks`), handed to a header's write
+/// by the driver, which may name every layer.
+fn fact_hooks() -> loft::scopes::FactHooks {
+    loft::scopes::FactHooks {
+        returns_non_sentinel: loft::opt::non_sentinel::callee_returns_non_sentinel,
+        tuple_reads: loft::lower::tuple_read_facts,
+        native_refusal: loft::c::native_refusal,
     }
 }
 

@@ -2277,3 +2277,34 @@ pub fn forward_tuple_link(e: el::El, vars: el_vars::Vars, arg: ir::Node, pt: ir:
   }
   true
 }
+
+// `@FR-B-Ref-Intro` (loft#1639): a `&` link takes its target's type, and an explicit `&` on the RHS is evaluated once.
+pub fn amp_decl_rhs(e: el::El, vars: el_vars::Vars, v: integer, declared: ir::TypeT, rhs: integer) -> Ex {
+  inner_rhs = match e.p.nodes[rhs] {
+    SUnary { op: uop, e: ue } => if uop == "&" && ue != null { ue! } else { rhs },
+    _ => rhs
+  };
+  x = el_ex_vector::unary(e, vars, "&", inner_rhs);
+  if !e.first_pass {
+    got_inner = match x.tp { TyRefVar { inner: rvi } => rvi, _ => x.tp };
+    wb = el_types::base(declared);
+    gb = el_types::base(got_inner);
+    match wb {
+      TyInteger { spec: ws } => match gb {
+        TyInteger { spec: gs } => {
+          if ws.min != gs.min || ws.max != gs.max || ws.forced_size != gs.forced_size {
+            want_nm = el_convert::source_type_name(e, wb);
+            got_nm = el_convert::source_type_name(e, gb);
+            el::diag_error(e, e.at, "a `&` link takes its target's type, so the annotation `&{want_nm}` cannot re-type a link to a `{got_nm}` — they are different ranges, and the link would read the stored bytes at the wrong width. Drop the annotation (`p = &x` takes the target's type), or write `&{got_nm}`");
+            if el_convert::narrowing_int(gb, wb) {
+              _ = el_convert::convert_store(e, vars, ir::NdVar { n: v }, gb, wb);
+            }
+          }
+        },
+        _ => {}
+      },
+      _ => {}
+    }
+  }
+  x
+}

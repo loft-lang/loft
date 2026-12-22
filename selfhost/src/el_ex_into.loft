@@ -1886,6 +1886,18 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           // A tuple field is set member by member (`tuple_field_set`) — a call's `__tuple<…>` of
           // other member types read out first, its members converted (`@FR-C-Num`).
           xu = if e.first_pass { x } else { el_ex_tuple::unbox_for_declared(e, vars, x, el_types::base(at)) };
+          if !e.first_pass && (xu.tp is TyTuple) && !el_types::is_equal(e, xu.tp, el_types::base(at)) {
+            prev_fw = e.nstore_what;
+            prev_fat = e.at;
+            e.nstore_what = "the field";
+            e.at = e.p.nodes[fe!].at;
+            td_f = el_ex_closure::tuple_declared(e, vars, xu, match el_types::base(at) { TyTuple { elems: fte } => fte, _ => [] });
+            e.nstore_what = prev_fw;
+            e.at = prev_fat;
+            if td_f != null {
+              xu = ex(td_f!, el_types::base(at));
+            }
+          }
           ts = el_ex_object::tuple_field_set(e, vars, match el_types::base(at) { TyTuple { elems: te } => te, _ => [] }, r, field_position(e, d, fname), xu.code, xu.tp, "tuple_field_set");
           if ts == null {
             el::refuse(e, "a tuple field given something other than a tuple of plain scalars and texts");
@@ -1898,6 +1910,11 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           list += [ts!];
           found += [fname];
           continue;
+        } else if !el_types::is_pointer(at) && !(at is TyOptional) && struct_ref(e, at) >= 0 && (x.tp is TyNull) {
+          if !e.first_pass {
+            _ = el_convert::nstore_null_report(e, at, "the field", e.p.nodes[fe!].at);
+          }
+          fc = el::cl(e, "OpNullRefSentinel", []);
         } else {
           fc = stored(e, vars, x, at);
         }
@@ -2579,7 +2596,72 @@ pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_re
       _ => {}
     }
   }
-  [el_ir::v_set(src, value), write]
+  named: vector<ir::Node> = [];
+  bound = name_coalesced(e, vars, value, sd, named);
+  named + [el_ir::v_set(src, bound), write]
+}
+
+// `arm_holders`: the variables that hold the records a `??`'s arms answer; false where an arm
+// ends in none.
+fn arm_holders(e: el::El, n: ir::Node, out: vector<integer>) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: hv } => { out += [hv]; true },
+    NdIf { cond: _, t: ht, f: hf } => arm_holders(e, ht, out) && arm_holders(e, hf, out),
+    NdBlock { block: hb } => len(hb[0].operators) > 0 && arm_holders(e, hb[0].operators[-1]!, out),
+    NdInsert { items: hi } => len(hi) > 0 && arm_holders(e, hi[-1]!, out),
+    NdCall { def_nr: hd, args: ha } => len(ha) > 0 && ["OpGetField", "OpGetVector", "OpVectorRef", "OpGetRecord", "OpRefFromChildRec", "OpGetDbRef"].contains(el::def(e, hd).name) && arm_holders(e, ha[0]!, out),
+    _ => false
+  }
+}
+
+// `captured_arms`: the closure record behind each arm of a branch that is a captured record read
+// whole.
+fn captured_arms(e: el::El, n: ir::Node, out: vector<integer>) {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t: ct, f: cf } => { captured_arms(e, ct, out); captured_arms(e, cf, out); },
+    NdBlock { block: cb } => if len(cb[0].operators) > 0 { captured_arms(e, cb[0].operators[-1]!, out); },
+    NdInsert { items: ci } => if len(ci) > 0 { captured_arms(e, ci[-1]!, out); },
+    NdCall { def_nr: cd, args: ca } => if len(ca) == 2 && el::def(e, cd).name == "OpGetDbRef" {
+      match el_ir::unspan(ca[0]!) {
+        NdVar { n: cv } => if !out.contains(cv) { out += [cv]; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+}
+
+// `name_coalesced` (`@FR-O-Complete`): a `??` hands on the record of the arm it took, and each
+// arm's record has its holder already; a branch over a captured record the same.  The choice is
+// named first, as a view of every holder, and the owning stash copies from the name.  Every
+// other value comes back as it was.
+fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, list: vector<ir::Node>) -> ir::Node {
+  if e.first_pass || env_variable("LOFT_NO_COALESCE_NAME") != null {
+    return value;
+  }
+  holders: vector<integer> = [];
+  named = match el_ir::unspan(value) {
+    NdBlock { block: nb } => if nb[0].name == "ncc" {
+      len(nb[0].operators) > 0 && arm_holders(e, nb[0].operators[-1]!, holders)
+    } else {
+      captured_arms(e, value, holders);
+      len(holders) > 0
+    },
+    NdIf => {
+      captured_arms(e, value, holders);
+      len(holders) > 0
+    },
+    _ => false
+  };
+  if !named {
+    return value;
+  }
+  nv = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
+  for h in holders {
+    el_vars::depend(vars, nv, h);
+  }
+  list += [el_ir::v_set(nv, value)];
+  ir::NdVar { n: nv }
 }
 
 // `read_through_tag` (`emit_nullable_slot_read`, `@FR-L-Null-Tag`): a tagged `__nullable<S>`
@@ -2686,7 +2768,7 @@ pub fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: b
           }
           nv = el_vars::work_ref(vars, ir::TyReference { n: hd, dep: [] });
           el_vars::mark_inline(vars, nv, "read_through_enum_slot");
-          if el_ex_base::projection_op(el::def(e, cd).name) {
+          if el_ex_base::views_its_container(el::def(e, cd).name) {
             el_vars::set_skip_free(vars, nv, "read_through_enum_slot");
           }
           nv
@@ -3232,8 +3314,8 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
       return el::cl(e, "OpSetChildRec", [field, x.code, ir::NdInt { n: kt + (if el_ex_link::gives_away_its_store(e, x.code) { 32768 } else { 0 }) }]);
     }
     // A child read from another slot (`t.right = t.left`) or any other record value (`o.g` read
-    // through its tag) is set as it is read: the copy is the set's own (`members.rs:691-705`).
-    if same && (calls(e, xc, "OpRefFromChildRec") || from_tag) {
+    // through its tag, or an `if`/`match` answering the record) is set as it is read.
+    if same {
       return el::cl(e, "OpSetChildRec", [field, x.code, k]);
     }
     el::refuse(e, "an out-of-line field given a value that is no literal, local or fresh call of its record");
@@ -3803,6 +3885,10 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   }
   fna = attr_nr(el::def(e, d), fname);
   fnull = fna >= 0 && (el::def(e, d).attributes[fna]!.typedef[0] ?? ir::TyVoid) is TyOptional;
+  if !fnull && (x.tp is TyNull) {
+    _ = el_convert::nstore_null_report(e, ir::TyVector { inner: inner, dep: [] }, "the field", e.p.nodes[n].at);
+    return [ir::NdNull];
+  }
   // `@FR-R-Place` — "the buffer IS the place": a non-nullable field whose call expression
   // passes `place_buffer_of` is handed the field itself (`place_answer_copy` on a foreign exit).
   if !fnull && el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), ir::TyVector { inner: inner, dep: [] }) {

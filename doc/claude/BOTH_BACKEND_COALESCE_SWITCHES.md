@@ -72,6 +72,9 @@ work ref a join gave it, a `??` of calls — copies the answer into its buffer o
 answer is there.  **`LOFT_NO_RET_CALL_TEST=1`** copies it untested, so a callee's `null` becomes a
 record of defaults (for an enum with fields, a record whose tag is 0): the bisect step for a
 `-> S?` that answers a record for a miss (`loft-suite/rules/types/N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is.loft`).
+A call through a function value is the same call: its slot's `fn(…) -> S?` says the answer may
+be nothing, so the copy reads it once and tests it
+(`loft-suite/rules/types/N-Road/2951-a-record-copied-from-a-value-calls-answer-is-absent-where-the-answer-is.loft`).
 
 **A writable `-> &S?` of a record off every size cycle hands back its tagged slot (`@C182`,
 `@FR-B-RefType-Return`, default-ON, parse time, both backends)**: the signature decides it
@@ -166,11 +169,34 @@ resolves to an enum's member where a variant's was meant
 **A `-> vector<T>?` whose tail is `null` delivers into its buffer (`@FR-N-Road`, `@FR-O-Buffer`,
 default-ON, parse time, both backends)**, as every other vector return does: its early
 `return [lit]` fills the caller's buffer and its signature names the buffer, so a caller declared
-above it and one below lower the call alike.  **`LOFT_NO_NULL_TAIL_DELIVERY=1`** returns the
-frame's own store again, and **`LOFT_NO_NCR_COLLAPSE=1`** leaves `x = f() ?? return null; x` on
+above it and one below lower the call alike.  A tail `return null;` is such a tail.  A null exit
+answers the buffer marked absent only where the signature names it (`LOFT_NO_NULL_EXIT_BUFFER`
+off answers the null handle everywhere); a buffer the signature does not name, answered, was
+freed twice
+(`loft-suite/rules/types/N-Road/a-nullable-vectors-null-exit-reads-null-at-every-call-site.loft`).
+**`LOFT_NO_NULL_TAIL_DELIVERY=1`** returns the frame's own store again, and **`LOFT_NO_NCR_COLLAPSE=1`** leaves `x = f() ?? return null; x` on
 the call's own work ref instead of handing it the buffer: the bisect steps for a store left per
 call by a function that hands a nullable vector on
 (`loft-suite/rules/ownership/O-Buffer/a-nullable-vector-answered-by-an-early-return-is-delivered-into-the-buffer.loft`).
+
+**An early exit answering a call's own store is copied into the buffer (`@FR-O-Buffer`,
+default-ON, parse time, both backends).**  A function whose signature names its return buffer
+answers it on every exit; a call that answers a store of its own — a bodiless native whose
+declared vector names no argument (`parse`, `list_dir`), a call through a function value — never
+writes it, so `return <call>` binds the answer to a local the scope frees and copies it in, as
+`r = <call>; return r;` does.  **`LOFT_NO_MID_FORWARD_DELIVERY=1`** returns the call's store
+again: the caller reads the buffer and the call's store is left to the run-time hand-up or leaks
+— the bisect step for a store left per call by an early `return` of a native's answer
+(`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).
+
+**An explicit record return through a fn-ref parameter is copied into the buffer
+(`@FR-O-Buffer`, default-ON, parse time, both backends).**  A call through a function-value
+parameter answers a store of its own, or the capture of the closure the caller passed, never the
+buffer a record-returning function was handed: `return f(4);` copies the answer in, as the tail
+`{ f(4) }` does.  **`LOFT_NO_RETURN_FNREF_COPY=1`** hands the answer up as it stands: the caller
+frees its empty buffer and the answer is left to the run-time hand-up — the bisect step for a
+record answer only that hand-up releases
+(`loft-suite/rules/ownership/O-Buffer/an-explicit-return-through-a-fn-ref-parameter-is-copied-into-the-buffer.loft`).
 
 **A nested literal is written into its field (@PLN164 C6, `@FR-R-InPlaceLiteral`, default-ON,
 both backends, parse time):** `sc.ops += [Op { paint: Paint { … } }]` writes `Paint`'s fields
@@ -222,3 +248,14 @@ back once the body is whole and pass 2 copies the local into the buffer at each 
 rename: the store a bind displaces leaks, and a run that took the subject temp's store frees it
 twice or reads it after its release.  Guards
 `loft-suite/rules/ownership/O-Witness/a-local-a-return-answers-before-a-coalesce-binds-it-is-copied-into-the-buffer.loft`.
+
+A `??`, `if` or `match` written to a nullable slot is bound to a name first when one of its arms
+is a captured record or a variable that holds one, so the slot takes a copy and the variable keeps
+its record (`@FR-H-FreeTwice`; `Parser::name_coalesced`).  **`LOFT_NO_COALESCE_NAME=1`** writes the
+join directly, and the slot's copy releases the captured record.  Guard
+`loft-suite/rules/heap/H-FreeTwice/2949-a-join-over-a-captured-record-is-written-to-a-slot.loft`.
+A temp an arm hands out is moved past the arm's releases also when its release stands behind a
+test per hidden buffer of the callee (`@FR-H-FreeTwice`; `scope_free_op_var`).
+**`LOFT_NO_GUARDED_RELEASE_VAR=1`** sees only a bare release, and
+`return if c { a } else { f(a, k) ?? a }` frees the record it answers.  Guard
+`loft-suite/rules/heap/H-FreeTwice/a-coalesced-answer-leaves-an-arm-whose-callee-takes-two-buffers.loft`.

@@ -689,6 +689,8 @@ fn a_unit_is_keyed_on_the_switches_that_change_its_code() {
 /// prints nothing and exits 1 (the stored unit still refused); with the place left out of the
 /// stored unit's key, moved: run 2 cannot open the component where it lay; with no component
 /// library recorded for a placed file, moved: `cc` cannot link `loft_ffi_sym`.
+/// @falsified-at: 5c61327b6a — `--native` built per file, installed after a refused run: the
+/// placed package's unit calls `loft_ffi_sym`, which the program's runtime did not define.
 #[test]
 fn a_unit_is_keyed_on_the_components_it_binds() {
     // (what the run finds, whether its program calls the native, what it prints, whether it is

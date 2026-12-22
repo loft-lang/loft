@@ -547,7 +547,17 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       }
       csl = el_ex_return::tag_leaves(e, vars, slot_c.code, slot_c.tp, cpt);
       if csl != null {
-        return ex(if is_nullable_wrapper(e, t.tp) { el_ir::v_if(c.code, csl!, f.code) } else { el_ir::v_if(c.code, t.code, csl!) }, cpt);
+        // The join borrows what the record arm does too, and a call arm of a view join gets its
+        // home in this frame (`own_joined_call_arms`).
+        cjd = el_types::deps(slot_c.tp);
+        for cx in outside_deps(e, ptr_c.code, el_types::deps(ptr_c.tp)) {
+          if !cjd.contains(cx) {
+            cjd += [cx];
+          }
+        }
+        cjt = ir::TyOptional { inner: ir::TyReference { n: payload, dep: cjd } };
+        cjoined = if is_nullable_wrapper(e, t.tp) { el_ir::v_if(c.code, csl!, f.code) } else { el_ir::v_if(c.code, t.code, csl!) };
+        return ex(if len(cjd) > 0 { own_join_arm(e, vars, cjoined, cjt) } else { cjoined }, cjt);
       }
     }
   }
@@ -741,6 +751,15 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     return ex(joined, jt);
   }
   // (`text?` beside `text` is no difference: the text join below is the `N-Join` of the two.)
+  num_jt = numeric_arm_join(t.tp, f.tp);
+  if num_jt != null {
+    if e.first_pass {
+      return ex(el_ir::v_if(c.code, t.code, f.code), num_jt!);
+    }
+    tc_w = widen_numeric_code(e, vars, t.code, t.tp, num_jt!);
+    fc_w = widen_numeric_code(e, vars, f.code, f.tp, num_jt!);
+    return ex(el_ir::v_if(c.code, tc_w, fc_w), num_jt!);
+  }
   if !el_types::is_equal(e, t.tp, f.tp) {
     if t.tp is TyTuple && f.tp is TyReference {
       ab_f = el_ex_tuple::arm_boxed_tuple(e, vars, f.code, f.tp, t.tp);
@@ -1264,6 +1283,44 @@ pub fn arm_expectation(t: ir::TypeT) -> ir::TypeT {
     TyOptional { inner: TyInteger { spec: _ } } => ir::TyOptional { inner: ir::TyInteger { spec: i32_spec() } },
     TyInteger { spec } => if spec.forced_size == 0 { ir::TyInteger { spec: i32_spec() } } else { ir::TyUnknown { n: 0 } },
     _ => t
+  }
+}
+
+pub fn numeric_arm_join(a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
+  ab = el_types::base(a);
+  bb = el_types::base(b);
+  if !((ab is TyInteger || ab is TySingle || ab is TyFloat) && (bb is TyInteger || bb is TySingle || bb is TyFloat)) {
+    return null;
+  }
+  if (ab is TyInteger && bb is TyInteger) || (ab is TySingle && bb is TySingle) || (ab is TyFloat && bb is TyFloat) {
+    return null;
+  }
+  jb = if (ab is TyFloat) || (bb is TyFloat) { ir::TyFloat } else { ir::TySingle };
+  if (a is TyOptional) || (b is TyOptional) { ir::TyOptional { inner: jb } } else { jb }
+}
+
+pub fn widen_numeric_code(e: el::El, vars: el_vars::Vars, code: ir::Node, from_tp: ir::TypeT, target: ir::TypeT) -> ir::Node {
+  if e.first_pass || el_ir::is_null(code) || ends_in_halt(e, code) {
+    return code;
+  }
+  fb = el_types::base(from_tp);
+  tb = el_types::base(target);
+  if !((fb is TyInteger && (tb is TyFloat || tb is TySingle)) || (fb is TySingle && tb is TyFloat)) {
+    return code;
+  }
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: widen_numeric_code(e, vars, inner, from_tp, target) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: widen_numeric_code(e, vars, t, from_tp, target), f: widen_numeric_code(e, vars, f, from_tp, target) },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
+        bl.operators[-1] = widen_numeric_code(e, vars, bl.operators[-1]!, from_tp, target);
+        bl.result = [if (from_tp is TyOptional) || (target is TyOptional) { target } else { tb }];
+        return ir::NdBlock { block: [bl] };
+      }
+      code
+    },
+    _ => el_convert::convert_admitting(e, vars, code, from_tp, target) ?? code
   }
 }
 

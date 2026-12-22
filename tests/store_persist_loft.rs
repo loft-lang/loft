@@ -4231,3 +4231,82 @@ fn main() {{
         }
     }
 }
+
+/// loft#2943, `@FR-L-Sound` — a store named only by an untyped `reference` is held to its own
+/// layout, for the two shapes the suite cell
+/// `L-Sound/2943-a-store-named-by-an-untyped-reference-is-held-to-its-own-layout` leaves out: a
+/// record holding a link, whose image is written by the converter, and the trusted URL loader.
+#[test]
+fn an_untyped_reference_writes_a_linked_record_and_loads_a_url() {
+    let dir = scratch("untyped_reference_store");
+    let image = dir.join("linked.store");
+    let writer = dir.join("write.loft");
+    let shape = "struct Leaf { id: integer, name: text }
+struct Root { h: hash<Leaf[id]>, n: integer, link: reference<Leaf>? }
+struct Other { z: float }
+";
+    fa::write(
+        &writer,
+        format!(
+            "{shape}fn save(r: const reference, p: text) -> boolean {{ store_persist_copy(r, p) }}
+fn fetch(r: reference, p: text) -> boolean {{ store_load(r, p) }}
+fn main() {{
+  p = \"{}\";
+  t = Root {{ h: [Leaf {{ id: 4, name: \"four\" }}], n: 7, link: null }};
+  s = save(t, p);
+  u = Root {{ h: [], n: 0, link: null }};
+  g = fetch(u, p);
+  println(\"{{s}} {{g}} {{u.n}} {{u.h[4]?.name ?? \"-\"}} {{u.link == null}}\");
+}}
+",
+            image.display().to_string().replace('\\', "/")
+        ),
+    )
+    .expect("write the probe");
+    let run = |script: &Path, backend: &str| {
+        let out = loft::platform::process::harness_command(loft_bin())
+            .arg(backend)
+            .arg("--no-warnings")
+            .arg(script)
+            .current_dir(workspace_root())
+            .output()
+            .expect("run loft");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+    for backend in ["--interpret", "--native"] {
+        let said = run(&writer, backend);
+        assert!(
+            said.contains("true true 7 four true"),
+            "{backend}: the linked record comes back\n{said}"
+        );
+    }
+    let sidecar = fa::read(dir.join("linked.store.dschema")).expect("the image's sidecar");
+    let url = serve_ranges(fa::read(&image).expect("the image"), Some(sidecar));
+    let loader = dir.join("load.loft");
+    fa::write(
+        &loader,
+        format!(
+            "{shape}fn fetch(r: reference, u: text) -> boolean {{ store_load_url_trusted(r, u) }}
+fn main() {{
+  u = Root {{ h: [], n: 0, link: null }};
+  g = fetch(u, \"{url}\");
+  o = Other {{ z: 2.5 }};
+  k = fetch(o, \"{url}\");
+  println(\"{{g}} {{u.n}} {{u.h[4]?.name ?? \"-\"}} {{k}} {{o.z}}\");
+}}
+"
+        ),
+    )
+    .expect("write the loader");
+    for backend in ["--interpret", "--native"] {
+        let said = run(&loader, backend);
+        assert!(
+            said.contains("true 7 four false 2.5"),
+            "{backend}: its own image loads, another type's is refused\n{said}"
+        );
+    }
+}

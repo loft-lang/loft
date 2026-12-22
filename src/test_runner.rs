@@ -781,10 +781,11 @@ pub(crate) fn run_tests(
 ) -> i32 {
     let native_mode = backend != TestBackend::Interpreter;
     let native_c = backend == TestBackend::NativeC;
-    // @PLN249 — on the C backend a per-file run builds each test file per file, so no stdlib
-    // bundle is loaded: its key holds no headers (`per_file::plan`).
-    if native_c && loft::per_file::asked() {
-        loft::per_file::plan();
+    // A `LOFT_CGEN` run is built as one unit: the loft-written generator writes no per-file unit.
+    let per_file_build =
+        native_c && loft::per_file::asked() && std::env::var_os("LOFT_CGEN").is_none();
+    if per_file_build {
+        loft::per_file::want();
     }
     use crate::data::DefType;
     use std::collections::BTreeMap;
@@ -883,6 +884,9 @@ pub(crate) fn run_tests(
         "native run failed".to_string()
     }
 
+    /// What a test reads when the C backend refuses its file, before the reason.
+    const C_REFUSED: &str = "the C backend does not carry this test yet";
+
     /// @PLN203 C5 — a file's tests on the C backend: the file written as ONE unit
     /// (`c::emit_tests_of`, or the program when the run calls the file's `main`), built once,
     /// and run once per test with that test's name, so each starts from fresh stores as on
@@ -910,7 +914,7 @@ pub(crate) fn run_tests(
         };
         let c = match unit {
             Ok(c) => c,
-            Err(r) => return all(format!("the C backend does not carry this test yet: {r}")),
+            Err(r) => return all(format!("{C_REFUSED}: {r}")),
         };
         // A file built file by file links its unit beside its library files' stored units.
         let c = match per_file.map(|pf| crate::per_file_build::splice(&c, data, pf, abs_file)) {
@@ -1215,7 +1219,11 @@ pub(crate) fn run_tests(
         // source directory and the owning package a `use` resolves against.
         let mut bases: BTreeMap<(Vec<String>, String), BaseSlot> = BTreeMap::new();
 
-        for file_path in files {
+        // A file the C backend refuses built file by file goes back to the front, marked to be
+        // built whole, which answers for it as a run's refused per-file build is answered
+        // (`run_whole`, NATIVE.md § Native→interpreter fallback).
+        let mut queue: std::collections::VecDeque<_> = files.iter().map(|f| (f, false)).collect();
+        while let Some((file_path, whole)) = queue.pop_front() {
             // The hang guard bounds ONE file's compile and run (RUN_BOUNDS.md § Execution
             // timeout), so each file starts with the whole budget.
             loft::timeout::restart();
@@ -1284,7 +1292,7 @@ pub(crate) fn run_tests(
             // @PLN249 — on the C backend a test file is built file by file as a program is
             // (`LOFT_PER_FILE`): its library files' headers and units are brought up to date
             // first, then the file is parsed with them placed and its unit linked beside theirs.
-            let per_file = if native_c && loft::per_file::asked() {
+            let per_file = if per_file_build && !whole {
                 match crate::per_file_build::prepare(
                     &abs_file,
                     &file_lib_dirs,
@@ -1436,6 +1444,15 @@ pub(crate) fn run_tests(
                 p.data.observes_entries = !native_mode;
                 let scopes_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if !has_errors {
+                        // @PLN249 B10 — the facts a header carries that its readers take before
+                        // the scope pass, as the program path (`main`) takes them.
+                        if loft::per_file::write_dir().is_some() {
+                            loft::scopes::snapshot_parse_facts(
+                                &mut p.data,
+                                &p.database,
+                                crate::fact_hooks(),
+                            );
+                        }
                         scopes::check(&mut p.data, &mut p.database);
                     }
                 }));
@@ -1489,6 +1506,17 @@ pub(crate) fn run_tests(
                 file_result.errors.extend(round_errors.iter().cloned());
 
                 if round_errors.is_empty() {
+                    // @PLN249 B2 — each used file's header written, as the program path
+                    // (`main`) writes them: a test file's first per-file build is the whole
+                    // build, and the next one places the files from what it wrote.
+                    #[cfg(feature = "mmap")]
+                    if loft::per_file::write_dir().is_some() {
+                        for line in
+                            loft::headers::check_all(&p.data, &p.database, crate::fact_hooks())
+                        {
+                            eprintln!("{line}");
+                        }
+                    }
                     final_round = Some((p, start_def, true));
                     break;
                 }
@@ -1993,7 +2021,7 @@ pub(crate) fn run_tests(
                     }
                 } else if native_c {
                     let expected = |name: &str| ann.expected_failure(name);
-                    for (fn_name, outcome) in c_file_tests(
+                    let outcomes = c_file_tests(
                         &native_data,
                         &native_db,
                         &native_fns,
@@ -2001,7 +2029,18 @@ pub(crate) fn run_tests(
                         leak_check,
                         &expected,
                         per_file.as_ref(),
-                    ) {
+                    );
+                    if per_file.is_some()
+                        && !outcomes.is_empty()
+                        && outcomes
+                            .iter()
+                            .all(|(_, o)| o.as_ref().is_err_and(|m| m.starts_with(C_REFUSED)))
+                    {
+                        total_files -= 1;
+                        queue.push_front((file_path, true));
+                        continue;
+                    }
+                    for (fn_name, outcome) in outcomes {
                         // A test expected to fail also passes when the C backend refuses to
                         // build it with one of its expected messages: the refusal is its failure.
                         let passed = match &outcome {

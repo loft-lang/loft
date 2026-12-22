@@ -48,6 +48,7 @@ src/c_shim.rs	host
 src/cache.rs	host
 src/cache_gc.rs	host
 src/call_frames.rs	runtime
+src/call_graph.rs	host
 src/cargo_layout.rs	host
 src/compiled_stdlib.rs	host
 src/components.rs	host

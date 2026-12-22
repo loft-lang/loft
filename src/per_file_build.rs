@@ -83,6 +83,11 @@ struct Keys {
     /// those its bodies call into without using (`@reaches`).
     uses: Vec<(String, String)>,
     api: String,
+    /// The components the file's package binds (`headers::components_of_file`).
+    components: Option<u64>,
+    /// The file declares a loft function with a body (`@bodied`): only then does its unit hold
+    /// anything.
+    bodied: bool,
 }
 
 fn read_keys(path: &Path) -> Option<Keys> {
@@ -92,12 +97,16 @@ fn read_keys(path: &Path) -> Option<Keys> {
         build: String::new(),
         uses: Vec::new(),
         api: String::new(),
+        components: None,
+        bodied: false,
     };
     for line in text.lines() {
         if let Some(v) = line.strip_prefix("@source ") {
             keys.source_len = v.trim().parse().unwrap_or(0);
         } else if let Some(v) = line.strip_prefix("@build ") {
             keys.build = v.to_string();
+        } else if let Some(v) = line.strip_prefix("@components ") {
+            keys.components = v.trim().parse().ok();
         } else if let Some(v) = line
             .strip_prefix("@use ")
             .or_else(|| line.strip_prefix("@reaches "))
@@ -107,6 +116,8 @@ fn read_keys(path: &Path) -> Option<Keys> {
             }
         } else if let Some(v) = line.strip_prefix("@api ") {
             keys.api = v.to_string();
+        } else if line.starts_with("@bodied ") {
+            keys.bodied = true;
         }
     }
     Some(keys)
@@ -114,18 +125,49 @@ fn read_keys(path: &Path) -> Option<Keys> {
 
 /// A header's file in `hdr`, by its file key (`::` written `.`).
 fn header_file(hdr: &Path, label: &str) -> PathBuf {
-    hdr.join(format!("{}.hdr", label.replace("::", ".")))
+    hdr.join(format!("{}.hdr", header_stem(label)))
+}
+
+/// A label as its header's file name holds it: a key's `::` is no part of a file name on every
+/// system (`headers::check_all` writes `<stem>.hdr`).
+fn header_stem(label: &str) -> String {
+    label.replace("::", ".")
+}
+
+/// What a library file's unit is generated from besides its source and this build
+/// (`@FR-Art-Key`): the switches that change generated code
+/// (`native_key::generation_switches`) and the components the file's package binds, each
+/// found or absent with the build stamped beside it (`components::component_fingerprint`) and
+/// where it was found: the C holds what the search found, a refusal or a call to that place.  A stored unit is named by it, so one
+/// generated from other inputs is not found and its file is built again
+/// ([`unit_file`]).
+#[must_use]
+fn unit_inputs(file: &str) -> String {
+    let package: Vec<String> = std::path::Path::new(file)
+        .ancestors()
+        .skip(1)
+        .find(|d| fa::exists(d.join("loft.toml")))
+        .map(|d| d.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
+    // The C calls a component where this build found it, so where it lies is an input too.
+    let places: Vec<String> = package
+        .iter()
+        .filter_map(|dir| loft::native_build::prebuilt_native_lib(dir))
+        .collect();
+    format!(
+        "{:016x}{:016x}{:016x}",
+        loft::opt::native_key::generation_switches(),
+        loft::components::component_fingerprint(&package),
+        loft::cache::stable_hash(&places.iter().map(String::as_bytes).collect::<Vec<_>>())
+    )
 }
 
 /// The stored unit of library file `path`, generated from what its unit is generated from now
-/// besides its source (`per_file::unit_inputs`, `@FR-Art-Key`): a unit stored under other
+/// besides its source ([`unit_inputs`], `@FR-Art-Key`): a unit stored under other
 /// inputs is no unit of this build's, so its file is built again.
 fn unit_file(units: &Path, path: &str) -> PathBuf {
-    units.join(format!(
-        "{}{}.c",
-        unit_prefix(path),
-        loft::per_file::unit_inputs(path)
-    ))
+    units.join(format!("{}{}.c", unit_prefix(path), unit_inputs(path)))
 }
 
 /// The start of every stored unit's name of library file `path`, whatever it was generated
@@ -154,7 +196,9 @@ fn fresh(hdr: &Path, lib: &Lib) -> bool {
     let h = header_file(hdr, &lib.label);
     let len = fa::metadata(&lib.path).map_or(u64::MAX, |m| m.len());
     let modified = |p: &Path| fa::modified(p).ok();
-    keys.source_len == len && modified(&h) >= modified(Path::new(&lib.path))
+    keys.source_len == len
+        && modified(&h) >= modified(Path::new(&lib.path))
+        && keys.components == Some(loft::headers::components_of_file(&lib.path))
 }
 
 /// The state directory of program `abs_file`.
@@ -435,6 +479,8 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
                 build: String::new(),
                 uses: Vec::new(),
                 api: String::new(),
+                components: None,
+                bodied: false,
             }),
         );
     }
@@ -494,6 +540,10 @@ fn ordered_groups(libs: &[Lib]) -> Vec<Vec<usize>> {
 /// Build one group of library files in a process of its own: a root that uses only them, every
 /// other library placed from its header.  Their headers go into the state's header directory,
 /// their units into its unit store, and their front end's cost into the per-file table.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one job's process in order: its root, its run, and the moves of its members' headers and units"
+)]
 fn run_job(
     prepared: &Prepared,
     abs_file: &str,
@@ -520,17 +570,43 @@ fn run_job(
     let mut cmd = loft::platform::process::Spawn::new(loft::platform::process::Program::os(&exe));
     // The directories as the program's process holds them (`plain_canonical_str`): a library
     // file is named by the same path in every process, or one file would be two.
+    let mut args: Vec<String> = Vec::new();
     for d in lib_flags {
-        cmd.push_arg("--lib").push_arg(fa::plain_canonical_str(d));
+        args.push("--lib".to_string());
+        args.push(fa::plain_canonical_str(d));
     }
-    cmd.push_arg("--native-emit").push_arg(&out).push_arg(&root);
-    cmd.push_env("LOFT_HEADERS", &prepared.hdr)
-        .push_env("LOFT_WRITE_HEADERS", &new_hdr)
-        .push_env("LOFT_C_UNITS", "1")
-        .push_env("LOFT_UNIT_USE", binds.join(";"))
-        .push_env("LOFT_PER_FILE", "0")
-        .push_env("LOFT_SOURCE_ROOTS", &prepared.roots)
-        .push_env("LOFT_NO_CACHE", "1");
+    args.push("--native-emit".to_string());
+    args.push(out.to_string_lossy().to_string());
+    args.push(root.to_string_lossy().to_string());
+    let env = [
+        ("LOFT_HEADERS", prepared.hdr.to_string_lossy().to_string()),
+        ("LOFT_WRITE_HEADERS", new_hdr.to_string_lossy().to_string()),
+        ("LOFT_C_UNITS", "1".to_string()),
+        ("LOFT_UNIT_USE", binds.join(";")),
+        ("LOFT_PER_FILE", "0".to_string()),
+        ("LOFT_SOURCE_ROOTS", prepared.roots.clone()),
+        ("LOFT_NO_CACHE", "1".to_string()),
+    ];
+    for a in &args {
+        cmd.push_arg(a);
+    }
+    for (k, v) in &env {
+        cmd.push_env(k, v);
+    }
+    // The job's command, beside its work: a job that fails leaves its directory, and
+    // `sh rerun.sh` runs it again by hand, alone (SPLIT_BUILD.md § The per-file build).
+    let quote = |v: &str| format!("'{}'", v.replace('\'', "'\\''"));
+    let mut script = String::from("#!/bin/sh\n");
+    for (k, v) in &env {
+        script.push_str(&format!("{k}={} \\\n", quote(v)));
+    }
+    script.push_str(&quote(&exe.to_string_lossy()));
+    for a in &args {
+        script.push(' ');
+        script.push_str(&quote(a));
+    }
+    script.push_str(" \"$@\"\n");
+    let _ = fa::write(work.join("rerun.sh"), script);
     // A live rebuild's world check (`LOFT_CHECK_WORLD`) asks of the program's types: a library
     // job parses no program, and would refuse every world it was handed.
     cmd = cmd.env_remove("LOFT_CHECK_WORLD");
@@ -551,19 +627,41 @@ fn run_job(
             String::from_utf8_lossy(&ran.stderr).trim_end().to_string(),
         ));
     }
+    // A trace asked of the run is asked of its jobs: what a job's front end says reaches the
+    // terminal, each line marked `job: ` — a job parses its own files on purpose, and its trace
+    // read as the run's would say the run parsed them.
+    if trace() || std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+        for line in String::from_utf8_lossy(&ran.stderr).lines() {
+            eprintln!("job: {line}");
+        }
+    }
+    // Only a member's header is this job's to keep: a header is placed with its file's stored
+    // unit, and a file this job only used has no unit stored here.
+    let stems: HashSet<String> = members.iter().map(|m| header_stem(&m.label)).collect();
     for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
-        if let Some(name) = fa::file_name(&entry) {
+        if let Some(name) = fa::file_name(&entry)
+            && name
+                .split_once(".hdr")
+                .is_some_and(|(stem, _)| stems.contains(stem))
+        {
             let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
         }
     }
     let c = fa::read_to_string(&out).map_err(|e| e.to_string())?;
     let mut stored: HashSet<String> = HashSet::new();
+    let own: HashSet<String> = members
+        .iter()
+        .map(|m| fa::plain_canonical_str(&m.path))
+        .collect();
     for (name, body) in units_of(&c) {
         let Some(path) = name.strip_prefix("file ") else {
             continue;
         };
         let path = fa::plain_canonical_str(path);
-        if Path::new(&path) == root || body.contains(loft::c::SPLIT_PLACED) {
+        // Only a member's unit is this job's to store.  A placed file's unit here holds only
+        // what its header carries a body for (a default's function, a field's fill), and its
+        // own build's unit holds that and the rest.
+        if !own.contains(&path) || body.contains(loft::c::SPLIT_PLACED) {
             continue;
         }
         store_unit(
@@ -607,7 +705,9 @@ fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
     // A unit stored under other inputs is never read again.
     let prefix = unit_prefix(path);
     for old in fa::read_dir(units).unwrap_or_default() {
-        if fa::has_extension(&old, "c") && old.file_name().is_some_and(|n| n.starts_with(&prefix)) {
+        if fa::has_extension(&old, "c")
+            && fa::file_name(&old).is_some_and(|n| n.starts_with(&prefix))
+        {
             let _ = fa::remove_file(&old);
         }
     }
@@ -636,6 +736,7 @@ pub(crate) fn link_seed(prepared: &Prepared) -> String {
                     l.starts_with("extern const ")
                         || l.starts_with(loft::c::TYPE_RECIPE)
                         || loft::c::dispatcher_code(l).is_some()
+                        || *l == loft::c::DROP_CLOSURE
                 }) {
                     seed.push_str(line);
                     seed.push('\n');
@@ -695,9 +796,26 @@ pub(crate) fn splice(
     let mut paths: Vec<String> = placed.into_iter().collect();
     paths.sort_unstable();
     for path in &paths {
-        let text = fa::read_to_string(unit_file(&prepared.units, path)).map_err(|_| {
+        let want = unit_file(&prepared.units, path);
+        let text = fa::read_to_string(&want).map_err(|_| {
+            // What is stored for the file under other inputs, if anything: a unit another
+            // build stored under its own switches tells a missing unit from a moved one.
+            let prefix = unit_prefix(path);
+            let others: Vec<String> = fa::read_dir(&prepared.units)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(fa::file_name)
+                .filter(|n| n.starts_with(&prefix))
+                .collect();
             format!(
-                "the per-file build has no unit of {path}; remove {} and build again",
+                "the per-file build has no unit of {path} ({} wanted; stored: {}); remove {} \
+                 and build again",
+                fa::file_name(&want).unwrap_or_default(),
+                if others.is_empty() {
+                    "none".to_string()
+                } else {
+                    others.join(", ")
+                },
                 prepared.state.display()
             )
         })?;
@@ -708,6 +826,16 @@ pub(crate) fn splice(
     head.extend(tail);
     check_copies(&head)?;
     record_program_uses(data, prepared);
+    // A library with no function body has no unit in the C: it is stored empty, as a job
+    // stores such a member's, or the next build takes the file for one a failed build left
+    // with a header and no unit, and runs its front end again.
+    for lib in known_libs(&prepared.state, &prepared.hdr) {
+        if lib.keys.as_ref().is_some_and(|k| !k.bodied)
+            && !fa::exists(unit_file(&prepared.units, &lib.path))
+        {
+            store_unit(&prepared.units, &lib.path, "")?;
+        }
+    }
     Ok(head.concat())
 }
 

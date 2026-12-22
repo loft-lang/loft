@@ -20,7 +20,6 @@ registered	@FR-F-Bound	the port reads, type-checks and builds the #bound check i
 registered	@C202	the port has no shipped tier, so a marker is always checked
 registered	@FR-E-Assert	the port fails a marker's check with the same `n_assert` call	selfhost/src/el_ex_assign.loft
 registered	@FR-F-Decreases	the port lowers the marker where it reads it	selfhost/src/el_ex_assign.loft
-registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
 registered	loft#1040	A deferred `par` is kept and expanded in the port's par module (`expand_deferred_par`), which carries the issue.	selfhost/src/el_par.loft
 registered	@FR-B-Ref-AnnotationOnly	The port refuses a `&` outside a bind site in its syntax diagnostics walk, which carries the rule.	selfhost/src/el_diag.loft
 registered	@FR-B-Ref-StoredRef	The port admits a `&` as a struct-literal field's value on the field's type in its syntax diagnostics walk, which carries the rule.	selfhost/src/el_diag.loft
@@ -136,7 +135,6 @@ registered	loft#1281	A captured heap parameter a lambda rebinds whole is refused
 registered	@FR-Disp-Trigger	the port owes it: no trigger map — a method, type or builder the program names with no `use` of the library that provides it loads no package, so p3/settle/w58 (a `bag(…)` builder from a `path =` dependency) answers `Unknown function bag` on both halves where Rust prints 2 — loft-in-loft parity, @PLN91
 registered	loft#2912	The port keeps the pass-1 binds it could not lower on the elaborator (`El`), and never renames one onto the return buffer.	selfhost/src/el.loft
 registered	@FR-R-Rebind	The pairs pass 1 proved bound once by a whole parameter copy are the port's `El::param_copy_binds`, read where the copy into the return buffer is lowered.	selfhost/src/el_ex_assign.loft
-registered	@FR-O-Opaque	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	loft#2922	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	@FR-M-Sep	the port owes it: the comma after a block-bodied match arm is optional
 registered	@FR-N-Guard	the port keeps where a proof ends in its proof walk	selfhost/src/el_ex_proof.loft

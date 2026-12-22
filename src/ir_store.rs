@@ -1979,12 +1979,67 @@ pub struct RunSidecarShape {
     pub dump: String,
 }
 
-/// The sidecars of every root type a store is persisted, loaded or verified as: the type the
-/// C backend reads off each such call's value (`store_value_type`, then `root_type`), with the
-/// layout identity the C backend writes for it.
+/// The sidecars of every root type a store is persisted, loaded or verified as
+/// ([`sidecar_roots`]), with the layout identity the C backend writes for it.
 #[must_use]
 pub fn run_image_sidecars(data: &Data, program: &Stores) -> Vec<RunSidecarShape> {
+    sidecar_roots(data, program)
+        .into_iter()
+        .map(|tp| sidecar_shape(program, tp))
+        .collect()
+}
+
+/// The root type a store holding a value of `tp` is minted as (`Cx::root_type`), or `u16::MAX`
+/// for a type that names none — an untyped `reference`.
+fn minted_as(
+    data: &Data,
+    program: &Stores,
+    scratch: &mut Option<Stores>,
+    source: u16,
+    tp: &Type,
+) -> u16 {
+    match tp.base() {
+        Type::Reference(r, _) | Type::Enum(r, true, _) => data.def(*r).known_type(),
+        Type::Vector(elm, _) => data.owned_vector_type(elm, source),
+        other => {
+            let sc = scratch.get_or_insert_with(|| {
+                let mut s = program.clone();
+                s.max = 0;
+                s
+            });
+            keyed_local_type_in(data, sc, program.types.len(), other).unwrap_or(u16::MAX)
+        }
+    }
+}
+
+/// Every root type a store of the program can be minted as, as far as its own functions show:
+/// the type of each variable and each result outside the standard library.  What a store
+/// named only by an untyped `reference` may be; the store's own type picks among them at run
+/// time, and one that is not here is refused there.
+fn minted_roots(data: &Data, program: &Stores, scratch: &mut Option<Stores>, tps: &mut Vec<u16>) {
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if def.def_type != DefType::Function || def.is_stdlib() {
+            continue;
+        }
+        let vars = def.variables();
+        let held = (0..vars.count()).map(|v| vars.tp(v));
+        for t in held.chain(std::iter::once(def.returned())) {
+            let tp = minted_as(data, program, scratch, def.source(), t);
+            if (tp as usize) < program.types.len() && !tps.contains(&tp) {
+                tps.push(tp);
+            }
+        }
+    }
+}
+
+/// Every root type a store is persisted, loaded or verified as: the type the C backend reads
+/// off each such call's value (`store_value_type`, then `root_type`), and for a value whose
+/// type is an untyped `reference` every type a store of the program is minted as.
+#[must_use]
+pub fn sidecar_roots(data: &Data, program: &Stores) -> Vec<u16> {
     let mut tps: Vec<u16> = Vec::new();
+    let mut open = false;
     let mut scratch: Option<Stores> = None;
     for d in 0..data.definitions() {
         let def = data.def(d);
@@ -1997,6 +2052,8 @@ pub fn run_image_sidecars(data: &Data, program: &Stores) -> Vec<RunSidecarShape>
                 data.def(*c).name.as_str(),
                 "n_store_persist_copy"
                     | "n_store_load"
+                    | "n_store_load_url"
+                    | "n_store_load_url_trusted"
                     | "n_store_verify"
                     | "n_store_load_key"
                     | "n_store_load_key_text"
@@ -2019,26 +2076,18 @@ pub fn run_image_sidecars(data: &Data, program: &Stores) -> Vec<RunSidecarShape>
             let Some(Value::Var(var)) = a else {
                 return;
             };
-            let tp = match vars.tp(*var).base() {
-                Type::Reference(r, _) | Type::Enum(r, true, _) => data.def(*r).known_type(),
-                Type::Vector(elm, _) => data.owned_vector_type(elm, def.source()),
-                other => {
-                    let sc = scratch.get_or_insert_with(|| {
-                        let mut s = program.clone();
-                        s.max = 0;
-                        s
-                    });
-                    keyed_local_type_in(data, sc, program.types.len(), other).unwrap_or(u16::MAX)
-                }
-            };
-            if tp != u16::MAX && !tps.contains(&tp) {
+            let tp = minted_as(data, program, &mut scratch, def.source(), vars.tp(*var));
+            if tp == u16::MAX {
+                open = true;
+            } else if !tps.contains(&tp) {
                 tps.push(tp);
             }
         });
     }
-    tps.into_iter()
-        .map(|tp| sidecar_shape(program, tp))
-        .collect()
+    if open {
+        minted_roots(data, program, &mut scratch, &mut tps);
+    }
+    tps
 }
 
 /// One root type's sidecar row: the layout identity the C backend writes for it, and each paged

@@ -201,7 +201,7 @@ fn view_place_in<'a>(
             for arg in args {
                 let inner = peel_stack_ref(arg, data);
                 if let Some((place, elems)) = named_place_depth(inner, data)
-                    && !function.is_compiler_generated(place.0)
+                    && !function.is_hidden_container(place.0)
                 {
                     let elems = elems.max(1);
                     match out.iter_mut().find(|(p, _)| *p == place) {
@@ -220,7 +220,7 @@ fn view_place_in<'a>(
             let p = crate::use_analysis::returned_param(data.def(*d_nr));
             if let Some(arg) = args.get(p as usize)
                 && let Some((base_place, base_at)) = call_arg_at(arg, data)
-                && !function.is_compiler_generated(base_place.0)
+                && !function.is_hidden_container(base_place.0)
             {
                 let callee_places = crate::use_analysis::callee_return_places(data, *d_nr, true, 0);
                 if callee_places.is_empty() {
@@ -293,7 +293,7 @@ fn view_place_in<'a>(
                     // rooted at one (`inner` out of a capture `e`) views a place inside it, and
                     // the walk resolves the capture on to the subject's place.  Dropped, a whole
                     // write of the subject from `inner` copied a released record (`null`).
-                    !function.is_compiler_generated(*c)
+                    !function.is_hidden_container(*c)
                         || (function.pattern_captures.contains(c)
                             && !crate::env_once!(
                                 std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
@@ -471,7 +471,10 @@ pub fn named_place_depth(arg: &Value, data: &Data) -> Option<((u16, u32), u8)> {
     let arg = peel_walk_vec(arg, data);
     match arg.unspan() {
         Value::Var(c) => Some(((*c, ANY_FIELD), 0)),
-        other => crate::use_analysis::projection_place_depth(data, other),
+        // `@FR-L-CapHeap` — so is a captured variable, named through the closure record.
+        other => crate::use_analysis::captured_place(data, other)
+            .map(|place| (place, 0))
+            .or_else(|| crate::use_analysis::projection_place_depth(data, other)),
     }
 }
 

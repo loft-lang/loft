@@ -16,6 +16,11 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A tuple holds no `reference<T>`.**  A tuple member is a value, so `(integer, reference<Node>?)`
+is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored
+null read as present.  Put the pair in a struct whose field is the reference: `struct Link { k:
+integer, r: reference<Node>? }`.  A record held by value, `(integer, Leaf?)`, is unchanged.
+
 **An absent value matches only `null` and `_`.**  A `match` on a `vector?`, `boolean?`, record
 or enum that may be null no longer lets an absent value take a value arm: `[]` does not take an
 absent vector, `false` does not take an absent `boolean`, and a struct pattern does not take an
@@ -337,6 +342,19 @@ own (`c = p; set(c)`).  A link to a part (`l = &p.inner`), handing on a `&` para
 no longer told to drop its `&`.
 
 ### New
+
+**`--native` builds a program one file at a time.**  Each library file is compiled once into a
+unit of its own, and an edit rebuilds only the files it reaches: a change inside a function body
+recompiles that one file.  The program answers exactly as a whole-program build does.  A
+`--ship` build still compiles the whole program as one, for the fastest binary;
+`LOFT_PER_FILE=0` builds the whole program for `--native` too.  `--native --production` builds
+the whole program as well, now with full optimisation, and keeps the function names a logged
+fault reports.
+**A native program is built file by file.**  `loft --native` compiles each `.loft` file of a
+program on its own, from the declarations of the files it uses, and keeps each file's C unit.
+After an edit only the edited file is compiled again, and a library file's edit costs that one
+file's front end; the program answers exactly as before.  Set `LOFT_PER_FILE=0` to build the
+program in one piece.
 
 **`loft fmt` takes a directory.**  `loft fmt --check src` checks every `.loft` file under `src`
 and names the ones that are not in the canonical format; `--write` formats them.  Build output

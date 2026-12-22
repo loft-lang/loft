@@ -929,6 +929,26 @@ int64_t loft_crt_c_call(int64_t stk, int64_t top, const char *sym, int64_t symle
         else { memcpy(&a[k], q, 8); }
         at += 8;
     }
+    if (ret_bits == 65) {
+        typedef double (*d0)(void);
+        typedef double (*d8)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+        double dr = (nargs == 0) ? ((d0) f)() : ((d8) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+        for (int64_t k = 0; k < nargs; k++) free(owned[k]);
+        ok[0] = 0;
+        int64_t bits = 0;
+        memcpy(&bits, &dr, 8);
+        return bits;
+    }
+    if (ret_bits == 33) {
+        typedef float (*g0)(void);
+        typedef float (*g8)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+        float fr = (nargs == 0) ? ((g0) f)() : ((g8) f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+        for (int64_t k = 0; k < nargs; k++) free(owned[k]);
+        ok[0] = 0;
+        uint32_t bits = 0;
+        memcpy(&bits, &fr, 4);
+        return (int64_t) bits;
+    }
     typedef int64_t (*f0)(void);
     typedef int64_t (*f8)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
     int64_t r;
@@ -2061,6 +2081,47 @@ int64_t loft_crt_pg_load_key(int64_t s, int64_t r, int64_t p, const char *path, 
     return n > 0 ? 1 : 0;
 }
 
+static char loft_crt_lazy_why[512];
+
+int64_t loft_crt_pg_lazy_key(int64_t s, int64_t r, int64_t p, const char *path, int64_t plen, int64_t sc,
+                             const char *refusal, int64_t rlen, int64_t content, int64_t coll, int64_t kind,
+                             int64_t key, const char *tkey, int64_t tlen, int64_t is_text) {
+    loft_cx *cx = &loft_main_cx;
+    loft_crt_lazy_why[0] = 0;
+    if (sc < 0 || sc >= loft_crt_nsidecars || !LOFT_CRT_TP_OK(coll)) return 0;
+    free(cx->pg_refusal);
+    cx->pg_refusal = 0;
+    const char *why = rlen > 0 ? loft_crt_cstr(cx, refusal, rlen) : 0;
+    loft_str spath = loft_crt_str(cx, path, plen);
+    loft_kv kv = is_text ? loft_kv_text(cx, loft_crt_str(cx, tkey, tlen)) : loft_kv_int(cx, key);
+    int64_t n = loft_pg_load_keys(cx, (const loft_tdesc *) loft_crt_types, loft_crt_ref(cx, s, r, p), spath,
+                                  &loft_crt_sidecars[sc], why, (uint16_t) (content < 0 ? 0 : content),
+                                  loft_crt_types[coll].keys, loft_crt_types[coll].nk, (int) kind, &kv, 1);
+    if (n > 0) return 1;
+    char *cpath = loft_cpath(cx, spath, 0);
+    loft_pg probe;
+    char open_why[384];
+    open_why[0] = 0;
+    int reached = loft_pg_open(cx, &probe, cpath, open_why, sizeof open_why);
+    loft_pg_close(cx, &probe);
+    free(cpath);
+    if (!reached) {
+        snprintf(loft_crt_lazy_why, sizeof loft_crt_lazy_why, "%s", open_why);
+        return -1;
+    }
+    if (cx->pg_refusal) {
+        snprintf(loft_crt_lazy_why, sizeof loft_crt_lazy_why, "%s", cx->pg_refusal);
+        return -1;
+    }
+    return 0;
+}
+
+int64_t loft_crt_pg_lazy_err(char *out, int64_t cap) {
+    int64_t n = (int64_t) strlen(loft_crt_lazy_why);
+    if (n <= cap && n > 0) memcpy(out, loft_crt_lazy_why, (size_t) n);
+    return n;
+}
+
 /* `store_load_keys(r, path, keys)` (`loft_pg_load_key_list`): every key of the vector `(ls, lr, lp)`
  * read; how many records were. */
 int64_t loft_crt_pg_load_keys(int64_t s, int64_t r, int64_t p, const char *path, int64_t plen, int64_t sc,
@@ -3016,6 +3077,15 @@ static int loft_crt_has_saved_cwd = 0;
 static char loft_crt_anchor_buf[4096];
 
 void loft_crt_enter_source_dir(const char *dir, int64_t dir_len, int64_t program_relative) {
+    {
+        loft_cx *cx = &loft_main_cx;
+        const char *ml = getenv("LOFT_CRT_MEMORY_LIMIT");
+        int ok = 0;
+        if (ml) {
+            loft_heap_limit = loft_heap_parse_limit(cx, ml, &ok);
+            if (!ok) loft_heap_limit = 0;
+        }
+    }
 #if defined(LOFT_POSIX)
     if (getcwd(loft_crt_saved_cwd, sizeof loft_crt_saved_cwd)) loft_crt_has_saved_cwd = 1;
     else loft_crt_has_saved_cwd = 0;

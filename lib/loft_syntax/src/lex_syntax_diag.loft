@@ -39,6 +39,32 @@ fn unclosed_delimiter(p: syntax::Syntax, upto: integer) -> text {
   ""
 }
 
+fn has_unclosed_brace(p: syntax::Syntax, upto: integer) -> boolean {
+  braces = 0;
+  in_hole = false;
+  hole_braces = 0;
+  lim = if upto < len(p.src) { upto } else { len(p.src) };
+  for i in 0..lim {
+    t = p.src[i]!;
+    if t is StrHole {
+      in_hole = true;
+      hole_braces = 0;
+    } else if in_hole {
+      if t is LBrace { hole_braces += 1; }
+      else if t is RBrace {
+        if hole_braces > 0 { hole_braces -= 1; }
+        else { in_hole = false; }
+      } else if (t is Str) && hole_braces == 0 {
+        in_hole = false;
+      }
+    } else {
+      if t is LBrace { braces += 1; }
+      else if t is RBrace { if braces > 0 { braces -= 1; } }
+    }
+  }
+  braces > 0
+}
+
 pub fn emit_lex_errors(p: syntax::Syntax, target_file: text, d: diagnostics::Diagnostics) -> boolean {
   hit = false;
   for i in 0..len(p.src) {
@@ -183,6 +209,75 @@ pub fn emit_parse_failure(p: syntax::Syntax, target_file: text, d: diagnostics::
       }
     }
     di += 1;
+  }
+
+  // Unclosed format hole (`"{r:128,g:0,b:64}"`): a `StrHole` on `ln` before `f` with no closing
+  // `Str` yet before `f`, followed by tokens that are neither a valid `:spec` nor `}`.
+  hi = f;
+  hole_idx = -1;
+  #decreases hi + 1
+  while hi >= 0 && (p.line[hi] ?? 0) == ln {
+    ht = p.src[hi]!;
+    if ht is Str {
+      break;
+    }
+    if ht is StrHole {
+      hole_idx = hi;
+      break;
+    }
+    hi -= 1;
+  }
+  if hole_idx >= 0 {
+    h_col = p.col[f + 1] ?? cl;
+    diagnostics::add_at(
+      d,
+      diagnostics::DG_ERROR,
+      "this format hole does not close here — a hole holds one expression, then an optional `:spec`, then `}}`; write `{{{{` and `}}}}` for literal braces",
+      target_file,
+      ln,
+      h_col
+    );
+    // Match `Parser::parse_string`'s void-return cascade when the format string sits on the RHS
+    // of a comparison inside a call inside a block (`tests/reference/format-braces-refused.loft`).
+    bi = hole_idx - 1;
+    while bi >= 0 && (p.src[bi]! is Space || p.src[bi]! is LineEnd) {
+      bi -= 1;
+    }
+    if bi >= 0 && (p.src[bi]! is EqEq || p.src[bi]! is Ne) {
+      op_sp = spell(p.src[bi]!);
+      diagnostics::add_at(d, diagnostics::DG_ERROR, "No matching operator '{op_sp}' on 'text' and 'void'", target_file, ln, cl);
+    }
+    unclosed_call = false;
+    pi2 = hole_idx - 1;
+    pbal = 0;
+    #decreases pi2 + 1
+    while pi2 >= 0 && (p.line[pi2] ?? 0) == ln {
+      pt2 = p.src[pi2]!;
+      if pt2 is RParen { pbal += 1; }
+      else if pt2 is LParen {
+        if pbal == 0 { unclosed_call = true; break; }
+        pbal -= 1;
+      }
+      pi2 -= 1;
+    }
+    if unclosed_call {
+      diagnostics::add_at(d, diagnostics::DG_ERROR, "Expect token )", target_file, ln, cl);
+      diagnostics::add_at(d, diagnostics::DG_ERROR, "Expect token ;", target_file, ln, cl);
+      if has_unclosed_brace(p, hole_idx) {
+        end_col = cl;
+        ei = f;
+        #decreases len(p.src) - ei
+        while ei < len(p.src) && (p.line[ei] ?? 0) == ln {
+          if p.src[ei]! is RParen || p.src[ei]! is Semi {
+            end_col = p.col[ei] ?? end_col;
+          }
+          ei += 1;
+        }
+        diagnostics::add_at(d, diagnostics::DG_ERROR, "Expect token }}", target_file, ln, end_col);
+        diagnostics::add_at(d, diagnostics::DG_ERROR, "Syntax error: unexpected ')'", target_file, ln, end_col);
+      }
+    }
+    return;
   }
 
   // `return` followed by an invalid token or unexpected terminator.

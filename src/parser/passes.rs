@@ -168,18 +168,17 @@ impl Parser {
         if !default {
             self.lexer.set_lint_scope_for(filename);
             self.diagnostics.set_lint_scope_for(filename);
-        }
-        if !default {
             self.note_entry_dir(filename);
-        }
-        if !default && self.own_lib.is_none() {
-            self.own_lib = self.own_lib_of(filename);
+            if self.own_lib.is_none() {
+                self.own_lib = self.own_lib_of(filename);
+            }
         }
         self.vars.logging = false;
         Self::load_main_file(&mut self.lexer, filename, content);
         if !default && self.program_entry.is_none() {
             self.program_entry = Some(self.lexer.pos().file);
         }
+        self.main_file = (!default).then(|| self.lexer.pos().file);
         self.start_program_parse();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
@@ -2323,6 +2322,7 @@ impl Parser {
         if !default && self.program_entry.is_none() {
             self.program_entry = Some(self.lexer.pos().file);
         }
+        self.main_file = (!default).then(|| self.lexer.pos().file);
         self.first_pass_walks(filename, Some(content));
         self.resolve_deferred_unknowns();
         self.between_passes();
@@ -3205,7 +3205,20 @@ impl Parser {
             .collect()
     }
 
+    /// Is `f` the program's own file, by its canonical path?  No `use` loads that file, so no
+    /// name of `use_paths` answers for it.
+    pub(super) fn is_main_file(&self, f: &str) -> bool {
+        self.main_file.is_some_and(|m| {
+            !m.is_empty()
+                && crate::file_access::plain_canonical_str(m.as_str())
+                    == crate::file_access::plain_canonical_str(f)
+        })
+    }
+
     pub(super) fn source_loaded_from(&self, f: &str) -> Option<u16> {
+        if self.is_main_file(f) {
+            return Some(crate::data::MAIN_SOURCE);
+        }
         let canonical = crate::file_access::plain_canonical_str(f);
         // Every id that names this file, not just one of them: `use_paths` outlives a
         // single pass (it is the parser's, while `use_names` is reset between the two),

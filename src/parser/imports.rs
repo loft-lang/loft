@@ -802,6 +802,45 @@ impl Parser {
         self.switch_to_dep(f);
     }
 
+    /// Bind the `use` just read of library `id`, whose source is already here: the qualifier,
+    /// its alias, and the import of the names `spec` asks for; then the statement's `;`.
+    ///
+    /// A bare `use foo;` binds only the `foo::` qualifier, and so does `use foo as m;` (`m::`):
+    /// names come in unqualified only through an explicit `::*` or `::(…)` spec, so a library
+    /// growing a name can never collide with the program's own (@C98).  A bare one still brings
+    /// the library's operator definitions (`Data::import_operators`), so it queues an empty
+    /// name list.
+    pub(super) fn bind_loaded_use(
+        &mut self,
+        id: &str,
+        alias: Option<&String>,
+        spec: Option<ImportSpec>,
+        bare_use: bool,
+    ) {
+        let lib_source = self.data.get_source(id);
+        // `@FR-F-Reach` — any spelling of a `use` reaches the library.
+        self.data.note_reach_edge(self.data.source, lib_source);
+        if bare_use {
+            self.data.record_bare_use(self.data.source, id, lib_source);
+        }
+        if let Some(alias) = alias {
+            self.data.use_alias(alias, lib_source);
+        }
+        self.pending_imports.push(PendingImport {
+            for_source: self.data.source,
+            lib_source,
+            spec: spec.unwrap_or(ImportSpec::Names(Vec::new())),
+            public: self.use_public,
+        });
+        if !self.lexer.has_token(";") {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "Missing ';' after 'use {id}' — use statements must end with a semicolon"
+            );
+        }
+    }
+
     /// Remember which FILE a `use` short-name was loaded from (loft#912).
     ///
     /// Called at every site that pairs `Data::use_add` with a resolved path, so the
@@ -840,6 +879,22 @@ impl Parser {
         self.place_at(id, &f);
     }
 
+    /// A per-file job's `use per_file_unit_<n>` of a file this pass already loaded under its
+    /// own name is that library (loft#1080): the name is aliased onto it, on each pass at the
+    /// same `use`, and the file is never read a second time.
+    pub(super) fn alias_unit_use(&mut self, id: &str) {
+        if self.data.use_exists(id) {
+            return;
+        }
+        let Some(f) = crate::per_file::unit_use(id) else {
+            return;
+        };
+        if let Some(lib) = self.source_loaded_from(&f) {
+            self.data.use_alias(id, lib);
+            self.record_use_path(id, &f);
+        }
+    }
+
     /// [`Parser::place_from_header`] for a library `id` already resolved to file `f`: every
     /// site that would load a used file asks this first, and finds the library loaded when
     /// it was placed.
@@ -872,10 +927,26 @@ impl Parser {
     fn place_file(&mut self, dir: &str, id: &str, f: &str) -> Result<(), String> {
         // A file already loaded under another name is that library, as a parse binds it
         // (loft#1080): the name is aliased onto it, never placed a second time.
+        // Only a PLACED file's second name stays bound across pass 2 (`preload_use`): a placed
+        // file is never read again.  A parsed one is read again on pass 2, where the walk must
+        // reach it by the name it reached it by on pass 1; bound ahead, its second name made
+        // pass 2 skip the file, and every default and body in it kept its pass-1 reading
+        // (`@FR-F-Order`, @PLN249's gate: a group job of files that use each other).
         if let Some(lib) = self.source_loaded_from(f) {
             if !self.data.use_exists(id) {
                 self.data.use_alias(id, lib);
-                self.data.preload_use(id, lib);
+                let placed = self
+                    .placed_files
+                    .contains(&crate::file_access::plain_canonical_str(f));
+                if placed {
+                    self.data.preload_use(id, lib);
+                }
+                if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+                    eprintln!(
+                        "[headers] {id} names the {} file loaded as source {lib}",
+                        if placed { "placed" } else { "parsed" }
+                    );
+                }
                 self.record_use_path(id, f);
             }
             return Ok(());
@@ -960,6 +1031,10 @@ impl Parser {
     /// outside use is loaded or in `failed` (callees first): parsed instead, with why, when a
     /// member has no header fit to place or uses a file that could not be placed.
     #[cfg(feature = "mmap")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one placement in the order the parser's state needs: headers read, placed, then their instances and bound stubs made"
+    )]
     fn place_header_group(
         &mut self,
         dir: &str,
@@ -1009,18 +1084,63 @@ impl Parser {
             &members,
             &|uf| outside.get(uf).copied(),
         )?;
-        for (&m, defs) in group.iter().zip(placement.defs) {
+        // A placed bound holder's method stubs, made as its file's parse made them
+        // (`create_bound_method_stubs`): the header carries the holder and its bounds, and its
+        // methods are keyed to the stubs (`Data::method_key`), which an instance made below
+        // looks up when it checks a bound the holder stands in for.
+        let holders: Vec<(u32, Vec<u32>)> = placement
+            .defs
+            .iter()
+            .flatten()
+            .filter(|&&d| self.data.def(d).bound_holder && !self.data.def(d).bounds.is_empty())
+            .map(|&d| (d, self.data.def(d).bounds.clone()))
+            .collect();
+        for (holder, bounds) in holders {
+            self.create_bound_method_stubs(holder, &bounds);
+        }
+        // A body that travels in a header names the generic instances its parse made; the
+        // program makes each one it lacks as a call would (`headers::PendingInstance`).
+        let mut made = Vec::new();
+        for p in &placement.pending {
+            let name = self.data.def(p.template).name.clone();
+            let d = self.instantiate_template(p.template, &name, &p.types);
+            if d == u32::MAX {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "internal: placing {} needs `{name}` at {:?}, which could not be made",
+                    nodes[group[p.member]].id,
+                    p.types
+                );
+                continue;
+            }
+            made.push((p.member, p.mark, d));
+        }
+        crate::headers::patch_instances(&mut self.data, &placement, &made);
+        let mut made_of = placement.made;
+        for &(member, mark, d) in &made {
+            if let Some(m) = made_of.get_mut(member) {
+                m.insert(mark, d);
+            }
+        }
+        for ((&m, defs), made) in group.iter().zip(placement.defs).zip(made_of) {
             let n = &mut nodes[m];
             if let Ok(header) = std::mem::replace(&mut n.header, Err(String::new())) {
                 self.placed_headers.push(crate::headers::PlacedFile {
                     header,
                     defs,
                     keys: placement.keys.clone(),
+                    made,
                 });
             }
             let n = &nodes[m];
             self.placed_files
                 .insert(crate::file_access::plain_canonical_str(&n.file));
+            // A placed file is a source of the program as a parsed one is: the key a native
+            // run is served from holds its hash.
+            if self.track_sources && !self.parsed_sources.contains(&n.file) {
+                self.parsed_sources.push(n.file.clone());
+            }
             self.record_use_path(&n.id, &n.file);
             // The package a placed file belongs to is registered as a parsed file's is
             // (`probe_cmdline_lib_dirs`): its `[c]` shim is linked into the program, and a

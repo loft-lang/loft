@@ -690,6 +690,11 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (el_types::base(result) is TyVector || keyed_kind(el_types::base(result))) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
+    // (A call answering a store of its own — a bodiless native, `parse`, a call through a function value — is returned as it
+    // stands: the body's exit walk copies it into the buffer, `mid_deliver`.)
+    if el_types::base(result) is TyVector && (match el_ir::unspan(v.code) { NdCall { def_nr: rcd, args: rca } => el_ex_base::answers_own_store(e, rcd, len(rca)), _ => false } || el_ex_base::calls_through_a_value(vars, v.code)) {
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
     if (!el_ex_call::scalar(el_types::base(result)) && !scalar_tuple) || result is TyVoid {
       el::refuse(e, "a `return` with a value of this type: {type_kind(result)}");
       return ex(ir::NdNull, ir::TyNever);
@@ -885,7 +890,16 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   }
   // (A call through a function value answers a record of no buffer this frame knows: `ref_return`
   // takes no decision at a `return` of one — `return f(4)` is handed up as it is.)
+  // `@FR-O-Buffer` — but one through a PARAMETER answers a store of its own, or the capture of
+  // the closure the caller passed, never the buffer: it is copied in (`materialised_return`), as
+  // the tail's is.  `LOFT_NO_RETURN_FNREF_COPY=1` hands it up as it is.
   if el_ir::unspan(x) is NdCallRef {
+    if el_ex_base::calls_a_fnref_parameter(vars, x) && env_variable("LOFT_NO_RETURN_FNREF_COPY") == null {
+      fm = materialised_return(e, vars, v, -1, result);
+      if fm != null {
+        return fm!;
+      }
+    }
     return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
   }
   // (`ref_return`'s `ls` for a literal is empty: no promotion on the first pass, and none on the
@@ -1342,9 +1356,21 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   lroot = el_expressions::read_root(e, x);
   lifted_src = match lroot { NdBlock { block: lrb } => lrb[0].name == "inline_container", _ => false };
   tuple_proj_src = (x is NdTupleGet) || match x { NdBlock { block: tpb } => tpb[0].name == "tuple_tmp", _ => false };
-  if w < 0 && (x is NdCall || tuple_proj_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src) {
+  // (…or what a call through a fn-ref PARAMETER answered, `return f(4)`: `record_return`'s
+  // leg for it.)
+  fnref_src = el_ex_base::calls_a_fnref_parameter(vars, x);
+  if w < 0 && (x is NdCall || tuple_proj_src || fnref_src) && heap_def(el_types::base(result)) >= 0 && (proot >= 0 && !vars.vars[proot].argument || (!tuple_proj_src && !fnref_src && el_ex_assign::call_rooted(e, vars, x)) || dbref_src || lifted_src || fnref_src) {
     src = x;
     pre: vector<ir::Node> = [];
+    // (`bind_return_source`: an answer the slot's `fn(…) -> S?` says may be nothing is read once
+    // into `__ret_root_N`, which the null test and the copy read.)
+    fnref_ans = if fnref_src { el_ex_base::value_call_answer(vars, x) } else { null };
+    if fnref_ans != null && fnref_ans! is TyOptional && !e.first_pass {
+      frr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(fnref_ans!));
+      el_vars::set_defined(vars, frr);
+      pre = [el_ir::v_set(frr, x)];
+      src = ir::NdVar { n: frr };
+    }
     // (`bind_return_source`: a read off a lifted container is read whole, once, into a `τ?`
     // handle borrowing that container — `__ret_src_N` — which the null test and the copy read.)
     if lifted_src && !e.first_pass {
@@ -1354,7 +1380,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       src = ir::NdVar { n: lrs };
     }
     // (`bind_return_source` runs on the second pass alone: `_ret_root_N` is minted there.)
-    if proot < 0 && !e.first_pass && !dbref_src && !lifted_src {
+    if proot < 0 && !e.first_pass && !dbref_src && !lifted_src && !fnref_src {
       root_call = el_ir::unspan(el_ex_assign::projection_root(e, x) ?? ir::NdNull);
       rr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(el_types::base(match root_call { NdCall { def_nr } => el::def(e, def_nr).returned[0] ?? ir::TyVoid, _ => ir::TyVoid })));
       pre = [el_ir::v_set(rr, root_call)];
@@ -1362,7 +1388,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     }
     // A local's view whose addressing has an effect (`w[next(c)].a`) is read ONCE into a
     // `__ret_src_N`, which both the null test and the copy read (`bind_return_source`).
-    if proot >= 0 && !e.first_pass && el_ex_place::addressing_has_effects(e, x) {
+    if proot >= 0 && !e.first_pass && !fnref_src && el_ex_place::addressing_has_effects(e, x) {
       rs = el_vars::create_unique(vars, "_ret_src", v.tp);
       pre = [el_ir::v_set(rs, x)];
       src = ir::NdVar { n: rs };
@@ -1372,6 +1398,11 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       // (A struct enum's buffer is bound, never renamed: `wrong_shape_for_buffer`.)
       if unrenamed && !el_expressions::buffer_bound(e) && !el_convert::struct_enum(el_types::base(result)) {
         rename_onto_at_return(e, vars, rb, pw);
+        // (A fn-ref parameter's answer is copied as a view is: the buffer renamed onto the copy
+        // takes no literal exit, `view_renamed`.)
+        if fnref_src && !e.view_renamed.contains(d) {
+          e.view_renamed += [d];
+        }
       } else {
         el_vars::unregister_work_ref(vars, pw);
         if unrenamed && el_convert::struct_enum(el_types::base(result)) {
@@ -1397,6 +1428,9 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
       } else {
         rename_onto_at_return(e, vars, rb, pw);
         unrenamed = false;
+        if fnref_src && !e.view_renamed.contains(d) {
+          e.view_renamed += [d];
+        }
       }
     }
     mb = return_buffer(e, vars);
@@ -1550,7 +1584,7 @@ pub fn hoistable(e: el::El, n: ir::Node) -> boolean {
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
       body = d.code[0] ?? ir::NdNull;
-      if !((body is NdNull && d.rust != "") || d.purity == 1) {
+      if !((body is NdNull && (d.rust != "" || starts_with(d.name, "Op"))) || d.purity == 1) {
         return false;
       }
       for a in args {

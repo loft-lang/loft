@@ -1811,8 +1811,12 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
   // D-heap-14 — a copy that hands a droppable over inside a branch ARM records that it RAN on
   // the source's per-path flag (loft#1515), right after it.
   flags = scope_handoff::arm_handoff_flags(s, b, d_nr, args, f);
+  displaced = scope_drops::displaced_capture(b, call, f);
   if len(flags) > 0 {
     fops = preamble;
+    if displaced != null {
+      fops += [displaced!];
+    }
     fops += [call];
     fops += postamble;
     for fl in flags {
@@ -1826,6 +1830,9 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
   regrown = regrown_flag(s, d_nr, args, f);
   if regrown >= 0 {
     call = ir::NdInsert { items: [scope_fn::v_set(regrown, ir::NdBoolean { b: false }), call] };
+  }
+  if displaced != null {
+    call = ir::NdInsert { items: [displaced!, call] };
   }
   if len(preamble) == 0 && len(postamble) == 0 {
     return call;
@@ -1928,9 +1935,22 @@ fn has_continue(n: ir::Node) -> boolean {
   false
 }
 
-// The variable a free releases.
+// The variable a free releases, in either spelling: the free itself, or the free behind
+// `OpDistinctStore(v, b)` guards on that same local (a call that may answer in one of several
+// buffers, `@FR-H-FreeTwice`).  `LOFT_NO_GUARDED_RELEASE_VAR=1` reads only the plain call.
 pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
+    NdIf { cond, t, f } => {
+      if scope_fn::unspan(f) is NdNull && env_variable("LOFT_NO_GUARDED_RELEASE_VAR") == null {
+        gv = match scope_fn::unspan(cond) {
+          NdCall { def_nr: gd, args: ga } => if gd == s.ops.distinct_store { match scope_fn::unspan(ga[0] ?? ir::NdNull) { NdVar { n: gw } => gw, _ => -1 } } else { -1 },
+          _ => -1
+        };
+        if gv >= 0 && scope_free_op_var(s, t) == gv {
+          return gv;
+        }
+      }
+    },
     NdCall { def_nr, args } => {
       if is_free(s, def_nr) {
         match scope_fn::unspan(args[0] ?? ir::NdNull) {

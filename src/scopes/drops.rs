@@ -581,6 +581,84 @@ impl Scopes<'_> {
         ops
     }
 
+    /// `@FR-H-Drop` over `@FR-L-CapWrite` — the release a write of a CELL's `S?` owes the record
+    /// it displaces, to run just before the write.  A captured local is a local: a new value for
+    /// it releases the old one, whichever side of the closure writes it.  The cascade asks the
+    /// tag itself, so a cell holding nothing releases nothing.  A write opens with the clear of
+    /// the slot, or copies a slot built elsewhere over it; a copy whose source is not yet a
+    /// variable is left alone, since its value is made after this would run.
+    ///
+    /// A captured record that is no cell keeps `(H-Drop-Not)`'s silence for now: its frame and
+    /// its closure disagree about who releases it once the closure rebinds it.
+    /// `LOFT_NO_CELL_DISPLACE=1` releases nothing here.
+    pub(super) fn displaced_capture(
+        &self,
+        write: &Value,
+        function: &Function,
+        data: &Data,
+    ) -> Option<Value> {
+        let Value::Call(d_nr, args) = write.unspan() else {
+            return None;
+        };
+        let slot = match (data.def(*d_nr).name(), args.as_slice()) {
+            ("OpClearKeyed", [slot, _]) => slot,
+            ("OpCopyRecord", [src, slot, _]) if matches!(src.unspan(), Value::Var(_)) => slot,
+            _ => return None,
+        };
+        let Value::Call(get, at) = slot.unspan() else {
+            return None;
+        };
+        let [cell, off, _] = at.as_slice() else {
+            return None;
+        };
+        if data.def(*get).name() != "OpGetField" || *off.unspan() != Value::Int(0) {
+            return None;
+        }
+        let cell = self.captured_record(cell, function, data)?;
+        let value = data.def(cell).attributes().first()?;
+        if !data.def(cell).name().starts_with("__cell_")
+            || !data.is_nullable_wrapper(&value.typedef)
+        {
+            return None;
+        }
+        let release = data.drop_cascade_nr(value.typedef.base().heap_def_nr()?);
+        if release == u32::MAX
+            || crate::env_once!(std::env::var_os("LOFT_NO_CELL_DISPLACE").is_some())
+        {
+            return None;
+        }
+        Some(v_if(
+            Value::Call(data.def_nr("OpConvBoolFromRef"), vec![slot.clone()]),
+            Value::Call(release, vec![slot.clone()]),
+            Value::Null,
+        ))
+    }
+
+    /// The record type a variable holds, or the one a captured variable does, read through the
+    /// closure record's own slot for it.
+    fn captured_record(&self, place: &Value, function: &Function, data: &Data) -> Option<u32> {
+        match place.unspan() {
+            Value::Var(v) => function.tp(*v).base().heap_def_nr(),
+            Value::Call(_, args) => {
+                crate::use_analysis::captured_place(data, place)?;
+                let [Value::Var(c), Value::Int(slot)] = [args[0].unspan(), args[1].unspan()] else {
+                    return None;
+                };
+                if function.label(*c) != "__closure" {
+                    return None;
+                }
+                let record = function.tp(*c).base().heap_def_nr()?;
+                let kt = data.def(record).known_type();
+                (0..data.attributes(record))
+                    .find(|&a| {
+                        i32::from(self.database.position(kt, &data.attr_name(record, a))) == *slot
+                    })
+                    .and_then(|a| data.attr_type(record, a).base().heap_def_nr())
+            }
+            _ => None,
+        }
+    }
+
     /// The IR that releases, through its type's hook, the record `v` is about to stop
     /// holding — `(before, after)` the displacing statement — or `None` where `v` owns no
     /// droppable record.  `@FR-H-Drop`: the reassignment clause.

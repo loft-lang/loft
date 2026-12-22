@@ -251,7 +251,23 @@ pub(crate) fn map_value(v: &mut Value, m: &mut Numbers) {
             }
             map_type(tp, m);
         }
-        Value::Block(bl) | Value::Loop(bl) => map_type(&mut bl.result, m),
+        Value::Block(bl) | Value::Loop(bl) => {
+            map_type(&mut bl.result, m);
+            // A deferred read, write or literal of an OPEN generic instance names the instance
+            // by its definition number, the block's first operand (`Parser::TV_FIELD`).
+            if [
+                crate::parser::Parser::TV_FIELD,
+                crate::parser::Parser::TV_FIELD_SET,
+                crate::parser::Parser::TV_OBJECT,
+            ]
+            .contains(&bl.name)
+                && let Some(Value::Int(d)) = bl.operators.first_mut()
+                && let Ok(mut n) = u32::try_from(*d)
+            {
+                m.def_nr(&mut n);
+                *d = i32::try_from(n).unwrap_or(-1);
+            }
+        }
         // The node a span wraps is its child, mapped with the others below.
         Value::Span(..) => {}
         _ => {}
@@ -435,11 +451,46 @@ fn spelled(def: &Definition) -> bool {
 /// A header stub [`place`] makes the definition of, as the parser makes it wherever it meets
 /// the type, so the reader finds the program's own or makes the one it would: a tuple's record
 /// (`Data::tuple_def`) from the fields its stub keeps, a struct's `__nullable<S>`
-/// (`Data::nullable_enum_for`) from the struct its stub returns.  Every other stub has no
-/// fields and returns nothing.  A stub's return is written plain, so `base` changes nothing
+/// (`Data::nullable_enum_for`) from the struct its stub returns, a vector's store wrapper
+/// (`main_vector<T>`, `Data::vector_def`) from the vector its stub returns.  Every other stub
+/// has no fields and returns nothing.  A stub's return is written plain, so `base` changes nothing
 /// here; it keeps the test seeing through `τ?` (`@FR-N-Shape`).
 fn made_by_reader(stub: &Definition) -> bool {
-    !stub.attributes.is_empty() || matches!(stub.returned.base(), Type::Reference(..))
+    !stub.attributes.is_empty()
+        || matches!(stub.returned.base(), Type::Reference(..) | Type::Vector(..))
+}
+
+/// The key prefix of a generic's instance ([`Keys::def`]).
+const INSTANCE: &str = "instance:";
+
+/// A header stub of a generic's instance: it keeps the instance's parameter types and names
+/// its template as its `parent`, and a program that has no such instance makes it with
+/// `Parser::instantiate_template` (`Placement::pending`).
+fn instance_stub(stub: &Definition) -> bool {
+    stub.name.starts_with(INSTANCE)
+}
+
+/// The template generic instance `d` was made from (`i_<LEN><bindings>_<template>`, a
+/// library's template with `@<library>` in its bindings), or `u32::MAX`.
+fn instance_template(data: &Data, d: u32) -> u32 {
+    let Some(k) = Data::split_key(data.def(d).name()) else {
+        return u32::MAX;
+    };
+    let label = k.spelling.rsplit_once('@').map(|(_, l)| l);
+    (0..data.definitions())
+        .find(|&t| {
+            let def = data.def(t);
+            def.name == k.rest
+                && def.def_type() == crate::data::DefType::Generic
+                && label.map_or(
+                    matches!(
+                        def.source,
+                        crate::data::STD_SOURCE | crate::data::MAIN_SOURCE
+                    ),
+                    |l| data.source_label(def.source) == l,
+                )
+        })
+        .unwrap_or(u32::MAX)
 }
 
 /// Marks a header's made stub in a placed declaration until [`place`] has made it.
@@ -512,6 +563,11 @@ impl<'a> Keys<'a> {
         if spelled(def) && def.known_type != u16::MAX {
             return format!("type:{}", self.names.key(def.known_type));
         }
+        // A generic's instance is named by its template and bindings (`D-Key`, @FR-G-Key), the
+        // same in every program, whichever file's call first made it.
+        if def.is_instance() {
+            return format!("{INSTANCE}{}", def.name);
+        }
         let label = self.files.of(self.data, def.source);
         if def.parent != u32::MAX && def.parent < self.data.definitions() {
             format!("{label}::{}::{}", self.data.def(def.parent).name, def.name)
@@ -542,12 +598,16 @@ pub struct Header {
     /// The compiler build that wrote it (`cache::build_signature`): another build may lay
     /// the same declarations out differently.
     pub build: String,
+    /// The components the file's package binds ([`components_of_file`]): its unit holds what
+    /// the component search found, so another install state builds the file again.
+    pub components: u64,
     /// The libraries the file uses, each as the label it had and the file it was read from:
     /// a reader loads them before the file.
     pub uses: Vec<(String, String)>,
-    /// The files the file's bodies call into without using them, each as its label and file: a
-    /// method another file of the package declares, reached by `(Disp-Trigger)`.  A build of
-    /// the file alone needs them parsed beside it; they are no part of its namespace.
+    /// The files the file reaches without using them, each as its label and file: a method
+    /// another file of the package declares, reached by `(Disp-Trigger)`, and an importer whose
+    /// type the file names (`@FR-F-Surface`).  A build of the file alone needs them parsed beside
+    /// it; they are no part of its namespace.
     pub reaches: Vec<(String, String)>,
     /// The imports applied into the file: a used library's label, the name and the name it
     /// is bound as (`None` for `::*`), and whether it passes on (`pub use`).
@@ -598,6 +658,17 @@ pub struct Header {
     /// (`Data::closure_shared_vectors`): the record's drop walks the vector, and only the
     /// body that made the record knows it is one.
     pub shared: Vec<(u32, String, Type)>,
+    /// The element type of each vector the file's bodies hold (`Data::vector_def` keeps the
+    /// asking file's source on the `vector<T>` definition).  A program that places the file
+    /// makes their store wrappers (`main_vector<T>`) again: the file's unit names their type
+    /// numbers, which the link unit defines, and no declaration of the file names them.
+    pub vectors: Vec<Type>,
+    /// Each keyed collection type a local of the file's functions holds (`hash`, `index`,
+    /// `sorted`, `spatial`, `trie` of a record): a program that places the file registers their
+    /// database types as it registers a parsed function's (`typedef::register_keyed`) — the
+    /// file's unit names their type numbers, which the link unit defines, and no declaration of
+    /// the file names them.
+    pub keyed: Vec<Type>,
     /// The file's own loft functions (by place) from which nothing that registers a function
     /// value's buffer is reachable (`@FR-R-GuardFree`): a caller's frame keeps no guard for a
     /// call of one, and a declaration has no body to ask.
@@ -622,6 +693,10 @@ pub fn write(data: &Data, stores: &Stores, source: u16, hooks: crate::scopes::Fa
 
 /// [`write`] with the whole-program summaries of `cx`, computed once for every file a run
 /// writes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk over the file's declarations and the stubs they name; every part of the header shares its numbering closures"
+)]
 pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header {
     let (data, stores) = (cx.data, cx.stores);
     let own = own_of(data, source);
@@ -639,6 +714,8 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
     let mut defs: Vec<Definition> = Vec::new();
     let mut shared_of = shared_by_place(data, &local);
     let mut shared: Vec<(u32, String, Type)> = Vec::new();
+    let mut vectors: Vec<Type> = Vec::new();
+    let mut keyed: Vec<Type> = Vec::new();
     // The file's declarations, then the stubs they name — a tuple stub's fields name more.
     let mut at = 0;
     while at < own.len() + stubs.len() {
@@ -672,6 +749,48 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
                 rows: Some(&rows),
             },
         );
+        // With the first declaration: a file that declares nothing has no body to hold one.
+        if at == 1 && !own.is_empty() {
+            for d in 0..data.definitions() {
+                let def = data.def(d);
+                if def.source == source
+                    && def.def_type() == crate::data::DefType::Vector
+                    && let Type::Vector(elm, _) = def.returned().base()
+                {
+                    let mut tp = (**elm).clone();
+                    map_type(
+                        &mut tp,
+                        &mut Numbers {
+                            def: &mut def_fn,
+                            db_type: &mut type_fn,
+                            rows: None,
+                        },
+                    );
+                    if !vectors.contains(&tp) {
+                        vectors.push(tp);
+                    }
+                }
+                if def.source == source && def.def_type() == crate::data::DefType::Function {
+                    for v in 0..def.variables.count() {
+                        let mut tp = def.variables.tp(v).base().clone();
+                        if !crate::typedef::is_keyed(&tp) {
+                            continue;
+                        }
+                        map_type(
+                            &mut tp,
+                            &mut Numbers {
+                                def: &mut def_fn,
+                                db_type: &mut type_fn,
+                                rows: None,
+                            },
+                        );
+                        if !keyed.contains(&tp) {
+                            keyed.push(tp);
+                        }
+                    }
+                }
+            }
+        }
         if at <= own.len() {
             decl.source = HEADER_SOURCE;
             let mut mine = shared_of.remove(&(at as u32 - 1)).unwrap_or_default();
@@ -702,6 +821,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
             .and_then(|f| crate::file_access::metadata(f).ok())
             .map_or(0, |m| m.len()),
         build: crate::cache::build_signature(),
+        components: file_of(data, source).map_or(0, components_of_file),
         uses: uses_of(data, source),
         reaches: reaches_of(data, source),
         imports: imports_of(data, source),
@@ -719,6 +839,8 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         never_mints: never_mints_of(data, &own),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
+        vectors,
+        keyed,
         guard_free: guard_free_of(data, &own),
         closure_params: closure_params_of(data, &own),
         buffers: buffers_of(data, &own),
@@ -761,7 +883,16 @@ fn never_mints_of(data: &Data, own: &[u32]) -> Vec<u32> {
 fn header_stub(data: &Data, keys: &Keys, d: u32) -> Definition {
     let mut s = stub(data, keys, d);
     let def = data.def(d);
-    if def.name.starts_with("__tuple<") {
+    if def.is_instance() {
+        let template = instance_template(data, d);
+        if template != u32::MAX {
+            s.parent = template;
+            for a in def.attributes.iter().filter(|a| !a.hidden) {
+                s.attr_names.insert(a.name.clone(), s.attributes.len());
+                s.attributes.push(a.clone());
+            }
+        }
+    } else if def.name.starts_with("__tuple<") {
         s.attributes.clone_from(&def.attributes);
         s.attr_names.clone_from(&def.attr_names);
     } else if let Some(inner) = def
@@ -773,6 +904,13 @@ fn header_stub(data: &Data, keys: &Keys, d: u32) -> Definition {
         if st != u32::MAX {
             s.returned = Type::Reference(st, crate::data::Deps::none());
         }
+    } else if let [field] = &def.attributes[..]
+        && let Type::Vector(elm, _) = field.typedef.base()
+        && def.name == data.vector_wrapper_name(elm)
+    {
+        // A body that travels (`Data::body_travels`) names the wrapper of each vector it
+        // holds; a reader that places the file has parsed none of them.
+        s.returned = field.typedef.clone();
     }
     s
 }
@@ -1151,8 +1289,8 @@ fn static_callees(v: &Value, out: &mut Vec<u32>) {
     v.for_each_child(&mut |c| static_callees(c, out));
 }
 
-/// The files whose functions the bodies of file `source` call without the file using them
-/// ([`Header::reaches`]), by label and file.
+/// The files whose functions the bodies of file `source` call, or whose types it names from an
+/// importer, without the file using them ([`Header::reaches`]), by label and file.
 fn reaches_of(data: &Data, source: u16) -> Vec<(String, String)> {
     let used = data.uses_of(source);
     let mut sources: Vec<u16> = (0..data.definitions())
@@ -1162,6 +1300,7 @@ fn reaches_of(data: &Data, source: u16) -> Vec<(String, String)> {
             static_callees(data.def(d).code(), &mut out);
             out
         })
+        .chain(data.importer_types_of(source))
         .map(|c| data.def(c).source)
         .filter(|&s| {
             s != source
@@ -1203,6 +1342,23 @@ fn aliases_of(data: &Data, source: u16) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What the stamp holds of a fact's `answer`.  A `par_write` answer is a verdict per key
+/// (`W`, `n`, `w<i>`, `c<i>`) with a witness chain: one call path that shows the write, the
+/// first the walk met, which depends on what else the build holds.  A caller that compiles
+/// reads only the verdict; one the verdict refuses keeps no state and reads the header again
+/// on its next build.  So the stamp holds the keys, and a body edit that keeps the verdict
+/// leaves the users alone.
+fn stamped_answer(name: &str, answer: String) -> String {
+    if name.strip_suffix(crate::scopes::PARSED).unwrap_or(name) != crate::scopes::FACT_PAR_WRITE {
+        return answer;
+    }
+    answer
+        .split('\u{1e}')
+        .map(|e| e.split_once('\u{1f}').map_or(e, |(key, _)| key))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// @PLN249 B10 — a stamp of what file `source` shows other files: the declarations another
 /// file can reach (`pub`, a name-only type a `pub` signature names, what such a definition
 /// holds; every declaration of a `#package` file), each with what a caller reads of it (its
@@ -1240,6 +1396,12 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
                     " bodied {} facts {:?}",
                     body_facts(data, d, &mut guard_free),
                     crate::scopes::facts_of(cx, d)
+                        .into_iter()
+                        .map(|(name, answer)| {
+                            let answer = stamped_answer(&name, answer);
+                            (name, answer)
+                        })
+                        .collect::<Vec<_>>()
                 )
             } else {
                 String::new()
@@ -1314,6 +1476,14 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
         })
         .collect();
     stamped.sort();
+    // `LOFT_TRACE_HEADERS=1`: what the stamp is made of, one line per declaration, so the
+    // two runs either side of an edit that moved a file's `@api` can be compared line by line.
+    if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+        let file = keys.files.of(data, source);
+        for (key, json) in &stamped {
+            eprintln!("loft: api {file} {key} {json}");
+        }
+    }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     stamped.hash(&mut h);
     defs.hash(&mut h);
@@ -1375,6 +1545,32 @@ pub fn declaration_of(data: &Data, d: u32) -> Definition {
         whole.variables = vars.clone();
     }
     whole
+}
+
+/// The components the package of `file` binds (`components::component_fingerprint`,
+/// `@FR-Art-Key`): installed or not, which build, and where.  A file's unit holds what the
+/// component search found — a call into the library at the place it lay, or a refusal naming
+/// it — so its header is fresh only while this is what it was written with.  The place counts
+/// here, unlike for a hosted unit, which opens the component where the running loft finds it.
+#[must_use]
+pub fn components_of_file(file: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let package: Vec<String> = std::path::Path::new(file)
+        .ancestors()
+        .skip(1)
+        .find(|d| crate::file_access::exists(d.join("loft.toml")))
+        .map(|d| d.to_string_lossy().to_string())
+        .into_iter()
+        .collect();
+    let places: Vec<Option<String>> = package
+        .iter()
+        .filter_map(|dir| crate::native_build::component_of(dir))
+        .map(|name| crate::components::path(&name))
+        .collect();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    crate::components::component_fingerprint(&package).hash(&mut h);
+    places.hash(&mut h);
+    h.finish()
 }
 
 /// An outside definition as a header names it: its key as its name, nothing else.
@@ -1448,13 +1644,28 @@ fn read_with(
         layout_later,
         false,
         &HashMap::new(),
+        &HashMap::new(),
     )
-    .map(|(decls, _)| decls)
+    .map(|(decls, ..)| decls)
 }
+
+/// What [`read_marked`] reads of a header: its declarations, its closure records' shared
+/// vectors, its bodies' vectors ([`Header::vectors`]) and keyed collections
+/// ([`Header::keyed`]), numbered for the program.
+type Marked = (
+    Vec<Definition>,
+    Vec<(u32, String, Type)>,
+    Vec<Type>,
+    Vec<Type>,
+);
 
 /// [`read_with`], and with `mark` a tuple stub left as `TUPLE_MARK | stub`, for [`place`]
 /// to make the tuple and patch the number.  `group` numbers the declarations of the other
 /// files placed with this one (`place_group`), by key: the program has none of them yet.
+/// `made` holds what an earlier read of this header made each of its stubs into
+/// ([`PlacedFile::made`]): read again, a stub is that definition, never one found by its key
+/// again — a made stub's key may be held by several definitions (a type variable's wrapper
+/// is keyed `main_vector{vector:vector<typevar>}` whichever generic's variable it holds).
 #[allow(clippy::too_many_arguments)]
 fn read_marked(
     header: &Header,
@@ -1465,7 +1676,8 @@ fn read_marked(
     layout_later: bool,
     mark: bool,
     group: &HashMap<String, u32>,
-) -> Result<(Vec<Definition>, Vec<(u32, String, Type)>), String> {
+    made: &HashMap<u32, u32>,
+) -> Result<Marked, String> {
     let keys = Keys::new(data, stores);
     let (by_key, shared) = definitions_by_key(data, &keys);
     let rows = Rows::of(data, true);
@@ -1477,8 +1689,18 @@ fn read_marked(
     let mut def_fn = |n: u32| {
         if n < header.own {
             return placed[n as usize];
+        } else if let Some(&d) = made.get(&n) {
+            return d;
         }
-        if mark && made_by_reader(header.data.def(n)) {
+        let stub = header.data.def(n);
+        if instance_stub(stub) {
+            if let Some(&d) = by_key.get(&stub.name) {
+                return d;
+            }
+            if mark {
+                return TUPLE_MARK | n;
+            }
+        } else if mark && made_by_reader(stub) {
             return TUPLE_MARK | n;
         }
         let key = &header.data.def(n).name;
@@ -1497,6 +1719,14 @@ fn read_marked(
                 .get_or_insert_with(|| format!("no definition of {key}"));
             u32::MAX
         })
+    };
+    // The first key missed names what held it, so a file parsed instead of placed says why.
+    let held_by = |what: &str| {
+        if let Some(why) = missing.borrow_mut().as_mut()
+            && !why.contains(" (in ")
+        {
+            let _ = std::fmt::Write::write_fmt(why, format_args!(" (in {what})"));
+        }
     };
     let mut out = Vec::new();
     for i in 0..header.own {
@@ -1520,6 +1750,7 @@ fn read_marked(
                 rows: Some(&rows),
             },
         );
+        held_by(&decl.name);
         decl.source = source;
         out.push(decl);
     }
@@ -1529,9 +1760,24 @@ fn read_marked(
         map_type(&mut tp, &mut Numbers::plain(&mut def_fn, &mut |t| t));
         shared.push((placed[*i as usize], attr.clone(), tp));
     }
+    held_by("a closure's shared vector");
+    let mut vectors = Vec::new();
+    for tp in &header.vectors {
+        let mut tp = tp.clone();
+        map_type(&mut tp, &mut Numbers::plain(&mut def_fn, &mut |t| t));
+        vectors.push(tp);
+    }
+    held_by("a vector a body holds");
+    let mut keyed = Vec::new();
+    for tp in &header.keyed {
+        let mut tp = tp.clone();
+        map_type(&mut tp, &mut Numbers::plain(&mut def_fn, &mut |t| t));
+        keyed.push(tp);
+    }
+    held_by("a keyed collection a body holds");
     match missing.into_inner() {
         Some(why) => Err(why),
-        None => Ok((out, shared)),
+        None => Ok((out, shared, vectors, keyed)),
     }
 }
 
@@ -1546,8 +1792,8 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     use std::fmt::Write as _;
     crate::ir_store::save_bundle(&header.data, &Stores::new(), path)?;
     let mut keys = format!(
-        "{}\n@source {}\n@build {}\n",
-        header.own, header.source_len, header.build
+        "{}\n@source {}\n@build {}\n@components {}\n",
+        header.own, header.source_len, header.build, header.components
     );
     for (label, file) in &header.uses {
         let _ = writeln!(keys, "@use {label}\t{file}");
@@ -1624,6 +1870,12 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
             crate::ir_schema::type_to_json(tp)
         );
     }
+    for tp in &header.vectors {
+        let _ = writeln!(keys, "@vector {}", crate::ir_schema::type_to_json(tp));
+    }
+    for tp in &header.keyed {
+        let _ = writeln!(keys, "@keyed {}", crate::ir_schema::type_to_json(tp));
+    }
     for k in &header.type_keys {
         keys.push_str(k);
         keys.push('\n');
@@ -1650,6 +1902,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         type_keys: Vec::new(),
         source_len: 0,
         build: String::new(),
+        components: 0,
         uses: Vec::new(),
         reaches: Vec::new(),
         imports: Vec::new(),
@@ -1667,6 +1920,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         facts: Vec::new(),
         loads: false,
         shared: Vec::new(),
+        vectors: Vec::new(),
+        keyed: Vec::new(),
         guard_free: Vec::new(),
         buffers: Vec::new(),
         closure_params: Vec::new(),
@@ -1676,6 +1931,8 @@ pub fn load(path: &str) -> std::io::Result<Header> {
             header.source_len = len.parse().unwrap_or(0);
         } else if let Some(build) = line.strip_prefix("@build ") {
             header.build = build.to_string();
+        } else if let Some(c) = line.strip_prefix("@components ") {
+            header.components = c.parse().unwrap_or(0);
         } else if let Some(u) = line.strip_prefix("@use ") {
             let (label, file) = u.split_once('\t').unwrap_or((u, ""));
             header.uses.push((label.to_string(), file.to_string()));
@@ -1716,7 +1973,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
 
 /// One line of a header's key file that carries a body fact of a function (`@closure_params`,
 /// `@buffer`, `@guard_free`, `@params`, `@fact`, `@never_mints`, `@returns`, `@writes`,
-/// `@shared`), read into `header`; false for any other line.
+/// `@shared`, `@vector`), read into `header`; false for any other line.
 #[cfg(feature = "mmap")]
 fn read_fact_line(header: &mut Header, line: &str) -> bool {
     if let Some(list) = line.strip_prefix("@closure_params ") {
@@ -1771,6 +2028,14 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
             header
                 .writes
                 .push((i, n.filter_map(|p| u16::try_from(p).ok()).collect()));
+        }
+    } else if let Some(s) = line.strip_prefix("@vector ") {
+        if let Ok(tp) = crate::ir_schema::type_from_json(s) {
+            header.vectors.push(tp);
+        }
+    } else if let Some(s) = line.strip_prefix("@keyed ") {
+        if let Ok(tp) = crate::ir_schema::type_from_json(s) {
+            header.keyed.push(tp);
         }
     } else if let Some(s) = line.strip_prefix("@shared ") {
         let f: Vec<&str> = s.splitn(3, '\t').collect();
@@ -1832,6 +2097,13 @@ pub fn place(
     let placement = place_group(data, stores, lexer, &[(header, file, id)], &|f| {
         by_file.get(f).copied()
     })?;
+    if let Some(p) = placement.pending.first() {
+        // Only the parser makes a generic's instance (`Parser::place_group_of`).
+        return Err(format!(
+            "names an instance of {} it cannot make",
+            data.def(p.template).name
+        ));
+    }
     Ok(placement.sources[0])
 }
 
@@ -1841,6 +2113,23 @@ pub struct Placement {
     pub sources: Vec<u16>,
     pub defs: Vec<Vec<u32>>,
     pub keys: std::rc::Rc<HashMap<String, u32>>,
+    /// The generic instances the placed declarations name that the program has not made: the
+    /// parser makes each from its template ([`patch_instances`]).
+    pub pending: Vec<PendingInstance>,
+    /// Per member, each stub the placement made a definition for, by its number in the
+    /// member's header ([`PlacedFile::made`]); a pending instance joins it once made.
+    pub made: Vec<HashMap<u32, u32>>,
+}
+
+/// A generic instance a placed body names (a body that travels, `Data::body_travels`), to be
+/// made by the parser as a call would make it: `template` called with `types`.
+pub struct PendingInstance {
+    /// The group member whose declarations hold its mark.
+    pub member: usize,
+    /// The stub's number in that member's header.
+    pub mark: u32,
+    pub template: u32,
+    pub types: Vec<Type>,
 }
 
 /// A placed file: its header, the definitions its own declarations became and the keys of
@@ -1849,6 +2138,10 @@ pub struct PlacedFile {
     pub header: Header,
     pub defs: Vec<u32>,
     pub keys: std::rc::Rc<HashMap<String, u32>>,
+    /// Each stub of the header the placement made a definition for (a tuple, a vector's
+    /// wrapper, a struct's `__nullable<S>`, a generic's instance): its number in the header and
+    /// the definition, which [`read_values_again`] reads it as.
+    pub made: HashMap<u32, u32>,
 }
 
 /// @PLN249 — the values in placed file `p`'s declarations (a field default, a check, a
@@ -1863,7 +2156,7 @@ pub struct PlacedFile {
 /// A key the header names that the program still has no definition or type of.
 #[cfg(feature = "mmap")]
 pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Result<(), String> {
-    let (decls, shared) = read_marked(
+    let (decls, shared, ..) = read_marked(
         &p.header,
         data,
         stores,
@@ -1872,6 +2165,7 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
         false,
         false,
         &p.keys,
+        &p.made,
     )?;
     data.closure_shared_vectors
         .extend(shared.into_iter().map(|(d, attr, tp)| ((d, attr), tp)));
@@ -1904,6 +2198,10 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
 /// A key a header names that neither the program nor the group defines, or a used library
 /// the program has not loaded: the files are parsed instead.
 #[cfg(feature = "mmap")]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the members are numbered, read, placed and adopted in one order each step depends on"
+)]
 pub fn place_group(
     data: &mut Data,
     stores: &Stores,
@@ -1924,20 +2222,22 @@ pub fn place_group(
         placed_of.push(placed);
     }
     let mut decls_of = Vec::new();
+    let mut vectors_of = Vec::new();
     for ((header, _, _), placed) in group.iter().zip(&placed_of) {
-        decls_of.push(
-            read_marked(
-                header,
-                data,
-                stores,
-                u16::MAX,
-                placed,
-                true,
-                true,
-                &group_keys,
-            )?
-            .0,
-        );
+        let (decls, _, vectors, keyed) = read_marked(
+            header,
+            data,
+            stores,
+            u16::MAX,
+            placed,
+            true,
+            true,
+            &group_keys,
+            &HashMap::new(),
+        )?;
+        decls_of.push(decls);
+        vectors_of.push(vectors);
+        data.placed_keyed.extend(keyed);
     }
     let mut sources = Vec::new();
     let mut member_files: HashMap<String, u16> = HashMap::new();
@@ -1958,10 +2258,35 @@ pub fn place_group(
         sources.push(source);
         member_files.insert(crate::file_access::plain_canonical_str(file), source);
     }
+    // A bound holder — a type variable or an associated type with bounds — keys its methods in
+    // the holder spelling (`Data::key_type_name`), as the stubs its file's parse made are named.
+    // The parse marks it where it makes those stubs (`create_bound_method_stubs`), which a
+    // placed file does not run: the header carries what decides it, a placeholder with bounds.
+    for &d in placed_of.iter().flatten() {
+        if !data.def(d).bounds.is_empty() && data.is_type_var_placeholder(d) {
+            data.mark_bound_holder(d);
+        }
+    }
     data.rebuild_indices();
-    for ((header, _, _), placed) in group.iter().zip(&placed_of) {
-        make_tuples(data, stores, lexer, header, placed)?;
-        make_vector_wrappers(data, lexer, placed);
+    let mut pending = Vec::new();
+    let mut made = Vec::new();
+    for (member, (((header, _, _), placed), vectors)) in group
+        .iter()
+        .zip(&placed_of)
+        .zip(&mut vectors_of)
+        .enumerate()
+    {
+        let (instances, minted) = make_tuples(data, stores, lexer, header, placed, vectors)?;
+        for (mark, template, types) in instances {
+            pending.push(PendingInstance {
+                member,
+                mark,
+                template,
+                types,
+            });
+        }
+        made.push(minted);
+        make_vector_wrappers(data, lexer, placed, vectors);
         adopt_methods(data, lexer, placed);
     }
     for (((header, file, id), &source), _) in group.iter().zip(&sources).zip(&placed_of) {
@@ -2007,15 +2332,23 @@ pub fn place_group(
         sources,
         defs: placed_of,
         keys: std::rc::Rc::new(group_keys),
+        pending,
+        made,
     })
 }
 
-/// The store wrapper (`main_vector<T>`) of every vector a placed function's signature names.
+/// The store wrapper (`main_vector<T>`) of every vector a placed function's signature names, and
+/// of each vector its bodies hold (`vectors`, [`Header::vectors`]).
 /// A caller mints a store of that type for a vector it hands over — a work buffer lifted from
 /// the callee's body is one of its parameters — and the parse of the callee's body, which
 /// made the wrapper in a whole build, does not run when the function is placed.
 #[cfg(feature = "mmap")]
-fn make_vector_wrappers(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed: &[u32]) {
+fn make_vector_wrappers(
+    data: &mut Data,
+    lexer: &mut crate::lexer::Lexer,
+    placed: &[u32],
+    vectors: &[Type],
+) {
     let mut elms: Vec<Type> = Vec::new();
     for &d in placed {
         let def = data.def(d);
@@ -2038,10 +2371,20 @@ fn make_vector_wrappers(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed
             });
         }
     }
+    for elm in vectors {
+        if !elms.contains(elm) {
+            elms.push(elm.clone());
+        }
+    }
     for elm in &elms {
         data.vector_def(lexer, elm);
     }
 }
+
+/// What [`make_tuples`] answers: the generic instances left for the parser to make (each
+/// stub's number, its template and its types), and each stub it made a definition for.
+#[cfg(feature = "mmap")]
+type Made = (Vec<(u32, u32, Vec<Type>)>, HashMap<u32, u32>);
 
 /// The tuples member `header`'s declarations name, made as the parser makes them, and each
 /// declaration's tuple mark patched to the tuple's number: innermost first, which is last in
@@ -2053,13 +2396,20 @@ fn make_tuples(
     lexer: &mut crate::lexer::Lexer,
     header: &Header,
     placed: &[u32],
-) -> Result<(), String> {
+    vectors: &mut [Type],
+) -> Result<Made, String> {
     let keys = Keys::new(data, stores);
     let (by_key, _) = definitions_by_key(data, &keys);
     let mut minted: HashMap<u32, u32> = HashMap::new();
+    let mut pending = Vec::new();
     for n in (header.own..header.data.definitions()).rev() {
         let mut stub = header.data.def(n).clone();
-        if !made_by_reader(&stub) {
+        let instance = instance_stub(&stub);
+        if instance && let Some(&d) = by_key.get(&stub.name) {
+            minted.insert(n, d);
+            continue;
+        }
+        if !instance && !made_by_reader(&stub) {
             continue;
         }
         let mut unknown = None;
@@ -2085,8 +2435,19 @@ fn make_tuples(
         if let Some(key) = unknown {
             return Err(format!("no definition of {key}"));
         }
+        if instance {
+            if stub.parent == u32::MAX {
+                return Err(format!("no template of {}", stub.name));
+            }
+            // The parser makes it (`Placement::pending`); its mark stays until then.
+            let types = stub.attributes.iter().map(|a| a.typedef.clone()).collect();
+            pending.push((n, stub.parent, types));
+            continue;
+        }
         let d = if let Type::Reference(st, _) = *stub.returned.base() {
             data.nullable_enum_for(lexer, st)
+        } else if let Type::Vector(elm, _) = stub.returned.base() {
+            data.vector_def(lexer, elm)
         } else {
             let elems: Vec<Type> = stub.attributes.iter().map(|a| a.typedef.clone()).collect();
             data.tuple_def(lexer, &elems)
@@ -2103,7 +2464,7 @@ fn make_tuples(
             &mut Numbers::plain(
                 &mut |m: u32| {
                     if m != u32::MAX && m & TUPLE_MARK == TUPLE_MARK {
-                        minted[&(m & !TUPLE_MARK)]
+                        minted.get(&(m & !TUPLE_MARK)).copied().unwrap_or(m)
                     } else {
                         m
                     }
@@ -2113,7 +2474,56 @@ fn make_tuples(
         );
         data.definitions[d as usize] = decl;
     }
-    Ok(())
+    // A vector a body holds may be of a tuple or a `__nullable<S>` the header made.
+    for tp in vectors {
+        map_type(
+            tp,
+            &mut Numbers::plain(
+                &mut |m: u32| {
+                    if m != u32::MAX && m & TUPLE_MARK == TUPLE_MARK {
+                        minted.get(&(m & !TUPLE_MARK)).copied().unwrap_or(m)
+                    } else {
+                        m
+                    }
+                },
+                &mut |t| t,
+            ),
+        );
+    }
+    Ok((pending, minted))
+}
+
+/// Each placed declaration's mark of a pending instance (`Placement::pending`) patched to the
+/// instance the parser made: `made` holds, per member, the stub's number and the instance.
+#[cfg(feature = "mmap")]
+pub fn patch_instances(data: &mut Data, placement: &Placement, made: &[(usize, u32, u32)]) {
+    for (member, placed) in placement.defs.iter().enumerate() {
+        let of: HashMap<u32, u32> = made
+            .iter()
+            .filter(|(m, _, _)| *m == member)
+            .map(|&(_, n, d)| (n, d))
+            .collect();
+        if of.is_empty() {
+            continue;
+        }
+        for &d in placed {
+            let mut decl = data.definitions[d as usize].clone();
+            map_definition(
+                &mut decl,
+                &mut Numbers::plain(
+                    &mut |m: u32| {
+                        if m != u32::MAX && m & TUPLE_MARK == TUPLE_MARK {
+                            of.get(&(m & !TUPLE_MARK)).copied().unwrap_or(m)
+                        } else {
+                            m
+                        }
+                    },
+                    &mut |t| t,
+                ),
+            );
+            data.definitions[d as usize] = decl;
+        }
+    }
 }
 
 /// `header`, read into program `data` as file `source`, against the program's own
@@ -2200,9 +2610,6 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
     Ok(back.len() as u32)
 }
 
-/// Can another file reach a declaration of `source`?  The program's own file with `main` and
-/// nothing `pub` cannot, and writes no header (@PLN249 B10d); a used file always can.
-#[cfg(feature = "mmap")]
 /// The files whose header a build writes ([`check_all`]): every used file not placed from its
 /// header, the program's own only where another file calls into it.
 #[must_use]
@@ -2214,6 +2621,8 @@ pub fn written_sources(data: &Data) -> Vec<u16> {
         .collect()
 }
 
+/// Can another file reach a declaration of `source`?  The program's own file with `main` and
+/// nothing `pub` cannot, and writes no header (@PLN249 B10d); a used file always can.
 fn reachable_from_elsewhere(data: &Data, source: u16) -> bool {
     source != crate::data::MAIN_SOURCE
         || (0..data.definitions())

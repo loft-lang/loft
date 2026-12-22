@@ -3521,6 +3521,9 @@ fn stmt(x: Cx, w: W, v: ir::Node, ind: integer) {
     }
   }
   if !is_line && cgen_append::append_site(x, w, v, ind) {
+    // The twin grew the vector as the plain append does, so the headers held for it are
+    // derived again here (`@FR-R-Header`'s growth half).
+    cgen_hoist::refresh_grown(x, w, v, ind);
     return;
   }
   // An assignment or a `return` of a located value reports a fault in it at that line.

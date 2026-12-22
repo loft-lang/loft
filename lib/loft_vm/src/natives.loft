@@ -112,6 +112,8 @@ N_TEXT_RFIND = 30;
 N_CHAR_PREDICATE = 31;
 N_FILE_MAP = 225;
 N_GET_STORE_LOCK = 226;
+pub N_STORE_RECLAIM = 227;
+pub N_STORE_BIND_LAZY = 228;
 
 #long "inherited"
 pub fn native_handler(name: text) -> integer {
@@ -216,6 +218,8 @@ pub fn native_handler(name: text) -> integer {
     "n_store_lazy_faults" => N_STORE_LAZY_FAULTS,
     "n_store_lazy_clear" => N_STORE_LAZY_CLEAR,
     "n_store_lazy_fail" => N_STORE_LAZY_FAIL,
+    "n_store_bind_lazy" => N_STORE_BIND_LAZY,
+    "n_store_reclaim" => N_STORE_RECLAIM,
     "n_process_run" => N_PROCESS_RUN,
     "n_list_dir" => N_LIST_DIR,
     "n_radix_sorted" => N_RADIX_SORTED,
@@ -457,6 +461,12 @@ pub fn light(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: v
     return native_file_map(nh, stk, sp, io, tb);
   } else if nh == N_GET_STORE_LOCK {
     return native_get_store_lock(nh, stk, sp, io, tb);
+  } else if nh == N_STORE_RECLAIM {
+    sp -= 16;
+    crt::slot_ref(io, stk, sp);
+    set(stk, sp, crt::store_native(4, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, 0));
+    sp += 8;
+    return sp;
   } else if nh == N_LIST_DIR {
     return native_list_dir(nh, stk, sp, io, tb);
   } else if nh == N_UPGRADE_OWED_NEXT {
@@ -535,12 +545,12 @@ pub fn light(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: v
 // keyed entries, which read the record target's facts it derives once; `stack_trace`, which
 // reads the frame list; a program's own `#c` binding, which the image describes.
 pub fn is_state_native(nh: integer) -> boolean {
-  nh == N_KEYED_ENTRY_INTS || nh == N_KEYED_ENTRY_TEXT || nh == N_STACK_TRACE || nh == N_C_CALL || nh == N_REFLECT_TYPE || nh == N_TYPE_NAMED || nh == N_REFLECT_FIELD || nh == N_REFLECT_FIELD_PATH || nh == N_ENV_VARIABLES || nh == N_STORE_LAZY_ERROR_DEST || nh == N_STORE_LAZY_FAULTS || nh == N_STORE_LAZY_CLEAR || nh == N_STORE_LAZY_FAIL
+  nh == N_KEYED_ENTRY_INTS || nh == N_KEYED_ENTRY_TEXT || nh == N_STACK_TRACE || nh == N_C_CALL || nh == N_REFLECT_TYPE || nh == N_TYPE_NAMED || nh == N_REFLECT_FIELD || nh == N_REFLECT_FIELD_PATH || nh == N_ENV_VARIABLES || nh == N_STORE_LAZY_ERROR_DEST || nh == N_STORE_LAZY_FAULTS || nh == N_STORE_LAZY_CLEAR || nh == N_STORE_LAZY_FAIL || nh == N_STORE_BIND_LAZY
 }
 
 // Whether `light` carries native handler `nh`.
 pub fn is_light(nh: integer) -> boolean {
-  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_PROCESS_RUN || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_REF || nh == N_UPGRADE_ROUTINE || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
+  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_PROCESS_RUN || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_STORE_RECLAIM || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_REF || nh == N_UPGRADE_ROUTINE || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
 }
 
 pub fn call_native(nh: integer, idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, ptold: vector<boolean>, why: vector<text>) -> integer {

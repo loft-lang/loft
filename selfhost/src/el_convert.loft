@@ -1060,6 +1060,7 @@ pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
     TyRewritten { inner } => source_type_name(e, inner),
     TyVector { inner, dep: _ } => "vector<{source_type_name(e, inner)}>",
     TyTuple { elems } => "({[for x in elems { source_type_name(e, x) }].join(", ")})",
+    TyFunction { args, result } => "fn({[for a in args { source_type_name(e, a) }].join(", ")}){if (result is TyVoid) { "" } else { " -> {source_type_name(e, result)}" }}",
     TyIterator { step, keeps } => {
       ks: vector<text> = [];
       if (keeps & 1) != 0 { ks += ["#count"]; }
@@ -1525,7 +1526,7 @@ pub fn returns_a_place_that_may_be_missing(e: el::El, code: ir::Node) -> boolean
   el::def(e, e.context).returned_ref && each_value_is_a_lookup(e, code)
 }
 
-fn nstore_place_what(e: el::El) -> text {
+pub fn nstore_place_what(e: el::El) -> text {
   if e.nstore_what != "" {
     return e.nstore_what;
   }
@@ -1826,9 +1827,13 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         }
         match el_ir::unspan(code) {
           NdTuple { items } => if len(items) == len(want) {
+            base_tw = nstore_place_what(e);
+            prev_tw = e.nstore_what;
             conv_items: vector<ir::Node> = [];
             for w in want {
+              e.nstore_what = "element {w#index} of {base_tw}";
               cm = convert_store(e, vars, items[w#index]!, have[w#index]!, w, quiet: quiet);
+              e.nstore_what = prev_tw;
               if cm == null {
                 return null;
               }

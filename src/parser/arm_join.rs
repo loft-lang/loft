@@ -13,8 +13,299 @@ use super::control::{
     match_arm_types_unify,
 };
 use super::{DefType, Level, Parser, Type, Value, diagnostic_format};
+use crate::data::Deps;
+
+/// `LOFT_NO_CAPTURE_ARM_COPY=1` ([`Parser::copy_captured_record`]).
+fn arm_copy_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_ARM_COPY").is_some())
+}
 
 impl Parser {
+    /// `@FR-B-Copy` — the copy a plain bind makes of a CAPTURED record its value hands over whole,
+    /// answering the bound type, which then views the copy.  The value is the capture itself
+    /// (`x = d`), or a branch, a `match` or a `??` with an arm that is (`x = if c { d } else …`).
+    ///
+    /// The copy is a work-ref's, which this frame frees; one serves every arm, since one arm
+    /// runs.  Any other arm keeps what it has: a projection is a view (`@FR-B-View`), and a
+    /// literal or a call owns.  `LOFT_NO_CAPTURE_ARM_COPY=1` copies the bare capture alone,
+    /// and names no copy a construction, so a binding rebound from one leaks what it held.
+    pub(crate) fn copy_captured_record(&mut self, code: &mut Value, tp: Type) -> Type {
+        let (td, an_enum) = match tp.base() {
+            Type::Reference(td, _) => (*td, false),
+            Type::Enum(td, true, _) => (*td, true),
+            _ => return tp,
+        };
+        let bare = self.reads_a_capture_whole(code);
+        if !bare
+            && (self.assign_rhs_link
+                || self.nullable_payload_struct(td).is_some()
+                || !self.hands_over_a_capture(code)
+                || arm_copy_off())
+        {
+            return tp;
+        }
+        let shaped = |deps: Deps| {
+            if an_enum {
+                Type::Enum(td, true, deps)
+            } else {
+                Type::Reference(td, deps)
+            }
+        };
+        // Pass 1 may see fewer arms than pass 2 (an arm calling a function declared further
+        // down), so a branch draws its work-ref from pass 2's own sequence.
+        if !bare && self.first_pass {
+            return tp;
+        }
+        let w = if bare {
+            self.vars.work_refs(&shaped(Deps::none()), &mut self.lexer)
+        } else {
+            self.vars
+                .work_refs_p2(&shaped(Deps::none()), &mut self.lexer)
+        };
+        let copied = shaped(Deps::frame1(w));
+        // The names a cell's read gave its slot, which nothing reads once its payload is copied.
+        let mut named: Vec<u16> = Vec::new();
+        self.copy_capture_tails(code, w, &copied, &mut named);
+        if bare {
+            return if matches!(tp, Type::Optional(_)) {
+                Type::optional(copied)
+            } else {
+                copied
+            };
+        }
+        self.views_the_copy(&tp, w, code, &named)
+    }
+
+    /// Does a path of `code` hand over a captured record whole?  Every tail not named here has a
+    /// store of its own or views a place, and neither is copied by a bind.
+    fn hands_over_a_capture(&self, code: &Value) -> bool {
+        match code.unspan() {
+            Value::If(_, t, f) => self.hands_over_a_capture(t) || self.hands_over_a_capture(f),
+            Value::Block(bl) if self.reads_a_captured_cell(bl) => true,
+            Value::Block(bl) if !matches!(bl.result.base(), Type::Void | Type::Null) => {
+                self.list_hands_over_a_capture(&bl.operators)
+            }
+            Value::Insert(ops) => self.list_hands_over_a_capture(ops),
+            leaf => self.reads_a_capture_whole(leaf) || self.reads_a_cell_field(leaf),
+        }
+    }
+
+    /// Is this block the read of a captured `S?` or `E?` that a closure WRITES?  Such a capture
+    /// is a `__cell_` record holding the tagged slot (`@FR-L-CapWrite`), so the read of the whole
+    /// variable is a tagged read of the cell's one field: `S?`'s names the field, `E?`'s the cell.
+    fn reads_a_captured_cell(&self, bl: &crate::data::Block) -> bool {
+        let Some(Value::Set(_, slot)) = bl.operators.first().map(Value::unspan) else {
+            return false;
+        };
+        match bl.name {
+            "nullable_slot_read" => self.reads_a_cell_field(slot),
+            "enum_slot_read_named" => self.is_a_captured_cell(slot),
+            _ => false,
+        }
+    }
+
+    /// Is `v` the one field of a captured `__cell_` record?
+    fn reads_a_cell_field(&self, v: &Value) -> bool {
+        matches!(v.unspan(), Value::Call(d, args)
+            if self.data.def(*d).name() == "OpGetField"
+                && matches!(args.as_slice(), [cell, Value::Int(0), _]
+                    if self.is_a_captured_cell(cell)))
+    }
+
+    /// Is `cell` a capture read whole whose slot holds a `__cell_` record?
+    fn is_a_captured_cell(&self, cell: &Value) -> bool {
+        if !self.reads_a_capture_whole(cell) {
+            return false;
+        }
+        let Value::Call(_, read) = cell.unspan() else {
+            return false;
+        };
+        let [Value::Var(c), Value::Int(at)] = read.as_slice() else {
+            return false;
+        };
+        let Some(record) = self.vars.tp(*c).base().heap_def_nr() else {
+            return false;
+        };
+        let kt = self.data.def(record).known_type();
+        (0..self.data.attributes(record))
+            .find(|&a| {
+                i32::from(self.database.position(kt, &self.data.attr_name(record, a))) == *at
+            })
+            .and_then(|a| self.data.attr_type(record, a).base().heap_def_nr())
+            .is_some_and(|held| self.data.def(held).label().starts_with("__cell_"))
+    }
+
+    /// [`Self::hands_over_a_capture`] of a statement list: its tail, or the bind of a `??` hoist
+    /// the tail hands back.
+    fn list_hands_over_a_capture(&self, ops: &[Value]) -> bool {
+        let Some((tail, before)) = ops.split_last() else {
+            return false;
+        };
+        self.hands_over_a_capture(tail)
+            || before.iter().any(|op| {
+                matches!(op.unspan(), Value::Set(v, rhs)
+                    if self.hoist_is_handed_back(*v, tail) && self.hands_over_a_capture(rhs))
+            })
+    }
+
+    /// Is `v` the temp a `??` binds its subject to, handed back by a path of `tail`?
+    fn hoist_is_handed_back(&self, v: u16, tail: &Value) -> bool {
+        v < self.vars.count()
+            && crate::variables::is_discharge_hoist_name(self.vars.label(v))
+            && Self::a_tail_is_var(tail, v)
+    }
+
+    fn a_tail_is_var(node: &Value, v: u16) -> bool {
+        match node.unspan() {
+            Value::Var(x) => *x == v,
+            Value::If(_, t, f) => Self::a_tail_is_var(t, v) || Self::a_tail_is_var(f, v),
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|l| Self::a_tail_is_var(l, v)),
+            Value::Insert(ops) => ops.last().is_some_and(|l| Self::a_tail_is_var(l, v)),
+            _ => false,
+        }
+    }
+
+    /// The walk behind [`Self::copy_captured_record`]: every tail that is a captured record read
+    /// whole becomes its copy in `w`, and every block above one is typed as viewing it.
+    fn copy_capture_tails(
+        &mut self,
+        code: &mut Value,
+        w: u16,
+        copied: &Type,
+        named: &mut Vec<u16>,
+    ) {
+        if !self.hands_over_a_capture(code) {
+            return;
+        }
+        match code {
+            Value::Span(b) => self.copy_capture_tails(&mut b.1, w, copied, named),
+            Value::If(_, t, f) => {
+                self.copy_capture_tails(t, w, copied, named);
+                self.copy_capture_tails(f, w, copied, named);
+            }
+            Value::Block(bl) if self.reads_a_captured_cell(bl) => {
+                // The arm of the tag test that reads the payload; the other is the null sentinel.
+                if let Some(Value::If(_, yes, no)) = bl.operators.last_mut().map(Value::unspan_mut)
+                {
+                    let present = if bl.name == "nullable_slot_read" {
+                        yes
+                    } else {
+                        no
+                    };
+                    self.copy_into(present, w, copied);
+                }
+                if let Some(Value::Set(slot, _)) = bl.operators.first().map(Value::unspan) {
+                    named.push(*slot);
+                }
+                bl.result = self.views_the_copy(&bl.result, w, &Value::Var(w), named);
+            }
+            Value::Block(bl) => {
+                self.copy_list_capture_tails(&mut bl.operators, w, copied, named);
+                if let Some(last) = bl.operators.last() {
+                    bl.result = self.views_the_copy(&bl.result, w, last, named);
+                }
+            }
+            Value::Insert(ops) => self.copy_list_capture_tails(ops, w, copied, named),
+            leaf => self.copy_into(leaf, w, copied),
+        }
+    }
+
+    /// Replace the record read `leaf` by its copy in `w`, an absent record staying absent.  The
+    /// copy is a construction in a work-ref of its own, as `S { ..d }` is, and is named as one.
+    fn copy_into(&mut self, leaf: &mut Value, w: u16, copied: &Type) {
+        let kt = Value::Int(i32::from(
+            self.data
+                .def(copied.heap_def_nr().unwrap_or(u32::MAX))
+                .known_type(),
+        ));
+        let src = std::mem::replace(leaf, Value::Null);
+        let test = self.cl("OpRefIsNull", std::slice::from_ref(&src));
+        let sentinel = self.cl("OpNullRefSentinel", &[]);
+        let copy = crate::data::v_block(
+            vec![
+                crate::data::v_set(w, Value::Null),
+                self.cl("OpDatabase", &[Value::Var(w), kt.clone()]),
+                self.cl("OpCopyRecord", &[src, Value::Var(w), kt]),
+                Value::Var(w),
+            ],
+            copied.clone(),
+            if arm_copy_off() {
+                "materialized_capture_bind"
+            } else {
+                "Object"
+            },
+        );
+        *leaf = crate::data::v_if(test, sentinel, copy);
+    }
+
+    fn copy_list_capture_tails(
+        &mut self,
+        ops: &mut [Value],
+        w: u16,
+        copied: &Type,
+        named: &mut Vec<u16>,
+    ) {
+        let Some((tail, before)) = ops.split_last_mut() else {
+            return;
+        };
+        for op in before {
+            if let Value::Set(v, rhs) = op.unspan_mut()
+                && self.hoist_is_handed_back(*v, tail)
+                && self.hands_over_a_capture(rhs)
+            {
+                self.copy_capture_tails(rhs, w, copied, named);
+                let viewing = self.views_the_copy(self.vars.tp(*v), w, rhs, named);
+                self.vars.set_type(*v, viewing);
+            }
+        }
+        self.copy_capture_tails(tail, w, copied, named);
+    }
+
+    /// `tp` as the type of `value`, whose captured arms are now copies in `w`: it views `w`, and
+    /// the closure record only where a tail of `value` still reads through it.
+    fn views_the_copy(&self, tp: &Type, w: u16, value: &Value, named: &[u16]) -> Type {
+        let mut deps = tp.depend();
+        deps.retain(|d| !named.contains(d));
+        if !self.a_tail_reads_the_closure(value) {
+            deps.retain(|&d| self.vars.label(d) != "__closure");
+        }
+        if !deps.contains(&w) {
+            deps.push(w);
+        }
+        tp.with_deps(&Deps::frame(deps))
+    }
+
+    fn a_tail_reads_the_closure(&self, value: &Value) -> bool {
+        match value.unspan() {
+            Value::If(_, t, f) => {
+                self.a_tail_reads_the_closure(t) || self.a_tail_reads_the_closure(f)
+            }
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|l| self.a_tail_reads_the_closure(l)),
+            Value::Insert(ops) => ops.last().is_some_and(|l| self.a_tail_reads_the_closure(l)),
+            Value::Var(v) => {
+                *v < self.vars.count()
+                    && self
+                        .vars
+                        .tp(*v)
+                        .depend()
+                        .iter()
+                        .any(|&d| self.vars.label(d) == "__closure")
+            }
+            Value::Call(_, args) => args.iter().any(|a| {
+                matches!(a.unspan(), Value::Var(v) if *v < self.vars.count()
+                    && self.vars.label(*v) == "__closure")
+                    || self.a_tail_reads_the_closure(a)
+            }),
+            _ => false,
+        }
+    }
+
     /// @PLN25 DN1 — does this branch value YIELD null at its tail? A bare `Value::Null`, or the
     /// typed-null sentinel a bare `null` lowers to when coerced to a scalar (`OpConv*FromNull`).
     /// Descends `Block`/`Insert`/`Span` to the tail. Used so an `if`/`match` whose branch is a
@@ -211,6 +502,33 @@ impl Parser {
             || matches!(other.base(), Type::Null)
             || (self.tagged_pointer_type(other).is_none()
                 && other.without_deps() == pointer.without_deps())
+    }
+
+    /// Is `slot` a tagged `__nullable<S>` and the sibling arm's type the plain `S`?
+    pub(super) fn slot_beside_dense(&self, slot: &Type, sibling: &Type) -> bool {
+        self.tagged_pointer_type(sibling).is_none()
+            && !matches!(sibling, Type::Optional(_))
+            && self
+                .tagged_pointer_type(slot)
+                .is_some_and(|(_, p)| p.base().without_deps() == sibling.without_deps())
+    }
+
+    /// `@FR-L-Null-Which` — is `arm` a record or the pointer `S?` beside a `match` whose arms so
+    /// far answer the tagged slot of that `S`?  The join is the pointer: the arm stands as it is
+    /// and the slot arms are read through their tag ([`Self::arm_takes_join`]).  Held to the
+    /// slot's spelling, the record was read a tag's width past its start.  In a `-> &τ?` place
+    /// return every arm is a slot, so none is.
+    pub(super) fn slot_match_pointer(&self, so_far: &Type, arm: &Type) -> Option<Type> {
+        let (_, pointer) = self.tagged_pointer_type(so_far)?;
+        let returned = if self.context == u32::MAX {
+            Type::Unknown(0)
+        } else {
+            self.data.def(self.context).returned().clone()
+        };
+        (self.tagged_pointer_type(arm).is_none()
+            && arm.base().without_deps() == pointer.base().without_deps()
+            && self.return_leaves_its_slot(&returned))
+        .then_some(pointer)
     }
 
     /// What an `if`/`match` arm contributes to its branch JOIN: the deps it borrows from
@@ -674,6 +992,11 @@ impl Parser {
     /// block converts its last statement (a divergent block has no tail) and records the
     /// join as its result; a bare expression arm converts itself.
     pub(super) fn convert_arm_tail(&mut self, code: &mut Value, from: &Type, to: &Type) {
+        if self.slot_match_pointer(from, to).is_some() {
+            let mut t = from.clone();
+            self.read_arm_through_tag(code, &mut t);
+            return;
+        }
         if let Value::Block(bl) = code.unspan_mut() {
             if let Some(p) = bl.operators.len().checked_sub(1)
                 && !is_block_divergent(&bl.operators)
@@ -714,6 +1037,10 @@ impl Parser {
             }
             *arm_type = joined.clone();
             return Some(joined);
+        }
+        if let Some(pointer) = self.slot_match_pointer(result_type, arm_type) {
+            *arm_type = pointer.clone();
+            return Some(pointer);
         }
         if !self.tuple_join_open(result_type) {
             return None;
@@ -766,6 +1093,7 @@ impl Parser {
         self.tuple_join_open(arm_tp)
             || Self::numeric_join(arm_tp, joined).is_some()
             || self.arm_held_below(arm_tp, joined)
+            || self.slot_match_pointer(arm_tp, joined).is_some()
     }
 
     /// `@FR-I-Join` under `@FR-W-Op` — does an integer arm whose range lies inside i32 have to
@@ -814,6 +1142,11 @@ impl Parser {
             }
             _ => joined,
         };
+        // `@FR-L-Null-Which` — a slot already says `?`: beside the pointer `S?` it stays the slot
+        // here, and `join_null_tuple_arm` moves the join to the pointer.
+        if self.slot_match_pointer(so_far, tp).is_some() {
+            return joined;
+        }
         if crate::keys::pln25_dn1_enabled()
             && matches!(tp, Type::Optional(_))
             && !matches!(joined, Type::Optional(_))

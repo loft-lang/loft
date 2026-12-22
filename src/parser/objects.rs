@@ -1149,9 +1149,28 @@ impl Parser {
                         || matches!(ct.base(), Type::Enum(_, true, _))
                 });
             t = captured_collection_tp.unwrap_or_else(|| self.data.attr_type(closure_d_nr, fnr));
+            // `@FR-N-Store` — a shared record's attribute is its handle, which says nothing of
+            // absence; the capture is as nullable as the variable it names.  A whole write keeps
+            // the handle's type: it lands in the shared record, which holds no null, so a value
+            // that may be null still draws its warning there.
+            if !matches!(t, Type::Optional(_))
+                && !self.at_binding_name()
+                && let Some(d) = t.heap_def_nr()
+                && self.capture_context.iter().any(|(n, ct)| {
+                    n == name
+                        && matches!(ct, Type::Optional(_))
+                        && ct.base().heap_def_nr() == Some(d)
+                })
+            {
+                t = Type::Optional(Box::new(t));
+            }
             // closure record is a struct — add __closure as dep so the
             // store allocation stays alive while derived text/references are in use.
             t = t.depending(self.closure_param);
+            if matches!(t, Type::Optional(_)) && self.capture_proven(name, closure_d_nr, fnr, code)
+            {
+                t = proven_present(&t);
+            }
         } else if name == "_" && self.at_binding_name() {
             // loft#795 — `_` is the DISCARD, not a variable: nothing ever reads it, so
             // each `_ = …` gets its own slot rather than re-binding one shared `_`.
@@ -1435,7 +1454,17 @@ impl Parser {
                     self.vars.set_value_const(v_nr);
                 }
                 self.var_usages(v_nr, true);
-                t = ctype;
+                // Pass 1 does not know yet what the body writes, so the proof is the
+                // placeholder's, as a local's, and its first write ends it (`@FR-N-Guard`).
+                if v_nr != u16::MAX
+                    && !self.at_binding_name()
+                    && self.capture_proofs.holds_at_build(name)
+                {
+                    self.narrowed_non_null.push(v_nr);
+                    t = proven_present(&ctype);
+                } else {
+                    t = ctype;
+                }
                 *code = Value::Var(v_nr);
             } else {
                 *code = self.get_field(closure_d_nr, fnr, Value::Var(self.closure_param));
@@ -2184,6 +2213,23 @@ impl Parser {
             Type::Tuple(_) if crate::parser::vectors::stack_kind_cells() => {
                 *code = self.get_field(d_nr, 0, code.clone());
                 return value_tp;
+            }
+            // `@FR-L-CapWrite` — a record cell likewise, and the record it answers lies INSIDE
+            // the cell, so the read borrows what it was read through as a field read does.
+            _ if crate::parser::vectors::record_cell_value(&value_tp, &self.data) => {
+                let through = match code.unspan() {
+                    Value::Var(v) => Some(*v),
+                    Value::Call(_, args) => match args.first().map(Value::unspan) {
+                        Some(Value::Var(v)) => Some(*v),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                *code = self.get_field(d_nr, 0, code.clone());
+                return match through {
+                    Some(v) => value_tp.depending(v),
+                    None => value_tp,
+                };
             }
             _ => return t,
         };
@@ -6520,11 +6566,16 @@ impl Parser {
     /// itself (`@FR-L-CapHeap`), read as `OpGetDbRef(__closure, slot)`, which the projection
     /// walk does not take for a field.  `x = A { a: ea(x) + 1 }` inside the closure reads the
     /// record the variant reset clears, so it stages as the same rebind outside does (P17-D3).
+    /// A place inside the captured record (`h.v = A { a: ea(h.v) + 1 }`, a cell's value) is that
+    /// slot's too: any other read of the slot counts as a read of it.
     /// `None` for anything else, which keeps the literal's behaviour for every other place.
     fn capture_slot_place(&self, code: &Value) -> Option<(u16, u32)> {
         let Value::Call(d, a) = code.unspan() else {
             return None;
         };
+        if crate::use_analysis::is_projection_op(&self.data, *d) {
+            return self.capture_slot_place(a.first()?);
+        }
         if self.closure_param == u16::MAX || self.data.def(*d).name() != "OpGetDbRef" {
             return None;
         }

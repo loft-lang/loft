@@ -1091,6 +1091,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // `@FR-R-Rebind` — `x = f(x, …)` hands the callee x's own record as its buffer:
         // decided here for the same reason, on the same settled IR.
         crate::rebind_place::rewrite(data, database, d_nr);
+        // `@FR-N-Road`'s null-arm clause — a `-> vector<T>?` function's null exit answers its
+        // buffer marked absent, so every exit answers the buffer the caller owns.
+        crate::null_exit::rewrite(data, database, d_nr);
         // `@FR-R-Const` — a call of a literal-bodied function whose result is only read
         // answers a view of the pre-built constant: decided on the same settled IR.
         crate::data::checkpoint_def("scopes/settled-rewrites", data, d_nr);

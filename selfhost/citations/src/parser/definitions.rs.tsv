@@ -36,7 +36,6 @@ registered	@FR-Col-Group	A keyed member beside a `vector<S?>` is re-typed over i
 registered	@FR-Const-VirtualReject	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-VirtualReject/a-const-virtual-field-is-refused-as-redundant-refused.loft shows it
 registered	@FR-G-NoRefParam	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-NoRefParam/a-generator-refuses-a-reference-to-a-record-a-text-or-self.loft shows it
 registered	@FR-G-Scope	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft shows it
-registered	@FR-H-RefElem	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-RefElem/1972-a-collection-refuses-reference-elements.loft shows it
 registered	@FR-L-Narrow	the port owes it: the loft-in-loft holdout loft-suite/rules/tuples/T-Proj/102b-pass1-expected-errors.loft shows it
 registered	@FR-L-Narrow-Alias	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-Narrow-Alias/167-a-size-is-written-in-a-type-alias.loft shows it
 registered	DESIGN_DECISIONS.md	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-Null/1428-a-nullable-index-field-is-still-an-index.loft shows it

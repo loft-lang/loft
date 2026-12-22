@@ -2249,6 +2249,15 @@ impl Parser {
                 );
             }
             let mut val = Value::Null;
+            // The initialiser's temporaries live in a frame of their own, numbered from zero
+            // as a function's locals are, so the declaration does not depend on what was
+            // parsed before it: a header written alone and one from a whole build agree.  A
+            // use reads the prebuilt value or re-points the buffer it pastes, never these
+            // numbers.
+            let outer_vars = std::mem::replace(
+                &mut self.vars,
+                Function::new(&id, self.lexer.pos().file.as_str()),
+            );
             // The declared type is the initialiser's expected type, as an assignment's
             // destination is: a literal is built at it (`[1, 2]` as `u8` elements).
             let saved_expected = declared
@@ -2527,6 +2536,7 @@ impl Parser {
                     self.data.definitions[c_nr as usize].code = val;
                 }
             }
+            self.vars = outer_vars;
             self.lexer.token(";");
             true
         } else {
@@ -5032,7 +5042,7 @@ impl Parser {
                     // numbered into a free slot below the parameter count reads as that
                     // parameter (`default_fn_params`), so `= []` took `t` in the build that read
                     // the signature first and nothing in the other (`@FR-F-Order`).
-                    if matches!(a.typedef, Type::Unknown(0)) {
+                    if matches!(a.typedef.base(), Type::Unknown(0)) {
                         continue;
                     }
                     if self.vars.var(a.var_name()) != u16::MAX {
@@ -6181,6 +6191,20 @@ impl Parser {
                     break;
                 }
                 self.type_fact = AliasFact::Plain;
+                // `@FR-H-RefElem` — a stored reference is a struct FIELD; a tuple member holds a
+                // value, and a `reference<T>` member was written as a copy of the record and
+                // read as a pointer to one (loft#2926).  Every tuple type, wherever it is
+                // written, reads its members here.
+                if matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "reference")
+                {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a tuple cannot hold a `reference<…>` member — a tuple member holds a \
+                         value; name the pair as a struct with a reference field instead: \
+                         `struct Link {{ k: integer, r: reference<T>? }}`"
+                    );
+                }
                 let member = self.parse_type_full(on_d, false);
                 facts.push(std::mem::take(&mut self.type_fact));
                 if let Some(tp) = member {

@@ -738,6 +738,16 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   if result is TyIterator && !delivers_handle && !e.first_pass && !(t is TyVoid) && !(t is TyNever) {
     el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "a generator's body produces values only through `yield`, so this tail value is discarded — `for v in <generator>() {{ yield v; }}` forwards another generator's values, and a bare statement ends the body");
   }
+  if context == "return from block" && (t is TyVoid) {
+    for ds in l {
+      du = el_ir::unspan(ds);
+      if du is NdReturn || du is NdBreak || du is NdContinue || el_ex_if::ends_in_halt(e, ds) {
+        l = l[0..ds#index + 1];
+        t = ir::TyNever;
+        break;
+      }
+    }
+  }
   // A function body that ends in a jump is typed as its declared result, and so is a
   // generator's: what it answers is the iterator its `yield`s feed, not its last statement.
   if context == "return from block" && t is TyNever && !(result is TyVoid) && !el_types::is_unknown(result) {
@@ -830,6 +840,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // the program's error (a text tail of `-> integer`), reported at the value as Rust reports it.
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) {
     el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on return from block");
+  }
+  if !e.first_pass && context == "return from block" && (t is TyVoid) && !(result is TyVoid) && !(result is TyIterator) && !el_types::is_unknown(result) && !(len(l) > 0 && el_ir::is_null(l[-1]!)) {
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got void on return from block");
   }
   // `@FR-N-Store` — the tail is a store into the return slot; a tail the scalar arm above did
   // not convert is asked here (`Parser::n_store_violation` at the body's tail).
@@ -1306,8 +1319,10 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // (The empty tail beside early returns is built into its own store, `empty_literal_to`.)
       if kl == null && len(items) == 0 && vars.empty_tail == n && !el_types::is_unknown(tail_elem) {
         vars.empty_tail = -1;
-        etv = ir::TyVector { inner: tail_elem, dep: [] };
-        return ex(el_ex_literal::empty_literal_to(e, vars, etv), etv);
+        etv0 = ir::TyVector { inner: tail_elem, dep: [] };
+        eblk = el_ex_literal::empty_literal_to(e, vars, etv0);
+        etv = match el_ir::unspan(eblk) { NdBlock { block: ebb } => ebb[0].result[0] ?? etv0, _ => etv0 };
+        return ex(eblk, etv);
       }
       if kl != null { kl! } else if len(items) == 0 { ex(ir::NdInsert { items: [ir::NdNull] }, ir::TyUnknown { n: 0 }) } else if !el_types::is_unknown(tail_elem) { el_ex_literal::vector_value(e, vars, n, elem: tail_elem).x } else { el_ex_literal::vector_value(e, vars, n, hinted: vars.bare_literal != n).x }
     },
@@ -1342,13 +1357,25 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     // `wrap_chain`: the member read wrapped in its `.`'s position on the second pass, as a
     // field read is.
     STupleGet { at: tat, e: te, index } => {
-      tg = el_ex_tuple::tuple_get(e, vars, te, index);
+      tg = el_ex_tuple::tuple_get(e, vars, te, index, at: tat);
       if e.first_pass || tg.code is NdNull || (tg.code is NdSpan) { tg } else { ex(ir::NdSpan { pos: el::pos_at(e, tat), inner: tg.code }, tg.tp) }
     },
     SIs { e: ie, variant, caps, has_caps, negated, arms } => el_ex_name::is_expr(e, vars, ie, variant, caps, has_caps, negated: negated, arms: arms),
     SLambda { at: _ } => el_ex_closure::lambda_expr(e, vars, n),
     SDestructure { places, e: de } => el_ex_object::destructure_assign(e, vars, places, de),
     SParallel { items } => el_ex_parallel::parallel_expr(e, vars, items),
+    SStruct { at: nsa } => {
+      if !e.first_pass { el::diag_error(e, nsa, "'struct' definitions must be at file scope, not inside a function or block"); }
+      ex(ir::NdNull, ir::TyVoid)
+    },
+    SEnum { at: nea } => {
+      if !e.first_pass { el::diag_error(e, nea, "'enum' definitions must be at file scope, not inside a function or block"); }
+      ex(ir::NdNull, ir::TyVoid)
+    },
+    SFn { at: nfa } => {
+      if !e.first_pass { el::diag_error(e, nfa, "'fn' definitions must be at file scope, not inside a function or block"); }
+      ex(ir::NdNull, ir::TyVoid)
+    },
     // port: objects.rs parse_vector_parse (`vector<T>.parse(text)`)
     // `vector<T>.parse(text)`: the element in its type's own spelling — a struct a record, a
     // number, a text or an enum what its definition answers (loft#1985) — and the call IS the
@@ -1991,6 +2018,58 @@ fn note_pass1_untyped_bind(e: el::El, vars: el_vars::Vars, op: text, v: integer,
 
 
 #long "inherited"
+// Is `v` the function's own return buffer under a local's name — the hidden buffer attribute
+// renamed onto it (a lambda's tail local, grown into the buffer on the first pass)?
+fn buffer_arg_var(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if v < 0 || !vars.vars[v].argument || !(el_types::base(el_vars::tp(vars, v)) is TyVector) {
+    return false;
+  }
+  rba = binds::hidden_return_buffer_attr(el::def(e, e.context));
+  rba != null && el::def(e, e.context).attributes[rba!]!.name == el_vars::name_of(vars, v)
+}
+
+// The refill of the function's own return buffer `v` from `code`, a block minting its value:
+// the value staged in a `_refvec_rhs` of its own, then `v` cleared and refilled from it.  Empty
+// where `v` is not the buffer, `code` does not mint, or the switch is set.
+fn buffer_arg_refill(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) -> vector<ir::Node> {
+  if !buffer_arg_var(e, vars, v) || !block_mints_its_value(e, code) || env_variable("LOFT_NO_BUFFER_ARG_REFILL") != null {
+    return [];
+  }
+  bvi = match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: bvi0 } => bvi0, _ => ir::TyVoid };
+  brec = el_ex_vector::append_row(e, bvi);
+  brows = vector_rows(e, bvi, 0, true);
+  if brows == null || brec < 0 {
+    return [];
+  }
+  btmp = el_vars::create_unique(vars, "_refvec_rhs", ir::TyVector { inner: bvi, dep: [] });
+  el_vars::set_defined(vars, btmp);
+  bls = el_ex_literal::literal_store(e, vars, btmp, brows!);
+  bls += [el::cl(e, "OpAppendVector", [ir::NdVar { n: btmp }, code, ir::NdInt { n: brec }]), el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, ir::NdVar { n: btmp }, ir::NdInt { n: brec }])];
+  bls
+}
+
+// Is `n` a block whose value lives in stores it mints itself: every var its result names is
+// handed to an `OpDatabase` among its operators?
+fn block_mints_its_value(e: el::El, n: ir::Node) -> boolean {
+  bl = match el_ir::unspan(n) { NdBlock { block: bb } => bb[0], _ => return false };
+  ds = el_types::deps(bl.result[0] ?? ir::TyVoid);
+  if len(ds) == 0 {
+    return false;
+  }
+  for d in ds {
+    found = false;
+    for o in bl.operators {
+      if match el_ir::unspan(o) { NdCall { def_nr: od, args: oa } => el::def(e, od).name == "OpDatabase" && len(oa) > 0 && match el_ir::unspan(oa[0]!) { NdVar { n: on } => on == d, _ => false }, _ => false } {
+        found = true;
+      }
+    }
+    if !found {
+      return false;
+    }
+  }
+  true
+}
+
 fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target_in: integer, rhs: integer?, var_override: integer = -1) -> Ex {
   target = target_in;
   via_link = -1;
@@ -2395,14 +2474,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           return ex(if len(pre_ops) == 0 { put_vc } else { ir::NdInsert { items: pre_ops + [put_vc] } }, ir::TyVoid);
         }
         // (A `τ?` scalar member is written as its `τ` is: `u.0 = 5`.)
-        if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || mt is TyText) {
+        if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || el_types::base(mt) is TyText) {
           // (`stored` makes a `null` the member type's own null, as a field write does, so the
           // slot holds null rather than nothing — loft#1282.)
           sv = stored(e, vars, tx, mt);
           if sv != null {
             rhs_val = sv!;
             // port: expressions.rs parse_assign_inner (`tuple_member_owned_copy` + text fill ahead of `TuplePut`)
-            put_val = if mt is TyText {
+            put_val = if (el_types::base(mt) is TyText) {
               el_ex_tuple::text_member_put_copy(e, vars, rhs_val, mt, pre_ops)
             } else {
               el_convert::guard_range(e, rhs_val, mt, tx.tp, mt is TyOptional)
@@ -3222,6 +3301,17 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
+  // `@FR-O-Buffer` — an `=` into the function's own return buffer, where the buffer is a local
+  // it was renamed onto (a lambda's tail local, grown into the buffer on the first pass), from a
+  // block whose value lives in a store it mints (a comprehension, a `map`): the buffer is the
+  // caller's store, so it is refilled as a `&vector` write refills, never rebound.  A call, or a
+  // block whose value is a work ref a call fills, fills the buffer itself.
+  if op == "=" && !e.first_pass {
+    brefill = buffer_arg_refill(e, vars, v, x.code);
+    if len(brefill) > 0 {
+      return ex(ir::NdInsert { items: brefill }, ir::TyVoid);
+    }
+  }
   if op == "=" && ended_bind != v {
     el_head_cells::note_assign_rhs_pass1(e, vars, v, declaring, amp_rhs, rhs!, x);
   }
@@ -3440,7 +3530,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   x.tp = el_ex_bind::record_copy_type(e, vars, v, rhs!, x.tp);
   x.code = el_ex_bind::discharge_copy_typed(e, rhs!, x);
   if op == "=" && v >= 0 && !el_ex_bind::is_link(e, rhs!) {
-    x = el_ex_bind::materialize_capture_bind(e, vars, x);
+    x = el_ex_bind::materialize_capture_bind(e, vars, x, at);
   }
   // `assign_keyed_rebind`: a keyed local bound a keyed value copies it into a store of its own —
   // `v = null; OpReplaceKeyed(value, v, type)` — and borrows nothing; `v = v` is no statement.
@@ -3724,31 +3814,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
   }
   el_ex_bind::first_vector_bind(e, vars, v, bound_tp, at);
-  // `@FR-O-Complete`, `@FR-I-Reduce` (`owned_vec_into_buffered`): a non-argument vector local that
-  // already holds a `__vdb_N` or `__ref_N` backing in this function cannot take an owned vector
-  // (`deps == []`) by bare `Set`: stage through `__fwd` and refill a fresh backing of `v`.
-  if !e.first_pass && op == "=" && v >= 0 && !vars.amp_vectors.contains(v) && !vars.vars[v].argument && (el_types::is_unknown(el_types::base(prev_tp)) || el_types::base(prev_tp) is TyVector) && x.tp is TyVector && len(el_types::deps(x.tp)) == 0 {
-    ov_call = match el_ir::unspan(x.code) {
-      NdCall { def_nr: ovd } => !((el::def(e, ovd).code[0] ?? ir::NdNull) is NdNull && el::def(e, ovd).native != ""),
-      NdCallRef { var: _ } => true,
-      NdBlock { block: ovb } => ovb[0].name == "reduce",
-      _ => false
-    };
-    ov_has_backing = len([for ovp in el_types::deps(el_vars::tp(vars, v)) if ovp >= 0 && ovp < len(vars.vars) && (starts_with(el_vars::label(vars, ovp), "__vdb_") || starts_with(el_vars::label(vars, ovp), "__ref_")) { 1 }]) > 0;
-    if ov_call && ov_has_backing {
-      ov_elm = match x.tp { TyVector { inner: ove } => ove, _ => ir::TyVoid };
-      ov_rec = el_ex_vector::append_row(e, ov_elm);
-      ov_rows = el_ex_base::vector_rows(e, ov_elm, 0, true);
-      if ov_rec >= 0 && ov_rows != null {
-        el_vars::drop_use(vars, v);
-        ov_fwd = el_vars::create_unique(vars, "__fwd", ir::TyVector { inner: ov_elm, dep: [] });
-        el_vars::set_defined(vars, ov_fwd);
-        ov_ls: vector<ir::Node> = [el_ir::v_set(ov_fwd, x.code)] + el_ex_literal::literal_store(e, vars, v, ov_rows!);
-        ov_op = if el_vars::tp(vars, v) is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
-        ov_ls += [el::cl(e, ov_op, [ir::NdVar { n: v }, ir::NdVar { n: ov_fwd }, ir::NdInt { n: ov_rec }])];
-        return ex(ir::NdInsert { items: ov_ls }, ir::TyVoid);
-      }
-    }
+  ov_res = owned_vec_into_buffered(e, vars, op, v, prev_tp, x);
+  if ov_res != null {
+    return ov_res!;
   }
   // `own_fresh_bind_sites`: a vector local that borrows a store, bound to a call whose vector
   // answer borrows nothing (a native's fresh vector), is given a work-ref owner by a rewrite of
@@ -4730,4 +4798,38 @@ fn try_fresh_local_update(e: el::El, vars: el_vars::Vars, at: integer, target: i
     _ => {}
   }
   null
+}
+
+// `@FR-O-Complete`, `@FR-I-Reduce` (`owned_vec_into_buffered`): a non-argument vector local that
+// already holds a `__vdb_N` or `__ref_N` backing in this function cannot take an owned vector
+// (`deps == []`, or self-dep only) by bare `Set`: stage through `__fwd` and refill a fresh backing.
+fn owned_vec_into_buffered(e: el::El, vars: el_vars::Vars, op: text, v: integer, prev_tp: ir::TypeT, x: Ex) -> Ex? {
+  x_deps = [for oxd in el_types::deps(x.tp) if oxd != v { oxd }];
+  if e.first_pass || op != "=" || v < 0 || vars.amp_vectors.contains(v) || vars.vars[v].argument || !(el_types::is_unknown(el_types::base(prev_tp)) || el_types::base(prev_tp) is TyVector) || !(x.tp is TyVector) || len(x_deps) != 0 {
+    return null;
+  }
+  ov_call = match el_ir::unspan(x.code) {
+    NdCall { def_nr: ovd } => !((el::def(e, ovd).code[0] ?? ir::NdNull) is NdNull && el::def(e, ovd).native != ""),
+    NdCallRef { var: _ } => true,
+    NdBlock { block: ovb } => ovb[0].name == "reduce",
+    _ => false
+  };
+  backing_deps = el_types::deps(prev_tp) + el_types::deps(el_vars::tp(vars, v));
+  has_backing = len([for ovp in backing_deps if ovp >= 0 && ovp < len(vars.vars) && (starts_with(el_vars::label(vars, ovp), "__vdb_") || starts_with(el_vars::label(vars, ovp), "__ref_")) { 1 }]) > 0;
+  if !ov_call || !has_backing {
+    return null;
+  }
+  ov_elm = match x.tp { TyVector { inner: ove } => ove, _ => ir::TyVoid };
+  ov_rec = el_ex_vector::append_row(e, ov_elm);
+  ov_rows = el_ex_base::vector_rows(e, ov_elm, 0, true);
+  if ov_rec < 0 || ov_rows == null {
+    return null;
+  }
+  el_vars::drop_use(vars, v);
+  ov_fwd = el_vars::create_unique(vars, "__fwd", ir::TyVector { inner: ov_elm, dep: [] });
+  el_vars::set_defined(vars, ov_fwd);
+  ov_ls: vector<ir::Node> = [el_ir::v_set(ov_fwd, x.code)] + el_ex_literal::literal_store(e, vars, v, ov_rows!);
+  ov_op = if el_vars::tp(vars, v) is TyOptional { "OpReplaceVector" } else { "OpAppendVector" };
+  ov_ls += [el::cl(e, ov_op, [ir::NdVar { n: v }, ir::NdVar { n: ov_fwd }, ir::NdInt { n: ov_rec }])];
+  ex(ir::NdInsert { items: ov_ls }, ir::TyVoid)
 }

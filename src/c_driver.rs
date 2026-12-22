@@ -9,14 +9,17 @@
 use loft::file_access as fa;
 use loft::platform::process::{Program, Spawn};
 
-/// How a C build is compiled: the three tiers `--native`, `--ship` and
-/// `--native-debug` name on the rustc path.
+/// How a C build is compiled: the tiers `--native`, `--native --production`, `--ship` and
+/// `--native-debug` name (NATIVE.md § Optimisation tiers).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Tier {
     /// A semantics run: a quick compile, every check kept.
     Check,
     /// A shipped binary: fully optimised.
     Release,
+    /// A production run (`--production`): fully optimised, and a fault still names the frames
+    /// it fired under, since it is logged and the run goes on.
+    Production,
     /// Debug info and no optimisation, for a debugger.
     Debug,
 }
@@ -137,6 +140,7 @@ fn cc_flags(tier: Tier) -> Vec<String> {
     match tier {
         Tier::Check => flags.extend(["-O1".into(), "-DLOFT_CALL_CHAIN".into()]),
         Tier::Release => flags.push("-O3".into()),
+        Tier::Production => flags.extend(["-O3".into(), "-DLOFT_CALL_CHAIN".into()]),
         Tier::Debug => flags.extend(["-O0".into(), "-g".into(), "-DLOFT_CALL_CHAIN".into()]),
     }
     if env_on("LOFT_POISON") {
@@ -444,6 +448,28 @@ fn binding_clash(c: &str, stderr: &str) -> Option<String> {
          type does.  Spell the binding's `#c` signature with the header's types.",
     );
     Some(msg)
+}
+
+/// The text of a unit the compiler reads: the unit without the driver's directive lines
+/// (`/* link: */`, `/* shim-archive: */`, `/* shim-source: */`, `/* bound: */` and a shim's
+/// heading), which name where this checkout keeps a program's inputs and are never compiled.
+/// A unit is keyed by it, so its object, and the C file name the object records, are the same
+/// wherever the program is built (REPRODUCIBLE_OUTPUT.md).
+fn compiled_text(c: &str) -> String {
+    const DIRECTIVES: [&str; 5] = [
+        "/* link: ",
+        "/* shim-archive: ",
+        "/* shim-source: ",
+        "/* bound: ",
+        "/* `[c] shim` of package ",
+    ];
+    let mut out = String::with_capacity(c.len());
+    for l in c.split_inclusive('\n') {
+        if !DIRECTIVES.iter().any(|d| l.starts_with(d)) {
+            out.push_str(l);
+        }
+    }
+    out
 }
 
 fn marked(c: &str, kind: &str) -> std::collections::HashSet<String> {
@@ -1236,6 +1262,10 @@ fn keep_objects(
 /// The units to compile run `LOFT_C_UNITS_JOBS` at a time (4 by default), largest first.
 /// Answers the first failing unit's compile (in unit order), else the link's.  gcc and clang
 /// only (`Dialect::Gnu`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one build in order: the units written, compiled in parallel, linked; each step reads the unit list"
+)]
 fn split_build(
     cc: &str,
     flags: &[String],
@@ -1244,7 +1274,7 @@ fn split_build(
     binary: &std::path::Path,
     link_args: &[String],
     cache: Option<&std::path::Path>,
-) -> std::io::Result<loft::platform::process::Ran> {
+) -> std::io::Result<(loft::platform::process::Ran, Option<String>)> {
     let flags: Vec<String> = flags
         .iter()
         .filter(|f| !f.starts_with("-flto"))
@@ -1279,7 +1309,7 @@ fn split_build(
         };
         let mut unit_flags = flags.clone();
         unit_flags.push(role.to_string());
-        let key = build_key(body, cc, &unit_flags, &[]);
+        let key = build_key(&compiled_text(body), cc, &unit_flags, &[]);
         let o = src_dir.join(format!("u-{key}.o"));
         if objects.contains(&o) {
             // the same C in the same role twice: one object holds it
@@ -1326,9 +1356,14 @@ fn split_build(
         objects.len() - jobs.len().min(objects.len()),
     );
     record_unit_times(cache, sizes, &program, &jobs);
-    if let Some(failed) = failed {
+    if let Some((failed, order)) = failed {
+        // The unit `cc` refused, whose lines its errors name (`binding_clash`).
+        let unit = jobs
+            .iter()
+            .find(|j| j.order == order)
+            .and_then(|j| fa::read_to_string(&j.c).ok());
         remove_scratch(&scratch);
-        return Ok(failed);
+        return Ok((failed, unit));
     }
     if let Some(dir) = cache {
         keep_objects(&jobs, &used, dir);
@@ -1347,7 +1382,7 @@ fn split_build(
     let out = run_cc(&mut cmd);
     crate::build_times::link(begin, out.as_ref().ok());
     remove_scratch(&scratch);
-    out
+    out.map(|ran| (ran, None))
 }
 
 /// One unit of a split build to compile: its place in the unit order (which failure is
@@ -1375,7 +1410,7 @@ fn compile_units(
     cc: &str,
     jobs: &mut [SplitJob],
     width: usize,
-) -> std::io::Result<Option<loft::platform::process::Ran>> {
+) -> std::io::Result<Option<(loft::platform::process::Ran, usize)>> {
     jobs.sort_by(|a, b| b.size.cmp(&a.size).then(a.order.cmp(&b.order)));
     let next = std::sync::atomic::AtomicUsize::new(0);
     type Done = (usize, u64, std::io::Result<loft::platform::process::Ran>);
@@ -1415,7 +1450,7 @@ fn compile_units(
             job.cost = Some((ms, r.peak_kib, r.cpu_ms));
         }
         if failed.is_none() && !r.status.success() {
-            failed = Some(r);
+            failed = Some((r, order));
         }
     }
     Ok(failed)
@@ -1680,6 +1715,8 @@ pub(crate) fn build(
     let binary = scratch.join(format!("loft_native_bin_{pid}{exe}"));
     let text = write_source(c, tier, &src)?;
     let obj = scratch.join(format!("loft_native_obj_{pid}.obj"));
+    // A split build's refusal names the lines of the unit `cc` refused, not of `text`.
+    let mut refused_unit: Option<String> = None;
     let out = if text.contains(loft::c::SPLIT_UNIT) && dialect(&cc) == Dialect::Gnu {
         let units = (!no_cache && !linting).then(|| cache_dir.join("units"));
         split_build(
@@ -1691,6 +1728,10 @@ pub(crate) fn build(
             &link_args,
             units.as_deref(),
         )
+        .map(|(ran, unit)| {
+            refused_unit = unit;
+            ran
+        })
     } else {
         let mut cmd = compile_command(&cc, &flags, &src, &binary, &obj, &link_args);
         run_cc(&mut cmd)
@@ -1710,7 +1751,7 @@ pub(crate) fn build(
     if !out.status.success() {
         let _ = fa::remove_file(&binary);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        if let Some(clash) = binding_clash(&text, &stderr) {
+        if let Some(clash) = binding_clash(refused_unit.as_deref().unwrap_or(&text), &stderr) {
             return Err(BuildError::Rejected(clash));
         }
         return Err(BuildError::Rejected(format!(

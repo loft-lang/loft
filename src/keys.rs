@@ -1023,7 +1023,9 @@ pub fn shadowed_by_method_lint_enabled() -> bool {
 /// copies a tail into the buffer copies PER ARM and leaves a `null` arm null, and copies a
 /// nullable local only where it is present — `materialize_vector_arms_into` for a collection,
 /// `materialize_return_into` for a record.  Copying a whole nullable tail into the buffer is the
-/// mistake every site on this path has to avoid: it answers the buffer on the null path too.
+/// mistake every site on this path has to avoid: the clear-and-append copy reads an absent
+/// source as EMPTY.  A collection's `null` arm answers the buffer marked absent instead
+/// (`null_exit::rewrite`, `@FR-N-Road`), which reads `null` and keeps one owner on every arm.
 ///
 /// The bind that receives a nullable record is the dense arm's
 /// (`use_analysis::first_bind_shape`), so the loft#1200 `__lbo_` flag stands down while this
@@ -3878,7 +3880,8 @@ pub fn handed_host_borrows() -> bool {
 
 /// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture
 /// or a parameter as it is, which its signature reads as a store the call made: the caller
-/// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883).
+/// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883, loft#2947).
+/// An instance with a return buffer answers its own store instead of the buffer.
 #[must_use]
 pub fn lambda_instance_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

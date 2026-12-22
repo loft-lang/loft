@@ -1096,15 +1096,7 @@ impl Parser {
         // — a nullable local or a nullable native result leaked exactly as the dense one did.
         // `deps_ref` and `with_deps` see through the wrapper themselves.
         if let Value::Set(p, rhs) = node
-            && let Value::Call(d, call_args) = rhs.unspan()
-            // A call handed the caller's hidden return buffer delivers INTO it: the buffer is
-            // the store's owner already, and a second owner freed it again (`@FR-H-FreeTwice`,
-            // a library function shadowing a stdlib name, F-Surface/2331).
-            && (fresh_bind_beside_buffer()
-                || !call_args.iter().any(|a| {
-                    matches!(a.unspan(), Value::Var(b)
-                        if *b < self.vars.count() && self.vars.is_caller_hidden_buf(*b))
-                }))
+            && let Some(returned) = self.fresh_vector_result(rhs.unspan())
             && !self.vars.is_argument(*p)
             && matches!(self.vars.tp(*p).base(), Type::Vector(_, _))
             && self.vars.tp(*p).deps_ref().is_some_and(|d| !d.is_empty())
@@ -1112,10 +1104,7 @@ impl Parser {
             // mint, loft#1486) are not a borrow: the local owns what it names on every path and
             // frees it, so a work-ref owner beside it freed the call's store a second time.
             && (fresh_bind_owner_beside_guarded() || !self.vars.proxy_says_owned(*p))
-            && matches!(self.data.def(*d).returned().base(), Type::Vector(_, deps) if deps.is_empty())
         {
-            // Cloned only here, where the rewrite fires: the checks above run for every bind.
-            let returned = self.data.def(*d).returned().clone();
             let Type::Vector(elm, _) = returned.base() else {
                 return;
             };
@@ -1133,6 +1122,45 @@ impl Parser {
             return;
         }
         node.for_each_child_mut(&mut |c| self.own_fresh_bind_sites(c, owners));
+    }
+
+    /// The declared result of `rhs` when it is a call answering a FRESH vector, one that
+    /// borrows nothing, so whoever binds it owns it: a function whose result is a dep-free
+    /// vector, or any vector a call through a function value answers by value.  Every function
+    /// made a value answers its vector in the buffer the call hands it (`@PLN239` P4 S7,
+    /// `variants::vector_forwarder`), whatever deps its type records; a place return (`-> &…`)
+    /// answers a place, not a buffer.
+    fn fresh_vector_result(&self, rhs: &Value) -> Option<Type> {
+        if let Value::CallRef(v, _) = rhs {
+            return match self.vars.tp(*v).base() {
+                Type::Function(_, ret, _, consts)
+                    if matches!(ret.base(), Type::Vector(..))
+                        && !consts.ret_ref()
+                        && !crate::parser::vector_value_body_off()
+                        && !value_call_owner_off() =>
+                {
+                    Some(ret.with_deps(&Deps::none()))
+                }
+                _ => None,
+            };
+        }
+        let returned = match rhs {
+            // A call handed the caller's hidden return buffer delivers INTO it: the buffer is
+            // the store's owner already, and a second owner freed it again (`@FR-H-FreeTwice`,
+            // a library function shadowing a stdlib name, F-Surface/2331).
+            Value::Call(d, call_args)
+                if fresh_bind_beside_buffer()
+                    || !call_args.iter().any(|a| {
+                        matches!(a.unspan(), Value::Var(b)
+                            if *b < self.vars.count() && self.vars.is_caller_hidden_buf(*b))
+                    }) =>
+            {
+                self.data.def(*d).returned()
+            }
+            _ => return None,
+        };
+        matches!(returned.base(), Type::Vector(_, deps) if deps.is_empty())
+            .then(|| returned.clone())
     }
 
     /// H7 — give a loop-carried return buffer a partner and rotate the two.
@@ -2076,6 +2104,10 @@ impl Parser {
             // scalar-into-boxed-scalar overwrite this guard exists for, and without the peel
             // the flip is reverted on the first `x = â¦` in the body.
             && (value_attr.typedef.base().is_equal(tp.base())
+                || self.data.same_nullable_struct(&value_attr.typedef, tp).is_some()
+                || self.data.nullable_struct_payload(&value_attr.typedef).is_some_and(
+                    |s| matches!(tp.base(), Type::Reference(d, _) if *d == s),
+                )
                 || (matches!(value_attr.typedef.base(), Type::Integer(_))
                     && matches!(tp.base(), Type::Integer(_))))
         {
@@ -5446,6 +5478,11 @@ use a separate collection or add after the loop"
         skip_validate: bool,
     ) -> Type {
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        // `@FR-L-CapWrite` — a literal built in place leaves the body early; a record's cell
+        // still comes into existence with its first bind.
+        if !self.first_pass && self.stack_kind_cell_base(to).is_some() {
+            *code = self.maybe_prepend_cell_alloc(std::mem::replace(code, Value::Null), to);
+        }
         self.refuse_chained_assignment(op);
         tp
     }
@@ -9052,48 +9089,8 @@ use a separate collection or add after the loop"
         // evaluating it in the test and again in the copy is a duplicate load and nothing else.
         // A struct-enum is shared as a struct is (`Parser::closure_attr_type`), so its bind
         // copies the same way, and the binding keeps the enum's type.
-        let capture_src_shape = s_type.base().clone();
-        let capture_record = match capture_src_shape {
-            Type::Reference(td, _) => Some((td, false)),
-            Type::Enum(td, true, _) => Some((td, true)),
-            _ => None,
-        };
-        if op == "="
-            && var_nr != u16::MAX
-            && self.reads_a_capture_whole(code)
-            && let Some((td, an_enum)) = capture_record
-        {
-            let shaped = |deps: Deps| {
-                if an_enum {
-                    Type::Enum(td, true, deps)
-                } else {
-                    Type::Reference(td, deps)
-                }
-            };
-            let kt = self.data.def(td).known_type();
-            let w = self.vars.work_refs(&shaped(Deps::none()), &mut self.lexer);
-            let copy_d = self.data.def_nr("OpCopyRecord");
-            let db = self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]);
-            let src = std::mem::replace(code, Value::Null);
-            let test = self.cl("OpRefIsNull", std::slice::from_ref(&src));
-            let sentinel = self.cl("OpNullRefSentinel", &[]);
-            let copied = shaped(Deps::frame1(w));
-            let copy = crate::data::v_block(
-                vec![
-                    crate::data::v_set(w, Value::Null),
-                    db,
-                    Value::Call(copy_d, vec![src, Value::Var(w), Value::Int(i32::from(kt))]),
-                    Value::Var(w),
-                ],
-                copied.clone(),
-                "materialized_capture_bind",
-            );
-            s_type = if matches!(s_type, Type::Optional(_)) {
-                Type::optional(copied)
-            } else {
-                copied
-            };
-            *code = crate::data::v_if(test, sentinel, copy);
+        if op == "=" && var_nr != u16::MAX {
+            s_type = self.copy_captured_record(code, s_type);
         }
         // `@FR-C-Num` — a numeric WIDENING into a variable is the same implicit conversion it is
         // into an argument, a field, an element or a return, all of which reach `convert`; the
@@ -11981,7 +11978,14 @@ use a separate collection or add after the loop"
                     // this is: `x: const integer = 1` was refused as a write to itself.
                     self.declaring_const = v_nr;
                 }
-                f_type = tp;
+                // `@FR-L-CapWrite` — a record's cell keeps the slot's own spelling of `S?`: the
+                // annotation names what the author sees, and a literal written into the slot
+                // has to give it its tag (`@FR-L-Null-Which`).
+                f_type = crate::parser::vectors::boxed_cell_def(self.vars.tp(v_nr), &self.data)
+                    .and_then(|c| self.data.def(c).attributes().first())
+                    .map(|value| value.typedef.clone())
+                    .filter(|value| self.data.is_nullable_wrapper(value))
+                    .unwrap_or(tp);
                 got_annotation = true;
                 // @PLN87 #2 — `b: &T = src` IS `b = &src`: flag the reference bind so
                 // the scalar-reference lowering (the `amp_pending` path in
@@ -14441,7 +14445,9 @@ use a separate collection or add after the loop"
         }
         let cell = crate::parser::vectors::boxed_cell_def(self.vars.tp(v), &self.data)?;
         let value = self.data.def(cell).attributes().first()?;
-        matches!(value.typedef.base(), Type::Tuple(_)).then_some(v)
+        (matches!(value.typedef.base(), Type::Tuple(_))
+            || crate::parser::vectors::record_cell_value(&value.typedef, &self.data))
+        .then_some(v)
     }
 
     /// Plan-22 phase 02d-iii.d — prepend cell allocation when a
@@ -15066,6 +15072,36 @@ use a separate collection or add after the loop"
             && self
                 .amp_vector_locals
                 .contains(&(self.context, self.vars.name(var_nr).to_string()));
+        // `@FR-O-Buffer` — and the function's own RETURN BUFFER, when it is a local the buffer
+        // was renamed onto (a lambda's tail local, grown into the buffer on the first pass):
+        // its store is the one the caller handed over, so `r = xs.map(…)` refills it.  Rebound,
+        // the caller's store was dropped and the function answered the `map`'s own.  Only a
+        // BLOCK whose value lives in a store it MINTS (a comprehension, a `map`: its
+        // `OpDatabase`) builds a store of its own: a call, or a block whose value is a work ref
+        // a call fills (`b(k) ?? return null`, renamed onto the buffer later), fills the
+        // buffer, so clearing it after would empty it.
+        let mints_its_value = || {
+            let db = self.data.def_nr("OpDatabase");
+            matches!(code.unspan(), Value::Block(b)
+            if !b.result.depend().is_empty()
+                && b.result.depend().iter().all(|&d| b.operators.iter().any(|o| matches!(
+                    o.unspan(),
+                    Value::Call(c, a) if *c == db
+                        && a.first().is_some_and(|f| matches!(f.unspan(), Value::Var(v) if *v == d))
+                ))))
+        };
+        let buffer_arg = op == "="
+            && !link_bind
+            && !self.first_pass
+            && var_nr != u16::MAX
+            && self.vars.is_argument(var_nr)
+            && {
+                let def = self.data.def(self.context);
+                def.hidden_return_buffer_attr()
+                    .is_some_and(|a| def.attributes[a].name == self.vars.name(var_nr))
+            }
+            && mints_its_value()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_BUFFER_ARG_REFILL").is_some());
         // Through `base()` at both levels (`@FR-N-Shape`): a link to a `vector<T>?` is a link to
         // a vector, and its write replaces the source's contents as any `&τ` write does
         // (`(B-Ref-Write)`, `(B-Ref-Uniform)`; loft#1836 — it re-pointed the link at a copy).
@@ -15074,7 +15110,7 @@ use a separate collection or add after the loop"
                 Type::Vector(elm_tp, _) => elm_tp.clone(),
                 _ => return false,
             },
-            Type::Vector(elm_tp, _) if linked_local => elm_tp.clone(),
+            Type::Vector(elm_tp, _) if linked_local || buffer_arg => elm_tp.clone(),
             _ => return false,
         };
         if op != "+=" && op != "=" {
@@ -16152,6 +16188,13 @@ fn fresh_bind_owner_beside_guarded() -> bool {
 /// the wrong free the store records must then report.
 fn repr_keeps_deps_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_REPR_KEEPS_DEPS").is_some())
+}
+
+/// `LOFT_NO_VALUE_CALL_OWNER=1` (STORE_RECORDS.md § The checks): `own_fresh_binds` gives no
+/// owner to a call through a function value, so a local that borrows elsewhere holds the
+/// answer by a bare pointer — the leak the store records must then report.
+fn value_call_owner_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_VALUE_CALL_OWNER").is_some())
 }
 
 /// `LOFT_FRESH_BIND_BESIDE_BUFFER=1` (STORE_RECORDS.md § The checks): `own_fresh_binds` gives a

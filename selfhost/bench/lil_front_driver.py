@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 
-_TARGET_RT_TRACES = ("LOFT_TRACE_STORE_SWAP", "LOFT_TRACE_HASH_LAYOUT")
+_TARGET_RT_TRACES = ("LOFT_TRACE_STORE_SWAP", "LOFT_TRACE_HASH_LAYOUT", "LOFT_MEMORY_LIMIT")
 
 
 def _stage_env(for_vm=False):

@@ -257,18 +257,28 @@ fn exe_identity_of(release: bool, mtime: &dyn Fn() -> String) -> u64 {
 /// by name: a runtime module names no compiler module.
 ///
 /// A run that reads or writes file headers (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`,
-/// `LOFT_CHECK_HEADERS`, a per-file build: `per_file::planned`, @PLN249) turns it off too:
+/// `LOFT_CHECK_HEADERS`, a per-file build: `per_file::wanted`, @PLN249) turns it off too:
 /// the headers are inputs of the parse the key does not hold, and writing or checking them is
 /// the parse's own work.
 #[must_use]
 pub fn program_cache_enabled() -> bool {
+    source_key_enabled()
+        && !crate::per_file::wanted()
+        && !["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some())
+}
+
+/// Whether a native run may be served from its sources' key, and a native build writes the
+/// key for the next run (@PLN166 B3): [`program_cache_enabled`] without its per-file half.  A
+/// per-file build keeps no whole-program bundle, but its binary is as much a function of the
+/// sources as a whole build's, so its manifest is written without the bundle
+/// (`startup_cache::save_source_manifest`).
+#[must_use]
+pub fn source_key_enabled() -> bool {
     cache_decision(
         std::env::var_os("LOFT_NO_CACHE").is_some_and(|v| !v.is_empty())
-            || std::env::var_os("LOFT_VP_CENSUS").is_some()
-            || crate::per_file::planned()
-            || ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
-                .iter()
-                .any(|v| std::env::var_os(v).is_some()),
+            || std::env::var_os("LOFT_VP_CENSUS").is_some(),
     )
 }
 
@@ -386,7 +396,7 @@ pub const INERT_ENV: &[(&str, EnvKey)] = &[
     // The backend `--native` drives: the native fast path's fingerprint carries it.
     ("LOFT_NATIVE_BACKEND", EnvKey::Parse),
     // Whether `--native` builds per file: a run that does loads no bundle and takes no fast
-    // path (`per_file::planned`), so every cached parse and binary is a whole build's.
+    // path (`per_file::wanted`), so every cached parse and binary is a whole build's.
     ("LOFT_PER_FILE", EnvKey::Parse),
     ("LOFT_TIMING", EnvKey::Parse),
     ("LOFT_TIMING_LEDGER", EnvKey::Parse),
@@ -539,7 +549,8 @@ pub fn host_triple() -> String {
 /// A hash that is the same on every toolchain: these values are written into a COMMITTED
 /// file (the stdlib stamp, a unit's key), and `DefaultHasher` promises
 /// stability only within one Rust release.
-pub(crate) fn stable_hash(parts: &[&[u8]]) -> u64 {
+#[must_use]
+pub fn stable_hash(parts: &[&[u8]]) -> u64 {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     for p in parts {

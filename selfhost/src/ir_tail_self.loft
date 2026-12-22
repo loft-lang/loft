@@ -353,6 +353,10 @@ fn block(b: ir::Bundle, ops: vector<ir::Node>, pos: integer, epi: vector<ir::Nod
     te = if scope_fn::unspan(ops[j]!) is NdReturn { [] } else { epi };
     frees = releases(b, ops, k + 1, j, te, r, cx);
   }
+  // The value a match arm's bindings are released after: it stays where it is, and a jump from
+  // inside it runs those releases first.
+  held = if pos == P_KEEP { value_before_releases(b, ops, f) } else { -1 };
+  held_frees: vector<ir::Node> = if held >= 0 { releases(b, ops, held + 1, len(ops), epi, -1, cx) } else { [] };
   vtail = if pos == P_VOID { ir_tail_frame::void_tail(b, ops) } else { -1 };
   trailing: vector<ir::Node> = if vtail >= 0 { releases(b, ops, vtail + 1, len(ops), epi, -1, cx) } else { [] };
   out: vector<ir::Node> = [];
@@ -377,6 +381,8 @@ fn block(b: ir::Bundle, ops: vector<ir::Node>, pos: integer, epi: vector<ir::Nod
       }
     } else if i == vtail {
       n = value(b, op, P_VOID, trailing, depth, cx);
+    } else if i == held {
+      n = value(b, op, P_KEEP, held_frees, depth, cx);
     } else if pos >= 0 && i == last {
       n = value(b, op, pos, epi, depth, cx);
     } else {
@@ -388,6 +394,20 @@ fn block(b: ir::Bundle, ops: vector<ir::Node>, pos: integer, epi: vector<ir::Nod
     }
   }
   out
+}
+
+// `value_before_releases`: the index of the value of a block in value position that ends in
+// releases with no delivery place between (`V; OpFreeText(_mv_op_1)`, a match arm that binds a
+// text field), or -1.
+fn value_before_releases(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> integer {
+  last = ir_tail_frame::last_value(ops);
+  if last < 0 || !ir_tail_frame::is_release(b, ops[last]!) {
+    return -1;
+  }
+  if len(ir_tail_frame::delivery(b, ops, f, true)) > 0 || len(ir_tail_frame::ret_pattern(b, ops, f)) > 0 {
+    return -1;
+  }
+  ir_tail_frame::void_tail(b, ops)
 }
 
 // `deliver_in`: the statement that writes the delivery place `x`.
@@ -449,11 +469,27 @@ fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth:
     NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: value(b, t, pos, epi, depth, cx), f: value(b, f, pos, epi, depth, cx) },
     NdBlock { block } => {
       bl = block[0]!;
+      // In `Return` position a block that ends in releases keeps its value in place and is
+      // returned whole, so the path that does not jump runs them too (`value_block`).
+      if pos == P_RETURN && value_before_releases(b, bl.operators, b.data.definitions[cx.dv]!.variables) >= 0 {
+        kept = block(b, bl.operators, P_KEEP, epi, depth, cx);
+        jumps_out = len(kept) > 0 && is_jump(kept[len(kept) - 1]!);
+        kres = if jumps_out { [ir::TyNever] } else { bl.result };
+        kb = ir::NdBlock { block: [ir::Block { name: bl.name, operators: kept, result: kres, scope: bl.scope, var_size: bl.var_size }] };
+        return if jumps_out { kb } else { ir::NdReturn { inner: kb } };
+      }
       res = if pos == P_RETURN { [ir::TyNever] } else { bl.result };
       return ir::NdBlock { block: [ir::Block { name: bl.name, operators: block(b, bl.operators, pos, epi, depth, cx), result: res, scope: bl.scope, var_size: bl.var_size }] };
     },
     // The `Insert` the scope pass splices around an arm reads as a block (loft#2208).
-    NdInsert { items } => return ir::NdInsert { items: block(b, items, pos, epi, depth, cx) },
+    NdInsert { items } => {
+      if pos == P_RETURN && value_before_releases(b, items, b.data.definitions[cx.dv]!.variables) >= 0 {
+        kept_items = block(b, items, P_KEEP, epi, depth, cx);
+        ins = ir::NdInsert { items: kept_items };
+        return if len(kept_items) > 0 && is_jump(kept_items[len(kept_items) - 1]!) { ins } else { ir::NdReturn { inner: ins } };
+      }
+      return ir::NdInsert { items: block(b, items, pos, epi, depth, cx) };
+    },
     NdReturn { inner } => return value(b, inner, P_RETURN, [], depth, cx),
     _ => {}
   }

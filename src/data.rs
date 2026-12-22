@@ -5791,11 +5791,30 @@ impl Definition {
 
     #[must_use]
     pub fn monomorph_return_is_fresh(&self, null_ref: u32, self_nr: u32) -> bool {
+        self.return_sites_are_fresh(null_ref, self_nr, self.value_return_buffer_var())
+    }
+
+    /// [`Self::monomorph_return_is_fresh`] for this function reached THROUGH A FUNCTION VALUE
+    /// (`@FR-O-Opaque`): the call through the value allocates the return buffer it hands the
+    /// target, so a body answering that buffer (`-> P["__retbuf"]`, a capture copied into
+    /// it) answers a store the call owns.  The promoted-buffer reading that refuses it — the
+    /// caller copies out of its OWN buffer — is a direct call's; a call through a value has
+    /// no buffer of the caller's to copy out of.
+    #[must_use]
+    pub fn value_call_return_is_fresh(&self, null_ref: u32, self_nr: u32) -> bool {
+        let buf = self.value_return_buffer_var().or_else(|| {
+            let a = self.hidden_return_buffer_attr()?;
+            let v = self.variables.var(self.attributes[a].var_name());
+            (v != u16::MAX && self.returned.depend() == [u16::try_from(a).ok()?]).then_some(v)
+        });
+        self.return_sites_are_fresh(null_ref, self_nr, buf)
+    }
+
+    fn return_sites_are_fresh(&self, null_ref: u32, self_nr: u32, buf: Option<u16>) -> bool {
         if self.returned_ref {
             return false;
         }
         let vars = &self.variables;
-        let buf = self.value_return_buffer_var();
         let mut seen_return = false;
         let mut all_fresh = true;
         let sites = self.return_sites();
@@ -6464,6 +6483,10 @@ pub struct Data {
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
     pub bodied_elsewhere: HashSet<u32>,
+    /// @PLN249 — the keyed collection types the placed files' functions hold
+    /// (`headers::Header::keyed`): no placed body is parsed here to register them, so the
+    /// layout registers these (`typedef::fill_all`).
+    pub placed_keyed: Vec<Type>,
     /// @PLN250 — the functions the header sweep read with a loft body.  On the body sweep a
     /// caller can reach one before its body is read, and asks it as a parsed one
     /// ([`Data::loft_defined`], [`Data::is_native_callee`]): a body read later in the same
@@ -7661,6 +7684,7 @@ impl Data {
             open_world: false,
             per_file: false,
             bodied_elsewhere: HashSet::new(),
+            placed_keyed: Vec::new(),
             bodied_ahead: HashSet::new(),
             rows: crate::rows::Rows::default(),
             placed_sources: HashSet::new(),
@@ -13048,11 +13072,11 @@ impl Data {
     /// storage spelling is normalised.
     /// ⚠ A `u16::MAX` in the list is not a lifetime dep at all — it is the pointer/share
     /// MARKER, which is how an explicitly written `reference<T>` spells itself, and `(L-Ref)`
-    /// keeps that a 4-byte record pointer rather than inline bytes. Stripping it would inline
-    /// the target: `struct Node { p: (integer, reference<Node>) }` became a type of infinite
-    /// size and loft#1498's cycle report refused it, which is that guard's own control
-    /// (`parse_errors::a_reference_self_tuple_member_is_not_a_cycle`). So the normalisation
-    /// applies to an INFERRED dep list only, and a marked list is left exactly as written.
+    /// keeps that a 4-byte record pointer rather than inline bytes.  A tuple type written in
+    /// the source refuses a `reference<T>` member (`@FR-H-RefElem`), but a marked type can
+    /// still arrive here through a substitution, and stripping the marker would inline its
+    /// target.  So the normalisation applies to an INFERRED dep list only, and a marked list
+    /// is left exactly as written.
     pub fn tuple_member_stored(t: &Type) -> Type {
         // `@FR-T-Record`, `@FR-L-Tuple` — a stored tuple's global `__tuple<…>` record owns its
         // inline members, so frame-local deps on `text`, collections, records, enums, functions
@@ -13723,7 +13747,11 @@ impl Data {
         if let Some(nr) = self.def_names.get(&name, struct_source) {
             return nr;
         }
-        let pos = *lexer.pos();
+        // At the STRUCT's place, not where the parse stands: the file a definition lies in
+        // names its functions in a per-file build (`opt::names`, @PLN249 B10b), and the
+        // cascade made for this type takes its place — one name whichever file names `S?`.
+        let _ = lexer;
+        let pos = *self.definitions[struct_d as usize].position();
         // Create + register the synth and its two variants under the STRUCT's source (not the
         // current parse source), so `add_def`'s `(name, source)` registration + dual-definition
         // guard match the lookup key above, a `rebuild_indices` (cache-load path) re-derives the
@@ -14122,6 +14150,27 @@ impl Data {
                                 if matches!(inner.base(), Type::Text(_)))
                     })
             })
+    }
+
+    /// The definition an instance's key (`i_<spelling>_<name>`) names: its template, looked up
+    /// in the instance's OWN source, the template's library, where the instance is made.  The
+    /// source being parsed need not import the name: a qualified call (`gl::wrap(7)`, @C98)
+    /// instantiates a generic whose body calls another of its library's generics, and a lookup
+    /// in the caller's scope found nothing there (loft#2952).  Falls back to the caller's scope
+    /// (and the standard library) for an instance made outside its template's source.
+    /// `u32::MAX` for a definition that is not an instance.
+    #[must_use]
+    pub fn instance_key_target(&self, d_nr: u32) -> u32 {
+        let Some(def) = self.definitions.get(d_nr as usize) else {
+            return u32::MAX;
+        };
+        let Some(key) = Self::split_key(&def.name).filter(|k| k.kind == KeyKind::Instance) else {
+            return u32::MAX;
+        };
+        match self.def_names.get(key.rest, def.source) {
+            Some(t) => t,
+            None => self.def_nr(key.rest),
+        }
     }
 
     /// An instance of a generic FUNCTION bound to a type VARIABLE (`i_1U_n_hole`), minted while
@@ -14605,6 +14654,28 @@ impl Data {
             && ["_OpDropAll", "_OpDropAllExcept", "_OpCopyAll"]
                 .iter()
                 .any(|m| def.name.ends_with(m))
+    }
+
+    /// Is `d_nr` the cascade of a type no file declares — the `__nullable<S>` a `S?` field
+    /// is stored as or one of its two variants, a tuple's record?  Whichever file names such a
+    /// type first makes it, so its cascade is no one file's (@PLN249 B10c): a file built apart
+    /// writes its own copy.
+    #[must_use]
+    pub fn is_cascade_of_spelled_type(&self, d_nr: u32) -> bool {
+        let spelled = |t: u32| {
+            (t as usize) < self.definitions.len() && {
+                let name = &self.def(t).name;
+                name.starts_with("__nullable<") || name.starts_with("__tuple<")
+            }
+        };
+        self.is_synthesized_cascade(d_nr)
+            && self.def(d_nr).attributes.first().is_some_and(|a| {
+                let t = self.type_def_nr(a.typedef.base());
+                spelled(t)
+                    || ((t as usize) < self.definitions.len()
+                        && self.def(t).def_type == DefType::EnumValue
+                        && spelled(self.def(t).parent))
+            })
     }
 
     /// Does this program declare ANY `OpDrop`?
@@ -16257,6 +16328,16 @@ impl Data {
             return self.def_names.get(name, source).unwrap_or(u32::MAX);
         }
         u32::MAX
+    }
+
+    /// `@FR-F-Surface` — the types file `source` names from an importer
+    /// ([`Self::bind_importer_type`]): each one's file is no use of `source`'s, yet a build of
+    /// `source` alone needs it.
+    pub fn importer_types_of(&self, source: u16) -> impl Iterator<Item = u32> + '_ {
+        self.importer_types
+            .iter()
+            .filter(move |(_, s, _)| *s == source)
+            .map(|&(_, _, d)| d)
     }
 
     /// `@FR-F-Surface` — was `d` bound in `source` by [`Self::bind_importer_type`]: a type the

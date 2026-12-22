@@ -81,11 +81,14 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     gi += 1;
   }
   head_len = gi;
-  g = elems[gi] ?? -1;
+  raw_g = elems[gi] ?? -1;
+  group_cap = match e.p.nodes[raw_g] { PCap { name } => name, _ => "" };
+  g = el_ex_match::alt_group(e, raw_g);
   seqs: vector<integer> = [];
   quant = "";
   match e.p.nodes[g] { PGroup { seqs: gs, quant: gq } => { seqs = gs; quant = gq; }, _ => {} }
   optional = quant == "?";
+  single_seq = len(seqs) == 1;
   // The branches.
   branches: vector<el_ex_match::AltBranch> = [];
   for q in seqs {
@@ -99,7 +102,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       vname = "";
       vfields: vector<integer> = [];
       match e.p.nodes[pn] {
-        PName { name, member, fields } => { if member == "" { vname = name; vfields = fields; } },
+        PName { name, member, fields } => { vname = if member != "" { member } else { name }; vfields = fields; },
         _ => {}
       }
       a = if vname == "" { -1 } else { attr_nr(el::def(e, sed), vname) };
@@ -117,16 +120,27 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       for f in vfields {
         match e.p.nodes[f] {
           PFieldPat { name: fname, pat } => {
+            bind_nm = fname;
+            is_wild = false;
             if pat != null {
-              el::refuse(e, "a field pattern with a sub-pattern");
-              return null;
+              if e.p.nodes[pat!] is PWild {
+                is_wild = true;
+              } else {
+                bind_nm = rename_of(e, pat!);
+                if bind_nm == "" {
+                  el::refuse(e, "a field pattern with a sub-pattern");
+                  return null;
+                }
+              }
             }
             fa = if vd < 0 { -1 } else { attr_nr(el::def(e, vd), fname) };
             if fa < 0 {
               el::refuse(e, "a field the variant does not declare");
               return null;
             }
-            br.caps += [el_ex_match::AltCap { name: fname, pos: pos, vd: vd, fa: fa, ft: el::def(e, vd).attributes[fa]!.typedef[0] }];
+            if !is_wild {
+              br.caps += [el_ex_match::AltCap { name: bind_nm, pos: pos, vd: vd, fa: fa, ft: el::def(e, vd).attributes[fa]!.typedef[0] }];
+            }
           },
           _ => {}
         }
@@ -137,7 +151,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   if optional {
     branches += [el_ex_match::AltBranch { discs: [], caps: [] }];
   }
-  if !optional && head_len > 0 {
+  if !optional && !single_seq && head_len > 0 {
     if !e.first_pass { el::diag_error(e, -1, "a multi-element alternation `( … | … )` is the whole slice pattern — it cannot follow fixed elements"); } // `@FR-P-Opt`
     return null;
   }
@@ -149,7 +163,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     match e.p.nodes[el0] {
       PRest { name } => { has_rest = true; rest = name; },
       _ => {
-        if has_rest || !optional {
+        if has_rest || (!optional && !single_seq) {
           el::refuse(e, "a slice element after an alternation group of this form");
           return null;
         }
@@ -321,10 +335,41 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     names += [el_vars::VarName { name: nm, nr: el_vars::var(vars, nm) }];
     el_vars::set_name(vars, nm, mv);
   }
+  if group_cap != "" {
+    end_v = el_vars::create_unique(vars, "grp_end", count_type(e));
+    el_vars::set_defined(vars, end_v);
+    end_acc: ir::Node = ir::NdInt { n: head_len };
+    gk = len(branches) - 1;
+    while gk >= 0 {
+      end_acc = el_ir::v_if(bconds[gk]!, ir::NdInt { n: head_len + len(branches[gk]!.discs) }, end_acc);
+      gk -= 1;
+    }
+    binds += [el_ir::v_set(end_v, end_acc)];
+    gvec_tp = ir::TyVector { inner: elm, dep: [] };
+    gbind_tp = if optional { ir::TyOptional { inner: gvec_tp } } else { gvec_tp };
+    gv = pattern_bind(vars, group_cap, gbind_tp, names);
+    if !e.first_pass {
+      gm = slice_vector(e, vars, sv, elm, gv, ir::NdInt { n: head_len }, ir::NdVar { n: end_v }, 1, null);
+      if gm == null {
+        return null;
+      }
+      binds += [gm!];
+      if optional {
+        gbuilt = el_vars::tp(vars, gv);
+        gdeps = el_types::deps(gbuilt);
+        if len(gdeps) > 0 {
+          gabs = el::cl(e, "OpEqInt", [ir::NdVar { n: end_v }, ir::NdInt { n: head_len }]);
+          gnull = el::cl(e, "OpSetInt4", [ir::NdVar { n: gdeps[0]! }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]);
+          binds += [el_ir::v_if(gabs, gnull, ir::NdNull)];
+        }
+        el_vars::set_var_type(vars, gv, ir::TyOptional { inner: gbuilt });
+      }
+    }
+  }
   if rest != "" {
     pv = el_vars::create_unique(vars, "alt_pos", count_type(e));
     el_vars::set_defined(vars, pv);
-    acc: ir::Node = ir::NdInt { n: 0 };
+    acc: ir::Node = ir::NdInt { n: head_len };
     k = len(branches) - 1;
     while k >= 0 {
       acc = el_ir::v_if(bconds[k]!, ir::NdInt { n: head_len + len(branches[k]!.discs) }, acc);
@@ -638,8 +683,10 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   // In a cursor match the run is a prefix read from the entry position: its head, its start
   // (`_rep_base_N`) and what the arm advances the cursor past are all relative to it.
   cur = vars.cursor;
-  for h in elems[0..gi] {
-    at = el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, if len(cur) > 0 { el::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: h#index }]) } else { ir::NdInt { n: h#index } }]);
+  for h0 in elems[0..gi] {
+    lh = el_ex_match::lexeme_lit_pattern(e, sed, h0);
+    h = if lh >= 0 { lh } else { h0 };
+    at = el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, if len(cur) > 0 { el::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: h0#index }]) } else { ir::NdInt { n: h0#index } }]);
     nm = rename_of(e, h);
     if e.p.nodes[h] is PWild {
       continue;
@@ -697,6 +744,10 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     PCap { name, pat } => { cap_names += [name]; body = pat ?? -1; },
     _ => {}
   }
+  lbody = if body >= 0 { el_ex_match::lexeme_lit_pattern(e, sed, body) } else { -1 };
+  if lbody >= 0 {
+    body = lbody;
+  }
   if group_cap != "" {
     cap_names += [group_cap];
   }
@@ -721,14 +772,20 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   disc = match el::def(e, sed).attributes[a].value[0] { NdEnum { ord: o } => o, _ => 0 };
   vd = el::variant_of(e, sed, vname);
   sep_disc = -1;
+  sep_lpat = -1;
   if sep != null {
-    sn = match e.p.nodes[sep!] { PName { name, member, fields } => if member == "" && len(fields) == 0 { name } else { "" }, _ => "" };
+    lsep = el_ex_match::lexeme_lit_pattern(e, sed, sep!);
+    sep_n = if lsep >= 0 { lsep } else { sep! };
+    sn = match e.p.nodes[sep_n] { PName { name, member, fields } => if member == "" && (len(fields) == 0 || lsep >= 0) { name } else { "" }, _ => "" };
     sa = if sn == "" { -1 } else { attr_nr(el::def(e, sed), sn) };
     if sa < 0 {
       el::refuse(e, "a repetition separator other than a variant");
       return null;
     }
     sep_disc = match el::def(e, sed).attributes[sa].value[0] { NdEnum { ord: o } => o, _ => 0 };
+    if lsep >= 0 {
+      sep_lpat = sep_n;
+    }
   }
   // The tail after the run, and a rest after it.
   tail: vector<integer> = [];
@@ -747,7 +804,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     }
   }
   tail_len = len(tail);
-  if len(cur) > 0 && (has_rest || sep_disc >= 0) {
+  if len(cur) > 0 && sep_disc >= 0 {
     el::refuse(e, "a cursor pattern element that is a rest, a group or a rule: a repetition with a separator or a rest");
     return null;
   }
@@ -763,8 +820,10 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   el_vars::set_defined(vars, end_v);
   end = ir::NdVar { n: end_v };
   tail_conds: vector<ir::Node> = [];
-  for t in tail {
-    pos = if forward { el::cl(e, "OpAddInt", [end, ir::NdInt { n: t#index }]) } else { ir::NdInt { n: t#index - tail_len } };
+  for t0 in tail {
+    lt = el_ex_match::lexeme_lit_pattern(e, sed, t0);
+    t = if lt >= 0 { lt } else { t0 };
+    pos = if forward { el::cl(e, "OpAddInt", [end, ir::NdInt { n: t0#index }]) } else { ir::NdInt { n: t0#index - tail_len } };
     at = el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, pos]);
     nm = rename_of(e, t);
     if e.p.nodes[t] is PWild {
@@ -786,6 +845,13 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         tail_conds += [va!.fcond!];
       }
       binds += va!.binds;
+    } else if match e.p.nodes[t] { PLit { e: tle } => tle != null, _ => false } {
+      tle = match e.p.nodes[t] { PLit { e: tl0 } => tl0!, _ => -1 };
+      if !e.first_pass {
+        tlit = pattern_literal(e, vars, tle);
+        teq = el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), tlit);
+        tail_conds += [teq.code];
+      }
     } else {
       el::refuse(e, "a slice element after a repetition of this form: {syn_kind(e, t)}");
       return null;
@@ -795,9 +861,16 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   if sep_disc >= 0 {
     first_v = el_ir::v_if(el::cl(e, "OpLtInt", [ir::NdInt { n: head_len }, ln]), el_ir::v_if(rep_tag(e, elm, sv, ir::NdInt { n: head_len }, disc), el_ir::v_set(end_v, ir::NdInt { n: head_len + 1 }), ir::NdNull), ir::NdNull);
     next = el::cl(e, "OpAddInt", [end, ir::NdInt { n: 1 }]);
+    sep_test = rep_tag(e, elm, sv, end, sep_disc);
+    if sep_lpat >= 0 {
+      sva = slice_variant(e, vars, sep_lpat, sed, slice_elem(e, elm, el::cl(e, "OpGetVector", [subj, ir::NdInt { n: es }, end])), names);
+      if sva != null && sva!.fcond != null {
+        sep_test = el_ir::v_if(sep_test, sva!.fcond!, ir::NdBoolean { b: false });
+      }
+    }
     run += [first_v, el_ir::v_loop([
       el_ir::v_if(el::cl(e, "OpLeInt", [ln, next]), ir::NdBreak { n: 0 }, ir::NdNull),
-      el_ir::v_if(rep_tag(e, elm, sv, end, sep_disc), ir::NdNull, ir::NdBreak { n: 0 }),
+      el_ir::v_if(sep_test, ir::NdNull, ir::NdBreak { n: 0 }),
       el_ir::v_if(rep_tag(e, elm, sv, next, disc), ir::NdNull, ir::NdBreak { n: 0 }),
       el_ir::v_set(end_v, el::cl(e, "OpAddInt", [end, ir::NdInt { n: 2 }]))
     ], "rep sep run")];
@@ -849,6 +922,15 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
           return null;
         }
         ft = el::def(e, vd).attributes[fa]!.typedef[0];
+        pnm0 = el_types::elem_name(e, el_types::without_deps(ft));
+        if pnm0 != "" && el_schema::wants_vector_def(e, pnm0) {
+          fa0 = if e.at >= 0 { e.at } else { 0 };
+          #decreases len(e.p.src) - fa0
+          while fa0 < len(e.p.src) && !(e.p.src[fa0] is FatArrow) {
+            fa0 += 1;
+          }
+          el_schema::make_vector_def(e, el_types::without_deps(ft), pnm0, el::pos_at(e, fa0), false);
+        }
         pv = pattern_bind(vars, fname, ir::TyVector { inner: ft, dep: [] }, names);
         if !e.first_pass {
           m = slice_vector(e, vars, sv, elm, pv, lo, end, step, SliceProj { vd: vd, fa: fa, ft: ft });
@@ -874,7 +956,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   }
   // The arm that wins advances the cursor past the run and its tail.
   if len(cur) > 0 {
-    binds += el_ex_match::cursor_advance(e, cur, if tail_len > 0 { el::cl(e, "OpAddInt", [end, ir::NdInt { n: tail_len }]) } else { end });
+    binds += el_ex_match::cursor_advance(e, cur, if has_rest { ln } else if tail_len > 0 { el::cl(e, "OpAddInt", [end, ir::NdInt { n: tail_len }]) } else { end });
   }
   el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: -1, exact: true } }
 }
@@ -983,6 +1065,8 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     return ir::NdInsert { items: tops };
   }
   read = ir::NdNull;
+  proj_rec = proj != null && (struct_ref(e, proj!.ft) >= 0 || el_convert::struct_enum(proj!.ft));
+  proj_vec = proj != null && proj!.ft is TyVector;
   if proj == null {
     // (A plain struct's element is the slot itself, read through no field; a type variable's
     // stays bare at its stride marker for monomorph to wrap.)
@@ -990,19 +1074,16 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     read = el_ir::v_block([if psd >= 0 && tvs == null { gn } else { slice_elem(e, elm, gn) }], elm, "Vector Index");
   } else {
     fr = field_get(e, proj!.vd, proj!.fa, slice_elem(e, elm, el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, at])));
-    if fr == null || !(el_convert::plain_scalar(proj!.ft) || proj!.ft is TyText) {
-      // (Refused, but the vector the repetition collects the field into is registered first, as
-      // Rust's `vector_def` makes it: `[(Pt { p })*]` collects a `vector<Point>`.)
-      pnm = el_types::elem_name(e, el_types::without_deps(proj!.ft));
-      if pnm != "" && el_schema::wants_vector_def(e, pnm) {
-        // (At the arm's `=>`, where Rust's lexer stands once the pattern is read.)
-        fa = if e.at >= 0 { e.at } else { 0 };
-        #decreases len(e.p.src) - fa
-        while fa < len(e.p.src) && !(e.p.src[fa] is FatArrow) {
-          fa += 1;
-        }
-        el_schema::make_vector_def(e, el_types::without_deps(proj!.ft), pnm, el::pos_at(e, fa), false);
+    pnm = el_types::elem_name(e, el_types::without_deps(proj!.ft));
+    if pnm != "" && el_schema::wants_vector_def(e, pnm) {
+      fa = if e.at >= 0 { e.at } else { 0 };
+      #decreases len(e.p.src) - fa
+      while fa < len(e.p.src) && !(e.p.src[fa] is FatArrow) {
+        fa += 1;
       }
+      el_schema::make_vector_def(e, el_types::without_deps(proj!.ft), pnm, el::pos_at(e, fa), false);
+    }
+    if fr == null || !(el_convert::plain_scalar(proj!.ft) || proj!.ft is TyText || proj_rec || proj_vec) {
       el::refuse(e, "a projected repetition field of this type: {type_kind(proj!.ft)}");
       return null;
     }
@@ -1020,7 +1101,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   ev = el_vars::create_unique(vars, "elm", ir::TyReference { n: enr, dep: [rv] });
   // A record element is a view of the subject's element (`Vector Index`'s dep on the vector).
   record = proj == null && (sed >= 0 || psd >= 0);
-  fv = el_vars::create_unique(vars, "slice_elm", if record { el_types::with_deps(elm, [sv]) } else { vt_inner });
+  fv = el_vars::create_unique(vars, "slice_elm", if record { el_types::with_deps(elm, [sv]) } else if proj_rec || proj_vec { el_types::with_deps(vt_inner, [sv]) } else { vt_inner });
   // (A rest the return buffer was renamed onto is the caller's vector: cleared and filled in
   // place, no store of its own.)
   in_buffer = vars.vars[rv].argument;
@@ -1039,9 +1120,12 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     el_ir::v_set(fv, read),
     el_ir::v_set(ev, el::cl(e, "OpNewRecord", [ir::NdVar { n: rv }, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])),
     // A record element is copied into the new slot (`OpCopyRecord`), a scalar written there.
-    if record {
-      place = if psd >= 0 { el::def(e, psd).known_type } else { element_place_type(e, elm) };
+    if record || proj_rec {
+      place = if proj_rec && struct_ref(e, proj!.ft) >= 0 { el::def(e, struct_ref(e, proj!.ft)).known_type } else if proj_rec { element_place_type(e, proj!.ft) } else if psd >= 0 { el::def(e, psd).known_type } else { element_place_type(e, elm) };
       el::cl(e, "OpCopyRecord", [ir::NdVar { n: fv }, el::cl(e, "OpGetField", [w, ir::NdInt { n: 0 }, ir::NdInt { n: place }]), ir::NdInt { n: place }])
+    } else if proj_vec {
+      ivt = el_schema::content_type(e, el_types::base(vt_inner));
+      el::cl(e, "OpCopyRecord", [ir::NdVar { n: fv }, w, ir::NdInt { n: ivt + 16384 }])
     } else if narrow_elem {
       // (A narrow element is written with its width's setter at its range's start.)
       el_ex_literal::elem_write(e, vt_inner, w, ir::NdVar { n: fv })
@@ -1924,6 +2008,16 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
   vec_empty_ok = el_types::base(expected) is TyVector && el_ex_literal::syntax_tail_empty(e, body);
   if num_widen || vec_empty_ok || (el_types::base(x.tp) is TyRefVar) || (el_types::base(expected) is TyRefVar) || (vars.stmt_construct && (expected is TyVoid)) {
     return x;
+  }
+  // `@FR-L-Null-Which` — a slot arm beside a dense sibling is no conversion either: the match
+  // reads it through its tag at the join, as a block arm's tail is left to (`parse_block`).
+  // Either may come first: a record beside slot arms moves the join to the pointer.
+  if is_nullable_wrapper(e, x.tp) != is_nullable_wrapper(e, expected) {
+    slot_tp = if is_nullable_wrapper(e, x.tp) { x.tp } else { expected };
+    rec_tp = if is_nullable_wrapper(e, x.tp) { expected } else { x.tp };
+    if struct_ref(e, el_types::base(rec_tp)) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(slot_tp)) {
+      return x;
+    }
   }
   // `@FR-C-Var` — an arm that is a variant of the enum the expected type is (or a sibling variant
   // of it) is no conversion question: it keeps its own type, and the match joins the arms to

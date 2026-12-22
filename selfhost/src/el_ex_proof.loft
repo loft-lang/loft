@@ -235,6 +235,11 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
           return [DivProof { v: hv0, then: true }];
         }
       }
+      // (A capture read stands for its value, as a bare local does.)
+      cs = proof_subject(e, vars, test);
+      if cs >= CAPTURE_KEY {
+        return [DivProof { v: cs, then: true }];
+      }
       if nm == "OpEqInt" && len(args) == 2 && is_zero(args[1]!) {
         tagged = tag_read_of(e, args[0]!);
         if tagged >= 0 && is_nullable_wrapper(e, el_vars::tp(vars, tagged)) {
@@ -243,7 +248,7 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
       }
       if len(args) == 2 && (starts_with(nm, "OpEq") || starts_with(nm, "OpNe")) {
         for side in [0, 1] {
-          hv = el_head_cells::head_cell_slot_var(e, vars, args[side]!);
+          hv = proof_subject(e, vars, args[side]!);
           if hv >= 0 && from_null(e, args[1 - side]!) {
             return [DivProof { v: hv, then: starts_with(nm, "OpNe") }];
           }
@@ -259,7 +264,7 @@ pub fn presence_proofs(e: el::El, vars: el_vars::Vars, test: ir::Node) -> vector
       if nm != "OpRefIsNull" && nm != "OpVectorIsNull" && !starts_with(nm, "OpConvBoolFrom") {
         return [];
       }
-      hv1 = el_head_cells::head_cell_slot_var(e, vars, args[0]!);
+      hv1 = proof_subject(e, vars, args[0]!);
       if hv1 >= 0 {
         [DivProof { v: hv1, then: starts_with(nm, "OpConvBoolFrom") }]
       } else {
@@ -335,6 +340,89 @@ pub fn push_present(vars: el_vars::Vars, v: integer) {
   if v >= 0 && !vars.present.contains(v) {
     vars.present += [v];
   }
+}
+
+// `capture_key`: the number the proofs of a capture read are kept under, above every variable's.
+pub CAPTURE_KEY = 1000000;
+
+// `Parser::proof_subject`: the number the proofs about `n` are kept under — a variable's own, or
+// the key of a capture this body has read; -1 for any other expression, whose writes are not
+// followed, so nothing is proven about it by name.
+fn proof_subject(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  hv = el_head_cells::head_cell_slot_var(e, vars, n);
+  if hv >= 0 || len(e.capture_reads) == 0 || !(el_ir::unspan(n) is NdCall) {
+    return hv;
+  }
+  read = bare(n);
+  for cr in e.capture_reads {
+    if cr.code == read {
+      return CAPTURE_KEY + cr#index;
+    }
+  }
+  -1
+}
+
+// `Parser::note_relayed_capture_writes`: pass 1, at the end of lambda `d` written in `outer` —
+// the captures it writes, itself or through a lambda nested in it, are written for `outer` too.
+pub fn note_capture_writes(e: el::El, outer: integer, d: integer, names: vector<text>) {
+  for nm in names {
+    note_capture_write(e, d, nm);
+  }
+  for up in [for cw in e.capture_writes if cw.d == d { cw.name }] {
+    note_capture_write(e, outer, up);
+  }
+}
+
+fn note_capture_write(e: el::El, d: integer, name: text) {
+  if d >= 0 && !writes_capture(e, d, name) {
+    e.capture_writes += [el::CapWrite { d: d, name: name }];
+  }
+}
+
+// Does lambda `d` write its capture `name`, itself or through a lambda nested in it?
+pub fn writes_capture(e: el::El, d: integer, name: text) -> boolean {
+  for cw in e.capture_writes {
+    if cw.d == d && cw.name == name {
+      return true;
+    }
+  }
+  false
+}
+
+// Is capture `c` of the lambda being read proven present where a lambda nested in it is written?
+// Pass 1 knows only that the enclosing lambda has not read it yet; pass 2 knows its writes.
+pub fn capture_present(e: el::El, vars: el_vars::Vars, c: el::Capture) -> boolean {
+  if c.linked || writes_capture(e, e.context, c.name) {
+    return false;
+  }
+  if c.present {
+    return true;
+  }
+  for cr in e.capture_reads {
+    if cr.name == c.name {
+      return vars.present.contains(CAPTURE_KEY + cr#index);
+    }
+  }
+  false
+}
+
+// `Parser::capture_proven` (`@FR-N-Guard` x `@FR-L-CapScalar`): is capture `c`, read as `read` on
+// pass 2, proven present — at the build, or by a guard the read stands under?  Never for one that
+// can be written after the proof: held as a cell or a link, or written by this body or a lambda
+// nested in it.
+pub fn capture_proven(e: el::El, vars: el_vars::Vars, c: el::Capture, cell: boolean, read: ir::Node) -> boolean {
+  if cell || c.linked || writes_capture(e, e.context, c.name) {
+    return false;
+  }
+  if c.present {
+    return true;
+  }
+  key = proof_subject(e, vars, read);
+  if key < 0 {
+    e.capture_reads += [el::CaptureRead { code: bare(read), name: c.name }];
+    return false;
+  }
+  vars.present.contains(key)
 }
 
 // `Parser::math_sign_proof_from_condition`: `0 < x` / `0 <= x` proves `x` positive / non-negative

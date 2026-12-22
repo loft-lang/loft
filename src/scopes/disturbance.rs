@@ -799,7 +799,8 @@ pub(super) fn named_place(arg: &Value, data: &Data) -> Option<(u16, u32)> {
     let arg = super::places::peel_walk_vec(arg, data);
     match arg.unspan() {
         Value::Var(c) => Some((*c, ANY_FIELD)),
-        other => base_container_place(other, data),
+        other => crate::use_analysis::captured_place(data, other)
+            .or_else(|| base_container_place(other, data)),
     }
 }
 

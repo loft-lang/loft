@@ -91,6 +91,19 @@ pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
 /// (`parser::buffer_exits`): `fills` when every exit answers the buffer, `exits` when some exit
 /// answers a store the caller never owns; absent when it may not be placed.
 pub(crate) const FACT_BUFFER_EXITS: &str = "buffer_exits";
+/// The refusal a C build meets in a function's reach, closed over calls: `<native>: <why>`, a
+/// body-less native's own refusal (`c::native_refusal`) as the one-unit build words it.  A
+/// per-file build does not write a function no program reaches that has one, and a program
+/// that reaches it placed is refused as the one-unit build refuses it (`c::emit_per_file`).
+pub(crate) const FACT_C_REFUSES: &str = "c_refuses";
+
+/// The tuple parameters a function takes by pointer in C, their positions: three or more
+/// scalar members the body only reads, in a function with no apart twin
+/// (`value_record::tuple_read_params`, `@FR-R-ValueRecord`'s pointer clause).  A caller writes
+/// its argument and the prototype by this answer, which must be the one the function's own
+/// unit was written by: C does not check a call against a definition in another unit.
+/// Absent: every tuple goes by value.
+pub(crate) const FACT_TUPLE_READS: &str = "tuple_reads";
 
 /// The hidden return buffer of `d` for which `answer` holds, as a list.
 fn buffer_where(cx: &FactCx, d: u32, answer: fn(&Data, u32, usize) -> bool) -> Option<String> {
@@ -112,11 +125,15 @@ pub(crate) struct FactCx<'a> {
 }
 
 /// The facts whose answer a layer above this one computes, handed in by the driver
-/// (`opt::fact_hooks`): the scope pass may not name the optimiser.
+/// (the driver's `fact_hooks`): the scope pass may not name the optimiser or the lowering.
 #[derive(Clone, Copy)]
 pub struct FactHooks {
     /// Does the function answer a non-sentinel value on every exit?
     pub returns_non_sentinel: fn(&Data, u32) -> bool,
+    /// [`FACT_TUPLE_READS`] of every function with a body here.
+    pub tuple_reads: fn(&Data, &Stores) -> std::collections::HashMap<u32, String>,
+    /// Why a C build refuses a body-less native, if it does (`c::native_refusal`).
+    pub native_refusal: fn(&Data, u32) -> Option<String>,
 }
 
 impl<'a> FactCx<'a> {
@@ -293,6 +310,10 @@ pub(crate) const FACTS: &[Fact] = &[
         compute: Compute::One(|cx, d| flag((cx.hooks.returns_non_sentinel)(cx.data, d))),
     },
     Fact {
+        name: FACT_TUPLE_READS,
+        compute: Compute::All(|cx| (cx.hooks.tuple_reads)(cx.data, cx.stores)),
+    },
+    Fact {
         name: FACT_KEEPS_CLOSURE,
         compute: Compute::One(|cx, d| crate::parser::closure_keeps_fact(cx.data, d)),
     },
@@ -304,7 +325,57 @@ pub(crate) const FACTS: &[Fact] = &[
         name: FACT_PAR_WRITE,
         compute: Compute::All(|cx| super::par_writes::par_write_facts(cx.data)),
     },
+    Fact {
+        name: FACT_C_REFUSES,
+        compute: Compute::All(c_refuses_facts),
+    },
 ];
+
+/// [`FACT_C_REFUSES`] for every function: a native's own refusal, a placed function's carried
+/// answer, and each caller the first answer among its callees, to a fixed point.  A standard
+/// library native and a `#c` binding are written by other means than a refused native is.
+fn c_refuses_facts(cx: &FactCx) -> std::collections::HashMap<u32, String> {
+    let data = cx.data;
+    let mut answers = std::collections::HashMap::new();
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if def.is_stdlib() || def.is_c_binding() {
+            continue;
+        }
+        if let Some(why) = (cx.hooks.native_refusal)(data, d) {
+            answers.insert(d, format!("{}: {why}", def.original_name()));
+        } else if let Some(Some(answer)) = placed_fact(data, d, FACT_C_REFUSES) {
+            answers.insert(d, answer.to_string());
+        }
+    }
+    if answers.is_empty() {
+        return answers;
+    }
+    let callees: Vec<std::collections::HashSet<u32>> = (0..data.definitions())
+        .map(|d| crate::call_graph::callees(data, d))
+        .collect();
+    loop {
+        let mut grew = false;
+        for d in 0..data.definitions() {
+            if answers.contains_key(&d) {
+                continue;
+            }
+            // The least answer, so the fact is the same whatever order the callees are in.
+            if let Some(answer) = callees[d as usize]
+                .iter()
+                .filter_map(|c| answers.get(c))
+                .min()
+                .cloned()
+            {
+                answers.insert(d, answer);
+                grew = true;
+            }
+        }
+        if !grew {
+            return answers;
+        }
+    }
+}
 
 /// The registered name `name` reads as, so a map can key by it.
 pub(crate) fn fact_name(name: &str) -> Option<&'static str> {

@@ -1832,6 +1832,7 @@ impl Parser {
         // lambda, it does not exist here, so the lambda cannot reach it — a read in the body is
         // refused as it is outside, and a write binds a local of the lambda's own.  Offered, a
         // loop body's local was shared with the closure after the loop.
+        let mut links: Vec<String> = Vec::new();
         let mut ctx: Vec<(String, Type)> = outer_vars
             .program_names_and_types()
             .into_iter()
@@ -1843,7 +1844,10 @@ impl Parser {
                     || !self.binding_ended_in(outer_vars, outer_context, v)
             })
             .map(|(n, t)| match t {
-                Type::RefVar(inner) => (n, *inner),
+                Type::RefVar(inner) => {
+                    links.push(n.clone());
+                    (n, *inner)
+                }
                 other => (n, other),
             })
             // A capture's deps are the ENCLOSING function's variable numbers, which name
@@ -1860,6 +1864,7 @@ impl Parser {
                 }
             })
             .collect();
+        self.capture_proofs.links.extend(links);
         let mut owner: std::collections::HashMap<String, u32> = ctx
             .iter()
             .map(|(n, _)| (n.clone(), outer_context))
@@ -2045,10 +2050,11 @@ or build a local and use that."
         let outer_assign_replaces = std::mem::replace(&mut self.assign_replaces, false);
         let outer_append_dest = std::mem::replace(&mut self.append_dest, u16::MAX);
         // `@FR-N-Guard` — a lambda is a function of its own: no proof of the enclosing one
-        // reaches its names, which are numbered apart.
-        let outer_facts = self.take_facts();
+        // reaches its names, which are numbered apart; its captures keep the proofs that hold
+        // at the build.
+        let outer_facts = self.enter_lambda_facts();
         let tp = self.parse_lambda_body(code);
-        self.restore_facts(outer_facts);
+        self.leave_lambda_facts(outer_facts);
         self.in_bind_rhs = outer_bind_rhs;
         self.assign_target = outer_assign_target;
         self.assign_replaces = outer_assign_replaces;
@@ -2233,6 +2239,7 @@ or build a local and use that."
         // takes the lambda's capture list instead.
         if !self.captured_names.is_empty() {
             collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
+            self.note_relayed_capture_writes(outer_context, d_nr);
             // Plan-22 phase 02d-i (2026-05-12): accumulate scalar
             // mutated-captures onto the parent function's
             // `scalars_to_box` field.  Phase 02d-iii will use this
@@ -2244,6 +2251,7 @@ or build a local and use that."
                 d_nr,
                 &self.captured_names,
                 &self.capture_owner,
+                self.rebound_captures.get(&d_nr).map_or(&[], Vec::as_slice),
             );
             // Plan-22 phase 02d-ii — ensure a `__cell_<T>` struct
             // exists for every scalar-typed mutated capture, so
@@ -2416,10 +2424,11 @@ or build a local and use that."
         let outer_assign_replaces = std::mem::replace(&mut self.assign_replaces, false);
         let outer_append_dest = std::mem::replace(&mut self.append_dest, u16::MAX);
         // `@FR-N-Guard` — a lambda is a function of its own: no proof of the enclosing one
-        // reaches its names, which are numbered apart.
-        let outer_facts = self.take_facts();
+        // reaches its names, which are numbered apart; its captures keep the proofs that hold
+        // at the build.
+        let outer_facts = self.enter_lambda_facts();
         let tp = self.parse_lambda_short_body(code, expect_close);
-        self.restore_facts(outer_facts);
+        self.leave_lambda_facts(outer_facts);
         self.in_bind_rhs = outer_bind_rhs;
         self.assign_target = outer_assign_target;
         self.assign_replaces = outer_assign_replaces;
@@ -2732,6 +2741,7 @@ or build a local and use that."
         // takes the lambda's capture list instead.
         if !self.captured_names.is_empty() {
             collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
+            self.note_relayed_capture_writes(outer_context, d_nr);
             // Plan-22 phase 02d-i (2026-05-12): accumulate scalar
             // mutated-captures onto the parent function's
             // `scalars_to_box` field.  Phase 02d-iii will use this
@@ -2743,6 +2753,7 @@ or build a local and use that."
                 d_nr,
                 &self.captured_names,
                 &self.capture_owner,
+                self.rebound_captures.get(&d_nr).map_or(&[], Vec::as_slice),
             );
             // Plan-22 phase 02d-ii — ensure a `__cell_<T>` struct
             // exists for every scalar-typed mutated capture, so
@@ -3457,6 +3468,14 @@ or build a local and use that."
             if !mutated.iter().any(|m| m == name) {
                 continue;
             }
+            if nullable_record(tp, &self.data)
+                && !self
+                    .rebound_captures
+                    .get(&lambda_d_nr)
+                    .is_some_and(|r| r.contains(name))
+            {
+                continue;
+            }
             let Some(cell_name) = cell_struct_name(tp, &self.data) else {
                 continue;
             };
@@ -3811,6 +3830,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
             }
         }
+        self.share_record_cells(parent_d, &lambdas);
         // `@FR-L-CapOwn` — if a captured fn-ref local was rebound to another closure later in
         // `parent_d` (after an inner lambda's record had provisionally typed `<name>__clos` to the
         // first lambda's record on pass 1), widen `<name>__clos` to `FN_RECORD` so `_OpDropAll`
@@ -4059,17 +4079,72 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if cell_d_nr == u32::MAX {
                     continue;
                 }
+                // A record's cell is shared at every depth (P17-R1 stage 2, ruled A).
+                let deps = if self.record_cell_name(name).is_some() {
+                    Deps::share_sentinel()
+                } else {
+                    Deps::none()
+                };
                 self.data
-                    .retype_capture_attr(rec, a_nr, Type::Reference(cell_d_nr, Deps::none()));
+                    .retype_capture_attr(rec, a_nr, Type::Reference(cell_d_nr, deps));
             }
         }
     }
 
-    /// @C74 — a mutated scalar may be captured by one closure on a run; a second that can
-    /// coexist with it is refused.  Pass 1, at the end of a body that builds closures — a function's or a lambda's: the
-    /// facts its closures' storage depends on are final now.  `finalize_capture_storage` runs
-    /// first because the refusal after it consumes `parent_d`'s lambda list.  A lambda body is
-    /// such a parent as a function body is (`@FR-L-CapWrite`, P17-D12).
+    /// `@FR-L-CapWrite`, P17-R1 stage 2 (ruled A) — a record one closure of `parent_d` replaces
+    /// whole is one cell for every closure over it: one that only reads it, built before the
+    /// writer was parsed, still captures the record itself and is given the cell here.
+    fn share_record_cells(&mut self, parent_d: u32, lambdas: &[u32]) {
+        for name in self.data.def(parent_d).scalars_to_box().to_vec() {
+            for lam in lambdas {
+                let rec = self.data.def(*lam).closure_record();
+                if rec == u32::MAX {
+                    continue;
+                }
+                let a_nr = self.capture_attr(*lam, rec, &name);
+                if a_nr == usize::MAX {
+                    continue;
+                }
+                let tp = self.data.attr_type(rec, a_nr);
+                // The record itself is held as a shared reference, its `?` already taken off.
+                let held = match tp.base() {
+                    Type::Reference(d, _) => Type::Reference(*d, Deps::none()),
+                    Type::Enum(d, true, _) => Type::Enum(*d, true, Deps::none()),
+                    _ => continue,
+                };
+                if boxed_cell_def(&held, &self.data).is_some() {
+                    continue;
+                }
+                let Some(cell_name) = self.record_cell_name(&name) else {
+                    continue;
+                };
+                let cell_d_nr = self.data.made_nr(&cell_name);
+                if cell_d_nr != u32::MAX {
+                    self.data.retype_capture_attr(
+                        rec,
+                        a_nr,
+                        Type::Reference(cell_d_nr, Deps::share_sentinel()),
+                    );
+                }
+            }
+        }
+    }
+
+    /// The cell a captured nullable record `name` of the body being parsed takes, by the type
+    /// its variable has here.
+    fn record_cell_name(&self, name: &str) -> Option<String> {
+        let v = self.vars.var(crate::variables::VarName::written(name));
+        if v == u16::MAX || !nullable_record(self.vars.tp(v), &self.data) {
+            return None;
+        }
+        cell_struct_name(self.vars.tp(v), &self.data)
+    }
+
+    /// Pass 1, at the end of a body that builds closures — a function's or a lambda's
+    /// (`@FR-L-CapWrite`, P17-D12): the facts its closures' storage depends on are final now.
+    /// Every step reads `fn_lambdas` and none empties it: a lambda ends before the body around
+    /// it, whose own end still has to reach the records nested in that lambda
+    /// (`box_nested_capture_attrs`, `share_unchanged_value_captures`).
     pub(crate) fn closure_parent_end(&mut self, parent_d: u32) {
         self.finalize_capture_storage(parent_d);
         self.share_unchanged_value_captures(parent_d);
@@ -4079,6 +4154,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.unrename_mixed_mid_return_locals(parent_d);
     }
 
+    /// @C74 — a mutated scalar may be captured by one closure on a run; a second that can
+    /// coexist with it is refused.
     pub(crate) fn reject_shared_mutable_scalar_captures(&mut self, parent_d: u32) {
         if !self.first_pass
             || parent_d == u32::MAX
@@ -4086,7 +4163,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         {
             return;
         }
-        let Some(lambdas) = self.fn_lambdas.remove(&parent_d) else {
+        let Some(lambdas) = self.fn_lambdas.get(&parent_d).cloned() else {
             return;
         };
         let scalars = self.data.def(parent_d).scalars_to_box().to_vec();
@@ -4131,7 +4208,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     .map(|&b| (a, b))
             });
             let capturers = capturing.len();
-            if let Some((_, second)) = pair {
+            // P17-R1 stage 2, ruled A: every closure over a record's cell reads through it.
+            let record_cell = capturing.first().is_some_and(|&lam| {
+                let rec = self.data.def(lam).closure_record();
+                let a = self.capture_attr(lam, rec, name);
+                a != usize::MAX
+                    && boxed_cell_def(&self.data.attr_type(rec, a), &self.data)
+                        .and_then(|c| self.data.def(c).attributes().first())
+                        .is_some_and(|v| record_cell_value(&v.typedef, &self.data))
+            });
+            if let Some((_, second)) = pair
+                && !record_cell
+            {
                 // At the SECOND closure that captures it — the one that makes the variable
                 // shared — not wherever the lexer stands when the function ends (loft#2089).
                 let at = *self.data.def(second).position();
@@ -11057,7 +11145,11 @@ pub(crate) fn cell_struct_name(tp: &Type, data: &crate::data::Data) -> Option<St
     // sentinel (`@FR-N-Store`).  One field cannot be spelled both ways, so the answer is
     // a second cell rather than a widened one, and the dense path is left untouched.
     let (base, nullable) = tp.peel_optional();
-    let stem = cell_stem(base, data)?;
+    let stem = if nullable_record(tp, data) {
+        format!("rec_{}", stem_of(data, base))
+    } else {
+        cell_stem(base, data)?
+    };
     Some(if nullable {
         format!("__cell_opt_{stem}")
     } else {
@@ -11096,6 +11188,34 @@ fn cell_stem(tp: &Type, data: &crate::data::Data) -> Option<String> {
         Type::Optional(_) => None,
         _ => None,
     }
+}
+
+/// `@FR-L-CapWrite`, P17-R1 — is `tp` an `S?` or an `E?` over an enum with fields: a record
+/// whose binding may hold none?  Written whole inside a closure it takes a cell, because the
+/// write changes WHETHER there is a record, which a copy into the shared one cannot say.
+/// `LOFT_NO_NULLABLE_RECORD_CELLS` restores that copy.
+pub(crate) fn nullable_record(tp: &Type, data: &crate::data::Data) -> bool {
+    let (base, true) = tp.peel_optional() else {
+        return false;
+    };
+    let record = match base {
+        Type::Enum(_, fields, _) => *fields,
+        Type::Reference(d, _) => {
+            // (A type variable has no layout a cell could hold: its instances are read again.)
+            *d != u32::MAX
+                && !data.is_type_var_placeholder(*d)
+                && data.def(*d).def_type() == DefType::Struct
+                && !data.def(*d).name().starts_with("__")
+        }
+        _ => false,
+    };
+    record && !crate::env_once!(std::env::var_os("LOFT_NO_NULLABLE_RECORD_CELLS").is_some())
+}
+
+/// Is `value`, the type of a cell's field, a record that may be absent — in the author's
+/// spelling, or in the tagged one the field rewrite gives an `S?` slot (`__nullable<S>`)?
+pub(crate) fn record_cell_value(value: &Type, data: &crate::data::Data) -> bool {
+    nullable_record(value, data) || data.is_nullable_wrapper(value)
 }
 
 /// P17-R1 stage 1 — the stack kinds a closure writes take a cell.  `LOFT_NO_STACK_KIND_CELLS`
@@ -11193,7 +11313,8 @@ fn cell_value_type(tp: &Type) -> Type {
             }
         }
         Type::Text(_) => Type::Text(Deps::none()),
-        Type::Enum(d_nr, _, _) => Type::Enum(*d_nr, false, Deps::none()),
+        Type::Enum(d_nr, fields, _) => Type::Enum(*d_nr, *fields, Deps::none()),
+        Type::Reference(d_nr, _) => Type::Reference(*d_nr, Deps::none()),
         other => other.clone(),
     }
 }
@@ -11290,6 +11411,7 @@ fn accumulate_scalars_to_box(
     lambda_d_nr: u32,
     captured_names: &[(String, Type)],
     owner: &std::collections::HashMap<String, u32>,
+    rebound: &[String],
 ) {
     if parent_d_nr == u32::MAX || (parent_d_nr as usize) >= data.definitions.len() {
         return;
@@ -11321,7 +11443,10 @@ fn accumulate_scalars_to_box(
                 | Type::Character
                 | Type::Text(_)
                 | Type::Enum(_, false, _)
-        ) || (matches!(tp.base(), Type::Tuple(_)) && stack_kind_cells());
+        ) || (matches!(tp.base(), Type::Tuple(_)) && stack_kind_cells())
+            // P17-R1 — a nullable record the closure replaces whole: neither a null nor a first
+            // record can be copied into the shared one.  A write INTO it stays a share.
+            || (nullable_record(tp, data) && rebound.iter().any(|n| n == name));
         if !is_scalar {
             continue;
         }

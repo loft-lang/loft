@@ -1145,8 +1145,26 @@ fn stmt(p: Syntax) -> integer? {
     [e: void_if, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: null }),
     [e: if_no_else, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: null }),
     [e: expr, (o: store_else)?, (s: semi)?] => add(p, SStmt { at: at, e: e, semi: s != null, orelse: o }),
+    [d: nested_decl] => add(p, SStmt { at: at, e: d, semi: true, orelse: null }),
     _ => null
   }
+}
+
+// Misplaced declaration inside a block (P85c): parsed only when the leading token starts one,
+// so block-closing `}` returns null in one token probe without trying routine marks.
+fn nested_decl(p: Syntax) -> integer? {
+  t = p.src[p.pos];
+  if t is KwStruct { return struct_decl(p); }
+  if t is KwEnum { return enum_decl(p); }
+  if t is KwFn { return fn_decl(p); }
+  if t is KwPub {
+    d = struct_decl(p);
+    if d != null { return d; }
+    d = enum_decl(p);
+    if d != null { return d; }
+    return fn_decl(p);
+  }
+  null
 }
 
 // LoopMark <- '#' (('bound' / 'decreases') Expr / Ident Str?)  @FR-F-Mark (@C199), mod.rs has_loop_mark
@@ -2159,6 +2177,7 @@ fn primary(p: Syntax) -> integer? {
     [e: if_expr] => e,
     [e: match_expr] => e,
     [l: lambda] => l,
+    [KwSizeof, LParen, RParen] => add(p, SSizeof { at: at, kind: "sizeof", tp: null, e: null }),
     [KwSizeof, LParen, t: ty, RParen] => add(p, SSizeof { at: at, kind: "sizeof", tp: t, e: null }),
     [KwSizeof, LParen, e: expr, RParen] => add(p, SSizeof { at: at, kind: "sizeof", tp: null, e: e }),
     ["type_name", LParen, t: ty, RParen] => add(p, SSizeof { at: at, kind: "type_name", tp: t, e: null }),
@@ -2423,7 +2442,8 @@ fn spec_token(p: Syntax) -> integer? {
 
 fn not_hole_end(p: Syntax) -> integer? {
   t = p.src[p.pos];
-  if t is RBrace || t is End || t is StrHole || t is Str { null } else { p.pos }
+  non_pad_sep = (t is Comma || t is Colon || t is Semi) && !(p.pos > 0 && (p.src[p.pos - 1] is Colon));
+  if t is RBrace || t is End || t is StrHole || t is Str || non_pad_sep { null } else { p.pos }
 }
 
 // ── match and patterns ───────────────────────────────────────────────────────────────────────

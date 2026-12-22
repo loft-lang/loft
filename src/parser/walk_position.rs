@@ -849,9 +849,9 @@ impl Parser {
                 continue;
             }
             let targets = collect_fnref_targets(&def.code);
+            let params = def.variables.arguments();
             let slot_of = |v: u16| {
-                def.variables
-                    .arguments()
+                params
                     .iter()
                     .position(|&a| a == v)
                     .and_then(|p| u16::try_from(p).ok())

@@ -8,6 +8,60 @@
 
 use super::{Deps, Parser, Type, Value, v_block, v_if, v_set};
 
+/// The variable that holds the record each arm of a joined value ends in, pushed to `out`: the
+/// variable itself, or the one a field or element read ends at (a literal built as a tagged slot
+/// is read back out of its temp).  `false` when an arm ends in anything else, such as a call,
+/// whose record nothing here names a holder for.
+fn arm_holders(value: &Value, data: &crate::data::Data, out: &mut Vec<u16>) -> bool {
+    match value.unspan() {
+        Value::Var(v) => {
+            out.push(*v);
+            true
+        }
+        Value::If(_, t, e) => arm_holders(t, data, out) && arm_holders(e, data, out),
+        Value::Block(b) => b
+            .operators
+            .last()
+            .is_some_and(|v| arm_holders(v, data, out)),
+        Value::Insert(ops) => ops.last().is_some_and(|v| arm_holders(v, data, out)),
+        // A captured record is held by the closure record it is read through.
+        Value::Call(d, args)
+            if crate::use_analysis::is_projection_op(data, *d)
+                || data.def(*d).name() == "OpGetDbRef" =>
+        {
+            args.first().is_some_and(|v| arm_holders(v, data, out))
+        }
+        _ => false,
+    }
+}
+
+/// The closure record behind each arm of a branch that is a captured record read whole.
+fn captured_arms(value: &Value, data: &crate::data::Data, out: &mut Vec<u16>) {
+    match value.unspan() {
+        Value::If(_, t, e) => {
+            captured_arms(t, data, out);
+            captured_arms(e, data, out);
+        }
+        Value::Block(b) => {
+            if let Some(last) = b.operators.last() {
+                captured_arms(last, data, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                captured_arms(last, data, out);
+            }
+        }
+        other => {
+            if let Some((holder, _)) = crate::use_analysis::captured_place(data, other)
+                && !out.contains(&holder)
+            {
+                out.push(holder);
+            }
+        }
+    }
+}
+
 impl Parser {
     /// @PLN25 single-payload — emit the steps that turn a `Some` record (`some_ref`, type
     /// `some_d`) into the PRESENT state from a dense-`S` source `src`: set the discriminant
@@ -98,9 +152,57 @@ impl Parser {
         if !self.first_pass && !stash_view_dep_off() && !self.data.on_size_cycle(struct_d) {
             self.stash_views(src_var, &value);
         }
-        let mut list = vec![v_set(src_var, value)];
+        let mut list = Vec::with_capacity(3);
+        let value = self.name_coalesced(value, &src_tp, &mut list);
+        list.push(v_set(src_var, value));
         list.push(self.nullable_slot_write_from(syn, slot_ref, src_var, fresh));
         list
+    }
+
+    /// `@FR-O-Complete` — a `??` hands on the record of the arm it took, and each arm's record
+    /// has its holder already: the subject's place, or the temp the default was built in.  Bound
+    /// straight into the owning stash, a fresh default was released by both.  So the choice is
+    /// named first, as a view of every holder, and the stash copies from the name, as it does
+    /// from a local of the author's (`y = a ?? mk(); s.f = y`).  The copy stays: the source may
+    /// lie in the slot under another name, and the slot is cleared before it is written.
+    ///
+    /// A branch with an arm that is a captured record is named the same way, as a view of the
+    /// closure record: the scope pass gives each arm that makes a value its owner beside it.
+    /// A branch over the frame's own places needs no name, since the stash copies those.
+    ///
+    /// Every other value comes back as it was, and so does a `??` with an arm that ends in no
+    /// variable: nothing here says who holds that one.  `LOFT_NO_COALESCE_NAME=1` binds all of
+    /// them straight.
+    fn name_coalesced(&mut self, value: Value, tp: &Type, list: &mut Vec<Value>) -> Value {
+        let mut holders = Vec::new();
+        let named = match value.unspan() {
+            Value::Block(bl) if bl.name == "ncc" => bl
+                .operators
+                .last()
+                .is_some_and(|tail| arm_holders(tail, &self.data, &mut holders)),
+            Value::If(..) | Value::Block(..) => {
+                captured_arms(&value, &self.data, &mut holders);
+                !holders.is_empty()
+            }
+            _ => false,
+        };
+        if self.first_pass
+            || !named
+            || crate::env_once!(std::env::var_os("LOFT_NO_COALESCE_NAME").is_some())
+        {
+            return value;
+        }
+        let name = self.vars.work_refs(tp, &mut self.lexer);
+        if name == u16::MAX {
+            return value;
+        }
+        for h in holders {
+            if h < self.vars.count() {
+                self.vars.depend(name, h);
+            }
+        }
+        list.push(v_set(name, value));
+        Value::Var(name)
     }
 
     /// `@FR-B-View` — a stash `src` of `val` views what `val` views: the root of a projection

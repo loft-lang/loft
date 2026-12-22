@@ -31,6 +31,7 @@ use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
+use el_ex_binary;
 use el_ex_match;
 use el_ex_link;
 use el_ex_literal;
@@ -841,9 +842,6 @@ pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::Ty
 }
 
 pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex? {
-  if op != "=" {
-    return null;
-  }
   tse = match e.p.nodes[target] { STupleGet { e: a } => a ?? -1, _ => -1 };
   tix = match e.p.nodes[target] { STupleGet { index: b } => b, _ => -1 };
   if tse < 0 {
@@ -864,7 +862,10 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     return null;
   }
   mt = inner[tix]!;
-  if !(el_convert::plain_scalar(mt) || mt is TyText) {
+  if !(el_convert::plain_scalar(el_types::base(mt)) || mt is TyText) {
+    return null;
+  }
+  if op != "=" && mt is TyText && op != "+=" {
     return null;
   }
   lx = el_ex_assign::expression(e, vars, target);
@@ -893,6 +894,30 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     return null;
   }
   el_vars::in_use(vars, root, true);
+  if op == "+=" && mt is TyText && el_types::base(tx.tp) is TyText {
+    wt = el_vars::work_text(vars);
+    wat = ir::NdVar { n: wt };
+    ops = reads;
+    ops += [
+      el::cl(e, "OpClearText", [wat]),
+      el::cl(e, "OpAppendText", [wat, ir::NdTupleGet { var: w, idx: tix }]),
+      el::cl(e, "OpAppendText", [wat, tx.code]),
+      ir::NdTuplePut { var: w, idx: tix, inner: wat },
+      ir::NdTuplePut { var: root, idx: i0, inner: ir::NdVar { n: w } }
+    ];
+    return ex(el_ir::v_block(ops, ir::TyVoid, "nested_tuple_assign"), ir::TyVoid);
+  }
+  if op != "=" && el_convert::plain_scalar(el_types::base(mt)) {
+    cx = call_op(e, vars, op[..-1], [ir::NdTupleGet { var: w, idx: tix }, tx.code], [mt, tx.tp], spelled: op);
+    if el_types::is_unknown(cx.tp) {
+      return null;
+    }
+    cx = el_ex_binary::width32_op(e, op[..-1], mt, tx.tp, cx);
+    guarded = el_convert::guard_compound(e, cx.code, mt, mt is TyOptional);
+    ops = reads;
+    ops += [ir::NdTuplePut { var: w, idx: tix, inner: guarded }, ir::NdTuplePut { var: root, idx: i0, inner: ir::NdVar { n: w } }];
+    return ex(el_ir::v_block(ops, ir::TyVoid, "nested_tuple_assign"), ir::TyVoid);
+  }
   sv = stored(e, vars, tx, mt);
   if sv == null {
     return null;
@@ -1182,10 +1207,10 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 // `t.N` of a stack-tuple local: the member (`TupleGet`), typed as it is, a text member
 // borrowing the tuple's local.  An `N` past the tuple's end is refused, never read as a null
 // (`@FR-T-Proj`).  Any other subject is refused by name.
-pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> Ex {
+pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer = -1) -> Ex {
   outer = vars.absent_member;
   vars.absent_member = false;
-  r = member_read(e, vars, te, index);
+  r = member_read(e, vars, te, index, at);
   absent = vars.absent_member;
   vars.absent_member = outer;
   // `@FR-T-Absent`: a member of an absent element is null, so the member a dense read gave is
@@ -1201,7 +1226,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
 // with its `?` on — `v[i]` by a variable index, `h[k]` by a key (`@FR-Col-Lookup`) — still
 // answers its members.
 #long "inherited"
-fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> Ex {
+fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer) -> Ex {
   if te == null {
     el::refuse(e, "a tuple member with no subject");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1213,6 +1238,16 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
   match e.p.nodes[te!] { SCall { at: tca } => { vars.boxed_tuple_at = tca; }, _ => {} }
   x = el_ex_assign::expression(e, vars, te!);
   vars.boxed_tuple_at = tg_outer_boxed;
+  xtb = el_types::base(el_types::peel_link(x.tp));
+  tup_arity = match xtb {
+    TyTuple { elems: xte } => len(xte),
+    TyReference { n: xtbd } => if xtbd >= 0 && starts_with(el::def(e, xtbd).name, "__tuple<") { len(el::def(e, xtbd).attributes) } else { -1 },
+    _ => -1
+  };
+  if tup_arity >= 0 && (index < 0 || index >= tup_arity) {
+    el::diag_error(e, if at >= 0 { at } else { e.at }, "Tuple index {index} out of range — tuple has {tup_arity} elements");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   // The element of a member an assignment writes is its place, read off the element's own record
   // (`@FR-T-Proj`): read dense (`OpGetVector`).
   if te! == vars.place_tuple_subject && x.tp is TyOptional && el_types::base(x.tp) is TyTuple {
@@ -1622,6 +1657,13 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -> 
   // (On the first pass a subject whose type names a type declared below — a `&(Pt, integer)`
   // parameter before `struct Pt` — is read on the second, as its record.)
   if e.first_pass && el_types::type_has_unresolved(x.tp) {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if tup_arity < 0 && !el_types::is_unknown(x.tp) {
+    pxt = el_types::base(el_types::peel_link(x.tp));
+    ty_nm = el_convert::source_type_name(e, x.tp);
+    cure = if pxt is TyVector { "index it instead: `[{index}]`" } else if pxt is TyReference { "name the field instead" } else { "`(e)` is grouping, not a 1-tuple — a tuple needs 2 or more elements" };
+    el::diag_error(e, if at >= 0 { at } else { e.at }, "`.{index}` reads a TUPLE element, and `{ty_nm}` is not a tuple — {cure}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   refuse_known(e, x.tp, "a tuple member of this subject: {type_kind(x.tp)}");

@@ -6,6 +6,7 @@ port	selfhost/src/ir_buffer_guards.loft
 port	selfhost/src/post_scope_dead_stores.loft
 port	selfhost/src/post_scope_lints.loft
 port	selfhost/src/scope_args.loft
+port	selfhost/src/scope_call_writes.loft
 port	selfhost/src/scope_const_fn.loft
 port	selfhost/src/scope_inline_returns.loft
 port	selfhost/src/scope_lease_calls.loft
@@ -20,7 +21,6 @@ registered	COPY_DIAGNOSTICS.md	The copy diagnostic rows and their report (`--rep
 registered	@PLN131	The copy-site locations and the fixes' tiers serve the diagnostic rows and suggestions, host tooling the port does not replace: its diagnostics carry no fixes.
 registered	@FR-B-Ref-Alias	The in-versus-to fact `view_source_place_indexed` answers is read in the port by the reshape refusal itself, from the view depth.	selfhost/src/scope_reshape_refusals.loft
 registered	@FR-N-Index	The nullable element reads counted as projections are counted in the port's view walk, which keeps `view_source_place_depth`.	selfhost/src/scope_view_walk.loft
-registered	@FR-L-CapWrite	The port keeps `written_through_locals` in its view walk.	selfhost/src/scope_view_walk.loft
 registered	@FR-R-FlatCopy	`copy_allocates_nothing` serves the copy survival split, a diagnostic the port does not carry, as its header says.
 registered	@PLN107	The port keeps the dead-store access classification only as the work-buffer decline that reads it.	selfhost/src/el_buffers.loft
 registered	@PLN101	Cited at the copy survival split, which the port does not carry as its header says, and in the dead-store lint, a port gap.

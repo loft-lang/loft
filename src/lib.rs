@@ -282,6 +282,7 @@ pub mod c_signature;
 pub mod cache;
 pub mod cache_gc;
 mod calc;
+pub mod call_graph;
 pub mod capture_takeover;
 pub mod cargo_layout;
 pub mod compact;
@@ -354,6 +355,7 @@ pub mod native;
 pub(crate) mod net;
 pub mod net_profile;
 pub mod null_census;
+pub mod null_exit;
 pub mod op_census;
 pub mod ownership_cfg;
 #[cfg(paged_store)]

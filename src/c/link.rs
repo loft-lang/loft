@@ -32,7 +32,12 @@ pub(crate) struct Seed {
     /// How to make each type a unit names that no declaration makes, by its ident
     /// ([`recipe_comment`]): what [`adopt_seed_types`] reads.
     pub(crate) recipes: HashMap<String, String>,
+    /// A unit releases a function value's closure record (`loft_drop_closure`, `Cx::drop_code`).
+    pub(crate) drops: bool,
 }
+
+/// The prototype a unit that releases a closure record declares (`c::units`).
+pub const DROP_CLOSURE: &str = "void loft_drop_closure(loft_cx *cx, loft_fn f);";
 
 /// The `extern const` lines of `text`, sorted into the types and the function values they name.
 #[must_use]
@@ -58,6 +63,8 @@ pub(crate) fn seed_of(text: &str) -> Seed {
             seed.sidecars.push(rest.trim_end_matches(';').to_string());
         } else if let Some(code) = dispatcher_code(line) {
             seed.calls.push(code.to_string());
+        } else if line == DROP_CLOSURE {
+            seed.drops = true;
         }
     }
     seed.calls.sort();
@@ -101,15 +108,28 @@ fn seed() -> Seed {
         .unwrap_or_default()
 }
 
-/// The C names of the sidecars the seed names: kept in the link unit, which the units that
-/// load or persist such a store are spliced beside only after it is written.
+/// Does a unit of the link release a closure record ([`Seed::drops`])?
+pub(crate) fn seed_drops() -> bool {
+    seed().drops
+}
+
+/// The C names the link unit keeps for the other units though nothing it writes names them:
+/// the sidecars the seed names, which the units that load or persist such a store are spliced
+/// beside only after it is written, and the closure release ([`Seed::drops`]).
 #[must_use]
-pub(crate) fn seeded_sidecars() -> Vec<String> {
-    seed()
+pub(crate) fn seeded_kept() -> Vec<String> {
+    let s = seed();
+    let mut names: Vec<String> = s
         .sidecars
         .iter()
         .map(|s| format!("loft_sidecar{s}"))
-        .collect()
+        .collect();
+    // The closure release a unit calls: kept and given external linkage, though nothing this
+    // build writes calls it.
+    if s.drops {
+        names.push("loft_drop_closure".to_string());
+    }
+    names
 }
 
 /// The functions the seed names as values, by definition number: roots of the link build, so
@@ -248,7 +268,9 @@ fn recipe(
         }
     };
     let how = match &row.parts {
-        Parts::Vector(c) => format!("vector {}", part(*c, out)?),
+        // An array is the vector of a linked element (`Stores::finish`, `@FR-H-LongRef`):
+        // made as a vector, it is laid out by reference where the program's element is.
+        Parts::Vector(c) | Parts::Array(c) => format!("vector {}", part(*c, out)?),
         Parts::Hash(c, k) | Parts::Radix(c, k) => {
             let kind = if matches!(row.parts, Parts::Hash(..)) {
                 "hash"
@@ -279,6 +301,27 @@ fn recipe(
         Parts::Byte(m, n) => format!("byte {m} {}", u8::from(*n)),
         Parts::Short(m, n) => format!("short {m} {}", u8::from(*n)),
         Parts::Int(m, n) => format!("int {m} {}", u8::from(*n)),
+        Parts::ShortRaw(m, n) => format!("shortraw {m} {}", u8::from(*n)),
+        Parts::IntRaw(m, n) => format!("intraw {m} {}", u8::from(*n)),
+        // A tuple's record: its members are one group, laid out by the group's own
+        // alignment and size (`Data::tuple_def`), which the recipe carries.
+        Parts::Struct(fields)
+            if matches!(row.field_groups.as_slice(), [g]
+                if g.kind == crate::database::LinkedFieldKind::Tuple
+                    && g.instance == 0
+                    && g.field_indices.iter().copied().eq(0..fields.len() as u16)) =>
+        {
+            let g = &row.field_groups[0];
+            let mut s = format!("tuple {} {} {}", c_ident(&row.name), g.alignment, g.size);
+            for f in fields {
+                if f.default.is_some() || f.target != u16::MAX {
+                    return None;
+                }
+                let c = part(f.content, out)?;
+                let _ = write!(s, " {}:{c}:{}", c_ident(&f.name), u8::from(f.nullable));
+            }
+            s
+        }
         Parts::Struct(fields) if row.field_groups.is_empty() => {
             let mut s = format!("struct {}", c_ident(&row.name));
             for f in fields {
@@ -405,20 +448,26 @@ fn make_type(
                 stores.index(c, &key)
             }
         }
-        "byte" => {
+        "byte" | "short" | "int" | "shortraw" | "intraw" => {
             let (m, n) = narrow(&mut words)?;
-            stores.byte(m, n)
+            match kind {
+                "byte" => stores.byte(m, n),
+                "short" => stores.short(m, n),
+                "int" => stores.int(m, n),
+                "shortraw" => stores.short_raw(m, n),
+                _ => stores.int_raw(m, n),
+            }
         }
-        "short" => {
-            let (m, n) = narrow(&mut words)?;
-            stores.short(m, n)
-        }
-        "int" => {
-            let (m, n) = narrow(&mut words)?;
-            stores.int(m, n)
-        }
-        "struct" => {
+        "struct" | "tuple" => {
             let name = from_c_ident(words.next()?)?;
+            let group = if kind == "tuple" {
+                Some((
+                    words.next()?.parse::<u8>().ok()?,
+                    words.next()?.parse::<u16>().ok()?,
+                ))
+            } else {
+                None
+            };
             let mut fields = Vec::new();
             for w in words {
                 let mut f = w.split(':');
@@ -437,6 +486,17 @@ fn make_type(
                 if *nullable {
                     stores.set_field_nullable(s, fname, true);
                 }
+            }
+            if let Some((alignment, size)) = group {
+                stores.types[usize::from(s)]
+                    .field_groups
+                    .push(crate::database::LinkedFieldGroup {
+                        kind: crate::database::LinkedFieldKind::Tuple,
+                        instance: 0,
+                        field_indices: (0..fields.len() as u16).collect(),
+                        alignment,
+                        size,
+                    });
             }
             s
         }
