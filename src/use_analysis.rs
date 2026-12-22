@@ -2490,7 +2490,7 @@ impl<'a> Ownership<'a> {
         }
         // @PLN249 B10 — a function placed from its header answers what its body answered
         // where it was compiled: a caller's lowering is the whole build's.
-        if let Some(&(kind, base)) = self.data.returns_elsewhere.get(&d_nr) {
+        if let Some(&(kind, base, _)) = self.data.returns_elsewhere.get(&d_nr) {
             let c = own_of_code(kind, base);
             self.ret_memo.insert(d_nr, (c, usize::MAX));
             return c;
@@ -3389,6 +3389,29 @@ pub fn own_code(own: Own) -> (u8, u16) {
         Own::Borrowed { base } => (1, base),
         Own::Join { base } => (2, base),
         Own::Unknown => (3, 0),
+    }
+}
+
+/// A [`HeapDelivery`] as a header carries it ([`delivery_of_code`] reads it back).
+#[must_use]
+pub fn delivery_code(delivery: HeapDelivery) -> u8 {
+    match delivery {
+        HeapDelivery::NotHeap => 0,
+        HeapDelivery::Owned => 1,
+        HeapDelivery::RetBuf => 2,
+        HeapDelivery::View => 3,
+    }
+}
+
+/// The [`HeapDelivery`] [`delivery_code`] encoded; `None` for a code no build writes.
+#[must_use]
+pub fn delivery_of_code(code: u8) -> Option<HeapDelivery> {
+    match code {
+        0 => Some(HeapDelivery::NotHeap),
+        1 => Some(HeapDelivery::Owned),
+        2 => Some(HeapDelivery::RetBuf),
+        3 => Some(HeapDelivery::View),
+        _ => None,
     }
 }
 
@@ -6393,6 +6416,15 @@ fn fnref_return_borrows_closure(def: &crate::data::Definition) -> bool {
 /// See [`HeapDelivery`].
 #[must_use]
 pub fn heap_return_delivery(data: &Data, d_nr: u32) -> HeapDelivery {
+    // A function placed from its header answers as its body did (@PLN249's gate): a name
+    // the body read off a variable — the ret buffer's placeholder keeps `__retbuf` where
+    // `RetPromotion::Rename` gave the attribute the returned local's name — is not in the
+    // declaration.
+    if let Some(&(_, _, code)) = data.returns_elsewhere.get(&d_nr)
+        && let Some(delivery) = delivery_of_code(code)
+    {
+        return delivery;
+    }
     let def = data.def(d_nr);
     let Some(deps) = def.returned.heap_dep() else {
         return HeapDelivery::NotHeap;

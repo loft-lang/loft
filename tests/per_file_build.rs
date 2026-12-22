@@ -4593,14 +4593,20 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
 /// - the partner's body names the member's function (`a::def`'s local `state`), so the whole
 ///   program walks `d::state`, `shape` and `def` as one group, `state` first, and mints the
 ///   buffer `state` hands `shape` on the second pass, after `tail`: the job walks `def` from its
-///   header (`@mentions`).  "x expected=ref(q1)?end19"; the line "xy" makes it end20.
+///   header (`@mentions`).  "x expected=ref(q1)?end19"; the line "xy" makes it end20;
+/// - the partner's `with_deps` answers through its ret buffer, whose attribute the returned
+///   local `w` names: the whole program reads its delivery off the body and hands it `frame`
+///   as a work buffer, the job reads it from the header (`@returns`).  `renum` multiplies the
+///   positive deps of `[1, 0, 2]` by 10, then by 100.
 ///
 /// @falsified-at 6650336cd0 two ways: `bind_late` binding nothing — the third shape's lone job
 /// failed and the group ran; the parsed-file rule kept for a lone job — the job parsed `a`
 /// ("uses d, which this program parses").  At fa8d81651e with the late vector elements made at
 /// placement — `lone_vector`'s job stopped on an index out of bounds and the group ran.  At
 /// ae7c220c94 with the placed functions left out of the walk — `lone_walk`'s unit minted
-/// `state`'s `__work_c1` before `tail`.
+/// `state`'s `__work_c1` before `tail`.  At the commit after with `heap_return_delivery`
+/// reading a placed function's attributes — `lone_delivery`'s job kept `frame` a local, its
+/// `@api` moved and the group ran.
 #[test]
 fn a_member_and_its_partner_naming_each_other_are_built_alone() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -4643,6 +4649,18 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
                 "line = \"x\"",
                 "line = \"xy\"",
                 "xy expected=ref(q1)?end20",
+            ),
+        ),
+        (
+            "lone_delivery",
+            "use d;\npub enum T { Txt { pub dep: vector<integer> }, Opt { pub inner: T }, Num }\npub fn depend(t: T) -> vector<integer> {\n  match t { Txt { dep } => dep, Opt { inner } => depend(inner), _ => [] }\n}\npub fn optional(t: T) -> T {\n  if t is Opt || t is Num {\n    return t;\n  }\n  T::Opt { inner: t }\n}\nfn peeled(t: T) -> T { match t { Opt { inner } => inner, _ => t } }\npub fn with_deps(t: T, deps: vector<integer>) -> T {\n  if t is Opt {\n    w = with_deps(peeled(t), deps);\n    return optional(w);\n  }\n  d: vector<integer> = [for x in deps { x }];\n  match t {\n    Txt => T::Txt { dep: d },\n    _ => t\n  }\n}\npub fn mark(m: d::Mark) -> integer { m.v }\n",
+            "use a;\npub struct Mark { pub v: integer }\npub fn renum(tp: a::T, bufs: vector<integer>) -> a::T? {\n  raw = a::depend(tp);\n  hit = false;\n  frame: vector<integer> = [];\n  for r in raw {\n    if r > 0 && len(bufs) > 0 {\n      hit = true;\n      frame += [r * 10];\n    } else {\n      frame += [r];\n    }\n  }\n  if !hit {\n    return null;\n  }\n  a::with_deps(tp, frame)\n}\n",
+            "use d;\nuse a;\nfn main() {\n  r = d::renum(a::T::Opt { inner: a::T::Txt { dep: [1, 0, 2] } }, [5]);\n  println(\"{a::depend(r!)} {a::mark(d::Mark { v: 3 })}\");\n}\n",
+            (
+                "[10,0,20] 3",
+                "frame += [r * 10];",
+                "frame += [r * 100];",
+                "[100,0,200] 3",
             ),
         ),
     ];

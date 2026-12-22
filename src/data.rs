@@ -6533,9 +6533,10 @@ pub struct Data {
     /// back from walks the groups the whole program walks.
     pub walk_marks: HashMap<u32, (u32, u32, Vec<String>)>,
     /// @PLN249 B10 — what each of [`Self::bodied_elsewhere`]'s functions answers, as its body's
-    /// return class (`use_analysis::return_ownership`), from its header
-    /// (`headers::Header::returns`, encoded by `use_analysis::own_code`).
-    pub returns_elsewhere: HashMap<u32, (u8, u16)>,
+    /// return class (`use_analysis::return_ownership`) and how it delivers a heap answer
+    /// (`use_analysis::heap_return_delivery`), from its header (`headers::Header::returns`,
+    /// encoded by `use_analysis::own_code` and `use_analysis::delivery_code`).
+    pub returns_elsewhere: HashMap<u32, (u8, u16, u8)>,
     /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
     /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
     /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),

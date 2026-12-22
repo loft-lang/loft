@@ -694,9 +694,11 @@ pub struct Header {
     /// order of the whole program (`walk_order::walk_rank`).
     pub mentions: Vec<(u32, u32, u32, Vec<String>)>,
     /// What each of those functions answers, its body's return class
-    /// (`use_analysis::return_ownership`, encoded by `use_analysis::own_code`): a caller's
-    /// lowering of the call reads it, and a declaration has no body to ask.
-    pub returns: Vec<(u32, u8, u16)>,
+    /// (`use_analysis::return_ownership`, encoded by `use_analysis::own_code`) and how it
+    /// delivers a heap answer (`use_analysis::heap_return_delivery`, encoded by
+    /// `use_analysis::delivery_code`): a caller's lowering of the call reads them, and a
+    /// declaration has no body to ask.
+    pub returns: Vec<(u32, u8, u16, u8)>,
     /// Each loft function's parameter facts by kind (`data::PARAMS_REASSIGNS`, …):
     /// `(place, kind, parameters)`, where it has any.
     pub params: Vec<(u32, u8, Vec<u16>)>,
@@ -1099,8 +1101,9 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     for (i, _, c) in &header.calls {
         data.calls_elsewhere.insert(placed[*i as usize], c.clone());
     }
-    for &(i, k, b) in &header.returns {
-        data.returns_elsewhere.insert(placed[i as usize], (k, b));
+    for &(i, k, b, dl) in &header.returns {
+        data.returns_elsewhere
+            .insert(placed[i as usize], (k, b, dl));
     }
     for (i, kind, ps) in &header.params {
         data.params_elsewhere
@@ -1238,7 +1241,10 @@ fn body_facts(cx: &mut crate::scopes::FactCx, d: u32) -> String {
     .into_iter()
     .collect();
     w.sort_unstable();
-    let returns = crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d));
+    let returns = (
+        crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d)),
+        crate::use_analysis::delivery_code(crate::use_analysis::heap_return_delivery(data, d)),
+    );
     let buffers = if data.def(d).hidden_return_buffer_attr().is_some() {
         (
             crate::live_buffer::answers_live_buffer(data, d, &mut Vec::new()),
@@ -1273,15 +1279,18 @@ fn param_facts(cx: &mut crate::scopes::FactCx, own: &[u32]) -> Vec<(u32, u8, Vec
 }
 
 /// [`Header::returns`]: by place among the file's declarations, each loft function's return
-/// class.
-fn return_classes(data: &Data, own: &[u32]) -> Vec<(u32, u8, u16)> {
+/// class and delivery.
+fn return_classes(data: &Data, own: &[u32]) -> Vec<(u32, u8, u16, u8)> {
     own.iter()
         .enumerate()
         .filter(|&(_, &d)| data.has_loft_body(d))
         .map(|(i, &d)| {
             let (k, b) =
                 crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d));
-            (i as u32, k, b)
+            let dl = crate::use_analysis::delivery_code(crate::use_analysis::heap_return_delivery(
+                data, d,
+            ));
+            (i as u32, k, b, dl)
         })
         .collect()
 }
@@ -1952,8 +1961,8 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     for (i, line, pos, names) in &header.mentions {
         let _ = writeln!(keys, "@mentions {i} {line} {pos} {}", names.join(" "));
     }
-    for (i, k, b) in &header.returns {
-        let _ = writeln!(keys, "@returns {i} {k} {b}");
+    for (i, k, b, dl) in &header.returns {
+        let _ = writeln!(keys, "@returns {i} {k} {b} {dl}");
     }
     for (i, kind, ps) in &header.params {
         let list: Vec<String> = ps.iter().map(u16::to_string).collect();
@@ -2130,11 +2139,12 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
         header.never_mints = list.split(' ').filter_map(|n| n.parse().ok()).collect();
     } else if let Some(r) = line.strip_prefix("@returns ") {
         let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
-        if let [i, k, b] = n[..] {
+        if let [i, k, b, dl] = n[..] {
             header.returns.push((
                 i,
                 u8::try_from(k).unwrap_or(3),
                 u16::try_from(b).unwrap_or(u16::MAX),
+                u8::try_from(dl).unwrap_or(u8::MAX),
             ));
         }
     } else if let Some(list) = line.strip_prefix("@mentions ") {
