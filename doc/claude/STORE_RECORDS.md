@@ -738,34 +738,31 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_PASS_CAPTURE_RECORD` — a record an earlier pass built keeps a pass's own capture from release (a leak).
 - `LOFT_NO_VALUE_CALL_OWNER` — a borrowing local holds a value call's answer by a bare pointer (a leak per call).
 - `LOFT_NO_FKEEP_REBUILD_DETACH` — a rebuild's release leaves the `__fkeep_N` snapshot naming the record.  Two closure records
-built over a loop-reassigned capture between the same two assignments group by the store
-they adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`);
-`LOFT_NO_LOOP_CAPTURE_GROUP=1` lets each own it, and both cascades free it.  Two captures
-through different locals over one root (a view `p = s.inner`, a fn alias `pick = fwd`) group by
-the root at its assignment; `LOFT_NO_CAPTURE_ROOT_GROUP=1` groups them by their own names, and
+built over a loop-reassigned capture between the same two assignments group by the store they
+adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`); `LOFT_NO_LOOP_CAPTURE_GROUP=1` lets
+each own it, and both cascades free it.  Two captures through different locals over one root (a
+view `p = s.inner`, a fn alias `pick = fwd`) group by the root at its assignment;
+`LOFT_NO_CAPTURE_ROOT_GROUP=1` groups them by their own names, and
 `LOFT_NO_BRANCH_SHARED_BORROW=1` a branch's choice by its own name, not its arms'.  A call that
 delivers into the caller's hidden buffer gets no second owner from `own_fresh_binds`;
 `LOFT_FRESH_BIND_BESIDE_BUFFER=1` gives it one.  A yielded tuple unboxed from a call's record
 hands that record's work-ref to the consumer (`yield_handed_temps`), and one unboxed from an
 existing value copies its record members (`yield_owned_value`); `LOFT_NO_UNBOX_YIELD_HANDOVER=1`
-does neither.  The records model a handing-over `yield` (its stores are the consumer's, its
-handed temps forgotten) instead of giving up on a generator.  A `&` link to a collection
-(`c = &h`) never takes a free (every whole-value write goes through it);
-`LOFT_NO_LINK_NEVER_FREE=1` lets it free as an owner.  A local bound once to a projection of
-a lifted call result (`own = mk(n).bounds`) views the lift; `LOFT_NO_LIFT_PROJECTION_VIEW=1`
-keeps it owning.  A tagged-slot read off a call's record (`x = fresh_h(k).e`) borrows the
-work-ref that holds the record (`read_through_enum_slot`); `LOFT_NO_SLOT_READ_VIEW=1` types it
-as an owner.
-The records follow a tuple local's members as variables of their own (`t.i`), so a member's
-release and a second name's release of the same store meet.  At a
-scope's end the sweep releases one store once where two names hold it
+does neither.  The records model a handing-over `yield` (its stores are the consumer's, its handed
+temps forgotten) instead of giving up on a generator.  A `&` link to a collection (`c = &h`) never
+takes a free (every whole-value write goes through it); `LOFT_NO_LINK_NEVER_FREE=1` lets it free
+as an owner.  A local bound once to a projection of a lifted call result (`own = mk(n).bounds`)
+views the lift; `LOFT_NO_LIFT_PROJECTION_VIEW=1` keeps it owning.  A tagged-slot read off a call's
+record (`x = fresh_h(k).e`) borrows the work-ref that holds the record (`read_through_enum_slot`);
+`LOFT_NO_SLOT_READ_VIEW=1` types it as an owner. The records follow a tuple local's members as
+variables of their own (`t.i`), so a member's release and a second name's release of the same
+store meet.  At a scope's end the sweep releases one store once where two names hold it
 (`scopes::get_free_vars`): a fn-ref and the local closure record it was built over
 (`LOFT_NO_FNREF_STAND_DOWN=1` frees both), a record a capturing record's cascade adopts
 (`LOFT_NO_CAPTURED_RECORD_STAND_DOWN=1`, ordered innermost-first ahead of the earliest
-participating release unless `LOFT_NO_CAPTURED_STAND_DOWN_ORDER=1`), and a captured vector local beside its `__vdb_N`
-backing (`LOFT_NO_CAPTURED_VIEW_STAND_DOWN=1`).  A
-**guarded** free (one that asks first whether the store is live, as `OpStoreLive` does) is
-not a re-free.
+participating release unless `LOFT_NO_CAPTURED_STAND_DOWN_ORDER=1`), and a captured vector local
+beside its `__vdb_N` backing (`LOFT_NO_CAPTURED_VIEW_STAND_DOWN=1`).  A **guarded** free (one that
+asks first whether the store is live, as `OpStoreLive` does) is not a re-free.
 
 ## Measuring: the sweep
 
