@@ -33,7 +33,7 @@ backends and in loft-in-loft, with the element's layout and every copy and relea
 
 - **Effort:** M (Rust) + M (the loft-in-loft twins: `lib/loft_ir`, `lib/loft_cgen`,
   `lib/loft_vm`, `selfhost/src/el_ex_*.loft`)
-- **Design:** ✓ below
+- **Design:** ✓ below, and step by step with code references in [design.md](design.md) (S0–S12; the sub-arcs map onto them: P0 = S0, P1 = S1–S3, P2 = S4–S5, P3 = S6, P4 = S5, P5 = S11, P6 = S12, P7 = S9, the flip of the default S10 closes P2–P4)
 - **Last touched:** 2026-12-22
 
 ## The design, in the words a programmer predicts it with
@@ -95,7 +95,7 @@ Every cell asserts the value, the vector's length and no leak, hand-computed.
 | **P5** — a factory's closure placed | `(R-Place)` in `formal/rewrites.md`; `src/scopes/` place returns | `steps += [mk(3)]` builds in the vector's store (one store, `LOFT_ALLOC_SITES=1`); the reason log of `R-Place` names the element destination (`make reason-census`) | Open |
 | **P6** — a struct carrying a closure as an element (loft#318) | `@C75`'s collection clause; `cascade_fn_fields` (`src/parser/definitions.rs:11291`) | a `vector<Stepper>` with capturing fields passes, its drop cascade releases each closure once | Open |
 | **P7** — loft-in-loft twins | `selfhost/src/el_ex_object.loft:1012` (`CAPTURING_IN_COLLECTION`, `fn_ref_source_captures`), `el_ex_literal.loft:2056`, `lib/loft_ir/src/own.loft`, `lib/loft_cgen/src/cgen_deliver.loft` | `selfhost/bench/lil_check.py` on every new cell: both halves `agree` and `pass`; `loft_in_loft.fails.tsv` does not grow | Open |
-| **P8** — the crossing pass | [STABILITY_METHOD.md § The feature crossing pass](../STABILITY_METHOD.md) | `probes/` under this plan's directory once it has one: handler tables from Lua and OCaml idioms, an element closure inside a generator, under `par` (refused), in a library's `[c]` unit | Open |
+| **P8** — the crossing pass | [STABILITY_METHOD.md § The feature crossing pass](../../STABILITY_METHOD.md) | `probes/` under this plan's directory once it has one: handler tables from Lua and OCaml idioms, an element closure inside a generator, under `par` (refused), in a library's `[c]` unit | Open |
 | **P9** — documentation | § Documentation | every line marked with its commit | Open |
 
 Each phase lands on both backends in one change, or not at all (`@C170`), and with its P7
@@ -151,6 +151,7 @@ twin, or not at all (CLAUDE.md § Every change is also made in loft-in-loft).
 
 ## See also
 
+- [design.md](design.md) — the steps, each with its change, why it is safe and what reads red.
 - `doc/claude/formal/closures.md`, `formal/layout.md`, `formal/rewrites.md` `(R-Place)`,
   `formal/heap.md` `(H-NewRec)`.
 - `doc/claude/plans/236-feature-crossings/p17-closures.md` (P17-R1, the capture matrix).
