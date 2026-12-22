@@ -15,6 +15,11 @@ use super::control::{
 use super::{DefType, Level, Parser, Type, Value, diagnostic_format};
 use crate::data::Deps;
 
+/// `LOFT_NO_CAPTURE_ARM_COPY=1` ([`Parser::copy_captured_record`]).
+fn arm_copy_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_ARM_COPY").is_some())
+}
+
 impl Parser {
     /// `@FR-B-Copy` — the copy a plain bind makes of a CAPTURED record its value hands over whole,
     /// answering the bound type, which then views the copy.  The value is the capture itself
@@ -22,7 +27,8 @@ impl Parser {
     ///
     /// The copy is a work-ref's, which this frame frees; one serves every arm, since one arm
     /// runs.  Any other arm keeps what it has: a projection is a view (`@FR-B-View`), and a
-    /// literal or a call owns.  `LOFT_NO_CAPTURE_ARM_COPY=1` copies the bare capture alone.
+    /// literal or a call owns.  `LOFT_NO_CAPTURE_ARM_COPY=1` copies the bare capture alone,
+    /// and names no copy a construction, so a binding rebound from one leaks what it held.
     pub(crate) fn copy_captured_record(&mut self, code: &mut Value, tp: Type) -> Type {
         let (td, an_enum) = match tp.base() {
             Type::Reference(td, _) => (*td, false),
@@ -34,7 +40,7 @@ impl Parser {
             && (self.assign_rhs_link
                 || self.nullable_payload_struct(td).is_some()
                 || !self.hands_over_a_capture(code)
-                || crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_ARM_COPY").is_some()))
+                || arm_copy_off())
         {
             return tp;
         }
@@ -226,7 +232,11 @@ impl Parser {
                 Value::Var(w),
             ],
             copied.clone(),
-            "Object",
+            if arm_copy_off() {
+                "materialized_capture_bind"
+            } else {
+                "Object"
+            },
         );
         *leaf = crate::data::v_if(test, sentinel, copy);
     }

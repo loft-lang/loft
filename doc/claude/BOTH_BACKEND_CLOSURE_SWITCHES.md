@@ -63,3 +63,10 @@ reads a call that may run a closure built in the function as writing none of its
 names no place for a record read through a closure's capture (`use_analysis::captured_place`), so
 a view of one inside the closure is not copied ahead of the write that changes it.  Guard
 `B-Disturb/2949-a-view-of-a-captured-collection-is-taken-before-its-element-is-written.loft`.
+**`LOFT_NO_CAPTURE_ARM_COPY=1`** (`@FR-B-Copy`, the parser, BOTH backends) copies a captured record
+at a bind only where it is the whole value (`x = d`), so `x = if c { d } else { … }`, a `match` arm
+and a `??` in a closure bind the captured record itself (`Parser::copy_captured_record`); and a
+local rebound from a capture leaks the record it built.  The bisect step for a closure's local
+whose write reaches the captured variable.  Guards
+`B-Copy/2954-an-arm-over-a-captured-record-is-copied-by-the-bind.loft`,
+`O-Owner/2954-a-rebind-from-a-captured-record-releases-the-store-it-held.loft`.

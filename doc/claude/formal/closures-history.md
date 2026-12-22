@@ -1771,3 +1771,19 @@ Building it met five defects beside it, each on released `main`:
   it (`nullable_slots::captured_arms`);
 - a `??` temp handed out of an arm was released in it where the callee takes several buffers, no
   closure involved (`insert_free::scope_free_op_var`).
+
+## `D-Cap-ArmAlias` (loft#2954), closed 2026-12-22
+
+`(B-Copy)` did not hold for a captured record an ARM hands over.  `x = if c { d } else { … }`, a
+`match` arm and a `??` in a closure bound `x` to the captured record itself, so a write through
+`x` changed the variable and a write of the variable changed `x`; a droppable one was bound
+without `(H-Copy-Refuse)`'s refusal.  Both backends, nothing said.
+
+`D-clo-34`'s companion D-bind-31 gave the plain bind its copy and asked only whether the capture
+was the WHOLE right side.  The scope pass copies an arm that is a variable and does not count a
+captured read as one.  The parser now walks the value's tails, the subject a `??` binds
+included, and the read of a cell a closure writes.
+
+The copy is named as the construction it is.  Under a name of its own no reader took it for one,
+and a local that had built a record and was then bound from a capture leaked what it held: true
+of the plain bind as well, on the released build.
