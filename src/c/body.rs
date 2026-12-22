@@ -9845,7 +9845,8 @@ impl FnWriter<'_> {
     /// arguments prove non-sentinel — under this function's own facts, a `__nn` twin's seed
     /// included — that the program-wide fact does not.  Only for a callee where the seed can
     /// buy a plain operator: one that divides or takes a remainder by a literal, itself or in a
-    /// function it calls directly.  Empty under `LOFT_NO_NN_TWINS=1`.
+    /// function it calls directly — of `d`'s own file in a split build, whose unit sees no other
+    /// file's body (@PLN249 B8).  Empty under `LOFT_NO_NN_TWINS=1`.
     fn nn_twin_params(&mut self, d: u32, args: &[Value]) -> Vec<u16> {
         if crate::env_once!(std::env::var("LOFT_NO_NN_TWINS").is_ok_and(|v| v != "0")) {
             return Vec::new();
@@ -9874,6 +9875,7 @@ impl FnWriter<'_> {
             });
             hit
         };
+        let cx = self.cx;
         let worth = divides(d) || {
             let mut hit = false;
             data.def(d).code().walk(&mut |v| {
@@ -9881,6 +9883,7 @@ impl FnWriter<'_> {
                     && let Value::Call(f, _) = v
                     && (*f as usize) < data.definitions.len()
                     && matches!(data.def(*f).code(), Value::Block(_))
+                    && cx.body_seen(d, *f)
                     && divides(*f)
                 {
                     hit = true;
