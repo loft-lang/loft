@@ -871,18 +871,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
           sje = ir::TyEnum { n: struct_enum_of(e, el_types::base(b.tp)), is_ref: true, dep: el_types::deps(result) };
           result = if b.tp is TyOptional || result is TyOptional { ir::TyOptional { inner: sje } } else { sje };
         } else if !unsettled(result) && (el_ex_base::is_nullable_wrapper(e, result) != el_ex_base::is_nullable_wrapper(e, b.tp)) && !(b.tp is TyNull) && !(b.tp is TyNever) {
-          mslot = if el_ex_base::is_nullable_wrapper(e, result) { result } else { b.tp };
-          mptr = if el_ex_base::is_nullable_wrapper(e, result) { b.tp } else { result };
-          mpay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(mslot));
-          if mpay >= 0 && struct_ref(e, el_types::base(mptr)) == mpay {
-            mdeps = el_types::deps(mslot);
-            for mx in outside_deps(e, b.code, el_types::deps(mptr)) {
-              if !mdeps.contains(mx) {
-                mdeps += [mx];
-              }
-            }
-            result = ir::TyOptional { inner: ir::TyReference { n: mpay, dep: mdeps } };
-          }
+          result = slot_beside_record(e, result, b) ?? result;
         } else if arm_settles(result, b.tp) {
           // An arm's dep on a store it mints itself (a literal's work ref) is no borrow of the
           // join (`arm_join_type`).
@@ -1717,6 +1706,28 @@ pub fn member_cond(e: el::El, vars: el_vars::Vars, pe: integer, sd: integer, sub
   MemberCond { cond: va!.cond, refused: false, binds: va!.binds, aliases: va!.aliases }
 }
 
+// `@FR-L-Null-Which`: a match arm that is a tagged slot (`__nullable<S>`) beside a record or a
+// pointer to one joins to the pointer `S?`, whichever arm comes first; it borrows what both do.
+// Null where the two arms are not that pair.
+fn slot_beside_record(e: el::El, result: ir::TypeT, b: Ex) -> ir::TypeT? {
+  if el_ex_base::is_nullable_wrapper(e, result) == el_ex_base::is_nullable_wrapper(e, b.tp) || b.tp is TyNull || b.tp is TyNever {
+    return null;
+  }
+  slot = if el_ex_base::is_nullable_wrapper(e, result) { result } else { b.tp };
+  ptr = if el_ex_base::is_nullable_wrapper(e, result) { b.tp } else { result };
+  pay = el_ex_into::nullable_payload(e, el_types::struct_enum_def(slot));
+  if pay < 0 || struct_ref(e, el_types::base(ptr)) != pay {
+    return null;
+  }
+  deps = el_types::deps(slot);
+  for x in outside_deps(e, b.code, el_types::deps(ptr)) {
+    if !deps.contains(x) {
+      deps += [x];
+    }
+  }
+  ir::TyOptional { inner: ir::TyReference { n: pay, dep: deps } }
+}
+
 // `own_joined_call_arms` (loft#1019) for a `match`: where the merged record borrows, an arm whose
 // value is a call answering a fresh record is given a home in this frame (`own_join_arm`).
 pub fn own_match_arms(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
@@ -2422,6 +2433,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   out: vector<SMArm> = [];
   null_arm: vector<boolean> = [];
   arm_unguarded: vector<boolean> = [];
+  slot_arms: vector<ir::TypeT> = [];
   has_null_arm = false;
   null_arm_unguarded = false;
   shapes: vector<SliceShape> = [];
@@ -2539,7 +2551,10 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
             has_null_arm = true;
           }
           if !el_ex_if::ends_in_halt(e, ab.code) {
-            if arm_settles(result, ab.tp) {
+            aslot_join = if e.first_pass || unsettled(result) { null } else { slot_beside_record(e, result, ab) };
+            if aslot_join != null {
+              result = aslot_join!;
+            } else if arm_settles(result, ab.tp) {
               result = ab.tp;
             }
             avjt = el_vars::variant_join(e, result, ab.tp);
@@ -2562,7 +2577,8 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               acode = el_ir::v_block(al.binds + [ab.code], ab.tp, "slice_binding");
             }
             out += [SMArm { guard: acond, code: acode, tp: ab.tp }];
-            null_arm += [ab.tp is TyNull];
+            slot_arms += [if el_ex_base::is_nullable_wrapper(e, ab.tp) { ab.tp } else { ir::TyVoid }];
+            null_arm += [ab.tp is TyNull && acode is NdNull];
             arm_unguarded += [ag == null];
           }
           if el_types::base(result) is TyText && len(alts) > 0 && answers_binding(ab.code, alts[0]!.binds) {
@@ -2664,7 +2680,10 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           has_null_arm = true;
         }
         if !el_ex_if::ends_in_halt(e, b.code) {
-          if arm_settles(result, b.tp) {
+          slot_join = if e.first_pass || unsettled(result) { null } else { slot_beside_record(e, result, b) };
+          if slot_join != null {
+            result = slot_join!;
+          } else if arm_settles(result, b.tp) {
             result = b.tp;
           }
           // (Two variants of one struct enum join to the enum, `@FR-C-Var`.)
@@ -2680,7 +2699,8 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         }
         acode0 = if len(binds) == 0 { b.code } else { el_ir::v_block(binds + [b.code], b.tp, "slice_binding") };
         out += [SMArm { guard: cond, code: acode0, tp: b.tp }];
-        null_arm += [b.tp is TyNull];
+        slot_arms += [if el_ex_base::is_nullable_wrapper(e, b.tp) { b.tp } else { ir::TyVoid }];
+        null_arm += [b.tp is TyNull && acode0 is NdNull];
         arm_unguarded += [guard == null];
         // A text arm answering an element it bound is a view of the subject: the match borrows
         // `_match_subj_N` (`join_arm_into`).
@@ -2696,6 +2716,17 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         }
       },
       _ => {}
+    }
+  }
+  // A slot arm of a match that joined to the pointer is read through its tag, at the arm.
+  if !e.first_pass && !el_ex_base::is_nullable_wrapper(e, result) {
+    for a in out {
+      if el_ex_base::is_nullable_wrapper(e, slot_arms[a#index]!) {
+        stl = el_ex_return::tag_leaves(e, vars, a.code, slot_arms[a#index]!, result);
+        if stl != null {
+          out[a#index].code = stl!;
+        }
+      }
     }
   }
   // Built on the first pass too: what the body answers there decides its text delivery.
@@ -2727,7 +2758,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   // (A RECORD match BOUND to a local (`one = match v { [first, ..] => first, _ => P {…} }`)
   // answers its arms as they stand: the local views the element binding, typed by it
   // (`["first#1"]`), and each literal arm builds its own record.)
-  bound_record = bind && el_types::base(result) is TyReference && !(result is TyOptional);
+  // (…and so do arms joined to the pointer of a tagged slot, each read through its tag above.)
+  slot_joined = !el_ex_base::is_nullable_wrapper(e, result) && len([for st in slot_arms if el_ex_base::is_nullable_wrapper(e, st) { 1 }]) > 0;
+  bound_record = bind && el_types::base(result) is TyReference && (!(result is TyOptional) || slot_joined);
   if !sunk && !record_tail && !bound_record && !opt_vec_tail {
   if !e.first_pass && len(vars.cursor) == 0 && (el_types::base(result) is TyReference || el_types::base(result) is TyVector) {
     // (Delivered arm by arm into the buffer, as Rust's `Materialize` of a match tail is — the

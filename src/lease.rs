@@ -451,7 +451,9 @@ impl<'a> Frame<'a> {
     #[must_use]
     pub fn author_name(&self, refusal: &Refusal) -> Option<&str> {
         let var = self.resolve_view(refusal.var()).0;
-        (!self.func.is_compiler_generated(var) || self.func.is_argument(var))
+        // A capture is copied out of the closure record, a name the author never wrote.
+        ((!self.func.is_compiler_generated(var) || self.func.is_argument(var))
+            && self.func.label(var) != "__closure")
             .then(|| self.func.name(var))
     }
 

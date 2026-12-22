@@ -9089,48 +9089,8 @@ use a separate collection or add after the loop"
         // evaluating it in the test and again in the copy is a duplicate load and nothing else.
         // A struct-enum is shared as a struct is (`Parser::closure_attr_type`), so its bind
         // copies the same way, and the binding keeps the enum's type.
-        let capture_src_shape = s_type.base().clone();
-        let capture_record = match capture_src_shape {
-            Type::Reference(td, _) => Some((td, false)),
-            Type::Enum(td, true, _) => Some((td, true)),
-            _ => None,
-        };
-        if op == "="
-            && var_nr != u16::MAX
-            && self.reads_a_capture_whole(code)
-            && let Some((td, an_enum)) = capture_record
-        {
-            let shaped = |deps: Deps| {
-                if an_enum {
-                    Type::Enum(td, true, deps)
-                } else {
-                    Type::Reference(td, deps)
-                }
-            };
-            let kt = self.data.def(td).known_type();
-            let w = self.vars.work_refs(&shaped(Deps::none()), &mut self.lexer);
-            let copy_d = self.data.def_nr("OpCopyRecord");
-            let db = self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]);
-            let src = std::mem::replace(code, Value::Null);
-            let test = self.cl("OpRefIsNull", std::slice::from_ref(&src));
-            let sentinel = self.cl("OpNullRefSentinel", &[]);
-            let copied = shaped(Deps::frame1(w));
-            let copy = crate::data::v_block(
-                vec![
-                    crate::data::v_set(w, Value::Null),
-                    db,
-                    Value::Call(copy_d, vec![src, Value::Var(w), Value::Int(i32::from(kt))]),
-                    Value::Var(w),
-                ],
-                copied.clone(),
-                "materialized_capture_bind",
-            );
-            s_type = if matches!(s_type, Type::Optional(_)) {
-                Type::optional(copied)
-            } else {
-                copied
-            };
-            *code = crate::data::v_if(test, sentinel, copy);
+        if op == "=" && var_nr != u16::MAX {
+            s_type = self.copy_captured_record(code, s_type);
         }
         // `@FR-C-Num` — a numeric WIDENING into a variable is the same implicit conversion it is
         // into an argument, a field, an element or a return, all of which reach `convert`; the
