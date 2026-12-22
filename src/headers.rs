@@ -680,8 +680,9 @@ pub struct Header {
     /// copied when the callee may write it, and a declaration has no body to ask.
     pub writes: Vec<(u32, Vec<u16>)>,
     /// @PLN249 B18 — the functions each of those functions calls (`Value::Call`), by key, in
-    /// the order its body first calls them: a placed function's edges in the call graph.
-    pub calls: Vec<(u32, Vec<String>)>,
+    /// the order its body first calls them, beside the function's own key: a placed function's
+    /// edges in the call graph, and the per-file driver's (`per_file_build::in_call_cycles`).
+    pub calls: Vec<(u32, String, Vec<String>)>,
     /// What each of those functions answers, its body's return class
     /// (`use_analysis::return_ownership`, encoded by `use_analysis::own_code`): a caller's
     /// lowering of the call reads it, and a declaration has no body to ask.
@@ -1080,7 +1081,7 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         data.written_elsewhere
             .insert(placed[*i as usize], w.iter().copied().collect());
     }
-    for (i, c) in &header.calls {
+    for (i, _, c) in &header.calls {
         data.calls_elsewhere.insert(placed[*i as usize], c.clone());
     }
     for &(i, k, b) in &header.returns {
@@ -1301,7 +1302,7 @@ fn return_classes(data: &Data, own: &[u32]) -> Vec<(u32, u8, u16)> {
 /// function calls but its operators, by key.  A key holding a space could not be read back; no key does
 /// ([`Keys::def`]), and a function whose callee would is left without the line, which reads
 /// as no edges.
-fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, Vec<String>)> {
+fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, String, Vec<String>)> {
     let mut out = Vec::new();
     for (i, &d) in own.iter().enumerate() {
         if !data.has_loft_body(d) {
@@ -1321,8 +1322,14 @@ fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, Vec<String>)> {
             .filter(|&&c| !data.def(c).is_operator())
             .map(|&c| keys.def(c))
             .collect();
-        if !named.is_empty() && !named.iter().any(|k| k.contains(char::is_whitespace)) {
-            out.push((i as u32, named));
+        let key = keys.def(d);
+        if !named.is_empty()
+            && !named
+                .iter()
+                .chain([&key])
+                .any(|k| k.contains(char::is_whitespace))
+        {
+            out.push((i as u32, key, named));
         }
     }
     out
@@ -1921,8 +1928,8 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = w.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@writes {i} {}", list.join(" "));
     }
-    for (i, c) in &header.calls {
-        let _ = writeln!(keys, "@calls {i} {}", c.join(" "));
+    for (i, own, c) in &header.calls {
+        let _ = writeln!(keys, "@calls {i} {own} {}", c.join(" "));
     }
     for (i, k, b) in &header.returns {
         let _ = writeln!(keys, "@returns {i} {k} {b}");
@@ -2110,8 +2117,10 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
         }
     } else if let Some(list) = line.strip_prefix("@calls ") {
         let mut n = list.split(' ');
-        if let Some(i) = n.next().and_then(|i| i.parse::<u32>().ok()) {
-            header.calls.push((i, n.map(str::to_string).collect()));
+        if let (Some(i), Some(own)) = (n.next().and_then(|i| i.parse::<u32>().ok()), n.next()) {
+            header
+                .calls
+                .push((i, own.to_string(), n.map(str::to_string).collect()));
         }
     } else if let Some(list) = line.strip_prefix("@writes ") {
         let mut n = list.split(' ').filter_map(|n| n.parse::<u32>().ok());

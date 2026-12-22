@@ -805,6 +805,67 @@ costliest files of B13's table first: lil's unit and header of a file equal the 
 compiler's, byte for byte.  Then the crossing pass: packages,
 dependencies, `loft test`, the lints, the caches, a moved tree.
 
+### B18 — a member of a `use` cycle built alone (M) — the gate's cost leg
+
+A cycle is one job today, so a body edit in one member reruns every member's front end (lil's
+elaborator cycle: 74 files, 781 s of an 875 s build).  Built alone, the member is parsed and
+its partners are placed from their headers.
+
+**The invariant.**  A member built alone reads of each partner what the whole build reads of
+it: the partner's declarations and its body facts (B5), which its header holds.  That holds
+when the partner's facts do not depend on what the edit changed.  A partner's fact that reads
+a member's function is a function of that function's `@api`; the driver already rebuilds the
+whole group when a member's `@api` moves.  It does not hold across a **cross-file call
+cycle** — functions of two files that reach each other.  There the facts are one fixpoint
+over every function of the loop, and a partner's old fact can hold up a value that the whole
+build, reading the edited body, no longer reaches (a "may write" that only the loop itself
+supports).  The member's unit would be sound but would differ from its cut.
+
+**The rule.**  A dirty member is built alone when no function of its file is in a call cycle
+with a function of another file; otherwise its group is built whole, as now.  The job knows
+both: the member's new bodies and, from each partner's header, each partner function's
+direct callees.  After the job, a member whose `@api` moved rebuilds the group (the existing
+rule), which also covers a partner that calls an edited function.
+
+**How it is built** — each part guarded in `tests/per_file_build.rs` by a two-file cycle whose
+units, after the edit, equal a fresh build's:
+
+1. **A function's calls in its header**: `@calls <i> <own key> <callee key>…`, operators left
+   out.  A placed function's edges are read into the call graph (`Data::calls_elsewhere`,
+   `work_buffer::static_calls`) — `a_header_names_what_its_functions_call`.
+2. **The partner placed when the member's first pass ends** (`LOFT_LONE_MEMBER=1`).  A
+   partner whose header uses the member is deferred at the member's `use` of it — every `use`
+   of it loads nothing on pass 1 — and placed by `Parser::place_deferred`, which opens
+   `between_passes`; there alone its use of the parsed member is allowed.
+3. **The cross-file cycle test in the job**: `Parser::refuse_lone_cycles` closes each final
+   pass (`reparse_main`) and refuses with `per_file::LONE_REFUSED` when a group of the call
+   graph joins a member function to another file's.
+4. **The driver** (`per_file_build::build_level`): a group with one dirty member runs it alone
+   unless the last headers' `@calls` put it in a cross-file call cycle (`in_call_cycles`), and
+   builds the group when the lone job fails (any failure: a refusal, or a partner reached by
+   no `use` — `@reaches`, a type a file names) or the member's `@api` moved.
+   `LOFT_NO_LONE_MEMBER=1` builds every group whole —
+   `a_member_whose_calls_stay_in_its_file_is_built_alone`,
+   `a_member_in_a_cycle_of_calls_across_files_is_built_with_its_group`.
+
+A unit is the same text whichever process wrote it: the C writer names a frame's file from
+the program roots a job is handed (`source_name::program_roots`), and a stored unit's marker
+names its file from the roots (`per_file_build::stored_unit`), not by the path its process
+opened.
+
+A function whose `&text` parameter is written carries its body in its header
+(`Data::body_travels`), so an edit to that body moves the file's `@api` and builds its group.
+
+`unit_alone.py` does not yet build a cycle member alone.
+
+**Measured reach** (a call graph read from the sources of lil's 74-file cycle,
+2026-12-22): 3493 functions, 255 of them in cross-file call cycles — one of 251 functions
+over 37 files and one of 4.  So 37 of the 74 files can be built alone; `el_ex_for`, with 6 of
+its 19 functions in the large cycle, cannot.  Narrowing the rule from "a function of the
+file" to "a function whose facts the edit reaches" needs every fixpoint fact computed twice
+(the partners' loop facts seeded from the header and from nothing) — one site per fixpoint
+analysis, each silent when omitted; not proposed.
+
 ## What each part buys, measured where it can be
 
 | Edit | Today | After Part A (estimate, to be measured) | After Part B |

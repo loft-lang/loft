@@ -88,6 +88,8 @@ struct Keys {
     /// The file declares a loft function with a body (`@bodied`): only then does its unit hold
     /// anything.
     bodied: bool,
+    /// Each function's key and the keys of the functions it calls (`@calls`, @PLN249 B18).
+    calls: Vec<(String, Vec<String>)>,
 }
 
 fn read_keys(path: &Path) -> Option<Keys> {
@@ -99,6 +101,7 @@ fn read_keys(path: &Path) -> Option<Keys> {
         api: String::new(),
         components: None,
         bodied: false,
+        calls: Vec::new(),
     };
     for line in text.lines() {
         if let Some(v) = line.strip_prefix("@source ") {
@@ -118,6 +121,12 @@ fn read_keys(path: &Path) -> Option<Keys> {
             keys.api = v.to_string();
         } else if line.starts_with("@bodied ") {
             keys.bodied = true;
+        } else if let Some(v) = line.strip_prefix("@calls ") {
+            let mut words = v.split(' ').skip(1);
+            if let Some(own) = words.next() {
+                keys.calls
+                    .push((own.to_string(), words.map(str::to_string).collect()));
+            }
         }
     }
     Some(keys)
@@ -358,9 +367,10 @@ pub(crate) fn prepare(
 }
 
 /// Build the groups `jobs` of one level (@PLN249 B18): a group of more than one file with one
-/// dirty member, the others' headers fresh, runs that member's front end alone against them;
-/// the group is built whole when that fails (a cross-file call cycle, a partner that cannot be
-/// placed or is reached by no `use`) or the member's `@api` moved, which its partners read.
+/// dirty member, the others' headers fresh, runs that member's front end alone against them,
+/// unless the headers put it in a cross-file call cycle ([`in_call_cycles`]); the group is built
+/// whole when that fails (a call cycle the edit made, a partner that cannot be placed or is
+/// reached by no `use`) or the member's `@api` moved, which its partners read.
 /// `LOFT_NO_LONE_MEMBER=1` builds every group whole.  `before` holds each member's `@api`
 /// before the level ran; how many files were built is returned.
 ///
@@ -380,6 +390,11 @@ fn build_level(
     let hdr = prepared.hdr.clone();
     let mut rebuilt = 0;
     let lone_ok = std::env::var_os("LOFT_NO_LONE_MEMBER").is_none();
+    let cycles = if lone_ok {
+        in_call_cycles(libs)
+    } else {
+        HashSet::new()
+    };
     let plan: Vec<Job> = jobs
         .iter()
         .map(|&g| {
@@ -388,7 +403,7 @@ fn build_level(
                 .copied()
                 .filter(|i| dirty.contains(i))
                 .collect();
-            if lone_ok && groups[g].len() > 1 && edited.len() == 1 {
+            if lone_ok && groups[g].len() > 1 && edited.len() == 1 && !cycles.contains(&edited[0]) {
                 Job {
                     group: g,
                     members: edited,
@@ -604,6 +619,7 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
                 api: String::new(),
                 components: None,
                 bodied: false,
+                calls: Vec::new(),
             }),
         );
     }
@@ -637,6 +653,40 @@ fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
 }
 
 /// The libraries in groups of files that use each other, each group after the groups it uses.
+/// @PLN249 B18 — the files a function of which is in a cycle of calls with another file's, by
+/// the calls their headers name (`@calls`): a member of these built alone would be refused
+/// (`Parser::refuse_lone_cycles`), so the driver builds its group at once.  The headers are
+/// the last build's: an edit that joins a file to such a cycle is refused by its lone job.
+fn in_call_cycles(libs: &[Lib]) -> HashSet<usize> {
+    let mut node: HashMap<&str, u32> = HashMap::new();
+    let mut file_of: Vec<usize> = Vec::new();
+    for (i, l) in libs.iter().enumerate() {
+        for (own, _) in l.keys.iter().flat_map(|k| &k.calls) {
+            node.entry(own.as_str()).or_insert_with(|| {
+                file_of.push(i);
+                file_of.len() as u32 - 1
+            });
+        }
+    }
+    let mut edges: Vec<Vec<u32>> = vec![Vec::new(); file_of.len()];
+    for l in libs {
+        for (own, callees) in l.keys.iter().flat_map(|k| &k.calls) {
+            let from = node[own.as_str()] as usize;
+            edges[from].extend(callees.iter().filter_map(|c| node.get(c.as_str()).copied()));
+        }
+    }
+    let mut out = HashSet::new();
+    for group in
+        loft::frame_calls::sccs_of_all(file_of.len() as u32, &|n| edges[n as usize].clone())
+    {
+        let files: HashSet<usize> = group.iter().map(|&n| file_of[n as usize]).collect();
+        if files.len() > 1 {
+            out.extend(files);
+        }
+    }
+    out
+}
+
 fn ordered_groups(libs: &[Lib]) -> Vec<Vec<usize>> {
     let index: HashMap<&str, u32> = libs
         .iter()

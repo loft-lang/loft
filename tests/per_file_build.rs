@@ -4069,8 +4069,8 @@ fn a_header_names_what_its_functions_call() {
             .map(str::to_string)
             .collect()
     };
-    assert_eq!(calls(&keys("u.hdr.keys")), ["0 h::n_g h::n_f"]);
-    assert_eq!(calls(&keys("h.hdr.keys")), ["1 h::n_f"]);
+    assert_eq!(calls(&keys("u.hdr.keys")), ["0 u::n_user h::n_g h::n_f"]);
+    assert_eq!(calls(&keys("h.hdr.keys")), ["1 h::n_g h::n_f"]);
     let _ = fa::remove_dir_all(&dir);
 }
 
@@ -4169,11 +4169,13 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// @PLN249 B18 — a member a cycle of calls joins to another file is built with its group: the
-/// other file's header facts were computed with the member's old bodies, and are one fixpoint
-/// with them.  `p::ping` and `q::pong` call each other: `ping(5)` reaches `pong` at 4, 2 and 0,
-/// each pushed, and returns the length 3.  The edit adds 10 to that: 13.  The lone front end
-/// refuses, the group runs, and every unit is the one a fresh build cuts.
+/// @PLN249 B18 — a member a cycle of calls joins to another file's is built with its group:
+/// the other file's header facts are one fixpoint with the member's old bodies.  `p` and `q` use
+/// each other; `p::ping` calls `q::pong`.  `ping(5)` reaches `pong(4)`, which pushes 4 and
+/// returns 1 + `seed()`, 3.  The edit has `pong` call `ping(n - 1)` instead, a cycle the headers
+/// do not show: `q` is tried alone, refused, and the group runs — `ping(5)` now pushes 4, 2 and
+/// 0 and returns the length, 3.  The next edit, adding 10 to that (13), is in a cycle the
+/// headers show, and the group runs at once.  Every unit is the one a fresh build cuts.
 /// @falsified-at 68ff346dfa with `refuse_lone_cycles` returning at once — `p`'s unit stored
 /// after the edit had `ping` LOFT_HOT_INLINE where a fresh build has it `static inline`.
 #[test]
@@ -4185,11 +4187,11 @@ fn a_member_in_a_cycle_of_calls_across_files_is_built_with_its_group() {
     let files = [
         (
             "lib/p.loft",
-            "use q;\npub fn ping(n: integer, acc: &vector<integer>) -> integer {\n  if n <= 0 { return len(acc); }\n  q::pong(n - 1, acc)\n}\n",
+            "use q;\npub fn ping(n: integer, acc: &vector<integer>) -> integer {\n  if n <= 0 { return len(acc); }\n  q::pong(n - 1, acc)\n}\npub fn seed() -> integer { 2 }\n",
         ),
         (
             "lib/q.loft",
-            "use p;\npub fn pong(n: integer, acc: &vector<integer>) -> integer {\n  acc += [n];\n  p::ping(n - 1, acc)\n}\n",
+            "use p;\npub fn pong(n: integer, acc: &vector<integer>) -> integer {\n  acc += [n];\n  len(acc) + p::seed()\n}\n",
         ),
         (
             "main.loft",
@@ -4199,7 +4201,17 @@ fn a_member_in_a_cycle_of_calls_across_files_is_built_with_its_group() {
     for (name, text) in files {
         fa::write(dir.join(name), text).expect("write a source");
     }
-    assert_eq!(build(loft, &dir).answer, "3 [4,2,0]");
+    assert_eq!(build(loft, &dir).answer, "3 [4]");
+    let step = edit_and_compare_cuts(
+        loft,
+        &dir,
+        "lib/q.loft",
+        "len(acc) + p::seed()",
+        "p::ping(n - 1, acc)",
+    );
+    assert_eq!(step.answer, "3 [4,2,0]");
+    assert_eq!(step.alone, ["lib/q.loft"]);
+    assert_eq!(step.fronts, ["lib/q.loft", "lib/p.loft", "lib/q.loft"]);
     let step = edit_and_compare_cuts(
         loft,
         &dir,
@@ -4208,7 +4220,11 @@ fn a_member_in_a_cycle_of_calls_across_files_is_built_with_its_group() {
         "return len(acc) + 10;",
     );
     assert_eq!(step.answer, "13 [4,2,0]");
-    assert_eq!(step.alone, ["lib/p.loft"]);
-    assert_eq!(step.fronts, ["lib/p.loft", "lib/p.loft", "lib/q.loft"]);
+    assert!(
+        step.alone.is_empty(),
+        "the headers show the cycle: {:?}",
+        step.alone
+    );
+    assert_eq!(step.fronts, ["lib/p.loft", "lib/q.loft"]);
     let _ = fa::remove_dir_all(&dir);
 }
