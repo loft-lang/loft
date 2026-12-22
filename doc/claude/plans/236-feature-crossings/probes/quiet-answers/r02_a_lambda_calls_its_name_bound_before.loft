@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q31 — the same line, with `fact` bound once before (quiet-answers.md).
+// The lambda reads `fact` as it was at the build (`@FR-L-CapHeap`), the placeholder answering 0, so `fact(5)` is
+// 5 * 0 and `fib(10)` is 0 + 0.  Python, JavaScript and Go answer 120 and 55.  Nothing warns,
+// though the refusal in `r01` says a lambda "cannot call the variable it is being assigned to".
+// EXPECT: 0 0
+fn main() {
+  fact = fn(n: integer) -> integer { 0 };
+  fact = fn(n: integer) -> integer { if n <= 1 { 1 } else { n * fact(n - 1) } };
+  fib = fn(n: integer) -> integer { 0 };
+  fib = fn(n: integer) -> integer { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } };
+  println("{fact(5)} {fib(10)}");
+}
