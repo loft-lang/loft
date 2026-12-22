@@ -83,6 +83,10 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
   whose target is known (`use_analysis::callee_of`): bound into a local that also takes a
   borrow, its answer's only holder is the run-time hand-up (`@PLN239` P4 S7 step 4).
+- **A body a call through a value reaches, a record** (a lambda, a value body `__vb_…`)
+  answers in the call's buffer, never a store a parameter holds: the caller frees the
+  answer (`variants::value_call_answers_owned`), so such an answer is a `wrong-end` finding
+  (`@FR-O-Opaque`).  `LOFT_RECORDS_NO_VALUE_ANSWER=1` stays silent.
 - **Bind, a fn-ref known to hold one lambda** — the variable table's `fn_lambda_of(f) = L` says
   every value bound to `f` is `L`'s closure; `f`'s release then runs `L`'s record cascade and a
   call through `f` calls `L` directly.  A bind of any other value to such an `f` (null aside) is
@@ -980,17 +984,14 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Phases
 
-1. **Records beside the checker.**  Built, as an observer: `src/store_records.rs`.
-2. **The lowering decided once.**  Built for the store effect: `bind_lowering` decides every
-   assignment's arm and displaced free, the bytecode writer and the records read only that,
-   and the C writer is held to it by the census gate above.  Not built: the decision as a node
-   of the IR, which phase 5 needs before a writer can stop asking `bind_lowering` per site.
+Phases 1 and 2 are built ([STORE_RECORDS-history.md](STORE_RECORDS-history.md)).
+
 3. **Checks on the records.**  Re-base the leak, double-end, use-after-end and wrong-end
    checks on the records; drive the sweep's MISS and STATIC counts to 0, one shape at a time,
    each with its suite cell.
 4. **Gate.**  The suite runner and CI fail on a checker finding, as they do on a runtime one.
-5. **Frees from the records.**  The code generator places frees from the records, and the
-   `deps`-derived facts become one input to them rather than a second answer.
+5. **Frees from the records**, once each assignment's lowering is a node of the IR: the code
+   generator places frees from them, the `deps`-derived facts one input, not a second answer.
 6. **The port's own decisions.**  The checks read only `Data` (`lifetime_check::observe`), and
    `ir_read::read_data` rebuilds a `Data` from a store image, so the self-hosted front end's IR
    can be checked directly once it carries the port's own scope pass: today gate E compares the

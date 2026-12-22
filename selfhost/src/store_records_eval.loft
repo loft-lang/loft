@@ -2497,6 +2497,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       r.answer = summary_join(r.answer, summary_of(r, value.pts));
       r.answer_holds = r.answer_holds || holds_own(s, value.pts);
       capture_answer(r, value.pts);
+      value_answer(r, value.pts);
       returned_after_drop(r, s, value, xv);
       check_leaving(r, s, value, xv);
       hand_on_var(s, xv, value);

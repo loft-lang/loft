@@ -9,6 +9,7 @@
 use ir;
 use own;
 use binds;
+use scope_fn;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -1117,6 +1118,37 @@ pub fn normalize_state(r: Run, st: State) {
     }
   }
   st.stores = kept;
+}
+
+// `Run::value_answer` (`@FR-O-Opaque`, @PLN239 P4 S7): a function a call through a value
+// reaches (a lambda, or a function's value body `__vb_…`) answers a record in the buffer the
+// call hands it, never a store one of its parameters holds — the caller of the value frees what
+// it answers (`scope_variants::value_call_answers_owned`), and the parameter's owner would free
+// it again.  A vector is copied into the buffer where its return is lowered, after the IR read
+// here, so it is not judged; a place return answers a place.
+// `LOFT_RECORDS_NO_VALUE_ANSWER=1` stays silent.
+pub fn value_answer(r: Run, pts: vector<Pt>) {
+  def = r.b.data.definitions[r.d_nr]!;
+  reached = def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !def.name.contains("@"));
+  ret = def.returned[0] ?? ir::TyVoid;
+  answer = match ret { TyOptional { inner } => inner, _ => ret };
+  if !reached || def.returned_ref || !(scope_fn::base(answer) is TyReference) || env_variable("LOFT_RECORDS_NO_VALUE_ANSWER") != null {
+    return;
+  }
+  buffer = -1;
+  for a in def.attributes {
+    if buffer < 0 && a.hidden && !a.work_buffer && ((a.typedef[0] ?? ir::TyVoid) is TyReference) {
+      buffer = scope_fn::var(def.variables, a.name);
+    }
+  }
+  for p in pts {
+    if (p.kind == PT_PARAM || p.kind == PT_SLOT) && p.param != buffer {
+      name = var_name(r, p.param);
+      site = add_site(r, -1, OR_NONE, 0);
+      add_finding(r, "wrong-end", site, "a call through a function value reaches this body, and it answers a store `{name}` holds: the caller frees the answer, and `{name}`'s owner frees it again");
+      return;
+    }
+  }
 }
 
 // `Run::capture_answer` (`@FR-H-Free`, @PLN239 P4 S7): a lambda whose answer is a keyed

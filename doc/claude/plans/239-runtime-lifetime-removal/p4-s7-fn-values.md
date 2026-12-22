@@ -357,6 +357,37 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
      per call; its live-store counts are the channel once M11 is gone, as the null exit's.
    B over the rules and the attic: 12 → 4, the unresolved forwarder's.  So the removal waits
    on step 2, the attic being tested nightly as the rules are.
+   *4d, the record half: every record value body copies.*  A call through a value no site
+   resolves (a slot two lambdas share, a fn-typed parameter) answers a store its caller owns
+   when its type answers a record or a vector, is no place return and is not keyed
+   (`variants::value_call_answers_owned`, `LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH`): the lift and
+   the bind adopt it.  That holds only while no record value body is KEPT, so the copy body
+   takes the three shapes that kept one:
+   - an element of a collection parameter (`v[0]`): the parameter need not be a record when
+     the answer is (`LOFT_NO_ELEMENT_VALUE_BODY`);
+   - a return buffer the body binds to such an element (`e = p[0]; e`, `[a, ..] => a`: the
+     parser names the buffer after the returned local): each bind becomes the copy into the
+     buffer, and the slot is never rebound (`copy_locals`, `unbind_buffer`;
+     `LOFT_NO_BOUND_BUFFER_COPY`);
+   - an exit that is itself a call through a value (`fwdr = fn(q) { mkr(q) }`): it answers a
+     store the body owns, by the same predicate, and a call through a value writes no slot of
+     a parameter no closure captured (`@FR-L-CapWrite`).
+   A COPYING FORWARDER for records was built and withdrawn: it binds the callee's answer, and
+   that bind is the general record bind, which compares stores at run time
+   (`OpFreeRefIfDistinct`, the copy that keeps its source) — a decider of its own.  Guard
+   `O-Opaque/a-call-through-a-function-value-nothing-names-answers-a-store-its-caller-owns`
+   (each switch fails it on both backends: one store held per call, or a use after free of the
+   caller's vector).  The store records see the kept body: a lambda or `__vb_…` answering a
+   record a parameter holds is a `wrong-end` (`Run::value_answer`, its port beside it;
+   `own_sweep.py` reads CAUGHT with either copy switch).  Over the rules and the attic the value-body report reads 47 copy bodies,
+   one vector forwarder and nothing kept; the sentinel reads A1 = A2 = B = 0 (2559 `borrowed`,
+   the keyed answers and place returns step 3 leaves on the witness).
+   *Owed before the removal:* a record value body the copy cannot take is a wrong free once
+   M11 is gone, whatever the program — so nothing may be kept.  `LOFT_VALUE_BODY=report` over
+   the suite is the check today (a `kept` line is the defect); the removal makes it a compiler
+   error at the site, or gives such a body a form that binds nothing.  One origin still gets no
+   value body: a function an earlier load compiled (the REPL's earlier lines), whose body is
+   final; its value answers what it answers, and M11 frees it today.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 

@@ -1797,20 +1797,24 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
   }
 }
 
-// `Parser::value_body`, its VECTOR half: the body a function value of `d` calls when `d`'s
-// vector answer may be one of its parameters' stores.  `scope_variants::fill_value_bodies` gives
-// it a forwarder (`vector_forwarder`) that calls `d` and copies the answer into the call's
-// buffer, so a call through the value answers a store its caller owns (`@FR-O-Opaque`,
-// loft#2922).  `d` itself on the first pass, for a lambda (its own body is its value body), a
+// `Parser::value_body`: the body a function value of `d` calls when `d`'s record or vector
+// answer may be one of its parameters' stores.  `scope_variants::fill_value_bodies` gives it
+// `d`'s body with each such exit copied (`copy_body`), or a forwarder that calls `d` and copies
+// the answer into the call's buffer, so a call through the value answers a store its caller
+// owns (`@FR-O-Opaque`, loft#2922).  `d` itself on the first pass, for a lambda (its own body is its value body), a
 // closure, a place return, a `&` parameter, and under `LOFT_NO_VALUE_BODY=1` or
 // `LOFT_NO_VECTOR_VALUE_BODY=1`.
 pub fn value_body(e: el::El, d: integer) -> integer {
   def = el::def(e, d);
-  if e.first_pass || own::vector_value_body_off() || env_variable("LOFT_NO_VALUE_BODY") != null {
+  if e.first_pass || env_variable("LOFT_NO_VALUE_BODY") != null {
     return d;
   }
   ret = def.returned[0] ?? ir::TyVoid;
-  if !(el_types::base(ret) is TyVector) || ir_vr_shape::hidden_return_buffer_attr(def) < 0 {
+  vector = el_types::base(ret) is TyVector;
+  if vector && own::vector_value_body_off() {
+    return d;
+  }
+  if !(vector || el_types::base(ret) is TyReference) || ir_vr_shape::hidden_return_buffer_attr(def) < 0 {
     return d;
   }
   borrows = false;

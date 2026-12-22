@@ -1144,6 +1144,7 @@ fn run_fn(
     r.answer = summary_join(r.answer, summary_of(r, value.pts));
     r.answer_holds = r.answer_holds || holds_own(s, value.pts);
     capture_answer(r, value.pts);
+    value_answer(r, value.pts);
     check_leaving(r, s, value, tail_var(body));
     hand_on(s, value);
     check_exit(r, s, "the end of the function");
