@@ -321,97 +321,16 @@ pub(crate) fn prepare(
                 )
             })
             .collect();
-        // @PLN249 B18 — a group with one dirty member, the others' headers fresh, builds that
-        // member alone against them; it is built whole when that fails (a cross-file call
-        // cycle, a partner that cannot be placed or is reached by no `use`) or the member's
-        // `@api` moved, which its partners read.  `LOFT_NO_LONE_MEMBER=1` builds every group
-        // whole.
-        let lone_ok = std::env::var_os("LOFT_NO_LONE_MEMBER").is_none();
-        let plan: Vec<Job> = jobs
-            .iter()
-            .map(|&g| {
-                let stale: Vec<usize> = groups[g]
-                    .iter()
-                    .copied()
-                    .filter(|i| dirty.contains(i))
-                    .collect();
-                if lone_ok && groups[g].len() > 1 && stale.len() == 1 {
-                    Job {
-                        group: g,
-                        members: stale,
-                        lone: true,
-                    }
-                } else {
-                    Job {
-                        group: g,
-                        members: groups[g].clone(),
-                        lone: false,
-                    }
-                }
-            })
-            .collect();
-        for job in &plan {
-            for &i in &job.members {
-                remove_header(&hdr, &libs[i].label);
-            }
-        }
-        let results = run_level(&prepared, abs_file, lib_flags, &libs, &plan)?;
-        prepared.front_ends += plan.len();
-        let mut whole: Vec<Job> = Vec::new();
-        for (job, result) in plan.iter().zip(results) {
-            match result {
-                // A member that fails alone is built with its group, whose diagnostics are the
-                // program's: a refusal (`LONE_REFUSED`), or a name only a partner reached by
-                // no `use` declares — a group is also formed by a type a file names.
-                Err(e) if job.lone => {
-                    if trace() {
-                        let msg = match &e {
-                            Stop::Refused(s) | Stop::Failed(s) => s.as_str(),
-                        };
-                        let why = msg
-                            .lines()
-                            .find(|l| {
-                                l.contains(loft::per_file::LONE_REFUSED) || l.starts_with("error")
-                            })
-                            .unwrap_or_default();
-                        eprintln!("per-file: alone it answered {why}");
-                    }
-                }
-                Err(e) => return Err(e),
-                Ok(()) if job.lone => {
-                    let i = job.members[0];
-                    let moved = read_keys(&with_ext(&header_file(&hdr, &libs[i].label), "keys"))
-                        .map(|k| k.api)
-                        .unwrap_or_default()
-                        != before.get(&i).cloned().unwrap_or_default();
-                    if !moved {
-                        rebuilt += 1;
-                        continue;
-                    }
-                }
-                Ok(()) => {
-                    rebuilt += job.members.len();
-                    continue;
-                }
-            }
-            whole.push(Job {
-                group: job.group,
-                members: groups[job.group].clone(),
-                lone: false,
-            });
-        }
-        if !whole.is_empty() {
-            for job in &whole {
-                for &i in &job.members {
-                    remove_header(&hdr, &libs[i].label);
-                }
-            }
-            for result in run_level(&prepared, abs_file, lib_flags, &libs, &whole)? {
-                result?;
-            }
-            prepared.front_ends += whole.len();
-            rebuilt += whole.iter().map(|j| j.members.len()).sum::<usize>();
-        }
+        rebuilt += build_level(
+            &mut prepared,
+            abs_file,
+            lib_flags,
+            &groups,
+            &libs,
+            &jobs,
+            &dirty,
+            &before,
+        )?;
         // A header whose `@api` moved rebuilds the files that use it.
         for (&i, old) in &before {
             let label = libs[i].label.clone();
@@ -436,6 +355,117 @@ pub(crate) fn prepare(
     }
     crate::build_times::reused_libraries(libs.len() - rebuilt.min(libs.len()), false);
     Ok(prepared)
+}
+
+/// Build the groups `jobs` of one level (@PLN249 B18): a group of more than one file with one
+/// dirty member, the others' headers fresh, runs that member's front end alone against them;
+/// the group is built whole when that fails (a cross-file call cycle, a partner that cannot be
+/// placed or is reached by no `use`) or the member's `@api` moved, which its partners read.
+/// `LOFT_NO_LONE_MEMBER=1` builds every group whole.  `before` holds each member's `@api`
+/// before the level ran; how many files were built is returned.
+///
+/// # Errors
+/// A group that does not compile: its process's diagnostics.
+#[allow(clippy::too_many_arguments)]
+fn build_level(
+    prepared: &mut Prepared,
+    abs_file: &str,
+    lib_flags: &[String],
+    groups: &[Vec<usize>],
+    libs: &[Lib],
+    jobs: &[usize],
+    dirty: &HashSet<usize>,
+    before: &HashMap<usize, String>,
+) -> Result<usize, Stop> {
+    let hdr = prepared.hdr.clone();
+    let mut rebuilt = 0;
+    let lone_ok = std::env::var_os("LOFT_NO_LONE_MEMBER").is_none();
+    let plan: Vec<Job> = jobs
+        .iter()
+        .map(|&g| {
+            let edited: Vec<usize> = groups[g]
+                .iter()
+                .copied()
+                .filter(|i| dirty.contains(i))
+                .collect();
+            if lone_ok && groups[g].len() > 1 && edited.len() == 1 {
+                Job {
+                    group: g,
+                    members: edited,
+                    lone: true,
+                }
+            } else {
+                Job {
+                    group: g,
+                    members: groups[g].clone(),
+                    lone: false,
+                }
+            }
+        })
+        .collect();
+    for job in &plan {
+        for &i in &job.members {
+            remove_header(&hdr, &libs[i].label);
+        }
+    }
+    let results = run_level(prepared, abs_file, lib_flags, libs, &plan)?;
+    prepared.front_ends += plan.len();
+    let mut whole: Vec<Job> = Vec::new();
+    for (job, result) in plan.iter().zip(results) {
+        match result {
+            // A member that fails alone is built with its group, whose diagnostics are the
+            // program's: a refusal (`LONE_REFUSED`), or a name only a partner reached by
+            // no `use` declares — a group is also formed by a type a file names.
+            Err(e) if job.lone => {
+                if trace() {
+                    let msg = match &e {
+                        Stop::Refused(s) | Stop::Failed(s) => s.as_str(),
+                    };
+                    let why = msg
+                        .lines()
+                        .find(|l| {
+                            l.contains(loft::per_file::LONE_REFUSED) || l.starts_with("error")
+                        })
+                        .unwrap_or_default();
+                    eprintln!("per-file: alone it answered {why}");
+                }
+            }
+            Err(e) => return Err(e),
+            Ok(()) if job.lone => {
+                let i = job.members[0];
+                let moved = read_keys(&with_ext(&header_file(&hdr, &libs[i].label), "keys"))
+                    .map(|k| k.api)
+                    .unwrap_or_default()
+                    != before.get(&i).cloned().unwrap_or_default();
+                if !moved {
+                    rebuilt += 1;
+                    continue;
+                }
+            }
+            Ok(()) => {
+                rebuilt += job.members.len();
+                continue;
+            }
+        }
+        whole.push(Job {
+            group: job.group,
+            members: groups[job.group].clone(),
+            lone: false,
+        });
+    }
+    if !whole.is_empty() {
+        for job in &whole {
+            for &i in &job.members {
+                remove_header(&hdr, &libs[i].label);
+            }
+        }
+        for result in run_level(prepared, abs_file, lib_flags, libs, &whole)? {
+            result?;
+        }
+        prepared.front_ends += whole.len();
+        rebuilt += whole.iter().map(|j| j.members.len()).sum::<usize>();
+    }
+    Ok(rebuilt)
 }
 
 /// `LOFT_TRACE_PER_FILE`: name each library front end the build runs and each unit it compiles

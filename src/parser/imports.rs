@@ -9,6 +9,7 @@
 use super::{DefType, Level, Parser, diagnostic_format, other_sep, script_dir, sep_str};
 
 /// Why a header is not placed while the file it uses is parsed (`Parser::place_file`).
+#[cfg(feature = "mmap")]
 const USES_PARSED: &str = "which this program parses";
 
 /**
@@ -947,7 +948,6 @@ impl Parser {
     /// old ones may hold up what the new bodies no longer do: the job refuses, and the driver
     /// builds the group.  Asked once the second pass has read the member's bodies; a placed
     /// function's edges are its header's calls (`headers::placed_calls`).
-    #[cfg(feature = "mmap")]
     pub(super) fn refuse_lone_cycles(&mut self) {
         if !crate::per_file::lone_member() {
             return;

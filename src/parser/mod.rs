@@ -1040,6 +1040,7 @@ pub struct Parser {
     deferred_places: Vec<(String, String)>,
     /// Set while [`Self::deferred_places`] are placed: their use of the parsed member is
     /// allowed then alone.
+    #[cfg_attr(not(feature = "mmap"), allow(dead_code))]
     placing_deferred: bool,
     /// @PLN249 — each placed file's header, kept until the program has laid out its types
     /// (`headers::read_values_again`, `between_passes`).

@@ -244,9 +244,6 @@ impl Parser {
         // worker" only fills as pass 1 reaches each par site.  Promote those here, so
         // the boxing lands before `reserve_late_return_buffers` hands the now-heap
         // return its `__retbuf` and before the H5 snapshot counts attributes.
-        // @PLN249 B18 — a lone member's partners, now that it declared what they name.
-        #[cfg(feature = "mmap")]
-        self.place_deferred();
         self.between_passes();
         let pass1_attr_counts: Vec<usize> = (0..self.data.definitions.len())
             .map(|d| self.data.attributes(d as u32))
@@ -266,9 +263,6 @@ impl Parser {
                 Vec::new()
             };
             self.reparse_main(filename, content, default);
-            // @PLN249 B18 — a lone member in a cross-file call cycle is built with its group.
-            #[cfg(feature = "mmap")]
-            self.refuse_lone_cycles();
             crate::timeout::checkpoint_phase("parse/settle-returns");
             // `@FR-O-Borrow-Final`: a caller typed against a return pass 2 then changed.  The
             // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
@@ -688,6 +682,9 @@ impl Parser {
         Self::load_main_file(&mut self.lexer, filename, content);
         self.parse_file();
         self.resolve_deferred_unknowns();
+        // @PLN249 B18 — a lone member in a cross-file call cycle is built with its group; asked
+        // after each repeat too, which rewinds the diagnostics to pass 2's start.
+        self.refuse_lone_cycles();
     }
 
     /// Point the lexer at the parse's own entry — the file at `filename`, or
@@ -1189,6 +1186,9 @@ impl Parser {
     }
 
     pub(super) fn between_passes(&mut self) {
+        // @PLN249 B18 — a lone member's partners, now that it declared what they name.
+        #[cfg(feature = "mmap")]
+        self.place_deferred();
         crate::timeout::checkpoint_phase("parse/between-passes");
         // `@FR-Op-Const` (@C205) — every operand type is known now: an operator's read-only
         // operands are `const` in its signature before any call to it is checked.

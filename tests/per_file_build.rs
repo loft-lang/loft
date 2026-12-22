@@ -4080,7 +4080,7 @@ fn stored_units(dir: &Path) -> std::collections::BTreeMap<String, String> {
     fa::read_dir(&units)
         .expect("the units directory")
         .iter()
-        .filter_map(|e| fa::file_name(e))
+        .filter_map(fa::file_name)
         .map(|name| {
             let text = fa::read_to_string(units.join(&name)).expect("read a unit");
             (name, text)
