@@ -271,6 +271,25 @@ value is not refused.  `r02` and `r03` are now refused; the suite cells are unde
 Re-checked at the build over the 5,226 programs of Q29's census against `1989494a32`: no
 program's errors change.
 
+## Q32 — a lambda assigned to a field that it calls
+
+`(L-CapSelf)` refuses `fact = fn(n) { … fact(n - 1) }` for a local.  The same shape on a field,
+`h.f = fn(n) { … h.f(n - 1) }`, compiles and recurses: the lambda shares `h`'s record
+(`(L-CapHeap)`), so `h.f` inside reads the field when the lambda runs, and by then it holds the
+lambda itself.  `fact(5)` is 120, and the shape written as a wrapper recurses too, the earlier
+function gone ([`s01`](probes/quiet-answers/s01_a_lambda_assigned_to_a_field_it_calls.loft),
+both backends).  Python answers both lines the same way.  A vector element cannot hold a
+capturing lambda, so the field is the only other place the shape can be written.
+
+**Counted** (a scan, an upper bound): 111 lambdas assigned to a field in the tree, the suite,
+the 13 library repositories and the consumers; none calls the field it is assigned to.
+
+| | Rule | `h.f(5)` | the field wrapper | The corpus |
+|---|---|---|---|---|
+| A | as now: a field is read when the lambda runs (`(L-CapSelf)` names the boundary) | `120` | recurses | nothing changes |
+| B | refuse it as for a local: a lambda on the right of `place = …` that reads `place` | refused | refused; `old = h.f` then wrapping `old` runs | nothing refused |
+| C | the lambda reads the field as it was at the build | `0` | wraps | nothing changes; a capture of a record no longer reads it as it stands, against `(L-CapHeap)` |
+
 ## Checked, and one rule
 
 | What | The rule | Finding | Probe |
