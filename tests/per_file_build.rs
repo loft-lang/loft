@@ -3658,7 +3658,11 @@ fn a_body_handing_a_scalar_on_leaves_its_users_alone() {
     edit(&dir, "lib/h.loft", "{ x + 1 }", "{ helper(x) + 1 }");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "62");
-    assert_eq!(step.fronts, ["lib/h.loft"], "the front ends after a body edit");
+    assert_eq!(
+        step.fronts,
+        ["lib/h.loft"],
+        "the front ends after a body edit"
+    );
     let _ = fa::remove_dir_all(&dir);
 }
 
@@ -3698,7 +3702,11 @@ fn a_constants_temporaries_leave_its_users_alone() {
     edit(&dir, "lib/k.loft", "x + KV[0]", "x + KV[1]");
     let step = build(loft, &dir);
     assert_eq!(step.answer, "87");
-    assert_eq!(step.fronts, ["lib/k.loft"], "the front ends after a body edit");
+    assert_eq!(
+        step.fronts,
+        ["lib/k.loft"],
+        "the front ends after a body edit"
+    );
     let _ = fa::remove_dir_all(&dir);
 }
 
