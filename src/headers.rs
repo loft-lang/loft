@@ -605,7 +605,10 @@ pub fn placed_calls(data: &Data) -> HashMap<u32, Vec<u32>> {
         if spelled(def) && def.known_type != u16::MAX {
             continue;
         }
-        by_key.entry(function_key(data, &files, d)).or_default().push(d);
+        by_key
+            .entry(function_key(data, &files, d))
+            .or_default()
+            .push(d);
     }
     data.calls_elsewhere
         .iter()
