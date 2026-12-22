@@ -266,6 +266,14 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
   } else {
     el_ex_assign::expression(e, vars, hi_n!)
   };
+  // `@FR-Op-EnumNum` (`Parser::parse_range`): a number range that ends at a plain enum asks for
+  // its variant number without an `as` — refused at the range, naming the cure.
+  if !open && el_types::base(l.tp) is TyInteger && !(h.tp is TyOptional) && el_convert::plain_enum(el_types::base(h.tp)) {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[source].at, "a range of `{el_convert::source_type_name(e, el_types::base(l.tp))}` ends at a `{el_convert::source_type_name(e, el_types::base(h.tp))}`{el_convert::enum_number_cure(e, h.tp, l.tp)}");
+    }
+    return null;
+  }
   if (!el_types::is_unknown(l.tp) && !(el_types::base(l.tp) is TyInteger)) || (!el_types::is_unknown(h.tp) && !(el_types::base(h.tp) is TyInteger)) {
     why = range_start_refusal(e, l.tp);
     if why != null {

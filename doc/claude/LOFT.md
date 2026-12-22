@@ -337,7 +337,9 @@ enum Format {
 ```
 
 Simple enum values support all six comparison operators (`==`, `!=`, `<`, `<=`, `>`, `>=`).
-The ordering follows declaration order (`Text < Number < FileName`).
+The ordering follows declaration order (`Text < Number < FileName`).  A simple enum is no
+number: `v as integer` is its variant number, counted from 1, and nothing converts one unasked
+— `v + 1`, `list[v]` and a `v` handed to an `integer` parameter are refused, naming the `as`.
 
 Polymorphic enums (each variant has its own fields, stored as a record):
 ```

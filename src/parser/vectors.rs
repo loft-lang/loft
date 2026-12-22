@@ -4963,10 +4963,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                         want.source_name(&self.data)
                     );
                 } else {
+                    let cure = self.enum_number_cure(&elem_type, &want);
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "cannot store {} elements in a vector<{}>",
+                        "cannot store {} elements in a vector<{}>{cure}",
                         elem_type.source_name(&self.data),
                         want.source_name(&self.data)
                     );
@@ -8246,10 +8247,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     );
                 } else {
                     // Not a precision question, and no cast makes one of these the other.
+                    let cure = self.enum_number_cure(&t, in_t);
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "cannot store {} elements in a vector<{}>",
+                        "cannot store {} elements in a vector<{}>{cure}",
                         t.source_name(&self.data),
                         self.data.written_type_name(in_t)
                     );

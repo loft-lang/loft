@@ -3,8 +3,7 @@
 //
 // @PLN236 Q29 — `e01` with the conversion written at every position (quiet-answers.md): what a
 // program says under B, where a plain enum becomes an integer only by `as integer`
-// (`@FR-Op-EnumNum`).  It answers what `e01` answers today, on every rule, and the Q29 prototype
-// (`q29_census.patch` with `LOFT_Q29_RULE=B` or `C`) refuses none of it.  A `u8` slot takes
+// (`@FR-Op-EnumNum`).  It answers what `e01` answered before the ruling.  A `u8` slot takes
 // `k as u8`: `k as integer` into it is a narrowing, refused as any integer is.
 enum Kind { Hot, Cold, Mild }
 struct R { n: integer }

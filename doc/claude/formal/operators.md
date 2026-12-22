@@ -182,7 +182,17 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                `(a as integer) <=> (b as integer)`, E meets `Ordered` with no definition
                ((Op-Bound)), and an `operator compare(self: E, …)` is refused, naming `sort_by`
                with a key and a struct holding an E as the two ways to sort otherwise.  `<=>`
-               against another type is refused.
+               against another type is refused.  The number is ASKED for: `as` is the one
+               conversion of E into an integer.  Where an integer is expected — an argument,
+               an operand beside a number, a unary `-`, a local declared `integer`, a field,
+               an element, an index, a range bound, a return — an E is refused, naming
+               `as integer` (`as u8` for a `u8` slot).  Two values of one E (a `&E`, an `E?`,
+               a `never` beside one) compare and order with no `as`: the program writes no
+               number there.
+
+               In words: `Cold as integer` is 2, `Cold + 1` is refused, and `d > North` needs
+               no `as` (cells `a-plain-enum-is-a-number-where-as-says-so`,
+               `a-plain-enum-is-a-number-only-where-as-says-so-refused`).
 
   (Op-Iface)   an interface member written `operator` (`Printable`'s `operator to_text`) is met
                only by an `operator` definition; a member written `fn` by a plain method.

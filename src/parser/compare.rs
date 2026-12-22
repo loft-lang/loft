@@ -1056,6 +1056,24 @@ impl Parser {
     /// the `operator` method of a built form, or a named method for a form a type cannot
     /// define yet.  Empty when the left operand is not a program's type.
     pub(super) fn operator_cure(&self, spelled: &str, types: &[Type]) -> String {
+        // `@FR-Op-EnumNum` — a plain enum beside a number (or alone under `-`) asks for its
+        // variant number, which is `as integer`.
+        if let Some(e) = types
+            .iter()
+            .find(|t| matches!(t.peel_link().base(), Type::Enum(_, false, _)))
+            && types.iter().all(|t| {
+                matches!(
+                    t.peel_link().base(),
+                    Type::Enum(_, false, _) | Type::Integer(..) | Type::Float | Type::Single
+                )
+            })
+            && (types.len() == 1
+                || types
+                    .iter()
+                    .any(|t| !matches!(t.peel_link().base(), Type::Enum(_, false, _))))
+        {
+            return self.enum_number_cure(e, &crate::data::I32);
+        }
         // A type variable is not a type a program declares an operator on: its cure is a bound.
         if !self.programs_own_left(types) {
             return String::new();

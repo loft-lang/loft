@@ -169,7 +169,29 @@ impl Parser {
     /// lone definition takes them, so a member of a set must too.  Asked through the same
     /// predicate `convert` scans with ([`crate::data::Data::converts_with`]), the handle and
     /// plain-enum flattening included, so the two cannot disagree about which conversion exists.
+    /// `@FR-Op-EnumNum` — a plain enum given where a member of the set takes a number: the cure
+    /// is `as` that number type.  Empty when no such member is declared.
+    fn enum_member_cure(&self, given: &[Type], routines: &[u32]) -> String {
+        for (i, g) in given.iter().enumerate() {
+            for &r in routines {
+                if let Some(a) = self.data.def(r).attributes.get(i) {
+                    let cure = self.enum_number_cure(g, &a.typedef);
+                    if !cure.is_empty() {
+                        return cure;
+                    }
+                }
+            }
+        }
+        String::new()
+    }
+
     fn converts_implicitly(&self, arg: &Type, param: &Type) -> bool {
+        // `@FR-Op-EnumNum`: a plain enum reaches an integer slot only by `as`.
+        if matches!(arg.base(), Type::Enum(_, false, _))
+            && matches!(param.base(), Type::Integer(..))
+        {
+            return false;
+        }
         let check = match arg.base() {
             Type::Reference(_, _) => Type::Reference(self.data.def_nr("reference"), Deps::none()),
             Type::Enum(_, false, _) => Type::Enum(0, false, Deps::none()),
@@ -930,14 +952,17 @@ impl Parser {
                     }
                 }
                 let declared: Vec<String> = routines
-                    .into_iter()
-                    .map(|r| self.data.overload_signature(name, r))
+                    .iter()
+                    .map(|&r| self.data.overload_signature(name, r))
                     .collect();
+                let mut cure = self.literal_width_cure(name, given, args);
+                if cure.is_empty() {
+                    cure = self.enum_member_cure(given, &routines);
+                }
                 format!(
-                    "no definition of `{name}` takes ({}) — declared: {}{}",
+                    "no definition of `{name}` takes ({}) — declared: {}{cure}",
                     shown.join(", "),
                     declared.join(", "),
-                    self.literal_width_cure(name, given, args)
                 )
             }
             _ => return,

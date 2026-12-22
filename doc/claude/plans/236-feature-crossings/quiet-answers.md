@@ -16,7 +16,7 @@ word at the site asks for?**
 | Candidate | The quiet answer | The rule that gives it | Status |
 |---|---|---|---|
 | Q28 | a default that reads a field declared below it reads storage nothing wrote: 0, an empty vector, or a null inside a non-null type | `(F-Default-Field)` | ruled B (2026-12-22): a default reads a field above it or one with no default, through computed fields too; anything else refused where declared; built |
-| Q29 | a plain enum is its variant number wherever an integer is expected — at some positions, and refused at others | `(C-Var)`, `(Op-EnumNum)` | the owner's call; recommended: `as integer`, everywhere (B); counted and run: three suite cells change |
+| Q29 | a plain enum is its variant number wherever an integer is expected — at some positions, and refused at others | `(C-Var)`, `(Op-EnumNum)` | ruled B (2026-12-22): a plain enum is a number only by `as`; two values of one enum still compare and order; built |
 | Q30 | a value that is not there is "less than" every value, a sum that overflowed included | `(E-NullArg)`, `(E-Uncomp)` | ruled C (2026-12-22): the order kept, `ordering-of-a-nullable` warns at the site; built |
 
 None of the three is a defect.  Each is a WRITTEN rule, and the interpreter and the C backend
@@ -164,6 +164,20 @@ one spelling to learn: a `u8` slot takes `k as u8`, since `k as integer` into it
 Over the 309 programs with a conversion of their own, B refuses only the three cells above (a
 reference receiver, `self == Red` with `self: &Colour`, is one enum too; the prototype missed
 it), and C refuses none.
+
+**Ruled B (2026-12-22), built.**  `as` is the one conversion of a plain enum into an integer:
+`Parser::convert` and `can_convert` take it only where the program asks — an `as`, or an
+operator over two values of one enum (a `&E`, an `E?`, and a `never` beside one count as that
+enum, so `v > Unknown` after an unknown name adds no second error).  Every refusal names the
+cure, `as integer` (`as u8` for a `u8` slot), at the argument, the operator, the return, the
+declared local, the field, the element, the index and the overload set.  `e04` is refused on
+both backends now, its split gone.  The rule: `(Op-EnumNum)`, with `(C-Var)`'s parenthesis
+removed; the cells: `loft-suite/rules/operators/Op-EnumNum/a-plain-enum-is-a-number-only-where-as-says-so-refused.loft`
+(fifteen positions) and `a-plain-enum-is-a-number-where-as-says-so.loft` (the same positions
+with `as`, and the same-enum forms that stay); the three cells that stated the old conversion
+write `as integer`.  Re-checked at the build over all 5,226 programs against `17a200647d`: only
+those three cells and `tests/scripts/36-parse-errors.loft` changed, the last by the second
+error the `never` operand now avoids.
 
 ## Q30 — a missing value passes every "less than" test
 

@@ -2084,6 +2084,10 @@ pub struct Parser {
     /// field reads is a `$` used WHOLE — passed on, or a method's receiver — which reads every
     /// field of the record, those not filled yet among them.
     pub(crate) init_dollar_uses: u32,
+    /// `@FR-Op-EnumNum` — the program asks for a plain enum's variant number here: an `as`, or
+    /// an operator over two values of one enum, which the standard library answers through
+    /// their numbers.  Anywhere else a plain enum is no integer (`Parser::convert`).
+    pub(crate) enum_number_asked: bool,
     pub(crate) init_dollar_field_reads: u32,
     /// @PLN196 — while a field default that reads `$` and builds a value is re-parsed into a
     /// function of its own, the struct whose record `$` is there: inside that function `$`
@@ -3060,6 +3064,7 @@ impl Parser {
             default_path_reads: Vec::new(),
             init_reads_record: false,
             init_dollar_uses: 0,
+            enum_number_asked: false,
             init_dollar_field_reads: 0,
             dollar_record: None,
             upgrade_fills: false,

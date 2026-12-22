@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN236 Q29 — one store where the backends part (quiet-answers.md).
-// An assignment of an enum to an `integer?` FIELD: the interpreter stores 2, the C backend does
-// not carry the program.  The seam is @PLN251 step S7's (a nullable field assignment makes no
-// conversion), listed in that plan's defects.md; it is here so Q29's ruling covers it.
+// An assignment of an enum to an `integer?` FIELD.  Before Q29's ruling the interpreter stored 2
+// and the C backend did not carry the program (@PLN251 step S7's seam, in that plan's
+// defects.md); under B both refuse it, and `k as integer` stores 2 on both.
 enum Kind { Hot, Cold, Mild }
 struct Q { n: integer? }
 fn main() {
@@ -13,5 +13,4 @@ fn main() {
   q.n = k;
   println("{q.n}");
 }
-// EXPECT-INTERPRET: 2
-// REFUSED-NATIVE: an integer expected, a Enum found
+// REFUSED: Cannot assign Kind to a field of type integer?

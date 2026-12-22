@@ -65,8 +65,9 @@ eliminate it; indexing (`(N-Index)`) is one of the fallible operations that synt
   (C-Refl)    τ ⤳ τ
   (C-Never)   Never ⤳ τ
   (C-Tuple)   (σ₁…σₙ) ⤳ (τ₁…τₙ)        ⟸   ∀i. σᵢ ⤳ τᵢ
-  (C-Var)     Reference(S) ⤳ Enum(E)   ⟸   S ∈ variants(E)            (and plain
-              Enum ⤳ Integer tag).  NB: the null INTRO `S ⤳ S?` is `(N-Intro)`; there is
+  (C-Var)     Reference(S) ⤳ Enum(E)   ⟸   S ∈ variants(E).  A plain enum's variant
+              number is no conversion: `(Op-EnumNum)` asks for it by `as`.
+              NB: the null INTRO `S ⤳ S?` is `(N-Intro)`; there is
               NO implicit `S? ⤳ S` unwrap (that is `(N-Store)`-illegal — discharge via `??`).
               A field read through `Enum(E)` answers the field of the variant the value
               HOLDS: each variant lays its fields out on its own, so where the declaring

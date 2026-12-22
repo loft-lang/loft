@@ -836,10 +836,16 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       }
     }
   }
+  // `@FR-Op-EnumNum` (`validate_convert` at a body's tail): a plain enum is no integer — a
+  // `Kind` tail of `-> integer` is refused with the cure, and the body typed as its result.
+  if !e.first_pass && context == "return from block" && len(l) > 0 && !(t is TyOptional) && el_convert::plain_enum(el_types::base(t)) && el_types::base(result) is TyInteger {
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
+    t = result;
+  }
   // `validate_convert` at a body's tail: a plain scalar or text its result does not take is
   // the program's error (a text tail of `-> integer`), reported at the value as Rust reports it.
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on return from block");
+    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
   }
   if !e.first_pass && context == "return from block" && (t is TyVoid) && !(result is TyVoid) && !(result is TyIterator) && !el_types::is_unknown(result) && !(len(l) > 0 && el_ir::is_null(l[-1]!)) {
     el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got void on return from block");
@@ -877,7 +883,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
           t = if (t is TyOptional) || (result is TyOptional) { ir::TyOptional { inner: res_base } } else { res_base };
         } else {
           ctx_lbl = if context == "match_arm" { "a match arm" } else { context };
-          el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on {ctx_lbl}");
+          el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on {ctx_lbl}{el_convert::enum_number_cure(e, t, result)}");
           t = result;
         }
       }
@@ -3732,13 +3738,16 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     },
     _ => {}
   }
-  // `@FR-T-Sub` (loft#1932): a plain enum written into a local DECLARED `integer` converts to
-  // its tag, as at every other checking position.
+  // `@FR-Op-EnumNum`: a plain enum is no integer at any position, a local DECLARED `integer`
+  // included — refused with the cure, and typed as the integer it asks for.
   if vars.annotated.contains(v) && el_types::base(el_vars::tp(vars, v)) is TyInteger && !(x.tp is TyOptional) {
     match el_types::base(x.tp) {
       TyEnum { n: _, is_ref } => {
         if !is_ref {
-          x.code = el::cl(e, "OpConvIntFromEnum", [x.code]);
+          if !e.first_pass {
+            dt = el_vars::tp(vars, v);
+            el::diag_error(e, -1, "expected {el_convert::source_type_name(e, el_types::base(dt))}, got {el_convert::source_type_name(e, el_types::base(x.tp))} on `{vars.vars[v].name}`, declared `{el_convert::source_type_name(e, el_types::base(dt))}`{el_convert::enum_number_cure(e, x.tp, dt)}");
+          }
           x.tp = ir::TyInteger { spec: wide_spec() };
         }
       },

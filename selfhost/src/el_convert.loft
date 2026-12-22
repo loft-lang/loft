@@ -648,6 +648,11 @@ fn convert_value(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT,
     if el_types::is_equal(e, src, should) || should == ir::TyEnum { n: 0, is_ref: false, dep: [] } {
       return code;
     }
+    // `@FR-Op-EnumNum` — its variant number only where the program asks: `as`, or an operator
+    // over two values of one enum (`e.enum_number_asked`).
+    if !explicit && !e.enum_number_asked && !e.first_pass && el_types::base(should) is TyInteger {
+      return null;
+    }
     check = ir::TyEnum { n: 0, is_ref: false, dep: [] };
     for d in el::possible(e, "OpConv") {
       def = el::def(e, d);
@@ -762,6 +767,10 @@ pub fn narrowing_store(src: ir::TypeT, dst: ir::TypeT) -> boolean {
 pub fn converts(e: el::El, src: ir::TypeT, should: ir::TypeT) -> boolean {
   check = if plain_enum(src) { ir::TyEnum { n: 0, is_ref: false, dep: [] } } else { src };
   if !plain_scalar(src) && !plain_enum(src) {
+    return false;
+  }
+  // `@FR-Op-EnumNum`: a plain enum reaches an integer slot only by `as`.
+  if plain_enum(src) && el_types::base(should) is TyInteger {
     return false;
   }
   for d in el::possible(e, "OpConv") {
@@ -1043,6 +1052,18 @@ pub fn operator_form_written(e: el::El, form: text, m: integer) -> text {
     "next" => "for x in it {{ … }}", "to_text" => "x as text",
     _ => if m < 0 { "x as …" } else { "x as {source_type_name(e, el_types::base(el::def(e, m).returned[0] ?? ir::TyVoid))}" }
   }
+}
+
+// `Parser::enum_number_cure` (`@FR-Op-EnumNum`): the cure a refusal appends when a plain enum
+// stands where a number is expected — `as` the number type, which takes the variant number.
+pub fn enum_number_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
+  f = el_types::peel_link(from);
+  tb = el_types::base(to);
+  if !plain_enum(f) || !(tb is TyInteger || tb is TyFloat || tb is TySingle) {
+    return "";
+  }
+  n = if tb is TyInteger { source_type_name(e, tb) } else { "integer" };
+  " — a `{source_type_name(e, f)}` is an enum, not a number: write `as {n}` for its variant number (the first variant is 1)"
 }
 
 pub fn source_type_name(e: el::El, tp: ir::TypeT) -> text {
