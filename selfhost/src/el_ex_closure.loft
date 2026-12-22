@@ -1814,7 +1814,7 @@ pub fn value_body(e: el::El, d: integer) -> integer {
   if vector && own::vector_value_body_off() {
     return d;
   }
-  if !(vector || el_types::base(ret) is TyReference) || ir_vr_shape::hidden_return_buffer_attr(def) < 0 {
+  if !own::answers_a_store(el_types::base(ret)) || ir_vr_shape::hidden_return_buffer_attr(def) < 0 {
     return d;
   }
   borrows = false;
@@ -1852,8 +1852,7 @@ fn answers_its_buffer(def: ir::Definition) -> boolean {
   if env_variable("LOFT_NO_VALUE_BODY") != null || !def.name.starts_with("n___lambda") {
     return false;
   }
-  rb = el_types::base(def.returned[0] ?? ir::TyVoid);
-  ir_vr_shape::hidden_return_buffer_attr(def) >= 0 && (rb is TyReference || rb is TyVector && !own::vector_value_body_off())
+  ir_vr_shape::hidden_return_buffer_attr(def) >= 0 && own::answers_a_store(el_types::base(def.returned[0] ?? ir::TyVoid))
 }
 
 // `tail_is_a_place || tail_joins_with_a_place`: the body's tail is a variable or a projection

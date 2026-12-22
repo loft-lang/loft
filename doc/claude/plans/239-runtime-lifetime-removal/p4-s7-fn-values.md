@@ -417,6 +417,29 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    body a form that binds nothing.  One origin still gets no
    value body: a function an earlier load compiled (the REPL's earlier lines), whose body is
    final; its value answers what it answers, and M11 frees it today.
+   *The interpreter half, removed.*  `fnref_bufs`, `fnref_calls`, `fnref_borrowed_return` and
+   their methods are gone from the interpreter and from loft in loft's runner; a call pushes
+   only its work buffers onto a list, and a bind of its answer is a plain bind.  The removal
+   showed four gaps M11 had been paying for, each fixed with it:
+   - *An enum answer got no value body.*  `value_body`, `answers_its_buffer` and the records'
+     `value_answer` each listed the answers a value body copies as records and vectors, while
+     the caller read an enum whose variants hold fields as owned too
+     (`value_call_answers_owned`): a function value answering an enum it was handed freed the
+     argument's store twice.  One list now, `variants::answers_a_store` (`own::answers_a_store`
+     in the port), read by all four.  Guard `O-Opaque/a-function-value-answering-an-enum-it-
+     was-handed-answers-a-store-its-caller-owns` (own_sweep CAUGHT with `LOFT_NO_VALUE_BODY`).
+   - *A null-guarded element read was no view.*  `h.v[k]!` binds a temporary from an `if` with a
+     null arm, which the copy's view list skipped as a join, so the value body was kept and
+     freed the element's store; an `if` with a null arm is a view now (`view_locals`).
+   - *Loft in loft's lambda tail through a captured function had no forward copy*
+     (`lambda_vector_copy`): its runner's hand-up freed the call's store, and without it one
+     store leaked per call.  The lambda path now takes `forward_copy_tail`, as a function's
+     tail does.
+   - *Loft in loft's runner pushed a fresh store as a record's answer buffer*, where the
+     interpreter pushes the null reference the body's `OpDatabase` makes a store of only
+     where it builds one; the store a body answering an argument never used leaked.
+   The call-leaf and branch-arm cells falsify now (a use after free with their cure off,
+   where M11 had copied the borrow).  Left: the C half and the `par` workers, then step 5.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 

@@ -1461,6 +1461,17 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   // (A concatenation is a fresh build too, copied in as a literal is.  A slice is not: Rust hands
   // its `iter_vec` store back as the lambda's own, `adopts_fresh`.)
   lit = match el_ir::unspan(bl.operators[-1]) { NdBlock { block } => literal_backing_store(block[0]) >= 0 || block[0].name == "Append Vector", _ => false };
+  // A tail calling through a function value — a parameter's, or a capture's — answers the buffer
+  // it hands its target, never this lambda's: it runs into `__fwd`, which fills the buffer
+  // (`Delivery::ForwardCopy`, as a function's tail is in `vector_return`; `@FR-O-Opaque`).
+  fwd_tail = el_ir::unspan(bl.operators[-1]);
+  fwd_ba = attr_nr(el::def(e, e.context), "__retbuf");
+  if !e.first_pass && rb >= 0 && fwd_ba >= 0 && el_ex_base::calls_through_a_value(vars, fwd_tail) {
+    // (The body keeps the type it had: Rust copies in place, `emit_forward_copy_409`.)
+    fwd_out = match forward_copy_tail(e, vars, bl, fwd_tail, rb, fwd_ba, result) { NdBlock { block: fwb } => fwb[0], _ => bl };
+    fwd_out.result = bl.result;
+    return ir::NdBlock { block: [fwd_out] };
+  }
   // (A `vector<T>?` result: a fresh build is carried here, and a branch whose every arm is a
   // literal or `null` — each literal delivered into the buffer where it is built, `null` left as
   // the sentinel; any other tail stands.)

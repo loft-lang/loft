@@ -885,8 +885,13 @@ fn copy_body(data: &mut Data, v: u32, mask: u64, of: u32) {
     let (views, joins, masked) = if crate::keys::copy_bracket_off() {
         (Vec::new(), Vec::new(), Vec::new())
     } else {
-        let (views, joins) =
-            copy_locals(&data.def(v).variables, &data.def(v).code, &masked, Some(w));
+        let (views, joins) = copy_locals(
+            data,
+            &data.def(v).variables,
+            &data.def(v).code,
+            &masked,
+            Some(w),
+        );
         (views, joins, masked)
     };
     let ops = CopyOps {
@@ -1171,6 +1176,18 @@ fn value_mask(data: &Data, f: u32) -> Result<u64, &'static str> {
     Ok(mask)
 }
 
+/// The answers a function value's body hands back in a store of the caller's (`@FR-O-Opaque`):
+/// a record, an enum whose variants hold fields, and a vector (unless its value bodies are
+/// off).  [`value_call_answers_owned`] tells the caller it owns such an answer, and
+/// `Parser::value_body` makes the body that answers it — one list, read by both.
+pub(crate) fn answers_a_store(answer: &Type) -> bool {
+    match answer {
+        Type::Reference(..) | Type::Enum(_, true, _) => true,
+        Type::Vector(..) => !crate::parser::vector_value_body_off(),
+        _ => false,
+    }
+}
+
 /// `@FR-O-Opaque`, `@PLN239` P4 S7 — does a call through a value of function type `tp` answer a
 /// store its caller owns, whichever function the value holds?  A record or a vector answer of a
 /// non-place, non-keyed function type does: every function made a value answers one
@@ -1182,11 +1199,7 @@ pub(crate) fn value_call_answers_owned(tp: &Type) -> bool {
     };
     let answer = ret.peel_optional().0;
     !consts.ret_ref()
-        && match answer {
-            Type::Reference(..) | Type::Enum(_, true, _) => true,
-            Type::Vector(..) => !crate::parser::vector_value_body_off(),
-            _ => false,
-        }
+        && answers_a_store(answer)
         && !crate::parser::vectors::is_keyed(answer)
         && !crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
         && !crate::env_once!(std::env::var_os("LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH").is_some())
@@ -1505,7 +1518,13 @@ fn answers_params_whole(
     }) {
         return Err("the callee writes the parameter's slot");
     }
-    let (views, joins) = copy_locals(&def.variables, &def.code, &masked, retbuf_var(data, f));
+    let (views, joins) = copy_locals(
+        data,
+        &def.variables,
+        &def.code,
+        &masked,
+        retbuf_var(data, f),
+    );
     let leaves = Leaves {
         masked: &masked,
         views: &views,
@@ -1543,7 +1562,9 @@ fn masked_params(data: &Data, f: u32, mask: u64) -> Vec<u16> {
 /// into a local with deps, so its value is a projection of the parameter.  A local bound from a
 /// value `if` is not one: the scope pass delivers each arm through a join temporary that copies
 /// already (`___ret_join_1` over `__lift_1 = a`), so copied into the buffer it would be twice.
-fn view_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
+/// An `if` with a null arm is no join but a null-guarded read of one place (an enum element
+/// read with `!`: null where the tag is 0, else the element), and a view like any other.
+fn view_locals(data: &Data, vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
     (0..vars.count())
         .filter(|&v| !masked.contains(&v) && !vars.is_argument(v))
         .filter(|&v| {
@@ -1553,7 +1574,8 @@ fn view_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
         .filter(|&v| {
             !code.any_node(&mut |n| {
                 matches!(n, Value::Set(x, val) if *x == v
-                    && matches!(last_value(val), Value::If(..)))
+                    && matches!(last_value(val), Value::If(_, t, f)
+                        if !is_null(data, t) && !is_null(data, f)))
             })
         })
         .collect()
@@ -1565,6 +1587,7 @@ fn view_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
 /// copied in place ([`copy_joins`]), so it answers the copy, and a join over it is a join over
 /// the copied parameters.
 fn copy_locals(
+    data: &Data,
     vars: &Function,
     code: &Value,
     masked: &[u16],
@@ -1576,7 +1599,7 @@ fn copy_locals(
     });
     let mut over = masked.to_vec();
     over.extend(bound);
-    let mut views = view_locals(vars, code, masked);
+    let mut views = view_locals(data, vars, code, masked);
     let mut joins = join_locals(vars, code, &over);
     views.extend(bound);
     joins.extend(bound);

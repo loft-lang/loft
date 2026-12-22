@@ -131,6 +131,12 @@ pub enum VariableValue {
     Unsupported,
 }
 
+/// The bytes a function reference takes on the stack: its definition number and its closure,
+/// in the aligned step every stack value takes.
+fn fn_ref_bytes() -> u32 {
+    crate::variables::aligned_stack_step(8 + std::mem::size_of::<DbRef>() as u32)
+}
+
 impl State {
     /**
     Print the byte-code
@@ -1799,12 +1805,12 @@ impl State {
             let a = &def.attributes()[a_nr];
             if a.mutable {
                 // OpPutFnRef/OpVarFnRef _fnref attribute is typed as text but
-                // the stack holds a 16-byte fn-ref (d_nr + closure DbRef).  Reading
+                // the stack holds a fn-ref (d_nr + closure DbRef).  Reading
                 // it as Str dereferences a garbage pointer → SIGSEGV.
                 if (def.name() == "OpPutFnRef" || def.name() == "OpVarFnRef")
                     && matches!(a.typedef, Type::Text(_))
                 {
-                    self.stack_pos -= 16;
+                    self.stack_pos -= fn_ref_bytes();
                     attr.insert(a_nr, format!("{}: fn-ref[{}]", a.name, self.stack_pos));
                     continue;
                 }
@@ -1924,6 +1930,12 @@ impl State {
         let def = data.operator(op);
         if def.name() == "OpReturn" {
             writeln!(log, "{}", self.dump_result(code))?;
+            return Ok(());
+        }
+        // `OpVarFnRef` is declared `-> text` but pushes a fn-ref (d_nr + closure DbRef): read
+        // as a Str, its bytes are a garbage pointer.
+        if def.name() == "OpVarFnRef" {
+            writeln!(log, " -> fn-ref[{}]", stack - fn_ref_bytes())?;
             return Ok(());
         }
         if *def.returned() == Type::Void {

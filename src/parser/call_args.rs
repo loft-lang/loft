@@ -865,9 +865,10 @@ impl Parser {
         // as OWNED, the arm that yields the CAPTURE is a use-after-free the moment the caller
         // rebinds (loft#1186's present arm, and loft#1181's mechanism one shape over).  Read
         // as a borrow, the arm that MINTS leaks — which is why this used to answer only for a
-        // tail that cannot join.  `OpFreeRefOrHandUp` gives that mint an owner at the one
-        // place the callee knows it is handing back its own store, so the borrow reading is
-        // now the right one for both arms.  See `formal/closures-history.md` D-clo-13, @PLN150.
+        // tail that cannot join.  `OpFreeRefOrHandUp` keeps that mint at the one place the
+        // callee knows it is handing back its own store (the C backend still hands it up to
+        // the caller), so the borrow reading is the right one for both arms.  See
+        // `formal/closures-history.md` D-clo-13, @PLN150.
         let place_tail = self.tail_is_a_place(def) || self.tail_joins_with_a_place(def);
         let copies = self.answers_its_buffer(d_nr);
         let kept: Vec<u16> = dep
@@ -896,9 +897,8 @@ impl Parser {
     /// rather than a parameter it borrows?  A value body (`Parser::fn_value_def`) and a lambda
     /// answering a record into its return buffer do: `variants::fill_value_bodies` copies each
     /// exit that answered a parameter.  The value's type then names no parameter, so the
-    /// caller owns and releases what it gets.  Where a lambda's exits cannot all be copied the
-    /// run time still tells a borrowed answer (`State::release_fnref_bufs`), as it does for a
-    /// call through a parameter declared `fn(P) -> P`, whose type names no parameter either.
+    /// caller owns and releases what it gets — as it does for a call through a parameter
+    /// declared `fn(P) -> P`, whose type names no parameter either (`@FR-O-Opaque`).
     pub(super) fn answers_its_buffer(&self, d_nr: u32) -> bool {
         let def = self.data.def(d_nr);
         if crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some()) {
@@ -907,11 +907,7 @@ impl Parser {
         def.synthetic() == Some("value_body")
             || def.name.starts_with("n___lambda")
                 && def.hidden_return_buffer_attr().is_some()
-                && match def.returned().base() {
-                    Type::Reference(..) => true,
-                    Type::Vector(..) => !crate::parser::vector_value_body_off(),
-                    _ => false,
-                }
+                && crate::variants::answers_a_store(def.returned().base())
     }
 
     /// Is this body's tail a PLACE — a slot, or a field / element / capture read out of one?

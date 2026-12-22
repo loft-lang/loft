@@ -633,3 +633,45 @@ fn poison_free_default_off_leaves_buffer() {
         "poison_free default-off: freed buffer must NOT contain 0xDEADBEEF pattern"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 12. A function value on the stack
+// ---------------------------------------------------------------------------
+
+/// `OpVarFnRef` is declared `-> text` but pushes a function reference: the execution log shows
+/// it as a fn-ref at the position it was pushed, never reads its bytes as a string (which
+/// dereferenced the closure's bytes as a pointer and crashed the run).
+#[test]
+fn execution_log_shows_a_function_value_as_a_fn_ref() {
+    let script = "
+fn twice(x: integer) -> integer { x * 2 }
+
+fn apply(f: fn(integer) -> integer, v: integer) -> integer { f(v) }
+
+fn test() {
+    k = 3;
+    g = fn(x: integer) -> integer { x + k };
+    assert(apply(g, 4) == 7, \"Expected 7\");
+    assert(apply(twice, 4) == 8, \"Expected 8\");
+}
+";
+    let (mut state, data) = build(script);
+    let mut buf = Vec::<u8>::new();
+    state
+        .execute_log(&mut buf, "test", &LogConfig::full(), &data)
+        .unwrap();
+    let out = String::from_utf8(buf).unwrap();
+    let line = out
+        .lines()
+        .find(|l| l.contains("VarFnRef("))
+        .unwrap_or_else(|| panic!("no VarFnRef step in:\n{out}"));
+    let at = line
+        .split(']')
+        .next()
+        .and_then(|h| h.rsplit('[').next())
+        .unwrap_or_default();
+    assert!(
+        line.ends_with(&format!("-> fn-ref[{at}]")),
+        "the fn-ref shown where it was pushed: {line}"
+    );
+}

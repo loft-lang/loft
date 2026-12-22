@@ -3808,11 +3808,7 @@ fn free_ref_if_distinct_r(s: &mut State, r: Regs) -> Regs {
 fn free_ref_or_hand_up<const F: bool>(s: &mut State) {
     let v_witness = s.get_stack_m::<F, DbRef>();
     let v_placeholder = s.get_stack_m::<F, DbRef>();
-    if v_placeholder.store_nr == v_witness.store_nr {
-        s.hand_up_returned(v_witness);
-    } else {
-        s.database.free(&v_placeholder);
-    }
+    s.database.free_displaced(&v_placeholder, &v_witness);
 }
 
 fn free_ref_or_hand_up_r(s: &mut State, r: Regs) -> Regs {

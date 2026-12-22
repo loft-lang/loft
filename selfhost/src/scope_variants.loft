@@ -1367,15 +1367,7 @@ pub fn value_call_answers_owned(t: ir::TypeT) -> boolean {
     return false;
   }
   answer = match fr { TyOptional { inner } => inner, _ => fr };
-  if scope_fn::is_keyed(answer) {
-    return false;
-  }
-  match scope_fn::base(answer) {
-    TyReference { n: _ } => true,
-    TyEnum { is_ref } => is_ref,
-    TyVector { inner: _ } => !own::vector_value_body_off(),
-    _ => false
-  }
+  !scope_fn::is_keyed(answer) && own::answers_a_store(scope_fn::base(answer))
 }
 
 fn retbuf_var(b: ir::Bundle, g: integer) -> integer {
@@ -1481,7 +1473,7 @@ fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, ma
   if writes_slot_anywhere(b, body, p, false, !scope_fn::is_captured(def.variables, p)) {
     return "the callee writes the parameter's slot";
   }
-  cl = copy_locals(def.variables, body, masked, retbuf_var(b, g));
+  cl = copy_locals(b, def.variables, body, masked, retbuf_var(b, g));
   lv = Leaves { masked: masked, views: cl.views, joins: cl.joins, arms: arms };
   ok = true;
   rets: vector<ir::Node> = [];
@@ -1511,6 +1503,20 @@ fn all_in(deps: vector<integer>, set: vector<integer>) -> boolean {
     }
   }
   true
+}
+
+// `binds_from_if` where the `if` is a join: neither arm null.
+fn binds_from_join(b: ir::Bundle, n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSet { var: x, inner: val } => if x == v && match last_value(val) { NdIf { t, f } => !is_null(b, t) && !is_null(b, f), _ => false } { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if binds_from_join(b, c, v) {
+      return true;
+    }
+  }
+  false
 }
 
 fn binds_from_if(n: ir::Node, v: integer) -> boolean {
@@ -1552,13 +1558,13 @@ fn binds_var(n: ir::Node, v: integer) -> boolean {
 // names the buffer after the returned local) is one more of each: every bind of it is copied in
 // place (`copy_joins`), so it answers the copy, and a join over it is a join over the copied
 // parameters.
-fn copy_locals(vars: ir::Function, code: ir::Node, masked: vector<integer>, buffer: integer) -> CopyLocals {
+fn copy_locals(b: ir::Bundle, vars: ir::Function, code: ir::Node, masked: vector<integer>, buffer: integer) -> CopyLocals {
   bound = buffer >= 0 && env_variable("LOFT_NO_BOUND_BUFFER_COPY") == null && binds_var(code, buffer);
   over = [for m in masked { m }];
   if bound {
     over += [buffer];
   }
-  views = view_locals(vars, code, masked);
+  views = view_locals(b, vars, code, masked);
   joins = join_locals(vars, code, over);
   if bound {
     views += [buffer];
@@ -1567,14 +1573,17 @@ fn copy_locals(vars: ir::Function, code: ir::Node, masked: vector<integer>, buff
   CopyLocals { views: views, joins: joins }
 }
 
-fn view_locals(vars: ir::Function, code: ir::Node, masked: vector<integer>) -> vector<integer> {
+// The locals typed as a view of a masked parameter.  A local bound from a value `if` is not one
+// (the scope pass copies each arm through a join temporary) — unless one arm is null: that `if`
+// is a null-guarded read of one place (an enum element read with `!`), a view like any other.
+fn view_locals(b: ir::Bundle, vars: ir::Function, code: ir::Node, masked: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   for v in 0..scope_fn::count(vars) {
     if contains(masked, v) || scope_fn::is_argument(vars, v) {
       continue;
     }
     deps = depend(tp(vars, v));
-    if len(deps) > 0 && all_in(deps, masked) && !binds_from_if(code, v) {
+    if len(deps) > 0 && all_in(deps, masked) && !binds_from_join(b, code, v) {
       out += [v];
     }
   }
@@ -2112,7 +2121,7 @@ fn copy_body(b: ir::Bundle, ops: own::Ops, v: integer, mask: integer, of: intege
   };
   joins: vector<integer> = [];
   if !off {
-    cl = copy_locals(vars, code, masked, w);
+    cl = copy_locals(b, vars, code, masked, w);
     co.views = cl.views;
     co.masked = masked;
     joins = cl.joins;
