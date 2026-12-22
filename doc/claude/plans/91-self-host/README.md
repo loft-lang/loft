@@ -35,7 +35,7 @@ the Rust interpreter — its generated operator table, what is still to build an
 differs from Rust — is [1b-fill-port.md](1b-fill-port.md).  What it still takes from Rust, and
 the order that ends in, is [rust-dependencies.md](rust-dependencies.md); the design of a build
 without Rust — a C-only build from a seed, then source in and run, then loft rebuilding
-itself — is [rust-free-build.md](rust-free-build.md).
+itself — is [rust-free-build.md](rust-free-build.md); the plan for its last step, the toolchain seed and the fixpoint gate (stage 4), is [toolchain-seed.md](toolchain-seed.md).
 
 **1b is behind the reference (owner,
 2026-11-12):** the IR lifetime work (@PLN211) landed after its last census and its port of the
