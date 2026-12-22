@@ -304,7 +304,9 @@ fn view_reads(node: &Value, vs: &[u16], data: &Data, frees: &[u32], under: bool)
                 crate::parser::work_buffer::is_scalar_accessor(name) && name.starts_with("OpGet");
             let test = matches!(name, "OpRefIsNull" | "OpConvBoolFromRef" | "OpGetEnum");
             let projection = matches!(name, "OpGetField" | "OpRefFromChildRec");
-            let user = def.is_loft_defined() && !name.starts_with("Op");
+            // `loft_named`, not `is_loft_defined`: the function being rewritten has its body out,
+            // and a self call is a call to a loft function all the same.
+            let user = def.loft_named() && !name.starts_with("Op");
             args.iter().enumerate().all(|(i, a)| {
                 let read = (i == 0 && (getter || test || projection))
                     || (user
@@ -337,7 +339,11 @@ fn call_disturbs(s: &Value, vars: &Function, data: &Data, reach: &Reach) -> Opti
         }
         if let Value::Call(op, args) = n {
             let def = data.def(*op);
-            if def.is_loft_defined() && !def.name().starts_with("Op") {
+            // A child read names a record and writes none (the walk clause's exemption).
+            if def.name() == "OpRefFromChildRec" {
+                return;
+            }
+            if def.loft_named() && !def.name().starts_with("Op") {
                 for (i, a) in args.iter().enumerate() {
                     if operand_reaches(a, vars, data, reach)
                         && !def.attributes().get(i).is_some_and(|at| at.value_const)
