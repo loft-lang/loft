@@ -1520,7 +1520,34 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
       chain = if len(a.binds) == 0 { gd } else { el_ir::v_block(a.binds + [gd], result, "match_arm") };
     }
   }
-  ex(el_ir::v_block([el_ir::v_set(tmp, x.code), chain], result, "tuple_match"), result)
+  // `@FR-B-Scope` — a vector element's work ref is the place a capture views, so it is declared
+  // in the match's own block, where the arms read it: set ahead of the copy of the element.
+  ops: vector<ir::Node> = [];
+  subj = x.code;
+  if place != null {
+    match place!.code {
+      NdVar { n: pw } => {
+        match el_ir::unspan(x.code) {
+          NdBlock { block } => {
+            if len(block) > 0 && block[0].name == "tuple_unbox" && len(block[0].operators) == 2 {
+              match el_ir::unspan(block[0].operators[0]!) {
+                NdSet { var: sw } => {
+                  if sw == pw {
+                    ops += [block[0].operators[0]!];
+                    subj = block[0].operators[1]!;
+                  }
+                },
+                _ => {}
+              }
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  ex(el_ir::v_block(ops + [el_ir::v_set(tmp, subj), chain], result, "tuple_match"), result)
 }
 
 // One tuple pattern of an arm (`parse_tuple_pattern_elements`): its member tests and-ed, its
