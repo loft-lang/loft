@@ -3921,8 +3921,12 @@ use a separate collection or add after the loop"
     /// constant (`OpConstRef`), a parameter, a field of either — which the call site copies
     /// in after the call ([`Self::place_answer_copy`]).  A store the callee minted is never
     /// such an answer: it would be the caller's to free, and placed it would be nobody's.
+    /// `@FR-F-Order` — a body this walk has not finished holds the last pass's reading, so
+    /// it is asked nothing: the callee declines (`Parser::body_final`).
     pub(super) fn callee_buffer_exits(&self, d_nr: u32, active: &mut Vec<u32>) -> Option<bool> {
-        buffer_exits(&self.data, &self.database, d_nr, active)
+        buffer_exits(&self.data, &self.database, d_nr, active, &|d| {
+            self.body_final(d)
+        })
     }
 
     fn clear_vector_field(&mut self, to: &Value, parent_tp: &Type) -> Vec<Value> {
@@ -16015,15 +16019,17 @@ use a separate collection or add after the loop"
 /// [`Parser::callee_buffer_exits`], over the program's definitions alone so a pass after the
 /// parser asks the same rule (@PLN239 P1 S5): `None` where the callee may not be placed,
 /// `Some(false)` where every exit answers the buffer, `Some(true)` where some exit instead
-/// answers a store the caller never owns.
+/// answers a store the caller never owns.  A body `final_body` does not admit — one the walk
+/// asking has not finished — declines, chained callees included.
 pub(crate) fn buffer_exits(
     data: &crate::data::Data,
     database: &crate::database::Stores,
     d_nr: u32,
     active: &mut Vec<u32>,
+    final_body: &dyn Fn(u32) -> bool,
 ) -> Option<bool> {
     data.trace_row_read(d_nr, "code", "buffer_exits");
-    if active.contains(&d_nr) {
+    if active.contains(&d_nr) || !final_body(d_nr) {
         return None;
     }
     // A callee placed from its header answers as its body did (@PLN249 B10).
@@ -16077,6 +16083,7 @@ pub(crate) fn buffer_exits(
         assigns: &assigns,
         seen: Vec::new(),
         active,
+        final_body,
     };
     let mut foreign = false;
     let mut placed = !exits.is_empty();
@@ -16107,6 +16114,7 @@ struct BufferExits<'a> {
     assigns: &'a std::collections::HashMap<u16, Vec<&'a Value>>,
     seen: Vec<u16>,
     active: &'a mut Vec<u32>,
+    final_body: &'a dyn Fn(u32) -> bool,
 }
 
 impl BufferExits<'_> {
@@ -16182,7 +16190,8 @@ impl BufferExits<'_> {
                         && args.first().is_some_and(|a| self.answers(a))
                 } else if def.name.starts_with("n_") {
                     args.last().is_some_and(|a| self.answers(a))
-                        && buffer_exits(self.data, self.database, *d, self.active) == Some(false)
+                        && buffer_exits(self.data, self.database, *d, self.active, self.final_body)
+                            == Some(false)
                 } else {
                     false
                 }

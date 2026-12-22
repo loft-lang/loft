@@ -298,7 +298,14 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_BUFFER_EXITS,
         compute: Compute::One(|cx, d| {
-            match crate::parser::expressions::buffer_exits(cx.data, cx.stores, d, &mut Vec::new()) {
+            // Asked of the finished program: every body is final.
+            match crate::parser::expressions::buffer_exits(
+                cx.data,
+                cx.stores,
+                d,
+                &mut Vec::new(),
+                &|_| true,
+            ) {
                 Some(false) => Some("fills".to_string()),
                 Some(true) => Some("exits".to_string()),
                 None => None,

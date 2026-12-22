@@ -4691,46 +4691,58 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
 }
 
 /// @PLN249 B18 — a member built alone sees a partner's function as the whole program does where
-/// the whole program reads that function's body later: with the parameters the header sweep
-/// declared, not the buffers its body adds.  `d::label`'s local `caller` names `a::caller`, so
-/// the two are one group of the walk, read in source order, `a` before `d`: the whole program
-/// reads `caller` before `label` takes its hidden `&text` buffer, and mints the buffer `caller`
-/// hands it on the second pass, after `b`.  The job places `label` with every parameter, so it
-/// minted the buffer on the first pass, before `b`; it now hands the declared ones
-/// (`@declared`, `Parser::walks_later`).  `caller` finds the label starting "__ref_" at 0, so
-/// the answer is `[2, 0]`, and then `[2, 0]` again after an edit of `a` that changes only `a`.
+/// the whole program reads that function's body later in the same walk.  In each case a
+/// function of `d` names one of `a` (a local or a field called after it), so the two are one
+/// group of the walk, read in source order, `a` before `d`; `a` is edited, and its unit is
+/// held against a fresh build's.
+/// - the signature: `d::label` takes a hidden `&text` buffer its body adds, which the whole
+///   program's first pass over `caller` has not seen, so it mints the buffer on the second
+///   pass, after `b`; the job hands the declared parameters (`@declared`,
+///   `Parser::walks_later`).  "__ref_3" is at 0: `[2,0] 2`;
+/// - the body: whether `a::backings` may hand its field `out.recs` to `d::confined` as the
+///   buffer is asked of `confined`'s body, which the whole program's second pass has not read
+///   yet: it declines, and so does the job, whose header says the body fills
+///   (`Parser::body_final`).  `[30,40]`, and `m` from 6 to 9.
 ///
-/// @falsified-at 7cd5ec5aec with `walks_later` answering false — `a`'s stored unit minted
-/// `__work_c1` as `v9`, where the fresh build has `b`.
+/// @falsified-at 7cd5ec5aec with `walks_later` answering false — `lone_later`'s stored unit
+/// minted `__work_c1` as `v9`, where the fresh build has `b`.
 #[test]
 fn a_member_built_alone_sees_a_partner_read_later_as_declared() {
     let loft = env!("CARGO_BIN_EXE_loft");
-    let dir = scratch("lone_later");
-    let _ = fa::remove_dir_all(&dir);
-    fa::create_dir_all(dir.join("lib")).expect("lib dir");
-    let files = [
+    let cases = [
         (
-            "lib/a.loft",
+            "lone_later",
             "use d;\npub fn caller(v: d::Vs, args: vector<integer>) -> vector<integer> {\n  a = [1];\n  buf = -1;\n  for w in args { if starts_with(d::label(v, w), \"__ref_\") { buf = w; } }\n  b = [2];\n  if buf < 0 { return a; }\n  b += [buf];\n  b\n}\n",
-        ),
-        (
-            "lib/d.loft",
             "use a;\npub struct V { pub made: boolean, pub name: text }\npub struct Vs { pub vars: vector<V> }\npub fn label(v: Vs, nr: integer) -> text {\n  caller = v.vars[nr];\n  if caller == null || !caller.made { \"\" } else { caller.name }\n}\npub fn extra() -> integer { 2 }\n",
+            "use d;\nuse a;\nfn main() {\n  v = d::Vs { vars: [d::V { made: true, name: \"__ref_3\" }, d::V { made: false, name: \"q\" }] };\n  println(\"{a::caller(v, [0, 1])} {d::extra()}\");\n}\n",
+            ("[2,0] 2", "a = [1];", "a = [7];", "[2,0] 2"),
         ),
         (
-            "main.loft",
-            "use d;\nuse a;\nfn main() {\n  v = d::Vs { vars: [d::V { made: true, name: \"__ref_3\" }, d::V { made: false, name: \"q\" }] };\n  println(\"{a::caller(v, [0, 1])} {d::extra()}\");\n}\n",
+            "lone_late_body",
+            "use d;\npub struct Out { pub n: integer, pub recs: vector<integer>, pub m: integer }\npub fn backings(k: integer) -> Out {\n  out = Out { n: k, recs: [], m: k * 2 };\n  out.recs = d::confined(k);\n  out\n}\n",
+            "use a;\npub struct W { pub seen: vector<integer>, pub backings: integer }\npub fn confined(k: integer) -> vector<integer> {\n  if k < 0 {\n    return [];\n  }\n  w = W { seen: [k, k + 1], backings: k };\n  settle(w)\n}\nfn settle(w: W) -> vector<integer> {\n  [for x in w.seen { x * 10 }]\n}\npub fn extra() -> integer { 2 }\n",
+            "use d;\nuse a;\nfn main() {\n  o = a::backings(3);\n  println(\"{o.n} {o.recs} {o.m} {d::extra()}\");\n}\n",
+            ("3 [30,40] 6 2", "m: k * 2", "m: k * 3", "3 [30,40] 9 2"),
         ),
     ];
-    for (name, text) in files {
-        fa::write(dir.join(name), text).expect("write a source");
+    for (name, a, d, main, (first, from, to, second)) in cases {
+        let dir = scratch(name);
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(dir.join("lib")).expect("lib dir");
+        for (file, text) in [("lib/a.loft", a), ("lib/d.loft", d), ("main.loft", main)] {
+            fa::write(dir.join(file), text).expect("write a source");
+        }
+        assert_eq!(build(loft, &dir).answer, first, "{name}");
+        let step = edit_and_compare_cuts(loft, &dir, "lib/a.loft", from, to);
+        assert_eq!(step.answer, second, "{name}");
+        assert_eq!(step.alone, ["lib/a.loft"], "{name}");
+        assert_eq!(
+            step.fronts,
+            ["lib/a.loft"],
+            "{name}: built alone, nothing after"
+        );
+        let _ = fa::remove_dir_all(&dir);
     }
-    assert_eq!(build(loft, &dir).answer, "[2,0] 2");
-    let step = edit_and_compare_cuts(loft, &dir, "lib/a.loft", "a = [1];", "a = [7];");
-    assert_eq!(step.answer, "[2,0] 2");
-    assert_eq!(step.alone, ["lib/a.loft"]);
-    assert_eq!(step.fronts, ["lib/a.loft"], "built alone, nothing after");
-    let _ = fa::remove_dir_all(&dir);
 }
 
 /// @PLN249 B18 — a member a cycle of calls joins to another file's is built with its group:
