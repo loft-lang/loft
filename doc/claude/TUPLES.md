@@ -371,6 +371,8 @@ tuple-arm       ::= tuple-pattern [ guard ] '=>' expression
 
 tuple-pattern   ::= '_'                                  // total wildcard
                   | '(' elem-pattern { ',' elem-pattern } ')'
+                  | identifier [ ':' ( '_' | '(' elem-pattern { ',' elem-pattern } ')' ) ]
+                                                         // capture of the whole tuple
 
 elem-pattern    ::= '_'                                  // element wildcard
                   | identifier                           // binding variable
@@ -386,6 +388,14 @@ guard           ::= 'if' expression
 ```
 
 Arms are separated by newlines; `;` is also accepted as a separator.
+
+A name at an arm's root captures the whole tuple (`@FR-P-Cap`): `p` and `p: _` take every
+tuple, `p: (0, msg)` tests the members as the bare pattern does.  The capture is a view of the
+subject's place (`@FR-P-Cap-View`), so `p.0 = 9` writes the subject: the record a `&(…)`
+parameter, a linked local or a loop variable over a `vector<(…)>` holds, a struct field, a
+vector element.  A tuple variable held on the stack has no record a view can name, so its
+capture is refused: link a local (`r = &t;`) and match `r`, take a parameter as `t: &(…)`, or
+bind the members by name.
 
 ### Examples
 

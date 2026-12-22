@@ -1546,6 +1546,8 @@ impl Parser {
         &mut self,
         subject: Value,
         subject_type: &Type,
+        place: Option<(Value, Type)>,
+        capture_key: (u32, u32, u32),
         code: &mut Value,
     ) -> Type {
         self.state_route("parse_tuple_match");
@@ -1557,6 +1559,10 @@ impl Parser {
         // Store the tuple in a temp var so elements can be read multiple times.
         let tmp = self.create_unique("match_tuple", subject_type);
         self.vars.defined(tmp);
+        // `@FR-P-Cap-View` — what a capture of the whole subject names: the record a variable
+        // subject holds, or else the match's own copy.
+        let has_place = place.is_some();
+        let (cap_value, cap_type) = place.unwrap_or((Value::Var(tmp), subject_type.clone()));
 
         self.lexer.token("{");
 
@@ -1604,17 +1610,76 @@ impl Parser {
             // arm, each its own bindings and conditions (`parse_tuple_alternatives`).
             let mut alternatives: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
 
+            // @FR-P-Cap at the arm root — `p`, `p: _` and `p: (…)` bind the whole tuple, as a
+            // capture does over every other subject; the bare name and `p: _` take every tuple.
+            let mut root_capture: Option<u16> = None;
+            let mut root_set: Option<Value> = None;
+            let mut root_open = false;
+            let mut root_named = false;
             if let Some(id) = self.lexer.has_identifier() {
+                root_named = true;
                 if id == "_" {
                     is_wildcard = true;
+                } else if Self::is_binding_name(&id) {
+                    // A tuple VARIABLE that holds no record has no place a view can name: a
+                    // copy would lose the arm's writes (`@FR-P-Cap-View`), so it is refused.
+                    if !has_place
+                        && let Value::Var(sv) = subject.unspan()
+                        && !self.first_pass
+                    {
+                        let declared = self.vp_declared(*sv);
+                        let shown =
+                            crate::variables::author_spelling(self.vars.written_name(declared));
+                        if self.vars.is_argument(declared) {
+                            diagnostic!(
+                                self.lexer,
+                                Level::Error,
+                                "a capture of the whole tuple parameter `{shown}` is refused — declare it `{shown}: &(…)` to match the caller's tuple, or bind its members by name"
+                            );
+                        } else {
+                            diagnostic!(
+                                self.lexer,
+                                Level::Error,
+                                "a capture of the whole tuple variable `{shown}` is refused — link it first (`r = &{shown};`) and match `r`, or bind its members by name"
+                            );
+                        }
+                        bad_pattern = true;
+                    }
+                    // Bound as the struct path binds its root capture: a view, never a copy.
+                    let mut hoisted = Vec::new();
+                    let bind_nr = self
+                        .bind_root_capture(&id, &cap_value, &cap_type, &mut hoisted)
+                        .unwrap_or(u16::MAX);
+                    root_set = hoisted.first().cloned();
+                    if self.first_pass {
+                        self.tuple_capture_matches.insert(capture_key);
+                    }
+                    bindings.extend(hoisted);
+                    root_capture = Some(bind_nr);
+                    if self.lexer.has_token(":") {
+                        if matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "_")
+                        {
+                            self.lexer.has_identifier();
+                        } else if self.lexer.has_token("(") {
+                            root_open = true;
+                        } else if !self.first_pass {
+                            diagnostic!(
+                                self.lexer,
+                                Level::Error,
+                                "expected '_' or a tuple pattern '(...)' after `{id}:`"
+                            );
+                            bad_pattern = true;
+                        }
+                    }
                 } else if !self.first_pass {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "expected '_' or a tuple pattern '(...)' in tuple match"
+                        "expected '_', a name or a tuple pattern '(...)' in tuple match"
                     );
                 }
-            } else if self.lexer.has_token("(") {
+            }
+            if root_open || (root_capture.is_none() && !is_wildcard && self.lexer.has_token("(")) {
                 let first_names = self.pattern_binds_pending.len();
                 if self.parse_tuple_pattern_elements(
                     tmp,
@@ -1641,11 +1706,16 @@ impl Parser {
                 {
                     is_wildcard = true;
                 }
-            } else if !self.first_pass {
+                if let Some(set) = &root_set {
+                    for (binds_i, _) in &mut alternatives {
+                        binds_i.insert(0, set.clone());
+                    }
+                }
+            } else if !root_named && !self.first_pass {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "expected '_' or a tuple pattern '(...)' in tuple match"
+                    "expected '_', a name or a tuple pattern '(...)' in tuple match"
                 );
             }
 

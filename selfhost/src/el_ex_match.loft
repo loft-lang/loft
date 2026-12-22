@@ -32,6 +32,8 @@ use el_ex_literal;
 use el_ex_vector;
 use el_ex_copy;
 use el_ex_bind;
+use el_ex_link;
+use el_vp_census;
 use el_ex_closure;
 use el_ex_into;
 use el_ex_deliver;
@@ -370,6 +372,44 @@ fn ref_tuple_subject(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   ex(ub!.code, ir::TyTuple { elems: [for m in elems { if el_ex_call::scalar(el_types::base(m)) { m } else { el_types::with_deps(m, [v]) } }] })
 }
 
+// The `__tuple<…>` record a type names, through a link, or -1.
+fn tuple_record_def(e: el::El, tp: ir::TypeT) -> integer {
+  bt = match el_types::base(tp) { TyRefVar { inner } => el_types::base(inner), b: _ => b };
+  match bt { TyReference { n } => if starts_with(el::def(e, n).name, "__tuple<") { n } else { -1 }, _ => -1 }
+}
+
+// The place a capture of the whole tuple subject views (`@FR-P-Cap-View`), typed as that place's
+// record view: the record a variable holds, a vector element's work-ref (read once), a struct
+// field's record inline in its host.  Null for a subject with no place — a call's answer, a
+// literal — and for a tuple variable on the stack.
+fn tuple_place(e: el::El, vars: el_vars::Vars, x: Ex, subject: integer) -> Ex? {
+  match el_ir::unspan(x.code) {
+    NdVar { n } => {
+      td = tuple_record_def(e, x.tp);
+      if td >= 0 { ex(ir::NdVar { n: n }, ir::TyReference { n: td, dep: [n] }) } else { null }
+    },
+    NdBlock { block } => {
+      if !(el_types::base(x.tp) is TyTuple) || block[0].name != "tuple_unbox" || len(block[0].operators) == 0 {
+        return null;
+      }
+      match el_ir::unspan(block[0].operators[0]!) { NdSet { var: w } => ex(ir::NdVar { n: w }, el_vars::tp(vars, w)), _ => null }
+    },
+    NdTuple { items: _ } => {
+      re = match el_types::base(x.tp) { TyTuple { elems } => elems, _ => [] };
+      if len(re) == 0 || !ref_tuple_record_ok(re) {
+        return null;
+      }
+      td = el_types::tuple_def(e, [for m in re { el_types::without_deps(m) }], el::pos_at(e, subject));
+      rec = if td >= 0 { el_ex_link::tuple_field_record(e, el_ir::unspan(x.code), td) } else { null };
+      if rec == null || place_root(e, rec!) < 0 || !el_ex_link::is_place_read_node(e, rec!) {
+        return null;
+      }
+      ex(rec!, ir::TyReference { n: td, dep: [place_root(e, rec!)] })
+    },
+    _ => null
+  }
+}
+
 #long "inherited"
 fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>, node: integer = -1, arm_eh: integer = -1) -> Ex {
   if el_trace::on() {
@@ -387,6 +427,28 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // Rust prints the subject expression's own type, a `&` parameter's `RefVar` included.)
   if el_trace::on() {
     el_trace::route(e, "match_subject={subject_shape(e, vars, subject, x.code, x.tp)}");
+  }
+  // `@FR-T-Ref-Rep`: so does a VARIABLE holding the `__tuple<…>` record (a tuple local a `&`
+  // links elsewhere, a loop variable over a `vector<(…)>`); the record, a vector element's
+  // work-ref or a struct field's record is the place a capture of the whole subject views.
+  // A vector element of tuple type arrives as its element read: it is unboxed, as a block's tail
+  // is (and as Rust's index read is), so the match holds the members and a capture views the
+  // element through the work-ref holding its address (`@FR-T-Ref-Src`).
+  ue = match el_types::base(x.tp) { TyTuple { elems: uee } => uee, TyOptional { inner: uoi } => match el_types::base(uoi) { TyTuple { elems: uoe } => uoe, _ => [] }, _ => [] };
+  if len(ue) > 0 {
+    utd = el_types::tuple_def_of(e, [for um in ue { el_types::without_deps(um) }]);
+    uve = if e.first_pass { e.p.nodes[subject] is SIndex } else { calls(e, el_ir::unspan(x.code), "OpGetVector") || calls(e, el_ir::unspan(x.code), "OpGetVectorNullable") };
+    if uve && utd >= 0 {
+      udense = match el_ir::unspan(x.code) { NdCall { def_nr: uvd, args: uva } => if el::def(e, uvd).name == "OpGetVectorNullable" { el::cl(e, "OpGetVector", uva) } else { el_ir::unspan(x.code) }, _ => x.code };
+      uub = el_ex_tuple::unbox_tuple_dbref(e, vars, udense, utd, ue, force_p1: true);
+      if uub != null {
+        x = ex(el_ir::respan(x.code, uub!.code), uub!.tp);
+      }
+    }
+  }
+  tplace = tuple_place(e, vars, x, subject);
+  if x.code is NdVar && tuple_record_def(e, x.tp) >= 0 && !(x.tp is TyRefVar) {
+    x = ex(x.code, ir::TyRefVar { inner: x.tp });
   }
   rts = ref_tuple_subject(e, vars, x);
   if rts != null {
@@ -478,7 +540,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   }
 
   if st is TyTuple {
-    return tuple_match(e, vars, x, arms, at_bind);
+    return tuple_match(e, vars, x, arms, at_bind, tplace);
   }
   if st is TyIterator {
     return stream_match(e, vars, x, arms, node);
@@ -1229,7 +1291,7 @@ fn shared_slot_of(shared: vector<SharedCap>, name: text) -> integer {
 // Alternatives link shared bindings (`@FR-P-Multi`) and promote partial captures to `τ?`
 // (`@FR-P-Alt-Diff`).
 #long "inherited"
-pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, at_bind: boolean) -> Ex {
+pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>, at_bind: boolean, place: Ex? = null) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_tuple_match");
   }
@@ -1247,13 +1309,52 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
         if after_total && !e.first_pass {
           el::diag_error(e, e.p.nodes[an].at, "an arm of only `_` and bindings matches everything, so this arm can never be selected — move it to the end");
         }
-        tp0 = tuple_pattern(e, vars, pats[0]!, elems, tmp);
+        // `@FR-P-Cap` at the arm root: `p`, `p: _` and `p: (…)` bind the whole tuple, first, and
+        // in every alternative too; its name is no member capture, so no alternative promotes it.
+        root_names: vector<el_vars::VarName> = [];
+        root_binds: vector<ir::Node> = [];
+        pat0 = pats[0]!;
+        root_nm = match e.p.nodes[pat0] { PCap { name: rcn, at_sign: rca } => if rca { "" } else { rcn }, _ => el_ex_pattern::rename_of(e, pat0) };
+        if root_nm != "" {
+          // A tuple VARIABLE holding no record has no place a view can name: a copy would lose
+          // the arm's writes, so it is refused.  Every other capture is bound as the struct
+          // path binds its root capture: a view of the place, never freed.
+          if place == null && !e.first_pass {
+            match el_ir::unspan(x.code) {
+              NdVar { n: sv } => {
+                sdecl = el_vp_census::declared(vars, sv);
+                shown = el_vp_census::author_spelling(el_vars::written_name_of(vars, sdecl));
+                if vars.vars[sdecl].argument {
+                  el::diag_error(e, e.p.nodes[pat0].at, "a capture of the whole tuple parameter `{shown}` is refused — declare it `{shown}: &(…)` to match the caller's tuple, or bind its members by name");
+                } else {
+                  el::diag_error(e, e.p.nodes[pat0].at, "a capture of the whole tuple variable `{shown}` is refused — link it first (`r = &{shown};`) and match `r`, or bind its members by name");
+                }
+              },
+              _ => {}
+            }
+          }
+          if place == null {
+            rcv = pattern_bind(vars, root_nm, el_vars::tp(vars, tmp), root_names);
+            el_vars::set_defined(vars, rcv);
+            root_binds = [el_ir::v_set(rcv, ir::NdVar { n: tmp })];
+          } else {
+            rbt = el_types::base(place!.tp);
+            rsrc = match_borrow_source(e, vars, place!.code);
+            rcv = pattern_bind(vars, root_nm, if rsrc >= 0 { el_types::with_deps(el_types::without_deps(rbt), [rsrc]) } else { rbt }, root_names);
+            el_vars::set_defined(vars, rcv);
+            el_vars::set_skip_free(vars, rcv, "bind_root_capture");
+            rkt = match rbt { TyReference { n: rn } => el::def(e, rn).known_type, _ => 0 };
+            root_binds = [el_ir::v_set(rcv, el::cl(e, "OpGetField", [place!.code, ir::NdInt { n: 0 }, ir::NdInt { n: rkt }]))];
+          }
+          pat0 = match e.p.nodes[pat0] { PCap { pat: rcp } => rcp ?? -1, _ => -1 };
+        }
+        tp0 = if pat0 < 0 { TPat { cond: null, binds: [], names: [], plain: true } } else { tuple_pattern(e, vars, pat0, elems, tmp) };
         if tp0 == null {
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
         cond: ir::Node? = tp0!.cond;
-        arm_names: vector<el_vars::VarName> = tp0!.names;
-        tbinds: vector<ir::Node> = tp0!.binds;
+        arm_names: vector<el_vars::VarName> = tp0!.names + root_names;
+        tbinds: vector<ir::Node> = root_binds + tp0!.binds;
         shared: vector<SharedCap> = [];
         first_names: vector<text> = [];
         for fn0 in tp0!.names {
@@ -1272,7 +1373,7 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
           if tpa == null {
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
-          ab = tpa!.binds;
+          ab = root_binds + tpa!.binds;
           ok_alt = true;
           for avn in tpa!.names {
             own_v = el_vars::var(vars, avn.name);
