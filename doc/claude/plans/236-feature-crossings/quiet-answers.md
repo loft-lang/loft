@@ -17,7 +17,7 @@ word at the site asks for?**
 |---|---|---|---|
 | Q28 | a default that reads a field declared below it reads storage nothing wrote: 0, an empty vector, or a null inside a non-null type | `(F-Default-Field)` | the owner's call; recommended: refuse it where declared |
 | Q29 | a plain enum is its variant number wherever an integer is expected — at some positions, and refused at others | `(C-Var)`, `(Op-EnumNum)` | the owner's call; recommended: `as integer`, everywhere |
-| Q30 | a value that is not there is "less than" every value, a sum that overflowed included | `(E-NullArg)`, `(E-Uncomp)` | the owner's call; recommended: keep the order, warn at the site |
+| Q30 | a value that is not there is "less than" every value, a sum that overflowed included | `(E-NullArg)`, `(E-Uncomp)` | ruled C (2026-12-22): the order kept, `ordering-of-a-nullable` warns at the site; built |
 
 None of the three is a defect.  Each is a WRITTEN rule, and the interpreter and the C backend
 keep it alike in every cell below, so each is a question of meaning

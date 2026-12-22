@@ -22,6 +22,12 @@ any field does: a write through `dev` no longer reaches `self.win.dev`.  Where t
 resource, such as a GPU device, the copy is refused at the write; for a plain record, a write
 that is lost this way is reported.  Bind with `&` to work on the field in place:
 `dev = &self.win.dev`.  graphics 0.16.4 does this.
+**Comparing a value that may be missing with `<` warns.**  A missing value orders below every
+value, so `p.age < 18` is true for a person with no age, and `x - 3 < 0` is true when `x` is
+missing.  That order is unchanged; `<`, `<=`, `>` and `>=` with an operand that may be null now
+say so at the line.  Test it first (`age != null && age < 18`), give it a stand-in
+(`(age ?? 0) < 18`), or write `!` where it cannot be missing.  Across the libraries and games
+we checked, 77 comparisons outside tests warn.
 
 **A tuple holds no `reference<T>`.**  A tuple member is a value, so `(integer, reference<Node>?)`
 is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored
