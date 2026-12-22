@@ -33,11 +33,19 @@ backends and in loft-in-loft, with the element's layout and every copy and relea
 
 - **Effort:** M (Rust) + M (the loft-in-loft twins: `lib/loft_ir`, `lib/loft_cgen`,
   `lib/loft_vm`, `selfhost/src/el_ex_*.loft`)
-- **Design:** ✓ below, and step by step with code references in [design.md](design.md) (S0–S12; the sub-arcs map onto them: P0 = S0, P1 = S1–S3, P2 = S4–S5, P3 = S6, P4 = S5, P5 = S11, P6 = S12, P7 = S9, the flip of the default S10 closes P2–P4, P9 = S13)
+- **Design:** ✓ below, and step by step with code references in [design.md](design.md) (S0–S14; the sub-arcs map onto them: P0 = S0, P1 = S1–S3, P2 = S4–S5, P3 = S6, P4 = S5, P5 = S11, P6 = S12, P6b = S14, P7 = S9, the flip of the default S10 closes P2–P4, P9 = S13)
 - **Last touched:** 2026-12-22
 
 ## The design, in the words a programmer predicts it with
 
+0. **The general case: every fn-typed slot in a record is one holder.**  A struct field, a
+   tuple member, an enum variant's field, a collection element and a field of a collection's
+   row are the same thing: four bytes of function id, and where the program writes a
+   capturing lambda at that slot, the closure record beside it in the record's own store,
+   typed by the id.  Which holder a closure sits in never changes what it may capture, how it
+   is called, or when its captures are released: the record lives and dies with the record
+   that holds the slot.  Points 1–5 are this sentence applied to the collection element, the
+   one holder that lacks it today; § The other holders lists the rest and what each gets.
 1. **A collection element of a fn type is the struct field's layout**: the function id,
    and beside it the child record of the closure's captures, in the collection's own store
    (`formal/layout.md` L-Ref: *"4 bytes where it never does, 8 where it does"*, decided per
@@ -112,7 +120,8 @@ Every cell asserts the value, the vector's length and no leak, hand-computed.
 | **P3** — the cascade: walk, copy, free | § The design 3, 4; `src/database/allocation.rs` `for_each_owned_child` (334), `copy_claims` (4239), `remove_claims` (4630); the C runtime's record walk (`src/c/mod.rs:1450`, `src/c/eq.rs:185`) | the life axis: overwrite and removal release the record (store records show it, `scripts/own_sweep.py` reads CAUGHT with the cure off), the vector copy answers from both copies, no leak under `LOFT_STRICT_STORES` | Open |
 | **P4** — the call through an element | `src/state/mod.rs:1376` (`fn_call_ref_to`, the 20-byte slot), the C twin | the call axis on both backends; `introspect` of a field call and an element call differ only in the slot read | Open |
 | **P5** — a factory's closure placed | `(R-Place)` in `formal/rewrites.md`; `src/scopes/` place returns | `steps += [mk(3)]` builds in the vector's store (one store, `LOFT_ALLOC_SITES=1`); the reason log of `R-Place` names the element destination (`make reason-census`) | Open |
-| **P6** — a struct carrying a closure as an element (loft#318) | `@C75`'s collection clause; `cascade_fn_fields` (`src/parser/definitions.rs:11291`) | a `vector<Stepper>` with capturing fields passes, its drop cascade releases each closure once | Open |
+| **P6** — every other holder in a collection (loft#318) | [design.md](design.md) S12: `@C75`'s collection clause; `cascade_fn_fields` (`src/parser/definitions.rs:11291`); the tuple element (`src/parser/fields.rs:3275`) | a `vector<Stepper>` with capturing fields, a `hash<Row[key]>` of such rows, a `vector<(text, fn)>` with a capturing member, an enum variant with one as an element: each answers right, releases once, one store each, both backends | Open |
+| **P6b** — the struct field joins the table | [design.md](design.md) S14: `assigned_lambda_d_nr`, `fn_ref_field_is_split` (`src/parser/members.rs:817`), `src/typedef.rs:1593` | every field cell of `tests/closure_matrix.rs` unchanged; `introspect` of a field write and an element write differ only in the host | Open |
 | **P7** — loft-in-loft twins | `selfhost/src/el_ex_object.loft:1012` (`CAPTURING_IN_COLLECTION`, `fn_ref_source_captures`), `el_ex_literal.loft:2056`, `lib/loft_ir/src/own.loft`, `lib/loft_cgen/src/cgen_deliver.loft` | `selfhost/bench/lil_check.py` on every new cell: both halves `agree` and `pass`; `loft_in_loft.fails.tsv` does not grow | Open |
 | **P8** — the crossing pass | [STABILITY_METHOD.md § The feature crossing pass](../../STABILITY_METHOD.md) | `probes/` under this plan's directory once it has one: handler tables from Lua and OCaml idioms, an element closure inside a generator, under `par` (refused), in a library's `[c]` unit | Open |
 | **P9** — the flags removed | [design.md](design.md) S13 | `grep -rn CLOSURE_ELEMENTS` finds only this plan; every S0 cell unchanged; the feature has no switch and the refusal no mention of one | Open |
@@ -127,13 +136,21 @@ twin, or not at all (CLAUDE.md § Every change is also made in loft-in-loft).
 2. P1 then P2: the table without a producer is dead code, so P1's guard is the layout
    golden and P2 is the first green cell.  P3 and P4 follow in either order; P2's cells
    that call or drop an element are what P3 and P4 turn green.
-3. P5 and P6 are independent of each other and both need P3.
+3. P5 and P6 are independent of each other and both need P3; P6b needs P6 and is the
+   last step before the flags go, so the field is never the one holder on an older layout.
 4. P7 runs beside every phase, never after: a cell is committed only with its twin.
 5. P8 before P9: the crossing pass runs with the bisect switch still there, as its own
    cell; P9 then removes the switch, and P10 writes the sentences P8 found.  The feature is
    refused until S10, switchable only between S10 and S13, and plain after.
 
 ## Open design questions
+
+- **Does the field keep its one-lambda bookkeeping?**  Today `assigned_lambda_d_nr` names
+  ONE lambda per field and the field still answers right for several shapes, so the record
+  is typed by what was written, not by the attribute.  S14 puts the field on the table
+  the element uses; until it lands the two holders have two type sources, which the design's
+  one-home table says they should not.  Decided when S12's cells pass: unify, or record why
+  the field's source is the same fact under another name.
 
 1. **The local source.**  Ship with the refusal (the field's), and let `(R-Place)` later
    learn that a local used once as an element may be built in the collection's store from
@@ -153,6 +170,11 @@ twin, or not at all (CLAUDE.md § Every change is also made in loft-in-loft).
 - **`@PLN216` placement** — question 2 above.
 
 ## Documentation
+
+- `doc/claude/formal/layout.md` L-Ref gains the general sentence: a fn-typed slot in ANY
+  record is 4 bytes, 8 where a capturing lambda is written at it, the record beside the id in
+  the holder's store and typed by the id; the per-holder lines (field, tuple, element) cite
+  it instead of stating it again.
 
 - `doc/claude/DESIGN_DECISIONS*.md`: `@C116` reopened and rewritten to the new rule, the
   collection clause of `@C75` struck, each with the record in `-history.md`.

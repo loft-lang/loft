@@ -9,7 +9,7 @@ The companion of [README.md](README.md): what each step changes, where, why it c
 program that compiles today, and what reads red when it is done wrong.  The steps are
 ordered so that every one lands behind the switch of S1 until S10 flips the default; until
 then nothing a program sees changes, and each step's guard runs with the switch on.  The
-switch is scaffolding: S13 removes it, so the feature is refused today, on by a bisect switch
+switch is scaffolding: S13 removes it, S14 brings the struct field onto the same table, so the feature is refused today, on by a bisect switch
 only while the crossing pass runs, and ordinary functionality with no flag at the end.
 
 - [The one sentence per fact](#the-one-sentence-per-fact)
@@ -205,15 +205,25 @@ rewrite logs its reason (`REWRITE_REASONS.md`; `make reason-census ARGS=--owed` 
 **Safe because** a call source not placed stays refused.  **Red when** `steps += [mk(3)]`
 shows two stores under `LOFT_ALLOC_SITES=1`, or the reason log does not name the element.
 
-### S12 — a struct carrying a closure as an element (S)
+### S12 — every other holder in a collection (M)
 
-**Change.**  The element cascade of a struct type runs `cascade_fn_fields`
-(`src/parser/definitions.rs:11291`) for each element as a struct variable's release does;
-`@C75`'s refusal of such a collection (`fields.rs:3275`'s tuple path included) is removed
-after S6's walk covers the element's child records.
-**Safe because** the struct's own record layout does not change.  **Red when** a
-`vector<Stepper>` whose field captures a vector releases a capture twice or never
-(`LOFT_STRICT_STORES=1`, the store records).
+**Change.**  The general case of README § The design, point 0, applied to each holder that
+can be a collection's element or part of one.  One mechanism: S6's walk already releases an
+`FnRec` element's child record, so a record that CONTAINS such slots needs only its own
+cascade to reach them.
+- A **struct row** (`vector<Stepper>`, `hash<Row[key]>`, `sorted`, every keyed collection):
+  the element cascade runs `cascade_fn_fields` (`src/parser/definitions.rs:11291`) for each
+  element as a struct variable's release does; `@C75`'s collection clause is removed.
+- A **tuple element** (`vector<(text, fn)>`): the tuple builder's `OpChildRecInPlace` path
+  (`src/parser/fields.rs:3275`) writes the member into the element's record; the defect of
+  README § The other holders (a capturing member answers `null`) is filed and fixed BEFORE
+  this, as S0's rule says, since it is a wrong answer today and not a refusal.
+- An **enum variant** with a fn field as an element: the variant's payload walk
+  (`allocation.rs:641`) reaches the slot; nothing to add once the struct row works.
+- **Width 32** (`@PLN214`): the id stays 4 bytes and the child word 4; nothing changes.
+**Safe because** no record layout changes: only the cascade and the refusals.  **Red when**
+a holder cell releases a capture twice or never (`LOFT_STRICT_STORES=1`, the store records),
+or `LOFT_ALLOC_SITES=1` shows a second store for any row.
 
 ### S13 — the flags removed (XS)
 
@@ -227,6 +237,19 @@ field is today: no flag, no option, nothing to read in `--help`.
 off-path it deletes is the refusal, which the crossing pass ran once more as the switch's
 own cell.  **Red when** `grep -rn CLOSURE_ELEMENTS src/ lib/ selfhost/ tests/ doc/` finds
 anything but this plan's record, or a cell of S0 changes its answer after the deletion.
+
+### S14 — the struct field joins the table (S)
+
+**Change.**  The field's own type source goes: `assigned_lambda_d_nr` (`src/parser/
+closures.rs:842`, `1097`; `collections.rs:2571`), the pass-1 half of `fn_ref_field_is_split`
+(`src/parser/members.rs:817`) and the `<attr>__closure_rec` registration at
+`src/typedef.rs:1593–1625` read the same `Data::elem_lambdas` table S1 fills, keyed by the
+field's fn type, and the field's child part becomes `Parts::FnRec` as the element's is.  One
+holder, one layout, one writer (S4), one reader (S5), one walk (S6).
+**Safe because** the field answers right today for several shapes, so the table only names
+what the record already is.  **Red when** any field cell of `tests/closure_matrix.rs`,
+`tests/mut_closure_matrix.rs` or `tests/closure_cell_ownership.rs` changes its answer, or
+`introspect` of a field write and an element write differ in more than the host.
 
 ## The fan-out lists
 
