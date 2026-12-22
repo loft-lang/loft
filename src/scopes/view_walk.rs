@@ -2624,10 +2624,12 @@ impl ViewWalk<'_> {
         self.disturbed.is_some_and(|m| m.contains_key(&d))
             || self.cross_frame.is_some_and(|m| m.contains_key(&d))
             || (self.data.def(d).is_loft_defined()
-                && reassigned_of(self.data, &self.reassigned, d).iter().any(|i| {
-                    args.get(usize::from(*i))
-                        .is_some_and(|a| matches!(peel_stack_ref(a, self.data), Value::Var(_)))
-                }))
+                && reassigned_of(self.data, &self.reassigned, d)
+                    .iter()
+                    .any(|i| {
+                        args.get(usize::from(*i))
+                            .is_some_and(|a| matches!(peel_stack_ref(a, self.data), Value::Var(_)))
+                    }))
     }
 
     /// `@FR-B-Copy` — does the call `n` write through one of its own arguments, the event
