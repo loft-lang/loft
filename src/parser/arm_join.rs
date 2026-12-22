@@ -222,6 +222,24 @@ impl Parser {
                 .is_some_and(|(_, p)| p.base().without_deps() == sibling.without_deps())
     }
 
+    /// `@FR-L-Null-Which` — is `arm` a record or the pointer `S?` beside a `match` whose arms so
+    /// far answer the tagged slot of that `S`?  The join is the pointer: the arm stands as it is
+    /// and the slot arms are read through their tag ([`Self::arm_takes_join`]).  Held to the
+    /// slot's spelling, the record was read a tag's width past its start.  In a `-> &τ?` place
+    /// return every arm is a slot, so none is.
+    pub(super) fn slot_match_pointer(&self, so_far: &Type, arm: &Type) -> Option<Type> {
+        let (_, pointer) = self.tagged_pointer_type(so_far)?;
+        let returned = if self.context == u32::MAX {
+            Type::Unknown(0)
+        } else {
+            self.data.def(self.context).returned().clone()
+        };
+        (self.tagged_pointer_type(arm).is_none()
+            && arm.base().without_deps() == pointer.base().without_deps()
+            && self.return_leaves_its_slot(&returned))
+        .then_some(pointer)
+    }
+
     /// What an `if`/`match` arm contributes to its branch JOIN: the deps it borrows from
     /// OUTSIDE itself (loft#978).
     ///
@@ -683,6 +701,11 @@ impl Parser {
     /// block converts its last statement (a divergent block has no tail) and records the
     /// join as its result; a bare expression arm converts itself.
     pub(super) fn convert_arm_tail(&mut self, code: &mut Value, from: &Type, to: &Type) {
+        if self.slot_match_pointer(from, to).is_some() {
+            let mut t = from.clone();
+            self.read_arm_through_tag(code, &mut t);
+            return;
+        }
         if let Value::Block(bl) = code.unspan_mut() {
             if let Some(p) = bl.operators.len().checked_sub(1)
                 && !is_block_divergent(&bl.operators)
@@ -723,6 +746,10 @@ impl Parser {
             }
             *arm_type = joined.clone();
             return Some(joined);
+        }
+        if let Some(pointer) = self.slot_match_pointer(result_type, arm_type) {
+            *arm_type = pointer.clone();
+            return Some(pointer);
         }
         if !self.tuple_join_open(result_type) {
             return None;
@@ -775,6 +802,7 @@ impl Parser {
         self.tuple_join_open(arm_tp)
             || Self::numeric_join(arm_tp, joined).is_some()
             || self.arm_held_below(arm_tp, joined)
+            || self.slot_match_pointer(arm_tp, joined).is_some()
     }
 
     /// `@FR-I-Join` under `@FR-W-Op` — does an integer arm whose range lies inside i32 have to
@@ -823,6 +851,11 @@ impl Parser {
             }
             _ => joined,
         };
+        // `@FR-L-Null-Which` — a slot already says `?`: beside the pointer `S?` it stays the slot
+        // here, and `join_null_tuple_arm` moves the join to the pointer.
+        if self.slot_match_pointer(so_far, tp).is_some() {
+            return joined;
+        }
         if crate::keys::pln25_dn1_enabled()
             && matches!(tp, Type::Optional(_))
             && !matches!(joined, Type::Optional(_))

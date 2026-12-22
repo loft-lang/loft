@@ -1801,6 +1801,11 @@ impl Parser {
         if self.arm_joins_to_enum(&t, expected) {
             return t;
         }
+        // `@FR-L-Null-Which` — a record beside slot arms moves the join to the pointer
+        // (`join_null_tuple_arm`); `block_result` carves out the same case.
+        if self.slot_match_pointer(expected, &t).is_some() {
+            return t;
+        }
         // @FR-I-Widen — an arm wider than its siblings widens the join, and the match site
         // converts the siblings (`join_open_arm`); `block_result` carves out the same case.
         if Self::numeric_join(expected, &t).is_some() {
