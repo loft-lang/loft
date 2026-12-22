@@ -1520,89 +1520,8 @@ impl Run<'_> {
         let mut target: Option<u16> = None;
         let mut other = false;
         let mut via: Vec<u16> = Vec::new();
-        /// Is `a` a `&` parameter of this function (a `RefVar`, peeled of its `?`)?
-        fn names_link_param(a: &Value, vars: &crate::variables::Function) -> bool {
-            let Value::Var(v) = a else { return false };
-            vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
-        }
-        /// Is `a` a local `&` link of this function (not a parameter)?
-        fn names_local_link(a: &Value, vars: &crate::variables::Function) -> bool {
-            let Value::Var(v) = a else { return false };
-            !vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
-        }
-        fn walk(
-            node: &Value,
-            link: u16,
-            data: &Data,
-            vars: &crate::variables::Function,
-            target: &mut Option<u16>,
-            other: &mut bool,
-            via: &mut Vec<u16>,
-        ) {
-            if let Value::Set(set, rhs) = node
-                && *set == link
-            {
-                match rhs.unspan() {
-                    Value::Call(op, args) if data.def(*op).name() == "OpCreateStack" => {
-                        match args.first().map(Value::unspan) {
-                            Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
-                                *target = Some(*var);
-                            }
-                            _ => *other = true,
-                        }
-                    }
-                    // `l = &p` of a `&` PARAMETER `p` copies its pointer (`OpVarRef(p)`): the
-                    // link names the caller's place, as `p` does, so its whole write is `p`'s.
-                    // `LOFT_RECORDS_NO_LINK_PARAM_HAND_ON=1` reads it as a re-point.
-                    Value::Call(op, args)
-                        if data.def(*op).name() == "OpVarRef"
-                            && !crate::env_once!(
-                                std::env::var_os("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON").is_some()
-                            )
-                            && args
-                                .first()
-                                .is_some_and(|a| names_link_param(a.unspan(), vars)) =>
-                    {
-                        match args.first().map(Value::unspan) {
-                            Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
-                                *target = Some(*var);
-                            }
-                            _ => *other = true,
-                        }
-                    }
-                    // `m = &l` of a local link `l` copies its pointer: resolved below to the
-                    // place `l` names.  `LOFT_RECORDS_NO_LINK_CHAIN=1` reads it as a re-point.
-                    Value::Call(op, args)
-                        if data.def(*op).name() == "OpVarRef"
-                            && !crate::env_once!(
-                                std::env::var_os("LOFT_RECORDS_NO_LINK_CHAIN").is_some()
-                            )
-                            && args
-                                .first()
-                                .is_some_and(|a| names_local_link(a.unspan(), vars)) =>
-                    {
-                        if let Some(Value::Var(l)) = args.first().map(Value::unspan)
-                            && !via.contains(l)
-                        {
-                            via.push(*l);
-                        }
-                    }
-                    // A re-point to another place (`p = &v[i]`, `p = &o.f`, `p = q`).
-                    Value::Call(op, _)
-                        if matches!(
-                            data.def(*op).name(),
-                            "OpVarRef" | "OpGetField" | "OpGetVector" | "OpVectorRef"
-                        ) =>
-                    {
-                        *other = true;
-                    }
-                    _ => {}
-                }
-            }
-            node.for_each_child(&mut |c| walk(c, link, data, vars, target, other, via));
-        }
         let vars = &data.def(self.d_nr).variables;
-        walk(
+        walk_link_installs(
             &data.def(self.d_nr).code,
             x,
             data,
@@ -2973,4 +2892,88 @@ impl Run<'_> {
             .collect();
         self.stop_found.extend(made);
     }
+}
+
+/// Is `a` a `&` parameter of this function (a `RefVar`, peeled of its `?`)?
+fn names_link_param(a: &Value, vars: &crate::variables::Function) -> bool {
+    let Value::Var(v) = a else { return false };
+    vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
+}
+/// Is `a` a local `&` link of this function (not a parameter)?
+fn names_local_link(a: &Value, vars: &crate::variables::Function) -> bool {
+    let Value::Var(v) = a else { return false };
+    !vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
+}
+/// `link_install_from`'s walk over the body: every install of `link`, read into `target`,
+/// `other` (a re-point to a place no variable names) and `via` (the local links it copies).
+fn walk_link_installs(
+    node: &Value,
+    link: u16,
+    data: &Data,
+    vars: &crate::variables::Function,
+    target: &mut Option<u16>,
+    other: &mut bool,
+    via: &mut Vec<u16>,
+) {
+    if let Value::Set(set, rhs) = node
+        && *set == link
+    {
+        match rhs.unspan() {
+            Value::Call(op, args) if data.def(*op).name() == "OpCreateStack" => {
+                match args.first().map(Value::unspan) {
+                    Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
+                        *target = Some(*var);
+                    }
+                    _ => *other = true,
+                }
+            }
+            // `l = &p` of a `&` PARAMETER `p` copies its pointer (`OpVarRef(p)`): the
+            // link names the caller's place, as `p` does, so its whole write is `p`'s.
+            // `LOFT_RECORDS_NO_LINK_PARAM_HAND_ON=1` reads it as a re-point.
+            Value::Call(op, args)
+                if data.def(*op).name() == "OpVarRef"
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON").is_some()
+                    )
+                    && args
+                        .first()
+                        .is_some_and(|a| names_link_param(a.unspan(), vars)) =>
+            {
+                match args.first().map(Value::unspan) {
+                    Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
+                        *target = Some(*var);
+                    }
+                    _ => *other = true,
+                }
+            }
+            // `m = &l` of a local link `l` copies its pointer: resolved below to the
+            // place `l` names.  `LOFT_RECORDS_NO_LINK_CHAIN=1` reads it as a re-point.
+            Value::Call(op, args)
+                if data.def(*op).name() == "OpVarRef"
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_LINK_CHAIN").is_some()
+                    )
+                    && args
+                        .first()
+                        .is_some_and(|a| names_local_link(a.unspan(), vars)) =>
+            {
+                if let Some(Value::Var(l)) = args.first().map(Value::unspan)
+                    && !via.contains(l)
+                {
+                    via.push(*l);
+                }
+            }
+            // A re-point to another place (`p = &v[i]`, `p = &o.f`, `p = q`).
+            Value::Call(op, _)
+                if matches!(
+                    data.def(*op).name(),
+                    "OpVarRef" | "OpGetField" | "OpGetVector" | "OpVectorRef"
+                ) =>
+            {
+                *other = true;
+            }
+            _ => {}
+        }
+    }
+    node.for_each_child(&mut |c| walk_link_installs(c, link, data, vars, target, other, via));
 }
