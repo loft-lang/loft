@@ -1,14 +1,15 @@
+<!-- size-exempt: a formal rule doc, read by rule tag and anchor (DOC_QUALITY § Maintainer docs 2) -->
 <!--
 Copyright (c) 2026 Jurjen Stellingwerff
 SPDX-License-Identifier: LGPL-3.0-or-later
 -->
 
-# formal/ownership.md — the `deps` ownership / borrow system (strict; register at `OPEN: 0`)
+# formal/ownership.md — the `deps` ownership / borrow system (strict; register at `OPEN: 1`)
 
 **Catalogue:** @F21 (references `&T`), @I60 (deps / lifetime tracker) — Goal E. Roadmap: @PLN85, @PLN87.
 
 > **Rules then deviations** (see [README](README.md)). The rules below are loft's
-> ownership model.  The register stands at **`OPEN: 0`** (below); a zero that an oracle cannot
+> ownership model.  The register stands at **`OPEN: 1`** (below); a zero that an oracle cannot
 > disturb is only as strong as the questions that oracle asks.  The five original `D-own-*`
 > deviations remain CLOSED on the **shipped path** (@PLN85 store-lifetime,
 > @PLN87 the `&` law both landed), validated by the @PLN89 differential oracle + the
@@ -63,6 +64,15 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 caller's binding; the callee never frees what it transfers.  If the return
                 *borrows* a parameter, the return type records it (`{Attr(param)}`) and the
                 caller COPIES to obtain its own store.
+                The return borrows a parameter when every exit answers a VIEW rooted at it
+                that is still a view at that exit (binding.md B-View: nothing wrote its place
+                since the bind): the parameter itself, a projection of it — a field, an
+                element, a pattern capture (P-Cap-View) — or a local whose every set is such
+                a view or a step to a child of itself (rewrites.md R-CopyView's walk clause).
+                The callee answers the borrow: it mints no store and copies nothing.  The
+                copy (O-Move) owes is the caller's bind (calls.md F-Ret), which B-View keeps a
+                view wherever the copy cannot be observed.  An exit that answers anything
+                else makes the answer owned on every path (F-Ret's join).
   (O-Opaque)    A RETURN TYPE THAT CANNOT RECORD.  O-Move puts the obligation on the return
                 type, which presumes a type able to carry it.  A fn TYPE cannot: `fn(τ) -> σ`
                 is the whole of what an author may spell, so a call through a fn-typed
@@ -633,7 +643,20 @@ implication that reading `deps` is *sufficient*.
 
 ## Deviations
 
-**OPEN: 0.**  Every deviation this doc has carried is closed; the record — `D-own-57` back to
+**OPEN: 1.**
+
+**D-own-58 OPEN — a view rooted at a parameter is copied into the return buffer (O-Move).**
+The SPELLING of the exit decides, not what it answers: a record result answers the borrow for the
+parameter, a field tail (`b.inner`) and an element tail (`b.items[i]`), and copies into the buffer
+for the same view held in a local (`r = b.inner; r`), a pattern capture (`Span { inner } => inner`)
+or a walking local; a vector result copies a field or an element of the parameter.  No answer
+changes; the cost is the answered subtree per call, so a walk that calls such a helper at every
+node (`fn unspan(n: Nd) -> Nd { at = n; while at is Span { … at = inner } at }`) is quadratic in
+the tree.  Measured: two thirds of loft in
+loft's elaboration time on its largest test programs.  Probe and its cases that must keep the
+copy: `loft-suite/rules/ownership/O-Move/a-view-of-a-parameter-is-answered-as-its-borrow.loft`.
+
+Every earlier deviation is closed; the record — `D-own-57` back to
 the first — is in [ownership-history.md](ownership-history.md).  One shape keeps a store: a
 closure capturing a VECTOR inside a loop, because the witness is record-typed; the obvious
 widening answers wrong on `--native` (`D-own-38`).

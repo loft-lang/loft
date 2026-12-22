@@ -770,7 +770,14 @@ made function's C symbol says it was made.
 
 ## Deviations
 
-**OPEN: 1.**
+**OPEN: 2.**
+
+**D-bind-72 OPEN — a struct-enum bound from a call that borrows its argument is copied
+(`(B-View)`).**  `u = id(n)`, `id` answering `{Attr(n)}` (O-Move) and `u` only read, takes a copy
+when the result is a struct-enum; the same bind of a struct result stays a view, and so does a
+struct-enum bound from a field (`p = h.n`).  No answer changes; each such bind copies the whole
+value.  Cell: `loft-suite/rules/ownership/O-Move/a-view-of-a-parameter-is-answered-as-its-borrow.loft`
+(with D-own-58 in [ownership.md](ownership.md), the callee's half of the same answer).
 
 **D-bind-29 OPEN — a `&τ?` parameter handed back by a writable `-> &τ?` (@C182, @PLN236 C18
 step 6).**  `(B-RefType-Return)` admits a `&τ?` parameter as a place a writable `-> &τ?`

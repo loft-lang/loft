@@ -6078,7 +6078,8 @@ answered here rather than decided in the code.
                  set is either such a bind from a variable or a STEP to a child of itself
                  (`t = t.left`, `OpRefFromChildRec(OpGetField(t, …))`) is a view of what it
                  walks, its owner witness and frees gone, where it is only read (a getter, a
-                 projection, a null test, its own step) — and so is a STEP LOCAL, a local
+                 projection, a null test, its own step) or answered at an exit that (O-Move)
+                 makes the borrow of a parameter it walks — and so is a STEP LOCAL, a local
                  whose every set is a step of the cursor and which is only read or handed
                  back to it (`match cur { Cons { v, next } => cur = next }`: `next` is the
                  step), its mentions all inside the cursor's live range — and, for each bind, the statements up to the next bind
