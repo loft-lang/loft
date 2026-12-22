@@ -111,6 +111,15 @@ fn unit_uses() -> &'static HashMap<String, (String, String)> {
     })
 }
 
+/// `LOFT_LONE_MEMBER=1`, set by the per-file build for the process that builds ONE member of a
+/// `use` cycle while the other members keep their headers (@PLN249 B18): a partner whose
+/// header uses the member is placed once the member's first pass has declared what the
+/// header names (`Parser::place_deferred`).
+#[must_use]
+pub fn lone_member() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_LONE_MEMBER").is_some())
+}
+
 /// The file `use <id>;` is bound to ([`unit_uses`]).
 #[must_use]
 pub fn unit_use(id: &str) -> Option<String> {
