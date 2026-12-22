@@ -360,7 +360,7 @@ fn is_captured_var(f: ir::Function, name: text) -> boolean {
 // is refused here too, so no copy of it is ever built (`tests/ownership_drop_gate.baseline`).
 // A refusal that reaches only a compiler temp describes the value by its type, never by the
 // temp's name (loft#1453).
-fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
+pub fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
   twice = "so the copy releases it a second time";
   it = if who == "" { "a value of `{tp_name}`" } else { "`{who}`" };
   msg = if kind == "container" {
@@ -374,6 +374,17 @@ fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: tex
     "cannot copy {it} here — `{tp_name}` owns a resource, and a copy is a second structure that releases it a second time. Use it where it is, pass it as an argument, or build a new value here"
   };
   el::diag_error_coded(e, "copy-of-droppable", at, msg);
+}
+
+// The refusal of a bind that would copy a captured record of type `tp` (`@FR-H-Copy-Refuse`),
+// raised where the copy is made: the walk below reads declared functions, not lambda bodies.
+// Answers whether it refused.
+pub fn refuse_captured_copy(e: el::El, at: integer, tp: ir::TypeT) -> boolean {
+  if env_on_flag("LOFT_NO_LEASE_REFUSE") || !type_refuses_copy(e.b, tp) {
+    return false;
+  }
+  emit_copy_refusal(e, at, "captured", "", type_def_name(e.b, tp));
+  true
 }
 
 // Classify a syntax expression being placed into a new structure (`SLet`, `SStructLit` field,
@@ -1528,7 +1539,7 @@ fn walk_fn_lints(
   walk_expr_structures(cx, b, def, idx, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
 }
 
-fn syn_node_at(p: syntax::Syntax, idx: integer) -> integer {
+pub fn syn_node_at(p: syntax::Syntax, idx: integer) -> integer {
   nd = p.nodes[idx]!;
   if nd is SName { at } { return at; }
   if nd is SMember { at } { return at; }

@@ -3465,7 +3465,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   x.tp = el_ex_bind::record_copy_type(e, vars, v, rhs!, x.tp);
   x.code = el_ex_bind::discharge_copy_typed(e, rhs!, x);
   if op == "=" && v >= 0 && !el_ex_bind::is_link(e, rhs!) {
-    x = el_ex_bind::materialize_capture_bind(e, vars, x);
+    x = el_ex_bind::materialize_capture_bind(e, vars, x, at);
   }
   // `assign_keyed_rebind`: a keyed local bound a keyed value copies it into a store of its own —
   // `v = null; OpReplaceKeyed(value, v, type)` — and borrows nothing; `v = v` is no statement.
