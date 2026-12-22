@@ -164,9 +164,7 @@ pub(super) fn scope_free_op_var(op: &Value, data: &Data) -> Option<u16> {
         }
         Value::If(cond, then, els)
             if matches!(els.unspan(), Value::Null)
-                && !crate::env_once!(
-                    std::env::var_os("LOFT_NO_GUARDED_RELEASE_VAR").is_some()
-                ) =>
+                && !crate::env_once!(std::env::var_os("LOFT_NO_GUARDED_RELEASE_VAR").is_some()) =>
         {
             let Value::Call(d, args) = cond.unspan() else {
                 return None;
