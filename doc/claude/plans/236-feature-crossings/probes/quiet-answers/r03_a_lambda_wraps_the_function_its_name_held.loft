@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q31 — the same shape read as a wrapper (quiet-answers.md).
+// `log` inside the new lambda is the previous `log` (`@FR-L-CapHeap`, the value at the build), so
+// the line wraps it.  Python reads the same line as recursion and stops with RecursionError.
+// The spelling that says "the previous one" by name, `base = log`, answers the same.
+// EXPECT: <[x] hi> <[y] hi>
+fn main() {
+  log = fn(s: text) -> text { "<{s}>" };
+  log = fn(s: text) -> text { log("[x] {s}") };
+  out = fn(s: text) -> text { "<{s}>" };
+  base = out;
+  out = fn(s: text) -> text { base("[y] {s}") };
+  println("{log("hi")} {out("hi")}");
+}

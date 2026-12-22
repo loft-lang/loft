@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q31 — a function value that calls the name it is assigned to (quiet-answers.md).
+// `@FR-L-CapHeap`: a lambda captures a function value as it is when the lambda is built.  Here `fact` is not bound
+// yet, so the call is refused and the message names the cure, a file-scope `fn` (P17-G2).
+// REFUSED: 'fact' is not bound yet
+fn main() { fact = fn(n: integer) -> integer { if n <= 1 { 1 } else { n * fact(n - 1) } }; println("{fact(5)}"); }

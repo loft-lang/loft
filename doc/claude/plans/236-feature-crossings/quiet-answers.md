@@ -234,6 +234,34 @@ The shapes: an element read (`v[i] < x`, which `(N-Index)` types `τ?`), a field
 `τ?`, and a call that answers `τ?` (`inner.find("://") >= 0`).  The standard library's four
 are its sort's `keys[j] < keys[i]`, where only the library can act on them.
 
+## Q31 — a lambda that calls the name it is assigned to
+
+`fact = fn(n: integer) -> integer { … n * fact(n - 1) }` reads as recursion.  When `fact` is
+not bound yet the call is refused, and the message names the cure, a file-scope `fn`
+(P17-G2; [`r01`](probes/quiet-answers/r01_a_lambda_calls_its_name_before_it_is_bound.loft)).
+When `fact` was bound once before, even to a placeholder, the line compiles and the lambda
+calls the placeholder: `(L-CapHeap)` keeps what the name held at the build.  `fact(5)` answers
+0 and `fib(10)` answers 0 on both backends, and nothing warns
+([`r02`](probes/quiet-answers/r02_a_lambda_calls_its_name_bound_before.loft)), though the
+refusal says a lambda "cannot call the variable it is being assigned to".  Python,
+JavaScript and Go answer 120 and 55.  The same shape written to wrap the previous function,
+`log = fn(s: text) -> text { log("[x] {s}") }`, wraps it in loft and recurses in Python
+([`r03`](probes/quiet-answers/r03_a_lambda_wraps_the_function_its_name_held.loft)).  So the
+line does not say which of the two it means.
+
+**Counted** (a scan of every lambda bound to a name, both forms, an upper bound): 2,061 in the
+tree, the language suite, the 13 library repositories and the consumers; none calls its own
+name outside these probes and P17's `i09`.
+
+| | Rule | `r01` | `r02` | `r03` | The corpus |
+|---|---|---|---|---|---|
+| A | as now | refused | `0 0` | wraps | nothing changes |
+| B | inside `name = fn …`, `name` is the function being defined (OCaml's `let rec`) | `120` | `120 55` | endless recursion | nothing changes |
+| C | a lambda that calls the name it is assigned to is refused, bound or not, in `r01`'s words | refused | refused | refused; `base = log` runs | nothing refused |
+
+C's cures run today: a file-scope `fn` answers 120 on both backends, and `r03`'s `base = log`
+answers what the wrapper does.
+
 ## Checked, and one rule
 
 | What | The rule | Finding | Probe |
