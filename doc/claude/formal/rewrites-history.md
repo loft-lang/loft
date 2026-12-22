@@ -1558,3 +1558,46 @@ lock at all (H-WriteLocked), which left it nothing to remove:
                  the (H-WriteLocked) production clause (@C80) had cost them, 2.16× and
                  1.14×.  Switch `LOFT_NO_LOCK_FACT=1`.
 ```
+
+## `(R-GuardFree)`, retired with the fn-ref return hand-up (@PLN239 P4 S7)
+
+The rule as it stood until 2026-12-22, when the C backend stopped keeping a list of the stores
+calls through function values handed back (M11): no frame takes a mark or releases an entry,
+so there is no guard left for the rule to skip.  The program it was scored on,
+`tests/scripts/158-guard-free.loft`, stays as a value and leak test of recursion beside
+function values (`@FR-O-Opaque`); its emission pins (`tests/guard_free.rs`) went with it.
+
+```
+  (R-GuardFree)  a function from which NOTHING that registers a fn-ref return buffer
+                 is reachable — over the closure of its call graph, cycles INCLUDED:
+                 no fn-ref call, no `parallel`, no `yield`, no `OpFreeRefOrHandUp`,
+                 no callee without a loft body that is a user's native function or
+                 takes a fn-ref — carries no fn-ref buffer guard: native constructs
+                 no `FnRefBufGuard`, in every tier, and the C takes no `loft_nfnrefs`
+                 mark and runs no `loft_fnref_release`.  The depth count stays: it is
+                 the recursion cap both backends share.
+```
+
+**In words.**  @PLN158 round 3, C1.  A `--native` frame entered with a `FnRefBufGuard`
+whose drop releases the fn-ref return buffers registered above its mark; three sites
+register — the fn-ref dispatch (`cr_fnref_buf`, `cr_fnref_minted`, both under a `CallRef`)
+and the op `OpFreeRefOrHandUp` (a capturing lambda's join tail) — and a `parallel` body, a
+`yield` and a native callee are opaque.  Where none of those is reachable no entry can ever
+stand above the mark, so the drop is empty every time and the guard is two `Cell` reads paid
+for nothing: `fib`'s frame was 27 % of its row.  The guard never depended on acyclicity
+(only the depth count does), so this rule reaches the recursive function in every tier, and
+keeps its depth push.  The predicate is a breadth-first closure with the
+per-body half cached (`Output::registers_buffers`); a `#rust`-bodied standard function is
+the body's own work, as an op is, and a stdlib function taking a fn-ref would
+be opaque (none does today).  The stack-pointer overflow check the round priced beside it
+(a further −15 %) is DECLINED: `MAX_CALL_DEPTH` is a cap both backends share and report
+identically (`runtime_errors.rs`, `native.rs` pin "exceeded 10000 stack frames"), and a check
+against the machine's stack would fault at a machine-dependent depth — the disagreement
+`formal/operational.md` D-op-1 forbids.  Switch `LOFT_NO_GUARD_FREE`; trace
+`LOFT_TRACE_GUARD_FREE` (each frame that keeps its guard, naming the registrant); scored on
+the LEAK channel — cells `tests/scripts/158-guard-free.loft` g1–g9 under
+`LOFT_NATIVE_LEAK_CHECK=1` / `LOFT_STRICT_STORES=1` (falsified by answering `true` for every
+frame: g5's three delivered buffers leak), pins `tests/guard_free.rs`.  The C registers only in its dispatch arms (`loft_fnref_buf`,
+`loft_fnref_mint`), a subset of native's registrants, so the one verdict serves both writers.
+Sites: `frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the guard line in
+`Output::output_function`'s prelude, and the C's `framed`.

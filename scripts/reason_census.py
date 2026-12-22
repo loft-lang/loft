@@ -67,12 +67,15 @@ KINDS = ("fired", "declined", "admitted")
 
 
 def rules():
-    """The rewrite rules the formal chapter defines (`R-…`), in its order."""
+    """The rewrite rules the formal chapter defines (`R-…`), in its order.  A rule defined only
+    in a `-history` companion is retired: no site reports it, and none is owed."""
     out = subprocess.run(
         [sys.executable, os.path.join(ROOT, "scripts", "rule_tags.py"), "list"],
         capture_output=True, text=True, check=True, encoding="utf-8",
     ).stdout
-    return [l.split()[0][len("@FR-"):] for l in out.splitlines() if l.startswith("@FR-R-")]
+    live = lambda l: not all(f.rstrip(",").endswith("-history.md") for f in l.split()[1:])
+    return [l.split()[0][len("@FR-"):] for l in out.splitlines()
+            if l.startswith("@FR-R-") and live(l)]
 
 
 def rule_of(text, m, consts):

@@ -248,12 +248,8 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
   for w in buffers {
     out += " loft_text {w} = {{ 0, 0, 0 }};";
   }
-  // `@FR-R-FnRefBuffer`: a buffer call is made by a bind that adopts a minted answer or copies
-  // an older one at once (`opaque_callref_stmt`), so nothing is held for it.
-  hold = ret == "ref" && len(def.returned) > 0 && heap_type(def.returned[0]!) && !buf;
-  if hold {
-    out += " uint64_t sn = cx->stores_allocated;";
-  }
+  // The answer is the caller's: the body a function value names answers the buffer the call
+  // hands it, or a store of its own, on every exit (`@FR-O-Opaque`).
   vec_tp = if uses_vec_buf && ret == "ref" { vec_buf } else { -1 };
   // A vector return hands the callee a store made for the call, kept when the result is it and
   // freed otherwise (loft#1179).
@@ -267,12 +263,6 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
     out += " {call};";
   } else {
     out += " {held(ret)} r = {call};";
-  }
-  if vec_tp >= 0 {
-    out += " loft_fnref_buf(cx, r, hb);";
-  }
-  if hold {
-    out += " loft_fnref_mint(cx, r, sn, f.clos);";
   }
   for w in buffers {
     out += " loft_text_free(cx, &{w});";
@@ -349,9 +339,9 @@ fn dispatcher(x: Cx, fns: vector<integer>, key: text, id: integer, buf: boolean,
       for p in ps {
         args += ["a{p#index}"];
       }
-      // A record answer the interpreter made is the caller's, as an arm's minted one.
+      // A record answer the interpreter made is the caller's (`@FR-O-Opaque`).
       call = "loft_up_{code}({cx_args(args)})";
-      body = if ret == "void" { "{call}; return;" } else if ret == "ref" && !buf { "uint64_t sn = cx->stores_allocated; loft_ref r = {call}; loft_fnref_mint(cx, r, sn, f.clos); return r;" } else { "return {call};" };
+      body = if ret == "void" { "{call}; return;" } else { "return {call};" };
       out += "    if (loft_ud < 0 && f.d >= 0 && f.d != LOFT_NULL) {{ {body} }}\n";
     }
     out += "    switch (loft_ud) {{\n#else\n    switch (f.d) {{\n#endif\n";

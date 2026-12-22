@@ -99,5 +99,4 @@ registered	@FR-E-Truthy-1	the port owes it: a missing warning (the never-null li
 registered	loft#940	the port owes it: a missing warning (`shadowed-by-method`: a library free function whose bare name a standard-library method takes); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1786	the port owes it: a missing error wording (a keyed collection named with its keys, `hash<Elm[name]>`, in the refusal of a local that changes type); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	COMPATIBILITY.md	The port keeps the split the doc justifies: an ambiguity is recorded at the import (`note_ambiguity`, `ambiguous`) and refused only at a bare use, so a program that never writes the shared name bare compiles.	selfhost/src/el.loft
-registered	@FR-R-GuardFree	a header's guard-free fact (`guard_free_elsewhere`) is per-file header placement, not ported yet; the port parses every used file in full
 registered	@FR-H-DropOnce	the port keeps the cascade test beside its one reader, the value-struct copy rewrite	selfhost/src/scope_value_struct.loft

@@ -38,7 +38,6 @@ R-FormatAppend	2	0	0	owes
 R-ForwardResult	1	2	0	reports
 R-ForwardWalk	1	1	0	reports
 R-Fuse	7	0	0	owes
-R-GuardFree	1	0	0	silent
 R-GuardedChain	3	0	0	silent
 R-HandOver	1	0	0	silent
 R-Header	10	2	0	reports
@@ -61,7 +60,6 @@ R-MaskRange	1	0	0	owes
 R-Mint	1	0	0	owes
 R-MoveChild	1	0	0	owes
 R-MoveLast	4	1	0	reports
-R-NoLocks	1	0	0	nothing
 R-NoThreads	1	0	0	nothing
 R-NonSentinelParam	2	0	0	owes
 R-Peel	1	1	0	reports

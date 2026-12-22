@@ -593,10 +593,6 @@ pub struct Header {
     /// (`Data::closure_shared_vectors`): the record's drop walks the vector, and only the
     /// body that made the record knows it is one.
     pub shared: Vec<(u32, String, Type)>,
-    /// The file's own loft functions (by place) from which nothing that registers a function
-    /// value's buffer is reachable (`@FR-R-GuardFree`): a caller's frame keeps no guard for a
-    /// call of one, and a declaration has no body to ask.
-    pub guard_free: Vec<u32>,
     /// What each own loft function's fn-carrying parameters' bodies do with them, by
     /// `(place, parameter, bits)` (`scopes::closure_keep::closure_param_facts`): a caller's
     /// closure handed to one is released with the call's statement only where the callee
@@ -713,7 +709,6 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         never_mints: never_mints_of(data, &own),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
         shared,
-        guard_free: guard_free_of(data, &own),
         closure_params: closure_params_of(data, &own),
         buffers: buffers_of(data, &own),
     }
@@ -919,8 +914,6 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
             }
         }
     }
-    data.guard_free_elsewhere
-        .extend(header.guard_free.iter().map(|&i| placed[i as usize]));
     for &(i, p, bits) in &header.closure_params {
         data.closure_params_elsewhere
             .insert((placed[i as usize], p), bits);
@@ -989,17 +982,6 @@ fn bodied_of(data: &Data, own: &[u32]) -> Vec<u32> {
         .collect()
 }
 
-/// [`Header::guard_free`]: by place among the file's declarations, each loft function from
-/// which no registration of a function value's buffer is reachable.
-fn guard_free_of(data: &Data, own: &[u32]) -> Vec<u32> {
-    let mut verdicts = crate::frame_calls::GuardFree::default();
-    own.iter()
-        .enumerate()
-        .filter(|&(_, &d)| data.has_loft_body(d) && verdicts.is_guard_free(data, d))
-        .map(|(i, _)| i as u32)
-        .collect()
-}
-
 /// One loft function's parameter facts of every kind (`data::PARAMS_REASSIGNS`, …): the
 /// parameters each answers, in order.  What [`Header::params`] holds and the API stamp reads.
 fn params_of(data: &Data, d: u32) -> [Vec<u16>; 3] {
@@ -1026,7 +1008,7 @@ fn params_of(data: &Data, d: u32) -> [Vec<u16>; 3] {
 /// Every body fact a header carries for loft function `d`, as one text: what the API stamp
 /// folds in, so the stamp moves exactly when a fact a caller reads moves.  A fact added to the
 /// header is added here.
-fn body_facts(data: &Data, d: u32, guard_free: &mut crate::frame_calls::GuardFree) -> String {
+fn body_facts(data: &Data, d: u32) -> String {
     let mut w: Vec<u16> = crate::use_analysis::callee_written_params(
         data,
         d,
@@ -1046,10 +1028,9 @@ fn body_facts(data: &Data, d: u32, guard_free: &mut crate::frame_calls::GuardFre
         (false, false)
     };
     format!(
-        "writes {w:?} returns {returns:?} params {:?} never_mints {} guard_free {} buffers {buffers:?} closures {:?}",
+        "writes {w:?} returns {returns:?} params {:?} never_mints {} buffers {buffers:?} closures {:?}",
         params_of(data, d),
         crate::use_analysis::never_mints(data, d),
-        guard_free.is_guard_free(data, d),
         crate::scopes::closure_param_facts(data, d),
     )
 }
@@ -1193,10 +1174,6 @@ fn aliases_of(data: &Data, source: u16) -> Vec<(String, String)> {
 /// a private declaration, a line number and the file's own numbering are not in it, so an
 /// edit to any of them leaves the files that use this one as they were: only an edit that
 /// moves this stamp compiles them again.
-#[expect(
-    clippy::too_many_lines,
-    reason = "each fact of a declaration's public face folds into the one stamp, in order"
-)]
 #[must_use]
 pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16) -> u64 {
     let data = cx.data;
@@ -1208,7 +1185,6 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
         data.passes_on(d)
             || (def.parent < data.definitions() && def.parent != d && data.passes_on(def.parent))
     };
-    let mut guard_free = crate::frame_calls::GuardFree::default();
     let decls: Vec<(String, Definition)> = own_of(data, source)
         .into_iter()
         .filter(|&d| package || shown(d))
@@ -1220,7 +1196,7 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
             let body = if data.has_loft_body(d) {
                 format!(
                     " bodied {} facts {:?}",
-                    body_facts(data, d, &mut guard_free),
+                    body_facts(data, d),
                     crate::scopes::facts_of(cx, d)
                 )
             } else {
@@ -1583,10 +1559,6 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     for (i, bits) in &header.buffers {
         let _ = writeln!(keys, "@buffer {i} {bits}");
     }
-    if !header.guard_free.is_empty() {
-        let list: Vec<String> = header.guard_free.iter().map(u32::to_string).collect();
-        let _ = writeln!(keys, "@guard_free {}", list.join(" "));
-    }
     if !header.closure_params.is_empty() {
         let list: Vec<String> = header
             .closure_params
@@ -1644,7 +1616,6 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         facts: Vec::new(),
         loads: false,
         shared: Vec::new(),
-        guard_free: Vec::new(),
         buffers: Vec::new(),
         closure_params: Vec::new(),
     };
@@ -1690,7 +1661,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
 }
 
 /// One line of a header's key file that carries a body fact of a function (`@closure_params`,
-/// `@buffer`, `@guard_free`, `@params`, `@fact`, `@never_mints`, `@returns`, `@writes`,
+/// `@buffer`, `@params`, `@fact`, `@never_mints`, `@returns`, `@writes`,
 /// `@shared`), read into `header`; false for any other line.
 #[cfg(feature = "mmap")]
 fn read_fact_line(header: &mut Header, line: &str) -> bool {
@@ -1711,8 +1682,8 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
         if let (Some(i), Some(bits)) = (it.next(), it.next()) {
             header.buffers.push((i, u8::try_from(bits).unwrap_or(0)));
         }
-    } else if let Some(list) = line.strip_prefix("@guard_free ") {
-        header.guard_free = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+    } else if line.starts_with("@guard_free ") {
+        // A header written before the fn-ref buffer guard went: nothing reads the key now.
     } else if let Some(r) = line.strip_prefix("@params ") {
         let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
         if let [i, kind, ref ps @ ..] = n[..] {
