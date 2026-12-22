@@ -180,7 +180,7 @@ impl Parser {
                 .operators
                 .last()
                 .is_some_and(|tail| arm_holders(tail, &self.data, &mut holders)),
-            Value::If(..) => {
+            Value::If(..) | Value::Block(..) => {
                 captured_arms(&value, &self.data, &mut holders);
                 !holders.is_empty()
             }
