@@ -282,6 +282,31 @@ fn monomorph_return_is_fresh(d: ir::Definition, null_ref: integer, self_nr: inte
   true
 }
 
+// `monomorph_return_is_fresh` for `d` reached THROUGH A FUNCTION VALUE (`@FR-O-Opaque`): the call
+// through the value allocates the return buffer it hands `d`, so a body answering that buffer
+// (`-> P["__retbuf"]`, a capture copied into it) answers a store the call owns.  The
+// promoted-buffer reading that refuses it — the caller copies out of its own buffer — is a
+// direct call's.
+fn value_call_return_is_fresh(d: ir::Definition, null_ref: integer, self_nr: integer) -> boolean {
+  buf = value_return_buffer_var(d);
+  a = binds::hidden_return_buffer_attr(d);
+  deps = scope_fn::depend(returned_of(d));
+  if buf < 0 && a != null && len(deps) == 1 && deps[0] == a! {
+    v = binds::var_named(d.variables, d.attributes[a!]!.name);
+    buf = if v == MAX { -1 } else { v };
+  }
+  sites = return_sites(d);
+  if len(sites) == 0 {
+    return false;
+  }
+  for site in sites {
+    if !site_is_fresh(site, d.variables, buf, null_ref, self_nr) {
+      return false;
+    }
+  }
+  true
+}
+
 // Does any return site hand back what a fn-ref parameter answered (loft#1176)?  Then who owns the
 // result is the caller's closure's fact, which no signature of this body carries.
 fn has_fnref_return_site(d: ir::Definition) -> boolean {
@@ -408,7 +433,8 @@ fn monomorph_fnref_return_is_fresh(s: scope_scan::Scopes, b: ir::Bundle, val: ir
     }
     guard_body(s, tn!);
     target = b.data.definitions[tn!]!;
-    if !binds::has_code(target) || own::returns_borrowed_view(target) || !monomorph_return_is_fresh(target, null_ref, tn!) {
+    fresh = if env_variable("LOFT_NO_VALUE_CALL_BUFFER_FRESH") != null { monomorph_return_is_fresh(target, null_ref, tn!) } else { value_call_return_is_fresh(target, null_ref, tn!) };
+    if !binds::has_code(target) || own::returns_borrowed_view(target) || !fresh {
       return false;
     }
   }

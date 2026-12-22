@@ -15072,6 +15072,36 @@ use a separate collection or add after the loop"
             && self
                 .amp_vector_locals
                 .contains(&(self.context, self.vars.name(var_nr).to_string()));
+        // `@FR-O-Buffer` — and the function's own RETURN BUFFER, when it is a local the buffer
+        // was renamed onto (a lambda's tail local, grown into the buffer on the first pass):
+        // its store is the one the caller handed over, so `r = xs.map(…)` refills it.  Rebound,
+        // the caller's store was dropped and the function answered the `map`'s own.  Only a
+        // BLOCK whose value lives in a store it MINTS (a comprehension, a `map`: its
+        // `OpDatabase`) builds a store of its own: a call, or a block whose value is a work ref
+        // a call fills (`b(k) ?? return null`, renamed onto the buffer later), fills the
+        // buffer, so clearing it after would empty it.
+        let mints_its_value = || {
+            let db = self.data.def_nr("OpDatabase");
+            matches!(code.unspan(), Value::Block(b)
+            if !b.result.depend().is_empty()
+                && b.result.depend().iter().all(|&d| b.operators.iter().any(|o| matches!(
+                    o.unspan(),
+                    Value::Call(c, a) if *c == db
+                        && a.first().is_some_and(|f| matches!(f.unspan(), Value::Var(v) if *v == d))
+                ))))
+        };
+        let buffer_arg = op == "="
+            && !link_bind
+            && !self.first_pass
+            && var_nr != u16::MAX
+            && self.vars.is_argument(var_nr)
+            && {
+                let def = self.data.def(self.context);
+                def.hidden_return_buffer_attr()
+                    .is_some_and(|a| def.attributes[a].name == self.vars.name(var_nr))
+            }
+            && mints_its_value()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_BUFFER_ARG_REFILL").is_some());
         // Through `base()` at both levels (`@FR-N-Shape`): a link to a `vector<T>?` is a link to
         // a vector, and its write replaces the source's contents as any `&τ` write does
         // (`(B-Ref-Write)`, `(B-Ref-Uniform)`; loft#1836 — it re-pointed the link at a copy).
@@ -15080,7 +15110,7 @@ use a separate collection or add after the loop"
                 Type::Vector(elm_tp, _) => elm_tp.clone(),
                 _ => return false,
             },
-            Type::Vector(elm_tp, _) if linked_local => elm_tp.clone(),
+            Type::Vector(elm_tp, _) if linked_local || buffer_arg => elm_tp.clone(),
             _ => return false,
         };
         if op != "+=" && op != "=" {

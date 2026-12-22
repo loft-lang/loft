@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c built — no hand-up left over the suite — then the removal; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c built over the rules — the attic's two programs left (B = 12) — then the removal; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -329,6 +329,33 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    `O-Buffer/an-explicit-return-through-a-fn-ref-parameter-…` (the sentinel; the live-store
    counts once M11 is gone) and `N-Road/2951-…` (falsified against the head).  **B over the
    suite: 1 → 0**, 2473 cells.
+   *4c, the attic.*  Over the rules and the attic together (3673 cells) the effect sentinel
+   reads A1 = A2 = 0 — the borrowed-return marker changes no copy and no bind — and B = 12, in
+   two attic programs:
+   - `1176`'s generic forwarder `once<T>(x, f) { f(x) }` read inline (`once(p, f).n`) over a
+     lambda answering its capture (8).  The lift asks the resolved target's body whether it
+     answers a fresh store, and read a lambda answering its buffer (`-> P["__retbuf"]`) as a
+     borrow of the caller's buffer — the promoted-buffer reading of a DIRECT call.  Through a
+     value the call allocates that buffer, so the answer is the call's own
+     (`value_call_return_is_fresh`, `LOFT_NO_VALUE_CALL_BUFFER_FRESH`).  Guard
+     `G-Mono/a-generic-forwarding-a-value-call-answers-a-store-its-caller-owns` (falsified
+     against 2aa833d4bf on both backends, which held one store per pass until the frame
+     returned; the checker reads it clean with the switch while M11 stands, as it does the
+     null exit's).  Left: the same forwarder over a slot two lambdas were assigned to, or over a
+     function value that is itself a parameter (4).  No target resolves there, and the lift
+     cannot assume one: a `fn(…) -> P` value can still answer a borrow — one of step 2's six
+     kept lambdas (`N-Road/1934`'s element of its parameter vector) and a named function
+     answering an element its value body does not copy.  So those close with step 2.
+   - `1178`'s lambda binding a collection result to a local and returning it
+     (`{ xs = [1, 2]; r = xs.map(…); r }`, 4).  Pass 1 renames the buffer onto `r`, and pass 2
+     rebinds `r` to the `map`'s fresh store: the buffer the call handed over is dropped, and
+     the hand-up frees it.  The named function with the same body copies `r` into its buffer.
+     An `=` into the function's own buffer now refills it, as a write through a `&vector`
+     does (`LOFT_NO_BUFFER_ARG_REFILL`).  Guard `O-Buffer/a-lambdas-tail-local-bound-from-a-
+     collection-result-refills-its-buffer`: the sentinel reads 0 B where the switch reads one
+     per call; its live-store counts are the channel once M11 is gone, as the null exit's.
+   B over the rules and the attic: 12 → 4, the unresolved forwarder's.  So the removal waits
+   on step 2, the attic being tested nightly as the rules are.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 
