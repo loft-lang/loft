@@ -220,7 +220,10 @@ fn bx_answers(e: el::El, d: ir::Definition, buf: integer, assigns: vector<BxAssi
       if nm == "OpGetField" {
         len(args) > 1 && bx_is_zero(args[1]!) && bx_answers(e, d, buf, assigns, seen, active, args[0]!)
       } else if nm.starts_with("n_") {
-        len(args) > 0 && bx_answers(e, d, buf, assigns, seen, active, args[-1]!) && callee_buffer_exits(e, def_nr, active) == false
+        // The argument in the callee's return-buffer slot, not the last: the work buffers
+        // `patch_callers_in` appends come after it once every body is read.
+        ci = binds::hidden_return_buffer_attr(el::def(e, def_nr));
+        ci != null && ci! >= 0 && ci! < len(args) && bx_answers(e, d, buf, assigns, seen, active, args[ci!]!) && callee_buffer_exits(e, def_nr, active) == false
       } else {
         false
       }
