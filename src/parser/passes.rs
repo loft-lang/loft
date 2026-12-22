@@ -1186,9 +1186,6 @@ impl Parser {
     }
 
     pub(super) fn between_passes(&mut self) {
-        // @PLN249 B18 — a lone member's partners, now that it declared what they name.
-        #[cfg(feature = "mmap")]
-        self.place_deferred();
         crate::timeout::checkpoint_phase("parse/between-passes");
         // `@FR-Op-Const` (@C205) — every operand type is known now: an operator's read-only
         // operands are `const` in its signature before any call to it is checked.

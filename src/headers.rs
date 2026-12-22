@@ -496,6 +496,11 @@ fn instance_template(data: &Data, d: u32) -> u32 {
 /// Marks a header's made stub in a placed declaration until [`place`] has made it.
 const TUPLE_MARK: u32 = 0xF000_0000;
 
+/// @PLN249 B18 — marks a placed declaration's reference to a function of a file the job builds
+/// alone (`Data::lone_sources`), placed before that file declared it: the header's own number
+/// for the key, bound by [`bind_late`] once the file's header sweep has declared it.
+const LATE_MARK: u32 = 0xE000_0000;
+
 /// A definition the program makes from what its own calls need — a spelled type, a generic's
 /// instance (`i_4text_t_6vector_contains`), a function's copy for one call shape
 /// (`rewrite@cp4`), and what such a definition holds: another program makes others, so no
@@ -1774,6 +1779,12 @@ fn read_marked(
 ) -> Result<Marked, String> {
     let keys = Keys::new(data, stores);
     let (by_key, shared) = definitions_by_key(data, &keys);
+    // The key prefixes of the files a lone job builds, whose functions are declared later.
+    let late: Vec<String> = data
+        .lone_sources
+        .iter()
+        .map(|&s| format!("{}::", keys.files.of(data, s)))
+        .collect();
     let rows = Rows::of(data, true);
     let mut types: HashMap<String, u16> = HashMap::new();
     for t in 0..u16::try_from(stores.types.len()).unwrap_or(u16::MAX) {
@@ -1808,6 +1819,9 @@ fn read_marked(
             return u32::MAX;
         }
         by_key.get(key).copied().unwrap_or_else(|| {
+            if late.iter().any(|p| key.starts_with(p.as_str())) {
+                return LATE_MARK | n;
+            }
             missing
                 .borrow_mut()
                 .get_or_insert_with(|| format!("no definition of {key}"));
@@ -2251,6 +2265,46 @@ pub struct PlacedFile {
     /// wrapper, a struct's `__nullable<S>`, a generic's instance): its number in the header and
     /// the definition, which [`read_values_again`] reads it as.
     pub made: HashMap<u32, u32>,
+}
+
+/// @PLN249 B18 — bind every late mark in the placed files' declarations ([`LATE_MARK`]) to the
+/// definition its key now names: the files a lone job builds have declared their functions.
+///
+/// # Errors
+/// A key still without a definition: the member no longer declares what a partner names.
+pub fn bind_late(data: &mut Data, stores: &Stores, placed: &[PlacedFile]) -> Result<(), String> {
+    if data.lone_sources.is_empty() {
+        return Ok(());
+    }
+    let (by_key, _) = definitions_by_key(data, &Keys::new(data, stores));
+    let mut missing: Option<String> = None;
+    for p in placed {
+        for &d in &p.defs {
+            let mut decl = data.definitions[d as usize].clone();
+            let mut late = false;
+            map_definition(
+                &mut decl,
+                &mut Numbers::plain(
+                    &mut |m: u32| {
+                        if m == u32::MAX || m & TUPLE_MARK != LATE_MARK {
+                            return m;
+                        }
+                        late = true;
+                        let key = &p.header.data.def(m & !LATE_MARK).name;
+                        by_key.get(key).copied().unwrap_or_else(|| {
+                            missing.get_or_insert_with(|| format!("no definition of {key}"));
+                            u32::MAX
+                        })
+                    },
+                    &mut |t| t,
+                ),
+            );
+            if late {
+                data.definitions[d as usize] = decl;
+            }
+        }
+    }
+    missing.map_or(Ok(()), Err)
 }
 
 /// @PLN249 — the values in placed file `p`'s declarations (a field default, a check, a

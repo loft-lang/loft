@@ -6523,6 +6523,10 @@ pub struct Data {
     /// @PLN249 B18 — the functions each of [`Self::bodied_elsewhere`]'s functions calls, by
     /// key, from its header (`headers::Header::calls`; resolved by `headers::placed_calls`).
     pub calls_elsewhere: HashMap<u32, Vec<String>>,
+    /// @PLN249 B18 — the sources of the files a job builds as one member of a `use` cycle by
+    /// itself (`per_file::lone_member`): a partner placed before such a file declared its
+    /// functions names them by a late mark (`headers::bind_late`).
+    pub lone_sources: Vec<u16>,
     /// @PLN249 B10 — what each of [`Self::bodied_elsewhere`]'s functions answers, as its body's
     /// return class (`use_analysis::return_ownership`), from its header
     /// (`headers::Header::returns`, encoded by `use_analysis::own_code`).
@@ -7720,6 +7724,7 @@ impl Data {
             placed_sources: HashSet::new(),
             written_elsewhere: HashMap::new(),
             calls_elsewhere: HashMap::new(),
+            lone_sources: Vec::new(),
             returns_elsewhere: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),

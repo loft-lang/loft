@@ -130,6 +130,9 @@ impl Parser {
         self.walk_rank();
         let stubbed = self.stub_returns();
         self.resolve_deferred_unknowns();
+        // @PLN249 B18 — a lone member's functions are declared: its partners' marks bind.
+        #[cfg(feature = "mmap")]
+        self.bind_late_places();
         self.data.rewrite_adopted_stubs(&mut self.lexer);
         self.settle_swept_returns(&stubbed);
         #[cfg(test)]

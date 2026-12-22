@@ -747,10 +747,6 @@ impl Parser {
         // @PLN249 B4 — a module with a fresh header is placed, and then bound below as one
         // already loaded.
         self.place_at(&key, f);
-        if self.is_deferred(&key) {
-            self.lexer.has_token(";");
-            return;
-        }
         let existing = if self.data.use_exists(&key) {
             Some(self.data.get_source(&key))
         } else {
@@ -925,20 +921,37 @@ impl Parser {
         if !self.declares() || self.data.use_exists(id) || !crate::file_access::exists(f) {
             return;
         }
-        if let Err(why) = self.place_file(&dir, id, f) {
-            // @PLN249 B18 — a partner of a member built alone uses the member, which this
-            // job parses: its header names the member's functions, which the member has not
-            // declared yet.  It is placed when the first pass ends, and nothing loads it now.
-            if crate::per_file::lone_member() && self.first_pass && why.ends_with(USES_PARSED) {
-                if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
-                    eprintln!("[headers] {id} placed after pass 1: {why}");
-                }
-                self.deferred_places.push((id.to_string(), f.to_string()));
-                return;
-            }
-            if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
-                eprintln!("[headers] {id} parsed: {why}");
-            }
+        // @PLN249 B18 — a job that builds one member of a `use` cycle by itself places its
+        // partners, which use the member: their references to the member's functions are bound
+        // once its header sweep has declared them (`headers::bind_late`).
+        if crate::per_file::lone_member() && self.data.lone_sources.is_empty() {
+            self.data.lone_sources = crate::per_file::unit_ids()
+                .iter()
+                .map(|id| self.data.get_source(id))
+                .filter(|&s| s != u16::MAX)
+                .collect();
+        }
+        if let Err(why) = self.place_file(&dir, id, f)
+            && std::env::var_os("LOFT_TRACE_HEADERS").is_some()
+        {
+            eprintln!("[headers] {id} parsed: {why}");
+        }
+    }
+
+    /// @PLN249 B18 — bind the late marks of the partners a lone job placed before the member's
+    /// header sweep declared what they name (`headers::bind_late`): asked when that sweep ends.
+    /// A key the member no longer declares refuses the job, and the driver builds the group.
+    #[cfg(feature = "mmap")]
+    pub(super) fn bind_late_places(&mut self) {
+        if let Err(why) =
+            crate::headers::bind_late(&mut self.data, &self.database, &self.placed_headers)
+        {
+            diagnostic!(
+                self.lexer,
+                Level::Fatal,
+                "{} a partner names what it no longer declares: {why}",
+                crate::per_file::LONE_REFUSED
+            );
         }
     }
 
@@ -985,38 +998,6 @@ impl Parser {
                     crate::per_file::LONE_REFUSED
                 );
                 return;
-            }
-        }
-    }
-
-    /// Is library `id` one [`Self::place_deferred`] places: every `use` of it on the first
-    /// pass loads nothing.
-    pub(super) fn is_deferred(&self, id: &str) -> bool {
-        self.deferred_places.iter().any(|(i, _)| i == id)
-    }
-
-    /// @PLN249 B18 — place the partners the first pass deferred ([`Self::place_at`]), now
-    /// that the member built alone has declared what their headers name; their use of the
-    /// parsed member is allowed here alone.  A placed function keeps the calls its header
-    /// names (`headers::placed_calls`), so the call graph stays whole.  A partner that cannot
-    /// be placed fails the job, which the driver then builds as a group.
-    #[cfg(feature = "mmap")]
-    pub(super) fn place_deferred(&mut self) {
-        let Some(dir) = self.headers_dir.clone() else {
-            return;
-        };
-        for (id, f) in std::mem::take(&mut self.deferred_places) {
-            self.placing_deferred = true;
-            let placed = self.place_file(&dir, &id, &f);
-            self.placing_deferred = false;
-            match placed {
-                Ok(()) => self.record_use_path(&id, &f),
-                Err(why) => diagnostic!(
-                    self.lexer,
-                    Level::Fatal,
-                    "{} {id} could not be placed: {why}",
-                    crate::per_file::LONE_REFUSED
-                ),
             }
         }
     }
@@ -1104,7 +1085,7 @@ impl Parser {
                 for (used, used_file) in &h.uses {
                     if self.source_loaded_from(used_file).is_none() {
                         todo.push((used.clone(), used_file.clone()));
-                    } else if !self.placing_deferred
+                    } else if self.data.lone_sources.is_empty()
                         && !self
                             .placed_files
                             .contains(&crate::file_access::plain_canonical_str(used_file))

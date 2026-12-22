@@ -4169,6 +4169,62 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// @PLN249 B18 — a member built alone whose partner it names, and that names it back: the
+/// partner is placed at the member's `use` of it, before the member declared what the
+/// partner's header names, and each such reference is bound when the member's header sweep
+/// ends (`headers::bind_late`).  Three shapes, `d` edited each time, `d`'s unit held against
+/// a fresh build's:
+/// - the member names the partner's type: `tag(4)` is `back(Job { n: 4 })`, 40, plus 1 — 41;
+///   `back` multiplying by 100 makes it 401;
+/// - the partner's body travels (a written `&text` parameter) and calls the member: `tag(4,
+///   "x")` writes "xt" and adds its length to 40 — 42, then 402;
+/// - the partner's signature names the member's type: `show(make(4))` is 40 + 1 — 41, then 401.
+#[test]
+fn a_member_and_its_partner_naming_each_other_are_built_alone() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let cases = [
+        (
+            "lone_type",
+            "use d;\npub struct Job { pub n: integer }\npub fn tag(n: integer) -> integer { d::back(Job { n: n }) + 1 }\n",
+            "use a;\npub fn back(j: a::Job) -> integer { j.n * 10 }\n",
+            "use a;\nfn main() {\n  println(\"{a::tag(4)}\");\n}\n",
+            ("41", "j.n * 10", "j.n * 100", "401"),
+        ),
+        (
+            "lone_travel",
+            "use d;\npub struct Job { pub n: integer }\npub fn tag(n: integer, why: &text) -> integer { why += \"t\"; d::back(Job { n: n }) + len(why) }\n",
+            "use a;\npub fn back(j: a::Job) -> integer { j.n * 10 }\n",
+            "use a;\nfn main() {\n  w = \"x\";\n  println(\"{a::tag(4, w)} {w}\");\n}\n",
+            ("42 xt", "j.n * 10", "j.n * 100", "402 xt"),
+        ),
+        (
+            "lone_back_type",
+            "use d;\npub fn show(t: d::Thing) -> integer { t.v + 1 }\npub fn tag(n: integer) -> integer { show(d::make(n)) }\n",
+            "use a;\npub struct Thing { pub v: integer }\npub fn make(n: integer) -> Thing { Thing { v: n * 10 } }\n",
+            "use a;\nfn main() {\n  println(\"{a::tag(4)}\");\n}\n",
+            ("41", "n * 10", "n * 100", "401"),
+        ),
+    ];
+    for (name, a, d, main, (first, from, to, second)) in cases {
+        let dir = scratch(name);
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(dir.join("lib")).expect("lib dir");
+        for (file, text) in [("lib/a.loft", a), ("lib/d.loft", d), ("main.loft", main)] {
+            fa::write(dir.join(file), text).expect("write a source");
+        }
+        assert_eq!(build(loft, &dir).answer, first, "{name}");
+        let step = edit_and_compare_cuts(loft, &dir, "lib/d.loft", from, to);
+        assert_eq!(step.answer, second, "{name}");
+        assert_eq!(step.alone, ["lib/d.loft"], "{name}");
+        assert_eq!(
+            step.fronts,
+            ["lib/d.loft"],
+            "{name}: built alone, nothing after"
+        );
+        let _ = fa::remove_dir_all(&dir);
+    }
+}
+
 /// @PLN249 B18 — a member a cycle of calls joins to another file's is built with its group:
 /// the other file's header facts are one fixpoint with the member's old bodies.  `p` and `q` use
 /// each other; `p::ping` calls `q::pong`.  `ping(5)` reaches `pong(4)`, which pushes 4 and
