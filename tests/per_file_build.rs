@@ -4700,8 +4700,8 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
 /// (`@declared`, `Parser::walks_later`).  `caller` finds the label starting "__ref_" at 0, so
 /// the answer is `[2, 0]`, and then `[2, 0]` again after an edit of `a` that changes only `a`.
 ///
-/// @falsified-at the commit before with `walks_later` answering false — `a`'s stored unit
-/// minted `__work_c1` as `v9`, the fresh build's `b`.
+/// @falsified-at 7cd5ec5aec with `walks_later` answering false — `a`'s stored unit minted
+/// `__work_c1` as `v9`, where the fresh build has `b`.
 #[test]
 fn a_member_built_alone_sees_a_partner_read_later_as_declared() {
     let loft = env!("CARGO_BIN_EXE_loft");
