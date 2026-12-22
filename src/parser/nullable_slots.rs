@@ -24,10 +24,41 @@ fn arm_holders(value: &Value, data: &crate::data::Data, out: &mut Vec<u16>) -> b
             .last()
             .is_some_and(|v| arm_holders(v, data, out)),
         Value::Insert(ops) => ops.last().is_some_and(|v| arm_holders(v, data, out)),
-        Value::Call(d, args) if crate::use_analysis::is_projection_op(data, *d) => {
+        // A captured record is held by the closure record it is read through.
+        Value::Call(d, args)
+            if crate::use_analysis::is_projection_op(data, *d)
+                || data.def(*d).name() == "OpGetDbRef" =>
+        {
             args.first().is_some_and(|v| arm_holders(v, data, out))
         }
         _ => false,
+    }
+}
+
+/// The closure record behind each arm of a branch that is a captured record read whole.
+fn captured_arms(value: &Value, data: &crate::data::Data, out: &mut Vec<u16>) {
+    match value.unspan() {
+        Value::If(_, t, e) => {
+            captured_arms(t, data, out);
+            captured_arms(e, data, out);
+        }
+        Value::Block(b) => {
+            if let Some(last) = b.operators.last() {
+                captured_arms(last, data, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                captured_arms(last, data, out);
+            }
+        }
+        other => {
+            if let Some((holder, _)) = crate::use_analysis::captured_place(data, other)
+                && !out.contains(&holder)
+            {
+                out.push(holder);
+            }
+        }
     }
 }
 
@@ -135,13 +166,26 @@ impl Parser {
     /// from a local of the author's (`y = a ?? mk(); s.f = y`).  The copy stays: the source may
     /// lie in the slot under another name, and the slot is cleared before it is written.
     ///
+    /// A branch with an arm that is a captured record is named the same way, as a view of the
+    /// closure record: the scope pass gives each arm that makes a value its owner beside it.
+    /// A branch over the frame's own places needs no name, since the stash copies those.
+    ///
     /// Every other value comes back as it was, and so does a `??` with an arm that ends in no
     /// variable: nothing here says who holds that one.  `LOFT_NO_COALESCE_NAME=1` binds all of
     /// them straight.
     fn name_coalesced(&mut self, value: Value, tp: &Type, list: &mut Vec<Value>) -> Value {
         let mut holders = Vec::new();
-        let named = matches!(value.unspan(), Value::Block(bl) if bl.name == "ncc"
-            && bl.operators.last().is_some_and(|tail| arm_holders(tail, &self.data, &mut holders)));
+        let named = match value.unspan() {
+            Value::Block(bl) if bl.name == "ncc" => bl
+                .operators
+                .last()
+                .is_some_and(|tail| arm_holders(tail, &self.data, &mut holders)),
+            Value::If(..) => {
+                captured_arms(&value, &self.data, &mut holders);
+                !holders.is_empty()
+            }
+            _ => false,
+        };
         if self.first_pass
             || !named
             || crate::env_once!(std::env::var_os("LOFT_NO_COALESCE_NAME").is_some())
