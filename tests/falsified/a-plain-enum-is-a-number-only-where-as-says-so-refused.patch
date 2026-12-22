@@ -1,0 +1,375 @@
+diff --git b/src/parser/call_args.rs a/src/parser/call_args.rs
+index 18c6e22e0b..6682422691 100644
+--- b/src/parser/call_args.rs
++++ a/src/parser/call_args.rs
+@@ -11,23 +11,6 @@ use super::{
+ };
+ 
+ impl Parser {
+-    /// Two operands, each a value of the same plain enum (a `&E` included); a `never` operand
+-    /// is a value of the other's enum (`@FR-C-Never`).
+-    fn one_plain_enum(types: &[Type]) -> bool {
+-        let plain = |t: &Type| match t.peel_link().base() {
+-            Type::Enum(d, false, _) => Some(*d),
+-            _ => None,
+-        };
+-        let never = |t: &Type| matches!(t.base(), Type::Never);
+-        types.len() == 2
+-            && match (plain(&types[0]), plain(&types[1])) {
+-                (Some(l), Some(r)) => l == r,
+-                (Some(_), None) => never(&types[1]),
+-                (None, Some(_)) => never(&types[0]),
+-                (None, None) => false,
+-            }
+-    }
+-
+     /// Convert and validate each positional argument for a call.
+     #[expect(clippy::too_many_lines, reason = "inherited")]
+     pub(super) fn process_call_args(
+@@ -451,14 +434,7 @@ impl Parser {
+                     arg_at.as_ref(),
+                 )
+             } else {
+-                // `@FR-Op-EnumNum` — the standard library orders and compares two values of one
+-                // plain enum through their variant numbers: the program wrote no integer.
+-                let asked = self.enum_number_asked;
+-                self.enum_number_asked |=
+-                    self.data.def(d_nr).name().starts_with("Op") && Self::one_plain_enum(types);
+-                let accepted = self.convert_admitting(&mut actual_code, actual_type, &tp);
+-                self.enum_number_asked = asked;
+-                accepted
++                self.convert_admitting(&mut actual_code, actual_type, &tp)
+             };
+             if accepted && report {
+                 let pos = arg_pos
+diff --git b/src/parser/compare.rs a/src/parser/compare.rs
+index d3bc748d01..5a44593d8c 100644
+--- b/src/parser/compare.rs
++++ a/src/parser/compare.rs
+@@ -1056,24 +1056,6 @@ impl Parser {
+     /// the `operator` method of a built form, or a named method for a form a type cannot
+     /// define yet.  Empty when the left operand is not a program's type.
+     pub(super) fn operator_cure(&self, spelled: &str, types: &[Type]) -> String {
+-        // `@FR-Op-EnumNum` — a plain enum beside a number (or alone under `-`) asks for its
+-        // variant number, which is `as integer`.
+-        if let Some(e) = types
+-            .iter()
+-            .find(|t| matches!(t.peel_link().base(), Type::Enum(_, false, _)))
+-            && types.iter().all(|t| {
+-                matches!(
+-                    t.peel_link().base(),
+-                    Type::Enum(_, false, _) | Type::Integer(..) | Type::Float | Type::Single
+-                )
+-            })
+-            && (types.len() == 1
+-                || types
+-                    .iter()
+-                    .any(|t| !matches!(t.peel_link().base(), Type::Enum(_, false, _))))
+-        {
+-            return self.enum_number_cure(e, &crate::data::I32);
+-        }
+         // A type variable is not a type a program declares an operator on: its cure is a bound.
+         if !self.programs_own_left(types) {
+             return String::new();
+diff --git b/src/parser/convert.rs a/src/parser/convert.rs
+index d65a7a56eb..b80224e22f 100644
+--- b/src/parser/convert.rs
++++ a/src/parser/convert.rs
+@@ -1155,49 +1155,6 @@ impl Parser {
+         }
+     }
+ 
+-    /// `@FR-Op-EnumNum` — the cure a refusal appends when a plain enum stands where a number
+-    /// is expected: `as` the number type, which takes the variant number.  Empty otherwise.
+-    pub(crate) fn enum_number_cure(&self, from: &Type, to: &Type) -> String {
+-        let from = from.peel_link();
+-        if !matches!(from.base(), Type::Enum(_, false, _))
+-            || !matches!(to.base(), Type::Integer(..) | Type::Float | Type::Single)
+-        {
+-            return String::new();
+-        }
+-        let n = if matches!(to.base(), Type::Integer(..)) {
+-            to.base().source_name(&self.data)
+-        } else {
+-            "integer".to_string()
+-        };
+-        format!(
+-            " — a `{}` is an enum, not a number: write `as {n}` for its variant number (the first \
+-             variant is 1)",
+-            from.base().source_name(&self.data)
+-        )
+-    }
+-
+-    /// `@FR-Op-EnumNum` — a plain enum bound to a local declared as a number, refused with the
+-    /// cure.
+-    pub(crate) fn refuse_enum_as_number(
+-        &mut self,
+-        from: &Type,
+-        to: &Type,
+-        local: &str,
+-        at: &crate::lexer::Position,
+-    ) {
+-        if self.first_pass {
+-            return;
+-        }
+-        let cure = self.enum_number_cure(from, to);
+-        let msg = format!(
+-            "expected {}, got {} on `{local}`, declared `{}`{cure}",
+-            to.base().source_name(&self.data),
+-            from.base().source_name(&self.data),
+-            to.base().source_name(&self.data)
+-        );
+-        self.lexer.pos_diagnostic(Level::Error, at, &msg);
+-    }
+-
+     /// `@FR-T-Sub` — a value synthesised as `is_type` is accepted where `should` is expected
+     /// when `is_type ⤳ should`, and `code` is rewritten to deliver it (a widening, a member-wise
+     /// tuple rebuild, a variant into its enum).  `false` when no conversion is licensed; the
+@@ -1205,15 +1162,6 @@ impl Parser {
+     #[track_caller]
+     #[expect(clippy::too_many_lines, reason = "inherited")]
+     pub(crate) fn convert(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
+-        // `@FR-Op-EnumNum` — a plain enum becomes its variant number only where the program asks
+-        // for it (`enum_number_asked`): `k as integer`, never a slot that happens to hold one.
+-        if !self.enum_number_asked
+-            && !self.first_pass
+-            && matches!(is_type.base(), Type::Enum(_, false, _))
+-            && matches!(should.base(), Type::Integer(..))
+-        {
+-            return false;
+-        }
+         self.convert_cursor_keeps(code, is_type, should);
+         // `@FR-N-Intro`, `@FR-C-Never` — a value typed `null` that is not the literal itself is
+         // an `if` or `match` whose other arms never finish (`if c { return x } else { null }`):
+@@ -2538,11 +2486,7 @@ impl Parser {
+             {
+                 return true;
+             }
+-            // `@FR-Op-EnumNum` — a plain enum is its variant number only where the program asks
+-            // (`enum_number_asked`); `convert` says the same.
+-            if let (Type::Enum(_, false, _), Type::Integer(_)) = (test_type, should)
+-                && (self.enum_number_asked || self.first_pass)
+-            {
++            if let (Type::Enum(_, false, _), Type::Integer(_)) = (test_type, should) {
+                 return true;
+             }
+             if let Type::Reference(r, _) = should
+@@ -2725,12 +2669,11 @@ impl Parser {
+                     self.data.def(have_nr).position()
+                 );
+             } else {
+-                let cure = self.enum_number_cure(test_type, should);
+                 diagnostic_at!(
+                     self.lexer,
+                     pos,
+                     Level::Error,
+-                    "expected {want}, got {have} on {context}{cure}"
++                    "expected {want}, got {have} on {context}"
+                 );
+             }
+         }
+diff --git b/src/parser/dispatch.rs a/src/parser/dispatch.rs
+index 6586976e6a..3a804f91aa 100644
+--- b/src/parser/dispatch.rs
++++ a/src/parser/dispatch.rs
+@@ -169,29 +169,7 @@ impl Parser {
+     /// lone definition takes them, so a member of a set must too.  Asked through the same
+     /// predicate `convert` scans with ([`crate::data::Data::converts_with`]), the handle and
+     /// plain-enum flattening included, so the two cannot disagree about which conversion exists.
+-    /// `@FR-Op-EnumNum` — a plain enum given where a member of the set takes a number: the cure
+-    /// is `as` that number type.  Empty when no such member is declared.
+-    fn enum_member_cure(&self, given: &[Type], routines: &[u32]) -> String {
+-        for (i, g) in given.iter().enumerate() {
+-            for &r in routines {
+-                if let Some(a) = self.data.def(r).attributes.get(i) {
+-                    let cure = self.enum_number_cure(g, &a.typedef);
+-                    if !cure.is_empty() {
+-                        return cure;
+-                    }
+-                }
+-            }
+-        }
+-        String::new()
+-    }
+-
+     fn converts_implicitly(&self, arg: &Type, param: &Type) -> bool {
+-        // `@FR-Op-EnumNum`: a plain enum reaches an integer slot only by `as`.
+-        if matches!(arg.base(), Type::Enum(_, false, _))
+-            && matches!(param.base(), Type::Integer(..))
+-        {
+-            return false;
+-        }
+         let check = match arg.base() {
+             Type::Reference(_, _) => Type::Reference(self.data.def_nr("reference"), Deps::none()),
+             Type::Enum(_, false, _) => Type::Enum(0, false, Deps::none()),
+@@ -952,17 +930,14 @@ impl Parser {
+                     }
+                 }
+                 let declared: Vec<String> = routines
+-                    .iter()
+-                    .map(|&r| self.data.overload_signature(name, r))
++                    .into_iter()
++                    .map(|r| self.data.overload_signature(name, r))
+                     .collect();
+-                let mut cure = self.literal_width_cure(name, given, args);
+-                if cure.is_empty() {
+-                    cure = self.enum_member_cure(given, &routines);
+-                }
+                 format!(
+-                    "no definition of `{name}` takes ({}) — declared: {}{cure}",
++                    "no definition of `{name}` takes ({}) — declared: {}{}",
+                     shown.join(", "),
+                     declared.join(", "),
++                    self.literal_width_cure(name, given, args)
+                 )
+             }
+             _ => return,
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index 5d74dc2ffb..1eb51fec18 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -6603,9 +6603,11 @@ use a separate collection or add after the loop"
+                 self.refuse_link_into_record_place(&rhs_pos);
+             }
+         }
+-        // `@FR-Op-EnumNum` — a plain enum is no integer at any position, a local DECLARED
+-        // `integer` included: `y: integer = Colour.Green` says `as integer`.  Refused here with
+-        // that cure, and typed as the integer it asks for, so the re-type check says nothing more.
++        // `@FR-T-Sub` / `@FR-C-Var` — a plain enum converts to its integer tag at EVERY checking
++        // position, and a local DECLARED `integer` is one: the argument, return, field and
++        // element positions took `Colour.Green` as 2 while `y: integer = Colour.Green` (and a
++        // reassignment of `y`, and an `if` joining into it) was refused as a re-type
++        // (loft#1932).  The conversion is the one `convert` emits at those positions.
+         if op == "="
+             && let Value::Var(v) = to.unspan()
+             && *v < self.vars.count()
+@@ -6614,9 +6616,7 @@ use a separate collection or add after the loop"
+             && !matches!(s_type, Type::Optional(_))
+             && matches!(s_type.base(), Type::Enum(_, false, _))
+         {
+-            let declared = self.vars.tp(*v).clone();
+-            let local = self.vars.name(*v).to_string();
+-            self.refuse_enum_as_number(&s_type, &declared, &local, &rhs_pos);
++            *code = self.cl("OpConvIntFromEnum", std::slice::from_ref(code));
+             s_type = crate::data::I64.clone();
+         }
+         // `@FR-Cap-Own` — note whether this assignment to a sandboxed local is a struct literal
+diff --git b/src/parser/fields.rs a/src/parser/fields.rs
+index ccfb625a2c..95cecf0dd6 100644
+--- b/src/parser/fields.rs
++++ a/src/parser/fields.rs
+@@ -2864,11 +2864,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
+                 Some(&index_start),
+             )
+         {
+-            let cure = self.enum_number_cure(&index_t, &crate::data::I32);
+             diagnostic!(
+                 self.lexer,
+                 Level::Error,
+-                "Invalid index type {} on vector{cure}",
++                "Invalid index type {} on vector",
+                 index_t.show(&self.data, &self.vars)
+             );
+         }
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index 94725eae9a..e6b74b79f3 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -2084,10 +2084,6 @@ pub struct Parser {
+     /// field reads is a `$` used WHOLE — passed on, or a method's receiver — which reads every
+     /// field of the record, those not filled yet among them.
+     pub(crate) init_dollar_uses: u32,
+-    /// `@FR-Op-EnumNum` — the program asks for a plain enum's variant number here: an `as`, or
+-    /// an operator over two values of one enum, which the standard library answers through
+-    /// their numbers.  Anywhere else a plain enum is no integer (`Parser::convert`).
+-    pub(crate) enum_number_asked: bool,
+     pub(crate) init_dollar_field_reads: u32,
+     /// @PLN196 — while a field default that reads `$` and builds a value is re-parsed into a
+     /// function of its own, the struct whose record `$` is there: inside that function `$`
+@@ -3064,7 +3060,6 @@ impl Parser {
+             default_path_reads: Vec::new(),
+             init_reads_record: false,
+             init_dollar_uses: 0,
+-            enum_number_asked: false,
+             init_dollar_field_reads: 0,
+             dollar_record: None,
+             upgrade_fills: false,
+diff --git b/src/parser/objects.rs a/src/parser/objects.rs
+index 93e7077954..888236cabc 100644
+--- b/src/parser/objects.rs
++++ a/src/parser/objects.rs
+@@ -5676,28 +5676,6 @@ impl Parser {
+             till_tp = crate::data::I64.clone();
+             crate::data::I64.clone()
+         } else {
+-            // `@FR-Op-EnumNum` — a number range that ends at a plain enum asks for its variant
+-            // number without an `as`: refused at the range, naming the cure, and the end read
+-            // as that number so the lowering's own test says nothing more.
+-            if !open_end
+-                && matches!(in_type.base(), Type::Integer(..))
+-                && !matches!(till_tp, Type::Optional(_))
+-                && matches!(till_tp.base(), Type::Enum(_, false, _))
+-            {
+-                if !self.first_pass {
+-                    let cure = self.enum_number_cure(&till_tp, &in_type);
+-                    diagnostic!(
+-                        self.lexer,
+-                        Level::Error,
+-                        "a range of `{}` ends at a `{}`{cure}",
+-                        in_type.base().source_name(&self.data),
+-                        till_tp.base().source_name(&self.data)
+-                    );
+-                }
+-                let end = std::mem::replace(&mut till, Value::Null);
+-                till = self.cl("OpConvIntFromEnum", &[end]);
+-                till_tp = crate::data::I64.clone();
+-            }
+             in_type
+         };
+         // The end's type as written, for the element type's join below (`till_tp` is moved
+diff --git b/src/parser/operators.rs a/src/parser/operators.rs
+index 0ac9a01415..45d96985b2 100644
+--- b/src/parser/operators.rs
++++ a/src/parser/operators.rs
+@@ -6787,11 +6787,9 @@ impl Parser {
+                     } else {
+                         self.operator_conversion(code, cast_src, &tp)
+                     };
+-                    let asked = std::mem::replace(&mut self.enum_number_asked, true);
+                     let converted = by_operator == Some(true)
+                         || self.convert(code, cast_src, &tp)
+                         || self.cast(code, cast_src, &tp);
+-                    self.enum_number_asked = asked;
+                     if !converted && by_operator == Some(false) && !self.first_pass {
+                         let t = tp.base().source_name(&self.data);
+                         let f = cast_src.base().source_name(&self.data);
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index eeaf4e03bc..8fbf425798 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -4963,11 +4963,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+                         want.source_name(&self.data)
+                     );
+                 } else {
+-                    let cure = self.enum_number_cure(&elem_type, &want);
+                     diagnostic!(
+                         self.lexer,
+                         Level::Error,
+-                        "cannot store {} elements in a vector<{}>{cure}",
++                        "cannot store {} elements in a vector<{}>",
+                         elem_type.source_name(&self.data),
+                         want.source_name(&self.data)
+                     );
+@@ -8247,11 +8246,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+                     );
+                 } else {
+                     // Not a precision question, and no cast makes one of these the other.
+-                    let cure = self.enum_number_cure(&t, in_t);
+                     diagnostic!(
+                         self.lexer,
+                         Level::Error,
+-                        "cannot store {} elements in a vector<{}>{cure}",
++                        "cannot store {} elements in a vector<{}>",
+                         t.source_name(&self.data),
+                         self.data.written_type_name(in_t)
+                     );
