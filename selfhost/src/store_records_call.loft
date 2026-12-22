@@ -1229,6 +1229,134 @@ fn rewrite_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, p: 
   false
 }
 
+// `@FR-B-Ref-Reshape` at the call (`Run::sibling_views_of_written`): a callee that writes a whole
+// value through its `&` parameter `i` replaces what the argument `w` held: the record in place, so
+// a sibling given `w` or a field reads the replacement (`@FR-F-ParamHeap`), and a vector it held
+// released.  Another argument viewing an element of such a vector (`reset(h, h.items[1])`), read
+// by the callee after that write, reads a released record.  `LOFT_RECORDS_NO_SIBLING_WRITE_END=1`
+// reads it as nothing.
+fn sibling_views_of_written(r: Run, s: State, d: integer, i: integer, args: vector<ir::Node>, w: integer) {
+  if env_on("LOFT_RECORDS_NO_SIBLING_WRITE_END") {
+    return;
+  }
+  held = stores_of(state_pts(s, w));
+  for a in args {
+    j = a#index;
+    match binds::unspan_node(a) {
+      NdCall { def_nr: op, args: _ } => {
+        create = op >= 0 && op < len(r.b.data.definitions) && r.b.data.definitions[op]!.name == "OpCreateStack";
+        bv = node_base_var(a);
+        if j != i && !create && bv >= 0 && views_an_element(r.b, a) {
+          shared = bv == w;
+          for k in stores_of(state_pts(s, bv)) {
+            if iset_has(held, k) {
+              shared = true;
+            }
+          }
+          if shared && heap_view_param(r.b, d, j) && reads_param_after_write(r.b, d, i, j) {
+            detail = "the call hands `{var_name(r, w)}` and a view into it: the callee's whole write through its `&` parameter releases the record the view is read from afterwards";
+            r.sibling_write_found += [Finding { kind: "use-after-end", site: UMAX, detail: detail, line: r.line }];
+            add_finding(r, "use-after-end", UMAX, detail);
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
+// Does the accessor chain `a` go through an element of a vector (`v[i]`, `o.items[i]`)?
+fn views_an_element(b: ir::Bundle, a: ir::Node) -> boolean {
+  match binds::unspan_node(a) {
+    NdCall { def_nr: op, args } => {
+      nm = if op >= 0 && op < len(b.data.definitions) { b.data.definitions[op]!.name } else { "" };
+      nm == "OpGetVector" || nm == "OpVectorRef" || (len(args) > 0 && views_an_element(b, args[0]!))
+    }
+    _ => false
+  }
+}
+
+// Is parameter `j` of `d` a view of a heap value (a record, a vector, a struct enum), not a `&`
+// link and not a scalar copy?
+fn heap_view_param(b: ir::Bundle, d: integer, j: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  f = b.data.definitions[d]!.variables;
+  if j < 0 || j >= len(f.variables) || !f.variables[j]!.argument {
+    return false;
+  }
+  t = binds::base(f.variables[j]!.type_def[0] ?? ir::TyVoid);
+  (t is TyReference) || (t is TyVector) || (match t { TyEnum { n: _, is_ref, dep: _ } => is_ref, _ => false })
+}
+
+// Does `d` read its parameter `j` in a top-level statement after the first one that writes a
+// whole value through its `&` parameter `i` (`p = v`, or `OpCopyRecord(v, p, …)` in place)?
+fn reads_param_after_write(b: ir::Bundle, d: integer, i: integer, j: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) || len(b.data.definitions[d]!.code) == 0 {
+    return false;
+  }
+  ops = match binds::unspan_node(b.data.definitions[d]!.code[0]!) {
+    NdBlock { block } => block[0]!.operators,
+    _ => return false,
+  };
+  at = -1;
+  for op in ops {
+    if at < 0 && writes_whole_param(b, op, i) {
+      at = op#index;
+    } else if at >= 0 && mentions_var(op, j) {
+      return true;
+    }
+  }
+  false
+}
+
+fn writes_whole_param(b: ir::Bundle, n: ir::Node, p: integer) -> boolean {
+  u = binds::unspan_node(n);
+  match u {
+    NdSet { var: x, inner } => if x == p {
+      link = match binds::unspan_node(inner) {
+        NdCall { def_nr: c, args: _ } => c >= 0 && c < len(b.data.definitions) && (b.data.definitions[c]!.name == "OpCreateStack" || b.data.definitions[c]!.name == "OpVarRef"),
+        _ => false,
+      };
+      if !link {
+        return true;
+      }
+    },
+    NdCall { def_nr: c, args } => if c >= 0 && c < len(b.data.definitions) && b.data.definitions[c]!.name == "OpCopyRecord" && len(args) > 1 {
+      match binds::unspan_node(args[1]!) {
+        NdVar { n: v } => if v == p {
+          return true;
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if writes_whole_param(b, ch, p) {
+      return true;
+    }
+  }
+  false
+}
+
+fn mentions_var(n: ir::Node, v: integer) -> boolean {
+  u = binds::unspan_node(n);
+  match u {
+    NdVar { n: x } => if x == v {
+      return true;
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if mentions_var(ch, v) {
+      return true;
+    }
+  }
+  false
+}
+
 // A callee writing a fresh value through its `&` parameter on every path hands it to the
 // variable the argument links, and releases what that variable held (`@FR-F-ParamRef`).
 fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>) {
@@ -1258,6 +1386,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
             if !env_on("LOFT_RECORDS_NO_REMINT_ENDS_PLACED") && replaces_keyed_in_place(r.b, d, a#index, 0) {
               remint_ends_placed(r, s, w, state_pts(s, w));
             }
+            sibling_views_of_written(r, s, d, a#index, args, w);
             wb = write_back_of(r.b, r.ops.own_ops, d, a#index);
             if wb != WB_NONE {
               has_kept = wb == WB_MAYBE || wb == WB_NULL_MAYBE;

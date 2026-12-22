@@ -1079,6 +1079,7 @@ fn run_fn(
     copy_shared: [],
     yield_shared: [],
     points_found: [],
+    sibling_write_found: [],
     has_tuple_target: false,
     tuple_target: 0,
     resets: [for _ in 0..total_nodes { false }],
@@ -1479,9 +1480,15 @@ fn sorted_shape_findings(fs: vector<ShapeFinding>) -> vector<ShapeFinding> {
   out
 }
 
-// `Run::unvetoable`'s `points_found` clause (`@FR-H-RefHome`).
+// `Run::unvetoable`'s `points_found` and `sibling_write_found` clauses (`@FR-H-RefHome`,
+// `@FR-B-Ref-Reshape`).
 fn points_found_has(r: Run, f: Finding) -> boolean {
   for p in r.points_found {
+    if p.kind == f.kind && p.site == f.site && p.detail == f.detail {
+      return true;
+    }
+  }
+  for p in r.sibling_write_found {
     if p.kind == f.kind && p.site == f.site && p.detail == f.detail {
       return true;
     }

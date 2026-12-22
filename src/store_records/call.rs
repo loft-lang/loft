@@ -2535,6 +2535,7 @@ impl Run<'_> {
                 let kept = Self::pts(s, *w);
                 self.remint_ends_placed(s, *w, &kept, false);
             }
+            self.sibling_views_of_written(s, d, i, args, *w);
             let write = write_back_of(self.data, d, i);
             if write == WriteBack::None {
                 continue;
@@ -2582,6 +2583,55 @@ impl Run<'_> {
             if let Some(kept) = kept {
                 *s = join_arms(s, &kept);
             }
+        }
+    }
+
+    /// `@FR-B-Ref-Reshape` at the call: a callee that writes a whole value through its `&`
+    /// parameter `i` replaces, inside the call, what the argument `w` held.  The record itself
+    /// is overwritten in place, so a sibling given `w` or one of its fields reads the
+    /// replacement (`@FR-F-ParamHeap`); a vector it held is released.  Another argument that
+    /// views an element of such a vector (`reset(h, h.items[1])`), read by the callee after
+    /// that write, reads a released record.  The compiler refuses such a call, so a program
+    /// that holds one was built without the refusal.  `LOFT_RECORDS_NO_SIBLING_WRITE_END=1` reads
+    /// the call as ending nothing its other arguments view.
+    fn sibling_views_of_written(&mut self, s: &State, d: u32, i: usize, args: &[Value], w: u16) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SIBLING_WRITE_END").is_some()) {
+            return;
+        }
+        for (j, b) in args.iter().enumerate() {
+            let Value::Call(op, _) = b.unspan() else {
+                continue;
+            };
+            if j == i
+                || self.data.def(*op).name() == "OpCreateStack"
+                || !views_an_element(self.data, b)
+            {
+                continue;
+            }
+            let Some(bv) = b.base_var() else {
+                continue;
+            };
+            let held = Self::stores_of(&Self::pts(s, w));
+            if (bv != w
+                && !Self::stores_of(&Self::pts(s, bv))
+                    .iter()
+                    .any(|k| held.contains(k)))
+                || !heap_view_param(self.data, d, j)
+                || !reads_param_after_write(self.data, d, i, j)
+            {
+                continue;
+            }
+            let detail = format!(
+                "the call hands `{}` and a view into it: the callee's whole write through its `&` \
+                 parameter releases the record the view is read from afterwards",
+                self.var_name(w)
+            );
+            self.sibling_write_found.insert(super::Finding {
+                kind: "use-after-end",
+                site: u32::MAX,
+                detail: detail.clone(),
+            });
+            self.find("use-after-end", u32::MAX, detail);
         }
     }
 
@@ -2870,6 +2920,68 @@ fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) -> bool {
         }
     });
     hit
+}
+
+/// Does the accessor chain `a` go through an element of a vector (`v[i]`, `o.items[i]`)?
+fn views_an_element(data: &Data, a: &Value) -> bool {
+    match a.unspan() {
+        Value::Call(op, args) => {
+            matches!(data.def(*op).name(), "OpGetVector" | "OpVectorRef")
+                || args.first().is_some_and(|x| views_an_element(data, x))
+        }
+        _ => false,
+    }
+}
+
+/// Is parameter `j` of `d` a view of a heap value (a record, a vector, a struct enum), not a
+/// `&` link and not a scalar copy?
+fn heap_view_param(data: &Data, d: u32, j: usize) -> bool {
+    let vars = &data.def(d).variables;
+    let Ok(q) = u16::try_from(j) else {
+        return false;
+    };
+    if !vars.is_argument(q) {
+        return false;
+    }
+    let tp = vars.tp(q).base();
+    !matches!(tp, crate::data::Type::RefVar(_))
+        && (tp.heap_def_nr().is_some()
+            || matches!(
+                tp,
+                crate::data::Type::Vector(..) | crate::data::Type::Enum(_, true, _)
+            ))
+}
+
+/// Does `d` read its parameter `j` in a top-level statement after the first one that writes a
+/// whole value through its `&` parameter `i` (`p = v`, or the record copied into it in place,
+/// `OpCopyRecord(v, p, …)`)?  A read inside that same statement is not seen, which can only miss
+/// a finding.
+fn reads_param_after_write(data: &Data, d: u32, i: usize, j: usize) -> bool {
+    let (Ok(p), Ok(q)) = (u16::try_from(i), u16::try_from(j)) else {
+        return false;
+    };
+    let Value::Block(b) = data.def(d).code.unspan() else {
+        return false;
+    };
+    let Some(at) = b.operators.iter().position(|op| {
+        op.any_node(&mut |n| match n {
+            Value::Set(v, rhs) => {
+                *v == p
+                    && !matches!(rhs.unspan(), Value::Call(c, _)
+                        if matches!(data.def(*c).name(), "OpCreateStack" | "OpVarRef"))
+            }
+            Value::Call(c, a) => {
+                data.def(*c).name() == "OpCopyRecord"
+                    && matches!(a.get(1).map(Value::unspan), Some(Value::Var(v)) if *v == p)
+            }
+            _ => false,
+        })
+    }) else {
+        return false;
+    };
+    b.operators[at + 1..]
+        .iter()
+        .any(|op| op.any_node(&mut |n| matches!(n, Value::Var(v) if *v == q)))
 }
 
 /// Is parameter `p` of `d` a `&` link to a store a whole write can replace?

@@ -309,12 +309,11 @@ of a block is its value is one reading shared with the C writer
 included, yields none.
 A copy arm's source-free (F9c, F7-copy, R2b) and the keyed replace's (`OpReplaceKeyed`'s
 trailing operands) release the answer's stores except those a reference argument holds after
-the call, as both writers compare.  A callee that
-writes a fresh value through a `&` argument ends the caller's old store and binds the argument to
-a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain
-parameter argument reports `wrong-end`
-(`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits that `wrong-end`); a write inside a branch joins the written and the kept state
-(`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
+the call, as both writers compare.  A callee that writes a fresh value through a `&` argument ends the caller's old store and binds the
+argument to a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain parameter argument reports
+`wrong-end` (`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits it); a sibling argument viewing an element of a vector that argument holds,
+read by the callee after the write, is a use after its end (`LOFT_RECORDS_NO_SIBLING_WRITE_END=1`, `@FR-B-Ref-Reshape`); a write inside a
+branch joins the written and the kept state (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
 that may still point into a store ended on every path is a use after its end
 (`LOFT_RECORDS_NO_STALE_READS=1`); the value `OpSetDbRef` writes into a slot is handed over, not
 read (`LOFT_RECORDS_SET_DBREF_VALUE_USE=1`).  A call argument that is a value block answering a

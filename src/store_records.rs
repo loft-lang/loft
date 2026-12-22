@@ -1447,6 +1447,11 @@ struct Run<'a> {
     /// (`Run::report_cascade_param_ends`).  The heap graphs do not follow a store reached through
     /// the closure parameter, so they veto none of them.
     relay_end_found: BTreeSet<Finding>,
+    /// A sibling argument's view into a record a callee's whole write replaces
+    /// (`Run::sibling_views_of_written`): the write releases the old record inside a store that
+    /// lives on, and the heap graphs follow stores, not the records within one, so they veto
+    /// none of them.
+    sibling_write_found: BTreeSet<Finding>,
     /// The `par` loops being read, innermost last: the iterated vector and the worker, from
     /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
     par_sources: Vec<(Val, u32)>,
@@ -1543,6 +1548,7 @@ impl Run<'_> {
             || self.points_found.contains(f)
             || self.inline_slot_found.contains(f)
             || self.relay_end_found.contains(f)
+            || self.sibling_write_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -1968,6 +1974,7 @@ fn run_fn<'a>(
         points_found: BTreeSet::new(),
         inline_slot_found: BTreeSet::new(),
         relay_end_found: BTreeSet::new(),
+        sibling_write_found: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
         releasing: false,

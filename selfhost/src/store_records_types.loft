@@ -941,6 +941,10 @@ pub struct Run {
   // follow no stored reference, so they veto none of them.  `LOFT_RECORDS_VETO_POINT_READS=1`
   // lets them veto the reads again.
   pub points_found: vector<Finding>,
+  // `Run.sibling_write_found` — a sibling argument's view into a record a callee's whole write
+  // replaces (`sibling_views_of_written`): the heap graphs follow stores, not the records within
+  // one, so they veto none of them.
+  pub sibling_write_found: vector<Finding>,
   pub has_tuple_target: boolean,
   pub tuple_target: integer,
   // The free nodes after which the code generator resets their variable to null, a lift
