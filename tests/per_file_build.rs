@@ -3146,6 +3146,7 @@ fn a_package_files_job_keeps_its_header() {
 /// its body first calls them: the edges a placed function keeps in the call graph
 /// (`work_buffer::static_calls`).  Operators have no body and are left out.  Answers by hand:
 /// `user(3)` is `g(3) + f(3)` = `(3 + 1) * 3 + (3 + 1)` = 16.
+/// @falsified-at: 026f06039d with the `@calls` lines left unwritten — `u`'s calls read `[]`.
 #[test]
 fn a_header_names_what_its_functions_call() {
     let loft = env!("CARGO_BIN_EXE_loft");
