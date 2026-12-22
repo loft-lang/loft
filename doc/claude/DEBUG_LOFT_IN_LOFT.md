@@ -133,6 +133,10 @@ as the twins are written.  The conventions a ported trace follows are
 
 - `selfhost/bench/lil_check.py` — the gate: which programs fail, not why.  Its `FAIL` lines end
   with the `make lil-diff` line for the first one.
+  `--timings` times every step of every program — Rust's run, `lil_elab`, `lil_middle`,
+  `lil_vm`, `cgen`, the C compiler and the compiled program — and prints them per program,
+  slowest first, beside the verdict.  A `fault timeout` names one step past the per-step
+  `--timeout`; this names which one.
 - `selfhost/compare/compare.py` — the strict per-layer verdict (`EQUAL` / `DIFFERENT` /
   `MISSING`) of the image layers, the run's allocations and leaks, and the binds:
   [plans/91-self-host/1b-compare.md](plans/91-self-host/1b-compare.md).
