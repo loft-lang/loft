@@ -52,7 +52,8 @@ pub struct LenLocal {
   pub vec: ir::Node
 }
 
-// A name an `is` capture rebound, and the variable it named before (-1: none).  Its own element
+// A name a capture rebound, and a variable: for an `is` capture the one the name named before
+// (-1: none), for an arm-root tuple capture the one it is a second name for.  Its own element
 // type: a `vector<VarName>` would be one record set with `names` (`@FR-Col-Group`).
 pub struct CaptureAlias {
   pub name: text,
@@ -266,6 +267,10 @@ pub struct Vars {
   // `Function::is_captures`: the captures an `if x is V { f }` binds, for `@FR-P-CapNoAssign`,
   // apart from `pattern_captures`, which the copy rule's walk reads.
   pub is_captures: vector<integer> = [],
+  // `Parser::capture_aliases` (`@FR-P-Cap-View`): the arm-root captures that are a second name
+  // for the tuple variable they match (`nr`), innermost last; `@FR-P-CapNoAssign` knows them by
+  // their name.
+  pub capture_aliases: vector<CaptureAlias> = [],
   // `Function::const_views` (`@FR-B-View-Base`): the anchors a read of a top-level constant
   // depends on, which the copy rule's walk opens a bind of the constant against.
   pub const_views: vector<integer>,

@@ -393,9 +393,10 @@ A name at an arm's root captures the whole tuple (`@FR-P-Cap`): `p` and `p: _` t
 tuple, `p: (0, msg)` tests the members as the bare pattern does.  The capture is a view of the
 subject's place (`@FR-P-Cap-View`), so `p.0 = 9` writes the subject: the record a `&(…)`
 parameter, a linked local or a loop variable over a `vector<(…)>` holds, a struct field, a
-vector element.  A tuple variable held on the stack has no record a view can name, so its
-capture is refused: link a local (`r = &t;`) and match `r`, take a parameter as `t: &(…)`, or
-bind the members by name.
+vector element.  Over a tuple variable held on the stack — a local no `&` links, a by-value
+parameter — the capture is a second name for the variable: `p.0 = 9` writes `t`, and a write to
+`t` in the arm is seen through `p`.  A capture is never assigned as a whole (`p = …` is
+refused, `@FR-P-CapNoAssign`).
 
 ### Examples
 

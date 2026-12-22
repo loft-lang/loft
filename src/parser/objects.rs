@@ -752,6 +752,14 @@ impl Parser {
         name_pos: &Position,
     ) -> Type {
         let t = self.parse_var_inner(code, name, parent_tp, name_pos);
+        if let Value::Var(v) = code
+            && self
+                .capture_aliases
+                .iter()
+                .any(|(n, a, _)| n == name && a == v)
+        {
+            self.alias_spelled.push((*v, name.to_string()));
+        }
         // C18 step 3 — a linked local of a type on a size cycle lives in a head node.
         if !self.first_pass
             && let Value::Var(v) = code

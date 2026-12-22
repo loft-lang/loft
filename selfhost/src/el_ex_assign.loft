@@ -1540,7 +1540,9 @@ pub fn refuse_binder_assign(e: el::El, vars: el_vars::Vars, at: integer, target:
   // A written text parameter arrives as its shadow; the message names the parameter.
   v = el_vp_census::declared(vars, named);
   shown = el_vp_census::author_spelling(name);
-  if binder == "capture" {
+  // `@FR-P-CapNoAssign` — also a capture that is a second name for the matched tuple variable.
+  aliased = len([for ca in vars.capture_aliases if ca.name == name && ca.nr == named { 1 }]) > 0;
+  if binder == "capture" || aliased {
     el::diag_error(e, at, "`{shown}` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)");
   } else if binder == "loopvar" {
     place = el_vars::loop_element_place(vars, v);

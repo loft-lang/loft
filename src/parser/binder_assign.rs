@@ -28,31 +28,47 @@ impl Parser {
     }
 
     /// Refuse `to = …` when `to` names a declared parameter, an active loop variable or a
-    /// pattern capture of the function being parsed.
-    pub(crate) fn refuse_binder_assign(&mut self, to: &Value, pos: &Position) {
+    /// pattern capture of the function being parsed.  `since` is where `alias_spelled` stood
+    /// when the target's parse began: a capture that is a second name for the matched
+    /// variable is known by the name it was spelled with, not by its variable.
+    pub(crate) fn refuse_binder_assign(&mut self, to: &Value, pos: &Position, since: usize) {
         if self.first_pass {
             return;
         }
         let Value::Var(v) = to.unspan() else {
             return;
         };
+        // `@FR-P-CapNoAssign` — `p = …` where `p` names the matched tuple variable itself.
+        if let Some((_, name)) = self
+            .alias_spelled
+            .get(since..)
+            .and_then(|s| s.iter().rev().find(|(a, _)| a == v))
+        {
+            let name = crate::variables::author_spelling(name);
+            self.refuse_capture_assign(&name, pos);
+            return;
+        }
         match self.vp_binder(*v) {
             Some("param") => self.refuse_param_assign(*v, pos),
             Some("loopvar") => self.refuse_loop_var_assign(*v, pos),
             Some("capture") => {
                 let name =
                     crate::variables::author_spelling(self.vars.written_name(self.vp_declared(*v)));
-                crate::diagnostic_at!(
-                    self.lexer,
-                    pos,
-                    Level::Error,
-                    "`{name}` is a pattern capture and is not assigned: give the new value a \
-                     name of its own (`next = …`)"
-                );
-                self.new_name_fix();
+                self.refuse_capture_assign(&name, pos);
             }
             _ => {}
         }
+    }
+
+    fn refuse_capture_assign(&mut self, name: &str, pos: &Position) {
+        crate::diagnostic_at!(
+            self.lexer,
+            pos,
+            Level::Error,
+            "`{name}` is a pattern capture and is not assigned: give the new value a \
+             name of its own (`next = …`)"
+        );
+        self.new_name_fix();
     }
 
     /// Is this assignment to the parameter `v` the filling of a default: its value is

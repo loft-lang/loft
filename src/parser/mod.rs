@@ -1422,6 +1422,15 @@ pub struct Parser {
     /// column)` of the `match`: pass 2 reads their subject WITH its address, so the capture
     /// views a struct field's place (`@FR-P-Cap-View`).
     pub(crate) tuple_capture_matches: std::collections::HashSet<(u32, u32, u32)>,
+    /// `@FR-P-Cap-View` — the arm-root captures that are a second name for the tuple variable
+    /// they match (`match t { p => … }`, `t` held on the stack): `(name, variable, the
+    /// pattern frame the name ends with)`.  The capture has no variable of its own, so the
+    /// refusal of its assignment (`refuse_binder_assign`) asks by the name, through
+    /// `alias_spelled`.
+    pub(crate) capture_aliases: Vec<(String, u16, usize)>,
+    /// Every read of a name in `capture_aliases`, in parse order: `(variable, name)`.  An
+    /// assignment asks whether its target was spelled through one since its own start.
+    pub(crate) alias_spelled: Vec<(u16, String)>,
     /// A `loop-source-written` notice held to the end of its statement
     /// (`Parser::settle_loop_write`): `(where, what the loop read, the place belongs to the
     /// innermost loop, the depth of the block whose statement wrote it)`.
@@ -2853,6 +2862,8 @@ impl Parser {
             pending_tuple_args: Vec::new(),
             tuple_place_wanted: false,
             tuple_capture_matches: std::collections::HashSet::new(),
+            capture_aliases: Vec::new(),
+            alias_spelled: Vec::new(),
             pending_loop_write: None,
             pattern_binds_pending: Vec::new(),
             pattern_bind_frames: Vec::new(),

@@ -10954,6 +10954,7 @@ use a separate collection or add after the loop"
             let mut target = Value::Null;
             let mut parent_tp = Type::Unknown(0);
             let member_at = *self.lexer.pos();
+            let alias_mark = self.alias_spelled.len();
             let f_type = self.parse_operators(&Type::Unknown(0), &mut target, &mut parent_tp, 0);
             let (read, elem_tp) =
                 self.place_destructure_read(tmp, i, &elems, ref_def_nr, constant.as_ref());
@@ -10966,7 +10967,7 @@ use a separate collection or add after the loop"
                 self.vars.defined(v);
             }
             let var_nr = self.assign_var_nr(&mut target, "=", &f_type, &mut parent_tp);
-            self.refuse_binder_assign(&to, &member_at);
+            self.refuse_binder_assign(&to, &member_at, alias_mark);
             self.preset_rhs = Some((read, elem_tp));
             self.parse_assign_op(&mut target, "=", &f_type, &to, parent_tp, var_nr, false);
             self.preset_rhs = None;
@@ -11780,6 +11781,7 @@ use a separate collection or add after the loop"
         // mis-fires on logical-and.  The start position also points the caret below
         // at the `&` (the cursor has drifted to `;`/`}` by detection time).
         let stmt_start_pos = *self.lexer.peek_pos();
+        let alias_mark = self.alias_spelled.len();
         let started_with_amp = self.lexer.peek_token("&");
         self.amp_present = None;
         // `@C112` — mark the names in a `( … ) =` LHS as bindings for the whole
@@ -12084,7 +12086,7 @@ use a separate collection or add after the loop"
             }
             // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
             for nr in &var_nrs {
-                self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos);
+                self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos, alias_mark);
                 if !self.first_pass
                     && crate::vp_census::on()
                     && let Some(binder) = self.vp_binder(*nr)
@@ -13078,7 +13080,7 @@ use a separate collection or add after the loop"
                     false
                 };
                 if op == "=" {
-                    self.refuse_binder_assign(&to, &stmt_start_pos);
+                    self.refuse_binder_assign(&to, &stmt_start_pos, alias_mark);
                 }
                 let forms_before = self.lexer.call_forms;
                 let result =

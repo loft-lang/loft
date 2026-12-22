@@ -404,19 +404,13 @@ is a view; `..rest` / repetition are fresh vectors); the pattern grammar + prece
 
 ## Deviations
 
-OPEN: **1** — the closed entries, `D-match-1` to `-26`, are in
+OPEN: **0** — the closed entries, `D-match-1` to `-27`, are in
 [matching-history.md](matching-history.md).  P-Alt and P-Cap hold at every pattern position: the
 arm (`|` and `,` alike, over slice patterns too), a tuple subject, a tuple element, a field, a
-slice element, and the arm root's `name: pattern`.
-
-- **D-match-27 — a capture of a whole tuple VARIABLE held on the stack is refused.**  (P-Cap-View)
-  makes `p` in `match t { p => … }` a view of `t`'s place.  A tuple subject held in a record — a
-  `&(…)` parameter, a loop variable over a `vector<(…)>`, a local a `&` links — a struct field and
-  a vector element are viewed so, and a call's answer in the match's own copy.  A local no `&`
-  links and a by-value parameter live on the stack, which no record view names, so the capture is
-  refused, with its cures: `r = &t;` and match `r`, a parameter taken as `t: &(…)`, or the
-  members bound by name.  Guard:
-  `rules/binding/P-Cap-View/a-capture-of-a-tuple-variable-on-the-stack-is-refused.loft`.
+slice element, and the arm root's `name: pattern`.  A capture of a whole tuple views its place
+(P-Cap-View) for every subject: a record's, a struct field's, a vector element's, the match's
+own copy of a call's answer, and a tuple variable held on the stack, which the capture is a
+second name for.
 
 
 A cursor match is `(P-Cursor)`; a sub-rule invocation is `(P-Rule)`, held well-formed by
