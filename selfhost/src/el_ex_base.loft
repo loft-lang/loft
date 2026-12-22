@@ -877,6 +877,13 @@ pub fn projection_op(nm: text) -> boolean {
   nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable" || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetRecord" || nm == "OpRefFromChildRec"
 }
 
+// port: op_sets.rs fn projection_ops (`@FR-B-View`) — does op `nm` answer a VIEW into the store its
+// first argument names?  A record it answers was never delivered, so a name for it borrows: the
+// captured record a closure reads through its record (`OpGetDbRef`) among them.
+pub fn views_its_container(nm: text) -> boolean {
+  nm == "OpGetDbRef" || nm == "OpWalkVec" || (projection_op(nm) && nm != "OpRefFromChildRec")
+}
+
 // A value meeting a declared slot (a local's annotation, a field, a return): as it is where its
 // type is the slot's, converted where both are plain scalars (`Parser::convert`), else null, which
 // the caller refuses.  An unknown on the first pass is taken as it is.

@@ -2751,7 +2751,7 @@ pub fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: b
           }
           nv = el_vars::work_ref(vars, ir::TyReference { n: hd, dep: [] });
           el_vars::mark_inline(vars, nv, "read_through_enum_slot");
-          if el_ex_base::projection_op(el::def(e, cd).name) {
+          if el_ex_base::views_its_container(el::def(e, cd).name) {
             el_vars::set_skip_free(vars, nv, "read_through_enum_slot");
           }
           nv
