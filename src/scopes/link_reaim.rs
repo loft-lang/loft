@@ -367,7 +367,10 @@ impl Reaim {
         if let Some(e) = rebound {
             self.ended.remove(&e);
         }
-        let ended: Vec<u16> = self.ended.keys().copied().collect();
+        // In link order, not the map's: the order confirms the re-binds and the removals, and
+        // so the locals and the code they add (REPRODUCIBLE_OUTPUT.md).
+        let mut ended: Vec<u16> = self.ended.keys().copied().collect();
+        ended.sort_unstable();
         for e in ended {
             if Some(e) != rebound
                 && mentions(stmt, e)
@@ -378,7 +381,8 @@ impl Reaim {
                 }
             }
         }
-        let links: Vec<u16> = self.pending.keys().copied().collect();
+        let mut links: Vec<u16> = self.pending.keys().copied().collect();
+        links.sort_unstable();
         for e in links {
             if Some(e) == rebound {
                 self.pending.remove(&e);
@@ -462,6 +466,7 @@ impl Reaim {
             }
             true
         });
+        dropped.sort_unstable_by_key(|(e, _)| *e);
         for (e, bind) in dropped {
             if let Some(at) = self.pending.remove(&e) {
                 self.ended
@@ -1259,9 +1264,20 @@ fn removal_fixups(
             removal_fixup(data, d, stmt, &followed, plan);
         }
     }
-    states
-        .values()
-        .filter_map(|s| s.keep.as_ref().map(|k| k.var))
+    // In the order the removals first name each bind, as its state was made: the keeps become
+    // the function's null-inits and frees, and their order decides their slots, so a map's
+    // order would make one program's bytecode differ from run to run (REPRODUCIBLE_OUTPUT.md).
+    let mut named = HashSet::new();
+    removals
+        .iter()
+        .filter(|r| named.insert((r.link, r.bind.at)))
+        .filter_map(|r| {
+            states
+                .get(&(r.link, r.bind.at))?
+                .keep
+                .as_ref()
+                .map(|k| k.var)
+        })
         .collect()
 }
 

@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-B-Ref-Reshape: five links followed past one removal, each keeping its element (the removed
+// one keeps the value it named).  Driven by `tests/introspect.rs::link_keeps_emit_the_same_bytecode_every_run`,
+// which asserts the same IR and bytecode in every run: each kept link adds a local, and their
+// order decides their slots.
+struct Rec { n: integer, t: text }
+
+fn main() {
+  v = [Rec { n: 1, t: "a" }, Rec { n: 2, t: "b" }, Rec { n: 3, t: "c" }, Rec { n: 4, t: "d" }, Rec { n: 5, t: "e" }, Rec { n: 6, t: "f" }];
+  p1 = &v[1];
+  p2 = &v[2];
+  p3 = &v[3];
+  p4 = &v[4];
+  p5 = &v[5];
+  v.remove(2);
+  p1.n += 10;
+  p2.n += 20;
+  p3.n += 30;
+  p4.n += 40;
+  p5.n += 50;
+  println("{p1.t}:{p1.n} {p2.t}:{p2.n} {p3.t}:{p3.n} {p4.t}:{p4.n} {p5.t}:{p5.n} {len(v)}");
+}
