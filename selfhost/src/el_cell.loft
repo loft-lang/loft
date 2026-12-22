@@ -19,7 +19,6 @@ use el_types;
 use el_convert;
 use el_ex_assign;
 use el_ex_object;
-use el_ex_into;
 use el_ex_place;
 
 // `cell_value_type`: what the cell's `value` field holds — a canonical 8-byte integer without its
@@ -66,6 +65,12 @@ pub fn nullable_record(e: el::El, t: ir::TypeT) -> boolean {
 // spelling, or as the tagged `__nullable<S>` its field became?
 fn record_value(e: el::El, vt: ir::TypeT) -> boolean {
   nullable_record(e, vt) || is_nullable_wrapper(e, vt)
+}
+
+// Is `t` a closure's hold on a record cell?
+pub fn holds_a_record(e: el::El, t: ir::TypeT) -> boolean {
+  hcd = cell_of(e, t);
+  hcd >= 0 && record_value(e, value_of(e, hcd))
 }
 
 // `cell_struct_name`: `__cell_<stem>`, `__cell_opt_<stem>` for a nullable capture; "" for a type
@@ -245,21 +250,18 @@ fn op_suffix(t: ir::TypeT) -> text {
 // `auto_deref_boxed_scalar`: the cell's value read at `place`, typed as the value.  A nullable
 // value is stored in-band (@C90), so the op is its dense twin's; the type keeps its `?`, so the
 // ordinary discharge rules apply to the read (loft#1408).
-pub fn read(e: el::El, vars: el_vars::Vars, place: ir::Node, cd: integer) -> Ex {
+pub fn read(e: el::El, place: ir::Node, cd: integer) -> Ex {
   vt = value_of(e, cd);
-  raw = vars.cell_place;
-  vars.cell_place = false;
   // `@FR-L-CapWrite` — a record cell is read as the field it is, and the record it answers lies
-  // INSIDE the cell, so the read borrows what it was read through.  The target of a write is the
-  // slot itself, its tag unread.
+  // INSIDE the cell, so the read borrows what it was read through.  Its tag is the reader's to ask,
+  // as a member's is.
   if record_value(e, vt) {
     through = match el_ir::unspan(place) {
       NdVar { n: pv } => pv,
       NdCall { def_nr: _, args } => match el_ir::unspan(args[0] ?? ir::NdNull) { NdVar { n: av } => av, _ => -1 },
       _ => -1
     };
-    got = ex(field_get(e, cd, 0, place) ?? ir::NdNull, if through >= 0 { el_types::with_deps(vt, [through]) } else { vt });
-    return if raw { got } else { el_ex_into::read_through_tag(e, vars, got) ?? got };
+    return ex(field_get(e, cd, 0, place) ?? ir::NdNull, if through >= 0 { el_types::with_deps(vt, [through]) } else { vt });
   }
   // A tuple cell is read as the field it is (`get_field(cell, value)`): a write through the read
   // (`x.0 = …`) is the field's own assignment.
@@ -388,7 +390,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
     }
     return ex(tset!, ir::TyVoid);
   }
-  cur = read(e, vars, c.place, c.cd);
+  cur = read(e, c.place, c.cd);
   // In the lambda the field is written with the read's own setter (a text: `OpSetTextReplace`).
   setter = if c.v < 0 && el_types::base(vt) is TyText { "OpSetTextReplace" } else { "OpSet{op_suffix(vt)}" };
   val = x.code;

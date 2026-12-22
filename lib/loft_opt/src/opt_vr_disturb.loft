@@ -333,6 +333,14 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
   discharged = false;
   for _ in 0..10000 {
     u = loop_shape::unspan(cur);
+    if acc.elems > 0 || acc.field != ANY {
+      // `@FR-B-Disturb` over `@FR-L-CapHeap` — a captured record is a container its fields are
+      // places in, as a parameter is.
+      cap = own::captured_place(b, u);
+      if cap != null {
+        return Place { v: cap!.v, f: if acc.field == ANY { cap!.f } else { cap!.f + acc.field }, depth: acc.elems };
+      }
+    }
     match u {
       NdBlock { block } => {
         unwrapped = unwrap_block_place(b, block[0]!, slot_vars, slot_reads);
@@ -452,7 +460,10 @@ pub fn named_place(b: ir::Bundle, arg: ir::Node) -> Place {
   peeled = peel_walk_vec(b, arg);
   match loop_shape::unspan(peeled) {
     NdVar { n } => Place { v: n, f: ANY, depth: 0 },
-    _ => projection_place(b, peeled),
+    _ => {
+      cap = own::captured_place(b, peeled);
+      if cap != null { Place { v: cap!.v, f: cap!.f, depth: 0 } } else { projection_place(b, peeled) }
+    },
   }
 }
 
