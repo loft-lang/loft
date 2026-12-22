@@ -5,6 +5,7 @@
 // closure record it captures into (`closure_value`), and what the body writes or reads of the
 // names it captures (`writes_a_name`, `captured_names`, `reads_view_of`).
 // A part of `el_ex_assign`.
+use el_fn_sources;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -394,6 +395,22 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // its local became; any other written capture is refused below.
       written: vector<text> = [];
       raw_caps = if e.context < 0 { [] } else { captured_names(e, vars, body!, own) };
+      // `Parser::capture_chosen_closures`: a fn local a branch chose brings the closures it was
+      // chosen from, so the record holds each under the name it was built as (`@FR-L-CapOne`).
+      if e.context >= 0 && env_variable("LOFT_NO_CHOSEN_CLOSURE_CAPTURE") == null {
+        chosen: vector<text> = [];
+        for rc in raw_caps {
+          rv = el_vars::program_var(vars, rc);
+          if rv >= 0 && !vars.vars[rv].argument {
+            for cn in el_fn_sources::chosen_closures(vars, rv) {
+              if !chosen.contains(cn) && !raw_caps.contains(cn) && !el_vars::binding_ended(vars, el_vars::program_var(vars, cn)) {
+                chosen += [cn];
+              }
+            }
+          }
+        }
+        raw_caps += chosen;
+      }
       // (The captures are the FIRST pass's, as Rust's `capture_context` is: a local of the
       // enclosing body bound only after the lambda, `h = …` below it, is no capture on the
       // second pass either — the lambda's own `h` stays its own.)

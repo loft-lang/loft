@@ -4,6 +4,7 @@
 // Expression elaboration, part: assignments to places (fields, elements, keyed slots), declarations
 // and record field defaults.
 // A compound write through a name that stands for a place is part of references `&T` (`@F21`).
+use el_fn_sources;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -4357,19 +4358,10 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   x = el_ex_assign::expression(e, vars, rhs!);
   vars.enum_hint = keep_decl_hint;
   vars.wide_lit_ok = keep_decl_wlo;
-  if vars.closure_made {
-    if v >= 0 && !vars.closure_bound.contains(v) {
-      vars.closure_bound += [v];
-      vars.closure_bound_d += [vars.closure_made_d];
-    } else if v >= 0 {
-      for dcb in vars.closure_bound {
-        if dcb == v && (vars.closure_bound_d[dcb#index] ?? -1) != vars.closure_made_d {
-          vars.closure_bound_d[dcb#index] = -1;
-        }
-      }
-    }
-    vars.closure_made = false;
+  if v >= 0 && el_types::base(declared!) is TyFunction {
+    el_fn_sources::note_value(e, vars, v, x.code);
   }
+  el_fn_sources::note_closure(vars, v);
   if vars.last_closure_w >= 0 && v >= 0 {
     vars.clos_fn += [v];
     vars.clos_w += [vars.last_closure_w];

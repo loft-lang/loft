@@ -2072,7 +2072,7 @@ or build a local and use that."
         let stored_name = format!("n_{lambda_name}");
 
         let outer_context = self.context;
-        let outer_vars = std::mem::replace(
+        let mut outer_vars = std::mem::replace(
             &mut self.vars,
             Function::new(&lambda_name, self.lexer.pos().file.as_str()),
         );
@@ -2238,6 +2238,7 @@ or build a local and use that."
         // Reference captures vs inline-bytes for everything else).
         // The collect helper accepts a missing closure_record and
         // takes the lambda's capture list instead.
+        self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
             collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
             self.note_relayed_capture_writes(outer_context, d_nr);
@@ -2558,7 +2559,7 @@ or build a local and use that."
         }
 
         let outer_context = self.context;
-        let outer_vars = std::mem::replace(
+        let mut outer_vars = std::mem::replace(
             &mut self.vars,
             Function::new(&lambda_name, self.lexer.pos().file.as_str()),
         );
@@ -2740,6 +2741,7 @@ or build a local and use that."
         // Reference captures vs inline-bytes for everything else).
         // The collect helper accepts a missing closure_record and
         // takes the lambda's capture list instead.
+        self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
             collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
             self.note_relayed_capture_writes(outer_context, d_nr);
@@ -8373,6 +8375,92 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }),
         }
         self.shared_captures(&out)
+    }
+
+    /// `@FR-L-CapOne` — a lambda that captures a fn local a BRANCH chose (`a = if c { fwd } else
+    /// { inner }`) captures the closures the branch chose from as well, so its record holds each
+    /// under the name it was built as.  Which one `a` is stays a fact of the run; that the
+    /// record owns them all, where it leaves the frame, is a fact of the text
+    /// (`borrow_branch_shared`).  `outer` is the enclosing function's table.
+    ///
+    /// Only a local the enclosing frame built, still in scope: a parameter's closure is the
+    /// caller's.  The record's layout is the first pass's.
+    fn capture_chosen_closures(&mut self, d_nr: u32, outer: &mut Function) {
+        if self.captured_names.is_empty() || !crate::keys::chosen_closure_capture() {
+            return;
+        }
+        std::mem::swap(&mut self.vars, outer);
+        let mut found: Vec<u16> = Vec::new();
+        for (name, _) in &self.captured_names {
+            let v = self.vars.var(crate::variables::VarName::written(name));
+            if v != u16::MAX && !self.vars.is_argument(v) {
+                self.chosen_closures(v, &mut found);
+            }
+        }
+        let names: Vec<String> = found
+            .iter()
+            .map(|&v| self.vars.name(v).to_string())
+            .collect();
+        std::mem::swap(&mut self.vars, outer);
+        let record = self.data.def(d_nr).closure_record();
+        for name in names {
+            if self.captured_names.iter().any(|(n, _)| *n == name)
+                || (!self.first_pass
+                    && (record == u32::MAX || self.data.attr(record, &name) == usize::MAX))
+            {
+                continue;
+            }
+            if let Some(entry) = self.capture_context.iter().find(|(n, _)| *n == name) {
+                self.captured_names.push(entry.clone());
+            }
+        }
+    }
+
+    /// The fn locals, each holding a closure of its own, that fn local `v` was chosen from.
+    /// Empty where every assignment of `v` so far gave it one and the same local, and where a
+    /// choice is a closure with no name (`else { fn(q) { q + k } }`): no capture can own that
+    /// one, so owning the others by name would settle nothing.  The same where the closure's own
+    /// name was assigned again.
+    fn chosen_closures(&self, v: u16, out: &mut Vec<u16>) {
+        let mut chosen = false;
+        let mut found = Vec::new();
+        let mut work = vec![v];
+        let mut seen = Vec::new();
+        while let Some(d) = work.pop() {
+            if seen.contains(&d) {
+                continue;
+            }
+            seen.push(d);
+            let Some(given) = self.vars.fn_sources(d) else {
+                // A parameter, or a local bound some other way.
+                return;
+            };
+            if given.named.is_empty() {
+                if d == v {
+                    return;
+                }
+                // Assigned twice, its name may hold another closure than the choice took.
+                if given.unnamed && given.binds > 1 {
+                    return;
+                }
+                if given.unnamed {
+                    found.push(d);
+                }
+                continue;
+            }
+            if given.unnamed {
+                return;
+            }
+            chosen |= given.named.len() > 1 || given.plain;
+            work.extend(&given.named);
+        }
+        if chosen {
+            for d in found {
+                if !out.contains(&d) {
+                    out.push(d);
+                }
+            }
+        }
     }
 
     /// `@FR-L-CapTuple`, `@FR-L-CapFields` — the values behind the captured locals `caps` that

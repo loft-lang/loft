@@ -176,6 +176,16 @@ pub struct PendingLoopWrite {
 // `Function::amp_link_edges`' pair: `link` was bound `&target`.
 pub struct LinkEdge { pub link: integer, pub target: integer }
 
+// The values a fn local may have been assigned: the fn locals named, in how many assignments,
+// whether one is a lambda that captures nothing, and whether one is a closure with no name.
+pub struct FnSources {
+  pub v: integer,
+  pub named: vector<integer> = [],
+  pub binds: integer = 0,
+  pub plain: boolean = false,
+  pub unnamed: boolean = false
+}
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -550,6 +560,8 @@ pub struct Vars {
   // (Beside each, the lambda it holds, -1 once it was bound to two: `fn_lambda_of`'s MAX.)
   pub closure_bound_d: vector<integer> = [],
   pub closure_made: boolean = false,
+  // What each fn local's assignments so far may have given it (`el_fn_sources`).
+  pub fn_sources: vector<FnSources> = [],
   pub closure_made_d: integer = -1,
   // The cell a re-pointed `&` PARAMETER points at (`repoint_slot_param`), per parameter, in step.
   pub repoint_cells: vector<integer> = [],

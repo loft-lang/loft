@@ -16,6 +16,7 @@ port	selfhost/src/el_ex_place.loft
 port	selfhost/src/el_ex_store.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_ex_vector.loft
+port	selfhost/src/el_fn_sources.loft
 port	selfhost/src/el_yield_fn.loft
 port	selfhost/src/scope_fn.loft
 port	selfhost/src/scope_free_vars.loft
@@ -60,6 +61,5 @@ registered	loft#923	the port owes it: it refuses a vector of a keyed collection 
 registered	@C114	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
 registered	loft#2563	the port owes it: a missing error wording (a whole keyed collection appended to another: the port says `No matching operator '+='`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@FR-L-Narrow-Enc	the port owes it: the element write asking the one encoding home (`narrow.loft`'s `slot_of`) rather than its own width test; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	@FR-L-CapOne	The port refuses two closures sharing one captured cell where it builds the function that makes them, unless they cannot both be built on one run (`lambdas_are_mutually_exclusive`).	selfhost/src/el_definitions.loft
 registered	loft#1962	the port owes it: a vector literal nested past the parse-depth limit is refused (the port parses no depth limit)
 registered	loft#1196	the port owes it: a comprehension appended (`+=`) to the vector local it reads is built into that local in place (`comprehension_into`), so its loop reads the vector it grows and never ends (`v += [for x in v { x }]`: a timeout in the runner, a capacity overflow in C)

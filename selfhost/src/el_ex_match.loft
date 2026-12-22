@@ -1010,8 +1010,9 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // this pass, `Bind` or `Rename`.)
   vec_tail = node >= 0 && el_types::base(p1_res) is TyVector && el_ex_deliver::tail_syntax(e, vars.body) == node;
   // (So does a match whose arms build closures: which of them can both be built on one run is
-  // read off this pass's code, `@FR-L-CapOne`.)
-  if e.first_pass && len(out) > 0 && (heap_def(el_types::base(p1_res)) >= 0 || vec_tail || len([for ca in out if builds_closure(ca.code) { 1 }]) > 0) {
+  // read off this pass's code, `@FR-L-CapOne`.  And one that chooses between fn locals: a lambda
+  // over the choice captures the locals its arms name, `el_fn_sources`.)
+  if e.first_pass && len(out) > 0 && (heap_def(el_types::base(p1_res)) >= 0 || vec_tail || el_types::base(p1_res) is TyFunction || len([for ca in out if builds_closure(ca.code) { 1 }]) > 0) {
     // A wildcard arm is the chain's last value, not an `if` beside a `null`.
     fc = ir::NdNull;
     for a in rev(out) {

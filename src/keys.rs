@@ -3933,6 +3933,24 @@ pub fn branch_shared_borrow() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_BRANCH_SHARED_BORROW"))
 }
 
+/// `LOFT_NO_CHOSEN_CLOSURE_CAPTURE=1` — a lambda that captures a fn local a branch chose captures
+/// only that name (`Parser::capture_chosen_closures`, `@FR-L-CapOne`): of two such lambdas a
+/// function may answer, neither owns the closure on every run, and it is freed twice or leaks.
+#[must_use]
+pub fn chosen_closure_capture() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CHOSEN_CLOSURE_CAPTURE"))
+}
+
+/// `LOFT_NO_ARM_CAPTURE_RELEASE=1` — a closure record a return's arm leaves behind lets go of
+/// every capture where it shares one (`ArmLetsGo`, `@FR-L-CapOwn`): a store only that record
+/// adopted is then released by nobody.
+#[must_use]
+pub fn arm_capture_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ARM_CAPTURE_RELEASE"))
+}
+
 /// `LOFT_NO_BACKED_CAPTURE_STAND_DOWN=1` — a captured local that only names its backings'
 /// stores keeps its own frame-end release beside theirs (`rebound_captures`): the last pass's
 /// store is then freed twice where the leaving record holds an earlier one.

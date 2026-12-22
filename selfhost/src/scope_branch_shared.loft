@@ -282,18 +282,17 @@ fn borrow_group(f: ir::Function, code: ir::Node, caps: vector<FnCapture>, group:
   }
   // One record may hold a closure both by its own name and through the branch: the capture that
   // always holds it owns.
-  named: vector<integer> = [];
-  for i in leavers {
-    if !caps[i]!.branch {
-      for r in caps[i]!.roots {
-        scope_scan::set_add(named, r);
-      }
-    }
-  }
+  // Asked record by record: a function may answer either of two such records, and the one that
+  // stays is stood down in the arm that returns the other.
   covered = true;
   for i in leavers {
-    if caps[i]!.w != caps[leavers[0]!]!.w {
-      covered = false;
+    named: vector<integer> = [];
+    for j in leavers {
+      if caps[j]!.w == caps[i]!.w && !caps[j]!.branch {
+        for r in caps[j]!.roots {
+          scope_scan::set_add(named, r);
+        }
+      }
     }
     for r in caps[i]!.roots {
       if !scope_fn::has(named, r) {
