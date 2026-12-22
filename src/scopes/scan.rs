@@ -1003,7 +1003,7 @@ impl Scopes<'_> {
                 let flags = self.arm_handoff_flags(*d_nr, args, function, data);
                 if !flags.is_empty() {
                     let mut ops = preamble;
-                    ops.extend(self.displaced_capture(*d_nr, args, function, data));
+                    ops.extend(self.displaced_capture(&call, function, data));
                     ops.push(call);
                     ops.extend(postamble);
                     for flag in flags {
@@ -1017,7 +1017,7 @@ impl Scopes<'_> {
                 // the answer such a program had before the move was honoured (D-heap-23).  Ahead
                 // of the call, because `OpNewRecord` answers the element it adds.
                 let regrown = self.regrown_flag(*d_nr, args, function, data);
-                let displaced = self.displaced_capture(*d_nr, args, function, data);
+                let displaced = self.displaced_capture(&call, function, data);
                 let call = match regrown {
                     Some(flag) => Value::Insert(vec![v_set(flag, Value::Boolean(false)), call]),
                     None => call,
