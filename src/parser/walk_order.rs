@@ -26,6 +26,10 @@ use super::Parser;
 use crate::lexer::Position;
 use std::collections::{HashMap, HashSet};
 
+/// A function in the walk's graph: its file's source, where its item starts (the file by its
+/// canonical path, line, column) and the names its body mentions.
+type Node = (u16, (String, u32, u32), Vec<String>);
+
 /// The walk state of the body sweep in mention order.
 #[derive(Default)]
 pub(crate) struct Walk {
@@ -252,17 +256,14 @@ impl Parser {
             .insert(d, (self.data.source, start, (end.line, end.pos)));
     }
 
-    /// Between the sweeps: each indexed function's place in the walk, from the mention sets.
-    pub(super) fn walk_rank(&mut self) {
-        if !Self::walks_in_mention_order() {
-            return;
-        }
-        self.walk.uses = self.data.use_name_pairs();
+    /// The functions the walk orders: each with its file, where its item starts and the names
+    /// its body mentions.  Records each walked function's marks for its header.
+    fn walk_nodes(&mut self) -> HashMap<u32, Node> {
         // Each function the sweep walks: its file, where its item starts, what its body names.
         // Its file by the path the file system knows it by — not its source number, which
         // follows the order the program reached the files, nor the path a `use` spelled,
         // relative in one build and absolute in another — then line and column.
-        let mut node_of: HashMap<u32, (u16, (String, u32, u32), Vec<String>)> = HashMap::new();
+        let mut node_of: HashMap<u32, Node> = HashMap::new();
         // A file is canonicalised once, however many items it holds.
         let mut canon: HashMap<&str, String> = HashMap::new();
         for (d, (source, at, _)) in &self.walk.items {
@@ -309,6 +310,16 @@ impl Parser {
                 }
             }
         }
+        node_of
+    }
+
+    /// Between the sweeps: each indexed function's place in the walk, from the mention sets.
+    pub(super) fn walk_rank(&mut self) {
+        if !Self::walks_in_mention_order() {
+            return;
+        }
+        self.walk.uses = self.data.use_name_pairs();
+        let node_of = self.walk_nodes();
         let mut nodes: Vec<u32> = node_of.keys().copied().collect();
         nodes.sort_by_key(|d| {
             let (source, (_, line, pos), _) = &node_of[d];
