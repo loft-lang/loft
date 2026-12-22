@@ -2945,7 +2945,6 @@ fn creates_stack_of(e: el::El, n: ir::Node, p: integer) -> boolean {
   false
 }
 
-// port: data.rs fn instance_key_target
 // The definition an instance's key names, looked up in the instance's own source — its
 // template's library — before the caller's scope, which need not import it (loft#2952).
 pub fn instance_key_target(e: el::El, d: integer) -> integer {
