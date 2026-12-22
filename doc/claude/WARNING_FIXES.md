@@ -64,7 +64,9 @@ absence means:
   `-> float`) declares `-> float?`; a local that may hold nothing is `x: τ? = …`; a field is
   `f: τ?`.  The caller then decides.
 - **Decide with a guard** (`(N-Guard)`): `if body == null { return …; }` — after it, `body`
-  reads as `τ`.  `assert(x != null, …)` does the same where absence is a bug.
+  reads as `τ`.  `assert(x != null, …)` does the same where absence is a bug.  A guard proves
+  nothing of a variable a closure writes, so the warning stays: write `x!` at the read
+  (`(N-Present)`), since a call that reaches the closure may have made it null.
 - **Decide with `match`** (`(N-Match)`): `match x { null => …, n: _ => … n … }`.
 - **`x ?? d`** when there is a meaningful value to use instead (`(N-Coal)`).
 - **`x?`** only when the TYPE's default (`0`, `""`, an empty record) is itself the right
