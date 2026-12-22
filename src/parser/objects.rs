@@ -2198,7 +2198,9 @@ impl Parser {
         let pos = Value::Int(0);
         // `.base()`: a nullable cell's `value` is stored in-band (@C90), so the READ op is its
         // dense twin's.  `value_tp` itself is returned unpeeled, so the expression keeps the
-        // `?` and the ordinary discharge rules apply to it (loft#1408).
+        // `?` and the ordinary discharge rules apply to it (loft#1408).  No guard peels it:
+        // `@FR-N-Guard` proves nothing of a variable a closure writes, which every call that
+        // reaches the closure may write.
         let (op_name, is_bool) = match value_tp.base() {
             Type::Integer(_) => ("OpGetInt", false),
             Type::Float => ("OpGetFloat", false),

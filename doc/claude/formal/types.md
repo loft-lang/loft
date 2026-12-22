@@ -272,7 +272,11 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                (closures.md (L-CapScalar), (L-CapHeap)), so a proof that holds there holds
                for the capture, and a guard in the body proves the capture as it proves a
                local.  A body that writes the capture, itself or in a lambda nested in it,
-               gets neither: when the closure runs again it may meet its own write.  Under
+               gets neither: when the closure runs again it may meet its own write.  A
+               variable a closure writes (closures.md (L-CapWrite)) is proven nowhere — in
+               the function, before the closure's call or after it, and in any closure over
+               it — since every call that can reach a writer may write it: a read of it that
+               cannot be null says so with `v!` (N-Present).  Under
                `LOFT_DEV_SOFT_HALT` (opt-in log-and-continue for debugging) a failed assert
                continues, and the null it did not stop flows on as an un-narrowed one would.
   (N-Match)    match e { null ⇒ …,  x: _ ⇒ …(x:τ)… }   eliminates τ?, binds the τ arm.

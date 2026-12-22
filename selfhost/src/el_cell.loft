@@ -249,7 +249,8 @@ fn op_suffix(t: ir::TypeT) -> text {
 
 // `auto_deref_boxed_scalar`: the cell's value read at `place`, typed as the value.  A nullable
 // value is stored in-band (@C90), so the op is its dense twin's; the type keeps its `?`, so the
-// ordinary discharge rules apply to the read (loft#1408).
+// ordinary discharge rules apply to the read (loft#1408).  No guard peels it: `@FR-N-Guard` proves
+// nothing of a variable a closure writes, which every call that reaches the closure may write.
 pub fn read(e: el::El, place: ir::Node, cd: integer) -> Ex {
   vt = value_of(e, cd);
   // `@FR-L-CapWrite` — a record cell is read as the field it is, and the record it answers lies
