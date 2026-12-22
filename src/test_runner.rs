@@ -781,6 +781,12 @@ pub(crate) fn run_tests(
 ) -> i32 {
     let native_mode = backend != TestBackend::Interpreter;
     let native_c = backend == TestBackend::NativeC;
+    // A `LOFT_CGEN` run is built as one unit: the loft-written generator writes no per-file unit.
+    let per_file_build =
+        native_c && loft::per_file::asked() && std::env::var_os("LOFT_CGEN").is_none();
+    if per_file_build {
+        loft::per_file::want();
+    }
     use crate::data::DefType;
     use std::collections::BTreeMap;
 
@@ -878,6 +884,9 @@ pub(crate) fn run_tests(
         "native run failed".to_string()
     }
 
+    /// What a test reads when the C backend refuses its file, before the reason.
+    const C_REFUSED: &str = "the C backend does not carry this test yet";
+
     /// @PLN203 C5 — a file's tests on the C backend: the file written as ONE unit
     /// (`c::emit_tests_of`, or the program when the run calls the file's `main`), built once,
     /// and run once per test with that test's name, so each starts from fresh stores as on
@@ -889,6 +898,7 @@ pub(crate) fn run_tests(
         abs_file: &str,
         leak_check: bool,
         expected: &dyn Fn(&str) -> Vec<String>,
+        per_file: Option<&crate::per_file_build::Prepared>,
     ) -> Vec<(String, Result<(), String>)> {
         let all = |msg: String| -> Vec<(String, Result<(), String>)> {
             fns.iter()
@@ -904,7 +914,13 @@ pub(crate) fn run_tests(
         };
         let c = match unit {
             Ok(c) => c,
-            Err(r) => return all(format!("the C backend does not carry this test yet: {r}")),
+            Err(r) => return all(format!("{C_REFUSED}: {r}")),
+        };
+        // A file built file by file links its unit beside its library files' stored units.
+        let c = match per_file.map(|pf| crate::per_file_build::splice(&c, data, pf, abs_file)) {
+            None => c,
+            Some(Ok(c)) => c,
+            Some(Err(why)) => return all(why),
         };
         let dir = std::path::Path::new(abs_file)
             .parent()
@@ -1203,7 +1219,11 @@ pub(crate) fn run_tests(
         // source directory and the owning package a `use` resolves against.
         let mut bases: BTreeMap<(Vec<String>, String), BaseSlot> = BTreeMap::new();
 
-        for file_path in files {
+        // A file the C backend refuses built file by file goes back to the front, marked to be
+        // built whole, which answers for it as a run's refused per-file build is answered
+        // (`run_whole`, NATIVE.md § Native→interpreter fallback).
+        let mut queue: std::collections::VecDeque<_> = files.iter().map(|f| (f, false)).collect();
+        while let Some((file_path, whole)) = queue.pop_front() {
             // The hang guard bounds ONE file's compile and run (RUN_BOUNDS.md § Execution
             // timeout), so each file starts with the whole budget.
             loft::timeout::restart();
@@ -1250,27 +1270,70 @@ pub(crate) fn run_tests(
             let mut sandbox_counted_for_file = false;
             let file_short_name = file_name_of(&abs_file);
             let mut final_round: Option<(Parser, u32, bool)> = None;
+            // The directories this file's libraries are found in: the run's, the project's and
+            // the ones its annotations add.
+            let mut file_lib_dirs = lib_dirs.to_vec();
+            if let Some(ref pl) = project_lib {
+                file_lib_dirs.insert(0, pl.clone());
+            }
+            for extra in &ann.extra_lib_dirs {
+                file_lib_dirs.push(extra.clone());
+            }
+            if let Some(ref proj) = ann.project {
+                file_lib_dirs.insert(
+                    0,
+                    std::path::Path::new(proj)
+                        .join("lib")
+                        .to_str()
+                        .unwrap_or("")
+                        .to_string(),
+                );
+            }
+            // @PLN249 — on the C backend a test file is built file by file as a program is
+            // (`LOFT_PER_FILE`): its library files' headers and units are brought up to date
+            // first, then the file is parsed with them placed and its unit linked beside theirs.
+            let per_file = if per_file_build && !whole {
+                match crate::per_file_build::prepare(
+                    &abs_file,
+                    &file_lib_dirs,
+                    &stdlib_dir_of(default_dir),
+                ) {
+                    Ok(prepared) => Some(prepared),
+                    // A library file the C backend refuses: the test file is built whole,
+                    // which answers for it as a whole build does.
+                    Err(crate::per_file_build::Stop::Refused(_)) => None,
+                    Err(crate::per_file_build::Stop::Failed(why)) => {
+                        println!("  FAIL  {display_name}  ({why})");
+                        dir_fail += 1;
+                        total_files += 1;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
+            match &per_file {
+                // A test file has no `main` to name the program's files from: they are named
+                // from the roots its library processes are handed, so a function's C name is
+                // the same in its own unit and in this file's.
+                Some(prepared) => {
+                    loft::per_file::set(
+                        prepared.hdr.to_string_lossy().to_string(),
+                        crate::per_file_build::link_seed(prepared),
+                    );
+                    loft::source_name::set_program_roots(prepared.roots());
+                }
+                None => loft::per_file::clear(),
+            }
 
             for depth in 0..=MAX_PEEL {
                 let mut p = Parser::new();
-                p.lib_dirs = lib_dirs.to_vec();
+                p.lib_dirs.clone_from(&file_lib_dirs);
                 // `@C173` — a `--lib` given to `loft test` outranks a pin, as in a run.
                 p.flag_lib_dirs = flag_lib_dirs.to_vec();
-                if let Some(ref pl) = project_lib {
-                    p.lib_dirs.insert(0, pl.clone());
-                }
-                for extra in &ann.extra_lib_dirs {
-                    p.lib_dirs.push(extra.clone());
-                }
-                if let Some(ref proj) = ann.project {
-                    p.lib_dirs.insert(
-                        0,
-                        std::path::Path::new(proj)
-                            .join("lib")
-                            .to_str()
-                            .unwrap_or("")
-                            .to_string(),
-                    );
+                if let Some(prepared) = &per_file {
+                    p.headers_dir = Some(prepared.hdr.to_string_lossy().to_string());
+                    p.data.per_file = true;
                 }
                 // @PLN86 / #631 — apply the package's `[sandbox]` policy so admission runs
                 // here too.
@@ -1288,6 +1351,7 @@ pub(crate) fn run_tests(
                 let active_text = current_src.as_deref().unwrap_or(&source);
                 if !no_base
                     && !sandboxed
+                    && per_file.is_none()
                     && let Some(region) = leading_use_region(active_text)
                 {
                     let key = (p.lib_dirs.clone(), region);
@@ -1380,6 +1444,15 @@ pub(crate) fn run_tests(
                 p.data.observes_entries = !native_mode;
                 let scopes_ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     if !has_errors {
+                        // @PLN249 B10 — the facts a header carries that its readers take before
+                        // the scope pass, as the program path (`main`) takes them.
+                        if loft::per_file::write_dir().is_some() {
+                            loft::scopes::snapshot_parse_facts(
+                                &mut p.data,
+                                &p.database,
+                                crate::fact_hooks(),
+                            );
+                        }
                         scopes::check(&mut p.data, &mut p.database);
                     }
                 }));
@@ -1433,6 +1506,17 @@ pub(crate) fn run_tests(
                 file_result.errors.extend(round_errors.iter().cloned());
 
                 if round_errors.is_empty() {
+                    // @PLN249 B2 — each used file's header written, as the program path
+                    // (`main`) writes them: a test file's first per-file build is the whole
+                    // build, and the next one places the files from what it wrote.
+                    #[cfg(feature = "mmap")]
+                    if loft::per_file::write_dir().is_some() {
+                        for line in
+                            loft::headers::check_all(&p.data, &p.database, crate::fact_hooks())
+                        {
+                            eprintln!("{line}");
+                        }
+                    }
                     final_round = Some((p, start_def, true));
                     break;
                 }
@@ -1877,6 +1961,11 @@ pub(crate) fn run_tests(
                 // ── Native mode: generate Rust, compile, run ──────────────
                 // Native codegen requires byte_code compilation first.
                 let mut native_data = clean_data.clone();
+                // A file built file by file has library files placed from their headers, whose
+                // bodies no rewrite here can see: the program is open, as a `--native` run's is.
+                if per_file.is_some() {
+                    native_data.open_world = true;
+                }
                 let mut native_state = State::new(clean_db.clone());
                 compile::byte_code(&mut native_state, &mut native_data);
                 // loft#907 — a `#native` symbol its library implements under
@@ -1887,7 +1976,12 @@ pub(crate) fn run_tests(
                 // remapped symbol compiles into a call to the wrong function.
                 loft::interp::extensions::load_all(&mut native_state, pending_native.clone());
                 loft::interp::extensions::resolve_native_impl_symbols(&mut native_data);
-                let native_db = native_state.database;
+                let mut native_db = native_state.database;
+                // A test file built file by file links beside its library files' units, which
+                // name types only their files' bodies made (`c::adopt_seed_types`).
+                if per_file.is_some() {
+                    loft::c::adopt_seed_types(&native_data, &mut native_db);
+                }
                 // Filter to functions that can run natively: skip @IGNORE and @EXPECT_ERROR.
                 // An @EXPECT_FAIL test runs on the C backend, whose test main passes it only
                 // when it fails with one of its expected messages (`c::emit_tests_of`).
@@ -1927,14 +2021,26 @@ pub(crate) fn run_tests(
                     }
                 } else if native_c {
                     let expected = |name: &str| ann.expected_failure(name);
-                    for (fn_name, outcome) in c_file_tests(
+                    let outcomes = c_file_tests(
                         &native_data,
                         &native_db,
                         &native_fns,
                         &abs_file,
                         leak_check,
                         &expected,
-                    ) {
+                        per_file.as_ref(),
+                    );
+                    if per_file.is_some()
+                        && !outcomes.is_empty()
+                        && outcomes
+                            .iter()
+                            .all(|(_, o)| o.as_ref().is_err_and(|m| m.starts_with(C_REFUSED)))
+                    {
+                        total_files -= 1;
+                        queue.push_front((file_path, true));
+                        continue;
+                    }
+                    for (fn_name, outcome) in outcomes {
                         // A test expected to fail also passes when the C backend refuses to
                         // build it with one of its expected messages: the refusal is its failure.
                         let passed = match &outcome {

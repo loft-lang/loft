@@ -9,14 +9,17 @@
 use loft::file_access as fa;
 use loft::platform::process::{Program, Spawn};
 
-/// How a C build is compiled: the three tiers `--native`, `--ship` and
-/// `--native-debug` name on the rustc path.
+/// How a C build is compiled: the tiers `--native`, `--native --production`, `--ship` and
+/// `--native-debug` name (NATIVE.md § Optimisation tiers).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Tier {
     /// A semantics run: a quick compile, every check kept.
     Check,
     /// A shipped binary: fully optimised.
     Release,
+    /// A production run (`--production`): fully optimised, and a fault still names the frames
+    /// it fired under, since it is logged and the run goes on.
+    Production,
     /// Debug info and no optimisation, for a debugger.
     Debug,
 }
@@ -137,6 +140,7 @@ fn cc_flags(tier: Tier) -> Vec<String> {
     match tier {
         Tier::Check => flags.extend(["-O1".into(), "-DLOFT_CALL_CHAIN".into()]),
         Tier::Release => flags.push("-O3".into()),
+        Tier::Production => flags.extend(["-O3".into(), "-DLOFT_CALL_CHAIN".into()]),
         Tier::Debug => flags.extend(["-O0".into(), "-g".into(), "-DLOFT_CALL_CHAIN".into()]),
     }
     if env_on("LOFT_POISON") {
@@ -379,12 +383,34 @@ fn binding_clash(c: &str, stderr: &str) -> Option<String> {
     let mut parts = head.rsplitn(3, ':');
     let _col = parts.next()?;
     let line_no: usize = parts.next()?.trim().parse().ok()?;
-    let unit: Vec<&str> = c.lines().collect();
-    let decl = unit.get(line_no.checked_sub(1)?)?.trim();
-    if symbol.is_empty() || !decl.starts_with("extern ") || !decl.contains(&format!("({symbol})("))
-    {
+    if symbol.is_empty() {
         return None;
     }
+    // The line is one of the file `cc` compiled: the whole program, or in a split build one
+    // unit as `split_build` writes it (the text after its marker line).
+    let decl_at = |unit: &[&str]| {
+        line_no
+            .checked_sub(1)
+            .and_then(|i| unit.get(i))
+            .is_some_and(|l| {
+                let d = l.trim();
+                d.starts_with("extern ") && d.contains(&format!("({symbol})("))
+            })
+    };
+    let unit: Vec<&str> = if c.contains(loft::c::SPLIT_UNIT) {
+        c.split(loft::c::SPLIT_UNIT)
+            .filter_map(|u| {
+                u.split_once("*/\n")
+                    .map(|(_, body)| body.lines().collect::<Vec<_>>())
+            })
+            .find(|u| decl_at(u))?
+    } else {
+        c.lines().collect()
+    };
+    if !decl_at(&unit) {
+        return None;
+    }
+    let decl = unit[line_no - 1].trim();
     // The wrapper the declaration sits in: `… n_<loft name>(…) {`.
     let binding = unit[..line_no - 1].iter().rev().find_map(|l| {
         let l = l.trim_end();
@@ -392,6 +418,7 @@ fn binding_clash(c: &str, stderr: &str) -> Option<String> {
             return None;
         }
         let name = l[l.find(" n_")? + 3..].split('(').next()?;
+        let name = loft::opt::names::without_file_suffix(name);
         (!name.is_empty()).then(|| name.to_string())
     })?;
     // The header's own line: the first quoted source line after the note.
@@ -421,6 +448,28 @@ fn binding_clash(c: &str, stderr: &str) -> Option<String> {
          type does.  Spell the binding's `#c` signature with the header's types.",
     );
     Some(msg)
+}
+
+/// The text of a unit the compiler reads: the unit without the driver's directive lines
+/// (`/* link: */`, `/* shim-archive: */`, `/* shim-source: */`, `/* bound: */` and a shim's
+/// heading), which name where this checkout keeps a program's inputs and are never compiled.
+/// A unit is keyed by it, so its object, and the C file name the object records, are the same
+/// wherever the program is built (REPRODUCIBLE_OUTPUT.md).
+fn compiled_text(c: &str) -> String {
+    const DIRECTIVES: [&str; 5] = [
+        "/* link: ",
+        "/* shim-archive: ",
+        "/* shim-source: ",
+        "/* bound: ",
+        "/* `[c] shim` of package ",
+    ];
+    let mut out = String::with_capacity(c.len());
+    for l in c.split_inclusive('\n') {
+        if !DIRECTIVES.iter().any(|d| l.starts_with(d)) {
+            out.push_str(l);
+        }
+    }
+    out
 }
 
 fn marked(c: &str, kind: &str) -> std::collections::HashSet<String> {
@@ -1145,7 +1194,7 @@ fn record_unit_times(
         })
         .collect();
     for job in jobs {
-        if let (Some((ms, kib)), Some((_, row))) =
+        if let (Some((ms, kib, _)), Some((_, row))) =
             (job.cost, rows.iter_mut().find(|(f, _)| *f == job.file))
         {
             row.cc_ms = Some(ms);
@@ -1153,6 +1202,47 @@ fn record_unit_times(
         }
     }
     crate::unit_times::record(&dir, &rows);
+}
+
+/// Where a split build keeps the object of the unit holding `file`.  The runtime unit's C is the
+/// same for every program a loft compiles with one compiler and flags, so without a shared cache
+/// (`LOFT_NATIVE_CACHE_DIR`) its object is kept once per user (`cache::cache_base_dir`) rather
+/// than once per program directory: a program in a fresh directory then compiles only its own
+/// units (@PLN249 A8).  Every other unit is kept in the build's own cache.  The object's key
+/// is its text, compiler and flags, wherever it is kept.
+fn unit_cache(file: &str, cache: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    if file == "runtime" && cache.is_some() && shared_cache().is_none() {
+        let dir = loft::cache::cache_base_dir().join("c-units");
+        if cache_dir_ready(&dir) {
+            return Some(dir);
+        }
+    }
+    cache.map(std::path::Path::to_path_buf)
+}
+
+/// The compiled units' objects where [`unit_cache`] keeps them, and what this build `used` of
+/// them noted (a shared cache) or the rest swept (the program's own, the per-user runtime's).
+fn keep_objects(
+    jobs: &[SplitJob],
+    used: &std::collections::HashSet<std::path::PathBuf>,
+    dir: &std::path::Path,
+) {
+    for job in jobs {
+        if let Some((cached, at)) = job.cached.as_ref().and_then(|c| Some((c, c.parent()?))) {
+            publish_object(&job.o, cached, at);
+        }
+    }
+    if let Some(shared) = shared_cache() {
+        for u in used {
+            note_used(&shared, u);
+        }
+        return;
+    }
+    let runtime_dir = loft::cache::cache_base_dir().join("c-units");
+    if used.iter().any(|u| u.starts_with(&runtime_dir)) {
+        sweep_unit_objects(&runtime_dir, used, RUNTIME_UNIT_KEEP);
+    }
+    sweep_unit_objects(dir, used, UNIT_CACHE_KEEP);
 }
 
 /// A split build (`LOFT_C_UNITS=1`): each unit of `text` (`loft::c::SPLIT_UNIT`
@@ -1172,6 +1262,10 @@ fn record_unit_times(
 /// The units to compile run `LOFT_C_UNITS_JOBS` at a time (4 by default), largest first.
 /// Answers the first failing unit's compile (in unit order), else the link's.  gcc and clang
 /// only (`Dialect::Gnu`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one build in order: the units written, compiled in parallel, linked; each step reads the unit list"
+)]
 fn split_build(
     cc: &str,
     flags: &[String],
@@ -1180,13 +1274,14 @@ fn split_build(
     binary: &std::path::Path,
     link_args: &[String],
     cache: Option<&std::path::Path>,
-) -> std::io::Result<loft::platform::process::Ran> {
+) -> std::io::Result<(loft::platform::process::Ran, Option<String>)> {
     let flags: Vec<String> = flags
         .iter()
         .filter(|f| !f.starts_with("-flto"))
         .cloned()
         .collect();
     let cache = cache.filter(|dir| cache_dir_ready(dir));
+    crate::build_times::since_mark("program front end", "this process");
     let units: Vec<&str> = text
         .split(loft::c::SPLIT_UNIT)
         .filter(|u| !u.is_empty())
@@ -1214,7 +1309,7 @@ fn split_build(
         };
         let mut unit_flags = flags.clone();
         unit_flags.push(role.to_string());
-        let key = build_key(body, cc, &unit_flags, &[]);
+        let key = build_key(&compiled_text(body), cc, &unit_flags, &[]);
         let o = src_dir.join(format!("u-{key}.o"));
         if objects.contains(&o) {
             // the same C in the same role twice: one object holds it
@@ -1222,7 +1317,7 @@ fn split_build(
         }
         objects.push(o.clone());
         scratch.push(o.clone());
-        let cached = cache.map(|dir| dir.join(format!("unit-{key}.o")));
+        let cached = unit_cache(&file, cache).map(|dir| dir.join(format!("unit-{key}.o")));
         if let Some(cached) = &cached {
             used.insert(cached.clone());
             // Copied, not linked in place: another build's sweep cannot take it from under
@@ -1252,25 +1347,26 @@ fn split_build(
             cost: None,
         });
     }
+    let begin = std::time::Instant::now();
     let failed = compile_units(cc, &mut jobs, units_jobs())?;
+    crate::build_times::compiles(
+        begin,
+        units_jobs(),
+        jobs.iter().map(|j| (j.file.as_str(), j.cost)),
+        objects.len() - jobs.len().min(objects.len()),
+    );
     record_unit_times(cache, sizes, &program, &jobs);
-    if let Some(failed) = failed {
+    if let Some((failed, order)) = failed {
+        // The unit `cc` refused, whose lines its errors name (`binding_clash`).
+        let unit = jobs
+            .iter()
+            .find(|j| j.order == order)
+            .and_then(|j| fa::read_to_string(&j.c).ok());
         remove_scratch(&scratch);
-        return Ok(failed);
+        return Ok((failed, unit));
     }
     if let Some(dir) = cache {
-        for job in &jobs {
-            if let Some(cached) = &job.cached {
-                publish_object(&job.o, cached, dir);
-            }
-        }
-        if let Some(shared) = shared_cache() {
-            for u in &used {
-                note_used(&shared, u);
-            }
-        } else {
-            sweep_unit_objects(dir, &used, UNIT_CACHE_KEEP);
-        }
+        keep_objects(&jobs, &used, dir);
     }
     let mut cmd = cc_spawn(cc);
     cmd.push_args(&flags);
@@ -1282,9 +1378,11 @@ fn split_build(
     cmd.push_arg("-lm");
     cmd.push_args(loft::platform::c_system_link_libs());
     cmd.push_args(loft::platform::c_main_stack_args(false));
+    let begin = std::time::Instant::now();
     let out = run_cc(&mut cmd);
+    crate::build_times::link(begin, out.as_ref().ok());
     remove_scratch(&scratch);
-    out
+    out.map(|ran| (ran, None))
 }
 
 /// One unit of a split build to compile: its place in the unit order (which failure is
@@ -1299,8 +1397,9 @@ struct SplitJob {
     o: std::path::PathBuf,
     flags: Vec<String>,
     cached: Option<std::path::PathBuf>,
-    /// What the compile cost: milliseconds, and the peak resident KiB the reap reported.
-    cost: Option<(u64, Option<u64>)>,
+    /// What the compile cost: milliseconds, and the peak resident KiB and processor
+    /// milliseconds the reap reported.
+    cost: Option<(u64, Option<u64>, Option<u64>)>,
 }
 
 /// Compile `jobs`, `width` at a time: a pool of workers each taking the next unit, the largest
@@ -1311,7 +1410,7 @@ fn compile_units(
     cc: &str,
     jobs: &mut [SplitJob],
     width: usize,
-) -> std::io::Result<Option<loft::platform::process::Ran>> {
+) -> std::io::Result<Option<(loft::platform::process::Ran, usize)>> {
     jobs.sort_by(|a, b| b.size.cmp(&a.size).then(a.order.cmp(&b.order)));
     let next = std::sync::atomic::AtomicUsize::new(0);
     type Done = (usize, u64, std::io::Result<loft::platform::process::Ran>);
@@ -1348,10 +1447,10 @@ fn compile_units(
     for (order, ms, r) in all {
         let r = r?;
         if let Some(job) = jobs.iter_mut().find(|j| j.order == order) {
-            job.cost = Some((ms, r.peak_kib));
+            job.cost = Some((ms, r.peak_kib, r.cpu_ms));
         }
         if failed.is_none() && !r.status.success() {
-            failed = Some(r);
+            failed = Some((r, order));
         }
     }
     Ok(failed)
@@ -1362,12 +1461,16 @@ fn compile_units(
 /// the units of a few dozen of its versions.
 const UNIT_CACHE_KEEP: usize = 4096;
 
+/// How many runtime unit objects the per-user cache keeps ([`unit_cache`]): one per loft build,
+/// compiler and tier in recent use.
+const RUNTIME_UNIT_KEEP: usize = 16;
+
 /// Publish the object `built` as `cached`, atomically: staged under a private name in the
 /// cache directory, owner-only, then renamed, so a concurrent build sees either no object or
 /// the whole one.  Best-effort: a failure costs a compile later, never a wrong link.
 fn publish_object(built: &std::path::Path, cached: &std::path::Path, dir: &std::path::Path) {
     let leaf = fa::file_name(cached).unwrap_or_default();
-    let staged = dir.join(format!(".{leaf}.{}.tmp", std::process::id()));
+    let staged = dir.join(format!(".{leaf}.{}.tmp", crate::file_access::scratch_tag()));
     if fa::copy(built, &staged).is_ok() {
         let _ = loft::platform::set_permission_bits(&staged, 0o600);
         if fa::rename(&staged, cached).is_err() {
@@ -1612,6 +1715,8 @@ pub(crate) fn build(
     let binary = scratch.join(format!("loft_native_bin_{pid}{exe}"));
     let text = write_source(c, tier, &src)?;
     let obj = scratch.join(format!("loft_native_obj_{pid}.obj"));
+    // A split build's refusal names the lines of the unit `cc` refused, not of `text`.
+    let mut refused_unit: Option<String> = None;
     let out = if text.contains(loft::c::SPLIT_UNIT) && dialect(&cc) == Dialect::Gnu {
         let units = (!no_cache && !linting).then(|| cache_dir.join("units"));
         split_build(
@@ -1623,6 +1728,10 @@ pub(crate) fn build(
             &link_args,
             units.as_deref(),
         )
+        .map(|(ran, unit)| {
+            refused_unit = unit;
+            ran
+        })
     } else {
         let mut cmd = compile_command(&cc, &flags, &src, &binary, &obj, &link_args);
         run_cc(&mut cmd)
@@ -1642,7 +1751,7 @@ pub(crate) fn build(
     if !out.status.success() {
         let _ = fa::remove_file(&binary);
         let stderr = String::from_utf8_lossy(&out.stderr);
-        if let Some(clash) = binding_clash(&text, &stderr) {
+        if let Some(clash) = binding_clash(refused_unit.as_deref().unwrap_or(&text), &stderr) {
             return Err(BuildError::Rejected(clash));
         }
         return Err(BuildError::Rejected(format!(
@@ -1870,6 +1979,15 @@ mod tests {
             binding_clash(CLASH_UNIT, "/t/u.c:4:5: error: expected ';'\n"),
             None
         );
+        // A split build (a per-file build is one): `cc` names a unit's own file and line, and
+        // the binding's C name carries its file (`opt::names`); the message gives its name.
+        let split = format!(
+            "{m}shared*/\nint shared_x;\n\n\n\n{m}file clash.loft*/\n{}",
+            CLASH_UNIT.replace("n_c_memcmp(", "n_c_memcmp_medd0037f("),
+            m = loft::c::SPLIT_UNIT
+        );
+        let msg = binding_clash(&split, gcc).expect("the split unit's line is read");
+        assert!(msg.contains("`#c` binding `c_memcmp` declares"), "{msg}");
     }
 
     /// The release tier compiles each `[c] shim` the unit links from the sources it names after

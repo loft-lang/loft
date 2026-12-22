@@ -2,9 +2,13 @@ uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_def_fields.loft
+port	selfhost/src/el_def_types.loft
+port	selfhost/src/el_def_place_return.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_cast.loft
 port	selfhost/src/el_ex_copy.loft
@@ -12,6 +16,8 @@ port	selfhost/src/el_ex_deliver.loft
 port	selfhost/src/el_ex_for.loft
 port	selfhost/src/el_ex_generic.loft
 port	selfhost/src/el_ex_if.loft
+port	selfhost/src/el_ex_instance.loft
+port	selfhost/src/el_ex_instance_rewrite.loft
 port	selfhost/src/el_ex_literal.loft
 port	selfhost/src/el_ex_loop.loft
 port	selfhost/src/el_ex_match.loft
@@ -42,7 +48,6 @@ registered	@PLN130	the copy manifest the line records into is host tooling the p
 registered	@C161	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/P-Cap/a-capture-in-or-of-a-group-binds-what-the-group-matched.loft shows it
 registered	@C182	a call through a function value steps a link-slot return to its record in el_ex_link.loft's wrap_place_call_ref, which cites it	selfhost/src/el_ex_link.loft
 registered	@C63	the port owes it: the loft-in-loft holdout tests/scripts/36-parse-errors.loft shows it
-registered	@FR-M-Fixed	the port owes it: the loft-in-loft holdout loft-suite/rules/matching/M-Fixed/a-guard-that-can-change-the-subject-is-refused.loft shows it
 registered	loft#1742	the port owes it: the loft-in-loft holdout loft-suite/rules/types/C-Tuple/a-heap-tuple-returned-from-a-call-widens-its-members.loft shows it
 registered	loft#2545	the port owes it: the loft-in-loft holdout loft-suite/rules/types/I-Join/2545-an-empty-literal-arm-beside-a-late-typed-arm-takes-its-type.loft shows it
 registered	@PLN196	the types a store call hands over are recorded only for the layout baseline (`Data::surviving`, `loft layout`), host tooling the port does not replace
@@ -58,6 +63,5 @@ registered	loft#989	the port owes it: a missing error recovery (a capture list t
 registered	loft#2850	the port answers as Rust on a `for` over a user `next` answering `boolean?` or `vector<integer>?` (measured); no single function carries the rule
 registered	loft#1888	the port owes it: the declared deps of a function whose mid-body `return` hands back one parameter beside a store it made (the buffer alone declared); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@FR-R-Switch	cited on a `LOFT_*` switch's function, which the port does not have: it reads the switch at its default, so it owes no citation for it
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
 registered	@C208	the port keeps exit's end of the program in its proof walk	selfhost/src/el_ex_proof.loft
 registered	@FR-F-Exit	the port keeps exit's end of the program in its proof walk	selfhost/src/el_ex_proof.loft

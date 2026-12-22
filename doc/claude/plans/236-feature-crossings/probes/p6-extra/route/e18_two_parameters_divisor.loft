@@ -1,0 +1,6 @@
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md) — the "not run" list, run.
+// The divisor fact across two `&` parameters handed one variable.
+// EXPECT: null
+// WARNS: 1
+fn two(a: &integer, b: &integer) -> integer { if a == 0 { return -1; } b = 0; r = 10 / a; a = 1; r }
+fn main() { d = 2; println("{two(d, d)}"); }

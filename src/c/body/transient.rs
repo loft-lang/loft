@@ -335,7 +335,8 @@ impl Cx<'_> {
                     let _ = writeln!(st.protos, "{inner};");
                 }
                 let _ = writeln!(st.protos, "{sig};");
-                let _ = write!(st.bodies, "\n{sig} {{\n{body}}}\n");
+                let text = crate::c::in_its_unit(self, key.d, &format!("\n{sig} {{\n{body}}}\n"));
+                st.bodies.push_str(&text);
                 if trace() {
                     eprintln!("[transient] twin {name}");
                 }
@@ -730,7 +731,7 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
         .filter(|(i, _)| phantom_at != Some(*i))
         .map(|(i, &a)| {
             let c = shapes[a as usize];
-            let n = var_name(vars.name(a), a);
+            let n = var_name(cx, key.d, a);
             if vars.is_store_text_link(a) {
                 format!("loft_ref {n}")
             } else if matches!(vars.tp(a).base(), Type::RefVar(_)) {
@@ -746,7 +747,7 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
         .iter()
         .enumerate()
         .filter(|(i, _)| phantom_at != Some(*i))
-        .map(|(_, &a)| var_name(vars.name(a), a))
+        .map(|(_, &a)| var_name(cx, key.d, a))
         .collect();
     let params = crate::c::cx_params(&params);
     let rtype = held(cx, ret);
@@ -1081,7 +1082,7 @@ impl Cx<'_> {
                 return Err("a store text link".into());
             }
             let c = shapes[a as usize];
-            let n = var_name(vars.name(a), a);
+            let n = var_name(self, d, a);
             params.push(if matches!(vars.tp(a).base(), Type::RefVar(_)) {
                 format!("{} *{n}", held(self, c))
             } else {
@@ -1147,7 +1148,7 @@ impl Cx<'_> {
         let (walk_enter, walk_leave) = crate::c::walk_frame(&body);
         let (enter, leave) = match dv_root {
             Some(b) => {
-                let frame = super::var_name(self.data.def(d).variables().name(b), b);
+                let frame = super::var_name(self, d, b);
                 (
                     format!("    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n"),
                     "    cx->dv_frame = dvo;\n",
@@ -1156,11 +1157,13 @@ impl Cx<'_> {
             None => (String::new(), ""),
         };
         let _ = writeln!(self.gen_decls.borrow_mut(), "{inner_sig};\n{sig};");
-        let _ = write!(
-            self.gen_bodies.borrow_mut(),
+        let text = format!(
             "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n{push}{mark}{walk_enter}{enter}    {inner}({});\n{leave}{walk_leave}{back}    loft_frame_pop(cx);\n}}\n",
             call.join(", ")
         );
+        self.gen_bodies
+            .borrow_mut()
+            .push_str(&crate::c::in_its_unit(self, d, &text));
         Ok(())
     }
 }

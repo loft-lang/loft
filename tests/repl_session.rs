@@ -2377,3 +2377,33 @@ fn a_variant_named_like_a_stdlib_one_leaves_the_stdlib_variant_its_type() {
         Eval::Ran
     ));
 }
+
+/// `@FR-F-Reach` — a session compiles a program that `use`s a library, rolls it back, and
+/// compiles it again (the editor's Save): the second compile reads the library as the first
+/// did.  The source a `use`d file was given is a fact of one parse; kept across the rollback,
+/// a later walk bound the library to the old source and read `pub struct` / `pub fn … ->` as
+/// a syntax error (with the header sweep, and without it).
+#[test]
+fn a_session_compiles_a_library_user_again_after_rolling_it_back() {
+    let dir = std::env::temp_dir().join(format!("loft_compile_again_{}", std::process::id()));
+    let libd = dir.join("libs");
+    fa::create_dir_all(&libd).expect("the library dir");
+    fa::write(
+        libd.join("compile_again_lib.loft"),
+        "pub struct Ev {\n  pub cid: integer,\n}\npub fn one() -> integer { 1 }\n",
+    )
+    .expect("the library");
+    let mut s = ReplSession::new_with_libs("default", &[libd.to_string_lossy().to_string()])
+        .expect("load stdlib");
+    let f = dir.join("compile_again.loft");
+    fa::write(
+        &f,
+        "use compile_again_lib;\nfn h(ev: compile_again_lib::Ev) -> integer { ev.cid + compile_again_lib::one() }\nfn main() { println(\"{h(compile_again_lib::Ev { cid: 4 })}\"); }\n",
+    )
+    .expect("the program");
+    for round in 0..3 {
+        let d = s.compile(f.to_str().expect("a path")).expect("compile");
+        assert!(d.is_empty(), "compile {round}: {d:?}");
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

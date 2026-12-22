@@ -16,6 +16,32 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A plain bind of a field reached through a reference is a copy.**  `dev = self.win.dev`,
+where `win` is a `reference<Window>`, gives `dev` its own copy of the field, as a plain bind of
+any field does: a write through `dev` no longer reaches `self.win.dev`.  Where the field owns a
+resource, such as a GPU device, the copy is refused at the write; for a plain record, a write
+that is lost this way is reported.  Bind with `&` to work on the field in place:
+`dev = &self.win.dev`.  graphics 0.16.4 does this.
+
+**A tuple holds no `reference<T>`.**  A tuple member is a value, so `(integer, reference<Node>?)`
+is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored
+null read as present.  Put the pair in a struct whose field is the reference: `struct Link { k:
+integer, r: reference<Node>? }`.  A record held by value, `(integer, Leaf?)`, is unchanged.
+
+**An absent value matches only `null` and `_`.**  A `match` on a `vector?`, `boolean?`, record
+or enum that may be null no longer lets an absent value take a value arm: `[]` does not take an
+absent vector, `false` does not take an absent `boolean`, and a struct pattern does not take an
+absent record.  It takes a `null` arm, else `_`; where neither is written the match answers
+null and says so where that null is stored.  Write a `null` arm, or `match v ?? [] { … }` where
+absent means empty.  No program in the libraries or games we checked relied on the old reading.
+
+**A length kept in a local no longer proves an index.**  `n = len(v); … v[n - 1]` now reads as
+`τ?`, as any other variable index does, so storing it into a non-null slot warns.  Whether `n`
+still equals `len(v)` at the read depended on every function the calls in between reach, so the
+same line compiled with or without a warning depending on the order those functions were
+declared in.  Write `v[-1]` (or `v[len(v) - 2]`), test the index against `len(v)`, or add `!`
+where you know the element is there.
+
 **A file uses the libraries it names.**  A qualifier such as `json::parse(…)` in a library
 file now needs that file's own `use json;`, or a `use` of a library that itself uses `json`.
 Before, it compiled whenever another file of the program happened to load `json` first, so
@@ -324,6 +350,19 @@ no longer told to drop its `&`.
 
 ### New
 
+**`--native` builds a program one file at a time.**  Each library file is compiled once into a
+unit of its own, and an edit rebuilds only the files it reaches: a change inside a function body
+recompiles that one file.  The program answers exactly as a whole-program build does.  A
+`--ship` build still compiles the whole program as one, for the fastest binary;
+`LOFT_PER_FILE=0` builds the whole program for `--native` too.  `--native --production` builds
+the whole program as well, now with full optimisation, and keeps the function names a logged
+fault reports.
+**A native program is built file by file.**  `loft --native` compiles each `.loft` file of a
+program on its own, from the declarations of the files it uses, and keeps each file's C unit.
+After an edit only the edited file is compiled again, and a library file's edit costs that one
+file's front end; the program answers exactly as before.  Set `LOFT_PER_FILE=0` to build the
+program in one piece.
+
 **`loft fmt` takes a directory.**  `loft fmt --check src` checks every `.loft` file under `src`
 and names the ones that are not in the canonical format; `--write` formats them.  Build output
 (`native-auto`, `target`) and dot directories are left alone.
@@ -391,6 +430,58 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A match capture keeps what it bound when the subject is written another way.**  In
+`match e { Wrap { inner } => { … } }`, writing `e` through a link (`l = &e; l = Empty`), handing
+it to a function that replaces it, replacing the vector element a loop is on, or the consumer
+of a generator replacing it between two steps made `inner` read freed memory or the new
+variant's bytes.  It now reads what it bound, as after `e = Empty`.
+
+**Smaller match fixes.**  A `null` arm on a `boolean?` written first no longer takes `false`.  A
+rest pattern (`[x, ..rest]`) in a generic function reads its elements at the right size; it
+crashed the interpreter and was refused by `--native`.  A `null` arm after `[]` and
+`[x, ..rest]` is accepted.  A float literal pattern is accepted at 32 bits.  `true` and `false`
+are accepted as slice elements.  A guard that changes the subject through a closure or a link
+is refused, as one that changes it by name is.
+
+**An empty `[]` handed to a `vector<…>?` parameter is an empty vector.**  It stopped the
+compiler with an internal error, or the C backend refused the program.  A non-empty list and a
+non-null parameter were not affected.
+
+**More recursions run as loops, to any depth.**  A function that calls itself as its last step
+now runs as a loop when it holds a local whose type has `operator drop` (the hook still runs once
+a round), when it hands on a value-struct parameter, and when it appends to a text parameter and
+hands it on (`s += "x"; f(n - 1, s)`), returning it at the end or not.  Each of these stopped at 10 000 frames before, and the
+first said nothing about it.  `warning[tail-call-not-jumped]` now gives the right reason for the
+shapes that still stay a call, a tuple parameter among them, and says that the 10 000-frame
+limit belongs to a development build.
+
+**A variant's name means its own record above the enum too.**  `fn area(self: Circle)` written
+above `enum Shape { Circle { … }, … }` was taken as a method on `Shape`, so a call through the
+enum was refused; a field or a return typed `Circle` there was warned about as if it could hold
+another variant.  It now reads as it does below the enum.
+
+**A method may be declared above its enum.**  A method on an enum whose variants hold fields,
+written above the enum, was not found: `vd.take_v(4)` was not read as a call.  It now works in
+either order.
+
+**A default may pass a parameter to a function declared below it.**  `fn seq(c: integer, at:
+integer = twice(c))` was refused with "Unknown variable 'c'" when `twice` came later in the
+file, and compiled when it came first.  It now compiles in either order, for every earlier
+parameter, a method's `self` included.
+
+**Two parses in one process no longer garble the cached standard library.**  When the cached
+copy of the standard library was missing, two threads of one process that both saved it (the
+language server, a test harness) wrote it through the same temporary file.  One of them then
+stopped with an internal assertion, or the other read a damaged copy.  Each file written aside
+and renamed into place now has a name of its own.
+
+**An element a function found stays usable while another field grows.**  With
+`d = find(w, 7)` answering an element of `w.items`, the call `grow(w, d)` was refused when
+`grow` appended to a different field, `w.log`: the check could not tell which field the
+element came from, and read it as possibly any of them.  It now asks `find` itself, through
+further calls when `find` hands the question on, and refuses only when the field that grows is
+the one the element lies in.
 
 **A slice can be written whole through a `&vector` parameter.**  `fn f(v: &vector<integer>, o:
 vector<integer>) { v = o[1..3]; }` was refused as a change of type to an iterator; it now

@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7-Q1 — an absent subject of a match (p7-match-completeness.md § P7-Q1).
+// The question: absent, empty and two elements under `[]` and `[x, ..rest]`.  A: `empty | …` as today.
+// B: the same and a warning at the subject.  C: the absent one takes no arm.
+fn pick(k: integer) -> vector<integer>? { if k == 0 { null } else if k == 1 { [] } else { [7, 8] } }
+fn say(v: vector<integer>?) -> text { match v { [] => "empty", [x, ..rest] => "has {x}+{len(rest)}" } }
+fn main() { println("{say(pick(0))} | {say(pick(1))} | {say(pick(2))}"); }
+// EXPECT: null | empty | has 7+1
+// P7-R1 (ruled C, built): the absent one takes no arm; the match answers null, and `(N-Store)` says so at the return.

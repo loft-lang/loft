@@ -22,6 +22,7 @@ use crate::fxhash::FxHashSet as HashSet;
 /// statically known).
 #[must_use]
 pub fn sub_rule_is_pure(data: &Data, d_nr: u32) -> bool {
+    data.trace_row_read(d_nr, "code", "sub_rule_is_pure");
     let mut visited = HashSet::default();
     walk_sub_rule_pure(data, d_nr, &mut visited)
 }

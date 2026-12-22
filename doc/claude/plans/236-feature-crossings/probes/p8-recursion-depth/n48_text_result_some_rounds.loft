@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// The written text returned, written on even rounds only; the caller's text stays.
+fn f(n: integer, s: text) -> text { if n == 0 { return s; } if n % 2 == 0 { s += "y"; } f(n - 1, s) }
+fn main() { t = "c"; r = f(100000, t); println("{len(r)} {t}"); }
+// EXPECT: 50001 c

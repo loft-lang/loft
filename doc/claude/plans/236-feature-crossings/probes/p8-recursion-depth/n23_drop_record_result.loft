@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A function with a record result and a hooked local, 100 000 deep.
+struct DH { id: integer }
+operator drop(self: DH) { if self.id < 0 { println("negative"); } }
+struct Pt { x: integer, y: integer }
+fn r(n: integer, acc: integer) -> Pt { d = DH { id: n }; if n == 0 { Pt { x: acc, y: d.id } } else { r(n - 1, acc + 1) } }
+fn main() { p = r(100000, 0); println("{p.x} {p.y}"); }
+// EXPECT: 100000 0

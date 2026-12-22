@@ -13,6 +13,8 @@ use el_ir;
 use el_vars;
 use el_expressions;
 use el_ex_base;
+use el_ex_into;
+use el_types;
 
 pub fn synth_upgrade_drain(e: el::El) {
   loads: vector<integer> = [];
@@ -35,16 +37,11 @@ pub fn synth_upgrade_drain(e: el::El) {
     return;
   }
   if drain < 0 {
-    // (An added field whose default is computed is filled record by record as a construction
-    // fills it, `@FR-F-Default-Field`, through a fill function this port does not make.)
-    if needs_fills(e) {
-      el::refuse(e, "a store load in a program whose struct fields compute their default (upgrade fills)");
-      return;
-    }
     if has_upgrade_routines(e) {
       el::refuse(e, "a store load in a program with `upgrade` routines");
       return;
     }
+    synth_upgrade_fills(e);
     drain = drain_fn(e);
   }
   for c in callers {
@@ -124,10 +121,12 @@ fn wrap_list(l: vector<ir::Node>, loads: vector<integer>, drain: integer) -> vec
 }
 
 // `synth_upgrade_fills`' selection: a stored field of a program struct whose declared default is
-// neither absent, a constant, nor a literal (`fold_declared_default`).
+// neither absent, a constant, nor a literal (`fold_declared_default`).  An instance whose
+// arguments still name a type variable is never a record a store holds.
 fn needs_fills(e: el::El) -> boolean {
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_STRUCT || d.known_type == el::NO_TYPE || starts_with(d.name, "__") {
+    if d.def_type != el::DT_STRUCT || d.known_type == el::NO_TYPE || starts_with(d.name, "__")
+       || el_types::is_open_instance(e, d#index) {
       continue;
     }
     for a in d.attributes {
@@ -179,8 +178,69 @@ fn has_upgrade_routines(e: el::El) -> boolean {
   false
 }
 
-// `synth_drain_fn` with no fill and no routine: `fn __upgrade_drain(ok: boolean) -> boolean`,
-// `loop { k = owed_next(); if k < 0 { break } }` then `if owed_finish() { ok } else { false }`.
+fn clean_ident(s: text) -> text {
+  out = "";
+  for c in s {
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+      out += "{c}";
+    } else {
+      out += "_";
+    }
+  }
+  out
+}
+
+fn upgrade_fill_name(e: el::El, d_nr: integer, a_nr: integer) -> text {
+  "__fill_{clean_ident(el::def(e, d_nr).name)}__{clean_ident(el::def(e, d_nr).attributes[a_nr]!.name)}"
+}
+
+fn synth_upgrade_fills(e: el::El) {
+  todo_d: vector<integer> = [];
+  todo_a: vector<integer> = [];
+  for d in e.b.data.definitions {
+    if d.def_type != el::DT_STRUCT || d.known_type == el::NO_TYPE || starts_with(d.name, "__")
+       || el_types::is_open_instance(e, d#index) {
+      continue;
+    }
+    for a in d.attributes {
+      if !a.constant && !folds(e, a.value[0] ?? ir::NdNull) {
+        todo_d += [d#index];
+        todo_a += [a#index];
+      }
+    }
+  }
+  for td in todo_d {
+    synth_upgrade_fill(e, td, todo_a[td#index]!);
+  }
+}
+
+fn synth_upgrade_fill(e: el::El, d_nr: integer, a_nr: integer) {
+  name = upgrade_fill_name(e, d_nr, a_nr);
+  key = "n_{name}";
+  if el::def_nr(e, key) >= 0 {
+    return;
+  }
+  p0 = el::def(e, d_nr).position;
+  pos = ir::Position { file: p0.file, line: p0.line, pos: p0.pos };
+  f_nr = el::add_def(e, key, pos, el::DT_FUNCTION);
+  el::set_returned(e, f_nr, ir::TyVoid);
+  self_tp = ir::TyReference { n: d_nr, dep: [] };
+  e.b.data.definitions[f_nr].attributes += [el::attribute("self", self_tp)];
+  vars = el_vars::new_vars(name, pos.file);
+  self_var = el_vars::add_variable(vars, "self", self_tp, el_vars::Written);
+  el_vars::become_argument(vars, self_var);
+  el_vars::set_defined(vars, self_var);
+  outer_ctx = e.context;
+  e.context = f_nr;
+  writes = el_ex_into::field_default(e, vars, d_nr, a_nr, ir::NdVar { n: self_var }, 0);
+  e.b.data.definitions[f_nr].code = [el_expressions::finish_body(e, vars, el_ir::v_block(writes ?? [], ir::TyVoid, "block"))];
+  e.b.data.definitions[f_nr].variables = el_vars::stored(vars);
+  e.context = outer_ctx;
+}
+
+// `synth_drain_fn`: `fn __upgrade_drain(ok: boolean) -> boolean`,
+// `loop { k = owed_next(); if k < 0 { break }; if k == <key> { __fill(owed_record()) } ... }`
+// then `if owed_finish() { ok } else { false }`.
 fn drain_fn(e: el::El) -> integer {
   f = el::add_made_def(e, "n___upgrade_drain", el::def(e, el::def_nr(e, "n_store_load")).position, el::DT_FUNCTION);
   el::set_returned(e, f, ir::TyBoolean);
@@ -191,9 +251,48 @@ fn drain_fn(e: el::El) -> integer {
   k = el_vars::add_variable(vars, "k", ir::TyInteger { spec: el_ex_base::wide_spec() }, el_vars::Written);
   el_vars::set_defined(vars, k);
   next = ir::NdCall { def_nr: el::def_nr(e, "n_store_upgrade_owed_next"), args: [] };
+  record = el::def_nr(e, "n_store_upgrade_owed_record");
   finish = ir::NdCall { def_nr: el::def_nr(e, "n_store_upgrade_owed_finish"), args: [] };
+  fill_keys: vector<integer> = [];
+  fill_defs: vector<integer> = [];
+  for d in e.b.data.definitions {
+    kt = d.known_type;
+    if d.def_type != el::DT_STRUCT || kt == el::NO_TYPE || kt < 0 || kt >= len(e.b.types) {
+      continue;
+    }
+    fields: vector<ir::DbField> = match e.b.types[kt]!.parts[0] ?? ir::PtBase {
+      PtStruct { fields: fs } => fs,
+      _ => []
+    };
+    if len(fields) == 0 {
+      continue;
+    }
+    for a in d.attributes {
+      fill = el::def_nr(e, "n_{upgrade_fill_name(e, d#index, a#index)}");
+      if fill < 0 {
+        continue;
+      }
+      for sf in fields {
+        if sf.name == a.name {
+          fill_keys += [kt * 65536 + sf#index];
+          fill_defs += [fill];
+          break;
+        }
+      }
+    }
+  }
+  arms: ir::Node = ir::NdNull;
+  for rfi in 0..len(fill_keys) {
+    fi = len(fill_keys) - 1 - rfi;
+    owed = fill_keys[fi]!;
+    fdef = fill_defs[fi]!;
+    lit = if owed <= 2147483647 && owed >= -2147483647 { ir::NdInt { n: owed } } else { ir::NdLong { n: owed } };
+    test = el::cl(e, "OpEqInt", [ir::NdVar { n: k }, lit]);
+    call = ir::NdCall { def_nr: fdef, args: [ir::NdCall { def_nr: record, args: [] }] };
+    arms = el_ir::v_if(test, call, arms);
+  }
   done = el::cl(e, "OpLtInt", [ir::NdVar { n: k }, ir::NdInt { n: 0 }]);
-  step: vector<ir::Node> = [el_ir::v_set(k, next), el_ir::v_if(done, ir::NdBreak { n: 0 }, ir::NdNull), ir::NdNull];
+  step: vector<ir::Node> = [el_ir::v_set(k, next), el_ir::v_if(done, ir::NdBreak { n: 0 }, ir::NdNull), arms];
   body: vector<ir::Node> = [el_ir::v_loop(step, "upgrade drain"), el_ir::v_if(finish, ir::NdVar { n: ok }, ir::NdBoolean { b: false })];
   e.b.data.definitions[f].code = [el_ir::v_block(body, ir::TyBoolean, "block")];
   e.b.data.definitions[f].variables = el_vars::stored(vars);

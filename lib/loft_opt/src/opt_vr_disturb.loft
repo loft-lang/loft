@@ -147,6 +147,20 @@ fn unwrap_block_place(b: ir::Bundle, bl: ir::Block, slot_vars: vector<integer>, 
   ir::NdNull
 }
 
+// `@FR-B-View`, `@FR-B-Disturb` — the read a borrowing `!` unwrap's block bound (`{ _ncr = r;
+// check; _ncr }`, its type carrying deps), which is its value on every path past the check:
+// `d[i]!.f` names `d[i].f`'s place (loft#2932).  `NdNull` for any other block, and for an
+// unwrap with no deps, which holds a value of its own.
+fn discharged_read(bl: ir::Block) -> ir::Node {
+  if bl.name != "ncr" || len(bl.operators) == 0 || len(own::depend_of(bl.result[0] ?? ir::TyVoid)) == 0 || env_variable("LOFT_NO_DISCHARGED_PLACE") != null {
+    return ir::NdNull;
+  }
+  match loop_shape::unspan(bl.operators[0]!) {
+    NdSet { var: tmp, inner: rhs } => if match loop_shape::unspan(bl.operators[len(bl.operators) - 1]!) { NdVar { n: lv } => lv == tmp, _ => false } { rhs } else { ir::NdNull },
+    _ => ir::NdNull,
+  }
+}
+
 struct WalkAcc {
   field: integer,
   elems: integer,
@@ -315,13 +329,29 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
   acc = WalkAcc { field: ANY, elems: 0, in_run: false, nullable: nullable, call_depth: call_depth };
   slot_vars: vector<integer> = [];
   slot_reads: vector<ir::Node> = [];
+  // Set by a `!` unwrap's block: the nullable element read it bound is checked non-null.
+  discharged = false;
   for _ in 0..10000 {
     u = loop_shape::unspan(cur);
+    if acc.elems > 0 || acc.field != ANY {
+      // `@FR-B-Disturb` over `@FR-L-CapHeap` — a captured record is a container its fields are
+      // places in, as a parameter is.
+      cap = own::captured_place(b, u);
+      if cap != null {
+        return Place { v: cap!.v, f: if acc.field == ANY { cap!.f } else { cap!.f + acc.field }, depth: acc.elems };
+      }
+    }
     match u {
       NdBlock { block } => {
         unwrapped = unwrap_block_place(b, block[0]!, slot_vars, slot_reads);
         if unwrapped is NdNull {
-          return no_place();
+          dr = discharged_read(block[0]!);
+          if dr is NdNull {
+            return no_place();
+          }
+          cur = dr;
+          discharged = true;
+          continue;
         }
         cur = unwrapped;
         continue;
@@ -366,7 +396,8 @@ fn projection_walk(b: ir::Bundle, value: ir::Node, nullable: boolean, call_depth
         if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref {
           return place_return_place(b, def_nr, args, acc);
         }
-        projects = own::is_projection_op(b, def_nr) || (nullable && (nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable"));
+        projects = own::is_projection_op(b, def_nr) || ((nullable || discharged) && (nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable"));
+        discharged = false;
         if !projects || len(args) == 0 {
           return no_place();
         }
@@ -429,7 +460,10 @@ pub fn named_place(b: ir::Bundle, arg: ir::Node) -> Place {
   peeled = peel_walk_vec(b, arg);
   match loop_shape::unspan(peeled) {
     NdVar { n } => Place { v: n, f: ANY, depth: 0 },
-    _ => projection_place(b, peeled),
+    _ => {
+      cap = own::captured_place(b, peeled);
+      if cap != null { Place { v: cap!.v, f: cap!.f, depth: 0 } } else { projection_place(b, peeled) }
+    },
   }
 }
 
@@ -536,6 +570,7 @@ pub struct DPlace {
   // `ParamDisturbance::cleared` — the place is cleared or given a new value: every element is
   // released, so the refusal's cure is not the index (`@FR-B-Disturb`).
   pub cleared: boolean,
+  pub via: integer,
 }
 
 // `record_param`: fold `(slot, f)` for `d` into `out` as `ParamDisturbance::merge` does — the
@@ -543,7 +578,7 @@ pub struct DPlace {
 // other cause, an opaque hand-over and a growth sticking; true when anything changed.  A growth
 // moves its own container's elements and nothing a further element read reaches, so the
 // shallowest and deepest depths bound the views it ends (@C189).
-fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean, cleared: boolean) -> boolean {
+fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: integer, deepest: integer, cause: integer, opaque: boolean, span: integer, grows: boolean, cleared: boolean, via: integer = -1) -> boolean {
   for e in out {
     if e.d == d && e.slot == slot && e.f == f {
       ndepth = if depth < e.depth { depth } else { e.depth };
@@ -566,10 +601,13 @@ fn record(out: vector<DPlace>, d: integer, slot: integer, f: integer, depth: int
       out[e#index].cause = ncause;
       out[e#index].opaque = nopaque;
       out[e#index].span = nspan;
+      if via >= 0 {
+        out[e#index].via = via;
+      }
       return true;
     }
   }
-  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows, cleared: cleared }];
+  out += [DPlace { d: d, slot: slot, f: f, depth: depth, deepest: deepest, cause: cause, opaque: opaque, span: span, grows: grows, cleared: cleared, via: via }];
   true
 }
 
@@ -859,7 +897,7 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
         base = Place { v: fwd[x#index + 3]!, f: fwd[x#index + 4]!, depth: fwd[x#index + 5]! };
         p = compose(base, inner, depth);
         deep = base.depth + deepest;
-        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque, span, grows, cleared) {
+        if record(out, caller, p.v, p.f, p.depth, if deep > 255 { 255 } else { deep }, cause, opaque, span, grows, cleared, via: callee) {
           work += [caller, p.v, p.f];
         }
       }
@@ -870,7 +908,8 @@ pub fn params_map(b: ir::Bundle) -> vector<DPlace> {
       def = b.data.definitions[e.d]!;
       pname = if e.slot >= opt_vr_fnvalue::CAPTURE { "capture+{(e.slot - opt_vr_fnvalue::CAPTURE) * 4}" } else { def.variables.variables[e.slot]!.name };
       field = if e.f == ANY { "whole" } else { "+{e.f}" };
-      eprintln("[disturb] {def.name} {cause_name(e.cause)} through parameter `{pname}` ({field}, depth {e.depth})");
+      via_txt = if e.via >= 0 { ", via {b.data.definitions[e.via]!.name}" } else { "" };
+      eprintln("[disturb] {def.name} {cause_name(e.cause)} through parameter `{pname}` ({field}, depth {e.depth}){via_txt}");
     }
   }
   out

@@ -1,0 +1,65 @@
+diff --git b/src/parser/closures.rs a/src/parser/closures.rs
+index b8a8044e44..37b001fc0b 100644
+--- b/src/parser/closures.rs
++++ a/src/parser/closures.rs
+@@ -1031,10 +1031,7 @@ impl Parser {
+             u
+         };
+         self.merge_closure_attrs(union, rb, b);
+-        for (l, own) in [(a, ra), (b, rb)] {
+-            if own != union {
+-                self.own_closure_record.entry(l).or_insert(own);
+-            }
++        for l in [a, b] {
+             self.data.definitions[l as usize].closure_record = union;
+         }
+     }
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index 3b630900da..f278d428c7 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -1842,11 +1842,6 @@ pub struct Parser {
+     /// different type ([`Parser::unite_field_closure_records`]).  Read through
+     /// [`Parser::capture_attr`].
+     pub(crate) capture_alias: std::collections::HashMap<(u32, String), String>,
+-    /// loft#1874 — a lambda's OWN closure record, kept when
+-    /// [`Parser::unite_field_closure_records`] points it at a union record shared with the other
+-    /// lambdas of one fn field: the names the lambda itself captures, where the union holds
+-    /// every lambda's.  Absent for a lambda never united.
+-    pub(crate) own_closure_record: std::collections::HashMap<u32, u32>,
+     /// loft#2886, `@FR-L-CapOwn` — the function each capturing lambda is written in (its
+     /// FRAME: the body that builds its closure record), recorded on pass 1.
+     pub(crate) lambda_frames: std::collections::HashMap<u32, u32>,
+@@ -2913,7 +2908,6 @@ impl Parser {
+             captured_names: Vec::new(),
+             branch_sunk_vectors: std::collections::HashSet::new(),
+             capture_alias: std::collections::HashMap::new(),
+-            own_closure_record: std::collections::HashMap::new(),
+             lambda_frames: std::collections::HashMap::new(),
+             union_slot_frames: std::collections::HashMap::new(),
+             value_capture_writes: std::collections::HashMap::new(),
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index 81db3bdef9..10d2ae3245 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -4095,19 +4095,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
+                 .iter()
+                 .copied()
+                 .filter(|&lam| {
+-                    // The lambda's own captures: a fn field's lambdas share a union record that
+-                    // holds every one's (loft#1874), so two counters over a variable each,
+-                    // kept in one struct type, read as two closures over each (P17-G3).
+-                    let rec = self
+-                        .own_closure_record
+-                        .get(&lam)
+-                        .copied()
+-                        .filter(|_| {
+-                            !crate::env_once!(
+-                                std::env::var_os("LOFT_NO_OWN_CAPTURE_COUNT").is_some()
+-                            )
+-                        })
+-                        .unwrap_or_else(|| self.data.def(lam).closure_record());
++                    let rec = self.data.def(lam).closure_record();
+                     rec != u32::MAX
+                         && (0..self.data.attributes(rec))
+                             .any(|a_nr| self.data.attr_name(rec, a_nr) == *name)

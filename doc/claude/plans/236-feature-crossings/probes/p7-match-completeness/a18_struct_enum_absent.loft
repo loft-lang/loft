@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// PRESENCE: an enum with fields, `Shape?` null, under an arm for every variant.
+enum Shape { Dot, Circle { r: integer } }
+fn n(s: Shape?) -> text? { match s { Dot => "dot", Circle { r } => "circle {r}" } }
+fn main() { s: Shape? = null; println(n(s) ?? "absent"); }
+// EXPECT: absent

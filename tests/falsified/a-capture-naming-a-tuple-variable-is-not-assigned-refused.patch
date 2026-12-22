@@ -1,0 +1,254 @@
+diff --git b/src/parser/binder_assign.rs a/src/parser/binder_assign.rs
+index c29c597d59..04c38c976c 100644
+--- b/src/parser/binder_assign.rs
++++ a/src/parser/binder_assign.rs
+@@ -28,49 +28,33 @@ impl Parser {
+     }
+ 
+     /// Refuse `to = …` when `to` names a declared parameter, an active loop variable or a
+-    /// pattern capture of the function being parsed.  `since` is where `alias_spelled` stood
+-    /// when the target's parse began: a capture that is a second name for the matched
+-    /// variable is known by the name it was spelled with, not by its variable.
+-    pub(crate) fn refuse_binder_assign(&mut self, to: &Value, pos: &Position, since: usize) {
++    /// pattern capture of the function being parsed.
++    pub(crate) fn refuse_binder_assign(&mut self, to: &Value, pos: &Position) {
+         if self.first_pass {
+             return;
+         }
+         let Value::Var(v) = to.unspan() else {
+             return;
+         };
+-        // `@FR-P-CapNoAssign` — `p = …` where `p` names the matched tuple variable itself.
+-        if let Some((_, name)) = self
+-            .alias_spelled
+-            .get(since..)
+-            .and_then(|s| s.iter().rev().find(|(a, _)| a == v))
+-        {
+-            let name = crate::variables::author_spelling(name);
+-            self.refuse_capture_assign(&name, pos);
+-            return;
+-        }
+         match self.vp_binder(*v) {
+             Some("param") => self.refuse_param_assign(*v, pos),
+             Some("loopvar") => self.refuse_loop_var_assign(*v, pos),
+             Some("capture") => {
+                 let name =
+                     crate::variables::author_spelling(self.vars.written_name(self.vp_declared(*v)));
+-                self.refuse_capture_assign(&name, pos);
++                crate::diagnostic_at!(
++                    self.lexer,
++                    pos,
++                    Level::Error,
++                    "`{name}` is a pattern capture and is not assigned: give the new value a \
++                     name of its own (`next = …`)"
++                );
++                self.new_name_fix();
+             }
+             _ => {}
+         }
+     }
+ 
+-    fn refuse_capture_assign(&mut self, name: &str, pos: &Position) {
+-        crate::diagnostic_at!(
+-            self.lexer,
+-            pos,
+-            Level::Error,
+-            "`{name}` is a pattern capture and is not assigned: give the new value a \
+-             name of its own (`next = …`)"
+-        );
+-        self.new_name_fix();
+-    }
+-
+     /// Is this assignment to the parameter `v` the filling of a default: its value is
+     /// `v ?? …`, or a test proved `v` null where it stands?  Asked with the lexer just past
+     /// the `=`.
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index 5d36e75ba1..81dca9998b 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -10957,7 +10957,6 @@ use a separate collection or add after the loop"
+             let mut target = Value::Null;
+             let mut parent_tp = Type::Unknown(0);
+             let member_at = *self.lexer.pos();
+-            let alias_mark = self.alias_spelled.len();
+             let f_type = self.parse_operators(&Type::Unknown(0), &mut target, &mut parent_tp, 0);
+             let (read, elem_tp) =
+                 self.place_destructure_read(tmp, i, &elems, ref_def_nr, constant.as_ref());
+@@ -10970,7 +10969,7 @@ use a separate collection or add after the loop"
+                 self.vars.defined(v);
+             }
+             let var_nr = self.assign_var_nr(&mut target, "=", &f_type, &mut parent_tp);
+-            self.refuse_binder_assign(&to, &member_at, alias_mark);
++            self.refuse_binder_assign(&to, &member_at);
+             self.preset_rhs = Some((read, elem_tp));
+             self.parse_assign_op(&mut target, "=", &f_type, &to, parent_tp, var_nr, false);
+             self.preset_rhs = None;
+@@ -11784,7 +11783,6 @@ use a separate collection or add after the loop"
+         // mis-fires on logical-and.  The start position also points the caret below
+         // at the `&` (the cursor has drifted to `;`/`}` by detection time).
+         let stmt_start_pos = *self.lexer.peek_pos();
+-        let alias_mark = self.alias_spelled.len();
+         let started_with_amp = self.lexer.peek_token("&");
+         self.amp_present = None;
+         // `@C112` — mark the names in a `( … ) =` LHS as bindings for the whole
+@@ -12082,7 +12080,7 @@ use a separate collection or add after the loop"
+             }
+             // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
+             for nr in &var_nrs {
+-                self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos, alias_mark);
++                self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos);
+                 if !self.first_pass
+                     && crate::vp_census::on()
+                     && let Some(binder) = self.vp_binder(*nr)
+@@ -13076,7 +13074,7 @@ use a separate collection or add after the loop"
+                     false
+                 };
+                 if op == "=" {
+-                    self.refuse_binder_assign(&to, &stmt_start_pos, alias_mark);
++                    self.refuse_binder_assign(&to, &stmt_start_pos);
+                 }
+                 let forms_before = self.lexer.call_forms;
+                 let result =
+diff --git b/src/parser/match_expr.rs a/src/parser/match_expr.rs
+index f5b5b73d73..44e58de70c 100644
+--- b/src/parser/match_expr.rs
++++ a/src/parser/match_expr.rs
+@@ -2529,11 +2529,6 @@ impl Parser {
+         let Some(frame) = self.pattern_bind_frames.pop() else {
+             return;
+         };
+-        let depth = self.pattern_bind_frames.len();
+-        self.capture_aliases.retain(|(_, _, d)| *d < depth);
+-        if self.capture_aliases.is_empty() {
+-            self.alias_spelled.clear();
+-        }
+         for (name, before) in frame.into_iter().rev() {
+             match before {
+                 Some(v) => {
+diff --git b/src/parser/match_sequences.rs a/src/parser/match_sequences.rs
+index 65198ca320..f9c7876b27 100644
+--- b/src/parser/match_sequences.rs
++++ a/src/parser/match_sequences.rs
+@@ -1621,36 +1621,41 @@ impl Parser {
+                 if id == "_" {
+                     is_wildcard = true;
+                 } else if Self::is_binding_name(&id) {
+-                    // `@FR-P-Cap-View` over a tuple VARIABLE that holds no record: the
+-                    // capture is a second name for the variable, so the arm reads and writes
+-                    // the subject's own place.  It has no variable of its own;
+-                    // `@FR-P-CapNoAssign` knows it by its name (`capture_aliases`).
++                    // A tuple VARIABLE that holds no record has no place a view can name: a
++                    // copy would lose the arm's writes (`@FR-P-Cap-View`), so it is refused.
+                     if !has_place
+                         && let Value::Var(sv) = subject.unspan()
+                         && !self.first_pass
+                     {
+-                        let sv = *sv;
+-                        let before = self.vars.var(crate::variables::VarName::written(&id));
+-                        self.vars
+-                            .set_name(crate::variables::VarName::written(&id), sv);
+-                        self.pattern_binds_pending
+-                            .push((id.clone(), (before != u16::MAX).then_some(before)));
+-                        self.capture_aliases
+-                            .push((id.clone(), sv, self.pattern_bind_frames.len()));
+-                        root_capture = Some(sv);
+-                    } else {
+-                        // Bound as the struct path binds its root capture: a view, never a copy.
+-                        let mut hoisted = Vec::new();
+-                        let bind_nr = self
+-                            .bind_root_capture(&id, &cap_value, &cap_type, &mut hoisted)
+-                            .unwrap_or(u16::MAX);
+-                        root_set = hoisted.first().cloned();
+-                        if self.first_pass {
+-                            self.tuple_capture_matches.insert(capture_key);
++                        let declared = self.vp_declared(*sv);
++                        let shown =
++                            crate::variables::author_spelling(self.vars.written_name(declared));
++                        if self.vars.is_argument(declared) {
++                            diagnostic!(
++                                self.lexer,
++                                Level::Error,
++                                "a capture of the whole tuple parameter `{shown}` is refused — declare it `{shown}: &(…)` to match the caller's tuple, or bind its members by name"
++                            );
++                        } else {
++                            diagnostic!(
++                                self.lexer,
++                                Level::Error,
++                                "a capture of the whole tuple variable `{shown}` is refused — link it first (`r = &{shown};`) and match `r`, or bind its members by name"
++                            );
+                         }
+-                        bindings.extend(hoisted);
+-                        root_capture = Some(bind_nr);
++                        bad_pattern = true;
++                    }
++                    // Bound as the struct path binds its root capture: a view, never a copy.
++                    let mut hoisted = Vec::new();
++                    let bind_nr = self
++                        .bind_root_capture(&id, &cap_value, &cap_type, &mut hoisted)
++                        .unwrap_or(u16::MAX);
++                    root_set = hoisted.first().cloned();
++                    if self.first_pass {
++                        self.tuple_capture_matches.insert(capture_key);
+                     }
++                    bindings.extend(hoisted);
++                    root_capture = Some(bind_nr);
+                     if self.lexer.has_token(":") {
+                         if matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "_")
+                         {
+@@ -1740,7 +1745,7 @@ impl Parser {
+             }
+             after_total |= guard_opt.is_none()
+                 && (is_wildcard
+-                    || ((!bindings.is_empty() || root_capture.is_some())
++                    || (!bindings.is_empty()
+                         && elem_conds.is_empty()
+                         && !bad_pattern
+                         && alternatives.is_empty()));
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index 87c79c20ef..b9a30b1b8f 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -1418,15 +1418,6 @@ pub struct Parser {
+     /// column)` of the `match`: pass 2 reads their subject WITH its address, so the capture
+     /// views a struct field's place (`@FR-P-Cap-View`).
+     pub(crate) tuple_capture_matches: std::collections::HashSet<(u32, u32, u32)>,
+-    /// `@FR-P-Cap-View` — the arm-root captures that are a second name for the tuple variable
+-    /// they match (`match t { p => … }`, `t` held on the stack): `(name, variable, the
+-    /// pattern frame the name ends with)`.  The capture has no variable of its own, so the
+-    /// refusal of its assignment (`refuse_binder_assign`) asks by the name, through
+-    /// `alias_spelled`.
+-    pub(crate) capture_aliases: Vec<(String, u16, usize)>,
+-    /// Every read of a name in `capture_aliases`, in parse order: `(variable, name)`.  An
+-    /// assignment asks whether its target was spelled through one since its own start.
+-    pub(crate) alias_spelled: Vec<(u16, String)>,
+     /// A `loop-source-written` notice held to the end of its statement
+     /// (`Parser::settle_loop_write`): `(where, what the loop read, the place belongs to the
+     /// innermost loop, the depth of the block whose statement wrote it)`.
+@@ -2852,8 +2843,6 @@ impl Parser {
+             pending_tuple_args: Vec::new(),
+             tuple_place_wanted: false,
+             tuple_capture_matches: std::collections::HashSet::new(),
+-            capture_aliases: Vec::new(),
+-            alias_spelled: Vec::new(),
+             pending_loop_write: None,
+             pattern_binds_pending: Vec::new(),
+             pattern_bind_frames: Vec::new(),
+diff --git b/src/parser/objects.rs a/src/parser/objects.rs
+index 6985d71e91..b3a993df6a 100644
+--- b/src/parser/objects.rs
++++ a/src/parser/objects.rs
+@@ -752,14 +752,6 @@ impl Parser {
+         name_pos: &Position,
+     ) -> Type {
+         let t = self.parse_var_inner(code, name, parent_tp, name_pos);
+-        if let Value::Var(v) = code
+-            && self
+-                .capture_aliases
+-                .iter()
+-                .any(|(n, a, _)| n == name && a == v)
+-        {
+-            self.alias_spelled.push((*v, name.to_string()));
+-        }
+         // C18 step 3 — a linked local of a type on a size cycle lives in a head node.
+         if !self.first_pass
+             && let Value::Var(v) = code

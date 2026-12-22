@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// @F29: an alternation over a tuple, in either order, binding the same names.
+enum S { Circle { r: integer }, Square { s: integer } }
+fn area(a: S, b: S) -> integer { match (a, b) { (Circle { r }, Square { s }) | (Square { s }, Circle { r }) => r * s, _ => 0 } }
+fn main() { println("{area(Circle { r: 2 }, Square { s: 3 })} {area(Square { s: 3 }, Circle { r: 2 })}"); }
+// EXPECT: 6 6

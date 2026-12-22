@@ -17,8 +17,9 @@
 use lex;
 use syntax;
 use el;
+use el_rows;
 use el_definitions;
-use el_ex_call;
+use el_ex_instance;
 use el_ex_closure;
 use el_ex_match;
 use el_loop_walk;
@@ -37,7 +38,7 @@ use binds;
 use front_bundle;
 use scope;
 use scope_check;
-use scope_view_walk;
+use scope_by_index;
 use store_records;
 use ir_passes;
 use native_table;
@@ -240,17 +241,20 @@ pub fn leading_use_region(source: text) -> text {
 fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
+  el_rows::start_unit(e);
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree);
+  el_definitions::first_pass_walks(e, tree);
   el_definitions::between_passes(e);
+  if diagnostics::has_errors(e.diags) {
+    return;
+  }
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
   el_loop_walk::decide(e);
-  el_ex_call::rebuild_stale(e);
+  el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
   el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
@@ -258,7 +262,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
-  scope_view_walk::rewrite_link_reaims(e.b, e.base_def_count);
+  scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
   el_refhome::check_later_fresh_binds(e);

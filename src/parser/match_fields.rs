@@ -707,9 +707,9 @@ impl Parser {
             let v = n as i64;
             lit = Value::Long(if negate { -v } else { v });
             crate::data::I64.clone()
-        } else if let Some(n) = self.lexer.has_float() {
-            lit = Value::Float(if negate { -n } else { n });
-            Type::Float
+        } else if let Some((v, tp)) = self.pattern_decimal(negate) {
+            lit = v;
+            tp
         } else if let Some(s) = self.lexer.has_cstring() {
             lit = Value::Text(s);
             Type::Text(Deps::none())
@@ -816,6 +816,29 @@ impl Parser {
         }
     }
 
+    /// `@FR-W-Lit` — a decimal literal in a PATTERN is typed as the same literal in an
+    /// expression: a plain one is a `single` under the 32-bit regime and a `float` otherwise,
+    /// and a suffixed one says its own type.  Typed `float` whatever the width, a match of a
+    /// plain `float` subject against `0.0` compiled at one width and was refused at the other
+    /// (P7-D7).  `None` when the next token is no decimal literal.
+    pub(super) fn pattern_decimal(&mut self, negate: bool) -> Option<(Value, Type)> {
+        let sign = if negate { -1.0 } else { 1.0 };
+        if let Some(n) = self.lexer.has_float() {
+            return Some(if self.data.width32() {
+                (Value::Single((sign * n) as f32), Type::Single)
+            } else {
+                (Value::Float(sign * n), Type::Float)
+            });
+        }
+        if let Some(n) = self.lexer.has_double() {
+            return Some((Value::Float(sign * n), Type::Float));
+        }
+        if let Some(n) = self.lexer.has_single() {
+            return Some((Value::Single(sign as f32 * n), Type::Single));
+        }
+        None
+    }
+
     /// Parse a match expression over a scalar (integer, text, boolean, etc.).
     /// Builds an if/else chain: `if subject == lit1 { arm1 } else if subject == lit2 { arm2 } else { wildcard }`
     #[expect(
@@ -826,6 +849,7 @@ impl Parser {
         &mut self,
         subject: Value,
         subject_type: &Type,
+        subject_nullable: bool,
         code: &mut Value,
         match_pos: &crate::lexer::Position,
     ) -> Type {
@@ -852,15 +876,27 @@ impl Parser {
             let mut is_wildcard = false;
             let mut arm_bindings: Vec<Value> = Vec::new();
 
-            // null pattern — matches when subject is null.
+            // null pattern — matches when subject is null.  `!` is the null test of every
+            // scalar but one: on a boolean it is the negation, so a `null` arm took `false`
+            // too.  A boolean's absence is its own value, asked for by `==` (`@FR-M-Absent`, @C210, P7-D1).
             if self.lexer.has_token("null") {
                 let mut null_cond = Value::Null;
-                self.call_op(
-                    &mut null_cond,
-                    "!",
-                    &[Value::Var(v)],
-                    std::slice::from_ref(subject_type),
-                );
+                if *subject_type == Type::Boolean {
+                    let null = self.null_value(&Type::Boolean);
+                    self.call_op(
+                        &mut null_cond,
+                        "==",
+                        &[Value::Var(v), null],
+                        &[Type::Boolean, Type::Boolean],
+                    );
+                } else {
+                    self.call_op(
+                        &mut null_cond,
+                        "!",
+                        &[Value::Var(v)],
+                        std::slice::from_ref(subject_type),
+                    );
+                }
                 // Wrap as a Block so build_scalar_chain recognizes it as a pre-built condition.
                 pattern_val = Some(v_block(vec![null_cond], Type::Boolean, "null_pattern"));
             // Check for wildcard `_` or binding `name @ pattern`.
@@ -1000,8 +1036,16 @@ impl Parser {
         // the join read that leaf as a nullable arm — `-> text { match w { true => …,
         // false => … } }` warned nullable-into-non-null on both backends while the same
         // choice spelled as an `if` was quiet (loft#1343).  The last arm becomes the
-        // fallback, exactly as a trailing `_` would.
+        // fallback, exactly as a trailing `_` would.  `@FR-M-Bool` is stated for a `boolean`:
+        // a `boolean?` has a third value, which no `true` or `false` arm takes — the fallback
+        // sent the absent subject to whichever arm was written last (P7-D1).  With a `null` arm
+        // too, the three values are spelled out, and the last arm is again what is left: the
+        // `null` arm tests `== null` wherever it stands (`@FR-M-Absent`).
+        let null_arm = arms.iter().any(
+            |(pat, _, _, _)| matches!(pat, Some(Value::Block(bl)) if bl.name == "null_pattern"),
+        );
         let bool_exhaustive = *subject_type == Type::Boolean
+            && (!subject_nullable || null_arm)
             && !has_wildcard
             && arms.iter().all(|(_, _, _, guard)| guard.is_none())
             && [true, false].iter().all(|b| {
@@ -1203,8 +1247,12 @@ impl Parser {
             !a.constant && matches!(a.typedef, Type::Integer(_)) && a.name == "farthest"
         });
         let mut match_code = Value::Null;
-        let result_tp =
-            self.parse_vector_match(Value::Var(source_var), &borrowed_vec_tp, &mut match_code);
+        let result_tp = self.parse_vector_match(
+            Value::Var(source_var),
+            &borrowed_vec_tp,
+            false,
+            &mut match_code,
+        );
         self.match_cursor = None;
         self.match_cursor_farthest = None;
         setup.push(match_code);

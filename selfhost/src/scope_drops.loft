@@ -16,6 +16,8 @@ use scope_fn;
 use scope_scan;
 use scope_backings;
 use opt_names;
+use scope_args;
+use scope_handles;
 
 // The scope-end hook `v`'s type declares, as a guarded call on
 // `v`, or null.  The hook is the type's drop CASCADE (@PLN139): its own hook, then what it owns.
@@ -739,4 +741,76 @@ pub fn promoted_vector_refill(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::No
     scope_fn::v_set(tmp, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })
   ];
   PrePost { some: true, pre: pre, post: post, waits: waits }
+}
+
+// port: fn displaced_capture (`@FR-H-Drop` over `@FR-L-CapWrite`) — the release
+// a write of a CELL's `S?` owes the record it displaces, to run just before the write: a
+// captured local is a local, whichever side of the closure writes it.  The cascade asks the tag
+// itself.  Null where nothing is owed.
+pub fn displaced_capture(b: ir::Bundle, write: ir::Node, f: ir::Function) -> ir::Node? {
+  if env_variable("LOFT_NO_CELL_DISPLACE") != null {
+    return null;
+  }
+  slot = match scope_fn::unspan(write) {
+    NdCall { def_nr, args } => {
+      wn = scope_args::def_name(b, def_nr);
+      if wn == "OpClearKeyed" && len(args) == 2 {
+        args[0]!
+      } else if wn == "OpCopyRecord" && len(args) == 3 && scope_fn::unspan(args[0]!) is NdVar {
+        args[1]!
+      } else {
+        ir::NdNull
+      }
+    },
+    _ => ir::NdNull
+  };
+  cell = match scope_fn::unspan(slot) {
+    NdCall { def_nr: gd, args: ga } => {
+      at_zero = len(ga) == 3 && scope_args::def_name(b, gd) == "OpGetField" && match scope_fn::unspan(ga[1]!) { NdInt { n: off } => off == 0, _ => false };
+      if at_zero { captured_record(b, ga[0]!, f) } else { -1 }
+    },
+    _ => -1
+  };
+  if cell < 0 || !b.data.definitions[cell]!.name.starts_with("__cell_") || len(b.data.definitions[cell]!.attributes) == 0 {
+    return null;
+  }
+  vd = match scope_fn::base(b.data.definitions[cell]!.attributes[0]!.typedef[0] ?? ir::TyVoid) { TyEnum { n } => n, _ => -1 };
+  if vd < 0 || !b.data.definitions[vd]!.name.starts_with("__nullable<") {
+    return null;
+  }
+  release = opt_names::drop_cascade_nr(b, vd);
+  if release == opt_names::NONE {
+    return null;
+  }
+  ir::NdIf {
+    cond: ir::NdCall { def_nr: scope_fn::def_nr(b, "OpConvBoolFromRef"), args: [slot] },
+    t: ir::NdCall { def_nr: release, args: [slot] },
+    f: ir::NdNull
+  }
+}
+
+// The record type a variable holds, or the one a captured variable does, read through the
+// closure record's own slot for it; -1 for none.
+fn captured_record(b: ir::Bundle, place: ir::Node, f: ir::Function) -> integer {
+  match scope_fn::unspan(place) {
+    NdVar { n: v } => own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) ?? -1,
+    NdCall => {
+      cap = own::captured_place(b, place);
+      if cap == null || scope_fn::fn_label(f, cap!.v) != "__closure" {
+        return -1;
+      }
+      rec = own::heap_def_nr(scope_fn::base(scope_fn::tp(f, cap!.v))) ?? -1;
+      if rec < 0 {
+        return -1;
+      }
+      rd = b.data.definitions[rec]!;
+      for a in rd.attributes {
+        if (scope_handles::position(b, rd.known_type, a.name) + 1) * 65536 == cap!.f {
+          return own::heap_def_nr(scope_fn::base(a.typedef[0] ?? ir::TyVoid)) ?? -1;
+        }
+      }
+      -1
+    },
+    _ => -1
+  }
 }

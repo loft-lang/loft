@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe call_of_call_first (`@FR-F-Order`): the control of call_of_call_below, the
+// callee declared ABOVE.  Prints `c|4|5` on both backends.
+fn mk(n: integer) -> fn() -> integer { fn() -> integer { n + 1 } }
+
+fn main() {
+  a = mk(3)();
+  println("c|{a}|{mk(4)()}");
+}

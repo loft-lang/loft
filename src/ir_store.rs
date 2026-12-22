@@ -430,6 +430,11 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
         );
         r.set_field_bool(stores, ds::VAR_MADE, f.made(i as u16));
         r.set_field_bool(stores, ds::VAR_JOIN_MOVED, f.is_join_moved(i as u16));
+        r.set_field_bool(
+            stores,
+            ds::VAR_AMP_CONTAINER_LINK,
+            f.is_amp_container_link(i as u16),
+        );
         let viewed = r.field_recvec(ds::VAR_VIEWED, ds::INT_STRIDE);
         for d in f.viewed_of(i as u16) {
             viewed.push(stores).set_field_int(stores, 0, i64::from(*d));
@@ -906,6 +911,12 @@ pub fn materialize_bundle(
     materialize_schema(stores, &Record::new(root), ds::BUNDLE_TYPES, schema);
     Record::new(root).set_field_bool(stores, ds::BUNDLE_CWD, cwd);
     Record::new(root).set_field_bool(stores, ds::BUNDLE_OPEN_WORLD, data.open_world);
+    let admitted = Record::new(root).field_recvec(ds::BUNDLE_TAIL_SELF_ADMITTED, ds::INT_STRIDE);
+    let mut admitted_defs: Vec<u32> = data.tail_self_admitted.iter().copied().collect();
+    admitted_defs.sort_unstable();
+    for d in admitted_defs {
+        admitted.push(stores).set_field_int(stores, 0, i64::from(d));
+    }
     // @PLN91 strand 12 — the program's C libraries, which the loft-written C writer reads for
     // a `#c` binding; a shim's sources travel one path per line.
     let libs = Record::new(root).field_recvec(ds::BUNDLE_C_LIBRARIES, ds::IMAGECLIB_STRIDE);
@@ -1184,7 +1195,7 @@ pub fn save_bundle_identified(
     path: &str,
     facts: &BundleFacts,
 ) -> std::io::Result<String> {
-    let tmp = format!("{path}.{}.tmp", std::process::id());
+    let tmp = format!("{path}.{}.tmp", crate::file_access::scratch_tag());
     match crate::file_access::remove_file(&tmp) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1550,6 +1561,7 @@ fn materialize_run_fnrefs(
         e.set_field_int(stores, ds::RUNFNREF_DROP, i64::from(f.drop));
         e.set_field_int(stores, ds::RUNFNREF_KIND, i64::from(f.kind));
         e.set_field_int(stores, ds::RUNFNREF_CASCADE, f.cascade);
+        e.set_field_int(stores, ds::RUNFNREF_WORK, f.work);
         let hv = DbRef {
             pos: e.db_ref().pos + ds::RUNFNREF_HIDDEN,
             ..e.db_ref()
@@ -1798,13 +1810,16 @@ pub fn run_image_consts(program: &Stores) -> Vec<RunConstBytes> {
 /// written only where it differs from a plain call: the text-buffer bytes the call drops, the
 /// hidden return buffers it allocates (-1 a record's — `Stores::null()`, a store with no root —
 /// a type number a vector's of `main_vector<T>`), and its kind: 0 bytecode, 1 a native (no
-/// code), 2 a generator, plus 4 where it takes its closure as an argument.
+/// code), 2 a generator, plus 4 where it takes its closure as an argument.  `work` has bit k set
+/// where `hidden[k]` is a work buffer (`@FR-R-WorkBuffer`), which the call frees when the
+/// callee returns.
 pub struct RunFnRefShape {
     pub def: u32,
     pub drop: u32,
     pub kind: u8,
     pub cascade: i64,
     pub hidden: Vec<i64>,
+    pub work: i64,
 }
 
 /// Per native index: the definition a `loft_shared_<…>` native (the compiled standard
@@ -1964,12 +1979,67 @@ pub struct RunSidecarShape {
     pub dump: String,
 }
 
-/// The sidecars of every root type a store is persisted, loaded or verified as: the type the
-/// C backend reads off each such call's value (`store_value_type`, then `root_type`), with the
-/// layout identity the C backend writes for it.
+/// The sidecars of every root type a store is persisted, loaded or verified as
+/// ([`sidecar_roots`]), with the layout identity the C backend writes for it.
 #[must_use]
 pub fn run_image_sidecars(data: &Data, program: &Stores) -> Vec<RunSidecarShape> {
+    sidecar_roots(data, program)
+        .into_iter()
+        .map(|tp| sidecar_shape(program, tp))
+        .collect()
+}
+
+/// The root type a store holding a value of `tp` is minted as (`Cx::root_type`), or `u16::MAX`
+/// for a type that names none — an untyped `reference`.
+fn minted_as(
+    data: &Data,
+    program: &Stores,
+    scratch: &mut Option<Stores>,
+    source: u16,
+    tp: &Type,
+) -> u16 {
+    match tp.base() {
+        Type::Reference(r, _) | Type::Enum(r, true, _) => data.def(*r).known_type(),
+        Type::Vector(elm, _) => data.owned_vector_type(elm, source),
+        other => {
+            let sc = scratch.get_or_insert_with(|| {
+                let mut s = program.clone();
+                s.max = 0;
+                s
+            });
+            keyed_local_type_in(data, sc, program.types.len(), other).unwrap_or(u16::MAX)
+        }
+    }
+}
+
+/// Every root type a store of the program can be minted as, as far as its own functions show:
+/// the type of each variable and each result outside the standard library.  What a store
+/// named only by an untyped `reference` may be; the store's own type picks among them at run
+/// time, and one that is not here is refused there.
+fn minted_roots(data: &Data, program: &Stores, scratch: &mut Option<Stores>, tps: &mut Vec<u16>) {
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if def.def_type != DefType::Function || def.is_stdlib() {
+            continue;
+        }
+        let vars = def.variables();
+        let held = (0..vars.count()).map(|v| vars.tp(v));
+        for t in held.chain(std::iter::once(def.returned())) {
+            let tp = minted_as(data, program, scratch, def.source(), t);
+            if (tp as usize) < program.types.len() && !tps.contains(&tp) {
+                tps.push(tp);
+            }
+        }
+    }
+}
+
+/// Every root type a store is persisted, loaded or verified as: the type the C backend reads
+/// off each such call's value (`store_value_type`, then `root_type`), and for a value whose
+/// type is an untyped `reference` every type a store of the program is minted as.
+#[must_use]
+pub fn sidecar_roots(data: &Data, program: &Stores) -> Vec<u16> {
     let mut tps: Vec<u16> = Vec::new();
+    let mut open = false;
     let mut scratch: Option<Stores> = None;
     for d in 0..data.definitions() {
         let def = data.def(d);
@@ -1982,6 +2052,8 @@ pub fn run_image_sidecars(data: &Data, program: &Stores) -> Vec<RunSidecarShape>
                 data.def(*c).name.as_str(),
                 "n_store_persist_copy"
                     | "n_store_load"
+                    | "n_store_load_url"
+                    | "n_store_load_url_trusted"
                     | "n_store_verify"
                     | "n_store_load_key"
                     | "n_store_load_key_text"
@@ -2004,26 +2076,18 @@ pub fn run_image_sidecars(data: &Data, program: &Stores) -> Vec<RunSidecarShape>
             let Some(Value::Var(var)) = a else {
                 return;
             };
-            let tp = match vars.tp(*var).base() {
-                Type::Reference(r, _) | Type::Enum(r, true, _) => data.def(*r).known_type(),
-                Type::Vector(elm, _) => data.owned_vector_type(elm, def.source()),
-                other => {
-                    let sc = scratch.get_or_insert_with(|| {
-                        let mut s = program.clone();
-                        s.max = 0;
-                        s
-                    });
-                    keyed_local_type_in(data, sc, program.types.len(), other).unwrap_or(u16::MAX)
-                }
-            };
-            if tp != u16::MAX && !tps.contains(&tp) {
+            let tp = minted_as(data, program, &mut scratch, def.source(), vars.tp(*var));
+            if tp == u16::MAX {
+                open = true;
+            } else if !tps.contains(&tp) {
                 tps.push(tp);
             }
         });
     }
-    tps.into_iter()
-        .map(|tp| sidecar_shape(program, tp))
-        .collect()
+    if open {
+        minted_roots(data, program, &mut scratch, &mut tps);
+    }
+    tps
 }
 
 /// One root type's sidecar row: the layout identity the C backend writes for it, and each paged
@@ -2124,7 +2188,7 @@ pub fn run_image_gens(data: &Data) -> Vec<RunGenShape> {
                 .into_iter()
                 .map(u32::from)
                 .collect(),
-            owned_locals: gf::owned_store_local_slots(def)
+            owned_locals: gf::owned_store_local_slots(data, def)
                 .into_iter()
                 .map(u32::from)
                 .collect(),
@@ -2156,6 +2220,7 @@ pub fn run_image_fnrefs(data: &Data, program: &Stores) -> Vec<RunFnRefShape> {
         let extra = pushed.saturating_sub(def.text_work_buffers());
         let drop = u32::try_from(extra).unwrap_or(0) * buf_span;
         let mut hidden = Vec::new();
+        let mut work = 0i64;
         for a in def.attributes() {
             if !a.hidden {
                 continue;
@@ -2163,6 +2228,9 @@ pub fn run_image_fnrefs(data: &Data, program: &Stores) -> Vec<RunFnRefShape> {
             match a.typedef.base() {
                 Type::Reference(_, _) | Type::Enum(_, true, _) => hidden.push(-1),
                 Type::Vector(elm, _) => {
+                    if a.work_buffer && hidden.len() < 63 {
+                        work |= 1 << hidden.len();
+                    }
                     let tp = program.name(&data.vector_wrapper_name(elm));
                     hidden.push(if tp == u16::MAX { -1 } else { i64::from(tp) });
                 }
@@ -2199,6 +2267,7 @@ pub fn run_image_fnrefs(data: &Data, program: &Stores) -> Vec<RunFnRefShape> {
             kind,
             cascade,
             hidden,
+            work,
         });
     }
     out
@@ -2267,7 +2336,7 @@ pub fn save_run_image(
         u32::MAX => -1,
         d => i64::from(d),
     };
-    let tmp = format!("{path}.{}.tmp", std::process::id());
+    let tmp = format!("{path}.{}.tmp", crate::file_access::scratch_tag());
     match crate::file_access::remove_file(&tmp) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

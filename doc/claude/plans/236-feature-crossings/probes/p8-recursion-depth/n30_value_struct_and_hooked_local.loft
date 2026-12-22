@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A value-struct parameter written each round beside a local whose type has `operator drop`.
+value struct V { a: integer, b: integer }
+struct DH { id: integer }
+operator drop(self: DH) { if self.id < 0 { println("negative"); } }
+fn f(n: integer, p: V) -> integer { d = DH { id: n }; if n == 0 { p.a + d.id } else { p.a += 1; f(n - 1, p) } }
+fn main() { println("{f(100000, V { a: 0, b: 0 })}"); }
+// EXPECT: 100000

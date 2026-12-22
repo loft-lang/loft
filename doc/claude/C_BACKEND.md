@@ -326,7 +326,8 @@ turns it off; guard `a_parted_function_releases_through_its_table` in `tests/c_e
 
 A development build can write one C unit per source file and compile only the units an edit
 changed (`LOFT_C_UNITS=1`), or build each file in a process of its own from the headers of the
-files it uses (`LOFT_PER_FILE=1`): [SPLIT_BUILD.md](SPLIT_BUILD.md).
+files it uses, which `--native` does by default (`LOFT_PER_FILE=0` turns it off):
+[SPLIT_BUILD.md](SPLIT_BUILD.md).
 
 ## The model
 
@@ -551,7 +552,10 @@ program's own layout instead, `image_rebuild`, which re-points each reference at
 trees laid out in van Emde Boas order (`rtree_relayout`), the store
 written from word 0 to past its last live record, padded to the 1024-word floor, and the
 `.dschema` sidecar beside it — its text prepared at emit time per root type
-(`LayoutIdentity::of_store`), the slot line filled in at run time.  `store_load` is `load_path`:
+(`LayoutIdentity::of_store`), the slot line filled in at run time.  A place typed `reference`
+names no layout, so its sidecar is the store's own, picked at run time by the record's type
+(`loft_sidecar_open`, one case per record the program can hand it — `ir_store::sidecar_roots`);
+a keyed loader through such a place is refused.  `store_load` is `load_path`:
 the sidecar gated (`classify`: the same hash and dump, `Release::admits`), the image adopted
 into the slot as `Store::load` builds one (no parked lists, no lazy frees, the allocator state
 re-derived from the blocks).  A file of another layout is converted, as the interpreter

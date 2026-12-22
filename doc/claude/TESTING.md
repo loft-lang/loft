@@ -932,7 +932,8 @@ one).
 
 **The verdict cache** (`selfhost/bench/verdict_cache.py`) answers a program whose stages saw
 the same inputs before.  By default every record is keyed on the Rust binary, so a Rust rebuild
-re-runs the whole corpus.  `--keep-stages` keys the self-hosted stages' records on what they
+re-runs the whole corpus.  A program's own inputs are its file, its `--lib` directories and the
+package each lies in: that package's sources and its `loft.lock`, which pins its registry copies.  `--keep-stages` keys the self-hosted stages' records on what they
 read instead: their `.loft` sources, `default/`, `src/c/`, the stdlib image, and Rust's own run
 of the program (a defined program's `--tests` output; a legacy-plain program's images and
 `--interpret` output).  After a rebuild only Rust's runs, the tool builds and the legacy C
@@ -961,6 +962,17 @@ The following behaviours differ from what one might naively expect:
 | `empty = []` is a compile error (`Variable 'empty' has unknown type`) | Give it a type: `empty: vector<integer> = [];` |
 | `#index` in `for i in 10..14` is the loop variable (10–13), not a 0-based count | Use `#count` for 0-based counting |
 | An omitted integer struct field is `0`, not null | Assert `== 0`; `== null` is a `redundant-null-check` warning |
+
+### The order twin — the same answer in every declaration order
+
+`scripts/order_twin.py` runs each program of `tests/scripts` beside twins whose functions are
+declared in another order: reversed over every slot (`all`), and reversed inside each run of
+adjacent functions (`runs`).  It compares, by name, what `@FR-F-Order` says no order changes:
+the output and exit code on both backends, the diagnostics, and each function's final-walk
+state and ownership rows.  A difference is `refused`, `value`, `diagnostic` or `lowering`.
+`index/order_twin.tsv` is the ratchet: per kind the count may fall and may not rise, and no
+program gains a row.  `--write` records it; `--list FILE…` prints rows without the ratchet.
+@PLN251's probes run first as controls, and one that reads the wrong kind fails the run.
 
 ---
 

@@ -277,6 +277,21 @@ pub(super) fn reuse_record_buffers(
             continue;
         }
         if !ungated
+            && !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURED_UNPOOLED").is_some())
+            && fed_locals
+                .get(&av)
+                .is_some_and(|vs| vs.iter().any(|&v| function.is_captured(v)))
+        {
+            // `@FR-L-CapOwn` — a closure that captures the result local adopts its store, and
+            // the closure record's cascade releases it; that release names the record, never
+            // this buffer, so no free of the local in the body can ask it.  Pooled, the frame
+            // releases the buffer's store as well (`@FR-H-FreeTwice`: `{ v = mk(1); f = fn()
+            // { v.n }; }`, both backends, loft#2953).  Unpooled, the callee mints the store the
+            // closure takes.  `LOFT_NO_CAPTURED_UNPOOLED=1` pools anyway.
+            decline(av, "its result local is captured by a closure");
+            continue;
+        }
+        if !ungated
             && !crate::env_once!(std::env::var_os("LOFT_POOL_UNGUARDED_FREE_OK").is_some())
             && fed_locals
                 .get(&av)

@@ -328,6 +328,12 @@ fn member_container(fr: Frame, var: integer) -> integer {
     if l.kind == 1 && l.v != var && !scope_fn::fn_label(fr.f, l.v).starts_with("__vdb") {
       return l.v;
     }
+    if l.kind == 0 && scope_fn::is_compiler_generated(fr.f, l.v) && !scope_fn::is_argument(fr.f, l.v) {
+      rv = resolve_view(fr, l.v);
+      if rv.through_member && rv.root != var && !scope_fn::fn_label(fr.f, rv.root).starts_with("__vdb") {
+        return rv.root;
+      }
+    }
   }
   -1
 }
@@ -727,6 +733,7 @@ fn scan_census(b: ir::Bundle, cx: Census, raw_node: ir::Node) {
     NdSet { var: v, inner: rhs } => {
       src = ir_pass_tree::var_of(rhs);
       if src != null && src! != v && !scope_fn::has(scope_fn::deps(cx.fr.f, v), src!) && cx.whole_tuple != src!
+        && (!own::is_loop_step_view(cx.fr.f, src!) || len(scope_fn::deps(cx.fr.f, v)) == 0)
         && copy_observed(b, scope_fn::base(scope_fn::tp(cx.fr.f, v))) {
         hd = own::heap_def_nr(scope_fn::base(scope_fn::tp(cx.fr.f, v)));
         if hd != null {

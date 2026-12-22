@@ -26,7 +26,7 @@ use own;
 use el_ex_assign;
 use el_vp_census;
 use el_ex_place;
-use el_ex_call;
+use el_ex_instance_rewrite;
 use el_ex_format;
 use el_ex_match;
 use el_ex_link;
@@ -40,6 +40,9 @@ use diagnostics;
 use el_ex_operator;
 use el_ex_if;
 use el_ex_member;
+use el_ex_object;
+use el_ex_vector;
+use el_ex_tuple;
 
 // `Parser::call`'s `size(x)` fallback, where no definition of `size` takes the argument: the
 // bytes `x` occupies — a vector's or a sorted collection's elements times their stride
@@ -127,27 +130,112 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
   ex(ir::NdNull, ir::TyVoid)
 }
 
+// `Parser::stage_insert_arguments` (`@FR-F-Args`): `insert(v, i, x)` is a call, so `i` and then
+// `x` are VALUES before the vector grows.  Where the element reads the container's root, both
+// are evaluated first, in order: the index into a work ref (a literal or a local is a value
+// already), a scalar, a text or a tuple into an `ins_val`, a record COPIED into a store of its
+// own (a view names a slot the insertion moves), a vector copied into an `_ins_src` of its own.
+// Every other insert is untouched: an element that does not read its container cannot see the
+// growth.
+struct StagedInsert { steps: vector<ir::Node>, index: ir::Node, elem: ir::Node, staged: boolean }
+
+fn stage_insert_arguments(e: el::El, vars: el_vars::Vars, root: integer, index: ir::Node, elem: ir::Node, elm_tp: ir::TypeT) -> StagedInsert {
+  if root < 0 || !el_ir::reads_var(elem, root) {
+    return StagedInsert { steps: [], index: index, elem: elem, staged: false };
+  }
+  steps: vector<ir::Node> = [];
+  idx = index;
+  ui = el_ir::unspan(index);
+  if !(ui is NdInt || ui is NdLong || ui is NdVar) {
+    it = count_type(e);
+    t = el_vars::work_ref(vars, it);
+    el_vars::set_var_type(vars, t, it);
+    steps += [el_ir::v_set(t, index)];
+    idx = ir::NdVar { n: t };
+  }
+  eb = el_types::base(elm_tp);
+  rd = record_elem_def(e, eb);
+  if eb is TyText || eb is TyTuple || el_convert::plain_scalar(eb) || match eb { TyEnum { is_ref } => !is_ref, _ => false } {
+    t2 = el_vars::create_unique(vars, "ins_val", elm_tp);
+    el_vars::set_defined(vars, t2);
+    steps += [el_ir::v_set(t2, elem)];
+    return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: t2 }, staged: true };
+  }
+  if rd >= 0 && (el::def(e, rd).def_type == el::DT_STRUCT || el::def(e, rd).def_type == el::DT_ENUM) {
+    rec_tp = match eb { TyEnum { n: en } => ir::TyEnum { n: en, is_ref: true, dep: [] }, _ => ir::TyReference { n: rd, dep: [] } };
+    w = el_vars::work_ref(vars, rec_tp);
+    kt = ir::NdInt { n: el::def(e, rd).known_type };
+    steps += [el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, kt]), el::cl(e, "OpCopyRecord", [elem, el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: 0 }, kt]), kt])];
+    return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: w }, staged: true };
+  }
+  match eb {
+    TyVector { inner: vin } => {
+      owned = ir::TyVector { inner: vin, dep: [] };
+      t3 = el_vars::create_unique(vars, "_ins_src", owned);
+      steps += [el_ir::v_set(t3, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: t3 }, elem, ir::NdInt { n: el_ex_vector::append_row(e, vin) }])];
+      return StagedInsert { steps: steps, index: idx, elem: ir::NdVar { n: t3 }, staged: true };
+    },
+    _ => {}
+  }
+  StagedInsert { steps: steps, index: idx, elem: elem, staged: false }
+}
+
+// The record definition of a record element — a struct, or a struct enum held as its record — or
+// -1 for any other element.
+fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyEnum { n, is_ref } => if is_ref && n >= 0 { n } else { -1 },
+    _ => struct_ref(e, t)
+  }
+}
+
+// `Parser::vector_group_site`: the vector member of a linked collection group a place reads
+// (`OpGetField(base, off, k)` with two or more members), as the record type, the field number
+// and the record it is read from; null for any other place.
+struct InsertGroupSite { base: ir::Node, tp: integer, fld: integer }
+
+fn insert_group_site(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> InsertGroupSite? {
+  site = el_ex_object::keyed_field_site(e, vars, coll);
+  if site == null || len(el_ex_object::keyed_group_members(e, site!.tp, site!.off)) < 2 {
+    return null;
+  }
+  base = match coll { NdCall { args } => args[0] ?? ir::NdNull, _ => ir::NdNull };
+  if base is NdNull {
+    return null;
+  }
+  fld = -1;
+  for sf in el_schema::struct_fields(e, site!.tp) {
+    if fld < 0 && sf.position == site!.off {
+      fld = sf#index;
+    }
+  }
+  if fld < 0 { null } else { InsertGroupSite { base: base, tp: site!.tp, fld: fld } }
+}
+
 // The element is a store into the vector's element slot (`stored`): converted as every element
 // write is, a narrowing refused (`@FR-I-Narrow`).
 pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT, vec_tp: ir::TypeT = ir::TyVoid) -> ir::Node? {
   it = el_types::without_deps(inner);
   ib = el_types::base(it);
   root = place_root(e, el_ir::unspan(vec));
-  if ib is TyVector || ib is TyTuple || (root >= 0 && el_ir::reads_var(elem.code, root)) {
-    return null;
+  // (A tuple element read — `tv[1]` — is the stack tuple its members are, unboxed from the
+  // element's record (`tuple_unbox`), before it is stored or staged.)
+  xel = elem;
+  if ib is TyTuple {
+    ux = el_ex_tuple::unbox_tuple_element(e, vars, elem);
+    if ux != null {
+      xel = ux!;
+    }
   }
-  // (An insert through a group member links the record into the group: not carried.)
-  if group_member(e, vec) {
-    el::refuse(e, "an `insert` into a vector member of a linked collection group");
-    return null;
-  }
-  val = stored(e, vars, elem, inner);
+  val0 = stored(e, vars, xel, inner);
   stride = el_ex_member::elem_stride(e, inner);
   db = el_schema::content_type(e, ib);
   ed = type_def_nr(e, ib);
-  if val == null || stride < 0 || db < 0 || ed < 0 {
+  if val0 == null || stride < 0 || db < 0 || ed < 0 {
     return null;
   }
+  staged = stage_insert_arguments(e, vars, root, index, val0!, it);
+  val = staged.elem;
   vdeps: vector<integer> = [for vd in el_types::deps(vec_tp) { vd }];
   match el_ir::unspan(vec) {
     NdVar { n: vv } => if !vdeps.contains(vv) { vdeps += [vv]; },
@@ -159,13 +247,48 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::N
   tmp = el_vars::create_unique(vars, "ins", ir::TyReference { n: ed, dep: vdeps });
   el_vars::set_defined(vars, tmp);
   at = ir::NdVar { n: tmp };
-  set = if struct_ref(e, ib) >= 0 {
-    k = ir::NdInt { n: el::def(e, struct_ref(e, ib)).known_type };
-    el::cl(e, "OpCopyRecord", [val!, el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, k]), k])
-  } else {
-    el_ex_call::primitive_setter(e, it, at, val!)
+  // A tuple element is written member by member (`emit_tuple_set_ops`), whichever spelling —
+  // the stack tuple or the stored `__tuple<…>` — the slot carries.
+  telems: vector<ir::TypeT> = match ib {
+    TyTuple { elems: te } => te,
+    TyReference { n: td } => if starts_with(el::def(e, td).name, "__tuple<") { [for ta in el::def(e, td).attributes { ta.typedef[0] ?? ir::TyVoid }] } else { [] },
+    _ => []
   };
-  el_ir::v_block([el_ir::v_set(tmp, el::cl(e, "OpInsertVector", [vec, ir::NdInt { n: stride }, index, ir::NdInt { n: db }])), set], ir::TyVoid, "insert")
+  set: ir::Node = ir::NdNull;
+  match ib {
+    TyVector { inner: vin } => {
+      // A vector element is a vector FIELD at offset 0 of the fresh slot, the value copied into
+      // it element by element — the lowering `vv[i] = w` has, with nothing to clear.
+      set = el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, ir::NdInt { n: db }]), val, ir::NdInt { n: el_ex_vector::append_row(e, vin) }]);
+    },
+    _ => {
+      if len(telems) > 0 {
+        vt = match ib { TyTuple { elems: _ } => xel.tp, _ => it };
+        tw = el_ex_object::tuple_field_set(e, vars, telems, at, 0, val, if staged.staged { ir::TyTuple { elems: telems } } else { vt }, if ib is TyTuple { "tuple_field_set" } else { "tuple_elem_set" });
+        if tw == null {
+          return null;
+        }
+        set = tw!;
+      } else if record_elem_def(e, ib) >= 0 {
+        // (A record — a struct or a struct enum — is copied into the element.)
+        k = ir::NdInt { n: el::def(e, record_elem_def(e, ib)).known_type };
+        set = el::cl(e, "OpCopyRecord", [val, el::cl(e, "OpGetField", [at, ir::NdInt { n: 0 }, k]), k]);
+      } else {
+        set = el_ex_instance_rewrite::primitive_setter(e, it, at, val);
+      }
+    }
+  }
+  // (`type_info` of a stack tuple is no row: the insert names none, as Rust's does.)
+  idb = if ib is TyTuple { 65535 } else { db };
+  ops = staged.steps + [el_ir::v_set(tmp, el::cl(e, "OpInsertVector", [vec, ir::NdInt { n: stride }, staged.index, ir::NdInt { n: idb }])), set];
+  // `@FR-Col-Group`: a record entering through any member is in every member.  An insert
+  // reaches no `OpFinishRecord`, so the new element is handed to the keyed siblings here, once
+  // its fields (and so its key) are written (`group_elem_write`'s relink, loft#1670).
+  gs = insert_group_site(e, vars, el_ir::unspan(vec));
+  if gs != null {
+    ops += [el::cl(e, "OpLinkRecord", [gs!.base, at, ir::NdInt { n: gs!.tp }, ir::NdInt { n: gs!.fld }])];
+  }
+  el_ir::v_block(ops, ir::TyVoid, "insert")
 }
 
 // `Parser::parse_reverse`: `reverse(v)` / `v.reverse()` reverses the vector in place at its

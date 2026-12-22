@@ -75,9 +75,35 @@ pub(crate) const FACT_KEEPS_CLOSURE: &str = "keeps_closure";
 /// The function's answer is never the null sentinel
 /// (`opt::non_sentinel::callee_returns_non_sentinel`): present when it is not.
 pub(crate) const FACT_RETURNS_NON_SENTINEL: &str = "returns_non_sentinel";
+/// What `@FR-R-HostStore` reads of a callee: which of its parameters, or its hidden buffer
+/// alone, every answer names, and which of those it rebinds (`host_store::host_answers_fact`).
+pub(crate) const FACT_HOST_ANSWERS: &str = "host_answers";
+/// The parameters whose vector a body writes, and at which depths of the walk below an append
+/// (`args::vector_writes_fact`): `<parameter>:<depths>`.
+pub(crate) const FACT_VECTOR_WRITES: &str = "vector_writes";
 /// The hidden return buffer whose offered record a function keeps
 /// (`place_result::callee_keeps_an_offered_record`): its number.
 pub(crate) const FACT_KEEPS_OFFERED: &str = "keeps_offered";
+/// What a function reorders, moves and grows through its parameters, for the walks of its
+/// callers (`parser::walk_position`, `@FR-R-WalkPlain`).
+pub(crate) const FACT_WALK_EFFECTS: &str = "walk_effects";
+/// Whether a function may be handed its caller's place as its return buffer, for `(R-Place)`
+/// (`parser::buffer_exits`): `fills` when every exit answers the buffer, `exits` when some exit
+/// answers a store the caller never owns; absent when it may not be placed.
+pub(crate) const FACT_BUFFER_EXITS: &str = "buffer_exits";
+/// The refusal a C build meets in a function's reach, closed over calls: `<native>: <why>`, a
+/// body-less native's own refusal (`c::native_refusal`) as the one-unit build words it.  A
+/// per-file build does not write a function no program reaches that has one, and a program
+/// that reaches it placed is refused as the one-unit build refuses it (`c::emit_per_file`).
+pub(crate) const FACT_C_REFUSES: &str = "c_refuses";
+
+/// The tuple parameters a function takes by pointer in C, their positions: three or more
+/// scalar members the body only reads, in a function with no apart twin
+/// (`value_record::tuple_read_params`, `@FR-R-ValueRecord`'s pointer clause).  A caller writes
+/// its argument and the prototype by this answer, which must be the one the function's own
+/// unit was written by: C does not check a call against a definition in another unit.
+/// Absent: every tuple goes by value.
+pub(crate) const FACT_TUPLE_READS: &str = "tuple_reads";
 
 /// The hidden return buffer of `d` for which `answer` holds, as a list.
 fn buffer_where(cx: &FactCx, d: u32, answer: fn(&Data, u32, usize) -> bool) -> Option<String> {
@@ -96,14 +122,23 @@ pub(crate) struct FactCx<'a> {
     hooks: FactHooks,
     all: std::collections::HashMap<&'static str, std::collections::HashMap<u32, String>>,
     _spans: [crate::data::ScopedSpan; 3],
+    /// The parameter walks' caches over one header pass (`headers::params_of`): each kept
+    /// answer is one no root can change.
+    pub(crate) param_walks: [std::collections::HashMap<u32, Vec<bool>>; 3],
+    /// Per definition, does its call graph reach a call cycle (`headers::params_of`)?
+    pub(crate) reaches_cycle: Option<Vec<bool>>,
 }
 
 /// The facts whose answer a layer above this one computes, handed in by the driver
-/// (`opt::fact_hooks`): the scope pass may not name the optimiser.
+/// (the driver's `fact_hooks`): the scope pass may not name the optimiser or the lowering.
 #[derive(Clone, Copy)]
 pub struct FactHooks {
     /// Does the function answer a non-sentinel value on every exit?
     pub returns_non_sentinel: fn(&Data, u32) -> bool,
+    /// [`FACT_TUPLE_READS`] of every function with a body here.
+    pub tuple_reads: fn(&Data, &Stores) -> std::collections::HashMap<u32, String>,
+    /// Why a C build refuses a body-less native, if it does (`c::native_refusal`).
+    pub native_refusal: fn(&Data, u32) -> Option<String>,
 }
 
 impl<'a> FactCx<'a> {
@@ -114,6 +149,8 @@ impl<'a> FactCx<'a> {
             stores,
             hooks,
             all: std::collections::HashMap::new(),
+            param_walks: Default::default(),
+            reaches_cycle: None,
             _spans: [
                 crate::parser::param_writes_summary_lazy(data),
                 crate::use_analysis::written_params_summary_lazy(data),
@@ -177,10 +214,7 @@ pub(crate) const FACTS: &[Fact] = &[
     },
     Fact {
         name: FACT_SWAPS,
-        compute: Compute::One(|cx, d| {
-            let n = u16::try_from(cx.data.def(d).attributes().len()).unwrap_or(0);
-            list((0..n).filter(|&p| super::nested_ref_args::swaps_ref_param(cx.data, d, p)))
-        }),
+        compute: Compute::All(|cx| super::nested_ref_args::swap_facts(cx.data)),
     },
     Fact {
         name: FACT_WHOLE_REF,
@@ -254,8 +288,34 @@ pub(crate) const FACTS: &[Fact] = &[
         }),
     },
     Fact {
+        name: FACT_HOST_ANSWERS,
+        compute: Compute::One(|cx, d| crate::host_store::host_answers_fact(cx.data, d)),
+    },
+    Fact {
+        name: FACT_VECTOR_WRITES,
+        compute: Compute::One(|cx, d| super::args::vector_writes_fact(cx.data, d)),
+    },
+    Fact {
+        name: FACT_WALK_EFFECTS,
+        compute: Compute::One(|cx, d| cx.data.walk_effects.get(&d).cloned()),
+    },
+    Fact {
+        name: FACT_BUFFER_EXITS,
+        compute: Compute::One(|cx, d| {
+            match crate::parser::expressions::buffer_exits(cx.data, cx.stores, d, &mut Vec::new()) {
+                Some(false) => Some("fills".to_string()),
+                Some(true) => Some("exits".to_string()),
+                None => None,
+            }
+        }),
+    },
+    Fact {
         name: FACT_RETURNS_NON_SENTINEL,
         compute: Compute::One(|cx, d| flag((cx.hooks.returns_non_sentinel)(cx.data, d))),
+    },
+    Fact {
+        name: FACT_TUPLE_READS,
+        compute: Compute::All(|cx| (cx.hooks.tuple_reads)(cx.data, cx.stores)),
     },
     Fact {
         name: FACT_KEEPS_CLOSURE,
@@ -269,7 +329,57 @@ pub(crate) const FACTS: &[Fact] = &[
         name: FACT_PAR_WRITE,
         compute: Compute::All(|cx| super::par_writes::par_write_facts(cx.data)),
     },
+    Fact {
+        name: FACT_C_REFUSES,
+        compute: Compute::All(c_refuses_facts),
+    },
 ];
+
+/// [`FACT_C_REFUSES`] for every function: a native's own refusal, a placed function's carried
+/// answer, and each caller the first answer among its callees, to a fixed point.  A standard
+/// library native and a `#c` binding are written by other means than a refused native is.
+fn c_refuses_facts(cx: &FactCx) -> std::collections::HashMap<u32, String> {
+    let data = cx.data;
+    let mut answers = std::collections::HashMap::new();
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if def.is_stdlib() || def.is_c_binding() {
+            continue;
+        }
+        if let Some(why) = (cx.hooks.native_refusal)(data, d) {
+            answers.insert(d, format!("{}: {why}", def.original_name()));
+        } else if let Some(Some(answer)) = placed_fact(data, d, FACT_C_REFUSES) {
+            answers.insert(d, answer.to_string());
+        }
+    }
+    if answers.is_empty() {
+        return answers;
+    }
+    let callees: Vec<std::collections::HashSet<u32>> = (0..data.definitions())
+        .map(|d| crate::call_graph::callees(data, d))
+        .collect();
+    loop {
+        let mut grew = false;
+        for d in 0..data.definitions() {
+            if answers.contains_key(&d) {
+                continue;
+            }
+            // The least answer, so the fact is the same whatever order the callees are in.
+            if let Some(answer) = callees[d as usize]
+                .iter()
+                .filter_map(|c| answers.get(c))
+                .min()
+                .cloned()
+            {
+                answers.insert(d, answer);
+                grew = true;
+            }
+        }
+        if !grew {
+            return answers;
+        }
+    }
+}
 
 /// The registered name `name` reads as, so a map can key by it.
 pub(crate) fn fact_name(name: &str) -> Option<&'static str> {

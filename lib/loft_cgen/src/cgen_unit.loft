@@ -424,7 +424,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   p.protos += "{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n";
   x.gen_bodies += "\n{wr.text}";
   dv_root = if t.dv { -1 } else { cgen_decode_view::root_frame(x, t.d) };
-  dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.definitions[t.d]!.variables.variables[dv_root]!.name, dv_root) };
+  dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.definitions[t.d]!.variables.variables[dv_root]!.name, dv_root, cgen_fn::c_ranks(x, t.d)[dv_root]!) };
   p.bodies += "\n{wr.storage} {wr.ret} {wr.name}({wr.list}) {{\n{wrapper(x, t.d, wr, dv_frame)}}}\n";
   ""
 }

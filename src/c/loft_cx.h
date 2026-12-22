@@ -158,12 +158,13 @@ struct loft_cx {
     LOFT_JMP_BUF test_jmp;
     int in_test;
     loft_text fail_msg;
-#if defined(LOFT_HALT_RELEASE)
+    /* `LOFT_HALT_RELEASE`'s held frames.  Present whether or not a unit defines it: a unit's
+     * text defines it (a test program, a lazy driver), and the units of one link, built apart
+     * (@PLN249), must agree on every offset of this struct. */
     struct loft_held_frame *held;
     size_t nheld;
     size_t capheld;
     size_t lazy_held_floor;
-#endif
     LOFT_JMP_BUF *lazy_jmp;
     loft_text lazy_fault;
 #if defined(LOFT_CALL_CHAIN)
@@ -261,13 +262,12 @@ struct loft_cx {
     loft_ref *eq_seen;
     size_t eq_seen_n;
     size_t eq_seen_cap;
-#if defined(LOFT_FFI)
-    /* a library native's claim log (`loft_ffi_host.h`) */
+    /* a library native's claim log (`loft_ffi_host.h`): present whether or not the unit binds a
+     * component (`LOFT_FFI`, which a unit's text defines), as the held frames above are */
     int ffi_log_on;
     uint16_t ffi_log_store;
     uint32_t *ffi_log_recs;
     uint32_t ffi_log_n, ffi_log_cap;
-#endif
     /* the components this context called, each with its own context of theirs
      * (`loft_component_cx`, `loft_ffi_host.h`), ended with this one — or, in a hosted unit,
      * borrowed from the calling `Stores` (no `end`) */
@@ -285,9 +285,7 @@ struct loft_cx {
     /* each worker's allocators between two loops this context started (`loft_cx_alloc`) */
     loft_cx_alloc *par_wsave;
     int par_wsave_n;
-#if (defined(LOFT_THREADS) || defined(LOFT_FFI))
     int par_sharing;
-#endif
     struct loft_store_t *par_caller;
     uint32_t par_caller_n;
     /* the index (`loft_btree.h`) */

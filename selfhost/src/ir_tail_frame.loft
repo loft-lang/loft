@@ -11,6 +11,7 @@ use ir;
 use scope_fn;
 use cgen_types;
 use ir_pass_tree;
+use own;
 
 pub fn off() -> boolean {
   (env_variable("LOFT_NO_TAIL_SELF") ?? "0") != "0"
@@ -26,7 +27,10 @@ pub struct TailCallSite {
 }
 
 pub struct TailReject {
-  pub kind: integer, // 0=ok/no tail call, 1=result, 2=amp_local, 3=non_dbref_param, 4=owned_arg, 5=blocked
+  // -1=no tail call (or the warning off), 0=admitted, 1=result, 2=amp_local, 3=non_dbref_param,
+  // 4=owned_arg, 5=blocked, 6=an unheld own copy, 7=another parameter's copy (`local_nr` that
+  // parameter), 8=a held copy handed another value
+  pub kind: integer,
   pub param_idx: integer,
   pub local_nr: integer,
   pub pos: ir::Position,
@@ -41,13 +45,15 @@ fn node_pos_or(n: ir::Node, fallback: ir::Position) -> ir::Position {
 
 pub fn admit_frame_detail(b: ir::Bundle, f: ir::Function, result: ir::TypeT, code: ir::Node, params: vector<integer>, d: integer, def_pos: ir::Position) -> TailReject {
   ok = TailReject { kind: 0, param_idx: -1, local_nr: -1, pos: def_pos };
+  none = TailReject { kind: -1, param_idx: -1, local_nr: -1, pos: def_pos };
   if warn_off() {
-    return ok;
+    return none;
   }
   sites = tail_call_sites(b, code, d, f, def_pos);
   if len(sites) == 0 {
-    return ok;
+    return none;
   }
+  calls = [for st in sites { st.args }];
   first_pos = sites[0]!.pos;
   rb = cgen_types::base(result);
   delivered = by_value(result) || rb is TyVoid || rb is TyNull || rb is TyText;
@@ -89,6 +95,13 @@ pub fn admit_frame_detail(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
         continue;
       }
       apos = node_pos_or(arg!, site.pos);
+      ck = copy_refusal(f, params, calls, p, arg!);
+      if ck > 0 {
+        return TailReject { kind: ck, param_idx: p, local_nr: copy_source(f, arg!), pos: apos };
+      }
+      if copy_of(f, p, arg!) >= 0 {
+        continue;
+      }
       if !is_dbref_slot(cgen_types::base(tp)) {
         return TailReject { kind: 3, param_idx: p, local_nr: -1, pos: apos };
       }
@@ -174,7 +187,8 @@ pub fn admit_frame_clause(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
       return "a local that is a `&` reference";
     }
   }
-  for call in tail_calls(b, code, d, f) {
+  calls = tail_calls(b, code, d, f);
+  for call in calls {
     for p in params {
       i = p#index;
       tp = var_type(f, p);
@@ -186,6 +200,19 @@ pub fn admit_frame_clause(b: ir::Bundle, f: ir::Function, result: ir::TypeT, cod
         continue;
       }
       if is_var(arg!, p) {
+        continue;
+      }
+      ck = copy_refusal(f, params, calls, p, arg!);
+      if ck == 6 {
+        return "a parameter the frame holds a copy of that the jump cannot hand on";
+      }
+      if ck == 7 {
+        return "another parameter's copy handed to a parameter";
+      }
+      if ck == 8 {
+        return "a parameter the frame holds a copy of, handed another value";
+      }
+      if copy_of(f, p, arg!) >= 0 {
         continue;
       }
       // A text or `&` parameter only as itself: a parameter is never rebound (`@FR-F-ParamNoAssign`).
@@ -318,8 +345,104 @@ fn binds_a_part(b: ir::Bundle, q: integer, params: vector<integer>, code: ir::No
   s.ok
 }
 
-// `is_release`: a free, a clear or a closure drop — or a guard around one.
+// `copy_of`: the frame's copy of parameter `p` that `arg` names, -1 when it names none.
+fn copy_of(f: ir::Function, p: integer, arg: ir::Node) -> integer {
+  match scope_fn::unspan(arg) {
+    NdVar { n: q } => if scope_fn::promoted_from(f, q) == p { q } else { -1 },
+    _ => -1
+  }
+}
+
+// The parameter whose copy `arg` names, -1 when it names none.
+fn copy_source(f: ir::Function, arg: ir::Node) -> integer {
+  match scope_fn::unspan(arg) {
+    NdVar { n: x } => scope_fn::promoted_from(f, x),
+    _ => -1
+  }
+}
+
+// `copy_refusal`: why a tail call's argument `arg` for parameter `p` blocks the jump where a
+// copy the frame holds is involved, as a `TailReject` kind, 0 for no reason.  The frame's own
+// copy of the parameter, handed on as itself, is the parameter the call would bind; then every
+// tail call must hand it on so, because the jump seeds the copy once (`held_copies`).  Another
+// parameter's copy handed to this one is a swap of copies, which needs a move the jump does
+// not make.
+fn copy_refusal(f: ir::Function, params: vector<integer>, calls: vector<vector<ir::Node>>, p: integer, arg: ir::Node) -> integer {
+  q = copy_of(f, p, arg);
+  if q >= 0 {
+    return if held_copy(f, p) != q { 6 } else { 0 };
+  }
+  r = copy_source(f, arg);
+  if r >= 0 && r != p && scope_fn::has(params, r) {
+    return 7;
+  }
+  for h in held_copies(f, params, calls) {
+    if h[0]! == p {
+      return 8;
+    }
+  }
+  0
+}
+
+// A type whose frame copy the jump can hand on: a text, a record reference, or the `&text`
+// result buffer the parser promotes a returned text copy onto.
+fn holdable(t: ir::TypeT) -> boolean {
+  match t {
+    TyRefVar { inner } => cgen_types::base(inner) is TyText,
+    TyText => true,
+    _ => cgen_types::base(t) is TyReference
+  }
+}
+
+// `held_copy`: `@FR-R-TailSelf` — the copy this frame holds of parameter `p`, if it holds one
+// the jump can hand on, -1 for none: the shadow the parser gives a value-struct parameter, or a
+// text parameter the body writes (`__tp_<name>`, a local seeded from the parameter at entry,
+// the body's uses renamed to it).  Where the function returns the copy, the parser promotes it
+// onto the hidden result buffer (a record's, or the `&text` one), an argument the jump already
+// forwards to the next pass.  A tuple's copy brings backings of its own and is not held.
+pub fn held_copy(f: ir::Function, p: integer) -> integer {
+  if !holdable(var_type(f, p)) {
+    return -1;
+  }
+  for x in f.variables {
+    q = x#index;
+    if q != p && scope_fn::promoted_from(f, q) == p && scope_fn::fn_label(f, q).starts_with("__tp_") && holdable(var_type(f, q)) {
+      return q;
+    }
+  }
+  -1
+}
+
+// `held_copies`: the parameters whose frame copy a tail call hands on as itself, each with that
+// copy, as `[p, q]` pairs: the jump seeds such a copy once, before its loop, and leaves it to the
+// next pass as the parameter (`ir_tail_self`).
+pub fn held_copies(f: ir::Function, params: vector<integer>, calls: vector<vector<ir::Node>>) -> vector<vector<integer>> {
+  out: vector<vector<integer>> = [];
+  for p in params {
+    i = p#index;
+    q = held_copy(f, p);
+    if q < 0 {
+      continue;
+    }
+    for c in calls {
+      a = c[i];
+      if a != null && is_var(a!, q) {
+        out += [[p, q]];
+        break;
+      }
+    }
+  }
+  out
+}
+
+// `is_release`: a free, a clear, a closure drop, a type's drop hook or cascade
+// (`own::is_release_statement`, the reading the C writer and the store records share) — or a
+// guard around one.  A release not recognised here hides the tail call behind it, which then
+// stays a call nothing warns about (`@FR-R-TailSelf`: a local whose type has `operator drop`).
 pub fn is_release(b: ir::Bundle, v: ir::Node) -> boolean {
+  if own::is_release_statement(b, v) {
+    return true;
+  }
   match scope_fn::unspan(v) {
     NdCall { def_nr } => {
       name = ir_pass_tree::def_name(b, def_nr);
@@ -348,7 +471,9 @@ fn is_delivery_place(x: integer, f: ir::Function) -> boolean {
   x >= 0 && x < len(f.variables) && scope_fn::fn_label(f, x).starts_with("__")
 }
 
-// `delivery`: `[m, j, x]`, empty for none.
+// `delivery`: `[m, j, x]`, empty for none.  Where the statement writing `x` is the second step
+// of a two-step delivery (`tmp = E; x = tmp`: a text result's buffer written from the call's
+// temporary, which is released after), the first step is the delivery: `[m - 1, j, tmp]`.
 pub fn delivery(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, in_value: boolean) -> vector<integer> {
   j = last_value(ops);
   if j < 0 {
@@ -373,7 +498,21 @@ pub fn delivery(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, in_value:
     return [];
   }
   m -= 1;
-  if writes_place(ops[m]!, x) { [m, j, x] } else { [] }
+  if !writes_place(ops[m]!, x) {
+    return [];
+  }
+  k = m - 1;
+  #decreases k
+  while k >= 0 && is_line(ops[k]!) {
+    k -= 1;
+  }
+  if k >= 0 {
+    tmp = two_step(ops, k, x, f);
+    if tmp >= 0 {
+      return [k, j, tmp];
+    }
+  }
+  [m, j, x]
 }
 
 // `two_step`: the temporary of a `tmp = E; x = tmp` starting at `ops[i]`, -1 none.

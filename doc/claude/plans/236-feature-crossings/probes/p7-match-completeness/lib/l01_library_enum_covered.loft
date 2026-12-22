@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// A library's enum matched in the program: every variant named, and the library's own matches called.
+// Run: loft --lib libs l01_library_enum_covered.loft
+use shapes7::*;
+fn tone(t: Tone) -> integer { match t { Low => 1, Mid => 2, High => 3 } }
+fn main() { println("{total([1, 2, 3])} {area(Circle { r: 3 })} {tone(Low) + tone(Mid) + tone(High)}"); }
+// EXPECT: 6 27 6

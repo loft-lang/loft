@@ -16,8 +16,20 @@ import sys
 import tempfile
 
 
-def _run_passthrough(cmd):
-    p = subprocess.run(cmd)
+_TARGET_RT_TRACES = ("LOFT_TRACE_STORE_SWAP", "LOFT_TRACE_HASH_LAYOUT", "LOFT_MEMORY_LIMIT")
+
+
+def _stage_env(for_vm=False):
+    env = dict(os.environ)
+    for k in _TARGET_RT_TRACES:
+        v = env.pop(k, None)
+        if for_vm and v is not None:
+            env["LOFT_CRT_" + k[5:]] = v
+    return env
+
+
+def _run_passthrough(cmd, *, for_vm=False):
+    p = subprocess.run(cmd, env=_stage_env(for_vm))
     return p.returncode
 
 
@@ -78,7 +90,7 @@ def main(argv=None):
             rc = _run_passthrough([middle, "--close", raw_p, closed_p, std_path])
             if rc != 0:
                 return rc
-            return _run_passthrough([vm, "--dump", closed_p])
+            return _run_passthrough([vm, "--dump", closed_p], for_vm=True)
 
         if cmd0 in ("introspect", "--introspect"):
             eflags = []
@@ -114,7 +126,7 @@ def main(argv=None):
             rc = _run_passthrough([middle, "--close", raw_p, closed_p, std_path])
             if rc != 0:
                 return rc
-            return _run_passthrough([vm, "introspect", *vflags, closed_p])
+            return _run_passthrough([vm, "introspect", *vflags, closed_p], for_vm=True)
 
         if cmd0 == "--emit-image":
             eflags = []
@@ -169,7 +181,7 @@ def main(argv=None):
             rc = _run_passthrough([middle, "--close", raw_p, closed_p, std_path])
             if rc != 0:
                 return rc
-            return _run_passthrough([vm, "--pure", closed_p, prog_path, *uargs])
+            return _run_passthrough([vm, "--pure", closed_p, prog_path, *uargs], for_vm=True)
 
         has_test_cli = cmd0 == "test" or "--tests" in args
         if has_test_cli:
@@ -183,7 +195,7 @@ def main(argv=None):
                 rc = _run_passthrough([middle, "--batch-close", m1, m2, std_p])
                 if rc != 0:
                     return rc
-                return _run_passthrough([vm, "--batch-run", "--run-image", run_img, m2, std_p])
+                return _run_passthrough([vm, "--batch-run", "--run-image", run_img, m2, std_p], for_vm=True)
 
             eflags = []
             pos_args = []
@@ -222,7 +234,7 @@ def main(argv=None):
             if rc != 0:
                 return rc
             vm_flags = [] if explicit_store else ["--cli-mode"]
-            return _run_passthrough([vm, "--batch-run", *vm_flags, m2, std_path])
+            return _run_passthrough([vm, "--batch-run", *vm_flags, m2, std_path], for_vm=True)
 
         # Legacy 4-arg mode: `<run.run> <prog.loft> <image.store> <std.store>`
         if len(args) < 4:
@@ -237,7 +249,7 @@ def main(argv=None):
         rc = _run_passthrough([middle, "--close", "--legacy", raw_p, closed_p, std_p])
         if rc != 0 or not os.path.isfile(closed_p):
             return rc
-        return _run_passthrough([vm, "--legacy-run", run_path, closed_p])
+        return _run_passthrough([vm, "--legacy-run", run_path, closed_p], for_vm=True)
     finally:
         if not os.environ.get("LOFT_KEEP_TMP"):
             shutil.rmtree(tmp, ignore_errors=True)

@@ -1551,6 +1551,7 @@ impl Scopes<'_> {
             ls = scratches;
         }
         self.pair_literal_buffers(&mut ls, data, function, return_sources);
+        readers_before_their_witnesses(&mut ls, data);
         ls.extend(pass_records.into_iter().map(|r| v_set(r, Value::Null)));
         ls
     }
@@ -2216,5 +2217,298 @@ impl Scopes<'_> {
                 .copied(),
         );
         !leaves.is_empty() && leaves.iter().all(|l| guards.contains(l))
+    }
+}
+
+/// `@FR-H-FreeTwice` — a release that READS another local of the sweep (the witness of an
+/// `OpFreeRefIfDistinct`, or an operand of the `OpDistinctStore` guard around a free) runs
+/// before that local's own release.  A released local reads back as null on `--native` and as
+/// the store it held on the interpreter, so a distinct test read after it frees the store the
+/// two share a second time, on one backend only.  The sweep lists its owners in the scope's
+/// registration order (`@FR-H-Drop`), which a front end that types more on its first pass
+/// changes, so the order is enforced here rather than assumed: a reader that comes after such
+/// a release moves to just before it, across releases only, and a pair that reads each other
+/// keeps its order.  `LOFT_NO_WITNESS_ORDER=1` keeps the registration order (the bisect step).
+pub(super) fn readers_before_their_witnesses(ls: &mut Vec<Value>, data: &Data) {
+    if crate::env_once!(std::env::var_os("LOFT_NO_WITNESS_ORDER").is_some()) {
+        return;
+    }
+    let ops = (
+        data.def_nr("OpFreeRef"),
+        data.def_nr("OpFreeRefIfDistinct"),
+        data.def_nr("OpDistinctStore"),
+    );
+    let conv = data.def_nr("OpConvBoolFromRef");
+    // A release and the drop hook the sweep lists just before it (`@FR-H-Drop`) are one unit:
+    // the pass that guards the hooks reads them as a pair, so a move goes before the hook too,
+    // and takes the reader's own hook along.
+    let unit_start = |ls: &[Value], at: usize| {
+        if at > 0
+            && hook_of(&ls[at - 1], conv).is_some_and(|x| release_frees(&ls[at], ops).contains(&x))
+        {
+            at - 1
+        } else {
+            at
+        }
+    };
+    // Each move puts a reader before a release it read after; a reader never moves back past
+    // one it reads, so the moves are bounded — the budget only makes that visible.
+    let mut budget = ls.len() * ls.len();
+    let mut i = 0;
+    while i < ls.len() {
+        let freed = release_frees(&ls[i], ops);
+        let read = release_reads(&ls[i], ops);
+        let mut reader = None;
+        if !freed.is_empty() {
+            for (j, later) in ls.iter().enumerate().skip(i + 1) {
+                if hook_of(later, conv).is_some() {
+                    continue;
+                }
+                let later_frees = release_frees(later, ops);
+                if later_frees.is_empty() {
+                    break;
+                }
+                if release_reads(later, ops).iter().any(|r| freed.contains(r))
+                    && !later_frees.iter().any(|f| read.contains(f))
+                {
+                    reader = Some(j);
+                    break;
+                }
+            }
+        }
+        match reader {
+            Some(j) if budget > 0 => {
+                budget -= 1;
+                let from = unit_start(ls, j);
+                let to = unit_start(ls, i);
+                let unit: Vec<Value> = ls.drain(from..=j).collect();
+                for (k, op) in unit.into_iter().enumerate() {
+                    ls.insert(to + k, op);
+                }
+                i = to;
+            }
+            _ => i += 1,
+        }
+    }
+}
+
+/// The local a sweep op runs the drop hook of — `if OpConvBoolFromRef(x) <hook>(x) else null`,
+/// listed just before `x`'s release — or `None`.
+fn hook_of(op: &Value, conv: u32) -> Option<u16> {
+    let Value::If(test, then, other) = op.unspan() else {
+        return None;
+    };
+    let (Value::Call(cd, cargs), Value::Call(_, hargs), Value::Null) =
+        (test.unspan(), then.unspan(), other.unspan())
+    else {
+        return None;
+    };
+    match (cargs.as_slice(), hargs.first().map(Value::unspan)) {
+        ([Value::Var(x)], Some(Value::Var(y))) if *cd == conv && x == y => Some(*x),
+        _ => None,
+    }
+}
+
+/// The locals a sweep op releases: the first operand of an `OpFreeRef` or an
+/// `OpFreeRefIfDistinct`, also behind an `if` guard.
+fn release_frees(op: &Value, ops: (u32, u32, u32)) -> Vec<u16> {
+    let (free, free_if, _) = ops;
+    match op.unspan() {
+        Value::Call(d, args) if *d == free || *d == free_if => {
+            match args.first().map(Value::unspan) {
+                Some(Value::Var(x)) => vec![*x],
+                _ => Vec::new(),
+            }
+        }
+        Value::If(_, t, e) => {
+            let mut out = release_frees(t, ops);
+            out.extend(release_frees(e, ops));
+            out
+        }
+        // A release with its reset (`{ OpFreeRef(x); x = sentinel }`) is a release too.
+        Value::Insert(items) => items.iter().flat_map(|i| release_frees(i, ops)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The OTHER locals a sweep op reads to decide its release: an `OpFreeRefIfDistinct`'s
+/// witness and the operands of an `OpDistinctStore` guard, less the locals it releases.
+fn release_reads(op: &Value, ops: (u32, u32, u32)) -> Vec<u16> {
+    fn walk(op: &Value, ops: (u32, u32, u32), out: &mut Vec<u16>) {
+        let (_, free_if, distinct) = ops;
+        match op.unspan() {
+            Value::Call(d, args) if *d == free_if => {
+                if let Some(Value::Var(w)) = args.get(1).map(Value::unspan) {
+                    out.push(*w);
+                }
+            }
+            Value::If(c, t, e) => {
+                if let Value::Call(d, args) = c.unspan()
+                    && *d == distinct
+                {
+                    for a in args {
+                        if let Value::Var(x) = a.unspan() {
+                            out.push(*x);
+                        }
+                    }
+                }
+                walk(t, ops, out);
+                walk(e, ops, out);
+            }
+            Value::Insert(items) => {
+                for i in items {
+                    walk(i, ops, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(op, ops, &mut out);
+    let freed = release_frees(op, ops);
+    out.retain(|x| !freed.contains(x));
+    out
+}
+
+#[cfg(test)]
+mod witness_order_tests {
+    //! `@FR-H-FreeTwice`: a release that reads a local runs before that local's release.
+    use super::readers_before_their_witnesses;
+    use crate::data::{Data, DefType, Value};
+    use crate::lexer::{Position, no_file};
+
+    struct Ops {
+        data: Data,
+        free: u32,
+        free_if: u32,
+        distinct: u32,
+    }
+
+    fn ops() -> Ops {
+        let pos = Position {
+            file: no_file(),
+            line: 0,
+            pos: 0,
+        };
+        let mut data = Data::new();
+        let free = data.add_def("OpFreeRef", &pos, DefType::Function);
+        let free_if = data.add_def("OpFreeRefIfDistinct", &pos, DefType::Function);
+        let distinct = data.add_def("OpDistinctStore", &pos, DefType::Function);
+        Ops {
+            data,
+            free,
+            free_if,
+            distinct,
+        }
+    }
+
+    fn free_if(o: &Ops, v: u16, w: u16) -> Value {
+        Value::Call(o.free_if, vec![Value::Var(v), Value::Var(w)])
+    }
+
+    fn ordered(o: &Ops, mut ls: Vec<Value>) -> Vec<Value> {
+        readers_before_their_witnesses(&mut ls, &o.data);
+        ls
+    }
+
+    #[test]
+    fn a_distinct_free_runs_before_its_witness_is_released() {
+        let o = ops();
+        // `__ref_42` (1) released against the return buffer (9), then `__lift_17` (2), which
+        // shares its store, released against `__ref_42`: read after the release, the witness
+        // is null on `--native` and the shared store is freed twice.
+        let got = ordered(
+            &o,
+            vec![free_if(&o, 1, 9), free_if(&o, 3, 9), free_if(&o, 2, 1)],
+        );
+        assert_eq!(
+            got,
+            vec![free_if(&o, 2, 1), free_if(&o, 1, 9), free_if(&o, 3, 9)]
+        );
+    }
+
+    #[test]
+    fn a_guarded_free_runs_before_the_local_its_guard_reads() {
+        let o = ops();
+        let guarded = Value::If(
+            Box::new(Value::Call(o.distinct, vec![Value::Var(3), Value::Var(1)])),
+            Box::new(Value::Call(o.free, vec![Value::Var(3)])),
+            Box::new(Value::Null),
+        );
+        let plain = Value::Call(o.free, vec![Value::Var(1)]);
+        let got = ordered(&o, vec![plain.clone(), guarded.clone()]);
+        assert_eq!(got, vec![guarded, plain]);
+    }
+
+    #[test]
+    fn an_ordered_sweep_and_a_pair_that_read_each_other_keep_their_turn() {
+        let o = ops();
+        let sweep = vec![free_if(&o, 2, 1), free_if(&o, 1, 9)];
+        assert_eq!(ordered(&o, sweep.clone()), sweep);
+        let pair = vec![free_if(&o, 1, 2), free_if(&o, 2, 1)];
+        assert_eq!(ordered(&o, pair.clone()), pair);
+    }
+
+    #[test]
+    fn a_reader_moves_across_a_release_with_its_reset() {
+        let o = ops();
+        let reset = Value::Insert(vec![
+            Value::Call(o.free, vec![Value::Var(4)]),
+            crate::data::v_set(4, Value::Null),
+        ]);
+        let got = ordered(
+            &o,
+            vec![free_if(&o, 1, 9), reset.clone(), free_if(&o, 2, 1)],
+        );
+        assert_eq!(got, vec![free_if(&o, 2, 1), free_if(&o, 1, 9), reset]);
+    }
+
+    #[test]
+    fn a_reader_moves_before_the_drop_hook_of_the_release_it_reads() {
+        let mut o = ops();
+        let pos = Position {
+            file: no_file(),
+            line: 0,
+            pos: 0,
+        };
+        let conv = o.data.add_def("OpConvBoolFromRef", &pos, DefType::Function);
+        let drop = o.data.add_def("t_3Res_#drop", &pos, DefType::Function);
+        let hook = |x: u16| {
+            Value::If(
+                Box::new(Value::Call(conv, vec![Value::Var(x)])),
+                Box::new(Value::Call(drop, vec![Value::Var(x)])),
+                Box::new(Value::Null),
+            )
+        };
+        // `__ref_p2_1` (4) with its hook, then `_ncr_1` (3) released against it: the reader
+        // goes before the hook, which stays right before the release it belongs to — between
+        // them, the pass that guards the hooks took `4`'s hook for `3`'s and ran it unguarded.
+        let free4 = Value::Call(o.free, vec![Value::Var(4)]);
+        let sweep = vec![
+            hook(4),
+            free4.clone(),
+            free_if(&o, 3, 4),
+            hook(6),
+            free_if(&o, 6, 2),
+        ];
+        let want = vec![
+            free_if(&o, 3, 4),
+            hook(4),
+            free4,
+            hook(6),
+            free_if(&o, 6, 2),
+        ];
+        assert_eq!(ordered(&o, sweep), want);
+    }
+
+    #[test]
+    fn a_reader_does_not_move_across_a_statement_that_is_no_release() {
+        let o = ops();
+        let sweep = vec![
+            free_if(&o, 1, 9),
+            crate::data::v_set(5, Value::Null),
+            free_if(&o, 2, 1),
+        ];
+        assert_eq!(ordered(&o, sweep.clone()), sweep);
     }
 }

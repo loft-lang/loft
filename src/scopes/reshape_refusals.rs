@@ -76,6 +76,21 @@ fn arg_references_element_in(
     function: &Function,
     data: &Data,
 ) -> bool {
+    arg_references_element_in_at(arg, place, body, function, data, 0)
+}
+
+/// How many callees deep [`callee_answers_element_in`] asks before it answers "unknown".
+const CALLEE_DEPTH: u8 = 4;
+
+/// [`arg_references_element_in`], `depth` callees below the call the refusal reads.
+fn arg_references_element_in_at(
+    arg: &Value,
+    place: ParamPlace,
+    body: &Value,
+    function: &Function,
+    data: &Data,
+    depth: u8,
+) -> bool {
     let Value::Var(t) = arg_target(arg, data) else {
         let whole = match arg.unspan() {
             Value::Call(cs, cargs)
@@ -140,6 +155,7 @@ fn arg_references_element_in(
                 &mut seen,
                 &mut names,
                 &mut resolved,
+                depth,
             ) {
                 continue;
             }
@@ -168,6 +184,7 @@ fn trace_set_rhs_borrow(
     seen: &mut HashSet<u16>,
     names: &mut bool,
     resolved: &mut bool,
+    depth: u8,
 ) -> bool {
     let forwarded = match rhs.unspan() {
         Value::Var(next) => Some(*next),
@@ -189,7 +206,7 @@ fn trace_set_rhs_borrow(
         && !data.def(*d_nr).name().starts_with("Op")
     {
         trace_plain_call_borrow(
-            *d_nr, cargs, place, function, data, queue, seen, names, resolved,
+            *d_nr, cargs, place, function, data, queue, seen, names, resolved, depth,
         );
         return true;
     }
@@ -252,6 +269,7 @@ fn trace_plain_call_borrow(
     seen: &mut HashSet<u16>,
     names: &mut bool,
     resolved: &mut bool,
+    depth: u8,
 ) {
     let cdef = data.def(d_nr);
     let attrs = cdef.attributes();
@@ -291,7 +309,16 @@ fn trace_plain_call_borrow(
                     }
                 }
             });
-            if !lifted_sets {
+            if !lifted_sets && *next == place.0 {
+                // The container itself is handed over: what the call answers is a place in
+                // it, which the callee's own returns name (`@FR-B-Disturb`: a growth of one
+                // field leaves an element of another where it was).
+                match callee_answers_element_in(d_nr, dep, place.1, data, depth) {
+                    Some(true) => *names = true,
+                    Some(false) => {}
+                    None => *resolved = false,
+                }
+            } else if !lifted_sets {
                 enqueue_borrowed_var(*next, place, function, queue, seen, resolved);
             }
         } else if names_element_in(carg, place, function, data) {
@@ -307,6 +334,96 @@ fn trace_plain_call_borrow(
             }
         }
     }
+}
+
+/// Does callee `d_nr`, handed a container whole at parameter `param`, answer an element of the
+/// container's field `field` on some return — `Some(true)`; on none — `Some(false)`; or can its
+/// returns not be read — `None`?  Each value it returns is asked as an argument is
+/// ([`arg_references_element_in_at`]) against the parameter's own place in the callee, so an
+/// answer the callee cannot place stays "names", and a call in it is asked one callee deeper.
+fn callee_answers_element_in(
+    d_nr: u32,
+    param: u16,
+    field: u32,
+    data: &Data,
+    depth: u8,
+) -> Option<bool> {
+    if depth >= CALLEE_DEPTH || field == ANY_FIELD {
+        return None;
+    }
+    let cdef = data.def(d_nr);
+    let function = &cdef.variables;
+    if cdef.def_type != DefType::Function
+        || matches!(cdef.code, Value::Null)
+        || !function.is_argument(param)
+        || cdef
+            .attributes()
+            .get(usize::from(param))
+            .map(|a| a.name.as_str())
+            != Some(function.name(param))
+    {
+        return None;
+    }
+    let mut answers: Vec<&Value> = Vec::new();
+    let mut tail = cdef.code.unspan();
+    loop {
+        match tail {
+            Value::Block(bl) => match bl.operators.last() {
+                Some(last) => tail = last.unspan(),
+                None => break,
+            },
+            Value::Insert(ops) => match ops.last() {
+                Some(last) => tail = last.unspan(),
+                None => break,
+            },
+            _ => break,
+        }
+    }
+    match tail {
+        Value::Return(v) => answers.push(v),
+        _ => answers.push(tail),
+    }
+    cdef.code.walk(&mut |n| {
+        if let Value::Return(v) = n {
+            answers.push(v);
+        }
+    });
+    let place = (param, field);
+    for a in answers {
+        if matches!(a.unspan(), Value::Null) {
+            continue;
+        }
+        // A call answered as it is: what it answers is traced as a bound call's is, one
+        // callee deeper; one it cannot follow names.
+        if let Value::Call(cd, cargs) = arg_target(a, data).unspan() {
+            let followed = (*cd as usize) < data.definitions.len()
+                && !data.def(*cd).returned_ref
+                && !data.def(*cd).name().starts_with("Op");
+            let mut queue: Vec<u16> = Vec::new();
+            let mut seen: HashSet<u16> = HashSet::default();
+            let (mut names, mut resolved) = (false, true);
+            if followed {
+                trace_plain_call_borrow(
+                    *cd,
+                    cargs,
+                    place,
+                    function,
+                    data,
+                    &mut queue,
+                    &mut seen,
+                    &mut names,
+                    &mut resolved,
+                    depth + 1,
+                );
+            }
+            if !followed || names || !resolved || !queue.is_empty() {
+                return Some(true);
+            }
+        } else if arg_references_element_in_at(a, place, &cdef.code, function, data, depth + 1) {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 /// Does `value` name an ELEMENT inside `place` — a read that crossed an element of the
@@ -551,8 +668,22 @@ pub(super) fn param_dead_at_disturbance(
         let want = format!("{},{}:{param}", place.0, place.1);
         return fact.is_some_and(|f| f.split(' ').any(|t| t == want));
     }
-    dead_params(data, callee, place, &[param], removed, disturbed, database).contains(&param)
+    dead_params(
+        data,
+        callee,
+        place,
+        &[param],
+        removed,
+        disturbed,
+        database,
+        &mut PlainWalks::default(),
+    )
+    .contains(&param)
 }
+
+/// The unseeded walks [`dead_params`] compares a seeded one against: one of the body and one
+/// of its closure's capture view, each the same for every place of one callee.
+type PlainWalks = [Option<HashMap<u16, Disturbance>>; 2];
 
 /// Can a parameter of type `ptype` name an element of a container?  What the call check
 /// asks of a parameter before it asks [`param_dead_at_disturbance`]: a record or
@@ -569,7 +700,9 @@ fn may_name_element(ptype: &Type) -> bool {
 }
 
 /// Of `params`, those [`param_dead_at_disturbance`] answers yes for at `place` in `callee`:
-/// the walk without seeds is taken once for all of them.
+/// the walk without seeds is taken once for all of them, and kept in `plains` for the
+/// callee's other places.
+#[expect(clippy::too_many_arguments, reason = "the walk's inputs, and its memo")]
 fn dead_params(
     data: &Data,
     callee: u32,
@@ -578,6 +711,7 @@ fn dead_params(
     removed: &RemovedParams,
     disturbed: Option<&DisturbedParams>,
     database: &crate::database::Stores,
+    plains: &mut PlainWalks,
 ) -> Vec<u16> {
     let cdef = data.def(callee);
     if matches!(cdef.code, Value::Null) || params.is_empty() {
@@ -619,7 +753,7 @@ fn dead_params(
             false,
         )
     };
-    let (plain, _, _, _) = walk(&[]);
+    let plain = plains[usize::from(captured.is_some())].get_or_insert_with(|| walk(&[]).0);
     params
         .iter()
         .copied()
@@ -668,6 +802,7 @@ pub(super) fn dead_at_facts(
             .filter_map(|(j, _)| u16::try_from(j).ok())
             .collect();
         let mut dead = Vec::new();
+        let mut plains = PlainWalks::default();
         let attrs = &data.def(d).attributes;
         for &place in &places {
             // An argument naming an element inside the place has a type the place's own can
@@ -709,6 +844,7 @@ pub(super) fn dead_at_facts(
                 &removed,
                 disturbed.as_ref(),
                 database,
+                &mut plains,
             );
             dead.extend(found.iter().map(|j| format!("{},{}:{j}", place.0, place.1)));
         }

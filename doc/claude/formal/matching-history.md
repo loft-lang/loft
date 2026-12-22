@@ -6,6 +6,17 @@
 > what it cost, and what closed it.  The rules doc carries the CURRENT state (how many are open,
 > and which); everything below is the record behind it.
 
+## Deviations carried by matching.md until 2026-12-22
+
+* **D-match-27** *(opened 2026-12-22, CLOSED 2026-12-22)* — (P-Cap-View).  A capture of a whole
+  tuple VARIABLE held on the stack (a local no `&` links, a by-value parameter) was refused: no
+  record view names a stack slot, and a copy would have dropped the arm's writes.  The cures
+  were `r = &t;` and match `r`, a parameter taken as `t: &(…)`, or the members bound by name.
+  Closed by making the capture a second name for the variable (`Parser::capture_aliases`, lil's
+  `Vars.capture_aliases`); (P-CapNoAssign) asks by the name the target was spelled with.
+  Guards: `rules/binding/P-Cap-View/a-capture-of-a-tuple-variable-is-a-second-name-for-it.loft`,
+  `rules/binding/P-CapNoAssign/a-capture-naming-a-tuple-variable-is-not-assigned-refused.loft`.
+
 ## Deviations carried by matching.md until 2026-10-29
 
 * **D-match-26** *(opened 2026-10-29, CLOSED 2026-10-29)* — `(M-Once)`.  Every chain builder lowers a

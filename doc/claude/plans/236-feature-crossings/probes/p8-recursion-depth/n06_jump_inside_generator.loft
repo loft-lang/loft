@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A generator whose body calls a function that jumps 100 000 deep.
+fn count(n: integer, acc: integer) -> integer { if n == 0 { acc } else { count(n - 1, acc + 1) } }
+fn g() -> iterator<integer> { yield count(100000, 0); yield count(3, 4); }
+fn main() { s = 0; for x in g() { s += x; } println("{s}"); }
+// EXPECT: 100007

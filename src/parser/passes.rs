@@ -41,7 +41,18 @@ impl Parser {
     /// library's files, parsed and scope-checked before it, do not count.
     fn start_first_pass(&mut self) {
         self.first_pass = true;
+        self.data.rows.walked.clear();
+        self.data.rows.unit_first_def = self.data.definitions.len() as u32;
         self.data.scoped = false;
+    }
+
+    /// [`Self::start_first_pass`] of a whole program's parse.  The source each `use`d file
+    /// was given (`file_sources`) is a fact of ONE parse: a session parser that compiles a
+    /// program again after rolling the last one back gives the file a new source, and a walk
+    /// still bound to the old one would read the library into the wrong source.
+    fn start_program_parse(&mut self) {
+        self.file_sources.clear();
+        self.start_first_pass();
     }
 
     /// # Panics
@@ -157,19 +168,18 @@ impl Parser {
         if !default {
             self.lexer.set_lint_scope_for(filename);
             self.diagnostics.set_lint_scope_for(filename);
-        }
-        if !default {
             self.note_entry_dir(filename);
-        }
-        if !default && self.own_lib.is_none() {
-            self.own_lib = self.own_lib_of(filename);
+            if self.own_lib.is_none() {
+                self.own_lib = self.own_lib_of(filename);
+            }
         }
         self.vars.logging = false;
         Self::load_main_file(&mut self.lexer, filename, content);
         if !default && self.program_entry.is_none() {
             self.program_entry = Some(self.lexer.pos().file);
         }
-        self.start_first_pass();
+        self.main_file = (!default).then(|| self.lexer.pos().file);
+        self.start_program_parse();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -203,7 +213,7 @@ impl Parser {
         }
         self.lambda_counters.clear();
         self.fn_lambdas.clear();
-        self.parse_file();
+        self.first_pass_walks(filename, content);
         self.resolve_deferred_unknowns();
         // H5 — two-pass name-stability contract: snapshot every def's attribute
         // count at the end of pass 1.  `data.reset()` between passes preserves
@@ -293,7 +303,7 @@ impl Parser {
         self.strip_ship_assertions(default);
         // The coding standard's census, for a program whose error stops it before the scope pass.
         crate::cs_census::report_refused(&self.data, default, self.lexer.diagnostics().level());
-        self.diagnostics.fill(self.lexer.diagnostics());
+        self.fill_diagnostics_in_walk_order();
         self.diagnostics.is_empty()
     }
 
@@ -304,6 +314,7 @@ impl Parser {
     /// their own callers, so they run once: a parse after them would read a signature already
     /// promoted, and promote it again.
     fn close_pass2(&mut self, pass1_attr_counts: &[usize]) {
+        self.walk_boundary();
         self.check_subrule_wellformedness();
         self.assert_pass2_def_attr_stable(pass1_attr_counts);
         self.after_pass2();
@@ -632,6 +643,9 @@ impl Parser {
     /// per-parse tables are cleared here and nowhere else, so the two cannot drift apart.
     fn reparse_main(&mut self, filename: &str, content: Option<&str>, default: bool) {
         self.body_order.clear();
+        self.begin_walk();
+        // A repeated final walk starts its row record again (@PLN251 R1).
+        self.data.rows.walked.retain(|(first, _)| *first);
         // A link's text kind is recorded as each parse binds it (`bind_text_link_kind`); left
         // from the parse before, every first bind read as a second one of the other kind.
         self.text_link_kinds.clear();
@@ -2289,7 +2303,7 @@ impl Parser {
         }
         self.default = default;
         self.vars.logging = false;
-        self.start_first_pass();
+        self.start_program_parse();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -2308,13 +2322,15 @@ impl Parser {
         if !default && self.program_entry.is_none() {
             self.program_entry = Some(self.lexer.pos().file);
         }
-        self.parse_file();
+        self.main_file = (!default).then(|| self.lexer.pos().file);
+        self.first_pass_walks(filename, Some(content));
         self.resolve_deferred_unknowns();
         self.between_passes();
         let lvl = self.lexer.diagnostics().level();
         if lvl != Level::Error && lvl != Level::Fatal {
             self.first_pass = false;
             crate::diagnostics::set_first_pass(false);
+            self.begin_walk();
             self.applied_imports.clear();
             self.deferred_unknown.clear();
             self.deferred_import_misses.clear();
@@ -2352,7 +2368,7 @@ impl Parser {
         }
         self.default = default;
         self.vars.logging = false;
-        self.start_first_pass();
+        self.start_program_parse();
         crate::diagnostics::set_first_pass(true);
         self.pending_imports.clear();
         self.applied_imports.clear();
@@ -2363,13 +2379,14 @@ impl Parser {
         self.lambda_counters.clear();
         self.fn_lambdas.clear();
         self.lexer.parse_string(content, filename);
-        self.parse_file();
+        self.first_pass_walks(filename, Some(content));
         self.resolve_deferred_unknowns();
         self.between_passes();
         let lvl = self.lexer.diagnostics().level();
         if lvl != Level::Error && lvl != Level::Fatal {
             self.first_pass = false;
             crate::diagnostics::set_first_pass(false);
+            self.begin_walk();
             self.applied_imports.clear();
             self.deferred_unknown.clear();
             self.deferred_import_misses.clear();
@@ -2779,7 +2796,7 @@ impl Parser {
         // prior parse's errors into this one (poisoning REPL re-entrancy: a typo
         // would make every later input mis-parse).  A new lexer is fully clean.
         self.lexer = Lexer::default();
-        self.start_first_pass();
+        self.start_program_parse();
         crate::diagnostics::set_first_pass(true);
         self.default = false;
         self.vars.logging = logging;
@@ -2813,7 +2830,7 @@ impl Parser {
         self.param_locks.clear();
         self.sandbox_param_overrides.clear();
         self.pending_param_locks.clear();
-        self.parse_file();
+        self.sweep_walks(|p| p.lexer.parse_string(text, filename));
         self.resolve_deferred_unknowns();
         self.between_passes();
         let lvl = self.lexer.diagnostics().level();
@@ -2832,6 +2849,7 @@ impl Parser {
         self.lexer.parse_string(text, filename);
         self.first_pass = false;
         crate::diagnostics::set_first_pass(false);
+        self.begin_walk();
         self.parse_file();
         self.resolve_deferred_unknowns();
         // @PLN35 PC3 — reject a left-recursive sub-rule grammar (see `check_subrule_termination`).
@@ -2899,6 +2917,7 @@ impl Parser {
         self.lexer.parse_string(text, filename);
         self.first_pass = false;
         crate::diagnostics::set_first_pass(false);
+        self.begin_walk();
         self.data.source = source;
         self.parse_file();
         self.resolve_deferred_unknowns();
@@ -3186,7 +3205,20 @@ impl Parser {
             .collect()
     }
 
+    /// Is `f` the program's own file, by its canonical path?  No `use` loads that file, so no
+    /// name of `use_paths` answers for it.
+    pub(super) fn is_main_file(&self, f: &str) -> bool {
+        self.main_file.is_some_and(|m| {
+            !m.is_empty()
+                && crate::file_access::plain_canonical_str(m.as_str())
+                    == crate::file_access::plain_canonical_str(f)
+        })
+    }
+
     pub(super) fn source_loaded_from(&self, f: &str) -> Option<u16> {
+        if self.is_main_file(f) {
+            return Some(crate::data::MAIN_SOURCE);
+        }
         let canonical = crate::file_access::plain_canonical_str(f);
         // Every id that names this file, not just one of them: `use_paths` outlives a
         // single pass (it is the parser's, while `use_names` is reset between the two),

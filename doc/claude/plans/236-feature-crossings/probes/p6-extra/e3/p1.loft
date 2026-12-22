@@ -1,0 +1,12 @@
+// @PLN236 P6-E3 — a premise of the (C-Det) question (p6-extra-crossings.md § P6-E3).
+fn add(a: integer, k: integer) -> integer { a * 0 + k }
+fn main() {
+  for n in [1, 4] {
+    src = [for i in 0..5000 { i }];
+    k = 7;
+    off = 0;
+    if n == 1 { for a in src par(b = add(a, k), 1) { if b != 7 { off += 1; } k += 1; } }
+    else { for a in src par(b = add(a, k), 4) { if b != 7 { off += 1; } k += 1; } }
+    println("N={n} workers off the start value: {off}, k after: {k}");
+  }
+}

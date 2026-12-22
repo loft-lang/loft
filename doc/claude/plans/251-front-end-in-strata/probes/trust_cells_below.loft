@@ -1,0 +1,30 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN251 probe — `trust_cells.loft` with every callee declared BELOW main (@FR-N-Index,
+// @FR-F-Order).  `body`, `decl` and `anycall` all print
+//   none:int writes:int reads:int const:int through:int builtin:int 6
+// — on --native too — because main's first walk does not know a callee declared below it, so
+// no rule that keeps the trust is right before the header sweep.  `none` and `decl-all` print
+// `opt` everywhere, as with the callees above.
+fn h(x: integer) -> text { "int" }
+fn h(x: integer?) -> text { "opt" }
+fn main() {
+  a = [1, 2, 3]; ja = len(a);
+  r = "none:{h(a[ja - 1])}";
+  b = [1, 2, 3]; jb = len(b); empty(b);
+  r += " writes:{h(b[jb - 1])}";
+  c = [1, 2, 3]; jc = len(c); t = peek(c);
+  r += " reads:{h(c[jc - 1])}";
+  d = [1, 2, 3]; jd = len(d); t += peekc(d);
+  r += " const:{h(d[jd - 1])}";
+  e = [1, 2, 3]; je = len(e); outer(e);
+  r += " through:{h(e[je - 1])}";
+  f = [1, 2, 3]; jf = len(f); t += len(f) + f[0];
+  r += " builtin:{h(f[jf - 1])}";
+  println("{r} {t}");
+}
+fn outer(v: vector<integer>) { empty(v); }
+fn peekc(v: const vector<integer>) -> integer { v[0] ?? 0 }
+fn peek(v: vector<integer>) -> integer { v[0] ?? 0 }
+fn empty(v: vector<integer>) { v.clear(); }

@@ -1673,7 +1673,7 @@ fn calls_a_site(b: ir::Bundle, n: ir::Node, r: Rules) -> boolean {
 
 // Every function of the program rewritten in place on
 // the parser's bodies; per definition the refusal (a rewrite not carried), "" for none.
-pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> vector<text> {
+pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>, observes_entries: boolean = false) -> vector<text> {
   refused: vector<text> = [for _ in b.data.definitions { "" }];
   if (env_variable("LOFT_NO_PURE_REUSE") ?? "0") != "0" {
     return refused;
@@ -1682,16 +1682,18 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> v
   r = Rules { free: free, total: tot, projections: [], wrapper_at: [for _ in b.data.definitions { -1 }], sharings: [], sharer_at: [for _ in b.data.definitions { -1 }] };
   // A variant changes which functions a call enters: not where a definition can change after its
   // calls are compiled (`open_world`) nor where a run reports the functions it entered
-  // (`observes_entries`); neither is in the image, both false for a compiled program.
-  for d in b.data.definitions {
-    w = d#index;
-    if !candidate(d) {
-      continue;
-    }
-    if projection_of(b, w, free, r.projections) {
-      r.wrapper_at[w] = len(r.projections) - 1;
-    } else if sharing_of(b, from, w, free, tot, r.sharings) {
-      r.sharer_at[w] = len(r.sharings) - 1;
+  // (`observes_entries`).
+  if !b.open_world && !observes_entries {
+    for d in b.data.definitions {
+      w = d#index;
+      if !candidate(d) {
+        continue;
+      }
+      if projection_of(b, w, free, r.projections) {
+        r.wrapper_at[w] = len(r.projections) - 1;
+      } else if sharing_of(b, from, w, free, tot, r.sharings) {
+        r.sharer_at[w] = len(r.sharings) - 1;
+      }
     }
   }
   bare = false;

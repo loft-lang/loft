@@ -132,7 +132,9 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   the function imprecise (`LOFT_RECORDS_NO_SCALAR_YIELD=1`, `LOFT_RECORDS_NO_FN_YIELD=1`,
   `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).  A generator handle the frame was
   handed is held by it (`(G-Hold)`): its free there is the release of that hold, never a
-  wrong end of the caller's store, and the stop leaves it to that cascade.
+  wrong end of the caller's store, and the stop leaves it to that cascade.  The stop runs each
+  local's drop routine before its free (`gen_facts::stopped_cascade`), and what it leaves live
+  is a leak at the yield, judged as any exit is (`LOFT_RECORDS_NO_STOP_LEAK=1` skips that).
 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint
@@ -307,12 +309,11 @@ of a block is its value is one reading shared with the C writer
 included, yields none.
 A copy arm's source-free (F9c, F7-copy, R2b) and the keyed replace's (`OpReplaceKeyed`'s
 trailing operands) release the answer's stores except those a reference argument holds after
-the call, as both writers compare.  A callee that
-writes a fresh value through a `&` argument ends the caller's old store and binds the argument to
-a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain
-parameter argument reports `wrong-end`
-(`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits that `wrong-end`); a write inside a branch joins the written and the kept state
-(`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
+the call, as both writers compare.  A callee that writes a fresh value through a `&` argument ends the caller's old store and binds the
+argument to a new one — void- and scalar-returning callees and forwarded `&` calls included — while a plain parameter argument reports
+`wrong-end` (`LOFT_RECORDS_NO_PARAM_WRITE_BACK_END=1` omits it); a sibling argument viewing an element of a vector that argument holds,
+read by the callee after the write, is a use after its end (`LOFT_RECORDS_NO_SIBLING_WRITE_END=1`, `@FR-B-Ref-Reshape`); a write inside a
+branch joins the written and the kept state (`LOFT_RECORDS_NO_CALL_WRITE_BACK=1`, `LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1`).  A read through a name
 that may still point into a store ended on every path is a use after its end
 (`LOFT_RECORDS_NO_STALE_READS=1`); the value `OpSetDbRef` writes into a slot is handed over, not
 read (`LOFT_RECORDS_SET_DBREF_VALUE_USE=1`).  A call argument that is a value block answering a
@@ -735,6 +736,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_VIEW_TEMP_TRANSITION_GUARD` — a rebind's displaced free releases a frame temporary's store.
 - `LOFT_NO_CAPTURED_VIEW_BORROWS` — a record adopts a view the loop binds again; the frame frees a view.
 - `LOFT_NO_PASS_CAPTURE_RECORD` — a record an earlier pass built keeps a pass's own capture from release (a leak).
+- `LOFT_NO_VALUE_CALL_OWNER` — a borrowing local holds a value call's answer by a bare pointer (a leak per call).
 - `LOFT_NO_FKEEP_REBUILD_DETACH` — a rebuild's release leaves the `__fkeep_N` snapshot naming the record.  Two closure records
 built over a loop-reassigned capture between the same two assignments group by the store
 they adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`);
@@ -977,10 +979,7 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Phases
 
-1. **Records beside the checker.**  Build the records as an observer (the shipped code stays
-   byte-identical) and print them with `LOFT_STORE_TABLE=<fn>`; `LOFT_OWN_ORACLE=check-records`
-   reports their findings, and `scripts/own_sweep.py --oracle check-records` measures them.
-   Built: `src/store_records.rs`.
+1. **Records beside the checker.**  Built, as an observer: `src/store_records.rs`.
 2. **The lowering decided once.**  Built for the store effect: `bind_lowering` decides every
    assignment's arm and displaced free, the bytecode writer and the records read only that,
    and the C writer is held to it by the census gate above.  Not built: the decision as a node

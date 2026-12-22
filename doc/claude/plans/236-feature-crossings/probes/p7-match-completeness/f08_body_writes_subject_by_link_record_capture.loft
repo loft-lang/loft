@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The body writes the subject through a LINK while a record capture is in use.  As f07: the capture
+// still reads what it bound, or the write is refused.
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; l = &e; r = match e { Wrap { inner } => { l = Empty; "{inner.t} {inner.n}" }, Empty => "empty" }; println(r); }
+// EXPECT: hello 7
+// WAS (P7-D4, built): P7-D4, a read after free.  With LOFT_STRICT_STORES=1 LOFT_POISON=1 the interpreter reports 2 store-lifetime
+// violations and prints poison; without them, and on `--native`, it prints `hello 7` out of released storage.
+// The static store checker reports nothing.

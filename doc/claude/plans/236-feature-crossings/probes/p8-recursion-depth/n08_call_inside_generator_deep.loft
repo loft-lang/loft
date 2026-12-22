@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// The same, 50 000 deep: past a development build's limit; `--ship` recurses to the machine's stack,
+// a generator's included.
+fn up(n: integer) -> integer { if n == 0 { 0 } else { 1 + up(n - 1) } }
+fn g() -> iterator<integer> { yield up(50000); }
+fn main() { s = 0; for x in g() { s += x; } println("{s}"); }
+// EXPECT: 50000

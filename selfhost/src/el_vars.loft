@@ -52,7 +52,8 @@ pub struct LenLocal {
   pub vec: ir::Node
 }
 
-// A name an `is` capture rebound, and the variable it named before (-1: none).  Its own element
+// A name a capture rebound, and a variable: for an `is` capture the one the name named before
+// (-1: none), for an arm-root tuple capture the one it is a second name for.  Its own element
 // type: a `vector<VarName>` would be one record set with `names` (`@FR-Col-Group`).
 pub struct CaptureAlias {
   pub name: text,
@@ -172,10 +173,25 @@ pub struct PendingLoopWrite {
   pub block_depth: integer
 }
 
+// `Function::amp_link_edges`' pair: `link` was bound `&target`.
+pub struct LinkEdge { pub link: integer, pub target: integer }
+
 pub struct Vars {
   pub name: text,
   pub file: text,
   pub vars: vector<ir::Variable>,
+  // `Variable::target_mentions` (loft#1816): per local, the times it was named as the whole
+  // target of an `=` whose route left that mention counted as a use.  The `=` target the
+  // statement being parsed discounts (`assign_target_discounted`, by its written name), whether
+  // its route counted the mention (`parse_var` on the target, `binding_var` here) and whether
+  // the route took it back itself (`assign_target_taken`).
+  pub target_mentions: vector<integer> = [],
+  pub assign_discounted: text = "",
+  pub assign_counted: boolean = false,
+  pub assign_taken: boolean = false,
+  pub in_par_body: boolean = false,
+  // The local whose use the target's route counted: the one the mention is taken back from.
+  pub assign_counted_var: integer = -1,
   // `@FR-B-Scope`: the open blocks' ordinals, the last one given, the bindings' blocks and the
   // split bindings each open block restores.
   pub block_path: vector<integer>,
@@ -251,6 +267,10 @@ pub struct Vars {
   // `Function::is_captures`: the captures an `if x is V { f }` binds, for `@FR-P-CapNoAssign`,
   // apart from `pattern_captures`, which the copy rule's walk reads.
   pub is_captures: vector<integer> = [],
+  // `Parser::capture_aliases` (`@FR-P-Cap-View`): the arm-root captures that are a second name
+  // for the tuple variable they match (`nr`), innermost last; `@FR-P-CapNoAssign` knows them by
+  // their name.
+  pub capture_aliases: vector<CaptureAlias> = [],
   // `Function::const_views` (`@FR-B-View-Base`): the anchors a read of a top-level constant
   // depends on, which the copy rule's walk opens a bind of the constant against.
   pub const_views: vector<integer>,
@@ -327,8 +347,6 @@ pub struct Vars {
   pub len_locals: vector<LenLocal>,
   // The locals holding a count of a text's characters (`el_length::track_char_count`)
   pub char_count_locals: vector<integer> = [],
-  // Set when an index read was trusted through a length local (`Parser::length_local_read`)
-  pub len_read: boolean = false,
   // The syntax node of the body being elaborated
   pub body: integer = -1,
   // `Function::loop_binds`: how many loops have bound each spelling, per pass
@@ -341,6 +359,17 @@ pub struct Vars {
   pub sign_vals: vector<integer>,
   // `@FR-N-Guard`: the record locals a test proves present where they are read
   pub present: vector<integer>,
+  // `narrowed_null`: the locals a test proves null where they are read (`if x == null { … }`,
+  // the fall-through of `if x != null { return … }`) — what `@FR-F-ParamNoAssign` reads as a
+  // default being filled.
+  pub absent: vector<integer> = [],
+  // `Function::amp_link_edges` (`record_amp_link`): each (link, target) pair a `&` bind of a
+  // local made — the names `same_place_names` joins.
+  pub link_edges: vector<LinkEdge> = [],
+  // `Parser::build_snapshot_len` at a keyed destination, which takes no snapshot
+  // (`keyed_stage_end`, `@FR-E-Asgn`, loft#2008): how many leading ops of the last `keyed_items`
+  // list are the staged reads of the destination, which the `=` clear goes after.
+  pub keyed_stage_len: integer = 0,
   // Projections a condition proved present in the arm being read (`narrowed_non_null_exprs`),
   // compared by their IR without spans.
   pub present_exprs: vector<ir::Node>,
@@ -435,6 +464,9 @@ pub struct Vars {
   // The struct whose fn field that member is, as its read found it (`set_field_check`'s `d_nr`):
   // a local's record, a nested field's or a `&` parameter's alike; -1 when the place is none.
   pub field_place_host: integer = -1,
+  // The `n_assert` of a constrained field the place assignment being read writes
+  // (`parse_assign_op`'s field constraint), appended after the write.
+  pub field_check_at: vector<ir::Node> = [],
   // The subject node of the `match` being read: its temp is named for this site.
   pub match_site: integer = -1,
   // The hole a format is rendering, by its expression's node: the site its subject's temp is
@@ -670,6 +702,10 @@ pub struct Vars {
   pub cap_guard_done: boolean = false,
   // Set while `rename_ret_buffer` judges a pass-1 match tail's arms (`arms_rename_candidate`).
   pub match_tail: boolean = false,
+  // A pass-1 match over a struct enum answers `null` in place of its arms: their chain, kept by
+  // the match's token for `rename_ret_buffer`, which reads a tail match's arms as Rust's `ls` does.
+  pub p1_match_at: vector<integer> = [],
+  pub p1_match_chain: vector<ir::Node> = [],
   // `mark_pass2_rebuilt`: the locals a second-pass call bind already re-derived the borrows of —
   // the list is cleared at the first such bind and the later ones union onto it, since a dep list
   // is flow-insensitive (loft#1466).
@@ -1194,6 +1230,27 @@ pub fn drop_use(v: Vars, nr: integer) {
   if v.vars[nr].uses > 0 {
     v.vars[nr].uses -= 1;
   }
+  // (`towards_set`: the `=` target's own mention, taken back by its route — loft#1816.)
+  if v.assign_discounted != "" && v.vars[nr].name == v.assign_discounted {
+    v.assign_taken = true;
+  }
+}
+
+// `Function::reads`: the mentions of `nr` that READ it — its uses minus the `=` target mentions
+// a route left counted (loft#1816).  What the dead-store and never-read lints ask.
+pub fn reads(v: Vars, nr: integer) -> integer {
+  u = v.vars[nr].uses;
+  m = v.target_mentions[nr] ?? 0;
+  if u > m { u - m } else { 0 }
+}
+
+// `Function::add_target_mention`.
+pub fn add_target_mention(v: Vars, nr: integer) {
+  #decreases nr + 1 - len(v.target_mentions)
+  while len(v.target_mentions) <= nr {
+    v.target_mentions += [0];
+  }
+  v.target_mentions[nr] += 1;
 }
 
 pub fn mark_user_named(v: Vars, nr: integer, why: text) {
@@ -1278,6 +1335,11 @@ pub fn put_out_proofs(v: Vars, nr: integer, all: boolean) {
       v.present[pi] = -1;
     }
   }
+  for ai in 0..len(v.absent) {
+    if v.absent[ai] == nr {
+      v.absent[ai] = -1;
+    }
+  }
   for zi in 0..len(v.nonzero) {
     if v.nonzero[zi] == nr {
       v.nonzero[zi] = -1;
@@ -1337,6 +1399,9 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
   }
   if cur is TyUnknown && !(t is TyUnknown) {
     set_type(v, nr, t);
+    return true;
+  }
+  if t is TyNever {
     return true;
   }
   if el_types::is_unknown(t) || el_types::is_equal(e, cur, t) {
@@ -1558,6 +1623,7 @@ fn variant_enum(e: el::El, t: ir::TypeT) -> integer {
 // before — its variables with their uses reset, and its names.
 pub fn take_over(v: Vars, kept: ir::Function) {
   v.vars = [];
+  v.target_mentions = [];
   v.defined = [];
   v.pass1_deps = [];
   for x in kept.variables {
@@ -1647,6 +1713,8 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.sign_vars = [];
   v.sign_vals = [];
   v.present = [];
+  v.absent = [];
+  v.link_edges = [];
   v.bounded = [];
   v.vec_links = [];
   v.vec_link_pairs = [];
@@ -1852,6 +1920,94 @@ pub fn set_place_argument_link(v: Vars, nr: integer) {
 pub fn set_amp_link(v: Vars, nr: integer) {
   if nr >= 0 && nr < len(v.vars) {
     v.vars[nr].amp_link = true;
+  }
+}
+
+// `Function::set_amp_container_link` (`@FR-B-Ref-Alias`): `nr` was bound with a `&` at a
+// COLLECTION (`d = &cv.data`, `a = &s.h`, a collection place a call returns); kept on the
+// variable, which the link re-aim reads (`Variable::amp_container_link`, @C191).
+// `Function::record_amp_link`: `link` was bound `&target`, a local.  A re-point records the
+// second place too: both are kept.
+pub fn record_amp_link(v: Vars, link: integer, target: integer) {
+  if link < 0 || target < 0 || link == target {
+    return;
+  }
+  for ed in v.link_edges {
+    if ed.link == link && ed.target == target {
+      return;
+    }
+  }
+  v.link_edges += [LinkEdge { link: link, target: target }];
+}
+
+// The place key `same_place_names` compares two `&` parameters' declared types by: the type's
+// kind, and for a record or an enum its definition.
+fn place_key(t: ir::TypeT) -> text {
+  b = el_types::base(t);
+  match b {
+    TyReference { n } => "R{n}",
+    TyEnum { n } => "E{n}",
+    _ => el_ex_base::type_kind(b)
+  }
+}
+
+// `Function::same_place_names` (`@FR-N-Guard`): the other names that may be the place `nr`
+// names, so a write by any of them ends a proof made under another — the locals joined to it
+// by `&` binds, either way and through a link to a link (a heap `&` link's deps count as such
+// binds), and for a `&` parameter every other `&` parameter whose declared type can be the same
+// place, since a caller may hand one variable to both (`@FR-F-ParamHeap`).
+pub fn same_place_names(v: Vars, nr: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  if nr < 0 || nr >= len(v.vars) {
+    return out;
+  }
+  edges = [for ed in v.link_edges { LinkEdge { link: ed.link, target: ed.target } }];
+  for x in v.vars {
+    l = x#index;
+    if x.amp_link || x.amp_container_link {
+      for t in el_types::deps(x.type_def[0] ?? ir::TyVoid) {
+        if t != l && t >= 0 && len([for ed in edges if ed.link == l && ed.target == t { 1 }]) == 0 {
+          edges += [LinkEdge { link: l, target: t }];
+        }
+      }
+    }
+  }
+  todo = [nr];
+  #decreases (len(v.vars) + 1 - len(out)) * (len(edges) + 2) + len(todo)
+  while len(todo) > 0 {
+    n = todo[-1]!;
+    todo = todo[0..len(todo) - 1];
+    for ed in edges {
+      other = if ed.link == n { ed.target } else if ed.target == n { ed.link } else { -1 };
+      if other >= 0 && other != nr && !out.contains(other) {
+        out += [other];
+        todo += [other];
+      }
+    }
+  }
+  if v.vars[nr].argument {
+    match el_types::base(tp(v, nr)) {
+      TyRefVar { inner } => {
+        mine = place_key(inner);
+        for p in v.vars {
+          pn = p#index;
+          if pn != nr && p.argument && !out.contains(pn) {
+            match el_types::base(p.type_def[0] ?? ir::TyVoid) {
+              TyRefVar { inner: pi } => if place_key(pi) == mine { out += [pn]; },
+              _ => {}
+            }
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+pub fn set_amp_container_link(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) {
+    v.vars[nr].amp_container_link = true;
   }
 }
 

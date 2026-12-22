@@ -1,0 +1,29 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-P-Point` — a literal is a point pattern over one value, and `true` and `false` are
+// literals: a slice element as an integer literal is, in the head and after a rest, against a
+// present `true`, a present `false` and an absent element of a `vector<boolean?>`, which no
+// `true` or `false` element takes.  Values by hand.
+//
+// @falsified-at: eb6c43efab — interpret exit 1 -> 0, native exit 1 -> 0: on the control a
+//   boolean literal in a slice pattern was refused.
+// CHANNEL: value — the assertion's message names the answers.
+// ARMED: no instrument.
+// HOLDS: the empty vector's `_` arm.
+
+fn yn(v: vector<boolean?>) -> text {
+  match v { [true] => "y", [false] => "n", [.., true] => "t", [false, ..] => "f", _ => "o" }
+}
+
+#test
+fn test_a_boolean_literal_is_a_slice_element_pattern() {
+  a: vector<boolean?> = [true];
+  b: vector<boolean?> = [false];
+  c: vector<boolean?> = [null];
+  d: vector<boolean?> = [null, true];
+  e: vector<boolean?> = [false, null];
+  f: vector<boolean?> = [];
+  got = "{yn(a)} {yn(b)} {yn(c)} {yn(d)} {yn(e)} {yn(f)}";
+  assert(got == "y n o t f o", "answers: {got}");
+}

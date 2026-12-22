@@ -236,7 +236,9 @@ At the `use`, before `data.use_exists` decides whether a file is loaded, a fresh
 placed instead of the file being parsed (`Parser::place_from_header`, `headers::place`).
 Fresh: the header newer than the source, with the same build signature and source length.
 `LOFT_HEADERS=<dir>`, read by `--check` only: a placed library has no bodies to run.
-`LOFT_TRACE_HEADERS=1` names each file placed, and why a header was not used.
+`LOFT_TRACE_HEADERS=1` names each file placed, why a header was not used, and what each `@api`
+stamp is made of (`loft: api <file> <key> <input>`); a per-file job's own lines follow, each
+marked `job: `.
 
 - **Placing:** the declarations are appended and bound to the program's definitions by key;
   the library's source is registered and stays bound across the second pass
@@ -509,7 +511,12 @@ then the link.  The object cache stays `split_build`'s.  The steps, each with it
   files that instantiate one generic link to one copy; a copy made to differ is refused by
   name.
 - **What lil showed** (`probes/unit_alone.py` on `selfhost/bench/lil_elab.loft`, eight of its
-  files built alone against the whole build's cut).  Each class, and where it is cured:
+  files built alone against the whole build's cut).  The probe builds what the driver builds:
+  a file alone, and files that use each other together, as one job (`run_job`; B7), each
+  member's unit held against its cut.  A member of a cycle built apart from the others is no
+  build the driver makes: a body that reaches a function of another member reads it placed
+  and final there, while in the whole build the two are one group of bodies, read in one
+  order.  Each class, and where it is cured:
   - a function's name, a type's name and their labels: by key (B10b, `headers::type_names`
     labels a file as its header does);
   - the per-type helpers and tables (`loft_show`, `loft_eq`, `loft_ser`/`loft_de`,
@@ -715,7 +722,9 @@ The cure is @PLN250's header sweep (its P1): no body is read before every item's
 declared, so a swept cycle and a placed one reach the body sweep in the same state.  A patch at
 the pass boundary (rebuilding the closure record in the second pass, dropping the unused
 temps) would cure two of the carried artefacts and leave every other read of an undeclared
-type.  The probe is @PLN250's `cyc` row in its C form; it reads empty once P1 is on.
+type.  The probe is @PLN250's `cyc` row in its C form; it reads empty once P1 is on.  It reads
+empty now, in both walk orders (@PLN251 H2's header sweep); a build without the sweep differs in
+three functions (`fill`'s and `sum_in`'s local numbers, `sum_in`'s closure record).
 
 ### B16 — no fact of a callee read from another file's body (M) — the lil gate
 

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The same, cleared by the subject's own name.
+struct Box { t: text, n: integer }
+fn main() { v = [Box { t: "hello", n: 7 }, Box { t: "b", n: 1 }]; r = match v { [first, ..rest] => { v.clear(); first.t }, [] => "none" }; println(r); }
+// EXPECT: hello

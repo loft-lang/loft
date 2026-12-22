@@ -355,7 +355,7 @@ fn merge_into(path: &str, rows: &[(Site, u64, u64)]) -> Result<(), String> {
     lock.lock().map_err(|e| e.to_string())?;
     let existing = read(path)?;
     let text = render(&merge(existing, rows));
-    let tmp = format!("{path}.{}.tmp", std::process::id());
+    let tmp = format!("{path}.{}.tmp", crate::file_access::scratch_tag());
     crate::file_access::write(tmp.as_str(), text).map_err(|e| e.to_string())?;
     crate::file_access::rename(tmp.as_str(), path).map_err(|e| e.to_string())?;
     drop(lock);

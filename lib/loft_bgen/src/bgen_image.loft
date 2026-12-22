@@ -13,6 +13,7 @@
 use ir;
 use own;
 use binds;
+use gen_facts;
 use lower;
 use types;
 use frame;
@@ -351,6 +352,30 @@ fn c_int_code(src: text) -> text {
   ""
 }
 
+fn c_ret_code(src: text) -> text {
+  n = c_words(src.trim());
+  if n == "double" { return "f64"; }
+  if n == "float" { return "f32"; }
+  c_int_code(src)
+}
+
+fn c_vec_ok(inner: ir::TypeT) -> boolean {
+  match inner {
+    TyOptional { inner: _ } => false,
+    TyInteger { spec } => {
+      codes = spec.max - spec.min + 2;
+      w = if spec.forced_size > 0 { spec.forced_size } else if codes <= 256 { 1 } else if codes <= 65536 { 2 } else { 8 };
+      w >= 4 || spec.min == 0
+    },
+    TyBoolean => true,
+    TyCharacter => true,
+    TyFloat => true,
+    TySingle => true,
+    TyReference { n: _, dep: _ } => true,
+    _ => false,
+  }
+}
+
 fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
   match bgen::base(t) {
     TyVoid => if allow_void { "v" } else { "" },
@@ -358,10 +383,68 @@ fn c_slot_letter(t: ir::TypeT, allow_void: boolean) -> text {
     TyEnum { n: _, is_ref, dep: _ } => if is_ref { "" } else { "b" },
     TyCharacter => "c",
     TyInteger { spec: _ } => "i",
+    TyFloat => if allow_void { "f" } else { "" },
+    TySingle => if allow_void { "g" } else { "" },
     // A text ARGUMENT crosses as a `char *` (`c_call::dispatch`); a text answer is not carried.
     TyText { dep: _ } => if allow_void { "" } else { "t" },
+    TyVector { inner, dep: _ } => if allow_void || !c_vec_ok(inner) { "" } else { "v" },
     _ => "",
   }
+}
+
+fn plan_c_args(letters: vector<text>, cparams: vector<text>) -> text? {
+  p = len(letters);
+  a = len(cparams);
+  if a < p || a > 2 * p {
+    return null;
+  }
+  ways: vector<integer> = [for _ in 0..(p + 1) * (a + 1) { 0 }];
+  ways[p * (a + 1) + a] = 1;
+  i = p - 1;
+  while i >= 0 {
+    ch = letters[i]!;
+    c = a - 1;
+    while c >= 0 {
+      cp = cparams[c]!;
+      w = 0;
+      if ch == "t" {
+        if cp == "p" { w = ways[(i + 1) * (a + 1) + c + 1]!; }
+      } else if ch == "v" {
+        if cp == "p" {
+          if c + 1 < a && cparams[c + 1]! != "p" {
+            w += ways[(i + 1) * (a + 1) + c + 2]!;
+          }
+          w += ways[(i + 1) * (a + 1) + c + 1]!;
+        }
+      } else if cp != "" {
+        w = ways[(i + 1) * (a + 1) + c + 1]!;
+      }
+      ways[i * (a + 1) + c] = if w > 2 { 2 } else { w };
+      c -= 1;
+    }
+    i -= 1;
+  }
+  if ways[0]! == 0 {
+    return null;
+  }
+  out = "";
+  c = 0;
+  for lch in letters {
+    k = lch#index;
+    if lch == "v" {
+      if c + 1 < a && cparams[c + 1]! != "p" && ways[(k + 1) * (a + 1) + c + 2]! > 0 {
+        out += "V";
+        c += 2;
+      } else {
+        out += "v";
+        c += 1;
+      }
+    } else {
+      out += lch;
+      c += 1;
+    }
+  }
+  out
 }
 
 fn run_image_c_call(b: ir::Bundle, name: text) -> text {
@@ -383,14 +466,11 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
   if open < 0 || !sig.ends_with(")") {
     return "";
   }
-  ret = c_int_code(sig[0..open]);
+  ret = c_ret_code(sig[0..open]);
   if ret == "" {
     return "";
   }
   inner = sig[open + 1..sig.size() - 1].trim();
-  // Each C parameter's class (`c_signature::options`): an integer width, or `p` a pointer — where
-  // a loft `text` crosses as a NUL-terminated copy (`CArg::TextPointer`) and a scalar as the
-  // handle convention (`PGconn *` held as an `integer`).
   cparams: vector<text> = [];
   if inner != "" && inner != "void" {
     for piece in inner.split(',') {
@@ -402,7 +482,7 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
       cparams += [pc];
     }
   }
-  args = "";
+  letters: vector<text> = [];
   for a in def.attributes {
     if own::attr_label(a).starts_with("__") || a.name.starts_with("#") {
       continue;
@@ -411,15 +491,9 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
     if ch == "" {
       return "";
     }
-    cp = cparams[args.size()] ?? "";
-    if cp == "" || (ch == "t" && cp != "p") {
-      return "";
-    }
-    args += ch;
+    letters += [ch];
   }
-  if args.size() != len(cparams) {
-    return "";
-  }
+  args = plan_c_args(letters, cparams) ?? return "";
   answer = c_slot_letter(def.returned[0] ?? ir::TyVoid, true);
   if answer == "" {
     return "";
@@ -566,6 +640,7 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
   // An argument's slot is the code writer's (`def_code` lays the arguments out from 0, each
   // at its stepped width), not the program image's: the image is written before it.
   arg_pos = 0;
+  owned = gen_facts::owned_store_locals(b.data, d);
   for v in f.variables {
     t = v.type_def[0] ?? ir::TyVoid;
     slot = v.stack_pos;
@@ -582,28 +657,9 @@ fn gen_shape(b: ir::Bundle, d: integer) -> ir::RunGen {
         g.text_locals += [v.stack_pos];
       }
     }
-    // `owned_store_local_slots`: the stores an abandoned suspended frame frees.
-    // An argument is the caller's, except a generator handle, which the frame holds (`@FR-G-Hold`,
-    // loft#1708); a local a closure record adopted is the record's to release (`@FR-L-CapOwn`,
-    // loft#1676).
-    iterator = bgen::base(t) is TyIterator;
-    if v.argument && !iterator {
-      continue;
-    }
-    if !own::is_dbref(t) && !(t is TyIterator) {
-      continue;
-    }
-    // `Function::owns_store`: no inline reference, never skipped, and independent — no
-    // dependency, or a lone dependency on itself for anything but a record.
-    deps = own::tp_depend(f, v#index);
-    record = match bgen::base(t) {
-      TyReference { n: _, dep: _ } => true,
-      TyEnum { n: _, is_ref, dep: _ } => is_ref,
-      _ => false,
-    };
-    independent = len(deps) == 0 || (len(deps) == 1 && deps[0] == v#index && !record);
-    owns = !binds::is_inline_ref(f, v#index) && !v.skip_free && independent;
-    if owns && !v.captured && slot != 65535 {
+    // `owned_store_local_slots`: the slots of the stores an abandoned suspended frame frees
+    // (`gen_facts::owned_store_locals`, the answer the loft VM's release reads beside them).
+    if owned.contains(v#index) && slot != 65535 {
       g.owned_locals += [slot];
     }
   }
@@ -739,6 +795,8 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
     extra = pushed - text_work_buffers(d);
     drop = if extra > 0 { extra * 16 } else { 0 };
     hidden: vector<integer> = [];
+    // Bit k: `hidden[k]` is a work buffer (`@FR-R-WorkBuffer`), freed when the callee returns.
+    work = 0;
     for a in d.attributes {
       if !a.hidden {
         continue;
@@ -751,6 +809,9 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
           }
         }
         TyVector { inner, dep: _ } => {
+          if a.work_buffer && len(hidden) < 63 {
+            work = work | (1 << len(hidden));
+          }
           // The store schema's own entry for the wrapper, by its name.
           // A record element is named as the schema names its type: a type variable's
           // placeholder is `__typevar_<name>` there, not its definition's name.
@@ -786,7 +847,7 @@ pub fn fnrefs(b: ir::Bundle) -> vector<ir::RunFnRef> {
     if drop == 0 && len(hidden) == 0 && kind == 0 && cascade < 0 {
       continue;
     }
-    out += [ir::RunFnRef { def: d#index, drop: drop, kind: kind, cascade: cascade, hidden: hidden }];
+    out += [ir::RunFnRef { def: d#index, drop: drop, kind: kind, cascade: cascade, hidden: hidden, work: work }];
   }
   out
 }

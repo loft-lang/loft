@@ -478,7 +478,7 @@ pub fn sweep_own_native_cache(dir: &std::path::Path, stamp: &str) -> u64 {
         }
     }
     // Written last and atomically: a crash between the sweep and the marker only sweeps again.
-    let tmp = dir.join(format!(".build.{}", std::process::id()));
+    let tmp = dir.join(format!(".build.{}", crate::file_access::scratch_tag()));
     if crate::file_access::write(&tmp, stamp).is_ok() {
         let _ = crate::file_access::rename(&tmp, &marker);
     }

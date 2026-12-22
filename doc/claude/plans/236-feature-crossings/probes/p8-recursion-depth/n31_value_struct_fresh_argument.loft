@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A value-struct parameter handed a fresh value: the frame would own it, so the call stays a call and
+// is warned; it answers inside the limit.
+value struct V { a: integer, b: integer }
+fn f(n: integer, p: V) -> integer { if n == 0 { p.a } else { f(n - 1, V { a: p.a + 1, b: 0 }) } }
+fn main() { println("{f(500, V { a: 0, b: 0 })}"); }
+// EXPECT: warning[tail-call-not-jumped]: `f` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the call's argument for parameter `p` (a `V`) makes a value this frame would have to own

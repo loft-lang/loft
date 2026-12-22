@@ -158,6 +158,12 @@ fn copy_hands_off(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
   cur = dest;
   #ends "cur steps into the first argument of a field or element read each round; the IR is a finite tree"
   while true {
+    // `@FR-L-CapOwn` — a captured variable's record, named through the closure record: the frame
+    // the variable lives in releases what is placed there, as it does for a place of its own.
+    cap = own::captured_place(b, cur);
+    if cap != null {
+      return scope_fn::fn_label(f, cap!.v) == "__closure" && opt_vr_leaves::owns_droppable(b, scope_fn::base(scope_fn::tp(f, cap!.v)));
+    }
     match scope_fn::unspan(cur) {
       NdCall { def_nr, args } => {
         nm = scope_args::def_name(b, def_nr);
@@ -341,6 +347,16 @@ fn operands(c: Chain, val: ir::Node, out: vector<Operand>) -> boolean {
   }
 }
 
+// The test a rebuilt arm asks of `v`, in the spelling its type reads: a vector's absence can be
+// the marker in its slot, which the record test reads as present (`@FR-N-Coal`).
+fn test_of(c: Chain, v: integer, tp: ir::TypeT) -> ir::Node {
+  if scope_fn::base(tp) is TyVector && c.not_op >= 0 && c.vec_null >= 0 {
+    ir::NdCall { def_nr: c.not_op, args: [ir::NdCall { def_nr: c.vec_null, args: [ir::NdVar { n: v }] }] }
+  } else {
+    ir::NdCall { def_nr: c.present, args: [ir::NdVar { n: v }] }
+  }
+}
+
 // The chain written right-associated.
 fn right_assoc(c: Chain, ops: vector<Operand>, tp: ir::TypeT, f: ir::Function) -> ir::Node {
   k = len(ops);
@@ -350,7 +366,7 @@ fn right_assoc(c: Chain, ops: vector<Operand>, tp: ir::TypeT, f: ir::Function) -
     o = ops[i]!;
     match scope_fn::unspan(o.node) {
       NdVar { n: x } => {
-        acc = ir::NdIf { cond: ir::NdCall { def_nr: c.present, args: [ir::NdVar { n: x }] }, t: o.node, f: acc };
+        acc = ir::NdIf { cond: test_of(c, x, tp), t: o.node, f: acc };
       },
       _ => {
         held = o.tmp;
@@ -361,7 +377,7 @@ fn right_assoc(c: Chain, ops: vector<Operand>, tp: ir::TypeT, f: ir::Function) -
         }
         acc = ir::NdBlock { block: [ir::Block { name: "ncc", operators: [
           scope_fn::v_set(held, o.node),
-          ir::NdIf { cond: ir::NdCall { def_nr: c.present, args: [ir::NdVar { n: held }] }, t: ir::NdVar { n: held }, f: acc }
+          ir::NdIf { cond: test_of(c, held, tp), t: ir::NdVar { n: held }, f: acc }
         ], result: [tp], scope: 0, var_size: 0 }] };
       }
     }
@@ -401,7 +417,7 @@ fn reassoc(c: Chain, n: ir::Node, f: ir::Function) -> ir::Node? {
   if match scope_fn::unspan(ops[0]!.node) { NdVar { n: x } => x == dest, _ => false } {
     rest = right_assoc(c, ops[1..], dest_tp, f);
     return ir::NdIf {
-      cond: ir::NdCall { def_nr: c.present, args: [ir::NdVar { n: dest }] },
+      cond: test_of(c, dest, dest_tp),
       t: sunk_arm(ir::NdInsert { items: [] }),
       f: sunk_arm(scope_fn::v_set(dest, rest))
     };

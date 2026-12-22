@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// The last statement of a void function.
+fn down(n: integer) { if n > 0 { down(n - 1); } }
+fn main() { down(100000); println("done"); }
+// EXPECT: done

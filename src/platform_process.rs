@@ -159,6 +159,25 @@ pub struct Ran {
     /// whichever was larger, as the kernel reported it at the reap (`wait4` on unix, the job's
     /// peak on Windows); `None` where the system does not say.
     pub peak_kib: Option<u64>,
+    /// The processor time the child spent, user and system, in milliseconds: its own and that
+    /// of every process it waited for (unix) or that ran in its job (Windows).  Read at the
+    /// same reap as [`Ran::peak_kib`]; `None` where the system does not say.
+    pub cpu_ms: Option<u64>,
+}
+
+/// What a process cost so far: its peak resident size in KiB and its processor time, user and
+/// system, in milliseconds; `None` where the system does not say.  What the reap of a child
+/// reported beside its status ([`Ran::peak_kib`], [`Ran::cpu_ms`]), or [`own_usage`].
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Usage {
+    pub peak_kib: Option<u64>,
+    pub cpu_ms: Option<u64>,
+}
+
+/// What this process has cost so far ([`Usage`]): a build's report of its own share.
+#[must_use]
+pub fn own_usage() -> Usage {
+    os::own_usage()
 }
 
 impl Spawn {
@@ -402,7 +421,8 @@ impl Spawn {
             stdout,
             stderr,
             timed_out,
-            peak_kib: running.peak_kib,
+            peak_kib: running.usage.peak_kib,
+            cpu_ms: running.usage.cpu_ms,
         })
     }
 }
@@ -423,8 +443,8 @@ pub struct Running {
     os: os::Tree,
     /// The status once reaped.
     status: Option<ExitStatus>,
-    /// The peak resident size the reap reported, in KiB.
-    peak_kib: Option<u64>,
+    /// What the reap reported beside the status.
+    usage: Usage,
 }
 
 impl Running {
@@ -435,7 +455,7 @@ impl Running {
             tree,
             os,
             status: None,
-            peak_kib: None,
+            usage: Usage::default(),
         }
     }
 
@@ -505,9 +525,9 @@ impl Running {
     fn reap(&mut self) -> io::Result<ExitStatus> {
         // The tree lets go of the child's id first, while the unreaped child still holds it.
         self.os.release(&self.child);
-        let (s, peak) = os::reap(&self.os, &mut self.child)?;
+        let (s, usage) = os::reap(&self.os, &mut self.child)?;
         self.status = Some(s);
-        self.peak_kib = peak;
+        self.usage = usage;
         Ok(s)
     }
 
@@ -1097,6 +1117,36 @@ mod os {
         }
     }
 
+    /// A `rusage`'s peak and processor time.  Linux counts the peak in KiB, macOS in bytes.
+    fn usage_of(ru: &libc::rusage) -> super::Usage {
+        let max = u64::try_from(ru.ru_maxrss).ok().filter(|&m| m > 0);
+        let peak_kib = if cfg!(target_vendor = "apple") {
+            max.map(|b| b / 1024)
+        } else {
+            max
+        };
+        let ms = |t: libc::timeval| {
+            u64::try_from(t.tv_sec).unwrap_or(0) * 1000
+                + u64::try_from(t.tv_usec).unwrap_or(0) / 1000
+        };
+        super::Usage {
+            peak_kib,
+            cpu_ms: Some(ms(ru.ru_utime) + ms(ru.ru_stime)),
+        }
+    }
+
+    /// This process's own usage, from `getrusage`.
+    pub(super) fn own_usage() -> super::Usage {
+        // SAFETY: `getrusage` writes one `rusage` this frame owns.
+        unsafe {
+            let mut ru: libc::rusage = std::mem::zeroed();
+            if libc::getrusage(libc::RUSAGE_SELF, &raw mut ru) != 0 {
+                return super::Usage::default();
+            }
+            usage_of(&ru)
+        }
+    }
+
     /// Reap `child` with `wait4`, which reports its peak resident size beside its status: the
     /// larger of its own and that of every process it waited for (a compiler driver's `cc1`).
     /// Linux counts the size in KiB, macOS in bytes.  The status is kept by [`super::Running`],
@@ -1104,25 +1154,19 @@ mod os {
     pub(super) fn reap(
         _tree: &Tree,
         child: &mut Child,
-    ) -> std::io::Result<(std::process::ExitStatus, Option<u64>)> {
+    ) -> std::io::Result<(std::process::ExitStatus, super::Usage)> {
         use std::os::unix::process::ExitStatusExt as _;
         let pid = libc::pid_t::try_from(child.id()).map_err(std::io::Error::other)?;
         loop {
             let mut status: libc::c_int = 0;
             // SAFETY: `wait4` writes one status and one `rusage` this frame owns.
-            let (r, max) = unsafe {
+            let (r, ru) = unsafe {
                 let mut ru: libc::rusage = std::mem::zeroed();
                 let r = libc::wait4(pid, &raw mut status, 0, &raw mut ru);
-                (r, ru.ru_maxrss)
+                (r, ru)
             };
             if r == pid {
-                let max = u64::try_from(max).ok().filter(|&m| m > 0);
-                let kib = if cfg!(target_vendor = "apple") {
-                    max.map(|b| b / 1024)
-                } else {
-                    max
-                };
-                return Ok((std::process::ExitStatus::from_raw(status), kib));
+                return Ok((std::process::ExitStatus::from_raw(status), usage_of(&ru)));
             }
             let e = std::io::Error::last_os_error();
             if e.kind() != std::io::ErrorKind::Interrupted {
@@ -1708,13 +1752,36 @@ mod os {
         !matches!(child.try_wait(), Ok(None))
     }
 
+    /// This process's own usage: not read on Windows, where the report leaves it out.
+    pub(super) fn own_usage() -> super::Usage {
+        super::Usage::default()
+    }
+
     /// Reap `child`; the peak is the job's (`PeakJobMemoryUsed`): the child and everything it
-    /// started, in KiB.  A child with no job reports none.
+    /// started, in KiB, and so is the processor time (the job's accounting, user and kernel).
+    /// A child with no job reports neither.
     pub(super) fn reap(
         tree: &Tree,
         child: &mut Child,
-    ) -> std::io::Result<(std::process::ExitStatus, Option<u64>)> {
+    ) -> std::io::Result<(std::process::ExitStatus, super::Usage)> {
         let status = child.wait()?;
+        let cpu_ms = tree.job.as_ref().and_then(|job| {
+            let mut info = Accounting::default();
+            // SAFETY: the job's own handle; the call writes one struct of the size it is told.
+            let ok = unsafe {
+                QueryInformationJobObject(
+                    job.0,
+                    JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
+                    (&raw mut info).cast(),
+                    u32::try_from(std::mem::size_of::<Accounting>()).unwrap_or(0),
+                    std::ptr::null_mut(),
+                )
+            };
+            // The times count 100-nanosecond ticks.
+            (ok != 0).then(|| {
+                u64::try_from(info.total_user_time + info.total_kernel_time).unwrap_or(0) / 10_000
+            })
+        });
         let peak = tree.job.as_ref().and_then(|job| {
             let mut info = ExtendedLimits::default();
             // SAFETY: the job's own handle; the call writes one struct of the size it is told.
@@ -1730,7 +1797,13 @@ mod os {
             (ok != 0 && info.peak_job_memory_used > 0)
                 .then_some(info.peak_job_memory_used as u64 / 1024)
         });
-        Ok((status, peak))
+        Ok((
+            status,
+            super::Usage {
+                peak_kib: peak,
+                cpu_ms,
+            },
+        ))
     }
 }
 
@@ -1775,11 +1848,16 @@ mod os {
         !matches!(child.try_wait(), Ok(None))
     }
 
-    /// Reap `child`; this platform reports no peak.
+    /// This process's own usage: this platform reports none.
+    pub(super) fn own_usage() -> super::Usage {
+        super::Usage::default()
+    }
+
+    /// Reap `child`; this platform reports no peak and no processor time.
     pub(super) fn reap(
         _tree: &Tree,
         child: &mut Child,
-    ) -> std::io::Result<(std::process::ExitStatus, Option<u64>)> {
-        Ok((child.wait()?, None))
+    ) -> std::io::Result<(std::process::ExitStatus, super::Usage)> {
+        Ok((child.wait()?, super::Usage::default()))
     }
 }

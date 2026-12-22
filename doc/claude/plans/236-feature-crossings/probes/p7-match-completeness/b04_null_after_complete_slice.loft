@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// A `null` arm written after `[]` and `[x, ..rest]`: the two arms are still complete.
+fn say(v: vector<integer>?) -> text { match v { [] => "zero", [x, ..rest] => "other", null => "absent" } }
+fn main() { e: vector<integer>? = []; println(say(e)); }
+// EXPECT: zero
+// WAS (P7-D5, built): refused, *"match on vector is not exhaustive"* — P7-D5: a `null` arm after the two arms unmakes their cover.

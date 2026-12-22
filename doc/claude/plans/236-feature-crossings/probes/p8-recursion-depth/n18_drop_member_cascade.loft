@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A local whose struct holds a member with `operator drop` (the release is the type's cascade),
+// 100 000 jumps.
+struct DH { id: integer }
+operator drop(self: DH) { if self.id < 0 { println("negative"); } }
+struct Outer { h: DH, w: integer }
+fn r(n: integer, acc: integer) -> integer { o = Outer { h: DH { id: n }, w: 2 }; if n == 0 { acc } else { r(n - 1, acc + o.w) } }
+fn main() { println("{r(100000, 0)}"); }
+// EXPECT: 200000

@@ -26,6 +26,21 @@ exactly like integer `/`/`%`.  Every DN1–DN6 + DN3-Float entry is CLOSED, reta
 record.  Per-situation mitigation catalogue:
 [../plans/25-nullable-sequences/DN1-MITIGATION.md](../plans/25-nullable-sequences/DN1-MITIGATION.md).
 
+### D-Guard-Capture — OPENED 2026-12-16, CLOSED 2026-12-21 (loft#2924): a guard's proof did not reach a closure's capture
+
+A closure built after `if v == null { return; }` read `v` as `τ?`, and so did a guard on the
+capture inside the body: each read drew a false `(N-Store)` warning, the value right.  A capture
+is a placeholder variable on pass 1 and a field of the closure record on pass 2, so a proof
+keyed by the enclosing function's variable named neither.  Closed by keying a proof on the
+capture's own read (`condition_facts::CaptureProofs`): the names proven where the lambda is
+written are handed to its body, and a guard inside proves the read of the record's field.  A
+capture held in a cell or behind a `&`, or written by the body or a lambda nested in it, keeps
+no proof.  The other half was a record capture, which was typed by its handle and so never drew
+the warning an unguarded `S?` owes; it is now as nullable as the variable it names, but for the
+target of a whole write (closures.md `D-Cap-WholeNull`).  Guards:
+`2924-a-guards-proof-reaches-the-capture-of-a-closure.loft` and
+`2924-a-write-ends-the-proof-a-capture-was-built-with.loft`.
+
 ### D-Narrow-Limit — OPENED AND CLOSED (2026-09-22, loft#1593): a user-written `limit(a, b)` was outside all three narrowing rules
 
 `(I-Narrow)`, `(I-Lit)` and `(N-Cast?)` are stated over ANY `Integer[a, b]`, and the stdlib's

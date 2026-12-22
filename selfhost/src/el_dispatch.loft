@@ -73,6 +73,10 @@ pub fn identity(e: el::El, t: ir::TypeT) -> text {
       sp = if el_types::is_unknown(inner) { "" } else { identity(e, inner) };
       if sp == "" { "" } else { "vector<{sp}>" }
     },
+    TyIterator { step, keeps } => {
+      sp = if el_types::is_unknown(step) { "" } else { identity(e, step) };
+      if sp == "" { "" } else { "iterator<{sp}{keeps_render(keeps)}>" }
+    },
     // A keyed collection: the element's declared name and the key list as Rust's `{:?}` writes
     // it (`identity_spelling`).
     TyHash { n, names } => "hash<{declared(e, n)},[{join([for k in names { "\"{k.name}\"" }], ", ")}]>",
@@ -80,6 +84,25 @@ pub fn identity(e: el::El, t: ir::TypeT) -> text {
     TySorted { n, keys } => "sorted<{declared(e, n)},[{sort_keys(keys)}]>",
     TyIndex { n, keys } => "index<{declared(e, n)},[{sort_keys(keys)}]>",
     TyTrie { n, key } => "trie<{declared(e, n)}[{key}]>",
+    TyVoid => "void",
+    TyFunction { args, result, consts } => {
+      ps: vector<text> = [];
+      for a in args {
+        sp = identity(e, a);
+        if sp == "" {
+          return "";
+        }
+        ps += [if ((consts >> a#index) & 1) == 1 { "const {sp}" } else { sp }];
+      }
+      ret_ref = ((consts >> 32) & 1) == 1;
+      ret_const = ((consts >> 33) & 1) == 1;
+      ri = if ret_ref { match el_types::base(result) { TyRefVar { inner } => inner, _ => result } } else { result };
+      rsp = identity(e, ri);
+      if rsp == "" {
+        return "";
+      }
+      "fn({join(ps, ", ")}) -> {if ret_const { "const " } else { "" }}{if ret_ref { "&" } else { "" }}{rsp}"
+    },
     _ => ""
   }
 }
@@ -87,6 +110,19 @@ pub fn identity(e: el::El, t: ir::TypeT) -> text {
 // A sort key list as Rust's `{:?}` of `Vec<(String, bool)>` writes it: `("x", true), …`.
 fn sort_keys(keys: vector<ir::SortKey>) -> text {
   join([for k in keys { "(\"{k.name}\", {k.asc})" }], ", ")
+}
+
+fn keeps_render(keeps: integer) -> text {
+  if keeps == 0 {
+    return "";
+  }
+  parts: vector<text> = [];
+  if (keeps & 1) != 0 { parts += ["#count"]; }
+  if (keeps & 16) != 0 { parts += ["#index"]; }
+  if (keeps & 2) != 0 { parts += ["#last"]; }
+  if (keeps & 4) != 0 { parts += ["#break"]; }
+  if (keeps & 8) != 0 { parts += ["#remove"]; }
+  "[{join(parts, ", ")}]"
 }
 
 // The type variables `t` names, appended to `out` in order of first appearance.
@@ -102,6 +138,12 @@ fn collect_type_vars(e: el::El, t: ir::TypeT, out: vector<integer>) {
     TyOptional { inner } => collect_type_vars(e, inner, out),
     TyRefVar { inner } => collect_type_vars(e, inner, out),
     TyVector { inner } => collect_type_vars(e, inner, out),
+    TyFunction { args, result } => {
+      for a in args {
+        collect_type_vars(e, a, out);
+      }
+      collect_type_vars(e, result, out);
+    },
     _ => {}
   }
 }
@@ -136,6 +178,24 @@ fn labelled(e: el::El, t: ir::TypeT, holders: vector<integer>) -> text {
     TyVector { inner } => {
       sp = labelled(e, inner, holders);
       if sp == "" { "" } else { "vector<{sp}>" }
+    },
+    TyFunction { args, result, consts } => {
+      ps: vector<text> = [];
+      for a in args {
+        sp = labelled(e, a, holders);
+        if sp == "" {
+          return "";
+        }
+        ps += [sp];
+      }
+      ret_ref = ((consts >> 32) & 1) == 1;
+      ret_const = ((consts >> 33) & 1) == 1;
+      ri = if ret_ref { match el_types::base(result) { TyRefVar { inner } => inner, _ => result } } else { result };
+      rsp = labelled(e, ri, holders);
+      if rsp == "" {
+        return "";
+      }
+      "fn({join(ps, ", ")}) -> {if ret_const { "const " } else { "" }}{if ret_ref { "&" } else { "" }}{rsp}"
     },
     _ => identity(e, t)
   }
@@ -528,7 +588,7 @@ pub fn join(e: el::El, name: text, d: integer) {
     vp = visible_params(e, d);
     recv_id = if dn.starts_with("t_") && len(vp) > 0 { identity(e, vp[0]!) } else { "" };
     plain_recv_key = recv_id != "" && dn == "t_{len(recv_id)}{recv_id}_{name}";
-    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => e.b.data.definitions[rn] != null && (el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_")), _ => false } { 1 }]) > 0;
+    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => e.b.data.definitions[rn] != null && (el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_") || (el::def(e, rn).name.starts_with("t_") && len(vp) > 0 && len(visible_params(e, rn)) > 0 && el_ex_base::type_def_nr(e, el_types::base(visible_params(e, rn)[0]!)) >= 0 && el_ex_base::type_def_nr(e, el_types::base(visible_params(e, rn)[0]!)) == el_ex_base::type_def_nr(e, el_types::base(vp[0]!)))), _ => false } { 1 }]) > 0;
     if plain_recv_key && !has_free_or_same_recv {
       return;
     }
@@ -1165,8 +1225,8 @@ fn rank(e: el::El, arg: ir::TypeT, param: ir::TypeT) -> integer {
     }
     return if param_nullable { EXACT } else { LOSSY };
   }
-  ia = identity(e, a);
-  b = if ia != "" && ia == identity(e, p) {
+  ia = atom_identity(e, a);
+  b = if ia != "" && ia == atom_identity(e, p) {
     EXACT
   } else if param_is_ref {
     en_d = match a { TyEnum { n: edn, is_ref } => if is_ref { edn } else { -1 }, _ => -1 };
@@ -1222,7 +1282,7 @@ fn no_worse(a: integer, b: integer) -> boolean {
 // How far each routed argument is from member `d`'s parameter, or null when `d` does not take the
 // call (`@FR-Disp-Applicable`): more arguments than parameters, a trailing parameter with no
 // default, or an argument its parameter cannot accept.
-fn definition_ranks(e: el::El, d: integer, args: vector<ir::TypeT>, _literals: vector<boolean> = []) -> vector<integer>? {
+pub fn definition_ranks(e: el::El, d: integer, args: vector<ir::TypeT>, _literals: vector<boolean> = []) -> vector<integer>? {
   if el::def(e, d).def_type == el::DT_GENERIC {
     return template_ranks(e, d, args);
   }
@@ -2247,7 +2307,7 @@ fn pattern_instance(e: el::El, general: ir::TypeT, specific: ir::TypeT, vars: &v
 // `identity` with a type variable spelled by its placeholder's name, as Rust spells any declared
 // type: the opaque atom `pattern_instance` compares.  Changed: `identity` answers "" for a
 // variable, which this port uses to mean "no key".
-fn atom_identity(e: el::El, t: ir::TypeT) -> text {
+pub fn atom_identity(e: el::El, t: ir::TypeT) -> text {
   h = el_types::type_var(e, t);
   if h >= 0 {
     return el::def(e, h).name;
@@ -2342,6 +2402,44 @@ fn returns_shown(e: el::El, name: text, d: integer) -> text {
   "{overload_signature(e, name, d)} -> {amp}{source_type_name(e, rt)}"
 }
 
+// `@FR-Disp-Hint`: the definitions a call of `name` parses its arguments without a hint for.
+pub fn unhinted_set_names(e: el::El, name: text, recv: ir::TypeT? = null) -> text {
+  main = -1;
+  if recv != null {
+    rd = match el_types::base(el_types::unlink(recv!)) { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+    if rd >= 0 {
+      rsrc = el::def(e, el::method_family(e, rd)).source;
+      main = source_set(e, rsrc, name);
+    }
+  }
+  if main < 0 {
+    main = own_set(e, name);
+  }
+  if main < 0 && el::def_nr(e, name) >= 0 && el::def(e, el::def_nr(e, name)).def_type == el::DT_DYNAMIC {
+    main = el::def_nr(e, name);
+  }
+  if main < 0 {
+    return "";
+  }
+  shown: vector<text> = [];
+  for a in el::def(e, main).attributes {
+    match a.typedef[0] ?? ir::TyVoid {
+      TyRoutine { n: r } => {
+        fits = true;
+        if recv != null {
+          vp = visible_params(e, r);
+          fits = len(vp) > 0 && rank(e, el_types::unlink(recv!), vp[0]!) >= 0;
+        }
+        if fits {
+          shown += [overload_signature(e, name, r)];
+        }
+      },
+      _ => {}
+    }
+  }
+  if len(shown) > 1 { "`{name}` is {join(shown, " and ")}" } else { "" }
+}
+
 pub fn overload_signature(e: el::El, fn_name: text, r: integer) -> text {
   params = [for a in el::def(e, r).attributes if !a.hidden { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }];
   vars: vector<text> = [];
@@ -2366,10 +2464,54 @@ pub fn overload_signature(e: el::El, fn_name: text, r: integer) -> text {
   }
 }
 
+fn literal_width_cure(e: el::El, name: text, given: vector<ir::TypeT>, arg_vals: vector<ir::Node>) -> text {
+  bare = own_set(e, name);
+  if bare < 0 {
+    return "";
+  }
+  members: vector<integer> = [];
+  for a in el::def(e, bare).attributes {
+    match a.typedef[0] ?? ir::TyVoid {
+      TyRoutine { n: mr } => { members += [mr]; },
+      _ => {}
+    }
+  }
+  for av in arg_vals {
+    i = av#index;
+    if i >= len(given) {
+      continue;
+    }
+    lit_txt = match el_ir::unspan(av) {
+      NdInt { n } => "{n}",
+      NdLong { n } => "{n}",
+      _ => ""
+    };
+    if lit_txt == "" {
+      continue;
+    }
+    given_name = source_type_name(e, given[i]!);
+    widths: vector<text> = [];
+    for r in members {
+      vp = visible_params(e, r);
+      if i < len(vp) && el_types::base(vp[i]!) is TyInteger {
+        w = source_type_name(e, vp[i]!);
+        if w != given_name && !widths.contains(w) {
+          widths += [w];
+        }
+      }
+    }
+    if len(widths) > 0 {
+      spelled = [for w in widths { "`{lit_txt} as {w}`" }];
+      return "; a literal takes no width from the call — write {join(spelled, " or ")}";
+    }
+  }
+  ""
+}
+
 // A call no single member takes, refused: two minimal members nothing ranks name both
 // (`@FR-Disp-Ambiguous`); none taking it names what was passed and what is declared
 // (`@FR-Disp-Exhaustive`).
-fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT>, minimal: vector<integer>, only: integer) {
+fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT>, minimal: vector<integer>, only: integer, arg_vals: vector<ir::Node> = []) {
   shown = join([for g in given { source_type_name(e, g) }], ", ");
   if len(minimal) > 1 {
     by = join([for r in minimal { overload_signature(e, name, r) }], " and ");
@@ -2396,14 +2538,28 @@ fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT
     }
   }
   declared = join([for r in routines { overload_signature(e, name, r) }], ", ");
-  el::diag_error(e, -1, "no definition of `{name}` takes ({shown}) — declared: {declared}");
+  cure = if only < 0 { literal_width_cure(e, name, given, arg_vals) } else { "" };
+  el::diag_error(e, -1, "no definition of `{name}` takes ({shown}) — declared: {declared}{cure}");
+}
+
+fn set_contains(e: el::El, set: integer, d: integer) -> boolean {
+  if set < 0 {
+    return false;
+  }
+  for a in el::def(e, set).attributes {
+    match a.typedef[0] {
+      TyRoutine { n } => if n == d { return true; },
+      _ => {}
+    }
+  }
+  false
 }
 
 // `only`: a qualified call's library, whose own members alone it reaches (-1: every member).
-pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos: ir::Position, only: integer = -1, literals: vector<boolean> = []) -> integer {
+pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos: ir::Position, only: integer = -1, literals: vector<boolean> = [], arg_vals: vector<ir::Node> = []) -> integer {
   args = routed(types);
   for t in args {
-    if !(el_types::base(t) is TyNull) && identity(e, t) == "" {
+    if !(el_types::base(t) is TyNull) && atom_identity(e, t) == "" {
       // `Selection::NotDecidable` takes the name's ladder (`select_fn`): a vector of an element
       // declared below reaches the vector's method.
       ld = ladder(e, name, types);
@@ -2416,10 +2572,6 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
       }
       return -1;
     }
-  }
-  if len(e.type_vars) > 0 {
-    el::refuse(e, "a call of an overload set inside a generic");
-    return -1;
   }
   minimal = minimal_taking(e, set, args, only, literals, name: name);
   one = if len(minimal) == 0 { -1 } else if len(minimal) > 1 { -2 } else { minimal[0]! };
@@ -2435,10 +2587,52 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
       return dynamic_dispatcher(e, set, name, args, decided, pos, one);
     }
   }
+  if one == -1 && only < 0 && len(args) > 0 {
+    ld = ladder(e, name, types);
+    if ld >= 0 && el::def(e, ld).def_type != el::DT_DYNAMIC && !set_contains(e, set, ld) {
+      return ld;
+    }
+  }
   if one < 0 && !e.first_pass {
-    report_selection(e, set, name, types, minimal, only);
+    report_selection(e, set, name, types, minimal, only, arg_vals: arg_vals);
   }
   if one < 0 { -1 } else { one }
+}
+
+// `@FR-G-Select` (`Parser::defer_set_call`): inside a template body (`DT_GENERIC`), a call to an
+// overload set whose routed arguments mention a type variable is stamped `"tvselect"` so each
+// instance re-selects at its concrete argument types.
+pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, selected: integer) -> el_ex_base::Ex? {
+  if selected < 0 || e.context < 0 || el::def(e, e.context).def_type != el::DT_GENERIC || el::def(e, selected).name.contains("#g") || !el_types::any_names_type_var(e, routed(types)) {
+    return null;
+  }
+  ret = if el::def(e, selected).def_type == el::DT_GENERIC {
+    b = el_ex_generic::template_binding(e, selected, types);
+    if b == null {
+      ir::TyUnknown { n: 0 }
+    } else {
+      ab = associated_bindings(e, selected, b!);
+      fb = el_ex_generic::Binding { vars: b!.vars + ab.vars, types: b!.types + ab.types, ok: true };
+      el_types::open_instance_bindings(e, selected, fb.vars, fb.types);
+      tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
+      el_types::close_open(e, substitute_all(el::def(e, selected).returned[0] ?? ir::TyUnknown { n: 0 }, fb), tbinds)
+    }
+  } else {
+    el::def(e, selected).returned[0] ?? ir::TyUnknown { n: 0 }
+  };
+  if el_types::is_unknown(ret) {
+    return null;
+  }
+  ret0 = el_types::without_deps(ret);
+  if e.first_pass {
+    return el_ex_base::ex(ir::NdNull, ret0);
+  }
+  ops: vector<ir::Node> = [
+    ir::NdInt { n: source },
+    ir::NdInt { n: e.source },
+    ir::NdText { s: name }
+  ] + [for v in list { el_ir::v_block([v], types[v#index] ?? ir::TyVoid, "tvselectarg") }];
+  el_ex_base::ex(el_ir::v_block(ops, ret0, "tvselect"), ret0)
 }
 
 // The name's ladder (`select_fn`), where the overload set cannot decide:
@@ -2475,7 +2669,8 @@ fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: intege
     }
   }
   if name != "" {
-    on_holder = len(args) > 0 && el_types::type_var(e, el_types::base(args[0]!)) >= 0 && len(el::def(e, el_types::type_var(e, el_types::base(args[0]!))).bounds) > 0;
+    arg0_tv = if len(args) > 0 { el_types::type_var(e, el_types::base(el_types::peel_link(args[0]!))) } else { -1 };
+    on_holder = arg0_tv >= 0 && len(el::def(e, arg0_tv).bounds) > 0;
     defaults = if on_holder { [] } else { el_ex_base::visible_iface_defaults(e, only, name) };
     // `@FR-G-Default`: where visible interface defaults take part, the concrete method on the
     // receiver ranks beside them, so a concrete override always beats a `GENERIC` default.

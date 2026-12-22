@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe call_of_call_below (`@FR-F-Order`): a call on a call's result, the callee
+// declared BELOW.  Refused on both backends: `error: Expect token ;` at the second `(` of
+// `mk(3)()`.  call_of_call_first prints `c|4|5` (3 + 1, 4 + 1).  The parser takes `(` after a
+// call as a second call only when it holds the callee's return type, so here the SHAPE of the
+// tree is read from a declaration the walk has not reached.  Binding the result first
+// (`f = mk(3); f()`) runs in both orders.
+fn main() {
+  a = mk(3)();
+  println("c|{a}|{mk(4)()}");
+}
+
+fn mk(n: integer) -> fn() -> integer { fn() -> integer { n + 1 } }

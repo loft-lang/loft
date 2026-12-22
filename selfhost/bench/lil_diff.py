@@ -54,6 +54,7 @@ VALUES = {
     "LOFT_TRACE_BYTECODE": ["{out}"],
     "LOFT_TRACE_BYTECODE_RAW": ["{out}"],
     "LOFT_TRACE_ASSERTS": ["{out}"],
+    "LOFT_TRACE_ROWS": ["1", "all"],
 }
 
 # Switches that are not about compiling and running a program, so have no place in a comparison.
@@ -174,7 +175,7 @@ class Sides:
         self.reports = scratch.cached_tool(
             ROOT, loft, os.path.join(ROOT, "selfhost", "compare", "reports.loft"), env,
             libs=scratch.selfhost_lib_dirs(ROOT), timeout=3600, out=None)
-        self.cli_env = {}
+        self.cli_env = {"LOFT_LIL_STD_STORE": self.std}
         if native:
             cgen = lil_check.build_cgen(loft, None, env)
             self.cli_env = {"LOFT_LIL_RUNNER": self.runner, "LOFT_LIL_CGEN": cgen,
@@ -189,7 +190,9 @@ class Sides:
         if native:
             return [sys.executable, os.path.join(HERE, "lil_loft.py"), "--native"] + \
                 ([] if self.is_script else ["--tests"]) + [self.prog]
-        return [self.runner, "--tests", self.std, self.prog]
+        if self.is_script:
+            return [self.runner, "--tests", self.std, self.prog]
+        return [self.runner, "--tests", self.prog]
 
     def images(self, timeout, stdlib=False):
         """Each side's image of the program, and every report of it: report -> side -> text."""

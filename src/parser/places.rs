@@ -59,6 +59,9 @@ impl Parser {
             return;
         }
         if plus {
+            if let Some(reads) = &mut self.default_reads {
+                reads.push(vnr);
+            }
             self.vars.in_use(vnr, true);
             if self.rebuild_watch.contains(&vnr) {
                 self.rebuild_watch_hit = true;
@@ -639,7 +642,7 @@ impl Parser {
             let mut rest = Vec::with_capacity(pending.len());
             for f in pending {
                 let def = self.data.def(f);
-                let read = self.pass2_bodies.contains(&f) || (!self.default && def.is_stdlib());
+                let read = self.row_of(f) == super::rows::Row::Final;
                 let finals = &self.param_writes_final_keys;
                 let data = &self.data;
                 let open_callee = def.code().any_node(&mut |v| {

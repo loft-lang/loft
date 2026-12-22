@@ -725,6 +725,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t77, "const_view", t4);
     db.field(t77, "made", t4);
     db.field(t77, "join_moved", t4);
+    db.field(t77, "amp_container_link", t4);
     let vec_viewed = db.vector(t0);
     db.field(t77, "viewed", vec_viewed);
     let vec_join_owners = db.vector(t0);
@@ -1035,6 +1036,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t119, "words", t5);
     let vec_consts = db.vector(t119);
     db.field(t112, "consts", vec_consts);
+    let vec_tail_self_admitted = db.vector(t0);
+    db.field(t112, "tail_self_admitted", vec_tail_self_admitted);
     let t145 = db.vector(t111);
     let _ = t145; // may be unused
     let t146 = db.vector(t113);
@@ -1064,6 +1067,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t121, "cascade", 0);
     let vec_hidden = db.vector(t0);
     db.field(t121, "hidden", vec_hidden);
+    db.field(t121, "work", 0);
     db.field(t122, "def", 0);
     db.field(t122, "zone2", 0);
     let vec_text_args = db.vector(t0);

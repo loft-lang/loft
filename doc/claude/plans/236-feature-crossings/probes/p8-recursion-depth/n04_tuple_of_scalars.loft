@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A jump in a function whose result is a tuple of scalars, 100 000 deep; the two parameters trade
+// places each round, so after 2k rounds both hold k.
+fn tp(n: integer, a: integer, b: integer) -> (integer, integer) { if n == 0 { (a, b) } else { tp(n - 1, b, a + 1) } }
+fn main() { r = tp(100000, 0, 0); println("{r.0} {r.1}"); }
+// EXPECT: 50000 50000

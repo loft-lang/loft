@@ -404,7 +404,7 @@ const CODES: &[(&str, &str)] = &[
            print(\"{g}\"); }",
     ),
     // @C155 — a text parameter handed anything but itself: the frame cannot be reused, so the
-    // tail self-call stays an ordinary call, which stops at 10 000 frames.
+    // tail self-call stays an ordinary call, which a development build stops at 10 000 frames.
     (
         "tail-call-not-jumped",
         "fn build(n: integer, acc: text) -> integer { if n == 0 { len(acc) } else { build(n - 1, acc + \"x\") } }\n\

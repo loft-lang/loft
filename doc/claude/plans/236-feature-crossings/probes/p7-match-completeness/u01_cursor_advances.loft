@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (P-Cursor): a slice pattern reads a PREFIX from `pos`, and the arm that commits writes `pos`.
+enum Tok { Kw { k: integer }, Num { n: integer }, End }
+struct Cur { toks: vector<Tok>, pos: integer }
+fn main() { c = Cur { toks: [Kw { k: 7 }, Num { n: 1 }, End], pos: 0 }; r = match c { [Kw { k }] => k, _ => -1 }; println("{r} {c.pos}"); }
+// EXPECT: 7 1

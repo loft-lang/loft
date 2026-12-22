@@ -57,7 +57,12 @@ Only the selected arm runs.
   (M-Variant)  pattern V { f₁, …, fₘ }  matches a value whose variant is V, BINDING each fⱼ to the
                corresponding payload field of v (by name), in scope for that arm's body.
   (M-Wild)     pattern _     matches ANY value; it is the catch-all.  It must be the LAST arm —
-               an arm after `_` is a STATIC error (unreachable).
+               an arm after `_` is a STATIC error (unreachable).  So is an arm after any
+               unguarded arm that takes every value of the subject: a bare name, `x: _`, a
+               struct pattern of only bindings, a tuple pattern of only `_` and bindings.  A
+               rest-only slice `[..r]` takes every PRESENT vector: after it an arm is selected
+               only by the absent subject of a `vector?`, so only one arm that takes absence
+               (`null`, `_`, a name) may follow, as after a struct pattern over an `R?`.
 ```
 
 **In words.** A unit variant (`Dot`) matches by tag alone; a struct-payload variant
@@ -74,8 +79,22 @@ it needs no null test of its own. What the compiler did instead was ask `Type::E
 WRAPPER: `[Id { x }]` over a `vector<Tok?>` was a parse error naming nothing, and the unit
 spelling `[Id]` degraded into a bare-name BINDING that matched every element, absent ones
 included (loft#1410 — `Parser::pattern_variant_enum` is the one home that answers this
-question now).  A subject that is absent falls to the `_` arm, and where there is none the
-match answers null, which `(N-Store)` then reports at the slot it reaches.
+question now).
+
+```
+  (M-Absent)   an ABSENT subject — of any kind: a scalar, a text, an enum, a record, a vector —
+               matches a `null` arm and `_` (or a bare name) only, never a value pattern: no
+               literal (`false` included), no variant, no struct pattern and no slice pattern
+               (`[]` included: an absent vector is no empty one).  Where neither arm is written
+               the match answers null, its type is `τ?`, and `(N-Store)` reports it at the slot
+               it reaches.  A `null` arm tests absence and nothing else.
+```
+
+**In words.**  Absence is a value of its own, as `==` already says (`null == false` is
+`false`, an absent vector does not equal `[]`).  One sentence then holds for every kind of
+subject: `null` takes the absent one wherever it is written, `_` takes it when no `null` arm
+did, and a match with neither says in its type that it can answer null — over a `boolean?`, an
+`E?`, an `R?` and a `vector?` alike (@C210).
 
 ### Exhaustiveness is checked at compile time
 
@@ -85,14 +104,16 @@ match answers null, which `(N-Store)` then reports at the slot it reaches.
                ("match on E is not exhaustive — missing: …"), NOT a runtime fault.
   (M-Bool)     a match on a BOOLEAN whose arms name `true` and `false`, each unguarded, is
                exhaustive the same way: no value falls through, so nothing about the match is
-               nullable.  A guarded arm can fail and is not part of the domain.
+               nullable.  A guarded arm can fail and is not part of the domain.  A `boolean?`
+               has a third value, which `(M-Absent)` gives to `null` or `_` alone.
 ```
 
 **In words.** The compiler proves a `match` handles every case: if you add a variant to an enum,
 every `match` that forgot it stops compiling with a precise "missing: …" message (verified). This
 is the load-bearing guarantee — a `match` can never fall through to nothing at runtime, so there
 is no "unmatched value" runtime error in loft's model; the exhaustiveness is discharged
-statically, before the program runs.
+statically, before the program runs.  Over a `τ?` the arms for every value of `τ` still leave
+the absent one (`(M-Absent)`): that match answers null, and its type says so.
 
 `(M-Bool)` is the same guarantee for the one scalar whose whole domain a match can spell.  It
 was written after the compiler answered the other way: a wildcard-less scalar match carries a
@@ -383,10 +404,13 @@ is a view; `..rest` / repetition are fresh vectors); the pattern grammar + prece
 
 ## Deviations
 
-OPEN: **0** — the closed entries, `D-match-1` to `-26`, are in
+OPEN: **0** — the closed entries, `D-match-1` to `-27`, are in
 [matching-history.md](matching-history.md).  P-Alt and P-Cap hold at every pattern position: the
 arm (`|` and `,` alike, over slice patterns too), a tuple subject, a tuple element, a field, a
-slice element, and the arm root's `name: pattern`.
+slice element, and the arm root's `name: pattern`.  A capture of a whole tuple views its place
+(P-Cap-View) for every subject: a record's, a struct field's, a vector element's, the match's
+own copy of a call's answer, and a tuple variable held on the stack, which the capture is a
+second name for.
 
 
 A cursor match is `(P-Cursor)`; a sub-rule invocation is `(P-Rule)`, held well-formed by
@@ -415,7 +439,9 @@ A cursor match is `(P-Cursor)`; a sub-rule invocation is `(P-Rule)`, held well-f
 - **Arm selection + payload bind (`M-Variant`)** — `match Sh::Circle { r: 5 } { Dot => 0,
   Circle { r } => r*r }` is `25`.
 - **Wildcard default (`M-Wild`)** — `match C::D { A => 1, _ => 0 }` is `0`; an arm after `_` is a
-  compile error.
+  compile error, and so is one after any unguarded arm that takes every value, over every subject
+  kind.  Guards `loft-suite/rules/matching/M-Wild/an-arm-after-an-arm-that-takes-every-value-is-refused.loft`
+  (thirteen refusals) and its runnable twin `an-arm-after-a-partial-catch-all-is-selected.loft`.
 - **An arm names a real variant (`M-Unit`)** — `match c { Red => …, Grean => …, _ => … }` over
   `enum Colour { Red, Green, Blue }` does NOT compile ("'Grean' is not a variant of Colour"),
   whether or not a definition of that name exists elsewhere, and whether or not a `_` would have

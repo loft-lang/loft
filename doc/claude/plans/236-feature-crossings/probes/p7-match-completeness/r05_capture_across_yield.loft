@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// GENERATOR and P7-D4: a record capture read after a `yield`; the consumer replaces the element between the
+// two steps.  The capture keeps what it bound.
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn steps(es: vector<E>) -> iterator<integer> { for e in es { match e { Wrap { inner } => { yield 0; yield inner.n; }, Empty => { yield -1; } } } }
+fn main() { es: vector<E> = [Wrap { inner: Box { t: "hello", n: 7 } }]; s = ""; for x in steps(es) { if s != "" { s += " "; } s += "{x}"; if x == 0 { es[0] = Empty; } } println(s); }
+// EXPECT: 0 7
+// WAS (P7-D4, built): `0 0` on every configuration, the store checks silent — P7-D4: the capture reads the element that replaced its own.

@@ -2455,6 +2455,7 @@ impl<'a> Ownership<'a> {
     /// classifies the return EXPRESSION (recovering a `??` join); for a native
     /// definition it falls back to the flattened canonical fact.
     fn return_ownership(&mut self, d_nr: u32) -> Own {
+        self.data.trace_row_read(d_nr, "code", "return_ownership");
         if let Some(&(c, cut)) = self.ret_memo.get(&d_nr) {
             // A class derived under a cut to a frame of ANOTHER path: whatever reads it now
             // depends on who asked, so it is not shared either.
@@ -3396,7 +3397,13 @@ pub fn own_of_code(kind: u8, base: u16) -> Own {
 /// Public, test-facing entry: the ownership class of function `d_nr`'s return.
 #[must_use]
 pub fn return_ownership(data: &Data, d_nr: u32) -> Own {
-    Ownership::new(data).return_ownership(d_nr)
+    let c = Ownership::new(data).return_ownership(d_nr);
+    // `LOFT_TRACE_RETOWN=1`: each class a caller reads, by function — two builds' traces
+    // diffed name the function whose summary depends on who asked (`@FR-O-Oracle`).
+    if crate::env_once!(std::env::var_os("LOFT_TRACE_RETOWN").is_some()) {
+        eprintln!("retown {} {c:?}", data.def(d_nr).name);
+    }
+    c
 }
 
 /// @PLN103 P1.5 — how a function DELIVERS a heap (vector / reference) return, and
@@ -4087,6 +4094,24 @@ pub fn projection_place_depth(data: &Data, value: &Value) -> Option<((u16, u32),
     projection_place_of(data, value, false).map(|(c, f, elems, _)| ((c, f), elems))
 }
 
+/// The place of a CAPTURED record or collection, read through the pointer the closure record
+/// holds (`OpGetDbRef(__closure, slot)`): the closure record's variable, and an offset whose
+/// high half is the pointer's slot, so the fields of two captures never read as one place.
+/// `None` for every other value.  `LOFT_NO_CAPTURE_PLACE=1` answers `None` for all.
+#[must_use]
+pub fn captured_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
+    if let Value::Call(d, args) = value.unspan()
+        && data.def(*d).name() == "OpGetDbRef"
+        && let [record, slot] = args.as_slice()
+        && let (Value::Var(c), Value::Int(slot)) = (record.unspan(), slot.unspan())
+        && !crate::env_once!(std::env::var_os("LOFT_NO_CAPTURE_PLACE").is_some())
+    {
+        Some((*c, (u32::try_from(*slot).ok()? + 1) << 16))
+    } else {
+        None
+    }
+}
+
 /// The one walk behind all three readers, so *what is a projection* has a single answer.
 ///
 /// `nullable_reads` says whether the two null-answering element reads count as projections.
@@ -4151,6 +4176,8 @@ fn projection_walk_depth(
     // The temps a `nullable_slot_read` block on the chain binds, each read as the value it
     // was bound to.
     let mut slot_reads: Vec<(u16, &Value)> = Vec::new();
+    // Set by a `!` unwrap's block peeled below: the read it bound is checked non-null.
+    let mut discharged = false;
     loop {
         // `@FR-B-OutOfLine`, C18 step 5b — the tag read of a child slot below another
         // (`t.left.left.left`) names its slot into a temp first (`Parser::emit_nullable_slot_read`)
@@ -4204,6 +4231,25 @@ fn projection_walk_depth(
                 cur = inner_rhs;
                 continue;
             }
+            // `@FR-B-View`, `@FR-B-Disturb` — any other `!` unwrap that BORROWS (its type carries
+            // deps) is the read it bound: on the path that survives the check its value IS that
+            // read, so `d[i]!.code[0]` names the place `d[i].code[0]` does, `h[k]!.f` the one
+            // `h[k].f` does.  The nullable element read the block discharges is the dense one
+            // there, so it counts as a projection on the strict walk too (`discharged`).
+            // Unpeeled, a view bound or a write made through `!` named no container, so an
+            // overwrite, a growth or a removal of the field never reached the view, and it read
+            // the new value or a released one (loft#2932).  An unwrap with no deps took its
+            // value into a store of its own (`t!.left!` of an out-of-line child): a fresh value,
+            // not a place, and read as one its binding copied it a second time and the C
+            // backend left the first copy unreleased.  `LOFT_NO_DISCHARGED_PLACE=1` leaves every
+            // such block naming no place.
+            if !bl.result.depend().is_empty()
+                && !crate::env_once!(std::env::var_os("LOFT_NO_DISCHARGED_PLACE").is_some())
+            {
+                cur = rhs;
+                discharged = true;
+                continue;
+            }
         }
         // `@FR-B-Copy` — a TUPLE local's member is a place inside the tuple, as a field is
         // inside a record: a chain that reaches `t.i` projects off `t` (`classify`'s `TupleGet`
@@ -4226,6 +4272,30 @@ fn projection_walk_depth(
             return None;
         };
         let name = data.def(*d).name();
+        // `@FR-B-Disturb` over `@FR-L-CapHeap` — a captured record is a container its fields are
+        // places in, as a parameter is.  Unanswered, `x = h.v; h.v = h.w` in a closure left `x`
+        // a view of what it overwrote.
+        if (elems > 0 || field != ANY_FIELD)
+            && let Some((c, base)) = captured_place(data, cur)
+        {
+            let at = |f: u32| if f == ANY_FIELD { ANY_FIELD } else { base + f };
+            return Some((
+                c,
+                if field == ANY_FIELD { base } else { at(field) },
+                elems,
+                root_index.map(|i| {
+                    (
+                        if run_since_elem == ANY_FIELD {
+                            base
+                        } else {
+                            at(run_since_elem)
+                        },
+                        i,
+                    )
+                }),
+                at(nearest),
+            ));
+        }
         if name == "OpWalkVec" {
             match args
                 .first()
@@ -4286,11 +4356,12 @@ fn projection_walk_depth(
                 depth + 1,
             );
         }
-        let projects = if nullable_reads {
+        let projects = if nullable_reads || discharged {
             names_a_place(data, *d)
         } else {
             is_projection_op(data, *d)
         };
+        discharged = false;
         if !projects {
             return None;
         }

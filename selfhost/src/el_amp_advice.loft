@@ -1,0 +1,713 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F21 — References `&T`: the `slow-reference-parameter` advice
+//
+// @PLN91 — `Parser::warn_redundant_amp` and the whole-write questions it asks (`writes_whole`,
+// `whole_var_links`, `writes_whole_through`, `callee_param_whole_writes`): a `&` on a heap
+// struct parameter the body never writes WHOLE gains nothing — a field write reaches the caller
+// without it — and a `&`-reference is double-indirect on every access.  A whole write is a
+// reassignment (`p = …`), a record copied into the place (`OpCopyRecord(src, p, kt)`, @C185), a
+// whole write through a local link to it, or a hand-off to a callee that writes it whole; a
+// parameter linked whole or handed on to a `&` parameter keeps its `&` too (`@FR-B-Ref-Source`,
+// `@FR-F-ParamRef`).
+use ir;
+use el;
+use el_ir;
+use el_types;
+use el_vars;
+use diagnostics;
+
+// One callee's answer, per parameter (`callee_param_whole_writes`'s cache entry).
+struct CalleeWhole {
+  d: integer,
+  w: vector<boolean>
+}
+
+// `var_link_bind`: `link = &src` binding a local link to a whole variable — `OpCreateStack(src)`,
+// or `OpVarRef(src)` when `src` is itself a link.  `[link, src]`, or `[]`.
+fn var_link_bind(e: el::El, n: ir::Node) -> vector<integer> {
+  match el_ir::unspan(n) {
+    NdSet { var: link, inner } => match el_ir::unspan(inner) {
+      NdCall { def_nr, args } => {
+        if def_nr < 0 || def_nr >= len(e.b.data.definitions) || len(args) == 0 {
+          return [];
+        }
+        nm = el::def(e, def_nr).name;
+        if nm != "OpCreateStack" && nm != "OpVarRef" {
+          return [];
+        }
+        match el_ir::unspan(args[0]!) {
+          NdVar { n: src } => [link, src],
+          _ => []
+        }
+      },
+      _ => []
+    },
+    _ => []
+  }
+}
+
+fn collect_link_binds(e: el::El, n: ir::Node, out: &vector<integer>) {
+  lb = var_link_bind(e, n);
+  if len(lb) == 2 {
+    out += lb;
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    collect_link_binds(e, c, out);
+  }
+}
+
+// `whole_var_links` (`@FR-B-Ref-Write`): the local links bound by `&` to the whole variable `v`,
+// through links of links (`c = &v; d = &c`).
+pub fn whole_var_links(e: el::El, code: ir::Node, v: integer) -> vector<integer> {
+  binds: vector<integer> = [];
+  collect_link_binds(e, code, binds);
+  reach = [v];
+  at = 0;
+  #decreases len(binds) + 1 - at
+  while at < len(reach) {
+    src = reach[at]!;
+    bi = 0;
+    #decreases len(binds) - bi
+    while bi + 1 < len(binds) {
+      link = binds[bi]!;
+      if binds[bi + 1]! == src && !reach.contains(link) {
+        reach += [link];
+      }
+      bi += 2;
+    }
+    at += 1;
+  }
+  [for r in reach if r#index > 0 { r }]
+}
+
+// Is `n` (this node, not its subtree) `OpCopyRecord(src, x, kt)` with `x` in `xs`?
+fn copies_record_into(e: el::El, n: ir::Node, xs: vector<integer>) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(e.b.data.definitions) || el::def(e, def_nr).name != "OpCopyRecord" || len(args) < 2 {
+        return false;
+      }
+      match el_ir::unspan(args[1]!) {
+        NdVar { n: x } => xs.contains(x),
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
+// `writes_whole`: is `n` a whole write of `v` — `v = …`, or a record copied into what `v` names?
+fn writes_whole(e: el::El, n: ir::Node, v: integer) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: x } => x == v,
+    _ => copies_record_into(e, u, [v])
+  }
+}
+
+fn any_writes_whole(e: el::El, n: ir::Node, v: integer) -> boolean {
+  if writes_whole(e, n, v) {
+    return true;
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if any_writes_whole(e, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// `writes_whole_through`: is `n` a whole write through one of `links` — a write, not the link's
+// own bind or re-point?
+fn writes_whole_through(e: el::El, n: ir::Node, links: vector<integer>) -> boolean {
+  u = el_ir::unspan(n);
+  writes = match u {
+    NdSet { var: x } => links.contains(x),
+    _ => copies_record_into(e, u, links)
+  };
+  writes && len(var_link_bind(e, n)) == 0
+}
+
+fn any_writes_whole_through(e: el::El, n: ir::Node, links: vector<integer>) -> boolean {
+  if writes_whole_through(e, n, links) {
+    return true;
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if any_writes_whole_through(e, c, links) {
+      return true;
+    }
+  }
+  false
+}
+
+fn cached(cache: vector<CalleeWhole>, d: integer) -> integer {
+  for c in cache {
+    if c.d == d {
+      return c#index;
+    }
+  }
+  -1
+}
+
+fn has_code(e: el::El, d: integer) -> boolean {
+  d >= 0 && d < len(e.b.data.definitions) && !el_ir::is_null(el::def(e, d).code[0] ?? ir::NdNull)
+}
+
+// `collect_param_whole_writes`: mark each parameter slot `code` writes whole, directly or by
+// handing it on to a callee that does.
+fn collect_param_whole_writes(e: el::El, n: ir::Node, out: &vector<boolean>, cache: &vector<CalleeWhole>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: x } => if x >= 0 && x < len(out) {
+      out[x] = true;
+    },
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+        if el::def(e, def_nr).name == "OpCopyRecord" && len(args) > 1 {
+          match el_ir::unspan(args[1]!) {
+            NdVar { n: x } => if x >= 0 && x < len(out) {
+              out[x] = true;
+            },
+            _ => {}
+          }
+        }
+        if has_code(e, def_nr) {
+          callee = callee_param_whole_writes(e, def_nr, cache);
+          for a in args {
+            if a#index < len(callee) && callee[a#index]! {
+              match el_ir::unspan(a) {
+                NdVar { n: x } => if x >= 0 && x < len(out) {
+                  out[x] = true;
+                },
+                _ => {}
+              }
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_param_whole_writes(e, c, out, cache);
+  }
+}
+
+// `callee_param_whole_writes`: for each parameter of `d`, is the WHOLE value written — the
+// binding reassigned, or a record copied into the place a `&R` parameter names — here or by a
+// callee it is handed on to?  A recursive cycle reads the placeholder (all false).
+pub fn callee_param_whole_writes(e: el::El, d: integer, cache: &vector<CalleeWhole>) -> vector<boolean> {
+  ci = cached(cache, d);
+  if ci >= 0 {
+    return cache[ci]!.w;
+  }
+  np = len(el::def(e, d).attributes);
+  none = [for _ in 0..np { false }];
+  cache += [CalleeWhole { d: d, w: none }];
+  if !has_code(e, d) || np == 0 {
+    return none;
+  }
+  code = el::def(e, d).code[0]!;
+  out = [for _ in 0..np { false }];
+  collect_param_whole_writes(e, code, out, cache);
+  for p in 0..np {
+    if !out[p]! {
+      links = whole_var_links(e, code, p);
+      if len(links) > 0 && any_writes_whole_through(e, code, links) {
+        out[p] = true;
+      }
+    }
+  }
+  ci = cached(cache, d);
+  prev = cache[ci]!.w;
+  merged = [for o in out { o || (prev[o#index] ?? false) }];
+  cache[ci].w = merged;
+  merged
+}
+
+// Is `v` handed on (as the bare variable) to a callee that writes that parameter whole?
+fn any_hands_to_whole_writer(e: el::El, n: ir::Node, v: integer, cache: &vector<CalleeWhole>) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      if has_code(e, def_nr) {
+        callee = callee_param_whole_writes(e, def_nr, cache);
+        for a in args {
+          if a#index < len(callee) && callee[a#index]! && el_ir::unspan(a) == ir::NdVar { n: v } {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if any_hands_to_whole_writer(e, c, v, cache) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `v` handed on (as the bare variable) to a `&` parameter (`@FR-B-Ref-Source`)?
+fn any_hands_to_ref_param(e: el::El, n: ir::Node, v: integer) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+        params = el::def(e, def_nr).attributes;
+        for a in args {
+          if el_ir::unspan(a) == ir::NdVar { n: v } && a#index < len(params) && el_types::base(params[a#index]!.typedef[0] ?? ir::TyVoid) is TyRefVar {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if any_hands_to_ref_param(e, c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Definition::returned_ref_param`: the one parameter a `-> &T` answer borrows, or -1.
+fn returned_ref_param(e: el::El, d: integer) -> integer {
+  if !el::def(e, d).returned_ref {
+    return -1;
+  }
+  ds = el_types::deps(el::def(e, d).returned[0] ?? ir::TyVoid);
+  if len(ds) == 1 { ds[0]! } else { -1 }
+}
+
+// `Parser::warn_redundant_amp` (@PLN87 P3, W4): advise dropping a `&` on a heap struct parameter
+// the body never writes whole.  `self`, hidden parameters, the parameter a `-> &T` answer
+// borrows, a tuple, a value struct and a type variable keep their `&`.  `body_at` is the token
+// of the body's `{`: a parameter's source position is just after it (`Function::var_source`).
+pub fn warn_redundant_amp(e: el::El, vars: el_vars::Vars, d: integer, body_at: integer) {
+  nw = env_variable("LOFT_NO_WARN_RUNTIME") ?? "";
+  if nw == "1" || nw == "true" {
+    return;
+  }
+  dd = el::def(e, d);
+  body = dd.code[0] ?? ir::NdNull;
+  rrp = returned_ref_param(e, d);
+  for a in dd.attributes {
+    a_nr = a#index;
+    if a.hidden || a.name == "self" || (dd.returned_ref && rrp == a_nr) {
+      continue;
+    }
+    var = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+    if var < 0 || var >= len(vars.vars) {
+      continue;
+    }
+    vtp = el_vars::tp(vars, var);
+    // (Rust's census also asks a `&` collection here and only counts it, `vp_amp_collection`;
+    // the census lines `amp-same:*` are not said by the self-host.)
+    struct_ref = match vtp { TyRefVar { inner } => inner is TyReference, _ => false };
+    if vars.vars[var]!.uses == 0 || !struct_ref || (dd.returned_ref && (rrp == var || dd.def_type == el::DT_GENERIC)) {
+      continue;
+    }
+    // A `&(…)`, a type variable and a value struct: a plain parameter of those is a copy, so the
+    // `&` is what makes a write land (tuples.md T-Ref, `@FR-F-ParamValue`, @C198).
+    rd = match vtp { TyRefVar { inner } => match inner { TyReference { n: rn } => rn, _ => -1 }, _ => -1 };
+    if rd >= 0 && rd < len(e.b.data.definitions) && (starts_with(el::def(e, rd).name, "__tuple<") || el_types::is_type_var_placeholder(e, rd) || el::def(e, rd).value_struct) {
+      continue;
+    }
+    reassigned = any_writes_whole(e, body, var);
+    // A whole write through a local link to the parameter is the parameter's own whole write.
+    if !reassigned {
+      links = whole_var_links(e, body, var);
+      if len(links) > 0 {
+        reassigned = any_writes_whole_through(e, body, links);
+      }
+    }
+    // A FORWARDER's callee writes it whole (`@FR-F-ParamRef`: a forwarder needs its `&`).
+    if !reassigned {
+      cache: vector<CalleeWhole> = [];
+      reassigned = any_hands_to_whole_writer(e, body, var, cache);
+    }
+    // `@FR-B-Ref-Source`: linked whole, or handed on to a `&` parameter.
+    if !reassigned {
+      reassigned = len(whole_var_links(e, body, var)) > 0;
+    }
+    if !reassigned {
+      reassigned = any_hands_to_ref_param(e, body, var);
+    }
+    if reassigned {
+      continue;
+    }
+    at = el::pos_at(e, body_at);
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ADVICE, "slow-reference-parameter", "`&` on parameter `{a.name}` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it", at.file, at.line, at.pos);
+  }
+}
+
+fn op_writes_first(nm: text) -> boolean {
+  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm.starts_with("OpAppend") || nm.starts_with("OpClear") || nm.starts_with("OpInsert") || nm.starts_with("OpPrepend") || nm.starts_with("OpFormat") || nm == "OpRemoveVector" || nm == "OpReverseVector" || nm == "OpSortVector" || nm == "OpReplaceVector" || nm == "OpKeepVectorRange" || nm == "OpKeepRange" || nm == "OpFillKeyed" || nm == "OpFreeRef" || nm == "OpDatabase" || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpHashAdd" || nm == "OpHashRemove" || nm == "OpMoveChildRec" || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField" || nm == "OpAdoptVector" || nm == "OpSliceVector" || nm == "OpPreAllocVector"
+}
+
+fn op_writes_second(nm: text) -> boolean {
+  nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpIndexGroup" || nm == "OpMoveField"
+}
+
+fn reads_any(n: ir::Node, targets: vector<integer>) -> boolean {
+  for t in targets {
+    if el_ir::reads_var(n, t) {
+      return true;
+    }
+  }
+  false
+}
+
+fn field_place_root(e: el::El, n: ir::Node) -> integer {
+  u = el_ir::unspan(n);
+  match u {
+    NdVar { n: v } => v,
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && len(args) > 0 {
+        nm = el::def(e, def_nr).name;
+        if nm == "OpRefFromChildRec" || nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetDbRef" {
+          return field_place_root(e, args[0]!);
+        }
+      }
+      -1
+    },
+    NdBlock { block } => {
+      for op in block[0].operators {
+        match el_ir::unspan(op) {
+          NdSet { inner: rhs } => {
+            r = field_place_root(e, rhs);
+            if r >= 0 { return r; }
+          },
+          _ => {}
+        }
+      }
+      if len(block[0].operators) > 0 { field_place_root(e, block[0].operators[-1]!) } else { -1 }
+    },
+    NdIf { t, f } => {
+      rt = field_place_root(e, t);
+      if rt >= 0 { rt } else { field_place_root(e, f) }
+    },
+    _ => -1
+  }
+}
+
+fn amp_link_bind(e: el::El, vtypes: vector<ir::TypeT>, amp_links: vector<integer>, amp_containers: vector<integer>, n: ir::Node) -> vector<integer> {
+  match el_ir::unspan(n) {
+    NdSet { var: lv, inner: rhs } => {
+      ur = el_ir::unspan(rhs);
+      if amp_containers.contains(lv) {
+        match ur {
+          NdVar { n: src } => { return [lv, src]; },
+          _ => {}
+        }
+      }
+      match ur {
+        NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) && len(args) > 0 {
+          nm = el::def(e, def_nr).name;
+          if nm == "OpCreateStack" || nm == "OpVarRef" {
+            match el_ir::unspan(args[0]!) {
+              NdVar { n: src } => { return [lv, src]; },
+              NdTupleGet { var: src } => { return [lv, src]; },
+              _ => {}
+            }
+          }
+          if nm == "OpGetField" && lv >= 0 && lv < len(vtypes) && (el_types::base(vtypes[lv]!) is TyRefVar) {
+            match el_ir::unspan(args[0]!) {
+              NdVar { n: src } => if src >= 0 && src < len(vtypes) {
+                is_tup = match el_types::base(vtypes[src]!) {
+                  TyRefVar { inner: si } => match el_types::base(si) { TyReference { n: td } => td >= 0 && td < len(e.b.data.definitions) && starts_with(el::def(e, td).name, "__tuple<"), _ => false },
+                  _ => false
+                };
+                if is_tup { return [lv, src]; }
+              },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+      if amp_links.contains(lv) {
+        root = field_place_root(e, ur);
+        if root >= 0 {
+          return [lv, root];
+        }
+      }
+      []
+    },
+    _ => []
+  }
+}
+
+fn collect_amp_link_binds(e: el::El, vtypes: vector<ir::TypeT>, amp_links: vector<integer>, amp_containers: vector<integer>, n: ir::Node, out: &vector<integer>, whole: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: lv, inner: rhs } => if amp_containers.contains(lv) {
+      match el_ir::unspan(rhs) {
+        NdVar { n: src } => if !whole.contains(src) { whole += [src]; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  lb = amp_link_bind(e, vtypes, amp_links, amp_containers, n);
+  if len(lb) == 2 {
+    out += lb;
+  }
+  for c in el_ir::children(u) {
+    collect_amp_link_binds(e, vtypes, amp_links, amp_containers, c, out, whole);
+  }
+}
+
+fn reaching_amp_links(binds: vector<integer>, target: integer) -> vector<integer> {
+  reach = [target];
+  at = 0;
+  #decreases len(binds) + 1 - at
+  while at < len(reach) {
+    src = reach[at]!;
+    bi = 0;
+    #decreases len(binds) - bi
+    while bi + 1 < len(binds) {
+      lv = binds[bi]!;
+      if binds[bi + 1]! == src && !reach.contains(lv) {
+        reach += [lv];
+      }
+      bi += 2;
+    }
+    at += 1;
+  }
+  [for r in reach if r#index > 0 { r }]
+}
+
+fn collect_fnref_mutated(e: el::El, n: ir::Node, out: &vector<text>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdFnRef { def_nr } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+      for mc in el::def(e, def_nr).mutated_captures {
+        if !out.contains(mc.name) {
+          out += [mc.name];
+        }
+      }
+    },
+    NdFnRefDnr { n: def_nr } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+      for mc in el::def(e, def_nr).mutated_captures {
+        if !out.contains(mc.name) {
+          out += [mc.name];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_fnref_mutated(e, c, out);
+  }
+}
+
+fn body_modifies_any(e: el::El, vtypes: vector<ir::TypeT>, amp_links: vector<integer>, amp_containers: vector<integer>, n: ir::Node, direct: vector<integer>, field_targets: vector<integer>, seen: &vector<integer>) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    // A set of the parameter itself is a write however its value is spelled (`slot#remove`
+    // is `slot = <the next node>`, `slot = &slot.next` re-points it); a set of a local link
+    // that reaches the parameter is a write only when it is no bind (`find_written_vars`).
+    NdSet { var } => if direct.contains(var) && (var == direct[0]! || len(amp_link_bind(e, vtypes, amp_links, amp_containers, u)) == 0) { return true; },
+    NdTuplePut { var } => if field_targets.contains(var) { return true; },
+    NdBlock { block } => {
+      bnm = block[0].name;
+      bops = block[0].operators;
+      if bnm == "tvfieldset" && len(bops) > 2 && reads_any(bops[2]!, field_targets) {
+        return true;
+      }
+      if bnm == "tvparamset" && len(bops) > 0 && direct.contains(match el_ir::unspan(bops[0]!) { NdInt { n: pvn } => pvn, _ => -1 }) {
+        return true;
+      }
+      if (bnm == "tvinsert" || bnm == "tvreverse") && len(bops) > 0 && reads_any(bops[0]!, field_targets) {
+        return true;
+      }
+    },
+    NdCallRef { var: fv, args } => {
+      fps = if fv >= 0 && fv < len(vtypes) { match el_types::base(vtypes[fv]!) { TyFunction { args: fa } => fa, _ => [] } } else { [] };
+      for a in args {
+        if a#index < len(fps) && (el_types::base(fps[a#index]!) is TyRefVar) && reads_any(a, field_targets) {
+          return true;
+        }
+      }
+    },
+    NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+      cd = el::def(e, def_nr);
+      nm = cd.name;
+      if len(args) > 0 && op_writes_first(nm) && reads_any(args[0]!, field_targets) {
+        return true;
+      }
+      if len(args) > 1 && op_writes_second(nm) && reads_any(args[1]!, field_targets) {
+        return true;
+      }
+      for a in args {
+        if a#index < len(cd.attributes) && (el_types::base(cd.attributes[a#index]!.typedef[0] ?? ir::TyVoid) is TyRefVar) && reads_any(a, field_targets) {
+          return true;
+        }
+      }
+      if has_code(e, def_nr) {
+        for a in args {
+          if a#index < len(cd.attributes) && reads_any(a, field_targets) && callee_modifies_param(e, def_nr, a#index, seen) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if body_modifies_any(e, vtypes, amp_links, amp_containers, c, direct, field_targets, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+fn callee_modifies_param(e: el::El, d: integer, p_idx: integer, seen: &vector<integer>) -> boolean {
+  key = d * 64 + p_idx;
+  if seen.contains(key) || !has_code(e, d) {
+    return false;
+  }
+  seen += [key];
+  cvs = el::def(e, d).variables.variables;
+  vts = [for v in cvs { v.type_def[0] ?? ir::TyVoid }];
+  alinks = [for v in cvs if v.amp_link { v#index }];
+  aconts = [for v in cvs if v.amp_container_link { v#index }];
+  code = el::def(e, d).code[0]!;
+  lbinds: vector<integer> = [];
+  lwhole: vector<integer> = [];
+  collect_amp_link_binds(e, vts, alinks, aconts, code, lbinds, lwhole);
+  rlinks = reaching_amp_links(lbinds, p_idx);
+  direct = [p_idx] + rlinks;
+  ft = [p_idx] + rlinks;
+  for vt in vts {
+    if el_types::deps(vt).contains(p_idx) && !ft.contains(vt#index) {
+      ft += [vt#index];
+    }
+  }
+  for vt in vts {
+    for d1 in el_types::deps(vt) {
+      if ft.contains(d1) && !ft.contains(vt#index) {
+        ft += [vt#index];
+      }
+    }
+  }
+  body_modifies_any(e, vts, alinks, aconts, code, direct, ft, seen)
+}
+
+fn lambda_modifies_name(e: el::El, lam: integer, name: text) -> boolean {
+  if lam < 0 || lam >= len(e.b.data.definitions) {
+    return false;
+  }
+  ld = el::def(e, lam);
+  for mc in ld.mutated_captures {
+    if mc.name == name {
+      return true;
+    }
+  }
+  for cw in e.cap_writes {
+    if cw.d == lam && cw.name == name {
+      return true;
+    }
+  }
+  if !has_code(e, lam) {
+    return false;
+  }
+  lcvs = ld.variables.variables;
+  lvts = [for lv in lcvs { lv.type_def[0] ?? ir::TyVoid }];
+  lalinks = [for lv in lcvs if lv.amp_link { lv#index }];
+  laconts = [for lv in lcvs if lv.amp_container_link { lv#index }];
+  for lv in lcvs {
+    if lv.name == name {
+      seen_l: vector<integer> = [];
+      if body_modifies_any(e, lvts, lalinks, laconts, ld.code[0]!, [lv#index], [lv#index], seen_l) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks: vector<integer>, param_names: vector<text>) {
+  dd = el::def(e, d);
+  body = dd.code[0] ?? ir::NdNull;
+  rrp = returned_ref_param(e, d);
+  lroot = el::lambda_root(dd.name, dd.made);
+  own_vts = [for v in vars.vars { el_vars::tp(vars, v#index) }];
+  alinks = [for v in vars.vars if v.amp_link { v#index }];
+  aconts = [for v in vars.vars if v.amp_container_link { v#index }];
+  lbinds: vector<integer> = [];
+  lwhole: vector<integer> = [];
+  collect_amp_link_binds(e, own_vts, alinks, aconts, body, lbinds, lwhole);
+  for le in vars.link_edges {
+    lbinds += [le.link, le.target];
+  }
+  fnref_mut: vector<text> = [];
+  collect_fnref_mutated(e, body, fnref_mut);
+  for a in dd.attributes {
+    a_nr = a#index;
+    if a.hidden || a.value_const || a.name == "self" || (dd.returned_ref && (rrp == a_nr || dd.def_type == el::DT_GENERIC)) {
+      continue;
+    }
+    var = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
+    if var < 0 || var >= len(vars.vars) {
+      continue;
+    }
+    vtp = el_vars::tp(vars, var);
+    inner = match vtp { TyRefVar { inner: vi } => vi, _ => { continue; } };
+    if (el_types::base(inner) is TyTuple) || (match el_types::base(inner) { TyReference { n: trn } => trn >= 0 && trn < len(e.b.data.definitions) && starts_with(el::def(e, trn).name, "__tuple<"), _ => false }) {
+      continue;
+    }
+    if fnref_mut.contains(a.name) || len([for mc in dd.scalars_to_box if mc.name == a.name { 1 }]) > 0 || len([for mc in dd.mutated_captures if mc.name == a.name { 1 }]) > 0 {
+      continue;
+    }
+    wlinks = whole_var_links(e, body, var);
+    if len(wlinks) > 0 || lwhole.contains(var) {
+      continue;
+    }
+    lam_writes = false;
+    for rec_nm in vars.lambda_recs {
+      if len(rec_nm) > 10 && lambda_modifies_name(e, el::made_nr(e, "n___lambda_{rec_nm[10..]}"), a.name) {
+        lam_writes = true;
+      }
+    }
+    for lk in 0..vars.lambdas {
+      if lambda_modifies_name(e, el::made_nr(e, "n___lambda_{lroot}_{lk}"), a.name) {
+        lam_writes = true;
+      }
+    }
+    if lam_writes {
+      continue;
+    }
+    rlinks = reaching_amp_links(lbinds, var);
+    direct = [var] + rlinks;
+    ft = [var] + rlinks;
+    for vt in own_vts {
+      if el_types::deps(vt).contains(var) && !ft.contains(vt#index) {
+        ft += [vt#index];
+      }
+    }
+    for vt in own_vts {
+      for d1 in el_types::deps(vt) {
+        if ft.contains(d1) && !ft.contains(vt#index) {
+          ft += [vt#index];
+        }
+      }
+    }
+    seen: vector<integer> = [];
+    if body_modifies_any(e, own_vts, alinks, aconts, body, direct, ft, seen) {
+      continue;
+    }
+    tok = -1;
+    for pn in param_names {
+      if pn == a.name {
+        tok = param_toks[pn#index]!;
+      }
+    }
+    el::diag_error(e, tok, "Parameter '{a.name}' has & but is never modified; remove the &");
+  }
+}

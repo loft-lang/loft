@@ -271,6 +271,23 @@ pub fn same_element_storage(a: ir::TypeT, b: ir::TypeT) -> boolean {
   }
 }
 
+pub fn mixed_int_concat_how(a: ir::TypeT, b: ir::TypeT) -> text {
+  match base(a) {
+    TyInteger { spec: sa } => match base(b) {
+      TyInteger { spec: sb } => {
+        an = a is TyOptional;
+        bn = b is TyOptional;
+        aw = narrow::byte_width(sa, an);
+        bw = narrow::byte_width(sb, bn);
+        off = aw <= 4 && narrow::slot_of(sa, an, aw, true).min != narrow::slot_of(sb, bn, bw, true).min;
+        if aw == bw && !off { "" } else if aw == bw { "both store their elements in {aw} byte(s), but at different offsets" } else { "one stores its elements in {aw} byte(s) and the other in {bw}" }
+      },
+      _ => ""
+    },
+    _ => ""
+  }
+}
+
 fn def_carries_closure_in(e: el::El, d: integer, seen: &vector<integer>) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) || seen.contains(d) {
     return false;
@@ -408,14 +425,38 @@ pub fn with_deps(t: ir::TypeT, deps: vector<integer>) -> ir::TypeT {
 // the program never reaches here — refused all the same.
 fn type_limit(e: el::El, n: integer) -> ir::IntegerSpec? {
   match e.p.nodes[n] {
-    SLimit { lo, hi } => {
+    SLimit { at: lat, lo, hi } => {
       l = bound(e, lo);
       h = bound(e, hi);
-      if l == null || h == null || l! < -2147483647 || l! > 2147483647 || h! < -2147483647 || h! > 4294967295 || l! > h! {
+      if l == null || h == null {
         el::refuse(e, "a limit bound outside the range a limit carries");
         return null;
       }
-      ir::IntegerSpec { min: l!, max: h!, not_null: false, forced_size: 0 }
+      refused = false;
+      min_v = l!;
+      max_v = h!;
+      if min_v < -2147483647 || min_v > 2147483647 {
+        refused = true;
+        if !e.first_pass {
+          el::diag_error(e, if lo != null { e.p.nodes[lo!].at } else { lat }, "lower bound {min_v} is outside the range `limit(...)` can carry (-2147483647 to 2147483647); declare it plain `integer`, which holds the full 64-bit range, and check the bound in code");
+        }
+      }
+      if max_v < -2147483647 || max_v > 4294967295 {
+        refused = true;
+        if !e.first_pass {
+          el::diag_error(e, if hi != null { e.p.nodes[hi!].at } else { lat }, "upper bound {max_v} is outside the range `limit(...)` can carry (-2147483647 to 4294967295); declare it plain `integer`, which holds the full 64-bit range, and check the bound in code");
+        }
+      }
+      if !refused && min_v > max_v {
+        refused = true;
+        if !e.first_pass {
+          el::diag_error(e, lat, "`limit({min_v}, {max_v})` holds no value: the lower bound is above the upper one; write the smaller bound first");
+        }
+      }
+      if refused {
+        return ir::IntegerSpec { min: 0, max: 0, not_null: false, forced_size: 0 };
+      }
+      ir::IntegerSpec { min: min_v, max: max_v, not_null: false, forced_size: 0 }
     },
     _ => null
   }
@@ -669,6 +710,7 @@ pub fn deps(t: ir::TypeT) -> vector<integer> {
 pub fn is_pointer(t: ir::TypeT) -> boolean {
   match base(t) {
     TyReference { n: _, dep } => dep.contains(MARKER),
+    TyEnum { n: _, is_ref, dep } => is_ref && dep.contains(MARKER),
     _ => false
   }
 }
@@ -823,7 +865,7 @@ pub fn key_bearing_def(e: el::El, c: integer) -> integer {
 #long "inherited"
 fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
   match e.p.nodes[n] {
-    STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, inline_size, not_null, assoc, nullable } => {
+    STy { at, name: ty_name, member, args, elem_null, keys, deps, limit, inline_size, not_null, assoc, nullable, keyed } => {
       if inline_size != null && !(e.context >= 0 && el::def(e, e.context).def_type == el::DT_TYPE) {
         sz_tok = match e.p.nodes[inline_size!] { SInt { at: sat } => sat, _ => at };
         sz_pos = el::pos_at(e, sz_tok);
@@ -948,7 +990,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           return if nullable { ir::TyOptional { inner: h } } else { h };
         }
         for k in keys {
-          el::queue_key_check(e, at, sub, if starts_with(k, "-") { k[1..] } else { k }, name, false);
+          knm = if starts_with(k, "-") { k[1..] } else { k };
+          el::queue_key_check(e, at, sub, knm, name, false);
         }
         sk: vector<ir::SortKey> = [];
         for k in keys {
@@ -961,7 +1004,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // text key for a trie, the coordinate axes for a spatial index; neither takes a direction.
       // A spatial index is the shared radix kind, its key fields the Morton-interleaved axes
       // (@PLN48 S2, the plan's `RADIX_TREE.md` § 8); it names at least one axis
-      // (`@FR-Col-Spatial`), so an empty `[]` takes the refusal below.
+      // (`@FR-Col-Spatial`): an empty `[]` is the keyed-collection error every kind gets
+      // (`el_diag::check_syn_type`), and no `[…]` at all the coordinate error below.
       if (name == "trie" || name == "spatial") && member == "" && len(args) == 1 && !elem_null && len(keys) > 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
         inner = parse_type(e, args[0]);
         if inner == null {
@@ -996,6 +1040,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
         c = if name == "trie" { ir::TyTrie { n: sub, key: keys[0], dep: [] } } else { ir::TyRadix { n: sub, names: names, dep: [] } };
         return if nullable { ir::TyOptional { inner: c } } else { c };
+      }
+      if name == "spatial" && member == "" && len(args) == 1 && !elem_null && !keyed && len(keys) == 0 && len(dl) == 0 && limit == null && !not_null && assoc == "" {
+        _ = parse_type(e, args[0]);
+        el::diag_error(e, at, "spatial<T[x, y]> needs coordinate key fields, e.g. spatial<Mob[x, y]>");
+        return ir::TyUnknown { n: 0 };
       }
       // `sub_type`'s iterator arm: a generator's or cursor's `iterator<T>` / `iterator<T[#count, ...]>`,
       // the bracket listing the attributes the cursor keeps, one bit each (`@FR-I-Keep`).
@@ -1165,22 +1214,32 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           direct_ifaces = [for ab0 in el::def(e, assoc_h).bounds if ab0 >= 0 && el::def(e, ab0).def_type == el::DT_INTERFACE { ab0 }];
           all_ifaces = el::expand_interface_bounds(e, direct_ifaces);
           matches: vector<integer> = [];
+          match_ifaces: vector<integer> = [];
           for aif in all_ifaces {
             ad0 = el::def_nr(e, "{el::def(e, aif).name}.{assoc}");
             if ad0 >= 0 && !matches.contains(ad0) {
               matches += [ad0];
+              match_ifaces += [aif];
             }
           }
           if len(matches) == 1 {
             art = el::def(e, matches[0]!).returned[0] ?? ir::TyReference { n: matches[0]!, dep: [] };
             return if nullable { ir::TyOptional { inner: art } } else { art };
           }
-          if e.first_pass {
-            au = ir::TyUnknown { n: 0 };
-            return if nullable { ir::TyOptional { inner: au } } else { au };
+          au = ir::TyUnknown { n: 0 };
+          if !e.first_pass {
+            if len(matches) >= 2 {
+              el::diag_error(e, at, "associated type '{name}.{assoc}' is ambiguous — declared by both '{el::def(e, match_ifaces[0]!).name}' and '{el::def(e, match_ifaces[1]!).name}'");
+            } else if len(all_ifaces) == 0 {
+              el::diag_error(e, at, "type variable '{name}' has no interface bound — '{name}.{assoc}' requires a bound declaring `type {assoc}`");
+            } else if len(all_ifaces) == 1 {
+              el::diag_error(e, at, "'{el::def(e, all_ifaces[0]!).name}' has no associated type '{assoc}' — declare it with `type {assoc}` in the interface body");
+            } else {
+              bnames = join([for bi in all_ifaces { el::def(e, bi).name }], " + ");
+              el::diag_error(e, at, "none of '{name}'s bounds ({bnames}) declares associated type '{assoc}' — declare it with `type {assoc}` in the interface body");
+            }
           }
-          el::refuse(e, "an unresolved or ambiguous associated type `{name}.{assoc}`");
-          return null;
+          return if nullable { ir::TyOptional { inner: au } } else { au };
         }
         id0 = el::def_nr(e, name);
         if id0 >= 0 && el::def(e, id0).def_type == el::DT_INTERFACE {
@@ -1206,6 +1265,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
       }
       d = if qual >= 0 { qual } else { el::def_nr(e, name) };
+      // `@FR-F-Surface` (`Parser::importer_type`): on the body sweep, a type this file's importer declares.
+      if d < 0 && qual < 0 && e.header_sweep == 2 {
+        d = el::bind_importer_type(e, name, e.source);
+      }
       // `parse_type_inner`'s forward reference: on the first pass a name no definition holds yet
       // takes a stub of this source (`DefType::Unknown`), which its declaration adopts; until
       // then the type is the stub's `Unknown`, which `copy_unknown_fields` resolves after the file.
@@ -1219,6 +1282,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       if el::def(e, d).def_type == el::DT_UNKNOWN {
         u = ir::TyUnknown { n: d };
         return if nullable { ir::TyOptional { inner: u } } else { u };
+      }
+      if el::def(e, d).def_type == el::DT_INTERFACE {
+        inm = el::def(e, d).name;
+        el::diag_error(e, at, "`{inm}` is an interface, not a type — a value always has a concrete type, and an interface only constrains one.  Take a type variable bounded by it, `fn f<T: {inm}>(x: T)`, or name the concrete type");
+        return ir::TyNever;
       }
       // `@FR-C-Var`: a variant TYPE is a record variant, the variant's own reference — not the
       // enum its values have.  A plain enum's value names no type; Rust refuses it on pass 2.
@@ -1254,6 +1322,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
     STyTuple { at, elems } => {
       ts: vector<ir::TypeT> = [];
       for m in elems {
+        // `@FR-H-RefElem` — a tuple member holds a value, never a `reference<T>` (loft#2926).
+        ref_at = match e.p.nodes[m] { STy { at: ma, name: mn, member: mm } => if mn == "reference" && mm == "" { ma } else { -1 }, _ => -1 };
+        if ref_at >= 0 {
+          el::diag_error(e, ref_at, "a tuple cannot hold a `reference<…>` member — a tuple member holds a value; name the pair as a struct with a reference field instead: `struct Link {{ k: integer, r: reference<T>? }}`");
+        }
         mt = parse_type(e, m);
         if mt == null {
           return null;
@@ -1627,6 +1700,21 @@ pub fn any_names_type_var(e: el::El, ts: vector<ir::TypeT>) -> boolean {
   for t in ts {
     if names_type_var(e, t) {
       return true;
+    }
+  }
+  false
+}
+
+// `Parser::shape_mentions_type_var`: does `t`'s SHAPE name a type variable a later instantiation
+// substitutes?  Structural, read off the type alone: an open instance (`Box<T>`) is a record
+// whatever `T` becomes, and an interface's associated type is no variable here.
+pub fn shape_mentions_type_var(e: el::El, t: ir::TypeT) -> boolean {
+  for r in named_defs(e, t) {
+    if is_type_var_placeholder(e, r) {
+      parent = el::def(e, r).parent;
+      if !(parent >= 0 && parent < len(e.b.data.definitions) && el::def(e, parent).def_type == el::DT_INTERFACE) {
+        return true;
+      }
     }
   }
   false
@@ -2480,7 +2568,11 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
     have = el::def_nr(e, name);
   }
   if have >= 0 {
-    if !e.first_pass && !is_open_instance(e, have) {
+    // (`Data::instance_def` answers an instance it is still filling — named again by its own
+    // field, `left: reference<Tree<T>>` closed in `Tree<integer>` — as it stands, and lays
+    // nothing out: laid out here, its variants were registered before their fields were
+    // copied (`@FR-F-Order`).  The layout comes once every field is in, below.)
+    if !e.first_pass && !is_open_instance(e, have) && !e.instances_minting.contains(have) {
       el_schema::lay_out_late(e, have);
       el_schema::lay_out_late_enum(e, have);
     }
@@ -2502,8 +2594,10 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
   for p in params {
     bindings += [TypeBinding { holder: p, bound: plain[p#index]! }];
   }
+  e.instances_minting += [d];
   if enum_mixed >= 0 {
     fill_enum_instance(e, template, d, bindings);
+    e.instances_minting = [for im in e.instances_minting if im != d { im }];
     if !e.first_pass && !is_open_instance(e, d) {
       el_schema::lay_out_late_enum(e, d);
     }
@@ -2518,6 +2612,7 @@ pub fn instance_def(e: el::El, template: integer, args: vector<ir::TypeT>) -> in
     }
     fi += 1;
   }
+  e.instances_minting = [for im in e.instances_minting if im != d { im }];
   if !e.first_pass && !is_open_instance(e, d) {
     el_schema::lay_out_late(e, d);
   }

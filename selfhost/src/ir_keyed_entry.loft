@@ -743,6 +743,9 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   total = 0;
   for d in b.data.definitions {
     if !ir_pass_tree::has_body(d) || is_operator(d) || d.rust != "" || cgen_base(d.returned[0] ?? ir::TyVoid) is TyIterator {
+      if trace() && (cgen_base(d.returned[0] ?? ir::TyVoid) is TyIterator) {
+        eprintln("[keyed-entry] fn={d.name} declined: a generator");
+      }
       continue;
     }
     code = d.code[0]!;

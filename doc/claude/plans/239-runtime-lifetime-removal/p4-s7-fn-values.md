@@ -5,7 +5,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 S7 — a call through a function value owns its answer
 
-**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); steps 4–5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
+**Status: step 1 built, step 2 in progress (lambdas copied; six kept, and minting exits left); step 3 built for vectors (the owned parameter call, loft#2922); step 4: 4a and 4b built, 4c built over the rules — the attic's two programs left (B = 12) — then the removal; step 5 left.**  The step that removes M11 (RUNTIME_LIFETIME.md § What M11
 answers): `fnref_bufs`, `fnref_calls`, `release_fnref_bufs`, `fnref_borrowed_return`,
 `disown_fnref_buf`, `hand_up_returned` and the hand-up leg of `OpFreeRefOrHandUp` in the
 interpreter; `loft_fnref_minted`, `_hold`, `_buf`, `_mint`, `_adopt` and `_release` in the C
@@ -243,11 +243,119 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    as the call's own store.  Guard: `O-Opaque/a-lambda-forwarding-…`.  B over the suite: 8633 →
    3126, of which 3070 are 4b's (2001) and the rest 4c's and a few small frames.
    *Found on the way, fixed before 4b*: a closure chosen by a branch released twice (#2923), a
-   captured fn local chosen by a branch refused by the C backend (#2925).  Still open, next: one
-   closure record adopted by TWO lambda records (`pick = fwd; g = fn(q) { pick(q) }; both =
-   fwd; g2 = fn(q) { both(q) }`; `pick = fwd` captured, then `pick = fwd2`; several branch-bound
-   names of `fwd` captured in one frame) — a double free on both backends, which the store
-   records already report.
+   captured fn local chosen by a branch refused by the C backend (#2925), and one closure adopted
+   by two lambda records through two aliases or views of one root (#2927, a static grouping key).
+   Through an alias rebound after the capture (#2928) and through a branch's choice beside
+   another capture (#2929) the only cures found decide per run, so both are P5's cases
+   ([closures-as-values.md](closures-as-values.md) § What it answers), not S7's.
+   *4b built*: `fn_call_ref_to` keeps the work buffers it allocates apart from the answer
+   buffers (`fnref_work`), and the callee's return frees them outright — `(R-WorkBuffer)`'s
+   function-value clause, *the call mints one per hidden parameter and releases it after the
+   call*, with no comparison against the answer.  The loft-in-loft VM does the same
+   (`fn_work`), told which hidden buffers are work buffers by `RunFnRef.work`, a bit per
+   `hidden` entry.  B over the five cells that carried it: 3093 → 1 (2001: 3092 → 0); the one
+   left is 1328's null answer of a `-> vector?` lambda, 4c's.  Guard: `R-WorkBuffer/2001`, whose
+   flat-records assertion goes red with the free switched off, as do one `O-Buffer` and one
+   `R-Header` cell that call a work-buffer function through a value.  The C backend hands a work buffer the null sentinel and was not on
+   this path.  Next: 4c.
+   *4c, the borrowing-local bind, built* (loft#2944, on main on both backends): the bind of a
+   value call's vector answer into a local that views a backing elsewhere is given an owner
+   once the body is complete (`own_fresh_binds`, whose freshness test `fresh_vector_result` now
+   reads any vector a value call answers by value as fresh, by the same rule step 3 types the
+   call by).  The in-order route (`owned_vec_into_buffered`) saw only a borrowing bind parsed
+   BEFORE the value call, so a value call in a loop ahead of `r = field(q)`, in one arm of an
+   `if`, bound before the loop or through a fn-typed parameter held one store per pass until
+   the function returned.  The store records read a known-target vector value call as fresh too,
+   and with the cure off (`LOFT_NO_VALUE_CALL_OWNER`) report the leak; the loft-in-loft front
+   end does the same (`el_expressions::fresh_vector_result`).  Guard:
+   `O-Owner/2944-a-vector-a-value-call-answers-…`, the live-store count inside each of eight
+   shapes at 3 and 30 passes (CAUGHT with the switch; falsified against main).  B over the
+   suite: 1332, 1333 and the guard go to 0; 17 are left, in five programs: `G-Default/default-
+   methods-…` (8), `N-Shape/an-append-after-a-fn-ref-call-…` (6), `F-Return/a-function-answers-…`,
+   `R-FnRefValue/a-fn-ref-dispatch-answers-the-tuple-…` and `O-NoDiverge/1328`'s `-> vector?`
+   lambda answering null (1 each: the dispatch minted the answer buffer and the lambda answered
+   none, so only the hand-up releases it).
+   *4c, the null exit, built*: a `-> vector<T>?` function's null exit answers its buffer marked
+   absent, as a null local returned already did (`null_exit::rewrite`, after `rebind_place`;
+   `@FR-N-Road`'s null-arm sentence).  Every exit then answers the buffer, so the owner of the
+   answer is the caller's on every arm.  The sentinel over a matrix of null forms (`return
+   null`, a null arm of the tail `if` or `match`, a nullable local tail, a forwarded call, a
+   null in a loop) reads 0 B where each read 3 per 3 calls; keyed and record answers never
+   reached M11.  The absent buffer showed a second spelling of null to the coalesce:
+   `reassociate_coalesce_chains` recognised a vector chain by `OpNot(OpVectorIsNull(v))` but
+   rebuilt it with the record test `OpConvBoolFromRef`, which reads an absent slot as present,
+   so `f() ?? d` kept a null answer (loft#2946, on main for a null local returned; fixed with
+   the test its type reads; guard `N-Coal/2946-…`).  A body ending in `return null;` did not
+   name the buffer in its signature (a `null` tail did), so its callers freed the answer and then
+   the buffer it is; the null-tail delivery's gate now reads a `return` of `null` as the tail, and
+   the null exit answers the buffer only where the signature names it — either alone prevents
+   the double free (guard `N-Road/a-nullable-vectors-null-exit-reads-null-at-every-call-site`,
+   falsified against the head before them).  B over the suite: 17 → 9, the null class
+   gone; left are `G-Default`'s interface-default `fold_entries` lambda (8) and `R-FnRefValue`'s
+   tuple (1).  No cell catches `LOFT_NO_NULL_EXIT_BUFFER` while M11 stands: the hand-up still
+   frees the buffer the null exit leaves, so the records and checker legs land with M11's
+   removal, where that buffer is the leak.
+   *4c, the template lambda, built*: a lambda written in a generic function is a template, and
+   the exit delivery stands down for it; its instance now delivers as its concrete twin does
+   (`lambda_instance_delivers`, `@FR-G-Mono`).  An instance whose vector answer the template
+   could type has the return buffer, and each exit's leaves are copied into it (a call that
+   answers through a buffer is handed this one); a keyed answer is copied into a local of the
+   instance's own.  The matrix (a captured `vector<text>`, `vector<T>`, `hash`, `if` arms, an
+   early `return`, a nullable answer, a forwarded call, a bound local, the parameter, an
+   interface default's `reduce` lambda) found three defects beside the B: the instance handed
+   the caller the captured store, which it freed (a double free, loft#2947, on main); the
+   instance's closure record typed a captured `vector<T>` as its element (the template's stored
+   field reads as `T`; the C backend refused, the interpreter wrote to a constant store); and a
+   bind around a capture read lost its copy when the read was re-lowered.  Guard
+   `G-Mono/2947-…` (`@catches: LOFT_NO_LAMBDA_INSTANCE_COPY`, falsified against main).  B over
+   the suite: 9 → 1, `R-FnRefValue`'s tuple left.
+   *4c, an early exit through a value*: a function whose signature names its buffer answers it
+   on every exit, but an early `return g(x)` through a function value was returned as it stood
+   and only the hand-up released it (2 B in a probe the suite did not hold).  The exit walk now
+   binds such a call — and a bodiless native answering a vector of its own, `parse`, `list_dir`,
+   whose early return leaked outright (on main) — to a local and copies it in
+   (`LOFT_NO_MID_FORWARD_DELIVERY`).  The null exit answers its buffer only where the signature
+   names it; elsewhere it stays the null handle (an `if` arm beside a `parse` arm freed the
+   buffer twice).  Guard `O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer`
+   (the leak; the sentinel reads the value call).  B over the suite stays 1.
+   *4c, an explicit record return through a fn-ref parameter, built*: `R-FnRefValue`'s last B
+   is `first_of(f) -> Pt { return f(4); }`.  The tail `{ f(4) }` copies a call through a fn-ref
+   parameter into the buffer (loft#1185's leg); the explicit `return` asked four reasons to copy
+   and lacked that fifth, so it handed the callee's own store up and the caller freed its empty
+   buffer (`LOFT_NO_RETURN_FNREF_COPY`).  Its matrix found that the copy of a `-> S?` answer
+   through a function value was untested on the tail already, so a miss was a record of
+   defaults (loft#2951, silent, on main): the return-source bind knew a direct call answering
+   `S?` and not the same call through a value (`LOFT_NO_RET_CALL_TEST`).  Guards
+   `O-Buffer/an-explicit-return-through-a-fn-ref-parameter-…` (the sentinel; the live-store
+   counts once M11 is gone) and `N-Road/2951-…` (falsified against the head).  **B over the
+   suite: 1 → 0**, 2473 cells.
+   *4c, the attic.*  Over the rules and the attic together (3673 cells) the effect sentinel
+   reads A1 = A2 = 0 — the borrowed-return marker changes no copy and no bind — and B = 12, in
+   two attic programs:
+   - `1176`'s generic forwarder `once<T>(x, f) { f(x) }` read inline (`once(p, f).n`) over a
+     lambda answering its capture (8).  The lift asks the resolved target's body whether it
+     answers a fresh store, and read a lambda answering its buffer (`-> P["__retbuf"]`) as a
+     borrow of the caller's buffer — the promoted-buffer reading of a DIRECT call.  Through a
+     value the call allocates that buffer, so the answer is the call's own
+     (`value_call_return_is_fresh`, `LOFT_NO_VALUE_CALL_BUFFER_FRESH`).  Guard
+     `G-Mono/a-generic-forwarding-a-value-call-answers-a-store-its-caller-owns` (falsified
+     against 2aa833d4bf on both backends, which held one store per pass until the frame
+     returned; the checker reads it clean with the switch while M11 stands, as it does the
+     null exit's).  Left: the same forwarder over a slot two lambdas were assigned to, or over a
+     function value that is itself a parameter (4).  No target resolves there, and the lift
+     cannot assume one: a `fn(…) -> P` value can still answer a borrow — one of step 2's six
+     kept lambdas (`N-Road/1934`'s element of its parameter vector) and a named function
+     answering an element its value body does not copy.  So those close with step 2.
+   - `1178`'s lambda binding a collection result to a local and returning it
+     (`{ xs = [1, 2]; r = xs.map(…); r }`, 4).  Pass 1 renames the buffer onto `r`, and pass 2
+     rebinds `r` to the `map`'s fresh store: the buffer the call handed over is dropped, and
+     the hand-up frees it.  The named function with the same body copies `r` into its buffer.
+     An `=` into the function's own buffer now refills it, as a write through a `&vector`
+     does (`LOFT_NO_BUFFER_ARG_REFILL`).  Guard `O-Buffer/a-lambdas-tail-local-bound-from-a-
+     collection-result-refills-its-buffer`: the sentinel reads 0 B where the switch reads one
+     per call; its live-store counts are the channel once M11 is gone, as the null exit's.
+   B over the rules and the attic: 12 → 4, the unresolved forwarder's.  So the removal waits
+   on step 2, the attic being tested nightly as the rules are.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 

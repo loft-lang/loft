@@ -18,3 +18,33 @@ pub mod file_hold;
 pub mod hand_over;
 pub use crate::opt::keyed_place;
 pub mod switches;
+
+/// `scopes::FACT_TUPLE_READS` of every function with a body here: what `c::Cx::vr_ptr_params`
+/// answers for it in an open program, where no value record is planned — the tuples its body
+/// only reads (`value_record::tuple_read_params`), none for a function `@FR-R-Apart` instance
+/// 2 twins, whose call site writes its own arguments.  Before the scope pass no plan is made:
+/// the bodies are not final, and no reader asks then.
+pub fn tuple_read_facts(
+    data: &crate::data::Data,
+    stores: &crate::database::Stores,
+) -> std::collections::HashMap<u32, String> {
+    let twins = if data.scoped {
+        apart_value::plan(data, stores, &crate::fxhash::FxHashSet::default()).twins
+    } else {
+        std::collections::HashMap::default()
+    };
+    let mut out = std::collections::HashMap::new();
+    for d in 0..data.definitions() {
+        if !data.has_loft_body(d) || twins.contains_key(&d) {
+            continue;
+        }
+        let ps: Vec<String> = crate::value_record::tuple_read_params(data, d)
+            .iter()
+            .map(usize::to_string)
+            .collect();
+        if !ps.is_empty() {
+            out.insert(d, ps.join(" "));
+        }
+    }
+    out
+}

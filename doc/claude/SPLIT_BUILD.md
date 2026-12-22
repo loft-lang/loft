@@ -41,6 +41,15 @@ unit, whatever the switch says.
   program.  The table lies beside the headers (`LOFT_WRITE_HEADERS`, `LOFT_HEADERS`), else in
   the object cache; a unit served from the cache keeps its last row.
   `scripts/unit_times.py <dir> --by cc_kib` lists the costliest files (`src/unit_times.rs`).
+- **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
+  line per phase: the library front ends, the program's front end, the headers it writes,
+  the C compiles and the link.  Each gives the phase's wall time, how many processes it ran and how many at once, the
+  sum of their wall times (its ratio to the phase's is what running them side by side gained),
+  their processor time, the largest peak resident size and the slowest process, and what was
+  reused (objects from the cache, headers of files that did not change).  A last line gives
+  the whole build's wall time and the loft process's own processor time and peak.  On a first
+  per-file build the library line says none ran: one front end reads every file.  Compare
+  widths with `LOFT_C_UNITS_JOBS` (`src/build_times.rs`).
 - **Switches:** `LOFT_C_UNITS=1` turns it on.  `LOFT_C_UNITS_JOBS=<n>` sets how many units
   compile at once (default 4, largest first); a single large build sets it to its cores.
 - **Guards:** `units::tests` (the cut, the linkage, the state check),
@@ -49,7 +58,10 @@ unit, whatever the switch says.
 
 ## The per-file build: each file built apart
 
-`LOFT_PER_FILE=1` builds a native program file by file (@PLN249).  The program's directory
+A native program is built file by file (@PLN249): `--native` builds so by default, and
+`LOFT_PER_FILE=0` builds the program whole.  `--production` and `--ship` build whole: a unit
+compiled apart cannot inline across into another, and the benches run slower per file
+(median routine 1.17x; a text search over the runtime's functions 5.6x).  The program's directory
 keeps, per program, the headers of its library files and each library file's C unit
 (`.loft/per-file/<program>/`: `hdr/`, `units/`, and `main.uses`, the files the program's own
 file uses).  A build then runs:
@@ -58,7 +70,8 @@ file uses).  A build then runs:
    header whose `@api` stamp changed, is built in a process of its own: a root that only uses
    it, every other library placed from its header.  It writes the file's header and its unit.
    Files that use each other are one job; jobs whose files use nothing still to be built run
-   side by side, `LOFT_C_UNITS_JOBS` at a time.  Each front end's time and peak memory go to
+   side by side, `LOFT_C_UNITS_JOBS` at a time, each worker taking the next job as it ends its
+   last, so a slow file holds back no other.  Each front end's time and peak memory go to
    the file's row of `times.tsv`.
 2. **The program's own file**, parsed in the program's process with every library placed.  Its
    front end runs in every build: its build writes the link unit, which defines what the other
@@ -70,20 +83,50 @@ file uses).  A build then runs:
    that reaches it; two copies that differ refuse the build by name.
 
 A fresh state, or one written by another loft, is a whole build that writes every header and
-unit.  So one body edit of a library file costs that file's front end and one compile; a body
+unit.  So the first per-file run after loft itself is rebuilt places nothing: a check of the
+per-file build runs the program twice, and only the second run tests placement.  A stored unit
+is named by what it was generated from besides its source (`per_file_build::unit_inputs`: the
+switches that change generated code, and the components its package binds, found or absent,
+and where); a unit stored under other inputs is built again.  Where the C backend refuses any
+part of a per-file build, the same command runs again whole (`LOFT_PER_FILE=0`), which answers
+as it is asked to; `LOFT_TRACE_PER_FILE` names the refusal.  A check (`--check --native`) builds as
+a run of the program builds, so a live rebuild finds the units the running build left; the
+running world's layout it is handed (`LOFT_CHECK_WORLD`) is checked by the program's process,
+never a library's.  The state is the program's: builds of one program in one directory take
+turns on it (`.loft/per-file/<prog>.lock`, held until the program's C is whole, within the
+run's time budget), and the second finds every file fresh.  The runtime unit's object is kept
+once per user (`~/.cache/loft/c-units`) unless a shared cache is set, so a program in a fresh
+directory compiles only its own units.  So one body edit of a library file costs that file's front end and one compile; a body
 edit of the program's file costs its unit's compile.  A library process names every file as
 the program does: by the program's label for it and from the program's roots, so its unit's C
 names agree with every other unit's.
 
-- **Switches:** `LOFT_PER_FILE=1` turns it on, for a native C build that is not emitted,
-  shipped, debugged or built for a page, wasm or tests.  `LOFT_TRACE_PER_FILE=1` names, on
-  stderr, each library front end the build runs and each unit it compiles.  The build hands its
+- **Why a file built apart equals its cut:** a placed function answers every question a
+  caller asks of its body from its header (`@fact` lines, `src/scopes/placed_facts.rs`), with
+  the answer its body gave where it was compiled.  The whole build asks the same answer of a
+  finished body: the parser's walks read only final rows (`src/rows.rs`), and the scope pass
+  walks callees first (`scopes::scope_order`), so only the members of one cycle of calls read
+  each other unfinished, and a cycle never crosses a group of files built together.
+  `LOFT_SCOPE_ORDER=def` walks the scope pass in definition order, for bisecting.
+- **Switches:** it is on for a native C build (a check included) that is not emitted, shipped,
+  debugged or built for a page, wasm, ESP or Android, and for each test file
+  `loft --tests --native-c` builds, but not for a build whose C the loft-written generator
+  writes (`LOFT_CGEN`), which writes the program as one unit; `LOFT_PER_FILE=0` turns it off, and so does a header
+  directory handed in by hand (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`, `LOFT_CHECK_HEADERS`).  A run that builds per file
+  loads no stdlib or program bundle: their keys hold no headers (`per_file::want`).
+  `LOFT_TRACE_PER_FILE=1` names, on
+  stderr, each library front end the build runs and each unit it compiles.  Each front end's command is
+  written to `rerun.sh` in its job directory (`.loft/per-file/<program>/jobs/<n>/`), which a
+  failed job leaves behind: `sh rerun.sh` runs that one job again, alone.  The build hands its
   library processes `LOFT_UNIT_USE=<id>=<label>=<file>` (the root's `use <id>;` is that file,
   labelled as the program labels it), `LOFT_SOURCE_ROOTS` ([REPRODUCIBLE_OUTPUT.md](REPRODUCIBLE_OUTPUT.md)),
   and the header directories (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`).  `LOFT_C_LINK_SEED=<file>`
   hands a link build the `extern const` lines and dispatcher prototypes of the units it links,
-  when a build is driven by hand.
+  when a build is driven by hand.  A header another `loft` binary wrote (its `@build` line) is
+  not read: its file is parsed from source instead, silently.  A header directory handed to a
+  build by hand must come from the same binary, or the "placed" files are not placed.
 - **Guard:** `a_per_file_build_runs_again_only_what_an_edit_moved` in
   `tests/per_file_build.rs`.
-- **Open:** the plan's own gate (every self-hosted file built alone equals its cut; the suite
-  under the per-file build) — [plans/249-per-file-compile](plans/249-per-file-compile/README.md).
+- **Gate:** every self-hosted file built alone equals its cut (`probes/unit_alone.py` over
+  `selfhost/bench/lil_elab.loft`), the language suite passes on C, and the `lil_check` corpus
+  answers alike with lil's tools built per file — [plans/249-per-file-compile](plans/249-per-file-compile/README.md).

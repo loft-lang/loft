@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// GENERIC, the control: the same match written for `vector<text>`.
+fn n(v: vector<text>) -> integer { match v { [] => 0, [_, ..rest] => 1 + len(rest) } }
+fn main() { println("{n(["a", "b"])}"); }
+// EXPECT: 2

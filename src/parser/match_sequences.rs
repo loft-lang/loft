@@ -23,6 +23,7 @@ impl Parser {
         &mut self,
         subject: Value,
         subject_type: &Type,
+        subject_nullable: bool,
         code: &mut Value,
     ) -> Type {
         self.state_route("parse_vector_match");
@@ -57,7 +58,10 @@ impl Parser {
                 self.vars.depend(v, d);
             }
         }
-        let elm_size = Value::Int(self.element_store_size(&elm_tp));
+        let elm_size = match self.type_var_elem_stride(&elm_tp) {
+            Some(stride) => Value::Int(stride),
+            None => Value::Int(self.element_store_size(&elm_tp)),
+        };
         // @PLN35 P-Cap-View — a heap element view's borrow-dep must name the SUBJECT's
         // source var (the caller's param/local), not the internal `_match_subj` copy `v`,
         // so the return-ownership chain reaches the caller's value. Fall back to `v` when
@@ -71,6 +75,8 @@ impl Parser {
         // loft#1682 — a `PatternArm` carries no type; the join reconverts by this list.
         let mut arm_types: Vec<Type> = Vec::new();
         let mut has_wildcard = false;
+        // An unguarded `null` arm: what takes an absent subject when no `_` does (`@FR-M-Absent`).
+        let mut null_arm_unguarded = false;
         // `(M-Total)`'s vector clause — each arm's length shape beside whether it is guarded, in
         // the arms' order, so the set can be asked whether it covers every length.
         let mut shapes: Vec<(Option<SliceShape>, bool)> = Vec::new();
@@ -79,6 +85,7 @@ impl Parser {
         // A sub-rule call goes here: `name = rule(cursor)` runs unconditionally, then each arm's
         // cond null-checks `name` (mirrors the hand-form `r = rule(c); if r != null { … }`).
         let mut prechain: Vec<Value> = Vec::new();
+        let mut after_rest = false;
         loop {
             if self.lexer.peek_token("}") {
                 break;
@@ -104,7 +111,12 @@ impl Parser {
             // arm head matched none of `[`, `_` or a bare name, and the match did not parse
             // (loft#2427).  The null arm tests the subject's sentinel; on a dense subject it
             // never matches.
+            let mut null_head = false;
+            // A pattern already refused is no rest-only arm (`[..a, ..b]`): its arms after it
+            // are not reported a second time.
+            let errors_before_pattern = self.lexer.diagnostics().error_count();
             if self.lexer.has_token("null") {
+                null_head = true;
                 if !self.first_pass {
                     cond = self.null_test(Value::Var(v), subject_type, false);
                 }
@@ -154,6 +166,22 @@ impl Parser {
                         conds.extend(cond_i);
                     },
                 );
+                // `@FR-M-Absent` (@C210): an absent subject matches `null` and `_` only.  A
+                // slice pattern asks for a length, and an absent vector reads as length 0, so
+                // without this `[]` took it; every slice pattern of a `vector?` arm first asks
+                // that the subject is there.
+                if subject_nullable && !self.first_pass {
+                    let there = self.null_test(Value::Var(v), subject_type, true);
+                    if let Some(there) = there {
+                        cond = Some(match cond.take() {
+                            Some(c) => v_if(there.clone(), c, Value::Boolean(false)),
+                            None => there.clone(),
+                        });
+                        for (_, conds_i) in &mut alternatives {
+                            conds_i.insert(0, there.clone());
+                        }
+                    }
+                }
             } else if let Some(id) = self.lexer.has_identifier() {
                 if id == "_" {
                     is_total = true;
@@ -226,9 +254,37 @@ impl Parser {
                 }
                 guard_opt = None;
             }
+            // @FR-M-Wild — an earlier unguarded rest-only arm (`[..r]`) takes every PRESENT
+            // vector: after it an arm can be selected only by the absent subject of a
+            // `vector?` nothing has taken yet, and only if it takes absence (`null`, `_`, a bare
+            // name, `x: _`).  An arm after a `_` is reported by the `has_wildcard` exit below.
+            if after_rest
+                && !has_wildcard
+                && !(subject_nullable && !null_arm_unguarded && (null_head || is_total))
+                && !self.first_pass
+            {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a rest-only slice arm matches every vector, so this arm can never be \
+                     selected — move it to the end"
+                );
+            }
             if is_total && guard_opt.is_none() {
                 has_wildcard = true;
             }
+            after_rest |= guard_opt.is_none()
+                && self.lexer.diagnostics().error_count() == errors_before_pattern
+                && alternatives.is_empty()
+                && matches!(
+                    arm_shapes.as_slice(),
+                    [Some(SliceShape {
+                        min: 0,
+                        exact: false,
+                        total: true
+                    })]
+                );
+            null_arm_unguarded |= null_head && guard_opt.is_none();
             // The arm's shapes, one per alternative, in the order the arms are pushed below.
             if arm_shapes.is_empty() {
                 shapes.push((None, guard_opt.is_some()));
@@ -335,6 +391,21 @@ impl Parser {
             }
             if has_wildcard {
                 self.lexer.has_token(",");
+                // @FR-M-Wild — the enum and scalar paths' twin: a total `_` or bare binding
+                // takes every vector, so an arm after it can never be selected.  Breaking
+                // straight to the closing brace reported "Expect token }", which named no
+                // wildcard.  The arms after it are parsed as the arms they are.
+                if !self.lexer.peek_token("}") {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "a `_` arm matches everything, so this arm can never be selected \
+                             — move `_` to the end"
+                        );
+                    }
+                    continue;
+                }
                 break;
             }
             self.match_arm_separator();
@@ -349,10 +420,18 @@ impl Parser {
         // `[x, ..rest]`.  The last arm's test is then dropped as the fallback, as a `_`'s is,
         // so the join is not nullable.  Without either, a subject would fall through with no
         // arm selected; reject it statically, mirroring the enum exhaustiveness gate.
+        //
+        // The cover is asked of the unguarded slice arms wherever they stand: an arm after them
+        // (a guarded one, or the `null` arm a `vector?` needs) is at most unreachable, and it
+        // used to unmake the cover because only the last arm was read (P7-D5).  Over a
+        // `vector?` the lengths leave one value out, the absent one (`@FR-M-Absent`): an
+        // unguarded `null` arm covers it, and without one the match answers null for it, as a
+        // complete match over an `E?` does, its type saying so.
         let lengths_total =
             !has_wildcard && self.match_cursor.is_none() && slice_arms_cover_every_length(&shapes);
-        let exhaustive = has_wildcard || lengths_total;
-        if !self.first_pass && !exhaustive {
+        let absent_taken = !subject_nullable || null_arm_unguarded;
+        let exhaustive = has_wildcard || (lengths_total && absent_taken);
+        if !self.first_pass && !exhaustive && !lengths_total {
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -363,11 +442,18 @@ impl Parser {
         // Build if-else chain from arms
         let has_null_arm = std::mem::replace(&mut self.null_literal_arms, saved_null_arms) > 0;
         self.type_null_arms(arms.iter_mut().map(|a| &mut a.code), &mut result_type);
-        let fallback = if exhaustive {
+        // Every subject reaches some unguarded arm when the match is exhaustive, so what
+        // reaches an unguarded LAST arm is what it takes: its test is dropped, as a `_`'s is.
+        let last_unguarded = matches!(shapes.last(), Some((_, false)));
+        let fallback = if exhaustive && last_unguarded {
             arms.pop().unwrap().code
         } else {
             self.null_value(&result_type)
         };
+        if lengths_total && !absent_taken && !self.first_pass && Self::null_arm_widens(&result_type)
+        {
+            result_type = Type::optional(result_type);
+        }
         let chain = chain_pattern_arms(arms, fallback, &result_type);
         let mut block_ops = if subject_var.is_some() {
             Vec::new()
@@ -1274,8 +1360,8 @@ impl Parser {
                 } else if let Some(n) = self.lexer.has_long() {
                     let v = n as i64;
                     Value::Long(if negate { -v } else { v })
-                } else if let Some(n) = self.lexer.has_float() {
-                    Value::Float(if negate { -n } else { n })
+                } else if let Some((v, _)) = self.pattern_decimal(negate) {
+                    v
                 } else if let Some(s) = self.lexer.has_cstring() {
                     Value::Text(s)
                 } else if self.lexer.has_token("true") {
@@ -1460,6 +1546,8 @@ impl Parser {
         &mut self,
         subject: Value,
         subject_type: &Type,
+        place: Option<(Value, Type)>,
+        capture_key: (u32, u32, u32),
         code: &mut Value,
     ) -> Type {
         self.state_route("parse_tuple_match");
@@ -1471,6 +1559,10 @@ impl Parser {
         // Store the tuple in a temp var so elements can be read multiple times.
         let tmp = self.create_unique("match_tuple", subject_type);
         self.vars.defined(tmp);
+        // `@FR-P-Cap-View` — what a capture of the whole subject names: the record a variable
+        // subject holds, or else the match's own copy.
+        let has_place = place.is_some();
+        let (cap_value, cap_type) = place.unwrap_or((Value::Var(tmp), subject_type.clone()));
 
         self.lexer.token("{");
 
@@ -1478,12 +1570,23 @@ impl Parser {
         // loft#1682 — a `PatternArm` carries no type; the join reconverts by this list.
         let mut arm_types: Vec<Type> = Vec::new();
         let mut has_wildcard = false;
+        // @FR-M-Wild — an earlier unguarded arm of only `_` and bindings (`(a, _)`) takes every
+        // tuple, as `_` does: the arm read now can never be selected.
+        let mut after_total = false;
         let mut result_type = Type::Void;
         let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
         loop {
             if self.lexer.peek_token("}") {
                 break;
+            }
+            if after_total && !has_wildcard && !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "an arm of only `_` and bindings matches everything, so this arm can never \
+                     be selected — move it to the end"
+                );
             }
             // Every iteration must consume at least one token.  A pattern the element
             // loop below cannot make sense of leaves the cursor parked mid-arm, and
@@ -1507,17 +1610,71 @@ impl Parser {
             // arm, each its own bindings and conditions (`parse_tuple_alternatives`).
             let mut alternatives: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
 
+            // @FR-P-Cap at the arm root — `p`, `p: _` and `p: (…)` bind the whole tuple, as a
+            // capture does over every other subject; the bare name and `p: _` take every tuple.
+            let mut root_capture: Option<u16> = None;
+            let mut root_set: Option<Value> = None;
+            let mut root_open = false;
+            let mut root_named = false;
             if let Some(id) = self.lexer.has_identifier() {
+                root_named = true;
                 if id == "_" {
                     is_wildcard = true;
+                } else if Self::is_binding_name(&id) {
+                    // `@FR-P-Cap-View` over a tuple VARIABLE that holds no record: the
+                    // capture is a second name for the variable, so the arm reads and writes
+                    // the subject's own place.  It has no variable of its own;
+                    // `@FR-P-CapNoAssign` knows it by its name (`capture_aliases`).
+                    if !has_place
+                        && let Value::Var(sv) = subject.unspan()
+                        && !self.first_pass
+                    {
+                        let sv = *sv;
+                        let before = self.vars.var(crate::variables::VarName::written(&id));
+                        self.vars
+                            .set_name(crate::variables::VarName::written(&id), sv);
+                        self.pattern_binds_pending
+                            .push((id.clone(), (before != u16::MAX).then_some(before)));
+                        self.capture_aliases
+                            .push((id.clone(), sv, self.pattern_bind_frames.len()));
+                        root_capture = Some(sv);
+                    } else {
+                        // Bound as the struct path binds its root capture: a view, never a copy.
+                        let mut hoisted = Vec::new();
+                        let bind_nr = self
+                            .bind_root_capture(&id, &cap_value, &cap_type, &mut hoisted)
+                            .unwrap_or(u16::MAX);
+                        root_set = hoisted.first().cloned();
+                        if self.first_pass {
+                            self.tuple_capture_matches.insert(capture_key);
+                        }
+                        bindings.extend(hoisted);
+                        root_capture = Some(bind_nr);
+                    }
+                    if self.lexer.has_token(":") {
+                        if matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "_")
+                        {
+                            self.lexer.has_identifier();
+                        } else if self.lexer.has_token("(") {
+                            root_open = true;
+                        } else if !self.first_pass {
+                            diagnostic!(
+                                self.lexer,
+                                Level::Error,
+                                "expected '_' or a tuple pattern '(...)' after `{id}:`"
+                            );
+                            bad_pattern = true;
+                        }
+                    }
                 } else if !self.first_pass {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "expected '_' or a tuple pattern '(...)' in tuple match"
+                        "expected '_', a name or a tuple pattern '(...)' in tuple match"
                     );
                 }
-            } else if self.lexer.has_token("(") {
+            }
+            if root_open || (root_capture.is_none() && !is_wildcard && self.lexer.has_token("(")) {
                 let first_names = self.pattern_binds_pending.len();
                 if self.parse_tuple_pattern_elements(
                     tmp,
@@ -1544,11 +1701,16 @@ impl Parser {
                 {
                     is_wildcard = true;
                 }
-            } else if !self.first_pass {
+                if let Some(set) = &root_set {
+                    for (binds_i, _) in &mut alternatives {
+                        binds_i.insert(0, set.clone());
+                    }
+                }
+            } else if !root_named && !self.first_pass {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "expected '_' or a tuple pattern '(...)' in tuple match"
+                    "expected '_', a name or a tuple pattern '(...)' in tuple match"
                 );
             }
 
@@ -1576,6 +1738,12 @@ impl Parser {
             if is_wildcard && guard_opt.is_none() {
                 has_wildcard = true;
             }
+            after_total |= guard_opt.is_none()
+                && (is_wildcard
+                    || ((!bindings.is_empty() || root_capture.is_some())
+                        && elem_conds.is_empty()
+                        && !bad_pattern
+                        && alternatives.is_empty()));
 
             self.expect_match_arm_arrow();
             let mut arm_body = Value::Null;
@@ -1678,6 +1846,19 @@ impl Parser {
             if has_wildcard {
                 self.lexer.has_token(",");
                 self.lexer.has_token(";");
+                // @FR-M-Wild — as in the slice, enum and scalar matches: an arm after a total
+                // `_` can never be selected, and is refused saying so (not "Expect token }").
+                if !self.lexer.peek_token("}") {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "a `_` arm matches everything, so this arm can never be selected \
+                             — move `_` to the end"
+                        );
+                    }
+                    continue;
+                }
                 break;
             }
             if self.lexer.peek_token("}") {
@@ -1715,11 +1896,26 @@ impl Parser {
             result_type = Type::optional(result_type);
         }
 
-        *code = v_block(
-            vec![v_set(tmp, subject), chain],
-            result_type.clone(),
-            "tuple_match",
-        );
+        // `@FR-B-Scope` — a vector element's work ref is the place a capture views, so it is
+        // declared in the match's own block, where the arms read it: set ahead of the copy of
+        // the element, not inside the copy's block.
+        let mut ops = Vec::with_capacity(3);
+        let mut subject = subject;
+        if has_place
+            && let Value::Var(w) = &cap_value
+            && let Value::Block(b) = subject.unspan()
+            && b.name == "tuple_unbox"
+            && b.operators.len() == 2
+            && matches!(b.operators[0].unspan(), Value::Set(sw, _) if sw == w)
+        {
+            let mut b_ops = b.operators.clone();
+            let reads = b_ops.pop().unwrap();
+            ops.push(b_ops.pop().unwrap());
+            subject = reads;
+        }
+        ops.push(v_set(tmp, subject));
+        ops.push(chain);
+        *code = v_block(ops, result_type.clone(), "tuple_match");
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
         self.own_joined_call_arms(code, &result_type);

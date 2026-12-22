@@ -604,10 +604,7 @@ impl Parser {
         if !self.data.is_placeholder_instance(d) {
             return u32::MAX;
         }
-        let Some(key) = Data::split_key(self.data.def(d).name()) else {
-            return u32::MAX;
-        };
-        let template = self.data.def_nr(key.rest);
+        let template = self.data.instance_key_target(d);
         if template == u32::MAX || self.data.def_type(template) != DefType::Generic {
             return u32::MAX;
         }
@@ -2114,7 +2111,24 @@ impl Parser {
                 if fnr == usize::MAX || self.closure_param == u16::MAX {
                     return Value::Block(bl);
                 }
-                self.closure_capture_read(rec, fnr)
+                let fresh = self.closure_capture_read(rec, fnr);
+                // The stamp holds the read, or what the template lowered AROUND it: a bind that
+                // copies the capture (`x = base` in a template lambda) is lowered where the read
+                // stood, so the stamp holds `x = null; …; OpAppendVector(x, <read>)`.  Only the
+                // read is the template's; the code around it is the bind, re-walked as any other
+                // (loft#2947: the whole stamp was replaced by the read, and `x` stayed null).
+                let mut bl = *bl;
+                let (Some(Value::Var(cp)), Some(lowered)) =
+                    (bl.operators.first().cloned(), bl.operators.get_mut(2))
+                else {
+                    return fresh;
+                };
+                if Self::is_closure_read(lowered, cp) {
+                    return fresh;
+                }
+                let mut lowered = std::mem::replace(lowered, Value::Null);
+                Self::replace_closure_reads(&mut lowered, cp, &fresh);
+                self.rewrite_generic_type_defaults(lowered)
             }
             // loft#1016 — the deferred `x?` default.  `bl.result` came through type
             // substitution, so it is the CONCRETE operand type by now, the way each sibling
@@ -2210,6 +2224,26 @@ impl Parser {
                 other
             }
         }
+    }
+
+    /// A field read of the closure record `cp` holds (`OpGet…(__closure, pos)`).
+    fn is_closure_read(v: &Value, cp: u16) -> bool {
+        matches!(v.unspan(), Value::Call(_, args) if matches!(args.first().map(Value::unspan), Some(Value::Var(c)) if *c == cp))
+    }
+
+    /// Every read of the closure record `cp` in `v`, outside a nested capture stamp (which the
+    /// walk re-lowers on its own), replaced by the instance's `fresh` read.
+    fn replace_closure_reads(v: &mut Value, cp: u16, fresh: &Value) {
+        if let Value::Block(bl) = v
+            && bl.name == Self::TV_CAPTURE
+        {
+            return;
+        }
+        if Self::is_closure_read(v, cp) {
+            *v = fresh.clone();
+            return;
+        }
+        v.for_each_child_mut(&mut |c| Self::replace_closure_reads(c, cp, fresh));
     }
 
     /// Does the work-ref `r` take a null-init in its function's preamble?  The one answer for

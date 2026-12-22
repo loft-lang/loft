@@ -249,7 +249,7 @@ fn copy_unknown_fields(data: &mut Data, d: u32) {
             && was != 0
             && !is_template(was)
         {
-            let resolved = data.def(was).returned.clone();
+            let resolved = data.named_type(was);
             set_attr_type_keeping_optional(data, d, nr, resolved, optional);
         } else if let Type::Vector(content, dep) = &attr_type
             && let Type::Unknown(was) = **content
@@ -375,7 +375,7 @@ pub fn actual_types_deferred(
                     && (!optional || was != 0)
                     && data.def_type(was) != DefType::TypeTemplate
                 {
-                    let resolved = data.def(was).returned.clone();
+                    let resolved = data.named_type(was);
                     if optional {
                         // Only the stub inside the `?` is replaced: `set_returned`'s
                         // "still unknown" check reads the wrapper as already set.
@@ -536,6 +536,50 @@ fn type_blocked(data: &Data, tp: &Type, seen: &mut Vec<u32>) -> bool {
         | Type::Trie(c, _, _) => layout_blocked(data, *c, seen),
         Type::Reference(c, deps) if deps.is_empty() => layout_blocked(data, *c, seen),
         _ => false,
+    }
+}
+
+/// Is `tp` a keyed collection of records — the database types a function's local makes
+/// ([`register_keyed`])?
+#[must_use]
+pub fn is_keyed(tp: &Type) -> bool {
+    matches!(
+        tp.base(),
+        Type::Hash(..) | Type::Index(..) | Type::Sorted(..) | Type::Radix(..) | Type::Trie(..)
+    )
+}
+
+/// The database type of the keyed collection `tp` a function's local holds, registered once its
+/// record is laid out.
+fn register_keyed(data: &Data, database: &mut Stores, tp: &Type) {
+    let content = |c: u32| Some(data.def(c).known_type).filter(|&t| t != u16::MAX);
+    match tp.base() {
+        Type::Hash(c, key, _) => {
+            if let Some(c_tp) = content(*c) {
+                database.hash(c_tp, key);
+            }
+        }
+        Type::Index(c, key, _) => {
+            if let Some(c_tp) = content(*c) {
+                database.index(c_tp, key);
+            }
+        }
+        Type::Sorted(c, key, _) => {
+            if let Some(c_tp) = content(*c) {
+                database.sorted(c_tp, key);
+            }
+        }
+        Type::Radix(c, key, _) => {
+            if let Some(c_tp) = content(*c) {
+                database.spatial(c_tp, key);
+            }
+        }
+        Type::Trie(c, key, _) => {
+            if let Some(c_tp) = content(*c) {
+                database.trie(c_tp, key);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -721,8 +765,10 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
             continue;
         }
         for a_nr in 0..data.attributes(d_nr) {
-            if let Type::Vector(content, _) = data.attr_type(d_nr, a_nr) {
-                let content_tp = *content;
+            // A `vector<T>?` field is the same vector behind a null sentinel, and needs the
+            // same wrapper.
+            if let Type::Vector(content, _) = data.attr_type(d_nr, a_nr).base() {
+                let content_tp = (**content).clone();
                 let wrapper_name = data.vector_wrapper_name(&content_tp);
                 if data.def_nr(&wrapper_name) == u32::MAX {
                     pending.push(content_tp);
@@ -817,34 +863,15 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
             // has a DENSE local somewhere in the program: that one registers it in time and
             // the nullable one inherits a correct layout.
             let tp = data.def(d_nr).variables.tp(v).base().clone();
-            match tp {
-                Type::Hash(c, key, _) => {
-                    let c_tp = data.def(c).known_type;
-                    if c_tp != u16::MAX {
-                        database.hash(c_tp, &key);
-                    }
-                }
-                Type::Index(c, key, _) => {
-                    let c_tp = data.def(c).known_type;
-                    if c_tp != u16::MAX {
-                        database.index(c_tp, &key);
-                    }
-                }
-                Type::Radix(c, key, _) => {
-                    let c_tp = data.def(c).known_type;
-                    if c_tp != u16::MAX {
-                        database.spatial(c_tp, &key);
-                    }
-                }
-                Type::Trie(c, key, _) => {
-                    let c_tp = data.def(c).known_type;
-                    if c_tp != u16::MAX {
-                        database.trie(c_tp, &key);
-                    }
-                }
-                _ => {}
+            if !matches!(tp, Type::Sorted(..)) {
+                register_keyed(data, database, &tp);
             }
         }
+    }
+    // A placed file's functions hold keyed collections no body parsed here registered: the
+    // file's unit names their types (`headers::Header::keyed`).
+    for tp in data.placed_keyed.clone() {
+        register_keyed(data, database, &tp);
     }
     record_reference_targets(data, database);
     report_unknown_key_fields(data, lexer);

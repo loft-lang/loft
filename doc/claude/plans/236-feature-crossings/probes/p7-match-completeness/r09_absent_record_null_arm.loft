@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// The same with a `null` arm first.
+struct R { k: integer, v: integer }
+fn say(r: R?) -> text { match r { null => "absent", R { k, v } => "{v}" } }
+fn main() { h: hash<R[k]> = [R { k: 1, v: 7 }]; println("{say(h[9])} {say(h[1])}"); }
+// EXPECT: absent 7

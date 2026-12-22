@@ -10,9 +10,10 @@
 use lex;
 use syntax;
 use el;
+use el_rows;
 use el_definitions;
 use el_expressions;
-use el_ex_call;
+use el_ex_instance;
 use el_ex_closure;
 use el_ex_match;
 use el_loop_walk;
@@ -35,7 +36,7 @@ use diagnostics;
 use lex_syntax_diag;
 use el_diag;
 use post_scope_lints;
-use scope_view_walk;
+use scope_by_index;
 use sandbox;
 use lil_test_ann;
 use lil_test_diag;
@@ -155,17 +156,20 @@ fn leading_use_region(source: text) -> text {
 fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
+  el_rows::start_unit(e);
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree);
+  el_definitions::first_pass_walks(e, tree);
   el_definitions::between_passes(e);
+  if diagnostics::has_errors(e.diags) {
+    return;
+  }
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree);
   el_definitions::finish_deferred_imports(e);
   el_loop_walk::decide(e);
-  el_ex_call::rebuild_stale(e);
+  el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
   el_ex_match::check_match_post_pass2(e);
   el_tret::promote_text_returns(e);
@@ -173,7 +177,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_walk_position::register_moved_vector_walks(e);
-  scope_view_walk::rewrite_link_reaims(e.b, e.base_def_count);
+  scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
   el_refhome::check_later_fresh_binds(e);
@@ -540,30 +544,31 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
   e.source = el::MAIN_SOURCE;
   e.first_pass = true;
   e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::first_pass_walks(e, tree ?? 0);
   el_definitions::between_passes(e);
-  e.first_pass = false;
-  e.line = 0;
-  el::reset_uses(e);
-  el_definitions::elab_file(e, tree ?? 0);
-  el_definitions::finish_deferred_imports(e);
-  el_loop_walk::decide(e);
-  el_ex_call::rebuild_stale(e);
-  el_ex_closure::check_closure_keeps(e);
-  el_ex_match::check_match_post_pass2(e);
-  el_tret::promote_text_returns(e);
-  el_buffers::promote_work_buffers(e);
-  el_store_text::mint_store_text_instances(e);
-  el_walk_replace::isolate_replaced_walk_sources(e);
-  el_walk_position::register_moved_vector_walks(e);
-  scope_view_walk::rewrite_link_reaims(e.b, e.base_def_count);
-  el_refhome::check_stored_reference_homes(e);
-  el_closure_flow::check_closure_keeps(e);
-  el_drop::synth_copy_cascades(e);
-  el_upgrade::synth_upgrade_drain(e);
-  el_drop::synth_drop_cascades(e);
-  el_definitions::mark_width32(e, upto);
+  if !diagnostics::has_errors(e.diags) {
+    e.first_pass = false;
+    e.line = 0;
+    el::reset_uses(e);
+    el_definitions::elab_file(e, tree ?? 0);
+    el_definitions::finish_deferred_imports(e);
+    el_loop_walk::decide(e);
+    el_ex_instance::rebuild_stale(e);
+    el_ex_closure::check_closure_keeps(e);
+    el_ex_match::check_match_post_pass2(e);
+    el_tret::promote_text_returns(e);
+    el_buffers::promote_work_buffers(e);
+    el_store_text::mint_store_text_instances(e);
+    el_walk_replace::isolate_replaced_walk_sources(e);
+    el_walk_position::register_moved_vector_walks(e);
+    scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
+    el_refhome::check_stored_reference_homes(e);
+    el_closure_flow::check_closure_keeps(e);
+    el_drop::synth_copy_cascades(e);
+    el_upgrade::synth_upgrade_drain(e);
+    el_drop::synth_drop_cascades(e);
+    el_definitions::mark_width32(e, upto);
+  }
   print(report::defs_report(e.b, upto, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
   if env_variable("LOFT_REPORT_STATE") == "1" {
     eprintln(report::state_report(e.b, upto));

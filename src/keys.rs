@@ -1023,7 +1023,9 @@ pub fn shadowed_by_method_lint_enabled() -> bool {
 /// copies a tail into the buffer copies PER ARM and leaves a `null` arm null, and copies a
 /// nullable local only where it is present — `materialize_vector_arms_into` for a collection,
 /// `materialize_return_into` for a record.  Copying a whole nullable tail into the buffer is the
-/// mistake every site on this path has to avoid: it answers the buffer on the null path too.
+/// mistake every site on this path has to avoid: the clear-and-append copy reads an absent
+/// source as EMPTY.  A collection's `null` arm answers the buffer marked absent instead
+/// (`null_exit::rewrite`, `@FR-N-Road`), which reads `null` and keeps one owner on every arm.
 ///
 /// The bind that receives a nullable record is the dense arm's
 /// (`use_analysis::first_bind_shape`), so the loft#1200 `__lbo_` flag stands down while this
@@ -1797,6 +1799,16 @@ pub fn no_coalesce_reassoc() -> bool {
 pub fn no_chain_arm_sink() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_CHAIN_ARM_SINK"))
+}
+
+/// `@FR-F-Ret`: a returned branch written out arm by arm takes an arm that is a struct literal's
+/// construction or a `??` chain as a unit — **DEFAULT ON**, both backends, read in the scopes
+/// pass at the return site.  `LOFT_NO_RETURN_UNIT_ARMS=1` declines the whole branch again where
+/// one arm is either: the first bisect step for a double release out of a returned branch whose
+/// other arm hands back a store of the frame.
+pub fn no_return_unit_arms() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_RETURN_UNIT_ARMS"))
 }
 
 /// `@FR-G-Assoc`, `@FR-B-Copy`: `??` is RIGHT-associative, so every operand of a
@@ -3868,7 +3880,8 @@ pub fn handed_host_borrows() -> bool {
 
 /// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture
 /// or a parameter as it is, which its signature reads as a store the call made: the caller
-/// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883).
+/// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883, loft#2947).
+/// An instance with a return buffer answers its own store instead of the buffer.
 #[must_use]
 pub fn lambda_instance_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -4136,6 +4149,16 @@ pub fn discharge_block_join() -> bool {
 pub fn tail_jump_frees_buffer() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_TAIL_JUMP_FREES_BUFFER"))
+}
+
+/// `LOFT_NO_ENUM_CAPTURE_SHARE=1` — `@FR-L-CapHeap`: a struct-enum capture is copied into the
+/// closure record at its creation again, instead of shared as a struct capture is
+/// (`Parser::closure_attr_type`).  The bisect step for a closure over an enum with fields that
+/// misses a write, or a rebind of its variable that frees a store twice or leaks.
+#[must_use]
+pub fn enum_capture_share_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_ENUM_CAPTURE_SHARE"))
 }
 
 /// `LOFT_NO_VALUE_CAPTURE_COPY=1` — a value-struct capture the closure does not write is shared

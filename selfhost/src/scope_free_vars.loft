@@ -24,6 +24,7 @@ use scope_handles;
 use scope_scan_set;
 use scope_witness;
 use scope_alias_partition;
+use scope_backings;
 
 // port: free_vars.rs struct Delivered — the return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
@@ -1236,14 +1237,24 @@ fn free_text(s: scope_scan::Scopes, v: integer) -> ir::Node {
   ir::NdCall { def_nr: s.ops.free_text, args: [ir::NdVar { n: v }] }
 }
 
+// `tmp = <branch>` written out per arm when an arm hands up a borrow of a store this frame frees at exit (loft#2021, `@FR-F-Ret`); empty for
+// any other value, which binds whole.  The tail's temp and the block tail's hoist both ask it.
+fn sink_borrowing_branch(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, expr: ir::Node, f: ir::Function) -> vector<ir::Node> {
+  if scope_args::is_value_branch(expr) && branch_arm_borrows_a_frame_local(s, b, expr, f) && sinkable(s, f, expr) {
+    return [scope_fn::v_set(tmp, ir::NdNull), sink(s, expr, tmp)];
+  }
+  []
+}
+
 // port: free_vars.rs fn bind_return_temp — a value branch an arm of which borrows a frame
 // local is written out per arm (`sink_return_branch`), behind the temp's null, so each arm's
 // bind is the call bind that copies a borrowed result (`@FR-O-Complete`, loft#2021).  A lifted
 // argument's preamble is hoisted out first, giving a mid-body return the body tail's shape,
 // whose bind adopts a mint by the callee's own facts (`@FR-F-Ret`, loft#2016).
 fn bind_return_temp(s: scope_scan::Scopes, b: ir::Bundle, tmp: integer, expr: ir::Node, f: ir::Function) -> vector<ir::Node> {
-  if scope_args::is_value_branch(expr) && branch_arm_borrows_a_frame_local(s, b, expr, f) && sinkable(s, expr) {
-    return [scope_fn::v_set(tmp, ir::NdNull), sink(s, expr, tmp)];
+  sunk = sink_borrowing_branch(s, b, tmp, expr, f);
+  if len(sunk) > 0 {
+    return sunk;
   }
   e = scope_fn::unspan(expr);
   match e {
@@ -1307,31 +1318,36 @@ fn branch_arm_borrows_a_frame_local(s: scope_scan::Scopes, b: ir::Bundle, n: ir:
   }
 }
 
-// A block result is asked through
-// `base()`, as every shape test is (`@FR-N-Shape`).
-fn sinkable(s: scope_scan::Scopes, n: ir::Node) -> boolean {
+// The arm shapes a plain bind takes: a call, a variable, a null, and as a unit a struct literal's
+// construction or a `??` chain, which the bind takes whole as a statement of its own does.  A
+// block result is asked through `base()`, as every shape test is (`@FR-N-Shape`).
+fn sinkable(s: scope_scan::Scopes, fun: ir::Function, n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
   match u {
     NdNull => true,
     NdVar => true,
     NdCall => true,
     NdCallRef => true,
-    NdIf { t, f } => sinkable(s, t) && sinkable(s, f),
+    NdIf { t, f } => sinkable(s, fun, t) && sinkable(s, fun, f),
     NdBlock { block } => {
       bl = block[0];
-      if bl.name == "ncc" || bl.name == "Object" {
-        return false;
+      // (`LOFT_NO_RETURN_UNIT_ARMS=1` declines both again; `LOFT_NO_CHAIN_ARM_SINK=1` the chain.)
+      if bl.name == "Object" {
+        return len(env_variable("LOFT_NO_RETURN_UNIT_ARMS")) == 0 && scope_backings::construction_work_ref(u, fun) >= 0;
+      }
+      if bl.name == "ncc" {
+        return len(env_variable("LOFT_NO_RETURN_UNIT_ARMS")) == 0 && len(env_variable("LOFT_NO_CHAIN_ARM_SINK")) == 0;
       }
       r = scope_fn::base(bl.result[0] ?? ir::TyVoid);
       if r is TyVoid || r is TyNull {
         return false;
       }
       l = last_non_free_result(s, bl.operators);
-      l >= 0 && sinkable(s, bl.operators[l]!)
+      l >= 0 && sinkable(s, fun, bl.operators[l]!)
     },
     NdInsert { items } => {
       l = last_non_free_result(s, items);
-      l >= 0 && sinkable(s, items[l]!)
+      l >= 0 && sinkable(s, fun, items[l]!)
     },
     _ => false
   }
@@ -1344,6 +1360,9 @@ fn sink(s: scope_scan::Scopes, n: ir::Node, tmp: integer) -> ir::Node {
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: sink(s, t, tmp), f: sink(s, f, tmp) },
     NdBlock { block } => {
       bl = block[0];
+      if bl.name == "Object" || bl.name == "ncc" {
+        return scope_fn::v_set(tmp, n);
+      }
       ops = bl.operators;
       l = last_non_free_result(s, ops);
       if l >= 0 {
@@ -1856,7 +1875,14 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
         }
         scope_scan::set_scope_of(s, tmp, s.scope);
         s.var_order += [tmp];
-        ls += [scope_fn::v_set(tmp, o)];
+        // A record branch an arm of which hands up a borrow of a local freed below is written
+        // out per arm, as the tail's is.
+        sunk: vector<ir::Node> = if is_heap_ref_result { sink_borrowing_branch(s, b, tmp, o, f) } else { [] };
+        if len(sunk) > 0 {
+          ls += sunk;
+        } else {
+          ls += [scope_fn::v_set(tmp, o)];
+        }
         if is_text_result {
           free_copied_text_sources(s, ls, o, pending, f);
         }

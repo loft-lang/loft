@@ -155,6 +155,11 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
       if scope_fn::owner_witness(f, v) >= 0 || scope_scan::get(s.owner_witness, v) >= 0 {
         skip = true;
       }
+      // `@FR-L-CapOwn` — a captured result local's store is released by the closure record,
+      // never against this buffer (loft#2953).
+      if scope_fn::is_captured(f, v) && env_variable("LOFT_NO_CAPTURED_UNPOOLED") == null {
+        skip = true;
+      }
       for op in ops {
         if frees_unguarded(b, op, v, av) {
           skip = true;

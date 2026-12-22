@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A library's function that jumps, called 100 000 deep from a program; and a library's generic over
+// `vector<T>` instantiated by the program.
+// Run: loft --lib libs n15_library_jump.loft
+use tail8::*;
+fn main() { v = [for i in 0..100000 { i }]; println("{count8(100000, 0)} {cnt8(v, 0, 0)}"); }
+// EXPECT: 100000 100000

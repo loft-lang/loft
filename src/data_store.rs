@@ -341,6 +341,9 @@ pub(crate) const VAR_MADE: u32 = 82;
 /// `@FR-H-Move` — an owned-join `??` temp a bind took (`Function::is_join_moved`): the loft
 /// port's scope pass reads it.
 pub(crate) const VAR_JOIN_MOVED: u32 = 83;
+/// `@FR-B-Ref-Alias` — a `&` written at a collection bind (`Function::is_amp_container_link`):
+/// the loft port's link re-aim follows a `&` vector-field link by it (@C191).
+pub(crate) const VAR_AMP_CONTAINER_LINK: u32 = 84;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -549,7 +552,7 @@ pub(crate) const DBTYPE_LINKED: u32 = 33;
 /// the program declared `#cwd` at `BUNDLE_CWD`.
 pub(crate) const BUNDLE_DATA: u32 = 0;
 pub(crate) const BUNDLE_TYPES: u32 = 32; // right after the inlined 32-byte `Data`
-pub(crate) const BUNDLE_CWD: u32 = 88;
+pub(crate) const BUNDLE_CWD: u32 = 92;
 /// `c_libraries: vector<ImageCLib>` (@PLN91 strand 12): the program's C libraries, for the
 /// loft-written C writer's `#c` bindings.
 pub(crate) const BUNDLE_C_LIBRARIES: u32 = 36;
@@ -571,10 +574,13 @@ pub(crate) const BUNDLE_LAZY_DRIVERS: u32 = 76;
 pub(crate) const BUNDLE_LAZY_REFUSAL: u32 = 80;
 /// `Data::open_world` (@PLN91 strand 12): an open program takes no whole-program rewrite, so
 /// the loft-written C writer plans no value records for it, as `Cx::value_records` plans none.
-pub(crate) const BUNDLE_OPEN_WORLD: u32 = 89;
+pub(crate) const BUNDLE_OPEN_WORLD: u32 = 93;
 /// `consts: vector<ImageConst>` (@PLN91 strand 12): each built constant's store words as the
 /// unit spells them (`c::const_words`), for the loft-written C writer.
 pub(crate) const BUNDLE_CONSTS: u32 = 84;
+/// `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
+/// the parser admitted, which the loft-written pass must find again in the lowered body.
+pub(crate) const BUNDLE_TAIL_SELF_ADMITTED: u32 = 88;
 /// The bundle root's size in bytes, and its claim in words (see `DATA_ROOT_WORDS`).
 pub(crate) const BUNDLE_STRIDE: u32 = 96;
 
@@ -682,7 +688,7 @@ pub(crate) const RUNIMG_CNATIVES: u32 = 96;
 pub(crate) const RUNIMG_CWD: u32 = 100;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_STRIDE: u32 = 104;
-/// `RunFnRef { def, drop, kind, cascade: integer, hidden: vector<integer> }` — a call through a function
+/// `RunFnRef { def, drop, kind, cascade: integer, hidden: vector<integer>, work: integer }` — a call through a function
 /// reference's shape.
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_DEF: u32 = 0;
@@ -693,9 +699,11 @@ pub(crate) const RUNFNREF_KIND: u32 = 16;
 #[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_CASCADE: u32 = 24;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNFNREF_HIDDEN: u32 = 32;
+pub(crate) const RUNFNREF_WORK: u32 = 32;
 #[cfg(any(feature = "mmap", test))]
-pub(crate) const RUNFNREF_STRIDE: u32 = 40;
+pub(crate) const RUNFNREF_HIDDEN: u32 = 40;
+#[cfg(any(feature = "mmap", test))]
+pub(crate) const RUNFNREF_STRIDE: u32 = 48;
 /// `RunGen { def, zone2: integer, text_args, ref_args, text_locals, owned_locals, tuple_refs:
 /// vector<integer> }` — a generator's frame facts (`gen_facts`).
 /// `RunSidecar { tp, hash, pcoll, pcontent, pkind, prangecontent: integer, prefusal,
@@ -1850,6 +1858,10 @@ mod tests {
         assert_eq!(pos(ids.variable, "const_view"), VAR_CONST_VIEW);
         assert_eq!(pos(ids.variable, "made"), VAR_MADE);
         assert_eq!(pos(ids.variable, "join_moved"), VAR_JOIN_MOVED);
+        assert_eq!(
+            pos(ids.variable, "amp_container_link"),
+            VAR_AMP_CONTAINER_LINK
+        );
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
 
@@ -2064,6 +2076,10 @@ mod tests {
         assert_eq!(pos(ids.bundle, "open_world"), BUNDLE_OPEN_WORLD);
         assert_eq!(pos(ids.bundle, "consts"), BUNDLE_CONSTS);
         assert_eq!(
+            pos(ids.bundle, "tail_self_admitted"),
+            BUNDLE_TAIL_SELF_ADMITTED
+        );
+        assert_eq!(
             u32::from(stores.size(ids.image_sql_plan)),
             IMAGESQLPLAN_STRIDE
         );
@@ -2190,6 +2206,7 @@ mod tests {
         assert_eq!(pos(ids.run_fn_ref, "kind"), RUNFNREF_KIND);
         assert_eq!(pos(ids.run_fn_ref, "cascade"), RUNFNREF_CASCADE);
         assert_eq!(pos(ids.run_fn_ref, "hidden"), RUNFNREF_HIDDEN);
+        assert_eq!(pos(ids.run_fn_ref, "work"), RUNFNREF_WORK);
         assert_eq!(u32::from(stores.size(ids.run_const)), RUNCONST_STRIDE);
         assert_eq!(pos(ids.run_const, "def"), RUNCONST_DEF);
         assert_eq!(pos(ids.run_const, "rec"), RUNCONST_REC);

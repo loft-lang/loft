@@ -89,7 +89,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  a nullable place — is refused while a closure built before it (its own
                  arguments, a loop around it) captures the local: which record the local holds
                  after it is a run-time fact (@C185).  A write INTO a non-null place lands in
-                 the shared record and runs.
+                 the shared record and runs.  An enum with fields is a record in a store, and
+                 is shared exactly as a struct is.
   (L-CapWrite)   a captured SCALAR the closure REASSIGNS is SHARED IN THE WRITE DIRECTION:
                  the closure's write reaches the outer variable, and a later call sees what
                  the previous one wrote.  This does not weaken (L-CapScalar) — the closure
@@ -97,8 +98,17 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  later writes — it says only where the closure's OWN write lands.  Sharing one
                  such variable between TWO closures is refused (a decided limit, not a gap);
                  the cure the refusal names is a struct field, which is (L-CapHeap) and shares
-                 in both directions.  The rule is nullability-agnostic: `Ï?` and `Ï` agree on
+                 in both directions.  A capture handed to a `&` parameter inside the closure
+                 is such a write (calls.md F-ParamRef): the callee writes the caller's place.  The rule is nullability-agnostic: `Ï?` and `Ï` agree on
                  all of it, which is what loft#1408 restored.
+                 A captured `S?` or enum-with-fields `E?` LOCAL a closure writes WHOLE is one
+                 variable too, shared in BOTH directions: a null, a first record and a
+                 replacement each reach the function, and the function's own writes reach the
+                 closure.  Every closure over that name reads the same variable, a second writer
+                 and a reader included, so none is refused.  What a write displaces is released
+                 then, as for any local ((H-Drop)), and the call of a closure that writes a place
+                 is a write of that place to a view or a bind held across it ((B-Copy),
+                 (B-Disturb)).
   (L-CapBox)     a captured scalar the closure REASSIGNS keeps its declared type exactly.
                  Its WIDTH, its RANGE and its reserved null sentinel are what the declaration
                  says, whatever storage the write is routed through — so a narrow capture

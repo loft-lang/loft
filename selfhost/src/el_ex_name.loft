@@ -1086,7 +1086,22 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if d < 0 {
+  // `parse_var_inner`'s bare-variant arm (@C98): a variant of the one enum owning the name, an
+  // enum this file imports nothing that names — the import cure, the value recovered as that
+  // enum's so the rest reads on.
+  if d < 0 && source < 0 && !e.first_pass {
+    vowners = enums_with_variant(e, name);
+    vdeclared = if len(vowners) == 1 { el::def(e, vowners[0]!).name.split('<')[0] ?? "" } else { "" };
+    if vdeclared != "" && len([for vpi in e.applied_imports if vpi.for_source == e.source { 1 }]) > 0 && el::source_nr(e, e.source, vdeclared) < 0 {
+      vcure = el_diag::import_cure(e, "bare variant '{name}' has no type here; its enum", vdeclared);
+      if vcure != "" {
+        el::diag_error(e, e.at, vcure);
+        vo = vowners[0]!;
+        return ex(ir::NdNull, if (el::def(e, vo).returned[0] ?? ir::TyVoid) is TyEnum { el::def(e, vo).returned[0]! } else { ir::TyNever });
+      }
+    }
+  }
+  if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
     el_diag::unknown_variable(e, vars, name, kind);
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   } else {
@@ -1195,6 +1210,12 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           // reads the closure record and retires it.)
           if e.first_pass {
             pv = make_capture_placeholder(vars, c);
+            // Pass 1 does not know yet what the body writes, so the proof is the placeholder's,
+            // as a local's, and its first write ends it (`@FR-N-Guard`).
+            if c.present {
+              el_ex_proof::push_present(vars, pv);
+              return ex(ir::NdVar { n: pv }, el_types::base(el_vars::tp(vars, pv)));
+            }
             return ex(ir::NdVar { n: pv }, el_vars::tp(vars, pv));
           }
           return ex(ir::NdNull, c.tp);
@@ -1205,8 +1226,34 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           ctp_dep = el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]);
           return ex(el_ir::v_block([ir::NdVar { n: e.closure_var }, ir::NdText { s: cslot }], ctp_dep, "tvcapture"), ctp_dep);
         }
-        return closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
+        cr = closure_capture_read(e, vars, e.closure_rec, e.closure_var, cslot, c.tp);
+        // `@FR-N-Store`: a shared record's field is its handle, which says nothing of absence;
+        // the capture is as nullable as the variable it names.
+        if !(cr.tp is TyOptional) && c.tp is TyOptional && el_ex_closure::record_type(e, c.tp) {
+          cr.tp = ir::TyOptional { inner: cr.tp };
+        }
+        if cr.tp is TyOptional {
+          ca = attr_nr(el::def(e, e.closure_rec), cslot);
+          in_cell = ca >= 0 && el_cell::cell_of(e, el::def(e, e.closure_rec).attributes[ca]!.typedef[0] ?? ir::TyVoid) >= 0;
+          if el_ex_proof::capture_proven(e, vars, c, in_cell, cr.code) {
+            cr.tp = el_types::base(cr.tp);
+          }
+        }
+        return cr;
       }
+    }
+  }
+  // `parse_var_inner`'s struct arm: inside a struct's own declaration (a field's check or
+  // default), a bare name no variable or definition takes is that field of the record `$`
+  // (`Var(0)`) — `n: integer assert(n > 0)`.
+  if v < 0 && e.context >= 0 && (el::def(e, e.context).def_type == el::DT_STRUCT || el::def(e, e.context).def_type == el::DT_TYPE_TEMPLATE) && el::def_nr(e, name) < 0 && el::def_nr(e, "n_{name}") < 0 {
+    sfa = attr_nr(el::def(e, e.context), name);
+    if sfa >= 0 && el_vars::count(vars) > 0 && el_vars::name_of(vars, 0) == "$" {
+      sft = el::def(e, e.context).attributes[sfa]!.typedef[0] ?? ir::TyVoid;
+      if e.first_pass {
+        return ex(ir::NdNull, sft);
+      }
+      return ex(field_get(e, e.context, sfa, ir::NdVar { n: 0 }) ?? ir::NdNull, sft);
     }
   }
   if v < 0 {
@@ -1253,8 +1300,9 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
   }
   // A whole heap local bound into a heap destination is a copy, made independent of its
   // source.  Only the bare name gets `copy_into`: a `.f`, `[i]`, `#attr` or `as` after it is
-  // another node, a projection that stays a view of its place (`@FR-H-View`), and a method
-  // call's receiver keeps the deps its `[self]` return borrows (loft#1407).
+  // another node, a projection that stays a view of its place (`@FR-H-View`; an index read,
+  // `@FR-B-View-Depth`), and a method call's receiver keeps the deps its `[self]` return borrows
+  // (loft#1407).
   if copy_into >= 0 {
     dd = heap_def(el_vars::tp(vars, copy_into));
     vd = heap_def(el_vars::tp(vars, v));
@@ -1957,6 +2005,10 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
     }
   }
   list += fills;
+  // The field checks a literal of the twin runs once it is built (`parse_object`).
+  if !has_base {
+    list += el_ex_into::field_checks(e, cd, r, file, line);
+  }
   obj_tp = if el::def(e, cd).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, cd).parent, is_ref: true, dep: [w] } } else if el::def(e, cd).def_type == el::DT_ENUM { ir::TyEnum { n: cd, is_ref: true, dep: [w] } } else { ir::TyReference { n: cd, dep: [w] } };
   el_ir::v_block(list + [r], obj_tp, "Object")
 }

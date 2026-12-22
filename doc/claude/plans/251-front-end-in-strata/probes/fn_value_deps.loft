@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe fn_value_deps (`@FR-O-Borrow-Final`): a call through a function value.  Prints
+// `f|[1,2]`.  The local `f` has the type `function([P], vector<integer> deps [1], ..)`: the
+// dependency list of `pick`'s result — a fact of `pick`'s body — rides on the TYPE of the local
+// that holds the function.  The call `f(p)` gives `v` no dependency, and `v` is freed as an
+// owner.
+struct P { xs: vector<integer> }
+
+fn pick(q: P) -> vector<integer> { q.xs }
+
+fn main() {
+  p = P{xs: [1, 2]};
+  f = pick;
+  v = f(p);
+  println("f|{v}");
+}

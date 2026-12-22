@@ -563,6 +563,65 @@ fn copies_for(body: &str, copies: &[Copy], by_name: &HashMap<&str, usize>) -> St
     out
 }
 
+/// `text` — the parts the bodies wrote beside themselves (a body's cold arms, its closures, a
+/// callee's work twin) — with each function no mark gives a file made a copy ([`SPLIT_COPY`]),
+/// for a per-file build (@PLN249).  A unit that build stores is used again by builds that do
+/// not write its bodies, and so not their parts either: each unit carries its own copy of every
+/// part it names.  A function already marked keeps its mark; a definition inside a
+/// preprocessor conditional stays with the one that opened it.
+#[must_use]
+pub fn parts_as_copies(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 8);
+    let mut cursor = text;
+    let stretch = |out: &mut String, part: &str| {
+        let mut chunk = String::new();
+        let mut depth = 0usize;
+        let flush = |out: &mut String, chunk: &mut String| {
+            if chunk.trim().is_empty() {
+                out.push_str(chunk);
+            } else {
+                let _ = write!(out, "\n{SPLIT_FN}{SPLIT_COPY}*/\n{chunk}{SPLIT_FN_END}\n");
+            }
+            chunk.clear();
+        };
+        for line in part.split_inclusive('\n') {
+            let bare = without_storage(line);
+            if depth == 0 && is_definition(bare) && function_name(bare).is_some() {
+                // The lines directly above the head that lead into it (a `#define` its body
+                // uses, a comment) go with it.
+                let mut lead = chunk.len();
+                for l in chunk.split_inclusive('\n').rev() {
+                    if !(l.starts_with("#define") || l.starts_with("/*") || l.starts_with("//")) {
+                        break;
+                    }
+                    lead -= l.len();
+                }
+                let next = chunk.split_off(lead);
+                flush(out, &mut chunk);
+                chunk = next;
+            }
+            if line.starts_with("#if") {
+                depth += 1;
+            } else if line.starts_with("#endif") {
+                depth = depth.saturating_sub(1);
+            }
+            chunk.push_str(line);
+        }
+        flush(out, &mut chunk);
+    };
+    while let Some(open) = cursor.find(SPLIT_FN) {
+        stretch(&mut out, &cursor[..open]);
+        let marked = &cursor[open..];
+        let end = marked
+            .find(SPLIT_FN_END)
+            .map_or(marked.len(), |e| e + SPLIT_FN_END.len());
+        out.push_str(&marked[..end]);
+        cursor = &marked[end..];
+    }
+    stretch(&mut out, cursor);
+    out
+}
+
 /// `rest` — the unit past its `SPLIT_SHARED` mark — cut into what no file owns, each file's
 /// functions and the copies (`SPLIT_COPY`), in the order the writer wrote them.
 fn by_file(rest: &str) -> (String, BTreeMap<String, String>, Vec<Copy>) {
@@ -571,7 +630,12 @@ fn by_file(rest: &str) -> (String, BTreeMap<String, String>, Vec<Copy>) {
     let mut copies: Vec<Copy> = Vec::new();
     let mut cursor = rest;
     while let Some(open) = cursor.find(SPLIT_FN) {
-        shared.push_str(&cursor[..open]);
+        // The newlines around a mark are no one's: kept, the shared unit's text (and so its
+        // object's key) would change with how many functions the files wrote.
+        let gap = &cursor[..open];
+        if !gap.trim().is_empty() {
+            shared.push_str(gap);
+        }
         let after = &cursor[open + SPLIT_FN.len()..];
         let Some(name_end) = after.find("*/") else {
             break;
@@ -712,7 +776,8 @@ fn exported_fns(
 /// The written `unit` as the units of a split build, each starting with a
 /// `SPLIT_UNIT <name>*/` line: the shared unit first, then one per file in a fixed order.
 /// `runtime_end` closes the runtime in the head: nothing before it is rewritten.  A unit with no
-/// `SPLIT_SHARED` mark is returned as it is.
+/// `SPLIT_SHARED` mark is returned as it is.  The build calls [`into_units_exporting`].
+#[cfg(test)]
 pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
     into_units_exporting(unit, runtime_end, &HashSet::new())
 }
@@ -742,6 +807,29 @@ fn take_prototypes<V>(
         }
     }
     (moved, kept)
+}
+
+/// The directive lines of `head` taken out of it, in order: the link inputs a `[c]` shim or a
+/// `#c` library gives the program, which the driver reads from the program's C
+/// (`c_driver::link_inputs`, `/* shim-archive: */`, `/* shim-source: */`, `/* bound: */`).
+fn take_directives(head: &mut String) -> String {
+    const DIRECTIVES: [&str; 4] = [
+        "/* link: ",
+        "/* shim-archive: ",
+        "/* shim-source: ",
+        "/* bound: ",
+    ];
+    let mut taken = String::new();
+    let mut rest = String::with_capacity(head.len());
+    for line in head.split_inclusive('\n') {
+        if DIRECTIVES.iter().any(|d| line.starts_with(d)) {
+            taken.push_str(line);
+        } else {
+            rest.push_str(line);
+        }
+    }
+    *head = rest;
+    taken
 }
 
 /// [`into_units`], with the functions named in `called_elsewhere` given external linkage
@@ -777,6 +865,9 @@ pub(crate) fn into_units_exporting(
     // A callback the head defines (`loft_init`) is called by the cold runtime: its definition is
     // the shared unit's, with external linkage, and every other unit gets its prototype.
     let (mut kept, called_back) = take_callbacks(&kept, &callbacks);
+    // The lines the driver reads its link inputs from are no item a unit names: the shared unit
+    // carries them, once, whatever item follows them in the head.
+    let directives = take_directives(&mut kept);
     // A variable the head declares `static` is a copy in every unit: one unit's write is not
     // another's read.  Program state is declared through `LOFT_STATE` (one definition, `extern`
     // elsewhere); a mutable `static` left in the head stops the build here, loudly, rather than
@@ -850,6 +941,9 @@ pub(crate) fn into_units_exporting(
         out.push_str(name);
         out.push_str("*/\n");
         out.push_str(&hot);
+        if own {
+            out.push_str(&directives);
+        }
         out.push_str(&unit_head(&items, &wanted, own));
         out.push_str(&protos);
         out.push_str(&body);
@@ -871,6 +965,38 @@ pub(crate) fn into_units_exporting(
 mod tests {
     use super::*;
 
+    /// @PLN249 — every part a body wrote beside itself becomes a copy of its own; a function
+    /// the writer marked keeps its mark, and a conditional stays one copy.
+    #[test]
+    fn a_bodys_parts_are_copies_each_unit_carries() {
+        let text = format!(
+            "\nstatic void p_cold0(loft_cx *cx) {{\n  f();\n}}\n\nstatic inline void q__wr(void) {{\n}}\n\
+             {SPLIT_FN}one.loft*/\nvoid wrap(void) {{\n}}\n{SPLIT_FN_END}\n\
+             #if X\nstatic void r(void) {{\n}}\n#else\nstatic void r(void) {{\n}}\n#endif\n\
+             #define S 1\nstatic void s(void) {{\n  S;\n}}\n#undef S\n"
+        );
+        let out = parts_as_copies(&text);
+        let (shared, files, copies) = by_file(&out);
+        assert!(
+            shared.trim().is_empty(),
+            "nothing is left to the shared unit: {shared:?}"
+        );
+        assert_eq!(
+            files.get("one.loft").map(String::as_str),
+            Some("\nvoid wrap(void) {\n}\n")
+        );
+        let defines: Vec<Vec<String>> = copies.iter().map(|c| c.defines.clone()).collect();
+        assert_eq!(
+            defines,
+            [vec!["p_cold0"], vec!["q__wr"], vec!["r", "r"], vec!["s"]]
+        );
+        assert!(
+            copies[3].text.starts_with("\n#define S 1\n"),
+            "a `#define` above a head goes with it: {:?}",
+            copies[3].text
+        );
+    }
+
     #[test]
     fn a_function_line_names_its_function_and_a_variable_none() {
         assert_eq!(function_name("int64_t n_f(int64_t v0_a) {"), Some("n_f"));
@@ -880,6 +1006,36 @@ mod tests {
             None
         );
         assert_eq!(function_name("    if (x) {"), None);
+    }
+
+    /// `(@PLN249)` — the driver reads a library's link inputs from the program's C: the
+    /// directive lines reach the linked units once, in the shared unit, whatever item follows
+    /// them in the head.  Here the typedef after them is named by no unit and is dropped.
+    /// @falsified-at 8857f4eb03: no unit carries the `/* link: */` line.
+    #[test]
+    fn the_link_directives_stay_with_the_shared_unit() {
+        let directives = "/* `[c] shim` of package p, 1 sources */\n/* shim-archive: /p/libx.a */\n/* link: /p/libx.a */\n/* shim-source: /p/x.c */\n/* bound: libx.dylib */\n";
+        let unit = format!(
+            "RT\nEND\n{directives}typedef struct lt_9 lt_9;\nstatic int64_t n_a(void);\n{SPLIT_SHARED}int main(void) {{ return n_a(); }}\n{SPLIT_FN}one.loft*/\nstatic int64_t n_a(void) {{\n  return 1;\n}}\n{SPLIT_FN_END}\n"
+        );
+        let units = into_units(&unit, "END\n");
+        assert!(
+            !units.contains("lt_9"),
+            "the unnamed typedef is dropped: {units}"
+        );
+        let parts: Vec<&str> = units.split(SPLIT_UNIT).filter(|p| !p.is_empty()).collect();
+        for line in [
+            "/* link: /p/libx.a */",
+            "/* shim-archive: /p/libx.a */",
+            "/* shim-source: /p/x.c */",
+            "/* bound: libx.dylib */",
+        ] {
+            assert_eq!(units.matches(line).count(), 1, "{line} once: {units}");
+            assert!(
+                parts[0].starts_with("shared*/") && parts[0].contains(line),
+                "{line} in the shared unit: {units}"
+            );
+        }
     }
 
     #[test]

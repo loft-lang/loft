@@ -369,10 +369,14 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     if callee == null {
       choice = if first {
         if len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null { binds::choice_var_arm(b, x.ops, d, f, value, var) } else { null }
+      } else if bare_value is NdVar {
+        null
       } else {
-        binds::choice_var_arm(b, x.ops, d, f, value, var)
+        // `bind_lowering::join_base_c`: the choice's whole-variable arm, else the oracle's base.
+        jbc = binds::join_base_c(b, x.ops, w.defs, d, f, value, var);
+        if jbc == null || jbc! == var { null } else { jbc }
       };
-      join_base = choice ?? -1;
+      join_base = if choice != null && choice! != 65535 && choice! != var { choice! } else { -1 };
     } else if binds::is_loft_defined(b.data.definitions[callee!]!) && !b.data.definitions[callee!]!.returned_ref {
       join_base = own::named_join_base(own::ownership_of(b, x.ops, d, value)) ?? -1;
     }

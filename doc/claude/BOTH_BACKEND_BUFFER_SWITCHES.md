@@ -373,3 +373,13 @@ names, and the caller's compare of the answer with its arguments' own stores sta
 the first bisect step for a use after free of a store a `reference<T>` field names, after a call
 answering a record read through it, or for a copy too many on that path (guard: the suite cell
 `rules/heap/H-RefHome/2915-a-record-answered-through-a-link-is-the-callers-own.loft`).
+
+**`LOFT_NO_RETURN_UNIT_ARMS=1`** (`@FR-F-Ret`, default-ON, scope pass, BOTH backends) declines
+to write a returned branch out arm by arm where one arm is a struct literal or a `??` chain.  A
+branch is written out so each arm binds the answer's own slot, and an arm answering a store of
+the frame (`pass(n, member(n))`, which may hand back the lifted `member(n)`) is copied there
+before the frame frees it; by default a literal or a chain beside such an arm is bound whole,
+as a statement of its own binds it (`Scopes::sink_borrowing_branch`).  With the switch the
+branch keeps its one bind and the frame frees the store it answers.  It is the first bisect
+step for a double release out of a returned `if` or `match` (guard: the suite cell
+`rules/calls/F-Ret/a-returned-branch-binds-each-arm-when-one-arm-is-a-literal-or-a-chain.loft`).

@@ -263,6 +263,19 @@ pub(super) fn emit_fn_ref_field_write(
             if target_is_4b && source_is_noncapturing {
                 return p.cl("OpSetInt4", &[ref_code, pos_val, Value::FnRefDnr(v)]);
             }
+            // `@FR-L-Escape` — a fn PARAMETER kept in a field that can hold a closure: the write
+            // keeps the function number and leaves the closure half as it is, as a named
+            // function's does.  Writing it is what makes the function KEEP the parameter
+            // (`closure_flow::kept_here`), and a capturing argument is refused at its call, so the
+            // value has no closure half to lose.  Without this, the line was legal or refused by
+            // whether some caller stored a capturing closure in the same field (P17-G5).
+            if !target_is_4b
+                && source_is_noncapturing
+                && p.vars.is_argument(v)
+                && !crate::env_once!(std::env::var_os("LOFT_NO_KEPT_PARAM_FIELD").is_some())
+            {
+                return p.cl("OpSetInt4", &[ref_code, pos_val, Value::FnRefDnr(v)]);
+            }
             // loft#1869, `@FR-L-Fn` — a closure record's capture of a fn-ref keeps the d_nr here
             // and the closure half in the `<name>__clos` capture beside it.
             if target_is_4b
@@ -462,6 +475,7 @@ pub(super) fn callee_param_writes(
     data: &Data,
     cache: &mut crate::fxhash::FxHashMap<u32, Vec<bool>>,
 ) -> Vec<bool> {
+    data.trace_row_read(fn_nr, "code", "callee_param_writes");
     if let Some(v) = cache.get(&fn_nr) {
         return v.clone();
     }
@@ -509,6 +523,7 @@ pub(crate) fn callee_param_whole_writes(
     data: &Data,
     cache: &mut HashMap<u32, Vec<bool>>,
 ) -> Vec<bool> {
+    data.trace_row_read(fn_nr, "code", "callee_param_whole_writes");
     if let Some(v) = cache.get(&fn_nr) {
         return v.clone();
     }
@@ -523,9 +538,15 @@ pub(crate) fn callee_param_whole_writes(
     }
     let mut out = vec![false; n];
     collect_param_whole_writes(def.code(), data, n, &mut out, cache);
+    // The link binds are the body's, whichever parameter they reach: collected once.
+    let binds = if out.iter().all(|w| *w) {
+        Vec::new()
+    } else {
+        var_link_binds(def.code(), data)
+    };
     for (p, slot) in out.iter_mut().enumerate() {
         if !*slot {
-            let links = whole_var_links(def.code(), data, p as u16);
+            let links = links_of(&binds, p as u16);
             if !links.is_empty() {
                 def.code().walk(&mut |node| {
                     if writes_whole_through(node, data, &links) {
@@ -563,17 +584,27 @@ fn var_link_bind(code: &Value, data: &Data) -> Option<(u16, u16)> {
 /// links (`c = &v; d = &c`).  A whole write of one of them that is not a (re-)bind writes `v`
 /// whole: `cur = &l; cur#remove` rebinds `l` as `l = l.next` does.
 pub(crate) fn whole_var_links(code: &Value, data: &Data, v: u16) -> Vec<u16> {
+    links_of(&var_link_binds(code, data), v)
+}
+
+/// Every link bind in `code` ([`var_link_bind`]): `(link, source)`.
+fn var_link_binds(code: &Value, data: &Data) -> Vec<(u16, u16)> {
     let mut binds: Vec<(u16, u16)> = Vec::new();
     code.walk(&mut |n| {
         if let Some(b) = var_link_bind(n, data) {
             binds.push(b);
         }
     });
+    binds
+}
+
+/// [`whole_var_links`] of `v` over binds already collected.
+fn links_of(binds: &[(u16, u16)], v: u16) -> Vec<u16> {
     let mut reach = vec![v];
     let mut at = 0;
     while at < reach.len() {
         let src = reach[at];
-        for (link, s) in &binds {
+        for (link, s) in binds {
             if *s == src && !reach.contains(link) {
                 reach.push(*link);
             }
@@ -1034,7 +1065,10 @@ impl Parser {
             u
         };
         self.merge_closure_attrs(union, rb, b);
-        for l in [a, b] {
+        for (l, own) in [(a, ra), (b, rb)] {
+            if own != union {
+                self.own_closure_record.entry(l).or_insert(own);
+            }
             self.data.definitions[l as usize].closure_record = union;
         }
     }

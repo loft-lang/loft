@@ -1,2 +1,3 @@
 uncarried	0
 port	selfhost/src/scope_host_store.loft
+registered	@PLN249	the port places no callee from a header: every callee body is in hand, so it reads `answers_only` from the body	selfhost/src/scope_host_store.loft

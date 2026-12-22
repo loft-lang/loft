@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe errors_staged (`@FR-F-Order`: "every diagnostic it gets"): three errors, and the
+// compiler reports ONE — line 10's, `Variable 'y' cannot change type from text to integer`.  The
+// two `Unknown function` errors are found by pass 2, which does not run once pass 1 has an
+// error.  With line 10 removed, both are reported.  So which errors a program with several
+// gets depends on the pass that finds each, and a front end read in strata reports a different
+// set for such a program.
+fn a() -> integer { nosuch(3) }
+fn m() -> integer { y: text = 5; 1 }
+fn b() -> integer { other(3) }
+
+fn main() {
+  println("{a()}{b()}{m()}");
+}

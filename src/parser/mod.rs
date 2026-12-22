@@ -334,7 +334,7 @@ pub(crate) struct BodyStart {
     /// The name index beside `attributes`, restored with them.
     pub(crate) attr_names: std::collections::HashMap<String, usize>,
     pub(crate) variables: crate::variables::Function,
-    /// The body pass 1 left, which pass 2 reads as its lookahead (`@FR-N-Index`'s length locals).
+    /// The body pass 1 left, which pass 2 reads as its lookahead.
     pub(crate) code: Value,
 }
 
@@ -693,6 +693,10 @@ pub struct Parser {
     /// (`u16::MAX` for a computed subject, which no guard can name), and every guard pass 2
     /// parsed, to be judged once every body is final (`check_match_guards`).
     pub(crate) match_subject_root: u16,
+    /// `@FR-M-Absent` — where a match over a nullable subject leaves its absent value to no arm,
+    /// so it answers null: the `(N-Store)` report there names the subject's cure (a `null` arm,
+    /// or `!` after the subject), not a branch's (`Parser::null_cure`).
+    pub(crate) absent_subject_matches: Vec<crate::lexer::Position>,
     pub(crate) guard_checks: Vec<control::GuardCheck>,
     /// loft#2492 — every call argument pass 2 parsed that may carry a closure record, to be
     /// judged once every body is final (`check_closure_keeps`).
@@ -906,6 +910,12 @@ pub struct Parser {
     /// `create_vector`, the field clear — as that site's insertion point, so the detach lands
     /// after the snapshot.  Reset per assignment beside [`Parser::assign_target`].
     pub(crate) build_snapshot_len: usize,
+    /// `(E-Asgn)` at a keyed destination, which takes no snapshot (loft#2008): the temps the
+    /// FIRST and the LAST of the literal's staged reads of the destination set.  Set by
+    /// `new_record`; `parse_vector` finds that run in the finished ops (later steps insert at
+    /// their head), moves it to the front and puts the `=` clear after it (P17-D10).  `None`
+    /// when no element reads the destination.
+    pub(crate) keyed_stage_end: Option<(u16, u16)>,
     /// @PLN86 step 0.1 — true while parsing the BODY of a sandboxed def.  Gates
     /// the parser nesting guard so it never touches trusted code (zero cost
     /// there); set per-def in `parse_function`, cleared at its end.
@@ -1085,6 +1095,10 @@ pub struct Parser {
     /// The entry file, as the lexer already holds it (a shared handle, no copy), for
     /// `program_scope`.  `None` before the entry file is loaded.
     program_entry: Option<crate::lexer::FileName>,
+    /// The file `MAIN_SOURCE` holds in THIS parse (`program_entry` keeps the session's first).
+    /// A library that `use`s it back binds the definitions already here
+    /// (`source_loaded_from`), as a library of a `use` cycle does.
+    main_file: Option<crate::lexer::FileName>,
     /// loft#1687 — per package a declared scope could not satisfy from the cache: the
     /// constraint and the versions the cache holds, so "library not found" can say which
     /// declaration was unmet instead of implying nothing is there.
@@ -1404,6 +1418,19 @@ pub struct Parser {
     /// Set while an argument for a record-backed `&(…)` parameter parses: a struct field of
     /// tuple type is then read with its address, as under `amp_pending` (loft#1883).
     pub(crate) tuple_place_wanted: bool,
+    /// Pass 1's tuple matches with an arm capturing the whole subject, `(function, line,
+    /// column)` of the `match`: pass 2 reads their subject WITH its address, so the capture
+    /// views a struct field's place (`@FR-P-Cap-View`).
+    pub(crate) tuple_capture_matches: std::collections::HashSet<(u32, u32, u32)>,
+    /// `@FR-P-Cap-View` — the arm-root captures that are a second name for the tuple variable
+    /// they match (`match t { p => … }`, `t` held on the stack): `(name, variable, the
+    /// pattern frame the name ends with)`.  The capture has no variable of its own, so the
+    /// refusal of its assignment (`refuse_binder_assign`) asks by the name, through
+    /// `alias_spelled`.
+    pub(crate) capture_aliases: Vec<(String, u16, usize)>,
+    /// Every read of a name in `capture_aliases`, in parse order: `(variable, name)`.  An
+    /// assignment asks whether its target was spelled through one since its own start.
+    pub(crate) alias_spelled: Vec<(u16, String)>,
     /// A `loop-source-written` notice held to the end of its statement
     /// (`Parser::settle_loop_write`): `(where, what the loop read, the place belongs to the
     /// innermost loop, the depth of the block whose statement wrote it)`.
@@ -1695,6 +1722,25 @@ pub struct Parser {
     /// `@FR-F-Reach` — each qualifier the second pass resolved to a library: the file it is
     /// written in, the qualifier, the library and where (`qualifier_reach.rs`).
     qualifier_reach: Vec<(u16, String, u16, Position)>,
+    /// `@FR-F-Order` (@PLN250) — which walk of pass 1 is running: 0 the whole first pass in
+    /// one walk (the standard library, and `LOFT_NO_HEADER_SWEEP=1`), 1 the header sweep (every
+    /// item declared, every function body stepped over), 2 the body sweep (every body read,
+    /// every item already declared).  `header_sweep.rs`.
+    header_sweep: u8,
+    /// The function the header sweep declared for each `fn`, by the file, line and column of
+    /// its keyword: the body sweep reads that body into it.
+    swept_fns: HashMap<(u16, u32, u32), u32>,
+    /// Where the header sweep's reading of each other item ended, by where it started: the
+    /// body sweep steps over the item to there.
+    swept_items: HashMap<(u16, u32, u32), (u32, u32)>,
+    /// @PLN251 O2 — the body sweep's walk in mention order (`walk_order.rs`).
+    walk: walk_order::Walk,
+    /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
+    /// header sweep declared mentions, by that function.  `LOFT_TRACE_MENTIONS=1` prints them.
+    mentions: std::collections::BTreeMap<u32, std::collections::BTreeSet<String>>,
+    /// What the header sweep declared, read by `header_sweep_tests` against the finished parse.
+    #[cfg(test)]
+    swept_declarations: Vec<crate::data::Definition>,
     /// How many identifiers pass 1 could not resolve to anything, and so turned into a
     /// fresh variable of unknown type.
     ///
@@ -1723,6 +1769,15 @@ pub struct Parser {
     /// A COUNTER for the same reason as its sibling: the question is whether the stretch of
     /// source a caller parsed contained one, which is a difference between two readings.
     unresolved_types: u32,
+    /// The field reads pass 1 built: it has no layouts yet, so each holds the position
+    /// sentinel, and only a reading pass 2 makes again places it.  A parameter default is
+    /// replayed from pass 1's tree, so one reading a field is lowered into a function of its
+    /// own, whose body pass 2 reads (`@FR-F-Default`).  A COUNTER, as its siblings are.
+    unplaced_fields: u32,
+    /// While a parameter default is parsed, every variable it reads (`var_usages`): the
+    /// earlier parameters a lowered default takes are the ones it names, whatever the tree an
+    /// unresolved type collapsed kept of them (`@FR-F-Default`, `@FR-F-Order`).
+    default_reads: Option<Vec<u16>>,
     /// @PLN115 — record each resolved identifier occurrence during parse.  DEFAULT
     /// OFF (only the LSP parse sets it, S3); zero-cost when off.  See
     /// `doc/claude/plans/115-resolution-index/`.
@@ -1816,6 +1871,12 @@ pub struct Parser {
     /// capture shares a record or collection with the binding it names (LOFT_LITERALS.md § Closures), so
     /// the closure may write it no more than that binding may.
     pub(crate) capture_const: std::collections::HashSet<String>,
+    /// `@FR-N-Guard` — what the lambda being parsed knows of its captures' presence.
+    pub(crate) capture_proofs: condition_facts::CaptureProofs,
+    /// `@FR-N-Guard` — per definition, the names the lambdas built in it write, at any depth
+    /// ([`Parser::note_relayed_capture_writes`]).  Pass 1 fills it, pass 2 reads it.
+    pub(crate) relayed_capture_writes:
+        std::collections::HashMap<u32, std::collections::HashSet<String>>,
     /// The `capture_const` of each enclosing lambda, restored where `capture_context` is.
     pub(crate) capture_const_saved: Vec<std::collections::HashSet<String>>,
     /// loft#1869 — the closure LAMBDA each fn-ref local of the enclosing scope holds, by name,
@@ -1856,6 +1917,11 @@ pub struct Parser {
     /// different type ([`Parser::unite_field_closure_records`]).  Read through
     /// [`Parser::capture_attr`].
     pub(crate) capture_alias: std::collections::HashMap<(u32, String), String>,
+    /// loft#1874 — a lambda's OWN closure record, kept when
+    /// [`Parser::unite_field_closure_records`] points it at a union record shared with the other
+    /// lambdas of one fn field: the names the lambda itself captures, where the union holds
+    /// every lambda's.  Absent for a lambda never united.
+    pub(crate) own_closure_record: std::collections::HashMap<u32, u32>,
     /// loft#2886, `@FR-L-CapOwn` — the function each capturing lambda is written in (its
     /// FRAME: the body that builds its closure record), recorded on pass 1.
     pub(crate) lambda_frames: std::collections::HashMap<u32, u32>,
@@ -2236,6 +2302,10 @@ pub struct Parser {
     /// non-zero literal) is provably fit and types NON-null; otherwise it types `τ?`. Same
     /// push/truncate/invalidate discipline as `narrowed_non_null`.
     pub(crate) divisor_nonzero: Vec<u16>,
+    /// `@FR-N-Guard` — the names a single-name test proved NULL on the side being parsed
+    /// (`if x == null { … }`), with the same push/truncate/put-out discipline as
+    /// `narrowed_non_null`.  Read only to word a refusal: an assignment there fills a default.
+    pub(crate) narrowed_null: Vec<u16>,
     /// `(subject, discriminants)` pairs an enclosing `is` / `is not` test proves — a variable or
     /// a projection (`code[b]`), compared by IR shape (`same_projection`) — so `s as Variant`
     /// and `s.field` are checked directly when every proven discriminant supports them.
@@ -2269,17 +2339,6 @@ pub struct Parser {
     /// NON-null. Pushed for the THEN branch in `parse_if`, truncated on exit — same discipline as
     /// `divisor_nonzero`, but keyed on the (index, vector) pair via `VecKey`.
     pub(crate) index_bounded: Vec<(u16, crate::parser::operators::VecKey)>,
-    /// `(N-Index)` — the locals of the definition being parsed (`.0`) that hold a vector's
-    /// length for the rest of it, read off its pass-1 body (`.1`: the local and the variable the
-    /// vector is reached through), and the vector each one's pass-2 assignment named (`.2`).
-    pub(crate) length_locals: (
-        u32,
-        Vec<(u16, u16)>,
-        Vec<(u16, crate::parser::operators::VecKey)>,
-    ),
-    /// Set when an index read was trusted through a length local: the assignment it stands in
-    /// may narrow the local pass 1 typed `τ?` without that fact (`parse_assign`).
-    pub(crate) length_local_read: std::cell::Cell<bool>,
     /// Plan-07 phase 4h — site of the most recently parsed field
     /// read.  Set by `Parser::field()` after each read, taken by
     /// `handle_null_coalesce` to mark the read as defended when
@@ -2472,6 +2531,7 @@ mod forward_links;
 mod generic_writes;
 mod generics;
 mod head_cells;
+mod header_sweep;
 mod hints;
 mod imports;
 pub(crate) mod length_locals;
@@ -2492,6 +2552,7 @@ mod place_values;
 mod places;
 mod qualifier_reach;
 mod read_values;
+mod rows;
 mod sandbox;
 mod ship_assertions;
 mod state_trace;
@@ -2505,6 +2566,7 @@ mod visibility;
 mod vp_census;
 mod walk_follow;
 mod walk_holder;
+mod walk_order;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 pub(crate) mod walk_replace_args;
@@ -2619,8 +2681,17 @@ impl Parser {
             qualified_stubs: std::collections::HashMap::new(),
             deferred_import_misses: Vec::new(),
             qualifier_reach: Vec::new(),
+            header_sweep: 0,
+            swept_fns: HashMap::new(),
+            swept_items: HashMap::new(),
+            walk: walk_order::Walk::default(),
+            mentions: std::collections::BTreeMap::new(),
+            #[cfg(test)]
+            swept_declarations: Vec::new(),
             unresolved_names: 0,
             unresolved_types: 0,
+            unplaced_fields: 0,
+            default_reads: None,
             data,
             database: Stores::new(),
             lexer: Lexer::default(),
@@ -2678,6 +2749,7 @@ impl Parser {
             match_subject: crate::data::AliasFact::Plain,
             match_arm_facts: Vec::new(),
             match_subject_root: u16::MAX,
+            absent_subject_matches: Vec::new(),
             guard_checks: Vec::new(),
             closure_arguments: Vec::new(),
             carrier_arguments: Vec::new(),
@@ -2723,6 +2795,7 @@ impl Parser {
             fn_field_displaces: false,
             assign_replaces: false,
             build_snapshot_len: 0,
+            keyed_stage_end: None,
             in_sandbox: false,
             parse_depth: 0,
             depth_overflowed: false,
@@ -2788,6 +2861,9 @@ impl Parser {
             pending_arg_posts: Vec::new(),
             pending_tuple_args: Vec::new(),
             tuple_place_wanted: false,
+            tuple_capture_matches: std::collections::HashSet::new(),
+            capture_aliases: Vec::new(),
+            alias_spelled: Vec::new(),
             pending_loop_write: None,
             pattern_binds_pending: Vec::new(),
             pattern_bind_frames: Vec::new(),
@@ -2878,6 +2954,7 @@ impl Parser {
             root_dep_pins: None,
             program_scope: None,
             program_entry: None,
+            main_file: None,
             cache_unmet: std::collections::HashMap::new(),
             #[cfg(feature = "registry")]
             registry_refused: std::collections::HashSet::new(),
@@ -2925,6 +3002,8 @@ impl Parser {
             capture_context: Vec::new(),
             capture_owner: std::collections::HashMap::new(),
             capture_const: std::collections::HashSet::new(),
+            capture_proofs: condition_facts::CaptureProofs::default(),
+            relayed_capture_writes: std::collections::HashMap::new(),
             capture_const_saved: Vec::new(),
             capture_fn_lambda: std::collections::HashMap::new(),
             last_closure_lambda: u32::MAX,
@@ -2934,6 +3013,7 @@ impl Parser {
             captured_names: Vec::new(),
             branch_sunk_vectors: std::collections::HashSet::new(),
             capture_alias: std::collections::HashMap::new(),
+            own_closure_record: std::collections::HashMap::new(),
             lambda_frames: std::collections::HashMap::new(),
             union_slot_frames: std::collections::HashMap::new(),
             value_capture_writes: std::collections::HashMap::new(),
@@ -3023,13 +3103,12 @@ impl Parser {
             const_operands: std::collections::HashSet::new(),
             narrowed_non_null_exprs: Vec::new(),
             divisor_nonzero: Vec::new(),
+            narrowed_null: Vec::new(),
             variant_proven: Vec::new(),
             math_sign_proven: Vec::new(),
             text_payload_views: std::collections::HashMap::new(),
             last_index_fit: false,
             index_bounded: Vec::new(),
-            length_locals: (u32::MAX, Vec::new(), Vec::new()),
-            length_local_read: std::cell::Cell::new(false),
             last_field_read_site: None,
             #[cfg(feature = "registry")]
             advisory_checked: std::collections::HashSet::new(),
@@ -3712,6 +3791,7 @@ impl Parser {
                         self.bind_own_module(&id, &pkg, &f, lib_alias.as_ref(), spec, "");
                         continue;
                     }
+                    self.alias_unit_use(&id);
                     // @PLN249 B4 — a library with a fresh header is placed from it, and is
                     // then bound below as a loaded library is.
                     self.place_from_header(&id);
@@ -3730,38 +3810,7 @@ impl Parser {
                         }
                     }
                     if self.data.use_exists(&id) {
-                        let lib_source = self.data.get_source(&id);
-                        // `@FR-F-Reach` — any spelling of a `use` reaches the library.
-                        self.data.note_reach_edge(self.data.source, lib_source);
-                        if bare_use {
-                            self.data.record_bare_use(self.data.source, &id, lib_source);
-                        }
-                        // @PLN22 Phase 3 — register the library alias for `m::` access.
-                        if let Some(alias) = &lib_alias {
-                            self.data.use_alias(alias, lib_source);
-                        }
-                        // A bare `use foo;` binds only the `foo::` qualifier, and so does
-                        // `use foo as m;` (`m::`): names come in unqualified only through
-                        // an explicit `::*` or `::(…)` spec, so a library growing a name
-                        // can never collide with the program's own (@C98).
-                        // …but a bare one still brings the library's operator definitions
-                        // (`Data::import_operators`), so it queues an empty name list.
-                        let import_spec = spec.or(Some(ImportSpec::Names(Vec::new())));
-                        if let Some(import_spec) = import_spec {
-                            self.pending_imports.push(PendingImport {
-                                for_source: self.data.source,
-                                lib_source,
-                                spec: import_spec,
-                                public: self.use_public,
-                            });
-                        }
-                        if !self.lexer.has_token(";") {
-                            diagnostic!(
-                                self.lexer,
-                                Level::Error,
-                                "Missing ';' after 'use {id}' — use statements must end with a semicolon"
-                            );
-                        }
+                        self.bind_loaded_use(&id, lib_alias.as_ref(), spec, bare_use);
                         continue;
                     }
                     // A manifest check inside `lib_path` can REFUSE a package it found —
@@ -3778,7 +3827,13 @@ impl Parser {
                     let refused = self.lexer.diagnostics().level() == Level::Fatal
                         && level_before != Level::Fatal;
                     let f_exists = file_exists(&f) || { self.lexer.page_file(&f).is_some() };
-                    if f_exists {
+                    if f_exists && self.is_main_file(&f) {
+                        // A `use` cycle through the program: its file is loaded already, as the
+                        // program.  Read again, each of its types would be two (loft#2941).
+                        self.data.use_alias(&id, crate::data::MAIN_SOURCE);
+                        self.record_use_path(&id, &f);
+                        self.bind_loaded_use(&id, lib_alias.as_ref(), spec, bare_use);
+                    } else if f_exists {
                         let cur = &self.lexer.pos().file;
                         self.todo_files.push((cur.to_string(), self.data.source));
                         self.use_add_file(&id, &f);
@@ -3884,125 +3939,130 @@ impl Parser {
         // `!had_use`: explicit-mode files (any `use`, and the stdlib) are skipped
         // entirely — the author manages their libraries by hand there.  Read +
         // scan each remaining file at most once (cache keyed by path).
-        if !had_use && *self.lexer.pos().file == *auto_use_scan_file {
-            let (refs, calls, type_refs, bare_calls) =
-                if let Some(c) = self.auto_use_scan_cache.get(auto_use_scan_file.as_str()) {
-                    c.clone()
-                } else {
-                    let src = self
-                        .lexer
-                        .source_text(auto_use_scan_file.as_str())
-                        .map_or_else(
-                            || self.read_source(auto_use_scan_file.as_str()),
-                            str::to_string,
-                        );
-                    // A type the file DECLARES is its own, never a trigger: a script with
-                    // its own `struct Path` must not load a package that also has one — nor
-                    // one with its own variant `Run { … }` a package's `struct Run`.
-                    let declared = crate::libscan::scan_declared_names(&src);
-                    // Likewise a function the file DECLARES: its own `fn set` wins over a
-                    // library's builder of that name, which `pkg::set(…)` still reaches.  Nor
-                    // is a name the stdlib (or a loaded file) already defines: the scan hands
-                    // back slices, and only a survivor is allocated — one key buffer serves
-                    // every lookup (the allocation pins count each `format!`).
-                    let (bare, fns, methods) =
-                        crate::libscan::scan_bare_calls_and_fn_declarations(&src);
-                    let mut key = String::with_capacity(64);
-                    let bare_calls: Vec<String> = bare
-                        .into_iter()
-                        .filter(|f| !fns.contains(f))
-                        .filter(|f| {
-                            key.clear();
-                            key.push_str("n_");
-                            key.push_str(f);
-                            self.data.def_nr(&key) == u32::MAX
-                        })
-                        .map(str::to_string)
-                        .collect();
-                    // A method the file DECLARES is in reach (`@FR-Disp-Trigger`): a program's
-                    // own `fn put(self: Cv, …)` must not load a library that exports a `put`.
-                    // The scan sees names, not receivers, so a same-named method
-                    // of another type needs its `use` — which the library's types usually
-                    // supply through the type half.
-                    let calls: Vec<String> = crate::libscan::scan_method_calls(&src)
-                        .into_iter()
-                        .filter(|m| !methods.contains(&m.as_str()))
-                        .collect();
-                    let pair = (
-                        crate::libscan::scan_qualified_lib_refs(&src),
-                        calls,
-                        crate::libscan::scan_type_refs(&src)
-                            .into_iter()
-                            .filter(|t| !declared.contains(t))
-                            .collect(),
-                        bare_calls,
-                    );
-                    self.auto_use_scan_cache
-                        .insert(auto_use_scan_file.to_string(), pair.clone());
-                    pair
-                };
-            // Tier-0: `lib::x` — the library is named directly.
-            let mut to_load: Vec<String> = Vec::new();
-            for name in refs {
-                if self.data.use_exists(&name) {
-                    // `@FR-F-Reach` — loaded for this file's qualifier (on the first pass, or
-                    // by another file first): this file reaches it.
-                    let lib = self.data.get_source(&name);
-                    self.data.note_reach_edge(self.data.source, lib);
-                    continue;
-                }
-                if self.data.def_nr(&name) != u32::MAX {
-                    continue;
-                }
-                if !to_load.contains(&name) {
-                    to_load.push(name);
-                }
-            }
-            // Tier-1: `obj.method(…)` — map the method to its providing package
-            // via the trigger surface of the current package (+ trigger-enabled
-            // deps), derived once and cached.
-            if !calls.is_empty() {
-                let map = self.trigger_map(auto_use_scan_file.as_str());
-                // Catalog fallback is built lazily — only read index.json once a
-                // method misses the local (current package + deps) trigger map.
-                let mut catalog: Option<std::collections::HashMap<String, String>> = None;
-                for m in calls {
-                    let pkg = if let Some(p) = map.get(&m) {
-                        Some(p.clone())
+        // A library placed from its header (@PLN249) is loaded at once, where a whole build
+        // suspends this file until the library is parsed and then scans it again: the scan runs
+        // a second time, so the imports its triggers fire are queued before the file is read.
+        for _visit in 0..2 {
+            let mut placed_any = false;
+            if !had_use && *self.lexer.pos().file == *auto_use_scan_file {
+                let (refs, calls, type_refs, bare_calls) =
+                    if let Some(c) = self.auto_use_scan_cache.get(auto_use_scan_file.as_str()) {
+                        c.clone()
                     } else {
-                        if catalog.is_none() {
-                            catalog = Some(self.catalog_trigger_map());
-                        }
-                        catalog.as_ref().and_then(|c| c.get(&m).cloned())
+                        let src = self
+                            .lexer
+                            .source_text(auto_use_scan_file.as_str())
+                            .map_or_else(
+                                || self.read_source(auto_use_scan_file.as_str()),
+                                str::to_string,
+                            );
+                        // A type the file DECLARES is its own, never a trigger: a script with
+                        // its own `struct Path` must not load a package that also has one — nor
+                        // one with its own variant `Run { … }` a package's `struct Run`.
+                        let declared = crate::libscan::scan_declared_names(&src);
+                        // Likewise a function the file DECLARES: its own `fn set` wins over a
+                        // library's builder of that name, which `pkg::set(…)` still reaches.  Nor
+                        // is a name the stdlib (or a loaded file) already defines: the scan hands
+                        // back slices, and only a survivor is allocated — one key buffer serves
+                        // every lookup (the allocation pins count each `format!`).
+                        let (bare, fns, methods) =
+                            crate::libscan::scan_bare_calls_and_fn_declarations(&src);
+                        let mut key = String::with_capacity(64);
+                        let bare_calls: Vec<String> = bare
+                            .into_iter()
+                            .filter(|f| !fns.contains(f))
+                            .filter(|f| {
+                                key.clear();
+                                key.push_str("n_");
+                                key.push_str(f);
+                                self.data.def_nr(&key) == u32::MAX
+                            })
+                            .map(str::to_string)
+                            .collect();
+                        // A method the file DECLARES is in reach (`@FR-Disp-Trigger`): a program's
+                        // own `fn put(self: Cv, …)` must not load a library that exports a `put`.
+                        // The scan sees names, not receivers, so a same-named method
+                        // of another type needs its `use` — which the library's types usually
+                        // supply through the type half.
+                        let calls: Vec<String> = crate::libscan::scan_method_calls(&src)
+                            .into_iter()
+                            .filter(|m| !methods.contains(&m.as_str()))
+                            .collect();
+                        let pair = (
+                            crate::libscan::scan_qualified_lib_refs(&src),
+                            calls,
+                            crate::libscan::scan_type_refs(&src)
+                                .into_iter()
+                                .filter(|t| !declared.contains(t))
+                                .collect(),
+                            bare_calls,
+                        );
+                        self.auto_use_scan_cache
+                            .insert(auto_use_scan_file.to_string(), pair.clone());
+                        pair
                     };
-                    if let Some(pkg) = pkg
-                        && !self.data.use_exists(&pkg)
-                        && !to_load.contains(&pkg)
-                    {
-                        to_load.push(pkg);
+                // Tier-0: `lib::x` — the library is named directly.
+                let mut to_load: Vec<String> = Vec::new();
+                for name in refs {
+                    if self.data.use_exists(&name) {
+                        // `@FR-F-Reach` — loaded for this file's qualifier (on the first pass, or
+                        // by another file first): this file reaches it.
+                        let lib = self.data.get_source(&name);
+                        self.data.note_reach_edge(self.data.source, lib);
+                        continue;
+                    }
+                    if self.data.def_nr(&name) != u32::MAX {
+                        continue;
+                    }
+                    if !to_load.contains(&name) {
+                        to_load.push(name);
                     }
                 }
-            }
-            // Tier-1, the type half: `c: Command = …` names a type a trigger-enabled
-            // dependency declares.  Local map only (no catalog): a type the file does not
-            // define and no declared package provides stays the ordinary "Undefined type".
-            // A loaded package binds only its `pkg::` qualifier (@C98), so each type that
-            // fired is also imported by name, as `use pkg::(Type);` would — a name the file
-            // reached for, never the whole library.
-            // The import is queued once the package IS loaded: this file resumes from its
-            // start after the dependency has been parsed (`todo_files`), the scan runs
-            // again, and the name then resolves — the same two visits an explicit
-            // `use pkg::(Type);` makes.
-            if !type_refs.is_empty() {
-                let _ = self.trigger_map(auto_use_scan_file.as_str());
-                for t in type_refs {
-                    let Some(pkg) = self.auto_use_type_map.get(&t).cloned() else {
-                        continue;
-                    };
-                    if self.data.use_exists(&pkg) {
-                        let lib_source = self.data.get_source(&pkg);
-                        let cur = self.data.source;
-                        if !self.data.import_name(lib_source, cur, &t, &t, false)
+                // Tier-1: `obj.method(…)` — map the method to its providing package
+                // via the trigger surface of the current package (+ trigger-enabled
+                // deps), derived once and cached.
+                if !calls.is_empty() {
+                    let map = self.trigger_map(auto_use_scan_file.as_str());
+                    // Catalog fallback is built lazily — only read index.json once a
+                    // method misses the local (current package + deps) trigger map.
+                    let mut catalog: Option<std::collections::HashMap<String, String>> = None;
+                    for m in calls {
+                        let pkg = if let Some(p) = map.get(&m) {
+                            Some(p.clone())
+                        } else {
+                            if catalog.is_none() {
+                                catalog = Some(self.catalog_trigger_map());
+                            }
+                            catalog.as_ref().and_then(|c| c.get(&m).cloned())
+                        };
+                        if let Some(pkg) = pkg
+                            && !self.data.use_exists(&pkg)
+                            && !to_load.contains(&pkg)
+                        {
+                            to_load.push(pkg);
+                        }
+                    }
+                }
+                // Tier-1, the type half: `c: Command = …` names a type a trigger-enabled
+                // dependency declares.  Local map only (no catalog): a type the file does not
+                // define and no declared package provides stays the ordinary "Undefined type".
+                // A loaded package binds only its `pkg::` qualifier (@C98), so each type that
+                // fired is also imported by name, as `use pkg::(Type);` would — a name the file
+                // reached for, never the whole library.
+                // The import is queued once the package IS loaded: this file resumes from its
+                // start after the dependency has been parsed (`todo_files`), the scan runs
+                // again, and the name then resolves — the same two visits an explicit
+                // `use pkg::(Type);` makes.
+                if !type_refs.is_empty() {
+                    let _ = self.trigger_map(auto_use_scan_file.as_str());
+                    for t in type_refs {
+                        let Some(pkg) = self.auto_use_type_map.get(&t).cloned() else {
+                            continue;
+                        };
+                        if self.data.use_exists(&pkg) {
+                            let lib_source = self.data.get_source(&pkg);
+                            let cur = self.data.source;
+                            if !self.data.import_name(lib_source, cur, &t, &t, false)
                             && !self.pending_imports.iter().any(|pi| {
                                 pi.for_source == cur
                                     && matches!(&pi.spec, ImportSpec::Names(n) if n.iter().any(|(a, _)| *a == t))
@@ -4015,39 +4075,39 @@ impl Parser {
                                 public: false,
                             });
                         }
-                    } else if !to_load.contains(&pkg) {
-                        to_load.push(pkg);
+                        } else if !to_load.contains(&pkg) {
+                            to_load.push(pkg);
+                        }
                     }
                 }
-            }
-            // Tier-1, the builder half: a bare `set(words)` names a function a trigger-enabled
-            // package DECLARES as a builder (`[triggers] builders`).  A name the stdlib or an
-            // already-loaded file defines is never a trigger (the stdlib's `set` would win and a
-            // library cannot take it); the declared packages' map first, then the catalog.  As
-            // for a type, a loaded package binds only its qualifier, so the one name that fired
-            // is imported, as `use pkg::(set);` would — never the library's whole surface.
-            if !bare_calls.is_empty() {
-                let _ = self.trigger_map(auto_use_scan_file.as_str());
-                let mut catalog: Option<std::collections::HashMap<String, String>> = None;
-                // No second look at whether the name is defined: the scan filtered the stdlib's
-                // and the loaded files' names when this file was FIRST read, and its cache is
-                // what every later visit reads.  A look here sees the builder's own definition —
-                // on the visit after the load, and on all of pass 2, which then never loaded the
-                // package, so the builder was called with its pass-1 body (@PLN236 D7).
-                for f in bare_calls {
-                    let pkg = if let Some(p) = self.auto_use_builder_map.get(&f) {
-                        Some(p.clone())
-                    } else {
-                        if catalog.is_none() {
-                            catalog = Some(self.catalog_builder_map());
-                        }
-                        catalog.as_ref().and_then(|c| c.get(&f).cloned())
-                    };
-                    let Some(pkg) = pkg else { continue };
-                    if self.data.use_exists(&pkg) {
-                        let lib_source = self.data.get_source(&pkg);
-                        let cur = self.data.source;
-                        if !self.data.import_name(lib_source, cur, &f, &f, false)
+                // Tier-1, the builder half: a bare `set(words)` names a function a trigger-enabled
+                // package DECLARES as a builder (`[triggers] builders`).  A name the stdlib or an
+                // already-loaded file defines is never a trigger (the stdlib's `set` would win and a
+                // library cannot take it); the declared packages' map first, then the catalog.  As
+                // for a type, a loaded package binds only its qualifier, so the one name that fired
+                // is imported, as `use pkg::(set);` would — never the library's whole surface.
+                if !bare_calls.is_empty() {
+                    let _ = self.trigger_map(auto_use_scan_file.as_str());
+                    let mut catalog: Option<std::collections::HashMap<String, String>> = None;
+                    // No second look at whether the name is defined: the scan filtered the stdlib's
+                    // and the loaded files' names when this file was FIRST read, and its cache is
+                    // what every later visit reads.  A look here sees the builder's own definition —
+                    // on the visit after the load, and on all of pass 2, which then never loaded the
+                    // package, so the builder was called with its pass-1 body (@PLN236 D7).
+                    for f in bare_calls {
+                        let pkg = if let Some(p) = self.auto_use_builder_map.get(&f) {
+                            Some(p.clone())
+                        } else {
+                            if catalog.is_none() {
+                                catalog = Some(self.catalog_builder_map());
+                            }
+                            catalog.as_ref().and_then(|c| c.get(&f).cloned())
+                        };
+                        let Some(pkg) = pkg else { continue };
+                        if self.data.use_exists(&pkg) {
+                            let lib_source = self.data.get_source(&pkg);
+                            let cur = self.data.source;
+                            if !self.data.import_name(lib_source, cur, &f, &f, false)
                             && !self.pending_imports.iter().any(|pi| {
                                 pi.for_source == cur
                                     && matches!(&pi.spec, ImportSpec::Names(n) if n.iter().any(|(a, _)| *a == f))
@@ -4060,49 +4120,54 @@ impl Parser {
                                 public: false,
                             });
                         }
-                    } else if !to_load.contains(&pkg) {
-                        to_load.push(pkg);
+                        } else if !to_load.contains(&pkg) {
+                            to_load.push(pkg);
+                        }
                     }
                 }
+                // Resolve every path first (before a `switch` changes the cwd), then
+                // load with the proven todo_files + use_add + switch shape.
+                let mut resolved: Vec<(String, String)> = Vec::new();
+                for n in to_load {
+                    if self.data.use_exists(&n) {
+                        continue;
+                    }
+                    let f = self.lib_path(&n);
+                    // A library must never be loaded from the file being parsed RIGHT
+                    // NOW.  A package that qualifies a call with its own name
+                    // (`graphics::color_r(..)` inside `src/graphics.loft`) resolves the
+                    // library to that same file, and parsing it a second time into one
+                    // parser re-registers every definition — which surfaces as
+                    // "cannot redefine method `x` on `text`" naming the file's own line,
+                    // an error about the source disagreeing with itself (loft#656).
+                    // Free functions merely duplicated silently; a METHOD made it fatal.
+                    // The definitions are already present, so skipping is not a
+                    // work-around: the load has nothing left to do.
+                    if self.is_current_source(&f) {
+                        self.use_add_file(&n, &f);
+                        self.record_use_path(&n, &f);
+                        continue;
+                    }
+                    if file_exists(&f) {
+                        resolved.push((n, f));
+                    }
+                }
+                for (name, f) in resolved {
+                    // @PLN249 B4 — placed from a fresh header, the library is loaded.
+                    self.place_at(&name, &f);
+                    if self.data.use_exists(&name) {
+                        placed_any = true;
+                        continue;
+                    }
+                    let cur = self.lexer.pos().file.to_string();
+                    self.todo_files.push((cur, self.data.source));
+                    self.use_add_file(&name, &f);
+                    self.record_use_path(&name, &f);
+                    self.switch_to_dep(&f);
+                }
             }
-            // Resolve every path first (before a `switch` changes the cwd), then
-            // load with the proven todo_files + use_add + switch shape.
-            let mut resolved: Vec<(String, String)> = Vec::new();
-            for n in to_load {
-                if self.data.use_exists(&n) {
-                    continue;
-                }
-                let f = self.lib_path(&n);
-                // A library must never be loaded from the file being parsed RIGHT
-                // NOW.  A package that qualifies a call with its own name
-                // (`graphics::color_r(..)` inside `src/graphics.loft`) resolves the
-                // library to that same file, and parsing it a second time into one
-                // parser re-registers every definition — which surfaces as
-                // "cannot redefine method `x` on `text`" naming the file's own line,
-                // an error about the source disagreeing with itself (loft#656).
-                // Free functions merely duplicated silently; a METHOD made it fatal.
-                // The definitions are already present, so skipping is not a
-                // work-around: the load has nothing left to do.
-                if self.is_current_source(&f) {
-                    self.use_add_file(&n, &f);
-                    self.record_use_path(&n, &f);
-                    continue;
-                }
-                if file_exists(&f) {
-                    resolved.push((n, f));
-                }
-            }
-            for (name, f) in resolved {
-                // @PLN249 B4 — placed from a fresh header, the library is loaded.
-                self.place_at(&name, &f);
-                if self.data.use_exists(&name) {
-                    continue;
-                }
-                let cur = self.lexer.pos().file.to_string();
-                self.todo_files.push((cur, self.data.source));
-                self.use_add_file(&name, &f);
-                self.record_use_path(&name, &f);
-                self.switch_to_dep(&f);
+            if !placed_any {
+                break;
             }
         }
         // The dependencies are resolved: a manifest read on the way is reported as itself
@@ -4121,10 +4186,29 @@ impl Parser {
         self.file += 1;
         self.line = 0;
         loop {
+            if self.walk_ahead() {
+                continue;
+            }
             let mark_at = *self.lexer.peek_pos();
+            self.walk_item_key(mark_at);
             let marked = self.read_definition_marks();
             let is_pub = std::mem::take(&mut self.pub_taken) || self.lexer.has_token("pub");
             self.test_mark = self.read_definition_marks() || marked;
+            // `@FR-F-Order` — the body sweep reads function bodies only; the header sweep
+            // declared every other item.
+            if self.sweeping_bodies()
+                && !self.lexer.peek_token("fn")
+                && !self.lexer.peek_token("operator")
+                && self.lexer.peek().has != LexItem::None
+            {
+                self.test_mark = false;
+                self.routine_marks.clear();
+                if !self.step_over_item() {
+                    break;
+                }
+                continue;
+            }
+            let item_at = *self.lexer.peek_pos();
             let before = self.data.definitions();
             let adopted_before = self.data.adopted_stub_count();
             if self.lexer.diagnostics().level() == Level::Fatal
@@ -4138,6 +4222,8 @@ impl Parser {
             {
                 break;
             }
+            self.note_swept_item(&item_at);
+            self.note_walk_item(mark_at);
             // @PLN244 — the same for a deviation marker.
             if !self.routine_marks.is_empty() {
                 let at = self.routine_marks_at.take().unwrap_or(mark_at);
@@ -4174,6 +4260,7 @@ impl Parser {
             for d_nr in self.data.adopted_since(adopted_before).to_vec() {
                 self.data.def_mut(d_nr).pub_visible = is_pub;
             }
+            self.walk_back();
         }
         let res = self.lexer.peek().clone();
         if res.has != LexItem::None && self.lexer.diagnostics().level() != Level::Fatal {
@@ -4644,6 +4731,7 @@ pub(crate) fn callee_param_reassigns(
     data: &Data,
     cache: &mut HashMap<u32, Vec<bool>>,
 ) -> Vec<bool> {
+    data.trace_row_read(fn_nr, "code", "callee_param_reassigns");
     if let Some(v) = cache.get(&fn_nr) {
         return v.clone();
     }
@@ -4656,9 +4744,8 @@ pub(crate) fn callee_param_reassigns(
     if *def.code() == Value::Null || n == 0 {
         return vec![false; n];
     }
-    let body = def.code().clone();
     let mut out = vec![false; n];
-    collect_param_reassigns(&body, data, n, &mut out, cache);
+    collect_param_reassigns(def.code(), data, n, &mut out, cache);
     let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
     let merged: Vec<bool> = prev.iter().zip(out.iter()).map(|(a, b)| *a || *b).collect();
     cache.insert(fn_nr, merged.clone());
@@ -4686,6 +4773,7 @@ pub(crate) fn callee_param_rebinds_owned(
     data: &Data,
     cache: &mut HashMap<u32, Vec<bool>>,
 ) -> Vec<bool> {
+    data.trace_row_read(fn_nr, "code", "callee_param_rebinds_owned");
     if let Some(v) = cache.get(&fn_nr) {
         return v.clone();
     }
@@ -4698,9 +4786,8 @@ pub(crate) fn callee_param_rebinds_owned(
     if *def.code() == Value::Null || n == 0 {
         return vec![false; n];
     }
-    let body = def.code().clone();
     let mut out = vec![false; n];
-    collect_param_rebinds_owned(&body, fn_nr, data, n, &mut out, cache);
+    collect_param_rebinds_owned(def.code(), fn_nr, data, n, &mut out, cache);
     let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
     let merged: Vec<bool> = prev.iter().zip(out.iter()).map(|(a, b)| *a || *b).collect();
     cache.insert(fn_nr, merged.clone());
@@ -4849,6 +4936,8 @@ pub(crate) fn rename(op: &str) -> &str {
 }
 #[cfg(test)]
 mod h5_changed_source_tests;
+#[cfg(test)]
+mod header_sweep_tests;
 #[cfg(test)]
 mod plan86_admission_tests;
 #[cfg(test)]

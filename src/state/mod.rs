@@ -734,6 +734,12 @@ pub struct State {
     /// Empty on every run that makes no fn-ref call to a buffer-taking callee, which is the
     /// overwhelming majority — the cost when unused is one `is_empty` branch per return.
     fnref_bufs: Vec<(u32, DbRef)>,
+    /// The WORK buffers a fn-ref call site allocated for the callee at each frame depth
+    /// (`@FR-R-WorkBuffer`'s function-value clause: the call mints one per hidden work
+    /// parameter and releases it after the call).  A work buffer is never the answer, so
+    /// unlike `fnref_bufs` nothing is compared at the return: the frame's entries are freed
+    /// when it returns (@PLN239 P4 S7 step 4b).
+    fnref_work: Vec<(u32, DbRef)>,
     /// The allocation counter as each live fn-ref call found it, by callee frame depth.
     ///
     /// Paired with `Store::alloc_serial`, this is what separates a store the callee MINTED
@@ -1178,6 +1184,7 @@ impl State {
             debug: None,
             call_stack: Vec::new(),
             fnref_bufs: Vec::new(),
+            fnref_work: Vec::new(),
             fnref_calls: Vec::new(),
             fnref_borrowed_return: None,
             data_ptr: crate::data_ref::DataRef::NONE,
@@ -1421,73 +1428,7 @@ impl State {
             }
             (fv, asz)
         };
-        // PLAN51 V-c interp — when the callee was promoted by `ref_return`
-        // (parser/control.rs:3175) it has hidden Reference / Vector /
-        // struct-Enum attribute(s) appended to its signature, but the
-        // bytecode call site (codegen.rs:2489 generate_call_ref) emits
-        // only the user-visible args (the parser's CallRef IR omits
-        // hidden bufs because injecting them at IR-level conflicts with
-        // the native dispatch's per-candidate handling at emit.rs:670-686
-        // and breaks Flat-struct lambdas whose return doesn't engage
-        // ref_return).  Reconcile here by pushing one EMPTY allocated
-        // DbRef per hidden attr (via `stores.null()`) onto the eval
-        // stack.  The callee's body either:
-        //   (a) reassigns the slot via OpDatabase (struct literal /
-        //       nested call) — OpDatabase's `clear + claim` reuses our
-        //       allocated store; no leak.
-        //   (b) uses the slot directly (vector body's
-        //       `pre_alloc_vector`) — needs a real store_nr; we
-        //       provided one.
-        // We use `null()` (size=u32::MAX dynamic marker) so both shapes
-        // work uniformly.  Sentinel (`store_nr=u16::MAX`) is NOT safe
-        // here: bytecode VM's OpDatabase at src/state/io.rs:708 calls
-        // `clear(db)` unconditionally → OOB on u16::MAX (allocation.rs:421).
-        let mut hidden_bufs_size: u16 = 0;
-        let mut allocated_bufs: Vec<DbRef> = Vec::new();
-        // Most callees take no hidden buffer: ask that with a borrow, and take a share of the
-        // table only for the loop below, which allocates through `self` while it reads.
-        let has_hidden = self
-            .data_ptr
-            .get()
-            .is_some_and(|d| d.def(d_nr as u32).attributes().iter().any(|a| a.hidden));
-        let handle = if has_hidden {
-            self.data_ptr.clone()
-        } else {
-            crate::data_ref::DataRef::NONE
-        };
-        if let Some(data) = handle.get() {
-            let attr_count = data.def(d_nr as u32).attributes().len();
-            for a_idx in 0..attr_count {
-                let attr = &data.def(d_nr as u32).attributes()[a_idx];
-                if !attr.hidden {
-                    continue;
-                }
-                let Some(buf) = self.hidden_return_buffer(data, &attr.typedef) else {
-                    continue;
-                };
-                // loft#717 — accumulate the stack movement the push ACTUALLY made
-                // rather than the 12 bytes a `DbRef` measures.  `put_stack` steps a
-                // slot to its alignment, so a `DbRef` occupies 16, and the closure
-                // read below — which re-expresses `fn_var` against the shifted TOS —
-                // landed 4 bytes short for every buffer pushed here.
-                //
-                // Neither half shows it alone: with no closure there is nothing to
-                // misread, and with no hidden buffer the shift is zero.  It takes a
-                // capturing closure that ALSO returns a struct, and then the callee
-                // receives a garbage closure `DbRef` and faults.
-                // `formal/closures-history.md` D-clo-7 — remember the store, because
-                // this call site is the only owner it will ever have.  A DIRECT call mints
-                // its return buffer as a caller local that scope exit frees; here the
-                // buffer is minted per call and handed to a callee that may deliver its
-                // return some other way (it minted its own store, or the delivery slot was
-                // rebound to a borrow), and then nothing frees it.  [`Self::fn_return`]
-                // does, against the value that actually came back.
-                allocated_bufs.push(buf);
-                let before = self.stack_pos;
-                self.put_stack(buf);
-                hidden_bufs_size += u16::try_from(self.stack_pos - before).unwrap_or(0);
-            }
-        }
+        let (hidden_bufs_size, allocated_bufs, work_bufs) = self.push_fnref_hidden(d_nr);
         // Read closure DbRef from bytes 8..20 of the fn-ref slot.
         // fn_var is distance from fn_ref slot START to TOS; slot+8 = TOS-(fn_var-8).
         // NOTE: read closure BEFORE pushing hidden bufs above would have
@@ -1536,6 +1477,9 @@ impl State {
         for buf in allocated_bufs {
             self.fnref_bufs.push((frame_depth, buf));
         }
+        for buf in work_bufs {
+            self.fnref_work.push((frame_depth, buf));
+        }
         // loft#1185 — the allocation counter as it stands BEFORE the callee runs.  A store the
         // callee hands back whose stamp is above this was minted inside the call and has no
         // owner anywhere; one at or below it was already there (a capture, an argument) and is
@@ -1543,6 +1487,89 @@ impl State {
         self.fnref_calls
             .push((frame_depth, self.database.stores_allocated));
         self.fn_call(d_nr as u32, total, code_pos);
+    }
+
+    /// Push the hidden buffers of the function `d_nr` that a call through a function value
+    /// owes it: the stack span they took, the answer buffers, and the work buffers.
+    fn push_fnref_hidden(&mut self, d_nr: usize) -> (u16, Vec<DbRef>, Vec<DbRef>) {
+        // PLAN51 V-c interp — when the callee was promoted by `ref_return`
+        // (parser/control.rs:3175) it has hidden Reference / Vector /
+        // struct-Enum attribute(s) appended to its signature, but the
+        // bytecode call site (codegen.rs:2489 generate_call_ref) emits
+        // only the user-visible args (the parser's CallRef IR omits
+        // hidden bufs because injecting them at IR-level conflicts with
+        // the native dispatch's per-candidate handling at emit.rs:670-686
+        // and breaks Flat-struct lambdas whose return doesn't engage
+        // ref_return).  Reconcile here by pushing one EMPTY allocated
+        // DbRef per hidden attr (via `stores.null()`) onto the eval
+        // stack.  The callee's body either:
+        //   (a) reassigns the slot via OpDatabase (struct literal /
+        //       nested call) — OpDatabase's `clear + claim` reuses our
+        //       allocated store; no leak.
+        //   (b) uses the slot directly (vector body's
+        //       `pre_alloc_vector`) — needs a real store_nr; we
+        //       provided one.
+        // We use `null()` (size=u32::MAX dynamic marker) so both shapes
+        // work uniformly.  Sentinel (`store_nr=u16::MAX`) is NOT safe
+        // here: bytecode VM's OpDatabase at src/state/io.rs:708 calls
+        // `clear(db)` unconditionally → OOB on u16::MAX (allocation.rs:421).
+        let mut hidden_bufs_size: u16 = 0;
+        let mut allocated_bufs: Vec<DbRef> = Vec::new();
+        let mut work_bufs: Vec<DbRef> = Vec::new();
+        // Most callees take no hidden buffer: ask that with a borrow, and take a share of the
+        // table only for the loop below, which allocates through `self` while it reads.
+        let has_hidden = self
+            .data_ptr
+            .get()
+            .is_some_and(|d| d.def(d_nr as u32).attributes().iter().any(|a| a.hidden));
+        let handle = if has_hidden {
+            self.data_ptr.clone()
+        } else {
+            crate::data_ref::DataRef::NONE
+        };
+        if let Some(data) = handle.get() {
+            let attr_count = data.def(d_nr as u32).attributes().len();
+            for a_idx in 0..attr_count {
+                let attr = &data.def(d_nr as u32).attributes()[a_idx];
+                if !attr.hidden {
+                    continue;
+                }
+                let Some(buf) = self.hidden_return_buffer(data, &attr.typedef) else {
+                    continue;
+                };
+                // loft#717 — accumulate the stack movement the push ACTUALLY made
+                // rather than the 12 bytes a `DbRef` measures.  `put_stack` steps a
+                // slot to its alignment, so a `DbRef` occupies 16, and the closure
+                // read below — which re-expresses `fn_var` against the shifted TOS —
+                // landed 4 bytes short for every buffer pushed here.
+                //
+                // Neither half shows it alone: with no closure there is nothing to
+                // misread, and with no hidden buffer the shift is zero.  It takes a
+                // capturing closure that ALSO returns a struct, and then the callee
+                // receives a garbage closure `DbRef` and faults.
+                // `formal/closures-history.md` D-clo-7 — remember the store, because
+                // this call site is the only owner it will ever have.  A DIRECT call mints
+                // its return buffer as a caller local that scope exit frees; here the
+                // buffer is minted per call and handed to a callee that may deliver its
+                // return some other way (it minted its own store, or the delivery slot was
+                // rebound to a borrow), and then nothing frees it.  [`Self::fn_return`]
+                // does, against the value that actually came back.
+                //
+                // A WORK buffer is never the value that comes back (`@FR-R-WorkBuffer`: no
+                // view, copy or link of it leaves the callee's frame), so it is not asked
+                // about: the call releases it when the callee returns, whatever it answered
+                // (`fnref_work`, @PLN239 P4 S7 step 4b).
+                if attr.work_buffer {
+                    work_bufs.push(buf);
+                } else {
+                    allocated_bufs.push(buf);
+                }
+                let before = self.stack_pos;
+                self.put_stack(buf);
+                hidden_bufs_size += u16::try_from(self.stack_pos - before).unwrap_or(0);
+            }
+        }
+        (hidden_bufs_size, allocated_bufs, work_bufs)
     }
 
     /// The store a fn-ref call site hands a callee for its hidden return buffer of type
@@ -1976,6 +2003,9 @@ impl State {
         if !self.fnref_bufs.is_empty() || !self.fnref_calls.is_empty() {
             self.release_fnref_bufs(value);
         }
+        if !self.fnref_work.is_empty() {
+            self.release_fnref_work();
+        }
         crate::walks::end_frame(self.call_stack.len() as u32, &mut self.database.allocations);
         self.call_stack.pop();
     }
@@ -2052,6 +2082,27 @@ impl State {
             .any(|b| b.store_nr == buf.store_nr)
         {
             self.fnref_bufs.push((depth, buf));
+        }
+    }
+
+    /// Free the work buffers [`Self::fn_call_ref`] allocated for the frame now returning.
+    ///
+    /// Each is released outright: the callee never frees a work buffer it was handed (as a
+    /// parameter it takes no exit free, `@FR-R-WorkBuffer`), and never answers one.  Entries
+    /// of a deeper frame that unwound some other way (a coroutine truncation) are dropped, as
+    /// [`Self::release_fnref_bufs`] drops its own.
+    fn release_fnref_work(&mut self) {
+        let depth = u32::try_from(self.call_stack.len())
+            .unwrap_or(u32::MAX)
+            .saturating_sub(1);
+        while let Some(&(d, buf)) = self.fnref_work.last() {
+            if d < depth {
+                break;
+            }
+            self.fnref_work.pop();
+            if d == depth {
+                self.free_ref_db(buf);
+            }
         }
     }
 
@@ -2216,7 +2267,7 @@ impl State {
                     &mut self.database.allocations,
                 );
             }
-            let mut owned_stores: Vec<DbRef> = Vec::new();
+            let mut owned_stores: Vec<(DbRef, Option<u32>)> = Vec::new();
             // A CREATED frame (never advanced) holds its arguments too: a generator handed a
             // handle took a hold on it at the call (`@FR-G-Hold`).  Its locals were
             // never assigned — its bytes end at the arguments — so only those are read.
@@ -2242,7 +2293,7 @@ impl State {
             }
             // After the slot is cleared, so a nested generator handle among these frees its
             // own frame without re-entering this one.
-            for db in owned_stores {
+            for (db, cascade) in owned_stores {
                 // A local the generator's own scope exit already freed leaves a stale
                 // reference in the slot; skip anything whose store is no longer allocated
                 // rather than free it twice.
@@ -2252,6 +2303,15 @@ impl State {
                         || !self.database.allocations[db.store_nr as usize].live)
                 {
                     continue;
+                }
+                // `(H-Drop)`: the drop routine the local's scope end runs, run here too
+                // (`gen_facts::stopped_cascade`) — a closure record's releases what it adopted.
+                if let Some(d) = cascade {
+                    let arg = crate::host_abi::LibArg {
+                        dbref: db,
+                        ..crate::host_abi::LibArg::ZERO
+                    };
+                    self.call_back(d, DbRef::NULL, &[arg]);
                 }
                 self.free_ref_db(db);
             }
@@ -2282,7 +2342,7 @@ impl State {
         d_nr: u32,
         bytes: &mut [u8],
         data_ptr: &crate::data_ref::DataRef,
-    ) -> Vec<DbRef> {
+    ) -> Vec<(DbRef, Option<u32>)> {
         let mut owned = Vec::new();
         let Some(data) = data_ptr.get() else {
             return owned;
@@ -2293,7 +2353,7 @@ impl State {
         // Which locals: `crate::gen_facts::owned_store_local_slots` — a heap local or an iterator
         // that owns its store, not the caller's arguments (a generator handle excepted,
         // `@FR-G-Hold`) nor a local a closure record adopted (`@FR-L-CapOwn`).
-        for slot in crate::gen_facts::owned_store_local_slots(def) {
+        for (v, slot) in crate::gen_facts::owned_store_local_vars(data, def) {
             let off = slot as usize;
             if off + std::mem::size_of::<DbRef>() > bytes.len() {
                 continue; // local beyond the yield snapshot — never assigned
@@ -2311,7 +2371,7 @@ impl State {
             if db.rec == 0 {
                 continue;
             }
-            owned.push(db);
+            owned.push((db, crate::gen_facts::stopped_cascade(data, def, v)));
         }
         owned
     }
@@ -10062,6 +10122,7 @@ impl State {
             debug: None,
             call_stack: Vec::new(),
             fnref_bufs: Vec::new(),
+            fnref_work: Vec::new(),
             fnref_calls: Vec::new(),
             fnref_borrowed_return: None,
             data_ptr: crate::data_ref::DataRef::NONE,

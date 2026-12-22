@@ -10,7 +10,6 @@ registered	@C80	Cited on a `LOFT_*` switch's function, which the port does not h
 registered	@C86	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@C97	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-B-Scope	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@FR-B-View	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-Col-Group	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-Col-Order-Sign	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-E-Asgn-Compound	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -21,7 +20,6 @@ registered	@FR-E-Truthy	Cited on a `LOFT_*` switch's function, which the port do
 registered	@FR-E-Uncomp-NN	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-E-Uncomp-Seen	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-F-ParamRef	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
-registered	@FR-F-Ret	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-G-Assoc	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-Copy-Refuse	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-Drop	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -77,7 +75,6 @@ registered	@FR-R-RepeatRun	Cited on a `LOFT_*` switch's function, which the port
 registered	@FR-R-ReturnField	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-Reuse	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-StartStep	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@FR-R-TailSelf	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-TextLen	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-VecCopy	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-R-ZeroCount	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -187,3 +184,4 @@ registered	@FR-E-Left	the port reads LOFT_NO_OPERAND_LINK_WRITE and LOFT_NO_OPER
 registered	@FR-Op-EnumNum	the port reads LOFT_NO_ENUM_DECLARED_ORDER where the rule is enforced, not in a switch table	selfhost/src/el_ex_base.loft
 registered	@FR-H-Elide	the switches of the member-view cure (LOFT_NO_UNWRAP_MEMBER_VIEW, LOFT_NO_BUFFER_MEMBER_VIEW) are the Rust compiler's; the port has no switch
 registered	@FR-L-CapOne	Cited on a `LOFT_*` switch's function, which the port does not have: it reads the switch where the switch's rewrite is ported (`scope_capture_builds`), so this file owes no citation for it.
+registered	loft#2947	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.

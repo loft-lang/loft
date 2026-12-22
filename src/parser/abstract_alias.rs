@@ -319,16 +319,8 @@ impl Parser {
 
     /// The template a generic instance (`i_7integer_n_sum`) was minted from, else `d`.
     fn template_of(&self, d: u32) -> u32 {
-        let name = &self.data.def(d).name;
-        if let Some(k) = Data::split_key(name)
-            && k.kind == crate::data::KeyKind::Instance
-        {
-            let t = self.data.def_nr(k.rest);
-            if t != u32::MAX {
-                return t;
-            }
-        }
-        d
+        let t = self.data.instance_key_target(d);
+        if t == u32::MAX { d } else { t }
     }
 
     /// The type variable `tp` is, if it is one of a generic's.

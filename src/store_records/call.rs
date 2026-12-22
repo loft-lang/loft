@@ -19,10 +19,8 @@ impl Run<'_> {
     /// answer, and the caller frees it unless it is an argument's
     /// (`use_analysis::value_call_witnesses`).  Read so, a caller that binds or copies the
     /// answer and frees nothing leaves that store live at its exit, which is the leak.
-    /// A call whose target is known (`use_analysis::callee_of`) is lowered from that target's
-    /// own answer, so it, like anything else, stays unknown: no finding is drawn from it.  (Its
-    /// vector answer bound into a local that also takes a borrow has no holder yet: the
-    /// run-time hand-up releases it, `@PLN239` P4 S7 step 4's caller adopting.)
+    /// A keyed call whose target is known (`use_analysis::callee_of`) is lowered from that
+    /// target's own answer, so it, like anything else, stays unknown: no finding is drawn from it.
     /// A VECTOR through a function value (`@FR-O-Opaque`'s vector exception, loft#2922): the
     /// buffer the call hands its target, a store of its own and never an argument's, since every
     /// function made a value answers its vector there — a lambda forwarding another copies that
@@ -38,13 +36,13 @@ impl Run<'_> {
         vals: &[Val],
         st: &mut State,
     ) -> Val {
-        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_CALL_FRESH").is_some())
-            || crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some()
-        {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_CALL_FRESH").is_some()) {
             return Val::unknown();
         }
         let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
-        if !keyed && !self.vector_value_call(g) {
+        if keyed && crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some()
+            || !keyed && !self.vector_value_call(g)
+        {
             return Val::unknown();
         }
         let site = self.site(node, Origin::ValueCall(g));
@@ -2537,6 +2535,7 @@ impl Run<'_> {
                 let kept = Self::pts(s, *w);
                 self.remint_ends_placed(s, *w, &kept, false);
             }
+            self.sibling_views_of_written(s, d, i, args, *w);
             let write = write_back_of(self.data, d, i);
             if write == WriteBack::None {
                 continue;
@@ -2584,6 +2583,55 @@ impl Run<'_> {
             if let Some(kept) = kept {
                 *s = join_arms(s, &kept);
             }
+        }
+    }
+
+    /// `@FR-B-Ref-Reshape` at the call: a callee that writes a whole value through its `&`
+    /// parameter `i` replaces, inside the call, what the argument `w` held.  The record itself
+    /// is overwritten in place, so a sibling given `w` or one of its fields reads the
+    /// replacement (`@FR-F-ParamHeap`); a vector it held is released.  Another argument that
+    /// views an element of such a vector (`reset(h, h.items[1])`), read by the callee after
+    /// that write, reads a released record.  The compiler refuses such a call, so a program
+    /// that holds one was built without the refusal.  `LOFT_RECORDS_NO_SIBLING_WRITE_END=1` reads
+    /// the call as ending nothing its other arguments view.
+    fn sibling_views_of_written(&mut self, s: &State, d: u32, i: usize, args: &[Value], w: u16) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SIBLING_WRITE_END").is_some()) {
+            return;
+        }
+        for (j, b) in args.iter().enumerate() {
+            let Value::Call(op, _) = b.unspan() else {
+                continue;
+            };
+            if j == i
+                || self.data.def(*op).name() == "OpCreateStack"
+                || !views_an_element(self.data, b)
+            {
+                continue;
+            }
+            let Some(bv) = b.base_var() else {
+                continue;
+            };
+            let held = Self::stores_of(&Self::pts(s, w));
+            if (bv != w
+                && !Self::stores_of(&Self::pts(s, bv))
+                    .iter()
+                    .any(|k| held.contains(k)))
+                || !heap_view_param(self.data, d, j)
+                || !reads_param_after_write(self.data, d, i, j)
+            {
+                continue;
+            }
+            let detail = format!(
+                "the call hands `{}` and a view into it: the callee's whole write through its `&` \
+                 parameter releases the record the view is read from afterwards",
+                self.var_name(w)
+            );
+            self.sibling_write_found.insert(super::Finding {
+                kind: "use-after-end",
+                site: u32::MAX,
+                detail: detail.clone(),
+            });
+            self.find("use-after-end", u32::MAX, detail);
         }
     }
 
@@ -2872,6 +2920,70 @@ fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) -> bool {
         }
     });
     hit
+}
+
+/// Does the accessor chain `a` go through an element of a vector (`v[i]`, `o.items[i]`)?
+fn views_an_element(data: &Data, a: &Value) -> bool {
+    match a.unspan() {
+        Value::Call(op, args) => {
+            matches!(data.def(*op).name(), "OpGetVector" | "OpVectorRef")
+                || args.first().is_some_and(|x| views_an_element(data, x))
+        }
+        _ => false,
+    }
+}
+
+/// Is parameter `j` of `d` a view of a heap value (a record, a vector, a struct enum), not a
+/// `&` link and not a scalar copy?
+fn heap_view_param(data: &Data, d: u32, j: usize) -> bool {
+    let vars = &data.def(d).variables;
+    let Ok(q) = u16::try_from(j) else {
+        return false;
+    };
+    if !vars.is_argument(q) {
+        return false;
+    }
+    let tp = vars.tp(q).base();
+    !matches!(tp, crate::data::Type::RefVar(_))
+        && (tp.heap_def_nr().is_some()
+            || matches!(
+                tp,
+                crate::data::Type::Vector(..) | crate::data::Type::Enum(_, true, _)
+            ))
+}
+
+/// Does `callee` read its parameter `read` in a top-level statement after the first one that
+/// writes a whole value through its `&` parameter `written` (`p = v`, or the record copied into
+/// it in place, `OpCopyRecord(v, p, …)`)?  A read inside that same statement is not seen, which can only miss
+/// a finding.
+fn reads_param_after_write(data: &Data, callee: u32, written: usize, read: usize) -> bool {
+    let (Ok(written), Ok(read)) = (u16::try_from(written), u16::try_from(read)) else {
+        return false;
+    };
+    let Value::Block(body) = data.def(callee).code.unspan() else {
+        return false;
+    };
+    let names = |op: u32, name: &str| data.def(op).name() == name;
+    let Some(at) = body.operators.iter().position(|stmt| {
+        stmt.any_node(&mut |node| match node {
+            Value::Set(var, rhs) => {
+                *var == written
+                    && !matches!(rhs.unspan(), Value::Call(op, _)
+                        if names(*op, "OpCreateStack") || names(*op, "OpVarRef"))
+            }
+            Value::Call(op, args) => {
+                names(*op, "OpCopyRecord")
+                    && matches!(args.get(1).map(Value::unspan),
+                        Some(Value::Var(var)) if *var == written)
+            }
+            _ => false,
+        })
+    }) else {
+        return false;
+    };
+    body.operators[at + 1..]
+        .iter()
+        .any(|stmt| stmt.any_node(&mut |node| matches!(node, Value::Var(var) if *var == read)))
 }
 
 /// Is parameter `p` of `d` a `&` link to a store a whole write can replace?

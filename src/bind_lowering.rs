@@ -635,8 +635,11 @@ pub(crate) fn is_promoted_return_buffer(
 }
 
 /// loft#2021 — a return temp (`__ret_N`) bound in a branch written out per arm, whose deps
-/// name only hidden return buffers: each arm's bind copies into it, so it owns what an arm
-/// displaces.
+/// name no store of this frame: each arm's bind copies into it, so it owns what an arm
+/// displaces.  A dep is a hidden return buffer, or a parameter an arm borrows from
+/// (`if c { pass_on(mk()) } else { e.items[0] }`): that arm hands up a view of the CALLER's
+/// store, which the caller's bind copies (`@FR-F-Ret`), and it must not stop the other arm's
+/// bind from copying a view of the local it was handed, which the frame frees at exit.
 fn is_return_temp_owning_its_arms(data: &Data, d_nr: u32, function: &Function, v: u16) -> bool {
     let name = function.label(v);
     if !name.starts_with("__ret_") {
@@ -649,6 +652,7 @@ fn is_return_temp_owning_its_arms(data: &Data, d_nr: u32, function: &Function, v
                 let n = function.name(d);
                 let def = data.def(d_nr);
                 function.label(d) == "__retbuf"
+                    || function.is_argument(d)
                     || def
                         .attr_names
                         .get(n)

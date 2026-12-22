@@ -8,6 +8,10 @@ registered	@FR-P-Alt-Same	the port reads a pattern in the elaborator's pattern f
 registered	@FR-P-Opt	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@FR-P-Point	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@FR-M-Total	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
+registered	@C210	the port reads a scalar `null` arm in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
+registered	@FR-M-Absent	the port reads a scalar `null` arm in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
+registered	@FR-W-Lit	the port types a decimal literal pattern under the active width regime in the elaborator's pattern file (`pattern_literal`)	selfhost/src/el_ex_pattern.loft
+registered	@FR-M-Bool	the port checks boolean match completeness in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft
 registered	loft#2463	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	loft#2323	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	@FR-L-Null	the port elaborates a match and its cursor arms in the elaborator's match file, which keeps it	selfhost/src/el_ex_match.loft

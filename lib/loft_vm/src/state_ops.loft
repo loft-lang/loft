@@ -128,7 +128,7 @@ pub fn light_call(self: state::State, h: integer, idx: integer) {
     self.reflect_field_path_native();
     return;
   }
-  if h == natives::N_STORE_LAZY_ERROR_DEST || h == natives::N_STORE_LAZY_FAULTS || h == natives::N_STORE_LAZY_CLEAR || h == natives::N_STORE_LAZY_FAIL {
+  if h == natives::N_STORE_LAZY_ERROR_DEST || h == natives::N_STORE_LAZY_FAULTS || h == natives::N_STORE_LAZY_CLEAR || h == natives::N_STORE_LAZY_FAIL || h == natives::N_STORE_BIND_LAZY {
     self.lazy_fault_native(h);
     return;
   }
@@ -158,7 +158,84 @@ fn find_lazy_slot(self: state::State, s: integer, r: integer, p: integer) -> int
   -1
 }
 
+fn find_lazy_bind(self: state::State, s: integer, r: integer, p: integer) -> integer {
+  for i in 0..len(self.bind_s) {
+    if self.bind_s[i]! == s && self.bind_r[i]! == r && self.bind_p[i]! == p {
+      return i;
+    }
+  }
+  -1
+}
+
+fn record_lazy_fault(self: state::State, s: integer, r: integer, p: integer, why: text) {
+  if r == 0 || s == state::NULL_STORE {
+    return;
+  }
+  ix = self.find_lazy_slot(s, r, p);
+  if ix >= 0 {
+    self.lazy_n[ix] = self.lazy_n[ix]! + 1;
+    if self.lazy_why[ix]! == "" {
+      self.lazy_why[ix] = why;
+    }
+  } else {
+    self.lazy_s += [s];
+    self.lazy_r += [r];
+    self.lazy_p += [p];
+    self.lazy_n += [1];
+    self.lazy_why += [why];
+  }
+}
+
+pub fn try_lazy_fetch(self: state::State, rs: integer, rr: integer, rp: integer, ikey: integer, tkey: text?, is_text: boolean) -> boolean {
+  bix = self.find_lazy_bind(rs, rr, rp);
+  if bix < 0 {
+    return false;
+  }
+  self.load_table();
+  lkk = crt::store_known(rs);
+  lki = -1;
+  for i in 0..len(self.sidecars) {
+    if (self.sidecars[i]?.tp ?? -1) == lkk {
+      lki = i;
+    }
+  }
+  if lki < 0 {
+    return false;
+  }
+  if len(self.sidecar_ix) == 0 {
+    for sc0 in self.sidecars {
+      self.sidecar_ix += [crt::sidecar_add(sc0.tp, sc0.hash, sc0.walks, sc0.before, sc0.after, sc0.dump, self.oldest, self.bridge)];
+    }
+  }
+  sc = self.sidecars[lki]!;
+  rc = crt::pg_lazy_key(rs, rr, rp, self.bind_src[bix]!, self.sidecar_ix[lki] ?? -1, sc.prefusal, sc.pcontent, sc.pcoll, sc.pkind, ikey, tkey, is_text);
+  if rc < 0 {
+    self.record_lazy_fault(rs, rr, rp, crt::pg_lazy_err());
+    return false;
+  }
+  rc > 0
+}
+
 pub fn lazy_fault_native(self: state::State, h: integer) {
+  if h == natives::N_STORE_BIND_LAZY {
+    src = self.get_stack_str() ?? "";
+    coll = self.get_stack_dbref();
+    if src == "" || coll.rec == 0 || coll.store_nr == state::NULL_STORE {
+      self.put_stack_bool(false);
+      return;
+    }
+    bix = self.find_lazy_bind(coll.store_nr, coll.rec, coll.pos);
+    if bix >= 0 {
+      self.bind_src[bix] = src;
+    } else {
+      self.bind_s += [coll.store_nr];
+      self.bind_r += [coll.rec];
+      self.bind_p += [coll.pos];
+      self.bind_src += [src];
+    }
+    self.put_stack_bool(true);
+    return;
+  }
   if h == natives::N_STORE_LAZY_ERROR_DEST {
     dest = self.get_stack_dbref();
     coll = self.get_stack_dbref();
@@ -644,12 +721,16 @@ pub fn c_call_native(self: state::State, idx: integer) {
   args = parts[1] ?? "";
   ret = parts[2] ?? "v";
   answer = parts[3] ?? "v";
-  // Each argument's stack bytes: a text's view (`t`) sixteen, every scalar eight.
-  n = args.size() + (args.size() - args.replace("t", "").size());
+  // Each argument's stack bytes: a text view (`t`) or vector ref (`v`, `V`) sixteen, every scalar eight.
+  n = 0;
+  for k in 0..args.size() {
+    ch = args[k..k + 1];
+    n += if ch == "t" || ch == "v" || ch == "V" { 2 } else { 1 };
+  }
   if !self.can_pop(8 * n) {
     return;
   }
-  bits = if ret == "v" { 0 } else { ret[1..ret.size()] as integer ?? 64 };
+  bits = if ret == "v" { 0 } else if ret == "f64" { 65 } else if ret == "f32" { 33 } else { ret[1..ret.size()] as integer ?? 64 };
   self.lio[0] = 0;
   v = crt::c_call(self.stk, self.stack_pos, sym, args, bits, ret.starts_with("s"), idx, self.lio);
   if (self.lio[0] ?? -1) < 0 {
@@ -657,11 +738,11 @@ pub fn c_call_native(self: state::State, idx: integer) {
     return;
   }
   self.stack_pos -= 8 * n;
-  if answer == "i" {
+  if answer == "i" || answer == "f" {
     self.put_stack_i64(v);
   } else if answer == "b" {
     self.put_stack_u8(v);
-  } else if answer == "c" {
+  } else if answer == "c" || answer == "g" {
     self.put_stack_u32(v);
   }
 }

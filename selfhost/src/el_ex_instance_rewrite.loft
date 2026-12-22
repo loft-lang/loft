@@ -1,0 +1,778 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): the rewrites of a filled generic instance.
+//
+// What a filled generic instance's body is rewritten into once its types are known: element
+// writes through the bound type's setter, its preallocated buffers, the rows it retargets, and
+// a text or vector answer promoted into the caller's store.  `el_ex_instance` fills the body
+// and calls these.
+use el_ex_base::*;
+use el_vp_census;
+use ir;
+use syntax::*;
+use lex;
+use el;
+use el_ir;
+use fold;
+use el_vars;
+use el_types;
+use el_schema;
+use el_convert;
+use frame;
+use el_length;
+use el_par;
+use el_definitions;
+use el_dispatch;
+use el_trace;
+use own;
+use el_expressions;
+use el_ex_assign;
+use el_ex_place;
+use el_ex_object;
+use el_closure_flow;
+use el_ex_member;
+use el_ex_generic;
+use el_ex_store;
+use el_ex_null;
+use el_ex_operator;
+use el_ex_if;
+use el_ex_match;
+use el_ex_loop;
+use el_ex_link;
+use el_head_cells;
+use el_ex_format;
+use el_diag;
+use el_ex_literal;
+use el_ex_for;
+use el_ex_vector;
+use el_ex_name;
+use el_ex_walk;
+use binds;
+use el_ex_into;
+use el_ex_bind;
+use opt_length;
+use el_ex_proof;
+use el_ex_format;
+use el_walk_replace;
+use el_compare;
+use el_ex_tuple;
+
+// `is_rewritable_append_target`: the bound types a parametric vector write is rewritten for —
+// a plain scalar, a nullable one (its own instance, `i_8integer?_…`, written as the scalar, its
+// null the scalar's sentinel), a text, a plain enum, a record or a vector.
+pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
+  b = el_types::base(bound);
+  if bound is TyOptional && !el_convert::plain_scalar(b) && !(b is TyText) {
+    return false;
+  }
+  plain_enum = match b { TyEnum { n: _, is_ref } => !is_ref, _ => false };
+  el_ex_generic::scalar_type(b) || b is TyText || plain_enum || (b is TyReference && struct_ref(e, b) >= 0) || b is TyVector || b is TyTuple
+}
+
+// `element_write_destination`'s `is_element_read`: an element read, or a call of a `-> &T`
+// place return (`returned_ref`).
+fn element_read(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr: id } => id >= 0 && id < len(e.b.data.definitions) && (el::def(e, id).name == "OpGetVector" || el::def(e, id).name == "OpGetVectorNullable" || el::def(e, id).returned_ref),
+    _ => false
+  }
+}
+
+// `rewrite_vector_write_triplets`: `Set(elm, OpNewRecord(out, t, MAX)); OpCopyRecord(src, elm,
+// row of T); OpFinishRecord(out, elm, t, MAX)` — the element write a template lowers against
+// its variable's placeholder — becomes the bound type's: the element reserved at its size
+// (`OpPreAllocVector`), made at the bound vector's row, written by the bound type's setter (a
+// record copied at its own row, a vector's handle zeroed then copied), finished at that row.
+pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale: integer, bound: ir::TypeT) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
+    NdCall { def_nr, args } => {
+      a2: vector<ir::Node> = [for a in args { rewrite_vector_writes(e, vars, a, stale, bound) }];
+      // `rewrite_indexed_element_write`: `v[i] = x` over the variable — a copy into the element
+      // at the variable's row — is the bound primitive's write into that element.
+      concrete = el_types::without_deps(bound);
+      cb0 = el_types::base(concrete);
+      primitive = !(cb0 is TyReference) && !(cb0 is TyVector) && !(cb0 is TyTuple);
+      if primitive && el::def(e, def_nr).name == "OpCopyRecord" && len(a2) == 3 && match el_ir::unspan(a2[2]!) { NdInt { n: cr } => (cr & 16383) == stale, _ => false } {
+        // (The substitution read the element as the bound value: the write names the element.)
+        dst = el_ir::unspan(a2[1]!);
+        elem = match dst {
+          NdCall { def_nr: _, args: da } => {
+            if element_read(e, dst) { dst } else if len(da) > 0 && element_read(e, da[0]!) { el_ir::unspan(da[0]!) } else { ir::NdNull }
+          },
+          _ => ir::NdNull
+        };
+        if !(elem is NdNull) {
+          return primitive_setter(e, concrete, elem, a2[0]!);
+        }
+      }
+      ir::NdCall { def_nr: def_nr, args: a2 }
+    },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { rewrite_vector_writes(e, vars, a, stale, bound) }] },
+    NdBlock { block } => {
+      bl = block[0]!;
+      // `parse_reverse` at the bound element: the vector reversed at its element's store size.
+      if bl.name == "tvreverse" && len(bl.operators) == 1 {
+        rc = el_schema::content_type(e, el_types::without_deps(bound));
+        if rc >= 0 && rc < len(e.b.types) {
+          return el::cl(e, "OpReverseVector", [rewrite_vector_writes(e, vars, bl.operators[0]!, stale, bound), ir::NdInt { n: e.b.types[rc]!.size }]);
+        }
+      }
+      // `parse_insert` at the bound element.
+      if bl.name == "tvinsert" && len(bl.operators) == 3 {
+        io: vector<ir::Node> = [for o in bl.operators { rewrite_vector_writes(e, vars, o, stale, bound) }];
+        iw = el_ex_store::vector_insert(e, vars, io[0]!, io[1]!, ex(io[2]!, bound), el_types::without_deps(bound), bl.result[0] ?? ir::TyVoid);
+        if iw != null {
+          return iw!;
+        }
+      }
+      bl.operators = write_triplets(e, vars, [for o in bl.operators { rewrite_vector_writes(e, vars, o, stale, bound) }], stale, bound);
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = write_triplets(e, vars, [for o in bl.operators { rewrite_vector_writes(e, vars, o, stale, bound) }], stale, bound);
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: write_triplets(e, vars, [for o in items { rewrite_vector_writes(e, vars, o, stale, bound) }], stale, bound) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
+    NdIf { cond, t, f } => ir::NdIf { cond: rewrite_vector_writes(e, vars, cond, stale, bound), t: rewrite_vector_writes(e, vars, t, stale, bound), f: rewrite_vector_writes(e, vars, f, stale, bound) },
+    NdDrop { inner } => ir::NdDrop { inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
+    NdYield { inner } => ir::NdYield { inner: rewrite_vector_writes(e, vars, inner, stale, bound) },
+    _ => n
+  }
+}
+
+// `primitive_setter_call`: the write of a primitive element at offset 0 of its record.
+pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) -> ir::Node {
+  zero = ir::NdInt { n: 0 };
+  match el_types::base(t) {
+    TyInteger { spec } => {
+      if ((t is TyOptional) && el_types::narrow_width(spec) > 0) || el_types::narrow_width(spec) == 2 || el_types::uint4(spec) {
+        return el_ex_literal::elem_write(e, t, at, src);
+      }
+      // (`narrow_elm_write`: a one-byte element stores `val - min`, a four-byte signed one its
+      // two's complement.)
+      if el_types::narrow_width(spec) == 1 {
+        return el::cl(e, "OpSetByte", [at, zero, ir::NdInt { n: spec.min }, src]);
+      }
+      if el_types::int4(spec) {
+        return el::cl(e, "OpSetInt4", [at, zero, src]);
+      }
+      el::cl(e, "OpSetInt", [at, zero, src])
+    },
+    TyFloat => el::cl(e, "OpSetFloat", [at, zero, src]),
+    TySingle => el::cl(e, "OpSetSingle", [at, zero, src]),
+    TyBoolean => el::cl(e, "OpSetByte", [at, zero, zero, if (t is TyOptional) { src } else { el_ir::v_if(src, ir::NdInt { n: 1 }, zero) }]),
+    TyCharacter => el::cl(e, "OpSetCharacter", [at, zero, src]),
+    TyFunction { args: _ } => el::cl(e, "OpSetInt4", [at, zero, src]),
+    TyEnum { n: _ } => el::cl(e, "OpSetEnum", [at, zero, src]),
+    _ => el::cl(e, "OpSetText", [at, zero, src])
+  }
+}
+
+fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: integer, bound: ir::TypeT) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  concrete = el_types::without_deps(bound);
+  cb = el_types::base(concrete);
+  skip = 0;
+  for op in ops {
+    if skip > 0 {
+      skip -= 1;
+      continue;
+    }
+    i = op#index;
+    elm = -1;
+    outv = -1;
+    match el_ir::unspan(op) {
+      NdSet { var: sv, inner: si } => {
+        match el_ir::unspan(si) {
+          NdCall { def_nr: nd, args: na } => {
+            if el::def(e, nd).name == "OpNewRecord" && len(na) == 3 {
+              elm = sv;
+              outv = match el_ir::unspan(na[0]!) { NdVar { n: ov } => ov, _ => -1 };
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+    src = ir::NdNull;
+    matched = false;
+    if elm >= 0 && outv >= 0 && i + 2 < len(ops) {
+      match el_ir::unspan(ops[i + 1]!) {
+        NdCall { def_nr: cd, args: ca } => {
+          if el::def(e, cd).name == "OpCopyRecord" && len(ca) == 3 {
+            dst_ok = el_ir::unspan(ca[1]!) == ir::NdVar { n: elm } || match el_ir::unspan(ca[1]!) {
+              NdCall { def_nr: gd, args: ga } => el::def(e, gd).name == "OpGetField" && len(ga) == 3 && el_ir::unspan(ga[0]!) == ir::NdVar { n: elm } && el_ir::unspan(ga[1]!) == ir::NdInt { n: 0 },
+              _ => false
+            };
+            if dst_ok {
+              row = match el_ir::unspan(ca[2]!) { NdInt { n: r } => r & 16383, _ => -1 };
+              fin = match el_ir::unspan(ops[i + 2]!) { NdCall { def_nr: fd, args: fa } => el::def(e, fd).name == "OpFinishRecord" && len(fa) == 4 && el_ir::unspan(fa[1]!) == ir::NdVar { n: elm }, _ => false };
+              if (row == stale || row == 0) && fin {
+                src = ca[0]!;
+                matched = true;
+              }
+            }
+          }
+        },
+        _ => {}
+      }
+    }
+    if !matched {
+      out += [op];
+      continue;
+    }
+    content = el_schema::content_type(e, concrete);
+    vec_tp = if content < 0 { -1 } else { el_schema::vector_type(e, content) };
+    size = if content < 0 { -1 } else { e.b.types[content]!.size };
+    if vec_tp < 0 || size < 0 {
+      out += [op];
+      continue;
+    }
+    w = ir::NdVar { n: outv };
+    at = ir::NdVar { n: elm };
+    el_vars::set_var_type(vars, elm, match cb {
+      TyVector { inner: ci } => ir::TyVector { inner: ci, dep: [outv] },
+      TyTuple { elems: te } => ir::TyReference { n: el_types::tuple_def_of(e, te), dep: [outv] },
+      _ => ir::TyReference { n: type_def_nr(e, cb), dep: [outv] }
+    });
+    // (It REPLACES the template's own reservation of `out` directly in front, sized for the
+    // parameter's placeholder: kept, the instance reserved twice, `@FR-H-Stride`.)
+    if len(out) > 0 && match out[-1]! { NdCall { def_nr: pd, args: pa } => el::def(e, pd).name == "OpPreAllocVector" && len(pa) > 0 && pa[0]! == w, _ => false } {
+      out = out[0..len(out) - 1];
+    }
+    out += [el::cl(e, "OpPreAllocVector", [w, ir::NdInt { n: 1 }, ir::NdInt { n: size }])];
+    out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: vec_tp }, ir::NdInt { n: 65535 }]))];
+    if cb is TyVector {
+      out += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: content }])];
+    } else if cb is TyReference {
+      out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, type_def_nr(e, cb)).known_type }])];
+    } else if cb is TyTuple { elems } {
+      tw_el = el_ex_object::tuple_field_set(e, vars, elems, at, 0, src, concrete, "tuple_elem_set");
+      if tw_el != null {
+        out += [tw_el!];
+      }
+    } else {
+      out += [primitive_setter(e, concrete, at, src)];
+    }
+    out += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: vec_tp }, ir::NdInt { n: 65535 }])];
+    skip = 2;
+  }
+  out
+}
+
+// `Parser::instance_prealloc` (`@FR-H-Stride`): a reservation in an instance's body,
+// `OpPreAllocVector(v, n, size)`, takes the element width of the vector it reserves as that
+// vector's type stands in the instance — its storage element row's size — where the template
+// sized it for the parameter's placeholder.  A vector with no element row keeps the reservation
+// as written (capacity, which no read observes: `@FR-Col-Capacity`).
+pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: instance_preallocs(e, vars, inner) },
+    NdCall { def_nr, args } => {
+      a2: vector<ir::Node> = [for a in args { instance_preallocs(e, vars, a) }];
+      // (…and a `reserve` over a `vector<T>`, whose claim the template could not size —
+      // Rust's `TV_RESERVE`, lowered per instance at the bound element's width.)
+      if (el::def(e, def_nr).name == "OpPreAllocVector" || el::def(e, def_nr).name == "OpReserveVector") && len(a2) == 3 && a2[2]! is NdInt {
+        match a2[0]! {
+          NdVar { n: pv } => {
+            match el_types::base(el_vars::tp(vars, pv)) {
+              TyVector { inner: pin } => {
+                row = el_schema::content_type(e, el_types::without_deps(pin));
+                if row >= 0 && row < len(e.b.types) {
+                  a2[2] = ir::NdInt { n: e.b.types[row]!.size };
+                }
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+      if (el::def(e, def_nr).name == "OpNewRecord" || el::def(e, def_nr).name == "OpFinishRecord") && len(a2) >= 3 && a2[len(a2) - 2]! == ir::NdInt { n: el_schema::NO_TYPE } && a2[len(a2) - 1]! == ir::NdInt { n: el_schema::NO_TYPE } {
+        match el_ir::unspan(a2[0]!) {
+          NdVar { n: nrv } => {
+            match el_types::base(el_vars::tp(vars, nrv)) {
+              TyVector { inner: nrin } => {
+                match el_types::base(nrin) {
+                  TyTuple { elems: nrte } => {
+                    nrtd = el_types::tuple_def_of(e, [for nm0 in nrte { el_types::without_deps(nm0) }]);
+                    if nrtd >= 0 && !el_types::is_open_instance(e, nrtd) && el::def(e, nrtd).known_type == el_schema::NO_TYPE {
+                      el_schema::lay_out_late(e, nrtd);
+                    }
+                  },
+                  _ => {}
+                }
+                nrerow = el_schema::content_type(e, el_types::without_deps(nrin));
+                nrvrow = if nrerow >= 0 { el_schema::vector_type(e, nrerow) } else { -1 };
+                if nrvrow >= 0 {
+                  a2[len(a2) - 2] = ir::NdInt { n: nrvrow };
+                }
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+      if (el::def(e, def_nr).name == "OpDatabase" && len(a2) == 2 && a2[1]! == ir::NdInt { n: el_schema::NO_TYPE }) || (el::def(e, def_nr).name == "OpGetField" && len(a2) == 3 && a2[1]! == ir::NdInt { n: 0 } && a2[2]! == ir::NdInt { n: el_schema::NO_TYPE }) {
+        match el_ir::unspan(a2[0]!) {
+          NdVar { n: dbv } => {
+            match el_types::base(el_vars::tp(vars, dbv)) {
+              TyReference { n: dbd } => {
+                dbk = if dbd >= 0 && dbd < len(e.b.data.definitions) { el::def(e, dbd).known_type } else { el_schema::NO_TYPE };
+                if dbk != el_schema::NO_TYPE {
+                  if el::def(e, def_nr).name == "OpDatabase" {
+                    a2[1] = ir::NdInt { n: dbk };
+                  } else {
+                    vfk = match e.b.types[dbk]!.parts[0] { PtStruct { fields: dbf } => if len(dbf) > 0 { dbf[0]!.content } else { -1 }, _ => -1 };
+                    if vfk >= 0 {
+                      a2[2] = ir::NdInt { n: vfk };
+                    }
+                  }
+                }
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+      if (el::def(e, def_nr).name == "OpGetVector" || el::def(e, def_nr).name == "OpGetVectorNullable") && len(a2) == 3 && a2[1]! == ir::NdInt { n: 0 } {
+        match el_ir::unspan(a2[0]!) {
+          NdVar { n: gpv } => {
+            match el_types::base(el_vars::tp(vars, gpv)) {
+              TyVector { inner: gpin } => {
+                match el_types::base(gpin) {
+                  TyTuple { elems: gpte } => {
+                    gptd = el_types::tuple_def_of(e, [for gm in gpte { el_types::without_deps(gm) }]);
+                    if gptd >= 0 && !el_types::is_open_instance(e, gptd) && el::def(e, gptd).known_type == el_schema::NO_TYPE {
+                      el_schema::lay_out_late(e, gptd);
+                    }
+                  },
+                  _ => {}
+                }
+                grow = el_schema::content_type(e, el_types::without_deps(gpin));
+                if grow >= 0 && grow < len(e.b.types) && e.b.types[grow]!.size > 0 {
+                  a2[1] = ir::NdInt { n: e.b.types[grow]!.size };
+                }
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+      ir::NdCall { def_nr: def_nr, args: a2 }
+    },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { instance_preallocs(e, vars, a) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: instance_preallocs(e, vars, inner) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: instance_preallocs(e, vars, inner) },
+    NdReturn { inner } => ir::NdReturn { inner: instance_preallocs(e, vars, inner) },
+    NdDrop { inner } => ir::NdDrop { inner: instance_preallocs(e, vars, inner) },
+    NdYield { inner } => ir::NdYield { inner: instance_preallocs(e, vars, inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: instance_preallocs(e, vars, cond), t: instance_preallocs(e, vars, t), f: instance_preallocs(e, vars, f) },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { instance_preallocs(e, vars, o) }] },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { instance_preallocs(e, vars, o) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { instance_preallocs(e, vars, o) }] },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: instance_preallocs(e, vars, create), next: instance_preallocs(e, vars, next), init: instance_preallocs(e, vars, init) },
+    NdBlock { block } => {
+      b = block[0];
+      b.operators = [for o in b.operators { instance_preallocs(e, vars, o) }];
+      ir::NdBlock { block: [b] }
+    },
+    NdLoop { block } => {
+      b = block[0];
+      b.operators = [for o in b.operators { instance_preallocs(e, vars, o) }];
+      ir::NdLoop { block: [b] }
+    },
+    _ => n
+  }
+}
+
+// `retarget_parametric_type_rows`' rewrite: every `tp` / `…_tp` argument of an operator in `n`
+// that names row `stale` names `fresh` (an `OpCopyRecord` row keeps its flag bits,
+// `COPY_TP_MASK`).
+pub fn retarget_rows(e: el::El, n: ir::Node, stale: integer, fresh: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retarget_rows(e, inner, stale, fresh) },
+    NdCall { def_nr, args } => {
+      cd = el::def(e, def_nr);
+      out: vector<ir::Node> = [];
+      for a in args {
+        an = if a#index < len(cd.attributes) { cd.attributes[a#index]!.name } else { "" };
+        row_arg = starts_with(cd.name, "Op") && (an == "tp" || ends_with(an, "_tp"));
+        rewritten = false;
+        if row_arg {
+          match a {
+            NdInt { n: r } => {
+              bare = if cd.name == "OpCopyRecord" { r & 16383 } else { r };
+              flags = if cd.name == "OpCopyRecord" { r - bare } else { 0 };
+              if bare == stale {
+                out += [ir::NdInt { n: fresh + flags }];
+                rewritten = true;
+              }
+            },
+            _ => {}
+          }
+        }
+        if !rewritten {
+          out += [retarget_rows(e, a, stale, fresh)];
+        }
+      }
+      ir::NdCall { def_nr: def_nr, args: out }
+    },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { retarget_rows(e, a, stale, fresh) }] },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { retarget_rows(e, o, stale, fresh) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = [for o in bl.operators { retarget_rows(e, o, stale, fresh) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { retarget_rows(e, o, stale, fresh) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: retarget_rows(e, inner, stale, fresh) },
+    NdReturn { inner } => ir::NdReturn { inner: retarget_rows(e, inner, stale, fresh) },
+    NdIf { cond, t, f } => ir::NdIf { cond: retarget_rows(e, cond, stale, fresh), t: retarget_rows(e, t, stale, fresh), f: retarget_rows(e, f, stale, fresh) },
+    NdDrop { inner } => ir::NdDrop { inner: retarget_rows(e, inner, stale, fresh) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: retarget_rows(e, create, stale, fresh), next: retarget_rows(e, next, stale, fresh), init: retarget_rows(e, init, stale, fresh) },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { retarget_rows(e, o, stale, fresh) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: retarget_rows(e, inner, stale, fresh) },
+    NdYield { inner } => ir::NdYield { inner: retarget_rows(e, inner, stale, fresh) },
+    _ => n
+  }
+}
+
+// port: control.rs promote_monomorph_text_return
+// A text instance's answer delivered through a hidden `&text` buffer, decided per instance once
+// its types are known (a template takes none of `block_result`'s promotion; @PLN85 category A).  A tail this frame
+// owns or forwards — `tret_bind_ok`, a built local, a forwarded argument's borrow — or an early
+// `return` that orphans (`early_text_return_orphans`) is bound to a fresh `___tret_N`; else a
+// text `if` / `match` tail writes each arm into a fresh `___acc_N` (`monomorph_if_acc_ok`).
+// Unlike `promote_text_return_def` the block keeps its type on the `___tret_N` path, as Rust's
+// does: only the `___acc_N` path stamps it.
+pub fn promote_monomorph_text_return(e: el::El, d: integer) {
+  ret = el::def(e, d).returned[0] ?? ir::TyVoid;
+  if !(el_types::base(ret) is TyText) {
+    return;
+  }
+  code = el::def(e, d).code[0] ?? ir::NdNull;
+  bl = match code {
+    NdBlock { block } => block[0],
+    _ => {
+      return;
+    }
+  };
+  l = bl.operators;
+  n = len(l);
+  if n == 0 {
+    return;
+  }
+  vars = el_vars::load(el::def(e, d).variables);
+  ctx = e.context;
+  e.context = d;
+  tail = l[n - 1]!;
+  v = text_verdict(e, vars, tail, l);
+  tail_promotable = el_expressions::tret_bind_ok(e, vars, tail, l) || v == "BuiltLocal" || v == "ForwardArg";
+  early_promotable = false;
+  for op in l[0..n - 1] {
+    if early_text_return_orphans(e, vars, op, l) {
+      early_promotable = true;
+    }
+  }
+  if tail_promotable || early_promotable {
+    tv = el_vars::create_unique(vars, "__tret", ir::TyText { dep: [] });
+    ops = [for o in l[0..n - 1] { into_buffer(o, tv) }];
+    if el_ir::unspan(tail) is NdReturn {
+      ops += [el_ir::v_set(tv, peel_return(tail)), ir::NdReturn { inner: ir::NdVar { n: tv } }];
+    } else {
+      ops += [el_ir::v_set(tv, tail), ir::NdVar { n: tv }];
+    }
+    bl.operators = ops;
+    el_expressions::text_return(e, vars, ir::TyText { dep: [tv] });
+  } else if monomorph_if_acc_ok(ret, l, bl.result[0] ?? ir::TyVoid) {
+    av = el_vars::create_unique(vars, "__acc", if ret is TyOptional { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } });
+    is_ret = el_ir::unspan(tail) is NdReturn;
+    if is_ret {
+      tail = peel_return(tail);
+    }
+    tail = push_text_arms(e, tail, av);
+    bl.operators = l[0..n - 1] + [el_ir::v_set(av, ir::NdText { s: "" }), tail, if is_ret { ir::NdReturn { inner: ir::NdVar { n: av } } } else { ir::NdVar { n: av } }];
+    el_expressions::text_return(e, vars, ir::TyText { dep: [av] });
+    bl.result = [ir::TyText { dep: [av] }];
+  } else {
+    e.context = ctx;
+    return;
+  }
+  e.context = ctx;
+  e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
+  e.b.data.definitions[d].variables = el_vars::stored(vars);
+  if !e.tret_instances.contains(d) {
+    e.tret_instances += [d];
+  }
+}
+
+// port: control.rs promote_monomorph_vector_return — the copy of each vector PARAMETER the
+// body hands back (`yields_var`) into one `___ret_copy_N` of the instance's own,
+// `OpReplaceVector(copy, p, <the append's element row>)` where it is answered, and of each other
+// vector local answered there; the tail blocks typed as the owned vector.  The borrowed-parameter
+// verdict (`return_ownership`), the rebind of a `T`-typed local (`rewrite_generic_vector_binds`)
+// and the copy of a returned view (`owned_return_views`) are not carried.
+pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
+  code = el::def(e, d).code[0] ?? ir::NdNull;
+  bl = match code {
+    NdBlock { block } => block[0],
+    _ => {
+      return;
+    }
+  };
+  vars = el_vars::load(el::def(e, d).variables);
+  yielded: vector<integer> = [];
+  for a in el::def(e, d).attributes {
+    ai = a#index;
+    if !a.hidden && ai < len(vars.vars) && vars.vars[ai].argument && el_types::base(el_vars::tp(vars, ai)) is TyVector && yields_var(bl.operators, ai) {
+      yielded += [ai];
+    }
+  }
+  rebound = locals_returned_from_another_store(e, vars, bl.operators);
+  views = el_ex_generic::owned_return_views(e, d, g, code);
+  if len(yielded) == 0 && len(rebound) == 0 && !views {
+    return;
+  }
+  ret_base = el_types::without_deps(el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid));
+  first = if len(yielded) > 0 { yielded[0]! } else if len(rebound) > 0 { rebound[0]! } else { -1 };
+  elm = if first >= 0 {
+    match el_types::base(el_vars::tp(vars, first)) { TyVector { inner } => inner, _ => ir::TyVoid }
+  } else {
+    match ret_base { TyVector { inner: rve } => rve, _ => ir::TyVoid }
+  };
+  owned = if first >= 0 || ret_base is TyVector { ir::TyVector { inner: elm, dep: [] } } else { ret_base };
+  ctx = e.context;
+  e.context = d;
+  copy = el_vars::create_unique(vars, "__ret_copy", owned);
+  el_vars::set_defined(vars, copy);
+  rec = if owned is TyVector { el_ex_vector::append_row(e, elm) } else { -1 };
+  ops: vector<ir::Node> = [for o0 in bl.operators { o0 }];
+  if len(yielded) > 0 || len(rebound) > 0 {
+    for p in yielded {
+      ops = copy_pass(e, vars, ops, p, yielded, copy, rec, false, owned);
+    }
+    ops = copy_pass(e, vars, ops, -1, yielded, copy, rec, true, owned);
+  }
+  if views {
+    n = len(ops);
+    ops = [for vo in ops { el_ex_generic::copy_returned_views_into(e, vo, copy, owned, rec, vo#index + 1 == n) }];
+  }
+  bl.operators = [el_ir::v_set(copy, ir::NdNull)] + ops;
+  bl.result = [owned];
+  e.context = ctx;
+  e.b.data.definitions[d].returned = [if (el::def(e, d).returned[0] ?? ir::TyVoid) is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
+  e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
+  e.b.data.definitions[d].variables = el_vars::stored(vars);
+}
+
+// port: control.rs locals_returned_from_another_store — `@FR-H-Read`: a vector local the body
+// answers whose binds put it in more than one store, or in a store its deps do not name
+// (`r = []; for x in v { r = [x] + r; } r` holds the first bind's store when the loop ran no
+// round), is handed up as a copy, every store it held freed as any local's is.
+fn locals_returned_from_another_store(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> vector<integer> {
+  out: vector<integer> = [];
+  for y in 0..len(vars.vars) {
+    if !vars.vars[y].argument && el_types::base(el_vars::tp(vars, y)) is TyVector && yields_var(ops, y) {
+      stores: vector<integer> = [];
+      for o in ops {
+        bound_stores(e, o, y, stores);
+      }
+      deps: vector<integer> = [];
+      for dp in el_types::deps(el_vars::tp(vars, y)) {
+        if !deps.contains(dp) {
+          deps += [dp];
+        }
+      }
+      if len(stores) > 0 && !same_set(stores, deps) {
+        out += [y];
+      }
+    }
+  }
+  out
+}
+
+fn same_set(a: vector<integer>, b: vector<integer>) -> boolean {
+  len(a) == len(b) && len([for x in a if !b.contains(x) { 1 }]) == 0
+}
+
+// port: control.rs bound_stores — the `s` of each `x = OpGetField(s, …)`, the shape a whole
+// write of a vector local lowers to.  (A bind of any other shape, a call's answer, is not
+// counted: an empty answer means "not known here" and leaves the return alone.)
+fn bound_stores(e: el::El, n: ir::Node, x: integer, out: &vector<integer>) {
+  match n {
+    NdSpan { inner } => bound_stores(e, inner, x, out),
+    NdSet { var, inner } => {
+      if var == x {
+        match el_ir::unspan(inner) {
+          NdCall { def_nr, args } => {
+            if el::def(e, def_nr).name == "OpGetField" && len(args) > 0 {
+              match el_ir::unspan(args[0]!) {
+                NdVar { n: s } => { if !out.contains(s) { out += [s]; } },
+                _ => {}
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+      bound_stores(e, inner, x, out);
+    },
+    NdCall { args } => { for a in args { bound_stores(e, a, x, out); } },
+    NdInsert { items } => { for a in items { bound_stores(e, a, x, out); } },
+    NdBlock { block } => { for a in block[0].operators { bound_stores(e, a, x, out); } },
+    NdLoop { block } => { for a in block[0].operators { bound_stores(e, a, x, out); } },
+    NdReturn { inner } => bound_stores(e, inner, x, out),
+    NdDrop { inner } => bound_stores(e, inner, x, out),
+    NdIf { cond, t, f } => { bound_stores(e, cond, x, out); bound_stores(e, t, x, out); bound_stores(e, f, x, out); },
+    _ => {}
+  }
+}
+
+// One pass over the body's ops (each not at the tail), then the last op again as the tail.
+fn copy_pass(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, x: integer, params: vector<integer>, copy: integer, rec: integer, other: boolean, owned: ir::TypeT) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for o in ops {
+    out += [copy_returned_into(e, vars, o, x, params, copy, rec, false, other, owned)];
+  }
+  if len(out) > 0 {
+    last = copy_returned_into(e, vars, out[len(out) - 1]!, x, params, copy, rec, true, other, owned);
+    out = out[0..len(out) - 1] + [last];
+  }
+  out
+}
+
+// `yields_var`: is `x` answered at a tail position of `ops` (a `return x`, or `x` last)?
+pub fn yields_var(ops: vector<ir::Node>, x: integer) -> boolean {
+  for o in ops {
+    if yields_leaf(o, x, o#index == len(ops) - 1) {
+      return true;
+    }
+  }
+  false
+}
+
+fn yields_leaf(n: ir::Node, x: integer, tail: boolean) -> boolean {
+  match el_ir::unspan(n) {
+    NdReturn { inner } => yields_leaf(inner, x, true),
+    NdVar { n: y } => tail && y == x,
+    NdIf { cond: _, t, f } => yields_leaf(t, x, tail) || yields_leaf(f, x, tail),
+    NdBlock { block } => { for o in block[0].operators { if yields_leaf(o, x, tail && o#index == len(block[0].operators) - 1) { return true; } } false },
+    NdLoop { block } => { for o in block[0].operators { if yields_leaf(o, x, tail && o#index == len(block[0].operators) - 1) { return true; } } false },
+    NdInsert { items } => { for o in items { if yields_leaf(o, x, tail && o#index == len(items) - 1) { return true; } } false },
+    _ => false
+  }
+}
+
+// `copy_returned_var_into` (`other` false: the parameter `x`) and `copy_other_returned_locals`
+// (`other` true: any vector local but the copy, the yielded parameters and the arguments).
+fn copy_returned_into(e: el::El, vars: el_vars::Vars, n: ir::Node, x: integer, params: vector<integer>, copy: integer, rec: integer, tail: boolean, other: boolean, owned: ir::TypeT) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_returned_into(e, vars, inner, x, params, copy, rec, tail, other, owned) },
+    NdReturn { inner } => {
+      y = match el_ir::unspan(inner) { NdVar { n: yv } => yv, _ => -1 };
+      if y >= 0 && returned_hit(vars, y, x, params, copy, other) {
+        return ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [ir::NdVar { n: copy }, ir::NdVar { n: y }, ir::NdInt { n: rec }]), ir::NdReturn { inner: ir::NdVar { n: copy } }] };
+      }
+      ir::NdReturn { inner: copy_returned_into(e, vars, inner, x, params, copy, rec, true, other, owned) }
+    },
+    NdVar { n: y } => {
+      if tail && returned_hit(vars, y, x, params, copy, other) {
+        return ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [ir::NdVar { n: copy }, ir::NdVar { n: y }, ir::NdInt { n: rec }]), ir::NdVar { n: copy }] };
+      }
+      n
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_into(e, vars, t, x, params, copy, rec, tail, other, owned), f: copy_returned_into(e, vars, f, x, params, copy, rec, tail, other, owned) },
+    NdBlock { block } => {
+      b = block[0]!;
+      bo: vector<ir::Node> = [];
+      for o in block[0].operators {
+        bo += [copy_returned_into(e, vars, o, x, params, copy, rec, tail && o#index == len(block[0].operators) - 1, other, owned)];
+      }
+      b.operators = bo;
+      if tail && !other {
+        b.result = [owned];
+      }
+      ir::NdBlock { block: [b] }
+    },
+    NdLoop { block } => {
+      b = block[0]!;
+      lo: vector<ir::Node> = [];
+      for o in block[0].operators {
+        lo += [copy_returned_into(e, vars, o, x, params, copy, rec, tail && o#index == len(block[0].operators) - 1, other, owned)];
+      }
+      b.operators = lo;
+      if tail && !other {
+        b.result = [owned];
+      }
+      ir::NdLoop { block: [b] }
+    },
+    NdInsert { items } => {
+      out: vector<ir::Node> = [];
+      for o in items {
+        out += [copy_returned_into(e, vars, o, x, params, copy, rec, tail && o#index == len(items) - 1, other, owned)];
+      }
+      ir::NdInsert { items: out }
+    },
+    _ => n
+  }
+}
+
+fn returned_hit(vars: el_vars::Vars, y: integer, x: integer, params: vector<integer>, copy: integer, other: boolean) -> boolean {
+  if !other {
+    return y == x;
+  }
+  y != copy && !params.contains(y) && y < len(vars.vars) && !vars.vars[y].argument && el_types::base(el_vars::tp(vars, y)) is TyVector
+}
+
+// port: control.rs early_text_return_orphans
+// Does an early `return` inside `op` hand back text this frame owns, or a forwarded argument's
+// borrow, or a text `if` / `match`?
+pub fn early_text_return_orphans(e: el::El, vars: el_vars::Vars, op: ir::Node, block: vector<ir::Node>) -> boolean {
+  match op {
+    NdSpan { inner } => early_text_return_orphans(e, vars, inner, block),
+    NdReturn { inner } => {
+      v = text_verdict(e, vars, inner, block);
+      (v != "Plain" && v != "Argument") || el_expressions::if_tail_yields_text(inner)
+    },
+    NdIf { cond: _, t, f } => early_text_return_orphans(e, vars, t, block) || early_text_return_orphans(e, vars, f, block),
+    NdBlock { block: bb } => {
+      for o in bb[0].operators {
+        if early_text_return_orphans(e, vars, o, block) {
+          return true;
+        }
+      }
+      false
+    },
+    NdInsert { items } => {
+      for o in items {
+        if early_text_return_orphans(e, vars, o, block) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// `block_result`'s `do_if_acc` gate asked of an instance: a text result, a nullable block only
+// for a nullable result, and a tail `if` / `match` whose every arm answers.  The nullability is
+// read off the DECLARED result: a nullable tail stored arm by arm into a non-null result is the
+// store `@FR-N-Store` reports, so it stays unpromoted.
+pub fn monomorph_if_acc_ok(ret: ir::TypeT, l: vector<ir::Node>, block_result: ir::TypeT) -> boolean {
+  el_types::base(ret) is TyText && (ret is TyOptional || !(block_result is TyOptional)) && len(l) > 0 && el_expressions::if_tail_yields_text(l[-1]!)
+}

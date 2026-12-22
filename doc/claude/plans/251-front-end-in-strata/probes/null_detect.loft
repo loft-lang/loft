@@ -1,0 +1,41 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe null_detect (`@FR-E-Truthy`, steps.md S5): every construction that asks
+// "is this value there?".  Prints, on both backends, today and with S5's refusal switched on
+// (`conv_census.patch`, `LOFT_DBG_CONV=refuse`):
+//   n|-w!&||1                         if, !, &&, ||, while and assert on a nullable integer and a text
+//   n|7|0|false|true|true|false       ??, `v != null` as a return, `a && b` as a return
+//   n|false|true|true|true|yes|no|no  `v != null`, `!!w`, `!v` stored; the same as a field and an argument
+//   n|1                               the test narrows: `w + 1` inside `if w`
+// None of them stores a non-boolean into a boolean slot, so S5 moves none.  What S5 refuses
+// is the bare value in that slot — `flag(v)`, `fn has(v: integer?) -> boolean { v }` — which
+// today answer "is not null"; written `flag(v != null)` or `flag(!!v)` they stay.
+struct P { on: boolean }
+
+fn flag(x: boolean) -> text { if x { "yes" } else { "no" } }
+fn has(v: integer?) -> boolean { v != null }
+fn both(a: integer?, b: text) -> boolean { a && b }
+
+fn main() {
+  v: integer? = null;
+  w: integer? = 0;
+  t = "";
+  s = "";
+  if v { s += "v" } else { s += "-" }
+  if w { s += "w" } else { s += "-" }
+  if !v { s += "!" }
+  if w && t { s += "&" }
+  if v || w { s += "|" }
+  k = 0;
+  while w { k += 1; w = null }
+  assert(t, "a text in assert");
+  println("n|{s}|{k}");
+  w = 0;
+  println("n|{v ?? 7}|{w ?? 7}|{has(v)}|{has(w)}|{both(w, t)}|{both(v, t)}");
+  a = v != null;
+  b = !!w;
+  c = !v;
+  p = P { on: w != null };
+  println("n|{a}|{b}|{c}|{p.on}|{flag(w != null)}|{flag(!!v)}|{flag(v && w)}");
+  if w { println("n|{w + 1}") }
+}

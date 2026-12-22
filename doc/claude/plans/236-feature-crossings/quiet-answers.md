@@ -1,0 +1,186 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# @PLN236 — quiet answers: where a program answers and its text does not say why
+
+A subject of its own, beside the family passes.  [@PLN251](../251-front-end-in-strata/README.md)'s
+rulings R1 to R6 (owner, 2026-12-18) rest on one sentence: *a programmer can see what the
+program does* — which function a call reaches, what type a value has
+([GOALS.md § No gun](../../GOALS.md#no-gun-to-shoot-yourself-in-the-foot-with)).  Those rulings
+cover call resolution and the conversions into `boolean` and `character`.  This page asks the
+same question of the rest of the definition: **where else does a program get an answer that no
+word at the site asks for?**
+
+| Candidate | The quiet answer | The rule that gives it | Status |
+|---|---|---|---|
+| Q28 | a default that reads a field declared below it reads storage nothing wrote: 0, an empty vector, or a null inside a non-null type | `(F-Default-Field)` | the owner's call; recommended: refuse it where declared |
+| Q29 | a plain enum is its variant number wherever an integer is expected — at some positions, and refused at others | `(C-Var)`, `(Op-EnumNum)` | the owner's call; recommended: `as integer`, everywhere |
+| Q30 | a value that is not there is "less than" every value, a sum that overflowed included | `(E-NullArg)`, `(E-Uncomp)` | the owner's call; recommended: keep the order, warn at the site |
+
+None of the three is a defect.  Each is a WRITTEN rule, and the interpreter and the C backend
+keep it alike in every cell below, so each is a question of meaning
+([README § In-plan policy](README.md#in-plan-policy)).  Nothing is built here: a ruling goes to
+the builder stream with the cells that state it.
+
+**Measured** 2026-12-18 on `laptop-superinstructions` at `bad793d9d`, a debug build, on
+`--interpret` and `--native`.  Every probe carries what it prints today in its header, and
+[`probes/quiet-answers/check.py`](probes/quiet-answers/check.py) runs all fourteen on both
+backends in half a minute (14 of 14 as stated; a bent expectation reads `MOVED`).  The
+alternatives below are read off the rules, not run: none of them is built.
+
+## Q28 — a default reads a field its own default has not filled
+
+`(F-Default-Field)` fills the omitted fields "in declaration order, with `$` bound to the
+record as it stands".  LOFT.md says what that means for a read of a field below:
+`struct S { a: integer = $.b, b: integer = 2 }` gives `a = 0`, "declare the field being read
+first".  So one declaration answers three ways by where `b` stands and who writes it
+([`d01`](probes/quiet-answers/d01_a_default_reads_a_field_below_it.loft)):
+
+| `a: integer = $.b + 1` with `b: integer = 2` | `a` |
+|---|---|
+| `b` declared below, left to its default | 1 |
+| `b` declared above | 3 |
+| `b` declared below, supplied at the construction | 3 |
+
+"As it stands" is storage nothing has written, and what it reads depends on the type
+([`d02`](probes/quiet-answers/d02_what_an_unwritten_field_reads.loft)):
+
+| The field read too early | Reads | What that value is |
+|---|---|---|
+| `integer`, `u8`, `float` | 0 | a number nobody wrote |
+| `integer?` | 0, and `== null` is false | a PRESENT 0 where "not there yet" would be null |
+| `boolean` | false | |
+| `text`, a plain enum | null | a null inside a non-null type |
+| `character` | the empty character | |
+| `vector<integer>` | empty (`len` 0) | |
+| a struct | its fields as 0 | |
+
+The parameter's twin of the same sentence does not compile: `(F-Default)` binds a default to
+the EARLIER parameters, and `fn two(n: integer = m, m: integer = 2)` is refused, `Unknown
+variable 'm'` ([`d03`](probes/quiet-answers/d03_a_parameter_default_refuses_it.loft)).  And the
+compiler already collects which default reads which field: a cycle (`a = $.b, b = $.a`) is
+refused as `circular init dependency` (`check_circular_init`, `src/parser/definitions.rs`).
+
+| | The rule | `d01`'s first row | What a programmer has to know |
+|---|---|---|---|
+| A | as now | 1 | the order of the fields, and what unwritten storage reads for each type |
+| B | a default reads only a field ABOVE it, or one with no default (every construction writes that one first); any other read is refused where the struct is declared, naming the field to move | refused | nothing: what compiles reads a written field |
+| C | defaults run in the order they read each other, a cycle refused as today | 3 | that two defaults with side effects run in an order the declaration does not show |
+
+**Recommended: B.**  It is the parameter's rule, so the two kinds of default read alike: *a
+default sees what stands above it and what the caller wrote.*  C answers more programs, but it
+is an order the reader has to derive, and the fields' own order stays visible elsewhere
+(`(F-Render-Fields)` prints in declaration order), so "the order does not matter" would be half
+true.  **Cost, counted**
+([`default_census.py`](probes/quiet-answers/default_census.py), the text of `default/`, `lib/`,
+`selfhost/`, `examples/`, `tests/` and the suite): 10,686 structs, 8 with a `$` read in a
+default, three reads of a field below — two of a field with no default, which B keeps, and
+one that is the refused cycle already (`attic/scripts/72-parse-error-caveats.loft`).  No
+program changes.
+
+## Q29 — a plain enum is a number where an integer is expected
+
+`(C-Var)` holds, in a parenthesis, "plain `Enum ⤳ Integer` tag", and `(Op-EnumNum)` numbers the
+variants in declaration order from 1.  With `enum Kind { Hot, Cold, Mild }` and `k = Cold`
+([`e01`](probes/quiet-answers/e01_an_enum_where_an_integer_stands.loft),
+[`e02`](probes/quiet-answers/e02_the_same_pair_refused.loft),
+[`e05`](probes/quiet-answers/e05_an_inferred_local_refuses_it.loft)):
+
+| Taken, `k` is 2 | Refused |
+|---|---|
+| an argument for `integer`, `integer?`, `u8` | an argument for `float`, though `(C-Num)` widens an integer to one |
+| `k + 1`, `1 + k`, `k * 10`, `-k`, `c += k` | `k + t` for two different enums |
+| `k < 3` | `k == 2` |
+| `n: integer = k`, a field in a literal, `s.n = k`, a return | `n = 0; n = k` |
+| `[k, k]` as `vector<integer>`, `v += [k]`, `v[k]`, `0..Mild` | `k: Kind = 2`, an argument for `Kind` from 2 |
+
+So the pair `Kind`, `integer` has two answers by the operator (`<` against `==`) and by how a
+local was declared — the shape @PLN251 step S5 found for `boolean`, and against the sentence
+its step S7 rests on: *a pair of types has one answer, whatever the store*.  One store parts
+the backends, the seam S7 lists: `q.n = k` into an `integer?` field stores 2 on the interpreter
+and the C backend does not carry the program
+([`e04`](probes/quiet-answers/e04_an_enum_into_a_nullable_field.loft)).
+
+**The number starts at 1**, because 0 is the enum's null (`(L-Enum)`).  A table with one row a
+variant, indexed by the variant, reads its SECOND row for the first variant and null for the
+last ([`e03`](probes/quiet-answers/e03_an_enum_as_an_index.loft): `first:cold last:null`).
+C, Rust's `as usize`, Java's `ordinal()` and Go's `iota` count from 0 (their definitions; not
+run here), so the idiom a programmer brings is off by one and nothing at `names[k]` says a
+conversion happened.
+
+| | The rule | `plus(k)`, `k + 1`, `names[k]` | `k < Mild`, `a <=> b`, `sort` |
+|---|---|---|---|
+| A | as now | 102, 3, `cold` | as now |
+| B | a plain enum becomes an integer only by `as integer`; `(C-Var)` loses its parenthesis | refused, naming `k as integer` | as now: `(Op-EnumNum)` orders two values of ONE enum, no integer involved |
+| C | as B at an operator and an index, taken at a store | 102, refused, refused | as now |
+
+**Recommended: B.**  `as integer` is the spelling `(Op-EnumNum)` already defines, and `==`, the
+float slot and the inferred local already ask for it: B gives the pair one answer.  With the
+`as` written, `names[k as integer]` is still off by one, but the reader sees a number being
+made and the rule that says which.  C keeps the two answers.  **Cost, partly counted**: the
+conversion census @PLN251 step S5 ran over 4,609 programs shows `OpConvIntFromEnum` at 897
+sites; 3 are a store through an argument, all suite cells that state the conversion (`cv5`,
+`f(Co.Green)`, `tag1932`), 10 are a written `as integer`, and 884 are operands, which that
+census cannot split: `a == B` between two values of one enum is lowered through the same
+operator as `k + 1`.  The operand count wants one more column in
+[`conv_census.patch`](../251-front-end-in-strata/probes/conv_census.patch) (the other
+operand's type) and is not taken here.
+
+## Q30 — a missing value passes every "less than" test
+
+`(E-NullArg)`: null is contagious in arithmetic, `==` is definite, and an ordering "places null
+at the LOW extreme".  It is uniform over `integer`, `float`, `text` and `character`, and was
+made so on purpose (`D-op-null-1`,
+[formal/operational-history.md](../../formal/operational-history.md)).  What it answers
+([`n01`](probes/quiet-answers/n01_null_orders_below_every_value.loft)):
+
+| Program | Answer |
+|---|---|
+| `p.age < 18` for a person with no age | true — and `p.age >= 18` false |
+| `x - 3 < 0` with `x` null | true, though `x - 3` is null |
+| `big + 1 < 3` with `big` the largest integer; `7 / 0 < 3` | true, true: `(E-Uncomp)` makes both null, in a non-null `integer` |
+| `[5, null, 2]` sorted | `[null,2,5]` |
+
+The rules agree with each other: after `if y < 3` the value is still `integer?`, so the
+compiler knows the test proved nothing about null
+([`n02`](probes/quiet-answers/n02_an_ordering_proves_nothing_about_null.loft)).  The quiet part
+is the turn: arithmetic carries "this could not be computed" along as null (@C80, the
+spreadsheet model), and the first ordering test turns it into a definite yes.  A spreadsheet's
+`#DIV/0! < 3` stays an error.
+
+| | The rule | `p.age < 18`, no age | `p.age >= 18`, no age | A sort |
+|---|---|---|---|---|
+| A | as now | true | false | null first |
+| B | an ordering with a null operand is false both ways (IEEE's NaN, SQL's unknown) | false | false | needs a rule of its own; `!(a < b)` is no longer `a >= b` |
+| C | A's meaning, and an ordering operator with a `τ?` operand WARNS, naming the cure: `p.age ?? 0 < 18`, or a test first | true, with the warning | false, with the warning | null first, no warning: a sort is not an operator at the site |
+
+**Recommended: C.**  B moves the quiet answer to the other branch and breaks the total order.
+C keeps the meaning that was ruled and makes the site say it, the way a nullable stored into a
+non-null slot already warns (`(N-Store)`) and a nullable in a format hole does (ruling W in
+this plan).  It does not reach the overflow row: there the null sits in a non-null `integer`,
+and no type at the site shows it.  **Cost, not counted**: how many ordering sites have a `τ?`
+operand.  That is an assumption C rests on — that the count is small enough for a warning to
+be read — and it wants a census before C is built.
+
+## Checked, and one rule
+
+| What | The rule | Finding | Probe |
+|---|---|---|---|
+| a condition (`if`, `!`) over every type | `(E-Truthy)` | "is it there?" alike: 0, `""` and an empty vector are there, only null is not, a boolean must also be true | [`k01`](probes/quiet-answers/k01_a_condition_asks_is_it_there.loft) |
+| null in arithmetic; overflow; `/ 0`; float `inf` and NaN | `(E-NullArg)`, `(E-Uncomp)` | null carries; an integer that cannot be computed is null; a float keeps `inf`, its NaN reads null | [`k02`](probes/quiet-answers/k02_null_and_what_cannot_be_computed.loft) |
+| arithmetic on a narrow integer | `(E-Uncomp)` | `u8 + u8` is an integer (300); into a `u8?` it is null | [`k03`](probes/quiet-answers/k03_a_narrow_integer_computes_wide.loft) |
+| a template's target type by position | `(F-Target-Pos)` | built at every typed position; the rule's LIST is short by eight that the compiler keeps: a field assignment, an element, an append, a `yield`, a parameter default, a field default, a `match` arm, the right side of `??` | [`k04`](probes/quiet-answers/k04_every_typed_position_builds_the_target.loft) |
+
+The last row is a wording item for `formal/formatting.md`, not a question: the rule's first
+sentence ("every position that has one") is what the compiler does, and its list wants the
+eight positions with `k04` as their cell.
+
+## Not looked at
+
+- An operand count for Q29 and a site count for Q30 (above).
+- A struct-enum beside an integer, and an enum through a generic's `T`.
+- `init(…)` and `computed(…)` fields against Q28's order (`tests/scripts/49-init-fields.loft`
+  has a `computed` field that an `init` reads).
+- Text against a number, `character` arithmetic, and collections compared with `<`.

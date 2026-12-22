@@ -3,17 +3,17 @@
 //
 // loft#2706 — `@FR-T-Record`, `@FR-L-Tuple`, `@FR-L-Ref`:
 // `Data::tuple_member_stored` strips frame-local deps from `text`, collection, record, enum,
-// function, and nested tuple members when registering global `__tuple<...>` definitions (keeping
-// only the `u16::MAX` pointer marker on `reference<T>`), and tuple comprehensions, vector
-// literals, and `map` normalize their tuple element types so member-level frame borrows (`__work_N`)
-// do not leak onto the vector's element type.
+// function, and nested tuple members when registering global `__tuple<...>` definitions, and
+// tuple comprehensions, vector literals, and `map` normalize their tuple element types so
+// member-level frame borrows (`__work_N`) do not leak onto the vector's element type.
 // @falsified-at: none — the defect stamped frame-local variable numbers onto `STD_SOURCE` `__tuple<...>` attributes and `Vector comprehension` IR block types without changing runtime output; falsified directly on `Parser::data` by `tests/issue_1109_tuple_return_single_copy.rs`.
 // HOLDS: cargo test --test issue_1109_tuple_return_single_copy
 
 enum Tag { TNone, TVal { k: integer } }
 struct Rec { v: integer }
 struct KeyRec { k: integer, w: text }
-struct Node { n: integer, p: (integer, reference<Node>?) }
+struct Link { k: integer, r: reference<Node>? }
+struct Node { n: integer, p: Link }
 
 // Inferred comprehension first in file (no prior `(integer, text)` annotation).
 fn seed(a: integer, b: integer, c: integer, d: integer, e: integer) -> text {
@@ -68,10 +68,10 @@ fn map_and_filter_tuples() -> text {
   "{n}:{fs[0].0}:{fs[0].1}:{fs[1].0}:{fs[1].1}"
 }
 
-fn ref_self_tuple_member() -> integer {
-  leaf = Node { n: 7, p: (1, null) };
-  root = Node { n: 3, p: (2, leaf) };
-  root.n + root.p.0
+fn ref_self_link_field() -> integer {
+  leaf = Node { n: 7, p: Link { k: 1, r: null } };
+  root = Node { n: 3, p: Link { k: 2, r: leaf } };
+  root.n + root.p.k
 }
 
 fn main() {
@@ -98,6 +98,6 @@ fn main() {
   r_mf = map_and_filter_tuples();
   assert(r_mf == "2:1:m1:2:m2", "map/filter: {r_mf}");
 
-  r_node = ref_self_tuple_member();
+  r_node = ref_self_link_field();
   assert(r_node == 5, "node: {r_node}");
 }

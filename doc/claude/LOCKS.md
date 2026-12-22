@@ -97,6 +97,7 @@ All are off unless a `LOFT_*` switch arms them.
 | `Handoff` (`wasm_threads.rs`) | rayon builders waiting for Web Workers | the page's main thread, workers | start-up hand-off | slots indexed by an atomic counter | none |
 | `GameProc.output` (`repl.rs`) | a started game's output | two drain threads, the REPL | two producers | a channel of lines | none |
 | `BREADCRUMB`, `INTERP_ENTRY`, `STOP_FLAG`, `BLOCKED` (`timeout.rs`) | what the watchdog reports and the loop it stops | main, the watchdog | values of several words read across threads | an atomic per field (interned strings as pointers) | fields may come from two adjacent checkpoints |
+| `<prog>.lock` (`per_file_build.rs`, a file lock) | a program's per-file state: headers, units, job directories | builds of one program in one directory, across processes | a cold build clears the state another build reads | each build in a private state, published by rename: no build reuses another's files while both run | a second build waits for the first, then only links |
 | `first_failure` (`c_shim.rs`, scoped) | the first failed shim compile | scoped compile workers | several workers report | each worker returns its failures; the minimum after the join | none |
 
 ## Open work

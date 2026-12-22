@@ -165,11 +165,12 @@ and its vector form at the whole-value writes, the accessor's lowering
 **Decision.** A self-call in tail position is a jump that reuses the frame (`(R-TailSelf)`,
 [formal/rewrites.md](formal/rewrites.md)).  Where the frame cannot be reused — an argument that
 makes a fresh value or names a local for a store-held parameter, a text or `&` parameter handed
-anything but itself, a parameter the body rebinds, a `&` local, a result of a kind the scope pass
-delivers through no place (a tuple, a closure), a generator, a `parallel` block or a closure in
+anything but itself, a parameter whose frame copy the jump cannot hand on (a tuple's), a `&`
+local, a result of a kind the scope pass delivers through no
+place (a closure, a tuple holding one or a tuple), a generator, a `parallel` block or a closure in
 the body — the call stays an ordinary call and `warning[tail-call-not-jumped]` says so at the
-call (for a generic, at each instance), naming the variable, the cost (it stops at 10 000
-frames) and the cure: write the recursion as a loop, pass a part of a parameter, or bind the
+call (for a generic, at each instance), naming the variable, the cost (a development build stops
+it at 10 000 frames) and the cure: write the recursion as a loop, pass a part of a parameter, or bind the
 call's value to a local before returning it when a call is meant.  A compile error is kept for a
 program that certainly fails.
 **Why.** When the language can implement a construct correctly and efficiently, it does; a
@@ -179,7 +180,7 @@ SILENTLY, because a recursion that works for small inputs and overflows at ten t
 is a wrong answer that arrives late; and the warning gates a library's CI, so the libraries
 ship without the slow shape (DIAGNOSTICS.md § Diagnostic tiers, its second clause).  The warning
 and the pass share one predicate (`tail_frame::admit_frame`), so what is warned is exactly what
-stays a call.  Each clause the jump gains (the copy of a fresh argument, @PLN91 S1.1b) removes a
+stays a call, and the pass asserts it finds every tail call the parser admitted.  Each clause the jump gains (the copy of a fresh argument, @PLN91 S1.1b) removes a
 shape from the warning.
 **Holds at:** `@C155` — the warning in `src/parser/definitions.rs` (pass two, beside the
 per-function lints) and per instance in `src/parser/generics.rs`, `admit_frame` and

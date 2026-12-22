@@ -28,31 +28,55 @@ impl Parser {
     }
 
     /// Refuse `to = …` when `to` names a declared parameter, an active loop variable or a
-    /// pattern capture of the function being parsed.
-    pub(crate) fn refuse_binder_assign(&mut self, to: &Value, pos: &Position) {
+    /// pattern capture of the function being parsed.  `since` is where `alias_spelled` stood
+    /// when the target's parse began: a capture that is a second name for the matched
+    /// variable is known by the name it was spelled with, not by its variable.
+    pub(crate) fn refuse_binder_assign(&mut self, to: &Value, pos: &Position, since: usize) {
         if self.first_pass {
             return;
         }
         let Value::Var(v) = to.unspan() else {
             return;
         };
+        // `@FR-P-CapNoAssign` — `p = …` where `p` names the matched tuple variable itself.
+        if let Some((_, name)) = self
+            .alias_spelled
+            .get(since..)
+            .and_then(|s| s.iter().rev().find(|(a, _)| a == v))
+        {
+            let name = crate::variables::author_spelling(name);
+            self.refuse_capture_assign(&name, pos);
+            return;
+        }
         match self.vp_binder(*v) {
             Some("param") => self.refuse_param_assign(*v, pos),
             Some("loopvar") => self.refuse_loop_var_assign(*v, pos),
             Some("capture") => {
                 let name =
                     crate::variables::author_spelling(self.vars.written_name(self.vp_declared(*v)));
-                crate::diagnostic_at!(
-                    self.lexer,
-                    pos,
-                    Level::Error,
-                    "`{name}` is a pattern capture and is not assigned: give the new value a \
-                     name of its own (`next = …`)"
-                );
-                self.new_name_fix();
+                self.refuse_capture_assign(&name, pos);
             }
             _ => {}
         }
+    }
+
+    fn refuse_capture_assign(&mut self, name: &str, pos: &Position) {
+        crate::diagnostic_at!(
+            self.lexer,
+            pos,
+            Level::Error,
+            "`{name}` is a pattern capture and is not assigned: give the new value a \
+             name of its own (`next = …`)"
+        );
+        self.new_name_fix();
+    }
+
+    /// Is this assignment to the parameter `v` the filling of a default: its value is
+    /// `v ?? …`, or a test proved `v` null where it stands?  Asked with the lexer just past
+    /// the `=`.
+    fn fills_a_default(&mut self, v: u16) -> bool {
+        let name = self.vars.written_name(v).to_string();
+        self.lexer.peek_coalesce_of(&name) || self.narrowed_null.contains(&v)
     }
 
     fn refuse_param_assign(&mut self, v: u16, pos: &Position) {
@@ -68,6 +92,18 @@ impl Parser {
                 Level::Error,
                 "`{name}` is a `const` parameter and is not assigned: give the new value a name \
                  of its own (`next = …`)"
+            );
+        } else if self.fills_a_default(v) {
+            // `@FR-F-ParamNoAssign` — `x = x ?? 0`, and an assignment where a test proved `x`
+            // null, fill a default: `x: &τ?` would write it into the caller's variable and
+            // refuse `f(null)`, the call the default is for.  The one cure, in the idiom's own
+            // spelling.
+            crate::diagnostic_at!(
+                self.lexer,
+                pos,
+                Level::Error,
+                "`{name}` is a parameter and is not assigned: give the value with its default a \
+                 name of its own (`next = {name} ?? …`)"
             );
         } else if self.is_lambda_context() {
             // A lambda's parameter is typed by the call it is handed to, which takes no `&`.

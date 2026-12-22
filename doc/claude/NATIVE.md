@@ -24,16 +24,21 @@ architecture and its open work are the record in
 
 ## Optimisation tiers — semantics runs, performance lanes, shipped binaries
 
-Three tiers, and the split is deliberate (the owner's rule):
+Four tiers, and the split is deliberate (the owner's rule):
 
 | tier | what runs it | frames | C compiler |
 |---|---|---|---|
 | **semantics** | `--native`, the test runner's native corpus and fixtures | named frames (`LOFT_CALL_CHAIN`) | `-O1` — the compile is the cost that matters |
+| **production** | `--native --production`: a fault is logged and the run goes on | named frames, so the log names the call chain | `-O3` |
 | **performance** | `bench/stats.py`'s `c` and `cship` lanes, a consumer's `--ship` bench | lean | `-O3` |
 | **shipped** | `--ship` on every compiled target; a library's hosted unit (`c::hosted::build_artifact`) | lean | `-O3` |
 
 `--native-debug` is the semantics tier at `-O0 -g`, its debug information naming the loft
-source.  The tier's flags are part of the binary's cache key (`c_driver::cc_flags`).
+source.  The tier's flags are part of the binary's cache key (`c_driver::cc_flags`).  The
+semantics build is per file (each file a unit of its own, built from the headers of the files
+it uses, [SPLIT_BUILD.md](SPLIT_BUILD.md) § The per-file build); the production, performance
+and shipped tiers build the whole program: units compiled apart cannot inline across each
+other, and the production binaries ran slower per file.
 
 **`--ship` is the build a program ships as**, on whichever target the run names: the host
 binary by default, `--native-wasm`, `--html` or `--native-android`.  Each gets reachable-only
@@ -114,7 +119,7 @@ native can degrade (both in `src/main.rs::main`):
 |---|---|---|
 | **Library adoption** | a `use`d library whose hosted unit won't build (`Err`) or is being edited (`Ok(None)` dev-interpret) | the library interprets; `Err` warns, dev-interpret is silent |
 | **Main-program `'native` block**: no compiler | no C compiler on a cache miss (@C102) | runs the program on the interpreter, saying why where native was asked for (`--native`) or in a source checkout, silently from a release |
-| **Main-program `'native` block**: a refusal | the C backend refuses the program | `--native` and `--ship` stop with the reason (exit 2): neither asked for an interpreted run, and `--ship --out` asked for a build; any other run interprets, saying why in a source checkout, silently from a release |
+| **Main-program `'native` block**: a refusal | the C backend refuses the program | `--native` and `--ship` stop with the reason (exit 2): neither asked for an interpreted run, and `--ship --out` asked for a build; any other run interprets, saying why in a source checkout, silently from a release; a per-file build, which placed its libraries from their headers, runs the command again as a whole build (`LOFT_PER_FILE=0`), which answers as above |
 
 `LOFT_C_REFUSE=<fn>` makes the C backend refuse the function of that name, so a guard of the
 refusal row holds a refusal a growing backend cannot take away

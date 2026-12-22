@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN251 probe crossing_meet (`@FR-Disp-Ambiguous`, steps.md S4): two definitions that CROSS —
+// `two(Fire, Ent)` is the closer one at the first position, `two(Ent, Ice)` at the second —
+// with the definition for their meet, `two(Fire, Ice)`, written.  Prints, on both backends:
+//   x|fire-ice 12|fire-ice 12|fire-any 1|any-ice 2|any-any
+// the meet reached by a call at the variants and by one whose values are held at the enum.
+// crossing_open is the same set without that definition.
+enum Ent { Fire { n: integer }, Ice { n: integer }, Crate { n: integer } }
+
+fn two(f: Fire, d: Ent) -> text { "fire-any {f.n}" }
+fn two(p: Ent, w: Ice) -> text { "any-ice {w.n}" }
+fn two(a: Ent, b: Ent) -> text { "any-any" }
+
+fn two(f: Fire, w: Ice) -> text { "fire-ice {f.n}{w.n}" }
+fn main() { a: Ent = Fire { n: 1 }; b: Ent = Ice { n: 2 }; c: Ent = Crate { n: 3 }; println("x|{two(Fire { n: 1 }, Ice { n: 2 })}|{two(a, b)}|{two(a, c)}|{two(c, b)}|{two(c, c)}"); }

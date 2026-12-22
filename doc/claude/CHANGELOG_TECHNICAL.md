@@ -10,6 +10,33 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A qualified call of a library generic reaches the generics it calls (loft#2952)
+
+- `gl::wrap(7)` with `use gl;` (no `*`), where `wrap`'s body calls `one_up`, another generic of
+  `gl`, panicked on the interpreter (or ended the run with no output) and was refused by the C
+  backend.  The instance of `wrap` re-aims its call at `one_up`'s instance through the
+  template the call's key names, and that template was looked up in the caller's scope, which
+  does not import `one_up`.  `Data::instance_key_target` now looks it up in the instance's own
+  source, the template's library, first; the monomorph, the abstract-alias walk and the
+  backward-reference gate read it, and the selfhost front end ports it.
+- Guard: `rules/interfaces/G-Mono/2952-a-qualified-call-of-a-library-generic-reaches-the-generics-it-calls.loft`.
+
+### A tuple refuses a `reference<T>` member (loft#2926)
+
+- `@FR-H-RefElem` now covers tuple members: a `reference<T>` member was written as a copy and
+  read as a pointer.  Refused in `parse_type_full`'s tuple loop, which every tuple type passes.
+- Guard: `rules/heap/H-RefElem/2926-a-tuple-refuses-reference-members.loft`.
+
+### A closure over a call-bound local in a block frees its store once (loft#2953)
+
+- A local bound to a call that answers a record, inside a bare `{ }` block and captured by a
+  closure there, had its store freed twice.  The call's hidden return buffer was pooled: minted
+  once and freed by the frame.  The closure record adopts the local's store and its cascade
+  releases it as well, and neither release asks the other.  A captured result local now keeps
+  its buffer out of the pool, so the callee mints the store the closure takes (`@FR-L-CapOwn`).
+- Switch: `LOFT_NO_CAPTURED_UNPOOLED=1` pools the buffer again.
+- Guard: `rules/closures/L-CapOwn/2953-a-closure-over-a-call-bound-local-in-a-block-frees-its-store-once.loft`.
+
 ### A replaced walk copies its collection at the replace, not at its start (loft#2853)
 
 - A same-key insert (`c += [r]`) into the keyed collection holding a walked vector replaces the

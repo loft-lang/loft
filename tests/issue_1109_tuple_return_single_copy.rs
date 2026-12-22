@@ -112,14 +112,14 @@ fn has_frame_deps(tp: &Type) -> bool {
 
 // loft#2706 — `@FR-T-Record`, `@FR-L-Tuple`, `@FR-L-Ref`: global `__tuple<...>` definitions
 // strip frame-local deps from `text`, collection, record, enum, function, and nested tuple
-// attributes while preserving the `u16::MAX` pointer marker on `reference<T>`.
+// attributes.  A tuple holds no `reference<T>` member (`@FR-H-RefElem`, loft#2926).
 #[test]
 fn stored_tuple_definitions_carry_no_frame_deps() {
     let data = parse(
         "enum Tag { TNone, TVal { k: integer } }
          struct Rec { v: integer }
          struct KeyRec { k: integer, w: text }
-         struct Node { n: integer, p: (integer, reference<Node>?) }
+         struct Node { n: integer, p: (integer, Rec?) }
          fn seed(a: integer, b: integer, c: integer) -> integer {
            xs = [for i in 0..2 { (i + a + b + c, \"x{i}\") }];
            h: hash<KeyRec[k]> = [KeyRec { k: a, w: \"hk\" }];
@@ -133,7 +133,6 @@ fn stored_tuple_definitions_carry_no_frame_deps() {
          }",
     );
     let mut checked = 0usize;
-    let mut saw_pointer_marker = false;
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
         if !def.name.starts_with("__tuple<") {
@@ -148,18 +147,11 @@ fn stored_tuple_definitions_carry_no_frame_deps() {
                 attr.name,
                 attr.typedef
             );
-            if matches!(attr.typedef.base(), Type::Reference(_, deps) if deps.is_pointer_marker()) {
-                saw_pointer_marker = true;
-            }
         }
     }
     assert!(
         checked >= 3,
         "expected synthetic `__tuple<...>` definitions"
-    );
-    assert!(
-        saw_pointer_marker,
-        "`reference<Node>` inside `(integer, reference<Node>)` must keep its pointer marker"
     );
 }
 

@@ -779,26 +779,20 @@ impl Parser {
     /// Parse the code on the last inserted definition.
     /// This way we can use recursion with the definition itself.
     pub(crate) fn parse_code(&mut self) -> Type {
+        let reading = self.row_open();
         let mut v = Value::Null;
         let result = if self.context == u32::MAX {
             Type::Void
         } else {
             self.data.def(self.context).returned().clone()
         };
-        // `(N-Index)` — the length locals, from the body pass 1 left.
-        if !self.first_pass && self.context != u32::MAX {
-            let found = crate::parser::length_locals::length_locals(
-                &self.data.def(self.context).code,
-                &self.data,
-                &self.vars,
-            );
-            self.length_locals = (self.context, found, Vec::new());
-        }
         self.parse_block("return from block", &mut v, &result);
         self.finish_mid_return_prune();
         self.refuse_too_deep_tree(&mut v);
         self.check_result(&v);
-        self.finish_body(v, result)
+        let tp = self.finish_body(v, result);
+        self.row_close(reading);
+        tp
     }
 
     /// `@FR-F-Ret` — the D-own-2 prune of a function whose `return`s are all mid-body: a
@@ -1055,6 +1049,7 @@ impl Parser {
             if !self.first_pass {
                 self.pass2_bodies.insert(self.context);
             }
+            self.row_walked();
             self.data.definitions[self.context as usize].code = v;
         }
         result
@@ -1101,15 +1096,7 @@ impl Parser {
         // — a nullable local or a nullable native result leaked exactly as the dense one did.
         // `deps_ref` and `with_deps` see through the wrapper themselves.
         if let Value::Set(p, rhs) = node
-            && let Value::Call(d, call_args) = rhs.unspan()
-            // A call handed the caller's hidden return buffer delivers INTO it: the buffer is
-            // the store's owner already, and a second owner freed it again (`@FR-H-FreeTwice`,
-            // a library function shadowing a stdlib name, F-Surface/2331).
-            && (fresh_bind_beside_buffer()
-                || !call_args.iter().any(|a| {
-                    matches!(a.unspan(), Value::Var(b)
-                        if *b < self.vars.count() && self.vars.is_caller_hidden_buf(*b))
-                }))
+            && let Some(returned) = self.fresh_vector_result(rhs.unspan())
             && !self.vars.is_argument(*p)
             && matches!(self.vars.tp(*p).base(), Type::Vector(_, _))
             && self.vars.tp(*p).deps_ref().is_some_and(|d| !d.is_empty())
@@ -1117,10 +1104,7 @@ impl Parser {
             // mint, loft#1486) are not a borrow: the local owns what it names on every path and
             // frees it, so a work-ref owner beside it freed the call's store a second time.
             && (fresh_bind_owner_beside_guarded() || !self.vars.proxy_says_owned(*p))
-            && matches!(self.data.def(*d).returned().base(), Type::Vector(_, deps) if deps.is_empty())
         {
-            // Cloned only here, where the rewrite fires: the checks above run for every bind.
-            let returned = self.data.def(*d).returned().clone();
             let Type::Vector(elm, _) = returned.base() else {
                 return;
             };
@@ -1138,6 +1122,45 @@ impl Parser {
             return;
         }
         node.for_each_child_mut(&mut |c| self.own_fresh_bind_sites(c, owners));
+    }
+
+    /// The declared result of `rhs` when it is a call answering a FRESH vector, one that
+    /// borrows nothing, so whoever binds it owns it: a function whose result is a dep-free
+    /// vector, or any vector a call through a function value answers by value.  Every function
+    /// made a value answers its vector in the buffer the call hands it (`@PLN239` P4 S7,
+    /// `variants::vector_forwarder`), whatever deps its type records; a place return (`-> &…`)
+    /// answers a place, not a buffer.
+    fn fresh_vector_result(&self, rhs: &Value) -> Option<Type> {
+        if let Value::CallRef(v, _) = rhs {
+            return match self.vars.tp(*v).base() {
+                Type::Function(_, ret, _, consts)
+                    if matches!(ret.base(), Type::Vector(..))
+                        && !consts.ret_ref()
+                        && !crate::parser::vector_value_body_off()
+                        && !value_call_owner_off() =>
+                {
+                    Some(ret.with_deps(&Deps::none()))
+                }
+                _ => None,
+            };
+        }
+        let returned = match rhs {
+            // A call handed the caller's hidden return buffer delivers INTO it: the buffer is
+            // the store's owner already, and a second owner freed it again (`@FR-H-FreeTwice`,
+            // a library function shadowing a stdlib name, F-Surface/2331).
+            Value::Call(d, call_args)
+                if fresh_bind_beside_buffer()
+                    || !call_args.iter().any(|a| {
+                        matches!(a.unspan(), Value::Var(b)
+                            if *b < self.vars.count() && self.vars.is_caller_hidden_buf(*b))
+                    }) =>
+            {
+                self.data.def(*d).returned()
+            }
+            _ => return None,
+        };
+        matches!(returned.base(), Type::Vector(_, deps) if deps.is_empty())
+            .then(|| returned.clone())
     }
 
     /// H7 — give a loop-carried return buffer a partner and rotate the two.
@@ -2081,6 +2104,10 @@ impl Parser {
             // scalar-into-boxed-scalar overwrite this guard exists for, and without the peel
             // the flip is reverted on the first `x = â¦` in the body.
             && (value_attr.typedef.base().is_equal(tp.base())
+                || self.data.same_nullable_struct(&value_attr.typedef, tp).is_some()
+                || self.data.nullable_struct_payload(&value_attr.typedef).is_some_and(
+                    |s| matches!(tp.base(), Type::Reference(d, _) if *d == s),
+                )
                 || (matches!(value_attr.typedef.base(), Type::Integer(_))
                     && matches!(tp.base(), Type::Integer(_))))
         {
@@ -5364,8 +5391,14 @@ use a separate collection or add after the loop"
     /// FALLBACK is `false`: a place this does not recognise is treated as holding its record,
     /// and a `&` into it is refused rather than stored — the conservative answer, since a
     /// refusal names its cure and a stored stack address names nothing.
+    ///
+    /// A closure's shared capture is read with the same op from the lambda's `__closure`
+    /// record, and it is the variable, not a link: `x = A { … }` inside the closure rebinds
+    /// the captured enum (`@FR-L-CapHeap`) rather than repointing a `reference<E>`.
     pub(crate) fn is_stored_ref_read(&self, place: &Value) -> bool {
-        matches!(place.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpGetDbRef")
+        matches!(place.unspan(), Value::Call(d, a) if self.data.def(*d).name() == "OpGetDbRef"
+            && !(self.closure_param != u16::MAX
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(r)) if *r == self.closure_param)))
     }
 
     pub(crate) fn refuse_link_into_record_place(&mut self, at: &crate::lexer::Position) {
@@ -5445,6 +5478,11 @@ use a separate collection or add after the loop"
         skip_validate: bool,
     ) -> Type {
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
+        // `@FR-L-CapWrite` — a literal built in place leaves the body early; a record's cell
+        // still comes into existence with its first bind.
+        if !self.first_pass && self.stack_kind_cell_base(to).is_some() {
+            *code = self.maybe_prepend_cell_alloc(std::mem::replace(code, Value::Null), to);
+        }
         self.refuse_chained_assignment(op);
         tp
     }
@@ -9049,38 +9087,10 @@ use a separate collection or add after the loop"
         //
         // The capture read is `OpGetDbRef(__closure, off)`, a pure read of a record field, so
         // evaluating it in the test and again in the copy is a duplicate load and nothing else.
-        let capture_src_shape = s_type.base().clone();
-        if op == "="
-            && var_nr != u16::MAX
-            && self.reads_a_capture_whole(code)
-            && let Type::Reference(td, _) = capture_src_shape
-        {
-            let kt = self.data.def(td).known_type();
-            let w = self
-                .vars
-                .work_refs(&Type::Reference(td, Deps::none()), &mut self.lexer);
-            let copy_d = self.data.def_nr("OpCopyRecord");
-            let db = self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]);
-            let src = std::mem::replace(code, Value::Null);
-            let test = self.cl("OpRefIsNull", std::slice::from_ref(&src));
-            let sentinel = self.cl("OpNullRefSentinel", &[]);
-            let copied = Type::Reference(td, Deps::frame1(w));
-            let copy = crate::data::v_block(
-                vec![
-                    crate::data::v_set(w, Value::Null),
-                    db,
-                    Value::Call(copy_d, vec![src, Value::Var(w), Value::Int(i32::from(kt))]),
-                    Value::Var(w),
-                ],
-                copied.clone(),
-                "materialized_capture_bind",
-            );
-            s_type = if matches!(s_type, Type::Optional(_)) {
-                Type::optional(copied)
-            } else {
-                copied
-            };
-            *code = crate::data::v_if(test, sentinel, copy);
+        // A struct-enum is shared as a struct is (`Parser::closure_attr_type`), so its bind
+        // copies the same way, and the binding keeps the enum's type.
+        if op == "=" && var_nr != u16::MAX {
+            s_type = self.copy_captured_record(code, s_type);
         }
         // `@FR-C-Num` — a numeric WIDENING into a variable is the same implicit conversion it is
         // into an argument, a field, an element or a return, all of which reach `convert`; the
@@ -9538,17 +9548,31 @@ use a separate collection or add after the loop"
             let clear = self.keyed_group_clear(to, kt, &lhs_parent_tp);
             if builds_into_dest {
                 // The construction is one opaque block: put the clear in front of it rather
-                // than inside it, or the clear erases what the block has just built.
+                // than at its end, or the clear erases what the block has just built.  A
+                // literal that stages its reads of the destination (`build_snapshot_len`) takes
+                // the clear right after them, ahead of its first element (P17-D10).
+                if let Value::Block(bl) = code
+                    && snapshot_len > 0
+                    && snapshot_len <= bl.operators.len()
+                {
+                    for (i, op) in clear.into_iter().enumerate() {
+                        bl.operators.insert(snapshot_len + i, op);
+                    }
+                    return Type::Void;
+                }
                 let mut ops = clear;
                 ops.push(code.clone());
                 *code = Value::Insert(ops);
                 return Type::Void;
             }
-            // A literal: run the clear FIRST, so the element-construction ops that follow
-            // build into an empty collection instead of appending to the old one.
+            // A literal: run the clear before the element-construction ops, so they build into
+            // an empty collection instead of appending to the old one — after the literal's
+            // staged reads of the destination (`build_snapshot_len`), which `(E-Asgn)` reduces
+            // before the write (P17-D10).
             if let Value::Insert(ls) = code {
+                let at = snapshot_len.min(ls.len());
                 for (i, op) in clear.into_iter().enumerate() {
-                    ls.insert(i, op);
+                    ls.insert(at + i, op);
                 }
             } else {
                 // `= null`: the clear, and then — for a nullable field — the ABSENT mark in its
@@ -10930,6 +10954,7 @@ use a separate collection or add after the loop"
             let mut target = Value::Null;
             let mut parent_tp = Type::Unknown(0);
             let member_at = *self.lexer.pos();
+            let alias_mark = self.alias_spelled.len();
             let f_type = self.parse_operators(&Type::Unknown(0), &mut target, &mut parent_tp, 0);
             let (read, elem_tp) =
                 self.place_destructure_read(tmp, i, &elems, ref_def_nr, constant.as_ref());
@@ -10942,7 +10967,7 @@ use a separate collection or add after the loop"
                 self.vars.defined(v);
             }
             let var_nr = self.assign_var_nr(&mut target, "=", &f_type, &mut parent_tp);
-            self.refuse_binder_assign(&to, &member_at);
+            self.refuse_binder_assign(&to, &member_at, alias_mark);
             self.preset_rhs = Some((read, elem_tp));
             self.parse_assign_op(&mut target, "=", &f_type, &to, parent_tp, var_nr, false);
             self.preset_rhs = None;
@@ -11338,10 +11363,29 @@ use a separate collection or add after the loop"
     fn promoted_arg_seed(&mut self, ops: &[Value], shadow: u16, original: u16) -> Value {
         let shadow_tp = self.vars.tp(shadow).clone();
         crate::parser::vectors::boxed_cell_def(&shadow_tp, &self.data)
-            .and_then(|cell| self.boxed_cell_alloc_and_set(shadow, cell, Value::Var(original)))
+            .and_then(|cell| {
+                self.boxed_cell_alloc_and_set(shadow, cell, Value::Var(original))
+                    .or_else(|| self.tuple_cell_seed(shadow, cell, original))
+            })
             .or_else(|| self.tuple_param_seed(ops, shadow, original))
             .or_else(|| self.value_param_seed(shadow, original))
             .unwrap_or_else(|| v_set(shadow, Value::Var(original)))
+    }
+
+    /// P17-R1 stage 1 — the entry seed of a tuple parameter a closure writes: its cell, made
+    /// and filled member by member from the argument, as a tuple's first write fills it.
+    fn tuple_cell_seed(&mut self, shadow: u16, cell: u32, original: u16) -> Option<Value> {
+        let value = self.data.def(cell).attributes().first()?.typedef.clone();
+        let Type::Tuple(elems) = value.base().clone() else {
+            return None;
+        };
+        let kt = i32::from(self.data.def(cell).known_type());
+        let mut ops = vec![
+            v_set(shadow, Value::Null),
+            self.cl("OpDatabase", &[Value::Var(shadow), Value::Int(kt)]),
+        ];
+        ops.extend(self.emit_tuple_set_ops(&Value::Var(shadow), 0, &elems, Value::Var(original)));
+        Some(Value::Insert(ops))
     }
 
     /// `@FR-F-ParamValue` (@C198) — the entry seed of a value-struct parameter's shadow: its
@@ -11671,7 +11715,6 @@ use a separate collection or add after the loop"
 
     pub(crate) fn parse_assign(&mut self, code: &mut Value) -> Type {
         let outer_discharge = self.last_place_discharge;
-        let outer_read = self.length_local_read.replace(false);
         let at = *self.lexer.peek_pos();
         let outer_discard = self.discard_slot.take();
         let tp = self.parse_assign_inner(code);
@@ -11706,32 +11749,6 @@ use a separate collection or add after the loop"
         {
             self.vars.note_bind(*v);
         }
-        if !self.first_pass && self.length_locals.0 == self.context {
-            // `(N-Index)` — a length local's assignment names its vector now it is laid out.
-            if !self.length_locals.1.is_empty()
-                && let Some(settled) =
-                    crate::parser::length_locals::settle(code, &self.data, &self.length_locals.1)
-            {
-                self.length_locals.2.push(settled);
-            }
-            // …and a local bound from a read it made trusted is what pass 2 typed it, not the
-            // `τ?` pass 1 gave it without that fact — when the value IS that element read and
-            // nothing else assigns the local.
-            if self.length_local_read.get()
-                && let Value::Set(e, rhs) = code.unspan()
-                && crate::parser::length_locals::is_element_read(rhs, &self.data)
-                && !self.vars.is_declared(*e)
-                && let Type::Optional(inner) = self.vars.tp(*e).clone()
-                && crate::parser::length_locals::assigned_once(
-                    &self.data.def(self.context).code,
-                    *e,
-                )
-            {
-                self.vars.set_type(*e, *inner);
-            }
-        }
-        self.length_local_read
-            .set(outer_read || self.length_local_read.get());
         // `@FR-H-Drop` — `_ = value` is the discard written out (@C201): a fresh value it takes
         // dies at the end of its statement, as `value;` does, not at the end of the function
         // the `_` slot would otherwise be homed in.  The same block the statement discard
@@ -11764,6 +11781,7 @@ use a separate collection or add after the loop"
         // mis-fires on logical-and.  The start position also points the caret below
         // at the `&` (the cursor has drifted to `;`/`}` by detection time).
         let stmt_start_pos = *self.lexer.peek_pos();
+        let alias_mark = self.alias_spelled.len();
         let started_with_amp = self.lexer.peek_token("&");
         self.amp_present = None;
         // `@C112` — mark the names in a `( … ) =` LHS as bindings for the whole
@@ -11960,7 +11978,14 @@ use a separate collection or add after the loop"
                     // this is: `x: const integer = 1` was refused as a write to itself.
                     self.declaring_const = v_nr;
                 }
-                f_type = tp;
+                // `@FR-L-CapWrite` — a record's cell keeps the slot's own spelling of `S?`: the
+                // annotation names what the author sees, and a literal written into the slot
+                // has to give it its tag (`@FR-L-Null-Which`).
+                f_type = crate::parser::vectors::boxed_cell_def(self.vars.tp(v_nr), &self.data)
+                    .and_then(|c| self.data.def(c).attributes().first())
+                    .map(|value| value.typedef.clone())
+                    .filter(|value| self.data.is_nullable_wrapper(value))
+                    .unwrap_or(tp);
                 got_annotation = true;
                 // @PLN87 #2 — `b: &T = src` IS `b = &src`: flag the reference bind so
                 // the scalar-reference lowering (the `amp_pending` path in
@@ -12038,6 +12063,8 @@ use a separate collection or add after the loop"
                 }
                 let ops = self.emit_tuple_set_ops(&host_ref, host_field_pos, &elems_vec, rhs);
                 *code = crate::data::v_block(ops, Type::Void, "tuple_field_set_via_assign");
+                // P17-R1 stage 1 — the first write of a tuple a closure writes makes its cell.
+                *code = self.maybe_prepend_cell_alloc(code.clone(), &host_ref);
                 return Type::Void;
             }
             let var_nrs: Vec<u16> = vars
@@ -12059,7 +12086,7 @@ use a separate collection or add after the loop"
             }
             // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
             for nr in &var_nrs {
-                self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos);
+                self.refuse_binder_assign(&Value::Var(*nr), &stmt_start_pos, alias_mark);
                 if !self.first_pass
                     && crate::vp_census::on()
                     && let Some(binder) = self.vp_binder(*nr)
@@ -13053,7 +13080,7 @@ use a separate collection or add after the loop"
                     false
                 };
                 if op == "=" {
-                    self.refuse_binder_assign(&to, &stmt_start_pos);
+                    self.refuse_binder_assign(&to, &stmt_start_pos, alias_mark);
                 }
                 let forms_before = self.lexer.call_forms;
                 let result =
@@ -14367,6 +14394,11 @@ use a separate collection or add after the loop"
     }
 
     fn extract_boxed_var_from_lhs(&self, lhs: &Value) -> Option<u16> {
+        // P17-R1 stage 1 — a cell of a stack kind is read as its `value` field, whatever that
+        // read lowers to; its base is the cell local, a fact of the local's TYPE.
+        if let Some(v) = self.stack_kind_cell_base(lhs) {
+            return Some(v);
+        }
         let Value::Call(op_d, args) = lhs.unspan() else {
             return None;
         };
@@ -14393,6 +14425,29 @@ use a separate collection or add after the loop"
             return Some(*v_nr);
         }
         None
+    }
+
+    /// P17-R1 stage 1 — the local a read of a stack-kind cell's `value` reads through: the
+    /// first local the read names, when its type is a cell whose `value` is not a scalar.
+    /// `None` for every other read, which the scalar shapes below answer.
+    fn stack_kind_cell_base(&self, lhs: &Value) -> Option<u16> {
+        let mut first = None;
+        lhs.walk(&mut |n| {
+            if first.is_none()
+                && let Value::Var(v) = n.unspan()
+            {
+                first = Some(*v);
+            }
+        });
+        let v = first?;
+        if !self.vars.exists(v) {
+            return None;
+        }
+        let cell = crate::parser::vectors::boxed_cell_def(self.vars.tp(v), &self.data)?;
+        let value = self.data.def(cell).attributes().first()?;
+        (matches!(value.typedef.base(), Type::Tuple(_))
+            || crate::parser::vectors::record_cell_value(&value.typedef, &self.data))
+        .then_some(v)
     }
 
     /// Plan-22 phase 02d-iii.d — prepend cell allocation when a
@@ -15017,6 +15072,36 @@ use a separate collection or add after the loop"
             && self
                 .amp_vector_locals
                 .contains(&(self.context, self.vars.name(var_nr).to_string()));
+        // `@FR-O-Buffer` — and the function's own RETURN BUFFER, when it is a local the buffer
+        // was renamed onto (a lambda's tail local, grown into the buffer on the first pass):
+        // its store is the one the caller handed over, so `r = xs.map(…)` refills it.  Rebound,
+        // the caller's store was dropped and the function answered the `map`'s own.  Only a
+        // BLOCK whose value lives in a store it MINTS (a comprehension, a `map`: its
+        // `OpDatabase`) builds a store of its own: a call, or a block whose value is a work ref
+        // a call fills (`b(k) ?? return null`, renamed onto the buffer later), fills the
+        // buffer, so clearing it after would empty it.
+        let mints_its_value = || {
+            let db = self.data.def_nr("OpDatabase");
+            matches!(code.unspan(), Value::Block(b)
+            if !b.result.depend().is_empty()
+                && b.result.depend().iter().all(|&d| b.operators.iter().any(|o| matches!(
+                    o.unspan(),
+                    Value::Call(c, a) if *c == db
+                        && a.first().is_some_and(|f| matches!(f.unspan(), Value::Var(v) if *v == d))
+                ))))
+        };
+        let buffer_arg = op == "="
+            && !link_bind
+            && !self.first_pass
+            && var_nr != u16::MAX
+            && self.vars.is_argument(var_nr)
+            && {
+                let def = self.data.def(self.context);
+                def.hidden_return_buffer_attr()
+                    .is_some_and(|a| def.attributes[a].name == self.vars.name(var_nr))
+            }
+            && mints_its_value()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_BUFFER_ARG_REFILL").is_some());
         // Through `base()` at both levels (`@FR-N-Shape`): a link to a `vector<T>?` is a link to
         // a vector, and its write replaces the source's contents as any `&τ` write does
         // (`(B-Ref-Write)`, `(B-Ref-Uniform)`; loft#1836 — it re-pointed the link at a copy).
@@ -15025,7 +15110,7 @@ use a separate collection or add after the loop"
                 Type::Vector(elm_tp, _) => elm_tp.clone(),
                 _ => return false,
             },
-            Type::Vector(elm_tp, _) if linked_local => elm_tp.clone(),
+            Type::Vector(elm_tp, _) if linked_local || buffer_arg => elm_tp.clone(),
             _ => return false,
         };
         if op != "+=" && op != "=" {
@@ -15909,8 +15994,17 @@ pub(crate) fn buffer_exits(
     d_nr: u32,
     active: &mut Vec<u32>,
 ) -> Option<bool> {
+    data.trace_row_read(d_nr, "code", "buffer_exits");
     if active.contains(&d_nr) {
         return None;
+    }
+    // A callee placed from its header answers as its body did (@PLN249 B10).
+    if let Some(answer) = crate::scopes::placed_fact(data, d_nr, crate::scopes::FACT_BUFFER_EXITS) {
+        return match answer {
+            Some("fills") => Some(false),
+            Some("exits") => Some(true),
+            _ => None,
+        };
     }
     let callee = data.def(d_nr);
     let cvars = &callee.variables;
@@ -16094,6 +16188,13 @@ fn fresh_bind_owner_beside_guarded() -> bool {
 /// the wrong free the store records must then report.
 fn repr_keeps_deps_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_REPR_KEEPS_DEPS").is_some())
+}
+
+/// `LOFT_NO_VALUE_CALL_OWNER=1` (STORE_RECORDS.md § The checks): `own_fresh_binds` gives no
+/// owner to a call through a function value, so a local that borrows elsewhere holds the
+/// answer by a bare pointer — the leak the store records must then report.
+fn value_call_owner_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_VALUE_CALL_OWNER").is_some())
 }
 
 /// `LOFT_FRESH_BIND_BESIDE_BUFFER=1` (STORE_RECORDS.md § The checks): `own_fresh_binds` gives a

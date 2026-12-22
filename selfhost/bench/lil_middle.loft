@@ -157,7 +157,7 @@ fn run_batch_close(manifest_in: text, manifest_out: text, std_path: text) {
         r.diag_lines = [];
         r.diag_done = false;
       } else {
-        sr = if port { scope_check::check(b!, upto) } else { scope::scope_bundle(b!) };
+        sr = if port { scope_check::check(b!, upto, observes_entries: true) } else { scope::scope_bundle(b!) };
         if len(sr) > 0 {
           r.stop_code = 5;
           r.stop_reason = "unscoped: {sr[0] ?? ""}";
@@ -165,7 +165,7 @@ fn run_batch_close(manifest_in: text, manifest_out: text, std_path: text) {
           r.diag_lines = [];
           r.diag_done = false;
         } else {
-          pr = ir_passes::close_program(b!);
+          pr = ir_passes::close_program(b!, observes_entries: true);
           if len(pr) > 0 {
             r.stop_code = 6;
             r.stop_reason = "unpassed: {pr[0] ?? ""}";

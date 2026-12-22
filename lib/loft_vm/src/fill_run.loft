@@ -12,8 +12,10 @@ use state;
 use fill;
 use crt;
 use natives;
+use native_names;
 use binds;
 use own;
+use gen_facts;
 
 // The number of the definition named `name` in the program image `b`; -1 for none.
 pub fn def_named(b: ir::Bundle, name: text) -> integer {
@@ -120,6 +122,9 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
   } else if s.native == state::DISPLAY_OVERRIDE {
     s.native = -1;
     run_display_overrides(img, s);
+  } else if s.native == state::STOPPED_DROPS {
+    s.native = -1;
+    run_stopped_drops(img, s);
   } else if s.native == state::PAR_RETURNED {
     // A `par` worker returned: its answer taken, then the job's next worker entered at the
     // same depth, or after the last the job's result left for the caller.
@@ -176,7 +181,12 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
         return false;
       }
       if sp < 0 {
-        s.stop("not carried: {img.natives[idx] ?? "native {idx}"}");
+        nm = img.natives[idx] ?? "native {idx}";
+        if idx >= len(native_names::stdlib_names()) {
+          s.stop("native function `{nm}` not loaded");
+        } else {
+          s.stop("not carried: {nm}");
+        }
       } else {
         s.stack_pos = sp;
       }
@@ -233,11 +243,17 @@ fn run_to(img: ir::RunImage, s: state::State, end: integer) {
   }
 }
 
-// A `par` block's arms, run one after another where Rust runs them on threads.  Each arm is
-// code of the running function that ends in its `OpReturn`: it runs on the stack as the block
-// found it, and the stack, the top and the frame are put back after it, as each of Rust's
-// workers starts from a snapshot of the parent's stack.  What an arm writes to a store stays
-// written (Rust's worker writes to a copy).
+struct ParArmState {
+  done: boolean,
+  code_pos: integer,
+  stack_pos: integer,
+  stack: vector<u8>,
+  frames: vector<state::CallFrame>,
+  ctx: StepCtx,
+}
+
+// A `par` block's arms, run cooperatively in interleaved slices so an arm waiting on a later arm
+// (e.g. `@FR-C-Arms`, loft#2568) makes forward progress without OS-thread races on `loft_main_cx`.
 fn par_block(img: ir::RunImage, s: state::State) {
   resume = s.code_pos;
   arms: vector<integer> = [];
@@ -258,20 +274,74 @@ fn par_block(img: ir::RunImage, s: state::State) {
   args_base = frame.args_base;
   args_size = frame.args_size;
   snapshot = crt::stack_read_bytes(s.stk, 0, top);
+  base_par = len(s.par_depths);
+  base_bufs = len(s.fn_bufs);
+  base_work = len(s.fn_work);
+  base_calls = len(s.fn_calls);
+  base_dest = len(s.dest_calls);
+  states: vector<ParArmState> = [];
   for arm in arms {
-    if s.stopped {
-      break;
-    }
-    s.arm_depth = depth;
-    s.code_pos = arm;
-    run_to(img, s, -1);
-    s.native = -1;
-    // The arm's return dropped the frame and moved the top: both as they were.
-    s.depth = depth - 1;
-    s.push_frame(d_nr, call_pos, args_base, args_size);
-    crt::stack_code_bytes(s.stk, 0, snapshot, 0, top);
-    s.stack_pos = top;
+    states += [ParArmState {
+      done: false,
+      code_pos: arm,
+      stack_pos: top,
+      stack: crt::stack_read_bytes(s.stk, 0, top),
+      frames: [state::CallFrame { d_nr: d_nr, call_pos: call_pos, args_base: args_base, args_size: args_size }],
+      ctx: new_step_ctx(img),
+    }];
   }
+  remaining = len(states);
+  #ends "every arm either hits PAR_ARM_DONE or s.stopped terminates the loop"
+  while remaining > 0 && !s.stopped {
+    for ai in 0..len(states) {
+      if s.stopped || states[ai]!.done {
+        continue;
+      }
+      s.arm_depth = depth;
+      s.code_pos = states[ai]!.code_pos;
+      s.stack_pos = states[ai]!.stack_pos;
+      crt::stack_code_bytes(s.stk, 0, states[ai]!.stack, 0, len(states[ai]!.stack));
+      s.depth = depth - 1;
+      for fr in states[ai]!.frames {
+        s.push_frame(fr.d_nr, fr.call_pos, fr.args_base, fr.args_size);
+      }
+      steps = 0;
+      arm_done = false;
+      #ends "the arm hits PAR_ARM_DONE, s.stopped, or finishes its quantum at a clean frame boundary"
+      while !s.stopped {
+        if steps >= 1024 && len(s.par_depths) == base_par && len(s.fn_bufs) == base_bufs && len(s.fn_work) == base_work && len(s.fn_calls) == base_calls && len(s.dest_calls) == base_dest && len(s.fnref_dest) == 0 {
+          break;
+        }
+        op = s.code_u8();
+        if op == 255 {
+          op = 255 + s.code_u8();
+        }
+        if exec_fetched_op(img, s, op, states[ai]!.ctx) {
+          arm_done = true;
+          break;
+        }
+        steps += 1;
+      }
+      s.native = -1;
+      if arm_done || s.stopped {
+        states[ai].done = true;
+        remaining -= 1;
+      } else {
+        states[ai].code_pos = s.code_pos;
+        states[ai].stack_pos = s.stack_pos;
+        states[ai].stack = crt::stack_read_bytes(s.stk, 0, s.stack_pos);
+        saved_fr: vector<state::CallFrame> = [];
+        for fk in (depth - 1)..s.depth {
+          saved_fr += [s.frame_at(fk)];
+        }
+        states[ai].frames = saved_fr;
+      }
+    }
+  }
+  s.depth = depth - 1;
+  s.push_frame(d_nr, call_pos, args_base, args_size);
+  crt::stack_code_bytes(s.stk, 0, snapshot, 0, top);
+  s.stack_pos = top;
   s.arm_depth = outer;
   s.code_pos = resume;
 }
@@ -326,8 +396,10 @@ fn override_def_for(b: ir::Bundle, type_nr: integer) -> integer {
   -1
 }
 
-// `@C177` — register every type's `operator to_text` display override on `s`.
+// `@C177` — register every type's `operator to_text` display override on `s`; and, read off
+// the same program, each generator's stopped-frame drop routines (`install_gen_drops`).
 pub fn install_overrides(b: ir::Bundle, s: state::State) {
+  install_gen_drops(b, s);
   s.ov_tps = [];
   s.ov_fns = [];
   s.ov_plans = [];
@@ -371,6 +443,67 @@ pub fn install_overrides(b: ir::Bundle, s: state::State) {
       s.ov_plans += [plan];
     }
   }
+}
+
+// `@FR-H-Drop` at a stopped frame: for each generator, the drop routine the body runs on each
+// of its owned locals (`gen_facts::stopped_cascade`), by the local's place in the image's
+// `owned_locals` — the slots `bgen_image::gen_shape` and Rust's image write for
+// `gen_facts::owned_store_locals`, each local with a slot.  Rust's interpreter asks the same
+// facts of its `Data` at the release.
+pub fn install_gen_drops(b: ir::Bundle, s: state::State) {
+  s.gen_drops = [];
+  for g in s.gens {
+    d = g.def;
+    if d < 0 || d >= len(b.data.definitions) {
+      continue;
+    }
+    f = b.data.definitions[d]!.variables;
+    k = 0;
+    for v in gen_facts::owned_store_locals(b.data, d) {
+      var = f.variables[v]!;
+      if !var.argument && var.stack_pos == 65535 {
+        continue;
+      }
+      dr = gen_facts::stopped_cascade(b.data, d, v);
+      if dr >= 0 {
+        s.gen_drops += [g#index, k, dr];
+      }
+      k += 1;
+    }
+  }
+}
+
+// The releases a stopped generator's frame handed back (`state::co_free`), in order: each
+// store's drop routine called with the store alone, as `run_display_overrides` calls an
+// override, then the store freed (`state::stopped_free`).  A release inside one of them queues
+// its own, run in a later round.
+fn run_stopped_drops(img: ir::RunImage, s: state::State) {
+  saved_sp = s.stack_pos;
+  saved_ip = s.code_pos;
+  end_pc = len(img.code);
+  #ends "each round takes the queue whole; a round's releases queue only what the frames they free still held"
+  while len(s.stop_drops) > 0 && !s.stopped {
+    batch = s.stop_drops;
+    s.stop_drops = [];
+    s.native = -1;
+    n = len(batch) / 4;
+    for k in 0..n {
+      dr = batch[4 * k] ?? -1;
+      o = state::DbRef { store_nr: batch[4 * k + 1] ?? state::NULL_STORE, rec: batch[4 * k + 2] ?? 0, pos: batch[4 * k + 3] ?? 0 };
+      if dr >= 0 && !s.stopped && o.store_nr != state::NULL_STORE && crt::store_live(o.store_nr) {
+        args_base = s.stack_pos;
+        s.put_stack_dbref(o);
+        s.code_pos = end_pc;
+        s.fn_call(dr, s.stack_pos - args_base, img.starts[dr] ?? 0);
+        run_to(img, s, end_pc);
+        s.stack_pos = saved_sp;
+      }
+      s.stopped_free(o);
+    }
+  }
+  s.native = -1;
+  s.stack_pos = saved_sp;
+  s.code_pos = saved_ip;
 }
 
 fn run_display_overrides(img: ir::RunImage, s: state::State) {

@@ -159,106 +159,95 @@ impl GuardFree {
 /// The strongly connected components of a whole graph of nodes `0..n` (`edges` names a node's
 /// edges; an edge past `n` leads nowhere), callees first: every node a component reaches
 /// outside itself is in an earlier one.  Each component's members are in increasing order.
-/// [`call_sccs`] from each node no earlier component holds.
+/// One walk over every root: a node an earlier root reached is indexed and off the stack, so
+/// it is neither entered nor listed again.
 pub fn sccs_of_all(n: u32, edges: &dyn Fn(u32) -> Vec<u32>) -> Vec<Vec<u32>> {
-    let listed = std::cell::RefCell::new(vec![false; n as usize]);
-    let mut out = Vec::new();
+    let mut walk = Components::default();
     for root in 0..n {
-        if listed.borrow()[root as usize] {
-            continue;
-        }
-        let found = call_sccs(root, edges, &|d| d >= n || listed.borrow()[d as usize]);
-        for mut group in found {
-            for &m in &group {
-                listed.borrow_mut()[m as usize] = true;
-            }
-            group.sort_unstable();
-            out.push(group);
-        }
+        walk.from(root, edges, &|d| d >= n);
     }
-    out
+    for group in &mut walk.out {
+        group.sort_unstable();
+    }
+    walk.out
 }
 
 /// The strongly connected components of the call graph reachable from `root` (`callees` names a
 /// function's edges), in reverse topological order — every component after the ones it calls.
-/// A function `known` answers already is a leaf: neither entered nor listed.  Tarjan's
-/// algorithm, iterative, so a deep call chain needs no deep Rust stack.
+/// A function `known` answers already is a leaf: neither entered nor listed.
 pub(crate) fn call_sccs(
     root: u32,
     callees: &dyn Fn(u32) -> Vec<u32>,
     known: &dyn Fn(u32) -> bool,
 ) -> Vec<Vec<u32>> {
-    let mut out: Vec<Vec<u32>> = Vec::new();
-    if known(root) {
-        return out;
+    let mut walk = Components::default();
+    walk.from(root, callees, known);
+    walk.out
+}
+
+/// Tarjan's algorithm, iterative, so a deep call chain needs no deep Rust stack.  Its state
+/// outlives one root, so a walk over many allocates once.
+#[derive(Default)]
+struct Components {
+    index: HashMap<u32, usize>,
+    low: HashMap<u32, usize>,
+    on_stack: HashSet<u32>,
+    stack: Vec<u32>,
+    /// A node being walked, its edges, and the next edge to follow.
+    work: Vec<(u32, Vec<u32>, usize)>,
+    out: Vec<Vec<u32>>,
+}
+
+impl Components {
+    fn enter(&mut self, v: u32, edges: Vec<u32>) {
+        let n = self.index.len();
+        self.index.insert(v, n);
+        self.low.insert(v, n);
+        self.stack.push(v);
+        self.on_stack.insert(v);
+        self.work.push((v, edges, 0));
     }
-    let mut index: HashMap<u32, usize> = HashMap::new();
-    let mut low: HashMap<u32, usize> = HashMap::new();
-    let mut on_stack: HashSet<u32> = HashSet::new();
-    let mut stack: Vec<u32> = Vec::new();
-    let mut work: Vec<(u32, Vec<u32>, usize)> = Vec::new();
-    let enter = |v: u32,
-                 index: &mut HashMap<u32, usize>,
-                 low: &mut HashMap<u32, usize>,
-                 stack: &mut Vec<u32>,
-                 on_stack: &mut HashSet<u32>,
-                 work: &mut Vec<(u32, Vec<u32>, usize)>| {
-        let n = index.len();
-        index.insert(v, n);
-        low.insert(v, n);
-        stack.push(v);
-        on_stack.insert(v);
-        work.push((v, callees(v), 0));
-    };
-    enter(
-        root,
-        &mut index,
-        &mut low,
-        &mut stack,
-        &mut on_stack,
-        &mut work,
-    );
-    while let Some(top) = work.last_mut() {
-        let v = top.0;
-        if top.2 < top.1.len() {
-            let w = top.1[top.2];
-            top.2 += 1;
-            if known(w) {
+
+    /// Add the components reachable from `root` that no earlier root reached.
+    fn from(&mut self, root: u32, callees: &dyn Fn(u32) -> Vec<u32>, known: &dyn Fn(u32) -> bool) {
+        if known(root) || self.index.contains_key(&root) {
+            return;
+        }
+        self.enter(root, callees(root));
+        while let Some(top) = self.work.last_mut() {
+            let v = top.0;
+            if top.2 < top.1.len() {
+                let w = top.1[top.2];
+                top.2 += 1;
+                if known(w) {
+                    continue;
+                }
+                if let Some(&wi) = self.index.get(&w) {
+                    if self.on_stack.contains(&w) {
+                        let lv = self.low[&v].min(wi);
+                        self.low.insert(v, lv);
+                    }
+                } else {
+                    self.enter(w, callees(w));
+                }
                 continue;
             }
-            if let Some(&wi) = index.get(&w) {
-                if on_stack.contains(&w) {
-                    let lv = low[&v].min(wi);
-                    low.insert(v, lv);
-                }
-            } else {
-                enter(
-                    w,
-                    &mut index,
-                    &mut low,
-                    &mut stack,
-                    &mut on_stack,
-                    &mut work,
-                );
+            self.work.pop();
+            if let Some(parent) = self.work.last() {
+                let lp = self.low[&parent.0].min(self.low[&v]);
+                self.low.insert(parent.0, lp);
             }
-            continue;
-        }
-        work.pop();
-        if let Some(parent) = work.last() {
-            let lp = low[&parent.0].min(low[&v]);
-            low.insert(parent.0, lp);
-        }
-        if low[&v] == index[&v] {
-            let mut scc = Vec::new();
-            while let Some(w) = stack.pop() {
-                on_stack.remove(&w);
-                scc.push(w);
-                if w == v {
-                    break;
+            if self.low[&v] == self.index[&v] {
+                let mut scc = Vec::new();
+                while let Some(w) = self.stack.pop() {
+                    self.on_stack.remove(&w);
+                    scc.push(w);
+                    if w == v {
+                        break;
+                    }
                 }
+                self.out.push(scc);
             }
-            out.push(scc);
         }
     }
-    out
 }

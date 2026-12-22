@@ -1,0 +1,51 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-G-Mono` — a generic function is its instance at each type it is called with, so a
+// slice pattern over `vector<T>` reads its elements at the instance's element width: the rest
+// of an integer, a float and a text vector, the second element (a stride past slot 0) and the
+// rest's last.  Values by hand.
+//
+// @falsified-at: eb6c43efab — interpret exit 1 -> 0, native exit 1 -> 0: on the control the
+//   interpreter read the text instance's rest at the type variable's width (a segmentation
+//   fault) and the C backend refused every non-record instance (`an integer expected, a Ref
+//   found`).
+// CHANNEL: value — each assertion's message names the answer.
+// ARMED: no instrument.
+// HOLDS: the record instance (`len` of a `vector<P>`) on both trees.
+
+struct P {
+  x: integer,
+  y: integer,
+}
+
+fn count<T>(v: vector<T>) -> integer {
+  match v { [] => 0, [_, ..rest] => 1 + len(rest) }
+}
+
+fn second<T: Printable>(v: vector<T>) -> text {
+  match v { [_, b, ..rest] => "{b}/{len(rest)}", _ => "-" }
+}
+
+fn last_of_rest<T: Printable>(v: vector<T>) -> text {
+  match v {
+    [_, ..rest] => match rest { [.., z] => "{z}", _ => "e" }, _ => "-"
+  }
+}
+
+#test
+fn test_the_rest_of_each_instance() {
+  assert(count([1, 2]) == 2, "integers: {count([1, 2])}");
+  assert(count([1.5, 2.5]) == 2, "floats: {count([1.5, 2.5])}");
+  assert(count(["a", "b", "c"]) == 3, "texts: {count([\"a\", \"b\", \"c\"])}");
+  assert(count([P { x: 1, y: 2 }]) == 1, "records");
+}
+
+#test
+fn test_the_elements_after_the_first() {
+  assert(second([4, 5, 6]) == "5/1", "integers: {second([4, 5, 6])}");
+  assert(second([1.5, 2.5]) == "2.5/0", "floats: {second([1.5, 2.5])}");
+  assert(second(["x", "y", "z"]) == "y/1", "texts: {second([\"x\", \"y\", \"z\"])}");
+  assert(last_of_rest([7, 8, 9]) == "9", "integers: {last_of_rest([7, 8, 9])}");
+  assert(last_of_rest(["p", "q"]) == "q", "texts: {last_of_rest([\"p\", \"q\"])}");
+}

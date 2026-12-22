@@ -1255,17 +1255,18 @@ pub fn widen_bare_fn_ref(v: ir::Node, tp: ir::TypeT) -> ir::Node? {
 }
 
 // port: capture_adoption.rs fn subtree_builds_record — is closure record `r` built inside `n`
-// (its `FnRef(_, r, _)`)?
-fn subtree_builds_record(n: ir::Node, r: integer) -> boolean {
+// (its `FnRef(_, r, _)`)?  With `by_def`, `r` is the lambda's definition (`FnRef(r, _, _)`), the
+// form `lambdas_are_mutually_exclusive` asks before the records have locals.
+fn subtree_builds_record(n: ir::Node, r: integer, by_def: boolean = false) -> boolean {
   u = scope_fn::unspan(n);
   match u {
-    NdFnRef { var: w } => if w == r {
+    NdFnRef { def_nr: fd, var: w } => if (if by_def { fd } else { w }) == r {
       return true;
     },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if subtree_builds_record(c, r) {
+    if subtree_builds_record(c, r, by_def) {
       return true;
     }
   }
@@ -1276,18 +1277,30 @@ fn subtree_builds_record(n: ir::Node, r: integer) -> boolean {
 // never exist on the same run (`@FR-L-CapOne`): built in opposite arms of one branch, or one
 // inside an arm that returns and the other not?
 pub fn builds_are_mutually_exclusive(body: ir::Node, a: integer, b: integer) -> boolean {
+  builds_exclusive(body, a, b, false)
+}
+
+// port: capture_adoption.rs fn lambdas_are_mutually_exclusive — `builds_are_mutually_exclusive`
+// for two LAMBDAS, by definition number: what `@FR-L-CapOne` asks of two records, asked on pass 1
+// by the @C74 refusal of two closures over one written scalar (P17-G4).
+pub fn lambdas_are_mutually_exclusive(body: ir::Node, a: integer, b: integer) -> boolean {
+  builds_exclusive(body, a, b, true)
+}
+
+// port: capture_adoption.rs fn builds_exclusive — the walk both ask through.
+fn builds_exclusive(body: ir::Node, a: integer, b: integer, by_def: boolean) -> boolean {
   u = scope_fn::unspan(body);
   match u {
     NdIf { t, f } => {
-      ta = subtree_builds_record(t, a);
-      tb = subtree_builds_record(t, b);
-      fa = subtree_builds_record(f, a);
-      fb = subtree_builds_record(f, b);
+      ta = subtree_builds_record(t, a, by_def);
+      tb = subtree_builds_record(t, b, by_def);
+      fa = subtree_builds_record(f, a, by_def);
+      fb = subtree_builds_record(f, b, by_def);
       if (ta && fb && !tb && !fa) || (tb && fa && !ta && !fb) {
         return true;
       }
       for arm in [t, f] {
-        if scope_free_vars::expr_ends_in_return(arm) && subtree_builds_record(arm, a) != subtree_builds_record(arm, b) {
+        if scope_free_vars::expr_ends_in_return(arm) && subtree_builds_record(arm, a, by_def) != subtree_builds_record(arm, b, by_def) {
           return true;
         }
       }
@@ -1295,7 +1308,7 @@ pub fn builds_are_mutually_exclusive(body: ir::Node, a: integer, b: integer) -> 
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if builds_are_mutually_exclusive(c, a, b) {
+    if builds_exclusive(c, a, b, by_def) {
       return true;
     }
   }
@@ -2150,6 +2163,28 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
   v = scope_fn::var(f, scope_capture_builds::capture_name(b, f, record, a));
   if v < 0 || scope_fn::is_argument(f, v) {
     return false;
+  }
+  // A self-reading comprehension / `map` / `filter` snapshots its destination into a block-scoped
+  // `_build_src_N` and redirects `OpSetDbRef(___clos_N, _, v)` onto that snapshot (`@FR-I-Comp`,
+  // `@FR-O-Detach`).  The comprehension block owns and frees `_build_src_N`'s store at block exit.
+  for rv in 0..scope_fn::count(f) {
+    if scope_capture_builds::is_record_local(f, rv) && match scope_fn::base(scope_fn::tp(f, rv)) { TyReference { n: rrn } => rrn == record, _ => false } {
+      rcaps = scope_scan::list_of(builds.adopted, rv);
+      has_v = false;
+      has_snap = false;
+      for rc in rcaps {
+        cv = rc / 65536;
+        if cv == v {
+          has_v = true;
+        }
+        if scope_fn::fn_label(f, cv).starts_with("_build_src_") {
+          has_snap = true;
+        }
+      }
+      if len(rcaps) > 0 && !has_v && has_snap {
+        return false;
+      }
+    }
   }
   // A capture no statement of this frame assigns is a RELAY from an enclosing closure record,
   // no binding of this frame (loft#2504).

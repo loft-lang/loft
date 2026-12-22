@@ -1,0 +1,219 @@
+# @PLN251 T2 — order_twin.py over the runnable cells of loft-suite at 0b2d29e (1,819 with a `fn main` and two functions), `--interpret`, a debug build of this branch.
+# family is read off the first line of what the twin prints; no row is triaged further.
+# family	verdict	twin	cell	first line
+answer	refused	all	attic/scripts/1178-a-declared-collection-lambda-gets-its-buffer.loft	error: assertion failed: map over a captured collection 0: got 34359751284,34359751284
+answer	refused	all	attic/scripts/956-reduce-untyped-accumulator.loft	error: assertion failed: ["��",""]
+answer	refused	all	attic/scripts/a-tuple-field-takes-a-default.loft	error: assertion failed: a default needing a temporary, got (null, b)
+answer	refused	all	rules/binding/B-RefType-Return/place-return-records.loft	error: assertion failed: chained -> &T accessor: got 90, want 85
+answer	refused	all	rules/closures/L-CapOwn/2747-a-closure-over-an-unhooked-member-leaves-the-owners-hooked-sibling-to-its-end.loft	error: assertion failed: the owner's hooked sibling runs at every pass's end: d71,d72,d73,r429496729908
+answer	refused	all	rules/closures/L-CapOwn/2747-a-closure-that-outlives-the-owner-of-a-field-or-element-it-captured-takes-that-store-over.loft	error: assertion failed: c9 hook order: p1,e1,d1,p2,e2,d2,p3,e3,d3,r3559018198789522912,d0, want it to start p
+answer	refused	all	rules/closures/L-CapOwn/2747-a-closure-that-outlives-the-owner-of-a-parameter-it-captured-takes-that-store-over.loft	error: assertion failed: c8 hook order: p1,e1,d1,p2,e2,d2,p3,e3,d3,r429496730208,d0, want it to start p1,e1,p2
+answer	refused	all	rules/closures/L-CapOwn/2747-a-closure-that-outlives-the-owner-of-a-vector-parameter-it-captured-takes-that-store-over.loft	error: assertion failed: c8 hook order: p1,e1,p2,d1,d1,e2,p3,d2,d2,e3,r302,d3,d3,d0, want it to start p1,e1,p2
+answer	refused	all	rules/closures/L-CapScalar/a-value-struct-capture-answers-the-build-wherever-a-write-follows-it.loft	error: assertion failed: a `&` hand-off: got 2 | 2
+answer	refused	all	rules/heap/H-Move/1645-a-tuple-rebound-or-moved-in-an-arm-releases-each-member-once.loft	error: assertion failed: m3 then: M43,M44,R43,R44,43,44,E where M43,M44,R43,R44,E,44,43 is right
+answer	refused	all	rules/interfaces/G-Mono/1880-a-recursive-generic-returns-a-view-its-caller-copies.loft	error: assertion failed: swap 57 null, p 2 8
+answer	refused	all	rules/layout/L-Null-Tag/a-pattern-binds-a-nullable-record-field-through-its-tag.loft	error: assertion failed: match arm: 8 0
+answer	refused	all	rules/layout/L-OutOfLine/a-holders-field-of-a-recursive-type-is-a-child-wherever-it-sits.loft	error: assertion failed: a fill through a link of a place return: -1
+answer	refused	all	rules/operational/E-Truthy/a-boolean-operator-answers-a-definite-boolean.loft	error: assertion failed: true || null-integer
+answer	refused	all	rules/tuples/T-Cons/1590-a-tuple-member-string-may-open-a-hole.loft	error: assertion failed: d a call's argument     : 4, want <7>4
+answer	refused	runs	attic/scripts/956-reduce-untyped-accumulator.loft	error: assertion failed: ["��",""]
+answer	refused	runs	rules/binding/B-RefType-Return/place-return-records.loft	error: assertion failed: chained -> &T accessor: got 90, want 85
+answer	refused	runs	rules/closures/L-CapScalar/a-value-struct-capture-answers-the-build-wherever-a-write-follows-it.loft	error: assertion failed: a `&` hand-off: got 2 | 2
+answer	refused	runs	rules/heap/H-Move/1645-a-tuple-rebound-or-moved-in-an-arm-releases-each-member-once.loft	error: assertion failed: m3 then: M43,M44,R43,R44,43,44,E where M43,M44,R43,R44,E,44,43 is right
+answer	refused	runs	rules/interfaces/G-Mono/1880-a-recursive-generic-returns-a-view-its-caller-copies.loft	error: assertion failed: swap 57 null, p 2 8
+answer	refused	runs	rules/layout/L-Null-Tag/a-pattern-binds-a-nullable-record-field-through-its-tag.loft	error: assertion failed: match arm: 8 0
+answer	refused	runs	rules/layout/L-OutOfLine/a-holders-field-of-a-recursive-type-is-a-child-wherever-it-sits.loft	error: assertion failed: a fill through a link of a place return: -1
+answer	refused	runs	rules/tuples/T-Cons/1590-a-tuple-member-string-may-open-a-hole.loft	error: assertion failed: d a call's argument     : 4, want <7>4
+diagnostic	refused	all	attic/scripts/1430-an-arms-own-work-buffer-is-not-a-shared-parameter.loft	warning[variant-field-unchecked]: only `Wa32` of `W32`'s 2 variants declare `lab32`, and this access does not 
+diagnostic	refused	all	attic/scripts/1435-two-methods-on-one-enum-each-get-a-dispatcher.loft	warning[variant-field-unchecked]: only `Bx35` of `Bd35`'s 2 variants declare `ratio35`, and this access does n
+diagnostic	refused	all	attic/scripts/1615-every-narrow-slot-answers-the-types-default-for-an-unfitting-value.loft	advice[narrow-fallback]: a step past `-100..100` takes this type's default, `0` — nothing here says which valu
+diagnostic	refused	all	attic/scripts/1811-a-method-overload-set-is-one-set-in-either-declaration-order.loft	warning[variant-field-unchecked]: only `Circle` of `Shape`'s 2 variants declare `area`, and this access does n
+diagnostic	refused	all	attic/scripts/813-variant-bounded-generic.loft	warning[variant-field-unchecked]: only `First` of `Two`'s 2 variants declare `x`, and this access does not che
+diagnostic	refused	all	attic/scripts/a-copy-off-a-tuple-parameter-member-leaves-the-caller-owning.loft	error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the 
+diagnostic	refused	all	attic/scripts/iter-text-source-once.loft	error: Incorrect #after variable on c (only valid in text loops)
+diagnostic	refused	all	rules/binding/B-OutOfLine/a-present-linked-local-reads-as-its-record.loft	warning[never-read]: Variable i is never read
+diagnostic	refused	all	rules/binding/B-Ref-Uniform/a-list-cursor-from-a-place-return-or-a-tuple-member-walks-like-one-from-a-child.loft	error: 'cur' is linked to a variable at one `&` bind and to a field at another, so writing it whole has no one
+diagnostic	refused	all	rules/binding/B-Scope/1679-a-call-through-a-rebound-name-reaches-the-new-binding.loft	warning[never-read]: Variable w is never read
+diagnostic	refused	all	rules/calls/F-ParamRef/a-slot-parameter-writes-the-field-it-is-handed.loft	warning: a nullable `Tree?` is stored into the parameter `slot` of the non-null type `Tree` — it becomes null 
+diagnostic	refused	all	rules/calls/F-Recv/1826-an-operator-reaches-a-template-member-as-its-call-does.loft	error: Field of unknown variable
+diagnostic	refused	all	rules/closures/L-CapOwn/2831-a-captured-fn-ref-local-is-released-as-the-lambda-it-was-assigned.loft	warning[never-read]: Variable f is never read
+diagnostic	refused	all	rules/concurrency/C-Impure/1918b-a-par-worker-may-write-a-copy-of-its-input.loft	error: par() worker whole1918b writes captured `e` — a par worker's captured state is READ-ONLY: a write to sh
+diagnostic	refused	all	rules/heap/H-Copy-Lease/2442-a-copy-hook-without-a-drop-hook-runs-on-the-copy.loft	error: `x` is written through here, so its plain bind gives it its own copy of `D`, and a copy of a value that
+diagnostic	refused	all	rules/heap/H-Handle/a-copied-file-reads-at-its-own-cursor.loft	error: Incorrect #after variable on g (only valid in text loops)
+diagnostic	refused	all	rules/heap/H-Handle/a-file-dying-anywhere-releases-its-handle.loft	=== loft crash (loft) SIGSEGV caught ===
+diagnostic	refused	all	rules/ownership/O-Witness/2689-a-witnessed-local-that-adopts-a-delivered-literal-is-its-one-owner.loft	warning: a nullable `P?` is stored into parameter 1 of `alt` of the non-null type `P` — it becomes null there;
+diagnostic	refused	all	rules/ownership/O-Witness/a-local-a-return-answers-before-a-coalesce-binds-it-is-copied-into-the-buffer.loft	warning[dead-assignment]: Dead assignment — 'x' is overwritten before being read
+diagnostic	refused	all	rules/rewrites/R-CallLine/1753-a-stack-frame-line-is-the-call-that-entered-it.loft	warning[never-read]: Parameter a is never read
+diagnostic	refused	all	rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft	warning[tail-call-not-jumped]: `rebound` calls itself in tail position, but this call stays an ordinary call, 
+diagnostic	refused	all	rules/types/N-Shape/1948-a-par-worker-may-answer-null.loft	error: par() worker b_gap → OpNewRecord — a par worker's captured state is READ-ONLY: a write to shared parent
+diagnostic	refused	runs	attic/scripts/iter-text-source-once.loft	error: Incorrect #after variable on c (only valid in text loops)
+diagnostic	refused	runs	rules/binding/B-OutOfLine/a-present-linked-local-reads-as-its-record.loft	warning[never-read]: Variable i is never read
+diagnostic	refused	runs	rules/binding/B-Ref-Uniform/a-list-cursor-from-a-place-return-or-a-tuple-member-walks-like-one-from-a-child.loft	error: 'cur' is linked to a variable at one `&` bind and to a field at another, so writing it whole has no one
+diagnostic	refused	runs	rules/binding/B-Scope/1679-a-call-through-a-rebound-name-reaches-the-new-binding.loft	warning[never-read]: Variable w is never read
+diagnostic	refused	runs	rules/calls/F-ParamRef/a-slot-parameter-writes-the-field-it-is-handed.loft	warning: a nullable `Tree?` is stored into the parameter `slot` of the non-null type `Tree` — it becomes null 
+diagnostic	refused	runs	rules/closures/L-CapOwn/2831-a-captured-fn-ref-local-is-released-as-the-lambda-it-was-assigned.loft	warning[never-read]: Variable f is never read
+diagnostic	refused	runs	rules/concurrency/C-Impure/1918b-a-par-worker-may-write-a-copy-of-its-input.loft	error: par() worker whole1918b writes captured `e` — a par worker's captured state is READ-ONLY: a write to sh
+diagnostic	refused	runs	rules/heap/H-Handle/a-file-dying-anywhere-releases-its-handle.loft	=== loft crash (loft) SIGSEGV caught ===
+diagnostic	refused	runs	rules/interfaces/G-Companion/2711-non-struct-companion-and-place-return.loft	error: No matching operator '+=' on 'MutShelf.Item' and 'integer'
+diagnostic	refused	runs	rules/ownership/O-Witness/2689-a-witnessed-local-that-adopts-a-delivered-literal-is-its-one-owner.loft	warning: a nullable `P?` is stored into parameter 1 of `alt` of the non-null type `P` — it becomes null there;
+diagnostic	refused	runs	rules/ownership/O-Witness/a-local-a-return-answers-before-a-coalesce-binds-it-is-copied-into-the-buffer.loft	warning[dead-assignment]: Dead assignment — 'x' is overwritten before being read
+diagnostic	refused	runs	rules/rewrites/R-CallLine/1753-a-stack-frame-line-is-the-call-that-entered-it.loft	warning[never-read]: Variable i is never read
+diagnostic	refused	runs	rules/rewrites/R-TailSelf/a-tail-self-call-the-frame-cannot-jump-warns.loft	warning[tail-call-not-jumped]: `rebound` calls itself in tail position, but this call stays an ordinary call, 
+exit	differs	all	rules/binding/B-RefType-Return/place-return-mismatch-refused.loft	exit 3 -> 0
+exit	differs	all	rules/capabilities/Cap-Own/a-gated-call-on-script-owned-data-needs-its-grant.loft	exit 1 -> 0
+exit	differs	all	rules/concurrency/C-Det/a-par-worker-handing-a-child-slot-to-a-writing-helper-is-refused.loft	exit 3 -> 101
+exit	differs	all	rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft	exit 3 -> 101
+exit	differs	all	rules/ownership/O-Buffer/a-nullable-vector-answered-by-an-early-return-is-delivered-into-the-buffer.loft	exit 0 -> 1
+exit	differs	runs	rules/binding/B-RefType-Return/place-return-mismatch-refused.loft	exit 3 -> 0
+exit	differs	runs	rules/capabilities/Cap-Own/a-gated-call-on-script-owned-data-needs-its-grant.loft	exit 1 -> 0
+exit	differs	runs	rules/concurrency/C-Det/a-par-worker-handing-a-child-slot-to-a-writing-helper-is-refused.loft	exit 3 -> 101
+exit	differs	runs	rules/concurrency/C-Det/par-workers-refuse-writes-through-place-returns-links-and-tuple-closures.loft	exit 3 -> 101
+exit	differs	runs	rules/ownership/O-Buffer/a-nullable-vector-answered-by-an-early-return-is-delivered-into-the-buffer.loft	exit 0 -> 1
+harness	refused	all	rules/calls/F-Block/a-match-at-a-tail-answers-its-arm-not-a-temporarys-free.loft	error: Library 'f_block_place_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/calls/F-Package/a-package-reads-as-pub-in-its-own-directory-and-passes-nothing-on.loft	error: Library 'f_package_core_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/calls/F-Reach/a-library-used-under-another-name-or-by-its-names-is-reached.loft	error: Library 'f_reach_far_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/calls/F-Reach/a-qualifier-reaches-a-library-through-the-libraries-its-file-uses.loft	error: Library 'f_reach_mid_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/calls/F-Reach/f_reach_mid_lib.loft	error: Library 'f_reach_far_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/calls/F-Surface/2863-a-librarys-enum-variant-is-reached-by-every-spelling.loft	error: Library 'f_surface_2863_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/calls/F-Surface/a-pub-item-is-reached-by-either-spelling.loft	error: Library 'f_surface_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/closures/L-Escape/2749-a-capturing-closure-in-another-files-struct-keeps-its-captures.loft	error: Library 'l_escape_fixture_ctx' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/dispatch/Disp-Hint/a-qualified-call-takes-its-hint-from-the-package-it-names.loft	error: Library 'disp_hint_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/dispatch/Disp-Key/a-consumer-method-of-another-spelling-joins-a-library-method-set.loft	error: Library 'disp_key_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/dispatch/Disp-Key/a-qualified-call-answers-the-same-whatever-the-import-spelling.loft	error: Library 'disp_key_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/dispatch/Disp-Key/a-qualified-call-reaches-only-the-librarys-own-definitions.loft	error: Library 'disp_key_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/dispatch/Disp-Key/one-consumer-member-of-another-spelling-joins-a-library-set.loft	error: Library 'disp_key_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/dispatch/Disp-Key/three-consumer-members-of-other-spellings-join-a-library-set.loft	error: Library 'disp_key_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	all	rules/ownership/O-ViewField/an-exported-result-keeps-its-own-copy-of-the-field.loft	error: Library 'o_view_field_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/calls/F-Block/a-match-at-a-tail-answers-its-arm-not-a-temporarys-free.loft	error: Library 'f_block_place_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/calls/F-Package/a-package-reads-as-pub-in-its-own-directory-and-passes-nothing-on.loft	error: Library 'f_package_core_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/calls/F-Reach/a-library-used-under-another-name-or-by-its-names-is-reached.loft	error: Library 'f_reach_far_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/calls/F-Reach/a-qualifier-reaches-a-library-through-the-libraries-its-file-uses.loft	error: Library 'f_reach_mid_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/calls/F-Reach/f_reach_mid_lib.loft	error: Library 'f_reach_far_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/calls/F-Surface/2863-a-librarys-enum-variant-is-reached-by-every-spelling.loft	error: Library 'f_surface_2863_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/calls/F-Surface/a-pub-item-is-reached-by-either-spelling.loft	error: Library 'f_surface_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/closures/L-Escape/2749-a-capturing-closure-in-another-files-struct-keeps-its-captures.loft	error: Library 'l_escape_fixture_ctx' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/dispatch/Disp-Hint/a-qualified-call-takes-its-hint-from-the-package-it-names.loft	error: Library 'disp_hint_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/dispatch/Disp-Key/a-consumer-method-of-another-spelling-joins-a-library-method-set.loft	error: Library 'disp_key_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/dispatch/Disp-Key/a-qualified-call-answers-the-same-whatever-the-import-spelling.loft	error: Library 'disp_key_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/dispatch/Disp-Key/a-qualified-call-reaches-only-the-librarys-own-definitions.loft	error: Library 'disp_key_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/dispatch/Disp-Key/one-consumer-member-of-another-spelling-joins-a-library-set.loft	error: Library 'disp_key_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/dispatch/Disp-Key/three-consumer-members-of-other-spellings-join-a-library-set.loft	error: Library 'disp_key_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+harness	refused	runs	rules/ownership/O-ViewField/an-exported-result-keeps-its-own-copy-of-the-field.loft	error: Library 'o_view_field_fixture_lib' not found — searched lib/, lib_dirs, and sibling packages
+name	refused	all	attic/scripts/1829-an-overloaded-function-as-a-value-is-the-one-its-slot-expects.loft	error: Unknown variable 'bump'
+name	refused	all	attic/scripts/85-runtime-join-loop-copy-view.loft	error: Unknown variable 'empty'
+name	refused	all	rules/calls/F-Default/1758-a-text-tuple-default-answers-what-its-argument-would.loft	error: Unknown variable 'self'
+name	refused	all	rules/calls/F-Ret/2188-a-branch-arm-that-may-hand-back-an-argument-is-the-binders-copy.loft	error: Unknown variable 'L'
+name	refused	all	rules/heap/H-Drop/1597-a-vector-of-vectors-releases-its-inner-elements.loft	error: Unknown variable 'B'
+name	refused	all	rules/interfaces/G-Iface/superinterfaces-companions-and-reflection-cross-par-combinators-and-width32.loft	error: expected unknown, got integer on argument 2 of call to boost_and_check
+name	refused	all	rules/ownership/O-Latest/a-branch-arm-releases-the-source-the-other-arm-took.loft	error: Unknown variable 'L'
+name	refused	all	rules/ownership/O-Latest/a-shared-destination-releases-the-arm-that-did-not-run.loft	error: Unknown variable 'L'
+name	refused	all	rules/rewrites/R-FileHold/a-held-cursor-decodes-every-typed-width-and-gives-the-record-back.loft	error: Unknown loop attribute 'f#read'; use #index, #count, #first, #last, #after, #remove, or #break
+name	refused	all	rules/rewrites/R-TypedRead/a-float-read-is-decoded-at-its-site-through-a-held-cursor.loft	error: Unknown loop attribute 'f#read'; use #index, #count, #first, #last, #after, #remove, or #break
+name	refused	runs	attic/scripts/85-runtime-join-loop-copy-view.loft	error: Unknown variable 'empty'
+name	refused	runs	rules/calls/F-Default/1758-a-text-tuple-default-answers-what-its-argument-would.loft	error: Unknown variable 'k'
+name	refused	runs	rules/interfaces/G-Iface/superinterfaces-companions-and-reflection-cross-par-combinators-and-width32.loft	error: expected unknown, got integer on argument 2 of call to boost_and_check
+name	refused	runs	rules/rewrites/R-FileHold/a-held-cursor-decodes-every-typed-width-and-gives-the-record-back.loft	error: Unknown loop attribute 'f#read'; use #index, #count, #first, #last, #after, #remove, or #break
+name	refused	runs	rules/rewrites/R-TypedRead/a-float-read-is-decoded-at-its-site-through-a-held-cursor.loft	error: Unknown loop attribute 'f#read'; use #index, #count, #first, #last, #after, #remove, or #break
+panic	refused	all	attic/scripts/1028-generic-null-typed-per-monomorph.loft	thread 'main' (5934) panicked at src/parser/passes.rs:1776:13:
+panic	refused	all	attic/scripts/1040-generic-par-worker-in-generic-fn.loft	thread 'main' (5968) panicked at src/data.rs:16551:9:
+panic	refused	all	attic/scripts/1144-a-generic-ne-derives-from-the-bound-s-eq.loft	thread 'main' (6165) panicked at src/state/codegen.rs:4574:9:
+panic	refused	all	attic/scripts/733-nullable-text-interface-method.loft	thread 'main' (7946) panicked at src/state/codegen.rs:4574:9:
+panic	refused	all	attic/scripts/generic-vector-element-write.loft	thread 'main' (9930) panicked at src/state/codegen.rs:4574:9:
+panic	refused	all	attic/scripts/pln125-a-associated-type.loft	thread 'main' (10108) panicked at src/state/codegen.rs:4574:9:
+panic	refused	all	rules/calls/F-Rec/a-recursive-call-gets-its-own-frame.loft	thread 'main' (11464) panicked at src/state/codegen.rs:4574:9:
+panic	refused	all	rules/concurrency/C-Det/par-workers-cross-const-views-keyed-stores-tuples-fns-and-narrow-rows.loft	thread 'main' (12503) panicked at src/data.rs:16551:9:
+panic	refused	all	rules/interfaces/G-Companion/2711-non-struct-companion-and-place-return.loft	thread 'main' (13495) panicked at src/state/codegen.rs:4574:9:
+panic	refused	all	rules/interfaces/G-Mono/1841-a-generic-called-at-a-variable-is-no-code-of-its-own.loft	thread 'main' (13540) panicked at src/state/codegen.rs:4574:9:
+panic	refused	all	rules/interfaces/G-Mono/1872-a-generic-instance-answers-as-its-twin-when-read-inline.loft	thread 'main' (13544) panicked at src/state/codegen.rs:4574:9:
+panic	refused	all	rules/interfaces/G-Mono/a-generic-format-hole-renders-as-its-instance-type.loft	thread 'main' (13580) panicked at src/state/codegen.rs:4574:9:
+panic	refused	all	rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft	thread 'main' (13602) panicked at src/store.rs:4613:9:
+panic	refused	all	rules/iteration/I-Reduce/2712-non-vector-reduce-folds-into-heap-accumulators.loft	thread 'main' (13836) panicked at src/parser/passes.rs:1817:21:
+panic	refused	all	rules/rewrites/R-TailSelf/a-result-held-in-a-store-is-delivered-as-the-call-would.loft	thread 'main' (16403) panicked at src/state/codegen.rs:4574:9:
+panic	refused	runs	attic/scripts/1028-generic-null-typed-per-monomorph.loft	thread 'main' (5944) panicked at src/parser/passes.rs:1776:13:
+panic	refused	runs	attic/scripts/1144-a-generic-ne-derives-from-the-bound-s-eq.loft	thread 'main' (6174) panicked at src/state/codegen.rs:4574:9:
+panic	refused	runs	attic/scripts/733-nullable-text-interface-method.loft	thread 'main' (7954) panicked at src/state/codegen.rs:4574:9:
+panic	refused	runs	attic/scripts/generic-vector-element-write.loft	thread 'main' (9936) panicked at src/state/codegen.rs:4574:9:
+panic	refused	runs	rules/calls/F-Rec/a-recursive-call-gets-its-own-frame.loft	thread 'main' (11473) panicked at src/state/codegen.rs:4574:9:
+panic	refused	runs	rules/concurrency/C-Det/par-workers-cross-const-views-keyed-stores-tuples-fns-and-narrow-rows.loft	thread 'main' (12516) panicked at src/data.rs:16551:9:
+panic	refused	runs	rules/interfaces/G-Mono/1841-a-generic-called-at-a-variable-is-no-code-of-its-own.loft	thread 'main' (13546) panicked at src/state/codegen.rs:4574:9:
+panic	refused	runs	rules/interfaces/G-Mono/1872-a-generic-instance-answers-as-its-twin-when-read-inline.loft	thread 'main' (13550) panicked at src/state/codegen.rs:4574:9:
+panic	refused	runs	rules/interfaces/G-Mono/a-generic-format-hole-renders-as-its-instance-type.loft	thread 'main' (13586) panicked at src/state/codegen.rs:4574:9:
+panic	refused	runs	rules/interfaces/G-Mono/a-generic-over-a-vector-of-tuples-of-its-type-variables.loft	thread 'main' (13612) panicked at src/store.rs:4613:9:
+panic	refused	runs	rules/iteration/I-Reduce/2712-non-vector-reduce-folds-into-heap-accumulators.loft	thread 'main' (13840) panicked at src/parser/passes.rs:1817:21:
+panic	refused	runs	rules/rewrites/R-TailSelf/a-result-held-in-a-store-is-delivered-as-the-call-would.loft	thread 'main' (16411) panicked at src/state/codegen.rs:4574:9:
+parse	refused	all	attic/scripts/1054-parallel-block-arms-run.loft	error: Syntax error: unexpected '#'
+parse	refused	all	attic/scripts/1271-an-escaped-quote-in-a-hole-is-one-string.loft	fatal: String not correctly terminated
+parse	refused	all	attic/scripts/1469-a-match-arm-yielding-a-lambda-carries-both-fn-ref-halves.loft	error: Expect token )
+parse	refused	all	attic/scripts/1470-a-fn-ref-returned-from-a-branch-is-delivered-not-discarded.loft	error: Expect token )
+parse	refused	all	attic/scripts/1705-an-inline-generator-argument-is-released-after-the-call.loft	error: Expect token ;
+parse	refused	all	attic/scripts/190-issue-263-callreturned-fnref.loft	error: Expect token )
+parse	refused	all	attic/scripts/85-closure-factory-discarded-free.loft	error: Expect token ;
+parse	refused	all	attic/scripts/85-poison-return-tail-uaf.loft	error: Expect token ;
+parse	refused	all	rules/closures/L-CapKeep/2869-a-tuple-closure-member-is-released-once-by-its-last-name.loft	error: Expect token ;
+parse	refused	all	rules/closures/L-CapOwn/1609-a-closure-that-leaves-its-frame-runs-its-captures-hooks.loft	error: Expect token ;
+parse	refused	all	rules/closures/L-CapScalar/a-value-struct-capture-the-closure-only-reads-keeps-its-moment.loft	error: this format hole does not close here — a hole holds one expression, then an optional `:spec`, then `}`;
+parse	refused	all	rules/closures/L-FieldCall/a-closure-read-out-of-a-field-is-called-and-a-plain-fn-field-is-read.loft	error: Expect token )
+parse	refused	all	rules/closures/L-Fn/a-closure-captures-what-its-body-names.loft	error: this format hole does not close here — a hole holds one expression, then an optional `:spec`, then `}`;
+parse	refused	all	rules/concurrency/C-Arms/2568-parallel-arms-run-at-once.loft	error: Syntax error: unexpected '#'
+parse	refused	all	rules/heap/H-Stride/a-slice-pattern-reads-a-linked-element-through-its-record-id.loft	error: Expect token )
+parse	refused	all	rules/matching/P-Point/a-struct-point-pattern-reads-any-declaration-order-and-a-null-field.loft	error: Expect token )
+parse	refused	all	rules/types/N-Decl/a-vector-literal-argument-takes-its-parameters-nullable-element.loft	error: Expect token )
+parse	refused	all	rules/types/T-Chk-Lam/a-lambda-body-converts-into-its-expected-return.loft	error: Expect no expression after return
+parse	refused	runs	attic/scripts/1054-parallel-block-arms-run.loft	error: Syntax error: unexpected '#'
+parse	refused	runs	attic/scripts/1271-an-escaped-quote-in-a-hole-is-one-string.loft	fatal: String not correctly terminated
+parse	refused	runs	attic/scripts/1469-a-match-arm-yielding-a-lambda-carries-both-fn-ref-halves.loft	error: Expect token )
+parse	refused	runs	attic/scripts/1470-a-fn-ref-returned-from-a-branch-is-delivered-not-discarded.loft	error: Expect token )
+parse	refused	runs	attic/scripts/1705-an-inline-generator-argument-is-released-after-the-call.loft	error: Expect token ;
+parse	refused	runs	attic/scripts/190-issue-263-callreturned-fnref.loft	error: Expect token )
+parse	refused	runs	attic/scripts/85-closure-factory-discarded-free.loft	error: Expect token ;
+parse	refused	runs	rules/closures/L-CapKeep/2869-a-tuple-closure-member-is-released-once-by-its-last-name.loft	error: Expect token ;
+parse	refused	runs	rules/closures/L-CapOwn/1609-a-closure-that-leaves-its-frame-runs-its-captures-hooks.loft	error: Expect token ;
+parse	refused	runs	rules/closures/L-CapScalar/a-value-struct-capture-the-closure-only-reads-keeps-its-moment.loft	error: this format hole does not close here — a hole holds one expression, then an optional `:spec`, then `}`;
+parse	refused	runs	rules/closures/L-FieldCall/a-closure-read-out-of-a-field-is-called-and-a-plain-fn-field-is-read.loft	error: Expect token )
+parse	refused	runs	rules/closures/L-Fn/a-closure-captures-what-its-body-names.loft	error: this format hole does not close here — a hole holds one expression, then an optional `:spec`, then `}`;
+parse	refused	runs	rules/concurrency/C-Arms/2568-parallel-arms-run-at-once.loft	error: Syntax error: unexpected '#'
+parse	refused	runs	rules/heap/H-Stride/a-slice-pattern-reads-a-linked-element-through-its-record-id.loft	error: Expect token )
+parse	refused	runs	rules/matching/P-Point/a-struct-point-pattern-reads-any-declaration-order-and-a-null-field.loft	error: Expect token )
+parse	refused	runs	rules/types/N-Decl/a-vector-literal-argument-takes-its-parameters-nullable-element.loft	error: Expect token )
+parse	refused	runs	rules/types/T-Chk-Lam/a-lambda-body-converts-into-its-expected-return.loft	error: Expect no expression after return
+store	refused	all	attic/scripts/a-programs-own-iterator-works-like-a-built-in-one.loft	loft: BUG (#306): refused to free the stack store (#0) (rec=0, pos=0, var='', at /tmp/claude-0/s/520107765009/
+store	refused	all	rules/binding/B-Scope/2523-a-closure-after-a-block-cannot-reach-the-blocks-local.loft	error: a store was freed twice: store #2 freed pc=13382, freed again pc=18337; LOFT_REFREE_FAILS=1 names the l
+store	refused	all	rules/calls/F-Ret/1350-a-lifetime-tuple-result-joins-a-tuple-literal.loft	error: a store was freed twice: store #4 freed pc=15792, freed again pc=15799; LOFT_REFREE_FAILS=1 names the l
+store	refused	all	rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-leaves-one-owner-of-its-capture.loft	error: a store was freed twice: store #2 freed pc=19144, freed again pc=19144; LOFT_REFREE_FAILS=1 names the l
+store	refused	all	rules/closures/L-CapKeep/2719-a-closure-stashed-on-one-pass-keeps-its-capture-past-the-later-builds.loft	error: a store was freed twice: store #2 freed pc=17272, freed again pc=17279; LOFT_REFREE_FAILS=1 names the l
+store	refused	all	rules/closures/L-CapKeep/2719-a-closure-stashed-on-two-passes-hands-its-capture-to-the-record-that-reads-it.loft	error: a store was freed twice: store #2 freed pc=18289, freed again pc=18289; LOFT_REFREE_FAILS=1 names the l
+store	refused	all	rules/closures/L-CapKeep/2719-a-pass-end-release-leaves-the-store-the-captured-local-still-names.loft	error: a store was freed twice: store #3 freed pc=14832, freed again pc=14493; LOFT_REFREE_FAILS=1 names the l
+store	refused	all	rules/closures/L-CapKeep/2719-a-rebind-on-one-arm-of-the-pass-leaves-the-other-arm-its-store.loft	loft: BUG (#405): refused free of out-of-range store #12 (allocations.len=4, rec=2, pos=8, var='') — wrong/sta
+store	refused	runs	rules/binding/B-Scope/2523-a-closure-after-a-block-cannot-reach-the-blocks-local.loft	error: a store was freed twice: store #2 freed pc=13391, freed again pc=18369; LOFT_REFREE_FAILS=1 names the l
+store	refused	runs	rules/calls/F-Ret/1350-a-lifetime-tuple-result-joins-a-tuple-literal.loft	error: a store was freed twice: store #4 freed pc=15808, freed again pc=15815; LOFT_REFREE_FAILS=1 names the l
+store	refused	runs	rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-leaves-one-owner-of-its-capture.loft	error: a store was freed twice: store #2 freed pc=19150, freed again pc=19150; LOFT_REFREE_FAILS=1 names the l
+store	refused	runs	rules/closures/L-CapKeep/2719-a-closure-stashed-on-one-pass-keeps-its-capture-past-the-later-builds.loft	error: a store was freed twice: store #2 freed pc=17280, freed again pc=17287; LOFT_REFREE_FAILS=1 names the l
+store	refused	runs	rules/closures/L-CapKeep/2719-a-closure-stashed-on-two-passes-hands-its-capture-to-the-record-that-reads-it.loft	error: a store was freed twice: store #2 freed pc=18299, freed again pc=18299; LOFT_REFREE_FAILS=1 names the l
+store	refused	runs	rules/closures/L-CapKeep/2719-a-pass-end-release-leaves-the-store-the-captured-local-still-names.loft	error: a store was freed twice: store #3 freed pc=14840, freed again pc=14501; LOFT_REFREE_FAILS=1 names the l
+store	refused	runs	rules/closures/L-CapKeep/2719-a-rebind-on-one-arm-of-the-pass-leaves-the-other-arm-its-store.loft	loft: BUG (#405): refused free of out-of-range store #12 (allocations.len=4, rec=2, pos=8, var='') — wrong/sta
+store	refused	runs	rules/heap/H-Drop/1597-a-vector-of-vectors-releases-its-inner-elements.loft	error: a store was freed twice: store #3 freed runs-1597-a-vector-of-vectors-releases-its-inner-elements.loft:
+type	refused	all	attic/scripts/1959b-a-reduce-fold-that-fits-answers.loft	error: Variable 'f3' cannot change type from integer to float; use a new variable name or cast with 'as'
+type	refused	all	attic/scripts/698-default-needing-a-temporary.loft	error: Tuple types require at least 2 elements
+type	refused	all	attic/scripts/808-tuple-return-value-abi.loft	error: Parallel worker return type '(integer, integer)' (size 16) is not supported
+type	refused	all	attic/scripts/85-forward-ref-vector-element-density.loft	error: Unknown field NItem.v
+type	refused	all	attic/scripts/a-generator-keeps-its-heap-temps-across-a-yield.loft	error: Variable 'first' cannot change type from integer to E; use a new variable name or cast with 'as'
+type	refused	all	attic/scripts/an-enum-link-reads-and-writes-through-its-own-op.loft	error: Variable 'e' cannot change type from Col to &Col; use a new variable name or cast with 'as'
+type	refused	all	attic/scripts/interpolation-hook.loft	error: Variable 'a' cannot change type from Trace to text; use a new variable name or cast with 'as'
+type	refused	all	rules/binding/B-Copy/1690-a-bind-written-into-the-arms-of-a-coalesce-is-the-same-on-both-passes.loft	error: Variable '_elm_5' cannot change type from vector<vector<integer>> to vector<integer>; use a new variabl
+type	refused	all	rules/binding/B-RefType-Return/2709-out-of-line-slot-place-return.loft	error: Variable 'lk' cannot change type from Tree? to &Tree?; use a new variable name or cast with 'as'
+type	refused	all	rules/binding/B-RefType-Return/place-return-scalars-and-text.loft	error: Variable 'link_s' cannot change type from text to &text; use a new variable name or cast with 'as'
+type	refused	all	rules/binding/P-Cap-View/a-pattern-capture-is-a-view-and-a-rest-is-fresh.loft	error: Unknown field text.x
+type	refused	all	rules/heap/H-Drop/1588-a-tuple-releases-at-its-own-turn.loft	error: the type of field 'vector' of 'main_vector<unknown>' never resolved, so the field has no storage — decl
+type	refused	all	rules/interfaces/G-Companion/companion-types-in-generic-parameters-and-hints.loft	error: no definition of `feed` takes (TextBag, text) — declared: feed<B: Bag>(B, unknown), feed(IntBag, intege
+type	refused	all	rules/operators/Op-Hook/a-value-structs-hooks-act-on-the-value-itself.loft	error: Variable 'a' cannot change type from text to Acc; use a new variable name or cast with 'as'
+type	refused	all	rules/tuples/T-Absent/an-exhausted-tuple-generator-answers-null-members.loft	error: `.0` reads a TUPLE element, and `integer` is not a tuple — `(e)` is grouping, not a 1-tuple — a tuple n
+type	refused	runs	attic/scripts/808-tuple-return-value-abi.loft	error: Parallel worker return type '(integer, integer)' (size 16) is not supported
+type	refused	runs	attic/scripts/a-generator-keeps-its-heap-temps-across-a-yield.loft	error: Variable 'first' cannot change type from integer to E; use a new variable name or cast with 'as'
+type	refused	runs	attic/scripts/interpolation-hook.loft	error: Variable 'a' cannot change type from Trace to text; use a new variable name or cast with 'as'
+type	refused	runs	rules/binding/B-Copy/1690-a-bind-written-into-the-arms-of-a-coalesce-is-the-same-on-both-passes.loft	error: Variable '_elm_5' cannot change type from vector<vector<integer>> to vector<integer>; use a new variabl
+type	refused	runs	rules/binding/B-RefType-Return/2709-out-of-line-slot-place-return.loft	error: Variable 'lk' cannot change type from Tree? to &Tree?; use a new variable name or cast with 'as'
+type	refused	runs	rules/binding/B-RefType-Return/place-return-scalars-and-text.loft	error: Variable 'link_s' cannot change type from text to &text; use a new variable name or cast with 'as'
+type	refused	runs	rules/binding/P-Cap-View/a-pattern-capture-is-a-view-and-a-rest-is-fresh.loft	error: Unknown field text.x
+type	refused	runs	rules/operators/Op-Hook/a-value-structs-hooks-act-on-the-value-itself.loft	error: Variable 'a' cannot change type from Acc to text; use a new variable name or cast with 'as'
+type	refused	runs	rules/tuples/T-Absent/an-exhausted-tuple-generator-answers-null-members.loft	error: `.0` reads a TUPLE element, and `integer` is not a tuple — `(e)` is grouping, not a 1-tuple — a tuple n
+# all differs: 5, all refused: 118, all same: 1696, runs differs: 5, runs refused: 87, runs same: 1718

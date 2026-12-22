@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A generator whose body calls a recursion that keeps its frames, 5 000 deep: inside every limit.
+fn up(n: integer) -> integer { if n == 0 { 0 } else { 1 + up(n - 1) } }
+fn g() -> iterator<integer> { yield up(5000); yield up(2); }
+fn main() { s = 0; for x in g() { s += x; } println("{s}"); }
+// EXPECT: 5002

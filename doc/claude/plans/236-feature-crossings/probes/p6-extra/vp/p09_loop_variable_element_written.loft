@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P6, the extra crossings (p6-extra-crossings.md).
+// A guarded loop variable over `vector<integer?>`, then its ELEMENT written null by index.  A scalar
+// loop variable keeps the value it was given, so the proof holds and the write lands in the vector.
+// EXPECT: 4 true
+// WARNS: 0
+fn f(x: integer) -> integer { x + 1 }
+fn get(b: boolean) -> integer? { if b { 5 } else { null } }
+fn main() { v: vector<integer?> = [1, null, 3]; last = 0; for e in v { if e == null { continue; } v[e#index] = null; last = f(e); } println("{last} {v[0] == null and v[2] == null}"); }

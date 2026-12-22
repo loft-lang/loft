@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// Guarded arms do not count toward exhaustiveness: every variant guarded, no `_`.  Refused.
+enum Color { Red, Blue }
+fn n(c: Color, b: boolean) -> text { match c { Red if b => "r", Blue if b => "b" } }
+fn main() { println(n(Color.Red, true)); }
+// EXPECT: error: match on Color is not exhaustive

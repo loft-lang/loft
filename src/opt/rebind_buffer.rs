@@ -32,7 +32,7 @@
 //!
 //! `LOFT_NO_REBIND_AS_BUFFER=1` keeps the hoisted buffer.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::bind_lowering::{DisplacedFree, ReArm};
 use crate::data::{Data, DefType, Value};
@@ -59,38 +59,40 @@ fn substituted(value: &Value, at: usize, v: u16) -> Value {
     out
 }
 
-/// How many nodes of `n` name `w` by any spelling (`Value::names_var_here`), outside its
-/// null-init and outside an op that only releases a store or compares its identity
+/// For every variable, how many nodes of `n` name it by any spelling (`Value::var_named_here`),
+/// outside its null-init and outside an op that only releases a store or compares its identity
 /// (`scopes::free_ops`).  A buffer the caller never writes stays null: the callee fills its own
 /// copy of the reference.  Those ops then free nothing and answer "distinct" whether or not this
-/// call is handed `w`, so only a mention that could write or read the buffer counts — a pooled
-/// buffer's mint (`OpDatabase`), another call, any other spelling.
-fn uses_outside_free(n: &Value, w: u16, frees: &[u32]) -> usize {
+/// call is handed the buffer, so only a mention that could write or read it counts — a pooled
+/// buffer's mint (`OpDatabase`), another call, any other spelling.  One walk answers every
+/// buffer of the function.
+fn uses_outside_free(n: &Value, frees: &[u32], uses: &mut HashMap<u16, usize>) {
     match n.unspan() {
-        Value::Call(d, _) if frees.contains(d) => 0,
-        Value::Set(x, val) if *x == w && matches!(val.unspan(), Value::Null) => 0,
+        Value::Call(d, _) if frees.contains(d) => {}
+        Value::Set(_, val) if matches!(val.unspan(), Value::Null) => {}
         other => {
-            let mut k = usize::from(other.names_var_here(w));
-            other.for_each_child(&mut |c| k += uses_outside_free(c, w, frees));
-            k
+            if let Some(x) = other.var_named_here() {
+                *uses.entry(x).or_default() += 1;
+            }
+            other.for_each_child(&mut |c| uses_outside_free(c, frees, uses));
         }
     }
 }
 
-/// Is this call `w`'s one use (`uses_outside_free`)?
-fn single_use_buffer(code: &Value, w: u16, frees: &[u32]) -> bool {
-    uses_outside_free(code, w, frees) == 1
-}
-
-/// The rebinds of `code` to hand their local as the buffer, by the `Set` node's address.  The
-/// walk is pre-order, the order in which the writers meet a variable's first `Set` (that one is
-/// a first bind, the slot unset; every later one a reassignment).
+/// The rebinds of `code` to hand their local as the buffer, by the `Set` node's number in a
+/// pre-order walk (`Value::walk`, a span transparent), the order in which the writers meet a
+/// variable's first `Set` (that one is a first bind, the slot unset; every later one a
+/// reassignment).  `patch` numbers the `Set` nodes of a copy the same way.
 fn chosen(code: &Value, data: &Data, d_nr: u32, function: &Function) -> HashSet<usize> {
     let mut seen = HashSet::new();
     let mut out = HashSet::new();
+    let mut at_set = 0usize;
     let frees = crate::scopes::free_ops(data);
+    let mut uses: Option<HashMap<u16, usize>> = None;
     code.walk(&mut |n| {
         let Value::Set(v, value) = n else { return };
+        let number = at_set;
+        at_set += 1;
         if seen.insert(*v) || function.is_argument(*v) {
             return;
         }
@@ -110,7 +112,12 @@ fn chosen(code: &Value, data: &Data, d_nr: u32, function: &Function) -> HashSet<
         if w == *v || !function.label(w).starts_with("__ref_") {
             return why("not a call's hidden buffer");
         }
-        if !single_use_buffer(code, w, &frees) {
+        let uses = uses.get_or_insert_with(|| {
+            let mut uses = HashMap::new();
+            uses_outside_free(code, &frees, &mut uses);
+            uses
+        });
+        if uses.get(&w) != Some(&1) {
             return why("the buffer is named elsewhere");
         }
         let rb = crate::bind_lowering::re_bind(data, d_nr, function, *v, value);
@@ -153,7 +160,7 @@ fn chosen(code: &Value, data: &Data, d_nr: u32, function: &Function) -> HashSet<
         let rb2 = crate::bind_lowering::re_bind(data, d_nr, function, *v, &after);
         if rb2.free == DisplacedFree::None && rb2.arm == ReArm::Plain {
             why("handed");
-            out.insert(std::ptr::from_ref(n) as usize);
+            out.insert(number);
         } else {
             why(&format!(
                 "the handed bind frees ({:?}, {:?})",
@@ -164,11 +171,24 @@ fn chosen(code: &Value, data: &Data, d_nr: u32, function: &Function) -> HashSet<
     out
 }
 
-/// Substitute the local as the buffer at every chosen `Set`; answers how many.
-fn patch(n: &mut Value, data: &Data, at_sets: &HashSet<usize>, function: &Function) -> usize {
+/// Substitute the local as the buffer at every chosen `Set`, numbered as `chosen` numbers them
+/// (`at_set` counts the `Set` nodes met so far); answers how many.
+fn patch(
+    n: &mut Value,
+    data: &Data,
+    at_sets: &HashSet<usize>,
+    function: &Function,
+    at_set: &mut usize,
+) -> usize {
+    let number = if matches!(n, Value::Set(..)) {
+        *at_set += 1;
+        Some(*at_set - 1)
+    } else {
+        None
+    };
     let mut done = 0;
-    n.for_each_child_mut(&mut |c| done += patch(c, data, at_sets, function));
-    if at_sets.contains(&(std::ptr::from_ref(n) as usize))
+    n.for_each_child_mut(&mut |c| done += patch(c, data, at_sets, function, at_set));
+    if number.is_some_and(|k| at_sets.contains(&k))
         && let Value::Set(v, value) = n
         && let Some((at, _)) = buffer_arg(data, value)
     {
@@ -210,14 +230,19 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         {
             continue;
         }
-        // `re_bind` walks the body it is asked about, so the decisions are made on the
-        // original and the patch applied to a copy, decided again on the copy's addresses.
-        if chosen(def.code(), data, d, def.variables()).is_empty() {
+        // `re_bind` asks about the body `data` holds, so the decisions are made on it, with the
+        // function's ownership facts walked once for all of them (the memo spans hold while the
+        // body is borrowed unchanged), and the patch applied to a copy.
+        let at_sets = {
+            let _own = crate::use_analysis::ownership_memo_scope(data);
+            let _defs = crate::use_analysis::defs_memo_scope(data, d);
+            chosen(def.code(), data, d, def.variables())
+        };
+        if at_sets.is_empty() {
             continue;
         }
         let mut code = def.code().clone();
-        let at_sets = chosen(&code, data, d, def.variables());
-        let n = patch(&mut code, data, &at_sets, def.variables());
+        let n = patch(&mut code, data, &at_sets, def.variables(), &mut 0);
         if n > 0 {
             data.definitions[d as usize].code = code;
         }

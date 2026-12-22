@@ -300,10 +300,15 @@ impl State {
         // `LOFT_HOSTED_VERIFY_CONTROL` — the verify's own control: the call interpreted on the
         // world too, so a difference is the copy's, not the unit's.
         let ret_c = if control() {
-            let (fb, fc) = (self.fnref_bufs.len(), self.fnref_calls.len());
+            let (fb, fc, fw) = (
+                self.fnref_bufs.len(),
+                self.fnref_calls.len(),
+                self.fnref_work.len(),
+            );
             let r = self.twin_call(d_nr, &visible, &dests);
             self.fnref_bufs.truncate(fb);
             self.fnref_calls.truncate(fc);
+            self.fnref_work.truncate(fw);
             unsafe { *ret = r };
             r
         } else {
@@ -320,7 +325,11 @@ impl State {
         for ((_, r, _), b) in slots.iter().zip(&before_call) {
             set_slot_bytes(&mut self.database, r, b);
         }
-        let (fb, fc) = (self.fnref_bufs.len(), self.fnref_calls.len());
+        let (fb, fc, fw) = (
+            self.fnref_bufs.len(),
+            self.fnref_calls.len(),
+            self.fnref_work.len(),
+        );
         lend_stacks(&mut self.database, &mut twin);
         std::mem::swap(&mut self.database, &mut *twin);
         let ret_i = self.twin_call(d_nr, &rebased, &dests);
@@ -330,6 +339,7 @@ impl State {
         self.database.hosted_view = crate::host_abi::TableView::of(&mut self.database);
         self.fnref_bufs.truncate(fb);
         self.fnref_calls.truncate(fc);
+        self.fnref_work.truncate(fw);
         let mut slot_diff = None;
         for ((name, r, n), compiled_b) in slots.iter().zip(&compiled_slots) {
             let interp_b = slot_bytes(&self.database, r, *n);

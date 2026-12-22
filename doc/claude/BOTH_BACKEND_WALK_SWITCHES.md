@@ -34,6 +34,13 @@ backends) registers every vector and slice walk in the runtime active-walk table
 walked vector (`Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`); it is the
 first bisect step when a walk skips or repeats an element after a move that `(R-WalkPlain)` missed.
 
+**`LOFT_NO_WALK_GROW_DECLINE=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2,
+BOTH backends) leaves a walk in the plain form when the only thing reaching its vector is an
+append — through a link bound before the loop, a link to its holder, or a callee — so the length
+is read once and the appended elements are never given: the first bisect step for a walk that
+gives a different number of rounds than its vector ends with (guard:
+`loft-suite/rules/iteration/I-Position/an-element-appended-through-a-link-is-given-in-its-turn.loft`).
+
 **`LOFT_NO_WALK_APART=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends) registers
 a walk whose only possible mover is rooted at ANOTHER parameter and is apart from it by type —
 the moved place's declared type is not the walked vector's and cannot hold it

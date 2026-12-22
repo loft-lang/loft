@@ -2436,7 +2436,6 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 if self.index_leaf_of(
                     *v,
                     crate::parser::operators::vec_key(vec, &self.data).as_ref(),
-                    false,
                 ) {
                     return true;
                 }
@@ -2471,35 +2470,16 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     }
 
     /// `(N-Index)` — is `v` a by-contract leaf for an index into the vector keyed `vec`: the
-    /// counter of a `for` over that same vector (`for x in vec { vec[x#index] }`), or (inside
-    /// index arithmetic only, `arith`) a local holding its length (`length_locals`)?  Both are
-    /// keyed on the vector's identity: a counter or a length of ONE vector says nothing about
-    /// the domain of ANOTHER.
-    fn index_leaf_of(
-        &self,
-        v: u16,
-        vec: Option<&crate::parser::operators::VecKey>,
-        arith: bool,
-    ) -> bool {
+    /// counter of a `for` over that same vector (`for x in vec { vec[x#index] }`)?  Keyed on the
+    /// vector's identity: a counter of ONE vector says nothing about the domain of ANOTHER.  A
+    /// local holding a length is no such leaf (@PLN251 ruling R2): that it still equals the
+    /// length would be read from every body the calls after it reach.
+    fn index_leaf_of(&self, v: u16, vec: Option<&crate::parser::operators::VecKey>) -> bool {
         let Some(key) = vec else {
             return false;
         };
-        if crate::parser::operators::vec_key(self.vars.loop_value_of_index(v), &self.data).as_ref()
+        crate::parser::operators::vec_key(self.vars.loop_value_of_index(v), &self.data).as_ref()
             == Some(key)
-        {
-            return true;
-        }
-        let trusted = arith
-            && self.length_locals.0 == self.context
-            && self
-                .length_locals
-                .2
-                .iter()
-                .any(|(n, k)| *n == v && k == key);
-        if trusted {
-            self.length_local_read.set(true);
-        }
-        trusted
     }
 
     /// Is `index` an integer-arithmetic expression built purely from trusted leaves
@@ -2519,7 +2499,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         match index.unspan() {
             // @FR-N-Index — a loop variable, this vector's `for` counter, or a local holding
             // its length (`n = len(v); v[n - 1]`).
-            Value::Var(v) => self.vars.is_active_loop_var(*v) || self.index_leaf_of(*v, vec, true),
+            Value::Var(v) => self.vars.is_active_loop_var(*v) || self.index_leaf_of(*v, vec),
             Value::Call(op, args) if self.is_index_arith_op(*op) => {
                 args.iter().all(|a| self.index_arith_trusted(a, vec))
             }

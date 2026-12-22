@@ -685,6 +685,12 @@ fn a_unit_is_keyed_on_the_switches_that_change_its_code() {
 /// nothing and exits 1 (it adopted the refusing unit).
 /// @falsified-at: ca63d583f — `--interpret`, moved after a run that called it: 2 units, 1
 /// wanted (the moved run built its own).
+/// @falsified-at: 722c638962 — `--native` per file, installed after a refused run: run 2
+/// prints nothing and exits 1 (the stored unit still refused); with the place left out of the
+/// stored unit's key, moved: run 2 cannot open the component where it lay; with no component
+/// library recorded for a placed file, moved: `cc` cannot link `loft_ffi_sym`.
+/// @falsified-at: 5c61327b6a — `--native` built per file, installed after a refused run: the
+/// placed package's unit calls `loft_ffi_sym`, which the program's runtime did not define.
 #[test]
 fn a_unit_is_keyed_on_the_components_it_binds() {
     // (what the run finds, whether its program calls the native, what it prints, whether it is
@@ -723,9 +729,10 @@ fn a_unit_is_keyed_on_the_components_it_binds() {
                         pub fn twice(a: integer) -> integer {\n  add(a, a) + 1\n}\n";
     const PROG: &str = "use cwrap;\nfn main() { println(\"TWICE {cwrap::twice(21)}\"); }\n";
     const IDLE: &str = "use cwrap;\nfn main() { println(\"IDLE\"); }\n";
-    for backend in ["--interpret", "--native"] {
+    // A per-file build keeps each library file's unit apart, keyed on what it binds too.
+    for (backend, per_file) in [("--interpret", "0"), ("--native", "0"), ("--native", "1")] {
         for (k, (cell, first, second)) in CELLS.iter().enumerate() {
-            let (libs, components) = published(&format!("ckey{k}_{}", &backend[2..]));
+            let (libs, components) = published(&format!("ckey{k}_{}_{per_file}", &backend[2..]));
             let pkg = libs.join("cwrap");
             fa::create_dir_all(pkg.join("src")).expect("the wrapping package");
             fa::write(
@@ -755,6 +762,7 @@ fn a_unit_is_keyed_on_the_components_it_binds() {
                 let out = loft_in(&libs, &dir, &[backend], if call { &file } else { &idle })
                     .env("LOFT_HOME", &home)
                     .env("XDG_CACHE_HOME", &home)
+                    .env("LOFT_PER_FILE", per_file)
                     .output()
                     .expect("loft runs");
                 let err = String::from_utf8_lossy(&out.stderr).to_string();
@@ -766,7 +774,8 @@ fn a_unit_is_keyed_on_the_components_it_binds() {
                 }
                 assert!(
                     ok,
-                    "{backend}, {cell}, run {}: want {want:?}{}, got {:?} (exit {:?})\nstderr:\n{err}",
+                    "{backend} per file {per_file}, {cell}, run {}: want {want:?}{}, got {:?} \
+                     (exit {:?})\nstderr:\n{err}",
                     nr + 1,
                     if refused {
                         " and a refusal naming the component"

@@ -16,10 +16,12 @@ use cgen::(Cx);
 use cgen_w::*;
 use cgen_fn;
 use cgen_types;
+use cgen_names;
 use cgen_text;
 use binds;
 use own;
 use loop_shape;
+use gen_facts;
 
 // The element shape of a function returning `iterator<T>`, "" for any other function and
 // "void" for a generator of nothing.
@@ -680,26 +682,14 @@ fn held_args(x: Cx, w: W) -> vector<text> {
   out
 }
 
-// `abandoned_stores`: the heap locals a generator stopped before its end still owns — every
-// local of a heap type or a generator handle that owns its store and that no closure adopted,
-// and every generator handle it was handed.
+// `abandoned_stores` (`gen_facts::owned_store_locals`): the heap locals a generator stopped
+// before its end still owns, as the frame struct names them — the one answer the bytecode
+// writer's image and the loft VM read too, less a link (the caller's) and a field of another
+// shape.
 fn abandoned_stores(x: Cx, w: W) -> vector<text> {
-  f = x.b.data.definitions[w.index]!.variables;
   out: vector<text> = [];
-  for v in f.variables {
-    i = v#index;
-    t = v.type_def[0] ?? ir::TyVoid;
-    generator = cgen_types::base(t) is TyIterator;
+  for i in gen_facts::owned_store_locals(x.b.data, w.index) {
     if w.links[i]! || w.shapes[i]! != "ref" {
-      continue;
-    }
-    if w.params[i]! && !generator {
-      continue;
-    }
-    if !(own::is_dbref(t) || generator) {
-      continue;
-    }
-    if !owns_store(f, i) || binds::is_captured(f, i) {
       continue;
     }
     out += [w.raw[i]!];
@@ -707,20 +697,20 @@ fn abandoned_stores(x: Cx, w: W) -> vector<text> {
   out
 }
 
-// `Function::owns_store`: no inline ref, no skip-free, and independent — no dependency, or a
-// lone dependency on itself for anything but a record.
-fn owns_store(f: ir::Function, v: integer) -> boolean {
-  var = f.variables[v]!;
-  if binds::is_inline_ref(f, v) || var.skip_free {
-    return false;
+// `gen_facts::stopped_cascade` (`@FR-H-Drop` at a stopped frame) for the frame field `name`:
+// the call of the drop routine the body runs on that local alone, written ahead of its free.
+fn stopped_cascade(x: Cx, w: W, name: text) -> text {
+  v = -1;
+  for r in w.raw {
+    if v < 0 && r == name {
+      v = r#index;
+    }
   }
-  deps = own::tp_depend(f, v);
-  record = match cgen_types::base(var.type_def[0] ?? ir::TyVoid) {
-    TyReference { n: _, dep: _ } => true,
-    TyEnum { n: _, is_ref, dep: _ } => is_ref,
-    _ => false,
-  };
-  len(deps) == 0 || (len(deps) == 1 && deps[0]! == v && !record)
+  if v < 0 {
+    return "";
+  }
+  d = gen_facts::stopped_cascade(x.b.data, w.index, v);
+  if d < 0 { "" } else { "{cgen_names::c_name(x.b, x.dups, d)}(cx, fr->{name}); " }
 }
 
 // `distinct_free_pairs` (`stopped_frame_release`): `(a, w)` pairs of
@@ -933,7 +923,7 @@ fn release(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
     n = ab[0]!;
     for s in stores {
       if s == n {
-        out += "        if (fr->{n}.rec != 0 && fr->{n}.store_nr != fr->{ab[1]!}.store_nr) {{ loft_free_ref(cx, fr->{n}); }} fr->{n} = loft_ref_null(cx);\n";
+        out += "        if (fr->{n}.rec != 0 && fr->{n}.store_nr != fr->{ab[1]!}.store_nr) {{ {stopped_cascade(x, w, n)}loft_free_ref(cx, fr->{n}); }} fr->{n} = loft_ref_null(cx);\n";
       }
     }
     paired += [n];
@@ -948,7 +938,7 @@ fn release(x: Cx, w: W, fields: vector<Field>, holds: vector<text>) -> text {
     if skip {
       continue;
     }
-    out += "        if (fr->{n}.rec != 0) {{ loft_free_ref(cx, fr->{n}); fr->{n} = loft_ref_null(cx); }}\n";
+    out += "        if (fr->{n}.rec != 0) {{ {stopped_cascade(x, w, n)}loft_free_ref(cx, fr->{n}); fr->{n} = loft_ref_null(cx); }}\n";
   }
   out += "    }}\n";
   for f in fields {

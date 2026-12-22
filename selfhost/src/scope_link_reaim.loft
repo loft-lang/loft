@@ -3,13 +3,17 @@
 // @I60 — Scope & dependency/lifetime tracker: a link re-aimed across a reshape
 //
 // @PLN91 — `@C191` (`@FR-B-Ref-Reshape`, `@FR-B-Disturb`),
-// a `&` link to an element follows its element across an append or in-block removal in its own
-// frame (@PLN236 C13 steps 1, 2, 5; C14).
+// a `&` link to an element follows its element across an append in its own frame, and across a
+// removal or an insert by position in the bind's block, an arm, a block or a loop under it — two
+// moves in a row too — through one position state written beside the bind (@PLN236 C13 steps
+// 1, 2, 5; C14).  The link names an element, a record field of one, or (`store_text_link`) a
+// text field or element.
 
 use ir;
 use scope_fn;
 use scope_args;
 use binds;
+use opt_vr_leaves;
 
 pub const BLOCK_STRIDE = 100000;
 
@@ -46,10 +50,30 @@ pub struct Rebind {
   pub bind: BindEntry
 }
 
+// A removal or an insert a link follows (@PLN236 C13 steps 1 and 5): `insert` is the move an
+// insert (`v.insert(j, x)`), whose `stmt` is the `#insert` block; `keep` what the link names a
+// kept copy of where a removal takes its element (`KEEP_*`).
 pub struct RemovalFollow {
   pub stmt: integer,
   pub link: integer,
-  pub bind: BindEntry
+  pub bind: BindEntry,
+  pub insert: boolean = false,
+  pub keep: integer = 0
+}
+
+// `Keep` — what a followed link names a kept copy of where a removal takes its element (C14):
+// none (the removal cannot take it), the record the link names, or the element holding the
+// vector or text field it names.
+pub const KEEP_NONE = 0;
+pub const KEEP_NAMED = 1;
+pub const KEEP_HOLDER = 2;
+
+// `InsertAt` — an insert by position: the `#insert` block (the claim, then the element's
+// writes), by the claim's statement id, and the locals any of it reads.
+pub struct InsertAt {
+  pub claim_id: integer,
+  pub block_id: integer,
+  pub reads: vector<integer> = []
 }
 
 pub struct LitPair {
@@ -71,7 +95,18 @@ pub struct Reaim {
   pub ended: vector<EndedEntry> = [],
   pub confirmed: vector<Rebind> = [],
   pub removals: vector<RemovalFollow> = [],
-  pub keyed_adds: vector<KeyedAdd> = []
+  pub keyed_adds: vector<KeyedAdd> = [],
+  // @PLN236 C13 steps 1 and 5 — a link a removal or an insert was followed past, with its bind:
+  // it names its element through the bind's position state, so a later move is followed with
+  // the same state.  A new bind of the link, or a write of it, ends the entry.
+  pub moved: vector<BindEntry> = [],
+  // `Reaim::parent` — a block number → the block it runs in at most once per run of that one
+  // (through `if` arms and spans only); -1: none.
+  pub blk_parent: vector<integer> = [],
+  // `Reaim::reach` — the same through loops as well; -1: none.
+  pub blk_reach: vector<integer> = [],
+  // `Reaim::inserts` — each claim of an insert → the `#insert` block it opens.
+  pub inserts: vector<InsertAt> = []
 }
 
 pub struct SeenCallee {
@@ -113,11 +148,26 @@ struct CopyKey {
   c: integer
 }
 
-struct Removal {
-  container: ir::Node,
-  kt: integer,
-  rm: integer,
-  removed: integer
+// `LinkState` (@PLN236 C13 steps 1 and 5, C14) — one followed link's position state, shared by
+// every move of the one bind it follows: `ix = k` and, where a move can take the link's element,
+// `gone = false`, written after the bind `e = c[k]`.  Each move reads and moves `ix`; the removal
+// that takes the element fills the keep once and sets `gone`, and every move after it leaves the
+// link on the copy.  `read` is the element at `ix`, `element` the link's place in it; the keep
+// (`KeptLink`) is `gone`, `keep_var`, its known type `kt`, the place in the copy the link names,
+// and whether the copy is of the element holding the link's field.
+struct LinkState {
+  link: integer,
+  at: integer,
+  ix: integer,
+  link_tp: ir::TypeT,
+  read: ir::Node,
+  element: ir::Node,
+  has_keep: boolean = false,
+  gone: integer = -1,
+  keep_var: integer = -1,
+  kt: integer = 0,
+  kept_place: ir::Node = ir::NdNull,
+  holder: boolean = false
 }
 
 pub fn empty_reaim() -> Reaim {
@@ -136,96 +186,142 @@ pub fn is_placeable(stmt_id: integer) -> boolean {
   stmt_id >= 0
 }
 
-pub fn same_block(bind_at: integer, stmt_id: integer) -> boolean {
-  bind_at >= 0 && stmt_id >= 0 && (bind_at / BLOCK_STRIDE) == (stmt_id / BLOCK_STRIDE)
-}
-
+// The block numbering, and with it `block_parents` / `block_reach`: each block's enclosing block
+// through `if` nodes and spans only (`parent`; a loop has none, its statements' blocks name it),
+// and through blocks and loops as well (`reach`).  Anything else on the way starts afresh (-1).
 struct BlkSeq {
-  next: integer
+  next: integer,
+  parent: vector<integer> = [],
+  reach: vector<integer> = []
 }
 
 pub fn number_root(code: ir::Node) -> IdTree {
   seq = BlkSeq { next: 0 };
-  number_node(code, -1, seq)
+  number_node(code, -1, seq, -1, -1)
 }
 
-fn number_node(n: ir::Node, own_id: integer, seq: BlkSeq) -> IdTree {
+fn number_node(n: ir::Node, own_id: integer, seq: BlkSeq, enc_p: integer, enc_r: integer) -> IdTree {
   match n {
-    NdSpan { inner } => IdTree { id: own_id, kids: [number_node(inner, own_id, seq)] },
+    NdSpan { inner } => IdTree { id: own_id, kids: [number_node(inner, own_id, seq, enc_p, enc_r)] },
     NdBlock { block } => {
       blk = seq.next;
       seq.next += 1;
+      seq.parent += [enc_p];
+      seq.reach += [enc_r];
       ops = block[0]!.operators;
       kids: vector<IdTree> = [];
       for op in ops {
-        kids += [number_node(op, blk * BLOCK_STRIDE + op#index, seq)];
+        kids += [number_node(op, blk * BLOCK_STRIDE + op#index, seq, blk, blk)];
       }
       IdTree { id: own_id, kids: kids }
     },
     NdLoop { block } => {
       blk = seq.next;
       seq.next += 1;
+      seq.parent += [-1];
+      seq.reach += [enc_r];
       ops = block[0]!.operators;
       kids: vector<IdTree> = [];
       for op in ops {
-        kids += [number_node(op, blk * BLOCK_STRIDE + op#index, seq)];
+        kids += [number_node(op, blk * BLOCK_STRIDE + op#index, seq, blk, blk)];
       }
       IdTree { id: own_id, kids: kids }
     },
     NdInsert { items } => {
       kids: vector<IdTree> = [];
       for it in items {
-        kids += [number_node(it, -1, seq)];
+        kids += [number_node(it, -1, seq, -1, -1)];
       }
       IdTree { id: own_id, kids: kids }
     },
     NdIf { cond, t, f } => {
-      kc = number_node(cond, -1, seq);
-      kt = number_node(t, -1, seq);
-      kf = number_node(f, -1, seq);
+      kc = number_node(cond, -1, seq, enc_p, enc_r);
+      kt = number_node(t, -1, seq, enc_p, enc_r);
+      kf = number_node(f, -1, seq, enc_p, enc_r);
       IdTree { id: own_id, kids: [kc, kt, kf] }
     },
-    NdSet { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq)] },
-    NdReturn { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq)] },
-    NdDrop { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq)] },
-    NdYield { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq)] },
-    NdTuplePut { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq)] },
+    NdSet { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq, -1, -1)] },
+    NdReturn { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq, -1, -1)] },
+    NdDrop { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq, -1, -1)] },
+    NdYield { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq, -1, -1)] },
+    NdTuplePut { inner } => IdTree { id: own_id, kids: [number_node(inner, -1, seq, -1, -1)] },
     NdCall { args } => {
       kids: vector<IdTree> = [];
       for a in args {
-        kids += [number_node(a, -1, seq)];
+        kids += [number_node(a, -1, seq, -1, -1)];
       }
       IdTree { id: own_id, kids: kids }
     },
     NdCallRef { args } => {
       kids: vector<IdTree> = [];
       for a in args {
-        kids += [number_node(a, -1, seq)];
+        kids += [number_node(a, -1, seq, -1, -1)];
       }
       IdTree { id: own_id, kids: kids }
     },
     NdTuple { items } => {
       kids: vector<IdTree> = [];
       for it in items {
-        kids += [number_node(it, -1, seq)];
+        kids += [number_node(it, -1, seq, -1, -1)];
       }
       IdTree { id: own_id, kids: kids }
     },
     NdParallel { arms } => {
       kids: vector<IdTree> = [];
       for a in arms {
-        kids += [number_node(a, -1, seq)];
+        kids += [number_node(a, -1, seq, -1, -1)];
       }
       IdTree { id: own_id, kids: kids }
     },
     NdIter { create, next, init } => {
-      k0 = number_node(create, -1, seq);
-      k1 = number_node(next, -1, seq);
-      k2 = number_node(init, -1, seq);
+      k0 = number_node(create, -1, seq, -1, -1);
+      k1 = number_node(next, -1, seq, -1, -1);
+      k2 = number_node(init, -1, seq, -1, -1);
       IdTree { id: own_id, kids: [k0, k1, k2] }
     },
     _ => IdTree { id: own_id, kids: [] }
   }
+}
+
+// `Reaim::same_block_at` — does `stmt_id` sit in the bind's block, or in a block under it through
+// arms of an `if` and blocks of their own only, so the move runs at most once each time the bind
+// runs, after it?  A loop on the way answers no.
+pub fn same_block_at(r: Reaim, bind_at: integer, stmt_id: integer) -> boolean {
+  if bind_at < 0 || stmt_id < 0 {
+    return false;
+  }
+  home = bind_at / BLOCK_STRIDE;
+  at = stmt_id / BLOCK_STRIDE;
+  for _ in 0..4096 {
+    if at < 0 {
+      return false;
+    }
+    if at == home {
+      return true;
+    }
+    at = r.blk_parent[at] ?? -1;
+  }
+  false
+}
+
+// `Reaim::under_bind` — the same through loops as well: a move there runs after the bind each
+// time it runs, any number of times.
+pub fn under_bind(r: Reaim, bind_at: integer, stmt_id: integer) -> boolean {
+  if bind_at < 0 || stmt_id < 0 {
+    return false;
+  }
+  home = bind_at / BLOCK_STRIDE;
+  at = stmt_id / BLOCK_STRIDE;
+  for _ in 0..4096 {
+    if at < 0 {
+      return false;
+    }
+    if at == home {
+      return true;
+    }
+    at = r.blk_reach[at] ?? -1;
+  }
+  false
 }
 
 pub fn unwrap_id(n: ir::Node, idt: IdTree) -> IdTree {
@@ -249,7 +345,88 @@ pub fn unwrap_id(n: ir::Node, idt: IdTree) -> IdTree {
 pub fn of(b: ir::Bundle, code: ir::Node, idt: IdTree) -> Reaim {
   r = Reaim { on: true };
   collect_keyed_adds_tree(b, code, idt, r.keyed_adds);
+  seq = BlkSeq { next: 0 };
+  _ = number_node(code, -1, seq, -1, -1);
+  r.blk_parent = seq.parent;
+  r.blk_reach = seq.reach;
+  collect_inserts_tree(b, code, idt, r.inserts);
   r
+}
+
+// `insert_call` — the arguments of the claim that opens the `#insert` block `n`, or none.
+fn insert_call(b: ir::Bundle, n: ir::Node) -> vector<ir::Node> {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name != "insert" || len(bl.operators) == 0 {
+        return [];
+      }
+      match scope_fn::unspan(bl.operators[0]!) {
+        NdSet { inner: claim } => match scope_fn::unspan(claim) {
+          NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpInsertVector" && len(args) == 4 { args } else { [] },
+          _ => []
+        },
+        _ => []
+      }
+    },
+    _ => []
+  }
+}
+
+// `insert_claim_container` — the vector the claim of an insert, `_ins = OpInsertVector(c, size, j,
+// tp)`, inserts into.
+pub fn insert_claim_container(b: ir::Bundle, stmt: ir::Node) -> ir::Node? {
+  match scope_fn::unspan(stmt) {
+    NdSet { inner: claim } => match scope_fn::unspan(claim) {
+      NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpInsertVector" && len(args) == 4 { args[0]! } else { null },
+      _ => null
+    },
+    _ => null
+  }
+}
+
+// `Reaim::of`'s inserts: each `#insert` block, by the statement id of its claim.
+fn collect_inserts_tree(b: ir::Bundle, n: ir::Node, idt: IdTree, out: &vector<InsertAt>) {
+  u = scope_fn::unspan(n);
+  uid = unwrap_id(n, idt);
+  if len(insert_call(b, u)) > 0 && len(uid.kids) > 0 {
+    out += [InsertAt { claim_id: uid.kids[0]!.id, block_id: uid.id, reads: locals_of(u) }];
+  }
+  match u {
+    NdBlock { block } => {
+      for op in block[0]!.operators {
+        if op#index < len(uid.kids) {
+          collect_inserts_tree(b, op, uid.kids[op#index]!, out);
+        }
+      }
+    },
+    NdLoop { block } => {
+      for op in block[0]!.operators {
+        if op#index < len(uid.kids) {
+          collect_inserts_tree(b, op, uid.kids[op#index]!, out);
+        }
+      }
+    },
+    _ => {
+      for c in scope_fn::children(u) {
+        if c#index < len(uid.kids) {
+          collect_inserts_tree(b, c, uid.kids[c#index]!, out);
+        }
+      }
+    }
+  }
+}
+
+// The `#insert` block whose claim is statement `claim_id`, or a block id of -1.
+pub fn insert_at(r: Reaim, claim_id: integer) -> InsertAt {
+  if claim_id >= 0 {
+    for ia in r.inserts {
+      if ia.claim_id == claim_id {
+        return ia;
+      }
+    }
+  }
+  InsertAt { claim_id: -1, block_id: -1, reads: [] }
 }
 
 fn is_lit_key_val(v: ir::Node) -> boolean {
@@ -652,6 +829,7 @@ fn end_written(r: Reaim, written: vector<integer>, f: ir::Function) {
   if len(written) == 0 {
     return;
   }
+  r.moved = [for m in r.moved if !written.contains(m.link) { m }];
   kept_binds: vector<BindEntry> = [];
   dropped: vector<BindEntry> = [];
   for bind in r.binds {
@@ -696,8 +874,7 @@ pub fn after_statement(r: Reaim, b: ir::Bundle, f: ir::Function, stmt: ir::Node,
   end_written(r, written, f);
   match scope_fn::unspan(stmt) {
     NdSet { var: e, inner: rhs } => {
-      is_amp = e >= 0 && e < scope_fn::count(f) && f.variables[e]!.amp_link && !(scope_fn::base(scope_fn::tp(f, e)) is TyRefVar);
-      if is_amp && pure_element_projection(b, rhs) && !mentions(rhs, e) {
+      if followable_link(f, e) && pure_element_projection(b, rhs) && !mentions(rhs, e) {
         any_open = false;
         for lv in locals_of(rhs) {
           if open_views.contains(lv) {
@@ -708,11 +885,49 @@ pub fn after_statement(r: Reaim, b: ir::Bundle, f: ir::Function, stmt: ir::Node,
         if !any_open {
           put_bind(r.binds, BindEntry { link: e, rhs: rhs, at: stmt_id, saved: [] });
           drop_pending(r, e);
+          r.moved = [for m in r.moved if m.link != e { m }];
         }
       }
     },
     _ => {}
   }
+}
+
+// `followable_link` (@PLN236 C13 steps 1 and 5) — a `&` link the re-aim mode follows: to an
+// element or a record field of one (`amp_link`, a text type excluded as before), to a vector
+// field (`amp_container_link`), or a `&text` link to a text field or element (`store_text_link`).
+pub fn followable_link(f: ir::Function, e: integer) -> boolean {
+  if e < 0 || e >= scope_fn::count(f) {
+    return false;
+  }
+  vr = f.variables[e]!;
+  (vr.amp_link && !(scope_fn::base(scope_fn::tp(f, e)) is TyRefVar)) || vr.amp_container_link || vr.store_text_link
+}
+
+// `followable_vector_field`: a `&` link to a vector field — the container link flag on a local
+// typed as a vector.
+fn followable_vector_field(f: ir::Function, e: integer) -> boolean {
+  e >= 0 && e < scope_fn::count(f) && f.variables[e]!.amp_container_link && (scope_fn::base(scope_fn::tp(f, e)) is TyVector)
+}
+
+// Does `link` follow through its position state (`Reaim::moved`) rather than its projection?
+pub fn is_moved(r: Reaim, link: integer) -> boolean {
+  find_bind_idx(r.moved, link) >= 0
+}
+
+// Does `link` still name its element by its bind's projection?
+pub fn is_bound(r: Reaim, link: integer) -> boolean {
+  find_bind_idx(r.binds, link) >= 0
+}
+
+// A link a move is followed past, with what it keeps (`KEEP_*`).
+pub struct MoveLink {
+  pub link: integer,
+  pub keep: integer
+}
+
+fn without_moved(r: Reaim, bs: vector<BindEntry>) -> vector<BindEntry> {
+  [for be in bs if !is_moved(r, be.link) { BindEntry { link: be.link, rhs: be.rhs, at: be.at, saved: [for x in be.saved { x }] } }]
 }
 
 pub fn clone_binds(bs: vector<BindEntry>) -> vector<BindEntry> {
@@ -728,15 +943,17 @@ pub fn enter_loop(r: Reaim, b: ir::Bundle, f: ir::Function, stmt: ir::Node) -> v
   clone_binds(r.binds)
 }
 
+// A pass over a loop's body starts from the binds at its entry, less those a move in the body
+// was followed past: they name their element through the position state now.
 pub fn start_pass(r: Reaim, entry: vector<BindEntry>) {
   if r.on {
-    r.binds = clone_binds(entry);
+    r.binds = without_moved(r, entry);
   }
 }
 
 pub fn leave_loop(r: Reaim, entry: vector<BindEntry>) {
   if r.on {
-    r.binds = clone_binds(entry);
+    r.binds = without_moved(r, entry);
     r.pending = [for pe in r.pending if find_bind_idx(r.binds, pe.link) >= 0 { pe }];
   }
 }
@@ -768,24 +985,39 @@ pub fn merge_arms(r: Reaim, t_binds: vector<BindEntry>, e_binds: vector<BindEntr
     }
     r.binds = merged;
   }
+  r.binds = without_moved(r, r.binds);
   r.pending = [for pe in r.pending if find_bind_idx(r.binds, pe.link) >= 0 { pe }];
 }
 
-pub fn follow_removal(r: Reaim, stmt_id: integer, link: integer) {
+// `Reaim::follow_removal` (@PLN236 C13 steps 1 and 5) — `link` follows the removal or the insert
+// `stmt_id`: from here it names its element through its bind's position state (`moved`).  A
+// loop's second pass meets the same statement again; it is recorded once.
+pub fn follow_removal(r: Reaim, stmt_id: integer, link: integer, insert: boolean, keep: integer) {
   if !r.on {
     return;
   }
   idx = find_bind_idx(r.binds, link);
+  midx = find_bind_idx(r.moved, link);
+  if idx < 0 && midx < 0 {
+    return;
+  }
+  src = if idx >= 0 { r.binds[idx]! } else { r.moved[midx]! };
+  bind = BindEntry { link: src.link, rhs: src.rhs, at: src.at, saved: [for x in src.saved { x }] };
   if idx >= 0 {
-    bind = r.binds[idx]!;
     r.binds = [for b in r.binds if b.link != link { b }];
-    drop_pending(r, link);
-    for rf in r.removals {
-      if rf.stmt == stmt_id && rf.link == link {
-        return;
-      }
+  }
+  drop_pending(r, link);
+  seen = false;
+  for rf in r.removals {
+    if rf.stmt == stmt_id && rf.link == link {
+      seen = true;
     }
-    r.removals += [RemovalFollow { stmt: stmt_id, link: link, bind: bind }];
+  }
+  if !seen {
+    r.removals += [RemovalFollow { stmt: stmt_id, link: link, bind: bind, insert: insert, keep: keep }];
+  }
+  if midx < 0 {
+    r.moved += [bind];
   }
 }
 
@@ -898,17 +1130,153 @@ pub fn removal_container(b: ir::Bundle, stmt: ir::Node) -> ir::Node? {
   }
 }
 
-pub fn element_container(b: ir::Bundle, rhs: ir::Node) -> ir::Node? {
-  match scope_fn::unspan(rhs) {
-    NdCall { def_nr: d, args } => {
-      nm = scope_args::def_name(b, d);
-      if (nm == "OpGetVector" && len(args) == 3) || (nm == "OpVectorRef" && len(args) == 2) {
-        args[0]!
+// The position a statement that is one removal by position removes: `drop OpRemoveVector(c, tp,
+// j)` gives `j` (`removal_container`'s second answer).
+pub fn removal_index(b: ir::Bundle, stmt: ir::Node) -> ir::Node? {
+  match scope_fn::unspan(stmt) {
+    NdDrop { inner } => match scope_fn::unspan(inner) {
+      NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpRemoveVector" && len(args) == 3 {
+        args[2]!
       } else {
         null
-      }
+      },
+      _ => null
     },
     _ => null
+  }
+}
+
+// `FieldRead` — one field read above a link's element read: its position, and its type where
+// the read carries one (a text field's read, the outermost, carries none).
+pub struct FieldRead {
+  pub pos: ir::Node,
+  pub has_tp: boolean,
+  pub tp: ir::Node
+}
+
+// `LinkPlace` (@PLN236 C13 step 5) — a link's place inside its element: the element read
+// (`OpGetVector(c, size, k)`, or `OpVectorRef(c, k)` without a size), then the field reads above
+// it, innermost first, each at a constant position.  A whole-element link has no field reads.
+pub struct LinkPlace {
+  pub ok: boolean,
+  pub container: ir::Node,
+  pub has_size: boolean,
+  pub size: ir::Node,
+  pub index: ir::Node,
+  pub fields: vector<FieldRead> = []
+}
+
+fn no_place() -> LinkPlace {
+  LinkPlace { ok: false, container: ir::NdNull, has_size: false, size: ir::NdNull, index: ir::NdNull, fields: [] }
+}
+
+// `element_read`: a whole-element read in either spelling.
+fn element_read(b: ir::Bundle, v: ir::Node) -> LinkPlace {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr: d, args } => {
+      nm = scope_args::def_name(b, d);
+      if nm == "OpGetVector" && len(args) == 3 {
+        LinkPlace { ok: true, container: args[0]!, has_size: true, size: args[1]!, index: args[2]!, fields: [] }
+      } else if nm == "OpVectorRef" && len(args) == 2 {
+        LinkPlace { ok: true, container: args[0]!, has_size: false, size: ir::NdNull, index: args[1]!, fields: [] }
+      } else {
+        no_place()
+      }
+    },
+    _ => no_place()
+  }
+}
+
+// `link_place`
+pub fn link_place(b: ir::Bundle, rhs: ir::Node) -> LinkPlace {
+  v = scope_fn::unspan(rhs);
+  rev: vector<FieldRead> = [];
+  for _ in 0..256 {
+    er = element_read(b, v);
+    if er.ok {
+      er.fields = [for i in 0..len(rev) { rev[len(rev) - 1 - i]! }];
+      return er;
+    }
+    next = ir::NdNull;
+    step = false;
+    match v {
+      NdCall { def_nr: d, args } => if scope_args::def_name(b, d) == "OpGetField" {
+        if len(args) == 3 && (args[1]! is NdInt) && (args[2]! is NdInt) {
+          rev += [FieldRead { pos: args[1]!, has_tp: true, tp: args[2]! }];
+          next = scope_fn::unspan(args[0]!);
+          step = true;
+        } else if len(args) == 2 && (args[1]! is NdInt) && len(rev) == 0 {
+          // A text field's read, the link's own place: only as the outermost step.
+          rev += [FieldRead { pos: args[1]!, has_tp: false, tp: ir::NdNull }];
+          next = scope_fn::unspan(args[0]!);
+          step = true;
+        }
+      },
+      _ => {}
+    }
+    if !step {
+      return no_place();
+    }
+    v = next;
+  }
+  no_place()
+}
+
+// `element_container` — the vector a bind names an element of, or a field of one at a constant
+// position.
+pub fn element_container(b: ir::Bundle, rhs: ir::Node) -> ir::Node? {
+  p = link_place(b, rhs);
+  if p.ok { p.container } else { null }
+}
+
+// `follows_move` (@PLN236 C13 steps 1 and 5, `@FR-B-Disturb`) — may the link `e`, bound by
+// `rhs`, follow a move of the elements of a container of type `container_tp` (`TyVoid`: not a
+// local), and what does it keep (`KEEP_*`; -1: it is not followed)?  `takes`: the position a
+// removal takes, null for an insert.  A link to a record follows any move; a link to a vector
+// or text field follows one where it is the element's own field; a link to a text element
+// follows one that keeps no copy.  Where no copy can be made, or the copy would own a droppable
+// (`@FR-H-Drop-Not`), the link follows a removal only where both positions are constants that
+// differ, at the bind's first move made once after it (`first`).
+pub fn follows_move(b: ir::Bundle, f: ir::Function, e: integer, rhs: ir::Node, container_tp: ir::TypeT, takes: ir::Node?, first: boolean) -> integer {
+  place = link_place(b, rhs);
+  if !place.ok {
+    return -1;
+  }
+  field_link = followable_vector_field(f, e) || (e >= 0 && e < scope_fn::count(f) && f.variables[e]!.store_text_link);
+  kept_tp = ir::TyVoid;
+  kept_keep = -1;
+  match scope_fn::base(scope_fn::tp(f, e)) {
+    TyReference { n } => {
+      kept_tp = ir::TyReference { n: n, dep: [] };
+      kept_keep = KEEP_NAMED;
+    },
+    TyVector => if field_link && len(place.fields) == 1 {
+      el = match scope_fn::base(container_tp) { TyVector { inner } => scope_fn::base(inner), _ => return -1 };
+      match el { TyReference { n } => { kept_tp = ir::TyReference { n: n, dep: [] }; kept_keep = KEEP_HOLDER; }, _ => return -1 }
+    } else if !(field_link && len(place.fields) == 0) {
+      return -1;
+    },
+    TyRefVar => if field_link && len(place.fields) == 1 {
+      el = match scope_fn::base(container_tp) { TyVector { inner } => scope_fn::base(inner), _ => return -1 };
+      match el { TyReference { n } => { kept_tp = ir::TyReference { n: n, dep: [] }; kept_keep = KEEP_HOLDER; }, _ => return -1 }
+    } else if !(field_link && len(place.fields) == 0) {
+      return -1;
+    },
+    _ => return -1
+  }
+  if takes == null {
+    return KEEP_NONE;
+  }
+  if kept_keep >= 0 && !opt_vr_leaves::owns_droppable(b, kept_tp) {
+    return kept_keep;
+  }
+  j = takes!;
+  match scope_fn::unspan(j) {
+    NdInt { n: jn } => match scope_fn::unspan(place.index) {
+      NdInt { n: kn } => if first && jn >= 0 && jn != kn { KEEP_NONE } else { -1 },
+      _ => -1
+    },
+    _ => -1
   }
 }
 
@@ -973,127 +1341,329 @@ fn find_stmt_by_id(n: ir::Node, idt: IdTree, target_id: integer) -> ir::Node? {
   }
 }
 
-fn link_fixup(b: ir::Bundle, fn_vars: ir::Function, r: RemovalFollow, at: Removal, plan: Plan, keeps: &vector<integer>) -> vector<ir::Node> {
-  has_size = false;
-  sz_node = ir::NdNull;
-  k_node = ir::NdNull;
-  ok_read = false;
-  match scope_fn::unspan(r.bind.rhs) {
-    NdCall { def_nr: rd, args: rargs } => {
-      rnm = scope_args::def_name(b, rd);
-      if rnm == "OpGetVector" && len(rargs) == 3 {
-        has_size = true;
-        sz_node = rargs[1]!;
-        k_node = rargs[2]!;
-        ok_read = true;
-      } else if rnm == "OpVectorRef" && len(rargs) == 2 {
-        has_size = false;
-        k_node = rargs[1]!;
-        ok_read = true;
-      }
-    },
-    _ => {}
+// `through_owned` — `base` read through `fields`, innermost first.
+fn through_fields(b: ir::Bundle, base: ir::Node, fields: vector<FieldRead>) -> ir::Node {
+  at = base;
+  for fr in fields {
+    at = if fr.has_tp {
+      scope_fn::op(b, "OpGetField", [at, fr.pos, fr.tp])
+    } else {
+      scope_fn::op(b, "OpGetField", [at, fr.pos])
+    };
   }
-  if !ok_read {
-    return [];
-  }
-  link_tp = scope_fn::tp(fn_vars, r.link);
-  elem_d = match scope_fn::base(link_tp) { TyReference { n } => n, _ => -1 };
-  if elem_d < 0 {
-    return [];
-  }
-  n0 = scope_fn::count(fn_vars);
-  ix = scope_fn::add_temp_var(fn_vars, "__link_ix_{n0}", i32_type());
-  own_v = scope_fn::add_temp_var(fn_vars, "__link_own_{n0}", ir::TyBoolean);
-  keep_v = scope_fn::add_temp_var(fn_vars, "__link_keep_{n0}", ir::TyReference { n: elem_d, dep: [] });
-  plan.after += [AfterEdit { stmt: r.bind.at, link: ix, rhs: k_node }];
-  kt_node = ir::NdInt { n: at.kt };
-  element = if has_size {
-    scope_fn::op(b, "OpGetVector", [at.container, sz_node, ir::NdVar { n: ix }])
-  } else {
-    scope_fn::op(b, "OpVectorRef", [at.container, ir::NdVar { n: ix }])
-  };
-  copy_ops = [
-    scope_fn::op(b, "OpFreeRef", [ir::NdVar { n: keep_v }]),
-    scope_fn::op(b, "OpDatabase", [ir::NdVar { n: keep_v }, kt_node]),
-    scope_fn::op(b, "OpCopyRecord", [element, ir::NdVar { n: keep_v }, kt_node])
-  ];
-  before_ops = [
-    scope_fn::v_set(own_v, scope_fn::op(b, "OpEqInt", [ir::NdVar { n: at.rm }, ir::NdVar { n: ix }])),
-    v_if(ir::NdVar { n: own_v }, v_block(copy_ops, ir::TyVoid, "link follow keep"), ir::NdNull)
-  ];
-  shift = scope_fn::v_set(ix, scope_fn::op(b, "OpMinInt", [ir::NdVar { n: ix }, ir::NdInt { n: 1 }]));
-  lies_before = scope_fn::op(b, "OpLtInt", [ir::NdVar { n: at.rm }, ir::NdVar { n: ix }]);
-  kept_expr = scope_fn::op(b, "OpGetField", [ir::NdVar { n: keep_v }, ir::NdInt { n: 0 }, kt_node]);
-  after_ops = [
-    v_if(ir::NdVar { n: at.removed }, v_if(ir::NdVar { n: own_v }, ir::NdNull, v_if(lies_before, shift, ir::NdNull)), ir::NdNull),
-    scope_fn::v_set(r.link, v_if(ir::NdVar { n: own_v }, v_block([kept_expr], link_tp, "link follow kept"), v_block([element], link_tp, "link follow element")))
-  ];
-  keeps += [keep_v];
-  [ir::NdInsert { items: before_ops }, ir::NdInsert { items: after_ops }]
+  at
 }
 
-// removal_fixups (@PLN236 C13 step 5, C14)
+// `element_at` — `container[ix]`, in the spelling the place gives (`OpGetVector` with a size,
+// `OpVectorRef` without).
+fn element_at(b: ir::Bundle, p: LinkPlace, ix: integer) -> ir::Node {
+  if p.has_size {
+    scope_fn::op(b, "OpGetVector", [p.container, p.size, ir::NdVar { n: ix }])
+  } else {
+    scope_fn::op(b, "OpVectorRef", [p.container, ir::NdVar { n: ix }])
+  }
+}
+
+// `link_state_rebind` (`LinkState::rebind`) — `link = if gone { the kept place } else { the
+// element's place at ix }`.  A text link is bound again by the bare place in each arm: a `Set` of
+// one with any other value is a write through it.
+fn link_state_rebind(s: LinkState, link: integer) -> ir::Node {
+  text = scope_fn::base(s.link_tp) is TyRefVar;
+  here = if text { scope_fn::v_set(link, s.element) } else { scope_fn::v_set(link, v_block([s.element], s.link_tp, "link follow element")) };
+  if !s.has_keep {
+    return here;
+  }
+  if text {
+    return v_if(ir::NdVar { n: s.gone }, scope_fn::v_set(link, s.kept_place), here);
+  }
+  kept = v_block([s.kept_place], s.link_tp, "link follow kept");
+  elem = v_block([s.element], s.link_tp, "link follow element");
+  scope_fn::v_set(link, v_if(ir::NdVar { n: s.gone }, kept, elem))
+}
+
+// `LinkState::while_here` — `if cond { then }`, skipped once the link names its copy.
+fn link_state_while_here(s: LinkState, cond: ir::Node, then: ir::Node) -> ir::Node {
+  step = v_if(cond, then, ir::NdNull);
+  if s.has_keep { v_if(ir::NdVar { n: s.gone }, ir::NdNull, step) } else { step }
+}
+
+fn find_state(states: vector<LinkState>, link: integer, at: integer) -> integer {
+  for s in states {
+    if s.link == link && s.at == at {
+      return s#index;
+    }
+  }
+  -1
+}
+
+// `removal_args` — the vector, element type and index of the removal `stmt_id` (`drop
+// OpRemoveVector(c, tp, j)`), in the body the walk read.
+fn removal_args(code: ir::Node, idt: IdTree, stmt_id: integer) -> vector<ir::Node> {
+  found = find_stmt_by_id(code, idt, stmt_id);
+  if found == null {
+    return [];
+  }
+  match scope_fn::unspan(found!) {
+    NdDrop { inner } => match scope_fn::unspan(inner) {
+      NdCall { args } => if len(args) >= 3 { [args[0]!, args[1]!, args[2]!] } else { [] },
+      _ => []
+    },
+    _ => []
+  }
+}
+
+// `kept_link` — the copy a followed bind keeps where its removal `r` takes the element (C14): of
+// the record the link names (the element, or a record field of one, of the type the last field
+// read gives), or of the element holding the vector or text field it names.  False: a shape no
+// keep is written for.
+fn kept_link(b: ir::Bundle, fn_vars: ir::Function, code: ir::Node, idt: IdTree, r: RemovalFollow, plan: Plan, s: LinkState) -> boolean {
+  ra = removal_args(code, idt, r.stmt);
+  if len(ra) != 3 {
+    return false;
+  }
+  elem_kt = match scope_fn::unspan(ra[1]!) { NdInt { n } => n, _ => return false };
+  place = link_place(b, r.bind.rhs);
+  if !place.ok {
+    return false;
+  }
+  elem = -1;
+  kt = -1;
+  outer: vector<FieldRead> = [];
+  if r.keep == KEEP_NAMED {
+    elem = match scope_fn::base(scope_fn::tp(fn_vars, r.link)) { TyReference { n } => n, _ => return false };
+    if len(place.fields) > 0 {
+      last = place.fields[len(place.fields) - 1]!;
+      if !last.has_tp {
+        return false;
+      }
+      kt = match last.tp { NdInt { n } => n, _ => return false };
+    } else {
+      kt = elem_kt;
+    }
+  } else if r.keep == KEEP_HOLDER {
+    c = match scope_fn::unspan(ra[0]!) { NdVar { n } => n, _ => return false };
+    el = match scope_fn::base(scope_fn::tp(fn_vars, c)) { TyVector { inner } => scope_fn::base(inner), _ => return false };
+    elem = match el { TyReference { n } => n, _ => return false };
+    kt = elem_kt;
+    outer = place.fields;
+  } else {
+    return false;
+  }
+  n0 = scope_fn::count(fn_vars);
+  gone = scope_fn::add_temp_var(fn_vars, "__link_gone_{n0}", ir::TyBoolean);
+  var = scope_fn::add_temp_var(fn_vars, "__link_keep_{n0}", ir::TyReference { n: elem, dep: [] });
+  plan.after += [AfterEdit { stmt: r.bind.at, link: gone, rhs: ir::NdBoolean { b: false } }];
+  record = scope_fn::op(b, "OpGetField", [ir::NdVar { n: var }, ir::NdInt { n: 0 }, ir::NdInt { n: kt }]);
+  s.has_keep = true;
+  s.gone = gone;
+  s.keep_var = var;
+  s.kt = kt;
+  s.kept_place = through_fields(b, record, outer);
+  s.holder = len(outer) > 0;
+  true
+}
+
+// `link_states` — the state of each followed bind, by its link and bind statement: its locals
+// added to the function, their first values written after the bind.  The copy is the one the
+// bind's removals ask for; a bind whose copy no keep can be written for gets no state, so none
+// of its moves is followed and the refusal meets them.
+fn link_states(b: ir::Bundle, fn_vars: ir::Function, code: ir::Node, idt: IdTree, follows: vector<RemovalFollow>, plan: Plan) -> vector<LinkState> {
+  out: vector<LinkState> = [];
+  unkept: vector<LinkState> = [];
+  for r in follows {
+    if find_state(unkept, r.link, r.bind.at) >= 0 {
+      continue;
+    }
+    si = find_state(out, r.link, r.bind.at);
+    if si < 0 {
+      place = link_place(b, r.bind.rhs);
+      if !place.ok {
+        unkept += [LinkState { link: r.link, at: r.bind.at, ix: -1, link_tp: ir::TyVoid, read: ir::NdNull, element: ir::NdNull }];
+        continue;
+      }
+      link_tp = scope_fn::tp(fn_vars, r.link);
+      n0 = scope_fn::count(fn_vars);
+      ix = scope_fn::add_temp_var(fn_vars, "__link_ix_{n0}", i32_type());
+      plan.after += [AfterEdit { stmt: r.bind.at, link: ix, rhs: place.index }];
+      read = element_at(b, place, ix);
+      out += [LinkState { link: r.link, at: r.bind.at, ix: ix, link_tp: link_tp, read: read, element: through_fields(b, read, place.fields) }];
+      si = len(out) - 1;
+    }
+    if r.insert || r.keep == KEEP_NONE || out[si]!.has_keep {
+      continue;
+    }
+    st = out[si]!;
+    if kept_link(b, fn_vars, code, idt, r, plan, st) {
+      out[si] = st;
+    } else {
+      unkept += [st];
+      out = [for x in out if !(x.link == r.link && x.at == r.bind.at) { x }];
+    }
+  }
+  out
+}
+
+// `removal_fixups` (@PLN236 C13 steps 1 and 5, C14) — the fix-up beside each followed removal or
+// insert, in its place (`removal_fixup`, `insert_fixup`).  The keeps are returned: the caller
+// nulls each at the function's entry.
 fn removal_fixups(b: ir::Bundle, fn_vars: ir::Function, code: ir::Node, idt: IdTree, removals: vector<RemovalFollow>, plan: Plan) -> vector<integer> {
-  stmt_ids: vector<integer> = [];
+  follows: vector<RemovalFollow> = [];
   for r in removals {
+    dup = false;
+    for q in follows {
+      if q.stmt == r.stmt && q.link == r.link {
+        dup = true;
+      }
+    }
+    if !dup {
+      follows += [r];
+    }
+  }
+  states = link_states(b, fn_vars, code, idt, follows, plan);
+  stmt_ids: vector<integer> = [];
+  for r in follows {
     if !stmt_ids.contains(r.stmt) {
       stmt_ids += [r.stmt];
     }
   }
-  keeps: vector<integer> = [];
   for sid in stmt_ids {
-    found_stmt = find_stmt_by_id(code, idt, sid);
-    if found_stmt == null {
-      continue;
-    }
-    has_args = false;
-    container = ir::NdNull;
-    tp_node = ir::NdNull;
-    j_node = ir::NdNull;
-    match scope_fn::unspan(found_stmt!) {
-      NdDrop { inner } => match scope_fn::unspan(inner) {
-        NdCall { args } => if len(args) >= 3 {
-          container = args[0]!;
-          tp_node = args[1]!;
-          j_node = args[2]!;
-          has_args = true;
-        },
-        _ => {}
-      },
-      _ => {}
-    }
-    if !has_args {
-      continue;
-    }
-    kt = match scope_fn::unspan(tp_node) { NdInt { n } => n, _ => -1 };
-    if kt < 0 {
-      continue;
-    }
-    n0 = scope_fn::count(fn_vars);
-    rm_v = scope_fn::add_temp_var(fn_vars, "__link_rm_{n0}", i32_type());
-    removed_v = scope_fn::add_temp_var(fn_vars, "__link_removed_{n0}", ir::TyBoolean);
-    at = Removal { container: container, kt: kt, rm: rm_v, removed: removed_v };
-    vlen = scope_fn::op(b, "OpLengthVector", [container]);
-    ops: vector<ir::Node> = [
-      scope_fn::v_set(rm_v, j_node),
-      v_if(scope_fn::op(b, "OpLtInt", [ir::NdVar { n: rm_v }, ir::NdInt { n: 0 }]), scope_fn::v_set(rm_v, scope_fn::op(b, "OpAddInt", [ir::NdVar { n: rm_v }, vlen])), ir::NdNull)
-    ];
-    after_all: vector<ir::Node> = [];
-    for r in removals {
-      if r.stmt == sid {
-        pair = link_fixup(b, fn_vars, r, at, plan, keeps);
-        if len(pair) == 2 {
-          match pair[0]! { NdInsert { items: bops } => { ops += bops; }, _ => {} }
-          match pair[1]! { NdInsert { items: aops } => { after_all += aops; }, _ => {} }
-        }
+    links: vector<integer> = [];
+    followed: vector<LinkState> = [];
+    any_insert = false;
+    for r in follows {
+      if r.stmt != sid {
+        continue;
+      }
+      any_insert = any_insert || r.insert;
+      si = find_state(states, r.link, r.bind.at);
+      if si >= 0 {
+        links += [r.link];
+        followed += [states[si]!];
       }
     }
-    rem_call = scope_fn::op(b, "OpRemoveVector", [container, tp_node, ir::NdVar { n: rm_v }]);
-    ops += [scope_fn::v_set(removed_v, rem_call)] + after_all;
-    plan.replace += [ReplaceEdit { stmt: sid, block: v_block(ops, ir::TyVoid, "link follow remove") }];
+    if len(followed) == 0 {
+      continue;
+    }
+    if any_insert {
+      insert_fixup(b, fn_vars, code, idt, sid, links, followed, plan);
+    } else {
+      removal_fixup(b, fn_vars, code, idt, sid, links, followed, plan);
+    }
   }
-  keeps
+  // In the order the removals first name each bind, as `link_states` made the states: the keeps'
+  // order decides their slots, so one program's code is the same every run
+  // (REPRODUCIBLE_OUTPUT.md).
+  [for s in states if s.has_keep { s.keep_var }]
+}
+
+// `removal_fixup`:
+//   rm = j;  if rm < 0 { rm = rm + len(c) }
+//   if !gone_e { if rm == ix_e { free keep_e; keep_e = a copy of c[ix_e]; gone_e = true } }
+//   removed = remove(c, rm)
+//   if removed { if !gone_e { if rm < ix_e { ix_e = ix_e - 1 } } }
+//   e = if gone_e { keep_e } else { c[ix_e] }
+fn removal_fixup(b: ir::Bundle, fn_vars: ir::Function, code: ir::Node, idt: IdTree, sid: integer, links: vector<integer>, states: vector<LinkState>, plan: Plan) {
+  ra = removal_args(code, idt, sid);
+  if len(ra) != 3 {
+    return;
+  }
+  container = ra[0]!;
+  n0 = scope_fn::count(fn_vars);
+  rm = scope_fn::add_temp_var(fn_vars, "__link_rm_{n0}", i32_type());
+  removed = scope_fn::add_temp_var(fn_vars, "__link_removed_{n0}", ir::TyBoolean);
+  vlen = scope_fn::op(b, "OpLengthVector", [container]);
+  ops: vector<ir::Node> = [
+    scope_fn::v_set(rm, ra[2]!),
+    v_if(scope_fn::op(b, "OpLtInt", [ir::NdVar { n: rm }, ir::NdInt { n: 0 }]), scope_fn::v_set(rm, scope_fn::op(b, "OpAddInt", [ir::NdVar { n: rm }, vlen])), ir::NdNull)
+  ];
+  for s in states {
+    if s.has_keep {
+      source = if s.holder { s.read } else { s.element };
+      kt = ir::NdInt { n: s.kt };
+      copy = [
+        scope_fn::op(b, "OpFreeRef", [ir::NdVar { n: s.keep_var }]),
+        scope_fn::op(b, "OpDatabase", [ir::NdVar { n: s.keep_var }, kt]),
+        scope_fn::op(b, "OpCopyRecord", [source, ir::NdVar { n: s.keep_var }, kt]),
+        scope_fn::v_set(s.gone, ir::NdBoolean { b: true })
+      ];
+      own = scope_fn::op(b, "OpEqInt", [ir::NdVar { n: rm }, ir::NdVar { n: s.ix }]);
+      ops += [link_state_while_here(s, own, v_block(copy, ir::TyVoid, "link follow keep"))];
+    }
+  }
+  ops += [scope_fn::v_set(removed, scope_fn::op(b, "OpRemoveVector", [container, ra[1]!, ir::NdVar { n: rm }]))];
+  for s in states {
+    lies_before = scope_fn::op(b, "OpLtInt", [ir::NdVar { n: rm }, ir::NdVar { n: s.ix }]);
+    down = scope_fn::v_set(s.ix, scope_fn::op(b, "OpMinInt", [ir::NdVar { n: s.ix }, ir::NdInt { n: 1 }]));
+    ops += [v_if(ir::NdVar { n: removed }, link_state_while_here(s, lies_before, down), ir::NdNull)];
+    ops += [link_state_rebind(s, links[s#index]!)];
+  }
+  plan.replace += [ReplaceEdit { stmt: sid, block: v_block(ops, ir::TyVoid, "link follow remove") }];
+}
+
+// The `#insert` block `block` with its claim's position read from local `at`.
+fn insert_at_local(block: ir::Node, at: integer) -> ir::Node {
+  match block {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: insert_at_local(inner, at) },
+    NdBlock { block: bl } => {
+      b0 = bl[0]!;
+      if len(b0.operators) > 0 {
+        b0.operators[0] = claim_at_local(b0.operators[0]!, at);
+      }
+      ir::NdBlock { block: [b0] }
+    },
+    _ => block
+  }
+}
+
+fn claim_at_local(claim: ir::Node, at: integer) -> ir::Node {
+  match claim {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: claim_at_local(inner, at) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: claim_at_local(inner, at) },
+    NdCall { def_nr, args } => if len(args) == 4 {
+      ir::NdCall { def_nr: def_nr, args: [args[0]!, args[1]!, ir::NdVar { n: at }, args[3]!] }
+    } else {
+      claim
+    },
+    _ => claim
+  }
+}
+
+// `insert_fixup` (@PLN236 C13 step 1):
+//   at = j;  if at < 0 { at = at + len(c) }
+//   n0 = len(c)
+//   { _ins = OpInsertVector(c, size, at, tp); the element's writes }
+//   if n0 < len(c) { if !gone_e { if at <= ix_e { ix_e = ix_e + 1 } } }
+//   e = if gone_e { keep_e } else { c[ix_e] }
+// An index outside `0..=len` inserts nothing (`n0 == len(c)`), and the link keeps its position.
+fn insert_fixup(b: ir::Bundle, fn_vars: ir::Function, code: ir::Node, idt: IdTree, sid: integer, links: vector<integer>, states: vector<LinkState>, plan: Plan) {
+  found = find_stmt_by_id(code, idt, sid);
+  if found == null {
+    return;
+  }
+  block = scope_fn::unspan(found!);
+  args = insert_call(b, block);
+  if len(args) != 4 {
+    return;
+  }
+  container = args[0]!;
+  n0 = scope_fn::count(fn_vars);
+  at = scope_fn::add_temp_var(fn_vars, "__link_ins_{n0}", i32_type());
+  ln = scope_fn::add_temp_var(fn_vars, "__link_len_{n0}", i32_type());
+  vlen = scope_fn::op(b, "OpLengthVector", [container]);
+  ops: vector<ir::Node> = [
+    scope_fn::v_set(at, args[2]!),
+    v_if(scope_fn::op(b, "OpLtInt", [ir::NdVar { n: at }, ir::NdInt { n: 0 }]), scope_fn::v_set(at, scope_fn::op(b, "OpAddInt", [ir::NdVar { n: at }, vlen])), ir::NdNull),
+    scope_fn::v_set(ln, vlen),
+    insert_at_local(block, at)
+  ];
+  for s in states {
+    grown = scope_fn::op(b, "OpLtInt", [ir::NdVar { n: ln }, vlen]);
+    at_or_before = scope_fn::op(b, "OpLeInt", [ir::NdVar { n: at }, ir::NdVar { n: s.ix }]);
+    up = scope_fn::v_set(s.ix, scope_fn::op(b, "OpAddInt", [ir::NdVar { n: s.ix }, ir::NdInt { n: 1 }]));
+    ops += [v_if(grown, link_state_while_here(s, at_or_before, up), ir::NdNull)];
+    ops += [link_state_rebind(s, links[s#index]!)];
+  }
+  plan.replace += [ReplaceEdit { stmt: sid, block: v_block(ops, ir::TyVoid, "link follow insert") }];
 }
 
 fn renamed(n: ir::Node, from_vars: vector<integer>, to_vars: vector<integer>) -> ir::Node {

@@ -91,8 +91,12 @@ fn run_with(root: &Path, script: &Path, args: &[&str], env: &[(&str, &str)]) -> 
     // default, @PLN203 C9), so the cells ask for that writer by name.
     // These cells read the binary cache beside the program and expect a first run to
     // compile, so they keep their own cache, not the harness's shared one.
+    // The key serves a whole-program build: `--native` builds per file by default, and a
+    // per-file build reads headers no source key holds, so it parses every run
+    // (SPLIT_BUILD.md § The per-file build).
     cmd.env_remove("LOFT_NO_CACHE")
         .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .env("LOFT_PER_FILE", "0")
         .env("XDG_CACHE_HOME", root.join("cache"))
         .env("LOFT_TIMING", "1")
         .env("LOFT_TIMEOUT", "300");
@@ -673,7 +677,10 @@ fn an_edited_stdlib_is_never_served_from_the_source_key() {
     let _ = fa::remove_dir_all(&root);
 }
 
-/// Cell 6 — an edited `--lib` dependency is never served from the source key.
+/// Cell 6 — an edited `--lib` dependency is never served from the source key, whether the
+/// build that made the binary parsed the library or placed it from its header (6b).
+/// 6b: @falsified-at: 1e9b1d864b with a placed file left out of the sources — the run after the
+///   library's edit was served `d=28 b` from the key.
 // approved exemption: the source-keyed fast path is off on Windows by design (main.rs: DLL staging reads the parse); Windows substitute: `the_fast_path_declines_on_windows`
 #[cfg(not(windows))]
 #[test]
@@ -710,6 +717,42 @@ fn an_edited_library_is_never_served_from_the_source_key() {
         r.stderr
     );
     assert_eq!(r.source_key(), "miss", "{}", r.stderr);
+    let _ = fa::remove_dir_all(&root);
+
+    // Cell 6b — a library a per-file build placed from its header is a source of the key as
+    // a parsed one is: once the program's own file is edited, the next build places the
+    // library instead of parsing it, and the binary that build makes must still miss when
+    // the library changes.  Answers by hand: `dep_value()` is 28 until it is edited to 777.
+    let root = fresh_root("placed");
+    let lib = root.join("lib");
+    fa::create_dir_all(&lib).expect("lib dir");
+    let dep = lib.join("b3placed.loft");
+    fa::write(&dep, "pub fn dep_value() -> integer { 28 }\n").expect("dep");
+    let script = root.join("prog.loft");
+    let prog = |tag: &str| {
+        format!("use b3placed::*;\nfn main() {{ println(\"d={{dep_value()}} {tag}\"); }}\n")
+    };
+    fa::write(&script, prog("a")).expect("script");
+    let libs = lib.to_string_lossy().into_owned();
+    let args = ["--lib", libs.as_str(), "--native"];
+    let answer = |want: &str, key: &str| {
+        let r = run_with(&root, &script, &args, &[]);
+        assert!(
+            r.ok && r.stdout.contains(want),
+            "{want}: {}{}",
+            r.stdout,
+            r.stderr
+        );
+        assert_eq!(r.source_key(), key, "{want}: {}", r.stderr);
+    };
+    answer("d=28 a", "miss");
+    // A source edited within the second its header was written in reads as older than it.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fa::write(&script, prog("b")).expect("edit the program");
+    answer("d=28 b", "miss");
+    answer("d=28 b", "hit");
+    fa::write(&dep, "pub fn dep_value() -> integer { 777 }\n").expect("edit the library");
+    answer("d=777 b", "miss");
     let _ = fa::remove_dir_all(&root);
 }
 

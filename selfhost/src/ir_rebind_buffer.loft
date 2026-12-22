@@ -27,7 +27,9 @@ struct Cx {
   defs: own::Defs,
   d: integer,
   code: ir::Node,
-  frees: vector<integer>
+  frees: vector<integer>,
+  // Per variable, its uses outside a free (`count_uses`), counted once for the function.
+  uses: vector<integer>
 }
 
 struct Walk {
@@ -70,27 +72,24 @@ fn substituted(value: ir::Node, at: integer, v: integer) -> ir::Node {
   }
 }
 
-// How many nodes of `n` name `w` (`binds::var_named_here`), outside its null-init and outside
-// an op that only releases a store or compares its identity (`scope_buffers::free_ops`): a
-// buffer the caller never writes stays null, so those read a null whether or not this call is
-// handed `w`.
-fn uses_outside_free(n: ir::Node, w: integer, frees: vector<integer>) -> integer {
+// Per variable, how many nodes of `n` name it (`binds::var_named_here`), outside its null-init
+// and outside an op that only releases a store or compares its identity
+// (`scope_buffers::free_ops`): a buffer the caller never writes stays null, so those read a null
+// whether or not this call is handed it.  One walk answers every buffer of the function.
+fn count_uses(n: ir::Node, frees: vector<integer>, uses: vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
-    NdCall { def_nr, args: _ } => if frees.contains(def_nr) { return 0; },
-    NdSet { var, inner } => if var == w && scope_fn::unspan(inner) is NdNull { return 0; },
+    NdCall { def_nr, args: _ } => if frees.contains(def_nr) { return; },
+    NdSet { var: _, inner } => if scope_fn::unspan(inner) is NdNull { return; },
     _ => {}
   }
-  k = if (binds::var_named_here(u) ?? -1) == w { 1 } else { 0 };
-  for c in scope_fn::children(u) {
-    k += uses_outside_free(c, w, frees);
+  x = binds::var_named_here(u) ?? -1;
+  if x >= 0 && x < len(uses) {
+    uses[x] += 1;
   }
-  k
-}
-
-// Is this call `w`'s one use (`uses_outside_free`)?
-fn single_use_buffer(code: ir::Node, w: integer, frees: vector<integer>) -> boolean {
-  uses_outside_free(code, w, frees) == 1
+  for c in scope_fn::children(u) {
+    count_uses(c, frees, uses);
+  }
 }
 
 fn takes_buffer(cx: Cx, v: integer, value: ir::Node) -> boolean {
@@ -103,7 +102,7 @@ fn takes_buffer(cx: Cx, v: integer, value: ir::Node) -> boolean {
     return false;
   }
   w = arg_var(value, at);
-  if w == v || !starts_with(f.variables[w]!.name, "__ref_") || !single_use_buffer(cx.code, w, cx.frees) {
+  if w == v || !starts_with(f.variables[w]!.name, "__ref_") || cx.uses[w] != 1 {
     return false;
   }
   rb = binds::re_bind_of(cx.b, cx.own_ops, cx.defs, cx.d, v, value);
@@ -189,7 +188,9 @@ pub fn rewrite_program(b: ir::Bundle) {
       continue;
     }
     code = d.code[0]!;
-    cx = Cx { b: b, own_ops: own_ops, defs: own::function_defs(b, d#index, own_ops), d: d#index, code: code, frees: frees };
+    uses: vector<integer> = [for _ in 0..len(d.variables.variables) { 0 }];
+    count_uses(code, frees, uses);
+    cx = Cx { b: b, own_ops: own_ops, defs: own::function_defs(b, d#index, own_ops), d: d#index, code: code, frees: frees, uses: uses };
     wk = Walk { d: d#index, seen: [], at: 0, chosen: [] };
     choose(cx, code, wk);
     if len(wk.chosen) == 0 {

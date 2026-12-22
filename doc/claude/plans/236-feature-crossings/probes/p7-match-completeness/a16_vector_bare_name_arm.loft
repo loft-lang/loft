@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// A bare name as the last arm of a vector match binds the whole vector (LOFT_CONTROL.md).
+fn k(v: vector<integer>) -> integer { match v { [a, b] => a + b, whole => len(whole) } }
+fn main() { println("{k([1, 2, 3])}"); }
+// EXPECT: 3

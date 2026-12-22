@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// P7-D4's control: a PLAIN struct overwritten by a callee.  An in-line field of an overwritten record stays a
+// place and reads the new value (`(B-Disturb)`, @C185); only a variant's payload ends.
+struct Box { t: text, n: integer }
+struct P { inner: Box }
+fn re(x: &P) { x = P { inner: Box { t: "bye", n: 1 } }; }
+fn main() { p = P { inner: Box { t: "hello", n: 7 } }; r = match p { P { inner } => { re(p); "{inner.t} {inner.n}" } }; println(r); }
+// EXPECT: bye 1

@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P17 probe — closures and function values (p17-closures.md).
+// (L-CapWrite) inside a lambda: a closure nested in it writes the lambda's own local (P17-D12).
+// EXPECT: 3
+fn main() { k = fn() -> integer { m = 1; g = fn() { m += 2 }; g(); m }; println("{k()}"); }

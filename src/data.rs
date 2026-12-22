@@ -5791,11 +5791,30 @@ impl Definition {
 
     #[must_use]
     pub fn monomorph_return_is_fresh(&self, null_ref: u32, self_nr: u32) -> bool {
+        self.return_sites_are_fresh(null_ref, self_nr, self.value_return_buffer_var())
+    }
+
+    /// [`Self::monomorph_return_is_fresh`] for this function reached THROUGH A FUNCTION VALUE
+    /// (`@FR-O-Opaque`): the call through the value allocates the return buffer it hands the
+    /// target, so a body answering that buffer (`-> P["__retbuf"]`, a capture copied into
+    /// it) answers a store the call owns.  The promoted-buffer reading that refuses it — the
+    /// caller copies out of its OWN buffer — is a direct call's; a call through a value has
+    /// no buffer of the caller's to copy out of.
+    #[must_use]
+    pub fn value_call_return_is_fresh(&self, null_ref: u32, self_nr: u32) -> bool {
+        let buf = self.value_return_buffer_var().or_else(|| {
+            let a = self.hidden_return_buffer_attr()?;
+            let v = self.variables.var(self.attributes[a].var_name());
+            (v != u16::MAX && self.returned.depend() == [u16::try_from(a).ok()?]).then_some(v)
+        });
+        self.return_sites_are_fresh(null_ref, self_nr, buf)
+    }
+
+    fn return_sites_are_fresh(&self, null_ref: u32, self_nr: u32, buf: Option<u16>) -> bool {
         if self.returned_ref {
             return false;
         }
         let vars = &self.variables;
-        let buf = self.value_return_buffer_var();
         let mut seen_return = false;
         let mut all_fresh = true;
         let sites = self.return_sites();
@@ -5854,11 +5873,17 @@ impl Definition {
     /// question that reaches them.
     #[must_use]
     pub fn is_loft_defined(&self) -> bool {
-        (self.name.starts_with("n_")
+        self.loft_named() && self.code != Value::Null
+    }
+
+    /// Is this named as a loft function is — `n_`, `t_`, an instance or a free overload —
+    /// whether or not its body has been read?
+    #[must_use]
+    pub fn loft_named(&self) -> bool {
+        self.name.starts_with("n_")
             || self.name.starts_with("t_")
             || self.is_instance()
-            || self.is_free_overload())
-            && self.code != Value::Null
+            || self.is_free_overload()
     }
 
     /// Is this a FREE member of an overload set — keyed `f_<LEN><τ₁#τ₂…>_<name>` (`Disp-Key`,
@@ -6457,7 +6482,18 @@ pub struct Data {
     /// @PLN249 B5 — the functions placed from a header (`headers::place`) that have a loft
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
-    pub bodied_elsewhere: HashSet<u32>,
+    pub bodied_elsewhere: crate::fxhash::FxHashSet<u32>,
+    /// @PLN249 — the keyed collection types the placed files' functions hold
+    /// (`headers::Header::keyed`): no placed body is parsed here to register them, so the
+    /// layout registers these (`typedef::fill_all`).
+    pub placed_keyed: Vec<Type>,
+    /// @PLN250 — the functions the header sweep read with a loft body.  On the body sweep a
+    /// caller can reach one before its body is read, and asks it as a parsed one
+    /// ([`Data::loft_defined`], [`Data::is_native_callee`]): a body read later in the same
+    /// walk is a body all the same (`@FR-F-Order`).
+    pub bodied_ahead: crate::fxhash::FxHashSet<u32>,
+    /// @PLN251 — the walks that have ended, for [`Data::row`] (`crate::rows`).
+    pub(crate) rows: crate::rows::Rows,
     /// @PLN249 B10d — the files this program placed from their headers: their header is the
     /// one it read, never one it writes, as the facts of their bodies are not here.
     pub placed_sources: HashSet<u16>,
@@ -6493,10 +6529,19 @@ pub struct Data {
     /// @PLN249 B6 — the generic templates placed from a header with their body: final from
     /// the start, so an instance made from one is never rebuilt from a later pass's body.
     pub final_templates: HashSet<u32>,
+    /// `@FR-R-TailSelf` — the functions (and generic instances) whose source shape the parser
+    /// found calling itself in tail position and admitted as a jump, so it warned nothing.
+    /// The pass asserts it finds a tail call in each of their lowered bodies: one it cannot
+    /// find would stay a call that nothing warned about (`opt::tail_self::rewrite_program`).
+    pub tail_self_admitted: HashSet<u32>,
     /// @PLN249 B10 — the `Parse` facts (`scopes::placed_facts::Phase`) of this program's own
     /// functions, taken before the scope pass, and whether they were.
     pub parse_facts: HashMap<(u32, &'static str), String>,
     pub parse_facts_taken: bool,
+    /// @PLN249 B10 — what each function reorders, moves and grows through its parameters,
+    /// for a header (`parser::walk_position`, `scopes::placed_facts::FACT_WALK_EFFECTS`):
+    /// taken by the walk pass when a header is written.
+    pub walk_effects: HashMap<u32, String>,
     /// @PLN249 B6 — the bodies that travel ([`Self::body_travels`]) as the parse left them,
     /// with their variable tables: what a header carries for them.
     pub parse_bodies: HashMap<u32, (Value, crate::variables::Function)>,
@@ -6620,11 +6665,20 @@ pub struct Data {
     /// packages' modules can share a short name, and the name then answers for whichever
     /// bound it last — which blamed the wrong package for a name it never used.
     bare_uses: Vec<(u16, String, u16)>,
+    /// @PLN249 — each qualifier a `use` with a spec or an alias binds, as `(importing source,
+    /// qualifier, the source it bound)`: `use math::*;` in a package binds `math::` onto the
+    /// module labelled `<pkg>::math`, and `use lib as m;` binds `m::`.  A placed file binds them
+    /// again from its header (`headers::aliases_of`); a bare `use` is in `bare_uses`.
+    spec_qualifiers: Vec<(u16, String, u16)>,
     /// `@FR-F-Reach` — each library a file reaches directly, as `(into_source, lib_source)`:
     /// every `use` it writes, in any spelling (bare, `as m`, `::(…)`, `::*`), and each library a
     /// file that writes no `use` had loaded for a qualifier it names (`Disp-Trigger`'s
     /// qualifier half).
     reach_edges: Vec<(u16, u16)>,
+    /// `@FR-F-Surface` — `(name, source, def)`: an importer's type bound in a file that names it
+    /// ([`Self::bind_importer_type`]).  Not an import — a private type is still the library's
+    /// own to name — so a rebuild re-applies these beside the import log.
+    importer_types: Vec<(String, u16, u32)>,
     /// Names a plain `use` bound in a source, as `source → key → (the def it bound, the
     /// library the import read it from)`: they
     /// serve that source only and are not passed on to whoever imports it; a `pub use`
@@ -7634,7 +7688,10 @@ impl Data {
             limits: crate::limits::Limits::default(),
             open_world: false,
             per_file: false,
-            bodied_elsewhere: HashSet::new(),
+            bodied_elsewhere: crate::fxhash::FxHashSet::default(),
+            placed_keyed: Vec::new(),
+            bodied_ahead: crate::fxhash::FxHashSet::default(),
+            rows: crate::rows::Rows::default(),
             placed_sources: HashSet::new(),
             written_elsewhere: HashMap::new(),
             returns_elsewhere: HashMap::new(),
@@ -7645,8 +7702,10 @@ impl Data {
             scoped: false,
             compound_place_params: HashMap::new(),
             final_templates: HashSet::new(),
+            tail_self_admitted: HashSet::new(),
             parse_facts: HashMap::new(),
             parse_facts_taken: false,
+            walk_effects: HashMap::new(),
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
             loads_elsewhere: false,
@@ -7669,7 +7728,9 @@ impl Data {
             wide_instances: std::collections::BTreeSet::new(),
             applied: Vec::new(),
             bare_uses: Vec::new(),
+            spec_qualifiers: Vec::new(),
             reach_edges: Vec::new(),
+            importer_types: Vec::new(),
             private_imports: HashMap::new(),
             source_files: HashMap::new(),
             package_files: HashSet::new(),
@@ -7954,6 +8015,9 @@ impl Data {
         // The loop above restored each definition under its own source only; an
         // import's cross-source alias has to be re-applied.
         self.replay_imports();
+        for (name, src, d) in self.importer_types.clone() {
+            self.def_names.insert_if_absent(&name, src, d);
+        }
     }
 
     /// Cache-verify oracle: compare the DERIVED indices (rebuilt by
@@ -8046,6 +8110,20 @@ impl Data {
     /// that does not restore it answers `u16::MAX` for every `lib::name`.
     pub(crate) fn set_use_names(&mut self, pairs: impl IntoIterator<Item = (String, u16)>) {
         self.use_names = pairs.into_iter().collect();
+    }
+
+    /// Bind `use` name `name` to `source` when this pass has not bound it yet: whether it did.
+    pub(crate) fn lend_use_name(&mut self, name: &str, source: u16) -> bool {
+        if self.use_names.contains_key(name) {
+            return false;
+        }
+        self.use_names.insert(name.to_string(), source);
+        true
+    }
+
+    /// Take back a name [`Data::lend_use_name`] bound.
+    pub(crate) fn take_back_use_name(&mut self, name: &str) {
+        self.use_names.remove(name);
     }
 
     /// Every library source with the name it was loaded under ([`Data::source_label`]),
@@ -8255,7 +8333,9 @@ impl Data {
     }
 
     /// @PLN199 G0b-2 — the program-independent name of `source`: `std` for the standard
-    /// library, `main` for the program, and a library's name as its `use` loaded it.
+    /// library, `main` for the program, a library file in a package by its file key (the
+    /// package's name and its path inside, [`Data::key_source`]), and any other library by the
+    /// name its `use` loaded it under.
     #[must_use]
     pub fn source_label(&self, source: u16) -> String {
         match source {
@@ -8266,6 +8346,20 @@ impl Data {
                 .get(&s)
                 .cloned()
                 .unwrap_or_else(|| format!("#{s}")),
+        }
+    }
+
+    /// @PLN249 B10b — label library `source`, read from `file`, by its file key when the file is
+    /// in a package: one file reached through its package (`loft_opt::opt_names`) and through
+    /// a `--lib` directory (`opt_names`) is one label, whichever way the program reached it
+    /// first.  A label spells an instance's key (`declared_identity`), so a file's units name
+    /// their instances alike in every build the file is in.
+    pub fn key_source(&mut self, source: u16, file: &str) {
+        if matches!(source, STD_SOURCE | MAIN_SOURCE) {
+            return;
+        }
+        if let Some(key) = crate::manifest::package_key(file) {
+            self.source_labels.insert(source, key);
         }
     }
 
@@ -12745,10 +12839,22 @@ impl Data {
     }
 
     pub fn resolve_adopted_stubs(&mut self, lexer: &mut Lexer) -> Vec<(u32, Type)> {
+        let adopted = self.rewrite_adopted_stubs(lexer);
+        self.adopted_stubs.clear();
+        adopted
+    }
+
+    /// `@FR-F-Order` — [`Data::resolve_adopted_stubs`]'s rewrite with the adoptions kept, for
+    /// the end of the header sweep: a type declared there after a signature named it (its
+    /// file is later in a `use` cycle) is the type that signature means before any body is
+    /// read.  Between the passes the same rewrite finds nothing left and hands the list on.
+    pub fn rewrite_adopted_stubs(&mut self, lexer: &mut Lexer) -> Vec<(u32, Type)> {
         // Not a stub a GENERIC struct adopted: its target would be the bare template, where
         // each use names an instance whose arguments the paths that read them resolve
         // (@PLN165 D7).
-        let adopted: Vec<(u32, Type)> = std::mem::take(&mut self.adopted_stubs)
+        let adopted: Vec<(u32, Type)> = self
+            .adopted_stubs
+            .clone()
             .into_iter()
             .filter(|d| self.definitions[*d as usize].def_type != DefType::TypeTemplate)
             .map(|d| (d, self.definitions[d as usize].returned.clone()))
@@ -12972,11 +13078,11 @@ impl Data {
     /// storage spelling is normalised.
     /// ⚠ A `u16::MAX` in the list is not a lifetime dep at all — it is the pointer/share
     /// MARKER, which is how an explicitly written `reference<T>` spells itself, and `(L-Ref)`
-    /// keeps that a 4-byte record pointer rather than inline bytes. Stripping it would inline
-    /// the target: `struct Node { p: (integer, reference<Node>) }` became a type of infinite
-    /// size and loft#1498's cycle report refused it, which is that guard's own control
-    /// (`parse_errors::a_reference_self_tuple_member_is_not_a_cycle`). So the normalisation
-    /// applies to an INFERRED dep list only, and a marked list is left exactly as written.
+    /// keeps that a 4-byte record pointer rather than inline bytes.  A tuple type written in
+    /// the source refuses a `reference<T>` member (`@FR-H-RefElem`), but a marked type can
+    /// still arrive here through a substitution, and stripping the marker would inline its
+    /// target.  So the normalisation applies to an INFERRED dep list only, and a marked list
+    /// is left exactly as written.
     pub fn tuple_member_stored(t: &Type) -> Type {
         // `@FR-T-Record`, `@FR-L-Tuple` — a stored tuple's global `__tuple<…>` record owns its
         // inline members, so frame-local deps on `text`, collections, records, enums, functions
@@ -13647,7 +13753,11 @@ impl Data {
         if let Some(nr) = self.def_names.get(&name, struct_source) {
             return nr;
         }
-        let pos = *lexer.pos();
+        // At the STRUCT's place, not where the parse stands: the file a definition lies in
+        // names its functions in a per-file build (`opt::names`, @PLN249 B10b), and the
+        // cascade made for this type takes its place — one name whichever file names `S?`.
+        let _ = lexer;
+        let pos = *self.definitions[struct_d as usize].position();
         // Create + register the synth and its two variants under the STRUCT's source (not the
         // current parse source), so `add_def`'s `(name, source)` registration + dual-definition
         // guard match the lookup key above, a `rebuild_indices` (cache-load path) re-derives the
@@ -14046,6 +14156,27 @@ impl Data {
                                 if matches!(inner.base(), Type::Text(_)))
                     })
             })
+    }
+
+    /// The definition an instance's key (`i_<spelling>_<name>`) names: its template, looked up
+    /// in the instance's OWN source, the template's library, where the instance is made.  The
+    /// source being parsed need not import the name: a qualified call (`gl::wrap(7)`, @C98)
+    /// instantiates a generic whose body calls another of its library's generics, and a lookup
+    /// in the caller's scope found nothing there (loft#2952).  Falls back to the caller's scope
+    /// (and the standard library) for an instance made outside its template's source.
+    /// `u32::MAX` for a definition that is not an instance.
+    #[must_use]
+    pub fn instance_key_target(&self, d_nr: u32) -> u32 {
+        let Some(def) = self.definitions.get(d_nr as usize) else {
+            return u32::MAX;
+        };
+        let Some(key) = Self::split_key(&def.name).filter(|k| k.kind == KeyKind::Instance) else {
+            return u32::MAX;
+        };
+        match self.def_names.get(key.rest, def.source) {
+            Some(t) => t,
+            None => self.def_nr(key.rest),
+        }
     }
 
     /// An instance of a generic FUNCTION bound to a type VARIABLE (`i_1U_n_hole`), minted while
@@ -14531,6 +14662,28 @@ impl Data {
                 .any(|m| def.name.ends_with(m))
     }
 
+    /// Is `d_nr` the cascade of a type no file declares — the `__nullable<S>` a `S?` field
+    /// is stored as or one of its two variants, a tuple's record?  Whichever file names such a
+    /// type first makes it, so its cascade is no one file's (@PLN249 B10c): a file built apart
+    /// writes its own copy.
+    #[must_use]
+    pub fn is_cascade_of_spelled_type(&self, d_nr: u32) -> bool {
+        let spelled = |t: u32| {
+            (t as usize) < self.definitions.len() && {
+                let name = &self.def(t).name;
+                name.starts_with("__nullable<") || name.starts_with("__tuple<")
+            }
+        };
+        self.is_synthesized_cascade(d_nr)
+            && self.def(d_nr).attributes.first().is_some_and(|a| {
+                let t = self.type_def_nr(a.typedef.base());
+                spelled(t)
+                    || ((t as usize) < self.definitions.len()
+                        && self.def(t).def_type == DefType::EnumValue
+                        && spelled(self.def(t).parent))
+            })
+    }
+
     /// Does this program declare ANY `OpDrop`?
     ///
     /// The cheap gate in front of the whole cascade: with no hook anywhere, no type can own
@@ -14940,7 +15093,7 @@ impl Data {
     /// helpers after it — `lazy_fetch_row`, `lazy_fetch_query` — and under a
     /// name-only rule each of those was read as a malformed driver and poisoned
     /// the whole lazy path, including the perfectly good driver beside it.
-    fn is_lazy_driver_candidate(&self, d_nr: u32) -> bool {
+    pub(crate) fn is_lazy_driver_candidate(&self, d_nr: u32) -> bool {
         let def = self.def(d_nr);
         if def.def_type != DefType::Function {
             return false;
@@ -15424,6 +15577,15 @@ impl Data {
         }
     }
 
+    /// Note qualifier `qualifier` bound onto `lib_source` by a `use` in `into_source` that
+    /// is not bare: one with a spec (`use m::*;`) or an alias (`use m as q;`).
+    pub fn record_spec_qualifier(&mut self, into_source: u16, qualifier: &str, lib_source: u16) {
+        let entry = (into_source, qualifier.to_string(), lib_source);
+        if !self.spec_qualifiers.contains(&entry) {
+            self.spec_qualifiers.push(entry);
+        }
+    }
+
     /// The qualifier `into_source` names `lib_source` by through a bare `use`, if it has one.
     #[must_use]
     pub fn bare_use_qualifier(&self, into_source: u16, lib_source: u16) -> Option<&str> {
@@ -15885,7 +16047,9 @@ impl Data {
     /// (`use_analysis::callee_written_params`).
     #[must_use]
     pub fn is_native_callee(&self, d: u32) -> bool {
-        *self.def(d).code() == Value::Null && !self.bodied_elsewhere.contains(&d)
+        *self.def(d).code() == Value::Null
+            && !self.bodied_elsewhere.contains(&d)
+            && !self.bodied_ahead.contains(&d)
     }
 
     /// [`Definition::is_loft_defined`] asked by a CALLER: a function placed from a header with a
@@ -15893,7 +16057,9 @@ impl Data {
     /// walks the callee's body still asks the definition itself.
     #[must_use]
     pub fn loft_defined(&self, d: u32) -> bool {
-        self.def(d).is_loft_defined() || self.bodied_elsewhere.contains(&d)
+        self.def(d).is_loft_defined()
+            || self.bodied_elsewhere.contains(&d)
+            || (self.bodied_ahead.contains(&d) && self.def(d).loft_named())
     }
 
     /// A placed function's parameter fact of `kind` ([`PARAMS_REASSIGNS`], …) as a vector of
@@ -15919,7 +16085,9 @@ impl Data {
         let def = self.def(d);
         def.def_type() == DefType::Function
             && def.rust().is_empty()
-            && (*def.code() != Value::Null || self.bodied_elsewhere.contains(&d))
+            && (*def.code() != Value::Null
+                || self.bodied_elsewhere.contains(&d)
+                || self.bodied_ahead.contains(&d))
     }
 
     pub(crate) fn passes_on(&self, d_nr: u32) -> bool {
@@ -16082,12 +16250,15 @@ impl Data {
     }
 
     /// @PLN249 — can a file other than its own call definition `d`?  A `pub` one can, and so
-    /// can every definition of a file that says `#package` (`@FR-F-Package`).  A per-file
-    /// build decides what such a definition is from its own file alone (`Data::per_file`).
+    /// can every definition of a file that says `#package` (`@FR-F-Package`), and an
+    /// `operator`, which any file holding a value of its type reaches through the form, never
+    /// by name (`@FR-Op-Name`; the `drop` hook ends a value wherever it ends, `@FR-Op-Hook`).
+    /// A per-file build decides what such a definition is from its own file alone
+    /// (`Data::per_file`).
     #[must_use]
     pub fn callable_elsewhere(&self, d: u32) -> bool {
         let def = self.def(d);
-        def.pub_visible || self.source_shares_package(def.source)
+        def.pub_visible || def.operator_form || self.source_shares_package(def.source)
     }
 
     /// `@FR-F-Package` — does `file` say `#package`?
@@ -16097,11 +16268,13 @@ impl Data {
             .contains(&Self::package_path(file).native())
     }
 
-    /// @PLN249 — the qualifier of each bare `use` in file `source`, with the library it names.
+    /// @PLN249 — every qualifier a `use` in file `source` binds, bare or not, with the library
+    /// it names: what a placed file binds again.
     #[must_use]
-    pub fn bare_uses_of(&self, source: u16) -> Vec<(String, u16)> {
+    pub fn qualifiers_of(&self, source: u16) -> Vec<(String, u16)> {
         self.bare_uses
             .iter()
+            .chain(&self.spec_qualifiers)
             .filter(|(into, _, _)| *into == source)
             .map(|(_, q, lib)| (q.clone(), *lib))
             .collect()
@@ -16136,6 +16309,62 @@ impl Data {
         if !self.reach_edges.contains(&(into_source, lib_source)) {
             self.reach_edges.push((into_source, lib_source));
         }
+    }
+
+    /// `@FR-F-Surface` (loft#801, @PLN250) — the type `name` a file that `use`s `source` declares,
+    /// bound in `source` as an import of it: a module may name its importer's type.  On the
+    /// single walk a body that named it above its declaration left a stub the declaration
+    /// adopted, making the two one definition whether the type is `pub` or not; with every
+    /// header declared first there is nothing to adopt, so the name is bound here, to the
+    /// declaration.  `u32::MAX` when no importer declares such a type.
+    pub fn bind_importer_type(&mut self, name: &str, source: u16) -> u32 {
+        let mut importers: Vec<u16> = Vec::new();
+        let edges = self.reach_edges.iter().map(|&(into, lib)| (into, lib));
+        let bare = self.bare_uses.iter().map(|(into, _, lib)| (*into, *lib));
+        let applied = self.applied.iter().map(|a| (a.into_source, a.lib_source));
+        for (into, lib) in edges.chain(bare).chain(applied) {
+            if lib == source && into != source && !importers.contains(&into) {
+                importers.push(into);
+            }
+        }
+        for s in importers {
+            let Some(d) = self.def_names.get(name, s) else {
+                continue;
+            };
+            let def = &self.definitions[d as usize];
+            if def.source != s
+                || !matches!(
+                    def.def_type,
+                    DefType::Struct | DefType::Enum | DefType::Type | DefType::EnumValue
+                )
+            {
+                continue;
+            }
+            self.def_names.insert_if_absent(name, source, d);
+            self.importer_types.push((name.to_string(), source, d));
+            return self.def_names.get(name, source).unwrap_or(u32::MAX);
+        }
+        u32::MAX
+    }
+
+    /// `@FR-F-Surface` — the types file `source` names from an importer
+    /// ([`Self::bind_importer_type`]): each one's file is no use of `source`'s, yet a build of
+    /// `source` alone needs it.
+    pub fn importer_types_of(&self, source: u16) -> impl Iterator<Item = u32> + '_ {
+        self.importer_types
+            .iter()
+            .filter(move |(_, s, _)| *s == source)
+            .map(|&(_, _, d)| d)
+    }
+
+    /// `@FR-F-Surface` — was `d` bound in `source` by [`Self::bind_importer_type`]: a type the
+    /// module names from its importer, which the single walk made the module's own by adopting
+    /// its stub, so the module reaches its fields as the declaring file does.
+    #[must_use]
+    pub fn is_importer_type(&self, d: u32, source: u16) -> bool {
+        self.importer_types
+            .iter()
+            .any(|(_, s, x)| *s == source && *x == d)
     }
 
     /// `@FR-F-Reach` (@C209) — the libraries file `source` reaches: those it names in a `use` (or had
@@ -16486,7 +16715,7 @@ impl Data {
     /// outer type is already `Unknown` — we need to patch `Vector<Unknown>`,
     /// `RefVar<Unknown>`, etc., where the outer wrapper is not `Unknown`.
     pub fn rewrite_unknown_refs(&mut self, stub_nr: u32, target_def_nr: u32) {
-        let target_type = self.definitions[target_def_nr as usize].returned.clone();
+        let target_type = self.named_type(target_def_nr);
         for d_nr in 0..self.definitions.len() {
             if let Some(new_ret) =
                 Self::rewrite_type_opt(&self.definitions[d_nr].returned, stub_nr, &target_type)
@@ -16498,6 +16727,22 @@ impl Data {
                     attr.typedef = new_ty;
                 }
             }
+        }
+    }
+
+    /// `@FR-F-Order` — the type a declaration's NAME stands for where a type is written, as
+    /// `parse_type` reads it once the name is declared.  For every definition that is its
+    /// `returned`, except a record variant: its name is the variant's own record
+    /// (`self: Circle`), while its `returned` is the enum it belongs to.  A stub resolved
+    /// through `returned` gave a method on a variant declared above its enum the enum as its
+    /// receiver, and the enum built no dispatcher for it.
+    #[must_use]
+    pub fn named_type(&self, d_nr: u32) -> Type {
+        let d = &self.definitions[d_nr as usize];
+        if d.def_type == DefType::EnumValue && matches!(d.returned.base(), Type::Enum(_, true, _)) {
+            Type::Reference(d_nr, Deps::none())
+        } else {
+            d.returned.clone()
         }
     }
 

@@ -164,6 +164,9 @@ fn c_stack_grow(store: integer, bytes: integer);
 fn c_stack_free(store: integer);
 #c "loft_crt_stack_free" "void(int64_t)"
 
+fn c_set_pc(pc: integer);
+#c "loft_crt_set_pc" "void(int64_t)"
+
 fn c_lock_constant(store: integer);
 #c "loft_crt_lock_constant" "void(int64_t)"
 
@@ -409,6 +412,10 @@ pub fn stack_free(store: integer) {
   c_stack_free(store);
 }
 
+pub fn set_pc(pc: integer) {
+  c_set_pc(pc);
+}
+
 // A constant's store (`consts.loft`) pinned and read-only, as `Store::lock_constant` leaves it.
 pub fn lock_constant(store: integer) {
   c_lock_constant(store);
@@ -618,6 +625,10 @@ fn c_log_on(sev: integer, f: text, flen: integer) -> integer;
 #c "loft_crt_log_on" "int64_t(int64_t, const char*, int64_t)"
 fn c_pg_load_key(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, key: integer, tkey: text, tlen: integer, is_text: integer) -> integer;
 #c "loft_crt_pg_load_key" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
+fn c_pg_lazy_key(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, key: integer, tkey: text, tlen: integer, is_text: integer) -> integer;
+#c "loft_crt_pg_lazy_key" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
+fn c_pg_lazy_err(out: vector<u8>) -> integer;
+#c "loft_crt_pg_lazy_err" "int64_t(char*, int64_t)"
 fn c_pg_load_keys(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, ls: integer, lr: integer, lp: integer, is_text: integer) -> integer;
 #c "loft_crt_pg_load_keys" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_pg_load_prefix(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, pre: text, prelen: integer, limit: integer) -> integer;
@@ -1242,6 +1253,20 @@ pub fn log_on(sev: integer, f: text) -> boolean {
 pub fn pg_load_key(s: integer, r: integer, p: integer, path: text, sc: integer, refusal: text, content: integer, coll: integer, kind: integer, key: integer, tkey: text?, is_text: boolean) -> boolean {
   // A null key crosses as the null text (-1), the key the Rust native files under `STRING_NULL`.
   c_pg_load_key(s, r, p, path, path.size(), sc, refusal, refusal.size(), content, coll, kind, key, tkey ?? "", bytes_of(tkey), if is_text { 1 } else { 0 }) != 0
+}
+
+pub fn pg_lazy_key(s: integer, r: integer, p: integer, path: text, sc: integer, refusal: text, content: integer, coll: integer, kind: integer, key: integer, tkey: text?, is_text: boolean) -> integer {
+  c_pg_lazy_key(s, r, p, path, path.size(), sc, refusal, refusal.size(), content, coll, kind, key, tkey ?? "", bytes_of(tkey), if is_text { 1 } else { 0 })
+}
+
+pub fn pg_lazy_err() -> text {
+  buf = room(256);
+  n = c_pg_lazy_err(buf);
+  if n > len(buf) {
+    buf = room(n);
+    n = c_pg_lazy_err(buf);
+  }
+  text_from_byte_range(buf, 0, n)
 }
 
 // `store_load_keys(r, path, keys)`: every key of the vector read; how many records were.

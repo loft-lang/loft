@@ -7466,6 +7466,94 @@ use #count instead"
             .with_deps(&crate::data::Deps::frame(roots))
     }
 
+    /// `@FR-C-ParInput` — a `par` body writes nothing its workers read: the source and each context
+    /// argument, by any name of the place (`same_place_names`).  Every worker runs before the
+    /// body (`(C-Par)`), so such a write would reach none of them, where the sequential loop
+    /// it equals gives each round's worker the value the round before wrote.  Refused, never
+    /// run with the two readings apart.
+    fn refuse_par_body_writing_worker_input(
+        &mut self,
+        body: &Value,
+        vec_expr: &Value,
+        extra_args: &[Value],
+    ) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_PAR_INPUT_WRITE").is_some()) {
+            return;
+        }
+        let mut read: crate::fxhash::FxHashSet<u16> = crate::fxhash::FxHashSet::default();
+        super::closures::collect_vars_in(vec_expr, &mut read);
+        // The source arrives as the walk's own view (`_vector_N`): what it views is read.
+        for r in read.clone() {
+            if r < self.vars.count() && self.vars.name(r).starts_with("_vector_") {
+                read.extend(self.vars.tp(r).depend());
+            }
+        }
+        for a in extra_args {
+            super::closures::collect_vars_in(a, &mut read);
+        }
+        let mut names: Vec<(u16, u16)> = Vec::new();
+        for &r in &read {
+            if r >= self.vars.count() || self.vars.name(r).starts_with("__") {
+                continue;
+            }
+            names.push((r, r));
+            for o in self.vars.same_place_names(r) {
+                names.push((o, r));
+            }
+        }
+        let mut written: crate::fxhash::FxHashSet<u16> = crate::fxhash::FxHashSet::default();
+        let mut cache = crate::fxhash::FxHashMap::default();
+        super::find_written_vars(body, &self.data, &self.vars, &mut written, &mut cache);
+        body.walk(&mut |n| {
+            if let Value::TuplePut(t, ..) = n {
+                written.insert(*t);
+            }
+        });
+        // A name some closure writes is held in a cell (P17-R1); a body that calls a closure, or
+        // hands one on, may run that write, which no walk of the body itself shows.
+        let mut runs_a_closure = false;
+        body.walk(&mut |n| match n {
+            Value::CallRef(..) => runs_a_closure = true,
+            Value::Var(v)
+                if *v < self.vars.count()
+                    && matches!(self.vars.tp(*v).base(), Type::Function(..)) =>
+            {
+                runs_a_closure = true;
+            }
+            _ => {}
+        });
+        let is_cell = |v: u16| {
+            v < self.vars.count()
+                && matches!(self.vars.tp(v).base(), Type::Reference(d, _)
+                    if self.data.def(*d).name().starts_with("__cell_"))
+        };
+        let Some(&(_, r)) = names
+            .iter()
+            .find(|(n, _)| written.contains(n) || (runs_a_closure && is_cell(*n)))
+        else {
+            return;
+        };
+        let name = crate::variables::author_spelling(self.vars.written_name(r)).clone();
+        let mut source = crate::fxhash::FxHashSet::default();
+        super::closures::collect_vars_in(vec_expr, &mut source);
+        let is_source = source.contains(&r)
+            || source
+                .iter()
+                .any(|v| *v < self.vars.count() && self.vars.tp(*v).depend().contains(&r));
+        let cure = if is_source {
+            "walk the copy"
+        } else {
+            "hand the workers the copy"
+        };
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "the body of this `par` loop writes `{name}`, which its workers read: every worker \
+             runs before the body, so none would see the write — copy it before the loop \
+             (`{name}_start = {name}`) and {cure}"
+        );
+    }
+
     // parallel_for IR builder; threads unrelated IR params alongside &mut self — no sensible grouping
     #[allow(clippy::too_many_arguments)]
     #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -7724,6 +7812,9 @@ use #count instead"
             self.in_par_body = outer_par;
             self.in_loop = in_loop;
             self.vars.finish_loop(loop_nr);
+            if !self.first_pass {
+                self.refuse_par_body_writing_worker_input(&block, vec_expr, &extra_args);
+            }
         }
         // Restore prior `result_name` alias (or remove ours if none).
         match prior_name_target {

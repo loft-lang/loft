@@ -198,6 +198,7 @@ open plan.  Silent-wrong defects are issues, not plans: `gh issue list --label s
 | [@PLN248](plans/248-analyzer/README.md) | active | A loft analyzer — the null answers nothing reads, discarded failures, outside data reaching a place that trusts it and order-dependent effects, listed before a program runs; assertions count as markers; loft's own source held to a count that only shrinks |
 | [@PLN249](plans/249-per-file-compile/README.md) | active | One `.loft` file compiles on its own — a header per file (typed declarations in a loft store file, read instead of the source), a C unit that changes only with its source and the headers it reads, and what no file owns written at the link; the development build only; its lil gate waits on @PLN250 |
 | [@PLN250](plans/250-every-body-after-every-header/README.md) | active | Every body is read after every header — a program means the same whatever order its items are declared in, across files and a `use` cycle (`@FR-F-Order`); @PLN249's lil gate depends on its header sweep |
+| [@PLN251](plans/251-front-end-in-strata/README.md) | future | The front end in strata — declarations before bodies, every body walked after the bodies it calls, no read of a fact that can still change; a call's target read from declarations alone (two definitions that differ only by `?` refused); @PLN250's header sweep is its declarations stratum |
 | [@PLN82](https://github.com/loft-lang/plans/issues/82) | parked | Constant store, phases B and C |
 
 ### N — Niche / opportunistic

@@ -17,10 +17,13 @@ use el_ex_loop;
 use el_ex_object;
 use el_ex_generic;
 use el_ex_call;
+use el_ex_instance;
 use el_diag;
 use own;
 use scope_par_writes;
 use el_closure_flow;
+use opt_length;
+use el_vp_census;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -66,6 +69,127 @@ fn worker_takes_element(e: el::El, p0: ir::TypeT, elem: ir::TypeT) -> boolean {
 
 fn struct_of(t: ir::TypeT) -> integer {
   match t { TyReference { n } => n, _ => -2 }
+}
+
+// port: parser/closures.rs collect_vars_in — the locals an expression names; a tuple member
+// names its tuple.
+fn vars_in(n: ir::Node, out: &vector<integer>) {
+  match n {
+    NdVar { n: v } => { if !out.contains(v) { out += [v]; } },
+    NdTupleGet { var } => { if !out.contains(var) { out += [var]; } },
+    NdSpan { inner } => vars_in(inner, out),
+    NdSet { inner } => vars_in(inner, out),
+    NdCall { args } => { for a in args { vars_in(a, out); } },
+    NdBlock { block } => { for o in block[0].operators { vars_in(o, out); } },
+    NdLoop { block } => { for o in block[0].operators { vars_in(o, out); } },
+    NdInsert { items } => { for o in items { vars_in(o, out); } },
+    NdIf { cond, t, f } => {
+      vars_in(cond, out);
+      vars_in(t, out);
+      vars_in(f, out);
+    },
+    NdReturn { inner } => vars_in(inner, out),
+    NdDrop { inner } => vars_in(inner, out),
+    _ => {}
+  }
+}
+
+// Does `n` call a closure or name a function value: a body that does may run a write a closure
+// makes to its cell, which no walk of the body shows.
+fn runs_a_closure(vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdCallRef { var: _ } => { return true; },
+    NdVar { n: v } => { if v >= 0 && v < el_vars::count(vars) && el_types::base(el_vars::tp(vars, v)) is TyFunction { return true; } },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if runs_a_closure(vars, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: parser/collections.rs refuse_par_body_writing_worker_input — `@FR-C-ParInput`: a `par`
+// body writes nothing its workers read, the source and each context argument, by any name of
+// the place (`same_place_names`).  Every worker runs before the body (`@FR-C-Par`), so such a
+// write would reach none of them, where the sequential loop it equals gives each round's
+// worker the value the round before wrote.  Refused, never run with the two readings apart.
+fn refuse_body_writing_worker_input(e: el::El, vars: el_vars::Vars, at: integer, body: ir::Node, vec_expr: ir::Node, extras: vector<ir::Node>) {
+  if env_variable("LOFT_NO_PAR_INPUT_WRITE") != null {
+    return;
+  }
+  n = el_vars::count(vars);
+  read: vector<integer> = [];
+  vars_in(vec_expr, read);
+  // The source arrives as the walk's own view (`_vector_N`): what it views is read.
+  for r in [for x in read { x }] {
+    if r >= 0 && r < n && starts_with(el_vars::label(vars, r), "_vector_") {
+      for d in el_types::deps(el_vars::tp(vars, r)) {
+        if !read.contains(d) {
+          read += [d];
+        }
+      }
+    }
+  }
+  for a in extras {
+    vars_in(a, read);
+  }
+  names: vector<integer> = [];
+  roots: vector<integer> = [];
+  for r in read {
+    if r < 0 || r >= n || starts_with(el_vars::label(vars, r), "__") {
+      continue;
+    }
+    names += [r];
+    roots += [r];
+    for o in el_vars::same_place_names(vars, r) {
+      names += [o];
+      roots += [r];
+    }
+  }
+  written: vector<boolean> = [for _ in 0..n + 1 { false }];
+  opt_length::written_vars(e.b, el::def(e, e.context), body, written, opt_length::new_cache(e.b));
+  closure = runs_a_closure(vars, body);
+  hit = -1;
+  for nm in names {
+    if hit < 0 {
+      cell = nm >= 0 && nm < n && match el_types::base(el_vars::tp(vars, nm)) { TyReference { n: cd } => starts_with(el::def(e, cd).name, "__cell_"), _ => false };
+      if (written[nm] ?? false) || (closure && cell) {
+        hit = roots[nm#index]!;
+      }
+    }
+  }
+  if hit < 0 {
+    return;
+  }
+  name = el_vp_census::author_spelling(el_vars::written_name_of(vars, hit));
+  source: vector<integer> = [];
+  vars_in(vec_expr, source);
+  is_source = source.contains(hit) || len([for sv in source if sv >= 0 && sv < n && el_types::deps(el_vars::tp(vars, sv)).contains(hit) { 1 }]) > 0;
+  cure = if is_source { "walk the copy" } else { "hand the workers the copy" };
+  el::diag_error(e, at, "the body of this `par` loop writes `{name}`, which its workers read: every worker runs before the body, so none would see the write — copy it before the loop (`{name}_start = {name}`) and {cure}");
+}
+
+fn is_capturing_fnref(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdFnRef { var: cv } => cv >= 0 && cv != 65535,
+    NdBlock { block: bl } => bl[0].name == "fn_ref_with_closure" || (len(bl[0].operators) > 0 && is_capturing_fnref(bl[0].operators[-1]!)),
+    NdLoop { block: lbl } => len(lbl[0].operators) > 0 && is_capturing_fnref(lbl[0].operators[-1]!),
+    NdInsert { items } => len(items) > 0 && is_capturing_fnref(items[-1]!),
+    _ => false
+  }
+}
+
+fn worker_returns_capturing_closure(body: ir::Node) -> boolean {
+  match el_ir::unspan(body) {
+    NdReturn { inner } => is_capturing_fnref(inner),
+    NdBlock { block: bl } => (len(bl[0].operators) > 0 && is_capturing_fnref(bl[0].operators[-1]!)) || len([for op in bl[0].operators if worker_returns_capturing_closure(op) { 1 }]) > 0,
+    NdLoop { block: lbl } => (len(lbl[0].operators) > 0 && is_capturing_fnref(lbl[0].operators[-1]!)) || len([for op in lbl[0].operators if worker_returns_capturing_closure(op) { 1 }]) > 0,
+    NdInsert { items } => (len(items) > 0 && is_capturing_fnref(items[-1]!)) || len([for op in items if worker_returns_capturing_closure(op) { 1 }]) > 0,
+    NdIf { t, f } => is_capturing_fnref(t) || is_capturing_fnref(f) || worker_returns_capturing_closure(t) || worker_returns_capturing_closure(f),
+    _ => false
+  }
 }
 
 #long "inherited"
@@ -190,7 +314,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
       ret = predict_worker_ret(e, d, all_w_tps);
       in_gen_ctx = e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC;
       if !e.first_pass && !(in_gen_ctx && el_types::any_names_type_var(e, all_w_tps)) {
-        winst = el_ex_call::instance_for(e, d, all_w_tps);
+        winst = el_ex_instance::instance_for(e, d, all_w_tps);
         if winst >= 0 {
           d = winst;
           ret = el::def(e, d).returned[0] ?? ret;
@@ -283,6 +407,10 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   if !e.first_pass && !defer && !destr && d >= 0 && !worker_invalid {
     d = maybe_wrap_par_elem_worker(e, par, w_label, elem, d, ret);
   }
+  if !e.first_pass && d >= 0 && (el_types::base(ret) is TyFunction) && worker_returns_capturing_closure(el::def(e, d).code[0] ?? ir::NdNull) {
+    el::diag_error(e, match e.p.nodes[par] { SPar { at: pa2 } => pa2, _ => w_at }, "a parallel worker cannot return a capturing closure — its captured state lives in the worker thread's store and cannot cross back.  Return a non-capturing function reference, or compute the result directly in the worker.");
+    worker_invalid = true;
+  }
   if !e.first_pass && d >= 0 {
     chain = scope_par_writes::worker_calls_parent_write_deep(e.b, d);
     if chain != "" {
@@ -334,7 +462,13 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   el_vars::set_name(vars, result, bv);
   vars.active_loops += [lv];
   vars.active_values += [x.code];
+  prev_par_b = vars.in_par_body;
+  vars.in_par_body = true;
   b = el_ex_assign::parse_block(e, vars, body, "parallel for", ir::TyVoid);
+  vars.in_par_body = prev_par_b;
+  if !e.first_pass {
+    refuse_body_writing_worker_input(e, vars, w_at, b.code, ir::NdVar { n: vec }, extras);
+  }
   if el_vars::pop_loop(vars) >= 0 {
     el::refuse(e, "a `par` body that asks its loop's `#count` or `#first`");
   }
@@ -514,8 +648,8 @@ fn rewrite_whole_binds(e: el::El, n: ir::Node, var: integer, accessor: ir::Node,
 // safety is checked, and a value chosen at run time is refused (loft#1958).
 fn worker_def(e: el::El, worker: integer, elem: ir::TypeT) -> integer {
   match e.p.nodes[worker] {
-    SCall { at: _, f, args } => {
-      if f == null || len(args) == 0 {
+    SCall { at: _, f } => {
+      if f == null {
         return -1;
       }
       match e.p.nodes[f!] {
@@ -1419,7 +1553,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     }
     raw_worker = plan.worker;
     if raw_worker >= 0 && el::def(e, raw_worker).def_type == el::DT_GENERIC {
-      winst = el_ex_call::instance_for(e, raw_worker, [elem_tp] + extra_tps);
+      winst = el_ex_instance::instance_for(e, raw_worker, [elem_tp] + extra_tps);
       if winst < 0 {
         return;
       }
@@ -1444,6 +1578,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     elems += [elem_tp];
   }
   vars = el_vars::load(el::def(e, d_nr).variables);
+  before_work = [for bw in vars.work_texts { bw }];
   ids: vector<integer> = [];
   built: vector<ir::Node> = [];
   for s in sites {
@@ -1492,7 +1627,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     if empty_body(body_node) {
       discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
       ids += [s.id];
-      built += [el_ir::v_block([fill, discard], ir::TyVoid, "par_discard")];
+      built += [el_ex_base::text_dest(e, vars, el_ir::v_block([fill, discard], ir::TyVoid, "par_discard"))];
       continue;
     }
     i = ir::NdVar { n: idx };
@@ -1531,8 +1666,22 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
       ir::NdCall { def_nr: el::def_nr(e, ln.drop), args: [] }
     ];
     ids += [s.id];
-    built += [el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})")];
+    built += [el_ex_base::text_dest(e, vars, el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"))];
   }
+  new_work = [for nw in vars.work_texts if !before_work.contains(nw) { nw }];
   e.b.data.definitions[d_nr].variables = el_vars::stored(vars);
-  e.b.data.definitions[d_nr].code = [replace_deferred_par_sites(code0, marker, ids, built)];
+  code1 = replace_deferred_par_sites(code0, marker, ids, built);
+  match code1 {
+    NdBlock { block: cb } => {
+      cb0 = cb[0];
+      inits: vector<ir::Node> = [];
+      for wt in new_work {
+        inits = [el_ir::v_set(wt, ir::NdText { s: "" })] + inits;
+      }
+      cb0.operators = inits + cb0.operators;
+      code1 = ir::NdBlock { block: [cb0] };
+    },
+    _ => {}
+  }
+  e.b.data.definitions[d_nr].code = [code1];
 }

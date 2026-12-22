@@ -24,8 +24,11 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
+use el_keyed_assign;
+use el_ex_proof;
 use el_ex_object;
 use el_ex_call;
+use el_ex_binary;
 use el_ex_null;
 use el_ex_operator;
 use el_ex_if;
@@ -37,6 +40,7 @@ use el_ex_copy;
 use el_head_cells;
 use el_diag;
 use el_ex_deliver;
+use post_scope_lints;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_into;
@@ -169,10 +173,45 @@ fn fix_place_before_value(e: el::El, vars: el_vars::Vars, code: ir::Node, to: ir
 pub fn place_assignment(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
   kept_read = ex(ir::NdNull, vars.read_target);
   kept_place_hint = vars.enum_hint;
+  kept_fc = vars.field_check_at;
+  vars.field_check_at = [];
   r = place_assignment_inner(e, vars, op, target, rhs);
+  fc = vars.field_check_at;
+  vars.field_check_at = kept_fc;
   vars.read_target = kept_read.tp;
   vars.enum_hint = kept_place_hint;
+  // `parse_assign_op`: a write to a constrained field is followed by its check.
+  if len(fc) > 0 && !e.first_pass && !el_ir::is_null(r.code) {
+    return ex(ir::NdInsert { items: [r.code] + fc }, r.tp);
+  }
   r
+}
+
+// `parse_assign_op`'s field constraint: the `n_assert` of the field of struct `host` the place
+// `to` (`OpGet…(record, offset, …)`) names, where that field declares `assert(…)`.
+fn place_field_check(e: el::El, host: integer, to: ir::Node) -> vector<ir::Node> {
+  if host < 0 || el::def(e, host).def_type != el::DT_STRUCT {
+    return [];
+  }
+  match el_ir::unspan(to) {
+    NdCall { args } => {
+      if len(args) < 2 {
+        return [];
+      }
+      off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
+      if off < 0 {
+        return [];
+      }
+      for a in el::def(e, host).attributes {
+        if field_position(e, host, a.name) == off && !(el_ir::unspan(el_ex_into::field_check(e, host, a#index)) is NdNull) {
+          pos = el::pos_at(e, e.at);
+          return el_ex_into::field_checks_one(e, host, a#index, args[0]!, el::site_file(e, pos.file), pos.line);
+        }
+      }
+    },
+    _ => {}
+  }
+  []
 }
 
 fn place_assignment_inner(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex {
@@ -218,9 +257,29 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   vars.place_tuple_subject = keep_pts;
   vars.place_tuple_opt = keep_pto;
+  // `parse_assign_op_inner` (`@FR-C-Var`, loft#2441): a field the variants lay out at different
+  // offsets is read through the tag-switching getter; a write has no such route, so it is refused
+  // rather than landing in another field's bytes.  (The value is not elaborated: one mistake, one error.)
+  if match el_ir::unspan(p.code) { NdBlock { block: vfb } => vfb[0].name == "variant field", _ => false } {
+    if !e.first_pass {
+      el::diag_error(e, e.at, "this field sits at a different offset in each variant that declares it, so a write through the enum cannot name one place — declare it FIRST in every variant, so they lay it out at one offset, and the write is a plain field write");
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  // `@FR-E-Asgn-Discharge` (`keyed_receiver_discharge`): `(h ?? d)[k] = v` writes into the
+  // coalesce's throwaway default.
+  if match e.p.nodes[target] { SIndex { e: kre } => kre != null && el_diag::is_coal_bin(e.p, kre!), _ => false } && calls(e, el_ir::unspan(p.code), "OpGetRecord") {
+    if !e.first_pass {
+      el::diag_error(e, e.at, "the left side of this assignment is a `??` coalesce");
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   el_ex_loop::check_loop_source_write(e, vars, e.at, p.code, op, p.tp);
   el_diag::check_iter_safety(e, vars, e.at, p.code, p.tp, op);
   validate_place_write(e, vars, e.at, target, place_host, p.code, op);
+  if !e.first_pass {
+    vars.field_check_at = place_field_check(e, place_host, p.code);
+  }
   if !e.first_pass {
     el_walk_replace::record_write(e, vars, p.code, op, p.tp);
   }
@@ -276,6 +335,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     vp_tmp = el_vars::create_unique(vars, "_vplace", p.tp);
     el_vars::set_defined(vars, vp_tmp);
+    el_vars::set_amp_container_link(vars, vp_tmp);
     if el_types::base(p.tp) is TyVector {
       if !vars.amp_vectors.contains(vp_tmp) { vars.amp_vectors += [vp_tmp]; }
       if !vars.vec_links.contains(vp_tmp) { vars.vec_links += [vp_tmp]; }
@@ -398,7 +458,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   tuple_reads = match el_ir::unspan(p.code) { NdTuple { items: ti } => ti, _ => [] };
   if len(tuple_reads) > 0 && p.tp is TyTuple {
     tx = el_ex_assign::expression(e, vars, rhs);
-    first = match el_ir::unspan(tuple_reads[0]!) { NdCall { args: fa } => fa, _ => [] };
+    r0 = el_ir::unspan(tuple_reads[0]!);
+    r0 = match r0 { NdCall { def_nr: r0d, args: r0a } => if el::def(e, r0d).name == "OpRefFromChildRec" && len(r0a) == 1 { el_ir::unspan(r0a[0]!) } else { r0 }, _ => r0 };
+    first = match r0 { NdCall { args: fa } => fa, _ => [] };
     fpos = match el_ir::unspan(first[1] ?? ir::NdNull) { NdInt { n: fp } => fp, _ => -1 };
     tw: ir::Node? = null;
     if op == "=" && fpos >= 0 {
@@ -613,10 +675,20 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       vars.comp_place = [];
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if cfroot >= 0 && (el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, cfroot)) || alias_reads(e, vars, cfroot, cfin, [rhs])) {
+    if cfroot >= 0 && !(el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, cfroot)) || alias_reads(e, vars, cfroot, cfin, [rhs])) {
+      vars.comp_place = [cfplace];
+      cfc = el_ex_loop::comprehension_into(e, vars, -1, rhs, declared: cfin, field_deps: [cfroot]);
+      vars.comp_place = [];
+      cfclears = el_ex_into::clear_vector_at(e, vars, cfplace, p.tp);
+      cfitems = match cfc.code { NdInsert { items: cfis } => cfis, _ => [cfc.code] };
+      return ex(ir::NdInsert { items: cfclears + cfitems }, ir::TyVoid);
+    }
+    if cfroot >= 0 {
       cfeld = if struct_ref(e, cfin) >= 0 { struct_ref(e, cfin) } else { 0 };
       cfelm = el_vars::create_unique(vars, "elm", ir::TyReference { n: cfeld, dep: [cfroot] });
       el_vars::set_skip_free(vars, cfelm, "parse_vector_inner");
+      vars.expect_node = rhs;
+      vars.expect = el_types::base(p.tp);
     }
   }
   // A NULLABLE keyed field (`o.h = …`, `h: hash<…>?`) is written as its dense twin; a `null`
@@ -637,7 +709,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   }
   // An empty literal into a keyed FIELD empties it where it lies: `OpClearKeyed(field, tp)`, the
   // type the field read names (`parse_assign`'s keyed clear).
-  if op == "=" && keyed_kind(p.tp) && !(p.tp is TyOptional) && vec_lit_len(e, rhs) == 0 {
+  if op == "=" && keyed_kind(p.tp) && !(p.tp is TyOptional) && (vec_lit_len(e, rhs) == 0 || e.p.nodes[rhs] is SNull) {
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -675,6 +747,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     if kclears == null {
       el::refuse(e, "a keyed field of a group whose primary is a linked vector, given a literal");
       return ex(ir::NdNull, ir::TyVoid);
+    }
+    if vars.keyed_stage_len > 0 {
+      match kfa.code {
+        NdInsert { items: kfi } => { return ex(ir::NdInsert { items: el_ex_vector::clear_after_stage(vars, kclears!, kfi) }, ir::TyVoid); },
+        _ => {}
+      }
     }
     return ex(ir::NdInsert { items: kclears! + [kfa.code] }, ir::TyVoid);
   }
@@ -804,10 +882,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   if op == "=" && match e.p.nodes[rhs] { SStructLit { base: sb } => sb == null, _ => false } && !el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && !grouped_vector_elem(e, vars, el_ir::unspan(p.code)) && struct_ref(e, el_types::base(p.tp)) >= 0 {
     return literal_into_place(e, vars, el_ir::unspan(p.code), struct_ref(e, el_types::base(p.tp)), rhs);
   }
-  // `assign_var_nr`'s text arm: `o.s += t` appends to a `_field_N` local that takes the
-  // field's text, and the local is written back whole — made before the value is read, as there.
-  // The text is appended as it is, a formatted one too (no local append's flattening); any other
-  // value is refused by name.
+  // `assign_var_nr`'s text arm: `o.s += t` appends to a `_field_N` local and writes it back.
   // (An element at an index nothing proves reads as `text?`: its `_field_N` is `text?` too.)
   unproven = p.tp is TyOptional && el_types::base(p.tp) is TyText;
   if op == "+=" && (p.tp is TyText || unproven) {
@@ -1002,72 +1077,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   vars.self_read = outer_self;
   vars.self_stage = outer_stage;
   pt = p.tp;
-  // `o.v += w` of two vectors appends `w`'s elements into the place (`OpAppendVector`, the
-  // element's row), as a local's `v += w` does — a `vector<T>?` source as the vector it holds
-  // (`@FR-Col-Insert`: the place keeps its own type and backing).
-  if op == "+=" && el_types::base(pt) is TyVector && el_types::base(x.tp) is TyVector && !compound_slot_holds_null(e, vars, p.code, pt) {
-    elem = match el_types::base(pt) { TyVector { inner } => inner, _ => ir::TyVoid };
-    xelem = match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyVoid };
-    if !el_types::is_equal(e, elem, xelem) {
-      refuse_known(e, x.tp, "a vector appended a vector of another element type: {type_kind(xelem)}");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    match x.tp {
-      TyOptional { inner: fxin } => {
-        fcure_a = if e.first_pass { "" } else { el_convert::null_cure(e, vars, x.code, "the appended value", el_convert::source_type_name(e, fxin), false) };
-        _ = el_convert::nstore_unwrap_report(e, fxin, el_types::base(pt), "the appended value", e.at, cure_for: fcure_a);
-      },
-      _ => {}
-    }
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    row = el_ex_vector::append_row(e, elem);
-    if row < 0 {
-      el::refuse(e, "a vector append of this element type: {type_kind(elem)}");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    // (Answered as a one-statement insert, as Rust's is: spliced, its end takes the line marker
-    // a following statement on the same line keeps.)
-    return ex(ir::NdInsert { items: [el::cl(e, "OpAppendVector", [el_ir::unspan(p.code), x.code, ir::NdInt { n: row }])] }, ir::TyVoid);
-  }
-  // `@FR-Col-Insert` (`@FR-Col-Insert`, loft#1159): `o.h += vec_expr` fills a keyed field from a
-  // vector of its element record via `OpFillKeyed(parent, vec, knr, struct_kt, field_nr)`.
-  if op == "+=" && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && !(pt is TyOptional) && keyed_kind(el_types::base(el_types::peel_link(x.tp))) && !(el_types::base(el_types::peel_link(x.tp)) is TyVector) {
-    if !e.first_pass {
-      dest_nm = el_convert::source_type_name(e, el_types::without_deps(el_types::base(pt)));
-      elem_nm = el::def(e, el_types::keyed_elem(el_types::base(pt))).name;
-      el::diag_error(e, e.at, "cannot append a whole `{dest_nm}` to another — a keyed collection's `+=` takes one `{elem_nm}` element written `[…]`, or a `vector<{elem_nm}>` of them");
-    }
-    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
-  }
-  if op == "+=" && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && !(pt is TyOptional) && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && calls(e, el_ir::unspan(p.code), "OpGetField") {
-    kxelem = match el_types::base(x.tp) { TyVector { inner: kxi } => kxi, _ => ir::TyVoid };
-    if struct_ref(e, el_types::base(kxelem)) >= 0 && el_types::keyed_elem(el_types::base(pt)) == struct_ref(e, el_types::base(kxelem)) {
-      if e.first_pass {
-        return ex(ir::NdNull, ir::TyVoid);
-      }
-      kf = keyed_fill_op(e, vars, el_ir::unspan(p.code), x.code);
-      if kf != null {
-        return ex(ir::NdInsert { items: [kf!] }, ir::TyVoid);
-      }
+  // `@FR-Col-Insert` (`@FR-B-Ref-Read`) — collection `+=` routes in `el_ex_append`.
+  if op == "+=" {
+    pca = el_ex_append::place_collection_append(e, vars, p, x, is_tvfield);
+    if pca != null {
+      return pca!;
     }
   }
-  // …and a generic struct's keyed field, its deferred `tvfield` read, files at its instance
-  // (`lower_open_field_set`'s append, the `tvfieldset` block's fifth operand).
-  if op == "+=" && is_tvfield && keyed_kind(el_types::base(pt)) && !(el_types::base(pt) is TyVector) && !(pt is TyOptional) && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) {
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    tvo = match el_ir::unspan(p.code) { NdBlock { block: tvb } => tvb[0].operators, _ => [] };
-    if len(tvo) == 3 {
-      return ex(el_ir::v_block([tvo[0]!, tvo[1]!, tvo[2]!, x.code, ir::NdInt { n: 1 }], ir::TyVoid, "tvfieldset"), ir::TyVoid);
-    }
-  }
-  // `@FR-E-Asgn-Compound` at a RECORD or STRUCT-ENUM place (loft#1819): `v₁ op v₂` composed through
-  // the type's `operator` member and copied INTO the place (`copy_ref`).  A place whose addressing
-  // runs a call or a write (`vs[next(c)] -= 1`) is bound once to a `__place_N` view of the element
-  // first (@C92), which both the read and the copy reach.
+  // `@FR-E-Asgn-Compound` at a RECORD or STRUCT-ENUM place (loft#1819, @C92).
   if op != "=" && (struct_ref(e, el_types::base(pt)) >= 0 || el_types::struct_enum_def(el_types::base(pt)) >= 0) && el_ex_operator::operator_member(e, el_ex_operator::arith_form(op[..-1]), el_types::base(pt), x.tp) >= 0 {
     return record_compound(e, vars, op[..-1], el_ir::unspan(p.code), el_types::base(pt), x, e.p.nodes[rhs] is SStructLit);
   }
@@ -1077,13 +1094,13 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     c = call_op(e, vars, op[..-1], [el_ir::unspan(p.code), x.code], [pt, x.tp], spelled: op);
-    c = el_ex_call::width32_op(e, op[..-1], pt, x.tp, c);
+    c = el_ex_binary::width32_op(e, op[..-1], pt, x.tp, c);
     if !e.first_pass && !check_compound_result(e, op[..-1], pt, x.tp, c.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
     // `@FR-N-Store` (`compound_null_store`): a step that may answer null, into a field or an
     // element with no null of its own, is asked the store's question.
-    match el_ex_call::arith_type(e, vars, op[..-1], ex(p.code, el_types::base(pt)), x, c.tp) {
+    match el_ex_binary::arith_type(e, vars, op[..-1], ex(p.code, el_types::base(pt)), x, c.tp) {
       TyOptional { inner: cin } => {
         if !e.first_pass && !compound_slot_holds_null(e, vars, p.code, pt) && !el_convert::nstore_narrow(el_types::base(pt)) {
           _ = el_convert::nstore_unwrap_report(e, cin, el_types::base(pt), "the assignment target", e.at);
@@ -1240,6 +1257,14 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     if (calls(e, dsp, "OpGetVector") || calls(e, dsp, "OpVectorRef")) && match dsp { NdCall { args: dsa } => !(place_type(e, vars, dsa[0] ?? ir::NdNull) is TyOptional), _ => false } {
       pt = el_types::base(pt);
     }
+    // …and so is a present value of the enum (or one of its variants) into a nullable FIELD
+    // (`h.n = mkc(2)`, `h.s = ci`): `copy_ref` at `f_type.base()`, the copy overwriting the record
+    // the field's bytes hold, its absent tag 0 included (`@FR-C-Var`, `@FR-B-Ref-Write`).
+    nf_sed = el_types::struct_enum_def(el_types::base(pt));
+    nf_field = calls(e, el_ir::unspan(p.code), "OpGetField") && match el_ir::unspan(p.code) { NdCall { args: nfa } => len(nfa) == 3 && !calls(e, el_ir::unspan(nfa[0]!), "OpGetVector") && !calls(e, el_ir::unspan(nfa[0]!), "OpVectorRef"), _ => false };
+    if nf_field && !(x.tp is TyNull) && (el_types::struct_enum_def(el_types::base(x.tp)) == nf_sed || match el_types::base(x.tp) { TyReference { n: nfv } => nfv >= 0 && el::def(e, nfv).def_type == el::DT_ENUM_VALUE && el::def(e, nfv).parent == nf_sed, _ => false }) {
+      pt = el_types::base(pt);
+    }
   }
   if pt is TyOptional && !calls(e, el_ir::unspan(p.code), "OpGetDbRef") {
     pb = el_types::base(pt);
@@ -1389,12 +1414,17 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     // A record into a vector's record element is copied into the element (`copy_ref`), whatever
     // the index proves: the place is the element read (`OpGetVector`), a record there or a fault.
     // A literal is written field by field into the element instead: refused below.
+    // (…and so is a record into a record FIELD read through a nullable holder, `b.p.inner =
+    // mi(5)` with `p: P?`: `copy_ref`, whose copy lands nowhere when the holder is absent.)
+    if op == "=" && field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) >= 0 && calls(e, rd_place, "OpGetField") && !(e.p.nodes[rhs] is SStructLit) && match rd_place { NdCall { args: nha } => el_ir::unspan(nha[0] ?? ir::NdNull) is NdIf, _ => false } {
+      return record_place_write(e, vars, rd_place, pb, x);
+    }
     if op == "=" && !field_place && struct_ref(e, pb) >= 0 && !(x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) >= 0 && (calls(e, rd_place, "OpGetVector") || calls(e, rd_place, "OpVectorRef")) && (!(e.p.nodes[rhs] is SStructLit) || grouped_vector_elem(e, vars, rd_place)) {
       return record_place_write(e, vars, rd_place, pb, x);
     }
+    if op == "=" && !field_place && el_ex_append::nullable_vec_senum_elem_set(e, rd_place, pb, x) != null { return el_ex_append::nullable_vec_senum_elem_set(e, rd_place, pb, x)!; }
     // …and a NULLABLE record of the element's own struct (`v[i] = mp(0)`, `mp -> P?`): the
-    // non-null slot takes the type's default where it is absent (`convert`'s `?? S {}`, held as
-    // a record `??` holds it), then the copy.
+    // non-null slot takes the type's default where it is absent, then the copy.
     if op == "=" && !field_place && struct_ref(e, pb) >= 0 && x.tp is TyOptional && struct_ref(e, el_types::base(x.tp)) == struct_ref(e, pb) && el::def(e, struct_ref(e, pb)).def_type == el::DT_STRUCT && (calls(e, rd_place, "OpGetVector") || calls(e, rd_place, "OpVectorRef")) {
       xd = el_ex_null::coalesce_with(e, vars, x, el_ex_object::object_expr(e, vars, el::def(e, struct_ref(e, pb)).name, "", [], null));
       if e.first_pass {
@@ -1498,6 +1528,13 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
       }
       return ex(el::cl(e, "OpCopyRecord", [x.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, sed).known_type + (if fresh { 32768 } else { 0 }) }]), ir::TyVoid);
     }
+    // (A choice — `c.tp = match c.tp { Opt { inner } => inner, _ => c.tp }` — is `copy_ref`'s
+    // general source: read once through `stage_source_inside_place`, which copies it out of the
+    // place it may lie inside before the write releases that place, `@FR-H-CopySelf`.)
+    if !e.first_pass && (xc is NdIf || xc is NdCall || match xc { NdBlock { block: cb } => cb[0].name != "Object" && cb[0].name != "EnumUnitLit", _ => false }) {
+      skt = el::def(e, sed).known_type;
+      return ex(el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, el_ir::unspan(p.code), x.code, sed, skt), el_ir::unspan(p.code), ir::NdInt { n: skt }]), ir::TyVoid);
+    }
   }
   if op == "=" && sed >= 0 && !(pt is TyOptional) && (x.tp is TyNull) && el::def(e, sed).name == "JsonValue" && senum_place_ok {
     if !e.first_pass {
@@ -1528,11 +1565,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     if sfirst >= 0 {
       sx_enum = ex(x.code, ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(pt)), el_types::deps(el_types::base(x.tp))) });
-      sxd = el_ex_call::enum_coalesce(e, vars, sx_enum, el_ex_name::unit_variant(e, vars, sed, sfirst));
+      sxd = el_ex_binary::enum_coalesce(e, vars, sx_enum, el_ex_name::unit_variant(e, vars, sed, sfirst));
       if e.first_pass || el_types::is_unknown(sxd.tp) {
         return ex(ir::NdNull, ir::TyVoid);
       }
-      return ex(el::cl(e, "OpCopyRecord", [sxd.code, el_ir::unspan(p.code), ir::NdInt { n: el::def(e, sed).known_type }]), ir::TyVoid);
+      return ex(el::cl(e, "OpCopyRecord", [staged_place_source(e, vars, el_ir::unspan(p.code), sxd.code, sed, el::def(e, sed).known_type), el_ir::unspan(p.code), ir::NdInt { n: el::def(e, sed).known_type }]), ir::TyVoid);
     }
   }
   // A keyed FIELD written whole from a keyed value (`b.h = h`, `b.h = mk_h(3)`): replaced in,
@@ -1874,7 +1911,7 @@ fn record_compound(e: el::El, vars: el_vars::Vars, bin: text, place: ir::Node, p
 // Another record's value and a record holding a closure are refused by name.
 // Is `place` a narrow slot DECLARED nullable — read through its nullable op (`OpGetByteNullable`,
 // `OpGetShort`), not a dense one (`OpGetByte`, `OpGetShortRaw`) whose `?` is its receiver's?
-fn nullable_narrow_read(e: el::El, place: ir::Node) -> boolean {
+pub fn nullable_narrow_read(e: el::El, place: ir::Node) -> boolean {
   match el_ir::unspan(place) {
     NdCall { def_nr } => el::def(e, def_nr).name == "OpGetByteNullable" || el::def(e, def_nr).name == "OpGetShort",
     _ => false
@@ -1886,7 +1923,7 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   rd = struct_ref(e, pt);
   // (An element of a LINKED vector — any keyed collection over the record exists — is read
   // through `OpVectorRef`: the same place.)
-  if !el_ex_link::is_place_return_call(e, vars, place) && (!(place is NdCall) || !(calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef"))) {
+  if !el_ex_link::is_place_return_call(e, vars, place) && (!(place is NdCall) || !(calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef") || calls(e, place, "OpGetRecord"))) {
     el::refuse(e, "an assignment to a place that is not a plain local: {place_read(e, place)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2433,15 +2470,7 @@ pub fn holds_closure(e: el::El, rd: integer, seen: vector<integer>) -> boolean {
   false
 }
 
-// `parse_assign_op_inner`'s whole-vector arm for a vector field of a record local (P154): the
-// field cleared (`clear_vector_field`: a plain field, no keyed sibling, no field index) and the
-// value appended.  An owned local is appended as it is; a borrowing local, and a call, are first
-// copied into a `__p154_rhs_N` of their own (a call borrowing nothing is held there as it is),
-// so clearing the field cannot destroy what the value still reads.  The temporary is typed with
-// no deps, so it owns what it holds and is freed (loft#897); a projection into another record is
-// appended into it, never bound as an alias whose free would release that record (loft#939).
-// A call whose return buffer
-// could be the field itself (`buffer_is_the_place`) and any other value are refused by name.
+  // `parse_assign_op_inner`'s whole-vector arm for a vector field of a record local (P154, loft#897, loft#939).
 pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {
   holder = match place { NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 { el_ir::unspan(args[0]!) } else { ir::NdNull }, _ => ir::NdNull };
   base = place_root(e, holder);
@@ -2464,10 +2493,20 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
       return ex(ir::NdInsert { items: [copy0!] + el_ex_into::clear_vector_at(e, vars, place, pt) + [el::cl(e, "OpAppendVector", [place, ir::NdVar { n: tmp0 }, ir::NdInt { n: rec0 }])] + el_ex_into::keyed_sibling_view_fills(e, vars, place) }, ir::TyVoid);
     }
   }
-  if base < 0 || pd < 0 || (el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE) || x.tp is TyOptional || !(el_types::base(x.tp) is TyVector) || !el_types::is_equal(e, x.tp, ir::TyVector { inner: inner, dep: [] }) {
-    why = if base < 0 || pd < 0 { "the record is not a local" } else if el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE { "the record is not a plain struct" } else if x.tp is TyOptional { "the value is nullable" } else { "the value is {display_type_name(e, x.tp)}" };
+  // (`assign_vector_field`: a field place, `OpGetField`, whatever holds it — a local, a field or
+  // an element; a field DECLARED `vector<T>?` takes the whole-value replace for every copy, so a
+  // null source leaves it absent, and a nullable source is read as the vector it is.)
+  nfield = el_ex_object::field_declared_nullable(e, vars, place);
+  whole = if nfield { "OpReplaceVector" } else { "OpAppendVector" };
+  xb = el_types::base(x.tp);
+  if holder is NdNull || (pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE) || ((x.tp is TyOptional) && !nfield) || !(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] }) {
+    why = if holder is NdNull { "the record is not a local" } else if pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE { "the record is not a plain struct" } else if x.tp is TyOptional { "the value is nullable" } else { "the value is {display_type_name(e, x.tp)}" };
     refuse_known(e, x.tp, "a vector field of this record bound whole: {why}");
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  // `s.v = s.v` is no write: no clear (which would wipe the field) and no append.
+  if el_ir::unspan(x.code) == el_ir::unspan(place) {
+    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
   }
   // The row `OpAppendVector` copies by is Rust's `append_elem_tp`: a narrow integer at its width.
   rec = el_ex_vector::append_row(e, inner);
@@ -2482,13 +2521,13 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
   match val {
     NdVar { n: rv } => {
       if len(el_types::deps(el_vars::tp(vars, rv))) == 0 {
-        return ex(ir::NdInsert { items: clears + [el::cl(e, "OpAppendVector", [place, x.code, rt])] + reidx }, ir::TyVoid);
+        return ex(ir::NdInsert { items: clears + [el::cl(e, whole, [place, x.code, rt])] + reidx }, ir::TyVoid);
       }
       tmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
-      return ex(ir::NdInsert { items: [el_ir::v_set(tmp, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: tmp }, x.code, rt])] + clears + [el::cl(e, "OpAppendVector", [place, ir::NdVar { n: tmp }, rt])] + reidx }, ir::TyVoid);
+      return ex(ir::NdInsert { items: [el_ir::v_set(tmp, ir::NdNull), el::cl(e, whole, [ir::NdVar { n: tmp }, x.code, rt])] + clears + [el::cl(e, whole, [place, ir::NdVar { n: tmp }, rt])] + reidx }, ir::TyVoid);
     },
     NdCall { def_nr } => {
-      pb = place_buffer_of(e, vars, place, x.code);
+      pb = if nfield && (x.tp is TyOptional) { null } else { place_buffer_of(e, vars, place, x.code) };
       if pb != null {
         el_vars::mark_inline(vars, pb!.vr, "buffer_is_the_place");
         el_vars::set_skip_free(vars, pb!.vr, "buffer_is_the_place");
@@ -2498,7 +2537,7 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
     },
     _ => {}
   }
-  if el_types::base(x.tp) is TyVector {
+  if xb is TyVector {
     tmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
     proj = len(el_types::deps(x.tp)) > 0 || len(el_types::deps(el_types::base(x.tp))) > 0 || match el_ir::unspan(x.code) { NdCall { def_nr: pd } => own::is_projection_op(e.b, pd) && env_variable("LOFT_NO_UNTYPED_PROJECTION_COPY") == null, _ => false };
     fill: vector<ir::Node> = [];
@@ -2512,7 +2551,7 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
         },
         _ => {}
       }
-      fill = [el_ir::v_set(tmp, ir::NdNull)] + pre_ncc + [el::cl(e, "OpAppendVector", [ir::NdVar { n: tmp }, rhs_val, rt])];
+      fill = [el_ir::v_set(tmp, ir::NdNull)] + pre_ncc + [el::cl(e, whole, [ir::NdVar { n: tmp }, rhs_val, rt])];
     } else {
       match el_ir::unspan(x.code) {
         NdCall { def_nr: cd } => {
@@ -2525,7 +2564,7 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
       }
       fill = [el_ir::v_set(tmp, x.code)];
     }
-    return ex(ir::NdInsert { items: fill + clears + [el::cl(e, "OpAppendVector", [place, ir::NdVar { n: tmp }, rt])] + reidx }, ir::TyVoid);
+    return ex(ir::NdInsert { items: fill + clears + [el::cl(e, whole, [place, ir::NdVar { n: tmp }, rt])] + reidx }, ir::TyVoid);
   }
   refuse_known(e, x.tp, "a vector field bound whole from this value");
   ex(ir::NdNull, ir::TyVoid)
@@ -2545,7 +2584,10 @@ pub fn has_keyed_field(e: el::El, d: integer) -> boolean {
 // `rec` (or what `rec` views) and whose type can hold the field's vector or its record element.
 pub fn alias_reads(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::TypeT, items: vector<integer>) -> boolean {
   base = [rec] + viewed_by(vars, rec);
-  aliases = views_of(vars, base);
+  // Through the deps of every bind a local had on this pass (`views_of_any_bind`): a call
+  // rebind clears the type's list, and a path that skips the rebind still reaches this write
+  // with the earlier view (`@FR-B-Copy`).
+  aliases = views_of(vars, base, earlier: true);
   for b in base {
     if b != rec && !aliases.contains(b) {
       aliases += [b];
@@ -2586,8 +2628,9 @@ pub fn names_one_of(e: el::El, vars: el_vars::Vars, n: integer, vs: vector<integ
   false
 }
 
-// `Function::views_of`: every local whose borrows reach `roots`, transitively.
-pub fn views_of(vars: el_vars::Vars, roots: vector<integer>) -> vector<integer> {
+// `Function::views_of`: every local whose borrows reach `roots`, transitively; with `earlier`,
+// `Function::views_of_any_bind`: through the borrows of every bind it had on this pass too.
+pub fn views_of(vars: el_vars::Vars, roots: vector<integer>, earlier: boolean = false) -> vector<integer> {
   reach = roots;
   views: vector<integer> = [];
   grew = true;
@@ -2599,7 +2642,7 @@ pub fn views_of(vars: el_vars::Vars, roots: vector<integer>) -> vector<integer> 
       if reach.contains(w) {
         continue;
       }
-      for d in el_types::deps(el_vars::tp(vars, w)) {
+      for d in el_types::deps(el_vars::tp(vars, w)) + (if earlier { vars.viewed[w] ?? [] } else { [] }) {
         if reach.contains(d) && !reach.contains(w) {
           reach += [w];
           views += [w];
@@ -2741,6 +2784,11 @@ pub fn record_place_def(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer 
         ord = match el_ir::unspan(cond) { NdCall { def_nr: cd, args: ca } => if el::def(e, cd).name == "OpEqInt" && len(ca) == 2 { match el_ir::unspan(ca[1]!) { NdInt { n: on } => on, _ => -1 } } else { -1 }, _ => -1 };
         if ed >= 0 && ord >= 1 && ord - 1 < len(el::def(e, ed).attributes) {
           return el::variant_of(e, ed, el::def(e, ed).attributes[ord - 1]!.name);
+        }
+        // (A nullable record element read whole — `if <present> { payload } else { nullref }`,
+        // `a.rooms[0]` of a `vector<R?>` — holds the record its payload arm reads.)
+        if ed < 0 {
+          return record_place_def(e, vars, t);
         }
       }
       -1
@@ -2903,6 +2951,10 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
         v = el_vars::var(vars, name);
       }
     },
+    SPostfix { at: qat, op: qop, e: qe } => if qop == "?" && qe != null {
+      qres = el_ex_null::compound_discharge(e, vars, qat, op, qe!, rhs);
+      if qres != null { return qres!; }
+    },
     _ => {}
   }
   }
@@ -3020,6 +3072,12 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
           return ex(ir::NdInsert { items: [el::cl(e, "OpFillKeyed", [crx.code, cx.code, ir::NdInt { n: ckkt }, ir::NdInt { n: ckkt }, ir::NdInt { n: 65535 }])] }, ir::TyVoid);
         }
       }
+    }
+    // (On the first pass a place rooted in a local whose type names a type declared below —
+    // `t.1 += 1` of a `t: &(Pt, integer)` before `struct Pt` — is read on the second.)
+    croot = if e.first_pass { compound_root(e, vars, target) } else { -1 };
+    if croot >= 0 && el_types::type_has_unresolved(el_vars::tp(vars, croot)) {
+      return ex(ir::NdNull, ir::TyVoid);
     }
     el::refuse(e, "a compound assignment to a place that is not a known local");
     return ex(ir::NdNull, ir::TyVoid);
@@ -3266,6 +3324,16 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     tapp3 = text_payload_mirror(e, vars, v, ir::NdInsert { items: parts });
     return ex(if !e.first_pass && (stack_opt || (vt is TyOptional)) { el_ir::v_if(el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: v }]), tapp3, ir::NdNull) } else { tapp3 }, ir::TyVoid);
   }
+  // `@FR-F-Order` (`parse_assign_op`'s `change_var(to, &append_source)`): a local whose
+  // element type no bind decided (`ds = []`) takes the appended vector's, its own backing
+  // kept — the source's base type, no borrow of it.
+  if bin == "+" && (vt is TyVector) && el_types::is_unknown(vt) && match el_types::base(el_types::peel_link(x.tp)) { TyVector { inner: axi } => !el_types::is_unknown(axi), _ => false } {
+    if !el_vars::change_var_type(e, vars, v, el_types::without_deps(el_types::base(el_types::peel_link(x.tp)))) {
+      el::refuse(e, "a local that changes type: {retype_note(e, vars)}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    vt = el_vars::tp(vars, v);
+  }
   if el_types::is_unknown(vt) {
     // Already refused where its type was lost.
     return ex(ir::NdNull, ir::TyVoid);
@@ -3273,50 +3341,11 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   if bin == "+" && el_ex_literal::is_file(e, vt) {
     return el_ex_vector::file_append(e, vars, v, rhs, x);
   }
-  // `v += w` of two vectors resolves to `OpAppendVector` (`+=` is `Append`), its element row
-  // the narrow-aware one every append takes (`append_elem_tp`): `w`'s elements copied in.
-  // (Through a link — `dst: &vector<T>` — the vector the link names takes the elements.)
-  lvt = match vt { TyRefVar { inner: lvi } => if (lvi is TyVector) { lvi } else { vt }, _ => vt };
-  if bin == "+" && lvt is TyVector && e.first_pass && el_types::is_unknown(x.tp) {
-    return ex(ir::NdNull, ir::TyVoid);
-  }
-  // (`@FR-Op-Left`: a `&vector` source appends the vector it names — `o += w` reads through
-  // the link, `@FR-B-Ref-Read`.)
-  if bin == "+" && lvt is TyVector && el_types::base(el_types::peel_link(x.tp)) is TyVector {
-    elem = match lvt { TyVector { inner } => inner, _ => ir::TyVoid };
-    xelem = match el_types::base(el_types::peel_link(x.tp)) { TyVector { inner } => inner, _ => ir::TyVoid };
-    if !el_types::is_equal(e, elem, xelem) {
-      refuse_known(e, x.tp, "a vector appended a vector of another element type: {type_kind(xelem)}");
-      return ex(ir::NdNull, ir::TyVoid);
+  if bin == "+" {
+    lca = el_ex_append::local_collection_append(e, vars, v, vt, rhs, x);
+    if lca != null {
+      return lca!;
     }
-    x_unlinked = el_types::unlink(x.tp);
-    if (x_unlinked is TyOptional) && !(vt is TyOptional) && !(match vt { TyRefVar { inner: rvi } => rvi is TyOptional, _ => false }) {
-      match x_unlinked {
-        TyOptional { inner: lxin } => {
-          lcure_a = if e.first_pass { "" } else { el_convert::null_cure(e, vars, x.code, "the appended value", el_convert::source_type_name(e, lxin), false) };
-          _ = el_convert::nstore_unwrap_report(e, lxin, el_types::base(lvt), "the appended value", e.p.nodes[rhs].at, cure_for: lcure_a);
-        },
-        _ => {}
-      }
-    }
-    // (`a += a` appends the vector to itself — `OpAppendVector(a, a, <row>)`, which reads its
-    // length first.  A value that reads or writes `a` is appended as it stands: where it writes
-    // `a`, the scope pass reads the old contents first (`@FR-E-Asgn-Compound`,
-    // `scope_args::read_compound_place_first`).)
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    rec = el_ex_vector::append_row(e, elem);
-    if rec < 0 {
-      el::refuse(e, "a vector append of this element type: {type_kind(elem)}");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    el_vars::drop_use(vars, v);
-    // (A plain local's is answered as a one-statement insert, as Rust's is: spliced, its end takes
-    // the line marker a following statement on the same line keeps — as the field's append is.
-    // Through a `&` link it is the bare call.)
-    lapp = el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, x.code, ir::NdInt { n: rec }]);
-    return ex(if (vt is TyRefVar) { lapp } else { ir::NdInsert { items: [lapp] } }, ir::TyVoid);
   }
   // A link to a scalar (`n: &integer`) is read and written as the scalar it names, and a `τ?`
   // local steps as its `τ` does (`x += 1` is `OpAddInt`, the local keeping its `?`).
@@ -3362,29 +3391,6 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     }
     return ex(el_ir::v_set(v, rc.code), ir::TyVoid);
   }
-  // `keyed_local_fill`: a vector of the collection's records added to a keyed local
-  // (`h += w`) is filed record by record — `OpFillKeyed(h, w, <keyed>, <keyed>, 65535)` in an
-  // `Insert` of its own.  (Rust's `0x8000` give-away bit — `call_gives_away_its_store` — is not
-  // carried: a call answering into this frame's `__ref_N` gives nothing away.)  Pass 1 emits
-  // nothing.
-  kvt = el_types::peel_link(vt);
-  if bin == "+" && keyed_kind(el_types::base(kvt)) && !(el_types::base(kvt) is TyVector) && !(kvt is TyOptional) && keyed_kind(el_types::base(el_types::peel_link(x.tp))) && !(el_types::base(el_types::peel_link(x.tp)) is TyVector) {
-    el_vars::drop_use(vars, v);
-    if !e.first_pass {
-      dest_nm2 = el_convert::source_type_name(e, el_types::without_deps(el_types::base(kvt)));
-      elem_nm2 = el::def(e, el_types::keyed_elem(el_types::base(kvt))).name;
-      el::diag_error(e, e.at, "cannot append a whole `{dest_nm2}` to another — a keyed collection's `+=` takes one `{elem_nm2}` element written `[…]`, or a `vector<{elem_nm2}>` of them");
-    }
-    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
-  }
-  if bin == "+" && keyed_kind(kvt) && !(kvt is TyOptional) && match el_types::base(el_types::peel_link(x.tp)) { TyVector { inner: kvi } => struct_ref(e, kvi) >= 0 && struct_ref(e, kvi) == el_types::keyed_elem(el_types::base(kvt)), _ => false } && !(el_ir::unspan(x.code) is NdInsert) {
-    el_vars::drop_use(vars, v);
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    kkt = el_schema::keyed_type(e, el_types::without_deps(el_types::base(kvt)));
-    return ex(ir::NdInsert { items: [el::cl(e, "OpFillKeyed", [ir::NdVar { n: v }, x.code, ir::NdInt { n: kkt }, ir::NdInt { n: kkt }, ir::NdInt { n: 65535 }])] }, ir::TyVoid);
-  }
   if !el_ex_call::scalar(sv) || sv is TyVoid {
     el::refuse(e, "a compound assignment to a local of this type: {type_kind(sv)}");
     return ex(ir::NdNull, ir::TyVoid);
@@ -3392,14 +3398,14 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // `@FR-E-Asgn-Compound` step 4: `v op= x` computes `v op x` by `@FR-E-Op`, the operator
   // resolved on the slot's type and the right side's OWN type, as the plain `v op x` is.
   r = call_op(e, vars, bin, [ir::NdVar { n: v }, x.code], [sv, x.tp], spelled: op);
-  r = el_ex_call::width32_op(e, bin, sv, x.tp, r);
+  r = el_ex_binary::width32_op(e, bin, sv, x.tp, r);
   // The target's mention is taken back once (loft#1816).
   el_vars::drop_use(vars, v);
   // `@FR-N-Join`: an inferred local stepped by a value that may be null (`s += a / b`,
   // `@FR-N-Div`) is `τ?`, as
   // `change_var_type`'s nullable arm makes it (`compound_null_store`); a declared slot keeps its
   // declaration (`@FR-N-Decl`) and a link the type of the place it names.
-  r.tp = el_ex_call::arith_type(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, r.tp);
+  r.tp = el_ex_binary::arith_type(e, vars, bin, ex(ir::NdVar { n: v }, vt), x, r.tp);
   if !e.first_pass && !check_compound_result(e, bin, vt, x.tp, r.tp) {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -3444,38 +3450,7 @@ pub fn bind_text_link_kind(e: el::El, vars: el_vars::Vars, at: integer, v: integ
   }
 }
 
-fn is_keyed_field_in_defs(e: el::El, d_nr: integer, fname: text) -> boolean {
-  if d_nr < 0 || d_nr >= len(e.b.data.definitions) || fname == "" {
-    return false;
-  }
-  snm = el::def(e, d_nr).name;
-  for df in e.b.data.definitions {
-    if df.def_type == el::DT_STRUCT {
-      for da in df.attributes {
-        at0 = el_types::base(el_types::peel_link(da.typedef[0] ?? ir::TyVoid));
-        if el_types::keyed_elem(at0) == d_nr && el_types::key_names(at0).contains(fname) {
-          return true;
-        }
-      }
-    }
-    dnm = df.name;
-    for pfx in ["sorted<", "hash<", "index<", "radix<", "trie<"] {
-      head = "{pfx}{snm}[";
-      if dnm.starts_with(head) {
-        rb = dnm.find("]");
-        if rb != null && rb! > len(head) {
-          keys = dnm[size(head)..rb!];
-          for kp in keys.split(',') {
-            kt = kp.trim();
-            kn = if kt.starts_with("-") { kt[1..].trim() } else { kt };
-            if kn == fname {
-              return true;
-            }
-          }
-        }
-      }
-    }
-  }
+fn is_keyed_field_in_defs(_e: el::El, _d_nr: integer, _fname: text) -> boolean {
   false
 }
 
@@ -3709,7 +3684,7 @@ pub fn validate_place_write(e: el::El, vars: el_vars::Vars, at: integer, target:
           at_def = el::def(e, d_nr).attributes[a]!;
           ft = at_def.typedef[0] ?? ir::TyVoid;
           owner_kind = if el::def(e, d_nr).def_type == el::DT_ENUM_VALUE { "variant" } else { "struct" };
-          if !at_def.mutable || is_keyed_field_in_defs(e, d_nr, fname) {
+          if !at_def.mutable {
             el::diag_error(e, at, "Cannot write to key field {el::def(e, d_nr).name}.{fname} create a record instead");
           } else if rv >= 0 && rv < len(vars.vars) && (vars.vars[rv]!.amp_link || vars.amp_places.contains(rv)) {
             for kdep in el_types::deps(el_types::peel_link(el_vars::tp(vars, rv))) {
@@ -3918,7 +3893,11 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
   }
   match declared! {
     TyTuple { elems: rel } => {
-      rok = len(rel) > 0 && len([for rm in rel if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple { 1 }]) == 0;
+      bad_els = [for rm in rel if (rm is TyOptional) || (el_types::base(rm) is TyFunction) || (el_types::base(rm) is TyRoutine) || (el_types::base(rm) is TyTuple) { rm }];
+      rok = len(rel) > 0 && len(bad_els) == 0;
+      if !rok && !e.first_pass && len(bad_els) > 0 {
+        el::diag_error(e, e.p.nodes[tn].at, "a `&` reference tuple cannot hold a `{el_convert::source_type_name(e, bad_els[0]!)}` element — a nullable, fn-ref or nested-tuple element has no record form the reference can address; take the tuple by value and return a new one, or use a struct");
+      }
       rtd = if rok { el_types::tuple_def_of(e, rel) } else { -1 };
       if rtd >= 0 {
         declared = ir::TyReference { n: rtd, dep: [] };
@@ -3939,7 +3918,7 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
     vars.annotated += [v];
   }
   _ = el_ex_assign::refuse_bind_of_binder(e, vars, rhs);
-  x = el_ex_vector::unary(e, vars, "&", rhs);
+  x = el_ex_link::amp_decl_rhs(e, vars, v, declared!, rhs);
   if e.first_pass {
     el_head_cells::note_amp_bind_pass1(e, vars, v, rhs, x.code, x.tp);
   } else {
@@ -3964,6 +3943,9 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
       el_vars::set_type(vars, v, x.tp);
     }
     el_ex_vector::link_origin(e, vars, v, x.code);
+    if !e.first_pass {
+      el_vars::set_amp_container_link(vars, v);
+    }
     if el_types::base(declared!) is TyVector && !e.first_pass {
       if !vars.vec_links.contains(v) {
         vars.vec_links += [v];
@@ -4059,6 +4041,17 @@ pub fn text_payload_mirror(e: el::El, vars: el_vars::Vars, v: integer, assign_co
 }
 
 #long "inherited"
+// A plain number type, not null: an `integer`, a `float` or a `single` is settled on the first
+// pass, so a declaration's conversion between them is decided there.
+fn numeric_scalar(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    _ => false
+  }
+}
+
 pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean = false) -> Ex {
   if !special && !value_const && tn != null && rhs != null && match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false } {
     ro = match e.p.nodes[rhs!] { SUnary { e: ue } => ue ?? -1, _ => -1 };
@@ -4085,13 +4078,14 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     }
     return ex(if e.first_pass { ir::NdNull } else { el_ir::v_set(cv, cx.code) }, ir::TyVoid);
   }
+  if special && !value_const && tn != null && rhs != null {
+    return amp_declaration(e, vars, name, tn!, rhs!);
+  }
   if special || tn == null || rhs == null {
     el::refuse(e, "a `&` or `const` declaration, or one without a value");
     return ex(ir::NdNull, ir::TyVoid);
   }
   ended = el_ex_assign::ended_binding(vars, name);
-  // (A declared bind's chain starts at its receiver literal as a plain bind's does: Rust's
-  // `orig_lhs` is the declared local.)
   el_ex_assign::receiver_literal(e, vars, rhs!);
   v = el_ex_object::binding_var(e, vars, name);
   if v < 0 {
@@ -4101,8 +4095,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if declared == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  // `@FR-B-Scope`, loft#1700: a DECLARED bind after the name's block ended starts a binding of
-  // its own as the undeclared one does, named by the position past its `=`.
+  // `@FR-B-Scope`, loft#1700: a DECLARED bind after the name's block ended starts a fresh binding.
   ended_split = false;
   if ended >= 0 && ended == v {
     eq_tok = match e.p.nodes[tn!] { STy { at: tat } => tat, STyFn { at: tat } => tat, STyTuple { at: tat } => tat, _ => 0 };
@@ -4328,6 +4321,8 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   vars.copy_into = bind_copy_leaf(e, rhs!);
   outer_target = vars.assign_target;
   vars.assign_target = v;
+  outer_decl_bind = vars.bind_rhs;
+  vars.bind_rhs = true;
   outer_expect_node = vars.expect_node;
   outer_expect = ex(ir::NdNull, vars.expect);
   vars.expect_node = rhs!;
@@ -4339,6 +4334,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     TyEnum { n: dhn } => { vars.enum_hint = dhn; },
     _ => {}
   }
+  diag_rhs0 = len(e.diags.entries);
   x = el_ex_assign::expression(e, vars, rhs!);
   vars.enum_hint = keep_decl_hint;
   vars.wide_lit_ok = keep_decl_wlo;
@@ -4362,10 +4358,16 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   }
   vars.expect_node = outer_expect_node;
   vars.expect = outer_expect.tp;
+  vars.bind_rhs = outer_decl_bind;
   vars.assign_target = outer_target;
   vars.copy_into = outer_copy;
   vars.read_into = outer_into;
   vars.slice_node = outer_slice;
+  if vars.sunk_bind == v && v >= 0 {
+    vars.sunk_bind = -1;
+    _ = el_vars::change_var_type(e, vars, v, vars.sunk_tp);
+    return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), x.code] }, ir::TyVoid);
+  }
   // `@FR-C-Never`: a declared local bound to a value that never arrives is typed so, as an
   // inferred one is — the block then keeps the value alone and drops what follows.
   if !e.first_pass && x.tp is TyNever {
@@ -4390,7 +4392,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   x.tp = el_ex_bind::record_copy_type(e, vars, v, rhs!, x.tp);
   x.code = el_ex_bind::discharge_copy_typed(e, rhs!, x);
   if v >= 0 && !el_ex_bind::is_link(e, rhs!) {
-    x = el_ex_bind::materialize_capture_bind(e, vars, x);
+    x = el_ex_bind::materialize_capture_bind(e, vars, x, post_scope_lints::syn_node_at(e.p, rhs!));
   }
   // (`parse_assign_op_inner`'s `@FR-B-Copy` mark for a text, which a declared bind reaches as an
   // inferred one does: a text read out of a place is a COPY of it.)
@@ -4421,6 +4423,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     x = ux!;
   }
   x = el_ex_tuple::unbox_tuple_bind(e, vars, v, x);
+  x = el_ex_tuple::unbox_for_declared(e, vars, x, declared!);
   // `parse_declared`: `if !narrow_store_checks(…) { convert(…) }` — a `??` the narrow slot guards
   // inside is not converted again, so its subject takes one checked cast.
   pre = if e.first_pass { null } else { el_convert::guard_discharge(e, vars, x.code, declared!) };
@@ -4485,13 +4488,15 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     db = el_types::base(declared!);
     c = if db is TyVector || el_convert::struct_enum(db) { el_convert::null_of(e, ir::TyReference { n: 0, dep: [] }) } else { el_convert::null_of(e, el_types::without_deps(db)) };
   }
-  // The first pass's value is the second pass's to convert where its type is still settling.
-  if c == null && e.first_pass {
-    c = x.code;
-  }
+  // The first pass's value is the second pass's to convert where its type is still settling.  A
+  // numeric value into a numeric declaration has settled (`integer ⊔ float` is `float` on either
+  // pass), so it is refused on the first pass, as Rust's is: a file with a pass-1 error runs no
+  // second pass, and the refusal would be lost.
+  num_settled = numeric_scalar(x.tp) && numeric_scalar(declared!);
+  if c == null && e.first_pass && !num_settled { c = x.code; }
   if c == null {
-    if !diagnostics::has_errors(e.diags) {
-      if !e.first_pass && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {
+    if len([for de1 in e.diags.entries[diag_rhs0..] if de1.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
+      if (!e.first_pass || num_settled) && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {
         el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, v)}' cannot change type from {el_ex_base::display_type_name(e, declared!)} to {el_ex_base::display_type_name(e, x.tp)}; use a new variable name or cast with 'as'");
       } else {
         refuse_known(e, x.tp, "a value its declared type converts: {type_kind(x.tp)} to {type_kind(declared!)}");
@@ -4518,7 +4523,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // A declared keyed local bound from a loft function's CALL — dense or `τ?` — is replaced into, as
   // a plain bind is (`assign_keyed_rebind`'s call arm: `dn = null; OpReplaceKeyed(mk(5), dn, …)`).
   if !e.first_pass && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && match el_ir::unspan(c!) { NdCall { def_nr: dcd } => starts_with(el::def(e, dcd).name, "n_"), _ => false } {
-    return el_ex_assign::keyed_call_copy(e, vars, v, ex(c!, x.tp), el_vars::tp(vars, v), []);
+    return el_keyed_assign::keyed_call_copy(e, vars, v, ex(c!, x.tp), el_vars::tp(vars, v), []);
   }
   if !e.first_pass && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && !el_ex_bind::is_link(e, rhs!) {
     match el_ir::unspan(c!) {
@@ -4561,6 +4566,10 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     }
   }
   if !e.first_pass && pre == null {
+    match el_types::base(declared!) {
+      TyTuple { elems: dslots } => match el_types::base(x.tp) { TyTuple { elems: dvals } => { code = el_convert::narrow_tuple_members(e, vars, code, dslots, dvals); }, _ => {} },
+      _ => {}
+    }
     g = el_convert::guard_discharge(e, vars, code, declared!);
     code = g ?? el_convert::guard_range(e, code, declared!, el_convert::guard_source(vars, code, x.tp), declared! is TyOptional);
   }
@@ -4597,7 +4606,7 @@ fn keyed_field_in_group(e: el::El, vars: el_vars::Vars, kplace: ir::Node) -> boo
 }
 
 // `OpFillKeyed(parent, src, knr, struct_kt, field_nr)` for `kplace = OpGetField(parent, off, knr)`.
-fn keyed_fill_op(e: el::El, vars: el_vars::Vars, kplace: ir::Node, src: ir::Node, keyed_src: boolean = false, tp_override: integer = -1) -> ir::Node? {
+pub fn keyed_fill_op(e: el::El, vars: el_vars::Vars, kplace: ir::Node, src: ir::Node, keyed_src: boolean = false, tp_override: integer = -1) -> ir::Node? {
   args = match kplace { NdCall { args: pa } => pa, _ => [] };
   if len(args) != 3 {
     return null;
@@ -4649,7 +4658,7 @@ fn field_vec_lit_assign(e: el::El, vars: el_vars::Vars, p: Ex, rhs: integer) -> 
   finner = match el_types::base(p.tp) { TyVector { inner: pvi } => pvi, _ => ir::TyVoid };
   fpush = el_ex_literal::push_op(finner) != "";
   fitems: vector<integer> = match e.p.nodes[rhs] { SVecLit { items: fits } => fits, _ => [] };
-  if !(froot >= 0 && frd >= 0 && (el::def(e, frd).def_type == el::DT_STRUCT || el::def(e, frd).def_type == el::DT_ENUM_VALUE) && (fpush || !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) || (!e.first_pass && el_ex_append::other_name_reads(e, vars, fplace, froot, finner, fitems)))) {
+  if !(froot >= 0 && frd >= 0 && (el::def(e, frd).def_type == el::DT_STRUCT || el::def(e, frd).def_type == el::DT_ENUM_VALUE) && (fpush || el_ex_append::all_call_items(e, fitems) || !el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, froot)) || (!e.first_pass && el_ex_append::other_name_reads(e, vars, fplace, froot, finner, fitems)))) {
     return null;
   }
   fa2 = el_ex_append::field_append(e, vars, p, rhs);
@@ -4832,5 +4841,17 @@ pub fn replace_place_node(e: el::El, n: ir::Node, target: ir::Node, src: integer
       ir::NdLoop { block: [b] }
     },
     _ => n
+  }
+}
+
+// The local a compound assignment's place is rooted in — `t` of `t.1`, `t.0.x`, `t.v[2]` — or -1.
+fn compound_root(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 },
+    STupleGet { e: tge } => if tge == null { -1 } else { compound_root(e, vars, tge!) },
+    SMember { e: me, call } => if call || me == null { -1 } else { compound_root(e, vars, me!) },
+    SIndex { e: ie } => if ie == null { -1 } else { compound_root(e, vars, ie!) },
+    SParen { e: pe } => if pe == null { -1 } else { compound_root(e, vars, pe!) },
+    _ => -1
   }
 }

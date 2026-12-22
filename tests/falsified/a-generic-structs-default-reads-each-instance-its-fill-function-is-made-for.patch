@@ -1,0 +1,55 @@
+diff --git a/selfhost/src/el_upgrade.loft b/selfhost/src/el_upgrade.loft
+index 66d22585c8..ff94daad5f 100644
+--- a/selfhost/src/el_upgrade.loft
++++ b/selfhost/src/el_upgrade.loft
+@@ -13,7 +13,6 @@ use el_ir;
+ use el_vars;
+ use el_expressions;
+ use el_ex_base;
+-use el_types;
+ 
+ pub fn synth_upgrade_drain(e: el::El) {
+   loads: vector<integer> = [];
+@@ -125,11 +124,10 @@ fn wrap_list(l: vector<ir::Node>, loads: vector<integer>, drain: integer) -> vec
+ }
+ 
+ // `synth_upgrade_fills`' selection: a stored field of a program struct whose declared default is
+-// neither absent, a constant, nor a literal (`fold_declared_default`).  An open instance
+-// (`Box<T>` inside a template) is no stored type.
++// neither absent, a constant, nor a literal (`fold_declared_default`).
+ fn needs_fills(e: el::El) -> boolean {
+   for d in e.b.data.definitions {
+-    if d.def_type != el::DT_STRUCT || d.known_type == el::NO_TYPE || starts_with(d.name, "__") || el_types::is_open_instance(e, d#index) {
++    if d.def_type != el::DT_STRUCT || d.known_type == el::NO_TYPE || starts_with(d.name, "__") {
+       continue;
+     }
+     for a in d.attributes {
+diff --git a/src/parser/definitions.rs b/src/parser/definitions.rs
+index 51f8436934..3a88686d3a 100644
+--- a/src/parser/definitions.rs
++++ b/src/parser/definitions.rs
+@@ -10498,12 +10498,9 @@ impl Parser {
+     pub(crate) fn synth_upgrade_fills(&mut self) {
+         let mut todo: Vec<(u32, usize)> = Vec::new();
+         for d_nr in 0..self.data.definitions() {
+-            // An open instance (`Box<T>` inside a template) is no stored type: a store holds
+-            // the concrete instances its monomorphs name, each with fills of its own.
+             if self.data.def_type(d_nr) != DefType::Struct
+                 || self.data.def(d_nr).known_type() == u16::MAX
+                 || self.data.def(d_nr).name().starts_with("__")
+-                || self.data.is_open_instance(d_nr)
+             {
+                 continue;
+             }
+@@ -10544,10 +10541,7 @@ impl Parser {
+         let outer_context = self.context;
+         self.context = f_nr;
+         let a_type = self.data.def(d_nr).attributes()[a_nr].typedef.clone();
+-        // A generic instance's default reads its fields as its template deferred them
+-        // (`Parser::TV_FIELD`): bound to this instance, as a construction site binds them.
+-        let default = self.data.def(d_nr).attributes()[a_nr].value.clone();
+-        let mut default = self.bind_instance_code(default, d_nr);
++        let mut default = self.data.def(d_nr).attributes()[a_nr].value.clone();
+         // The two shapes `object_init` treats apart, treated the same: a struct-enum unit
+         // variant builds in a work-ref of its own, every other default reads `$` as the record.
+         if let Some(own) = Self::variant_default_ref(&default) {

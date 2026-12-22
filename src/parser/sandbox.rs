@@ -231,7 +231,15 @@ impl Parser {
     /// is the host's primary surface — the contract a modder iterates against.
     #[must_use]
     pub fn sandbox_admission_errors(&self) -> Vec<String> {
-        let caps = self.sandbox_admit().into_iter().map(|v| {
+        // In source order, not definition order: a lambda is defined when its body is read,
+        // after every header, and the report must not depend on that (`@FR-F-Order`).
+        let mut admit = self.sandbox_admit();
+        admit.sort_by_cached_key(|v| {
+            let at = crate::sandbox::reference_position(&self.data, v.from(), v.symbol())
+                .unwrap_or_else(|| *self.data.def(v.from()).position());
+            (at.file.to_string(), at.line, at.pos)
+        });
+        let caps = admit.into_iter().map(|v| {
             crate::sandbox::describe_violation(&self.data, &self.sandbox, &self.designations(), &v)
         });
         let totality = self

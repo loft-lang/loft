@@ -33,6 +33,7 @@ src/bin/loft-keygen.rs	host
 src/bin/loft-lsp.rs	host
 src/btree.rs	runtime
 src/build_phase.rs	host
+src/build_times.rs	host
 src/c/bodies.rs	not ported
 src/c/body/apart_value.rs	not ported
 src/c/component.rs	host
@@ -47,6 +48,7 @@ src/c_shim.rs	host
 src/cache.rs	host
 src/cache_gc.rs	host
 src/call_frames.rs	runtime
+src/call_graph.rs	host
 src/cargo_layout.rs	host
 src/compiled_stdlib.rs	host
 src/components.rs	host
@@ -219,7 +221,6 @@ src/resolution_scope.rs	not ported
 src/rewrite_census.rs	host
 src/rpc.rs	host
 src/runtime_error.rs	runtime
-src/scopes/by_index.rs	not ported
 src/scopes/leak_check.rs	not ported
 src/scopes/placed_facts.rs	not ported
 src/scopes/text_return_check.rs	not ported
@@ -266,3 +267,4 @@ src/wasm_threads.rs	host
 src/web_browser.rs	host
 src/web_bytes.rs	host
 src/ws_handshake.rs	host
+src/parser/header_sweep_tests.rs	host

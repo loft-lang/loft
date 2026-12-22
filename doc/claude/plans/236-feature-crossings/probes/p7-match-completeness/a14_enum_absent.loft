@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// PRESENCE: a `Color?` that is null under an arm for every variant.  (M-Exhaust) promises no value falls
+// through; null is no variant, so no arm describes it.
+enum Color { Red, Green, Blue }
+fn n(c: Color?) -> text? { match c { Red => "red", Green => "green", Blue => "blue" } }
+fn main() { c: Color? = null; println(n(c) ?? "absent"); }
+// EXPECT: absent

@@ -1817,7 +1817,7 @@ fn init_slot(g: Gen, v: integer, op: text) {
 }
 
 fn raw_null(n: ir::Node) -> boolean {
-  match n {
+  match unspan(n) {
     NdNull => true,
     _ => false,
   }

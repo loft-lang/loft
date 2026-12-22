@@ -2,6 +2,9 @@ uncarried	0
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_def_fields.loft
+port	selfhost/src/el_def_types.loft
+port	selfhost/src/el_def_place_return.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_drop.loft
 port	selfhost/src/el_head_cells.loft
@@ -14,7 +17,7 @@ registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the
 registered	@FR-B-View-Base	A struct constant's element is copied where a bind reads it, at the use site, not at the constant's declaration.	selfhost/src/el_vars.loft
 registered	@FR-H-WriteLocked-Static	A struct constant's element handed to a writing parameter is copied at the call, not at the constant's declaration.	selfhost/src/el_ex_call.loft
 registered	@C123	The port refuses a `both` first parameter by name (`parse_function`'s "a method: both"), so it owes no deprecation warning for one.
-registered	@FR-N-Domain	A domain-partial function keeps the `-> τ?` the standard library declares; the rule is kept where the call is typed.	selfhost/src/el_ex_call.loft
+registered	@FR-N-Domain	A domain-partial function keeps the `-> τ?` the standard library declares; the rule is kept where the call is typed.	selfhost/src/el_ex_binary.loft
 registered	@PLN107	The site is a dead-store debug dump behind a switch the port does not have, and a switch is never carried.
 registered	@PLN115	The port records no resolution index (`src/resolution.rs` is listed `not ported` in NONE.tsv), so a parameter's declaration occurrence is not recorded.
 registered	@FR-B-RefType-OfVar	The port refuses a `&` in a type position (a field, an element, a tuple member) by name in its syntax diagnostics, not in the type reader.	lib/loft_syntax/src/lex_syntax_diag.loft
@@ -33,7 +36,6 @@ registered	@FR-Col-Group	A keyed member beside a `vector<S?>` is re-typed over i
 registered	@FR-Const-VirtualReject	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/Const-VirtualReject/a-const-virtual-field-is-refused-as-redundant-refused.loft shows it
 registered	@FR-G-NoRefParam	the port owes it: the loft-in-loft holdout loft-suite/rules/coroutines/G-NoRefParam/a-generator-refuses-a-reference-to-a-record-a-text-or-self.loft shows it
 registered	@FR-G-Scope	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Scope/an-interface-is-a-bound-not-a-type-refused.loft shows it
-registered	@FR-H-RefElem	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-RefElem/1972-a-collection-refuses-reference-elements.loft shows it
 registered	@FR-L-Narrow	the port owes it: the loft-in-loft holdout loft-suite/rules/tuples/T-Proj/102b-pass1-expected-errors.loft shows it
 registered	@FR-L-Narrow-Alias	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-Narrow-Alias/167-a-size-is-written-in-a-type-alias.loft shows it
 registered	DESIGN_DECISIONS.md	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-Null/1428-a-nullable-index-field-is-still-an-index.loft shows it

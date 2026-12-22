@@ -41,6 +41,7 @@ use el_ex_name;
 use el_ex_into;
 use el_ex_iter_attr;
 use el_ex_link;
+use post_scope_lints;
 
 // `collection_bind_source`'s copy verdicts for a vector source: a bare variable, or a one-level
 // field read off a record local that owns its store.
@@ -93,26 +94,233 @@ pub fn discharge_copy_typed(e: el::El, rhs: integer, x: Ex) -> ir::Node {
   x.code
 }
 
-// `materialized_capture_bind` (loft#1489): a whole-value bind of a captured struct record copies
-// the capture into a frame-owned work ref behind an absence guard.
-pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
-  if !e.first_pass && reads_a_capture_whole(e, x.code) {
-    match el_types::base(x.tp) {
-      TyReference { n: td } => {
-        if el::def(e, td).def_type == el::DT_STRUCT {
-          kt = ir::NdInt { n: el::def(e, td).known_type };
-          w = el_vars::work_ref(vars, ir::TyReference { n: td, dep: [] });
-          wb = ir::NdVar { n: w };
-          copied = ir::TyReference { n: td, dep: [w] };
-          copy = el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [wb, kt]), el::cl(e, "OpCopyRecord", [x.code, wb, kt]), wb], copied, "materialized_capture_bind");
-          ntp = if x.tp is TyOptional { ir::TyOptional { inner: copied } } else { copied };
-          return ex(el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), el::cl(e, "OpNullRefSentinel", []), copy), ntp);
-        }
-      },
-      _ => {}
+// `copy_captured_record` (`@FR-B-Copy`): the copy a plain bind makes of a CAPTURED record its value
+// hands over whole — the capture itself, or a branch, a `match` or a `??` with an arm that is.  The
+// copy is a work-ref's, which the frame frees; one serves every arm, since one arm runs.  Any
+// other arm keeps what it has.  `LOFT_NO_CAPTURE_ARM_COPY=1` copies the bare capture alone.
+pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex, at: integer) -> Ex {
+  if e.first_pass || e.closure_var < 0 {
+    return x;
+  }
+  shaped = match el_types::base(x.tp) {
+    TyReference { n: td } => {
+      if el::def(e, td).def_type != el::DT_STRUCT {
+        return x;
+      }
+      ir::TyReference { n: td, dep: [] }
+    },
+    TyEnum { n: ted, is_ref: ter } => {
+      if !ter || starts_with(el::def(e, ted).name, "__nullable<") {
+        return x;
+      }
+      ir::TyEnum { n: ted, is_ref: true, dep: [] }
+    },
+    _ => return x
+  };
+  bare = reads_a_capture_whole(e, x.code);
+  if !bare && (!hands_over_a_capture(e, vars, x.code) || env_variable("LOFT_NO_CAPTURE_ARM_COPY") != null) {
+    return x;
+  }
+  if post_scope_lints::refuse_captured_copy(e, at, shaped) {
+    return x;
+  }
+  w = if bare { el_vars::work_ref(vars, shaped) } else { el_vars::work_ref_p2(vars, shaped) };
+  named: vector<integer> = [];
+  code = copy_capture_tails(e, vars, x.code, w, el_types::with_deps(shaped, [w]), named);
+  if bare {
+    copied = el_types::with_deps(shaped, [w]);
+    return ex(code, if x.tp is TyOptional { ir::TyOptional { inner: copied } } else { copied });
+  }
+  ex(code, views_the_copy(e, vars, x.tp, w, code, named))
+}
+
+// Does a path of `n` hand over a captured record whole?  Every tail not named here has a store of
+// its own or views a place, and neither is copied by a bind.
+fn hands_over_a_capture(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { t, f } => hands_over_a_capture(e, vars, t) || hands_over_a_capture(e, vars, f),
+    NdBlock { block } => {
+      bl = block[0]!;
+      if reads_a_captured_cell(e, vars, bl) {
+        return true;
+      }
+      r = el_types::base(bl.result[0] ?? ir::TyVoid);
+      !(r is TyVoid) && !(r is TyNull) && list_hands_over_a_capture(e, vars, bl.operators)
+    },
+    NdInsert { items } => list_hands_over_a_capture(e, vars, items),
+    _ => reads_a_capture_whole(e, n) || reads_a_cell_field(e, vars, n)
+  }
+}
+
+// `hands_over_a_capture` of a statement list: its tail, or the bind of a `??` hoist the tail hands
+// back.
+fn list_hands_over_a_capture(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> boolean {
+  k = len(ops);
+  if k == 0 {
+    return false;
+  }
+  tail = ops[k - 1]!;
+  if hands_over_a_capture(e, vars, tail) {
+    return true;
+  }
+  for i in 0..k - 1 {
+    if hoist_handed_back(vars, ops[i]!, tail) && match el_ir::unspan(ops[i]!) { NdSet { inner } => hands_over_a_capture(e, vars, inner), _ => false } {
+      return true;
     }
   }
-  x
+  false
+}
+
+// Does `op` bind the temp of a `??` that a path of `tail` hands back?
+fn hoist_handed_back(vars: el_vars::Vars, op: ir::Node, tail: ir::Node) -> boolean {
+  match el_ir::unspan(op) {
+    NdSet { var: v } => {
+      l = el_vars::label(vars, v);
+      (starts_with(l, "__ncc_") || starts_with(l, "_ncr_")) && a_tail_is_var(tail, v)
+    },
+    _ => false
+  }
+}
+
+fn a_tail_is_var(n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: x } => x == v,
+    NdIf { t, f } => a_tail_is_var(t, v) || a_tail_is_var(f, v),
+    NdBlock { block } => len(block[0].operators) > 0 && a_tail_is_var(block[0].operators[-1]!, v),
+    NdInsert { items } => len(items) > 0 && a_tail_is_var(items[-1]!, v),
+    _ => false
+  }
+}
+
+// Is this block the read of a captured `S?` or `E?` that a closure WRITES?  Such a capture is a
+// `__cell_` record holding the tagged slot (`@FR-L-CapWrite`), so the read of the whole variable
+// is a tagged read of the cell's one field: `S?`'s names the field, `E?`'s the cell.
+fn reads_a_captured_cell(e: el::El, vars: el_vars::Vars, bl: ir::Block) -> boolean {
+  if len(bl.operators) == 0 {
+    return false;
+  }
+  slot = match el_ir::unspan(bl.operators[0]!) { NdSet { inner } => inner, _ => return false };
+  if bl.name == "nullable_slot_read" {
+    return reads_a_cell_field(e, vars, slot);
+  }
+  bl.name == "enum_slot_read_named" && is_a_captured_cell(e, vars, slot)
+}
+
+// Is `n` the one field of a captured `__cell_` record?
+fn reads_a_cell_field(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) == 3 && el_ir::unspan(args[1]!) == ir::NdInt { n: 0 } && is_a_captured_cell(e, vars, args[0]!),
+    _ => false
+  }
+}
+
+// Is `n` a capture read whole whose slot holds a `__cell_` record?
+fn is_a_captured_cell(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  if !reads_a_capture_whole(e, n) {
+    return false;
+  }
+  at = match el_ir::unspan(n) { NdCall { args } => match el_ir::unspan(args[1]!) { NdInt { n: p } => p, _ => return false }, _ => return false };
+  rec = match el_types::base(el_vars::tp(vars, e.closure_var)) { TyReference { n: rn } => rn, _ => return false };
+  for a in el::def(e, rec).attributes {
+    if field_position(e, rec, a.name) == at {
+      return el_cell::cell_of(e, el_types::base(a.typedef[0] ?? ir::TyVoid)) >= 0;
+    }
+  }
+  false
+}
+
+// The walk behind `materialize_capture_bind`: every tail that is a captured record read whole
+// becomes its copy in `w`, and every block above one is typed as viewing it.  `named` collects the
+// names a cell's read gave its slot, which nothing reads once its payload is copied.
+fn copy_capture_tails(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, copied: ir::TypeT, named: vector<integer>) -> ir::Node {
+  if !hands_over_a_capture(e, vars, n) {
+    return n;
+  }
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: copy_capture_tails(e, vars, inner, w, copied, named) },
+    NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: copy_capture_tails(e, vars, t, w, copied, named), f: copy_capture_tails(e, vars, f, w, copied, named) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops: vector<ir::Node> = [];
+      if reads_a_captured_cell(e, vars, bl) {
+        match el_ir::unspan(bl.operators[0]!) { NdSet { var: sv } => { named += [sv]; }, _ => {} }
+        ops = [for o in bl.operators { o }];
+        ops[-1] = match el_ir::unspan(ops[-1]!) {
+          // The arm of the tag test that reads the payload; the other is the null sentinel.
+          NdIf { cond, t, f } => if bl.name == "nullable_slot_read" { ir::NdIf { cond: cond, t: copy_into(e, t, w, copied), f: f } } else { ir::NdIf { cond: cond, t: t, f: copy_into(e, f, w, copied) } },
+          _ => ops[-1]!
+        };
+        return ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [views_the_copy(e, vars, bl.result[0] ?? ir::TyVoid, w, ir::NdVar { n: w }, named)], scope: bl.scope, var_size: bl.var_size }] };
+      }
+      ops = copy_list_capture_tails(e, vars, bl.operators, w, copied, named);
+      return ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: [views_the_copy(e, vars, bl.result[0] ?? ir::TyVoid, w, ops[-1]!, named)], scope: bl.scope, var_size: bl.var_size }] };
+    },
+    NdInsert { items } => return ir::NdInsert { items: copy_list_capture_tails(e, vars, items, w, copied, named) },
+    _ => {}
+  }
+  copy_into(e, n, w, copied)
+}
+
+fn copy_list_capture_tails(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, w: integer, copied: ir::TypeT, named: vector<integer>) -> vector<ir::Node> {
+  k = len(list);
+  tail = list[k - 1]!;
+  ops: vector<ir::Node> = [];
+  for i in 0..k - 1 {
+    o = list[i]!;
+    if hoist_handed_back(vars, o, tail) {
+      o = match el_ir::unspan(o) {
+        NdSet { var: v, inner } => {
+          if hands_over_a_capture(e, vars, inner) {
+            rhs = copy_capture_tails(e, vars, inner, w, copied, named);
+            el_vars::set_type(vars, v, views_the_copy(e, vars, el_vars::tp(vars, v), w, rhs, named));
+            ir::NdSet { var: v, inner: rhs }
+          } else {
+            o
+          }
+        },
+        _ => o
+      };
+    }
+    ops += [o];
+  }
+  ops += [copy_capture_tails(e, vars, tail, w, copied, named)];
+  ops
+}
+
+// The record read `n` as its copy in `w`, an absent record staying absent.  The copy is a
+// construction in a work-ref of its own, as `S { ..d }` is, and is named as one.
+fn copy_into(e: el::El, n: ir::Node, w: integer, copied: ir::TypeT) -> ir::Node {
+  kt = ir::NdInt { n: el::def(e, match copied { TyReference { n: cr } => cr, TyEnum { n: ce } => ce, _ => 0 }).known_type };
+  wb = ir::NdVar { n: w };
+  copy = el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [wb, kt]), el::cl(e, "OpCopyRecord", [n, wb, kt]), wb], copied, "Object");
+  el_ir::v_if(el::cl(e, "OpRefIsNull", [n]), el::cl(e, "OpNullRefSentinel", []), copy)
+}
+
+// `t` as the type of `value`, whose captured arms are now copies in `w`: it views `w`, and the
+// closure record only where a tail of `value` still reads through it.
+fn views_the_copy(e: el::El, vars: el_vars::Vars, t: ir::TypeT, w: integer, value: ir::Node, named: vector<integer>) -> ir::TypeT {
+  through = tail_reads_the_closure(e, vars, value);
+  deps = [for d in el_types::deps(t) if !named.contains(d) && (through || d != e.closure_var) && d != w { d }];
+  deps += [w];
+  el_types::with_deps(t, deps)
+}
+
+fn tail_reads_the_closure(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { t, f } => tail_reads_the_closure(e, vars, t) || tail_reads_the_closure(e, vars, f),
+    NdBlock { block } => len(block[0].operators) > 0 && tail_reads_the_closure(e, vars, block[0].operators[-1]!),
+    NdInsert { items } => len(items) > 0 && tail_reads_the_closure(e, vars, items[-1]!),
+    NdVar { n: v } => el_types::deps(el_vars::tp(vars, v)).contains(e.closure_var),
+    NdCall { args } => {
+      for a in args {
+        if el_ir::unspan(a) == ir::NdVar { n: e.closure_var } || tail_reads_the_closure(e, vars, a) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
 }
 
 // `discharge_seed` for an integer element's compound (`OpSetInt(P, 0, …)`): the seed
@@ -121,12 +329,19 @@ pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
 pub fn discharge_seeded(e: el::El, code: ir::Node) -> ir::Node? {
   items: vector<ir::Node> = match code { NdInsert { items: di } => di, _ => [code] };
   if len(items) == 0 {
-    return null;
+    return code;
   }
   last = el_ir::unspan(items[-1]!);
   match last {
+    NdBlock { block } => if block[0].name == "Vector" {
+      return code;
+    },
     NdCall { def_nr, args } => {
-      if el::def(e, def_nr).name != "OpSetInt" || len(args) != 3 {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpFillKeyed" || nm == "OpAppendVector" || nm == "OpFinishRecord" || starts_with(nm, "OpPush") {
+        return code;
+      }
+      if nm != "OpSetInt" || len(args) != 3 {
         return null;
       }
       acc = args[0]!;
@@ -335,6 +550,28 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // its own minted (`OpClearVector`, `OpAppendVector`).
   // (From a FIELD's read, or a lambda's grown buffer: a copy of another vector local in a plain
   // function keeps its own store in Rust, the buffer filled at the tail.)
+  if !e.first_pass && !field_read && !starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_") && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
+    bnm2 = el_types::elem_name(e, elm);
+    brec2 = match el_types::base(elm) {
+      TyReference { n } => el::def(e, n).known_type,
+      TyInteger { spec: _ } => if bnm2 == "" { -1 } else if el_schema::schema_type(e, bnm2) >= 0 { el_schema::schema_type(e, bnm2) } else { el_schema::content_type(e, elm) },
+      _ => if bnm2 == "" { -1 } else { el_schema::schema_type(e, bnm2) }
+    };
+    brows2 = vector_rows(e, elm, 0, true);
+    if bnm2 != "" && brec2 >= 0 && brows2 != null {
+      cel_tp2 = if el_types::base(elm) is TyVector { el_types::with_deps(el_types::without_deps(el_types::base(elm)), [v]) } else { ir::TyReference { n: elm_n, dep: [v] } };
+      cel2 = el_vars::create_unique(vars, "elm", cel_tp2);
+      bdb2 = el_vars::work_vec_db(vars, ir::TyReference { n: brows2!.main_def, dep: [] });
+      el_vars::set_var_type(vars, v, ir::TyVector { inner: elm, dep: [bdb2] });
+      el_vars::depend(vars, cel2, bdb2);
+      return ex(ir::NdInsert { items: [
+        el::cl(e, "OpDatabase", [ir::NdVar { n: bdb2 }, ir::NdInt { n: brows2!.main_known }]),
+        el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: bdb2 }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, brows2!) }])),
+        el::cl(e, "OpSetInt4", [ir::NdVar { n: bdb2 }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
+        el::cl(e, "OpAppendVector", [ir::NdVar { n: v }, x.code, ir::NdInt { n: brec2 }])
+      ] }, ir::TyVoid);
+    }
+  }
   if !e.first_pass && (field_read || starts_with(ir::def_label(el::def(e, e.context)), "n___lambda_")) && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
     bnm = el_types::elem_name(e, elm);
     brec = match el_types::base(elm) {
@@ -646,6 +883,9 @@ pub fn sink_arms(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
     vars.sunk_vectors += [v];
   }
   sunk = sink_arm(e, vars, v, el_ir::clone_node(x.code), el_ir::clone_type(x.tp));
+  if (x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) && (el_types::base(el_vars::tp(vars, v)) is TyVector) {
+    el_vars::set_var_type(vars, v, ir::TyOptional { inner: el_vars::tp(vars, v) });
+  }
   if !e.first_pass {
     owners: vector<integer> = [];
     arm_bind_stores(e, vars, sunk, v, owners);
@@ -767,13 +1007,15 @@ pub fn sink_arm(e: el::El, vars: el_vars::Vars, v: integer, n: ir::Node, t: ir::
       if el_vars::is_compiler_generated(vars, src) {
         return el_ir::v_set(v, cn);
       }
-      // The arm a `??` takes where its subject is present copies it as present.
-      ct = el_ir::clone_type(el_types::base(el_vars::tp(vars, src)));
+      // The arm a `??` takes where its subject is present copies it as present; an `if`/`match`
+      // whose joined result is `vector<T>?` keeps the optionality on the local.
+      src_base = el_types::base(el_vars::tp(vars, src));
+      ct = el_ir::clone_type(if (t is TyOptional) { ir::TyOptional { inner: src_base } } else { src_base });
       vec_copy_bind_code(e, vars, v, ex(cn, ct))
     },
     _ => {
       cn = el_ir::clone_node(n);
-      ct = el_ir::clone_type(el_types::base(t));
+      ct = el_ir::clone_type(if (t is TyOptional) { t } else { el_types::base(t) });
       if copies_whole_vector(e, vars, cn) {
         return vec_copy_bind_code(e, vars, v, ex(cn, ct));
       }
@@ -1074,5 +1316,96 @@ fn clear_rebound_joins(vars: el_vars::Vars, v: integer, rhs: ir::Node) {
     if el_vars::is_owned_join(vars, d) {
       el_vars::set_owned_join(vars, d, false);
     }
+  }
+}
+
+// `const x: T = v` — `parse_statement` reads it with `in_const_decl` set and then
+// `set_const_binding` on the local the declared bind sets: the bind is the declared one, and
+// the local is binding-const (a rebind is refused, the value it holds stays mutable, C124).
+pub fn const_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, rhs: integer, value_const: boolean) -> Ex {
+  r = el_ex_assign::declaration_noted(e, vars, false, name, tn, rhs, value_const);
+  cv = el_vars::var(vars, name);
+  if cv >= 0 {
+    if !vars.const_bindings.contains(cv) {
+      vars.const_bindings += [cv];
+    }
+  } else if !e.first_pass {
+    el::diag_error(e, -1, "const keyword requires a variable assignment");
+  }
+  r
+}
+
+// `parse_assign`'s seam before `change_var` (`@FR-C-Num`): a numeric widening into a variable
+// is the implicit conversion it is into an argument, a field, an element or a return, so the
+// variable keeps its type and the value is converted to it.
+pub fn widened(e: el::El, vars: el_vars::Vars, op: text, x: Ex, v: integer) -> Ex {
+  if op != "=" {
+    return x;
+  }
+  wc = el_convert::variable_widening(e, vars, x.code, x.tp, el_vars::tp(vars, v));
+  if wc == null {
+    return x;
+  }
+  ex(wc!, el_vars::tp(vars, v))
+}
+
+// The `=` target state an assignment saves and puts back (`assign_target_discounted`,
+// `assign_target_taken`): the outer statement's, while this one is parsed.
+pub struct TargetMark {
+  name: text,
+  counted: boolean,
+  taken: boolean,
+  counted_var: integer
+}
+
+// `Parser::assign_target` (loft#1816): the local an `=` names as its whole target — written, not
+// read — is discounted while its route runs: the mention the route counts (`binding_var`) is
+// taken back for the lints unless the route took it back itself (`towards_set`).  A write that
+// goes THROUGH the local (`assign_writes_through`: a `&` link, a store text link) reads the
+// binding and is not discounted.  Answers the outer statement's state.
+pub fn target_mention_open(e: el::El, vars: el_vars::Vars, op: text, target: integer) -> TargetMark {
+  outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken, counted_var: vars.assign_counted_var };
+  tn = if op != "=" { "" } else { match e.p.nodes[target] { SName { name: nm, member: tm } => if tm == "" { nm } else { "" }, _ => "" } };
+  tv = if tn == "" { -1 } else { el_vars::var(vars, tn) };
+  if tv >= 0 && (el_vars::tp(vars, tv) is TyRefVar || vars.store_links.contains(tv) || vars.vars[tv].argument) {
+    tn = "";
+  }
+  vars.assign_discounted = tn;
+  vars.assign_counted = false;
+  vars.assign_taken = false;
+  vars.assign_counted_var = -1;
+  outer
+}
+
+// `target_mention_open` for a declaration `name: T = v`, whose target is its name.
+pub fn target_mention_open_name(vars: el_vars::Vars, name: text) -> TargetMark {
+  outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken, counted_var: vars.assign_counted_var };
+  tv = if name == "" { -1 } else { el_vars::var(vars, name) };
+  vars.assign_discounted = if tv >= 0 && (el_vars::tp(vars, tv) is TyRefVar || vars.store_links.contains(tv) || vars.vars[tv].argument) { "" } else { name };
+  vars.assign_counted = false;
+  vars.assign_taken = false;
+  vars.assign_counted_var = -1;
+  outer
+}
+
+// `Parser::assign_target_written`'s first half: the target's mention taken back for the lints
+// when its route counted it and left it counted.  `x = x`, erased to nothing, writes nothing.
+pub fn target_mention_close(vars: el_vars::Vars, outer: TargetMark, r: Ex) {
+  tn = vars.assign_discounted;
+  counted = vars.assign_counted;
+  taken = vars.assign_taken;
+  // The local the route counted the use on: a name bound again after its binding's scope ended
+  // (`@FR-B-Scope`) names a new local by the time the statement closes.
+  tv = vars.assign_counted_var;
+  vars.assign_discounted = outer.name;
+  vars.assign_counted = outer.counted;
+  vars.assign_taken = outer.taken;
+  vars.assign_counted_var = outer.counted_var;
+  erased = match r.code { NdInsert { items } => len(items) == 0, _ => false };
+  if tn == "" || !counted || taken || erased {
+    return;
+  }
+  if tv >= 0 && !(el_vars::tp(vars, tv) is TyRefVar) && !vars.store_links.contains(tv) {
+    el_vars::add_target_mention(vars, tv);
   }
 }

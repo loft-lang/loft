@@ -87,6 +87,7 @@ pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
 };
 mod capture_adoption;
+pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
 mod closure_keep;
 mod confinement;
@@ -138,6 +139,7 @@ pub(crate) use witness::witnessed_mix_locals;
 pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;
 pub(crate) use capture_builds::CaptureBuilds;
+pub(crate) use capture_builds::capture_slot;
 use closure_keep::ClosureKeep;
 pub(crate) use closure_keep::pass_confined_records;
 pub use closure_keep::{ClosureClass, closure_classes, closure_param_facts};
@@ -753,6 +755,45 @@ struct Scopes<'s> {
     written_out: Vec<(usize, u16)>,
 }
 
+/// `@FR-F-Order` — the order the scope pass walks the bodies in: callees first, so a caller's
+/// rewrites read what each callee answers once its own rewrites are done (its return's
+/// ownership, the facts a header carries), as a caller built apart reads a callee placed
+/// from its header (@PLN249).  Only the members of one cycle of calls read each other before
+/// they are done, and a cycle never crosses a group of files built together.  Its members go
+/// in source order ([`scope_key`]), not definition order: the numbers follow the order the
+/// files were used in, which a group built on its own does not share with the whole program.
+/// `LOFT_SCOPE_ORDER=def` walks in definition order alone.
+fn scope_order(data: &Data) -> Vec<u32> {
+    let n = data.definitions();
+    if crate::env_once!(std::env::var("LOFT_SCOPE_ORDER").is_ok_and(|v| v == "def")) {
+        return (0..n).collect();
+    }
+    let calls = crate::parser::work_buffer::static_calls(data);
+    let mut groups = crate::parser::work_buffer::callee_first_groups(&calls, n);
+    for g in &mut groups {
+        if g.len() > 1 {
+            g.sort_by_cached_key(|&d| scope_key(data, d));
+        }
+    }
+    groups.concat()
+}
+
+/// Where a definition stands in its source, as one text: its file's name, line, column and
+/// name.  The file's name alone, without its directory: one build reaches a file by a path
+/// relative to its library directory, another by an absolute one.  The self-hosted scope pass
+/// orders by the same text (`scope_check::scope_key`).
+fn scope_key(data: &Data, d: u32) -> String {
+    let def = data.def(d);
+    let file = def.position.file.as_str();
+    format!(
+        "{}\t{:010}{:010}{}",
+        file.rsplit(['/', '\\']).next().unwrap_or(file),
+        def.position.line,
+        def.position.pos,
+        def.name()
+    )
+}
+
 /// Scope / lifetime analysis pass over every function definition.
 ///
 /// # Panics
@@ -856,7 +897,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     let disturbed =
         crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
     let disturbed = disturbed.as_ref();
-    for d_nr in 0..data.definitions() {
+    for d_nr in scope_order(data) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) || data.def(d_nr).variables.done {
             continue;
         }
@@ -1050,6 +1091,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // `@FR-R-Rebind` — `x = f(x, …)` hands the callee x's own record as its buffer:
         // decided here for the same reason, on the same settled IR.
         crate::rebind_place::rewrite(data, database, d_nr);
+        // `@FR-N-Road`'s null-arm clause — a `-> vector<T>?` function's null exit answers its
+        // buffer marked absent, so every exit answers the buffer the caller owns.
+        crate::null_exit::rewrite(data, database, d_nr);
         // `@FR-R-Const` — a call of a literal-bodied function whose result is only read
         // answers a view of the pre-built constant: decided on the same settled IR.
         crate::data::checkpoint_def("scopes/settled-rewrites", data, d_nr);

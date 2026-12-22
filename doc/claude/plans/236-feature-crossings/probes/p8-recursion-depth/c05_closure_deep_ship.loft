@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A body that holds a closure, 100 000 deep.  A development build stops at 10 000 frames; `--ship` stops
+// at 65 535 live stores, one a frame.
+fn f(n: integer, acc: integer) -> integer { g = fn() -> integer { n }; if n == 0 { acc } else { f(n - 1, acc + g() - g() + 1) } }
+fn main() { println("{f(100000, 0)}"); }
+// EXPECT: 100000
+// TODAY: `error: call stack overflow — exceeded 10000 stack frames` on the interpreter and `--native`;
+// `loft: store table exhausted: 65535 stores live at once` on `--ship` — P8-N1.

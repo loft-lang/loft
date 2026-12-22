@@ -1309,8 +1309,10 @@ Switch `LOFT_NO_NULL_SELECT`.  Site: `FnWriter::null_select`, the loop's admissi
 **The length-local form.**  The end may also be a copy of a local `n` that holds `len(v)` for
 the rest of the function: `n = len(v)` its one assignment, and nothing that can run after it —
 the rest of each enclosing statement list, and for a loop around it the whole loop — writing
-`v` or a variable viewing it (`(N-Index)`'s `length_locals`, the parser's own answer; a call's
-writes are its callee's, a function value's call is a write).  Then `v`'s length at the loop is
+`v` or a variable viewing it (`length_locals::own_length_locals`; a call's writes are its
+callee's, a function value's call is a write).  The fact is this form's own: an optimisation
+may read the bodies a call reaches, as it changes no type and no answer, and `(N-Index)` trusts
+no length local (@PLN251 ruling R2).  Then `v`'s length at the loop is
 `n`, and the clause holds as above.  `v` must be the frame's own vector: a local, or a
 `@FR-R-WorkBuffer` parameter, viewing no declared parameter.  A declared parameter can name the
 same vector as another parameter or as a field of one (`f(a, a)`, `f(s.items, s)`), and a
@@ -4427,6 +4429,19 @@ null road did.  Switch `LOFT_NO_FNREF_WORK_BUFFER=1` (the sentinel again); sites
 Guard `tests/scripts/2001-a-work-buffer-through-a-function-value-is-its-own-store.loft`; pin
 `tests/work_buffer.rs`.
 
+**Its text buffers on `--native`, in words.**  A call through a function value that answers
+text carries, in the IR, the hidden `&text` buffers the WIDEST function of its signature in the
+whole program takes (`Data::fnref_text_buffers`); the interpreter trims the frame to what the
+target declares.  The C call hands the visible arguments only, so a work text whose every
+mention is in that hidden tail, a clear to `""` or an `OpFreeText` is never read, and the C
+writer writes none of it — not declared, held, cleared or parked — and names every other
+variable by its rank among the ones it writes (`Cx::c_rank`, `var_name`), a name a pass gave its
+own number renumbered with it.  The count depends on files the function does not use, so
+writing the buffers, or numbering past them, made a file's C differ built alone and with the
+whole program.  Switch `LOFT_NO_FNREF_TEXT_DROP=1`; site `fnref_only_texts` (`c/body.rs`, its twin in
+`lib/loft_cgen/src/cgen_fn.loft`).  Guard `tests/per_file_build.rs`
+`a_call_through_a_function_value_writes_no_buffer_the_program_widens`.
+
 ```
   (R-WorkBuffer), the result clause: a work-ref `b` a function mints for a callee's
                  hidden `vector<τ>` RETURN buffer — any τ — is a hidden work-buffer
@@ -7074,7 +7089,7 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
 
 ```
   (R-TailSelf)   In a function whose result is a scalar, nothing, a text, a store-held
-                 value or a tuple of scalars and store-held values (each delivered by
+                 value or a tuple of scalars, texts and store-held values (each delivered by
                  value, as the IR's value records answer a small record), the body is
                  wrapped in a loop and every SELF-call
                  in TAIL position — the value a `return` answers, the value an `if` arm or
@@ -7082,7 +7097,8 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  value of the temporary the scope pass hands to a `return` — binds its
                  arguments to fresh temporaries, RELEASES what the frame owns (its locals
                  held in a store, each declared afresh by the next iteration: the releases
-                 the return would have run, after the reads), binds the parameters from the
+                 the return would have run, a type's `operator drop` among them, after the
+                 reads), binds the parameters from the
                  temporaries, and continues the loop; every other value in that position
                  returns.  A self-call anywhere else stays a call.  A tail call inside a
                  user loop continues the function's loop by the loops between.  In every
@@ -7093,7 +7109,15 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  rebound when the argument is such a pointer — the parameter itself (then
                  nothing moves), another parameter, a projection rooted at one (`p.next`,
                  `v[i]`); a text or `&` parameter only as itself (a text's assignment owns,
-                 a `&` assignment writes through: neither moves a pointer).  A result held
+                 a `&` assignment writes through: neither moves a pointer).  A parameter
+                 the frame holds a COPY of — a value struct, a text the body writes — is
+                 that copy in the body: a tail call that hands the copy on as itself hands
+                 the parameter on, so the copy is made once, before the loop, the jump
+                 leaves it as it is, and only the return releases it; every tail call then
+                 hands it on so.  A copy that is also the result (the parser puts it in the
+                 result's buffer) is delivered by the last pass where it stands; the call's
+                 result, copied into it in two steps (`tmp = f(…); copy = tmp`), has no
+                 value on the jump's path, so nothing of it is released there.  A result held
                  in a store is DELIVERED as the call would deliver it: through the place the
                  scope pass hands to the `return` — the `&text` buffer, the return buffer,
                  the `__ret_N` temporary, the join's two-step `tmp = E; x = tmp` — which the
@@ -7103,10 +7127,13 @@ of materials this way: 54.0M → 45.9M instructions per op alone (gcc).  Site:
                  each INSTANCE — naming the variable, the cost and the cure: a tail
                  self-call in a frame the jump cannot reuse — an argument that MAKES a
                  value (a call, a literal, an operator result) or names a local the jump
-                 releases, a text or `&` parameter handed anything but itself, a parameter
-                 the body REBINDS (the frame then owns its store), a `&` local, a result of
-                 another kind (a tuple, a closure), a generator, a `parallel` block or a
-                 closure in the body.  It is never left a call silently.  A self-call whose value is
+                 releases, a text or `&` parameter handed anything but itself, a copy the
+                 frame holds handed on by one tail call and another value by another, or
+                 handed to another parameter (a swap of copies, which needs a move), a
+                 copy the jump cannot hand on (a tuple's, which brings its own backings), a
+                 `&` local, a result of
+                 another kind (a tuple holding a tuple or a closure, a closure), a
+                 generator, a `parallel` block or a closure in the body.  It is never left a call silently.  A self-call whose value is
                  bound to a local before it is returned (`r = f(…); r`) is not in tail
                  position: a call.  Two readers of a body learn the loop: `(O-Oracle)` reads
                  the jump's pointer writes as definitions (a parameter swapped there is one
@@ -8781,8 +8808,9 @@ in `src/c/loft_rt.h`.
                  insert, a removal or a `clear` the body of a vector or slice walk makes by a
                  name of the walked vector — a keyed lookup at a key the body keeps is one —
                  and a record leaving a linked group through any member on a whole-vector
-                 walk, which it follows beside the move), and no
-                 outer-holder growth on an enclosing vector of holders
+                 walk, which it follows beside the move), no append to the walked vector
+                 (through a link to it or to its holder, or a callee; the body cannot name it),
+                 and no outer-holder growth on an enclosing vector of holders
                  that the walk cannot re-read, keeps its plain counter step without
                  registering in the active-walk table (`OpWalkBegin` / `OpWalkStep` /
                  `OpWalkEnd`).
@@ -8791,9 +8819,13 @@ in `src/c/loft_rt.h`.
 **In words.**  `(I-Position)` requires a vector or slice walk to follow element shifts and halt
 on an opaque reorder, which costs a walk-table slot and per-step lookup only when the body can
 suspend (`yield`), call an opaque function value (`CallRef`), move elements of the walked vector
-(inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), or grow an
-enclosing vector of holders (`holders[0].items`).  When none of those is reachable after pass 2,
-the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
+(inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), append to
+it, or grow an enclosing vector of holders (`holders[0].items`).  The plain step reads the length
+once, so an element appended ahead would not be given in its turn; the body cannot name the
+walked vector to append (the mutation guard refuses it), but a link bound before the loop or a
+link to its holder reaches it (`LOFT_NO_WALK_GROW_DECLINE=1`; guard
+`loft-suite/rules/iteration/I-Position/an-element-appended-through-a-link-is-given-in-its-turn.loft`).
+When none of those is reachable after pass 2, the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
 `(R-Header)`, `(R-ForwardWalk)` and `(R-Base)` untouched.  A move rooted at ANOTHER parameter
 is a move of the walked vector only where the two may be one store (`(F-ParamHeap)`): not where
 the moved place's declared type is apart from the walked vector's (`LOFT_NO_WALK_APART=1`), and

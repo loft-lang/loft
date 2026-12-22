@@ -20,6 +20,9 @@ use scope_nested_refs;
 use scope_reshape_refusals;
 use scope_handoff;
 use post_scope_dead_stores;
+use scope_view_walk;
+use scope_fn;
+use vp_census;
 
 struct VarMove {
   name: text,
@@ -357,7 +360,7 @@ fn is_captured_var(f: ir::Function, name: text) -> boolean {
 // is refused here too, so no copy of it is ever built (`tests/ownership_drop_gate.baseline`).
 // A refusal that reaches only a compiler temp describes the value by its type, never by the
 // temp's name (loft#1453).
-fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
+pub fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
   twice = "so the copy releases it a second time";
   it = if who == "" { "a value of `{tp_name}`" } else { "`{who}`" };
   msg = if kind == "container" {
@@ -371,6 +374,17 @@ fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: tex
     "cannot copy {it} here — `{tp_name}` owns a resource, and a copy is a second structure that releases it a second time. Use it where it is, pass it as an argument, or build a new value here"
   };
   el::diag_error_coded(e, "copy-of-droppable", at, msg);
+}
+
+// The refusal of a bind that would copy a captured record of type `tp` (`@FR-H-Copy-Refuse`),
+// raised where the copy is made: the walk below reads declared functions, not lambda bodies.
+// Answers whether it refused.
+pub fn refuse_captured_copy(e: el::El, at: integer, tp: ir::TypeT) -> boolean {
+  if env_on_flag("LOFT_NO_LEASE_REFUSE") || !type_refuses_copy(e.b, tp) {
+    return false;
+  }
+  emit_copy_refusal(e, at, "captured", "", type_def_name(e.b, tp));
+  true
 }
 
 // Classify a syntax expression being placed into a new structure (`SLet`, `SStructLit` field,
@@ -1525,7 +1539,7 @@ fn walk_fn_lints(
   walk_expr_structures(cx, b, def, idx, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
 }
 
-fn syn_node_at(p: syntax::Syntax, idx: integer) -> integer {
+pub fn syn_node_at(p: syntax::Syntax, idx: integer) -> integer {
   nd = p.nodes[idx]!;
   if nd is SName { at } { return at; }
   if nd is SMember { at } { return at; }
@@ -1659,7 +1673,8 @@ fn walk_expr_structures(
         }
       }
       if base != null {
-        if !def_has_copy(b, lit_n) {
+        // (A self-update written in place copies no base: `parse_object_update`'s staging.)
+        if !def_has_copy(b, lit_n) && !cx.staged_bases.contains(base!) {
           check_structure_slot(cx, b, def, view_owners, loop_vars, loop_defined, caller_records, at, base!, false, in_loop, moved_vars);
         }
         walk_expr_structures(cx, b, def, base!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
@@ -1995,6 +2010,33 @@ pub fn c_binding_call_unsupported(e: el::El, b: ir::Bundle) {
   }
 }
 
+// `copy_manifest::drain_written_back_views` (`@FR-B-View`, `@FR-B-Disturb`): one
+// `warning[view-written-back]` per view written back into the place it views after that place
+// was written while the view was open (`scope_view_walk::written_backs`, `view_walk`'s
+// `write_backs`).  The write-back copies the new value onto itself, so the place keeps it.
+fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
+  dmap = scope_view_walk::disturbed_params(b);
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    body = def.code[0] ?? ir::NdNull;
+    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+      continue;
+    }
+    def_file = if def.position.file == "" { e.file } else { def.position.file };
+    seen: vector<text> = [];
+    for wb in scope_view_walk::written_backs(b, body, def.variables, dmap) {
+      name = vp_census::author_spelling(scope_fn::name(def.variables, wb.view));
+      line = if wb.line == 0 { def.position.line } else { wb.line };
+      key = "{name}|{scope_fn::name(def.variables, wb.container)}|{line}";
+      if seen.contains(key) {
+        continue;
+      }
+      seen += [key];
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "view-written-back", "'{name}' is a view of the place it is written back into, and line {wb.written_at} wrote that place after '{name}' was bound — the write-back copies the new value onto itself, so the place keeps it.", def_file, line, 0);
+    }
+  }
+}
+
 pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if tree >= 0 && tree < len(e.p.nodes) {
     check_routine_lengths(e, match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] });
@@ -2024,6 +2066,7 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if !env_on_flag("LOFT_NO_DEAD_STORE_WARN") {
     post_scope_dead_stores::warn_all_dead_stores(e, b, tree, std_end);
   }
+  warn_written_back_views(e, b, std_end);
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
   if !refuse_lease {
     return;

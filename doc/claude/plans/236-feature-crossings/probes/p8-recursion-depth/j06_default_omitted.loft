@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// DEFAULTS: the tail call leaves the default out, so the parameter is rebound to the default, not kept.
+fn f(n: integer, acc: integer = 100) -> integer { if n == 0 { acc } else { f(n - 1) } }
+fn main() { println("{f(100000, 7)}"); }
+// EXPECT: 100

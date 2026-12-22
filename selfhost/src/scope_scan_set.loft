@@ -146,6 +146,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       || (opt_vr_leaves::owns_droppable(b, t) && !scope_args::arm_source_outlives_loop(s, value, f)))
     && scope_args::is_value_branch(value)
     && !(t is TyRefVar)
+    // A never-freed holder with no owner witness has nothing that releases for it, so a call arm
+    // written out as `v = call` would own nobody's store: kept as a value, its owner block keeps
+    // it (`@FR-O-Complete`).  A witnessed local's witness releases what it mints (`@FR-O-Witness`).
+    // `LOFT_NO_HOLDER_ARM_OWNERS=1` writes it out.
+    && (!scope_fn::is_skip_free(f, v) || scope_fn::owner_witness(f, v) >= 0 || env_variable("LOFT_NO_HOLDER_ARM_OWNERS") != null)
     && scope_fn::is_record(t);
   // A join that starts a NEW binding of an ended name (`split_here`) is not recorded: the
   // rewrite turns it into the author's per-arm spelling, where `@FR-B-Scope` makes each arm's bind
@@ -651,7 +656,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   collection_copy_elem = 0;
   keyed_copy_tmp = -1;
   keyed_copy_tp = -1;
-  keyed_view = scope_fn::is_keyed(t) && !f.variables[v]!.amp_link && len(scope_fn::deps(f, v)) > 0;
+  // (`keyed_payload_view`: also a payload binding the parser marked never-free,
+  // `Function::is_overwritten_view` — `_mv_*` / `__ncc_*` with `skip_free`.)
+  kv_label = scope_fn::fn_label(f, v);
+  keyed_view = scope_fn::is_keyed(t) && !f.variables[v]!.amp_link && (len(scope_fn::deps(f, v)) > 0 || (f.variables[v]!.skip_free && (kv_label.starts_with("_mv_") || kv_label.starts_with("__ncc_"))));
   is_loop_view = match unspanned {
     NdVar { n: src } => own::is_loop_step_view(f, src),
     _ => false

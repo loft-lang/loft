@@ -666,6 +666,50 @@ pub fn split_key_kind(nm: text) -> integer {
   kind
 }
 
+// A definition's name as its author wrote it: for a function or a generic (def types 1 and 9)
+// the spelling inside its key, an instance's read through to its template's; any other
+// definition's name as it is (`Definition::original_name`).
+pub fn original_name(d: ir::Definition) -> text {
+  if d.def_type != 1 && d.def_type != 9 {
+    return d.name;
+  }
+  source_name_of_key(d.name)
+}
+
+fn source_name_of_key(name: text) -> text {
+  key = name;
+  // An instance's key holds its template's key, decoded in turn.
+  for _ in 0..name.size() {
+    if key.starts_with("n_") {
+      rest = key[2..key.size()];
+      at = rest.find("@");
+      if at != null {
+        return rest[0..at];
+      }
+    }
+    kind = split_key_kind(key);
+    if kind == KEY_NONE {
+      return if key.size() >= 2 { key[2..key.size()] } else { key };
+    }
+    // `<k>_<LEN><spelling>_<rest>`: the name after the spelling.
+    body = key[2..key.size()];
+    digits = 0;
+    for ch in body {
+      if ch < '0' || ch > '9' {
+        break;
+      }
+      digits += 1;
+    }
+    n = body[0..digits] as integer ?? 0;
+    rest = body[digits + n + 1..body.size()];
+    if kind != KEY_INSTANCE {
+      return rest;
+    }
+    key = rest;
+  }
+  key
+}
+
 pub fn split_key_rest(nm: text) -> text {
   if split_key_kind(nm) == KEY_NONE {
     return "";
@@ -882,8 +926,9 @@ fn is_promoted_return_buffer(b: ir::Bundle, d: integer, f: ir::Function, v: inte
   own::var_label(f, v) != "__retbuf" && names_hidden_attr(def(b, d), nm)
 }
 
-// src/state/codegen.rs:7444 fn is_return_temp_owning_its_arms — a `__ret_N` temp whose deps name
-// only the function's hidden return buffer (loft#2021).
+// src/bind_lowering.rs:640 fn is_return_temp_owning_its_arms — a `__ret_N` temp whose deps name
+// no store of this frame: a hidden return buffer, or a parameter an arm borrows from, which the
+// caller's bind copies (loft#2021, `@FR-F-Ret`).
 fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v: integer) -> boolean {
   if !own::var_label(f, v).starts_with("__ret_") {
     return false;
@@ -898,7 +943,7 @@ fn is_return_temp_owning_its_arms(b: ir::Bundle, d: integer, f: ir::Function, v:
       return false;
     }
     n = own::var_name(f, x);
-    if own::var_label(f, x) != "__retbuf" && !names_hidden_attr(dd, n) {
+    if own::var_label(f, x) != "__retbuf" && !own::is_argument(f, x) && !names_hidden_attr(dd, n) {
       return false;
     }
   }
@@ -1016,6 +1061,17 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
               if is_rr {
                 return projection_container_walk(b, inner_rhs, slot_vars, slot_reads);
               }
+              // `@FR-B-View`, `@FR-B-Disturb` — any other `!` unwrap that borrows (its type carries
+              // deps) is the read it bound, and the nullable element read it discharges is the
+              // dense one (loft#2932); one with no deps holds a value of its own, not a place.
+              if len(own::depend_of(bl.result[0] ?? ir::TyVoid)) > 0 && env_variable("LOFT_NO_DISCHARGED_PLACE") == null {
+                dn = call_args(b, rhs, "OpGetVectorNullable") ?? call_args(b, rhs, "OpVectorRefNullable");
+                if dn != null && len(dn!) > 0 {
+                  dv = own::var_of(dn![0]!) ?? own::discharged_variable(dn![0]!);
+                  return if dv != null { slot_read_var(b, dv!, slot_vars, slot_reads) } else { projection_container_walk(b, dn![0]!, slot_vars, slot_reads) };
+                }
+                return projection_container_walk(b, rhs, slot_vars, slot_reads);
+              }
             }
           },
           _ => {}
@@ -1056,6 +1112,12 @@ fn projection_container_walk(b: ir::Bundle, value: ir::Node, slot_vars: vector<i
       }
       if !own::is_projection_op(b, def_nr) || len(args) == 0 {
         return null;
+      }
+      // `@FR-B-Disturb` over `@FR-L-CapHeap` — a captured record is a container its fields are
+      // places in: the chain is rooted at the closure record (`projection_walk_depth`).
+      cap = own::captured_place(b, args[0]!);
+      if cap != null {
+        return cap!.v;
       }
       // A bare-variable discharge (`va!.p`) is `va` itself (`discharged_variable`).
       av = own::var_of(args[0]!) ?? own::discharged_variable(args[0]!);
@@ -1346,13 +1408,140 @@ fn protectable_args_of(b: ir::Bundle, d: integer, defs: own::Defs, call: ir::Nod
 }
 
 // src/bind_lowering.rs fn join_base — the base a rebind joins on (R1): a choice's
-// whole-variable arm (`choice_var_arm`), else the oracle's `Join` base.
-pub fn join_base(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
+// whole-variable arm (`choice_var_arm`), else the oracle's `Join` base, but for a block that
+// hands over a local of its own (`block_hands_over_its_own`; `LOFT_DISCHARGE_BLOCK_JOIN=1`
+// joins it again).
+pub fn join_base(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
+  join_base_with(b, ops, defs, d, f, value, v, env_variable("LOFT_DISCHARGE_BLOCK_JOIN") == null)
+}
+
+// The C writer's twin of `join_base`: it keeps the
+// discharge-block exclusion whatever `LOFT_DISCHARGE_BLOCK_JOIN` says.
+pub fn join_base_c(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer) -> integer? {
+  join_base_with(b, ops, defs, d, f, value, v, true)
+}
+
+fn join_base_with(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node, v: integer, skip_discharge: boolean) -> integer? {
   cv = choice_var_arm(b, ops, d, f, value, v);
   if cv != null {
     return cv;
   }
+  if skip_discharge && block_hands_over_its_own(b, ops, defs, d, f, value) {
+    return null;
+  }
   own::named_join_base(own::ownership_of(b, ops, d, value))
+}
+
+// A block hands over its own store (`@FR-O-Move`) when its value is a
+// local the block itself bound to a store of its own (`{ t = f(b); if !t { panic } t }`): that
+// first bind already joined, copied or adopted the call's answer, so the block hands over a
+// store nothing else names and the outer bind is the plain one.
+fn block_hands_over_its_own(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, value: ir::Node) -> boolean {
+  bops = match unspan_node(value) {
+    NdBlock { block } => block[0]!.operators,
+    _ => [],
+  };
+  if len(bops) == 0 {
+    return false;
+  }
+  w = match unspan_node(bops[len(bops) - 1]!) {
+    NdVar { n } => n,
+    _ => -1,
+  };
+  if w < 0 {
+    return false;
+  }
+  for op in bops {
+    match unspan_node(op) {
+      NdSet { var, inner } => {
+        if var == w && first_arm_takes_a_call(b, ops, defs, d, f, w, inner) {
+          return true;
+        }
+      },
+      _ => {},
+    }
+  }
+  false
+}
+
+// The first-bind arm, asked one question: does the first bind `v = value` take a
+// CALL's arm (`RecordCopyCall`, `CallRefJoin`, `NullableCallCopy`, `NullableCallJoin`,
+// `OpaqueCallRef`, `CallJoin`, `CallAdopt`, `CallCopy`)?  The arms are tested in `first_arm`'s
+// order, so an earlier arm that is no call's answers `false`.  `nullable_join_first_bind`
+// answers none while a nullable answer has its return buffer (`LOFT_NO_NULLABLE_RETBUF` unset).
+pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: integer, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  t = tp(f, v);
+  bt = base(t);
+  u = unspan_node(value);
+  if bt is TyText {
+    return false;
+  }
+  ref_or_enum = match bt {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  };
+  if (ref_or_enum || bt is TyIterator) && value is NdNull {
+    return false;
+  }
+  reference = match t {
+    TyReference { n: _, dep: _ } => true,
+    _ => false,
+  };
+  copy_call = match u {
+    NdCall { def_nr, args: _ } => b.data.definitions[def_nr]!.name == "OpCopyRecord",
+    _ => false,
+  };
+  if reference && copy_call {
+    return true;
+  }
+  hd = own::heap_def_nr(bt);
+  src = match value { NdVar { n } => n, _ => -1 };
+  if hd != null && src >= 0 {
+    sd = own::record_copy_source(b, f, v, src);
+    if sd != null && own::copies_as(b, hd!, sd!) {
+      return false;
+    }
+  }
+  no_deps = len(own::tp_depend(f, v)) == 0;
+  if hd != null && no_deps && (owner_witness(f, v) == null || copies_captured_projection(f, v)) && is_copyable_projection(b, value) {
+    return false;
+  }
+  if reference && (value is NdTupleGet) && no_deps && owner_witness(f, v) == null {
+    return false;
+  }
+  if ref_or_enum && (u is NdCallRef) && own::named_join_base(own::ownership_of(b, ops, d, value)) != null {
+    return true;
+  }
+  ret_ref_callref = match u {
+    NdCallRef { var: fv, args: _ } => match base(tp(f, fv)) {
+      TyFunction { args: _, result: _, dep: _, consts } => ((consts >> 32) & 1) != 0,
+      _ => false,
+    },
+    _ => false,
+  };
+  callee = callee_of(b, defs, value);
+  if (ret_ref_callref || (callee != null && b.data.definitions[callee!]!.returned_ref)) && !no_deps {
+    return false;
+  }
+  shape = first_bind_shape(t);
+  shape_rec = match shape {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  };
+  if ret_ref_callref && no_deps && shape_rec {
+    return true;
+  }
+  if opaque_callref_bind(b, defs, t, value) != null {
+    return true;
+  }
+  if shape_rec && callee != null && is_loft_defined(b.data.definitions[callee!]!) {
+    return true;
+  }
+  // `first_bind_choice_join` answered: `FirstArm::CallJoin` with the choice's variable as base.
+  !(t is TyOptional) && !(shape is TyOptional) && no_deps && owner_witness(f, v) == null && !f.variables[v]!.view_elided
+    && join_record(shape) != null && choice_var_arm(b, ops, d, f, value, v) != null
 }
 
 // src/bind_lowering.rs fn choice_var_arm (`@FR-B-Copy`) — the variable a CHOICE hands over whole
@@ -1802,7 +1991,7 @@ pub fn answers_its_buffer(b: ir::Bundle, fn_nr: integer) -> boolean {
   answers_live_buffer(b, fn_nr, [])
 }
 
-// ── The reuse summary (src/live_buffer.rs fn answers_live_buffer, @PLN239 P4 S1) ──
+// ── The reuse summary: does a callee answer the buffer its caller hands it, @PLN239 P4 S1 ──
 
 struct VarAssign {
   v: integer,
@@ -1855,7 +2044,7 @@ fn hidden_retbuf_var(d: ir::Definition) -> integer {
   if v == own::MAX { -1 } else { v }
 }
 
-// src/live_buffer.rs fn buffer_mint_if_absent — the null-guarded mint into `buf`.
+// Is `n` the null-guarded mint into `buf`?
 pub fn buffer_mint_if_absent(n: ir::Node, buf: integer, mint: integer) -> boolean {
   match n {
     NdIf { cond, t, f: other } => {
@@ -1956,7 +2145,7 @@ fn count_witnessed_frees(b: ir::Bundle, n: ir::Node, buf: integer, witness: inte
   c
 }
 
-// src/live_buffer.rs fn witnessed_frees — the frees of `buf` under `if OpDistinctStore(buf,
+// The frees of `buf` under `if OpDistinctStore(buf,
 // w)`, `w = OpRefAlias(buf)` bound once.
 fn witnessed_frees(b: ir::Bundle, code: ir::Node, buf: integer, assigns: vector<VarAssign>) -> integer {
   witness = -1;
@@ -1976,7 +2165,7 @@ fn witnessed_frees(b: ir::Bundle, code: ir::Node, buf: integer, assigns: vector<
   count_witnessed_frees(b, code, buf, witness)
 }
 
-// src/live_buffer.rs fn is_null — a null reference in either spelling.
+// A null reference in either spelling.
 fn is_null_ref(b: ir::Bundle, v: ir::Node) -> boolean {
   match unspan_node(v) {
     NdNull => true,
@@ -1985,7 +2174,7 @@ fn is_null_ref(b: ir::Bundle, v: ir::Node) -> boolean {
   }
 }
 
-// src/live_buffer.rs fn exit_answers — the exit walk of `answers_live_buffer`.
+// The exit walk of `answers_live_buffer`: does exit `v` answer `buf`?
 fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean {
   if is_null_ref(b, v) {
     return false;
@@ -2036,7 +2225,7 @@ fn exit_answers(b: ir::Bundle, buf: integer, assigns: vector<VarAssign>, seen: v
   }
 }
 
-// src/live_buffer.rs fn remint_keeps_store — does a mint into `buf` without the null guard
+// Does a mint into `buf` without the null guard
 // keep the store a live `buf` names?  It does in place on both backends, unless a live generator
 // frame holds that store (`@FR-G-Arg-Rebind`): so neither `buf` nor a heap local assigned from it
 // is handed to a call (but `buf` as a chain call's last argument), a function value or an iterator.
@@ -2124,7 +2313,7 @@ fn hands_out(b: ir::Bundle, n: ir::Node, buf: integer, names: vector<integer>) -
   false
 }
 
-// src/live_buffer.rs fn answers_live_buffer — does every exit of `d` answer the store its
+// Does every exit of `d` answer the store its
 // caller handed it as its hidden buffer, whenever that store is live at the call?
 pub fn answers_live_buffer(b: ir::Bundle, d: integer, active: vector<integer>) -> boolean {
   if active.contains(d) || d < 0 || d >= len(b.data.definitions) {
@@ -3231,7 +3420,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   if (owned_r || buffer_kept) && (!s1 || s1_join)
       && (!stashed || s1_join || (!reads_v && is_call_node(value, true) && callee != null))
       && !plain_source && !var.view_elided {
-    jb = join_base(b, own_ops, d, f, value, v);
+    jb = join_base(b, own_ops, defs, d, f, value, v);
     rec = join_record(shape);
     if jb != null && jb! != own::MAX && jb! != v && rec != null {
       rb.arm = "R1";

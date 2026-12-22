@@ -1410,6 +1410,10 @@ struct Run<'a> {
     /// borrow, never its own record.  A store can be one fn-ref's own closure record (a fresh
     /// fn answer, `fn_fresh_sites`) and another's borrow, so this is per holder.
     fn_borrowed: BTreeMap<u16, BTreeSet<SKey>>,
+    /// `@FR-B-Ref-Write` — the last whole write through a link the records read (`link_write`):
+    /// the link, its target and whether the write released the target's old store.  The bind
+    /// that made it hands it to the graphs (`Run::shapes_link_write`) after it binds the link.
+    link_written: Option<(u16, u16, bool)>,
     /// loft#2831 — the sites of closure records a callee built and answered (`Summary::Fresh`
     /// of a fn answer): the fn-ref bound to one owns it, whatever factory later shares it.
     fn_fresh_sites: BTreeSet<u32>,
@@ -1435,6 +1439,19 @@ struct Run<'a> {
     /// a read of the holder at that line is one they judge clean.  `LOFT_RECORDS_VETO_POINT_READS=1`
     /// lets them veto the reads again.
     points_found: BTreeSet<Finding>,
+    /// A release read through a capture slot that holds its value inline
+    /// (`Run::release_through_inline_slot`).  The heap graphs follow no slot's storage form,
+    /// so they veto none of them.
+    inline_slot_found: BTreeSet<Finding>,
+    /// A closure record's cascade that frees a capture relayed from its frame's own closure
+    /// (`Run::report_cascade_param_ends`).  The heap graphs do not follow a store reached through
+    /// the closure parameter, so they veto none of them.
+    relay_end_found: BTreeSet<Finding>,
+    /// A sibling argument's view into a record a callee's whole write replaces
+    /// (`Run::sibling_views_of_written`): the write releases the old record inside a store that
+    /// lives on, and the heap graphs follow stores, not the records within one, so they veto
+    /// none of them.
+    sibling_write_found: BTreeSet<Finding>,
     /// The `par` loops being read, innermost last: the iterated vector and the worker, from
     /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
     par_sources: Vec<(Val, u32)>,
@@ -1529,6 +1546,9 @@ impl Run<'_> {
             || self.yield_shared.contains(&f.site)
             || self.stop_found.contains(f)
             || self.points_found.contains(f)
+            || self.inline_slot_found.contains(f)
+            || self.relay_end_found.contains(f)
+            || self.sibling_write_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -1945,12 +1965,16 @@ fn run_fn<'a>(
         tuple_handed: BTreeSet::new(),
         stop_found: BTreeSet::new(),
         fn_borrowed: BTreeMap::new(),
+        link_written: None,
         fn_fresh_sites: BTreeSet::new(),
         fn_fresh_calls: BTreeSet::new(),
         leaving: BTreeSet::new(),
         freed_temps: BTreeSet::new(),
         elem_hosts: BTreeMap::new(),
         points_found: BTreeSet::new(),
+        inline_slot_found: BTreeSet::new(),
+        relay_end_found: BTreeSet::new(),
+        sibling_write_found: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
         releasing: false,

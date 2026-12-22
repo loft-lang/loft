@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// PRESENCE: a `vector<integer>?` that is null, matched by `[]` and `[x, ..rest]`.  The `[]` arm takes it,
+// as `len` of an absent vector is 0 — with no warning, where `len(v)` on the same value warns (P7-Q1).
+fn pick(b: boolean) -> vector<integer>? { if b { [1] } else { null } }
+fn k(v: vector<integer>?) -> text? { match v { [] => "empty", [x, ..rest] => "has {x} {len(rest)}" } }
+fn main() { println(k(pick(false)) ?? "absent"); }
+// EXPECT: absent
+// P7-R1 (ruled C, built): the absent vector takes no slice arm; the match answers null, `?? "absent"` takes it.

@@ -112,14 +112,17 @@ fn beneath<'a>(file: &'a str, dir: &str) -> Option<&'a str> {
     file.strip_prefix(dir)?.strip_prefix('/')
 }
 
-/// The name `file` is printed and written under (the module documentation's rule).
+/// The name `file` is printed and written under (the module documentation's rule), always in
+/// its `/` spelling: on Windows one file reaches here as `lib\b.loft` from one route and
+/// `lib/b.loft` from another, and a function's per-file name hashes this text, so two
+/// spellings would give one function two names.
 #[must_use]
 pub fn name(file: &str, roots: &Roots) -> String {
-    if !Path::new(file).is_absolute() {
-        return file.to_string();
-    }
     let portable = crate::file_access::portable_str(file);
     let file = portable.as_str();
+    if !Path::new(file).is_absolute() {
+        return portable;
+    }
     if let Some(rest) = beneath(file, &roots.std_dir) {
         return format!("default/{rest}");
     }
@@ -135,7 +138,7 @@ pub fn name(file: &str, roots: &Roots) -> String {
     if let Some(parent) = package_parent
         && let Ok(rest) = path.strip_prefix(parent)
     {
-        return rest.to_string_lossy().into_owned();
+        return crate::file_access::portable_str(&rest.to_string_lossy());
     }
     crate::file_access::file_name(path).unwrap_or_else(|| file.to_string())
 }

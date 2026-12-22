@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// Two matches on one cursor read on from where the first stopped.
+enum Tok { Kw { k: integer }, Num { n: integer }, End }
+struct Cur { toks: vector<Tok>, pos: integer }
+fn main() { c = Cur { toks: [Kw { k: 7 }, Num { n: 1 }, End], pos: 0 }; a = match c { [Kw { k }] => k, _ => -1 }; b = match c { [Num { n }] => n, _ => -1 }; println("{a} {b} {c.pos}"); }
+// EXPECT: 7 1 2

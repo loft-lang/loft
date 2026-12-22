@@ -132,6 +132,72 @@ impl Run<'_> {
         }
     }
 
+    /// `@FR-L-CapOwn` — a closure build's release of the store its record's slot held
+    /// (`OpFreeRefIfDistinct(OpGetDbRef(w, off), x)`, the rebuild prefix) reads that slot as a
+    /// pointer, so the slot must hold one: a capture the record SHARES (a `Reference` with the
+    /// share marker, the 12-byte `DbRef` the layout gives it).  A capture held INLINE has no
+    /// store in it, and the release frees whatever its bytes spell — the struct-enum capture
+    /// copied in while its local's store was released through the slot (P17-D3).
+    fn release_through_inline_slot(&mut self, ops: &[Value]) {
+        let function = self.data.def(self.d_nr).variables();
+        let (free_if, get_dbref) = (
+            self.data.def_nr("OpFreeRefIfDistinct"),
+            self.data.def_nr("OpGetDbRef"),
+        );
+        let mut found = Vec::new();
+        for op in ops {
+            let Value::If(_, then, _) = op.unspan() else {
+                continue;
+            };
+            let first = match then.unspan() {
+                Value::Insert(xs) => xs.first().map_or(&Value::Null, Value::unspan),
+                t => t,
+            };
+            let Value::Call(d, args) = first else {
+                continue;
+            };
+            let [held, fill] = args.as_slice() else {
+                continue;
+            };
+            if *d != free_if {
+                continue;
+            }
+            let (Value::Call(g, slot), Value::Var(x)) = (held.unspan(), fill.unspan()) else {
+                continue;
+            };
+            let Some(Value::Var(w)) = slot.first().map(Value::unspan) else {
+                continue;
+            };
+            if *g != get_dbref || *w >= function.count() || *x >= function.count() {
+                continue;
+            }
+            let crate::data::Type::Reference(rec, _) = function.tp(*w).base() else {
+                continue;
+            };
+            let name = function.name(*x).to_string();
+            let attr = crate::scopes::capture_slot(self.data, function, *rec, &name);
+            if attr == usize::MAX {
+                continue;
+            }
+            let held_as_pointer = matches!(self.data.attr_type(*rec, attr).base(), crate::data::Type::Reference(_, deps) if !deps.is_empty());
+            if !held_as_pointer {
+                found.push(name);
+            }
+        }
+        for name in found {
+            let detail = format!(
+                "the closure build releases the store its record's slot for `{name}` held, but \
+                 that slot holds `{name}` inline: it names no store"
+            );
+            self.inline_slot_found.insert(Finding {
+                kind: "wrong-end",
+                site: u32::MAX,
+                detail: detail.clone(),
+            });
+            self.find("wrong-end", u32::MAX, detail);
+        }
+    }
+
     /// [`Self::eval`]'s one step per IR shape.
     #[expect(
         clippy::too_many_lines,
@@ -149,6 +215,11 @@ impl Run<'_> {
         }
         if let Value::Line(n) = v {
             self.line = *n;
+        }
+        if let Value::Block(b) = v
+            && b.name.starts_with("fn_ref_with_closure")
+        {
+            self.release_through_inline_slot(&b.operators);
         }
         match v {
             Value::Span(b) => self.eval(&b.1, st),
@@ -413,6 +484,11 @@ impl Run<'_> {
                     self.fn_borrowed.entry(*x).or_default().extend(named);
                 }
                 self.shapes_bind(&mut st, v, *x, val, &mints_before, alone_before);
+                if let Some((link, t, releases)) = self.link_written.take()
+                    && link == *x
+                {
+                    self.shapes_link_write(&mut st, link, t, releases);
+                }
                 self.shapes_walk_bind(&mut st, *x, val);
                 Some((st, out))
             }
@@ -1408,6 +1484,17 @@ impl Run<'_> {
     /// install of `x` names that one variable; `None` for a link to a field or an element, or
     /// one re-pointed between variables.
     pub(super) fn link_install(&self, x: u16) -> Option<u16> {
+        self.link_install_from(x, &mut Vec::new())
+    }
+
+    /// `link_install`, `seen` holding the links already followed: `m = &l` of a local link
+    /// `l` names `l`'s own target (`@FR-B-Ref-Write`: a whole write through `m` is a write of
+    /// the place `l` names), so the chain is followed, each link once.
+    fn link_install_from(&self, x: u16, seen: &mut Vec<u16>) -> Option<u16> {
+        if seen.contains(&x) {
+            return None;
+        }
+        seen.push(x);
         let data = self.data;
         // A link to a store-backed kind: a scalar or text link holds no store to release.  A
         // fn-ref is one: a capturing closure's value names its record's store, so a write
@@ -1432,73 +1519,23 @@ impl Run<'_> {
         }
         let mut target: Option<u16> = None;
         let mut other = false;
-        /// Is `a` a `&` parameter of this function (a `RefVar`, peeled of its `?`)?
-        fn names_link_param(a: &Value, vars: &crate::variables::Function) -> bool {
-            let Value::Var(v) = a else { return false };
-            vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
-        }
-        fn walk(
-            node: &Value,
-            link: u16,
-            data: &Data,
-            vars: &crate::variables::Function,
-            target: &mut Option<u16>,
-            other: &mut bool,
-        ) {
-            if let Value::Set(set, rhs) = node
-                && *set == link
-            {
-                match rhs.unspan() {
-                    Value::Call(op, args) if data.def(*op).name() == "OpCreateStack" => {
-                        match args.first().map(Value::unspan) {
-                            Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
-                                *target = Some(*var);
-                            }
-                            _ => *other = true,
-                        }
-                    }
-                    // `l = &p` of a `&` PARAMETER `p` copies its pointer (`OpVarRef(p)`): the
-                    // link names the caller's place, as `p` does, so its whole write is `p`'s.
-                    // `LOFT_RECORDS_NO_LINK_PARAM_HAND_ON=1` reads it as a re-point.
-                    Value::Call(op, args)
-                        if data.def(*op).name() == "OpVarRef"
-                            && !crate::env_once!(
-                                std::env::var_os("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON").is_some()
-                            )
-                            && args
-                                .first()
-                                .is_some_and(|a| names_link_param(a.unspan(), vars)) =>
-                    {
-                        match args.first().map(Value::unspan) {
-                            Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
-                                *target = Some(*var);
-                            }
-                            _ => *other = true,
-                        }
-                    }
-                    // A re-point to another place (`p = &v[i]`, `p = &o.f`, `p = q`).
-                    Value::Call(op, _)
-                        if matches!(
-                            data.def(*op).name(),
-                            "OpVarRef" | "OpGetField" | "OpGetVector" | "OpVectorRef"
-                        ) =>
-                    {
-                        *other = true;
-                    }
-                    _ => {}
-                }
-            }
-            node.for_each_child(&mut |c| walk(c, link, data, vars, target, other));
-        }
+        let mut via: Vec<u16> = Vec::new();
         let vars = &data.def(self.d_nr).variables;
-        walk(
+        walk_link_installs(
             &data.def(self.d_nr).code,
             x,
             data,
             vars,
             &mut target,
             &mut other,
+            &mut via,
         );
+        for l in via {
+            match self.link_install_from(l, seen) {
+                Some(t) if target.is_none_or(|p| p == t) => target = Some(t),
+                _ => other = true,
+            }
+        }
         if other { None } else { target }
     }
 
@@ -1564,6 +1601,9 @@ impl Run<'_> {
         let (mut s, value) = self.eval(val, st)?;
         let child_read = matches!(val.unspan(),
             Value::Call(d, _) if data.def(*d).name() == "OpRefFromChildRec");
+        // The graphs read the same write once the bind has bound the link (`shapes_link_write`);
+        // a child read's release is the absent path's alone, which they do not split.
+        self.link_written = Some((x, t, releases && !child_read));
         // The link reads what its target holds, so both are bound to the written value.
         let s = if !releases {
             // `@FR-F-ParamRef` — a link to a `&` PARAMETER writes the caller's place: the value
@@ -2815,6 +2855,16 @@ impl Run<'_> {
         let end_lines = self.end_lines.clone();
         let mut stop = st.clone();
         for (v, w) in release {
+            // `(H-Drop)`: the drop routine the local's scope end runs, ahead of its free
+            // (`gen_facts::stopped_cascade`) — a closure record's releases what it adopted.
+            if let Some(d) =
+                crate::gen_facts::stopped_cascade(self.data, self.data.def(self.d_nr), v)
+            {
+                let keep = stop.clone();
+                stop = self
+                    .eval(&Value::Call(d, vec![Value::Var(v)]), stop)
+                    .map_or(keep, |(s, _)| s);
+            }
             stop = match w {
                 Some(w) => self.free_op(
                     self.ops.free_if_distinct,
@@ -2823,6 +2873,12 @@ impl Run<'_> {
                 ),
                 None => self.free_op(self.ops.free_ref, &[Value::Var(v)], stop),
             };
+        }
+        // What the stopped frame leaves live is a leak, as at any exit: a store a closure
+        // record adopted stayed allocated when its release ran no cascade (P17-D8).
+        // `LOFT_RECORDS_NO_STOP_LEAK=1` skips it.
+        if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_STOP_LEAK").is_some()) {
+            self.exit(&mut stop, "a stop at this yield");
         }
         for (site, e) in self.sites.iter_mut().zip(ends) {
             site.ends = e;
@@ -2836,4 +2892,88 @@ impl Run<'_> {
             .collect();
         self.stop_found.extend(made);
     }
+}
+
+/// Is `a` a `&` parameter of this function (a `RefVar`, peeled of its `?`)?
+fn names_link_param(a: &Value, vars: &crate::variables::Function) -> bool {
+    let Value::Var(v) = a else { return false };
+    vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
+}
+/// Is `a` a local `&` link of this function (not a parameter)?
+fn names_local_link(a: &Value, vars: &crate::variables::Function) -> bool {
+    let Value::Var(v) = a else { return false };
+    !vars.is_argument(*v) && matches!(vars.tp(*v).base(), crate::data::Type::RefVar(_))
+}
+/// `link_install_from`'s walk over the body: every install of `link`, read into `target`,
+/// `other` (a re-point to a place no variable names) and `via` (the local links it copies).
+fn walk_link_installs(
+    node: &Value,
+    link: u16,
+    data: &Data,
+    vars: &crate::variables::Function,
+    target: &mut Option<u16>,
+    other: &mut bool,
+    via: &mut Vec<u16>,
+) {
+    if let Value::Set(set, rhs) = node
+        && *set == link
+    {
+        match rhs.unspan() {
+            Value::Call(op, args) if data.def(*op).name() == "OpCreateStack" => {
+                match args.first().map(Value::unspan) {
+                    Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
+                        *target = Some(*var);
+                    }
+                    _ => *other = true,
+                }
+            }
+            // `l = &p` of a `&` PARAMETER `p` copies its pointer (`OpVarRef(p)`): the
+            // link names the caller's place, as `p` does, so its whole write is `p`'s.
+            // `LOFT_RECORDS_NO_LINK_PARAM_HAND_ON=1` reads it as a re-point.
+            Value::Call(op, args)
+                if data.def(*op).name() == "OpVarRef"
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_LINK_PARAM_HAND_ON").is_some()
+                    )
+                    && args
+                        .first()
+                        .is_some_and(|a| names_link_param(a.unspan(), vars)) =>
+            {
+                match args.first().map(Value::unspan) {
+                    Some(Value::Var(var)) if target.is_none_or(|p| p == *var) => {
+                        *target = Some(*var);
+                    }
+                    _ => *other = true,
+                }
+            }
+            // `m = &l` of a local link `l` copies its pointer: resolved below to the
+            // place `l` names.  `LOFT_RECORDS_NO_LINK_CHAIN=1` reads it as a re-point.
+            Value::Call(op, args)
+                if data.def(*op).name() == "OpVarRef"
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_LINK_CHAIN").is_some()
+                    )
+                    && args
+                        .first()
+                        .is_some_and(|a| names_local_link(a.unspan(), vars)) =>
+            {
+                if let Some(Value::Var(l)) = args.first().map(Value::unspan)
+                    && !via.contains(l)
+                {
+                    via.push(*l);
+                }
+            }
+            // A re-point to another place (`p = &v[i]`, `p = &o.f`, `p = q`).
+            Value::Call(op, _)
+                if matches!(
+                    data.def(*op).name(),
+                    "OpVarRef" | "OpGetField" | "OpGetVector" | "OpVectorRef"
+                ) =>
+            {
+                *other = true;
+            }
+            _ => {}
+        }
+    }
+    node.for_each_child(&mut |c| walk_link_installs(c, link, data, vars, target, other, via));
 }

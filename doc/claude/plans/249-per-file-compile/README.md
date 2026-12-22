@@ -19,25 +19,88 @@ answer as the one-unit build (`tests/per_file_build.rs`).
 
 Open, in order:
 
-1. **The lil gate.**  Every lil file built alone must equal its cut of the whole build.  The
-   differences are real, not naming: of the first 54 files measured, 20 differed in code
-   and none in names alone.  Classes cured so far are in [design.md](design.md) § B10.  The
-   class left in the files of a `use` cycle — a body the first pass read before its partner
-   file declared anything — is @PLN250's (§ B15), so **this gate waits on @PLN250 P1**.
-   Until then the other classes are fixed one by one.
-2. **The gate** over the suite and `lil_check`.
-3. **The production tier** (`--production`, `-O3`, named frames) and **the default switch**,
-   `selfhost/bench/scratch.py::cached_tool` included.
-4. **The header image** — mapped, a sidecar in the image, decoded lazily.
-5. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
+1. **The lil gate.**  Every lil file built alone equals its cut of the whole build
+   (`probes/unit_alone.py` over `selfhost/bench/lil_elab.loft`, `LOFT_WALK_ORDER=mention`):
+   196 of 196 (2026-12-21).  The classes cured are in [design.md](design.md) § B10.
+2. **The gate** over the suite and `lil_check`.  The language suite passes on the C backend
+   built per file, 2467 of 2467.  lil's tools built per file answer the `lil_check` corpus as
+   the whole-built ones: 3144 of 3207 pass, 63 known, none unexpected (2026-12-21; the one
+   unexpected before, `audience_crystal/tests/03-crystal-incr.loft`, was lil's call
+   conversion converting the hidden work buffers past a callee's arity).  Built again after
+   edits, the per-file build met nine defects, each fixed with a guard in
+   `tests/per_file_build.rs`: a group job whose second pass read no member again, a
+   function's work and transient twins and its body's helpers (`parallel` arms, `par`
+   workers, cold exits) written to the shared unit, a vector only a body holds with no wrapper
+   in the link unit, a library with no function body taken for unbuilt; a body that travels
+   in its header (a `&text` parameter) naming the vector wrappers and the generic instances
+   its parse made, which no placing program had, so the file and every file using it were
+   parsed whole; a body vector of a type the header makes left with its mark; the closure
+   release a placed unit calls dropped from the link unit; and a job storing a placed file's
+   unit over the file's own.  An edit of one body of `el_drop` (outside the cycles) builds in
+   51 s where the whole build of `lil_elab` takes 874 s: its front end 10.7 s, the program's
+   37.6 s, its C compile 1.6 s, 195 headers and 198 units reused; its unit is the whole
+   build's cut byte for byte (2026-12-21).  The Rust test suite built per file met more,
+   each fixed with a guard (2026-12-21): a placed generic struct's field default naming its
+   template by the header's number (with loft#2948, a fill function reading the template's
+   default unbound); an open instance given a fill; the reflection table's scratch stores
+   left alive; a lazy driver handing a placed callee's work buffer on; a refused build that
+   did not fall back to the whole interpreted run; a `#c` binding clash reported from the
+   whole text, not the refused unit; a placed associated type that lost its bound's methods;
+   a placed dependency's auto-used names left unimported; a library function the C refuses
+   (a native with only a Rust part) refusing programs that never reach it, and, placed,
+   reached without the refusal (the `c_refuses` fact); and a package's component — its
+   install, its build and its place — missing from the header's key, its natives
+   unregistered in the library's process, `loft_ffi_sym` missing from the program's runtime.
+   Built a second and a third time over the native script and library suites (2026-12-22),
+   the per-file build met eight more, each fixed with a guard: a test file's libraries'
+   units missing on a later run (a job kept a header it stored no unit for); a placed generic
+   calling a generic at its own bound type variables (the bound's method stubs were never
+   made for a placed holder); a test's unit laid out without the halt-release frame fields
+   its program's units have; a package's `#c` bindings and in-binary natives undefined in a
+   unit (a declaration-only function is a copy in every unit that calls it); a placed
+   function's keyed locals (`hash`, `index`, `sorted`, `spatial`) with no database type in
+   the program (the header's `@keyed` lines); a test file's first build writing no headers,
+   with a file that names its importer's type (`@FR-F-Surface`) left out of `@reaches`; and
+   runs of one program at the same time removing each other's state; and a library placed
+   from its header missing from the sources a native run is keyed by, so an edit of it was
+   served the old binary (per file, the program's sources are now recorded and keyed;
+   the whole-program cache stays off).  The native script, directory and library suites pass
+   three times over from a cold state, and the full test run has no red of its own.  A body
+   edit inside lil's elaborator cycle (2026-12-22) met five more, each fixed with a guard: a
+   package file's header never kept by its job (written `pk.h.hdr`, kept as `pk::h`), so every
+   later build ran the file's users again and each of their jobs parsed the file whole; and
+   an `@api` that moved on a body-only edit — a scalar parameter given `vector_writes`, the
+   stored pairs in the order the walk found them, a `par_write` answer's witness chain, and a
+   constant's temporaries numbered after the constants parsed before it.  The full test run
+   after them met one more: a placed file read again between the passes found the stubs its
+   placement had made by key, and a type variable's vector wrapper shares its key with every
+   other generic's (`PlacedFile::made`).
+3. **The production tier** (`--production`, `-O3`, named frames).  The default switch is
+   made: per file is the default of the semantics build and of
+   `selfhost/bench/scratch.py::cached_tool`, `LOFT_PER_FILE=0` the way to turn it off.
+4. **An edit inside a `use` cycle.**  A cycle is one job, so an edit of one body of
+   `el_ex_for` reruns the front end of lil's 74-file elaborator cycle: 823 s, where the whole
+   build of `lil_elab` takes 875 s — the group job 781 s, and no file outside the cycle (the
+   `@api` holds nothing a body-only edit moves; 2026-12-22).  @PLN250's sweep makes a member
+   buildable alone (its § With @PLN249: B7 subsumed); the driver builds the edited member
+   alone against the other members' headers, and the whole group only when its `@api` moves.
+   `unit_alone.py` checks a member alone against its cut first.  `LOFT_TRACE_HEADERS` prints
+   what each `@api` stamp is made of, so a stamp that moves names its fact.  What holds it
+   back is `place_file`'s rule that a placed file uses placed files only (a member built
+   alone today reads "uses d, which this program parses"): with a partner placed, a placed
+   function reaches a parsed one, and `work_buffer::reaches` and the body walks of B16 answer
+   for a callee they cannot follow back.  The header would carry each function's reach into
+   its cycle's other files, and every such question would read it.
+5. **The header image** — mapped, a sidecar in the image, decoded lazily.
+6. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
    store guard leaves a unit's key alone, and a unit build names its phase.  It stands on
    nothing above and keeps `loft-libs-world`'s `hex_ground` guide inside its CI bound.
-6. **A6** (the type table in one unit), **A8** (the hot runtime compiled once), a `sqlite:`
+7. **A6** (the type table in one unit), **A8** (the hot runtime compiled once), a `sqlite:`
    plan's static table (it holds type numbers), **B12** (a library rebuilt per file), **B13**
    (the costliest files; lil's first per-file test is byte-identical) and **B11** (the
    loft-in-loft twin: lil's unit and header byte-identical to Rust's, the twins it owes, the
    crossing pass).
-7. The Documentation lines below, then the close.
+8. The Documentation lines below, then the close.
 
 [probe.md](probe.md) holds what a build cost before; the scripts are in [probes/](probes/).
 
@@ -49,7 +112,7 @@ compile):
 | build | per file | C | a fault |
 |---|---|---|---|
 | semantics (`--native`) | yes | `-O1`, named frames | stops |
-| production (`--native --production`) | yes | `-O3`, named frames | logged, the run goes on |
+| production (`--native --production`) | no (measured: see below) | `-O3`, named frames | logged, the run goes on |
 | performance lanes | no | `-O3` | stops |
 | shipped (`--ship`) | no | `-O3`, lean | stops |
 
@@ -58,7 +121,15 @@ that passes the gate also makes it the default of these two builds, the lil tool
 (`selfhost/bench/scratch.py::cached_tool`) included, with `LOFT_C_UNITS` and the header
 switches left as the way to turn it off.
 
-The production row is new: today `--production` builds in the semantics tier at `-O1`
+**Production stays whole (measured 2026-12-21 on 2da78c0762).**  The owner's gate for a
+per-file production build was no run-time cost.  Over the 95 routines of `bench/01`–`23`,
+built `--native --production` whole and per file, interleaved rounds on one pinned core: the
+median routine ran 1.17x slower per file, 70 routines more than 2 % slower, 3 faster.  Pure
+arithmetic loops held at 1.00x; loops calling into the runtime or a library lost most (text
+search 5.6x, a hash fill 1.4x, `bench/20` 3.4x): each unit is compiled without `-flto`, so
+nothing inlines across units.  A per-file build linked with `-flto` is the untested way back.
+
+The production row was new: before it `--production` builds in the semantics tier at `-O1`
 (`c_driver::Tier::Check`).  It keeps its frames, so a fault it logs names its call chain, and
 gets its own `Tier`, chosen with B10d's driver; its flags are in each unit's cache key.  The
 performance lanes stay whole because they measure exactly what `--ship` ships.  A plain native-emit of lil_elab takes 32 minutes and 6.9 GB; one of its files
@@ -336,6 +407,44 @@ bodies are 95 % of a used file — so the plan does not count on it.
     makes a rebuild after an edit cheap; it does not remove the first build.  Answered by
     design.md B14 (loft#2903): the test runner interprets the libraries and builds nothing,
     and an interpreted run does the same unless a fresh unit is in the cache.
+14. **`Q14` — a call through a function value pushes the program's widest text buffers.**
+    Closed without changing the IR: the C writer names each variable by its rank among the
+    ones it writes (`Cx::c_rank`, `var_name`), so the buffers' count no longer reaches a C
+    name and `opt_names` equals its cut.  What the question weighed:  A
+    text-returning call through a function value cannot know its target, so the IR gives it as
+    many hidden `&text` work buffers as the widest function of that signature in the program
+    takes (`Data::fnref_text_buffers`, loft#1116), and the interpreter trims the excess at the
+    call (`State::fn_call_ref`).  A file built apart sees only the files it uses, so it can mint
+    fewer: lil's `opt_names` mints three where the whole program mints four.
+    The C call hands none of them, and the C writer writes none (`fnref_only_texts`, the
+    `(R-WorkBuffer)` function-value clause's `--native` paragraph): `probes/q14` and every
+    function whose buffers come last equal their cut.  What is left is NUMBERING: a local a
+    later pass adds after the buffers (`forward_walk`'s `__walk_len_<n>`, whose name holds its
+    own number) is numbered after them, so `opt_names`' unit differs from its cut in 24 lines,
+    four locals renamed (`v77__walk_len_77` against `v76__walk_len_76`) and nothing else.
+    Each cure changes how a function's variables are numbered or how the call is compiled —
+    the owner's call:
+    - the buffers left out of the IR and reserved by the bytecode compile, which sees the
+      whole program: the parser mints none (`fnref_text_buffer_vars`' five sites and the
+      selfhost parser), and codegen, on its own copy of the variable table
+      (`Stack::function`), finds every text call through a function value before it writes
+      the head, defines that call's buffers there (a call per statement its own, as the
+      parser's counter gives them today: an argument's answer is a view of its buffer), and
+      frees them at every exit, the work the scope pass does for them now; `fn_call_ref`'s
+      trim is unchanged.  The same in `loft_bgen`.  Slots are assigned before codegen
+      (`assign_slots`), so the buffers take slots past them;
+    - the buffers minted by a last IR pass, after every pass that adds a local: it does the
+      scope pass's work for them (the clear at entry, the frees at each exit, a function
+      answering its target's text as its own), or a renumbering moves the parser's buffers to
+      the end and the late passes name their locals without their number — 59 fields of the
+      variable table hold variable numbers, so a renumbering that misses one answers wrong;
+    - a count that depends on the signature alone, a function value of a wider function made
+      through a thunk that takes the fixed count.  No one site makes a function value, and a
+      thunk returning `f`'s text takes `f`'s buffers back through the promotions.
+    Ruled out: the call supplying them at run time (a buffer lent per frame and call site,
+    released at frame end, is a run-time lifetime mechanism), and the program's widest count
+    handed to each file built apart (every header before any unit, and a unit that follows
+    files it does not use — what this plan removes).
 
 ## Cross-arc dependencies
 

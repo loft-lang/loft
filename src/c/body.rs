@@ -37,14 +37,41 @@ use crate::variables::Function;
 use std::borrow::Borrow;
 use std::fmt::Write as _;
 
-/// A C-safe name for variable `v`: its number first, so two loft names that sanitise alike
-/// stay apart.
-pub(crate) fn var_name(name: &str, v: u16) -> String {
+/// A C-safe name for variable `v` of `d`: its number first, so two loft names that sanitise
+/// alike stay apart.  The number is its RANK among the variables C writes ([`Cx::c_rank`]): a
+/// work text only a call through a function value names ([`fnref_only_texts`]) takes none, so a
+/// local after it is named alike whether the file is built alone or with the whole program
+/// (@PLN249 Q14) — and a name a pass gave its own number (`_walk_len_<n>`, `add_unique`) is
+/// renumbered with it.  Such a text, never written, is spelled `vf<n>_…`, apart from every rank.
+/// Every C name of a variable is made here, from `(cx, d, v)`, so no two spellings of one
+/// variable can meet.
+/// A placed function's parameter `i` in its prototype, by its attribute's name: a position in
+/// the signature, not a variable of a body this unit writes.
+pub(crate) fn param_name(name: &str, i: u16) -> String {
     let clean: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    format!("v{v}_{clean}")
+    format!("v{i}_{clean}")
+}
+
+pub(crate) fn var_name(cx: &Cx, d: u32, v: u16) -> String {
+    let name = cx.data.def(d).variables().name(v);
+    let clean = |s: &str| -> String {
+        s.chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect()
+    };
+    match cx.c_rank(d, v) {
+        Some(r) if r == v => format!("v{v}_{}", clean(name)),
+        Some(r) => {
+            let own = name
+                .strip_suffix(&format!("_{v}"))
+                .map_or_else(|| name.to_string(), |b| format!("{b}_{r}"));
+            format!("v{r}_{}", clean(&own))
+        }
+        None => format!("vf{v}_{}", clean(name)),
+    }
 }
 
 /// The shape of a C expression's value.
@@ -1095,7 +1122,10 @@ impl<'a> FnWriter<'a> {
             wr_call: None,
             cold_on: false,
             cold_arms: std::collections::HashMap::new(),
-            undeclared: unused_texts(def),
+            undeclared: unused_texts(def)
+                .into_iter()
+                .chain(cx.c_unwritten(d))
+                .collect(),
             cold_pending: Vec::new(),
             chain_guards: 0,
             rec_ptrs: Vec::new(),
@@ -1193,6 +1223,84 @@ fn unused_texts(def: &crate::data::Definition) -> std::collections::HashSet<u16>
                 && matches!(vars.tp(v).base(), crate::data::Type::Text(_))
                 && !named.contains(&v)
         })
+        .collect()
+}
+
+/// How many of a call's arguments a call through a function value of parameter types
+/// `params` hands its target: the visible parameters, then a `&boolean` flag for each one the
+/// type writes `#break` (`@FR-I-Break`).  The arguments after them — the hidden `&text` work
+/// buffers the IR mints for the widest function of the signature — are not written.
+fn call_ref_kept(params: &[crate::data::Type]) -> usize {
+    params.len() + params.iter().filter(|p| p.declares_break()).count()
+}
+
+/// `@FR-R-WorkBuffer`'s function-value clause, on `--native`: the work texts of `def` that
+/// exist only for the hidden tail of its calls through a function value: every mention is in an argument after [`call_ref_kept`], a clear to `""`, or an
+/// `OpFreeText`.  The C call hands only the kept arguments, so such a text is never read and
+/// is not declared, held, cleared or parked — the `undeclared` path [`unused_texts`] takes.
+/// Its count follows the widest function of the signature in the whole program
+/// (`Data::fnref_text_buffers`), so leaving it out also keeps a file's C the same whether it is
+/// built alone or with the whole program (@PLN249 Q14).  A tail that holds a call through a
+/// function value of its own declines the function.  `LOFT_NO_FNREF_TEXT_DROP=1` writes them.
+pub(crate) fn fnref_only_texts(
+    def: &crate::data::Definition,
+    data: &crate::data::Data,
+) -> std::collections::HashSet<u16> {
+    use std::collections::HashMap;
+    if crate::env_once!(std::env::var("LOFT_NO_FNREF_TEXT_DROP").is_ok_and(|v| v != "0")) {
+        return std::collections::HashSet::new();
+    }
+    let vars = def.variables();
+    // Every mention, the inert ones (a clear, a free) and the ones in a dropped tail.
+    let count = |n: &Value, all: &mut HashMap<u16, usize>, inert: &mut HashMap<u16, usize>| {
+        n.walk(&mut |m| {
+            match m {
+                Value::Var(x) => *all.entry(*x).or_default() += 1,
+                Value::Set(x, val) => {
+                    *all.entry(*x).or_default() += 1;
+                    if matches!(val.unspan(), Value::Text(t) if t.is_empty()) {
+                        *inert.entry(*x).or_default() += 1;
+                    }
+                }
+                _ => {}
+            }
+            if let Some(w) = cold::text_free(m, data) {
+                *inert.entry(w).or_default() += 1;
+            }
+        });
+    };
+    let mut all = HashMap::new();
+    let mut inert = HashMap::new();
+    count(def.code(), &mut all, &mut inert);
+    let mut tails: Vec<&Value> = Vec::new();
+    def.code().walk(&mut |n| {
+        if let Value::CallRef(fv, args) = n
+            && let crate::data::Type::Function(params, ..) = vars.tp(*fv).base()
+        {
+            tails.extend(args.iter().skip(call_ref_kept(params)));
+        }
+    });
+    let mut in_tail = HashMap::new();
+    let mut inert_in_tail = HashMap::new();
+    let mut nested = false;
+    for t in &tails {
+        count(t, &mut in_tail, &mut inert_in_tail);
+        t.walk(&mut |n| nested |= matches!(n, Value::CallRef(..)));
+    }
+    if nested {
+        return std::collections::HashSet::new();
+    }
+    in_tail
+        .iter()
+        .filter(|&(&v, &tail)| {
+            let outside_inert =
+                inert.get(&v).copied().unwrap_or(0) - inert_in_tail.get(&v).copied().unwrap_or(0);
+            !vars.is_argument(v)
+                && vars.name(v).starts_with("__work")
+                && matches!(vars.tp(v).base(), crate::data::Type::Text(_))
+                && all.get(&v).copied().unwrap_or(0) == tail + outside_inert
+        })
+        .map(|(&v, _)| v)
         .collect()
 }
 
@@ -1488,12 +1596,12 @@ impl FnWriter<'_> {
         }) {
             let c = self.shapes[v];
             if self.store_links[v] {
-                let name = var_name(self.vars.name(v as u16), v as u16);
+                let name = var_name(self.cx, self.d, v as u16);
                 let _ = writeln!(out, "    loft_ref {name} = {{ 0xFFFF, 0, 0, 0 }};");
                 continue;
             }
             if self.links[v] {
-                let name = var_name(self.vars.name(v as u16), v as u16);
+                let name = var_name(self.cx, self.d, v as u16);
                 let _ = writeln!(out, "    {} *{name} = 0;", held(self.cx, c));
                 continue;
             }
@@ -1557,7 +1665,7 @@ impl FnWriter<'_> {
             {
                 continue;
             }
-            let name = var_name(self.vars.name(v as u16), v as u16);
+            let name = var_name(self.cx, self.d, v as u16);
             let decl = format!("    loft_text {name} = {{ 0, 0, 0 }};\n");
             if out.matches(&decl).count() != 1 {
                 continue;
@@ -1565,7 +1673,8 @@ impl FnWriter<'_> {
             // Named from the function's own C name, never its definition number, which moves when
             // a definition is added before it (@PLN229 B0); unique at file scope, where the C
             // splitter may move the slot.
-            let slot = format!("loft_wp_{}_{v}", super::c_name(self.cx.data, self.d));
+            let rank = self.cx.c_rank(self.d, v as u16).unwrap_or(v as u16);
+            let slot = format!("loft_wp_{}_{rank}", super::c_name(self.cx.data, self.d));
             out = out.replacen(
                 &decl,
                 &format!(
@@ -1602,7 +1711,7 @@ impl FnWriter<'_> {
                     !self.params[u]
                         && !self.store_links[u]
                         && self.shapes[u] == CType::Text
-                        && var_name(self.vars.name(u as u16), u as u16) == local
+                        && var_name(self.cx, self.d, u as u16) == local
                 });
                 if !own || local == name {
                     continue;
@@ -1723,7 +1832,7 @@ impl FnWriter<'_> {
     /// reads the source as it is at that use (`@FR-B-Ref-Read`); a read-only record parameter
     /// passed by pointer (`Cx::vr_ptr_params`) is spelled the same way.
     fn var(&self, v: u16) -> String {
-        let name = var_name(self.vars.name(v), v);
+        let name = var_name(self.cx, self.d, v);
         // @PLN219 — a `&S` parameter whose `S` is held out of line points at a slot cell, which
         // may name a field: read through the test.  Written only by `link_rebind`.
         if self.links[v as usize] && self.cx.data.slot_link_def(self.vars.tp(v)).is_some() {
@@ -1739,7 +1848,7 @@ impl FnWriter<'_> {
     /// itself, never the read [`Self::var`] spells for it (@PLN219).
     fn var_addr(&self, v: u16) -> String {
         if self.links[v as usize] || self.vr_ptr[v as usize] {
-            var_name(self.vars.name(v), v)
+            var_name(self.cx, self.d, v)
         } else {
             format!("&{}", self.var(v))
         }
@@ -5621,6 +5730,10 @@ impl FnWriter<'_> {
         }
         self.dc_before(v, ind);
         if self.append_site(v, ind)? {
+            // The twin grew the vector as the plain append does, so the headers held for it
+            // are derived again here (`@FR-R-Header`'s growth half) — under a span too, which
+            // `append_site` reads through.
+            self.refresh_grown_header(v, ind);
             return Ok(());
         }
         // `@FR-E-Report` — an assignment or `return` of a located value (an inlined leaf's
@@ -7057,7 +7170,7 @@ impl FnWriter<'_> {
         {
             let tp = self.copyable(self.cx.data.def(d).known_type())?;
             let e = self.expr(&src, ind)?;
-            let name = var_name(self.vars.name(var), var);
+            let name = var_name(self.cx, self.d, var);
             self.line(
                 ind,
                 &format!(
@@ -7070,7 +7183,7 @@ impl FnWriter<'_> {
             return Ok(());
         }
         if let Some(d) = self.cx.data.slot_link_def(self.vars.tp(var)) {
-            let raw = format!("(*{})", var_name(self.vars.name(var), var));
+            let raw = format!("(*{})", var_name(self.cx, self.d, var));
             let tp = self.copyable(self.cx.data.def(d).known_type())?;
             let old = self.temp(CType::Ref);
             self.line(ind, &format!("{old} = {raw};"));
@@ -7822,7 +7935,7 @@ impl FnWriter<'_> {
         };
         if let Some(to) = to {
             self.bound[var as usize] = true;
-            let name = var_name(self.vars.name(var), var);
+            let name = var_name(self.cx, self.d, var);
             self.line(ind, &format!("{name} = {to};"));
             return Ok(true);
         }
@@ -7893,7 +8006,7 @@ impl FnWriter<'_> {
             ("OpVarRef", [Value::Var(t)])
                 if self.links[*t as usize] && !self.store_links[*t as usize] =>
             {
-                Some(var_name(self.vars.name(*t), *t))
+                Some(var_name(self.cx, self.d, *t))
             }
             _ => None,
         }
@@ -8614,7 +8727,7 @@ impl FnWriter<'_> {
     fn store_link_set(&mut self, var: u16, x: &Value, ind: usize) -> Result<(), String> {
         if crate::scopes::link_set_repoints(self.cx.data, self.vars, var, x) {
             self.bound[var as usize] = true;
-            let name = var_name(self.vars.name(var), var);
+            let name = var_name(self.cx, self.d, var);
             let e = self.expr(x, ind)?;
             self.line(ind, &format!("{name} = {};", as_ref(e)?));
             self.flush(ind);
@@ -9742,6 +9855,13 @@ impl FnWriter<'_> {
             return Vec::new();
         }
         let data = self.cx.data;
+        // A generator is written as its plain body alone: its frame has no twin to seed.
+        if matches!(
+            data.def(d).returned().base(),
+            crate::data::Type::Iterator(..)
+        ) {
+            return Vec::new();
+        }
         let Some(cand) = crate::opt::non_sentinel::candidate_params(data, d) else {
             return Vec::new();
         };
@@ -9982,6 +10102,7 @@ impl FnWriter<'_> {
                 .map(|_| (CType::Bool, true)),
         );
         let shapes: Vec<CType> = sig_params.iter().map(|(c, _)| *c).collect();
+        debug_assert_eq!(shapes.len(), call_ref_kept(&params));
         if args.len() < shapes.len() {
             return Err("a call through a function value with arguments left out".into());
         }
@@ -10126,7 +10247,7 @@ impl FnWriter<'_> {
         }
         match a.unspan() {
             Value::Var(v) if self.store_links[*v as usize] => {
-                Ok(Some(var_name(self.vars.name(*v), *v)))
+                Ok(Some(var_name(self.cx, self.d, *v)))
             }
             Value::Call(op, call_args)
                 if matches!(

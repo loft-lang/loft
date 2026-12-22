@@ -1,0 +1,8 @@
+// @FR-R-WorkBuffer probe (@PLN249 Q14): a call through a function value in one file, a wider text function in another.
+// Run: probes/q14/run.sh — prints `[4p] [7big] [2mid] 21 68` on both builds, and each unit equals its cut: C writes none of the buffers (LOFT_NO_FNREF_TEXT_DROP=1 writes them).
+use apply;
+use wide;
+
+fn main() {
+  println("{apply::apply(apply::plain, 4)} {apply::apply(wide::three, 7)} {apply::apply(wide::three, 2)} {apply::keyed(apply::plain, 4)} {apply::keyed(wide::three, 7)}");
+}

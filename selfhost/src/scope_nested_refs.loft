@@ -626,7 +626,8 @@ fn captured_local_refusal(
     _ => return ""
   };
   nullable = inner is TyOptional;
-  if !(peel_opt_rewritten(inner) is TyReference) {
+  // (A struct-enum is shared as a struct is, so it is asked the same — P17-D3.)
+  if !(peel_opt_rewritten(inner) is TyReference) && !match peel_opt_rewritten(inner) { TyEnum { is_ref: ser } => ser, _ => false } {
     return "";
   }
   pp = place_path(b, f, arg, env, 0);

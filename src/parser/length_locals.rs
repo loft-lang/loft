@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
-//! `(N-Index)` — the locals that hold a vector's LENGTH for the rest of their function.
+//! `@FR-R-Base`, `@FR-R-InRange` — the locals that hold a vector's LENGTH for the rest of their
+//! function, for the length-local loop form the IR passes and the C writer build.  An
+//! optimisation: it changes no type and no answer, so it may read the bodies a call reaches.
+//! `@FR-N-Index` trusts no such local (@PLN251 ruling R2).
 //!
-//! `n = len(v); … v[n - 1]` reads the same element as `v[len(v) - 1]`, which `(N-Index)` trusts,
-//! exactly when `n` still equals `len(v)` at the read.  That holds, on every path, when:
+//! `n = len(v); … 0..n` walks the same range as `0..len(v)` exactly when `n` still equals
+//! `len(v)` there.  That holds, on every path, when:
 //!
 //! - `n` is assigned once in the function, by that `len(v)`, and never handed to a `&` parameter;
 //! - no statement that can run after it writes `v` — the variable, or for a field `s.v` the
@@ -13,8 +16,8 @@
 //!   can run after it is the rest of each enclosing statement list and, for a loop around it, the
 //!   whole loop: its next turn runs what stands before the assignment too.
 //!
-//! The answer is read off the function's PASS-1 body, which is whole when pass 2 parses the read
-//! (a read can come before a write in the source and after it at run time, inside a loop).
+//! The answer is read off the function's whole body (a read can come before a write in the
+//! source and after it at run time, inside a loop).
 
 use crate::data::{Data, Value};
 use crate::parser::operators::{VecKey, vec_key};
@@ -45,25 +48,6 @@ pub(crate) fn length_locals(code: &Value, data: &Data, vars: &Function) -> Vec<(
     sets.into_iter()
         .map(|(n, key)| (n, base_var(&key)))
         .collect()
-}
-
-/// The vector a pass-2 assignment `n = len(<vector>)` names, when `n` is one of `found`'s locals
-/// and the vector is reached through the variable recorded for it.
-pub(crate) fn settle(code: &Value, data: &Data, found: &[(u16, u16)]) -> Option<(u16, VecKey)> {
-    let Value::Set(n, rhs) = code.unspan() else {
-        return None;
-    };
-    let Value::Call(op, args) = rhs.unspan() else {
-        return None;
-    };
-    if args.len() != 1 || !is_len_call(data, *op) {
-        return None;
-    }
-    let key = vec_key(&args[0], data)?;
-    found
-        .iter()
-        .any(|(m, base)| m == n && *base == base_var(&key))
-        .then_some((*n, key))
 }
 
 /// `@FR-R-Base`'s and `@FR-R-InRange`'s length-local form: the `(local, vector)` pairs of
@@ -531,17 +515,4 @@ pub(crate) fn assigned_once(code: &Value, v: u16) -> bool {
         }
     });
     count == 1
-}
-
-/// Is `v` a vector element read — `OpGetVector(v, size, i)`, or a plain element's read at 0 of
-/// one (`OpGetInt(OpGetVector(…), 0)`)?
-pub(crate) fn is_element_read(v: &Value, data: &Data) -> bool {
-    let Value::Call(op, args) = v.unspan() else {
-        return false;
-    };
-    let name = data.def(*op).name.as_str();
-    name == "OpGetVector"
-        || (name.starts_with("OpGet")
-            && matches!(args.first().map(Value::unspan),
-                Some(Value::Call(inner, _)) if data.def(*inner).name == "OpGetVector"))
 }

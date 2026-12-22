@@ -148,15 +148,37 @@ fn push_frees_into_arms(tail: &mut Value, frees: &[Value]) {
     }
 }
 
+/// The local a scope-exit release frees, in either spelling: the free itself, or the free behind
+/// `OpDistinctStore(v, b)` guards on that same local — what `get_free_vars`' witness-buffer arm
+/// writes where a call may answer in one of SEVERAL buffers.  Asked of the plain call alone, the
+/// value-block hoist left the guarded release of a `??` temp in the block and the arm freed the
+/// record it was handing out (`@FR-H-FreeTwice`).  `LOFT_NO_GUARDED_RELEASE_VAR=1` reads only the
+/// plain call.
 pub(super) fn scope_free_op_var(op: &Value, data: &Data) -> Option<u16> {
-    if let Value::Call(d, args) = op.unspan()
-        && data.op_sets().frees.contains(d)
-        && let Some(arg0) = args.first()
-        && let Value::Var(v) = arg0.unspan()
-    {
-        return Some(*v);
+    match op.unspan() {
+        Value::Call(d, args) if data.op_sets().frees.contains(d) => {
+            match args.first().map(Value::unspan) {
+                Some(Value::Var(v)) => Some(*v),
+                _ => None,
+            }
+        }
+        Value::If(cond, then, els)
+            if matches!(els.unspan(), Value::Null)
+                && !crate::env_once!(std::env::var_os("LOFT_NO_GUARDED_RELEASE_VAR").is_some()) =>
+        {
+            let Value::Call(d, args) = cond.unspan() else {
+                return None;
+            };
+            if data.def(*d).name() != "OpDistinctStore" {
+                return None;
+            }
+            let Some(Value::Var(w)) = args.first().map(Value::unspan) else {
+                return None;
+            };
+            scope_free_op_var(then, data).filter(|v| v == w)
+        }
+        _ => None,
     }
-    None
 }
 
 /// A scope-exit CLEANUP op — what may follow a value-returning block's result without being
@@ -407,7 +429,15 @@ impl Scopes<'_> {
                             }
                             self.var_scope.insert(tmp, self.scope);
                             self.var_order.push(tmp);
-                            ls.push(v_set(tmp, o.clone()));
+                            // A record branch an arm of which hands up a borrow of a local
+                            // freed below is written out per arm, as the tail's is.
+                            match is_heap_ref_result
+                                .then(|| self.sink_borrowing_branch(tmp, o, function, data))
+                                .flatten()
+                            {
+                                Some(sunk) => ls.extend(sunk),
+                                None => ls.push(v_set(tmp, o.clone())),
+                            }
                             if is_text_result {
                                 // The copy drained the `??` temp inside the tail; free it
                                 // even where the temp itself is the residual orphan.

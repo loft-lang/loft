@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// `if e is not Wrap { inner } { return }` binds `inner` for the rest of the block; the subject emptied by name after it.
+struct Box { t: text, n: integer }
+enum E { Empty, Wrap { inner: Box } }
+fn main() { e: E = Wrap { inner: Box { t: "hello", n: 7 } }; if e is not Wrap { inner } { return; } e = Empty; println(inner.t); }
+// EXPECT: hello

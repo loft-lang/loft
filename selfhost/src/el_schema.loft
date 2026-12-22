@@ -50,10 +50,6 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
       if !el_diag::undefined_type(e, d) {
         el::refuse(e, "an undefined type, or one declared in another file of a cycle");
       }
-    } else if df.source != e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
-      // loft#826 (@C98): a stub a file of a `use` cycle left while its partner was still
-      // loading is judged once every file is in — only the boundary note, which is certain.
-      _ = el_diag::boundary_stub(e, d);
     }
     if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
       copy_unknown_fields(e, d);
@@ -90,7 +86,13 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       register_enum(e, d#index);
     }
   }
-  recursive_structs(e, start_def);
+  found_cycle = value_cycles(e, start_def);
+  if recursive_structs(e, start_def) {
+    found_cycle = true;
+  }
+  if found_cycle {
+    return;
+  }
   note_stored_ref_targets(e);
   synth_nullable_struct_fields(e);
   // A unit variant of a struct enum is a record too: its one field, `enum`, holds its ordinal.
@@ -124,7 +126,9 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
       continue;
     }
     for a in d.attributes {
-      match a.typedef[0] {
+      // (A nullable `vector<T>?` field is copied whole through a vector of its own too, so its
+      // wrapper is made alike: `gen_owned_vector_store` names it.)
+      match el_types::base(a.typedef[0] ?? ir::TyVoid) {
         TyVector { inner } => {
           nm = el_types::elem_name(e, inner);
           if !(inner is TyTuple) && nm != "" && wrapper_def_of(e, inner, nm) < 0 {
@@ -280,7 +284,7 @@ fn copy_unknown_fields(e: el::El, d: integer) {
     match el::def(e, d).returned[0] ?? ir::TyVoid {
       TyUnknown { n } => {
         if n != 0 && n != d && el::def(e, n).def_type != el::DT_TYPE_TEMPLATE && el::def(e, n).def_type != el::DT_UNKNOWN {
-          el::set_returned(e, d, el::def(e, n).returned[0] ?? ir::TyUnknown { n: n });
+          el::set_returned(e, d, named_type(e, n));
         }
       },
       // (…and under a `?` or as a vector's element, as an attribute's: `-> X?`, `-> vector<X>`.)
@@ -297,13 +301,24 @@ fn copy_unknown_fields(e: el::El, d: integer) {
 // `t` with a stub `Unknown(n)` (bare, under a `?` or as a vector's element) replaced by what
 // definition `n` answers once adopted; null where `t` names no adopted stub.  Under a `?` a target
 // that is itself nullable keeps its one `?` (`@FR-N-Idem`).
+// `Data::named_type` (`@FR-F-Order`): the type a declaration's name stands for where a type is
+// written — its `returned`, except a record variant, whose name is its own record while its
+// `returned` is its enum.
+pub fn named_type(e: el::El, d: integer) -> ir::TypeT {
+  ret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: d };
+  if el::def(e, d).def_type == el::DT_ENUM_VALUE && match ret { TyEnum { is_ref } => is_ref, _ => false } {
+    return ir::TyReference { n: d, dep: [] };
+  }
+  ret
+}
+
 fn resolved_stub(e: el::El, t: ir::TypeT) -> ir::TypeT? {
   match t {
     TyUnknown { n } => {
       if n == 0 || el::def(e, n).def_type == el::DT_UNKNOWN || el::def(e, n).def_type == el::DT_TYPE_TEMPLATE {
         return null;
       }
-      el::def(e, n).returned[0]
+      named_type(e, n)
     },
     TyOptional { inner } => {
       r = resolved_stub(e, inner);
@@ -804,6 +819,19 @@ pub fn lay_out_late(e: el::El, d: integer) {
   }
 }
 
+// `@C145`, `@FR-H-LongRef`: a function-local `main_vector<T>` born on pass 2 registers
+// `vector<T>` before filling the wrapper and runs `finish` immediately so a linked element
+// (`hash<T[k]>`) promotes the field to `array<T>` and marks `T` linked before codegen walks it.
+pub fn lay_out_vector_wrapper(e: el::El, elm: ir::TypeT, d: integer) {
+  if d < 0 || el::def(e, d).known_type != NO_TYPE || el::def(e, d).def_type != el::DT_STRUCT {
+    return;
+  }
+  t = el_types::without_deps(elm);
+  _ = vector_type(e, content_type(e, t));
+  fill_database(e, d);
+  finish(e);
+}
+
 pub fn lay_out_open_instance(e: el::El, d: integer) {
   if d < 0 || el::def(e, d).known_type != NO_TYPE || !el_types::is_open_instance(e, d) {
     return;
@@ -1117,11 +1145,72 @@ fn link_shared_nullable_views(e: el::El, d: integer) {
   }
 }
 
+fn inline_field_defs(t: ir::TypeT, out: &vector<integer>) {
+  match el_types::base(t) {
+    TyReference { n, dep } => if !dep.contains(el_types::MARKER) { out += [n]; },
+    TyRewritten { inner } => inline_field_defs(inner, out),
+    TyTuple { elems } => for m in elems { inline_field_defs(m, out); },
+    TyEnum { n } => { out += [n]; },
+    _ => {}
+  }
+}
+
+fn has_value_cycle(e: el::El, d: integer, visiting: vector<integer>) -> boolean {
+  if visiting.contains(d) {
+    return true;
+  }
+  next_vis = visiting + [d];
+  df = el::def(e, d);
+  if df.def_type == el::DT_ENUM {
+    for c in 0..len(e.b.data.definitions) {
+      cd = el::def(e, c);
+      if cd.parent == d && cd.def_type == el::DT_ENUM_VALUE && has_value_cycle(e, c, next_vis) {
+        return true;
+      }
+    }
+    return false;
+  }
+  for a in df.attributes {
+    if a.constant || out_of_line(e, d, a#index) {
+      continue;
+    }
+    children: vector<integer> = [];
+    inline_field_defs(a.typedef[0] ?? ir::TyVoid, children);
+    for ch in children {
+      ct = el::def(e, ch).def_type;
+      if (ct == el::DT_STRUCT || ct == el::DT_ENUM || ct == el::DT_ENUM_VALUE) && has_value_cycle(e, ch, next_vis) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn value_cycles(e: el::El, start_def: integer) -> boolean {
+  found = false;
+  for d in start_def..len(e.b.data.definitions) {
+    df = el::def(e, d);
+    if (df.def_type != el::DT_STRUCT && df.def_type != el::DT_ENUM) || el_types::is_open_instance(e, d) {
+      continue;
+    }
+    if has_value_cycle(e, d, []) {
+      found = true;
+      if starts_with(df.name, "__") || starts_with(df.name, "Self") {
+        continue;
+      }
+      noun = if df.def_type == el::DT_ENUM { "Enum" } else { "Struct" };
+      el::diag_error(e, -1, "{noun} '{df.name}' contains itself (directly or indirectly) — use reference<{df.name}> to break the cycle");
+    }
+  }
+  found
+}
+
 // `typedef::fill_all`'s `@FR-T-Recursive` pass: a struct whose recursion runs through a non-null
 // out-of-line field has no finite value — every one contains another — so each such field of a
 // struct the program wrote is the program's error.  (An enum's other variants end its recursion,
 // so only a struct host is asked.)
-fn recursive_structs(e: el::El, start_def: integer) {
+fn recursive_structs(e: el::El, start_def: integer) -> boolean {
+  found = false;
   for d in 0..len(e.b.data.definitions) {
     df = el::def(e, d);
     if d < start_def || df.def_type != el::DT_STRUCT || starts_with(df.name, "__") || starts_with(df.name, "Self") || df.name.contains("<") {
@@ -1136,10 +1225,12 @@ fn recursive_structs(e: el::El, start_def: integer) {
       if target < 0 || !reaches_present(e, target, d) {
         continue;
       }
+      found = true;
       tn = el::def(e, target).name;
       el::diag_error(e, -1, "`{df.name}.{a.name}: {tn}` makes every {df.name} contain another {df.name} — make it `{tn}?`");
     }
   }
+  found
 }
 
 // `Data::reaches_through_present_fields`: does struct `from` reach `goal` through non-null struct
@@ -1642,7 +1733,7 @@ fn keyed_content(e: el::El, n: integer) -> integer {
 
 // `Stores::key_owner`: the type whose fields hold a keyed element's keys — a `__nullable<S>`
 // element's `Some` variant `payload` (a dense `S`), any other element itself.
-fn key_owner(e: el::El, c: integer) -> integer {
+pub fn key_owner(e: el::El, c: integer) -> integer {
   some = nullable_some_type(e, c);
   if some >= 0 {
     for f in struct_fields(e, some) {
@@ -1676,7 +1767,7 @@ fn nullable_some_type(e: el::El, c: integer) -> integer {
   schema_type(e, "{e.b.types[c]!.name}::Some")
 }
 
-fn immutable(e: el::El, d: integer, name: text) {
+pub fn immutable(e: el::El, d: integer, name: text) {
   // (A `__nullable<S>` element's keys are its payload's fields.)
   if el::def(e, d).def_type == el::DT_ENUM {
     sd = el_types::key_bearing_def(e, d);
@@ -1982,7 +2073,7 @@ fn structure(e: el::El, name: text, ord: integer) -> integer {
 }
 
 // The element store type of a collection store type, or -1 (`Stores::content`).
-fn element_of(e: el::El, t: integer) -> integer {
+pub fn element_of(e: el::El, t: integer) -> integer {
   match e.b.types[t].parts[0] {
     PtVector { content } => content,
     PtArray { content } => content,
@@ -2356,6 +2447,7 @@ fn finish_type(e: el::El, t: integer) {
   if e.b.types[t].size != NO_TYPE {
     return;
   }
+  e.b.types[t].size = 0;
   if e.b.types[t].parts[0] is PtEnum {
     finish_enum(e, t);
     return;

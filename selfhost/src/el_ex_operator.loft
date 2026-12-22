@@ -107,17 +107,29 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
   }
   opk = el::op_key(form);
   key = if form == "" || el_types::is_unknown(lt) || !lrec { -1 } else { find_op_method(e, form, el_types::unlink(lt)) };
-  set = if key >= 0 { el::def_nr(e, opk) } else { -1 };
+  lt_def = if key >= 0 { type_def_nr(e, el_types::unlink(lt)) } else { -1 };
+  set_src = if lt_def >= 0 { el::def(e, el::method_family(e, lt_def)).source } else { -1 };
+  set_own = if set_src >= 0 { el::source_nr(e, set_src, opk) } else { -1 };
+  set = if key >= 0 { if set_own >= 0 && el::def(e, set_own).def_type == el::DT_DYNAMIC { set_own } else { el::def_nr(e, opk) } } else { -1 };
+  routed = el_dispatch::routed([el_types::unlink(lt), el_types::unlink(rt)]);
   if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC {
-    ch = el_dispatch::select_static(e, set, el_dispatch::routed([el_types::unlink(lt), el_types::unlink(rt)]));
+    ch = el_dispatch::select_static(e, set, routed);
     if ch == -2 {
       return -1;
     }
-    if ch >= 0 && ch != key {
-      return operator_def(e, ch, form, lt, 2);
+    if ch >= 0 && ch != key && el::can_reach_from(e, el::def(e, ch).source, el::def(e, ch).name, ch, e.source) {
+      ans0 = operator_def(e, ch, form, lt, 2);
+      if ans0 >= 0 && el::def(e, ans0).def_type != el::DT_GENERIC && el_dispatch::definition_ranks(e, ans0, routed) == null {
+        return -1;
+      }
+      return ans0;
     }
   }
-  operator_of(e, form, lt, 2)
+  ans = operator_of(e, form, lt, 2);
+  if ans >= 0 && el::def(e, ans).def_type != el::DT_GENERIC && el_dispatch::definition_ranks(e, ans, routed) == null {
+    return -1;
+  }
+  ans
 }
 
 // port: data.rs find_op_method
@@ -132,16 +144,31 @@ pub fn find_op_method(e: el::El, form: text, tp: ir::TypeT) -> integer {
     return -1;
   }
   td = el::def(e, tn);
+  fam_src = el::def(e, el::method_family(e, tn)).source;
   opk = el::op_key(form);
   holder = len(td.bounds) > 0 && el_types::type_var(e, ir::TyReference { n: tn, dep: [] }) >= 0;
   base = if td.instance_of >= 0 { el::def(e, td.instance_of).name } else if holder { "{td.name}#g" } else { td.name };
   sig = if tp is TyOptional { "{base}?" } else { base };
-  d = el::def_nr(e, "t_{len(sig)}{sig}_{opk}");
+  sk = "t_{len(sig)}{sig}_{opk}";
+  d = el::def_nr(e, sk);
+  if d < 0 && fam_src >= 0 {
+    cand = el::source_nr(e, fam_src, sk);
+    if el::can_reach_from(e, fam_src, sk, cand, e.source) {
+      d = cand;
+    }
+  }
   if d >= 0 {
     return d;
   }
   other = if sig == base { "{base}?" } else { base };
-  el::def_nr(e, "t_{len(other)}{other}_{opk}")
+  ok = "t_{len(other)}{other}_{opk}";
+  d2 = el::def_nr(e, ok);
+  if d2 < 0 && fam_src >= 0 {
+    cand2 = el::source_nr(e, fam_src, ok);
+    if el::can_reach_from(e, fam_src, ok, cand2, e.source) { cand2 } else { -1 }
+  } else {
+    d2
+  }
 }
 
 pub fn operator_of(e: el::El, form: text, lt0: ir::TypeT, arity: integer) -> integer {
@@ -513,8 +540,8 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
     }
     // Two vectors of one element layout compare by content too, with the vector's own row
     // (`vector_of`); two layouts are compared pair by pair (`mixed_vector_eq`).
-    av = match lhs.tp { TyRefVar { inner } => inner, _ => lhs.tp };
-    bv = match rhs.tp { TyRefVar { inner } => inner, _ => rhs.tp };
+    av = el_types::base(el_types::peel_link(lhs.tp));
+    bv = el_types::base(el_types::peel_link(rhs.tp));
     // `content_eq_type`'s keyed arm: two keyed collections of one type by their records, at
     // the collection's own store type.
     if keyed_kind(av) && !(av is TyOptional) && el_types::is_equal(e, av, bv) {

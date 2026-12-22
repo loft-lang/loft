@@ -326,6 +326,9 @@ struct RetPromoCtx<'a> {
     /// plain local — binding both would alias the outer call's destination
     /// with its own argument.
     site_value: Option<u16>,
+    /// The buffers the body hands to a call whose callee the body sweep has not read
+    /// (`Parser::body_unread`): none is renamed onto the return buffer on pass 1.
+    unread_call_buffers: &'a std::collections::HashSet<u16>,
     is_plain_fn: bool,
     newrecord_nr: u32,
     jo_arm_skip: &'a std::collections::HashSet<u16>,
@@ -534,18 +537,12 @@ pub(super) struct SliceShape {
     pub(super) total: bool,
 }
 
-/// Do these arms, in order, cover every length a vector can have?  An exact arm covers its
-/// length, a rest arm every length from its minimum, and an arm counts only with total
-/// element patterns and no guard (`total(pat if cond) = false`).  The LAST arm must be one of
-/// them: the chain drops its test as the fallback.  The fallback is `false`: an arm set this
-/// cannot read keeps today's refusal, which names its cure.
+/// Do these arms cover every length a vector can have?  An exact arm covers its length, a
+/// rest arm every length from its minimum, and an arm counts only with total element patterns
+/// and no guard (`total(pat if cond) = false`), wherever it stands: an arm after the cover is
+/// at most unreachable (P7-D5).  The fallback is `false`: an arm set this cannot read keeps
+/// today's refusal, which names its cure.
 pub(super) fn slice_arms_cover_every_length(arms: &[(Option<SliceShape>, bool)]) -> bool {
-    let Some((Some(last), false)) = arms.last() else {
-        return false;
-    };
-    if !last.total {
-        return false;
-    }
     let total: Vec<&SliceShape> = arms
         .iter()
         .filter(|(_, guarded)| !guarded)
@@ -1520,10 +1517,15 @@ impl Parser {
                 && guard_cannot_fall_through(&self.data, &bl.operators)
             {
                 for d in disjuncts(test) {
-                    if let Some((v, false)) = self.narrowing_from_condition(d)
-                        && !self.narrowed_non_null.contains(&v)
-                    {
-                        self.narrowed_non_null.push(v);
+                    match self.narrowing_from_condition(d) {
+                        Some((v, false)) if !self.narrowed_non_null.contains(&v) => {
+                            self.narrowed_non_null.push(v);
+                        }
+                        // `if v != null { return … }`: the fall-through is where `v` is null.
+                        Some((v, true)) if !self.narrowed_null.contains(&v) => {
+                            self.narrowed_null.push(v);
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -2879,6 +2881,18 @@ impl Parser {
                 } else {
                     t
                 }
+            } else if (context == "else"
+                || ((context == "if" || context == "match_arm") && !result.is_unknown()))
+                && self.slot_beside_dense(t, result)
+            {
+                // `@FR-L-Null-Which` — the sibling arm is a dense `S`: this arm's slot is read
+                // through its tag before it is held to that type.  Converted as it stood, the
+                // payload was taken past a tag nothing tested, and an absent slot answered a
+                // record of defaults.
+                let mut tt = t.clone();
+                self.read_arm_through_tag(&mut l[last], &mut tt);
+                read_tail = tt;
+                &read_tail
             } else {
                 t
             };
@@ -3047,7 +3061,11 @@ impl Parser {
             // is the float (`numeric_join`).  The arm keeps its own type, and the site that owns
             // the join converts the narrower siblings to it — `parse_if` its then arm, a `match`
             // the arms it already assembled (`join_open_arm`).
-            let numeric_widen = arm_of_sibling && Self::numeric_join(result, t).is_some();
+            let numeric_widen = arm_of_sibling
+                && (Self::numeric_join(result, t).is_some()
+                    // `@FR-L-Null-Which` — a record beside a `match`'s slot arms keeps its type
+                    // the same way: the join moves to the pointer (`join_null_tuple_arm`).
+                    || self.slot_match_pointer(result, t).is_some());
             // @FR-F-Block — the arms of a construct in STATEMENT position yield nothing
             // anybody reads, so their types need not agree.  Only one ORDER used to compile:
             // a void THEN arm makes the expected type `void`, which accepts any else arm,
@@ -3379,7 +3397,7 @@ impl Parser {
                 && matches!(result, Type::Optional(_))
                 && let Type::Vector(elm, _) = result.ret_promo_base()
                 && (matches!(t.base(), Type::Null)
-                    || l.last().is_some_and(|x| self.is_null_value(x)))
+                    || l.last().is_some_and(|x| self.is_null_exit(x)))
                 && let Some((buf_attr, buf_var)) = self.return_buffer()
                 && !crate::env_once!(std::env::var_os("LOFT_NO_NULL_TAIL_DELIVERY").is_some())
             {
@@ -4716,14 +4734,29 @@ impl Parser {
     /// parse passes), so a local minted off this answer is safe. One home for the
     /// fact because both delivery selectors ask it, and must answer alike.
     fn tail_forwards_own_store(tail: &Value, data: &crate::data::Data) -> bool {
+        Self::call_answers_own_store(tail, data, false)
+    }
+
+    /// The question [`Self::tail_forwards_own_store`] asks, and with `exit` the one an EARLY
+    /// exit of a vector function asks: a bodiless callee answering a VECTOR whose declared type
+    /// names no argument, whatever its `?` (`list_dir` under its capability, `parse`).  A
+    /// field or element read (`OpGetField` → `reference[v1]`) answers a view of its argument,
+    /// never a store of its own.  The tail selector asks the wider question only of a tail
+    /// whose deps are empty; the exit walk has no deps to ask, so the declaration answers.
+    fn call_answers_own_store(tail: &Value, data: &crate::data::Data, exit: bool) -> bool {
         matches!(tail.unspan(), Value::Call(d, _) if {
             let cd = data.def(*d);
             *cd.code() == Value::Null
                 && (!cd.native().is_empty() || !cd.rust().is_empty())
-                && matches!(
-                    cd.returned(),
-                    Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-                )
+                && if exit {
+                    let ret = cd.returned().ret_promo_base();
+                    matches!(ret, Type::Vector(_, _)) && ret.depend().is_empty()
+                } else {
+                    matches!(
+                        cd.returned(),
+                        Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
+                    )
+                }
         })
     }
 
@@ -4735,6 +4768,23 @@ impl Parser {
     /// answer was a store outside the buffer that only the run-time hand-up released: a named
     /// function forwarding a parameter (`forward_it(f, v) { f(v) }`) and a lambda forwarding a
     /// capture (`fwd = fn(q) { inner(q) }`, `@PLN239` P4 S7 step 4a).
+    /// What a call through a function value answers, as its slot's `fn(…) -> τ` declares it:
+    /// `τ` for a `CallRef` (or the block a call through a capture is), `None` for anything
+    /// else.
+    fn value_call_answer(&self, v: &Value) -> Option<&Type> {
+        let v = match v.unspan() {
+            Value::Block(bl) if bl.name == "captured_fn_ref_call" => bl.operators.last()?,
+            other => other,
+        };
+        let Value::CallRef(f, _) = v.unspan() else {
+            return None;
+        };
+        match Self::fn_slot_type(self.vars.tp(*f)) {
+            Type::Function(_, ret, _, _) => Some(ret),
+            _ => None,
+        }
+    }
+
     fn tail_calls_through_a_value(&self, tail: &Value) -> bool {
         // A call through a CAPTURE is a block that reads the value out of the closure record,
         // then calls it (`captured_fn_ref_call`).
@@ -11349,6 +11399,35 @@ impl Parser {
         }
     }
 
+    /// `@FR-F-Ret` — a returned call copied into the return buffer `w` builds its answer in a
+    /// buffer of this frame's own, never in `w`.  `return pass(f(x))` in an arm hands `pass` the
+    /// function's buffer; the copy below then reads the answer into the store it is already in,
+    /// and the local the answer is bound to frees it — the store being handed up, which the
+    /// caller frees again.  A callee that may answer its argument instead makes the copy needed
+    /// on that path, so the call gets a fresh buffer and the copy stays.
+    fn hand_call_a_frame_buffer(&mut self, orig: &mut Value, w: u16) {
+        let Value::Call(f, args) = orig.unspan_mut() else {
+            return;
+        };
+        if (*f as usize) >= self.data.definitions.len() {
+            return;
+        }
+        let Some(i) = self.data.def(*f).hidden_return_buffer_attr() else {
+            return;
+        };
+        if !matches!(args.get(i).map(Value::unspan), Some(Value::Var(b)) if *b == w) {
+            return;
+        }
+        let buf_tp = match self.data.def(*f).attributes()[i].typedef.base() {
+            Type::Reference(c, _) => Type::Reference(*c, Deps::none()),
+            Type::Enum(c, true, _) => Type::Enum(*c, true, Deps::none()),
+            _ => return,
+        };
+        let vr = self.vars.work_refs(&buf_tp, &mut self.lexer);
+        self.vars.mark_caller_hidden_buf(vr);
+        args[i] = Value::Var(vr);
+    }
+
     /// The source of [`Self::unless_source_is_buffer`]'s guard, where there is one.
     fn copy_source_may_be_buffer(&self, orig: &Value, w: u16) -> Option<u16> {
         match orig.unspan() {
@@ -11470,6 +11549,7 @@ impl Parser {
         let kt = self.data.def(td).known_type();
         let copy_d = self.data.def_nr("OpCopyRecord");
         let mut orig = std::mem::replace(tail, Value::Null);
+        self.hand_call_a_frame_buffer(&mut orig, w);
         // A source that may be nothing but cannot be RE-READ, because a user call is in it
         // (loft#2006), is read once into a local first, and the copy tests that local.
         let bind = self.bind_return_source(td, &mut orig);
@@ -11773,10 +11853,21 @@ impl Parser {
         // Only a callee answering `S?`: a dense answer may be a view of an argument (`_ => n`),
         // which a local bound here would own and release (O-Borrow-Final 2660b), and it is
         // not the absent answer this binds for.
+        let call_test = !crate::env_once!(std::env::var_os("LOFT_NO_RET_CALL_TEST").is_some());
+        // The same call through a function VALUE (`return f(n)`, `f: fn(integer) -> S?`): its
+        // answer may be absent the same way, and the slot's type says so where a definition
+        // cannot.
+        if call_test && let Some(Type::Optional(_)) = self.value_call_answer(src) {
+            let tp = self.value_call_answer(src).map(Type::without_deps)?;
+            let v = self.create_unique("_ret_root", &tp);
+            self.vars.defined(v);
+            let call = std::mem::replace(src, Value::Var(v));
+            return Some(crate::data::v_set(v, call));
+        }
         let bare_call = matches!(src.unspan(), Value::Call(d, _)
             if !self.data.def(*d).name().starts_with("Op")
                 && matches!(self.data.def(*d).returned(), Type::Optional(_)))
-            && !crate::env_once!(std::env::var_os("LOFT_NO_RET_CALL_TEST").is_some());
+            && call_test;
         if !bare_call && !read(self, src) {
             return self.bind_call_block_source(td, src);
         }
@@ -11837,10 +11928,24 @@ impl Parser {
     /// inside a construct, so the sentinel cannot be a comprehension's loop; anything else
     /// answers no and the tail takes the delivery it took before.
     fn is_null_value(&self, v: &Value) -> bool {
+        Self::written_null(&self.data, v)
+    }
+
+    /// A body's last statement that answers `null`: the value itself, or a `return` of it
+    /// (`fn f() -> vector<T>? { return null; }`, whose block is typed by the `return`).
+    fn is_null_exit(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Return(x) => self.is_null_value(x),
+            x => self.is_null_value(x),
+        }
+    }
+
+    /// [`Self::is_null_value`] where only the definitions are at hand.
+    pub(super) fn written_null(data: &crate::data::Data, v: &Value) -> bool {
         match v.unspan() {
             Value::Null => true,
             Value::Call(d, a) if a.is_empty() => {
-                let n = self.data.def(*d).name();
+                let n = data.def(*d).name();
                 n == "OpNullRefSentinel" || (n.starts_with("OpConv") && n.ends_with("FromNull"))
             }
             _ => false,
@@ -12418,11 +12523,12 @@ impl Parser {
             verdict,
             TextReturn::Owned(OwnedVia::UserCall | OwnedVia::ViewOfLocalCall)
         ) {
-            // Both depend on the callee's resolved return signature, so they are
-            // forward-ref-UNSTABLE — promote ONLY for a backward-ref callee
-            // (def_nr precedes this fn's), pass-stable on both passes.
-            return Self::tail_call_op(tail)
-                .is_some_and(|op| self.backward_ref_defnr(op) < self.context);
+            // Both depend on the callee's resolved return signature: promote ONLY where
+            // that signature is final for this walk (`@FR-F-Order`, `row_of`) — an
+            // instance by its template.
+            return Self::tail_call_op(tail).is_some_and(|op| {
+                self.row_of(self.backward_ref_defnr(op)) == super::rows::Row::Final
+            });
         }
         true
     }
@@ -12439,11 +12545,8 @@ impl Parser {
         if (op as usize) < self.data.definitions.len() {
             let def = self.data.def(op);
             // `D-Key` — an instance's key names its template outright.
-            if def.def_type() == DefType::Function
-                && let Some(key) = crate::data::Data::split_key(def.name())
-                    .filter(|k| k.kind == crate::data::KeyKind::Instance)
-            {
-                let tmpl = self.data.def_nr(key.rest);
+            if def.def_type() == DefType::Function {
+                let tmpl = self.data.instance_key_target(op);
                 if tmpl != u32::MAX && self.data.def_type(tmpl) == DefType::Generic {
                     return tmpl;
                 }
@@ -12931,6 +13034,33 @@ impl Parser {
             return false;
         }
         ls.iter().any(|&v| self.var_views_an_argument(v))
+    }
+
+    /// Every local the body passes as the hidden buffer of a call to a function the body
+    /// sweep has not read yet.  Empty outside the body sweep.
+    fn unread_call_buffers(&self, body: &[Value]) -> std::collections::HashSet<u16> {
+        let mut out = std::collections::HashSet::new();
+        if !self.sweeping_bodies() {
+            return out;
+        }
+        for op in body {
+            op.any_node(&mut |n| {
+                if let Value::Call(d, args) = n
+                    && self.body_unread(*d)
+                {
+                    let def = self.data.def(*d);
+                    for (a, attr) in def.attributes().iter().enumerate() {
+                        if attr.hidden
+                            && let Some(Value::Var(v)) = args.get(a).map(Value::unspan)
+                        {
+                            out.insert(*v);
+                        }
+                    }
+                }
+                false
+            });
+        }
+        out
     }
 
     fn site_value_ref(&self, tail: &Value) -> Option<u16> {
@@ -13976,6 +14106,35 @@ impl Parser {
                     // materialiser delivers it (clear+append+free the __vdb), leaving
                     // the block yielding __retbuf; wrap it back in the `return`.
                     self.materialize_vector_arms_into(elm, inner.unspan_mut(), buf_var);
+                } else if !self.is_null_value(inner)
+                    && (Self::call_answers_own_store(inner, &self.data, true)
+                        || self.tail_calls_through_a_value(inner))
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_MID_FORWARD_DELIVERY").is_some())
+                {
+                    // `@FR-O-Buffer` — a function whose signature names the buffer answers it on
+                    // every exit.  A call that answers a store of its own (a `#native` one, a
+                    // call through a function value) never writes the buffer, so the exit binds
+                    // its answer to a local the scope frees and copies that in, as it does a
+                    // returned local (`r = read_bytes(p); return r;`).  Returned as it stood,
+                    // the caller read the buffer and never freed the call's store.
+                    // `LOFT_NO_MID_FORWARD_DELIVERY=1` returns the call's store again.
+                    let fwd = self.create_var(
+                        VarName::made("__fwd"),
+                        &Type::Vector(Box::new(elm.clone()), Deps::none()),
+                    );
+                    if fwd != u16::MAX {
+                        let call = std::mem::replace(inner.as_mut(), Value::Null);
+                        let rec_tp = self.append_elem_tp(elm);
+                        let replace = self.cl(
+                            "OpReplaceVector",
+                            &[Value::Var(buf_var), Value::Var(fwd), Value::Int(rec_tp)],
+                        );
+                        *op = Value::Insert(vec![
+                            crate::data::v_set(fwd, call),
+                            replace,
+                            Value::Return(Box::new(Value::Var(buf_var))),
+                        ]);
+                    }
                 } else if matches!(inner.unspan(), Value::If(_, _, _)) {
                     // A mid-body `return <branch>` — a `??` chain is one — delivers ARM BY ARM,
                     // the same walk the tail takes: each arm's own value is copied into the
@@ -14620,8 +14779,12 @@ impl Parser {
         // answer stores of their own, the renamed local was re-pointed at them, and the
         // caller's buffer answered a store the frame then released (loft#2912).  Not renamed
         // on pass 1, pass 2 decides it on the body it lowers.
-        let unresolved_bind =
-            self.first_pass && self.pass1_unresolved_binds.contains(&(self.context, v));
+        // The same holds for the buffer of a tail call to a function the body sweep has not
+        // read: on the single walk that call was one to a function declared below, which
+        // carried no buffer to rename.
+        let unresolved_bind = self.first_pass
+            && (self.pass1_unresolved_binds.contains(&(self.context, v))
+                || ctx.unread_call_buffers.contains(&v));
         let renamed_too_late = !self.first_pass
             && !self.vars.is_argument(v)
             && self
@@ -15066,6 +15229,7 @@ impl Parser {
             // carries two) must stay a plain local — binding both would
             // alias the outer call's destination with its own argument.
             let site_value = body.last().and_then(|t| self.site_value_ref(t));
+            let unread_call_buffers = self.unread_call_buffers(body);
             let is_plain_fn = !self.data.def(self.context).name().contains("__lambda")
                 && self.data.def_type(self.context) == crate::data::DefType::Function;
             // @PLN85 D-own-1 slice 3 — the per-var verdict sentinel (trace only):
@@ -15080,6 +15244,7 @@ impl Parser {
                 site,
                 ret: &ret,
                 site_value,
+                unread_call_buffers: &unread_call_buffers,
                 is_plain_fn,
                 newrecord_nr,
                 jo_arm_skip: &jo_arm_skip,
@@ -15843,10 +16008,20 @@ impl Parser {
                     // which no mid-body exit reached.
                     //
                     // loft#1977 — and a stored `reference<T>` read, whose record no frame owns.
+                    //
+                    // `@FR-O-Buffer` — and a call through a fn-ref PARAMETER: it answers a
+                    // store of its own (or the caller's closure's capture), never the buffer
+                    // this function was handed.  The tail selector copies it (loft#1185's
+                    // leg); returned bare here, the caller freed its empty buffer and only
+                    // the run-time hand-up released the answer.
                     if self.return_projects_into_local(&v)
                         || self.return_copies_a_leasing_value(&v)
                         || self.return_views_a_capture(ls, std::slice::from_ref(&v))
                         || self.return_reads_a_stored_reference(&v)
+                        || (Self::tail_calls_a_fnref_parameter(&v, &self.vars)
+                            && !crate::env_once!(
+                                std::env::var_os("LOFT_NO_RETURN_FNREF_COPY").is_some()
+                            ))
                     {
                         // The returned expression points INTO something this
                         // function frees — a field of an inline call's temporary
@@ -18901,6 +19076,20 @@ impl Parser {
             let vars = self.data.def(g.def_nr).variables();
             let mut written = crate::fxhash::FxHashSet::default();
             crate::parser::find_written_vars(&g.guard, &self.data, vars, &mut written, &mut cache);
+            // A closure the guard calls writes the captures it writes through (`@FR-L-CapWrite`):
+            // the write sits in the lambda's body, so the guard's own walk does not see it.
+            // Asked of every closure the called variable is given in this function.
+            let body = self.data.def(g.def_nr).code();
+            for f in fn_values_called(&g.guard) {
+                for rhs in values_assigned(body, f) {
+                    written.extend(crate::use_analysis::closure_written_captures(
+                        rhs, &self.data,
+                    ));
+                }
+            }
+            // Every name of one place: a write by a link (a stack link to a plain value has no
+            // dependency on its type to follow) is a write of what it links to (P6-E1's
+            // `same_place_names`, P7's f02).
             let reaches_root = |w: u16| {
                 let mut seen = vec![w];
                 let mut at = 0;
@@ -18909,6 +19098,11 @@ impl Parser {
                         return true;
                     }
                     for d in vars.tp(seen[at]).depend() {
+                        if !seen.contains(&d) {
+                            seen.push(d);
+                        }
+                    }
+                    for d in vars.same_place_names(seen[at]) {
                         if !seen.contains(&d) {
                             seen.push(d);
                         }
@@ -18930,6 +19124,35 @@ impl Parser {
             }
         }
     }
+}
+
+/// The fn-value variables `code` calls (`f(…)` through a `CallRef`).
+fn fn_values_called(code: &Value) -> Vec<u16> {
+    let mut out = Vec::new();
+    code.walk(&mut |n| {
+        if let Value::CallRef(f, _) = n
+            && !out.contains(f)
+        {
+            out.push(*f);
+        }
+    });
+    out
+}
+
+/// Every value `body` assigns to `v` (`Set(v, rhs)`), in order.
+fn values_assigned(body: &Value, v: u16) -> Vec<&Value> {
+    let mut out = Vec::new();
+    collect_assigned(body, v, &mut out);
+    out
+}
+
+fn collect_assigned<'a>(code: &'a Value, v: u16, out: &mut Vec<&'a Value>) {
+    if let Value::Set(x, rhs) = code
+        && *x == v
+    {
+        out.push(rhs);
+    }
+    code.for_each_child(&mut |c| collect_assigned(c, v, out));
 }
 
 /// Is `name` the wrapper block a `match` lowering puts around its arm chain — the subject's
@@ -19123,6 +19346,7 @@ fn fresh_on_every_path(v: &Value, data: &crate::data::Data, set_fresh: &mut Vec<
 /// store its callee delivered itself, never one built into the buffer it was handed?  `false`
 /// for a function whose body is not here.
 pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> bool {
+    data.trace_row_read(d_nr, "code", "forwards_foreign_store");
     let def = data.def(d_nr);
     if *def.code() == Value::Null {
         return false; // unparsed / native stub — assume it consumes.

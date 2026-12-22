@@ -368,6 +368,27 @@ pub(crate) fn vr_param_read_only(data: &crate::data::Data, body: &Value, a: u16)
     param_read_only(data, body, a, None, None, 0)
 }
 
+/// The parameter positions of `d` at which a tuple the source writes is only READ by the
+/// body: three or more SCALAR members (a member the callee owns, a text, is freed by it, which
+/// the caller's struct still holds) and every mention a read ([`vr_param_read_only`]).  Such a
+/// parameter goes to the C function by pointer (`c::Cx::vr_ptr_params`, `@FR-R-ValueRecord`).
+/// Asked of the BODY: a function placed from its header answers from the header's
+/// `tuple_reads` fact (`scopes::FACT_TUPLE_READS`), which carries this answer.
+pub(crate) fn tuple_read_params(data: &crate::data::Data, d: u32) -> Vec<usize> {
+    let def = data.def(d);
+    let vars = def.variables();
+    vars.arguments()
+        .iter()
+        .enumerate()
+        .filter(|&(_, &a)| {
+            matches!(vars.tp(a).base(), crate::data::Type::Tuple(es)
+                if es.len() >= 3 && es.iter().all(crate::data::is_scalar))
+                && vr_param_read_only(data, def.code(), a)
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
 /// [`vr_param_read_only`] for a RECORD parameter, which shares its caller's store
 /// (`@FR-F-ParamHeap`): a user function handed it — whole, or inside an argument expression
 /// (`f(x ?? a.inner)`) — at a parameter that takes a record writes the caller's record unless
@@ -724,6 +745,9 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
     sorted.sort_unstable();
     for d in sorted {
         let t = add_twin(data, d);
+        if data.tail_self_admitted.contains(&d) {
+            data.tail_self_admitted.insert(t);
+        }
         twins.insert(d, t);
         let own: Vec<(usize, u32)> = w
             .params
@@ -867,16 +891,17 @@ fn split_public(data: &mut Data, vr: &crate::opt::value_records::layout::ValueRe
     let to: HashMap<u32, u32> = public
         .iter()
         .map(|&d| {
-            (
+            let t = add_copy(
+                data,
                 d,
-                add_copy(
-                    data,
-                    d,
-                    crate::twins::Assumption::InternalEscape,
-                    "in",
-                    "the internal copy of a pub function (R-Escape)",
-                ),
-            )
+                crate::twins::Assumption::InternalEscape,
+                "in",
+                "the internal copy of a pub function (R-Escape)",
+            );
+            if data.tail_self_admitted.remove(&d) {
+                data.tail_self_admitted.insert(t);
+            }
+            (d, t)
         })
         .collect();
     for f in 0..data.definitions() {
@@ -885,6 +910,14 @@ fn split_public(data: &mut Data, vr: &crate::opt::value_records::layout::ValueRe
             continue;
         }
         redirect_calls(&mut def.code, &to);
+    }
+    // `@FR-R-TailSelf`: the function's own tail self-call now calls the copy, so the copy is
+    // the one that loops and the API reaches it once.  The parser's admission names the loop,
+    // so it moves to the copy: the API no longer calls itself, and the copy must jump.
+    for (&d, &t) in &to {
+        if data.tail_self_admitted.remove(&d) {
+            data.tail_self_admitted.insert(t);
+        }
     }
     true
 }

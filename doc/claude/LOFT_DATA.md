@@ -74,9 +74,7 @@ only after a `>= 0` check) when `i` may be negative.
 **When `v[i]` reads as the element, and when as `τ?`.**  An index the compiler can trust
 reads as the element type; any other index reads as `τ?`, because it may be out of range
 (`formal/types.md` `(N-Index)`).  Trusted: a constant (`v[0]`, `v[-1]`), `len(v)` of the same
-vector minus a constant, a local holding that length (`n = len(v)`, assigned once, with `v`
-written nowhere that can run after it — inside a loop, nowhere in that loop) minus a constant,
-the variable of an active `for` loop,
+vector minus a constant, the variable of an active `for` loop,
 the counter of a loop over the same vector (`for x in v { v[x#index] }`), an index a guard proves
 (`if i < len(v)`, `assert(i < len(v))`, `if i >= len(v) { return … }`), and integer arithmetic
 over those.  These need no `??`:
@@ -92,8 +90,7 @@ for j in 0..len(v) {
 }
 i = 1;
 mid = if i < len(v) { take(v[i]) } else { 0 };   // a guard that proves the bound
-n = len(v);
-end = take(v[n - 1]);                  // a local holding the length, v unchanged since
+end = take(v[-1]);                     // a constant counted from the end
 each = 0;
 for p in v {
   each += take(v[p#index]);            // the counter of a loop over the same vector
@@ -102,7 +99,8 @@ for p in v {
 
 Trust removes the `?` from the type, not the check: a trusted index that does overrun (`for j
 in 0..10` over a shorter vector) still answers null at run time.  Not trusted: any other local
-(`k = n - 1; v[k]`), a length local whose vector is written after it or that is assigned again,
+(`k = n - 1; v[k]`), a local holding a length (`n = len(v); v[n - 1]`: whether it still holds
+the length would depend on every function a later call reaches — write `v[-1]` instead),
 a bare length (`v[n]` is always past the end), and one vector's length or counter used on
 another.  Discharge an untrusted read with `!` where an invariant guarantees the element, `?`
 for the type's default, or `?? d` for a default you give:
@@ -731,16 +729,21 @@ Catalogue: @F17.
 **A function that calls itself as its last step runs to any depth.**  `count(n - 1, acc + 1)`
 as the value an `if` arm answers, the value a `return` hands back, or the last statement of a
 void function, is a jump to the function's entry, not a call: the recursion a loop would
-express — a cursor and an accumulator carried through — reaches 100 000 where a call stops at
-10 000 frames, on both backends.  A local held in a store (a text, a vector, a record) is
-released before the jump; a vector or record parameter is passed through as the pointer the
-call would share — itself, another parameter, a part of one (`r.next`, `v[i]`) — and a text or
-`&` parameter as itself.  A text, record, vector or generic result is delivered as the call
+express — a cursor and an accumulator carried through — reaches 100 000 and more, on both
+backends, where an ordinary call stops at 10 000 frames in a development build (`--interpret`,
+`--native`); a `--ship` build recurses until the machine's stack is full, or until 65 535 of
+its frames each hold a store.  A local held in a store (a text, a vector, a record) is
+released before the jump, its type's `operator drop` included; a vector or record parameter is
+passed through as the pointer the call would share — itself, another parameter, a part of one
+(`r.next`, `v[i]`) — and a text or `&` parameter as itself.  A value-struct parameter, and a
+text parameter the body writes (`s += "x"; f(n - 1, s)`), are the frame's own copies, handed
+on as themselves.  A text, record, vector, tuple or generic result is delivered as the call
 would deliver it, and what the caller owns afterwards is what the call would have left it.
-What the jump cannot bind the way a call does stays an ordinary call, which stops at 10 000
-frames, and `warning[tail-call-not-jumped]` names the variable and the cure: an argument that makes a fresh value (`f(n - 1, acc + "x")`) or names a local, a text
-parameter handed another text (`swap(n - 1, b, a)` over two texts), and a parameter the body
-rebinds; a generic is warned about per instance (`swap<text>` where `swap<S>` jumps).  A self-call
+What the jump cannot bind the way a call does stays an ordinary call, and
+`warning[tail-call-not-jumped]` names the variable and the cure: an argument that makes a fresh value (`f(n - 1, acc + "x")`) or names a local, a text
+parameter handed another text (`swap(n - 1, b, a)` over two texts or two value structs), a tuple parameter (the
+frame copies it), and a result that is a
+closure or a tuple holding one or a tuple; a generic is warned about per instance (`swap<text>` where `swap<S>` jumps).  A self-call
 that is an operand (`1 + f(n - 1)`), or whose value is bound to a local before it is returned
 (`r = f(n - 1); r`), is an ordinary call and keeps its frame.
 

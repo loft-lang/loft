@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P7 — match completeness (p7-match-completeness.md).
+// (M-Match): overlapping ranges, the first arm that matches is taken.
+fn band(n: integer) -> text { match n { 0..=10 => "low", 5..=20 => "mid", _ => "high" } }
+fn main() { println(band(7)); }
+// EXPECT: low

@@ -9,7 +9,10 @@
 Builds PROGRAM whole as a per-file build (`LOFT_C_UNITS=1 LOFT_WRITE_HEADERS`), which writes
 every file's header and the split C.  Then, for each library the headers name, a root that
 only uses it (`use <label>;` and an empty `main`) is built with that library's header held
-back, so the library is parsed and everything it uses is placed.  Prints, per library, the
+back, so the library is parsed and everything it uses is placed.  Files that use each other
+are built together, as the per-file build's driver builds them (`run_job`: one job, a root
+that uses every member, every member's header held back), and each member's unit is held
+against its cut.  Prints, per library, the
 length of its unit in both builds and how many lines differ; `--show N` prints the first N.
 A file refused when built alone is reported and counted as a difference.  Exit 1 when any
 unit differs.
@@ -128,23 +131,27 @@ def sources_key(loft_sum, program, libs):
     return digest(*parts)
 
 
-def build_alone(loft, libs, program, work, hdr, file, label, header):
-    """One library built alone: its own held header directory and root, so builds run at once."""
-    tag = label.replace("::", ".")
+def build_alone(loft, libs, program, work, hdr, members):
+    """One library, or files that use each other, built alone: its own held header directory
+    and root, so builds run at once.  `members` is a list of (file, label, header)."""
+    tag = members[0][1].replace("::", ".")
     held = os.path.join(work, f"held-{tag}")
     shutil.rmtree(held, ignore_errors=True)
     shutil.copytree(hdr, held)
-    for suffix in ("", ".keys", ".dschema"):
-        p = os.path.join(held, header + suffix)
-        if os.path.exists(p):
-            os.remove(p)
+    for _, _, header in members:
+        for suffix in ("", ".keys", ".dschema"):
+            p = os.path.join(held, header + suffix)
+            if os.path.exists(p):
+                os.remove(p)
     # Beside the program: a file is named from the program's directory in what a build
     # writes (`source_name`), and the driver builds a file's unit for that program.
     root = os.path.join(os.path.dirname(program), f".unit-alone-{os.getpid()}-{tag}.loft")
     with open(root, "w", encoding="utf-8") as f:
         # A program names a file of a library directory by its name alone; the label is the
         # package's (`selfhost::report`).
-        f.write(f"use {label.split('::')[-1]};\n\nfn main() {{\n}}\n")
+        for _, label, _ in members:
+            f.write(f"use {label.split('::')[-1]};\n")
+        f.write("\nfn main() {\n}\n")
     alone = os.path.join(work, f"alone-{tag}.c")
     try:
         emit(loft, libs, root, alone, {"LOFT_HEADERS": held}, work)
@@ -158,13 +165,51 @@ def build_alone(loft, libs, program, work, hdr, file, label, header):
         shutil.rmtree(held, ignore_errors=True)
 
 
-def held_key(loft_sum, hdr, header, file):
-    """A file's alone key: the binary, every header but its own, and its source."""
-    parts = [loft_sum, file, file_bytes(file)]
+def held_key(loft_sum, hdr, members):
+    """A group's alone key: the binary, every header but its members', and their sources."""
+    parts = [loft_sum]
+    for file, _, _ in members:
+        parts += [file, file_bytes(file)]
+    own = tuple(header for _, _, header in members)
     for n in sorted(os.listdir(hdr)):
-        if not n.startswith(header):
+        if not n.startswith(own):
             parts += [n, file_bytes(os.path.join(hdr, n))]
     return digest(*parts)
+
+
+def use_groups(hdr, lab):
+    """The files in groups of files that use each other (`ordered_groups`), from the `@use`
+    lines of each file's header; a file that is in no cycle is a group of one."""
+    uses = {}
+    for file, (_, header) in lab.items():
+        out = set()
+        keys = os.path.join(hdr, header + ".keys")
+        if os.path.isfile(keys):
+            with open(keys, encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("@use "):
+                        used = os.path.abspath(line[5:].rstrip("\n").partition("\t")[2])
+                        if used in lab and used != file:
+                            out.add(used)
+        uses[file] = out
+
+    def reach(start):
+        seen, todo = {start}, [start]
+        while todo:
+            for g in uses[todo.pop()]:
+                if g not in seen:
+                    seen.add(g)
+                    todo.append(g)
+        return seen
+
+    reached = {f: reach(f) for f in lab}
+    groups, placed = [], set()
+    for f in sorted(lab):
+        if f not in placed:
+            group = sorted(g for g in reached[f] if f in reached[g])
+            placed.update(group)
+            groups.append(group)
+    return groups
 
 
 def main():
@@ -230,44 +275,63 @@ def main():
             for line in r.get("first", [])[:show]:
                 print(f"    {line[:200]}", flush=True)
 
+    lab = labels(hdr)
+    # A file only the program uses is named in no header's `@use` lines: every unit of the
+    # whole build that has a header is a library file to build alone.
+    for name in cut:
+        file = name[5:] if name.startswith("file ") else ""
+        if file.endswith(".loft") and file not in lab and os.path.abspath(file) != program:
+            label = os.path.splitext(os.path.basename(file))[0]
+            header = header_name(file, label)
+            if os.path.isfile(os.path.join(hdr, header)):
+                lab[os.path.abspath(file)] = (label, header)
     todo = []
-    for file, (label, header) in sorted(labels(hdr).items()):
-        if only and label not in only:
+    for group in use_groups(hdr, lab):
+        members = [(f, lab[f][0], lab[f][1]) for f in group]
+        if only and not any(label in only for _, label, _ in members):
             continue
-        last = files.get(label)
-        if differing and last and not (last.get("refused") is not None or last.get("differ")):
-            report(label, last, True)
+        last = [files.get(label) for _, label, _ in members]
+        if differing and all(
+            r and not (r.get("refused") is not None or r.get("differ")) for r in last
+        ):
+            for (_, label, _), r in zip(members, last):
+                report(label, r, True)
             continue
-        key = held_key(loft_sum, hdr, header, file)
-        if last and last.get("key") == key:
-            report(label, last, True)
+        key = held_key(loft_sum, hdr, members)
+        if all(r and r.get("key") == key for r in last):
+            for (_, label, _), r in zip(members, last):
+                report(label, r, True)
             continue
-        todo.append((file, label, header, key))
+        todo.append((members, key))
 
     def one(item):
-        file, label, header, key = item
-        alone, refused = build_alone(loft, libs, program, work, hdr, file, label, header)
+        members, key = item
+        alone, refused = build_alone(loft, libs, program, work, hdr, members)
         if refused is not None:
-            return label, {"key": key, "refused": refused}
-        mine = units(alone).get(f"file {file}", [])
-        theirs = cut.get(f"file {file}", [])
-        diff = [
-            line
-            for line in difflib.unified_diff(theirs, mine, lineterm="", n=0)
-            if line[:1] in "+-" and line[:3] not in ("+++", "---")
-        ]
-        return label, {"key": key, "cut": len(theirs), "alone": len(mine),
-                       "differ": len(diff), "first": diff[:40]}
+            return [(label, {"key": key, "refused": refused}) for _, label, _ in members]
+        built = units(alone)
+        out = []
+        for file, label, _ in members:
+            mine = built.get(f"file {file}", [])
+            theirs = cut.get(f"file {file}", [])
+            diff = [
+                line
+                for line in difflib.unified_diff(theirs, mine, lineterm="", n=0)
+                if line[:1] in "+-" and line[:3] not in ("+++", "---")
+            ]
+            out.append((label, {"key": key, "cut": len(theirs), "alone": len(mine),
+                                "differ": len(diff), "first": diff[:40]}))
+        return out
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         # Saved as each finishes, so a run stopped early keeps what it measured.
         for done in concurrent.futures.as_completed([pool.submit(one, t) for t in todo]):
-            label, r = done.result()
-            files[label] = r
-            save()
-            report(label, r, False)
+            for label, r in done.result():
+                files[label] = r
+                save()
+                report(label, r, False)
     save()
-    shown = [files[l] for f, (l, h) in labels(hdr).items() if l in files and (not only or l in only)]
+    shown = [files[l] for f, (l, h) in lab.items() if l in files and (not only or l in only)]
     differ = sum(1 for r in shown if r.get("refused") is not None or r.get("differ"))
     print(f"{len(shown) - differ} of {len(shown)} files equal their cut", flush=True)
     return 1 if differ else 0

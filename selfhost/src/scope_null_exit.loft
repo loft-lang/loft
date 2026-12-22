@@ -1,0 +1,170 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `@FR-N-Road`'s null-arm clause: a `-> vector<T>?` function answers its return
+// buffer on every exit, a `null` exit included, by marking the buffer ABSENT and answering it.
+// Each `OpNullRefSentinel()` in return position — a `return`'s operand, the tail through
+// blocks, inserts and both arms of an `if`, or the value assigned to a local only its exits
+// read — becomes `{ OpReplaceVector(buffer, null, elem); buffer }`.  Run by `check` after
+// `rebind_place`, as Rust's is.  Part of the scope and lifetime tracker (`@I60`).  A call
+// through a function value then owns the answer on every arm (`@PLN239` P4 S7), so the
+// buffer the call minted is no longer left to the run-time hand-up.
+
+use ir;
+use scope_fn;
+use scope_exit_vector;
+use binds;
+use ir_fill_loop;
+
+struct Cx {
+  buffer: integer,
+  elem: integer,
+  sentinel: integer,
+  replace: integer,
+  returned: vector<integer>,
+  temps: vector<integer>
+}
+
+fn is_null(cx: Cx, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => def_nr == cx.sentinel && len(args) == 0,
+    _ => false
+  }
+}
+
+// The buffer marked absent, ahead of `answer` (the buffer, or a `return` of it).
+fn absent_then(cx: Cx, answer: ir::Node) -> ir::Node {
+  mark = ir::NdCall { def_nr: cx.replace, args: [ir::NdVar { n: cx.buffer }, ir::NdCall { def_nr: cx.sentinel, args: [] }, ir::NdInt { n: cx.elem }] };
+  ir::NdInsert { items: [mark, answer] }
+}
+
+fn has(vs: vector<integer>, v: integer) -> boolean {
+  for x in vs {
+    if x == v {
+      return true;
+    }
+  }
+  false
+}
+
+// Every null exit under `n` rewritten; `tail` says whether `n`'s value is the function's answer.
+fn walk(cx: Cx, n: ir::Node, tail: boolean) -> ir::Node {
+  if tail && is_null(cx, n) {
+    return absent_then(cx, ir::NdVar { n: cx.buffer });
+  }
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: walk(cx, inner, tail) },
+    NdVar { n: v } => {
+      if tail && v != cx.buffer {
+        cx.returned += [v];
+      }
+      n
+    },
+    NdReturn { inner } => {
+      if is_null(cx, inner) {
+        absent_then(cx, ir::NdReturn { inner: ir::NdVar { n: cx.buffer } })
+      } else {
+        ir::NdReturn { inner: walk(cx, inner, true) }
+      }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: walk(cx, cond, false), t: walk(cx, t, tail), f: walk(cx, f, tail) },
+    NdBlock { block } => {
+      bl = block[0];
+      k = len(bl.operators);
+      ops: vector<ir::Node> = [];
+      for op in bl.operators {
+        ops += [walk(cx, op, tail && op#index + 1 == k)];
+      }
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdInsert { items } => {
+      k = len(items);
+      ops: vector<ir::Node> = [];
+      for op in items {
+        ops += [walk(cx, op, tail && op#index + 1 == k)];
+      }
+      ir::NdInsert { items: ops }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      ops: vector<ir::Node> = [for op in bl.operators { walk(cx, op, false) }];
+      ir::NdLoop { block: [ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: walk(cx, inner, has(cx.temps, var)) },
+    NdDrop { inner } => ir::NdDrop { inner: walk(cx, inner, false) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for a in args { walk(cx, a, false) }] },
+    _ => n
+  }
+}
+
+// How often each variable is read in `n`, into `reads` (indexed by variable).
+fn count_reads(n: ir::Node, reads: vector<integer>) {
+  match n {
+    NdVar { n: v } => {
+      while len(reads) <= v {
+        reads += [0];
+      }
+      reads[v] = (reads[v] ?? 0) + 1;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    count_reads(c, reads);
+  }
+}
+
+// `d`'s body with every null exit answering its buffer marked absent; the body unchanged for a
+// function that answers no nullable vector through a buffer.
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_NULL_EXIT_BUFFER") != null || !binds::is_loft_defined(d) {
+    return code;
+  }
+  content = ir::TyVoid;
+  rdeps: vector<integer> = [];
+  match d.returned[0] ?? ir::TyVoid {
+    TyOptional { inner } => match inner {
+      TyVector { inner: c, dep: cd } => { content = c; rdeps = cd; },
+      _ => { return code; }
+    },
+    _ => { return code; }
+  }
+  buffer = scope_exit_vector::own_return_buffer(d, f);
+  if buffer < 0 {
+    return code;
+  }
+  // Only where the signature names the buffer: its other exits deliver into it.  A function
+  // whose other exit answers a store of its own (a native's, a forwarded call's) names no
+  // buffer, and its caller frees the answer and then the buffer: an absent buffer answered
+  // there is freed twice.  Its null exit stays the null handle.
+  ba = binds::hidden_return_buffer_attr(d) ?? -1;
+  if ba < 0 || !rdeps.contains(ba) {
+    return code;
+  }
+  // The element type the buffer's own copies name.
+  elem = ir_fill_loop::vector_element_type(b, content);
+  cx = Cx { buffer: buffer, elem: elem, sentinel: scope_fn::def_nr(b, "OpNullRefSentinel"), replace: scope_fn::def_nr(b, "OpReplaceVector"), returned: [], temps: [] };
+  if elem < 0 || cx.sentinel < 0 || cx.replace < 0 {
+    return code;
+  }
+  out = walk(cx, code, true);
+  // A local the answer is bound to answers through its assignments when its exits are all
+  // that read it.
+  reads: vector<integer> = [];
+  count_reads(out, reads);
+  exits: vector<integer> = [];
+  for v in cx.returned {
+    while len(exits) <= v {
+      exits += [0];
+    }
+    exits[v] = (exits[v] ?? 0) + 1;
+  }
+  for n in exits {
+    if n > 0 && (reads[n#index] ?? 0) == n {
+      cx.temps += [n#index];
+    }
+  }
+  if len(cx.temps) == 0 {
+    return out;
+  }
+  walk(cx, out, true)
+}

@@ -272,6 +272,9 @@ pub struct Variable {
   // `@FR-H-Move` — an owned-join `??` temp a bind took (`Function::is_join_moved`): the bind
   // moves its store into the local; read by the scope pass, so the loft port reads it
   pub join_moved: boolean,
+  // `@FR-B-Ref-Alias` — a `&` written at a collection bind (`Function::is_amp_container_link`):
+  // the link re-aim follows a `&` vector-field link by it (@C191), so the loft port reads it
+  pub amp_container_link: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   pub viewed: vector<integer>,
@@ -541,6 +544,9 @@ pub struct Bundle {
   // host's own store holds them, and how many.  The loft writer's own builder (`consts.loft`)
   // lays a store out as the C runtime does, a valid store with other bytes.
   pub consts: vector<ImageConst>,
+  // `Data::tail_self_admitted` (`@FR-R-TailSelf`), sorted: the functions whose tail self-call
+  // the parser admitted, which the pass must find again in the lowered body.
+  pub tail_self_admitted: vector<integer>,
 }
 
 // The record or enum a type names (`Data::type_def_nr` for those two), through a mutable,
@@ -655,13 +661,15 @@ pub struct RunConst {
 // drops (a reference type pushes as many as the widest text answer needs), the hidden return
 // buffers it allocates in order (-1 a record's, a type number a vector's of that type), its
 // kind — 0 bytecode, 1 a native, 2 a generator — and the drop cascade of its closure record
-// (`OpDropFnRef`, -1 for none).
+// (`OpDropFnRef`, -1 for none).  `work` has bit k set where `hidden[k]` is a WORK buffer
+// (`@FR-R-WorkBuffer`): never the answer, so the call frees it when the callee returns.
 pub struct RunFnRef {
   pub def: integer,
   pub drop: integer,
   pub kind: integer,
   pub cascade: integer,
   pub hidden: vector<integer>,
+  pub work: integer,
 }
 
 // A generator's frame as its definition describes it (`state::gen_facts`), for the coroutine

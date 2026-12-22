@@ -1,0 +1,36 @@
+diff --git a/src/parser/convert.rs b/src/parser/convert.rs
+index b80224e22..193a4d2af 100644
+--- a/src/parser/convert.rs
++++ b/src/parser/convert.rs
+@@ -2222,6 +2222,31 @@ impl Parser {
+                     return true;
+                 }
+                 // Stdlib primitive conversions (attributes() == 1) keep the direct Call.
++                if std::env::var("LOFT_DBG_CONV").is_ok_and(|v| v == "refuse")
++                    && std::panic::Location::caller().line() == 214
++                    && {
++                        let n = self.data.def(dnr).name();
++                        n.starts_with("OpConvBoolFrom")
++                            || n == "OpConvCharacterFromInt"
++                            || n == "OpConvIntFromCharacter"
++                    }
++                {
++                    return false;
++                }
++                if !self.first_pass && std::env::var("LOFT_DBG_CONV").is_ok_and(|v| v == "1") {
++                    let at = std::panic::Location::caller();
++                    let p = self.lexer.pos();
++                    eprintln!(
++                        "conv\t{}\t{}:{}|{}\t{}:{}\tin={}",
++                        self.data.def(dnr).name(),
++                        at.file(),
++                        at.line(),
++                        self.store_ctx.last().map_or("-", |c| c.what.as_str()),
++                        p.file,
++                        p.line,
++                        self.data.def(self.context).name()
++                    );
++                }
+                 *code = Value::Call(dnr, vec![code.clone()]);
+                 return true;
+             }

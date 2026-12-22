@@ -1,0 +1,121 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): the call graph in groups, callees first.
+//
+// `@FR-F-Order` — the order two walks visit bodies in, so each reads a callee's facts once its
+// own walk is done: the work-buffer walk (`el_buffers`, Rust's `parser::work_buffer`) and the
+// scope pass (`scope_check`, Rust's `scopes::scope_order`).  Rust's twin is
+// `frame_calls::sccs_of_all` over `work_buffer::static_calls`.
+use ir;
+use el_ir;
+
+// One strongly connected group of the call graph.
+pub struct Group {
+  pub members: vector<integer>
+}
+
+// A definition's direct callees, as `callees_of` finds them.
+pub struct Callees {
+  pub cs: vector<integer>
+}
+
+// A frame of the walk `callee_first_groups` keeps by hand: a definition, and the position of
+// the next callee of it to visit.
+struct Visit {
+  d: integer,
+  at: integer
+}
+
+// The definitions in groups, callees first:
+// each group is a strongly connected part of the call graph, and every definition a group
+// calls outside itself is in an earlier group.  Members keep definition order.  Tarjan's
+// algorithm, kept iterative.
+pub fn callee_first_groups(b: ir::Bundle) -> vector<Group> {
+  n = len(b.data.definitions);
+  graph: vector<Callees> = [];
+  for d in b.data.definitions {
+    graph += [Callees { cs: callees_of(d.code[0] ?? ir::NdNull) }];
+  }
+  index: vector<integer> = [for _ in 0..n { -1 }];
+  low: vector<integer> = [for _ in 0..n { 0 }];
+  on_stack: vector<boolean> = [for _ in 0..n { false }];
+  stack: vector<integer> = [];
+  groups: vector<Group> = [];
+  next = 0;
+  for root in 0..n {
+    if index[root] >= 0 {
+      continue;
+    }
+    work: vector<Visit> = [Visit { d: root, at: 0 }];
+    index[root] = next;
+    low[root] = next;
+    next += 1;
+    stack += [root];
+    on_stack[root] = true;
+    #ends "each definition is pushed once (its index is set when pushed) and popped once; each pop or callee step shortens what is left"
+    while len(work) > 0 {
+      top = len(work) - 1;
+      d = work[top].d;
+      at = work[top].at;
+      cs = graph[d].cs;
+      if at < len(cs) {
+        work[top].at = at + 1;
+        c = cs[at];
+        if c < 0 || c >= n {
+          continue;
+        }
+        if index[c] < 0 {
+          index[c] = next;
+          low[c] = next;
+          next += 1;
+          stack += [c];
+          on_stack[c] = true;
+          work += [Visit { d: c, at: 0 }];
+        } else if on_stack[c] && index[c] < low[d] {
+          low[d] = index[c];
+        }
+        continue;
+      }
+      work.remove(top);
+      if top > 0 {
+        p = work[top - 1].d;
+        if low[d] < low[p] {
+          low[p] = low[d];
+        }
+      }
+      if low[d] == index[d] {
+        members: vector<integer> = [];
+        #ends "pops the stack down to `d`, which is on it"
+        while len(stack) > 0 {
+          m = stack[len(stack) - 1];
+          stack.remove(len(stack) - 1);
+          on_stack[m] = false;
+          members += [m];
+          if m == d {
+            break;
+          }
+        }
+        members.sort();
+        groups += [Group { members: members }];
+      }
+    }
+  }
+  groups
+}
+
+// The definitions `n` calls directly, each once, in the order a walk of it meets them.
+pub fn callees_of(n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  match n {
+    NdCall { def_nr } => { out += [def_nr]; },
+    _ => {}
+  }
+  for ch in el_ir::children(n) {
+    for c in callees_of(ch) {
+      if !out.contains(c) {
+        out += [c];
+      }
+    }
+  }
+  out
+}

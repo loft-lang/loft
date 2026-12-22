@@ -1574,13 +1574,14 @@ fn test() {
 }
 
 #[test]
-fn a_reference_self_tuple_member_is_not_a_cycle() {
-    // The tuple route's own control: the member is a pointer, so the tuple's bytes are finite
-    // and the widened walk must not report it.
+fn a_reference_self_tuple_member_is_refused_not_a_cycle() {
+    // `@FR-H-RefElem` — a tuple holds no `reference<T>` member (loft#2926); the refusal is the
+    // one diagnostic, so the widened cycle walk reports nothing beside it.
     code!(
         "struct Node { val: integer, p: (integer, reference<Node>) }
 fn test() { }"
-    );
+    )
+    .error("a tuple cannot hold a `reference<…>` member — a tuple member holds a value; name the pair as a struct with a reference field instead: `struct Link { k: integer, r: reference<T>? }` at a_reference_self_tuple_member_is_refused_not_a_cycle:1:51");
 }
 
 #[test]
@@ -6460,8 +6461,9 @@ fn f(n: N2312) -> integer {
 }
 fn h(n: N2312) -> integer { 5 }"
     )
-    .error("Expect token ; at a_match_statement_ending_in_a_value_below_needs_its_semicolon:5:43")
-    .warning("Parameter n is never read at a_match_statement_ending_in_a_value_below_needs_its_semicolon:10:28");
+    // `@FR-F-Order`: `h`'s signature is read before any body, so pass 1 meets the value arm and
+    // stops the build there, as it does with `h` declared above — no pass 2, no lints after it.
+    .error("Expect token ; at a_match_statement_ending_in_a_value_below_needs_its_semicolon:5:43");
 }
 
 // loft#2703 — `@FR-F-ParamRef` / `@FR-G-Mono`: a generic `&T` parameter still refuses a

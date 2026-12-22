@@ -40,6 +40,7 @@ use loft::logger;
 use loft::manifest;
 mod android;
 mod app_files;
+mod build_times;
 mod c_driver;
 mod esp_app;
 mod esp_width64;
@@ -7109,6 +7110,29 @@ fn fmt_dir_files(dir: &str, out: &mut Vec<String>) {
 // LSP server gives editors, reachable from the shell for scripts and agents.
 // Human-readable by default; `--json` for structured output (mirrors `loft api`).
 
+/// This command again as a whole build (`LOFT_PER_FILE=0`), for a per-file build the C
+/// backend refused, in the program's file or a library's: its exit code.
+fn run_whole(why: &str) -> i32 {
+    if per_file_build::trace() {
+        eprintln!("per-file: refused ({why}); the whole build answers");
+    }
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
+    let mut cmd = Spawn::new(Program::os(&exe))
+        .tree(Tree::Foreground)
+        .env("LOFT_PER_FILE", "0")
+        .args(std::env::args_os().skip(1));
+    match cmd.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!(
+                "loft: cannot run {} again as a whole build: {e}",
+                exe.display()
+            );
+            1
+        }
+    }
+}
+
 /// Return the stdlib `default/` directory using [`project_dir`], matching the runtime
 /// loader's resolution across a dev tree (`target/<profile>` stripped), an installed
 /// prefix (`<prefix>/share/loft/default` preferred over `<prefix>/default`), and an
@@ -9629,13 +9653,56 @@ fn main() {
     // `name(65535)` with `-` in the slot table.
     // `--emit-image` also parses cold and leaves the user's cache untouched, writing a
     // fresh parse to the caller's path.
-    let program_cache_on = loft::cache::program_cache_enabled()
+    // @PLN249 — the semantics build of a native program is per file (the default;
+    // `LOFT_PER_FILE=0` builds it whole).  A production build stays whole: units compiled
+    // apart lose the inlining across them, and a hot loop that calls into the runtime or a
+    // library runs slower (the benches' median routine 1.17x, text search 5.6x).  A shipped or
+    // debug build and every emit-only or foreign target stay whole.  A check that asks for the native build
+    // (`--check --native`) builds as a run of the program builds, so the binary it names is the
+    // one a run would use: a live rebuild checks the next incarnation this way, and finds the
+    // units the running one left.  Decided
+    // here, before any cache is asked: a per-file parse reads headers the bundles' keys do not
+    // hold (`per_file::want`).  A run handed a header directory (`LOFT_HEADERS`,
+    // `LOFT_WRITE_HEADERS`, `LOFT_CHECK_HEADERS`) is driven by hand, as a library job of a
+    // per-file build is: it reads and writes those headers, never a per-file build's own.  A
+    // plain `--check` builds nothing native (`check_ends_before_native`), so it has no units
+    // to prepare.
+    let headers_by_hand = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_CHECK_HEADERS"]
+        .iter()
+        .any(|v| std::env::var_os(v).is_some());
+    // A `LOFT_CGEN` build is not per file: the loft-written generator writes the program as one
+    // unit.
+    let per_file_wanted = loft::per_file::asked()
+        && std::env::var_os("LOFT_CGEN").is_none()
+        && !headers_by_hand
+        && native_mode
+        && (!check_only || native_requested)
+        && !ship_build
+        && !production
+        && !native_debug
+        && native_emit.is_none()
+        && emit_c.is_none()
+        && emit_c_bodies.is_none()
+        && html_out.is_none()
+        && native_wasm.is_none()
+        && native_esp.is_none()
+        && native_android.is_none()
+        && tests_dir.is_none()
+        && script_desugared.is_none()
+        && c_driver::c_backend_selected();
+    if per_file_wanted {
+        loft::per_file::want();
+    }
+    // The source key (@PLN166 B3) holds where the program cache does, and in a per-file build
+    // too: it needs the sources, not the whole-program bundle.
+    let source_key_on = loft::cache::source_key_enabled()
         && script_desugared.is_none()
         && !script_mode
         && !introspect_mode
         && emit_image.is_none()
         && emit_run_image.is_none();
-    p.track_sources = program_cache_on;
+    let program_cache_on = source_key_on && loft::cache::program_cache_enabled();
+    p.track_sources = source_key_on;
     // @PLN11 G2/M6 — on a warm hit with LOFT_CODEGEN_STORE, the cache is loaded
     // as a SKELETON (def table only) and the mmap'd bundle store is returned
     // here so codegen reads bodies straight from it (no read_data body rebuild).
@@ -9711,7 +9778,7 @@ fn main() {
         && !introspect_mode
         && !sandbox_check_mode
         && native_lib_paths.is_empty()
-        && program_cache_on
+        && source_key_on
         && !p.sandbox_is_active()
         && !platform::stages_dlls_beside_binary()
         && !native_cache_bypassed()
@@ -9791,31 +9858,21 @@ fn main() {
     // @PLN249 B10d — a native program built file by file: the library files that moved are
     // built first, each in a process of its own, then this process parses the program's file
     // with every library placed from its header and links the units (`per_file_build`).
-    let per_file = (loft::per_file::asked()
-        && native_mode
-        && !ship_build
-        && !native_debug
-        && !check_only
-        && native_emit.is_none()
-        && emit_c.is_none()
-        && emit_c_bodies.is_none()
-        && html_out.is_none()
-        && native_wasm.is_none()
-        && native_esp.is_none()
-        && native_android.is_none()
-        && tests_dir.is_none()
-        && dist_dir.is_none()
-        && script_desugared.is_none()
-        && c_driver::c_backend_selected())
-    .then(
-        || match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
+    if native_mode {
+        build_times::start();
+    }
+    let per_file = per_file_wanted.then(|| {
+        match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
             Ok(prepared) => prepared,
-            Err(why) => {
+            // A library file the C backend refuses: the whole build answers, refusing or
+            // falling back as it is asked to.
+            Err(per_file_build::Stop::Refused(why)) => std::process::exit(run_whole(&why)),
+            Err(per_file_build::Stop::Failed(why)) => {
                 eprintln!("{why}");
                 std::process::exit(1);
             }
-        },
-    );
+        }
+    });
     if let Some(prepared) = &per_file {
         let hdr = prepared.hdr.to_string_lossy().to_string();
         loft::per_file::set(hdr.clone(), per_file_build::link_seed(prepared));
@@ -10007,7 +10064,7 @@ fn main() {
         // @PLN249 B10 — the facts a header carries that its readers take before the scope pass.
         if loft::per_file::write_dir().is_some() || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
         {
-            loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, loft::opt::fact_hooks());
+            loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, fact_hooks());
         }
         scopes::check(&mut p.data, &mut p.database);
         // @PLN91 — `LOFT_EMIT_SCOPED=<out.store>`: the image right AFTER the scope pass, before
@@ -10067,9 +10124,11 @@ fn main() {
     // @PLN249 B2 — each used file's header written, or read back against this program.
     #[cfg(feature = "mmap")]
     if std::env::var_os("LOFT_CHECK_HEADERS").is_some() || loft::per_file::write_dir().is_some() {
-        for line in loft::headers::check_all(&p.data, &p.database, loft::opt::fact_hooks()) {
+        let begin = std::time::Instant::now();
+        for line in loft::headers::check_all(&p.data, &p.database, fact_hooks()) {
             eprintln!("{line}");
         }
+        build_times::phase("headers", 1, begin, Vec::new(), 0, "");
     }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
     // `--check` with warnings denied fails on a warning, as `--tests` does: a library's CI
@@ -10505,6 +10564,20 @@ fn main() {
     // Skipped when a library took the dev-interpret-on-edit path (caching the
     // interpreted image would pin it and suppress the post-edit rebuild check)
     // and when a cdylib served only part of its exports.
+    // A per-file build keeps no bundle; its manifest alone keys its binary for the next run.
+    if per_file.is_some() && source_key_on && !any_dev_interpret && !any_partial_native {
+        loft::startup_cache::save_source_manifest(
+            &p,
+            &abs_file,
+            &cache_key_dirs,
+            &default_str,
+            start_def,
+            &loft::startup_cache::AutoNative {
+                ctx: &loft::startup_cache::native_lib_context(html_out.is_some(), ships_live_tier),
+                libs: &auto_native_libs,
+            },
+        );
+    }
     if program_cache_on && !program_warm && !any_dev_interpret && !any_partial_native {
         if loft::keys::env_set("LOFT_TRACE_WARM") && p.lib_dirs != cache_key_dirs {
             eprintln!(
@@ -11758,9 +11831,16 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             c_driver::Tier::Debug
         } else if ship_build {
             c_driver::Tier::Release
+        } else if production {
+            c_driver::Tier::Production
         } else {
             c_driver::Tier::Check
         };
+        // A per-file build's link unit defines every type the other units name, the ones only
+        // their files' bodies made among them.
+        if per_file.is_some() {
+            loft::c::adopt_seed_types(&p.data, &mut state.database);
+        }
         let ann =
             test_runner::parse_annotations(&fa::read_to_string(&abs_file).unwrap_or_default());
         let expected = |name: &str| ann.expected_failure(name);
@@ -11791,12 +11871,28 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             Ok(c) => c,
             Err(r) => {
                 let reason = r.message();
+                // A per-file build answers as the whole build does: the whole build is the
+                // meaning, and a per-file one may root more than the program reaches and has
+                // no bodies for the files it placed.  The same command runs again whole, which
+                // refuses or falls back as it is asked to.
+                if per_file.is_some() {
+                    std::process::exit(run_whole(&reason));
+                }
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers
                 // another command (NATIVE.md § Native→interpreter fallback).
-                // A program placed from headers (`LOFT_HEADERS`, @PLN249) has no bodies for
-                // its placed files: there is nothing to interpret.
+                // A program placed from headers for `--check` (`LOFT_HEADERS`, @PLN249) has no
+                // bodies for its placed files: there is nothing to interpret.
                 if native_requested || native_required || ship_build || p.headers_dir.is_some() {
+                    // A per-file build's library job says it was refused, not failed.
+                    if std::env::var_os("LOFT_UNIT_USE").is_some()
+                        && let Some(out) = native_emit.as_deref().filter(|o| !o.is_empty())
+                    {
+                        let _ = fa::write(
+                            per_file_build::refusal_marker(std::path::Path::new(out)),
+                            &reason,
+                        );
+                    }
                     eprintln!("loft: {reason}");
                     std::process::exit(2);
                 }
@@ -11827,6 +11923,9 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             .unwrap_or(std::path::Path::new("."))
             .join(".loft")
             .join("cache");
+        // The program's C is whole now: the per-file state is another build's to use, and a
+        // live rebuild of this program, once it runs, must not wait on it.
+        drop(per_file);
         let t_compile = std::time::Instant::now();
         let built = match c_driver::build(
             &c,
@@ -11874,7 +11973,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         // The next run of this program under the same inputs execs the binary without
         // parsing, as a rustc build's does (@PLN166 B3).
         if durable
-            && program_cache_on
+            && source_key_on
             && !has_auto_native
             && !any_dev_interpret
             && std::env::var_os("LOFT_CGEN").is_none()
@@ -12535,6 +12634,16 @@ mod compat_withdrawn_tests {
             None,
             "nothing left to compare"
         );
+    }
+}
+
+/// The header facts the later layers answer (`scopes::FactHooks`), handed to a header's write
+/// by the driver, which may name every layer.
+fn fact_hooks() -> loft::scopes::FactHooks {
+    loft::scopes::FactHooks {
+        returns_non_sentinel: loft::opt::non_sentinel::callee_returns_non_sentinel,
+        tuple_reads: loft::lower::tuple_read_facts,
+        native_refusal: loft::c::native_refusal,
     }
 }
 

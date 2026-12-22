@@ -451,7 +451,9 @@ impl<'a> Frame<'a> {
     #[must_use]
     pub fn author_name(&self, refusal: &Refusal) -> Option<&str> {
         let var = self.resolve_view(refusal.var()).0;
-        (!self.func.is_compiler_generated(var) || self.func.is_argument(var))
+        // A capture is copied out of the closure record, a name the author never wrote.
+        ((!self.func.is_compiler_generated(var) || self.func.is_argument(var))
+            && self.func.label(var) != "__closure")
             .then(|| self.func.name(var))
     }
 
@@ -574,7 +576,11 @@ impl<'a> Frame<'a> {
 
     fn member_owner(&self, root: u16) -> Refusal {
         let holder = self.member_container(root).unwrap_or(root);
-        if self.caller_holds(holder) {
+        // The closure record is an argument too, but what it holds is a capture, not something
+        // the caller passed.
+        if self.func.label(holder) == "__closure" {
+            Refusal::Captured(holder)
+        } else if self.caller_holds(holder) {
             Refusal::Caller(holder)
         } else {
             Refusal::Container(root)

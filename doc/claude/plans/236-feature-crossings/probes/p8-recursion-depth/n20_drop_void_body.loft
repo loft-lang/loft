@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P8 — recursion depth (p8-recursion-depth.md).
+// A void function whose last statement is the self-call, with a hooked local, 100 000 deep.
+struct DH { id: integer }
+operator drop(self: DH) { if self.id < 0 { println("negative"); } }
+fn r(n: integer, c: vector<integer>) { d = DH { id: n }; if n == 0 { c += [d.id]; return; } c[0] += 1; r(n - 1, c) }
+fn main() { c = [0]; r(100000, c); println("{c[0]} {c[1]}"); }
+// EXPECT: 100000 0

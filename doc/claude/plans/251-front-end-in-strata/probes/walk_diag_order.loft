@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN251 O4 (`@FR-F-Order`): `main` and `below`, which `main` calls and which is declared
+// under it, each leave a local unread.  The mention-order walk reads `below` first, and the
+// warnings still print in source order: `main`'s, then `below`'s.  Prints `d|3`.
+fn main() {
+  unused_in_main = 1;
+  println("d|{below()}");
+}
+
+fn below() -> integer {
+  unused_in_below = 2;
+  3
+}

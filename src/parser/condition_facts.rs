@@ -8,12 +8,13 @@
 //! A part of control flow split out of `control.rs`; the others are listed there.
 
 use super::{Parser, Value};
+use crate::variables::VarName;
 
 /// Where the parser's fact stacks stood before a condition's facts were assumed
 /// ([`Parser::assume_condition`]); [`Parser::forget_facts`] truncates them back to it.
 #[must_use]
 #[derive(Clone, Copy)]
-pub(crate) struct FactMark([usize; 6]);
+pub(crate) struct FactMark([usize; 7]);
 
 /// The fact stacks of one function, held aside while a lambda's body is parsed.
 #[derive(Clone)]
@@ -24,6 +25,34 @@ pub(crate) struct Facts {
     signs: Vec<(u16, super::Sign)>,
     variants: Vec<(Value, Vec<i32>)>,
     indices: Vec<(u16, crate::variables::VecKey)>,
+    null_side: Vec<u16>,
+}
+
+/// `@FR-N-Guard` × `@FR-L-CapScalar` — what a lambda's body knows of its captures.  A capture is
+/// the value at the closure's build, so a proof that holds there holds for it, and a guard in the
+/// body proves it as it proves a local, for as long as nothing the body does can write it.
+#[derive(Default)]
+pub(crate) struct CaptureProofs {
+    /// The names the enclosing body had proven present where the lambda is written.
+    pub(crate) present: Vec<String>,
+    /// The captures that are a `&` parameter's place, which code outside the closure writes.
+    pub(crate) links: Vec<String>,
+    /// Each capture read so far on pass 2, as the read of its record field; the key its proofs
+    /// are kept under is [`capture_key`] of its place here.
+    pub(crate) reads: Vec<(Value, String)>,
+}
+
+impl CaptureProofs {
+    /// Was `name` proven present where the lambda is written, and is it no `&` parameter's place?
+    pub(crate) fn holds_at_build(&self, name: &str) -> bool {
+        self.present.iter().any(|n| n == name) && !self.links.iter().any(|n| n == name)
+    }
+}
+
+/// The number the proofs of capture read `nr` are kept under: counted down from the top, where
+/// no variable of a function is numbered, `u16::MAX` itself being the mark of an ended proof.
+fn capture_key(nr: usize) -> u16 {
+    u16::MAX - 1 - u16::try_from(nr).unwrap_or(u16::MAX - 1)
 }
 
 impl Parser {
@@ -173,8 +202,8 @@ impl Parser {
         // its own diagnostic asks for.  Recognising the pre-conversion shape is what makes the
         // proof pass-independent; a boolean var narrows to itself, so the extra arm costs
         // nothing where the condition was never nullable.
-        if let Value::Var(v) = test.unspan() {
-            return Some((*v, true));
+        if let Some(v) = self.proof_subject(test) {
+            return Some((v, true));
         }
         // A HEAP value tests against `null` through a dedicated op rather than a comparison
         // with a null literal, so the scalar arm below never sees one: `s == null` on a
@@ -217,7 +246,9 @@ impl Parser {
         // `v == null` / `v != null` (Var on either side of the null literal).
         if (name.starts_with("OpEq") || name.starts_with("OpNe")) && args.len() == 2 {
             let pair = match (args[0].unspan(), args[1].unspan()) {
-                (Value::Var(v), other) | (other, Value::Var(v)) if is_null_conv(other) => Some(*v),
+                (subject, other) | (other, subject) if is_null_conv(other) => {
+                    self.proof_subject(subject)
+                }
                 _ => None,
             };
             if let Some(v) = pair {
@@ -264,9 +295,9 @@ impl Parser {
         // `if v` (truthy) — a bare nullable read converted to boolean → non-null in THEN.
         if name.starts_with("OpConvBoolFrom")
             && args.len() == 1
-            && let Value::Var(v) = args[0].unspan()
+            && let Some(v) = self.proof_subject(&args[0])
         {
-            return Some((*v, true));
+            return Some((v, true));
         }
         None
     }
@@ -282,6 +313,13 @@ impl Parser {
             if s == side {
                 self.narrowed_non_null.push(v);
             }
+        }
+        // A single-name test's other side: the name is null there (`if x == null { … }`).
+        if !matches!(test.unspan(), Value::If(..))
+            && let Some((v, s)) = self.narrowing_from_condition(test)
+            && s != side
+        {
+            self.narrowed_null.push(v);
         }
         if let Some((e, s)) = self.projection_narrowing_from_condition(test)
             && s == side
@@ -352,7 +390,7 @@ impl Parser {
     }
 
     /// Where every fact stack stands now.
-    fn fact_mark(&self) -> FactMark {
+    pub(crate) fn fact_mark(&self) -> FactMark {
         FactMark([
             self.narrowed_non_null.len(),
             self.narrowed_non_null_exprs.len(),
@@ -360,6 +398,7 @@ impl Parser {
             self.math_sign_proven.len(),
             self.variant_proven.len(),
             self.index_bounded.len(),
+            self.narrowed_null.len(),
         ])
     }
 
@@ -374,6 +413,134 @@ impl Parser {
             signs: std::mem::take(&mut self.math_sign_proven),
             variants: std::mem::take(&mut self.variant_proven),
             indices: std::mem::take(&mut self.index_bounded),
+            null_side: std::mem::take(&mut self.narrowed_null),
+        }
+    }
+
+    /// The facts a lambda's body starts with: none of the enclosing function's, whose names are
+    /// numbered apart, but for the names proven present there, which its captures read
+    /// ([`CaptureProofs`]).  The enclosing ones are answered, for [`Self::leave_lambda_facts`].
+    pub(crate) fn enter_lambda_facts(&mut self) -> (Facts, CaptureProofs) {
+        let outer = std::mem::take(&mut self.capture_proofs);
+        for &v in &self.narrowed_non_null {
+            if self.vars.exists(v) {
+                // The variable its name reaches where the lambda is written: a proof about one a
+                // later binding of the name hides says nothing of what the capture holds.
+                let name = self.vars.name(v).to_string();
+                if self.vars.var(VarName::written(&name)) == v {
+                    self.capture_proofs.present.push(name);
+                }
+            } else if let Some((_, name)) = usize::from(u16::MAX - 1)
+                .checked_sub(usize::from(v))
+                .and_then(|nr| outer.reads.get(nr))
+            {
+                self.capture_proofs.present.push(name.clone());
+            }
+        }
+        // A name proven for the enclosing lambda is proven for the one written in it, unless
+        // that lambda has a variable of its own by the name, or writes the capture.  Pass 1
+        // knows the writes so far: they ended the placeholder's proof, read above.
+        for name in &outer.present {
+            let own = self.vars.var(VarName::written(name));
+            let captured =
+                own == u16::MAX || (!self.first_pass && self.vars.is_capture_placeholder(own));
+            if captured && !self.writes_capture(name) {
+                self.capture_proofs.present.push(name.clone());
+            }
+        }
+        self.capture_proofs.links.clone_from(&outer.links);
+        (self.take_facts(), outer)
+    }
+
+    /// Back to the enclosing body's facts, after [`Self::enter_lambda_facts`].
+    pub(crate) fn leave_lambda_facts(&mut self, (facts, captures): (Facts, CaptureProofs)) {
+        self.restore_facts(facts);
+        self.capture_proofs = captures;
+    }
+
+    /// Pass 1, at the end of lambda `d`: the captures it writes, itself or through a lambda
+    /// nested in it, are written for the lambda `outer` it is built in too, which relays them.
+    pub(crate) fn note_relayed_capture_writes(&mut self, outer: u32, d: u32) {
+        if !self.first_pass || outer == u32::MAX {
+            return;
+        }
+        let mut names = self.data.def(d).mutated_captures().to_vec();
+        names.extend(
+            self.relayed_capture_writes
+                .get(&d)
+                .into_iter()
+                .flatten()
+                .cloned(),
+        );
+        if !names.is_empty() {
+            self.relayed_capture_writes
+                .entry(outer)
+                .or_default()
+                .extend(names);
+        }
+    }
+
+    /// Does the lambda being parsed, or one nested in it, write its capture `name`?  Pass 2,
+    /// where the writes are known.
+    fn writes_capture(&self, name: &str) -> bool {
+        if self.context == u32::MAX {
+            return false;
+        }
+        self.relayed_capture_writes
+            .get(&self.context)
+            .is_some_and(|w| w.contains(name))
+            || self
+                .data
+                .def(self.context)
+                .mutated_captures()
+                .iter()
+                .any(|n| *n == name)
+    }
+
+    /// Is capture `name`, read as `read` out of field `fnr` of the closure record `rec`, proven
+    /// present — at the build, or by a guard the read stands under?  Never for a capture that can
+    /// be written after the proof: one held as a cell or a link, or that this body or a lambda
+    /// nested in it writes.  Pass 2, where the writes are known.
+    pub(crate) fn capture_proven(
+        &mut self,
+        name: &str,
+        rec: u32,
+        fnr: usize,
+        read: &Value,
+    ) -> bool {
+        let attr = self.data.attr_name(rec, fnr);
+        if self.capture_proofs.links.iter().any(|n| n == name)
+            || self.writes_capture(name)
+            || self.writes_capture(&attr)
+            || super::vectors::boxed_cell_def(&self.data.attr_type(rec, fnr), &self.data).is_some()
+        {
+            return false;
+        }
+        if self.capture_proofs.holds_at_build(name) {
+            return true;
+        }
+        let Some(key) = self.proof_subject(read) else {
+            self.capture_proofs
+                .reads
+                .push((read.clone(), name.to_string()));
+            return false;
+        };
+        self.narrowed_non_null.contains(&key)
+    }
+
+    /// The number the proofs about `n` are kept under: a variable's own, or the key of a capture
+    /// this body has read ([`Self::capture_proven`]).  `None` for any other expression, whose
+    /// writes are not followed, so nothing is proven about it by name.
+    fn proof_subject(&self, n: &Value) -> Option<u16> {
+        match n.unspan() {
+            Value::Var(v) => Some(*v),
+            read @ Value::Call(..) => self
+                .capture_proofs
+                .reads
+                .iter()
+                .position(|(r, _)| Self::same_projection(r, read))
+                .map(capture_key),
+            _ => None,
         }
     }
 
@@ -385,6 +552,7 @@ impl Parser {
         self.math_sign_proven = f.signs;
         self.variant_proven = f.variants;
         self.index_bounded = f.indices;
+        self.narrowed_null = f.null_side;
     }
 
     /// A copy of every fact stack, for code that runs before what was parsed since: an update's
@@ -397,6 +565,7 @@ impl Parser {
             signs: self.math_sign_proven.clone(),
             variants: self.variant_proven.clone(),
             indices: self.index_bounded.clone(),
+            null_side: self.narrowed_null.clone(),
         }
     }
 
@@ -428,13 +597,24 @@ impl Parser {
 
     /// Take back every fact assumed since `mark`.
     pub(crate) fn forget_facts(&mut self, mark: FactMark) {
-        let FactMark([present, projections, divisors, signs, variants, indices]) = mark;
+        let FactMark(
+            [
+                present,
+                projections,
+                divisors,
+                signs,
+                variants,
+                indices,
+                nulls,
+            ],
+        ) = mark;
         self.narrowed_non_null.truncate(present);
         self.narrowed_non_null_exprs.truncate(projections);
         self.divisor_nonzero.truncate(divisors);
         self.math_sign_proven.truncate(signs);
         self.variant_proven.truncate(variants);
         self.index_bounded.truncate(indices);
+        self.narrowed_null.truncate(nulls);
     }
 
     /// `@FR-N-Guard` — a write to `v` ends every proof about it: present, a divisor not zero,
@@ -449,6 +629,30 @@ impl Parser {
     /// Pass 1 also records the write against every loop open in this function, which pass 2
     /// reads at the loop's head ([`Self::loop_writes_begin`]).
     pub(crate) fn end_proofs_of(&mut self, v: u16) {
+        // `@FR-N-Guard` — the proof ends at a write to the place, by whichever name: a link
+        // bound to it, the name a link names, a second `&` parameter that may be handed it.
+        if !crate::env_once!(std::env::var_os("LOFT_NO_PLACE_PROOF_END").is_some()) {
+            for other in self.vars.same_place_names(v) {
+                self.end_proofs_by_name(other);
+            }
+        }
+        self.end_proofs_by_name(v);
+        if let Some(log) = &mut self.proof_write_log {
+            log.push(v);
+        }
+        if self.first_pass {
+            let ctx = self.context;
+            for ((c, ..), written) in &mut self.loop_writes_open {
+                if *c == ctx && !written.contains(&v) {
+                    written.push(v);
+                }
+            }
+        }
+    }
+
+    /// The proofs recorded under the one name `v`, put out ([`Self::end_proofs_of`] asks it
+    /// for every name of the written place).
+    fn end_proofs_by_name(&mut self, v: u16) {
         const GONE: u16 = u16::MAX;
         for x in &mut self.narrowed_non_null {
             if *x == v {
@@ -456,6 +660,11 @@ impl Parser {
             }
         }
         for x in &mut self.divisor_nonzero {
+            if *x == v {
+                *x = GONE;
+            }
+        }
+        for x in &mut self.narrowed_null {
             if *x == v {
                 *x = GONE;
             }
@@ -478,17 +687,6 @@ impl Parser {
             };
             if *iv == v || base == v {
                 *iv = GONE;
-            }
-        }
-        if let Some(log) = &mut self.proof_write_log {
-            log.push(v);
-        }
-        if self.first_pass {
-            let ctx = self.context;
-            for ((c, ..), written) in &mut self.loop_writes_open {
-                if *c == ctx && !written.contains(&v) {
-                    written.push(v);
-                }
             }
         }
     }
@@ -606,10 +804,7 @@ impl Parser {
         {
             return None;
         }
-        match args[0].unspan() {
-            Value::Var(v) => Some(*v),
-            _ => None,
-        }
+        self.proof_subject(&args[0])
     }
 
     /// `@FR-N-Domain`'s guard licence, MATH family — read a SIGN proof for a variable out of

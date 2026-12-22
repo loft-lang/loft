@@ -1,0 +1,10 @@
+pub fn three(x: integer) -> text {
+  t = "{x}";
+  if x > 5 {
+    return "{t}big";
+  }
+  if x > 1 {
+    return "{t}mid";
+  }
+  "{t}low"
+}

@@ -740,6 +740,10 @@ pub struct Function {
     /// owning local assigned more than once releases their store (`Scopes::pair_literal_buffers`),
     /// kept for the static leak mirrors.  Empty on a function restored from the IR cache.
     adopter_released: std::collections::HashSet<u16>,
+    /// `@FR-N-Guard` — every `&` bind of this function as `(link, target)`, kept whole where
+    /// `Variable::amp_linked_by` keeps one per target: the names that may be one place are
+    /// the connected component of these pairs ([`Function::same_place_names`]).
+    amp_link_edges: Vec<(u16, u16)>,
     /// loft#1466 — the locals whose borrow list pass 2 has already rebuilt.
     ///
     /// A CALL RESULT's deps are the CALLEE's answer and pass 1 has not read the callee's body,
@@ -1222,6 +1226,7 @@ impl Function {
         Function {
             capture_builds: None,
             adopter_released: std::collections::HashSet::new(),
+            amp_link_edges: Vec::new(),
             pass2_rebuilt: std::collections::HashSet::new(),
             untyped_binds: std::collections::HashSet::new(),
             pass1_untyped_bind: std::collections::HashSet::new(),
@@ -1636,6 +1641,12 @@ impl Function {
         self.rebind_orig.clone_from(&other.rebind_orig);
         self.owner_witness.clear();
         self.owner_witness.clone_from(&other.owner_witness);
+        // CARRIED: the `&` binds' pairs are what `same_place_names` reads, and `(M-Fixed)`'s
+        // guard check asks it after parsing.  Dropped here, a stack link to a plain value
+        // (`l = &c`, whose type carries no dependency) named no place once the body was
+        // stored, and a guard that wrote `c` through `l` was not refused (P7's f02).
+        self.amp_link_edges.clear();
+        self.amp_link_edges.clone_from(&other.amp_link_edges);
     }
 
     /// The highest `N` among this table's `<prefix><N>` names — the number a work counter must
@@ -1658,6 +1669,7 @@ impl Function {
             // The build facts belong to one finished scope pass, and a copy starts another.
             capture_builds: None,
             adopter_released: std::collections::HashSet::new(),
+            amp_link_edges: other.amp_link_edges.clone(),
             pass2_rebuilt: std::collections::HashSet::new(),
             untyped_binds: std::collections::HashSet::new(),
             pass1_untyped_bind: std::collections::HashSet::new(),
@@ -2556,6 +2568,9 @@ impl Function {
         if link == u16::MAX || target == u16::MAX || link == target {
             return;
         }
+        if !self.amp_link_edges.contains(&(link, target)) {
+            self.amp_link_edges.push((link, target));
+        }
         let Some(t) = self.variables.get_mut(target as usize) else {
             return;
         };
@@ -2563,6 +2578,68 @@ impl Function {
             t.amp_linked_many = true;
         }
         t.amp_linked_by = link;
+    }
+
+    /// `@FR-N-Guard` — the other names that may be the place `v` names, so a write by any of
+    /// them ends a proof made under another: the locals joined to `v` by `&` binds, either way
+    /// and through a link to a link, and — for a `&` parameter — every other `&` parameter
+    /// whose declared type can be the same place, since a caller may hand one variable to
+    /// both (`(F-ParamHeap)`; validity is read from the declared types, not the callers).
+    /// A name too many only ends a proof early and warns; a name too few lets a type that
+    /// says non-null hold null.
+    pub fn same_place_names(&self, v: u16) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        let mut todo = vec![v];
+        // A HEAP `&` link publishes its target as a dep on its own type rather than through
+        // `record_amp_link` (`amp_linked_by` says why): those pairs are edges too.
+        let mut edges = self.amp_link_edges.clone();
+        for (l, var) in self.variables.iter().enumerate() {
+            let l = l as u16;
+            if var.amp_link || var.amp_container_link {
+                for t in var.type_def.depend() {
+                    if t != l && !edges.contains(&(l, t)) {
+                        edges.push((l, t));
+                    }
+                }
+            }
+        }
+        while let Some(n) = todo.pop() {
+            for &(a, b) in &edges {
+                let other = if a == n {
+                    b
+                } else if b == n {
+                    a
+                } else {
+                    continue;
+                };
+                if other != v && !out.contains(&other) {
+                    out.push(other);
+                    todo.push(other);
+                }
+            }
+        }
+        if (v as usize) < self.variables.len()
+            && self.is_argument(v)
+            && let Type::RefVar(inner) = self.tp(v).base()
+        {
+            let place = |t: &Type| match t.base() {
+                Type::Reference(d, _) | Type::Enum(d, _, _) => {
+                    (std::mem::discriminant(t.base()), *d)
+                }
+                b => (std::mem::discriminant(b), u32::MAX),
+            };
+            let mine = place(inner);
+            for p in 0..self.variables.len() as u16 {
+                if p != v
+                    && self.is_argument(p)
+                    && !out.contains(&p)
+                    && matches!(self.tp(p).base(), Type::RefVar(t) if place(t) == mine)
+                {
+                    out.push(p);
+                }
+            }
+        }
+        out
     }
 
     /// A `&` LINK's target lives at least as long as the link — `@FR-B-Ref-Lvalue`, whose
@@ -6807,12 +6884,32 @@ impl Function {
     /// Every local other than `roots` whose deps reach one of `roots`, directly or through
     /// another such local.
     pub fn views_of(&self, roots: &[u16]) -> Vec<u16> {
+        self.views_reaching(roots, false)
+    }
+
+    /// [`Self::views_of`] through the deps of every bind each local had on this pass
+    /// ([`Variable::viewed`]) beside its type's: an upper bound, like [`Self::store_viewers`],
+    /// for a question whose miss costs the value — a rebind on one path leaves the other
+    /// path's view live at the read.
+    pub fn views_of_any_bind(&self, roots: &[u16]) -> Vec<u16> {
+        self.views_reaching(roots, true)
+    }
+
+    fn views_reaching(&self, roots: &[u16], earlier_binds: bool) -> Vec<u16> {
         let mut reach: Vec<u16> = roots.to_vec();
         let mut views = Vec::new();
         loop {
             let before = views.len();
             for w in 0..self.count() {
-                if !reach.contains(&w) && self.tp(w).depend().iter().any(|d| reach.contains(d)) {
+                let earlier = self
+                    .variables
+                    .get(w as usize)
+                    .filter(|_| earlier_binds)
+                    .map_or(&[][..], |x| &x.viewed[..]);
+                if !reach.contains(&w)
+                    && (self.tp(w).depend().iter().any(|d| reach.contains(d))
+                        || earlier.iter().any(|d| reach.contains(d)))
+                {
                     reach.push(w);
                     views.push(w);
                 }
@@ -7208,6 +7305,14 @@ impl Function {
     /// a user's variable to every bind that reads it.
     pub fn is_compiler_generated(&self, v: u16) -> bool {
         self.label(v).starts_with('_') && !self.is_value_param_shadow(v)
+    }
+
+    /// `@FR-B-Disturb` — is `v` a container no statement of the author's can name?  A temp of
+    /// the lowering is; the `__closure` parameter is not: what a lambda reads through it are
+    /// the places of the variables it captured, which its body writes by name.
+    #[must_use]
+    pub fn is_hidden_container(&self, v: u16) -> bool {
+        self.is_compiler_generated(v) && !(self.is_argument(v) && self.label(v) == "__closure")
     }
 
     /// `@FR-F-ParamValue` (@C198) — is `v` a value-struct parameter's shadow: the local
