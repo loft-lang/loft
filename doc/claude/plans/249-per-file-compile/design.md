@@ -236,7 +236,9 @@ At the `use`, before `data.use_exists` decides whether a file is loaded, a fresh
 placed instead of the file being parsed (`Parser::place_from_header`, `headers::place`).
 Fresh: the header newer than the source, with the same build signature and source length.
 `LOFT_HEADERS=<dir>`, read by `--check` only: a placed library has no bodies to run.
-`LOFT_TRACE_HEADERS=1` names each file placed, and why a header was not used.
+`LOFT_TRACE_HEADERS=1` names each file placed, why a header was not used, and what each `@api`
+stamp is made of (`loft: api <file> <key> <input>`); a per-file job's own lines follow, each
+marked `job: `.
 
 - **Placing:** the declarations are appended and bound to the program's definitions by key;
   the library's source is registered and stays bound across the second pass
