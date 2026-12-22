@@ -4690,6 +4690,49 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
     }
 }
 
+/// @PLN249 B18 — a member built alone sees a partner's function as the whole program does where
+/// the whole program reads that function's body later: with the parameters the header sweep
+/// declared, not the buffers its body adds.  `d::label`'s local `caller` names `a::caller`, so
+/// the two are one group of the walk, read in source order, `a` before `d`: the whole program
+/// reads `caller` before `label` takes its hidden `&text` buffer, and mints the buffer `caller`
+/// hands it on the second pass, after `b`.  The job places `label` with every parameter, so it
+/// minted the buffer on the first pass, before `b`; it now hands the declared ones
+/// (`@declared`, `Parser::walks_later`).  `caller` finds the label starting "__ref_" at 0, so
+/// the answer is `[2, 0]`, and then `[2, 0]` again after an edit of `a` that changes only `a`.
+///
+/// @falsified-at the commit before with `walks_later` answering false — `a`'s stored unit
+/// minted `__work_c1` as `v9`, the fresh build's `b`.
+#[test]
+fn a_member_built_alone_sees_a_partner_read_later_as_declared() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("lone_later");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "use d;\npub fn caller(v: d::Vs, args: vector<integer>) -> vector<integer> {\n  a = [1];\n  buf = -1;\n  for w in args { if starts_with(d::label(v, w), \"__ref_\") { buf = w; } }\n  b = [2];\n  if buf < 0 { return a; }\n  b += [buf];\n  b\n}\n",
+        ),
+        (
+            "lib/d.loft",
+            "use a;\npub struct V { pub made: boolean, pub name: text }\npub struct Vs { pub vars: vector<V> }\npub fn label(v: Vs, nr: integer) -> text {\n  caller = v.vars[nr];\n  if caller == null || !caller.made { \"\" } else { caller.name }\n}\npub fn extra() -> integer { 2 }\n",
+        ),
+        (
+            "main.loft",
+            "use d;\nuse a;\nfn main() {\n  v = d::Vs { vars: [d::V { made: true, name: \"__ref_3\" }, d::V { made: false, name: \"q\" }] };\n  println(\"{a::caller(v, [0, 1])} {d::extra()}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "[2,0] 2");
+    let step = edit_and_compare_cuts(loft, &dir, "lib/a.loft", "a = [1];", "a = [7];");
+    assert_eq!(step.answer, "[2,0] 2");
+    assert_eq!(step.alone, ["lib/a.loft"]);
+    assert_eq!(step.fronts, ["lib/a.loft"], "built alone, nothing after");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// @PLN249 B18 — a member a cycle of calls joins to another file's is built with its group:
 /// the other file's header facts are one fixpoint with the member's old bodies.  `p` and `q` use
 /// each other; `p::ping` calls `q::pong`.  `ping(5)` reaches `pong(4)`, which pushes 4 and

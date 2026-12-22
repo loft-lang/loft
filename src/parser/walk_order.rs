@@ -189,6 +189,22 @@ impl Parser {
         self.walk_boundary();
     }
 
+    /// @PLN249 B18 — is `e` a placed function the whole program's body sweep reads after the
+    /// body being read?  A member of that body's own group starting below it is (a group is
+    /// read in source order); every other function it reaches is read before it.  Its caller
+    /// then sees its signature as the header sweep declared it (`Data::declared_attrs`).
+    pub(super) fn walks_later(&self, e: u32) -> bool {
+        let d = self.context;
+        self.sweeping_bodies()
+            && self.walk.placed.contains(&e)
+            && self
+                .walk
+                .group
+                .get(&e)
+                .is_some_and(|g| self.walk.group.get(&d) == Some(g))
+            && self.walk.start.get(&e) > self.walk.start.get(&d)
+    }
+
     pub(super) fn walk_restart(&mut self) {
         self.walk.read.clone_from(&self.walk.placed);
         self.walk.back = None;

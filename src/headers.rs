@@ -699,6 +699,10 @@ pub struct Header {
     /// `use_analysis::delivery_code`): a caller's lowering of the call reads them, and a
     /// declaration has no body to ask.
     pub returns: Vec<(u32, u8, u16, u8)>,
+    /// Each loft function whose body adds parameters, with how many it has before the body
+    /// is read (`Data::declared_attrs`): a lone job's caller read before the whole program
+    /// reads the body hands only those.
+    pub declared: Vec<(u32, u16)>,
     /// Each loft function's parameter facts by kind (`data::PARAMS_REASSIGNS`, …):
     /// `(place, kind, parameters)`, where it has any.
     pub params: Vec<(u32, u8, Vec<u16>)>,
@@ -889,6 +893,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         calls: calls_of(data, &own, &keys),
         mentions: mentions_of(data, &own),
         returns: return_classes(data, &own),
+        declared: declared_of(data, &own),
         params: param_facts(cx, &own),
         facts: facts_of_file(cx, &own, &local),
         never_mints: never_mints_of(data, &own),
@@ -1105,6 +1110,9 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
         data.returns_elsewhere
             .insert(placed[i as usize], (k, b, dl));
     }
+    for &(i, n) in &header.declared {
+        data.declared_attrs.insert(placed[i as usize], n);
+    }
     for (i, kind, ps) in &header.params {
         data.params_elsewhere
             .insert((placed[*i as usize], *kind), ps.iter().copied().collect());
@@ -1291,6 +1299,19 @@ fn return_classes(data: &Data, own: &[u32]) -> Vec<(u32, u8, u16, u8)> {
                 data, d,
             ));
             (i as u32, k, b, dl)
+        })
+        .collect()
+}
+
+/// [`Header::declared`]: by place among the file's declarations, each function whose body
+/// added parameters, and how many it had before.
+fn declared_of(data: &Data, own: &[u32]) -> Vec<(u32, u16)> {
+    own.iter()
+        .enumerate()
+        .filter_map(|(i, d)| {
+            let n = *data.declared_attrs.get(d)?;
+            (usize::from(n) < data.def(*d).attributes().len())
+                .then_some((u32::try_from(i).ok()?, n))
         })
         .collect()
 }
@@ -1964,6 +1985,9 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     for (i, k, b, dl) in &header.returns {
         let _ = writeln!(keys, "@returns {i} {k} {b} {dl}");
     }
+    for (i, n) in &header.declared {
+        let _ = writeln!(keys, "@declared {i} {n}");
+    }
     for (i, kind, ps) in &header.params {
         let list: Vec<String> = ps.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@params {i} {kind} {}", list.join(" "));
@@ -2040,6 +2064,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         calls: Vec::new(),
         mentions: Vec::new(),
         returns: Vec::new(),
+        declared: Vec::new(),
         params: Vec::new(),
         never_mints: Vec::new(),
         facts: Vec::new(),
@@ -2096,7 +2121,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
 }
 
 /// One line of a header's key file that carries a body fact of a function (`@closure_params`,
-/// `@buffer`, `@params`, `@fact`, `@never_mints`, `@returns`, `@writes`,
+/// `@buffer`, `@params`, `@fact`, `@never_mints`, `@returns`, `@declared`, `@writes`,
 /// `@shared`, `@vector`), read into `header`; false for any other line.
 #[cfg(feature = "mmap")]
 fn read_fact_line(header: &mut Header, line: &str) -> bool {
@@ -2137,6 +2162,13 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
         }
     } else if let Some(list) = line.strip_prefix("@never_mints ") {
         header.never_mints = list.split(' ').filter_map(|n| n.parse().ok()).collect();
+    } else if let Some(r) = line.strip_prefix("@declared ") {
+        let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
+        if let [i, c] = n[..] {
+            header
+                .declared
+                .push((i, u16::try_from(c).unwrap_or(u16::MAX)));
+        }
     } else if let Some(r) = line.strip_prefix("@returns ") {
         let n: Vec<u32> = r.split(' ').filter_map(|n| n.parse().ok()).collect();
         if let [i, k, b, dl] = n[..] {

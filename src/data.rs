@@ -6537,6 +6537,13 @@ pub struct Data {
     /// (`use_analysis::heap_return_delivery`), from its header (`headers::Header::returns`,
     /// encoded by `use_analysis::own_code` and `use_analysis::delivery_code`).
     pub returns_elsewhere: HashMap<u32, (u8, u16, u8)>,
+    /// @PLN249 B18 — how many parameters each function has before its body is read: the
+    /// header sweep's signature, `__retbuf` and `#break` flags included, without the buffers
+    /// a body adds (`text_return`, `ref_return`).  A call read before the body hands that many;
+    /// a function placed from its header has them all, and a lone job's walk shows a caller
+    /// only these while the whole program's walk would not have read the callee yet
+    /// (`headers::Header::declared`, `Parser::walks_later`).
+    pub declared_attrs: HashMap<u32, u16>,
     /// @PLN249 B10 — per function of [`Self::bodied_elsewhere`], the parameters its body
     /// reassigns whole (`parser::callee_param_reassigns`), rebinds to a store it owns
     /// (`parser::callee_param_rebinds_owned`) and writes whole (`callee_param_whole_writes`),
@@ -7733,6 +7740,7 @@ impl Data {
             lone_sources: Vec::new(),
             walk_marks: HashMap::new(),
             returns_elsewhere: HashMap::new(),
+            declared_attrs: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
             facts_elsewhere: HashMap::new(),

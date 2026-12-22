@@ -1309,7 +1309,16 @@ impl Parser {
                     self.data.def(d_nr).name()
                 );
             }
-            (attrs.len() - trailing).max(actual.len())
+            // What a caller read before the callee's body sees: its declared parameters.
+            let declared = if self.walks_later(d_nr) {
+                self.data
+                    .declared_attrs
+                    .get(&d_nr)
+                    .map_or(usize::MAX, |&n| usize::from(n))
+            } else {
+                usize::MAX
+            };
+            (attrs.len() - trailing).min(declared).max(actual.len())
         };
         // Extend to full parameter count so we can fill gaps from named arguments.
         while actual.len() < arity {
