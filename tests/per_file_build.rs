@@ -4176,8 +4176,9 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
 /// do not show: `q` is tried alone, refused, and the group runs — `ping(5)` now pushes 4, 2 and
 /// 0 and returns the length, 3.  The next edit, adding 10 to that (13), is in a cycle the
 /// headers show, and the group runs at once.  Every unit is the one a fresh build cuts.
-/// @falsified-at 68ff346dfa with `refuse_lone_cycles` returning at once — `p`'s unit stored
-/// after the edit had `ping` LOFT_HOT_INLINE where a fresh build has it `static inline`.
+/// @falsified-at 0615b06f83 two ways: `refuse_lone_cycles` returning at once — `q` built alone,
+/// `p`'s unit kept `ping` LOFT_HOT_INLINE where a fresh build, `ping` now in a cycle, has it
+/// `static inline`; `in_call_cycles` answering nothing — the last edit tried `p` alone.
 #[test]
 fn a_member_in_a_cycle_of_calls_across_files_is_built_with_its_group() {
     let loft = env!("CARGO_BIN_EXE_loft");
