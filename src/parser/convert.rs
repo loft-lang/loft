@@ -1397,12 +1397,10 @@ impl Parser {
             // position alike.  Read through the tag, which answers the reference
             // null sentinel: what `S?` means once it is out of the slot.
             //
-            // Only the NULLABLE target takes this route.  A DENSE `S` target keeps the bare
-            // payload sub-ref, because `(N-Store)` has already told it that it cannot hold
-            // absence and because several sites downstream recognise that unwrap by its SHAPE —
-            // `control.rs::tail_is_nullable_unwrap` (the #306 view-return materialise) and
-            // `vectors.rs::new_record_field_op` both match `Value::Call(OpGetField, …)`, and an
-            // `If` is not that.  Splitting on the target keeps one spelling per question.
+            // A STORE into a dense `S` is read through the tag too, on its way to the
+            // `(N-Store)` junction below.  Only a caller that admits the unwrap (a test, an
+            // explicit cast) keeps the bare payload sub-ref, the shape
+            // `control.rs::tail_is_nullable_unwrap` matches.
             if !self.first_pass
                 && let Type::Enum(syn, true, _) = is_type
                 && let Type::Reference(struct_d, _) = inner.base()
@@ -1433,6 +1431,35 @@ impl Parser {
                 return self.convert(code, pointee, should);
             }
             return self.convert(code, is_type, inner);
+        }
+        // `@FR-L-Null-Which`, `@FR-N-Store` — a tagged `__nullable<S>` stored where a dense `S`
+        // or a `&S` is wanted is the slot's spelling of `S?`: it is read through its tag, and the pointer
+        // it answers meets the junction below as any `S?` does.  Taken as the bare payload
+        // sub-ref, an absent slot arrived as the record it last held, with nothing reported.  A
+        // caller that only TESTS (`convert_admitting`) and an explicit cast keep the sub-ref.
+        if !self.first_pass
+            && self.admit_unwrap == 0
+            && !self.in_explicit_cast
+            && self.tagged_for_dense(
+                is_type,
+                match should {
+                    Type::RefVar(linked) => linked,
+                    other => other,
+                },
+            )
+        {
+            let viewed = match code.unspan() {
+                Value::Var(v) if matches!(should, Type::RefVar(_)) => Some(*v),
+                _ => None,
+            };
+            let mut held = is_type.clone();
+            self.read_through_tag(code, &mut held);
+            let accepted = self.convert(code, &held, should);
+            // `@FR-N-Guard` — the callee may write the place: what was proven ends here.
+            if let Some(v) = viewed {
+                self.end_proofs_of(v);
+            }
+            return accepted;
         }
         if let Type::Optional(inner) = is_type {
             // @FR-N-Store — THE junction: every `τ? ⤳ τ` peel in the compiler passes this arm

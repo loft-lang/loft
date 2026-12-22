@@ -1916,6 +1916,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           }
           fc = el::cl(e, "OpNullRefSentinel", []);
         } else {
+          x = dense_read(e, vars, x, at);
           fc = stored(e, vars, x, at);
         }
         if fc == null {
@@ -2686,7 +2687,10 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   }
   some_d = el::variant_of(e, syn, "Some");
   sd = nullable_payload(e, syn);
-  rt = ir::TyOptional { inner: ir::TyReference { n: sd, dep: el_types::deps(x.tp) } };
+  // `@FR-N-Guard` — a variable that views the slot (a `for` over a `vector<S?>`) and that a guard
+  // proved present reads as `S`; the read still asks the tag.
+  proven = match el_ir::unspan(x.code) { NdVar { n: pv } => vars.present.contains(pv), _ => false };
+  rt = if proven { ir::TyReference { n: sd, dep: el_types::deps(x.tp) } } else { ir::TyOptional { inner: ir::TyReference { n: sd, dep: el_types::deps(x.tp) } } };
   some_kt = el::def(e, some_d).known_type;
   s_kt = el::def(e, sd).known_type;
   if e.first_pass || some_kt == el_schema::NO_TYPE || s_kt == el_schema::NO_TYPE {
@@ -2717,6 +2721,44 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   // `named` (a consumer that keeps it borrows rather than frees).
   nt = if len(el_types::deps(x.tp)) == 0 { ir::TyOptional { inner: ir::TyReference { n: sd, dep: [named] } } } else { rt };
   ex(el_ir::v_block([el_ir::v_set(named, x.code), nullable_pick(e, ir::NdVar { n: named }, pp, s_kt, homed: homed)], nt, "nullable_slot_read"), nt)
+}
+
+// Is a value typed `at` a tagged `__nullable<S>` slot meeting a dense `S`?
+pub fn tagged_for_dense(e: el::El, at: ir::TypeT, to: ir::TypeT) -> boolean {
+  is_nullable_wrapper(e, at) && match to { TyReference { n } => n >= 0 && n == nullable_payload(e, el_types::struct_enum_def(at)), _ => false }
+}
+
+// `convert`'s tagged source (`@FR-L-Null-Which`, `@FR-N-Store`): a tagged slot stored where a
+// dense `S` is wanted is read as the `S?` it holds, which the store then reports and hands on as
+// it does any `S?`.  Every other value is answered as it is.
+pub fn dense_read(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT) -> Ex {
+  if tagged_for_dense(e, x.tp, to) { read_through_tag(e, vars, x) ?? x } else { x }
+}
+
+// Item `nth` of a literal, stored into a dense record element `to` (`Parser::parse_item`,
+// `@FR-N-Store`, `@FR-N-Dense`): a tagged slot is read through its tag, and a nullable value or a
+// bare `null` is reported and stored.  A value of another type is answered as it is.
+pub fn record_item(e: el::El, vars: el_vars::Vars, raw: Ex, to: ir::TypeT, nth: integer) -> Ex {
+  x = dense_read(e, vars, raw, to);
+  d = struct_ref(e, to);
+  if (to is TyOptional) || d < 0 {
+    return x;
+  }
+  what = "element {nth} of this vector literal";
+  if x.tp is TyNull {
+    if !e.first_pass {
+      _ = el_convert::nstore_null_report(e, to, what, e.at);
+    }
+    return ex(el_convert::null_of(e, to) ?? x.code, to);
+  }
+  if !(x.tp is TyOptional) || struct_ref(e, el_types::base(x.tp)) != d {
+    return x;
+  }
+  if !e.first_pass {
+    cure = el_convert::null_cure(e, vars, x.code, what, el_convert::source_type_name(e, el_types::base(x.tp)), false);
+    _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), to, what, e.at, cure_for: cure, never_error: true);
+  }
+  ex(x.code, el_types::base(x.tp))
 }
 
 fn slot_call_def(e: el::El, n: ir::Node) -> integer {

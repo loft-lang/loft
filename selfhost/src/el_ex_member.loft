@@ -998,6 +998,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       list += [l!];
       continue;
     }
+    x = el_ex_into::dense_read(e, vars, x, pt);
     c = stored(e, vars, x, pt);
     if c == null {
       refuse_known(e, x.tp, "an argument to a function value of another type: {type_kind(x.tp)} for {type_kind(pt)}");

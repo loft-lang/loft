@@ -310,6 +310,12 @@ impl Parser {
         self.data.tagged_pointer_type(tp)
     }
 
+    /// Is a value typed `have` a tagged `__nullable<S>` slot meeting exactly the dense `want`?
+    pub(crate) fn tagged_for_dense(&self, have: &Type, want: &Type) -> bool {
+        self.tagged_pointer_type(have)
+            .is_some_and(|(_, pointer)| pointer.base().is_equal(want))
+    }
+
     /// `@FR-L-Null-Which` — a tagged `__nullable<S>` is a SLOT's spelling of `S?` (an
     /// embedded field, a vector element, a tuple member); everywhere else `S?` is the
     /// pointer, `nullref` for absence.  A tagged value reaching a non-slot position — a
@@ -330,8 +336,16 @@ impl Parser {
             // A struct-enum slot is the same rule with the discriminant in its own bytes.
             return self.read_through_enum_slot(code, tp);
         };
+        // `@FR-N-Guard` — a variable that views the slot (a `for` over a `vector<S?>`) and that a
+        // guard proved present reads as `S`, as a variable holding the pointer does.  The read
+        // still asks the tag: an assert's proof may be false under `--production`.
+        let proven = matches!(code.unspan(), Value::Var(v) if self.narrowed_non_null.contains(v));
         *code = self.emit_nullable_slot_read(syn, code.clone(), tp);
-        *tp = pointer;
+        *tp = if proven {
+            pointer.base().clone()
+        } else {
+            pointer
+        };
         true
     }
 

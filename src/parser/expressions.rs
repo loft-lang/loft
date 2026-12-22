@@ -6235,11 +6235,25 @@ use a separate collection or add after the loop"
             // built one call per item, `h += [K{n: len(h)}, K{n: len(h)}]` read 0 then 1.
             let elm = self.unique_elm_var(&lhs_parent_tp, &elm_tp, var_nr);
             let mut items: Vec<Value> = Vec::new();
+            // `@FR-N-Store`, `@FR-N-Dense` — an item is a store into the element's slot, asked
+            // where every literal's item is (`parse_item`): the item's type is checked against
+            // the element's, and a nullable one is reported and read through its tag.
+            // (A tagged element is built inline, so it is offered as its enum.)
+            let mut item_tp = match elm_tp.heap_def_nr() {
+                Some(d) if self.data.is_nullable_wrapper(&elm_tp) => {
+                    Type::Enum(d, true, Deps::frame(elm_tp.depend()))
+                }
+                _ => elm_tp.clone(),
+            };
             loop {
-                let mut item = Value::Var(elm);
-                let mut item_parent = Type::Null;
-                let _ = self.parse_operators(&elm_tp, &mut item, &mut item_parent, 0);
-                items.push(item);
+                if self
+                    .parse_item(elm, &mut item_tp, true, &mut items)
+                    .is_some()
+                {
+                    // The item ended the literal, its `]` read.
+                    *code = Value::Insert(Vec::new());
+                    return Type::Void;
+                }
                 if !self.lexer.has_token(",") {
                     break;
                 }
@@ -6663,9 +6677,12 @@ use a separate collection or add after the loop"
         // spelling, the binding took whichever spelling parsed LAST and the other assignment's
         // value went in unconverted: `x = y; x = o.opt` read the pointer `y` as a tagged record
         // and freed its store, `x = o.opt; x = y` wrote `x.n` onto the tag byte.
-        // A `&` link keeps the slot (it IS the slot), and a field or element TARGET is a
-        // slot-to-slot copy with its own lowering — a plain local target only.
-        if op == "=" && !self.amp_pending && matches!(to.unspan(), Value::Var(_)) {
+        // A `&` link keeps the slot (it IS the slot), and a TAGGED field or element target is a
+        // slot-to-slot copy with its own lowering.  A DENSE one is no slot of `S?`: the value
+        // stored there is the pointer, as a local's is, so `(N-Store)` reports it and an absent
+        // one leaves the slot type's default (@C163).
+        let dense_place = self.tagged_for_dense(&s_type, f_type);
+        if op == "=" && !self.amp_pending && (dense_place || matches!(to.unspan(), Value::Var(_))) {
             self.read_through_tag(code, &mut s_type);
         }
         // `@FR-B-Scope`, loft#1700 — a bind after the name's block ended, at a type its old
@@ -8374,97 +8391,11 @@ use a separate collection or add after the loop"
         // any Integer↔Integer assignment is a no-op and needs no early widen.
         let _ = op;
         let _ = f_type;
-        // @PLN25 single-payload — a dense-`S` target assigned a `__nullable<S>` value
-        // (`d: S = v[i]`): unwrap the RHS via `convert` (→ a payload sub-ref `OpGetField`)
-        // BEFORE `change_var`, then retype it as dense `S` so the var-type-change
-        // check accepts (d:S ← S) instead of erroring "cannot change type from S to
-        // __nullable<S>".  Mirrors the C54.A early-convert pattern above; NOT
-        // pass-2-gated because the type error fires on pass 1 too (`convert`
-        // self-guards emission to pass 2 and returns true on both).  Gate-off-inert.
-        let nullable_to_dense_assign = op == "="
-            && matches!(f_type, Type::Reference(struct_d, _)
-                if matches!(&s_type, Type::Enum(syn, true, _)
-                    if self.data.def(*syn).name
-                        == format!("__nullable<{}>", self.data.def(*struct_d).name())));
-        if nullable_to_dense_assign && self.convert(code, &s_type, f_type) {
-            s_type = f_type.clone();
-            // The unwrap (`convert`) produced a payload sub-ref `OpGetField(src, payload)`
-            // — a VIEW into the nullable source's store. Assigning that view to an OWNING
-            // dense Reference local aliases it; if the local is then returned the view
-            // dangles once the source (e.g. a local `pool`) is freed (#462). Deep-COPY the
-            // unwrapped payload into a fresh owned store so the target keeps value
-            // semantics — it stays OWNED (so #316's pre-Set free of its prior store still
-            // fires) AND owns an independent copy (so the return is not a dangling view).
-            // This makes the imperative `chosen = pool[i] ?? mk()` reassign match the
-            // already-correct if-EXPRESSION form. The work-ref is `skip_free` (the target
-            // adopts + solely owns the copy), so there is no double-free.
-            if !self.first_pass
-                && let Type::Reference(td, _) = f_type
-            {
-                let td = *td;
-                let kt = self.data.def(td).known_type();
-                let w = self.vars.work_refs(
-                    &Type::Reference(td, crate::data::Deps::none()),
-                    &mut self.lexer,
-                );
-                if w != u16::MAX {
-                    self.vars.set_skip_free(w);
-                    let copy_d = self.data.def_nr("OpCopyRecord");
-                    let orig = std::mem::replace(code, Value::Null);
-                    *code = crate::data::v_block(
-                        vec![
-                            crate::data::v_set(w, Value::Null),
-                            self.cl("OpDatabase", &[Value::Var(w), Value::Int(i32::from(kt))]),
-                            Value::Call(
-                                copy_d,
-                                vec![orig, Value::Var(w), Value::Int(i32::from(kt))],
-                            ),
-                            Value::Var(w),
-                        ],
-                        Type::Reference(td, crate::data::Deps::none()),
-                        "nullable_unwrap_copy",
-                    );
-                    // @PLN130 — parser-emitted materialisation; see `ParserMaterialise`.
-                    crate::copy_manifest::record(
-                        &self.data,
-                        self.context,
-                        w,
-                        kt,
-                        crate::copy_manifest::Origin::ParserMaterialise,
-                    );
-                    // The copy is what makes the target INDEPENDENT, so it must be typed as
-                    // an owner.  Pass 1 typed the target off the un-copied expression — the
-                    // nullable source is a VIEW of its holder, so the deps named the holder —
-                    // and inheriting them here left the fresh store with nobody to free it:
-                    // one leaked record per evaluation, on both backends.  The work-ref is
-                    // `skip_free` precisely so this variable is the single owner.
-                    //
-                    // Stripped on the VARIABLE, not just on `s_type`: pass 1 already wrote
-                    // the borrowing type into the frame, and `change_var_type` treats a deps
-                    // difference as no change at all, so re-assigning the type is a no-op.
-                    //
-                    // ⚠ The dense `Reference` target is a PRECONDITION of the strip working, not
-                    // an incidental fact about this arm.  `Type::depend` peels `Optional` /
-                    // `RefVar` and reads a `Text` dep, and `Function::make_independent` — the
-                    // CLEAR half — spells its own arm list with neither wrapper and without
-                    // `Text`, so on those the read answers deps the clear then silently cannot
-                    // remove.  `nullable_to_dense_assign` only fires with `f_type` a dense
-                    // `Reference`, which is inside the arms it does list.
-                    s_type = Type::Reference(td, crate::data::Deps::none());
-                    if var_nr != u16::MAX {
-                        for d in self.vars.tp(var_nr).depend() {
-                            self.vars.make_independent(var_nr, d);
-                        }
-                    }
-                }
-            }
-        }
         // loft#822 — a declared STACK-tuple target assigned the STORED spelling of the
         // same tuple: `t: (integer, text) = make_pair(3)`, where the heap-carrying return
         // is a `Reference(__tuple<…>)`.  Unbox through `convert` BEFORE `change_var`, then
         // retype so the var-type-change check compares the tuple with itself instead of
         // erroring "cannot change type from (integer, text) to __tuple<integer,text>".
-        // Same early-convert shape as the nullable-to-dense assign above.
         // tuples.md T-Ref — a linked tuple local IS the record now; pass 1 typed it as the
         // stack tuple, and unboxing the record back to that would undo the representation the
         // link needs.  `f_type` is pass 1's answer for it.
