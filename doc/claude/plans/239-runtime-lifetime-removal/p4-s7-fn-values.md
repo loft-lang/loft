@@ -394,6 +394,22 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    at run time.  Guard `O-Opaque/a-function-value-whose-exit-is-a-call-
    answering-its-parameter-answers-a-store-its-caller-owns`: with the switch the records read
    `wrong-end` in each kept body, and the run answers alike while M11 copies the borrow.
+   *A branch arm calling through a value.*  The sentinel's zero over the suite held no cell
+   with this shape: a vector-answering body whose tail is a branch (`if`, `match`, nested) with
+   an arm `f(k)` through a function value.  The arm walk copied every other arm into the buffer
+   and left this one as it stood, so the caller read the call's own store as its buffer and only
+   the hand-up freed it (one B per such arm, in a named function and in a lambda alike).  The arm
+   now runs into a `__fwd` local that fills the buffer, as the tail's forward copy does
+   (`materialize_vector_arms_collect`, `LOFT_NO_VALUE_CALL_ARM_COPY`).  Guard `O-Buffer/a-branch-
+   arm-calling-through-a-function-value-is-copied-into-the-buffer` (the sentinel reads 110 B
+   with the switch, 0 without; own_sweep STATIC).  Record arms never reached the hand-up.
+   Found on the way: the forward copy into a `vector<T>?` buffer cleared it and adopted the
+   answer, which reads an absent answer as no elements, so `apply(f, k) == null` was false
+   where `f` answered null (4a's own, on this branch).  The buffer is now replaced from the
+   answer (`fill_buffer_from`, as `vector_replace` keeps absence); guard `N-Road/a-forwarded-
+   value-calls-null-vector-reads-null` (falsified against 4dcec1bdef on both backends).  The
+   port refuses one older shape beside it: a `vector<T>?` tail that is a direct call to another
+   `vector<T>?` function (`fwd(k) { give(k) }`).
    *Owed before the removal:* a record value body the copy cannot take is a wrong free once
    M11 is gone, whatever the program — so nothing may be kept.  `LOFT_VALUE_BODY=report` over
    the suite is the check today (a `kept` line is the defect), and the store records read such

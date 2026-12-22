@@ -6258,20 +6258,16 @@ impl Parser {
         if fwd == u16::MAX {
             return;
         }
-        let rec_tp = self.append_elem_tp(&elm_ty);
-        let clear = self.cl("OpClearVector", &[Value::Var(buf_var)]);
-        // @PLN174 F5 — the caller's buffer VIEWS a foreign answer, copies an owned one.
-        let append = self.cl(
-            "OpAdoptVector",
-            &[Value::Var(buf_var), Value::Var(fwd), Value::Int(rec_tp)],
-        );
+        let fill = self.fill_buffer_from(buf_var, fwd, &elm_ty);
         let Some(last) = l.last_mut() else {
             return;
         };
         let orig = std::mem::replace(last, Value::Null);
-        let set_fwd = crate::data::v_set(fwd, orig);
+        let mut ops = vec![crate::data::v_set(fwd, orig)];
+        ops.extend(fill);
+        ops.push(Value::Var(buf_var));
         *last = crate::data::v_block(
-            vec![set_fwd, clear, append, Value::Var(buf_var)],
+            ops,
             Type::Vector(Box::new(elm_ty.clone()), Deps::frame1(buf_var)),
             "fwd_copy_409",
         );
@@ -6281,6 +6277,24 @@ impl Parser {
         let tail = l.len() - 1;
         self.deliver_mid_vector_returns(&elm_ty, &mut l[..tail], buf_var);
         self.set_delivered_vector_return(elm_ty, buf_attr);
+    }
+
+    /// The ops that fill the vector return buffer `buf` from `fwd`, a store a forwarded call
+    /// answered.  `@FR-N-Road` — a function answering `vector<T>?` keeps a null answer null:
+    /// the buffer is REPLACED (`Stores::vector_replace`, which marks it absent for an absent
+    /// source), never cleared and adopted, which reads an absent source as no elements.
+    /// Every other buffer is cleared and adopts, which VIEWS a foreign answer and copies an
+    /// owned one (@PLN174 F5).
+    fn fill_buffer_from(&mut self, buf: u16, fwd: u16, elm: &Type) -> Vec<Value> {
+        let rec_tp = self.append_elem_tp(elm);
+        let args = [Value::Var(buf), Value::Var(fwd), Value::Int(rec_tp)];
+        if matches!(self.data.def(self.context).returned(), Type::Optional(_)) {
+            return vec![self.cl("OpReplaceVector", &args)];
+        }
+        vec![
+            self.cl("OpClearVector", &[Value::Var(buf)]),
+            self.cl("OpAdoptVector", &args),
+        ]
     }
 
     /// Does `Set(w, rhs)` bind the return buffer `buf` to a store the call MINTS?  Never a
@@ -6322,12 +6336,7 @@ impl Parser {
         if fwd == u16::MAX {
             return;
         }
-        let rec_tp = self.append_elem_tp(&elm);
-        let clear = self.cl("OpClearVector", &[Value::Var(buf_var)]);
-        let adopt = self.cl(
-            "OpAdoptVector",
-            &[Value::Var(buf_var), Value::Var(fwd), Value::Int(rec_tp)],
-        );
+        let fill = self.fill_buffer_from(buf_var, fwd, &elm);
         let data = &self.data;
         let fills = |w: u16, rhs: &Value| Self::mints_into_buffer(data, buf_var, w, rhs);
         body.map_nodes(&mut |n| {
@@ -6335,11 +6344,9 @@ impl Parser {
                 && fills(*w, rhs)
             {
                 let call = std::mem::replace(rhs.as_mut(), Value::Null);
-                *n = crate::data::v_block(
-                    vec![crate::data::v_set(fwd, call), clear.clone(), adopt.clone()],
-                    Type::Void,
-                    "fwd_bind_409",
-                );
+                let mut ops = vec![crate::data::v_set(fwd, call)];
+                ops.extend(fill.iter().cloned());
+                *n = crate::data::v_block(ops, Type::Void, "fwd_bind_409");
             }
         });
     }
@@ -13452,6 +13459,27 @@ impl Parser {
             Value::Return(inner) | Value::Drop(inner) => {
                 self.materialize_vector_arms_collect(elm, inner, w, consumed)
             }
+            // `@FR-O-Opaque` — an arm that calls through a function value answers the store
+            // that call made, never `w`: the call cannot be handed `w`, so it runs into a
+            // `__fwd` local and `w` is filled from it, as the tail's forward copy does
+            // (`emit_forward_copy_409`).  Left as it stood, the arm handed back a store its
+            // caller reads as its own buffer, and only the run-time hand-up freed it.
+            // `LOFT_NO_VALUE_CALL_ARM_COPY=1` leaves the arm.
+            _ if self.tail_calls_through_a_value(op) && !value_call_arm_copy_off() => {
+                let fwd =
+                    self.create_unique("__fwd", &Type::Vector(Box::new(elm.clone()), Deps::none()));
+                self.vars.defined(fwd);
+                let call = std::mem::replace(op, Value::Null);
+                let mut ops = vec![crate::data::v_set(fwd, call)];
+                ops.extend(self.fill_buffer_from(w, fwd, elm));
+                ops.push(Value::Var(w));
+                *op = crate::data::v_block(
+                    ops,
+                    Type::Vector(Box::new(elm.clone()), Deps::frame1(w)),
+                    "fwd_copy_arm",
+                );
+                true
+            }
             Value::If(_, t, f) => {
                 let mut ct = Vec::new();
                 let mut cf = Vec::new();
@@ -19414,4 +19442,10 @@ pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> boo
         }
     }
     tail_forwards(def.code(), data)
+}
+
+/// `LOFT_NO_VALUE_CALL_ARM_COPY=1` — a branch arm calling through a function value in a
+/// vector-answering body is returned as it stands, not copied into the return buffer.
+fn value_call_arm_copy_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_VALUE_CALL_ARM_COPY").is_some())
 }
