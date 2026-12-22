@@ -744,6 +744,7 @@ pub(crate) fn link_seed(prepared: &Prepared) -> String {
                         || l.starts_with(loft::c::TYPE_RECIPE)
                         || loft::c::dispatcher_code(l).is_some()
                         || *l == loft::c::DROP_CLOSURE
+                        || *l == loft::c::NET_DEFINE
                 }) {
                     seed.push_str(line);
                     seed.push('\n');

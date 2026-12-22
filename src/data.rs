@@ -6665,6 +6665,11 @@ pub struct Data {
     /// packages' modules can share a short name, and the name then answers for whichever
     /// bound it last — which blamed the wrong package for a name it never used.
     bare_uses: Vec<(u16, String, u16)>,
+    /// @PLN249 — each qualifier a `use` with a spec or an alias binds, as `(importing source,
+    /// qualifier, the source it bound)`: `use math::*;` in a package binds `math::` onto the
+    /// module labelled `<pkg>::math`, and `use lib as m;` binds `m::`.  A placed file binds them
+    /// again from its header (`headers::aliases_of`); a bare `use` is in `bare_uses`.
+    spec_qualifiers: Vec<(u16, String, u16)>,
     /// `@FR-F-Reach` — each library a file reaches directly, as `(into_source, lib_source)`:
     /// every `use` it writes, in any spelling (bare, `as m`, `::(…)`, `::*`), and each library a
     /// file that writes no `use` had loaded for a qualifier it names (`Disp-Trigger`'s
@@ -7723,6 +7728,7 @@ impl Data {
             wide_instances: std::collections::BTreeSet::new(),
             applied: Vec::new(),
             bare_uses: Vec::new(),
+            spec_qualifiers: Vec::new(),
             reach_edges: Vec::new(),
             importer_types: Vec::new(),
             private_imports: HashMap::new(),
@@ -15571,6 +15577,15 @@ impl Data {
         }
     }
 
+    /// Note qualifier `qualifier` bound onto `lib_source` by a `use` in `into_source` that
+    /// is not bare: one with a spec (`use m::*;`) or an alias (`use m as q;`).
+    pub fn record_spec_qualifier(&mut self, into_source: u16, qualifier: &str, lib_source: u16) {
+        let entry = (into_source, qualifier.to_string(), lib_source);
+        if !self.spec_qualifiers.contains(&entry) {
+            self.spec_qualifiers.push(entry);
+        }
+    }
+
     /// The qualifier `into_source` names `lib_source` by through a bare `use`, if it has one.
     #[must_use]
     pub fn bare_use_qualifier(&self, into_source: u16, lib_source: u16) -> Option<&str> {
@@ -16253,11 +16268,13 @@ impl Data {
             .contains(&Self::package_path(file).native())
     }
 
-    /// @PLN249 — the qualifier of each bare `use` in file `source`, with the library it names.
+    /// @PLN249 — every qualifier a `use` in file `source` binds, bare or not, with the library
+    /// it names: what a placed file binds again.
     #[must_use]
-    pub fn bare_uses_of(&self, source: u16) -> Vec<(String, u16)> {
+    pub fn qualifiers_of(&self, source: u16) -> Vec<(String, u16)> {
         self.bare_uses
             .iter()
+            .chain(&self.spec_qualifiers)
             .filter(|(into, _, _)| *into == source)
             .map(|(_, q, lib)| (q.clone(), *lib))
             .collect()

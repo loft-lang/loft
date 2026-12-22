@@ -3675,3 +3675,86 @@ fn a_package_files_job_keeps_its_header() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// @PLN249's gate — a placed package file is used as a parsed one is: a library the package
+/// binds by `use math::*;` keeps its `math::` qualifier (the header's aliases), and an
+/// `operator to_integer` it declares still answers `as integer` (`@FR-Op-Conv`: the flag a cast
+/// asks before it looks).  The second build parses only the program's file and places every
+/// package file.  Answers by hand: `41 + 1` = 42, then `41 + 2` = 43.
+#[test]
+fn a_placed_package_file_keeps_its_qualifier_and_its_conversion() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_package_surface");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib/pk/src")).expect("lib dir");
+    let files = [
+        (
+            "lib/pk/loft.toml",
+            "[package]\nname = \"pk\"\nversion = \"0.1.0\"\n",
+        ),
+        ("lib/pk/src/pk.loft", "pub use math::*;\n"),
+        (
+            "lib/pk/src/math.loft",
+            "pub struct Stamp { ms: integer }\n\
+             pub fn stamp(n: integer) -> Stamp { Stamp { ms: n } }\n\
+             pub operator to_integer(self: Stamp) -> integer { self.ms }\n",
+        ),
+        (
+            "main.loft",
+            "use pk::*;\nfn main() {\n  println(\"{(math::stamp(41) as integer) + 1}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "42");
+    edit(&dir, "main.loft", "+ 1}", "+ 2}");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "43");
+    assert!(
+        step.fronts.is_empty(),
+        "the package's front ends after an edit of the program: {:?}",
+        step.fronts
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249's gate — the link unit defines `loft_net.h`'s functions when a placed library's
+/// stored unit calls them: the second build places `ld`, so nothing it walks reaches the URL
+/// load, and only the stored unit's `LOFT_NET` line (the link seed) says the link needs it.
+/// The load is never taken (`fetch("y")` answers the record's own `1`): what fails without the
+/// cure is the link.
+#[test]
+fn a_placed_library_that_loads_over_a_url_links() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_url_load");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ld.loft",
+            "pub struct Box { n: integer }\n\
+             pub fn fetch(u: text) -> integer {\n  b = Box { n: 1 };\n  \
+             if u == \"x\" && store_load_url_trusted(b, u) { return 2; }\n  b.n\n}\n",
+        ),
+        (
+            "main.loft",
+            "use ld;\nfn main() {\n  u = \"y\";\n  println(\"{ld::fetch(u)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "1");
+    edit(&dir, "main.loft", "\"y\"", "\"z\"");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "1");
+    assert!(
+        step.fronts.is_empty(),
+        "the library's front end after an edit of the program: {:?}",
+        step.fronts
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

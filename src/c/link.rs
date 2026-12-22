@@ -34,10 +34,16 @@ pub(crate) struct Seed {
     pub(crate) recipes: HashMap<String, String>,
     /// A unit releases a function value's closure record (`loft_drop_closure`, `Cx::drop_code`).
     pub(crate) drops: bool,
+    /// A unit loads over a URL or pages an image ([`NET_DEFINE`]): the link unit, which defines
+    /// the runtime's functions the other units call, defines those of `loft_net.h` too.
+    pub(crate) net: bool,
 }
 
 /// The prototype a unit that releases a closure record declares (`c::units`).
 pub const DROP_CLOSURE: &str = "void loft_drop_closure(loft_cx *cx, loft_fn f);";
+
+/// The line a unit that fetches over a URL opens with (`c::fetch_defines`).
+pub const NET_DEFINE: &str = "#define LOFT_NET 1";
 
 /// The `extern const` lines of `text`, sorted into the types and the function values they name.
 #[must_use]
@@ -65,6 +71,8 @@ pub(crate) fn seed_of(text: &str) -> Seed {
             seed.calls.push(code.to_string());
         } else if line == DROP_CLOSURE {
             seed.drops = true;
+        } else if line == NET_DEFINE {
+            seed.net = true;
         }
     }
     seed.calls.sort();
@@ -111,6 +119,11 @@ fn seed() -> Seed {
 /// Does a unit of the link release a closure record ([`Seed::drops`])?
 pub(crate) fn seed_drops() -> bool {
     seed().drops
+}
+
+/// Does a unit of the link fetch over a URL ([`Seed::net`])?
+pub(crate) fn seed_net() -> bool {
+    seed().net
 }
 
 /// The C names the link unit keeps for the other units though nothing it writes names them:

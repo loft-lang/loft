@@ -1365,9 +1365,9 @@ fn imports_of(data: &Data, source: u16) -> Vec<(String, Option<(String, String)>
         .collect()
 }
 
-/// The qualifiers the bare uses of file `source` bind, where one is not its library's label.
+/// The qualifiers the uses of file `source` bind, where one is not its library's label.
 fn aliases_of(data: &Data, source: u16) -> Vec<(String, String)> {
-    data.bare_uses_of(source)
+    data.qualifiers_of(source)
         .into_iter()
         .map(|(q, lib)| (q, data.source_label(lib)))
         .filter(|(q, label)| q != label)
@@ -2139,6 +2139,14 @@ pub fn place(
     Ok(placement.sources[0])
 }
 
+/// Whether `def` is a `to_<t>` a cast asks for, `operator` or not: the name its author wrote,
+/// the rule `Parser` applies when it parses one (`to_text` is the format's, never asked).
+fn declares_conversion(def: &crate::data::Definition) -> bool {
+    let shown = def.display_name();
+    let shown = shown.rsplit("::").next().unwrap_or(shown);
+    shown.starts_with("to_") && shown != "to_text"
+}
+
 /// What [`place_group`] placed: each member's source and the definitions it numbered for
 /// the member's own declarations, and the group's keys.  [`read_values_again`] reads them.
 pub struct Placement {
@@ -2359,6 +2367,16 @@ pub fn place_group(
             }
         }
         data.preload_use(id, source);
+    }
+    // `@FR-Op-Conv` — a placed `to_<t>` is a conversion `x as T` looks for, as a parsed one is
+    // (the parser sets the flag at the definition): unset, a cast in a file parsed after it
+    // skips the lookup and reports an unknown cast.
+    if placed_of
+        .iter()
+        .flatten()
+        .any(|&d| declares_conversion(data.def(d)))
+    {
+        data.user_operator_conversions = true;
     }
     Ok(Placement {
         sources,

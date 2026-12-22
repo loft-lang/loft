@@ -759,10 +759,15 @@ impl Parser {
                 self.data.use_alias(&key, lib_source);
                 self.record_use_path(&key, f);
             }
-            if let Some(a) = alias {
-                self.data.use_alias(a, lib_source);
-            } else if bare_qualifier {
-                self.data.use_alias(module, lib_source);
+            let bound = alias
+                .map(String::as_str)
+                .or(bare_qualifier.then_some(module));
+            if let Some(q) = bound {
+                self.data.use_alias(q, lib_source);
+                if !bare_use {
+                    self.data
+                        .record_spec_qualifier(self.data.source, q, lib_source);
+                }
             }
             // Same rule as a bare `use`: only an explicit `::` spec brings names in
             // unqualified; without one the module is reached through its qualifier
@@ -794,10 +799,14 @@ impl Parser {
             self.data.record_bare_use(into, module, self.data.source);
         }
         self.record_use_path(&key, f);
-        if let Some(a) = alias {
-            self.data.use_alias(a, self.data.source);
-        } else if bare_qualifier {
-            self.data.use_alias(module, self.data.source);
+        let bound = alias
+            .map(String::as_str)
+            .or(bare_qualifier.then_some(module));
+        if let Some(q) = bound {
+            self.data.use_alias(q, self.data.source);
+            if !bare_use {
+                self.data.record_spec_qualifier(into, q, self.data.source);
+            }
         }
         self.switch_to_dep(f);
     }
@@ -825,6 +834,8 @@ impl Parser {
         }
         if let Some(alias) = alias {
             self.data.use_alias(alias, lib_source);
+            self.data
+                .record_spec_qualifier(self.data.source, alias, lib_source);
         }
         self.pending_imports.push(PendingImport {
             for_source: self.data.source,

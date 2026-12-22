@@ -35,7 +35,9 @@ mod tidy;
 pub(crate) mod tls;
 mod unicode;
 mod units;
-pub use link::{DROP_CLOSURE, RECIPE_OPEN as TYPE_RECIPE, adopt_seed_types, dispatcher_code};
+pub use link::{
+    DROP_CLOSURE, NET_DEFINE, RECIPE_OPEN as TYPE_RECIPE, adopt_seed_types, dispatcher_code,
+};
 pub use units::COPY_MARK;
 mod wide_ledger;
 
@@ -3982,7 +3984,10 @@ fn fetch_defines(
     runtimes: &[&str],
     lazy: bool,
 ) -> String {
+    // A per-file build's link unit defines the runtime functions the other units call, and a
+    // placed file's calls are not in what this build reaches: the seed says a unit loads.
     let loads = lazy
+        || link::seed_net()
         || reached.iter().any(|&d| {
             let name = runtime_name(data, d);
             matches!(name, "n_store_load_url" | "n_store_load_url_trusted")
@@ -3990,7 +3995,8 @@ fn fetch_defines(
         });
     let mut out = String::new();
     if loads {
-        out.push_str("#define LOFT_NET 1\n");
+        out.push_str(NET_DEFINE);
+        out.push('\n');
     }
     if loads || runtimes.contains(&"loft_kernel_http_fetch") {
         out.push_str(&tls::unit_lines());
