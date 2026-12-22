@@ -146,6 +146,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       || (opt_vr_leaves::owns_droppable(b, t) && !scope_args::arm_source_outlives_loop(s, value, f)))
     && scope_args::is_value_branch(value)
     && !(t is TyRefVar)
+    // A never-freed holder releases nothing, so a call arm written out as `v = call` would own
+    // nobody's store: kept as a value, its owner block keeps it (`@FR-O-Complete`).
+    // `LOFT_NO_HOLDER_ARM_OWNERS=1` writes it out.
+    && (!scope_fn::is_skip_free(f, v) || env_variable("LOFT_NO_HOLDER_ARM_OWNERS") != null)
     && scope_fn::is_record(t);
   // A join that starts a NEW binding of an ended name (`split_here`) is not recorded: the
   // rewrite turns it into the author's per-arm spelling, where `@FR-B-Scope` makes each arm's bind

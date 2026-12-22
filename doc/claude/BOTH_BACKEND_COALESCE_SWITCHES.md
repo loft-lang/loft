@@ -65,6 +65,15 @@ answer (`pick(5).d ?? [9]`) for an owned vector again whenever its type names on
 buffer, so the temp frees the field after the call's lift released the record: the bisect step
 for a store freed twice out of a vector field read through `??` in place (`@FR-H-FreeTwice`,
 `loft-suite/rules/heap/H-FreeTwice/a-vector-field-of-a-calls-answer-read-through-coalesce-is-freed-once.loft`).
+**`LOFT_NO_NCC_PLACE_SUBJECT=1`** takes a `??` subject that is a call declared `-> &T` or
+`-> const &T` for an owned record again, so `p = f(s)?` moves the place into `p` and its release
+frees the caller's store a second time: the bisect step for a double free out of a place answer
+discharged with a default.  **`LOFT_NO_HOLDER_ARM_OWNERS=1`** writes a `??` subject's value branch
+out per arm again when its holder is never freed, so a mint arm's store
+(`(if c { f(s) } else { g(s) }) ?? d` taking `g`) has no owner: the bisect step for a leak out of
+a branch subject that views on one arm and mints on another.  Both are falsifiers of
+`loft-suite/rules/ownership/O-Complete/a-place-answer-discharged-with-a-default-owns-nothing.loft`
+(`@FR-O-Complete`).
 
 **A return copy reads a call's answer once and tests it (`@FR-N-Road`, default-ON, parse time,
 both backends).**  A `-> S?` whose value is a call — a tail call, a block ending in one or in the
