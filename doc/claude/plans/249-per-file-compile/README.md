@@ -79,9 +79,15 @@ Open, in order:
    made: per file is the default of the semantics build and of
    `selfhost/bench/scratch.py::cached_tool`, `LOFT_PER_FILE=0` the way to turn it off.
 4. **An edit inside a `use` cycle.**  A cycle is one job, so an edit of one body of
-   `el_ex_for` reruns the front end of lil's 74-file elaborator cycle: 823 s, where the whole
-   build of `lil_elab` takes 875 s — the group job 781 s, and no file outside the cycle (the
-   `@api` holds nothing a body-only edit moves; 2026-12-22).  @PLN250's sweep makes a member
+   `el_ex_for` reruns the front end of lil's 74-file elaborator cycle: 470 s, where the whole
+   build of `lil_elab` takes 504 s — the group job 430 s, and no file outside the cycle (the
+   `@api` holds nothing a body-only edit moves; 2026-12-22).  The whole build was 865 s and
+   its headers 387 s; they are 168 s (`LOFT_BUILD_TIMES`' `headers` line).  Walks no longer
+   clone bodies or re-walk them per parameter, place, root, call or name (e6672f928d,
+   500a35aa9b, 37d52d6530, 4eda9e6012; every header and unit byte-identical).  What is left
+   in the job: `dead_at` — about 40 000 seeded view walks over 72 000 places, 46 s before the
+   scope pass (`snapshot_parse_facts`) and 81 s in the headers — the parameter walks inside
+   call cycles, and the C emission.  @PLN250's sweep makes a member
    buildable alone (its § With @PLN249: B7 subsumed); the driver builds the edited member
    alone against the other members' headers, and the whole group only when its `@api` moves.
    `unit_alone.py` checks a member alone against its cut first.  `LOFT_TRACE_HEADERS` prints
