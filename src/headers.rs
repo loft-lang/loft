@@ -1324,6 +1324,23 @@ fn aliases_of(data: &Data, source: u16) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What the stamp holds of a fact's `answer`.  A `par_write` answer is a verdict per key
+/// (`W`, `n`, `w<i>`, `c<i>`) with a witness chain: one call path that shows the write, the
+/// first the walk met, which depends on what else the build holds.  A caller that compiles
+/// reads only the verdict; one the verdict refuses keeps no state and reads the header again
+/// on its next build.  So the stamp holds the keys, and a body edit that keeps the verdict
+/// leaves the users alone.
+fn stamped_answer(name: &str, answer: String) -> String {
+    if name.strip_suffix(crate::scopes::PARSED).unwrap_or(name) != crate::scopes::FACT_PAR_WRITE {
+        return answer;
+    }
+    answer
+        .split('\u{1e}')
+        .map(|e| e.split_once('\u{1f}').map_or(e, |(key, _)| key))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// @PLN249 B10 — a stamp of what file `source` shows other files: the declarations another
 /// file can reach (`pub`, a name-only type a `pub` signature names, what such a definition
 /// holds; every declaration of a `#package` file), each with what a caller reads of it (its
@@ -1361,6 +1378,12 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
                     " bodied {} facts {:?}",
                     body_facts(data, d, &mut guard_free),
                     crate::scopes::facts_of(cx, d)
+                        .into_iter()
+                        .map(|(name, answer)| {
+                            let answer = stamped_answer(&name, answer);
+                            (name, answer)
+                        })
+                        .collect::<Vec<_>>()
                 )
             } else {
                 String::new()

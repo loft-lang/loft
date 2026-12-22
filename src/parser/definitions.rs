@@ -2249,6 +2249,15 @@ impl Parser {
                 );
             }
             let mut val = Value::Null;
+            // The initialiser's temporaries live in a frame of their own, numbered from zero
+            // as a function's locals are, so the declaration does not depend on what was
+            // parsed before it: a header written alone and one from a whole build agree.  A
+            // use reads the prebuilt value or re-points the buffer it pastes, never these
+            // numbers.
+            let outer_vars = std::mem::replace(
+                &mut self.vars,
+                Function::new(&id, self.lexer.pos().file.as_str()),
+            );
             // The declared type is the initialiser's expected type, as an assignment's
             // destination is: a literal is built at it (`[1, 2]` as `u8` elements).
             let saved_expected = declared
@@ -2527,6 +2536,7 @@ impl Parser {
                     self.data.definitions[c_nr as usize].code = val;
                 }
             }
+            self.vars = outer_vars;
             self.lexer.token(";");
             true
         } else {
