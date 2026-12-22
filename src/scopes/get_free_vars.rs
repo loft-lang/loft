@@ -1540,7 +1540,14 @@ impl Scopes<'_> {
         let found = self
             .captured_fnref_sets
             .get_or_insert_with(|| captured_fnref_sets(data, function, self.d_nr));
-        captured_record_stand_down(&mut ls, function, data, self.d_nr, found);
+        captured_record_stand_down(
+            &mut ls,
+            function,
+            data,
+            self.d_nr,
+            found,
+            &self.capture_build_backing.branch_shared,
+        );
         captured_view_stand_down(&mut guarded, function, data);
         if !guarded.is_empty() {
             guarded.append(&mut ls);
@@ -1902,13 +1909,24 @@ fn captured_record_stand_down(
     data: &Data,
     d_nr: u32,
     found: &CapturedFnRefs,
+    borrowed: &super::HashSet<(u32, u16)>,
 ) {
     if crate::env_once!(std::env::var_os("LOFT_NO_CAPTURED_RECORD_STAND_DOWN").is_some()) {
         return;
     }
     let free = data.def_nr("OpFreeRef");
     let distinct = data.def_nr("OpDistinctStore");
-    let (sets, all_fn_records) = (&found.sets, &found.fn_records);
+    let all_fn_records = &found.fn_records;
+    // A capture its record borrows is the frame's to release, so no name stands down for it
+    // (`borrow_branch_shared`).
+    let sets: Vec<(u16, i32, u16)> = found
+        .sets
+        .iter()
+        .copied()
+        .filter(|&(big, _, h)| {
+            !matches!(function.tp(big).base(), Type::Reference(r, _) if borrowed.contains(&(*r, h)))
+        })
+        .collect();
     if sets.is_empty() {
         return;
     }
@@ -1917,7 +1935,7 @@ fn captured_record_stand_down(
     ));
     // (capturing record R, slot offset, the record r the captured fn-ref was built over).
     let mut adopted: Vec<(u16, i32, u16)> = Vec::new();
-    for &(big, off, h) in sets {
+    for &(big, off, h) in &sets {
         if !function.label(big).starts_with("___clos_") {
             continue;
         }
@@ -1981,7 +1999,7 @@ fn captured_record_stand_down(
         .collect();
     let mut holder_handovers: Vec<(u16, i32, u16)> = Vec::new();
     if rebound_fix {
-        for &(big, off, h) in sets {
+        for &(big, off, h) in &sets {
             if function.label(big).starts_with("___clos_")
                 && h < function.count()
                 && matches!(function.tp(h).base(), Type::Function(..))

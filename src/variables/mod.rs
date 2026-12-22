@@ -660,6 +660,10 @@ pub(crate) struct CaptureBuilds {
     /// outlive what it captured, so it BORROWS every capture and the frame keeps its release,
     /// at the local's own scope end ([`pass_confined_records`]).
     pub(crate) pass_confined: crate::fxhash::FxHashSet<u32>,
+    /// loft#2929, `@FR-L-CapOne` — `(closure record type, capture)` for each fn-ref capture that
+    /// borrows because a branch may have given it a closure another record captures as well
+    /// (`scopes::capture_builds::borrow_branch_shared`).
+    pub(crate) branch_shared: crate::fxhash::FxHashSet<(u32, u16)>,
     /// loft#2885, `@FR-L-CapOwn` — the closure record TYPES this frame builds IN a fn field of
     /// a local struct it then hands to a call (`scopes::capture_adoption::handed_host_records`).  The callee can write
     /// the field again and release the record it replaces, so that record ends before the frame

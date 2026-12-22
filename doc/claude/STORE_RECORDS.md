@@ -742,7 +742,8 @@ built over a loop-reassigned capture between the same two assignments group by t
 they adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`);
 `LOFT_NO_LOOP_CAPTURE_GROUP=1` lets each own it, and both cascades free it.  Two captures
 through different locals over one root (a view `p = s.inner`, a fn alias `pick = fwd`) group by
-the root at its assignment; `LOFT_NO_CAPTURE_ROOT_GROUP=1` groups them by their own names.  A call that
+the root at its assignment; `LOFT_NO_CAPTURE_ROOT_GROUP=1` groups them by their own names, and
+`LOFT_NO_BRANCH_SHARED_BORROW=1` a branch's choice by its own name, not its arms'.  A call that
 delivers into the caller's hidden buffer gets no second owner from `own_fresh_binds`;
 `LOFT_FRESH_BIND_BESIDE_BUFFER=1` gives it one.  A yielded tuple unboxed from a call's record
 hands that record's work-ref to the consumer (`yield_handed_temps`), and one unboxed from an

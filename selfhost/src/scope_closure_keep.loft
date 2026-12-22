@@ -328,6 +328,13 @@ pub fn one_holder_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vec
   out
 }
 
+// Closure record locals (`___clos_N`) whose `ClosureClass` is `Confined`: only called in the
+// scope they were built in, so none outlives what it captured.
+pub fn confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  lines = closure_build_lines(b, f, code);
+  [for v in 0..scope_fn::count(f) if scope_fn::fn_label(f, v).starts_with("___clos_") && lines.contains("  build {scope_fn::name(f, v)} class=Confined") { v }]
+}
+
 pub fn all_closure_build_lines(b: ir::Bundle) -> vector<text> {
   out: vector<text> = [];
   for d in b.data.definitions {

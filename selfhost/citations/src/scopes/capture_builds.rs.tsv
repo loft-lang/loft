@@ -1,4 +1,5 @@
 uncarried	0
+port	selfhost/src/scope_branch_shared.loft
 port	selfhost/src/scope_capture_builds.loft
 port	selfhost/src/scope_convert.loft
 registered	STORE_RECORDS.md	the doc of a LOFT switch (LOFT_NO_CALL_DELIVERED_PAIR), which is never carried
