@@ -1550,6 +1550,9 @@ fn removal_fixups(b: ir::Bundle, fn_vars: ir::Function, code: ir::Node, idt: IdT
       removal_fixup(b, fn_vars, code, idt, sid, links, followed, plan);
     }
   }
+  // In the order the removals first name each bind, as `link_states` made the states: the keeps'
+  // order decides their slots, so one program's code is the same every run
+  // (REPRODUCIBLE_OUTPUT.md).
   [for s in states if s.has_keep { s.keep_var }]
 }
 

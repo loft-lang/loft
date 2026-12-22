@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I64 — Bytecode compiler (IR to bytecode): the analyses every backend asks
+
 //! The static call graph of a program's IR: what a function calls by name, and which functions
 //! can reach a given one.  A debugger asks it for the frames a breakpoint needs interpreted; a
 //! per-file build asks it for the callers a refused function takes with it.
