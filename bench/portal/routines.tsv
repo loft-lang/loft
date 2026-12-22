@@ -236,4 +236,5 @@ hex_field	doc_read	native-boundary	library:hex_field	one file-read builtin cross
 22_expr	expr_eval	linked-record	engine	the value of a prebuilt 2,047-node expression by a `match` over the user's tree
 22_expr	expr_simplify	linked-record	engine	a prebuilt 2,047-node expression rewritten without `x * 0`, `x * 1` and `x + 0`, then the size and value of the result
 22_expr	expr_render	text-build	engine	a prebuilt 2,047-node expression rendered as fully parenthesised text by recursion, then a hash of its characters
+22_expr	expr_unspan	linked-record	engine	a prebuilt 2,047-node tree, each node under 0-2 `Span` wrappers, folded by a walk that strips the wrappers at every node with a helper answering a view of its argument (loft in loft's `unspan`)
 23_lru	lru_mixed	linked-record	engine	a 500-entry LRU cache — a `hash` owning the entries, a recency list of `reference<Node>?` back-links — given 4,000 accesses over 1,000 keys

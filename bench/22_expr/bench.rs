@@ -11,6 +11,8 @@
 //                  size and the value of the result (the value must not change)
 //   expr_render    a prebuilt expression rendered as fully parenthesised text, then its length
 //                  and a hash of its characters
+//   expr_unspan    a prebuilt tree whose every node sits under 0-2 `Span` wrappers, folded by a
+//                  walk that strips the wrappers at each node with a helper answering a borrow
 // The `hash` column is one canonical op's result: every lane must print the same one.
 use std::hint::black_box;
 use std::time::Instant;
@@ -95,6 +97,47 @@ fn render(e: &Expr) -> String {
     }
 }
 
+enum Node {
+    Leaf(i64),
+    Pair(Box<Node>, Box<Node>),
+    Span(Box<Node>),
+}
+
+/// The complete tree of depth `d` rooted at node `i`, each node under 0-2 `Span` wrappers.
+fn sgen(d: i64, i: i64, salt: i64) -> Node {
+    let h = key(i, salt);
+    let mut n = if d == 0 {
+        Node::Leaf(h % 10)
+    } else {
+        Node::Pair(
+            Box::new(sgen(d - 1, 2 * i + 1, salt)),
+            Box::new(sgen(d - 1, 2 * i + 2, salt)),
+        )
+    };
+    for _ in 0..(h / 3) % 3 {
+        n = Node::Span(Box::new(n));
+    }
+    n
+}
+
+/// The node under every wrapper of `n`.
+fn unspan(n: &Node) -> &Node {
+    let mut at = n;
+    while let Node::Span(inner) = at {
+        at = inner;
+    }
+    at
+}
+
+/// An order-sensitive fold over the unwrapped tree.
+fn fold(n: &Node) -> i64 {
+    match unspan(n) {
+        Node::Leaf(v) => *v,
+        Node::Pair(l, r) => (fold(l) * 31 + fold(r)) % 1000000007,
+        Node::Span(_) => 0,
+    }
+}
+
 fn expr_build(salt: i64) -> i64 {
     let e = gen(10, 0, salt);
     size(&e) * 1000003 + eval(&e, 0)
@@ -169,4 +212,11 @@ fn main() {
         sink = sink.wrapping_add(expr_render(&e[black_box(r & 1) as usize]));
     }
     row("expr_render", n, t0.elapsed().as_micros() as i64, 2047, expr_render(&e[0]), sink);
+    let s = [sgen(10, 0, 0), sgen(10, 0, 1)];
+    let t0 = Instant::now();
+    let mut sink: i64 = 0;
+    for r in 0..n {
+        sink = sink.wrapping_add(fold(&s[black_box(r & 1) as usize]));
+    }
+    row("expr_unspan", n, t0.elapsed().as_micros() as i64, 2047, fold(&s[0]), sink);
 }
