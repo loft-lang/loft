@@ -745,6 +745,20 @@ pub fn answers_own_store(e: el::El, d: integer, nargs: integer) -> boolean {
   el_ir::is_null(def.code[0] ?? ir::NdNull) && def.rust != "" && dret is TyVector && len(el_types::deps(dret)) == 0
 }
 
+// `tail_forwards_own_store`: the tail selector's wider question — a bodiless callee (a Rust or
+// native body) answering a record, a vector or a reference enum, as its declaration types it.
+// Such a tail hands back a store of its own, never the buffer, and is copied in (`ForwardCopy`).
+pub fn tail_answers_own_store(e: el::El, d: integer) -> boolean {
+  def = el::def(e, d);
+  dret = def.returned[0] ?? ir::TyVoid;
+  el_ir::is_null(def.code[0] ?? ir::NdNull) && (def.rust != "" || def.native != "") && match dret {
+    TyReference { } => true,
+    TyVector { } => true,
+    TyEnum { is_ref: er } => er,
+    _ => false
+  }
+}
+
 // `tail_calls_through_a_value`: a call through a function value for a vector its own — a
 // capture's is the "captured_fn_ref_call" block, the call its last operator.  It answers the
 // buffer it hands its target, never this function's (`@FR-O-Opaque`'s vector exception).
