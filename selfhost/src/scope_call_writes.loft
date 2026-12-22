@@ -15,6 +15,22 @@ use scope_args;
 use scope_fn;
 use scope_value_struct;
 
+// `Function::loop_step_views` (`register_loop_step_view`): a loop's step
+// variable `__cur_x#@l:c` with a container place it reads its element out of, one row per place.
+pub struct StepPlace {
+  pub var: integer,
+  pub v: integer,
+  pub f: integer,
+  pub depth: integer,
+}
+
+// The bindings a surrounding value block made: variable and value, pairwise.
+pub struct Env {
+  pub vars: vector<integer>,
+  pub vals: vector<ir::Node>,
+  pub steps: vector<StepPlace>,
+}
+
 // A write through a link reaches the place it names: a written compiler temp, `&` binding,
 // `RefVar` or loop variable (a view of the element it was given, `@FR-I-Item`) adds the
 // variables its type depends on, to a fixpoint.

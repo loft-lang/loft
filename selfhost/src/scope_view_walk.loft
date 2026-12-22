@@ -53,6 +53,7 @@ use scope_write_back;
 use opt_vr_leaves;
 use vp_census;
 use scope_call_writes;
+use scope_call_writes::(Env, StepPlace);
 
 const ANY = 4294967295;
 const MAXD = 255;
@@ -96,15 +97,6 @@ struct Entry {
   view: integer,
   c: integer,
   f: integer
-}
-
-// `Function::loop_step_views` (`register_loop_step_view`): a loop's step
-// variable `__cur_x#@l:c` with a container place it reads its element out of, one row per place.
-pub struct StepPlace {
-  pub var: integer,
-  pub v: integer,
-  pub f: integer,
-  pub depth: integer,
 }
 
 struct VW {
@@ -3712,13 +3704,6 @@ fn discharged_variable(v: ir::Node) -> ir::Node {
     },
     _ => ir::NdNull,
   }
-}
-
-// The bindings a surrounding value block made: variable and value, pairwise.
-struct Env {
-  vars: vector<integer>,
-  vals: vector<ir::Node>,
-  steps: vector<StepPlace>,
 }
 
 // `@FR-I-Item`, `@FR-B-View`: the places each
