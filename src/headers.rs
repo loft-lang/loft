@@ -2141,6 +2141,7 @@ pub fn place(
 
 /// Whether `def` is a `to_<t>` a cast asks for, `operator` or not: the name its author wrote,
 /// the rule `Parser` applies when it parses one (`to_text` is the format's, never asked).
+#[cfg(feature = "mmap")]
 fn declares_conversion(def: &crate::data::Definition) -> bool {
     let shown = def.display_name();
     let shown = shown.rsplit("::").next().unwrap_or(shown);
