@@ -90,15 +90,18 @@ Open, in order:
    call cycles, and the C emission.  @PLN250's sweep makes a member
    buildable alone (its § With @PLN249: B7 subsumed); the driver builds the edited member
    alone against the other members' headers, and the whole group only when its `@api` moves.
-   `unit_alone.py` checks a member alone against its cut first.  `LOFT_TRACE_HEADERS` prints
-   what each `@api` stamp is made of, so a stamp that moves names its fact.  What holds it
-   back is `place_file`'s rule that a placed file uses placed files only (a member built
-   alone today reads "uses d, which this program parses"): with a partner placed, a placed
-   function reaches a parsed one, and `work_buffer::reaches` and the body walks of B16 answer
-   for a callee they cannot follow back.  The header would carry each function's reach into
-   its cycle's other files, and every such question would read it.  This item is
-   [@PLN253](../253-cycle-member-alone/README.md): a prototype placed every peer of
-   `el_ex_place` (43 s against 429 s) and found the readers that differ.
+   `unit_alone.py --lone` builds each member of lil's cycle alone, as the driver does, and
+   holds it against its cut: of the 69 members that may be built alone, 49 equal their cut
+   and 20 differ; the cycle's other members are in a cycle of calls across files and are
+   built with their group, as the design says.  Each class cured has a case in
+   `tests/per_file_build.rs` (`a_member_and_its_partner_naming_each_other_are_built_alone`,
+   `a_group_job_reads_each_file_under_one_name`).  `LOFT_TRACE_HEADERS` prints what each
+   `@api` stamp is made of, so a stamp that moves names its fact; `LOFT_TRACE_WORK_BUFFER`,
+   `LOFT_TRACE_RETOWN` and `LOFT_VAR_TABLE` show a differing function's decisions in both
+   builds.  The design, its rule (a member none of whose functions is in a cross-file call
+   cycle) and its steps: [design.md § B18](design.md).
+   A member in a cross-file call cycle built alone, its peers placed, is
+   [@PLN253](../253-cycle-member-alone/README.md).
 5. **The header image** — mapped, a sidecar in the image, decoded lazily.
 6. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
    store guard leaves a unit's key alone, and a unit build names its phase.  It stands on
