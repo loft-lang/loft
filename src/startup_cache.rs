@@ -780,39 +780,20 @@ fn hashed_sources(p: &Parser, default_dir: &str) -> Vec<String> {
     paths
 }
 
-/// Cold path: after the full parse, write the whole-program bundle + its drift
-/// manifest for `script_abspath` (every deduped parsed source + its content
-/// hash).  The bundle is published first, then the manifest atomically — so a
-/// manifest is only ever present alongside a complete bundle.
-///
-/// @C70 — the whole-program bundle is the image; a library is never imaged on its own.
+/// The lines of program `p`'s manifest after its `sig`/`stdk` head: what the parse
+/// registered, the diagnostics it said, and every source it read with its content hash.
+/// `None` when a source cannot be read or there is none: such a manifest would never validate.
 #[cfg(feature = "mmap")]
-pub fn save_program(
+fn manifest_body(
     p: &Parser,
-    script_abspath: &str,
-    key_dirs: &[String],
     default_dir: &str,
     user_def_start: u32,
     placed_libs: &[(String, String, crate::lib_placement::Placement)],
     auto_native: &AutoNative<'_>,
-) {
+) -> Option<String> {
     use std::fmt::Write as _;
-    // A ledger run's closed program is instrumented: never the image a later run replays.
-    if crate::ledger::armed_for_build() {
-        return;
-    }
-    let Some(stdk) = stdlib_key_hex(default_dir) else {
-        return; // no readable stdlib → a bundle that could not be tied to one
-    };
-    // Keyed on the search path the warm load will see — before the parse appended the
-    // registry packages it resolved (`key_dirs`, captured by the caller; loft#1684).
-    let (bundle, manifest) = crate::cache::program_cache_paths(script_abspath, key_dirs);
-
     let paths = hashed_sources(p, default_dir);
     let mut lines = String::new();
-    // @PLN11 G2/M6 — pin the build signature first so a binary upgrade
-    // invalidates this bundle (see `manifest_matches`).
-    let head = format!("sig {}\nstdk {stdk}\n", crate::cache::build_signature());
     // @PLN11 — persist the parse-time path-resolution mode (the `#cwd` directive's
     // resolved effect) so a warm load (which skips parsing) can restore it.
     let _ = writeln!(lines, "prel {}", u8::from(p.database.program_relative));
@@ -905,13 +886,81 @@ pub fn save_program(
     }
     for path in &paths {
         let Some(h) = crate::cache::file_hash(path) else {
-            return; // an unreadable source → don't cache (would never validate)
+            return None; // an unreadable source → don't cache (would never validate)
         };
         let _ = writeln!(lines, "{} {path}", hex32(&h));
     }
     if paths.is_empty() {
-        return; // no sources → an unvalidatable manifest; skip caching
+        return None; // no sources → an unvalidatable manifest; skip caching
     }
+    Some(lines)
+}
+
+/// A per-file build's manifest for `script_abspath` (@PLN249): [`save_program`]'s, with no
+/// image.  A per-file build keeps no whole-program bundle, its parse having placed files from
+/// their headers, so a warm load misses on a manifest without `bfid`; the native fast path
+/// reads the manifest alone, and a binary this build makes is then served from its sources'
+/// key as a whole build's is (@PLN166 B3).
+#[cfg(feature = "mmap")]
+pub fn save_source_manifest(
+    p: &Parser,
+    script_abspath: &str,
+    key_dirs: &[String],
+    default_dir: &str,
+    user_def_start: u32,
+    auto_native: &AutoNative<'_>,
+) {
+    if crate::ledger::armed_for_build() {
+        return;
+    }
+    let Some(stdk) = stdlib_key_hex(default_dir) else {
+        return;
+    };
+    let (_, manifest) = crate::cache::program_cache_paths(script_abspath, key_dirs);
+    let Some(lines) = manifest_body(p, default_dir, user_def_start, &[], auto_native) else {
+        return;
+    };
+    if let Some(parent) = manifest.parent() {
+        let _ = crate::file_access::create_dir_all(parent);
+    }
+    let head = format!("sig {}\nstdk {stdk}\n", crate::cache::build_signature());
+    publish_manifest(&manifest, &format!("{head}{lines}"));
+}
+
+/// Cold path: after the full parse, write the whole-program bundle + its drift
+/// manifest for `script_abspath` (every deduped parsed source + its content
+/// hash).  The bundle is published first, then the manifest atomically — so a
+/// manifest is only ever present alongside a complete bundle.
+///
+/// @C70 — the whole-program bundle is the image; a library is never imaged on its own.
+#[cfg(feature = "mmap")]
+pub fn save_program(
+    p: &Parser,
+    script_abspath: &str,
+    key_dirs: &[String],
+    default_dir: &str,
+    user_def_start: u32,
+    placed_libs: &[(String, String, crate::lib_placement::Placement)],
+    auto_native: &AutoNative<'_>,
+) {
+    // A ledger run's closed program is instrumented: never the image a later run replays.
+    if crate::ledger::armed_for_build() {
+        return;
+    }
+    let Some(stdk) = stdlib_key_hex(default_dir) else {
+        return; // no readable stdlib → a bundle that could not be tied to one
+    };
+    // Keyed on the search path the warm load will see — before the parse appended the
+    // registry packages it resolved (`key_dirs`, captured by the caller; loft#1684).
+    let (bundle, manifest) = crate::cache::program_cache_paths(script_abspath, key_dirs);
+
+    let Some(lines) = manifest_body(p, default_dir, user_def_start, placed_libs, auto_native)
+    else {
+        return;
+    };
+    // @PLN11 G2/M6 — pin the build signature first so a binary upgrade
+    // invalidates this bundle (see `manifest_matches`).
+    let head = format!("sig {}\nstdk {stdk}\n", crate::cache::build_signature());
 
     if let Some(parent) = bundle.parent() {
         let _ = crate::file_access::create_dir_all(parent);
@@ -1086,6 +1135,17 @@ pub fn native_fast_path(
 ) -> Option<NativeHit> {
     None
 }
+#[cfg(not(feature = "mmap"))]
+pub fn save_source_manifest(
+    _p: &Parser,
+    _script_abspath: &str,
+    _key_dirs: &[String],
+    _default_dir: &str,
+    _user_def_start: u32,
+    _auto_native: &AutoNative<'_>,
+) {
+}
+
 #[cfg(not(feature = "mmap"))]
 pub fn save_native_sidecar(
     _script_abspath: &str,

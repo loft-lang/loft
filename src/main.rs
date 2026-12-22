@@ -9693,13 +9693,16 @@ fn main() {
     if per_file_wanted {
         loft::per_file::want();
     }
-    let program_cache_on = loft::cache::program_cache_enabled()
+    // The source key (@PLN166 B3) holds where the program cache does, and in a per-file build
+    // too: it needs the sources, not the whole-program bundle.
+    let source_key_on = loft::cache::source_key_enabled()
         && script_desugared.is_none()
         && !script_mode
         && !introspect_mode
         && emit_image.is_none()
         && emit_run_image.is_none();
-    p.track_sources = program_cache_on;
+    let program_cache_on = source_key_on && loft::cache::program_cache_enabled();
+    p.track_sources = source_key_on;
     // @PLN11 G2/M6 — on a warm hit with LOFT_CODEGEN_STORE, the cache is loaded
     // as a SKELETON (def table only) and the mmap'd bundle store is returned
     // here so codegen reads bodies straight from it (no read_data body rebuild).
@@ -9775,7 +9778,7 @@ fn main() {
         && !introspect_mode
         && !sandbox_check_mode
         && native_lib_paths.is_empty()
-        && program_cache_on
+        && source_key_on
         && !p.sandbox_is_active()
         && !platform::stages_dlls_beside_binary()
         && !native_cache_bypassed()
@@ -10559,6 +10562,20 @@ fn main() {
     // Skipped when a library took the dev-interpret-on-edit path (caching the
     // interpreted image would pin it and suppress the post-edit rebuild check)
     // and when a cdylib served only part of its exports.
+    // A per-file build keeps no bundle; its manifest alone keys its binary for the next run.
+    if per_file.is_some() && source_key_on && !any_dev_interpret && !any_partial_native {
+        loft::startup_cache::save_source_manifest(
+            &p,
+            &abs_file,
+            &cache_key_dirs,
+            &default_str,
+            start_def,
+            &loft::startup_cache::AutoNative {
+                ctx: &loft::startup_cache::native_lib_context(html_out.is_some(), ships_live_tier),
+                libs: &auto_native_libs,
+            },
+        );
+    }
     if program_cache_on && !program_warm && !any_dev_interpret && !any_partial_native {
         if loft::keys::env_set("LOFT_TRACE_WARM") && p.lib_dirs != cache_key_dirs {
             eprintln!(
@@ -11954,7 +11971,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
         // The next run of this program under the same inputs execs the binary without
         // parsing, as a rustc build's does (@PLN166 B3).
         if durable
-            && program_cache_on
+            && source_key_on
             && !has_auto_native
             && !any_dev_interpret
             && std::env::var_os("LOFT_CGEN").is_none()

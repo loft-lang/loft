@@ -1129,6 +1129,11 @@ impl Parser {
             let n = &nodes[m];
             self.placed_files
                 .insert(crate::file_access::plain_canonical_str(&n.file));
+            // A placed file is a source of the program as a parsed one is: the key a native
+            // run is served from holds its hash.
+            if self.track_sources && !self.parsed_sources.iter().any(|s| *s == n.file) {
+                self.parsed_sources.push(n.file.clone());
+            }
             self.record_use_path(&n.id, &n.file);
             // The package a placed file belongs to is registered as a parsed file's is
             // (`probe_cmdline_lib_dirs`): its `[c]` shim is linked into the program, and a
