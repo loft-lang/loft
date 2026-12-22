@@ -745,6 +745,9 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
     sorted.sort_unstable();
     for d in sorted {
         let t = add_twin(data, d);
+        if data.tail_self_admitted.contains(&d) {
+            data.tail_self_admitted.insert(t);
+        }
         twins.insert(d, t);
         let own: Vec<(usize, u32)> = w
             .params
@@ -888,16 +891,17 @@ fn split_public(data: &mut Data, vr: &crate::opt::value_records::layout::ValueRe
     let to: HashMap<u32, u32> = public
         .iter()
         .map(|&d| {
-            (
+            let t = add_copy(
+                data,
                 d,
-                add_copy(
-                    data,
-                    d,
-                    crate::twins::Assumption::InternalEscape,
-                    "in",
-                    "the internal copy of a pub function (R-Escape)",
-                ),
-            )
+                crate::twins::Assumption::InternalEscape,
+                "in",
+                "the internal copy of a pub function (R-Escape)",
+            );
+            if data.tail_self_admitted.remove(&d) {
+                data.tail_self_admitted.insert(t);
+            }
+            (d, t)
         })
         .collect();
     for f in 0..data.definitions() {

@@ -252,7 +252,11 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     return ex(el_ir::v_block([copy!, ir::NdVar { n: tmp }], mt, "iter_vec"), mt);
   }
   if !(el_types::base(x.tp) is TyText) {
-    if !keyed_slice_value(e, x.tp) && !el_types::is_unknown(x.tp) {
+    if keyed_slice_value(e, x.tp) {
+      kel = el_types::keyed_elem(el_types::base(x.tp));
+      return ex(ir::NdNull, if kel >= 0 { ir::TyReference { n: kel, dep: [] } } else { ir::TyNever });
+    }
+    if !el_types::is_unknown(x.tp) {
       el::refuse(e, "an index that is a range, a key list or a limit");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1081,9 +1085,11 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     return keyed_slice(e, vars, x, keys, hi, limit);
   }
   if ranged {
-    if !keyed_slice_value(e, x.tp) {
-      el::refuse(e, "an index that is a range, a key list or a limit");
+    if keyed_slice_value(e, x.tp) {
+      kel = el_types::keyed_elem(el_types::base(x.tp));
+      return ex(ir::NdNull, if kel >= 0 { ir::TyReference { n: kel, dep: [] } } else { ir::TyNever });
     }
+    el::refuse(e, "an index that is a range, a key list or a limit");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if keyed_kind(x.tp) {

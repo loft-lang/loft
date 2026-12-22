@@ -1097,7 +1097,8 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   }
   r = rows!;
   // (A narrow element's temp is typed as Rust's `ref(integer)`: the width names no definition.)
-  enr = if el_types::base(vt_inner) is TyInteger { el::def_nr(e, "integer") } else { el::def_nr(e, nm) };
+  base_nm = el_types::elem_name(e, el_types::base(vt_inner));
+  enr = if el_types::base(vt_inner) is TyInteger { el::def_nr(e, "integer") } else { el::def_nr(e, if base_nm != "" { base_nm } else { nm }) };
   ev = el_vars::create_unique(vars, "elm", ir::TyReference { n: enr, dep: [rv] });
   // A record element is a view of the subject's element (`Vector Index`'s dep on the vector).
   record = proj == null && (sed >= 0 || psd >= 0);
@@ -1251,7 +1252,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                 nwrap = match ft { TyEnum { n: nwn } => nwn, _ => -1 };
               }
               nfirst = e.first_pass && !ptr_opt && ft is TyOptional && struct_ref(e, el_types::base(ft)) >= 0;
-              rec_view = ptr_opt || (ft is TyReference && struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional));
+              rec_view = ptr_opt || (ft is TyReference && struct_ref(e, ft) >= 0) || (el_types::struct_enum_def(ft) >= 0 && !is_nullable_wrapper(e, ft));
               if nwrap >= 0 || nfirst {
                 nsroot = el_ex_match::match_borrow_source(e, vars, x.code);
                 ft = el_types::with_deps(ft, if nsroot >= 0 { [nsroot] } else { [] });
@@ -1331,7 +1332,7 @@ pub fn struct_alternative(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, pn
                 chain = if chain is NdNull { eq } else { el_ir::v_if(eq, ir::NdBoolean { b: true }, chain) };
               }
               r.conds += [chain];
-            } else if len(shared) == 0 && !is_nullable_wrapper(e, ft) && !(ft is TyOptional) && el_types::struct_enum_def(ft) >= 0 && (e.p.nodes[pat!] is PName || e.p.nodes[pat!] is PAlt) {
+            } else if len(shared) == 0 && !is_nullable_wrapper(e, ft) && el_types::struct_enum_def(ft) >= 0 && (e.p.nodes[pat!] is PName || e.p.nodes[pat!] is PAlt) {
               mc = el_ex_match::member_cond(e, vars, pat!, el_types::struct_enum_def(ft), read!);
               if mc.refused {
                 return null;
@@ -1527,7 +1528,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                     pchain = if pchain is NdNull { peq } else { el_ir::v_if(peq, ir::NdBoolean { b: true }, pchain) };
                   }
                   fcx = pchain;
-                } else if !is_nullable_wrapper(e, pft) && el_types::struct_enum_def(pft) >= 0 && !(pft is TyOptional) && e.p.nodes[pat!] is PAlt {
+                } else if !is_nullable_wrapper(e, pft) && el_types::struct_enum_def(pft) >= 0 && e.p.nodes[pat!] is PAlt {
                   palt_items = match e.p.nodes[pat!] { PAlt { alts: pais } => pais, _ => [] };
                   pva = value_alt(e, vars, palt_items, el_types::struct_enum_def(pft), pft, pread!, el_ex_match::match_borrow_source(e, vars, pread!));
                   if pva == null {
@@ -1539,7 +1540,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                     anames += [pal0.name];
                   }
                   fcx = pva!.cond;
-                } else if !is_nullable_wrapper(e, pft) && el_types::struct_enum_def(pft) >= 0 && !(pft is TyOptional) && e.p.nodes[pat!] is PName {
+                } else if !is_nullable_wrapper(e, pft) && el_types::struct_enum_def(pft) >= 0 && e.p.nodes[pat!] is PName {
                   // A struct enum's field matched by a variant pattern (`Rs { i: Sp { x }, k }`):
                   // that pattern asked of the field's record — its bindings joining this
                   // pattern's, in field order, its tag test the guard's (`OpGetEnum` of the read).
@@ -1676,7 +1677,7 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                 sroot_p = el_ex_match::match_borrow_source(e, vars, subj);
                 inner_p = el_types::with_deps(el_types::base(ft), if sroot_p >= 0 { [sroot_p] } else { [] });
                 ft = if ft is TyOptional { ir::TyOptional { inner: inner_p } } else { inner_p };
-              } else if ft is TyVector || opt_vec || (ft is TyReference && struct_ref(e, ft) >= 0) || opt_ref || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !(ft is TyOptional)) {
+              } else if ft is TyVector || opt_vec || (ft is TyReference && struct_ref(e, ft) >= 0) || opt_ref || el_schema::out_of_line(e, vd, fa) || (el_types::struct_enum_def(ft) >= 0 && !is_nullable_wrapper(e, ft)) {
                 // `@FR-P-Cap-View`: the capture borrows the subject's source variable — a place's
                 // root where the subject is read in place (`match_borrow_source`).
                 sroot = el_ex_match::match_borrow_source(e, vars, subj);
@@ -2090,7 +2091,7 @@ pub fn alt_variant_ords(e: el::El, pn: integer, t: ir::TypeT) -> vector<integer>
 }
 
 pub fn plain_variant_ord(e: el::El, pn: integer, t: ir::TypeT) -> integer {
-  if !el_convert::plain_enum(t) {
+  if !el_convert::plain_enum(el_types::base(t)) {
     return -1;
   }
   en = match el_types::base(t) { TyEnum { n } => n, _ => -1 };

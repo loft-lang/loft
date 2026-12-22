@@ -840,7 +840,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   if d < 0 && member == "" && vars.enum_hint >= 0 {
     d = el::variant_of(e, vars.enum_hint, name);
   }
-  if !literal_def(e, d) {
+  if !literal_def(e, d) || el_types::is_open_instance(e, d) {
     // Refused, but answered as Rust answers it — the instance its values name — so a literal
     // holding it (`Box { items: [Inner { v: 7 }] }`) binds through it (register, then refuse).
     // (A field given a vector literal is read at the template's own field type, its rows made
@@ -866,6 +866,9 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
       }
     }
     li = literal_instance(e, vars, d, fields);
+    if li < 0 && el_types::is_open_instance(e, d) && e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC {
+      return el_ex_name::open_object_expr(e, vars, d, fields, e.at);
+    }
     if li >= 0 && (el_types::is_open_instance(e, li) || (el::def(e, li).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, li).parent))) {
       return el_ex_name::open_object_expr(e, vars, li, fields, e.at);
     }
@@ -1686,6 +1689,7 @@ pub fn tuple_set_op(t: ir::TypeT) -> text {
     TyBoolean => "OpSetBoolean",
     TyFloat => "OpSetFloat",
     TySingle => "OpSetSingle",
+    TyEnum { n: _ } => "OpSetEnum",
     _ => "OpSetCharacter"
   }
 }

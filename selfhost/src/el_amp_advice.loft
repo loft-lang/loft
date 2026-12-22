@@ -346,11 +346,11 @@ pub fn warn_redundant_amp(e: el::El, vars: el_vars::Vars, d: integer, body_at: i
 }
 
 fn op_writes_first(nm: text) -> boolean {
-  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm.starts_with("OpAppend") || nm.starts_with("OpClear") || nm.starts_with("OpInsert") || nm.starts_with("OpPrepend") || nm == "OpFreeRef" || nm == "OpDatabase" || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpHashAdd" || nm == "OpHashRemove" || nm == "OpMoveChildRec" || nm == "OpChildRecInPlace" || nm == "OpAdoptVector" || nm == "OpSliceVector" || nm == "OpPreAllocVector"
+  nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm.starts_with("OpAppend") || nm.starts_with("OpClear") || nm.starts_with("OpInsert") || nm.starts_with("OpPrepend") || nm.starts_with("OpFormat") || nm == "OpRemoveVector" || nm == "OpReverseVector" || nm == "OpSortVector" || nm == "OpReplaceVector" || nm == "OpKeepVectorRange" || nm == "OpKeepRange" || nm == "OpFillKeyed" || nm == "OpFreeRef" || nm == "OpDatabase" || nm == "OpNewRecord" || nm == "OpFinishRecord" || nm == "OpHashAdd" || nm == "OpHashRemove" || nm == "OpMoveChildRec" || nm == "OpChildRecInPlace" || nm == "OpChildRec" || nm == "OpDemoteRec" || nm == "OpMoveField" || nm == "OpAdoptVector" || nm == "OpSliceVector" || nm == "OpPreAllocVector"
 }
 
 fn op_writes_second(nm: text) -> boolean {
-  nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpReplaceVector" || nm == "OpFillKeyed" || nm == "OpIndexGroup"
+  nm == "OpCopyRecord" || nm == "OpRemove" || nm == "OpReplaceKeyed" || nm == "OpIndexGroup" || nm == "OpMoveField"
 }
 
 fn reads_any(n: ir::Node, targets: vector<integer>) -> boolean {
@@ -362,12 +362,156 @@ fn reads_any(n: ir::Node, targets: vector<integer>) -> boolean {
   false
 }
 
-fn body_modifies_any(e: el::El, vtypes: vector<ir::TypeT>, n: ir::Node, direct: vector<integer>, field_targets: vector<integer>, seen: &vector<integer>) -> boolean {
+fn field_place_root(e: el::El, n: ir::Node) -> integer {
   u = el_ir::unspan(n);
   match u {
-    NdSet { var } => if direct.contains(var) { return true; },
+    NdVar { n: v } => v,
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(e.b.data.definitions) && len(args) > 0 {
+        nm = el::def(e, def_nr).name;
+        if nm == "OpRefFromChildRec" || nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetDbRef" {
+          return field_place_root(e, args[0]!);
+        }
+      }
+      -1
+    },
+    NdBlock { block } => {
+      for op in block[0].operators {
+        match el_ir::unspan(op) {
+          NdSet { inner: rhs } => {
+            r = field_place_root(e, rhs);
+            if r >= 0 { return r; }
+          },
+          _ => {}
+        }
+      }
+      if len(block[0].operators) > 0 { field_place_root(e, block[0].operators[-1]!) } else { -1 }
+    },
+    NdIf { t, f } => {
+      rt = field_place_root(e, t);
+      if rt >= 0 { rt } else { field_place_root(e, f) }
+    },
+    _ => -1
+  }
+}
+
+fn amp_link_bind(e: el::El, vtypes: vector<ir::TypeT>, amp_links: vector<integer>, amp_containers: vector<integer>, n: ir::Node) -> vector<integer> {
+  match el_ir::unspan(n) {
+    NdSet { var: lv, inner: rhs } => {
+      ur = el_ir::unspan(rhs);
+      if amp_containers.contains(lv) {
+        match ur {
+          NdVar { n: src } => { return [lv, src]; },
+          _ => {}
+        }
+      }
+      match ur {
+        NdCall { def_nr, args } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) && len(args) > 0 {
+          nm = el::def(e, def_nr).name;
+          if nm == "OpCreateStack" || nm == "OpVarRef" {
+            match el_ir::unspan(args[0]!) {
+              NdVar { n: src } => { return [lv, src]; },
+              NdTupleGet { var: src } => { return [lv, src]; },
+              _ => {}
+            }
+          }
+          if nm == "OpGetField" && lv >= 0 && lv < len(vtypes) && (el_types::base(vtypes[lv]!) is TyRefVar) {
+            match el_ir::unspan(args[0]!) {
+              NdVar { n: src } => if src >= 0 && src < len(vtypes) {
+                is_tup = match el_types::base(vtypes[src]!) {
+                  TyRefVar { inner: si } => match el_types::base(si) { TyReference { n: td } => td >= 0 && td < len(e.b.data.definitions) && starts_with(el::def(e, td).name, "__tuple<"), _ => false },
+                  _ => false
+                };
+                if is_tup { return [lv, src]; }
+              },
+              _ => {}
+            }
+          }
+        },
+        _ => {}
+      }
+      if amp_links.contains(lv) {
+        root = field_place_root(e, ur);
+        if root >= 0 {
+          return [lv, root];
+        }
+      }
+      []
+    },
+    _ => []
+  }
+}
+
+fn collect_amp_link_binds(e: el::El, vtypes: vector<ir::TypeT>, amp_links: vector<integer>, amp_containers: vector<integer>, n: ir::Node, out: &vector<integer>, whole: &vector<integer>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var: lv, inner: rhs } => if amp_containers.contains(lv) {
+      match el_ir::unspan(rhs) {
+        NdVar { n: src } => if !whole.contains(src) { whole += [src]; },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  lb = amp_link_bind(e, vtypes, amp_links, amp_containers, n);
+  if len(lb) == 2 {
+    out += lb;
+  }
+  for c in el_ir::children(u) {
+    collect_amp_link_binds(e, vtypes, amp_links, amp_containers, c, out, whole);
+  }
+}
+
+fn reaching_amp_links(binds: vector<integer>, target: integer) -> vector<integer> {
+  reach = [target];
+  at = 0;
+  #decreases len(binds) + 1 - at
+  while at < len(reach) {
+    src = reach[at]!;
+    bi = 0;
+    #decreases len(binds) - bi
+    while bi + 1 < len(binds) {
+      lv = binds[bi]!;
+      if binds[bi + 1]! == src && !reach.contains(lv) {
+        reach += [lv];
+      }
+      bi += 2;
+    }
+    at += 1;
+  }
+  [for r in reach if r#index > 0 { r }]
+}
+
+fn collect_fnref_mutated(e: el::El, n: ir::Node, out: &vector<text>) {
+  u = el_ir::unspan(n);
+  match u {
+    NdFnRef { def_nr } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+      for mc in el::def(e, def_nr).mutated_captures {
+        if !out.contains(mc.name) {
+          out += [mc.name];
+        }
+      }
+    },
+    NdFnRefDnr { n: def_nr } => if def_nr >= 0 && def_nr < len(e.b.data.definitions) {
+      for mc in el::def(e, def_nr).mutated_captures {
+        if !out.contains(mc.name) {
+          out += [mc.name];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    collect_fnref_mutated(e, c, out);
+  }
+}
+
+fn body_modifies_any(e: el::El, vtypes: vector<ir::TypeT>, amp_links: vector<integer>, amp_containers: vector<integer>, n: ir::Node, direct: vector<integer>, field_targets: vector<integer>, seen: &vector<integer>) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdSet { var } => if direct.contains(var) && len(amp_link_bind(e, vtypes, amp_links, amp_containers, u)) == 0 { return true; },
     NdTuplePut { var } => if field_targets.contains(var) { return true; },
-    NdBlock { block } => if block[0].name == "tvfieldset" && len(block[0].operators) > 3 && reads_any(block[0].operators[3]!, field_targets) { return true; },
+    NdBlock { block } => if block[0].name == "tvfieldset" && len(block[0].operators) > 2 && reads_any(block[0].operators[2]!, field_targets) { return true; },
     NdCallRef { var: fv, args } => {
       fps = if fv >= 0 && fv < len(vtypes) { match el_types::base(vtypes[fv]!) { TyFunction { args: fa } => fa, _ => [] } } else { [] };
       for a in args {
@@ -401,7 +545,7 @@ fn body_modifies_any(e: el::El, vtypes: vector<ir::TypeT>, n: ir::Node, direct: 
     _ => {}
   }
   for c in el_ir::children(u) {
-    if body_modifies_any(e, vtypes, c, direct, field_targets, seen) {
+    if body_modifies_any(e, vtypes, amp_links, amp_containers, c, direct, field_targets, seen) {
       return true;
     }
   }
@@ -416,7 +560,15 @@ fn callee_modifies_param(e: el::El, d: integer, p_idx: integer, seen: &vector<in
   seen += [key];
   cvs = el::def(e, d).variables.variables;
   vts = [for v in cvs { v.type_def[0] ?? ir::TyVoid }];
-  ft = [p_idx];
+  alinks = [for v in cvs if v.amp_link { v#index }];
+  aconts = [for v in cvs if v.amp_container_link { v#index }];
+  code = el::def(e, d).code[0]!;
+  lbinds: vector<integer> = [];
+  lwhole: vector<integer> = [];
+  collect_amp_link_binds(e, vts, alinks, aconts, code, lbinds, lwhole);
+  rlinks = reaching_amp_links(lbinds, p_idx);
+  direct = [p_idx] + rlinks;
+  ft = [p_idx] + rlinks;
   for vt in vts {
     if el_types::deps(vt).contains(p_idx) && !ft.contains(vt#index) {
       ft += [vt#index];
@@ -429,7 +581,40 @@ fn callee_modifies_param(e: el::El, d: integer, p_idx: integer, seen: &vector<in
       }
     }
   }
-  body_modifies_any(e, vts, el::def(e, d).code[0]!, [p_idx], ft, seen)
+  body_modifies_any(e, vts, alinks, aconts, code, direct, ft, seen)
+}
+
+fn lambda_modifies_name(e: el::El, lam: integer, name: text) -> boolean {
+  if lam < 0 || lam >= len(e.b.data.definitions) {
+    return false;
+  }
+  ld = el::def(e, lam);
+  for mc in ld.mutated_captures {
+    if mc.name == name {
+      return true;
+    }
+  }
+  for cw in e.cap_writes {
+    if cw.d == lam && cw.name == name {
+      return true;
+    }
+  }
+  if !has_code(e, lam) {
+    return false;
+  }
+  lcvs = ld.variables.variables;
+  lvts = [for lv in lcvs { lv.type_def[0] ?? ir::TyVoid }];
+  lalinks = [for lv in lcvs if lv.amp_link { lv#index }];
+  laconts = [for lv in lcvs if lv.amp_container_link { lv#index }];
+  for lv in lcvs {
+    if lv.name == name {
+      seen_l: vector<integer> = [];
+      if body_modifies_any(e, lvts, lalinks, laconts, ld.code[0]!, [lv#index], [lv#index], seen_l) {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks: vector<integer>, param_names: vector<text>) {
@@ -438,6 +623,16 @@ pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks
   rrp = returned_ref_param(e, d);
   lroot = el::lambda_root(dd.name, dd.made);
   own_vts = [for v in vars.vars { el_vars::tp(vars, v#index) }];
+  alinks = [for v in vars.vars if v.amp_link { v#index }];
+  aconts = [for v in vars.vars if v.amp_container_link { v#index }];
+  lbinds: vector<integer> = [];
+  lwhole: vector<integer> = [];
+  collect_amp_link_binds(e, own_vts, alinks, aconts, body, lbinds, lwhole);
+  for le in vars.link_edges {
+    lbinds += [le.link, le.target];
+  }
+  fnref_mut: vector<text> = [];
+  collect_fnref_mutated(e, body, fnref_mut);
   for a in dd.attributes {
     a_nr = a#index;
     if a.hidden || a.value_const || a.name == "self" || (dd.returned_ref && (rrp == a_nr || dd.def_type == el::DT_GENERIC)) {
@@ -452,33 +647,30 @@ pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks
     if (el_types::base(inner) is TyTuple) || (match el_types::base(inner) { TyReference { n: trn } => trn >= 0 && trn < len(e.b.data.definitions) && starts_with(el::def(e, trn).name, "__tuple<"), _ => false }) {
       continue;
     }
-    if len([for mc in dd.scalars_to_box if mc.name == a.name { 1 }]) > 0 || len([for mc in dd.mutated_captures if mc.name == a.name { 1 }]) > 0 {
+    if fnref_mut.contains(a.name) || len([for mc in dd.scalars_to_box if mc.name == a.name { 1 }]) > 0 || len([for mc in dd.mutated_captures if mc.name == a.name { 1 }]) > 0 {
       continue;
     }
     wlinks = whole_var_links(e, body, var);
-    if len(wlinks) > 0 || len([for le in vars.link_edges if le.target == var { 1 }]) > 0 {
+    if len(wlinks) > 0 || lwhole.contains(var) {
       continue;
     }
     lam_writes = false;
+    for rec_nm in vars.lambda_recs {
+      if len(rec_nm) > 10 && lambda_modifies_name(e, el::made_nr(e, "n___lambda_{rec_nm[10..]}"), a.name) {
+        lam_writes = true;
+      }
+    }
     for lk in 0..vars.lambdas {
-      lam = el::made_nr(e, "n___lambda_{lroot}_{lk}");
-      if lam >= 0 && has_code(e, lam) {
-        lcvs = el::def(e, lam).variables.variables;
-        lvts = [for lv in lcvs { lv.type_def[0] ?? ir::TyVoid }];
-        for lv in lcvs {
-          if lv.name == a.name || lv.name == "__closure" {
-            seen_l: vector<integer> = [];
-            if body_modifies_any(e, lvts, el::def(e, lam).code[0]!, [lv#index], [lv#index], seen_l) {
-              lam_writes = true;
-            }
-          }
-        }
+      if lambda_modifies_name(e, el::made_nr(e, "n___lambda_{lroot}_{lk}"), a.name) {
+        lam_writes = true;
       }
     }
     if lam_writes {
       continue;
     }
-    ft = [var];
+    rlinks = reaching_amp_links(lbinds, var);
+    direct = [var] + rlinks;
+    ft = [var] + rlinks;
     for vt in own_vts {
       if el_types::deps(vt).contains(var) && !ft.contains(vt#index) {
         ft += [vt#index];
@@ -492,7 +684,7 @@ pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks
       }
     }
     seen: vector<integer> = [];
-    if body_modifies_any(e, own_vts, body, [var], ft, seen) {
+    if body_modifies_any(e, own_vts, alinks, aconts, body, direct, ft, seen) {
       continue;
     }
     tok = -1;

@@ -242,11 +242,11 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if el_types::is_open_instance(e, d) || (d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent)) {
+  if (el_types::is_open_instance(e, d) || (d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent))) && e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC {
     o = el_ex_name::open_object_expr(e, vars, d, fields, lat);
     return ex(el_ir::v_set(v, o.code), ir::TyRewritten { inner: el_types::without_deps(o.tp) });
   }
-  if !el_ex_object::literal_def(e, d) {
+  if !el_ex_object::literal_def(e, d) || el_types::is_open_instance(e, d) {
     li = el_ex_object::literal_instance(e, vars, d, fields, expected: if v >= 0 { el_vars::tp(vars, v) } else { ir::TyUnknown { n: 0 } });
     if li >= 0 && (el_types::is_open_instance(e, li) || (el::def(e, li).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, li).parent))) {
       o = el_ex_name::open_object_expr(e, vars, li, fields, lat);

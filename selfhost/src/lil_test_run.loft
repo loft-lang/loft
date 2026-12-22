@@ -245,6 +245,9 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   e.line = 0;
   el_definitions::first_pass_walks(e, tree);
   el_definitions::between_passes(e);
+  if diagnostics::has_errors(e.diags) {
+    return;
+  }
   e.first_pass = false;
   e.line = 0;
   el::reset_uses(e);

@@ -2436,9 +2436,9 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   pstruct = el_ex_base::struct_ref(e, el_types::base(elm)) >= 0;
   // (A narrow element is read with its width's getter at its range's start, `elem_read`:
   // `OpGetByte(OpGetVector(v, 1, i), 0, 0)`.)
-  penum = el_convert::plain_enum(elm);
+  penum = el_convert::plain_enum(el_types::base(elm));
   tup_td = match elm { TyTuple { elems: vte } => el_types::tuple_def_of(e, vte), _ => -1 };
-  opt_ok = match elm { TyOptional { inner: voi } => (el_convert::plain_scalar(voi) || voi is TyText || voi is TyVector) && elem_size(elm) > 0, _ => false };
+  opt_ok = match elm { TyOptional { inner: voi } => (el_convert::plain_scalar(voi) || voi is TyText || voi is TyVector || el_convert::plain_enum(voi)) && elem_size(elm) > 0, _ => false };
   fwd_elem = e.first_pass && match el_types::base(elm) { TyUnknown { n: fun } => fun > 0, _ => false };
   // (A keyed collection has no positions: it is matched as a whole, its elements never read.)
   is_vec_subj = el_types::base(x.tp) is TyVector;
@@ -3841,7 +3841,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       hva = attr_nr(el::def(e, penum_def), hvnm);
       if hva >= 0 {
         hord = match el::def(e, penum_def).attributes[hva]!.value[0] { NdEnum { ord: ho } => ho, _ => 0 };
-        hve = el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), ex(ir::NdEnum { ord: hord, tp: penum_def }, elm));
+        hve = el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), el_types::base(elm)), ex(ir::NdEnum { ord: hord, tp: penum_def }, el_types::base(elm)));
         cond = el_ir::v_if(cond, hve.code, ir::NdBoolean { b: false });
       }
     }
@@ -3929,7 +3929,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       tva = attr_nr(el::def(e, penum_def), tvnm);
       if tva >= 0 {
         tord = match el::def(e, penum_def).attributes[tva]!.value[0] { NdEnum { ord: to0 } => to0, _ => 0 };
-        tve = el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), elm), ex(ir::NdEnum { ord: tord, tp: penum_def }, elm));
+        tve = el_ex_operator::builtin_op(e, vars, "==", ex(slice_elem(e, elm, at), el_types::base(elm)), ex(ir::NdEnum { ord: tord, tp: penum_def }, el_types::base(elm)));
         cond = el_ir::v_if(cond, tve.code, ir::NdBoolean { b: false });
       }
     }

@@ -119,7 +119,12 @@ fn split_public(b: ir::Bundle, vr: opt_vr_layout::ValueRecords) -> boolean {
   }
   to: vector<integer> = [];
   for d in public {
-    to += [d, add_copy(b, d, "in", "the internal copy of a pub function (R-Escape)")];
+    in_copy = add_copy(b, d, "in", "the internal copy of a pub function (R-Escape)");
+    to += [d, in_copy];
+    if scope_fn::has(b.tail_self_admitted, d) {
+      b.tail_self_admitted = [for x in b.tail_self_admitted if x != d { x }] + [in_copy];
+      b.tail_self_admitted.sort();
+    }
   }
   for def in b.data.definitions {
     if def.def_type != 1 || len(def.code) == 0 || !calls_any(def.code[0]!, to) {
@@ -529,6 +534,10 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   sorted.sort();
   for d in sorted {
     t = add_copy(b, d, "tuple", "the tuple twin of a small-record return (@PLN180)");
+    if scope_fn::has(b.tail_self_admitted, d) && !scope_fn::has(b.tail_self_admitted, t) {
+      b.tail_self_admitted += [t];
+      b.tail_self_admitted.sort();
+    }
     twins += [d, t];
     ps = [for x in w.params { x }];
     i = 0;
