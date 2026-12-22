@@ -372,7 +372,34 @@ fn tuple_member_captures(e: el::El, vars: el_vars::Vars, m: ir::Node) -> vector<
     },
     _ => fn_refs_in(m, vars, out)
   }
-  [for v in out if v >= 0 && v < len(vars.vars) && !scalar_capture(el_types::base(el_vars::tp(vars, v))) { v }]
+  shared_captures(vars, out)
+}
+
+// (`@FR-L-CapTuple`, `@FR-L-CapFields`) — the values behind the
+// captured locals `caps` that another closure may share: a fn local bound from another
+// (`al = fwd`, `a = if c { fwd } else { inner }`) holds that one's closure, so capturing it
+// shares what it names too (loft#2929).
+pub fn shared_captures(vars: el_vars::Vars, caps: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  for c in caps {
+    if c >= 0 && c < len(vars.vars) && !scalar_capture(el_types::base(el_vars::tp(vars, c))) {
+      add_shared(vars, c, out);
+    }
+  }
+  out
+}
+
+fn add_shared(vars: el_vars::Vars, v: integer, out: &vector<integer>) {
+  if scope_fn::has(out, v) {
+    return;
+  }
+  out += [v];
+  deps: vector<integer> = match el_types::base(el_vars::tp(vars, v)) { TyFunction { dep } => dep, _ => [] };
+  for d in deps {
+    if d >= 0 && d < len(vars.vars) && el_types::base(el_vars::tp(vars, d)) is TyFunction && el_ex_object::fn_local_captures(vars, d, 0) {
+      add_shared(vars, d, out);
+    }
+  }
 }
 
 fn scalar_capture(t: ir::TypeT) -> boolean {

@@ -2186,6 +2186,11 @@ pub fn record_adopts_capture(b: ir::Bundle, f: ir::Function, builds: scope_captu
       }
     }
   }
+  // loft#2929 — a closure a branch may have chosen for another record as well: this one never
+  // leaves, so the frame, or the one record that leaves, releases it.
+  if scope_fn::has(builds.branch_shared, record * 65536 + v) {
+    return false;
+  }
   // A capture no statement of this frame assigns is a RELAY from an enclosing closure record,
   // no binding of this frame (loft#2504).
   if !scope_fn::has(builds.assigned, v) && env_variable("LOFT_NO_RELAY_CAPTURE_BORROW") == null {

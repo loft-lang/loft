@@ -1247,6 +1247,13 @@ fn collect_fnref_sets(s: scope_scan::Scopes, n: ir::Node, out: vector<FnRefCapSe
   }
 }
 
+fn borrowed_capture(s: scope_scan::Scopes, f: ir::Function, fs: FnRefCapSet) -> boolean {
+  match scope_fn::base(scope_fn::tp(f, fs.big)) {
+    TyReference { n: record } => scope_fn::has(s.capture_build_backing.branch_shared, record * 65536 + fs.h),
+    _ => false
+  }
+}
+
 fn plain_free_at(s: scope_scan::Scopes, ls: vector<ir::Node>, x: integer) -> integer {
   for st in ls {
     if frees_var(s, st, x) {
@@ -1271,8 +1278,11 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
   if env_variable("LOFT_NO_CAPTURED_RECORD_STAND_DOWN") != null || len(ls) == 0 {
     return;
   }
-  sets: vector<FnRefCapSet> = [];
-  collect_fnref_sets(s, s.def_code, sets);
+  every_set: vector<FnRefCapSet> = [];
+  collect_fnref_sets(s, s.def_code, every_set);
+  // A capture its record borrows is the frame's to release, so no name stands down for it
+  // (`branch_shared_captures`).
+  sets = [for fs in every_set if !borrowed_capture(s, f, fs) { fs }];
   if len(sets) == 0 {
     return;
   }

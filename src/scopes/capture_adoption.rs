@@ -2145,6 +2145,11 @@ pub(super) fn record_adopts_capture(
     if v == u16::MAX || function.is_argument(v) {
         return false;
     }
+    // loft#2929 — a closure a branch may have chosen for another record as well: this one never
+    // leaves, so the frame, or the one record that leaves, releases it (`borrow_branch_shared`).
+    if builds.branch_shared.contains(&(record, v)) {
+        return false;
+    }
     // A self-reading comprehension / `map` / `filter` snapshots its destination into a
     // block-scoped `_build_src_N` and redirects `OpSetDbRef(___clos_N, _, v)` onto that
     // snapshot (`snapshot_read_destination`).  The comprehension block owns and frees

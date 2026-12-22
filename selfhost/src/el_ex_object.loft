@@ -1114,6 +1114,7 @@ fn refuse_shared_capture_in_fields(e: el::El, vars: el_vars::Vars, r: ir::Node, 
       caps += [cv];
     }
   }
+  caps = el_ex_tuple::shared_captures(vars, caps);
   clash_field = "";
   clash_var = -1;
   for fh in vars.fcap_host {
