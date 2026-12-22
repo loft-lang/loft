@@ -1765,6 +1765,54 @@ fn a_pub_function_takes_no_parameter_fact_from_its_callers() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-R-NonSentinelParam`'s twin clause (@PLN249 B8) — a call takes the callee's `__nn` twin
+/// only when the seed buys a plain operator: the callee divides, or a function it calls does.
+/// In a split build that second look reads only the callee's own file, as a unit built apart
+/// sees no other file's body.  `xs::dead` calls `ys::part`, whose `j % 7` is in `ys`: the
+/// whole build read it and gave `scan`'s call the twin; `xs` built against `ys`'s header did
+/// not.  Answers by hand: `scan([0, 1, 5, 3])` counts the `e` equal to `e#index % 7` — the
+/// first, second and fourth — 3.
+#[test]
+fn a_twin_is_judged_on_the_bodies_of_its_own_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("nn_foreign_body");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ys.loft",
+            "pub fn part(j: integer) -> integer { j % 7 }\n",
+        ),
+        (
+            "lib/xs.loft",
+            "use ys;\npub fn dead(k: integer, j: integer) -> boolean { ys::part(j) == k }\n\
+             pub fn scan(v: vector<integer>) -> integer {\n  n = 0;\n  \
+             for e in v {\n    i = e#index;\n    if i >= len(v) { continue; }\n    \
+             if dead(e, i) { n += 1; }\n  }\n  n\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use xs;\n\nfn main() {\n  println(\"{xs::scan([0, 1, 5, 3])}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "3");
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "xs", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`xs`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order` (@PLN249) — inside one cycle of calls the scope pass walks the members in
 /// source order, not definition order: the numbers follow the order the files were used in,
 /// and a group of files built on its own uses them in another order than the program.  Here
