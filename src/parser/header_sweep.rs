@@ -101,15 +101,18 @@ impl Parser {
     /// whole walk of the files the program reaches; in one walk for the standard library or
     /// under `LOFT_NO_HEADER_SWEEP=1`.
     pub(super) fn first_pass_walks(&mut self, filename: &str, content: Option<&str>) {
-        self.sweep_walks(|p| {
-            p.data.source = crate::data::MAIN_SOURCE;
-            Self::load_main_file(&mut p.lexer, filename, content);
-        });
+        self.sweep_walks(|p| Self::load_main_file(&mut p.lexer, filename, content));
     }
 
     /// Pass 1 as the two sweeps, `reload` putting the entry's text back in the lexer between
     /// them; one walk for the standard library or under `LOFT_NO_HEADER_SWEEP=1`.
+    ///
+    /// The body sweep reads the entry under the source the header sweep read it under: every
+    /// item and function the header sweep recorded is keyed by that source (`sweep_key`), and a
+    /// body sweep under another found none of them, so it read nothing and refused the first
+    /// item (the page entry `parse_virtual` parses under the source `data.reset()` leaves).
     pub(super) fn sweep_walks(&mut self, reload: impl Fn(&mut Self)) {
+        let entry_source = self.data.source;
         if self.default || crate::env_once!(std::env::var_os("LOFT_NO_HEADER_SWEEP").is_some()) {
             self.parse_file();
             return;
@@ -143,6 +146,7 @@ impl Parser {
             self.pending_imports.clear();
             self.applied_imports.clear();
             reload(self);
+            self.data.source = entry_source;
             let mark = self.lexer.diagnostics().mark();
             self.walk_boundary();
             self.parse_file();

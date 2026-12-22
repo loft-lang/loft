@@ -95,6 +95,9 @@ pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
 // the standard library or under `LOFT_NO_HEADER_SWEEP`.
 pub fn first_pass_walks(e: el::El, tree: integer) {
   el::reset_uses(e);
+  // The body sweep reads under the source the header sweep read under: what it recorded is
+  // keyed by that source.
+  entry_source = e.source;
   if !e.default && env_variable("LOFT_NO_HEADER_SWEEP") == null {
     e.header_sweep = 1;
     e.swept_fns = [];
@@ -129,7 +132,7 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     // and the imports are applied again as they are reached.
     e.header_sweep = 2;
     e.line = 0;
-    e.source = el::MAIN_SOURCE;
+    e.source = entry_source;
     el::reset_uses(e);
   }
   elab_file(e, tree);
