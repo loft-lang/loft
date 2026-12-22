@@ -1803,8 +1803,9 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
 // the answer into the call's buffer, so a call through the value answers a store its caller
 // owns (`@FR-O-Opaque`, loft#2922).  `d` itself on the first pass, for a lambda (its own body is its value body), a
 // closure, a place return, a `&` parameter, and under `LOFT_NO_VALUE_BODY=1` or
-// `LOFT_NO_VECTOR_VALUE_BODY=1`.
-pub fn value_body(e: el::El, d: integer) -> integer {
+// `LOFT_NO_VECTOR_VALUE_BODY=1`.  It is placed `at` the site that makes the value: the token
+// after the value, where the Rust parser's lexer stands when it calls `value_body`.
+pub fn value_body(e: el::El, d: integer, at: ir::Position) -> integer {
   def = el::def(e, d);
   if e.first_pass || env_variable("LOFT_NO_VALUE_BODY") != null {
     return d;
@@ -1836,13 +1837,27 @@ pub fn value_body(e: el::El, d: integer) -> integer {
   if known >= 0 {
     return known;
   }
-  t = el::add_def(e, nm, def.position, el::DT_FUNCTION);
-  e.b.data.definitions[t] = e.b.data.definitions[d]!;
-  e.b.data.definitions[t].name = nm;
-  e.b.data.definitions[t].variables.name = nm;
-  e.b.data.definitions[t].parent = el::NONE;
-  e.b.data.definitions[t].pub_visible = false;
+  // `Parser::forwarding_twin`: `d`'s parameters and return, its body `return d(params…)`;
+  // the scope pass gives it `d`'s body with each borrowed exit copied
+  // (`scope_variants::fill_value_bodies`).
+  t = el::add_def(e, nm, at, el::DT_FUNCTION);
+  tvars = el_vars::new_vars(nm, at.file);
+  args: vector<ir::Node> = [];
+  for a in def.attributes {
+    pt = a.typedef[0] ?? ir::TyVoid;
+    ta = el::attribute(a.name, pt);
+    ta.hidden = a.hidden;
+    ta.name_made = a.name_made;
+    e.b.data.definitions[t].attributes += [ta];
+    v = el_vars::add_variable(tvars, a.name, pt, el_vars::kind_of(a.name_made));
+    el_vars::become_argument(tvars, v);
+    el_vars::set_defined(tvars, v);
+    args += [ir::NdVar { n: v }];
+  }
+  el::set_returned(e, t, ret);
   e.b.data.definitions[t].synthetic = "value_body";
+  e.b.data.definitions[t].code = [el_ir::v_block([ir::NdReturn { inner: ir::NdCall { def_nr: d, args: args } }], ret, "value_body")];
+  e.b.data.definitions[t].variables = el_vars::stored(tvars);
   t
 }
 
