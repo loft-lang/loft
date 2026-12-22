@@ -1352,6 +1352,32 @@ fn read_after_move(b: ir::Bundle, f: ir::Function, marked: ir::Node, t: integer)
 
 // ---- S5b / S6b: the copy variant -----------------------------------------------------------
 
+// `@FR-O-Opaque`, `@PLN239` P4 S7 — does a call through a value of function type `t` answer a
+// store its caller owns, whichever function the value holds?  A record or a vector answer of a
+// non-place, non-keyed function type does: every function made a value answers one
+// (`fill_value_bodies`: its copy body, or its own body where no exit borrows).  Off with
+// `LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH=1`, or with the value bodies it rests on.
+pub fn value_call_answers_owned(t: ir::TypeT) -> boolean {
+  if !(scope_fn::base(t) is TyFunction) {
+    return false;
+  }
+  fr = match scope_fn::base(t) { TyFunction { result } => result, _ => ir::TyVoid };
+  fc = match scope_fn::base(t) { TyFunction { consts } => consts, _ => 0 };
+  if (fc / 4294967296) % 2 == 1 || env_variable("LOFT_NO_VALUE_BODY") != null || env_variable("LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH") != null {
+    return false;
+  }
+  answer = match fr { TyOptional { inner } => inner, _ => fr };
+  if scope_fn::is_keyed(answer) {
+    return false;
+  }
+  match scope_fn::base(answer) {
+    TyReference { n: _ } => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector { inner: _ } => !own::vector_value_body_off(),
+    _ => false
+  }
+}
+
 fn retbuf_var(b: ir::Bundle, g: integer) -> integer {
   def = b.data.definitions[g]!;
   i = ir_vr_shape::hidden_return_buffer_attr(def);
@@ -1450,10 +1476,13 @@ fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, ma
   }
   masked = masked_params(b, g, mask);
   p = scope_fn::var(def.variables, attrs[i]!.name);
-  if writes_slot_anywhere(b, body, p, false, false) {
+  // A call through a function value counts as a write of every slot, but it reaches only the
+  // slots a closure captured (`@FR-L-CapWrite`): a parameter none captured is not written so.
+  if writes_slot_anywhere(b, body, p, false, !scope_fn::is_captured(def.variables, p)) {
     return "the callee writes the parameter's slot";
   }
-  lv = Leaves { masked: masked, views: view_locals(def.variables, body, masked), joins: join_locals(def.variables, body, masked), arms: arms };
+  cl = copy_locals(def.variables, body, masked, retbuf_var(b, g));
+  lv = Leaves { masked: masked, views: cl.views, joins: cl.joins, arms: arms };
   ok = true;
   rets: vector<ir::Node> = [];
   returns_in(body, rets);
@@ -1499,6 +1528,45 @@ fn binds_from_if(n: ir::Node, v: integer) -> boolean {
 
 // The locals typed as a view of a masked parameter, not bound
 // from a value `if` (whose arms the scope pass delivers through a copying join temporary).
+// The view and join locals a copy body copies through.
+struct CopyLocals {
+  views: vector<integer>,
+  joins: vector<integer>
+}
+
+fn binds_var(n: ir::Node, v: integer) -> boolean {
+  match n {
+    NdSet { var: x } => if x == v { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if binds_var(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// The view and join locals a copy body copies through, for the masked parameters `masked`.  A
+// return buffer the body BINDS (`e = p[0]; e`, a slice pattern's element bound in it: the parser
+// names the buffer after the returned local) is one more of each: every bind of it is copied in
+// place (`copy_joins`), so it answers the copy, and a join over it is a join over the copied
+// parameters.
+fn copy_locals(vars: ir::Function, code: ir::Node, masked: vector<integer>, buffer: integer) -> CopyLocals {
+  bound = buffer >= 0 && env_variable("LOFT_NO_BOUND_BUFFER_COPY") == null && binds_var(code, buffer);
+  over = [for m in masked { m }];
+  if bound {
+    over += [buffer];
+  }
+  views = view_locals(vars, code, masked);
+  joins = join_locals(vars, code, over);
+  if bound {
+    views += [buffer];
+    joins += [buffer];
+  }
+  CopyLocals { views: views, joins: joins }
+}
+
 fn view_locals(vars: ir::Function, code: ir::Node, masked: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
   for v in 0..scope_fn::count(vars) {
@@ -1622,6 +1690,8 @@ fn copy_leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, val: 
     NdCall { def_nr: c } => if !is_projection(b, c) && c >= 0 && c < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[c]!) {
       return c != g && !binds::may_return_a_borrow(b, ops, c);
     },
+    // A call through a function value answers a store this body owns (S7's premise).
+    NdCallRef { var: fv } => return value_call_answers_owned(tp(b.data.definitions[g]!.variables, fv)),
     _ => {}
   }
   vars = b.data.definitions[g]!.variables;
@@ -1682,7 +1752,9 @@ struct CopyOps {
   masked: vector<integer>,
   // The answer's record and its known type; -1 none.
   ret_td: integer,
-  ret_kt: integer
+  ret_kt: integer,
+  // The return buffer: an exit answering it answers the copy already.
+  buffer: integer
 }
 
 // One copied parameter: its variable, record and known type.
@@ -1767,6 +1839,9 @@ fn copy_leaf(b: ir::Bundle, node: ir::Node, params: vector<Param>, w: integer, c
       return ir::NdInsert { items: it2 };
     },
     NdVar { n: p } => {
+      if p == co.buffer {
+        return node;
+      }
       for pr in params {
         if pr.p == p {
           return guard_null(co, ir::NdVar { n: p }, copied_block(co, ir::NdVar { n: p }, w, pr.td, pr.kt));
@@ -1804,7 +1879,15 @@ fn copy_returns(b: ir::Bundle, node: ir::Node, params: vector<Param>, w: integer
 // The binds of join local `j`: each arm's leaf is copied.
 fn copy_joins(b: ir::Bundle, node: ir::Node, j: integer, params: vector<Param>, w: integer, co: CopyOps) -> ir::Node {
   match node {
-    NdSet { var: x, inner: val } => if x == j { return ir::NdSet { var: x, inner: copy_leaf(b, val, params, w, co) }; },
+    NdSet { var: x, inner: val } => if x == j {
+      copied = copy_leaf(b, val, params, w, co);
+      // A bind of the buffer itself: the copy already wrote the buffer, so the bind is the
+      // copy, and the buffer's slot is never rebound to the store it holds.
+      if j == w {
+        return unbind_buffer(copied, w);
+      }
+      return ir::NdSet { var: x, inner: copied };
+    },
     _ => {}
   }
   kids = scope_fn::children(node);
@@ -1812,6 +1895,30 @@ fn copy_joins(b: ir::Bundle, node: ir::Node, j: integer, params: vector<Param>, 
     return node;
   }
   ir_pass_tree::with_children(node, [for c in kids { copy_joins(b, c, j, params, w, co) }])
+}
+
+// A bind `w = val` of the buffer whose leaves `copy_leaf` copied: each copied leaf (the
+// `materialized_view_return` block) stays as the statement that wrote `w`, and any other leaf (a
+// null answer) is still bound to `w`.
+fn unbind_buffer(n: ir::Node, w: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: unbind_buffer(inner, w) },
+    NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: unbind_buffer(t, w), f: unbind_buffer(f, w) },
+    NdBlock { block } => if block[0]!.name == "materialized_view_return" {
+      bl = block[0]!;
+      k = len(bl.operators);
+      ops2 = [for o in bl.operators { o }];
+      last = if k > 0 { match bl.operators[k - 1]! { NdVar { n: x } => x, _ => -1 } } else { -1 };
+      if last == w {
+        ops2 = [for o in bl.operators if o#index < k - 1 { o }];
+      }
+      nb = ir_pass_tree::with_operators(bl, ops2);
+      nb.result = [ir::TyVoid];
+      return ir::NdBlock { block: [nb] };
+    },
+    _ => {}
+  }
+  ir::NdSet { var: w, inner: n }
 }
 
 // A definition `g`'s twin under `name`: the same body, no `pub` API, no parent.  A variant is a
@@ -1856,12 +1963,19 @@ fn copy_body(b: ir::Bundle, v: integer, mask: integer) {
     sentinel: scope_fn::def_nr(b, "OpNullRefSentinel"),
     has_rec: scope_fn::def_nr(b, "OpConvBoolFromRef"),
     dense: !(returned is TyOptional),
-    views: if off { [] } else { view_locals(vars, code, masked) },
-    masked: if off { [] } else { masked },
+    views: [],
+    masked: [],
     ret_td: rtd,
-    ret_kt: if rtd >= 0 { b.data.definitions[rtd]!.known_type } else { -1 }
+    ret_kt: if rtd >= 0 { b.data.definitions[rtd]!.known_type } else { -1 },
+    buffer: w
   };
-  joins = if off { [] } else { join_locals(vars, code, co.masked) };
+  joins: vector<integer> = [];
+  if !off {
+    cl = copy_locals(vars, code, masked, w);
+    co.views = cl.views;
+    co.masked = masked;
+    joins = cl.joins;
+  }
   params: vector<Param> = [];
   for a in b.data.definitions[v]!.attributes {
     if !has_bit(mask, a#index) {
@@ -1878,7 +1992,8 @@ fn copy_body(b: ir::Bundle, v: integer, mask: integer) {
   for j in joins {
     code = copy_joins(b, code, j, params, w, co);
     t = tp(vars, j);
-    b.data.definitions[v].variables.variables[j].type_def = [ir_pass_tree::with_deps(t, [w])];
+    // The buffer itself, once each bind of it is a copy, views nothing.
+    b.data.definitions[v].variables.variables[j].type_def = [if j == w { ir_pass_tree::without_deps(t) } else { ir_pass_tree::with_deps(t, [w]) }];
   }
   match code {
     NdBlock { block } => {
@@ -2061,11 +2176,14 @@ fn value_mask_why(b: ir::Bundle, ops: own::Ops, g: integer) -> text {
     return "no return buffer";
   }
   attrs = b.data.definitions[g]!.attributes;
+  // A record answer names a collection parameter only through a read of it (`v[0]`): each such
+  // exit is a projection the copy places, and any other leaf rooted there is refused below.
+  answers_record = copied_record(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) >= 0 && env_variable("LOFT_NO_ELEMENT_VALUE_BODY") == null;
   for d in depend(b.data.definitions[g]!.returned[0] ?? ir::TyVoid) {
     if d == NONE || d >= len(attrs) || attrs[d]!.hidden {
       continue;
     }
-    if d > MAX_BIT || copied_record(attrs[d]!.typedef[0] ?? ir::TyVoid) < 0 {
+    if d > MAX_BIT || (copied_record(attrs[d]!.typedef[0] ?? ir::TyVoid) < 0 && !answers_record) {
       return "the answered parameter is not a record";
     }
   }

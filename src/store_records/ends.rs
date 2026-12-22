@@ -956,6 +956,47 @@ impl Run<'_> {
         self.answer.summary = self.answer.summary.join(self.summary_of(pts));
         self.answer.holds |= Self::holds_own(s, pts);
         self.capture_answer(pts);
+        self.value_answer(pts);
+    }
+
+    /// `@FR-O-Opaque`, @PLN239 P4 S7 — a function a call through a value reaches (a lambda, or
+    /// a function's value body `__vb_…`) answers a record in the buffer the call hands it, never
+    /// a store one of its parameters holds: the caller of the value frees what it answers
+    /// (`variants::value_call_answers_owned`), and the parameter's owner would free it again.
+    /// A vector is copied into the buffer where its return is lowered, after the IR read here,
+    /// so it is not judged; a keyed answer has its own half ([`Self::capture_answer`]); a place
+    /// return answers a place.  `LOFT_RECORDS_NO_VALUE_ANSWER=1` stays silent.
+    fn value_answer(&mut self, pts: &Pts) {
+        let def = self.data.def(self.d_nr);
+        let reached = def.name.starts_with("__vb_")
+            || def.name.starts_with("n___lambda") && !def.name.contains('@');
+        let answer = def.returned.peel_optional().0;
+        if !reached
+            || def.returned_ref
+            || !matches!(answer.base(), crate::data::Type::Reference(..))
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_ANSWER").is_some())
+        {
+            return;
+        }
+        let buffer = def
+            .hidden_return_buffer_attr()
+            .map(|a| def.variables.var(def.attributes[a].var_name()));
+        let Some(p) = pts.iter().find_map(|p| match p {
+            Pt::Param(i) | Pt::Slot(i, _) if Some(*i) != buffer => Some(*i),
+            _ => None,
+        }) else {
+            return;
+        };
+        let name = def.variables.label(p).to_string();
+        let site = self.note_site();
+        self.find(
+            "wrong-end",
+            site,
+            format!(
+                "a call through a function value reaches this body, and it answers a store \
+                 `{name}` holds: the caller frees the answer, and `{name}`'s owner frees it again"
+            ),
+        );
     }
 
     /// `@FR-H-Free`, @PLN239 P4 S7 — a lambda whose answer is a keyed collection answers a

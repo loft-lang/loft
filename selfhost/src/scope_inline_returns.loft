@@ -14,6 +14,7 @@ use own;
 use binds;
 use scope_fn;
 use scope_scan;
+use scope_variants;
 
 // `u16::MAX`: no witness.
 const MAX = 65535;
@@ -429,7 +430,13 @@ fn monomorph_fnref_return_is_fresh(s: scope_scan::Scopes, b: ir::Bundle, val: ir
     }
     tn = own::fnref_target(defs, fn_var);
     if tn == null || tn! == own::UMAX {
-      return false;
+      // An unresolved target (a fn-typed parameter, a slot two lambdas share) answers what
+      // every function made a value answers (`@FR-O-Opaque`): a store its caller owns —
+      // unless the slot's type is a place return (`-> &T`).
+      if !scope_variants::value_call_answers_owned(scope_fn::tp(d.variables, slot)) {
+        return false;
+      }
+      continue;
     }
     guard_body(s, tn!);
     target = b.data.definitions[tn!]!;

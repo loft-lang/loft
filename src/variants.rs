@@ -882,6 +882,13 @@ fn copy_body(data: &mut Data, v: u32, mask: u64) {
     // copied parameter (`return c.shape`) is copied as a record answer's is; left as it was,
     // that exit answered the parameter's store while the return no longer named it.
     let ret = copied_record(&data.def(v).returned).map(|td| (td, data.def(td).known_type()));
+    let (views, joins, masked) = if crate::keys::copy_bracket_off() {
+        (Vec::new(), Vec::new(), Vec::new())
+    } else {
+        let (views, joins) =
+            copy_locals(&data.def(v).variables, &data.def(v).code, &masked, Some(w));
+        (views, joins, masked)
+    };
     let ops = CopyOps {
         copy: data.def_nr("OpCopyRecord"),
         db: data.def_nr("OpDatabase"),
@@ -899,22 +906,10 @@ fn copy_body(data: &mut Data, v: u32, mask: u64) {
         .iter()
         .map(|n| data.def_nr(n))
         .collect(),
-        views: if crate::keys::copy_bracket_off() {
-            Vec::new()
-        } else {
-            view_locals(&data.def(v).variables, &data.def(v).code, &masked)
-        },
-        masked: if crate::keys::copy_bracket_off() {
-            Vec::new()
-        } else {
-            masked
-        },
+        views,
+        masked,
         ret,
-    };
-    let joins = if crate::keys::copy_bracket_off() {
-        Vec::new()
-    } else {
-        join_locals(&data.def(v).variables, &data.def(v).code, &ops.masked)
+        buffer: w,
     };
     let mut params = Vec::new();
     {
@@ -941,7 +936,12 @@ fn copy_body(data: &mut Data, v: u32, mask: u64) {
     copy_returns(&mut code, &params, w, &ops);
     for &j in &joins {
         copy_joins(&mut code, j, &params, w, &ops);
-        let tp = def.variables.tp(j).with_deps(&crate::data::Deps::frame1(w));
+        // The buffer itself, once each bind of it is a copy, views nothing.
+        let tp = if j == w {
+            def.variables.tp(j).without_deps()
+        } else {
+            def.variables.tp(j).with_deps(&crate::data::Deps::frame1(w))
+        };
         def.variables.set_type(j, tp);
     }
     if let Value::Block(bl) = &mut code {
@@ -1132,12 +1132,18 @@ fn value_mask(data: &Data, f: u32) -> Result<u64, &'static str> {
         return Err("no return buffer");
     }
     let attrs = data.def(f).attributes();
+    // A record answer names a collection parameter only through a read of it (`v[0]`,
+    // `q.items[i]`): each such exit is a projection the copy places, and any other leaf rooted
+    // there is refused by `answers_params_whole`.  So the parameter need not be a record when
+    // the answer is (`LOFT_NO_ELEMENT_VALUE_BODY=1` asks it of the parameter again).
+    let answers_record = copied_record(&data.def(f).returned).is_some()
+        && !crate::env_once!(std::env::var_os("LOFT_NO_ELEMENT_VALUE_BODY").is_some());
     let mut mask = 0u64;
     for d in data.def(f).returned().depend() {
         if d == u16::MAX || attrs.get(usize::from(d)).is_none_or(|a| a.hidden) {
             continue;
         }
-        if d >= 64 || copied_record(&attrs[usize::from(d)].typedef).is_none() {
+        if d >= 64 || (copied_record(&attrs[usize::from(d)].typedef).is_none() && !answers_record) {
             return Err("the answered parameter is not a record");
         }
         mask |= 1u64 << d;
@@ -1151,6 +1157,27 @@ fn value_mask(data: &Data, f: u32) -> Result<u64, &'static str> {
         }
     }
     Ok(mask)
+}
+
+/// `@FR-O-Opaque`, `@PLN239` P4 S7 — does a call through a value of function type `tp` answer a
+/// store its caller owns, whichever function the value holds?  A record or a vector answer of a
+/// non-place, non-keyed function type does: every function made a value answers one
+/// ([`fill_value_bodies`]: its copy body, or its own body where no exit borrows).  Off with
+/// `LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH=1`, or with the value bodies it rests on.
+pub(crate) fn value_call_answers_owned(tp: &Type) -> bool {
+    let Type::Function(_, ret, _, consts) = tp.base() else {
+        return false;
+    };
+    let answer = ret.peel_optional().0;
+    !consts.ret_ref()
+        && match answer {
+            Type::Reference(..) | Type::Enum(_, true, _) => true,
+            Type::Vector(..) => !crate::parser::vector_value_body_off(),
+            _ => false,
+        }
+        && !crate::parser::vectors::is_keyed(answer)
+        && !crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
+        && !crate::env_once!(std::env::var_os("LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH").is_some())
 }
 
 /// The variable of `f`'s hidden return buffer, when it has one.
@@ -1178,6 +1205,8 @@ struct CopyOps {
     masked: Vec<u16>,
     /// The answer's record: its definition and known type.
     ret: Option<(u32, u16)>,
+    /// The return buffer: an exit answering it answers the copy already.
+    buffer: u16,
 }
 
 impl CopyOps {
@@ -1237,9 +1266,41 @@ fn copy_joins(node: &mut Value, j: u16, params: &[(u16, u32, u16)], w: u16, ops:
         && *x == j
     {
         copy_leaf(val, params, w, ops);
+        if j == w {
+            // A bind of the buffer itself: the copy already wrote the buffer, so the bind is
+            // the copy, and the buffer's slot is never rebound to the store it holds.
+            let val = std::mem::replace(val.as_mut(), Value::Null);
+            *node = unbind_buffer(val, w);
+        }
         return;
     }
     node.for_each_child_mut(&mut |c| copy_joins(c, j, params, w, ops));
+}
+
+/// A bind `w = val` of the buffer whose leaves [`copy_leaf`] copied: each copied leaf (the
+/// `materialized_view_return` block) stays as the statement that wrote `w`, and any other leaf
+/// (a null answer) is still bound to `w`.
+fn unbind_buffer(val: Value, w: u16) -> Value {
+    match val {
+        Value::Span(mut b) => {
+            let inner = std::mem::replace(&mut b.1, Value::Null);
+            b.1 = unbind_buffer(inner, w);
+            Value::Span(b)
+        }
+        Value::If(c, t, e) => Value::If(
+            c,
+            Box::new(unbind_buffer(*t, w)),
+            Box::new(unbind_buffer(*e, w)),
+        ),
+        Value::Block(mut bl) if bl.name == "materialized_view_return" => {
+            if matches!(bl.operators.last(), Some(Value::Var(x)) if *x == w) {
+                bl.operators.pop();
+            }
+            bl.result = Type::Void;
+            Value::Block(bl)
+        }
+        other => crate::data::v_set(w, other),
+    }
 }
 
 /// The leaves of an answer, through the arms and blocks that pass a value up: a leaf that is a
@@ -1268,6 +1329,7 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
                 copy_leaf(last, params, w, ops);
             }
         }
+        Value::Var(x) if *x == ops.buffer => {}
         Value::Var(p) if params.iter().any(|(q, _, _)| q == p) => {
             let Some(&(p, td, kt)) = params.iter().find(|(q, _, _)| q == p) else {
                 return;
@@ -1382,14 +1444,17 @@ fn answers_params_whole(
     }
     let masked = masked_params(data, f, mask);
     let p = def.variables.var(attrs[i].var_name());
-    if def
-        .code
-        .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, p, data, false))
-    {
+    // A call through a function value counts as a write of every slot, but it reaches only
+    // the slots a closure captured (`@FR-L-CapWrite`): a parameter none captured is not
+    // written that way.
+    let uncaptured = !def.variables.is_captured(p);
+    if def.code.any_node(&mut |n| {
+        !(uncaptured && matches!(n, Value::CallRef(..)))
+            && crate::use_analysis::writes_slot_here(n, p, data, false)
+    }) {
         return Err("the callee writes the parameter's slot");
     }
-    let views = view_locals(&def.variables, &def.code, &masked);
-    let joins = join_locals(&def.variables, &def.code, &masked);
+    let (views, joins) = copy_locals(&def.variables, &def.code, &masked, retbuf_var(data, f));
     let leaves = Leaves {
         masked: &masked,
         views: &views,
@@ -1441,6 +1506,30 @@ fn view_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
             })
         })
         .collect()
+}
+
+/// The view and join locals a copy body copies through, for the masked parameters `masked`.
+/// A return buffer the body BINDS (`e = p[0]; e`, a slice pattern's element bound in it: the
+/// parser names the buffer after the returned local) is one more of each: every bind of it is
+/// copied in place ([`copy_joins`]), so it answers the copy, and a join over it is a join over
+/// the copied parameters.
+fn copy_locals(
+    vars: &Function,
+    code: &Value,
+    masked: &[u16],
+    buffer: Option<u16>,
+) -> (Vec<u16>, Vec<u16>) {
+    let bound = buffer.filter(|&w| {
+        !crate::env_once!(std::env::var_os("LOFT_NO_BOUND_BUFFER_COPY").is_some())
+            && code.any_node(&mut |n| matches!(n, Value::Set(x, _) if *x == w))
+    });
+    let mut over = masked.to_vec();
+    over.extend(bound);
+    let mut views = view_locals(vars, code, masked);
+    let mut joins = join_locals(vars, code, &over);
+    views.extend(bound);
+    joins.extend(bound);
+    (views, joins)
 }
 
 /// The compiler's join locals over masked parameters (`___ret_join_1 = if c { a } else { b }`,
@@ -1585,6 +1674,8 @@ fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: b
         Value::Call(g, _) if !is_projection(data, *g) && data.loft_defined(*g) => {
             *g != f && !crate::use_analysis::may_return_a_borrow(data, *g)
         }
+        // A call through a function value answers a store this body owns (S7's premise).
+        Value::CallRef(fv, _) => value_call_answers_owned(data.def(f).variables.tp(*fv)),
         _ => match crate::use_analysis::ownership_of(data, f, val) {
             Own::Owned => true,
             Own::Borrowed { base } | Own::Join { base } => {
