@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q32 — a lambda assigned to a FIELD that it calls (quiet-answers.md).
+// `(L-CapSelf)` refuses the shape for a local.  A field is reached through the record, which the
+// lambda shares (`@FR-L-CapHeap`), so `h.f` inside reads the field when the lambda RUNS — the new
+// lambda itself.  `h.f = fn(n) { … h.f(n - 1) }` recurses (120), and the same shape written as a
+// wrapper recurses too, the earlier `<…>` function gone.  Python answers both lines alike.
+// EXPECT: first:0 field:120
+// EXPECT: wrap:[x] [x] [x] [x] [x] hi
+struct H { f: fn(integer) -> integer }
+struct W { f: fn(text) -> text }
+fn main() {
+  h = H { f: fn(n: integer) -> integer { 0 } };
+  a = h.f(5);
+  h.f = fn(n: integer) -> integer { if n <= 1 { 1 } else { n * h.f(n - 1) } };
+  println("first:{a} field:{h.f(5)}");
+  w = W { f: fn(s: text) -> text { "<{s}>" } };
+  b = w.f("a");
+  w.f = fn(s: text) -> text { if len(s) > 20 { s } else { w.f("[x] {s}") } };
+  println("wrap:{w.f("hi")}");
+  assert(b == "<a>", "the first w.f");
+}
