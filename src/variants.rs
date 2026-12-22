@@ -1179,9 +1179,10 @@ fn value_mask(data: &Data, f: u32) -> Result<u64, &'static str> {
 /// The answers a function value's body hands back in a store of the caller's (`@FR-O-Opaque`):
 /// a record, an enum whose variants hold fields, and a vector (unless its value bodies are
 /// off).  [`value_call_answers_owned`] tells the caller it owns such an answer, and
-/// `Parser::value_body` makes the body that answers it — one list, read by both.
+/// `Parser::value_body` makes the body that answers it — one list, read by both.  A `τ?` answer
+/// is asked as its `τ`: the null travels in the same store shape (`@FR-N-Shape`).
 pub(crate) fn answers_a_store(answer: &Type) -> bool {
-    match answer {
+    match answer.base() {
         Type::Reference(..) | Type::Enum(_, true, _) => true,
         Type::Vector(..) => !crate::parser::vector_value_body_off(),
         _ => false,

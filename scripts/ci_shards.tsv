@@ -142,7 +142,6 @@ gl_instancing	3.3
 gl_text_bridge	4.7
 group_apart_lint	4.1
 group_push	32.7
-guard_free	0.4
 guarded_chain	31.5
 hand_over_rotate	24.1
 heap_free_discipline	0.0

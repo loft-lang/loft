@@ -179,10 +179,6 @@ pub struct Switches {
     /// null sentinel again, so the candidate mints its own on every call.  The bisect step
     /// for a stale or shared scratch vector in a function reached through a function value.
     pub fnref_work_disabled: bool,
-    /// `LOFT_NO_GUARD_FREE=1` — every non-leaf frame constructs its fn-ref buffer guard
-    /// again, as before `@FR-R-GuardFree`; the bisect step for a leaked or doubly-freed
-    /// fn-ref return buffer in a program with recursion.
-    pub guard_free_disabled: bool,
     /// `LOFT_NO_TABLE_HANDLE=1` — the C's keyed operations each decode their table again, as
     /// before `@FR-R-TableHandle`; the bisect step for a wrong keyed answer in a function that
     /// makes several keyed operations on one hash, or one in a loop.
@@ -260,7 +256,6 @@ impl Switches {
             typed_keyed_disabled: std::env::var("LOFT_NO_TYPED_KEYED").is_ok_and(|v| v != "0"),
             range_arith_disabled: std::env::var("LOFT_NO_RANGE_ARITH").is_ok_and(|v| v != "0"),
             fnref_work_disabled: std::env::var("LOFT_NO_FNREF_WORK_BUFFER").is_ok_and(|v| v != "0"),
-            guard_free_disabled: std::env::var("LOFT_NO_GUARD_FREE").is_ok_and(|v| v != "0"),
             table_handle_disabled: std::env::var("LOFT_NO_TABLE_HANDLE").is_ok_and(|v| v != "0"),
             write_hoist_disabled: std::env::var("LOFT_NO_WRITE_HOIST").is_ok_and(|v| v != "0"),
         }

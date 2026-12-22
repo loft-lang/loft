@@ -6573,10 +6573,6 @@ pub struct Data {
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
     pub loads_elsewhere: bool,
-    /// @PLN249 — the functions placed from a header from which nothing that registers a
-    /// function value's buffer is reachable (`headers::Header::guard_free`): a caller's frame
-    /// keeps no guard for a call of one (`@FR-R-GuardFree`).
-    pub guard_free_elsewhere: HashSet<u32>,
     /// @PLN249 — of the functions placed from a header, what each answers through its hidden
     /// return buffer (`headers::Header::buffers`, the `headers::BUFFER_*` bits); absent is
     /// nothing.
@@ -7735,7 +7731,6 @@ impl Data {
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
             loads_elsewhere: false,
-            guard_free_elsewhere: HashSet::new(),
             buffers_elsewhere: HashMap::new(),
             closure_params_elsewhere: HashMap::new(),
             closure_shared_vectors: std::collections::HashMap::new(),

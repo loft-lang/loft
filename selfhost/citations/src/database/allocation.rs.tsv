@@ -61,7 +61,6 @@ registered	DATABASE_INDEXES.md	Store runtime code (claims, frees, copies and wal
 registered	STORE_RECORDS.md	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	loft#1064	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	loft#1150	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
-registered	loft#1185	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	loft#1287	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	loft#1405	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.
 registered	loft#1710	Store runtime code (claims, frees, copies and walks of records, the load and save of store images), which the port runs on the shared C runtime and has no function for.

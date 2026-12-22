@@ -819,16 +819,6 @@ more elements, the loop running for every span the fill declines (graphics `fill
 −25 %, `fill_rect` −14 %; graphics' `hline` is the loop).  First bisect step for a wrong
 pixel out of a guarded row loop on native.
 
-**A function that can reach no fn-ref return buffer carries no buffer guard
-(`@FR-R-GuardFree`, every tier, generation time):** when nothing that registers such a
-buffer — a fn-ref call, `parallel`, `yield`, `OpFreeRefOrHandUp`, a user's native callee —
-is reachable over the closure of its call graph, cycles included (`fib`), the frame
-constructs no `FnRefBufGuard`; the depth count stays, since it is the recursion cap both
-backends share.  **`LOFT_NO_GUARD_FREE=1`** constructs the guard on every non-leaf frame
-again — the bisect step for a leaked or doubly-freed fn-ref return buffer in a program with
-recursion — and `LOFT_TRACE_GUARD_FREE=1` names, per function that keeps its guard, the
-reachable callee that registers.
-
 ## Library artifacts
 
 **A `use`d library's cdylib names its type ids and function numbers by key (@PLN199 G0b-2,

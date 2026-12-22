@@ -217,9 +217,6 @@ struct loft_cx {
     loft_ref **park_slots;
     uint32_t npark_slots;
     uint32_t park_slots_cap;
-    struct loft_fnref_held *fnrefs;
-    size_t nfnrefs;
-    size_t capfnrefs;
     struct loft_child_job *child_jobs;
     size_t child_njobs;
     size_t child_cap;

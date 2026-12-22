@@ -2411,9 +2411,10 @@ fn int_through(n: ir::Node) -> integer {
 // `variants::answers_a_store`: the answers a function value's body hands back in a store of the
 // caller's (`@FR-O-Opaque`) — a record, an enum whose variants hold fields, and a vector (unless
 // its value bodies are off).  The caller is told it owns such an answer, and the front end makes
-// the body that answers it: one list, read by both.  `answer` is a base type.
+// the body that answers it: one list, read by both.  A `τ?` answer is asked as its `τ`: the null
+// travels in the same store shape (`@FR-N-Shape`).
 pub fn answers_a_store(answer: ir::TypeT) -> boolean {
-  match answer {
+  match peel_optional(answer) {
     TyReference { n: _ } => true,
     TyEnum { is_ref } => is_ref,
     TyVector { inner: _ } => !vector_value_body_off(),

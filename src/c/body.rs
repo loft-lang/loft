@@ -7743,7 +7743,7 @@ impl FnWriter<'_> {
         let name = self.var(var);
         self.join_arg_bare = false;
         if self.join_stmt(var, x, first, &name, ind)?
-            || self.opaque_callref_stmt(var, x, first, &name, ind)?
+            || self.opaque_callref_stmt(var, x, &name, ind)?
         {
             self.set_arm(if self.join_arg_bare {
                 "join-arg-bare"
@@ -8125,38 +8125,27 @@ impl FnWriter<'_> {
     }
 
     /// `v = f(…)` through a function value whose target nothing here resolves
-    /// (`use_analysis::opaque_callref_bind`, `@FR-O-Unknown`): the record handed back is adopted
-    /// when the call minted its store, and copied into one of `v`'s own when it predates the
-    /// call — an argument or a capture, owned further up (`State::bind_fn_ref_result`, native's
-    /// `cr_fnref_adopt`).  False when the bind is not one.
+    /// (`use_analysis::opaque_callref_bind`, `@FR-O-Unknown`): the body a function value names
+    /// answers a store the caller owns on every exit (`@FR-O-Opaque`), so `v` adopts it and
+    /// releases the store it displaces (`State::bind_fn_ref_result`).  False when the bind is
+    /// not one.
     fn opaque_callref_stmt(
         &mut self,
         var: u16,
         x: &Value,
-        first: bool,
         name: &str,
         ind: usize,
     ) -> Result<bool, String> {
         let data = self.cx.data;
-        let Value::CallRef(fv, _) = x.unspan() else {
+        if !matches!(x.unspan(), Value::CallRef(_, _))
+            || crate::use_analysis::opaque_callref_bind(data, self.d, self.vars.tp(var), x.unspan())
+                .is_none()
+        {
             return Ok(false);
-        };
-        let Some(rec) =
-            crate::use_analysis::opaque_callref_bind(data, self.d, self.vars.tp(var), x.unspan())
-        else {
-            return Ok(false);
-        };
-        let tp = self.copyable(data.def(rec).known_type())?;
-        let size = self.cx.stores.enum_parent_size(tp);
+        }
         let witnessed = self.vars.owner_witness(var).is_some();
-        let (dst, src, since) = (
-            self.temp(CType::Ref),
-            self.temp(CType::Ref),
-            self.temp(CType::Int),
-        );
-        let clos = format!("{}.clos", self.var(*fv));
+        let (dst, src) = (self.temp(CType::Ref), self.temp(CType::Ref));
         self.line(ind, &format!("{dst} = {name};"));
-        self.line(ind, &format!("{since} = (int64_t) cx->stores_allocated;"));
         // `@FR-R-FnRefBuffer`: a kept binding is handed to the target as its record buffer, and
         // an answer in that store is the binding already.
         let in_place = self.lr.fnref_bufs.contains(&var) && self.lr_kept(var);
@@ -8174,16 +8163,12 @@ impl FnWriter<'_> {
                     "if ({src}.store_nr != 0xFFFF && {src}.store_nr == {name}.store_nr && {src}.rec == {name}.rec && {src}.pos == {name}.pos) {{"
                 ),
             );
-            self.line(ind, "} else");
+            self.line(ind, "} else {");
+        } else {
+            self.line(ind, "{");
         }
-        self.line(
-            ind,
-            &format!("if (loft_fnref_minted(cx, {src}, (uint64_t) {since}, {clos})) {{"),
-        );
-        // The binding is the adopted store's one owner (`cr_fnref_adopt`).
-        self.line(ind + 1, &format!("loft_fnref_adopt(cx, {src});"));
         // A parameter's displaced store is the caller's (a promoted return buffer the caller
-        // pools, `@FR-R-Reuse`): the adopt only rebinds it, as `State::bind_fn_ref_result` does.
+        // pools, `@FR-R-Reuse`): the bind only rebinds it.
         if !witnessed && !self.params[var as usize] {
             self.line(
                 ind + 1,
@@ -8204,24 +8189,6 @@ impl FnWriter<'_> {
             );
         }
         self.line(ind + 1, &format!("{name} = {src};"));
-        self.line(ind, "} else {");
-        if witnessed && !first {
-            self.line(ind + 1, &format!("{name} = loft_ref_null(cx);"));
-        }
-        self.line(
-            ind + 1,
-            &format!(
-                "loft_database_typed(cx, &{name}, {size}, {});",
-                self.cx.type_number(tp)
-            ),
-        );
-        self.line(
-            ind + 1,
-            &format!(
-                "loft_copy_record(cx, loft_types, {tp_c}, {src}, {name}, 4);",
-                tp_c = self.cx.type_number(tp),
-            ),
-        );
         self.line(ind, "}");
         self.flush(ind);
         Ok(true)
@@ -11764,9 +11731,8 @@ impl FnWriter<'_> {
                     K::Void,
                 ))
             }
-            // `OpFreeRefOrHandUp`: the placeholder is freed unless the lambda hands
-            // its store back — then the caller decides, as for any value a call through a
-            // function value returns (`loft_fnref_minted`), so nothing is released here.
+            // `OpFreeRefOrHandUp` is the same free: the placeholder is released unless the
+            // answer is in its store, which the caller then owns (`@FR-O-Opaque`).
             ("OpFreeRefIfDistinct" | "OpFreeRefOrHandUp", [_, _]) => {
                 let (p, w) = self.two(name, args, ind)?;
                 Ok(E::new(

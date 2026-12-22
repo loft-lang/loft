@@ -2414,9 +2414,10 @@ fn release_fnref_work(self: State) {
   }
 }
 
-// `State::bind_fn_ref_result`: a call through a reference's answer, popped, bound into the
-// variable at `pos`: the store itself, the call's own (`@FR-O-Opaque`), so the bind is its one
-// owner (`@FR-O-Owner`).
+// `State::bind_fn_ref_result`: the answer of a call through a function value whose target
+// nothing resolves (`@FR-O-Unknown`), popped, bound into the variable at `pos`: the store itself,
+// the call's own (`@FR-O-Opaque`), so the bind adopts it rather than copying it (`@FR-B-Copy`)
+// and is its one owner (`@FR-O-Owner`).
 pub fn bind_fn_ref_result(self: State) {
   pos = self.code_u16();
   _tp = self.code_u16();

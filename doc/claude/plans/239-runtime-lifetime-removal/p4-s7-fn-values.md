@@ -439,7 +439,17 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
      interpreter pushes the null reference the body's `OpDatabase` makes a store of only
      where it builds one; the store a body answering an argument never used leaked.
    The call-leaf and branch-arm cells falsify now (a use after free with their cure off,
-   where M11 had copied the borrow).  Left: the C half and the `par` workers, then step 5.
+   where M11 had copied the borrow).
+   *The C half, removed.*  The C backend keeps no list either: `cx->fnrefs` and the
+   `loft_fnref_*` calls are gone from the runtime, the dispatch arms answer what the target
+   answers, a frame takes no mark, and the bind of a call through a value adopts its answer and
+   releases the store it displaced (`opaque_callref_stmt`, `cgen_bind` in the port); the hosted
+   up-call answers the interpreter's store as its own.  With the mark gone `(R-GuardFree)`, which
+   only skipped it, had nothing to skip and was retired with its switch, its header key (a reader
+   still skips an old `@guard_free` line) and its emission pins
+   (formal/rewrites-history.md).  Nothing new was needed: the suite on the C backend with the
+   hand-up off failed nothing it had not failed before, and the call-leaf and branch-arm cells
+   now falsify on `c` too.  Left: the `par` workers (`loft_fnref_minted`), then step 5.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns.
 

@@ -434,8 +434,6 @@ pub(crate) struct Cx<'a> {
     /// `LOFT_NO_VALUE_RECORD=1` and for a program whose plan holds a form the C does not
     /// write (`Cx::value_records`).
     vr: std::cell::OnceCell<std::rc::Rc<crate::opt::value_records::layout::ValueRecords>>,
-    /// `@FR-R-GuardFree`'s verdicts: which frames need the fn-ref buffer mark (`framed`).
-    pub(crate) guard_free: std::cell::RefCell<crate::frame_calls::GuardFree>,
     /// `vr_ptr_params`'s answers, per function.
     vr_ptr: std::cell::RefCell<std::collections::HashMap<u32, std::rc::Rc<Vec<usize>>>>,
     apr: std::cell::OnceCell<std::rc::Rc<crate::lower::apart_records::RecPlan>>,
@@ -604,7 +602,6 @@ impl<'a> Cx<'a> {
             lazy_fetchers: std::cell::Cell::new(0),
             twins: std::cell::RefCell::new(crate::twins::Twins::default()),
             switches: crate::lower::switches::Switches::from_env(),
-            guard_free: std::cell::RefCell::default(),
             facts: std::cell::RefCell::new(crate::opt::facts::Facts::fresh()),
             vr: std::cell::OnceCell::new(),
             vr_ptr: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -6647,7 +6644,6 @@ pub(crate) fn framed_plain(
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "one wrapper: the function's name, signature and body, its storage, and the frame a decode root names"
 )]
 fn framed(
@@ -6660,7 +6656,6 @@ fn framed(
     storage: &str,
     dv_frame: Option<&str>,
 ) -> String {
-    let def = cx.data.def(d);
     // `@FR-R-CSplit`: a body over the size budget goes out as a chain of parts.
     let fr = format!("{name}__fr");
     let mut parts = split::split(cx.whole, storage, &held(cx, ret).clone(), &fr, params, body);
@@ -6757,27 +6752,8 @@ fn framed(
     };
     let push = frame_push(cx, d);
     // The body names the texts it holds (`LOFT_HOLD`); the frame drops them on its return.
-    let push = format!("{push}    LOFT_HOLD_MARK(hm);\n");
-    // What calls through function values handed back and no bind adopted is the frame's, freed
-    // as it returns — unless it answers a heap value, which may be one of them: those go up to
-    // the caller (`FnRefBufGuard`'s `hands_up`).  A frame from which nothing that registers
-    // one is reachable never holds an entry, and takes no mark (`@FR-R-GuardFree`).
-    let hands_up = matches!(
-        def.returned().base(),
-        Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-    );
-    let guard_free = !hands_up
-        && !cx.switches.guard_free_disabled
-        && cx.guard_free.borrow_mut().is_guard_free(cx.data, d);
-    crate::rewrite_census::fired("R-GuardFree", usize::from(guard_free));
-    let (mut push, mut release) = if hands_up || guard_free {
-        (push, String::new())
-    } else {
-        (
-            format!("{push}    size_t fm = cx->nfnrefs;\n"),
-            "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n".to_string(),
-        )
-    };
+    let mut push = format!("{push}    LOFT_HOLD_MARK(hm);\n");
+    let mut release = String::new();
     let (walk_enter, walk_leave) = walk_frame(body);
     push.push_str(walk_enter);
     release.push_str(walk_leave);
