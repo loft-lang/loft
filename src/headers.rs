@@ -563,17 +563,7 @@ impl<'a> Keys<'a> {
         if spelled(def) && def.known_type != u16::MAX {
             return format!("type:{}", self.names.key(def.known_type));
         }
-        // A generic's instance is named by its template and bindings (`D-Key`, @FR-G-Key), the
-        // same in every program, whichever file's call first made it.
-        if def.is_instance() {
-            return format!("{INSTANCE}{}", def.name);
-        }
-        let label = self.files.of(self.data, def.source);
-        if def.parent != u32::MAX && def.parent < self.data.definitions() {
-            format!("{label}::{}::{}", self.data.def(def.parent).name, def.name)
-        } else {
-            format!("{label}::{}", def.name)
-        }
+        function_key(self.data, &self.files, d)
     }
 
     /// The key of database type `t` ([`TypeNames::key`] over the file keys).
@@ -581,6 +571,54 @@ impl<'a> Keys<'a> {
     pub fn ty(&self, t: u16) -> String {
         self.names.key(t)
     }
+}
+
+/// The key of definition `d` that no type spells ([`Keys::def`]), which needs no type names:
+/// what a placed function's callees are resolved by ([`placed_calls`]).
+fn function_key(data: &Data, files: &FileKeys, d: u32) -> String {
+    let def = data.def(d);
+    // A generic's instance is named by its template and bindings (`D-Key`, @FR-G-Key), the
+    // same in every program, whichever file's call first made it.
+    if def.is_instance() {
+        return format!("{INSTANCE}{}", def.name);
+    }
+    let label = files.of(data, def.source);
+    if def.parent != u32::MAX && def.parent < data.definitions() {
+        format!("{label}::{}::{}", data.def(def.parent).name, def.name)
+    } else {
+        format!("{label}::{}", def.name)
+    }
+}
+
+/// @PLN249 B18 — the functions each placed function calls (`Data::calls_elsewhere`), in this
+/// program's numbering: the edges its body gave the call graph (`work_buffer::static_calls`).
+/// A key no definition here has yet names a function not declared so far, and gives no edge.
+#[must_use]
+pub fn placed_calls(data: &Data) -> HashMap<u32, Vec<u32>> {
+    if data.calls_elsewhere.is_empty() {
+        return HashMap::new();
+    }
+    let files = FileKeys::new(data);
+    let mut by_key: HashMap<String, Vec<u32>> = HashMap::new();
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if spelled(def) && def.known_type != u16::MAX {
+            continue;
+        }
+        by_key.entry(function_key(data, &files, d)).or_default().push(d);
+    }
+    data.calls_elsewhere
+        .iter()
+        .map(|(&d, keys)| {
+            let mut to: Vec<u32> = Vec::new();
+            for c in keys.iter().filter_map(|k| by_key.get(k)).flatten() {
+                if !to.contains(c) {
+                    to.push(*c);
+                }
+            }
+            (d, to)
+        })
+        .collect()
 }
 
 /// A file's header in memory.
@@ -638,6 +676,9 @@ pub struct Header {
     /// (`use_analysis::callee_written_params`): a caller's view of what it handed over is
     /// copied when the callee may write it, and a declaration has no body to ask.
     pub writes: Vec<(u32, Vec<u16>)>,
+    /// @PLN249 B18 — the functions each of those functions calls (`Value::Call`), by key, in
+    /// the order its body first calls them: a placed function's edges in the call graph.
+    pub calls: Vec<(u32, Vec<String>)>,
     /// What each of those functions answers, its body's return class
     /// (`use_analysis::return_ownership`, encoded by `use_analysis::own_code`): a caller's
     /// lowering of the call reads it, and a declaration has no body to ask.
@@ -829,6 +870,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         value_structs: value_structs_of(data, &own),
         holders: holders_of(data, &own),
         writes: written_params(data, &own),
+        calls: calls_of(data, &own, &keys),
         returns: return_classes(data, &own),
         params: param_facts(cx, &own),
         facts: facts_of_file(cx, &own, &local),
@@ -1034,6 +1076,9 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     for (i, w) in &header.writes {
         data.written_elsewhere
             .insert(placed[*i as usize], w.iter().copied().collect());
+    }
+    for (i, c) in &header.calls {
+        data.calls_elsewhere.insert(placed[*i as usize], c.clone());
     }
     for &(i, k, b) in &header.returns {
         data.returns_elsewhere.insert(placed[i as usize], (k, b));
@@ -1247,6 +1292,37 @@ fn return_classes(data: &Data, own: &[u32]) -> Vec<(u32, u8, u16)> {
             (i as u32, k, b)
         })
         .collect()
+}
+
+/// [`Header::calls`]: by place among the file's declarations, the functions each loft
+/// function calls but its operators, by key.  A key holding a space could not be read back; no key does
+/// ([`Keys::def`]), and a function whose callee would is left without the line, which reads
+/// as no edges.
+fn calls_of(data: &Data, own: &[u32], keys: &Keys) -> Vec<(u32, Vec<String>)> {
+    let mut out = Vec::new();
+    for (i, &d) in own.iter().enumerate() {
+        if !data.has_loft_body(d) {
+            continue;
+        }
+        let mut callees: Vec<u32> = Vec::new();
+        data.def(d).code().walk(&mut |v| {
+            if let Value::Call(c, _) = v
+                && !callees.contains(c)
+            {
+                callees.push(*c);
+            }
+        });
+        // An operator has no body, so no edges past it: it is left out.
+        let named: Vec<String> = callees
+            .iter()
+            .filter(|&&c| !data.def(c).is_operator())
+            .map(|&c| keys.def(c))
+            .collect();
+        if !named.is_empty() && !named.iter().any(|k| k.contains(char::is_whitespace)) {
+            out.push((i as u32, named));
+        }
+    }
+    out
 }
 
 /// [`Header::writes`]: by place among the file's declarations, each loft function's written
@@ -1842,6 +1918,9 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
         let list: Vec<String> = w.iter().map(u16::to_string).collect();
         let _ = writeln!(keys, "@writes {i} {}", list.join(" "));
     }
+    for (i, c) in &header.calls {
+        let _ = writeln!(keys, "@calls {i} {}", c.join(" "));
+    }
     for (i, k, b) in &header.returns {
         let _ = writeln!(keys, "@returns {i} {k} {b}");
     }
@@ -1918,6 +1997,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         value_structs: Vec::new(),
         holders: Vec::new(),
         writes: Vec::new(),
+        calls: Vec::new(),
         returns: Vec::new(),
         params: Vec::new(),
         never_mints: Vec::new(),
@@ -2024,6 +2104,11 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
                 u8::try_from(k).unwrap_or(3),
                 u16::try_from(b).unwrap_or(u16::MAX),
             ));
+        }
+    } else if let Some(list) = line.strip_prefix("@calls ") {
+        let mut n = list.split(' ');
+        if let Some(i) = n.next().and_then(|i| i.parse::<u32>().ok()) {
+            header.calls.push((i, n.map(str::to_string).collect()));
         }
     } else if let Some(list) = line.strip_prefix("@writes ") {
         let mut n = list.split(' ').filter_map(|n| n.parse::<u32>().ok());

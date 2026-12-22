@@ -702,6 +702,8 @@ pub(crate) fn static_calls(data: &Data) -> CallGraph {
     let n = data.definitions.len();
     let mut starts = Vec::with_capacity(n + 1);
     let mut callees: Vec<u32> = Vec::with_capacity(4 * n);
+    // @PLN249 B18 — a function placed from its header calls what its header says.
+    let placed = crate::headers::placed_calls(data);
     for d in 0..n as u32 {
         let from = callees.len();
         starts.push(from as u32);
@@ -712,6 +714,11 @@ pub(crate) fn static_calls(data: &Data) -> CallGraph {
                 callees.push(*c);
             }
         });
+        for &c in placed.get(&d).map_or(&[][..], Vec::as_slice) {
+            if !callees[from..].contains(&c) {
+                callees.push(c);
+            }
+        }
     }
     starts.push(callees.len() as u32);
     CallGraph { starts, callees }

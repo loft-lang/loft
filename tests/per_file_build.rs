@@ -4004,3 +4004,47 @@ fn a_placed_library_files_warnings_are_said_by_every_build() {
     let _ = fa::remove_dir_all(&dir);
     assert_eq!((first, second), (2, 2), "the warnings of the first and second build");
 }
+
+/// @PLN249 B18 step 1 — a header names what each of its functions calls, by key, in the order
+/// its body first calls them: the edges a placed function keeps in the call graph
+/// (`work_buffer::static_calls`).  Operators have no body and are left out.  Answers by hand:
+/// `user(3)` is `g(3) + f(3)` = `(3 + 1) * 3 + (3 + 1)` = 16.
+#[test]
+fn a_header_names_what_its_functions_call() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("header_calls");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/h.loft",
+            "pub fn f(x: integer) -> integer { x + 1 }\npub fn g(x: integer) -> integer { f(x) * 3 }\n",
+        ),
+        (
+            "lib/u.loft",
+            "use h;\npub fn user(n: integer) -> integer { h::g(n) + h::f(n) }\n",
+        ),
+        (
+            "main.loft",
+            "use u;\nfn main() {\n  println(\"{u::user(3)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "16");
+    let keys = |file: &str| {
+        fa::read_to_string(dir.join(".loft/per-file/main/hdr").join(file))
+            .unwrap_or_else(|e| panic!("read {file}: {e}"))
+    };
+    let calls = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter_map(|l| l.strip_prefix("@calls "))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(calls(&keys("u.hdr.keys")), ["0 h::n_g h::n_f"]);
+    assert_eq!(calls(&keys("h.hdr.keys")), ["1 h::n_f"]);
+    let _ = fa::remove_dir_all(&dir);
+}
