@@ -2081,7 +2081,7 @@ elapsed_ms  = elapsed_us / 1000
 </section>
 <section class="print-section" id="23-safety">
 <h1>Safety</h1>
-<p>Loft catches most mistakes at compile time. The ones that get through are surprises rather than crashes: a value that reads as null, a count in the wrong unit, a write that lands somewhere else than you meant. This page collects the ones that catch people out, and most sections prove themselves with a live example you can run. Helper used in the <code>??</code> double-evaluation example below. Increments the call counter and returns the given value unchanged.</p>
+<p>@EXPECT_WARNING: the left operand of this <code>&lt;</code> may be null Loft catches most mistakes at compile time. The ones that get through are surprises rather than crashes: a value that reads as null, a count in the wrong unit, a write that lands somewhere else than you meant. This page collects the ones that catch people out, and most sections prove themselves with a live example you can run. Helper used in the <code>??</code> double-evaluation example below. Increments the call counter and returns the given value unchanged.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">counted_call</span>(calls: &amp;<span class="ty"><a href="stdlib-types.html">integer</a></span>, value: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {
   calls += <span class="nm">1</span>;
   value
@@ -2127,8 +2127,9 @@ elapsed_ms  = elapsed_us / 1000
 <pre><code>  zero = <span class="nm">0</span>;
   n = <span class="nm">1</span> / zero ?? <span class="kw">null</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!n, <span class="st">"div-by-zero defended with `?? null` is null"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(n != <span class="nm">0</span>, <span class="st">"null is not zero; it is -9 223 372 036 854 775 808"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(n &lt; <span class="nm">0</span>, <span class="st">"i64::MIN is the most negative 64-bit integer"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(n != <span class="nm">0</span>, <span class="st">"null is not zero; it is -9 223 372 036 854 775 808"</span>);</code></pre>
+<p>A null orders below every value, so <code>n &lt; 0</code> is true; comparing a value that may be null with <code>&lt;</code> warns, since a missing value passes every "less than" test.</p>
+<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(n &lt; <span class="nm">0</span>, <span class="st">"i64::MIN is the most negative 64-bit integer"</span>);</code></pre>
 <p>Arithmetic on null propagates: null plus anything is null.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(! (n + <span class="nm">1</span>), <span class="st">"null + 1 is still null"</span>);</code></pre>
 <p>Text null is no text at all, not the empty string and not a NUL character. A <code>text?</code> local or field can hold it; a plain <code>text</code> cannot, and a parse respects that.</p>
