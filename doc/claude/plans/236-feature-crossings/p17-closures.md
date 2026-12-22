@@ -464,7 +464,12 @@ decided while the TEMPLATE is parsed, where `x` is the type variable (`Reference
 type variable in a cell generic over `T`, substituted with the rest, or each instance
 rewrites its substituted IR to the cell form.
 
-**Stage 2 waits on a fork.**  A struct binding copies (`y = x; x.a = 50` leaves `y.a`), so
+**Stage 2, the nullable records (loft#2949): built 2026-12-22, by ruling A below.**  A captured
+`S?` or enum-with-fields `E?` local a closure writes lives in a cell `__cell_opt_rec_<type>`, and
+every closure over the name reads through it.  The dense records and collections are not built:
+the fork below is theirs.
+
+**Stage 2 waited on a fork.**  A struct binding copies (`y = x; x.a = 50` leaves `y.a`), so
 for the outer function a cell overwritten in place cannot be told from a rebind.  But a
 closure that only READS a record shares it (`(L-CapHeap)`), and the ruling says it keeps
 the record of its build when the outer name is written whole — while a writing closure

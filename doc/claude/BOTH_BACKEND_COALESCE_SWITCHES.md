@@ -248,3 +248,14 @@ back once the body is whole and pass 2 copies the local into the buffer at each 
 rename: the store a bind displaces leaks, and a run that took the subject temp's store frees it
 twice or reads it after its release.  Guards
 `loft-suite/rules/ownership/O-Witness/a-local-a-return-answers-before-a-coalesce-binds-it-is-copied-into-the-buffer.loft`.
+
+A `??`, `if` or `match` written to a nullable slot is bound to a name first when one of its arms
+is a captured record or a variable that holds one, so the slot takes a copy and the variable keeps
+its record (`@FR-H-FreeTwice`; `Parser::name_coalesced`).  **`LOFT_NO_COALESCE_NAME=1`** writes the
+join directly, and the slot's copy releases the captured record.  Guard
+`loft-suite/rules/heap/H-FreeTwice/2949-a-join-over-a-captured-record-is-written-to-a-slot.loft`.
+A temp an arm hands out is moved past the arm's releases also when its release stands behind a
+test per hidden buffer of the callee (`@FR-H-FreeTwice`; `scope_free_op_var`).
+**`LOFT_NO_GUARDED_RELEASE_VAR=1`** sees only a bare release, and
+`return if c { a } else { f(a, k) ?? a }` frees the record it answers.  Guard
+`loft-suite/rules/heap/H-FreeTwice/a-coalesced-answer-leaves-an-arm-whose-callee-takes-two-buffers.loft`.
