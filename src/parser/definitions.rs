@@ -6181,6 +6181,20 @@ impl Parser {
                     break;
                 }
                 self.type_fact = AliasFact::Plain;
+                // `@FR-H-RefElem` — a stored reference is a struct FIELD; a tuple member holds a
+                // value, and a `reference<T>` member was written as a copy of the record and
+                // read as a pointer to one (loft#2926).  Every tuple type, wherever it is
+                // written, reads its members here.
+                if matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n) if n == "reference")
+                {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a tuple cannot hold a `reference<…>` member — a tuple member holds a \
+                         value; name the pair as a struct with a reference field instead: \
+                         `struct Link {{ k: integer, r: reference<T>? }}`"
+                    );
+                }
                 let member = self.parse_type_full(on_d, false);
                 facts.push(std::mem::take(&mut self.type_fact));
                 if let Some(tp) = member {

@@ -13048,11 +13048,11 @@ impl Data {
     /// storage spelling is normalised.
     /// ⚠ A `u16::MAX` in the list is not a lifetime dep at all — it is the pointer/share
     /// MARKER, which is how an explicitly written `reference<T>` spells itself, and `(L-Ref)`
-    /// keeps that a 4-byte record pointer rather than inline bytes. Stripping it would inline
-    /// the target: `struct Node { p: (integer, reference<Node>) }` became a type of infinite
-    /// size and loft#1498's cycle report refused it, which is that guard's own control
-    /// (`parse_errors::a_reference_self_tuple_member_is_not_a_cycle`). So the normalisation
-    /// applies to an INFERRED dep list only, and a marked list is left exactly as written.
+    /// keeps that a 4-byte record pointer rather than inline bytes.  A tuple type written in
+    /// the source refuses a `reference<T>` member (`@FR-H-RefElem`), but a marked type can
+    /// still arrive here through a substitution, and stripping the marker would inline its
+    /// target.  So the normalisation applies to an INFERRED dep list only, and a marked list
+    /// is left exactly as written.
     pub fn tuple_member_stored(t: &Type) -> Type {
         // `@FR-T-Record`, `@FR-L-Tuple` — a stored tuple's global `__tuple<…>` record owns its
         // inline members, so frame-local deps on `text`, collections, records, enums, functions

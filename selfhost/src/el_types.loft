@@ -1284,6 +1284,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
     STyTuple { at, elems } => {
       ts: vector<ir::TypeT> = [];
       for m in elems {
+        // `@FR-H-RefElem` — a tuple member holds a value, never a `reference<T>` (loft#2926).
+        ref_at = match e.p.nodes[m] { STy { at: ma, name: mn, member: mm } => if mn == "reference" && mm == "" { ma } else { -1 }, _ => -1 };
+        if ref_at >= 0 {
+          el::diag_error(e, ref_at, "a tuple cannot hold a `reference<…>` member — a tuple member holds a value; name the pair as a struct with a reference field instead: `struct Link {{ k: integer, r: reference<T>? }}`");
+        }
         mt = parse_type(e, m);
         if mt == null {
           return null;
