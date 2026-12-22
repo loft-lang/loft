@@ -4589,12 +4589,18 @@ fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
 ///   "x")` writes "xt" and adds its length to 40 — 42, then 402;
 /// - the partner's signature names the member's type: `show(make(4))` is 40 + 1 — 41, then 401;
 /// - the partner takes a vector of the member's type, whose wrapper waits for the binding:
-///   `tag(4)` totals `[Job { n: 4 }]` as 40 + 1 — 41; a second job of 1 makes it 51.
+///   `tag(4)` totals `[Job { n: 4 }]` as 40 + 1 — 41; a second job of 1 makes it 51;
+/// - the partner's body names the member's function (`a::def`'s local `state`), so the whole
+///   program walks `d::state`, `shape` and `def` as one group, `state` first, and mints the
+///   buffer `state` hands `shape` on the second pass, after `tail`: the job walks `def` from its
+///   header (`@mentions`).  "x expected=ref(q1)?end19"; the line "xy" makes it end20.
 ///
 /// @falsified-at 6650336cd0 two ways: `bind_late` binding nothing — the third shape's lone job
 /// failed and the group ran; the parsed-file rule kept for a lone job — the job parsed `a`
 /// ("uses d, which this program parses").  At fa8d81651e with the late vector elements made at
-/// placement — `lone_vector`'s job stopped on an index out of bounds and the group ran.
+/// placement — `lone_vector`'s job stopped on an index out of bounds and the group ran.  At
+/// ae7c220c94 with the placed functions left out of the walk — `lone_walk`'s unit minted
+/// `state`'s `__work_c1` before `tail`.
 #[test]
 fn a_member_and_its_partner_naming_each_other_are_built_alone() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -4626,6 +4632,18 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
             "use a;\npub struct Job { pub n: integer }\npub fn tag(n: integer) -> integer { a::total([Job { n: n }]) }\n",
             "use d;\nfn main() {\n  println(\"{d::tag(4)}\");\n}\n",
             ("41", "[Job { n: n }]", "[Job { n: n }, Job { n: 1 }]", "51"),
+        ),
+        (
+            "lone_walk",
+            "use d;\npub struct Env { pub names: vector<text> }\npub fn def(e: Env, n: integer) -> text {\n  state = n + 1;\n  \"{e.names[n]}{state}\"\n}\n",
+            "use a;\npub enum Ty { Lit, Opt { pub inner: integer }, Ref { pub n: integer }, Re { pub k: integer } }\npub fn state(e: a::Env, t: Ty, show: boolean) {\n  line = \"x\";\n  if show {\n    line += \" expected={shape(e, t)}\";\n  }\n  tail = \"end{len(line)}\";\n  line += tail;\n  println(line);\n}\nfn shape(e: a::Env, t: Ty) -> text {\n  match t {\n    Lit => \"lit\",\n    Opt { inner } => \"{shape(e, Ty::Ref { n: inner })}?\",\n    Ref { n } => \"ref({a::def(e, n)})\",\n    Re { k } => shape(e, Ty::Ref { n: k }),\n  }\n}\n",
+            "use d;\nuse a;\nfn main() {\n  d::state(a::Env { names: [\"q\"] }, d::Ty::Opt { inner: 0 }, true);\n}\n",
+            (
+                "x expected=ref(q1)?end19",
+                "line = \"x\"",
+                "line = \"xy\"",
+                "xy expected=ref(q1)?end20",
+            ),
         ),
     ];
     for (name, a, d, main, (first, from, to, second)) in cases {
