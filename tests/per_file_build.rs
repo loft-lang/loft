@@ -4701,11 +4701,13 @@ fn a_member_and_its_partner_naming_each_other_are_built_alone() {
 ///   `Parser::walks_later`).  "__ref_3" is at 0: `[2,0] 2`;
 /// - the body: whether `a::backings` may hand its field `out.recs` to `d::confined` as the
 ///   buffer is asked of `confined`'s body, which the whole program's second pass has not read
-///   yet: it declines, and so does the job, whose header says the body fills
-///   (`Parser::body_final`).  `[30,40]`, and `m` from 6 to 9.
+///   yet: it declines, and so does the job, whose header says the body fills (`Parser::row_of`
+///   answers late for it).  `[30,40]`, and `m` from 6 to 9.
 ///
 /// @falsified-at 7cd5ec5aec with `walks_later` answering false — `lone_later`'s stored unit
-/// minted `__work_c1` as `v9`, where the fresh build has `b`.
+/// minted `__work_c1` as `v9`, where the fresh build has `b`.  At 732d6fa529 two ways, each
+/// making `lone_late_body`'s `@api` move and the group run: `row_of` answering final for a
+/// placed function read later, and `buffer_exits` asking every body.
 #[test]
 fn a_member_built_alone_sees_a_partner_read_later_as_declared() {
     let loft = env!("CARGO_BIN_EXE_loft");
