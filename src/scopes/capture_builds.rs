@@ -833,18 +833,17 @@ fn borrow_branch_shared(data: &Data, function: &Function, code: &Value, out: &mu
             .collect();
         // One record may hold a closure both by its own name and through the branch
         // (`fn(q) { if d { a(q) } else { fwd(q) } }`): the capture that always holds it owns.
-        let named: Vec<(u16, u32)> = leavers
-            .iter()
-            .filter(|&&i| !caps[i].held.branch)
-            .flat_map(|&i| caps[i].held.roots.iter().copied())
-            .collect();
-        let one_record = leavers
-            .windows(2)
-            .all(|w| caps[w[0]].record_local == caps[w[1]].record_local);
-        let covered = one_record
-            && leavers
-                .iter()
-                .all(|&i| caps[i].held.roots.iter().all(|r| named.contains(r)));
+        // Asked record by record: a function may answer either of two such records, and the one
+        // that stays is stood down in the arm that returns the other.
+        let covered = leavers.iter().all(|&i| {
+            caps[i].held.roots.iter().all(|r| {
+                leavers.iter().any(|&j| {
+                    caps[j].record_local == caps[i].record_local
+                        && !caps[j].held.branch
+                        && caps[j].held.roots.contains(r)
+                })
+            })
+        });
         if leavers.len() > 1 && !covered {
             continue;
         }

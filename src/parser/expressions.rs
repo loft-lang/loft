@@ -13094,6 +13094,9 @@ use a separate collection or add after the loop"
                         && lambda != u32::MAX
                         && assigned_fn_ref(code, var_nr) == Some(lambda);
                     self.vars.note_fn_lambda(var_nr, held.then_some(lambda));
+                    let mut given = crate::variables::FnSources::default();
+                    assigned_fn_sources(code, var_nr, &self.data, &mut given);
+                    self.vars.note_fn_sources(var_nr, given);
                 }
                 self.last_closure_lambda = u32::MAX;
                 // `@FR-B-Ref-Lvalue` — `x = &E!` links the place `E` and then halts where it is
@@ -16173,6 +16176,50 @@ fn assigned_fn_ref(code: &Value, var: u16) -> Option<u32> {
         Value::Insert(ops) => ops.iter().find_map(|op| assigned_fn_ref(op, var)),
         Value::Block(bl) => bl.operators.iter().find_map(|op| assigned_fn_ref(op, var)),
         _ => None,
+    }
+}
+
+/// What `var` may be assigned in `code`, one entry per arm of a branch.
+fn assigned_fn_sources(
+    code: &Value,
+    var: u16,
+    data: &crate::data::Data,
+    out: &mut crate::variables::FnSources,
+) {
+    fn tail(v: &Value, data: &crate::data::Data, out: &mut crate::variables::FnSources) {
+        let captures = |d: i64| {
+            u32::try_from(d)
+                .is_ok_and(|d| d < data.definitions() && data.def(d).closure_record() != u32::MAX)
+        };
+        match v.unspan() {
+            Value::Var(w) => out.named.push(*w),
+            Value::If(_, t, f) => {
+                tail(t, data, out);
+                tail(f, data, out);
+            }
+            Value::Block(bl) if !bl.operators.is_empty() => {
+                tail(&bl.operators[bl.operators.len() - 1], data, out);
+            }
+            Value::Insert(ops) if !ops.is_empty() => tail(&ops[ops.len() - 1], data, out),
+            Value::Null => {}
+            Value::Int(d) if !captures(i64::from(*d)) => out.plain = true,
+            Value::FnRef(d, _, _) if !captures(i64::from(*d)) => out.plain = true,
+            _ => out.unnamed = true,
+        }
+    }
+    match code.unspan() {
+        Value::Set(v, value) if *v == var => tail(value, data, out),
+        Value::Insert(ops) => {
+            for op in ops {
+                assigned_fn_sources(op, var, data, out);
+            }
+        }
+        Value::Block(bl) => {
+            for op in &bl.operators {
+                assigned_fn_sources(op, var, data, out);
+            }
+        }
+        _ => {}
     }
 }
 

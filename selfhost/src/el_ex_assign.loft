@@ -6,6 +6,7 @@
 // `el_ex_closure` (a lambda and the closure record it captures into), `el_ex_tuple` (tuple
 // literals, member reads and copies), `el_ex_name` (a name, a type or a size as a value) and
 // `el_ex_bind` (what a bind to a local lowers to beside the `Set`).
+use el_fn_sources;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -1768,19 +1769,14 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   }
   // (`set_closure_var_of`: a local assigned while a capturing lambda's record is pending holds
   // that record — what a void call through it writes its by-value captures back from.)
-  if op == "=" && vars.closure_made {
-    cbv = match e.p.nodes[target] { SName { name: cbn, member: cbm } => if cbm == "" { el_vars::var(vars, cbn) } else { -1 }, _ => -1 };
-    if cbv >= 0 && !vars.closure_bound.contains(cbv) {
-      vars.closure_bound += [cbv];
-      vars.closure_bound_d += [vars.closure_made_d];
-    } else if cbv >= 0 {
-      for cb in vars.closure_bound {
-        if cb == cbv && (vars.closure_bound_d[cb#index] ?? -1) != vars.closure_made_d {
-          vars.closure_bound_d[cb#index] = -1;
-        }
-      }
+  if op == "=" {
+    fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
+    if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
+      el_fn_sources::note_bind(e, vars, fsv, r.code);
     }
-    vars.closure_made = false;
+  }
+  if op == "=" && vars.closure_made {
+    el_fn_sources::note_closure(vars, match e.p.nodes[target] { SName { name: cbn, member: cbm } => if cbm == "" { el_vars::var(vars, cbn) } else { -1 }, _ => -1 });
   }
   if op == "=" && vars.last_closure_w >= 0 {
     av = match e.p.nodes[target] { SName { name: an, member: am } => if am == "" { el_vars::var(vars, an) } else { -1 }, _ => -1 };

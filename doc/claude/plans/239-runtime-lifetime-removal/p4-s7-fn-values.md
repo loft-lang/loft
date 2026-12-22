@@ -246,8 +246,8 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    captured fn local chosen by a branch refused by the C backend (#2925), and one closure adopted
    by two lambda records through two aliases or views of one root (#2927, a static grouping key).
    Through a branch's choice beside another capture (#2929) the records that stay borrow and
-   the one that leaves owns, which the compiler decides; a function answering either of two such
-   lambdas (D-clo-53), and an alias rebound after the capture (#2928), are P5's cases
+   the one that leaves owns, which the compiler decides, per arm where a function answers either
+   of two such lambdas; one over a closure with no name of its own (D-clo-53), and an alias rebound after the capture (#2928), are P5's cases
    ([closures-as-values.md](closures-as-values.md) § What it answers), not S7's.
    *4b built*: `fn_call_ref_to` keeps the work buffers it allocates apart from the answer
    buffers (`fnref_work`), and the callee's return frees them outright — `(R-WorkBuffer)`'s
