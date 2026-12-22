@@ -694,7 +694,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nb2 + [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
       continue;
     }
-    x = el_ex_assign::expression(e, vars, it);
+    x = el_ex_into::record_item(e, vars, el_ex_assign::expression(e, vars, it), inner, it#index);
     // (A value typed by one of a struct enum's variants — `sh = Circle { … }` — is an item of
     // the enum's vector, and `null` or a nullable element is admitted across element types with
     // `@FR-N-Store`'s notice on non-null slots.)

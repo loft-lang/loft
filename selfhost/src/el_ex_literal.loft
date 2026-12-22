@@ -1243,7 +1243,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
   }
   conv: vector<Ex> = [];
-  for x in xs {
+  for raw_x in xs {
+    x = el_ex_into::dense_read(e, vars, raw_x, in_t);
     // `@FR-N-Dense`, loft#1416 (`Parser::parse_item`): a `null` into a DENSE plain-enum element
     // is a real precision loss — the slot packs the discriminant byte, and the author asked for a
     // vector that holds a value, not its absence.  A `vector<E?>` element takes the typed null.
@@ -1291,7 +1292,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         nl = el_convert::null_of(e, el_types::base(in_t));
         if nl != null {
           // `@FR-N-Store`: the element is a slot, and a bare `null` into a non-null one is asked.
-          _ = el_convert::n_store_violation(e, x.tp, in_t, "element {x#index} of this vector literal", e.at);
+          _ = el_convert::n_store_violation(e, x.tp, in_t, "element {raw_x#index} of this vector literal", e.at);
           conv += [ex(if e.first_pass { x.code } else { nl! }, in_t)];
           continue;
         }
@@ -1301,7 +1302,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         // store face is LENIENT here (`convert_store_lenient`) — a nullable value into a non-null
         // element warns at every width, a narrow one too, and the store proceeds.
         if !e.first_pass && !(in_t is TyOptional) {
-          ew = "element {x#index} of this vector literal";
+          ew = "element {raw_x#index} of this vector literal";
           ecure = el_convert::null_cure(e, vars, x.code, ew, el_convert::source_type_name(e, el_types::base(x.tp)), false);
           _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew, e.at, cure_for: ecure, never_error: true);
         }
@@ -1377,7 +1378,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
     prev_what = e.nstore_what;
-    e.nstore_what = "element {x#index} of this vector literal";
+    e.nstore_what = "element {raw_x#index} of this vector literal";
     // (The first pass converts nothing: an element with a member declared below is unresolved
     // there on both sides, and the second pass decides — loft#944.)
     cx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };

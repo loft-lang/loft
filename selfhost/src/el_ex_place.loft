@@ -1077,6 +1077,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   vars.self_read = outer_self;
   vars.self_stage = outer_stage;
   pt = p.tp;
+  // A DENSE record place is no slot of `S?`: a tagged value stored there is the pointer, as a
+  // local's is (`@FR-L-Null-Which`), and the store below reports it (`@FR-N-Store`, @C163).
+  if op == "=" {
+    x = el_ex_into::dense_read(e, vars, x, el_types::base(pt));
+  }
   // `@FR-Col-Insert` (`@FR-B-Ref-Read`) — collection `+=` routes in `el_ex_append`.
   if op == "+=" {
     pca = el_ex_append::place_collection_append(e, vars, p, x, is_tvfield);
@@ -1499,7 +1504,21 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     return ex(w1!, ir::TyVoid);
   }
   if op == "=" && struct_ref(e, el_types::base(pt)) >= 0 {
-    if !(pt is TyOptional) && (x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) == struct_ref(e, el_types::base(pt)) && el::def(e, struct_ref(e, el_types::base(pt))).def_type == el::DT_STRUCT && calls(e, el_ir::unspan(p.code), "OpGetField") {
+    // (An element whose index is proven is a dense place too.)
+    dense_place = calls(e, el_ir::unspan(p.code), "OpGetField") || calls(e, el_ir::unspan(p.code), "OpGetVector") || calls(e, el_ir::unspan(p.code), "OpVectorRef");
+    // A bare `null` into a dense record place is the type's default (@C163, `copy_ref`).
+    if !(pt is TyOptional) && x.tp is TyNull && el::def(e, struct_ref(e, el_types::base(pt))).def_type == el::DT_STRUCT && dense_place {
+      ntd = el_ex_object::object_expr(e, vars, el::def(e, struct_ref(e, el_types::base(pt))).name, "", [], null);
+      if !e.first_pass {
+        nnm = el_convert::source_type_name(e, el_types::base(pt));
+        el::diag_warn(e, "null-into-non-null", e.at, "`null` is stored into the assignment target of the non-null type `{nnm}` — the slot takes `{nnm}`'s default, as `?` gives it; declare it `{nnm}?` to make that explicit");
+      }
+      if e.first_pass || el_types::is_unknown(ntd.tp) {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      return record_place_write(e, vars, p.code, el_types::base(pt), ntd);
+    }
+    if !(pt is TyOptional) && (x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) == struct_ref(e, el_types::base(pt)) && el::def(e, struct_ref(e, el_types::base(pt))).def_type == el::DT_STRUCT && dense_place {
       if !e.first_pass {
         fcure = el_convert::null_cure(e, vars, x.code, "the assignment target", el_convert::source_type_name(e, el_types::base(x.tp)), false);
         _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), el_types::base(pt), "the assignment target", e.at, consequence: "when it is null the slot takes `{el_convert::source_type_name(e, el_types::base(pt))}`'s default, as `?` gives it", cure_for: fcure);

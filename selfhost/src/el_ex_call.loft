@@ -631,6 +631,12 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     pt = a.typedef[0];
     at = types[a#index] ?? ir::TyUnknown { n: 0 };
     arg = given[a#index] ?? ir::NdNull;
+    // `@FR-L-Null-Which`, `@FR-N-Store` — a tagged `__nullable<S>` handed to a dense `S` is the
+    // slot's spelling of `S?`: read through its tag, it is reported and handed on as any `S?`
+    // is.  (A `&S` parameter's, below, once a binder has been refused.)
+    dx = el_ex_into::dense_read(e, vars, ex(arg, at), pt);
+    arg = dx.code;
+    at = dx.tp;
     // (An empty `[]` is read at its parameter's vector on pass 1 too — `parse_vector` under the
     // parameter's hint — its `_vec_N` and `_elm_N` minted there.)
     // (An empty `[]` given a KEYED parameter is that collection, empty, in a `__kvb_N` of its own —
@@ -694,6 +700,19 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       if !e.first_pass && !a.value_const && match el_ir::unspan(arg) { NdCall { def_nr: cd } => cd >= 0 && cd < len(e.b.data.definitions) && el::def(e, cd).returned_ref && el::def(e, cd).returned_const, _ => false } {
         el::diag_error(e, -1, "Cannot pass a `const &` return place to mutable `&` parameter '{a.name}' — declare the parameter `const &` or pass a local copy");
       }
+      // (A tagged slot handed to a `&S`: the link is made of a carrier that holds what the slot
+      // reads as, its payload's place or null.)
+      tag_link = match pt { TyRefVar { inner: tli } => el_ex_into::tagged_for_dense(e, at, tli), _ => false };
+      tag_var = if tag_link { match el_ir::unspan(arg) { NdVar { n: tlv } => tlv, _ => -1 } } else { -1 };
+      if tag_link {
+        if e.first_pass {
+          conv += [arg];
+          continue;
+        }
+        lx = el_ex_into::dense_read(e, vars, ex(arg, at), el_types::unlink(pt));
+        arg = lx.code;
+        at = lx.tp;
+      }
       match at {
         TyOptional { inner: ain } => {
           p_inner = el_types::unlink(pt);
@@ -715,6 +734,14 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           el::diag_error(e, -1, "a captured variable cannot be passed to the nullable `&` parameter `{a.name}` of `{cn_c}` inside its closure — `{cn_c}` may give it a new record, which the variable outside the closure would not hold; pass it outside the closure, or give it a record before the closure is built");
         }
         conv += [arg];
+        continue;
+      }
+      if tag_link {
+        conv += [el_ex_link::place_carrier(e, vars, arg, at, "convert_store_as")];
+        // `@FR-N-Guard` — the callee may write the place: what was proven ends here.
+        if tag_var >= 0 {
+          el_ex_proof::end_proofs_of(e, vars, tag_var);
+        }
         continue;
       }
       l = el_ex_link::link_argument(e, vars, arg, at, pt);
