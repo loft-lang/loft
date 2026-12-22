@@ -907,6 +907,14 @@ fn split_public(data: &mut Data, vr: &crate::opt::value_records::layout::ValueRe
         }
         redirect_calls(&mut def.code, &to);
     }
+    // `@FR-R-TailSelf`: the function's own tail self-call now calls the copy, so the copy is
+    // the one that loops and the API reaches it once.  The parser's admission names the loop,
+    // so it moves to the copy: the API no longer calls itself, and the copy must jump.
+    for (&d, &t) in &to {
+        if data.tail_self_admitted.remove(&d) {
+            data.tail_self_admitted.insert(t);
+        }
+    }
     true
 }
 

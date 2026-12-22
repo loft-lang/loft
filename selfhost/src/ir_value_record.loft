@@ -128,7 +128,31 @@ fn split_public(b: ir::Bundle, vr: opt_vr_layout::ValueRecords) -> boolean {
     nc = redirect_calls(def.code[0]!, to);
     b.data.definitions[def#index].code = [nc];
   }
+  // `@FR-R-TailSelf`: the function's own tail self-call now calls the copy, so the copy is
+  // the one that loops and the API reaches it once.  The parser's admission names the loop,
+  // so it moves to the copy: the API no longer calls itself, and the copy must jump.
+  moved: vector<integer> = [];
+  for k in 0..len(to) / 2 {
+    if scope_fn::has(b.tail_self_admitted, to[2 * k]!) {
+      moved += [to[2 * k + 1]!];
+    }
+  }
+  if len(moved) > 0 {
+    kept = [for x in b.tail_self_admitted if !has_api(to, x) { x }] + moved;
+    kept.sort();
+    b.tail_self_admitted = kept;
+  }
   true
+}
+
+// Is `d` one of the API halves (even positions) of the `[api, copy, …]` pairs in `to`?
+fn has_api(to: vector<integer>, d: integer) -> boolean {
+  for k in 0..len(to) / 2 {
+    if to[2 * k]! == d {
+      return true;
+    }
+  }
+  false
 }
 
 // ---- Declines ------------------------------------------------------------------------------
