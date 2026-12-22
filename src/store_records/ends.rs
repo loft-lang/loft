@@ -987,7 +987,7 @@ impl Run<'_> {
         }) else {
             return;
         };
-        let name = def.variables.label(p).to_string();
+        let name = self.var_name(p);
         let site = self.note_site();
         self.find(
             "wrong-end",

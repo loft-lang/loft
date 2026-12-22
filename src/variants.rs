@@ -869,13 +869,13 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         &name,
         "a parameter answered by a copy (@PLN239 P4 S5)",
     );
-    copy_body(data, v, mask);
+    copy_body(data, v, mask, f);
     v
 }
 
 /// Rewrite `v`'s body so each exit answering a parameter in `mask` as itself answers a copy
 /// of it in the return buffer, and its return names those parameters no more.
-fn copy_body(data: &mut Data, v: u32, mask: u64) {
+fn copy_body(data: &mut Data, v: u32, mask: u64, of: u32) {
     let w = retbuf_var(data, v).expect("a copy body answers in its return buffer");
     let masked = masked_params(data, v, mask);
     // `@FR-O-Move`: a struct-enum answer is a record too, so an exit answering a view of a
@@ -910,7 +910,13 @@ fn copy_body(data: &mut Data, v: u32, mask: u64) {
         masked,
         ret,
         buffer: w,
+        calls: borrowing_calls(data, v),
+        chain: Vec::new(),
     };
+    let mut ops = ops;
+    if !ops.masked.is_empty() {
+        ops.chain = chain_targets(data, v, of, &ops.calls, !ops.dense);
+    }
     let mut params = Vec::new();
     {
         let def = data.def(v);
@@ -989,23 +995,7 @@ pub fn fill_value_bodies(data: &mut Data) {
         if data.def(of).variables.done {
             continue;
         }
-        data.refill_ir_twin(
-            of,
-            t,
-            crate::twins::Assumption::Variant("value body"),
-            "a function value answers in its return buffer (@PLN239 P4 S7)",
-        );
-        let mask = value_mask(data, t);
-        if let Ok(mask) = mask {
-            copy_body(data, t, mask);
-        }
-        if report {
-            eprintln!(
-                "value body {}: {}",
-                data.def(of).name,
-                mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
-            );
-        }
+        fill_record_value_body(data, t, of);
     }
     // A lambda is only ever called through a value, so its own body is its value body.
     let lambdas: Vec<u32> = (0..data.definitions())
@@ -1037,7 +1027,7 @@ pub fn fill_value_bodies(data: &mut Data) {
         }
         let mask = value_mask(data, d);
         if let Ok(mask) = mask {
-            copy_body(data, d, mask);
+            copy_body(data, d, mask, d);
         }
         if report
             && !matches!(
@@ -1051,6 +1041,28 @@ pub fn fill_value_bodies(data: &mut Data) {
                 mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
             );
         }
+    }
+}
+
+/// Give value body `t` its origin `of`'s body, each exit answering a parameter copying it
+/// ([`copy_body`]).
+fn fill_record_value_body(data: &mut Data, t: u32, of: u32) {
+    data.refill_ir_twin(
+        of,
+        t,
+        crate::twins::Assumption::Variant("value body"),
+        "a function value answers in its return buffer (@PLN239 P4 S7)",
+    );
+    let mask = value_mask(data, t);
+    if let Ok(mask) = mask {
+        copy_body(data, t, mask, of);
+    }
+    if crate::env_once!(std::env::var("LOFT_VALUE_BODY").is_ok_and(|v| v == "report")) {
+        eprintln!(
+            "value body {}: {}",
+            data.def(of).name,
+            mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
+        );
     }
 }
 
@@ -1207,6 +1219,12 @@ struct CopyOps {
     ret: Option<(u32, u16)>,
     /// The return buffer: an exit answering it answers the copy already.
     buffer: u16,
+    /// The calls whose answer may be a borrow ([`copies_call_leaf`]): such a leaf is copied
+    /// into the buffer.
+    calls: Vec<u32>,
+    /// On an optional answer, each borrowing call's value body (`g` → `__vb_g`, or this body for
+    /// a call to its origin): the leaf calls it with this body's buffer ([`chain_targets`]).
+    chain: Vec<(u32, (u32, u16))>,
 }
 
 impl CopyOps {
@@ -1369,6 +1387,39 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
                 "materialized_view_return",
             );
             *node = ops.guard_null(leaf, copy);
+        }
+        // A call that may answer a borrow (`@FR-O-Opaque`): a self call, and any call on an
+        // optional answer, goes to the callee's value body with this buffer, which answers the
+        // buffer or null, so nothing is copied or bound and a self call stays a tail call;
+        // another call on a dense answer has its answer copied into the buffer, read once.
+        Value::Call(g, args)
+            if ops.calls.contains(g)
+                && !args
+                    .iter()
+                    .any(|a| matches!(a.unspan(), Value::Var(x) if *x == w)) =>
+        {
+            if let Some(&(_, (target, at))) = ops.chain.iter().find(|(c, _)| c == g) {
+                let mut args = std::mem::take(args);
+                args[usize::from(at)] = Value::Var(w);
+                *node = Value::Call(target, args);
+                return;
+            }
+            if !ops.dense {
+                return;
+            }
+            let Some((td, kt)) = ops.ret else {
+                return;
+            };
+            let leaf = std::mem::replace(node, Value::Null);
+            let kt = Value::Int(i32::from(kt));
+            let mut ls = ops.mint(w, &kt);
+            ls.push(Value::Call(ops.copy, vec![leaf, Value::Var(w), kt]));
+            ls.push(Value::Var(w));
+            *node = crate::data::v_block(
+                ls,
+                Type::Reference(td, crate::data::Deps::frame1(w)),
+                "materialized_view_return",
+            );
         }
         _ => {}
     }
@@ -1671,8 +1722,9 @@ fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: b
         {
             whole
         }
-        Value::Call(g, _) if !is_projection(data, *g) && data.loft_defined(*g) => {
+        Value::Call(g, args) if !is_projection(data, *g) && data.loft_defined(*g) => {
             *g != f && !crate::use_analysis::may_return_a_borrow(data, *g)
+                || whole && copies_call_leaf(data, f, *g, args)
         }
         // A call through a function value answers a store this body owns (S7's premise).
         Value::CallRef(fv, _) => value_call_answers_owned(data.def(f).variables.tp(*fv)),
@@ -1688,6 +1740,112 @@ fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: b
             Own::Unknown => false,
         },
     }
+}
+
+/// `@FR-O-Opaque`, @PLN239 P4 S7 — can a call that may answer a borrow (a self call, or a callee
+/// answering an argument) be an exit of `f`'s copy body?  Its answer is copied into the return
+/// buffer where it is answered ([`copy_leaf`]), reading the call once; a self call, and any
+/// call on an optional answer, goes to the callee's value body with the buffer instead
+/// ([`chain_targets`]), which keeps a self call in tail position.  Only in a value body (a
+/// `__vb_…` body or a lambda's own): a copy variant keeps its exits.  Not where the call is
+/// handed the return buffer itself, whose copy would read the store it writes.
+/// `LOFT_NO_CALL_LEAF_COPY=1` keeps such a body.
+fn copies_call_leaf(data: &Data, f: u32, g: u32, args: &[Value]) -> bool {
+    let w = retbuf_var(data, f);
+    let name = &data.def(f).name;
+    (name.starts_with("__vb_") || name.starts_with("n___lambda"))
+        && !name.contains('@')
+        && copied_record(&data.def(f).returned).is_some()
+        && (!matches!(data.def(f).returned, Type::Optional(_)) || chainable(data, g))
+        && !args
+            .iter()
+            .any(|a| matches!(a.unspan(), Value::Var(x) if Some(*x) == w))
+        && !crate::env_once!(std::env::var_os("LOFT_NO_CALL_LEAF_COPY").is_some())
+}
+
+/// Can a call to `g` go to a value body of `g`'s, one answering in the buffer it is handed?  A
+/// record answer in a return buffer, from a function of this load with a body of its own: the
+/// parser's terms for a value body (`place_values::value_body`).
+fn chainable(data: &Data, g: u32) -> bool {
+    let def = data.def(g);
+    def.hidden_return_buffer_attr().is_some()
+        && copied_record(def.returned()).is_some()
+        && !def.variables.done
+        && !def.name.starts_with("n___lambda")
+        && def.closure_record() == u32::MAX
+        && !def.returned_ref
+        && def.type_params.is_empty()
+        && !def
+            .attributes
+            .iter()
+            .any(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+        && !crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
+}
+
+/// For each call in `calls` of copy body `v` (origin `of`), the value body that call goes to and
+/// the position of its return buffer: `v` itself for a call to `of`; and where `every` (an
+/// optional answer), `__vb_<callee>` for the others, made and filled here when no value of the
+/// callee asked for one (a cycle stops at the name, already made).  A callee [`chainable`]
+/// refuses is left out.
+fn chain_targets(
+    data: &mut Data,
+    v: u32,
+    of: u32,
+    calls: &[u32],
+    every: bool,
+) -> Vec<(u32, (u32, u16))> {
+    let mut out = Vec::new();
+    for &g in calls {
+        let Some(at) = data.def(g).hidden_return_buffer_attr() else {
+            continue;
+        };
+        let Ok(at) = u16::try_from(at) else {
+            continue;
+        };
+        let target = if g == of {
+            v
+        } else if every && chainable(data, g) {
+            // The parser files a value body under the source that made the value, so the name
+            // is looked up over every definition, not in one source's names.
+            let name = format!("__vb_{}", data.def(g).name);
+            let known = (0..data.definitions())
+                .find(|&d| data.def(d).name == name)
+                .unwrap_or(u32::MAX);
+            if known == u32::MAX {
+                let t = data.add_ir_twin(
+                    g,
+                    crate::twins::Assumption::Variant("value body"),
+                    &name,
+                    "a function value answers in its return buffer (@PLN239 P4 S7)",
+                );
+                fill_record_value_body(data, t, g);
+                t
+            } else {
+                known
+            }
+        } else {
+            continue;
+        };
+        out.push((g, (target, at)));
+    }
+    out
+}
+
+/// The functions `f`'s body calls that may answer a borrow: itself, or a callee answering an
+/// argument.
+fn borrowing_calls(data: &Data, f: u32) -> Vec<u32> {
+    let mut calls = Vec::new();
+    data.def(f).code.walk(&mut |n| {
+        if let Value::Call(g, _) = n
+            && !calls.contains(g)
+            && !is_projection(data, *g)
+            && data.loft_defined(*g)
+            && (*g == f || crate::use_analysis::may_return_a_borrow(data, *g))
+        {
+            calls.push(*g);
+        }
+    });
+    calls
 }
 
 fn answers_param_whole_in(

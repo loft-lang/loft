@@ -382,10 +382,21 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    `own_sweep.py` reads CAUGHT with either copy switch).  Over the rules and the attic the value-body report reads 47 copy bodies,
    one vector forwarder and nothing kept; the sentinel reads A1 = A2 = B = 0 (2559 `borrowed`,
    the keyed answers and place returns step 3 leaves on the witness).
+   *An exit that is a call answering the parameter* was the next kept shape: a recursion ending
+   in its parameter (`down(a, k - 1)`), or a call to a function answering its argument
+   (`same(a)`).  A dense answer copies the call's answer into the buffer where it is answered;
+   an optional one cannot (its null test would read the call twice, and a bound local is the
+   general record bind), so its call goes to the callee's own value body with this buffer —
+   itself for a recursion, else `__vb_<callee>`, made where no value asked for one
+   (`copies_call_leaf`, `chain_targets`; `LOFT_NO_CALL_LEAF_COPY`).  Nothing is bound, so
+   nothing is decided at run time.  Guard `O-Opaque/a-function-value-whose-exit-is-a-call-
+   answering-its-parameter-answers-a-store-its-caller-owns`: with the switch the records read
+   `wrong-end` in each kept body, and the run answers alike while M11 copies the borrow.
    *Owed before the removal:* a record value body the copy cannot take is a wrong free once
    M11 is gone, whatever the program — so nothing may be kept.  `LOFT_VALUE_BODY=report` over
-   the suite is the check today (a `kept` line is the defect); the removal makes it a compiler
-   error at the site, or gives such a body a form that binds nothing.  One origin still gets no
+   the suite is the check today (a `kept` line is the defect), and the store records read such
+   a body as `wrong-end`; the removal makes it a compiler error at the site, or gives such a
+   body a form that binds nothing.  One origin still gets no
    value body: a function an earlier load compiled (the REPL's earlier lines), whose body is
    final; its value answers what it answers, and M11 frees it today.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
