@@ -117,8 +117,8 @@ pub const LONE_REFUSED: &str = "a member built alone needs its group:";
 
 /// `LOFT_LONE_MEMBER=1`, set by the per-file build for the process that builds ONE member of a
 /// `use` cycle while the other members keep their headers (@PLN249 B18): a partner whose
-/// header uses the member is placed once the member's first pass has declared what the
-/// header names (`Parser::place_deferred`).
+/// header names the member's definitions holds them by a late mark, bound once the member's
+/// header sweep has declared them (`headers::bind_late`).
 #[must_use]
 pub fn lone_member() -> bool {
     crate::env_once!(std::env::var_os("LOFT_LONE_MEMBER").is_some())
