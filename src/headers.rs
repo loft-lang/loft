@@ -688,6 +688,11 @@ pub struct Header {
     /// the order its body first calls them, beside the function's own key: a placed function's
     /// edges in the call graph, and the per-file driver's (`per_file_build::in_call_cycles`).
     pub calls: Vec<(u32, String, Vec<String>)>,
+    /// @PLN249 B18 — each of those functions the body sweep walked: where its item starts
+    /// (line, column) and the names its body mentions (`Data::walk_marks`).  A lone job adds a
+    /// placed partner's functions to its walk with them, so its member's bodies are read in the
+    /// order of the whole program (`walk_order::walk_rank`).
+    pub mentions: Vec<(u32, u32, u32, Vec<String>)>,
     /// What each of those functions answers, its body's return class
     /// (`use_analysis::return_ownership`, encoded by `use_analysis::own_code`): a caller's
     /// lowering of the call reads it, and a declaration has no body to ask.
@@ -880,6 +885,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         holders: holders_of(data, &own),
         writes: written_params(data, &own),
         calls: calls_of(data, &own, &keys),
+        mentions: mentions_of(data, &own),
         returns: return_classes(data, &own),
         params: param_facts(cx, &own),
         facts: facts_of_file(cx, &own, &local),
@@ -1276,6 +1282,18 @@ fn return_classes(data: &Data, own: &[u32]) -> Vec<(u32, u8, u16)> {
             let (k, b) =
                 crate::use_analysis::own_code(crate::use_analysis::return_ownership(data, d));
             (i as u32, k, b)
+        })
+        .collect()
+}
+
+/// @PLN249 B18 — the walk marks of a file's own functions ([`Header::mentions`]), by their
+/// place among them.
+fn mentions_of(data: &Data, own: &[u32]) -> Vec<(u32, u32, u32, Vec<String>)> {
+    own.iter()
+        .enumerate()
+        .filter_map(|(i, d)| {
+            let (line, pos, names) = data.walk_marks.get(d)?;
+            Some((u32::try_from(i).ok()?, *line, *pos, names.clone()))
         })
         .collect()
 }
@@ -1931,6 +1949,9 @@ pub fn save(header: &Header, path: &str) -> std::io::Result<()> {
     for (i, own, c) in &header.calls {
         let _ = writeln!(keys, "@calls {i} {own} {}", c.join(" "));
     }
+    for (i, line, pos, names) in &header.mentions {
+        let _ = writeln!(keys, "@mentions {i} {line} {pos} {}", names.join(" "));
+    }
     for (i, k, b) in &header.returns {
         let _ = writeln!(keys, "@returns {i} {k} {b}");
     }
@@ -2008,6 +2029,7 @@ pub fn load(path: &str) -> std::io::Result<Header> {
         holders: Vec::new(),
         writes: Vec::new(),
         calls: Vec::new(),
+        mentions: Vec::new(),
         returns: Vec::new(),
         params: Vec::new(),
         never_mints: Vec::new(),
@@ -2114,6 +2136,13 @@ fn read_fact_line(header: &mut Header, line: &str) -> bool {
                 u8::try_from(k).unwrap_or(3),
                 u16::try_from(b).unwrap_or(u16::MAX),
             ));
+        }
+    } else if let Some(list) = line.strip_prefix("@mentions ") {
+        let mut n = list.split(' ');
+        let mut num = || n.next().and_then(|v| v.parse::<u32>().ok());
+        if let (Some(i), Some(l), Some(p)) = (num(), num(), num()) {
+            let names = n.filter(|m| !m.is_empty()).map(str::to_string).collect();
+            header.mentions.push((i, l, p, names));
         }
     } else if let Some(list) = line.strip_prefix("@calls ") {
         let mut n = list.split(' ');

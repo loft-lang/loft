@@ -6527,6 +6527,11 @@ pub struct Data {
     /// itself (`per_file::lone_member`): a partner placed before such a file declared its
     /// functions names them by a late mark (`headers::bind_late`).
     pub lone_sources: Vec<u16>,
+    /// @PLN249 B18 — each function the body sweep walks in mention order: where its item
+    /// starts (line, column) and the names its body mentions (`walk_order::walk_rank`).  A
+    /// header carries them (`Header::mentions`), so a job that places a file its member reaches
+    /// back from walks the groups the whole program walks.
+    pub walk_marks: HashMap<u32, (u32, u32, Vec<String>)>,
     /// @PLN249 B10 — what each of [`Self::bodied_elsewhere`]'s functions answers, as its body's
     /// return class (`use_analysis::return_ownership`), from its header
     /// (`headers::Header::returns`, encoded by `use_analysis::own_code`).
@@ -7725,6 +7730,7 @@ impl Data {
             written_elsewhere: HashMap::new(),
             calls_elsewhere: HashMap::new(),
             lone_sources: Vec::new(),
+            walk_marks: HashMap::new(),
             returns_elsewhere: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
