@@ -10,6 +10,16 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A closure over a call-bound local in a block frees its store once (loft#2953)
+
+- A local bound to a call that answers a record, inside a bare `{ }` block and captured by a
+  closure there, had its store freed twice.  The call's hidden return buffer was pooled: minted
+  once and freed by the frame.  The closure record adopts the local's store and its cascade
+  releases it as well, and neither release asks the other.  A captured result local now keeps
+  its buffer out of the pool, so the callee mints the store the closure takes (`@FR-L-CapOwn`).
+- Switch: `LOFT_NO_CAPTURED_UNPOOLED=1` pools the buffer again.
+- Guard: `rules/closures/L-CapOwn/2953-a-closure-over-a-call-bound-local-in-a-block-frees-its-store-once.loft`.
+
 ### A replaced walk copies its collection at the replace, not at its start (loft#2853)
 
 - A same-key insert (`c += [r]`) into the keyed collection holding a walked vector replaces the
