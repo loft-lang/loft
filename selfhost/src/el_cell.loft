@@ -19,6 +19,8 @@ use el_types;
 use el_convert;
 use el_ex_assign;
 use el_ex_object;
+use el_ex_into;
+use el_ex_place;
 
 // `cell_value_type`: what the cell's `value` field holds — a canonical 8-byte integer without its
 // bounds (`integer` and `integer not null` share one cell), a text without its borrows, a plain
@@ -28,7 +30,8 @@ pub fn value_type(t: ir::TypeT) -> ir::TypeT {
     TyOptional { inner } => ir::TyOptional { inner: value_type(inner) },
     TyInteger { spec } => if spec.forced_size == 0 && byte_width(spec, true) == 8 { ir::TyInteger { spec: if spec.max == 4294967295 { wide_spec() } else { i32_spec() } } } else { t },
     TyText { dep: _ } => ir::TyText { dep: [] },
-    TyEnum { n, is_ref: _, dep: _ } => ir::TyEnum { n: n, is_ref: false, dep: [] },
+    TyEnum { n, is_ref, dep: _ } => ir::TyEnum { n: n, is_ref: is_ref, dep: [] },
+    TyReference { n, dep: _ } => ir::TyReference { n: n, dep: [] },
     TyTuple { elems } => ir::TyTuple { elems: [for m in elems { el_types::without_deps(m) }] },
     _ => t
   }
@@ -45,11 +48,34 @@ fn int_stem(spec: ir::IntegerSpec) -> text {
   "int{byte_width(spec, true)}_{lo}_{spec.max}{nn}"
 }
 
+// `nullable_record` (`@FR-L-CapWrite`): an `S?` or `E?` whose value is a record.  A closure that
+// replaces one whole holds it in a cell: the shared record says neither "no value" nor "a first
+// value".  `LOFT_NO_NULLABLE_RECORD_CELLS=1` answers no for all.
+pub fn nullable_record(e: el::El, t: ir::TypeT) -> boolean {
+  if !(t is TyOptional) || env_variable("LOFT_NO_NULLABLE_RECORD_CELLS") != null {
+    return false;
+  }
+  match el_types::base(t) {
+    TyEnum { n: _, is_ref } => is_ref,
+    TyReference { n, dep: _ } => n >= 0 && el::def(e, n).def_type == el::DT_STRUCT && !el_types::is_type_var_placeholder(e, n) && !starts_with(ir::def_label(el::def(e, n)), "__"),
+    _ => false
+  }
+}
+
+// `record_cell_value`: does a cell hold this `value` as a nullable record — in its declared
+// spelling, or as the tagged `__nullable<S>` its field became?
+fn record_value(e: el::El, vt: ir::TypeT) -> boolean {
+  nullable_record(e, vt) || is_nullable_wrapper(e, vt)
+}
+
 // `cell_struct_name`: `__cell_<stem>`, `__cell_opt_<stem>` for a nullable capture; "" for a type
 // that takes no cell (a record, a collection, a function, a link).
 pub fn cell_name(e: el::El, t: ir::TypeT) -> text {
   nullable = t is TyOptional;
   b = match t { TyOptional { inner } => inner, _ => t };
+  if nullable_record(e, t) {
+    return "__cell_opt_rec_{type_stem(el_types::key_name(e, value_type(b)))}";
+  }
   // (A struct-enum is a record, never a cell — `cell_struct_name` answers none: asked after
   // `value_type`, which drops the flag, `E?` took a plain enum's cell.)
   if match b { TyEnum { n: _, is_ref: bir } => bir, _ => false } {
@@ -74,7 +100,10 @@ pub fn cell_name(e: el::El, t: ir::TypeT) -> text {
 // `stem_of`: a tuple cell's stem, its type spelled by name with every character a name may not
 // hold made `_` — `(integer, integer)` is `_integer__integer_`.
 fn tuple_stem(e: el::El, elems: vector<ir::TypeT>) -> text {
-  spelled = "({join([for m in elems { el_types::key_name(e, el_types::without_deps(m)) }], ", ")})";
+  type_stem("({join([for m in elems { el_types::key_name(e, el_types::without_deps(m)) }], ", ")})")
+}
+
+fn type_stem(spelled: text) -> text {
   out = "";
   for c in spelled {
     out += if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { "{c}" } else { "_" };
@@ -216,8 +245,22 @@ fn op_suffix(t: ir::TypeT) -> text {
 // `auto_deref_boxed_scalar`: the cell's value read at `place`, typed as the value.  A nullable
 // value is stored in-band (@C90), so the op is its dense twin's; the type keeps its `?`, so the
 // ordinary discharge rules apply to the read (loft#1408).
-pub fn read(e: el::El, place: ir::Node, cd: integer) -> Ex {
+pub fn read(e: el::El, vars: el_vars::Vars, place: ir::Node, cd: integer) -> Ex {
   vt = value_of(e, cd);
+  raw = vars.cell_place;
+  vars.cell_place = false;
+  // `@FR-L-CapWrite` — a record cell is read as the field it is, and the record it answers lies
+  // INSIDE the cell, so the read borrows what it was read through.  The target of a write is the
+  // slot itself, its tag unread.
+  if record_value(e, vt) {
+    through = match el_ir::unspan(place) {
+      NdVar { n: pv } => pv,
+      NdCall { def_nr: _, args } => match el_ir::unspan(args[0] ?? ir::NdNull) { NdVar { n: av } => av, _ => -1 },
+      _ => -1
+    };
+    got = ex(field_get(e, cd, 0, place) ?? ir::NdNull, if through >= 0 { el_types::with_deps(vt, [through]) } else { vt });
+    return if raw { got } else { el_ex_into::read_through_tag(e, vars, got) ?? got };
+  }
   // A tuple cell is read as the field it is (`get_field(cell, value)`): a write through the read
   // (`x.0 = …`) is the field's own assignment.
   if vt is TyTuple {
@@ -279,7 +322,7 @@ pub fn assign(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: in
   if found == null {
     return null;
   }
-  assign_place(e, vars, op, found!, rhs)
+  assign_place(e, vars, op, found!, rhs, target)
 }
 
 // A declared local the closures write (`s: text? = "a"`): on the second pass it is its cell, and
@@ -290,7 +333,9 @@ pub fn declared_assign(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer)
     return null;
   }
   // (A declaration is the local's first write: its cell is allocated here.)
-  out = assign_place(e, vars, "=", Place { place: ir::NdVar { n: v }, cd: cd, v: v }, rhs, first: true);
+  e.p.nodes += [SName { at: e.at, name: el_vars::name_of(vars, v), member: "", made: el_vars::made(vars, v) }];
+  target = len(e.p.nodes) - 1;
+  out = assign_place(e, vars, "=", Place { place: ir::NdVar { n: v }, cd: cd, v: v }, rhs, target, first: true);
   // (A nullable NARROW integer cell's declaration mints the checked cast's `__dn4_N`, unused:
   // the checked narrowing's temporary, minted where the constant is not yet visible as one —
   // `dn4_checked_cast`, reached from the checked narrowing;
@@ -302,7 +347,21 @@ pub fn declared_assign(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer)
   out
 }
 
-fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer, first: boolean = false) -> Ex? {
+fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer, target: integer, first: boolean = false) -> Ex? {
+  // A record cell written is its `value` field written, on the road of any `S?` or `E?` field;
+  // the local's first write allocates its cell.
+  if c.cd >= 0 && record_value(e, value_of(e, c.cd)) {
+    minted = c.v >= 0 && (first || !el_vars::was_defined(vars, c.v));
+    if minted {
+      el_vars::set_defined(vars, c.v);
+    }
+    put = el_ex_place::place_assignment(e, vars, op, target, rhs);
+    if !minted {
+      return put;
+    }
+    tail: vector<ir::Node> = match put.code { NdInsert { items: pi } => pi, _ => [put.code] };
+    return ex(ir::NdInsert { items: [el_ir::v_set(c.v, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: c.v }, ir::NdInt { n: el::def(e, c.cd).known_type }])] + tail }, ir::TyVoid);
+  }
   x = el_ex_assign::expression(e, vars, rhs);
   if c.cd == -2 {
     return ex(ir::NdNull, ir::TyVoid);
@@ -329,7 +388,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
     }
     return ex(tset!, ir::TyVoid);
   }
-  cur = read(e, c.place, c.cd);
+  cur = read(e, vars, c.place, c.cd);
   // In the lambda the field is written with the read's own setter (a text: `OpSetTextReplace`).
   setter = if c.v < 0 && el_types::base(vt) is TyText { "OpSetTextReplace" } else { "OpSet{op_suffix(vt)}" };
   val = x.code;
