@@ -231,7 +231,12 @@ impl Parser {
         // the expression that parsed it (`Type::unrewritten`), which the subject dispatch below
         // does not recognise: `match Vn { rs: 7 } { … }` dispatched nowhere on pass 1, typed the
         // match `void`, and a local bound to it refused pass 2's real type.
+        let capture_key = (self.context, match_pos.line, match_pos.pos);
+        let prev_place = self.tuple_place_wanted;
+        self.tuple_place_wanted |=
+            !self.first_pass && self.tuple_capture_matches.contains(&capture_key);
         let mut subject_type = self.expression(&mut subject).unrewritten();
+        self.tuple_place_wanted = prev_place;
         if self.state_trace_on() {
             let shown = self.match_subject_shape(&subject, &subject_type);
             self.state_route(&format!("match_subject={shown}"));
@@ -251,6 +256,46 @@ impl Parser {
         // other.  Left as the reference, a record-backed tuple reached the plain-struct
         // handler and was refused at the first `(` (loft#1530), and a stack-backed one was
         // copied into the match's stack tuple as a reference, which no store lowers.
+        // `@FR-T-Ref-Rep` — so does a VARIABLE holding the `__tuple<…>` record: a tuple local a
+        // `&` links elsewhere, a loop variable over a `vector<(…)>`.  The record is the tuple's
+        // place, which a capture of the whole subject views (`@FR-P-Cap-View`).
+        let mut tuple_place: Option<(Value, Type)> = None;
+        if let Value::Var(v) = *subject.unspan()
+            && let Type::Reference(d, _) = subject_type.peel_link().base()
+            && self.data.def(*d).name().starts_with("__tuple<")
+        {
+            let record = Type::Reference(*d, crate::data::Deps::none()).depending(v);
+            if !matches!(subject_type.base(), Type::RefVar(_)) {
+                subject_type = Type::RefVar(Box::new(subject_type.clone()));
+            }
+            tuple_place = Some((Value::Var(v), record));
+        }
+        // A vector element of tuple type is read through a work-ref holding its address, a
+        // struct field (read with its address only when pass 1 saw a capture) through the
+        // field's `OpGetField`: either is the place the capture views.
+        if tuple_place.is_none()
+            && let Value::Block(b) = subject.unspan()
+            && let Type::Tuple(elems) = subject_type.base()
+        {
+            if b.name == "tuple_unbox"
+                && let Some(Value::Set(w, _)) = b.operators.first().map(Value::unspan)
+            {
+                tuple_place = Some((Value::Var(*w), self.vars.tp(*w).clone()));
+            } else if b.name == Self::TUPLE_FIELD_PLACE
+                && let Some(dest) = Self::stored_tuple_dest(&subject)
+                && dest.is_place_read(&self.data)
+                && let Some(root) = dest.base_var()
+                && let Some(reads) = b.operators.get(1).cloned()
+            {
+                let elems = elems.clone();
+                let d = self.data.tuple_def(&mut self.lexer, &elems);
+                if d != u32::MAX {
+                    let record = Type::Reference(d, crate::data::Deps::none()).depending(root);
+                    tuple_place = Some((dest, record));
+                    subject = reads;
+                }
+            }
+        }
         if let Some((reads, elems)) = self.ref_tuple_subject(&subject, &subject_type) {
             subject = reads;
             subject_type = Type::Tuple(elems);
@@ -363,7 +408,13 @@ impl Parser {
             }
             // T1.9: tuple types — dispatch to tuple match handler.
             Type::Tuple(_) => {
-                return self.parse_tuple_match(subject, &subject_type, code);
+                return self.parse_tuple_match(
+                    subject,
+                    &subject_type,
+                    tuple_place,
+                    capture_key,
+                    code,
+                );
             }
             _ => {
                 if !self.first_pass {
@@ -2021,7 +2072,7 @@ impl Parser {
     }
 
     /// Binds `name` to the matched subject itself — the binding half of [`Self::root_capture`].
-    fn bind_root_capture(
+    pub(super) fn bind_root_capture(
         &mut self,
         name: &str,
         subject_val: &Value,

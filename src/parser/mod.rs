@@ -1418,6 +1418,10 @@ pub struct Parser {
     /// Set while an argument for a record-backed `&(…)` parameter parses: a struct field of
     /// tuple type is then read with its address, as under `amp_pending` (loft#1883).
     pub(crate) tuple_place_wanted: bool,
+    /// Pass 1's tuple matches with an arm capturing the whole subject, `(function, line,
+    /// column)` of the `match`: pass 2 reads their subject WITH its address, so the capture
+    /// views a struct field's place (`@FR-P-Cap-View`).
+    pub(crate) tuple_capture_matches: std::collections::HashSet<(u32, u32, u32)>,
     /// A `loop-source-written` notice held to the end of its statement
     /// (`Parser::settle_loop_write`): `(where, what the loop read, the place belongs to the
     /// innermost loop, the depth of the block whose statement wrote it)`.
@@ -2848,6 +2852,7 @@ impl Parser {
             pending_arg_posts: Vec::new(),
             pending_tuple_args: Vec::new(),
             tuple_place_wanted: false,
+            tuple_capture_matches: std::collections::HashSet::new(),
             pending_loop_write: None,
             pattern_binds_pending: Vec::new(),
             pattern_bind_frames: Vec::new(),
