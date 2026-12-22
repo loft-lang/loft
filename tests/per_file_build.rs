@@ -4758,7 +4758,7 @@ fn a_member_in_a_cycle_of_calls_across_files_is_built_with_its_group() {
 /// numbered its buffer after `_vec_1`, where the whole program numbers it before.  `d` gains a
 /// function (its `@api` moves, the group runs); `total` sums `[1, 0, 2]`, 3.
 ///
-/// @falsified-at the commit before with `switch_to_dep` reading a file under the name its `use`
+/// @falsified-at 7b7f94c966 with `switch_to_dep` reading a file under the name its `use`
 /// spelled — `a`'s stored unit numbered `depend`'s `_vec_1` 5 where a fresh build has 6.
 #[test]
 fn a_group_job_reads_each_file_under_one_name() {
