@@ -27,7 +27,6 @@ loft-suite/rules/types/C-Tuple/a-tuple-converts-member-by-member.loft	refused a 
 loft-suite/rules/types/I-Widen/an-arm-join-widens-whichever-arm-comes-first.loft	refused `if` arms of different types: TyInteger, TyFloat	refused (refused `if` arms of different types: TyInteger, TyFloat)
 loft-suite/rules/types/P-Rep-Ty/a-repetition-collects-a-heap-field-per-element.loft	refused a vector answered at another element than the result names: Tok for vector<integer>	refused (refused a vector answered at another element than the result names: Tok for vector<integer>)
 tests/reference/format-braces-refused.loft	fault exit 1	refused (exit 1)
-tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	refused a tuple field with a member that is no plain scalar or text	pass
 tests/scripts/36-parse-errors.loft	fault exit 1	refused (exit 1)
 tests/scripts/947-feature-worked-examples.loft	fault exit 1	refused (exit 1)
 tests/scripts/a-function-of-many-record-temporaries-compiles-in-seconds.loft	fault timeout	refused timeout
