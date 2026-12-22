@@ -1772,6 +1772,8 @@ fn a_pub_function_takes_no_parameter_fact_from_its_callers() {
 /// whole build read it and gave `scan`'s call the twin; `xs` built against `ys`'s header did
 /// not.  Answers by hand: `scan([0, 1, 5, 3])` counts the `e` equal to `e#index % 7` — the
 /// first, second and fourth — 3.
+/// @falsified-at 268bfafddb with the look reading every body: `xs`'s unit differs from its
+/// cut, first at the prototype of `n_dead_…__nn2`.
 #[test]
 fn a_twin_is_judged_on_the_bodies_of_its_own_file() {
     let loft = env!("CARGO_BIN_EXE_loft");
