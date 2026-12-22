@@ -71,7 +71,10 @@ Open, in order:
    later build ran the file's users again and each of their jobs parsed the file whole; and
    an `@api` that moved on a body-only edit — a scalar parameter given `vector_writes`, the
    stored pairs in the order the walk found them, a `par_write` answer's witness chain, and a
-   constant's temporaries numbered after the constants parsed before it.
+   constant's temporaries numbered after the constants parsed before it.  The full test run
+   after them met one more: a placed file read again between the passes found the stubs its
+   placement had made by key, and a type variable's vector wrapper shares its key with every
+   other generic's (`PlacedFile::made`).
 3. **The production tier** (`--production`, `-O3`, named frames).  The default switch is
    made: per file is the default of the semantics build and of
    `selfhost/bench/scratch.py::cached_tool`, `LOFT_PER_FILE=0` the way to turn it off.
