@@ -139,51 +139,111 @@ fn decode_whole_ref(text: &str) -> Vec<(u16, Whole)> {
 /// the whole program.
 pub(super) fn swaps_ref_param(data: &Data, callee: u32, param: u16) -> bool {
     let mut seen: HashSet<(u32, u16)> = HashSet::default();
+    let mut steps: HashMap<u32, SwapStep> = HashMap::default();
     let mut todo = vec![(callee, param)];
     while let Some((d, p)) = todo.pop() {
-        if !seen.insert((d, p)) || (d as usize) >= data.definitions.len() {
+        if !seen.insert((d, p)) {
             continue;
         }
-        // @PLN249 B10 — a callee placed from its header answers as its body did, which
-        // already followed what it hands the parameter on to.
-        if let Some(swapped) = super::placed_params(data, d, super::FACT_SWAPS) {
-            if swapped.contains(&p) {
-                return true;
-            }
-            continue;
-        }
-        let def = data.def(d);
-        if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
-            continue;
-        }
-        let function = &def.variables;
-        let mut swaps = false;
-        def.code.walk(&mut |v| match v {
-            Value::Set(x, rhs) if *x == p && !is_repoint(rhs, data) => swaps = true,
-            Value::CallRef(_, args)
-                if value_whole(function.tp(p)) == Whole::Swap
-                    && args
-                        .iter()
-                        .any(|a| passed_param(a, data, function) == Some(p)) =>
-            {
-                swaps = true;
-            }
-            Value::Call(c, args) if (*c as usize) < data.definitions.len() => {
-                for (i, a) in args.iter().enumerate() {
-                    if passed_param(a, data, function) == Some(p)
-                        && let Ok(i) = u16::try_from(i)
-                    {
-                        todo.push((*c, i));
-                    }
-                }
-            }
-            _ => {}
-        });
-        if swaps {
+        let step = steps.entry(d).or_insert_with(|| swap_step(data, d));
+        if step.direct.contains(&p) {
             return true;
         }
+        todo.extend(
+            step.hands_on
+                .iter()
+                .filter(|(q, _, _)| *q == p)
+                .map(|&(_, c, i)| (c, i)),
+        );
     }
     false
+}
+
+/// What one body does with its parameters, for [`swaps_ref_param`]: the ones it swaps itself,
+/// and each `(param, callee, callee_param)` it hands one on to.
+#[derive(Default)]
+struct SwapStep {
+    direct: HashSet<u16>,
+    hands_on: Vec<(u16, u32, u16)>,
+}
+
+fn swap_step(data: &Data, d: u32) -> SwapStep {
+    let mut step = SwapStep::default();
+    if (d as usize) >= data.definitions.len() {
+        return step;
+    }
+    // @PLN249 B10 — a callee placed from its header answers as its body did, which
+    // already followed what it hands the parameter on to.
+    if let Some(swapped) = super::placed_params(data, d, super::FACT_SWAPS) {
+        step.direct.extend(swapped);
+        return step;
+    }
+    let def = data.def(d);
+    if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+        return step;
+    }
+    let function = &def.variables;
+    def.code.walk(&mut |v| match v {
+        Value::Set(x, rhs) if !is_repoint(rhs, data) => {
+            step.direct.insert(*x);
+        }
+        Value::CallRef(_, args) => {
+            for a in args {
+                if let Some(q) = passed_param(a, data, function)
+                    && value_whole(function.tp(q)) == Whole::Swap
+                {
+                    step.direct.insert(q);
+                }
+            }
+        }
+        Value::Call(c, args) if (*c as usize) < data.definitions.len() => {
+            for (i, a) in args.iter().enumerate() {
+                if let Some(q) = passed_param(a, data, function)
+                    && let Ok(i) = u16::try_from(i)
+                {
+                    step.hands_on.push((q, *c, i));
+                }
+            }
+        }
+        _ => {}
+    });
+    step
+}
+
+/// @PLN249 B10 — [`swaps_ref_param`] for every parameter of every function, as a header
+/// carries it: each body walked once, the swaps carried back along what hands a parameter on.
+pub(super) fn swap_facts(data: &Data) -> std::collections::HashMap<u32, String> {
+    let n = data.definitions();
+    let steps: Vec<SwapStep> = (0..n).map(|d| swap_step(data, d)).collect();
+    let mut callers: HashMap<(u32, u16), Vec<(u32, u16)>> = HashMap::default();
+    let mut swaps: HashSet<(u32, u16)> = HashSet::default();
+    let mut todo: Vec<(u32, u16)> = Vec::new();
+    for (d, step) in (0..n).zip(&steps) {
+        for &(q, c, i) in &step.hands_on {
+            callers.entry((c, i)).or_default().push((d, q));
+        }
+        for &p in &step.direct {
+            if swaps.insert((d, p)) {
+                todo.push((d, p));
+            }
+        }
+    }
+    while let Some(node) = todo.pop() {
+        for &caller in callers.get(&node).map_or(&[][..], Vec::as_slice) {
+            if swaps.insert(caller) {
+                todo.push(caller);
+            }
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    for d in 0..n {
+        let params = u16::try_from(data.def(d).attributes().len()).unwrap_or(0);
+        let mut ps = (0..params).filter(|&p| swaps.contains(&(d, p))).peekable();
+        if ps.peek().is_some() {
+            out.insert(d, ps.map(|p| p.to_string()).collect::<Vec<_>>().join(" "));
+        }
+    }
+    out
 }
 
 /// Every definition's `&` record parameters it writes WHOLE, and how, closed over the call

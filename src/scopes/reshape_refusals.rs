@@ -668,8 +668,22 @@ pub(super) fn param_dead_at_disturbance(
         let want = format!("{},{}:{param}", place.0, place.1);
         return fact.is_some_and(|f| f.split(' ').any(|t| t == want));
     }
-    dead_params(data, callee, place, &[param], removed, disturbed, database).contains(&param)
+    dead_params(
+        data,
+        callee,
+        place,
+        &[param],
+        removed,
+        disturbed,
+        database,
+        &mut PlainWalks::default(),
+    )
+    .contains(&param)
 }
+
+/// The unseeded walks [`dead_params`] compares a seeded one against: one of the body and one
+/// of its closure's capture view, each the same for every place of one callee.
+type PlainWalks = [Option<HashMap<u16, Disturbance>>; 2];
 
 /// Can a parameter of type `ptype` name an element of a container?  What the call check
 /// asks of a parameter before it asks [`param_dead_at_disturbance`]: a record or
@@ -686,7 +700,9 @@ fn may_name_element(ptype: &Type) -> bool {
 }
 
 /// Of `params`, those [`param_dead_at_disturbance`] answers yes for at `place` in `callee`:
-/// the walk without seeds is taken once for all of them.
+/// the walk without seeds is taken once for all of them, and kept in `plains` for the
+/// callee's other places.
+#[expect(clippy::too_many_arguments, reason = "the walk's inputs, and its memo")]
 fn dead_params(
     data: &Data,
     callee: u32,
@@ -695,6 +711,7 @@ fn dead_params(
     removed: &RemovedParams,
     disturbed: Option<&DisturbedParams>,
     database: &crate::database::Stores,
+    plains: &mut PlainWalks,
 ) -> Vec<u16> {
     let cdef = data.def(callee);
     if matches!(cdef.code, Value::Null) || params.is_empty() {
@@ -736,7 +753,7 @@ fn dead_params(
             false,
         )
     };
-    let (plain, _, _, _) = walk(&[]);
+    let plain = plains[usize::from(captured.is_some())].get_or_insert_with(|| walk(&[]).0);
     params
         .iter()
         .copied()
@@ -785,6 +802,7 @@ pub(super) fn dead_at_facts(
             .filter_map(|(j, _)| u16::try_from(j).ok())
             .collect();
         let mut dead = Vec::new();
+        let mut plains = PlainWalks::default();
         let attrs = &data.def(d).attributes;
         for &place in &places {
             // An argument naming an element inside the place has a type the place's own can
@@ -826,6 +844,7 @@ pub(super) fn dead_at_facts(
                 &removed,
                 disturbed.as_ref(),
                 database,
+                &mut plains,
             );
             dead.extend(found.iter().map(|j| format!("{},{}:{j}", place.0, place.1)));
         }

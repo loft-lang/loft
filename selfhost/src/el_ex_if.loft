@@ -934,7 +934,14 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   if !(t.tp is TyOptional) && (el_convert::plain_scalar(t.tp) || t.tp is TyText) && el_ex_pattern::branch_yields_null(e, t.code) != el_ex_pattern::branch_yields_null(e, f.code) {
     return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyOptional { inner: t.tp });
   }
-  ex(el_ir::v_if(c.code, t.code, f.code), if el_types::is_unknown(t.tp) && !el_types::is_unknown(f.tp) { f.tp } else { t.tp })
+  jt_end = if el_types::is_unknown(t.tp) && !el_types::is_unknown(f.tp) { f.tp } else { t.tp };
+  // `own_joined_call_arms` for a join of two `S?` arms that borrows: an arm whose call mints the
+  // record gets a home in this frame, as the record joins above do.  Without one, a `??` over
+  // the join (`(if c { place(s) } else { mint(s) }) ?? d`) left the minted store with no owner.
+  if !e.first_pass && t.tp is TyOptional && f.tp is TyOptional && len(el_types::deps(jt_end)) > 0 && el_types::is_heap_record(el_types::base(jt_end)) {
+    return ex(own_join_arm(e, vars, el_ir::v_if(c.code, t.code, f.code), jt_end), jt_end);
+  }
+  ex(el_ir::v_if(c.code, t.code, f.code), jt_end)
 }
 
 // `Parser::own_joined_call_arms` (loft#1019): a record join that borrows gives each arm whose

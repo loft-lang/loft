@@ -538,9 +538,15 @@ pub(crate) fn callee_param_whole_writes(
     }
     let mut out = vec![false; n];
     collect_param_whole_writes(def.code(), data, n, &mut out, cache);
+    // The link binds are the body's, whichever parameter they reach: collected once.
+    let binds = if out.iter().all(|w| *w) {
+        Vec::new()
+    } else {
+        var_link_binds(def.code(), data)
+    };
     for (p, slot) in out.iter_mut().enumerate() {
         if !*slot {
-            let links = whole_var_links(def.code(), data, p as u16);
+            let links = links_of(&binds, p as u16);
             if !links.is_empty() {
                 def.code().walk(&mut |node| {
                     if writes_whole_through(node, data, &links) {
@@ -578,17 +584,27 @@ fn var_link_bind(code: &Value, data: &Data) -> Option<(u16, u16)> {
 /// links (`c = &v; d = &c`).  A whole write of one of them that is not a (re-)bind writes `v`
 /// whole: `cur = &l; cur#remove` rebinds `l` as `l = l.next` does.
 pub(crate) fn whole_var_links(code: &Value, data: &Data, v: u16) -> Vec<u16> {
+    links_of(&var_link_binds(code, data), v)
+}
+
+/// Every link bind in `code` ([`var_link_bind`]): `(link, source)`.
+fn var_link_binds(code: &Value, data: &Data) -> Vec<(u16, u16)> {
     let mut binds: Vec<(u16, u16)> = Vec::new();
     code.walk(&mut |n| {
         if let Some(b) = var_link_bind(n, data) {
             binds.push(b);
         }
     });
+    binds
+}
+
+/// [`whole_var_links`] of `v` over binds already collected.
+fn links_of(binds: &[(u16, u16)], v: u16) -> Vec<u16> {
     let mut reach = vec![v];
     let mut at = 0;
     while at < reach.len() {
         let src = reach[at];
-        for (link, s) in &binds {
+        for (link, s) in binds {
             if *s == src && !reach.contains(link) {
                 reach.push(*link);
             }

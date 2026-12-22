@@ -834,7 +834,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         holders: holders_of(data, &own),
         writes: written_params(data, &own),
         returns: return_classes(data, &own),
-        params: param_facts(data, &own),
+        params: param_facts(cx, &own),
         facts: facts_of_file(cx, &own, &local),
         never_mints: never_mints_of(data, &own),
         loads: own.iter().any(|&d| calls_a_store_load(data, d)),
@@ -1158,7 +1158,14 @@ fn guard_free_of(data: &Data, own: &[u32]) -> Vec<u32> {
 
 /// One loft function's parameter facts of every kind (`data::PARAMS_REASSIGNS`, …): the
 /// parameters each answers, in order.  What [`Header::params`] holds and the API stamp reads.
-fn params_of(data: &Data, d: u32) -> [Vec<u16>; 3] {
+///
+/// Each walk answers a callee met inside a call cycle relative to where the walk entered the
+/// cycle, so it starts every function from its own cache — and so walked every callee again
+/// for every caller.  A callee whose calls reach no cycle answers the same from every caller:
+/// its answer stays in the pass's cache ([`crate::scopes::FactCx::param_walks`]) and every
+/// other is dropped after each function, so each answer is the one a fresh cache gives.
+fn params_of(cx: &mut crate::scopes::FactCx, d: u32) -> [Vec<u16>; 3] {
+    let data = cx.data;
     let flags = |v: Vec<bool>| -> Vec<u16> {
         v.iter()
             .enumerate()
@@ -1166,23 +1173,47 @@ fn params_of(data: &Data, d: u32) -> [Vec<u16>; 3] {
             .map(|(p, _)| p as u16)
             .collect()
     };
-    let mut cache = HashMap::new();
-    let reassigns = flags(crate::parser::callee_param_reassigns(d, data, &mut cache));
-    let mut cache = HashMap::new();
-    let rebinds = flags(crate::parser::callee_param_rebinds_owned(
-        d, data, &mut cache,
-    ));
-    let mut cache = HashMap::new();
-    let whole = flags(crate::parser::callee_param_whole_writes(
-        d, data, &mut cache,
-    ));
-    [reassigns, rebinds, whole]
+    let cyclic = cx.reaches_cycle.get_or_insert_with(|| reaches_cycle(data));
+    let [reassigns, rebinds, whole] = &mut cx.param_walks;
+    let out = [
+        flags(crate::parser::callee_param_reassigns(d, data, reassigns)),
+        flags(crate::parser::callee_param_rebinds_owned(d, data, rebinds)),
+        flags(crate::parser::callee_param_whole_writes(d, data, whole)),
+    ];
+    for cache in &mut cx.param_walks {
+        cache.retain(|&f, _| !cyclic.get(f as usize).copied().unwrap_or(true));
+    }
+    out
+}
+
+/// Per definition: can its calls reach a call cycle (a function that calls itself, or a group
+/// that call each other)?  The calls of every body (`work_buffer::static_calls`), a superset
+/// of what the parameter walks follow, so a definition answered "no" truly reaches none.
+fn reaches_cycle(data: &Data) -> Vec<bool> {
+    let calls = crate::parser::work_buffer::static_calls(data);
+    let n = data.definitions();
+    let mut out = vec![false; n as usize];
+    for group in crate::parser::work_buffer::callee_first_groups(&calls, n) {
+        let cyclic = group.len() > 1
+            || group
+                .iter()
+                .any(|&d| calls.of(d).contains(&d) || calls.of(d).iter().any(|&c| out[c as usize]));
+        for &d in &group {
+            out[d as usize] = cyclic;
+        }
+    }
+    out
 }
 
 /// Every body fact a header carries for loft function `d`, as one text: what the API stamp
 /// folds in, so the stamp moves exactly when a fact a caller reads moves.  A fact added to the
 /// header is added here.
-fn body_facts(data: &Data, d: u32, guard_free: &mut crate::frame_calls::GuardFree) -> String {
+fn body_facts(
+    cx: &mut crate::scopes::FactCx,
+    d: u32,
+    guard_free: &mut crate::frame_calls::GuardFree,
+) -> String {
+    let data = cx.data;
     let mut w: Vec<u16> = crate::use_analysis::callee_written_params(
         data,
         d,
@@ -1203,7 +1234,7 @@ fn body_facts(data: &Data, d: u32, guard_free: &mut crate::frame_calls::GuardFre
     };
     format!(
         "writes {w:?} returns {returns:?} params {:?} never_mints {} guard_free {} buffers {buffers:?} closures {:?}",
-        params_of(data, d),
+        params_of(cx, d),
         crate::use_analysis::never_mints(data, d),
         guard_free.is_guard_free(data, d),
         crate::scopes::closure_param_facts(data, d),
@@ -1211,13 +1242,14 @@ fn body_facts(data: &Data, d: u32, guard_free: &mut crate::frame_calls::GuardFre
 }
 
 /// [`Header::params`]: by place among the file's declarations.
-fn param_facts(data: &Data, own: &[u32]) -> Vec<(u32, u8, Vec<u16>)> {
+fn param_facts(cx: &mut crate::scopes::FactCx, own: &[u32]) -> Vec<(u32, u8, Vec<u16>)> {
+    let data = cx.data;
     let mut out = Vec::new();
     for (i, &d) in own.iter().enumerate() {
         if !data.has_loft_body(d) {
             continue;
         }
-        for (kind, ps) in params_of(data, d).into_iter().enumerate() {
+        for (kind, ps) in params_of(cx, d).into_iter().enumerate() {
             if !ps.is_empty() {
                 out.push((i as u32, kind as u8, ps));
             }
@@ -1394,7 +1426,7 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
             let body = if data.has_loft_body(d) {
                 format!(
                     " bodied {} facts {:?}",
-                    body_facts(data, d, &mut guard_free),
+                    body_facts(cx, d, &mut guard_free),
                     crate::scopes::facts_of(cx, d)
                         .into_iter()
                         .map(|(name, answer)| {

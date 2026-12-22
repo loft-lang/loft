@@ -541,10 +541,12 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
 // its own, is refused by name.
 // `owned_record_subject` → `every_tail_is_an_owned_call`: every value the subject can answer is
 // a loft function's (or a fn-ref call's) result — a value branch or a block whose every tail is
-// one — so the record it answers is fresh, and the holder owns it.
+// one — so the record it answers is fresh, and the holder owns it.  A `-> &T` or `-> const &T`
+// callee answers a place in a store the caller holds, so its holder owns nothing
+// (`LOFT_NO_NCC_PLACE_SUBJECT=1` reads it as owned).
 fn every_tail_is_an_owned_call(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdCall { def_nr } => (el::def(e, def_nr).name == "OpCoroutineNext" && env_variable("LOFT_NO_NCC_ADVANCE_SUBJECT") == null) || binds::is_loft_defined(el::def(e, def_nr)),
+    NdCall { def_nr } => (el::def(e, def_nr).name == "OpCoroutineNext" && env_variable("LOFT_NO_NCC_ADVANCE_SUBJECT") == null) || (binds::is_loft_defined(el::def(e, def_nr)) && (!el::def(e, def_nr).returned_ref || env_variable("LOFT_NO_NCC_PLACE_SUBJECT") != null)),
     NdCallRef { var: _ } => true,
     NdIf { cond: _, t, f } => every_tail_is_an_owned_call(e, t) && every_tail_is_an_owned_call(e, f),
     NdBlock { block } => len(block[0].operators) > 0 && every_tail_is_an_owned_call(e, block[0].operators[-1]!),

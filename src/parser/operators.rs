@@ -5848,7 +5848,18 @@ impl Parser {
             {
                 true
             }
-            Value::Call(d, _) => self.data.loft_defined(*d),
+            // A `-> &T` or `-> const &T` callee answers a PLACE (`@FR-B-RefType-Return`): the
+            // record lies in a store the caller already holds, and the holder binds it with no
+            // copy, so it owns nothing (`@FR-O-Complete`).  Read as owned, a bind moved the view
+            // into its local (`@FR-H-Move`), whose release freed the caller's store again.
+            // `LOFT_NO_NCC_PLACE_SUBJECT=1` reads it as owned.
+            Value::Call(d, _) => {
+                self.data.loft_defined(*d)
+                    && (!self.data.def(*d).returned_ref
+                        || crate::env_once!(
+                            std::env::var_os("LOFT_NO_NCC_PLACE_SUBJECT").is_some()
+                        ))
+            }
             Value::CallRef(_, _) => true,
             Value::If(_, a, b)
                 if !crate::env_once!(std::env::var_os("LOFT_NO_NCC_BRANCH_SUBJECT").is_some()) =>
