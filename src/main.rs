@@ -10099,9 +10099,11 @@ fn main() {
     // @PLN249 B2 — each used file's header written, or read back against this program.
     #[cfg(feature = "mmap")]
     if std::env::var_os("LOFT_CHECK_HEADERS").is_some() || loft::per_file::write_dir().is_some() {
+        let begin = std::time::Instant::now();
         for line in loft::headers::check_all(&p.data, &p.database, fact_hooks()) {
             eprintln!("{line}");
         }
+        build_times::phase("headers", 1, begin, Vec::new(), 0, "");
     }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
     // `--check` with warnings denied fails on a warning, as `--tests` does: a library's CI

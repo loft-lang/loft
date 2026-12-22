@@ -42,8 +42,8 @@ unit, whatever the switch says.
   the object cache; a unit served from the cache keeps its last row.
   `scripts/unit_times.py <dir> --by cc_kib` lists the costliest files (`src/unit_times.rs`).
 - **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
-  line per phase: the library front ends, the program's front end, the C compiles and the
-  link.  Each gives the phase's wall time, how many processes it ran and how many at once, the
+  line per phase: the library front ends, the program's front end, the headers it writes,
+  the C compiles and the link.  Each gives the phase's wall time, how many processes it ran and how many at once, the
   sum of their wall times (its ratio to the phase's is what running them side by side gained),
   their processor time, the largest peak resident size and the slowest process, and what was
   reused (objects from the cache, headers of files that did not change).  A last line gives

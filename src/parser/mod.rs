@@ -4660,9 +4660,8 @@ pub(crate) fn callee_param_reassigns(
     if *def.code() == Value::Null || n == 0 {
         return vec![false; n];
     }
-    let body = def.code().clone();
     let mut out = vec![false; n];
-    collect_param_reassigns(&body, data, n, &mut out, cache);
+    collect_param_reassigns(def.code(), data, n, &mut out, cache);
     let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
     let merged: Vec<bool> = prev.iter().zip(out.iter()).map(|(a, b)| *a || *b).collect();
     cache.insert(fn_nr, merged.clone());
@@ -4703,9 +4702,8 @@ pub(crate) fn callee_param_rebinds_owned(
     if *def.code() == Value::Null || n == 0 {
         return vec![false; n];
     }
-    let body = def.code().clone();
     let mut out = vec![false; n];
-    collect_param_rebinds_owned(&body, fn_nr, data, n, &mut out, cache);
+    collect_param_rebinds_owned(def.code(), fn_nr, data, n, &mut out, cache);
     let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
     let merged: Vec<bool> = prev.iter().zip(out.iter()).map(|(a, b)| *a || *b).collect();
     cache.insert(fn_nr, merged.clone());
