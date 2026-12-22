@@ -1435,6 +1435,14 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
         })
         .collect();
     stamped.sort();
+    // `LOFT_TRACE_HEADERS=1`: what the stamp is made of, one line per declaration, so the
+    // two runs either side of an edit that moved a file's `@api` can be compared line by line.
+    if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+        let file = keys.files.of(data, source);
+        for (key, json) in &stamped {
+            eprintln!("loft: api {file} {key} {json}");
+        }
+    }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     stamped.hash(&mut h);
     defs.hash(&mut h);
