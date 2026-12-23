@@ -21,19 +21,19 @@ pub(crate) struct LoopRecordPort {
     /// The per-pass `Set(v, null)` and end-of-pass frees, by node address: not written.
     pub dropped: HashSet<usize>,
     /// `@FR-R-FnRefBuffer`: the kept locals a function-value call fills in place.
-    pub fnref_bufs: HashSet<u16>,
+    pub in_place: HashSet<u16>,
 }
 
 impl LoopRecordPort {
     pub(crate) fn of(cx: &super::super::Cx, d: u32) -> Self {
         let mut recs: HashMap<u16, u16> = HashMap::new();
-        let mut fnref_bufs = HashSet::new();
+        let mut in_place = HashSet::new();
         let mut dropped = HashSet::new();
         if !std::env::var("LOFT_NO_FNREF_BUFFER").is_ok_and(|v| v != "0") {
             for (v, (loop_scope, drops)) in fnref_kept(cx, d) {
                 recs.insert(v, loop_scope);
                 dropped.extend(drops);
-                fnref_bufs.insert(v);
+                in_place.insert(v);
             }
         }
         if recs.is_empty() {
@@ -42,7 +42,7 @@ impl LoopRecordPort {
         Self {
             recs,
             dropped,
-            fnref_bufs,
+            in_place,
         }
     }
 

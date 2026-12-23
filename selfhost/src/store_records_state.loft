@@ -115,7 +115,7 @@ pub fn ops_of(b: ir::Bundle) -> SrOps {
     }
   }
   cond: vector<integer> = [];
-  for nm in ["OpFreeRefIfDistinct", "OpFreeRefOrHandUp"] {
+  for nm in ["OpFreeRefIfDistinct"] {
     nr = scope_fn::def_nr(b, nm);
     if nr >= 0 {
       cond = iset_add(cond, nr);

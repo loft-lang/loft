@@ -145,7 +145,6 @@ pub const OPERATOR_NAMES: &[&str] = &[
     "OpInitRefSentinel",
     "OpFreeRef",
     "OpFreeRefIfDistinct",
-    "OpFreeRefOrHandUp",
     "OpFreeRefUnlessEntry",
     "OpFreeScratch",
     "OpVarRef",
@@ -406,4 +405,4 @@ pub const OPERATOR_NAMES: &[&str] = &[
 pub const OP_HOT: u16 = 36;
 /// How many operators are neither `#hot` nor `#cold` (the slots after the hot ones); the
 /// `#cold` operators follow them, into the two-byte opcodes.
-pub const OP_NORMAL: u16 = 236;
+pub const OP_NORMAL: u16 = 235;

@@ -159,7 +159,6 @@ pub static OPERATORS: &[fn(&mut State)] = &[
     init_ref_sentinel::<false>,
     free_ref::<false>,
     free_ref_if_distinct::<false>,
-    free_ref_or_hand_up::<false>,
     free_ref_unless_entry::<false>,
     free_scratch::<false>,
     var_ref::<false>,
@@ -553,7 +552,6 @@ pub static OPERATORS_FAST: &[fn(&mut State)] = &[
     init_ref_sentinel::<true>,
     free_ref::<true>,
     free_ref_if_distinct::<true>,
-    free_ref_or_hand_up::<true>,
     free_ref_unless_entry::<true>,
     free_scratch::<true>,
     var_ref::<true>,
@@ -947,7 +945,6 @@ pub static OPERATORS_REG: &[fn(&mut State, Regs) -> Regs] = &[
     init_ref_sentinel_r,
     free_ref_r,
     free_ref_if_distinct_r,
-    free_ref_or_hand_up_r,
     free_ref_unless_entry_r,
     free_scratch_r,
     var_ref_r,
@@ -3801,19 +3798,6 @@ fn free_ref_if_distinct<const F: bool>(s: &mut State) {
 fn free_ref_if_distinct_r(s: &mut State, r: Regs) -> Regs {
     s.regs_in(r);
     free_ref_if_distinct::<true>(s);
-    s.regs_out()
-}
-
-#[inline(always)]
-fn free_ref_or_hand_up<const F: bool>(s: &mut State) {
-    let v_witness = s.get_stack_m::<F, DbRef>();
-    let v_placeholder = s.get_stack_m::<F, DbRef>();
-    s.database.free_displaced(&v_placeholder, &v_witness);
-}
-
-fn free_ref_or_hand_up_r(s: &mut State, r: Regs) -> Regs {
-    s.regs_in(r);
-    free_ref_or_hand_up::<true>(s);
     s.regs_out()
 }
 

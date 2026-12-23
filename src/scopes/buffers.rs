@@ -429,7 +429,6 @@ pub(crate) fn free_ops(data: &Data) -> Vec<u32> {
     [
         "OpFreeRef",
         "OpFreeRefIfDistinct",
-        "OpFreeRefOrHandUp",
         "OpFreeRefTag",
         "OpStoreTag",
         "OpDistinctStore",

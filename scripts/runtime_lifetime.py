@@ -46,7 +46,7 @@ MECHANISMS = [
      r"closure_share(s|_use)?\b|c_share_count|release_closure_share|share_with_closure_copy|loft_copy_closure"),
     ("M2", "store identity test (OpDistinctStore)", r'"OpDistinctStore"'),
     ("M3", "free unless a witness names it (OpFreeRefIfDistinct)",
-     r'"OpFreeRefIfDistinct"|"OpReleaseRecIfDistinct"'
+     r'"OpFreeRefIfDistinct"|"OpReleaseRecIfDistinct"|"OpFreeRefUnlessEntry"'
      r"|loft_free_var_distinct|loft_free_displaced|loft_release_rec_if_distinct"),
     ("M4", "store liveness test (OpStoreLive)", r'"OpStoreLive"'),
     ("M5", "shared fn-ref detach (OpFnRefDetachShared)", r'"OpFnRefDetachShared"'),
@@ -64,7 +64,7 @@ MECHANISMS = [
      r"OpCoroutineRetain|loft_gen_free|fn free_coroutine|(gens\[[^]]*\]|\brun|\bframe|\bf)\.holds\b[^(]"),
     ("M11", "fn-ref return hand-up table",
      r'fnref_bufs|hand_up_returned|fnref_borrowed_return|loft_fnref_(minted|mint|hold|adopt|release)'
-     r'|"OpFreeRefOrHandUp"|"OpFreeRefUnlessEntry"'),
+     r'|"OpFreeRefOrHandUp"'),
     # M12, the liveness skips that mask a defect, has no pattern: read the diff for them.
     ("M13", "allocator parking (slice carriers, fn-ref and work-text parks, the text pool, kept blocks)",
      r"loft_slice_(give|take)|loft_park_(put|take)|loft_wpark_(take|put)|loft_tp_(take|give)"

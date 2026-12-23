@@ -183,7 +183,7 @@ fn ref_ops_0(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       return E { code: "loft_free_var_distinct(cx, &{w.names[slot]!}, {as_ref(w, other)})", kind: K_VOID };
     }
   }
-  if (name == "OpFreeRefIfDistinct" || name == "OpFreeRefOrHandUp") && count == 2 {
+  if name == "OpFreeRefIfDistinct" && count == 2 {
     p = cgen_fn::arg(x, w, args, 0, ind);
     other = cgen_fn::arg(x, w, args, 1, ind);
     return E { code: "loft_free_displaced(cx, {as_ref(w, p)}, {as_ref(w, other)})", kind: K_VOID };

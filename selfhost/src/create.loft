@@ -17,6 +17,7 @@ use ir;
 use el;
 use crt;
 use state;
+use state_ops;
 
 // The function name of operator `op`: `OpAddInt` -> `add_int`; `OpReturn` -> `op_return`.
 pub fn operator_name(op: text) -> text {

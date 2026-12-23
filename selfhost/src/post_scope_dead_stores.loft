@@ -121,7 +121,7 @@ fn def_name(b: ir::Bundle, op: integer) -> text {
 // OpSets::frees + drop_functions
 fn releases_first_arg(b: ir::Bundle, op: integer) -> boolean {
   nm = def_name(b, op);
-  nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeRefOrHandUp" || nm == "OpFreeText" || nm == "OpFreeStack" || nm.starts_with("n___drop_")
+  nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeText" || nm == "OpFreeStack" || nm.starts_with("n___drop_")
 }
 
 // projection_ops

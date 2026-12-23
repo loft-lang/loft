@@ -41,7 +41,7 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     op_database: scope_fn::def_nr(b, "OpDatabase"),
     op_copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
     null_ops: [scope_fn::def_nr(b, "OpNullRefSentinel"), scope_fn::def_nr(b, "OpConvRefFromNull")],
-    frees: nrs(b, ["OpFreeRef", "OpFreeRefTag", "OpFreeRecordIn", "OpFreeRefIfDistinct", "OpFreeRefOrHandUp", "OpFreeText"]),
+    frees: nrs(b, ["OpFreeRef", "OpFreeRefTag", "OpFreeRecordIn", "OpFreeRefIfDistinct", "OpFreeText"]),
     drops: drops,
     projections: nrs(b, ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef"]),
     value_readers: nrs(b, ["OpGetInt", "OpGetByte", "OpGetEnum", "OpGetSingle", "OpGetCharacter", "OpLengthVector", "t_6vector_len"])
