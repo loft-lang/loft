@@ -5615,3 +5615,20 @@ Alternatives weighed:
 What the lazy form costs, and what would remove the cost:
 [COROUTINE-history.md](COROUTINE-history.md#what-a-generator-step-costs-measured).
 
+### One evaluation for a chain (owner, 2026-12-23)
+
+The owner, on the two orders a chain has by its receiver's kind: *"if we only have the lazy
+version this behavior is the same in all cases versus different when a vector is requested"*.
+Measured that day on both backends, `keep` printing `p<x>` and `dbl` printing `f<x>` over
+`[1, 2, 3, 4, 5]`:
+
+| chain | calls |
+|---|---|
+| `map(filter(v, keep), dbl)`, bound | `p1 p2 p3 p4 p5 f1 f3 f5` |
+| the same with `filter`'s vector bound between | `p1 p2 p3 p4 p5 f1 f3 f5` |
+| `for` over the chain, left at its first item | `p1 p2 p3 p4 p5 f1 f3 f5` |
+| `for` over the chain on `v as iterator<integer>`, left at its first item | `p1 f1` |
+| the chain on the cursor, collected | `p1 f1 p2 p3 f3 p4 p5 f5` |
+
+Decided: the item-by-item order is the one order; the staged order stays only where the
+program stores a stage.  Recorded as open in the entry until the lowering is built.

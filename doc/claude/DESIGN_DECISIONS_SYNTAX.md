@@ -741,6 +741,18 @@ vector changes: `len` and an index are refused at compile time, and a format pri
 `iterator` where it printed the items.  A program's own `map` or `filter` on `iterator<T>` is
 refused, as any redefinition of a standard-library method is.
 
+**Open — to build.** One evaluation, whatever the chain is over.  `map(filter(v, p), f)`
+over a vector is to run item by item, as it does over a cursor (`p` of the first item, `f` of
+it, then the second), to stop where its loop stops, and to build its vector where the result
+is stored: a bind, an argument, a field.  A `for` over the chain builds nothing.  Today the
+chain over a vector runs stage by stage — every `p`, then every `f`, also when the loop
+leaves at its first item — so the same text makes its calls in two orders by the receiver's
+kind.  The types above stay.  A stage a program stores (`s = filter(v, p);`) completes there,
+which the statement shows.  The change alters the output of a program whose two functions
+both have a visible effect: it is recorded as `freeze:broken` when it lands.  It waits on
+`@FR-R-GenInline` reaching text and record items and a vector that is a field or a call's
+result; before that the chain over those would run several times slower.
+
 **Revisit when.** A consumer's code needs the whole vector of a cursor often enough that
 `[for x in cur.map(f) { x }]` is a burden.  Decided 2026-12-23 (owner) —
 [record](DESIGN_DECISIONS-history.md#c212--map-and-filter-give-back-the-kind-they-were-given).
