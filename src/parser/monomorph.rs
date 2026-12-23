@@ -637,6 +637,11 @@ impl Parser {
     /// than instantiating forever.
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn instantiate_nested_generics(&mut self, d_nr: u32, bindings: &[(u32, Type)]) {
+        // An instance at type VARIABLES stands for its template and never runs: the instance made
+        // from it for a real caller aims its own calls, and here they have no type to be aimed by.
+        if self.data.is_placeholder_instance(d_nr) {
+            return;
+        }
         let concrete = &bindings
             .first()
             .map_or(Type::Unknown(0), |(_, b)| b.clone());

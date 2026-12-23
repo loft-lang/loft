@@ -93,9 +93,24 @@ pub fn instance_for(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer 
 }
 
 // Does the call bind a variable of template `g` to anything but that variable, from another
-// template (`instantiate_template`)?  A call `g` makes to itself has no instance to check against.
+// template (`instantiate_template`)?  A call `g` makes to itself is one only where it hands its own
+// variables over in another order (`f(b, a)`): any other would ask for an instance of an instance,
+// without end.
 fn binds_apart(e: el::El, g: integer, b: el_ex_generic::Binding) -> boolean {
-  g != e.context && len([for v in b.vars if match b.types[v#index] ?? ir::TyVoid { TyReference { n } => n != v, _ => true } { v }]) > 0
+  (g != e.context || reorders_variables(b)) && len([for v in b.vars if match b.types[v#index] ?? ir::TyVoid { TyReference { n } => n != v, _ => true } { v }]) > 0
+}
+
+// Is every variable of the binding bound to one of its variables, each used once?
+fn reorders_variables(b: el_ex_generic::Binding) -> boolean {
+  taken: vector<integer> = [];
+  for t in b.types {
+    d = match t { TyReference { n } => n, _ => -1 };
+    if !own::has(b.vars, d) || own::has(taken, d) {
+      return false;
+    }
+    taken += [d];
+  }
+  true
 }
 
 // Does this call bind each of template `g`'s variables to a type naming one of its own
@@ -1000,7 +1015,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // target grew a hidden `&text` buffer (`patch_tret_call`, monomorph.rs:860-871).
   f2 = el::def(e, d).variables;
   code = el::def(e, d).code[0] ?? ir::NdNull;
-  nested = nested_targets(e, code, f2, h, bound, all_hs: all_hs, all_bounds: all_bounds);
+  // An instance at type VARIABLES stands for its template and never runs: the instance made from it
+  // for a real caller aims its own calls.
+  nested: vector<Nested> = if el_ex_base::placeholder_instance_template(e, d) >= 0 { [] } else {
+    nested_targets(e, code, f2, h, bound, all_hs: all_hs, all_bounds: all_bounds)
+  };
   short: vector<integer> = [];
   retired_bufs: vector<integer> = [];
   for nt in nested {

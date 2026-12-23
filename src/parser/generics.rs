@@ -961,6 +961,21 @@ impl Parser {
         crate::data::Data::mangle_instance(&spelling, template.name())
     }
 
+    /// Is every one of the template's variables bound to one of its variables, each used once?
+    /// `T?` is another type than the variable, so it is none of them.
+    fn reorders_variables(bindings: &[(u32, Type)]) -> bool {
+        let mut taken: Vec<u32> = Vec::new();
+        bindings.iter().all(|(_, b)| {
+            let Type::Reference(d, _) = b.base() else {
+                return false;
+            };
+            let free =
+                !b.is_optional() && bindings.iter().any(|(tv, _)| tv == d) && !taken.contains(d);
+            taken.push(*d);
+            free
+        })
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn instantiate_template(&mut self, g_nr: u32, name: &str, types: &[Type]) -> u32 {
         if types.is_empty() || (self.first_param_binds(g_nr) && types[0].is_unknown()) {
@@ -1017,8 +1032,11 @@ impl Parser {
             // The placeholders of two generics that spell a variable alike are one, so a call
             // that binds it to another type (`g([x])`, both over `T`) mentions it too.  It is
             // checked at its own bindings, as it is where the callee spells it apart.
+            // A call to the template being parsed is checked that way only where it hands its own
+            // variables over in another order (`f(b, a)`): any other binding would ask for an
+            // instance of an instance, without end.
             let renames = in_template
-                && g_nr != self.context
+                && (g_nr != self.context || Self::reorders_variables(&var_bindings))
                 && var_bindings.iter().any(|(tv, b)| {
                     b.is_optional() || !matches!(b.base(), Type::Reference(d, _) if d == tv)
                 });
@@ -2842,6 +2860,10 @@ impl Parser {
             return;
         }
         self.data.tail_self_admitted.remove(&d_nr);
+        // An instance at type variables never runs, so it has no tail call to make a jump.
+        if self.data.is_placeholder_instance(d_nr) {
+            return;
+        }
         let def = &self.data.definitions[d_nr as usize];
         let (d_self, calls) = {
             let own = crate::tail_frame::tail_calls(&def.code, d_nr, &def.variables, &self.data);
