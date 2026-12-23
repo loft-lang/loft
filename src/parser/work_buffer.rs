@@ -99,11 +99,11 @@ impl Parser {
         const MAX_ROUNDS: usize = 16;
         let calls = calls.unwrap_or_else(|| static_calls(&self.data));
         let trace = crate::keys::trace_work_buffer();
-        for group in callee_first_groups(&calls, n_defs) {
+        for group in callee_first_groups(&calls, n_defs).iter() {
             for round in 0..MAX_ROUNDS {
                 self.patch_callers_in(&group);
                 let mut promoted = false;
-                for &d in &group {
+                for &d in group {
                     crate::data::checkpoint_def("parse/work-buffers/onward", &self.data, d);
                     if self.work_buffer_def_decline(d, &addr_taken).is_some() {
                         continue;
@@ -117,7 +117,7 @@ impl Parser {
                     break;
                 }
                 if round + 1 == MAX_ROUNDS {
-                    self.patch_callers_in(&group);
+                    self.patch_callers_in(group);
                     if trace {
                         eprintln!(
                             "[work-buffer] fn={} the transitive clause stopped at its cap of {MAX_ROUNDS} rounds",
@@ -723,8 +723,8 @@ pub(crate) fn static_calls(data: &Data) -> CallGraph {
 /// The definitions `0..n` in groups, callees first: each group is a strongly connected part
 /// of the call graph (a single definition that does not call itself is a group of one), and
 /// every definition a group calls outside itself is in an earlier group.
-pub(crate) fn callee_first_groups(calls: &CallGraph, n: u32) -> Vec<Vec<u32>> {
-    crate::frame_calls::sccs_of_all(n, &|d| calls.of(d).to_vec())
+pub(crate) fn callee_first_groups(calls: &CallGraph, n: u32) -> crate::frame_calls::Groups {
+    crate::frame_calls::sccs_of_all(n, &|d| calls.of(d))
 }
 
 /// The calls [`reaches`] follows from `from` to `to`, both ends included; empty when it does

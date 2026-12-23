@@ -531,9 +531,9 @@ fn ordered_groups(libs: &[Lib]) -> Vec<Vec<usize>> {
             })
         })
         .collect();
-    loft::frame_calls::sccs_of_all(libs.len() as u32, &|n| edges[n as usize].clone())
-        .into_iter()
-        .map(|g| g.into_iter().map(|n| n as usize).collect())
+    loft::frame_calls::sccs_of_all(libs.len() as u32, &|n| &edges[n as usize])
+        .iter()
+        .map(|g| g.iter().map(|&n| n as usize).collect())
         .collect()
 }
 

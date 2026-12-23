@@ -1175,12 +1175,12 @@ fn reaches_cycle(data: &Data) -> Vec<bool> {
     let calls = crate::parser::work_buffer::static_calls(data);
     let n = data.definitions();
     let mut out = vec![false; n as usize];
-    for group in crate::parser::work_buffer::callee_first_groups(&calls, n) {
+    for group in crate::parser::work_buffer::callee_first_groups(&calls, n).iter() {
         let cyclic = group.len() > 1
             || group
                 .iter()
                 .any(|&d| calls.of(d).contains(&d) || calls.of(d).iter().any(|&c| out[c as usize]));
-        for &d in &group {
+        for &d in group {
             out[d as usize] = cyclic;
         }
     }

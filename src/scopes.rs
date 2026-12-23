@@ -772,12 +772,12 @@ fn scope_order(data: &Data) -> Vec<u32> {
     }
     let calls = crate::parser::work_buffer::static_calls(data);
     let mut groups = crate::parser::work_buffer::callee_first_groups(&calls, n);
-    for g in &mut groups {
+    groups.each_mut(|g| {
         if g.len() > 1 {
             g.sort_by_cached_key(|&d| scope_key(data, d));
         }
-    }
-    groups.concat()
+    });
+    groups.into_members()
 }
 
 /// Where a definition stands in its source, as one text: its file's name, line, column and

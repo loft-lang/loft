@@ -48,15 +48,108 @@ pub fn calls_a_frame(data: &Data, code: &Value) -> bool {
 /// outside itself is in an earlier one.  Each component's members are in increasing order.
 /// One walk over every root: a node an earlier root reached is indexed and off the stack, so
 /// it is neither entered nor listed again.
-pub fn sccs_of_all(n: u32, edges: &dyn Fn(u32) -> Vec<u32>) -> Vec<Vec<u32>> {
-    let mut walk = Components::default();
+pub fn sccs_of_all<'a>(n: u32, edges: &dyn Fn(u32) -> &'a [u32]) -> Groups {
+    // Tarjan's walk as in [`Components`], but over the dense numbers `0..n`: its state is
+    // indexed by node, an edge list is borrowed, and the components share one member list —
+    // a compile asks this of every definition, and a component is nearly always one function.
+    const UNSEEN: u32 = u32::MAX;
+    let len = n as usize;
+    let mut index = vec![UNSEEN; len];
+    let mut low = vec![0u32; len];
+    let mut on_stack = vec![false; len];
+    let mut stack: Vec<u32> = Vec::new();
+    let mut work: Vec<(u32, usize)> = Vec::new();
+    let mut groups = Groups {
+        members: Vec::with_capacity(len),
+        ends: Vec::new(),
+    };
+    let mut next = 0u32;
+    macro_rules! enter {
+        ($v:expr) => {{
+            let v: u32 = $v;
+            index[v as usize] = next;
+            low[v as usize] = next;
+            next += 1;
+            stack.push(v);
+            on_stack[v as usize] = true;
+            work.push((v, 0));
+        }};
+    }
     for root in 0..n {
-        walk.from(root, edges, &|d| d >= n);
+        if index[root as usize] != UNSEEN {
+            continue;
+        }
+        enter!(root);
+        while let Some(top) = work.last_mut() {
+            let v = top.0 as usize;
+            let out = edges(top.0);
+            if top.1 < out.len() {
+                let w = out[top.1];
+                top.1 += 1;
+                if w >= n {
+                    continue;
+                }
+                if index[w as usize] == UNSEEN {
+                    enter!(w);
+                } else if on_stack[w as usize] {
+                    low[v] = low[v].min(index[w as usize]);
+                }
+                continue;
+            }
+            work.pop();
+            if let Some(&(parent, _)) = work.last() {
+                let parent = parent as usize;
+                low[parent] = low[parent].min(low[v]);
+            }
+            if low[v] == index[v] {
+                let start = groups.members.len();
+                while let Some(w) = stack.pop() {
+                    on_stack[w as usize] = false;
+                    groups.members.push(w);
+                    if w as usize == v {
+                        break;
+                    }
+                }
+                groups.members[start..].sort_unstable();
+                groups.ends.push(groups.members.len() as u32);
+            }
+        }
     }
-    for group in &mut walk.out {
-        group.sort_unstable();
+    groups
+}
+
+/// The components [`sccs_of_all`] answers, callees first, read as slices of one member list.
+pub struct Groups {
+    members: Vec<u32>,
+    /// Where each component's members end in `members`.
+    ends: Vec<u32>,
+}
+
+impl Groups {
+    /// Each component's members, in increasing order; components callees first.
+    pub fn iter(&self) -> impl Iterator<Item = &[u32]> {
+        let mut start = 0usize;
+        self.ends.iter().map(move |&end| {
+            let group = &self.members[start..end as usize];
+            start = end as usize;
+            group
+        })
     }
-    walk.out
+
+    /// Hand each component's members to `f`, which may reorder them in place.
+    pub fn each_mut(&mut self, mut f: impl FnMut(&mut [u32])) {
+        let mut start = 0usize;
+        for &end in &self.ends {
+            f(&mut self.members[start..end as usize]);
+            start = end as usize;
+        }
+    }
+
+    /// Every member, component after component.
+    #[must_use]
+    pub fn into_members(self) -> Vec<u32> {
+        self.members
+    }
 }
 
 /// The strongly connected components of the call graph reachable from `root` (`callees` names a

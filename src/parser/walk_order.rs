@@ -40,8 +40,8 @@ pub(crate) struct Walk {
     members: Vec<Vec<u32>>,
     /// The groups each group reaches, by where their first member starts.
     succ: Vec<Vec<usize>>,
-    /// Where each function starts: its file's canonical path, line and column.
-    start: HashMap<u32, (String, u32, u32)>,
+    /// Where each function starts: its file's rank among the canonical paths, line and column.
+    start: HashMap<u32, (u32, u32, u32)>,
     /// The bodies this sweep has read.
     read: HashSet<u32>,
     /// Where the sweep goes back to after a body it read ahead, whether the `pub` of the
@@ -310,13 +310,33 @@ impl Parser {
         // Where each item starts: its file by the path the file system knows it by — not its
         // source number, which follows the order the program reached the files, nor the path a
         // `use` spelled, relative in one build and absolute in another — then line and column.
-        let mut starts: HashMap<u32, (String, u32, u32)> = HashMap::new();
+        // A file is canonicalised once and stands in the key as its rank among the files, which
+        // orders as its path does: the key is then three integers, read without a clone.
+        let mut canon: HashMap<&str, String> = HashMap::new();
+        for d in &nodes {
+            let file = self.walk.items[d].1.file.as_str();
+            if !canon.contains_key(file) {
+                canon.insert(file, crate::file_access::plain_canonical_str(file));
+            }
+        }
+        let mut paths: Vec<&String> = canon.values().collect();
+        paths.sort_unstable();
+        paths.dedup();
+        let rank: HashMap<&str, u32> = canon
+            .iter()
+            .map(|(file, path)| {
+                let r = paths
+                    .binary_search(&path)
+                    .expect("a canonical path is ranked");
+                (*file, u32::try_from(r).unwrap_or(u32::MAX))
+            })
+            .collect();
+        let mut starts: HashMap<u32, (u32, u32, u32)> = HashMap::new();
         for d in &nodes {
             let at = &self.walk.items[d].1;
-            let file = crate::file_access::plain_canonical_str(at.file.as_str());
-            starts.insert(*d, (file, at.line, at.pos));
+            starts.insert(*d, (rank[at.file.as_str()], at.line, at.pos));
         }
-        let start = |d: u32| starts[&d].clone();
+        let start = |d: u32| starts[&d];
         let mut index: HashMap<usize, usize> = HashMap::new();
         let mut members: Vec<Vec<u32>> = Vec::new();
         for (i, d) in nodes.iter().enumerate() {

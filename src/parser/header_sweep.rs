@@ -345,8 +345,9 @@ impl Parser {
                 LexItem::Identifier(_) | LexItem::Token(_) => {
                     if let Some(names) = names.as_deref_mut()
                         && let Some(name) = crate::lexer::Lexer::mention_of(&self.lexer.peek().has)
+                        && !names.contains(name)
                     {
-                        names.insert(name);
+                        names.insert(name.to_string());
                     }
                 }
                 _ => {}
