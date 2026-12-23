@@ -1081,6 +1081,29 @@ pub fn is_existing_tuple(e: el::El, tp: ir::TypeT) -> boolean {
   !(tp is TyOptional) && is_tuple_shape(e, tp)
 }
 
+// `Parser::tuple_element_ref` — the place of the element a tuple-typed `code` reads out of a
+// vector, bare or inside the block that unboxes it; null for any other tuple.
+pub fn tuple_element_ref(e: el::El, code: ir::Node) -> ir::Node? {
+  read = match el_ir::unspan(code) {
+    NdBlock { block } => if len(block[0].operators) == 2 {
+      match el_ir::unspan(block[0].operators[0]!) { NdSet { inner } => el_ir::unspan(inner), _ => ir::NdNull }
+    } else {
+      ir::NdNull
+    },
+    _ => el_ir::unspan(code)
+  };
+  match read {
+    NdCall { def_nr } => {
+      op = el::def(e, def_nr).name;
+      if op == "OpGetVector" || op == "OpGetVectorNullable" || op == "OpVectorRef" || op == "OpVectorRefNullable" {
+        return read;
+      }
+    },
+    _ => {}
+  }
+  null
+}
+
 pub fn tuple_subject_is_held(e: el::El, code: ir::Node) -> boolean {
   match el_ir::unspan(code) {
     NdVar => true,
