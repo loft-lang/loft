@@ -124,7 +124,10 @@ What the 57 units and the 2 refusals hold, by blocker:
   shared refs meet the cycle at once, and all 26 stay local.  Probe
   ([held/pool-by-cycle.patch](held/pool-by-cycle.patch), `LOFT_POOL_BY_CYCLE=1`): a callee on
   the caller's cycle gets its own pool.  An off-cycle callee sits in an earlier group, final
-  before the caller's group runs, so its pool no longer depends on the rounds.  With it every
+  before the caller's group runs, so its pool no longer depends on the rounds.  Built as the
+  default in 9105765fd9, with a self-call keeping the shared pool (2ce7841697: its buffers are
+  the caller's own, and loft#1697's recursion takes the forwarded buffer);
+  `LOFT_NO_WORK_BUFFER_POOL_CYCLE=1` shares the one pool again.  With it every
   function of `el_ex_place` and `el_ex_member` takes as many parameters alone as in its cut
   (`compound` 19 and 19).  Splitting a pool only takes sharing away.
 - **B7 — the rounds leave residue in the variable table.**  With variables renumbered by first
@@ -193,7 +196,7 @@ predicts it with one sentence: a file of a cycle compiles as if the whole cycle 
 | **P1** — the rule | § The rule | `@FR-F-Order` extended, a `@C` decision with its guard; `rounds.sh LOFT add --bottom-may` and `remove --bottom-may` reach the new whole facts; `--bottom-all` loses the must-facts (the rule's two halves each go red alone); `control.sh` step 4 reaches the new cut once the restart drops the cycle's work-buffer parameters (finding 6) | Open |
 | **P2** — a peer placed over a parsed file | findings 1, 2 | `alone.sh LOFT <m> --place` for every member of the probe and of the matrix: no peer parsed, a stub per key named early, `@params`/`@fact` equal the whole build's; a stub left out fails with "no definition of x::Acc"; a function declared below the `use` adopts its stub (B2: `el_types` builds) | Built behind `LOFT_PLACE_OVER_PARSED` (fd4f1415ed) |
 | **P3a** — `@calls` | B1a | `direct_callees` and `static_calls` read a placed function's callees from its header: `a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer` (both members' units byte-identical to their cuts; falsified with the calls dropped); `el_ex_place`'s call cycles equal the whole build's | Built (fd4f1415ed) |
-| **P3a′** — the pool and the rounds | B1b, B7 | the whole build's work parameters a function of the final call graph and its callees' final buffers: [held/pool-by-cycle.patch](held/pool-by-cycle.patch) made the counts equal; the residue (B7) needs the rounds to leave canonical numbering; every program's C census-diffed before it ships, since the whole build's C moves | Probed |
+| **P3a′** — the pool and the rounds | B1b, B7 | the whole build's work parameters a function of the final call graph and its callees' final buffers: [held/pool-by-cycle.patch](held/pool-by-cycle.patch) made the counts equal; the residue (B7) needs the rounds to leave canonical numbering; every program's C census-diffed before it ships, since the whole build's C moves | Pool built (9105765fd9, 2ce7841697); B7 open |
 | **P3b** — names the program numbers | B3, B4, B5 | a function the compiler makes, a type's name and a program-level comment are the same whatever else the program holds: `el_ex_member`, `el_buffers` and `el_walk` alone equal their cuts | Open |
 | **P3c** — every other body reader | — | the scope pass and the C writer audited for reads of a callee's body; each gets a header line or a byte comparison that shows it does not matter | Open |
 | **P4** — the driver | @PLN249 B10 | one job per file; an edited cycle reset as in P1, its members queued until no header line read moves; a compiler wrapper counts the front-end runs of a body-only edit (1) and of a fact-moving one (the members that read it) | Open |
@@ -218,6 +221,11 @@ once P1–P3 hold on the matrix; P5 is the census; P6 follows each Rust phase.
 ## Cross-arc dependencies
 
 - **@PLN249** — the per-file build: headers, placement, the driver (B10) and `unit_alone.py`.
+  Its B18 (branch `firewall02-pln250`) builds a member of a `use` cycle alone where no call
+  cycle crosses files, from a key-based `@calls` line of its own, and builds the files of a
+  cross-file call cycle as a group.  Where the two overlap (the `@calls` line,
+  `Data::calls_elsewhere`, the driver's lone plan) B18's side is kept; this plan's part is
+  the member of a cross-file call cycle built alone.
   Its open item 4 points here.
 - **@PLN250** — the header sweep: a member's unit equals its cut only once no body is read
   before every header (`@FR-F-Order`).
