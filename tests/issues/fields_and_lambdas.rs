@@ -681,6 +681,12 @@ fn test() {
         "`v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the ",
         "program guarantees the element at issue_84_merge_sort_too_few_parameters:9:39"
     ))
+    // `@FR-E-NullArg` (`ordering-of-a-nullable`): the same two `integer?` reads, ordered.
+    .warning(concat!(
+        "both operands of this `<=` may be null (`integer?`), and a null orders below every ",
+        "value, so the test answers for a missing value as for the lowest one at ",
+        "issue_84_merge_sort_too_few_parameters:10:26"
+    ))
     .warning(concat!(
         "a nullable `integer?` is stored into element 0 of this vector literal of the ",
         "non-null type `integer` — it becomes null there; an index loft cannot prove in range ",
