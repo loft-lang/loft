@@ -115,7 +115,7 @@ pub fn ops_of(b: ir::Bundle) -> SrOps {
     }
   }
   cond: vector<integer> = [];
-  for nm in ["OpFreeRefIfDistinct", "OpFreeRefOrHandUp"] {
+  for nm in ["OpFreeRefIfDistinct"] {
     nr = scope_fn::def_nr(b, nm);
     if nr >= 0 {
       cond = iset_add(cond, nr);
@@ -1297,7 +1297,7 @@ pub fn clone_graph(g: Graph) -> Graph {
   nodes: vector<GraphNode> = [];
   for nd in g.nodes {
     slots: vector<SlotTgt> = if len(nd.slots) == 0 { [] } else { [for s in nd.slots { SlotTgt { off: s.off, tgt: s.tgt } }] };
-    nodes += [GraphNode { site: nd.site, freed: nd.freed, slots: slots, param: nd.param }];
+    nodes += [GraphNode { site: nd.site, freed: nd.freed, slots: slots, param: nd.param, slot_of: nd.slot_of }];
   }
   holds: vector<WalkHold> = if len(g.holds) == 0 { [] } else { [for h in g.holds { WalkHold { k: h.k, c: h.c, tgt: h.tgt, replaced: h.replaced } }] };
   born: vector<BornMeta> = if len(g.born) == 0 { [] } else { [for b in g.born { BornMeta { node: b.node, serial: b.serial, line: b.line } }] };

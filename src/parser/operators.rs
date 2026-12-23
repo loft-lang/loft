@@ -6823,9 +6823,11 @@ impl Parser {
                     } else {
                         self.operator_conversion(code, cast_src, &tp)
                     };
+                    let asked = std::mem::replace(&mut self.enum_number_asked, true);
                     let converted = by_operator == Some(true)
                         || self.convert(code, cast_src, &tp)
                         || self.cast(code, cast_src, &tp);
+                    self.enum_number_asked = asked;
                     if !converted && by_operator == Some(false) && !self.first_pass {
                         let t = tp.base().source_name(&self.data);
                         let f = cast_src.base().source_name(&self.data);
@@ -7296,6 +7298,7 @@ impl Parser {
             }
             self.eq_rhs_at = outer_rhs;
             self.known_var_or_type(&second_code, &second_pos);
+            self.warn_ordering_of_a_nullable(operator, ctp, &second_type, op_pos);
             let right_amp = self.amp_identity.take().and_then(|amp| {
                 let end = self.lexer.peek_pos();
                 if amp.start == (second_pos.line, second_pos.pos) && amp.end == (end.line, end.pos)

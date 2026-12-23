@@ -1262,7 +1262,7 @@ pub fn crystal_mesh_to_beams(m: SegMesh, width: float) -> vector<single> {
     ox = (0.0 - uz)*hw; // perpendicular offset (× half-width)
     oz = ux * hw;
     if(m.kinds[i] as integer) == KIND_MAIN {
-      if seglen > tlen {
+      if seglen != null && seglen > tlen {
         wx2 = x0 + ux * tlen;
         wz2 = z0 + uz * tlen;
         // 30° wedge from the centre point to the full-width cross-section …

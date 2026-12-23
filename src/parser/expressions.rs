@@ -1914,7 +1914,10 @@ impl Parser {
         let outer_head = self.in_control_head;
         self.in_control_head = true;
         let cond_at = self.lexer.peek().position;
+        // `@FR-F-Target-Pos` — a condition is no destination (as `parse_if_expecting`'s).
+        let outer_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
         let cond_tp = self.expression(&mut cond);
+        self.expected = outer_expected;
         self.in_control_head = outer_head;
         // The same coercion `if` performs — a `while` over a collection handle is the
         // identical position, and reading a pointer's first byte as the flag is how the
@@ -6617,11 +6620,9 @@ use a separate collection or add after the loop"
                 self.refuse_link_into_record_place(&rhs_pos);
             }
         }
-        // `@FR-T-Sub` / `@FR-C-Var` — a plain enum converts to its integer tag at EVERY checking
-        // position, and a local DECLARED `integer` is one: the argument, return, field and
-        // element positions took `Colour.Green` as 2 while `y: integer = Colour.Green` (and a
-        // reassignment of `y`, and an `if` joining into it) was refused as a re-type
-        // (loft#1932).  The conversion is the one `convert` emits at those positions.
+        // `@FR-Op-EnumNum` — a plain enum is no integer at any position, a local DECLARED
+        // `integer` included: `y: integer = Colour.Green` says `as integer`.  Refused here with
+        // that cure, and typed as the integer it asks for, so the re-type check says nothing more.
         if op == "="
             && let Value::Var(v) = to.unspan()
             && *v < self.vars.count()
@@ -6630,7 +6631,9 @@ use a separate collection or add after the loop"
             && !matches!(s_type, Type::Optional(_))
             && matches!(s_type.base(), Type::Enum(_, false, _))
         {
-            *code = self.cl("OpConvIntFromEnum", std::slice::from_ref(code));
+            let declared = self.vars.tp(*v).clone();
+            let local = self.vars.name(*v).to_string();
+            self.refuse_enum_as_number(&s_type, &declared, &local, &rhs_pos);
             s_type = crate::data::I64.clone();
         }
         // `@FR-Cap-Own` — note whether this assignment to a sandboxed local is a struct literal
@@ -13005,6 +13008,23 @@ use a separate collection or add after the loop"
                 if let Some(name) = &first_bind {
                     self.first_bind_targets.push(name.clone());
                 }
+                // `@FR-L-CapSelf`: a rebinding of a function value is no capture of the lambdas
+                // on its right-hand side either.
+                let self_target = first_bind.clone().map(|n| (n, false)).or_else(|| {
+                    if op == "="
+                        && let Value::Var(v) = to.unspan()
+                        && self.vars.exists(*v)
+                        && matches!(self.vars.tp(*v).base(), Type::Function(..))
+                    {
+                        Some((self.vars.name(*v).to_string(), true))
+                    } else {
+                        None
+                    }
+                });
+                if let Some((name, bound)) = &self_target {
+                    self.lambda_self_targets
+                        .push((name.clone(), self.context, *bound));
+                }
                 let starts = if op == "="
                     && let Value::Var(v) = to.unspan()
                     && (first_bind.is_some()
@@ -13033,6 +13053,9 @@ use a separate collection or add after the loop"
                 self.declaring_const = u16::MAX;
                 if first_bind.is_some() {
                     self.first_bind_targets.pop();
+                }
+                if self_target.is_some() {
+                    self.lambda_self_targets.pop();
                 }
                 if starts {
                     self.binding_starts.pop();

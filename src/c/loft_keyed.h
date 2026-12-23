@@ -2016,7 +2016,6 @@ static void loft_cx_end(loft_cx *cx) {
     free(cx->evacs);
     free(cx->gens);
     free(cx->park_slots);
-    free(cx->fnrefs);
     free(cx->closers);
     loft_text_free(cx, &cx->rr_path);
     free(cx->rr_marks);

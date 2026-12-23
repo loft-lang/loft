@@ -19,6 +19,7 @@
 // (`unspan`, `fn_body_tail`, `through_null_arm`), the port matches through the span instead, and
 // the definitions the Rust CLONES (`Defs.rhs`, the early returns) are copied here too.
 use ir;
+use walk_view;
 
 // ── `Own` ──
 //
@@ -1482,6 +1483,15 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
     memo_put(st, d_nr, c);
     return c;
   }
+  // `@FR-O-Move` — a tail local that walks one parameter answers that parameter's borrow, as the
+  // elaborator decided on the same verdict; on the elaborator's bodies its binds are still the
+  // copies the walk clause turns into views later in the scope pass.
+  wp = walk_view::walks_into_return(b, d_nr);
+  if wp >= 0 {
+    c = Borrowed { base: wp };
+    memo_put(st, d_nr, c);
+    return c;
+  }
   if !has_body_tail(def.code) || def.def_type != 1 {
     c = Owned;
     if returns_borrowed_view(def) {
@@ -2395,5 +2405,19 @@ fn int_through(n: ir::Node) -> integer {
     NdSpan { pos: _, inner } => int_through(inner),
     NdInt { n: i } => i,
     _ => -1
+  }
+}
+
+// `variants::answers_a_store`: the answers a function value's body hands back in a store of the
+// caller's (`@FR-O-Opaque`) — a record, an enum whose variants hold fields, and a vector (unless
+// its value bodies are off).  The caller is told it owns such an answer, and the front end makes
+// the body that answers it: one list, read by both.  A `τ?` answer is asked as its `τ`: the null
+// travels in the same store shape (`@FR-N-Shape`).
+pub fn answers_a_store(answer: ir::TypeT) -> boolean {
+  match peel_optional(answer) {
+    TyReference { n: _ } => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector { inner: _ } => !vector_value_body_off(),
+    _ => false
   }
 }

@@ -72,6 +72,8 @@ doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/absent/absen
 doc/claude/plans/236-feature-crossings/probes/p7-match-completeness/present/present_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/quiet-answers/check.py	--help
 doc/claude/plans/236-feature-crossings/probes/quiet-answers/default_census.py	--help
+doc/claude/plans/236-feature-crossings/probes/quiet-answers/q29_census_agg.py	--help
+doc/claude/plans/236-feature-crossings/probes/quiet-answers/q30_census_agg.py	--help
 doc/claude/plans/236-feature-crossings/probes/services/hole_census.sh	--help
 doc/claude/plans/236-feature-crossings/probes/services/langs/conv.py	
 doc/claude/plans/236-feature-crossings/probes/services/langs/conv_run.sh	--help
@@ -273,6 +275,7 @@ selfhost/bench/run_image_survey.py	--help
 selfhost/bench/scope_survey.py	--help
 selfhost/bench/scratch.py	--help
 selfhost/bench/slowest.py	--help
+selfhost/bench/step_timings.py	--help
 selfhost/bench/verdict_cache.py	--help
 selfhost/compare/compare.py	--help
 selfhost/cover/census.py	--help

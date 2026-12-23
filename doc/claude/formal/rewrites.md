@@ -258,7 +258,6 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-ForwardWalk)` | `R-ForwardWalk` parse |
 | `(R-FrameHeadroom)` | not counted — executor: one capacity test per frame entry |
 | `(R-Fuse)` | `R-Fuse` interp · `/field` interp · `/jump` interp · `/tag` interp · `/text` interp |
-| `(R-GuardFree)` | `R-GuardFree` c |
 | `(R-GuardedChain)` | `R-GuardedChain` c · `/operators` c · `/versions` c |
 | `(R-HandOver)` | `/rotate` c |
 | `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c |
@@ -4626,7 +4625,7 @@ call) ran 49 % slower than 2026.11, most of it `realloc` and the kernel's `mmap`
 parks what it took.  Priced by hand on the C: copying out instead (2026.11's form) 5.64 → 3.89 M
 ns; keeping the move and parking at the release 5.64 → 3.54 M.  Census `R-WorkPark/bind`.
 
-### A frame no registrant can reach carries no buffer guard
+### An exit releases only what a path to it can hold
 
 ```
   (R-PathRelease) an exit releases only the temporaries that can HOLD a store on some
@@ -4641,39 +4640,7 @@ ns; keeping the move and parking at the release 5.64 → 3.54 M.  Census `R-Work
                  every early `return` released ten wrappers no path to it had minted —
                  pays per exit only for what it made.  NOT BUILT (designed 2026-10-30,
                  `bench/portal/analysis/c-libraries.md` § `check_request`).
-  (R-GuardFree)  a function from which NOTHING that registers a fn-ref return buffer
-                 is reachable — over the closure of its call graph, cycles INCLUDED:
-                 no fn-ref call, no `parallel`, no `yield`, no `OpFreeRefOrHandUp`,
-                 no callee without a loft body that is a user's native function or
-                 takes a fn-ref — carries no fn-ref buffer guard: native constructs
-                 no `FnRefBufGuard`, in every tier, and the C takes no `loft_nfnrefs`
-                 mark and runs no `loft_fnref_release`.  The depth count stays: it is
-                 the recursion cap both backends share.
 ```
-
-**In words.**  @PLN158 round 3, C1.  A `--native` frame entered with a `FnRefBufGuard`
-whose drop releases the fn-ref return buffers registered above its mark; three sites
-register — the fn-ref dispatch (`cr_fnref_buf`, `cr_fnref_minted`, both under a `CallRef`)
-and the op `OpFreeRefOrHandUp` (a capturing lambda's join tail) — and a `parallel` body, a
-`yield` and a native callee are opaque.  Where none of those is reachable no entry can ever
-stand above the mark, so the drop is empty every time and the guard is two `Cell` reads paid
-for nothing: `fib`'s frame was 27 % of its row.  The guard never depended on acyclicity
-(only the depth count does), so this rule reaches the recursive function in every tier, and
-keeps its depth push.  The predicate is a breadth-first closure with the
-per-body half cached (`Output::registers_buffers`); a `#rust`-bodied standard function is
-the body's own work, as an op is, and a stdlib function taking a fn-ref would
-be opaque (none does today).  The stack-pointer overflow check the round priced beside it
-(a further −15 %) is DECLINED: `MAX_CALL_DEPTH` is a cap both backends share and report
-identically (`runtime_errors.rs`, `native.rs` pin "exceeded 10000 stack frames"), and a check
-against the machine's stack would fault at a machine-dependent depth — the disagreement
-`formal/operational.md` D-op-1 forbids.  Switch `LOFT_NO_GUARD_FREE`; trace
-`LOFT_TRACE_GUARD_FREE` (each frame that keeps its guard, naming the registrant); scored on
-the LEAK channel — cells `tests/scripts/158-guard-free.loft` g1–g9 under
-`LOFT_NATIVE_LEAK_CHECK=1` / `LOFT_STRICT_STORES=1` (falsified by answering `true` for every
-frame: g5's three delivered buffers leak), pins `tests/guard_free.rs`.  The C registers only in its dispatch arms (`loft_fnref_buf`,
-`loft_fnref_mint`), a subset of native's registrants, so the one verdict serves both writers.
-Sites: `frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the guard line in
-`Output::output_function`'s prelude, and the C's `framed`.
 
 ### A fast path inlines; its cold half is outlined
 
@@ -6078,7 +6045,8 @@ answered here rather than decided in the code.
                  set is either such a bind from a variable or a STEP to a child of itself
                  (`t = t.left`, `OpRefFromChildRec(OpGetField(t, …))`) is a view of what it
                  walks, its owner witness and frees gone, where it is only read (a getter, a
-                 projection, a null test, its own step) — and so is a STEP LOCAL, a local
+                 projection, a null test, its own step) or answered at an exit that (O-Move)
+                 makes the borrow of a parameter it walks — and so is a STEP LOCAL, a local
                  whose every set is a step of the cursor and which is only read or handed
                  back to it (`match cur { Cons { v, next } => cur = next }`: `next` is the
                  step), its mentions all inside the cursor's live range — and, for each bind, the statements up to the next bind

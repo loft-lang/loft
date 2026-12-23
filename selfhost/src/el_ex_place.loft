@@ -2140,15 +2140,22 @@ pub fn staged_place_source(e: el::El, vars: el_vars::Vars, place: ir::Node, code
 // A variant literal qualified by its enum (`Ch::Beta { n: 2 }`) is the variant's literal: the
 // variant `member` of enum `name`, or "" when the qualifier names no enum holding it.
 pub fn qualified_variant(e: el::El, name: text, member: text) -> text {
+  if qualified_enum(e, name, member) >= 0 { member } else { "" }
+}
+
+// The enum `name` of a qualified variant `name::member`, or -1.  The variant is looked up under
+// its enum (`variant_of`, as Rust's `Data::variant_of`): a struct or another enum's variant of
+// the same name is no answer (`struct Pair` beside `Node::Pair`).
+pub fn qualified_enum(e: el::El, name: text, member: text) -> integer {
   if member == "" {
-    return "";
+    return -1;
   }
   en = el::def_nr(e, name);
-  vd = el::def_nr(e, member);
-  if en >= 0 && vd >= 0 && (el::def(e, en).def_type == el::DT_ENUM || el::def(e, en).def_type == el::DT_TYPE_TEMPLATE) && el::def(e, vd).def_type == el::DT_ENUM_VALUE && el::def(e, vd).parent == en {
-    return member;
+  if en >= 0 && (el::def(e, en).def_type == el::DT_ENUM || el::def(e, en).def_type == el::DT_TYPE_TEMPLATE) && el::variant_of(e, en, member) >= 0 {
+    en
+  } else {
+    -1
   }
-  ""
 }
 
 // Rewrite an enum-qualified variant literal node into its plain spelling, in place.
@@ -2156,7 +2163,9 @@ pub fn unqualify_literal(e: el::El, n: integer) {
   match e.p.nodes[n] {
     SStructLit { at, name, member, fields, base } => {
       v = qualified_variant(e, name, member);
-      if v != "" {
+      // (Only where the bare name is that variant: beside a `struct Pair`, `Node::Pair` stays
+      // qualified, and `object_expr` reads it under its enum.)
+      if v != "" && el::def_nr(e, v) == el::variant_of(e, qualified_enum(e, name, member), v) {
         e.p.nodes[n] = SStructLit { at: at, name: v, member: "", fields: fields, base: base };
       }
     },
@@ -2252,7 +2261,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   unqualify_literal(e, rhs);
   match e.p.nodes[rhs] {
     SStructLit { name: qn, member, fields: fs, base } => {
-      if (member != "" && !el::use_exists(e, qn)) || base != null {
+      if !el::literal_qualifier_known(e, qn, member) || base != null {
         el::refuse(e, "a qualified struct literal or an update");
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -4505,6 +4514,13 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // second pass, and the refusal would be lost.
   num_settled = numeric_scalar(x.tp) && numeric_scalar(declared!);
   if c == null && e.first_pass && !num_settled { c = x.code; }
+  // `@FR-Op-EnumNum`: a plain enum is no integer, a local declared `integer` included — refused
+  // with the cure where the value starts, as Rust's `refuse_enum_as_number` reports it.
+  if c == null && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::base(x.tp)) && el_types::base(declared!) is TyInteger {
+    dn = el_convert::source_type_name(e, el_types::base(declared!));
+    el::diag_error(e, el_ex_null::node_start(e, rhs!), "expected {dn}, got {el_convert::source_type_name(e, el_types::base(x.tp))} on `{name}`, declared `{dn}`{el_convert::enum_number_cure(e, x.tp, declared!)}");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   if c == null {
     if len([for de1 in e.diags.entries[diag_rhs0..] if de1.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
       if (!e.first_pass || num_settled) && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {

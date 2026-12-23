@@ -12,6 +12,9 @@
 //                  size and the value of the result (the value must not change)
 //   expr_render    a prebuilt expression rendered as fully parenthesised text, then its length
 //                  and a hash of its characters
+//   expr_unspan    a prebuilt tree whose every node sits under 0-2 `Span` wrappers, folded by a
+//                  walk that strips the wrappers at each node with a helper answering a view of
+//                  its argument (`unspan`, the shape loft in loft's IR walks call at every node)
 // The `hash` column is one canonical op's result: every lane must print the same one.
 
 enum Expr {
@@ -88,6 +91,46 @@ fn render(e: Expr) -> text {
   }
 }
 
+/// A tree whose nodes may be wrapped: `Span` carries no value of its own, the way a source span
+/// wraps an IR node.
+enum Node {
+  Leaf { v: integer },
+  Pair { l: Node, r: Node },
+  Span { inner: Node },
+}
+
+/// The complete tree of depth `d` rooted at node `i`, each node under 0-2 `Span` wrappers.
+fn sgen(d: integer, i: integer, salt: integer) -> Node {
+  h = key(i, salt);
+  n = if d == 0 { Leaf { v: h % 10 } } else { Pair { l: sgen(d - 1, 2 * i + 1, salt), r: sgen(d - 1, 2 * i + 2, salt) } };
+  for _ in 0..(h / 3) % 3 { n = Span { inner: n }; }
+  n
+}
+
+/// The node under every wrapper of `n`: a view of the argument, so it answers its borrow
+/// (`@FR-O-Move`).
+fn unspan(n: Node) -> Node {
+  at = n;
+  #ends "each round steps one Span down a finite tree"
+  while at is Span {
+    match at {
+      Span { inner } => { at = inner; },
+      _ => {}
+    }
+  }
+  at
+}
+
+/// An order-sensitive fold over the unwrapped tree.
+fn fold(n: Node) -> integer {
+  u = unspan(n);
+  match u {
+    Leaf { v } => v,
+    Pair { l, r } => (fold(l) * 31 + fold(r)) % 1000000007,
+    _ => 0,
+  }
+}
+
 fn expr_build(salt: integer) -> integer {
   e = gen(10, 0, salt);
   size(e) * 1000003 + eval(e, 0)
@@ -153,4 +196,10 @@ fn main() {
   sink = 0;
   for r in 0..n { sink += expr_render(if r & 1 == 0 { e0 } else { e1 }); }
   row("expr_render", n, ticks() - t0, 2047, expr_render(e0), sink);
+  s0 = sgen(10, 0, 0);
+  s1 = sgen(10, 0, 1);
+  t0 = ticks();
+  sink = 0;
+  for r in 0..n { sink += fold(if r & 1 == 0 { s0 } else { s1 }); }
+  row("expr_unspan", n, ticks() - t0, 2047, fold(s0), sink);
 }

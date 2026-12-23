@@ -106,8 +106,8 @@ pub trait LoftCoroutine {
     }
 }
 
-/// A generated program's run-time tables — the `--native` twins of the interpreter's
-/// `State::coroutines` and `State::fnref_bufs` / `State::fnref_borrowed_return`.  Owned by
+/// A generated program's run-time tables — the `--native` twin of the interpreter's
+/// `State::coroutines`, and the fn-ref return hand-up the interpreter no longer has.  Owned by
 /// the program's `Stores` (`Stores::native`, `@FR-C-Own`); a `par` worker's stores start
 /// with empty ones, as a worker thread did.
 #[derive(Default)]

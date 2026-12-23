@@ -4,6 +4,7 @@ port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_materialize.loft
 port	selfhost/src/el_op_def.loft
 registered	@C132	Only a standard-library `Op…` backs an operator, and the cure a refusal names is `operator_cure`'s, both in the port's operator call.	selfhost/src/el_ex_base.loft
 registered	@FR-C-Int	Two vectors of different number widths meet in the port's `sound_vector_eq`, beside the content comparison.	selfhost/src/el_ex_operator.loft

@@ -9,6 +9,7 @@
 use ir;
 use own;
 use binds;
+use scope_fn;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -1127,6 +1128,88 @@ pub fn normalize_state(r: Run, st: State) {
     }
   }
   st.stores = kept;
+}
+
+// `Run::value_answer` (`@FR-O-Opaque`, @PLN239 P4 S7): a function a call through a value
+// reaches (a lambda, or a function's value body `__vb_…`) answers a record (or an enum whose
+// variants hold fields) in the buffer the call hands it, never a store one of its parameters holds — the caller of the value frees what
+// it answers (`scope_variants::value_call_answers_owned`), and the parameter's owner would free
+// it again.  A vector is copied into the buffer where its return is lowered, after the IR read
+// here, so it is not judged; a place return answers a place.
+// `LOFT_RECORDS_NO_VALUE_ANSWER=1` stays silent.
+pub fn value_answer(r: Run, pts: vector<Pt>) {
+  def = r.b.data.definitions[r.d_nr]!;
+  reached = def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !def.name.contains("@"));
+  // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an answer
+  // only where the compiler says it is the queue's (`@FR-O-Opaque`).
+  queue_only = def.name.starts_with("__vb___par_destructure_w_") && !binds::worker_answers_its_own(r.b, r.d_nr);
+  ret = def.returned[0] ?? ir::TyVoid;
+  answer = scope_fn::base(match ret { TyOptional { inner } => inner, _ => ret });
+  if !reached || queue_only || def.returned_ref || !own::answers_a_store(answer) || answer is TyVector || env_variable("LOFT_RECORDS_NO_VALUE_ANSWER") != null {
+    return;
+  }
+  buffer = -1;
+  for a in def.attributes {
+    if buffer < 0 && a.hidden && !a.work_buffer && match a.typedef[0] ?? ir::TyVoid { TyReference => true, TyEnum { is_ref } => is_ref, _ => false } {
+      buffer = scope_fn::var(def.variables, a.name);
+    }
+  }
+  for p in pts {
+    if (p.kind == PT_PARAM || p.kind == PT_SLOT) && p.param != buffer {
+      name = var_name(r, p.param);
+      site = add_site(r, -1, OR_NONE, 0);
+      detail = "a call through a function value reaches this body, and it answers a store `{name}` holds: the caller frees the answer, and `{name}`'s owner frees it again";
+      r.caller_contract_found += [Finding { kind: "wrong-end", site: site, detail: detail, line: r.line }];
+      add_finding(r, "wrong-end", site, detail);
+      return;
+    }
+  }
+}
+
+// `Run::buffer_answer` (`@FR-F-Ret`, `@FR-O-Buffer`): a function's hidden return buffer is the
+// caller's store of the answer's record, so the variable it names never holds a record of
+// another definition (`binds::another_record`).  One that does was renamed onto the buffer from a
+// local of another type.  Asked once per function (a finding is kept once).
+// `LOFT_RECORDS_NO_BUFFER_TYPE=1` stays silent.
+pub fn buffer_answer(r: Run) {
+  def = r.b.data.definitions[r.d_nr]!;
+  if env_variable("LOFT_RECORDS_NO_BUFFER_TYPE") != null {
+    return;
+  }
+  for a in def.attributes {
+    if a.hidden && !a.work_buffer && match a.typedef[0] ?? ir::TyVoid { TyReference => true, TyVector => true, TyEnum { is_ref } => is_ref, _ => false } {
+      v = scope_fn::var(def.variables, a.name);
+      if v < 0 {
+        return;
+      }
+      held = scope_fn::tp(def.variables, v);
+      ret = def.returned[0] ?? ir::TyVoid;
+      if binds::another_record(r.b, held, ret) {
+        detail = "the return buffer holds a `{rec_name(r, held)}` where the answer is a `{rec_name(r, ret)}`: the caller's store gets another layout, and its displaced free releases a store the caller owns";
+        if !found_in(r.caller_contract_found, detail) {
+          r.caller_contract_found += [Finding { kind: "wrong-end", site: -1, detail: detail, line: r.line }];
+          add_finding(r, "wrong-end", -1, detail);
+        }
+      }
+      return;
+    }
+  }
+}
+
+// The name of the record a heap type names, "" for none.
+fn rec_name(r: Run, t: ir::TypeT) -> text {
+  d = match binds::base(t) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  x = r.b.data.definitions[d] ?? return "";
+  x.name
+}
+
+fn found_in(fs: vector<Finding>, detail: text) -> boolean {
+  for f in fs {
+    if f.detail == detail {
+      return true;
+    }
+  }
+  false
 }
 
 // `Run::capture_answer` (`@FR-H-Free`, @PLN239 P4 S7): a lambda whose answer is a keyed

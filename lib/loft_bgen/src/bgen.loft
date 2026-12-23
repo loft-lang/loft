@@ -3035,7 +3035,7 @@ fn block(g: Gen, bl: ir::Block, top: boolean) -> ir::TypeT {
         cleanup = match n {
           NdCall { def_nr, args: _ } => {
             nm = def_of(g, def_nr).name;
-            nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeRefOrHandUp" || nm == "OpFreeText"
+            nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeText"
           }
           _ => false,
         };

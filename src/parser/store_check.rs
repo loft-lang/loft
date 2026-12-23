@@ -1210,6 +1210,61 @@ impl Parser {
     pub(crate) fn is_heap_handle(tp: &Type) -> bool {
         crate::data::is_dbref(tp.base())
     }
+
+    /// `@FR-E-NullArg` — an ordering (`<`, `<=`, `>`, `>=`) with an operand typed `τ?` warns:
+    /// a null orders below every value, so the test answers for a missing value as it would
+    /// for the lowest one (`p.age < 18` is true for a person with no age).  The meaning stays;
+    /// the warning makes the site say which answer it wants.  An operand a guard, `??` or `!`
+    /// discharged is no longer `τ?` and draws nothing.  A `null` literal operand is said
+    /// nowhere: it is no value that could be missing, and its answer is plain at the site.
+    pub(super) fn warn_ordering_of_a_nullable(
+        &mut self,
+        operator: &str,
+        left: &Type,
+        right: &Type,
+        at: &Position,
+    ) {
+        if self.first_pass || !matches!(operator, "<" | "<=" | ">" | ">=") {
+            return;
+        }
+        let side = match (
+            matches!(left, Type::Optional(_)),
+            matches!(right, Type::Optional(_)),
+        ) {
+            (true, true) => "both operands",
+            (true, false) => "the left operand",
+            (false, true) => "the right operand",
+            (false, false) => return,
+        };
+        let nm = if matches!(left, Type::Optional(_)) {
+            left.source_name(&self.data)
+        } else {
+            right.source_name(&self.data)
+        };
+        let message = format!(
+            "{side} of this `{operator}` may be null (`{nm}`), and a null orders below every \
+             value, so the test answers for a missing value as for the lowest one"
+        );
+        self.lexer
+            .pos_diagnostic_coded(Level::Warning, at, "ordering-of-a-nullable", &message);
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: "give a missing value the value it stands for: `(x ?? <value>) < y`".to_string(),
+            condition: Some("a missing value has a meaningful stand-in".to_string()),
+            edit: None,
+            concept: "null coalescing",
+            concept_ref: "@F2",
+        });
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: "test it first: `x != null && x < y`, or `x!` where it cannot be null"
+                .to_string(),
+            condition: Some("a missing value should take neither branch".to_string()),
+            edit: None,
+            concept: "nullable values",
+            concept_ref: "@F1",
+        });
+    }
 }
 
 /// May a `τ?` slot be offered as the cure for storing a nullable into `what` of type `nm`?  Only

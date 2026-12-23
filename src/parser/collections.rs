@@ -7122,6 +7122,7 @@ use #count instead"
         if fn_d_nr != u32::MAX {
             self.par_worker_defs.insert(fn_d_nr);
         }
+        let (fn_d_nr, ret_type) = self.par_worker_value(fn_d_nr, ret_type);
 
         // Plan-06 phase 5b' — par-safety DEEP check at ERROR level.
         // Recurses through user-fn callees until it hits a direct
@@ -7425,6 +7426,24 @@ use #count instead"
             }
         });
         views
+    }
+
+    /// `@FR-O-Opaque` — the worker a `par` queue calls, and its answer's type: a worker answering
+    /// a store answers one the queue owns.  Where its answer borrows an argument (the element it
+    /// was handed, a context argument) the queue calls its VALUE BODY, which copies the borrowed
+    /// answer into a store of its own, as a call through a function value does; the answer's
+    /// type then names no argument.  Every worker answer is the queue's to adopt, which the C
+    /// backend reads at compile time (`c::body::par`'s `worker_answers_its_own`).
+    pub(crate) fn par_worker_value(&mut self, fn_d_nr: u32, ret_type: Type) -> (u32, Type) {
+        if fn_d_nr == u32::MAX || self.first_pass || !crate::variants::answers_a_store(&ret_type) {
+            return (fn_d_nr, ret_type);
+        }
+        let value_d = self.fn_value_def(fn_d_nr);
+        if value_d == fn_d_nr {
+            return (fn_d_nr, ret_type);
+        }
+        let ret = self.fn_value_return(value_d);
+        (value_d, ret)
     }
 
     /// The `par` result binding's type with its borrows in THIS frame.  A worker's return deps

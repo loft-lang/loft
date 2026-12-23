@@ -1354,7 +1354,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           el_vars::mark_user_named(vars, v, "mark_declared_parameters");
         }
 
-        if vars.vars[v].uses > 0 {
+        if vars.vars[v]!.uses > 0 {
           el_vars::in_use(vars, v, false);
         }
         // A `p: const T` parameter is value-const from the first pass on, a read-only borrow

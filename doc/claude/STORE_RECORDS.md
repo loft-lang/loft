@@ -83,6 +83,10 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
   whose target is known (`use_analysis::callee_of`): bound into a local that also takes a
   borrow, its answer's only holder is the run-time hand-up (`@PLN239` P4 S7 step 4).
+- **A body a call through a value reaches, a record** (a lambda, a value body `__vb_…`)
+  answers in the call's buffer, never a store a parameter holds: the caller frees the
+  answer (`variants::value_call_answers_owned`), so such an answer is a `wrong-end` finding
+  (`@FR-O-Opaque`).  `LOFT_RECORDS_NO_VALUE_ANSWER=1` stays silent.
 - **Bind, a fn-ref known to hold one lambda** — the variable table's `fn_lambda_of(f) = L` says
   every value bound to `f` is `L`'s closure; `f`'s release then runs `L`'s record cascade and a
   call through `f` calls `L` directly.  A bind of any other value to such an `f` (null aside) is
@@ -933,17 +937,21 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     buffer was renamed, and `@catches:` on the cell reading CAUGHT.
   - *A first bind's stale slot on the C backend* — cell `H-FreeTwice/a-temporary-first-bound-in-
     a-loop-takes-no-store-it-moved-on`, cure switch `LOFT_C_FIRST_KEEPS_SLOT=1`.  The sweep reads
-    CLEAN: the double free exists only in the C writer's assumption that a first bind's slot is
-    its own, which the IR the records read does not carry.  Owed: decide its home — a record of
-    a local whose value moved on to another name (the slot names a store it no longer owns), or
-    a lowering-census row for a first bind the C writer lowers into its held store.
+    CLEAN: the double free is the C writer's assumption that a first bind's slot is its own, which
+    the IR the records read does not carry.  Owed: a record of a local whose value moved on to
+    another name, or a lowering-census row for a first bind lowered into its held store.
   - *A deferred copy taken in an exit release* — cell `R-DeferredCopy/no-deferred-copy-is-
     taken-in-an-exit-release-after-the-local-is-dead`, cure switch `LOFT_NO_SCAFFOLD_SITE=1`.
     The sweep reads **MISS** with `--native` (leak) and CLEAN without: the copy point is the C
     writer's own (`@FR-R-DeferredCopy`), placed from `lease` liveness, and the IR the records
     read is the same with the switch on.  Owed: a record of each copy point the C writer takes
-    (a store minted into the witness), or the points decided in the IR where the records read
-    them.
+    (a store minted into the witness), or the points decided in the IR where the records read them.
+  - *Releases only the C writer makes*: `--native` reads **MISS**, the IR the records read is
+    unchanged; owed: their records.  A rebind copied from inside its own store (`O-Owner/a-rebind-
+    copied-…`, `LOFT_C_ALIASED_PRIOR_KEEP=1`, leak); a discarded `par` answer in its row's buffer
+    (`O-Owner/a-discarded-par-answer-…`, `LOFT_C_PAR_DISCARD_FREES_BUFFER=1`, re-free).
+  - *A view temp joined into a rebound local's deps* (`covered_by_deps`) — seen only in lil's
+    native elaborator (`walk_fn_lints` frees twice).  Owed: a cell, a switch on the cure, a reading.
   - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
     `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
     (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness
@@ -961,35 +969,28 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     that copy and of the buffer's free, and the three rows leaving `tests/catches_records.baseline`.
   - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
     cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
-    - `z0`, one value dropped twice.  Read only under `LOFT_RECORDS_HOOK_TWICE=1`, which is
-      opt-in: `dropped_must` means "hooked on every path where live", and a loop join leaves a
-      store only maybe live, so 92 correct programs read as two drops.  Owed: a path-sensitive
-      hook state.
+    - `z0`, one value dropped twice, read only under the opt-in `LOFT_RECORDS_HOOK_TWICE=1`: a
+      loop join leaves a store only maybe live, so 92 correct programs read as two drops under
+      `dropped_must` ("hooked on every path where live").  Owed: a path-sensitive hook state.
     - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
       file it under the call site's role, joined with pass one's freed store, and the identity
       test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
-    — the cure follows the self-host porter's report; no program here fails without it.  Owed:
-    the porter's failing shape as a suite cell, then its checker reading.
+    — no program here fails without the cure.  Owed: the porter's shape as a cell, its reading.
 
-- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's
-  real heap should match one graph of that line's state; none matching is a fault of the
-  graphs, named there.  It would test the graphs against the run rather than the suite's
-  runtime detectors.  Not built; no trigger yet.
+- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's heap
+  should match one graph of that line's state; none matching is a fault of the graphs.  Not built.
 
 ## Phases
 
-1. **Records beside the checker.**  Built, as an observer: `src/store_records.rs`.
-2. **The lowering decided once.**  Built for the store effect: `bind_lowering` decides every
-   assignment's arm and displaced free, the bytecode writer and the records read only that,
-   and the C writer is held to it by the census gate above.  Not built: the decision as a node
-   of the IR, which phase 5 needs before a writer can stop asking `bind_lowering` per site.
+Phases 1 and 2 are built ([STORE_RECORDS-history.md](STORE_RECORDS-history.md)).
+
 3. **Checks on the records.**  Re-base the leak, double-end, use-after-end and wrong-end
    checks on the records; drive the sweep's MISS and STATIC counts to 0, one shape at a time,
    each with its suite cell.
 4. **Gate.**  The suite runner and CI fail on a checker finding, as they do on a runtime one.
-5. **Frees from the records.**  The code generator places frees from the records, and the
-   `deps`-derived facts become one input to them rather than a second answer.
+5. **Frees from the records**, once each assignment's lowering is a node of the IR: the code
+   generator places frees from them, the `deps`-derived facts one input, not a second answer.
 6. **The port's own decisions.**  The checks read only `Data` (`lifetime_check::observe`), and
    `ir_read::read_data` rebuilds a `Data` from a store image, so the self-hosted front end's IR
    can be checked directly once it carries the port's own scope pass: today gate E compares the

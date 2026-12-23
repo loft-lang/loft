@@ -1273,6 +1273,16 @@ refusal names it.
 
 Closed entries moved here from the rules chapter's register (RELEASE.md § 5b), as written.
 
+* **D-bind-72** *(opened 2026-12-23, CLOSED 2026-12-23)* — `(B-View)`: a struct-enum bound from
+  a call that borrows its argument was copied.  `u = id(n)`, `id` answering `{Attr(n)}` (O-Move)
+  and `u` only read, took a copy when the result was a struct-enum, a parameter not declared
+  `const`, or a local whose match captures went on to a call.  The view elision (O-Move § V-g)
+  now admits a struct-enum, an argument the frame never writes, and child views handed to
+  parameters their callee only reads; it declines where the frame writes any record it was
+  handed, which also closed the aliased-parameter case (`f(p, p)` with a `const` base) that
+  answered the written value.  Guards: the O-Move cell
+  `a-view-of-a-parameter-is-answered-as-its-borrow.loft` and the elision cells beside it.
+
 * **D-bind-71** *(opened 2026-10-06, CLOSED 2026-10-07; loft#1897)* — `(Const-Foreign)`:
   foreign data was typed as writable and its write refused at RUN time.  `file_map` answered
   `vector<u8>`, and so did a `#native` bridge's adopted buffer (`OpAdoptVector`); a write into

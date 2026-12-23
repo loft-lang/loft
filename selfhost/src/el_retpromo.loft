@@ -27,6 +27,7 @@ use el_length;
 use el_ex_base;
 use el_expressions;
 use binds;
+use walk_view;
 use el_ex_closure;
 
 // `RetSite`: where the candidate's value leaves the function.
@@ -478,6 +479,14 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   if !(el_types::base(ctx.ret) is TyVector) && env_variable("LOFT_NO_CAPTURED_RETURN_COPY") == null && vars.cap_names.contains(n) && buf_attr >= 0 {
     return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: false }}", buf_attr);
   }
+  // `@FR-O-Move` with `@FR-R-CopyView`'s walk clause — a tail local that WALKS one parameter
+  // (`at = n; while at is Span { … at = inner } at`) answers a view rooted at it, so the return
+  // borrows that parameter: no buffer, no copy (`@FR-F-Ret`, `@FR-B-View`).  Read off the lowered
+  // body: the second pass.  `walk_view::walk_view_of_argument` is the walk clause's own verdict.
+  wa = if !transitive && ctx.site == BLOCK_TAIL && !is_work_ref { walk_borrow_attr(e, vars, code, v) } else { -1 };
+  if wa >= 0 {
+    return says("MergeAttr {{ a: {wa}, chain_site: false }}", wa);
+  }
   // A local whose one bind copies a by-value parameter (`syn_param_copy_bind`) is bound once by
   // proof: its child allocations are appends to its fields, and it views nothing once the copy
   // is made in the buffer.
@@ -553,6 +562,43 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     return says("AwaitReservedBuffer", -1);
   }
   says("Grow", -1)
+}
+
+// The attribute of the parameter the body-tail local `v` of `code` (the body) walks
+// (`walk_view::walk_view_of_argument`) where the return may borrow it, -1 otherwise: the walk
+// rung of `classify`, and the tail delivery's own test (`var_return`), so the two read one answer.
+// A return nobody has settled yet is copied, as the attribute rung copies it.
+pub fn walk_borrow_attr(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer) -> integer {
+  ret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+  record_ret = match el_types::base(ret) { TyReference { n: _ } => true, TyEnum { is_ref } => is_ref, _ => false };
+  if e.ret_site_unsettled || !record_ret || v < 0 || v >= len(vars.vars) || vars.vars[v]!.argument {
+    return -1;
+  }
+  ln = el_vars::label(vars, v);
+  if starts_with(ln, "__ref_") || starts_with(ln, "__rref_") {
+    return -1;
+  }
+  ops = match el_ir::unspan(code) { NdBlock { block } => block[0]!.operators, _ => return -1 };
+  p = walk_view::walk_view_of_argument(e.b, ops, el_vars::stored(vars), v);
+  if p < 0 { -1 } else { attr_index(e, el_vars::name_of(vars, p)) }
+}
+
+// `var_return`'s delivery of the walk rung: where the body-tail local `v` walks a parameter the
+// return may borrow (`walk_borrow_attr`), the result borrows that parameter instead of the buffer
+// and the body answers `v` as it is — true; false, and nothing changed, otherwise.
+pub fn walk_return(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer) -> boolean {
+  wa = walk_borrow_attr(e, vars, code, v);
+  if wa < 0 {
+    return false;
+  }
+  ret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
+  ba = attr_index(e, "__retbuf");
+  dep: vector<integer> = [for x in el_types::deps(ret) if x != ba { x }];
+  if !dep.contains(wa) {
+    dep += [wa];
+  }
+  e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, dep)];
+  true
 }
 
 // `ret_promo_base` of a return the ladder places: a record, a vector or a struct enum.

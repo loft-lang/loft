@@ -797,6 +797,7 @@ impl Parser {
         {
             if self.init_field_tracking {
                 self.init_reads_record = true;
+                self.init_dollar_uses += 1;
             }
             *code = Value::Var(0);
             return Type::Reference(record, crate::data::Deps::none());
@@ -812,6 +813,7 @@ impl Parser {
             // reads the record must be recognised as one in BOTH passes.
             if self.init_field_tracking {
                 self.init_reads_record = true;
+                self.init_dollar_uses += 1;
             }
             *code = Value::Var(0);
             return Type::Reference(self.context, crate::data::Deps::none());
@@ -1649,7 +1651,10 @@ impl Parser {
                     // exist. Say what it is and what to write; the receiver types are listed
                     // because a bare name can be a method on several.
                     let receivers = self.method_receivers_named(name);
-                    if let Some(msg) = self.generic_value_refusal(name) {
+                    if let Some(msg) = self.lambda_self_use(name) {
+                        // `@FR-L-CapSelf`: the name a lambda is being assigned to.
+                        diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+                    } else if let Some(msg) = self.generic_value_refusal(name) {
                         diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
                     } else if !receivers.is_empty() {
                         let on = receivers.join("`, `");
@@ -2030,7 +2035,10 @@ impl Parser {
                         // VALUE is wanted (a fn-ref argument, `map(v, f)`). Naming what it is
                         // beats reporting that the file's own function does not exist.
                         let receivers = self.method_receivers_named(name);
-                        if let Some(msg) = self.generic_value_refusal(name) {
+                        if let Some(msg) = self.lambda_self_use(name) {
+                            // `@FR-L-CapSelf`: the name a lambda is being assigned to.
+                            diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+                        } else if let Some(msg) = self.generic_value_refusal(name) {
                             diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
                         } else if receivers.is_empty() {
                             if let Some(msg) =
@@ -2198,7 +2206,9 @@ impl Parser {
         let pos = Value::Int(0);
         // `.base()`: a nullable cell's `value` is stored in-band (@C90), so the READ op is its
         // dense twin's.  `value_tp` itself is returned unpeeled, so the expression keeps the
-        // `?` and the ordinary discharge rules apply to it (loft#1408).
+        // `?` and the ordinary discharge rules apply to it (loft#1408).  No guard peels it:
+        // `@FR-N-Guard` proves nothing of a variable a closure writes, which every call that
+        // reaches the closure may write.
         let (op_name, is_bool) = match value_tp.base() {
             Type::Integer(_) => ("OpGetInt", false),
             Type::Float => ("OpGetFloat", false),
@@ -3882,7 +3892,10 @@ impl Parser {
                 } else {
                     crate::diagnostics::suggest_similar(&name, &candidates)
                 };
-                if let Some(msg) =
+                if let Some(msg) = self.lambda_self_use(&name) {
+                    // `@FR-L-CapSelf`: the name a lambda is being assigned to.
+                    diagnostic_at!(self.lexer, pos, Level::Error, "{msg}");
+                } else if let Some(msg) =
                     self.data
                         .import_cure("Unknown variable", &name, self.data.source)
                 {
@@ -5672,6 +5685,28 @@ impl Parser {
             till_tp = crate::data::I64.clone();
             crate::data::I64.clone()
         } else {
+            // `@FR-Op-EnumNum` — a number range that ends at a plain enum asks for its variant
+            // number without an `as`: refused at the range, naming the cure, and the end read
+            // as that number so the lowering's own test says nothing more.
+            if !open_end
+                && matches!(in_type.base(), Type::Integer(..))
+                && !matches!(till_tp, Type::Optional(_))
+                && matches!(till_tp.base(), Type::Enum(_, false, _))
+            {
+                if !self.first_pass {
+                    let cure = self.enum_number_cure(&till_tp, &in_type);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a range of `{}` ends at a `{}`{cure}",
+                        in_type.base().source_name(&self.data),
+                        till_tp.base().source_name(&self.data)
+                    );
+                }
+                let end = std::mem::replace(&mut till, Value::Null);
+                till = self.cl("OpConvIntFromEnum", &[end]);
+                till_tp = crate::data::I64.clone();
+            }
             in_type
         };
         // The end's type as written, for the element type's join below (`till_tp` is moved

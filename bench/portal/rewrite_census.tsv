@@ -11,7 +11,6 @@
 01_fibonacci	-	c	R-Fuse	44
 01_fibonacci	-	c	R-Fuse/jump	35
 01_fibonacci	-	c	R-Fuse/text	37
-01_fibonacci	-	c	R-GuardFree	5
 01_fibonacci	-	c	R-Header	1
 01_fibonacci	-	c	R-Inline	2
 01_fibonacci	-	c	R-InlineLeaf	8
@@ -37,7 +36,6 @@
 02_sum_loop	-	c	R-Fuse	44
 02_sum_loop	-	c	R-Fuse/jump	35
 02_sum_loop	-	c	R-Fuse/text	37
-02_sum_loop	-	c	R-GuardFree	5
 02_sum_loop	-	c	R-Header	1
 02_sum_loop	-	c	R-Inline	1
 02_sum_loop	-	c	R-InlineLeaf	8
@@ -64,7 +62,6 @@
 03_sieve	-	c	R-Fuse	47
 03_sieve	-	c	R-Fuse/jump	38
 03_sieve	-	c	R-Fuse/text	37
-03_sieve	-	c	R-GuardFree	8
 03_sieve	-	c	R-Header	1
 03_sieve	-	c	R-Inline	1
 03_sieve	-	c	R-InlineLeaf	8
@@ -93,7 +90,6 @@
 04_collatz	-	c	R-Fuse	46
 04_collatz	-	c	R-Fuse/jump	38
 04_collatz	-	c	R-Fuse/text	37
-04_collatz	-	c	R-GuardFree	8
 04_collatz	-	c	R-Header	1
 04_collatz	-	c	R-Inline	1
 04_collatz	-	c	R-InlineLeaf	8
@@ -123,7 +119,6 @@
 05_mandelbrot	-	c	R-Fuse	46
 05_mandelbrot	-	c	R-Fuse/jump	37
 05_mandelbrot	-	c	R-Fuse/text	37
-05_mandelbrot	-	c	R-GuardFree	6
 05_mandelbrot	-	c	R-Header	1
 05_mandelbrot	-	c	R-Inline	1
 05_mandelbrot	-	c	R-InlineLeaf	8
@@ -150,7 +145,6 @@
 06_newton_sqrt	-	c	R-Fuse	45
 06_newton_sqrt	-	c	R-Fuse/jump	36
 06_newton_sqrt	-	c	R-Fuse/text	37
-06_newton_sqrt	-	c	R-GuardFree	7
 06_newton_sqrt	-	c	R-GuardedChain	1
 06_newton_sqrt	-	c	R-GuardedChain/operators	2
 06_newton_sqrt	-	c	R-Header	1
@@ -179,7 +173,6 @@
 07_string_build	-	c	R-Fuse	44
 07_string_build	-	c	R-Fuse/jump	35
 07_string_build	-	c	R-Fuse/text	37
-07_string_build	-	c	R-GuardFree	6
 07_string_build	-	c	R-Header	1
 07_string_build	-	c	R-Inline	2
 07_string_build	-	c	R-InlineLeaf	8
@@ -206,7 +199,6 @@
 08_word_count	-	c	R-Fuse	44
 08_word_count	-	c	R-Fuse/jump	35
 08_word_count	-	c	R-Fuse/text	38
-08_word_count	-	c	R-GuardFree	6
 08_word_count	-	c	R-Header	3
 08_word_count	-	c	R-Header/apart	4
 08_word_count	-	c	R-Header/apart-param	4
@@ -239,7 +231,6 @@
 09_matrix_mul	-	c	R-Fuse	46
 09_matrix_mul	-	c	R-Fuse/jump	37
 09_matrix_mul	-	c	R-Fuse/text	37
-09_matrix_mul	-	c	R-GuardFree	6
 09_matrix_mul	-	c	R-Header	5
 09_matrix_mul	-	c	R-Inline	2
 09_matrix_mul	-	c	R-Inline/helper	1
@@ -271,7 +262,6 @@
 10_sort	-	c	R-Fuse/field	3
 10_sort	-	c	R-Fuse/jump	38
 10_sort	-	c	R-Fuse/text	37
-10_sort	-	c	R-GuardFree	7
 10_sort	-	c	R-GuardedChain	1
 10_sort	-	c	R-GuardedChain/operators	3
 10_sort	-	c	R-Header	4
@@ -303,7 +293,6 @@
 11_par	-	c	R-Fuse	44
 11_par	-	c	R-Fuse/jump	37
 11_par	-	c	R-Fuse/text	37
-11_par	-	c	R-GuardFree	6
 11_par	-	c	R-Header	1
 11_par	-	c	R-Inline	2
 11_par	-	c	R-InlineLeaf	8
@@ -342,7 +331,6 @@
 12_drawing	-	c	R-Fuse/field	1
 12_drawing	-	c	R-Fuse/jump	75
 12_drawing	-	c	R-Fuse/text	37
-12_drawing	-	c	R-GuardFree	12
 12_drawing	-	c	R-GuardedChain	5
 12_drawing	-	c	R-GuardedChain/operators	22
 12_drawing	-	c	R-Header	61
@@ -394,7 +382,6 @@
 13_stdlib_text	-	c	R-Fuse	80
 13_stdlib_text	-	c	R-Fuse/jump	58
 13_stdlib_text	-	c	R-Fuse/text	40
-13_stdlib_text	-	c	R-GuardFree	20
 13_stdlib_text	-	c	R-GuardedChain	3
 13_stdlib_text	-	c	R-GuardedChain/operators	7
 13_stdlib_text	-	c	R-Header	5
@@ -437,7 +424,6 @@
 14_stdlib_vector	-	c	R-Fuse/field	6
 14_stdlib_vector	-	c	R-Fuse/jump	64
 14_stdlib_vector	-	c	R-Fuse/text	37
-14_stdlib_vector	-	c	R-GuardFree	33
 14_stdlib_vector	-	c	R-GuardedChain	4
 14_stdlib_vector	-	c	R-GuardedChain/operators	8
 14_stdlib_vector	-	c	R-Header	20
@@ -484,7 +470,6 @@
 15_stdlib_keyed	-	c	R-Fuse	92
 15_stdlib_keyed	-	c	R-Fuse/jump	55
 15_stdlib_keyed	-	c	R-Fuse/text	38
-15_stdlib_keyed	-	c	R-GuardFree	22
 15_stdlib_keyed	-	c	R-GuardedChain	10
 15_stdlib_keyed	-	c	R-GuardedChain/operators	23
 15_stdlib_keyed	-	c	R-Header	3
@@ -535,7 +520,6 @@
 16_consumer_shapes	-	c	R-Fuse/jump	99
 16_consumer_shapes	-	c	R-Fuse/tag	3
 16_consumer_shapes	-	c	R-Fuse/text	37
-16_consumer_shapes	-	c	R-GuardFree	31
 16_consumer_shapes	-	c	R-GuardedChain	5
 16_consumer_shapes	-	c	R-GuardedChain/operators	28
 16_consumer_shapes	-	c	R-Header	22
@@ -611,7 +595,6 @@
 17_consumer_moros_dryopea	-	c	R-Fuse/jump	151
 17_consumer_moros_dryopea	-	c	R-Fuse/tag	4
 17_consumer_moros_dryopea	-	c	R-Fuse/text	37
-17_consumer_moros_dryopea	-	c	R-GuardFree	72
 17_consumer_moros_dryopea	-	c	R-GuardedChain	1
 17_consumer_moros_dryopea	-	c	R-GuardedChain/operators	6
 17_consumer_moros_dryopea	-	c	R-HandOver/rotate	2
@@ -688,7 +671,6 @@
 18_consumer_crawler	-	c	R-Fuse/field	30
 18_consumer_crawler	-	c	R-Fuse/jump	154
 18_consumer_crawler	-	c	R-Fuse/text	49
-18_consumer_crawler	-	c	R-GuardFree	50
 18_consumer_crawler	-	c	R-GuardedChain	12
 18_consumer_crawler	-	c	R-GuardedChain/operators	55
 18_consumer_crawler	-	c	R-GuardedChain/versions	2
@@ -755,7 +737,6 @@
 19_stdlib_par	-	c	R-Fuse/field	1
 19_stdlib_par	-	c	R-Fuse/jump	56
 19_stdlib_par	-	c	R-Fuse/text	37
-19_stdlib_par	-	c	R-GuardFree	16
 19_stdlib_par	-	c	R-Header	1
 19_stdlib_par	-	c	R-Inline	4
 19_stdlib_par	-	c	R-InlineLeaf	9
@@ -798,7 +779,6 @@
 20_interpreter	-	c	R-Fuse/jump	46
 20_interpreter	-	c	R-Fuse/tag	25
 20_interpreter	-	c	R-Fuse/text	37
-20_interpreter	-	c	R-GuardFree	10
 20_interpreter	-	c	R-Header	8
 20_interpreter	-	c	R-Header/apart	3
 20_interpreter	-	c	R-Header/apart-param	4
@@ -845,7 +825,6 @@
 21_tree	-	c	R-Fuse/jump	50
 21_tree	-	c	R-Fuse/tag	4
 21_tree	-	c	R-Fuse/text	37
-21_tree	-	c	R-GuardFree	26
 21_tree	-	c	R-GuardedChain	7
 21_tree	-	c	R-GuardedChain/operators	28
 21_tree	-	c	R-Header	1
@@ -880,32 +859,33 @@
 22_expr	-	c	R-BufferReturn/bind	1
 22_expr	-	c	R-CTail	1
 22_expr	-	c	R-CharWalk	1
-22_expr	-	c	R-CompleteWrite	6
-22_expr	-	c	R-Counter	12
+22_expr	-	c	R-CompleteWrite	7
+22_expr	-	c	R-CopyView/walk	1
+22_expr	-	c	R-Counter	54
+22_expr	-	c	R-Demote	1
 22_expr	-	c	R-DischargeInto	1
 22_expr	-	c	R-FormatAppend	2
-22_expr	-	c	R-Fuse	60
-22_expr	-	c	R-Fuse/jump	38
-22_expr	-	c	R-Fuse/tag	13
+22_expr	-	c	R-Fuse	67
+22_expr	-	c	R-Fuse/jump	41
+22_expr	-	c	R-Fuse/tag	16
 22_expr	-	c	R-Fuse/text	40
-22_expr	-	c	R-GuardFree	14
 22_expr	-	c	R-Header	1
 22_expr	-	c	R-HostStore	5
 22_expr	-	c	R-Inline	8
-22_expr	-	c	R-InlineLeaf	9
-22_expr	-	c	R-LoopSlot	5
+22_expr	-	c	R-InlineLeaf	10
+22_expr	-	c	R-LoopSlot	7
 22_expr	-	c	R-NoThreads	1
-22_expr	-	c	R-NonSentinelParam	10
-22_expr	-	c	R-NonSentinelParam/twin	4
-22_expr	-	c	R-Range	26
-22_expr	-	c	R-RangedCall	5
+22_expr	-	c	R-NonSentinelParam	11
+22_expr	-	c	R-NonSentinelParam/twin	6
+22_expr	-	c	R-Range	44
+22_expr	-	c	R-RangedCall	7
 22_expr	-	c	R-Rebind	4
-22_expr	-	c	R-RefParam	30
+22_expr	-	c	R-RefParam	40
 22_expr	-	c	R-RetAdopt	3
-22_expr	-	c	R-Rotate	13
+22_expr	-	c	R-Rotate	16
 22_expr	-	c	R-SingleUse	2
 22_expr	-	c	R-SpecChain	1
-22_expr	-	c	R-StickySum	5
+22_expr	-	c	R-StickySum	6
 22_expr	-	c	R-TextBorrow	15
 22_expr	-	c	R-WorkPark	18
 22_expr	-	c	R-WorkPark/bind	1
@@ -921,7 +901,6 @@
 23_lru	-	c	R-Fuse	52
 23_lru	-	c	R-Fuse/jump	36
 23_lru	-	c	R-Fuse/text	37
-23_lru	-	c	R-GuardFree	10
 23_lru	-	c	R-GuardedChain	1
 23_lru	-	c	R-GuardedChain/operators	4
 23_lru	-	c	R-Header	1

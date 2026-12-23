@@ -435,14 +435,15 @@ fn cross_type_eq_bool_float() {
 #[test]
 fn cross_type_eq_enum_int() {
     code!("enum Color { Red, Green, Blue }\nfn test() { c = Color.Green; b = c == 1; }")
-        .error("No matching operator '==' on 'Color' and 'integer' at cross_type_eq_enum_int:2:40")
+        .error("No matching operator '==' on 'Color' and 'integer' \
+                — a `Color` is an enum, not a number: write `as integer` for its variant number (the first variant is 1) at cross_type_eq_enum_int:2:40")
         .warning("Variable b is never read at cross_type_eq_enum_int:2:33");
 }
 
 #[test]
 fn cross_type_ne_int_enum() {
     code!("enum Color { Red, Green, Blue }\nfn test() { c = Color.Green; b = 0 != c; }")
-        .error("No matching operator '!=' on 'integer' and 'Color' at cross_type_ne_int_enum:2:40");
+        .error("No matching operator '!=' on 'integer' and 'Color' — a `Color` is an enum, not a number: write `as integer` for its variant number (the first variant is 1) at cross_type_ne_int_enum:2:40");
 }
 
 // @PLN102 — a value-enum vector has no wired per-element null slot, so a `null`
@@ -625,16 +626,12 @@ fn undefined_as() {
 
 #[test]
 fn undefined_enum() {
-    // V2 is undefined here — used as a stand-in to trigger the
-    // "unknown variable" diagnostic.  The post-P246 warning sweep
-    // also flags V2 as UPPER_CASE-without-const because the parser
-    // synthesised a placeholder local for it during recovery.
+    // V2 is undefined here — used as a stand-in to trigger the "unknown variable"
+    // diagnostic.  `v > V2` matches no operator (a plain enum is no integer,
+    // `@FR-Op-EnumNum`), so the placeholder local the parser made for `V2` never reaches the
+    // code and the UPPER_CASE sweep says nothing about it — as in `unknown_sizeof` below.
     code!("enum E1 { V1 }\nfn test(v: E1) -> boolean { v > V2 }")
-        .error("Unknown variable 'V2' — did you mean 'v'? at undefined_enum:2:33")
-        .advice(
-            "Variable 'V2' is UPPER_CASE — that style is reserved for constants \
-             at undefined_enum:2:37",
-        );
+        .error("Unknown variable 'V2' — did you mean 'v'? at undefined_enum:2:33");
 }
 
 #[test]

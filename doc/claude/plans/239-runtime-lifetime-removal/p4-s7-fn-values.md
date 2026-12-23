@@ -357,8 +357,119 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
      per call; its live-store counts are the channel once M11 is gone, as the null exit's.
    B over the rules and the attic: 12 → 4, the unresolved forwarder's.  So the removal waits
    on step 2, the attic being tested nightly as the rules are.
+   *4d, the record half: every record value body copies.*  A call through a value no site
+   resolves (a slot two lambdas share, a fn-typed parameter) answers a store its caller owns
+   when its type answers a record or a vector, is no place return and is not keyed
+   (`variants::value_call_answers_owned`, `LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH`): the lift and
+   the bind adopt it.  That holds only while no record value body is KEPT, so the copy body
+   takes the three shapes that kept one:
+   - an element of a collection parameter (`v[0]`): the parameter need not be a record when
+     the answer is (`LOFT_NO_ELEMENT_VALUE_BODY`);
+   - a return buffer the body binds to such an element (`e = p[0]; e`, `[a, ..] => a`: the
+     parser names the buffer after the returned local): each bind becomes the copy into the
+     buffer, and the slot is never rebound (`copy_locals`, `unbind_buffer`;
+     `LOFT_NO_BOUND_BUFFER_COPY`);
+   - an exit that is itself a call through a value (`fwdr = fn(q) { mkr(q) }`): it answers a
+     store the body owns, by the same predicate, and a call through a value writes no slot of
+     a parameter no closure captured (`@FR-L-CapWrite`).
+   A COPYING FORWARDER for records was built and withdrawn: it binds the callee's answer, and
+   that bind is the general record bind, which compares stores at run time
+   (`OpFreeRefIfDistinct`, the copy that keeps its source) — a decider of its own.  Guard
+   `O-Opaque/a-call-through-a-function-value-nothing-names-answers-a-store-its-caller-owns`
+   (each switch fails it on both backends: one store held per call, or a use after free of the
+   caller's vector).  The store records see the kept body: a lambda or `__vb_…` answering a
+   record a parameter holds is a `wrong-end` (`Run::value_answer`, its port beside it;
+   `own_sweep.py` reads CAUGHT with either copy switch).  Over the rules and the attic the value-body report reads 47 copy bodies,
+   one vector forwarder and nothing kept; the sentinel reads A1 = A2 = B = 0 (2559 `borrowed`,
+   the keyed answers and place returns step 3 leaves on the witness).
+   *An exit that is a call answering the parameter* was the next kept shape: a recursion ending
+   in its parameter (`down(a, k - 1)`), or a call to a function answering its argument
+   (`same(a)`).  A recursion calls the value body itself with its buffer, so it stays a tail
+   call.  Another call's dense answer is copied into the buffer where it is answered; an
+   optional one cannot be (its null test would read the call twice, and a bound local is the
+   general record bind), so the call goes to `__vb_<callee>` with this buffer, made where no
+   value asked for one (`copies_call_leaf`, `chain_targets`; `LOFT_NO_CALL_LEAF_COPY`).  Only
+   value bodies take it: a copy variant that copied a self call's answer lost the tail call
+   (`R-TailSelf`'s held result overflowed the stack).  Nothing is bound, so nothing is decided
+   at run time.  Guard `O-Opaque/a-function-value-whose-exit-is-a-call-
+   answering-its-parameter-answers-a-store-its-caller-owns`: with the switch the records read
+   `wrong-end` in each kept body, and the run answers alike while M11 copies the borrow.
+   *A branch arm calling through a value.*  The sentinel's zero over the suite held no cell
+   with this shape: a vector-answering body whose tail is a branch (`if`, `match`, nested) with
+   an arm `f(k)` through a function value.  The arm walk copied every other arm into the buffer
+   and left this one as it stood, so the caller read the call's own store as its buffer and only
+   the hand-up freed it (one B per such arm, in a named function and in a lambda alike).  The arm
+   now runs into a `__fwd` local that fills the buffer, as the tail's forward copy does
+   (`materialize_vector_arms_collect`, `LOFT_NO_VALUE_CALL_ARM_COPY`).  Guard `O-Buffer/a-branch-
+   arm-calling-through-a-function-value-is-copied-into-the-buffer` (the sentinel reads 110 B
+   with the switch, 0 without; own_sweep STATIC).  Record arms never reached the hand-up.
+   Found on the way: the forward copy into a `vector<T>?` buffer cleared it and adopted the
+   answer, which reads an absent answer as no elements, so `apply(f, k) == null` was false
+   where `f` answered null (4a's own, on this branch).  The buffer is now replaced from the
+   answer (`fill_buffer_from`, as `vector_replace` keeps absence); guard `N-Road/a-forwarded-
+   value-calls-null-vector-reads-null` (falsified against 4dcec1bdef on both backends).  The
+   port refuses one older shape beside it: a `vector<T>?` tail that is a direct call to another
+   `vector<T>?` function (`fwd(k) { give(k) }`).
+   *Owed before the removal:* a record value body the copy cannot take is a wrong free once
+   M11 is gone, whatever the program — so nothing may be kept.  `LOFT_VALUE_BODY=report` over
+   the suite is the check today (a `kept` line is the defect), and the store records read such
+   a body as `wrong-end`; the removal makes it a compiler error at the site, or gives such a
+   body a form that binds nothing.  One origin still gets no
+   value body: a function an earlier load compiled (the REPL's earlier lines), whose body is
+   final; its value answers what it answers, and M11 frees it today.
+   *The interpreter half, removed.*  `fnref_bufs`, `fnref_calls`, `fnref_borrowed_return` and
+   their methods are gone from the interpreter and from loft in loft's runner; a call pushes
+   only its work buffers onto a list, and a bind of its answer is a plain bind.  The removal
+   showed four gaps M11 had been paying for, each fixed with it:
+   - *An enum answer got no value body.*  `value_body`, `answers_its_buffer` and the records'
+     `value_answer` each listed the answers a value body copies as records and vectors, while
+     the caller read an enum whose variants hold fields as owned too
+     (`value_call_answers_owned`): a function value answering an enum it was handed freed the
+     argument's store twice.  One list now, `variants::answers_a_store` (`own::answers_a_store`
+     in the port), read by all four.  Guard `O-Opaque/a-function-value-answering-an-enum-it-
+     was-handed-answers-a-store-its-caller-owns` (own_sweep CAUGHT with `LOFT_NO_VALUE_BODY`).
+   - *A null-guarded element read was no view.*  `h.v[k]!` binds a temporary from an `if` with a
+     null arm, which the copy's view list skipped as a join, so the value body was kept and
+     freed the element's store; an `if` with a null arm is a view now (`view_locals`).
+   - *Loft in loft's lambda tail through a captured function had no forward copy*
+     (`lambda_vector_copy`): its runner's hand-up freed the call's store, and without it one
+     store leaked per call.  The lambda path now takes `forward_copy_tail`, as a function's
+     tail does.
+   - *Loft in loft's runner pushed a fresh store as a record's answer buffer*, where the
+     interpreter pushes the null reference the body's `OpDatabase` makes a store of only
+     where it builds one; the store a body answering an argument never used leaked.
+   The call-leaf and branch-arm cells falsify now (a use after free with their cure off,
+   where M11 had copied the borrow).
+   *The C half, removed.*  The C backend keeps no list either: `cx->fnrefs` and the
+   `loft_fnref_*` calls are gone from the runtime, the dispatch arms answer what the target
+   answers, a frame takes no mark, and the bind of a call through a value adopts its answer and
+   releases the store it displaced (`opaque_callref_stmt`, `cgen_bind` in the port); the hosted
+   up-call answers the interpreter's store as its own.  With the mark gone `(R-GuardFree)`, which
+   only skipped it, had nothing to skip and was retired with its switch, its header key (a reader
+   still skips an old `@guard_free` line) and its emission pins
+   (formal/rewrites-history.md).  Nothing new was needed: the suite on the C backend with the
+   hand-up off failed nothing it had not failed before, and the call-leaf and branch-arm cells
+   now falsify on `c` too.
+   *The `par` workers.*  A queue calls its worker by name, so no value body stood between a
+   worker answering its element and the queue's free of each answer: the C backend asked
+   `loft_fnref_minted` per row.  The queue now calls the worker's value body wherever its answer
+   borrows an argument (`Parser::par_worker_value`, `el_par::par_worker_value`, on the plain and
+   the generic path), so every answer is the queue's, and the C backend reads that at compile
+   time (`worker_answers_its_own`): adopted where the worker answers a copy or names no
+   argument, kept where no value body exists (a generic instance, `LOFT_NO_VALUE_BODY=1`), where
+   a worker mixing a borrowed and a fresh answer leaks the fresh one, the recoverable direction.
+   `loft_fnref_minted` is gone.  The interpreter and loft in loft's runner make the same
+   decision per run, by store number and by serial, and also for a tuple's members, which no
+   value body covers: that is M16 in the register, its own step.  Guard
+   `O-Opaque/a-par-worker-answering-what-it-was-handed-answers-a-store-the-queue-owns`.
+   *The op.*  `OpFreeRefOrHandUp` had become `OpFreeRefIfDistinct` under another name; it is
+   gone from the operator table, both backends and the port, and a closure-borrowing return
+   keeps the guarded release on every arm as it had.  `OpFreeRefUnlessEntry`, which the M11
+   count carried, is a sibling of M3 and is counted there; M11 reads zero.
+   Left: M16, then step 5.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
-   a call through a function value answers a value the caller owns.
+   a call through a function value answers a value the caller owns, and a `par` worker's answer
+   is its queue's.
 
 ## Cells
 

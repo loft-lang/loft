@@ -407,8 +407,8 @@ fn is_nonempty(v: &Value) -> bool {
 }
 
 /// A release as the jump runs it, where `x` is the delivery place no value has reached:
-/// `OpFreeRefIfDistinct(a, x)` and `OpFreeRefOrHandUp(a, x)` ("free `a` unless it is the
-/// result") free `a` when it holds a store — `OpFreeRefIfDistinct(a, null)`, since the
+/// `OpFreeRefIfDistinct(a, x)` ("free `a` unless it is the result") frees `a` when it holds
+/// a store — `OpFreeRefIfDistinct(a, null)`, since the
 /// placeholder may be null and the plain free does not test for that;
 /// `OpFreeRefUnlessEntry(a, x, entry)` frees `a` unless it is the entry's store; a guard
 /// around one is kept.  A release that does not read `x` is unchanged.
@@ -426,7 +426,7 @@ fn for_jump(op: Value, x: u16, cx: &Cx) -> Value {
         ),
         Value::Call(d, mut items) if items.len() >= 2 && reads_place(&items[1]) => {
             let name = cx.data.def(d).name();
-            if name == "OpFreeRefIfDistinct" || name == "OpFreeRefOrHandUp" {
+            if name == "OpFreeRefIfDistinct" {
                 items.truncate(1);
                 items.push(Value::Call(cx.null_ref, Vec::new()));
                 Value::Call(cx.free_ref_if_distinct, items)

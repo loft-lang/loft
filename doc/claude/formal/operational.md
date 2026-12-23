@@ -209,6 +209,11 @@ puts a counted operand of every form into every operand position, on both backen
                   the SAME for every ORDERED type: `integer`, `character`, `float`,
                   `single`, `text`.  `boolean` carries equality without ordering
                   (see below), so the ordering half does not reach it.
+                An ordering with an operand TYPED `τ?` warns (`ordering-of-a-nullable`): the
+                test answers for a missing value as for the lowest one, and the site says
+                whether it means that — a guard first, `?? d`, or `!`.  The order itself
+                stays; a null inside a non-null `τ` ((E-Uncomp)'s overflow) shows in no type
+                and is not warned.
   (E-Truthy)    a TRUTHINESS position reads `null` as `false` and yields a DEFINITE
                 two-state boolean.  The positions are the `if` / `while` / `assert`
                 condition, `!e`, and BOTH operands of `&&` / `||` — and nothing else:

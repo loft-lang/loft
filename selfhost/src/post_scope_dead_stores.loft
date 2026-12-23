@@ -121,7 +121,7 @@ fn def_name(b: ir::Bundle, op: integer) -> text {
 // OpSets::frees + drop_functions
 fn releases_first_arg(b: ir::Bundle, op: integer) -> boolean {
   nm = def_name(b, op);
-  nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeRefOrHandUp" || nm == "OpFreeText" || nm == "OpFreeStack" || nm.starts_with("n___drop_")
+  nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeText" || nm == "OpFreeStack" || nm.starts_with("n___drop_")
 }
 
 // projection_ops
@@ -798,6 +798,10 @@ pub fn callee_written_params(b: ir::Bundle, callee: integer, memo: &vector<Writt
     c_nr = callees[p#index]!;
     cw = callee_written_params(b, c_nr, memo, next_vis);
     if cw.contains(p.a) && !written.contains(p.b) {
+      written += [p.b];
+    }
+    // A heap value handed to a native is written there (`scope_fn::native_writes`).
+    if scope_fn::native_writes(b, c_nr, p.a) && !written.contains(p.b) && !(scope_fn::tp(def.variables, p.b) is TyRefVar) && !starts_with(scope_fn::fn_label(def.variables, p.b), "__") {
       written += [p.b];
     }
   }

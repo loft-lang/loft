@@ -434,8 +434,6 @@ pub(crate) struct Cx<'a> {
     /// `LOFT_NO_VALUE_RECORD=1` and for a program whose plan holds a form the C does not
     /// write (`Cx::value_records`).
     vr: std::cell::OnceCell<std::rc::Rc<crate::opt::value_records::layout::ValueRecords>>,
-    /// `@FR-R-GuardFree`'s verdicts: which frames need the fn-ref buffer mark (`framed`).
-    pub(crate) guard_free: std::cell::RefCell<crate::frame_calls::GuardFree>,
     /// `vr_ptr_params`'s answers, per function.
     vr_ptr: std::cell::RefCell<std::collections::HashMap<u32, std::rc::Rc<Vec<usize>>>>,
     apr: std::cell::OnceCell<std::rc::Rc<crate::lower::apart_records::RecPlan>>,
@@ -604,7 +602,6 @@ impl<'a> Cx<'a> {
             lazy_fetchers: std::cell::Cell::new(0),
             twins: std::cell::RefCell::new(crate::twins::Twins::default()),
             switches: crate::lower::switches::Switches::from_env(),
-            guard_free: std::cell::RefCell::default(),
             facts: std::cell::RefCell::new(crate::opt::facts::Facts::fresh()),
             vr: std::cell::OnceCell::new(),
             vr_ptr: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -4189,13 +4186,44 @@ fn emit_program_counted(
     Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
 }
 
+/// @PLN249, `@FR-L-Escape` — a fn field that a capturing lambda is assigned to holds the
+/// lambda's closure record beside it (`typedef::fill_database`), so the layout of the field's
+/// type follows from the file that writes the lambda.  A unit built apart lays each type out
+/// from its own file, and a file that only declares the type would lay it out without the
+/// record: a per-file build that sees such an assignment across files is refused, and the
+/// whole build answers.  The first such field, as the refusal.
+fn layout_from_another_file(data: &Data) -> Option<Refusal> {
+    (0..data.definitions()).find_map(|t| {
+        let def = data.def(t);
+        if !matches!(def.def_type, DefType::Struct | DefType::EnumValue) {
+            return None;
+        }
+        def.attributes().iter().find_map(|a| {
+            let lambda = a.assigned_lambda_d_nr;
+            (lambda != u32::MAX
+                && data.def(lambda).closure_record != u32::MAX
+                && data.def(lambda).position.file.as_str() != def.position.file.as_str())
+            .then(|| Refusal {
+                function: def.name().to_string(),
+                why: format!(
+                    "a capturing closure held in field `{}`, which another file declares",
+                    a.name
+                ),
+            })
+        })
+    })
+}
+
 /// @PLN249 — a per-file unit: `own` are the roots the program itself runs (its `main`, the
 /// tests), `callable` and `seeded` the ones written because another file's unit may call or
 /// name them.  A function the C backend refuses is no refusal of the build while nothing in
 /// `own` reaches it — the one-unit build never writes what the program does not reach, so it
 /// never refuses it there — and the roots that reach it are left unwritten, as the one-unit
-/// build leaves them.  A refused function `own` reaches stays the build's refusal.  Answers
-/// the unit and the roots left unwritten.
+/// build leaves them.  A refused function `own` reaches stays the build's refusal.  What the
+/// unit leaves out of a file whose header this build wrote, that header says
+/// (`headers::add_c_refusals`): another file's unit calls a function its header carries a
+/// body for, so a build that reaches one left out must be refused there.  Answers the unit and
+/// the roots left unwritten.
 fn emit_per_file(
     data: &Data,
     stores: &Stores,
@@ -4204,19 +4232,12 @@ fn emit_per_file(
     seeded: &[u32],
     shape: &UnitShape,
 ) -> Result<(String, std::collections::HashSet<u32>), Refusal> {
-    // Units built apart would disagree on such a struct: the whole build answers.
-    // `LOFT_NO_PER_FILE_FOREIGN_CLOSURE_REFUSED=1` builds them all the same.
-    if !crate::env_once!(crate::keys::env_set(
-        "LOFT_NO_PER_FILE_FOREIGN_CLOSURE_REFUSED"
-    )) && let Some(&s) = hosted::program_laid_out_structs(data).first()
-    {
-        return Err(Refusal {
-            function: data.def(s).original_name().clone(),
-            why: "holds a capturing closure another file stores, so its layout is the program's"
-                .to_string(),
-        });
+    if let Some(refusal) = layout_from_another_file(data) {
+        return Err(refusal);
     }
     let mut unwritten = std::collections::HashSet::new();
+    // Each function left out, by the least refusal its reach holds (`FACT_C_REFUSES`).
+    let mut refusals: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
     loop {
         let roots: Vec<u32> = own
             .iter()
@@ -4226,7 +4247,16 @@ fn emit_per_file(
             .filter(|d| !unwritten.contains(d))
             .collect();
         let refusal = match emit_unit_shaped(data, stores, &roots, shape) {
-            Ok(out) => return Ok((out, unwritten)),
+            Ok(out) => {
+                #[cfg(feature = "mmap")]
+                for line in crate::headers::add_c_refusals(data, &refusals) {
+                    // `LOFT_TRACE_PER_FILE` (NATIVE.md § The per-file build).
+                    if std::env::var_os("LOFT_TRACE_PER_FILE").is_some() {
+                        eprintln!("per-file: {line}");
+                    }
+                }
+                return Ok((out, unwritten));
+            }
             Err(r) => r,
         };
         // The function refused, or a placed one whose reach holds that refusal.
@@ -4244,9 +4274,16 @@ fn emit_per_file(
             return Err(refusal);
         }
         let before = unwritten.len();
+        let answer = format!("{}: {}", refusal.function, refusal.why);
         for &f in &refused {
             let above = crate::call_graph::reaching(data, f);
             unwritten.extend(roots.iter().copied().filter(|d| above.contains(d)));
+            for d in above {
+                let least = refusals.entry(d).or_insert_with(|| answer.clone());
+                if answer < *least {
+                    least.clone_from(&answer);
+                }
+            }
         }
         if unwritten.len() == before {
             return Err(refusal);
@@ -6638,7 +6675,6 @@ pub(crate) fn framed_plain(
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "one wrapper: the function's name, signature and body, its storage, and the frame a decode root names"
 )]
 fn framed(
@@ -6651,7 +6687,6 @@ fn framed(
     storage: &str,
     dv_frame: Option<&str>,
 ) -> String {
-    let def = cx.data.def(d);
     // `@FR-R-CSplit`: a body over the size budget goes out as a chain of parts.
     let fr = format!("{name}__fr");
     let mut parts = split::split(cx.whole, storage, &held(cx, ret).clone(), &fr, params, body);
@@ -6748,27 +6783,8 @@ fn framed(
     };
     let push = frame_push(cx, d);
     // The body names the texts it holds (`LOFT_HOLD`); the frame drops them on its return.
-    let push = format!("{push}    LOFT_HOLD_MARK(hm);\n");
-    // What calls through function values handed back and no bind adopted is the frame's, freed
-    // as it returns — unless it answers a heap value, which may be one of them: those go up to
-    // the caller (`FnRefBufGuard`'s `hands_up`).  A frame from which nothing that registers
-    // one is reachable never holds an entry, and takes no mark (`@FR-R-GuardFree`).
-    let hands_up = matches!(
-        def.returned().base(),
-        Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-    );
-    let guard_free = !hands_up
-        && !cx.switches.guard_free_disabled
-        && cx.guard_free.borrow_mut().is_guard_free(cx.data, d);
-    crate::rewrite_census::fired("R-GuardFree", usize::from(guard_free));
-    let (mut push, mut release) = if hands_up || guard_free {
-        (push, String::new())
-    } else {
-        (
-            format!("{push}    size_t fm = cx->nfnrefs;\n"),
-            "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n".to_string(),
-        )
-    };
+    let mut push = format!("{push}    LOFT_HOLD_MARK(hm);\n");
+    let mut release = String::new();
     let (walk_enter, walk_leave) = walk_frame(body);
     push.push_str(walk_enter);
     release.push_str(walk_leave);

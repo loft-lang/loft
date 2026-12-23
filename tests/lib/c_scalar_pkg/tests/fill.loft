@@ -1,0 +1,20 @@
+// @FR-R-Const — a literal-bodied function's answer is a constant only where it is READ: a vector
+// handed to a native that fills it is written there, so the bind keeps a copy of its own and the
+// next call still answers the literal.  `fill_in_place` hands its parameter to `ns_fill`, which
+// writes `[100, 101, 102]` through C; read as a read, the one shared constant was filled and
+// every later `three()` answered 100.
+// @falsified-at e5cf36de05 (both backends: the second call answered 100; so does
+// LOFT_NO_NATIVE_HAND_OFF_WRITE=1)
+use c_scalar_pkg::*;
+
+fn three() -> vector<integer> { [0, 0, 0] }
+
+fn main() {
+  a = three();
+  fill_in_place(a);
+  filled = a[0] ?? -1;
+  b = three();
+  again = b[0] ?? -1;
+  assert(filled == 100, "the native filled the vector: got {filled}");
+  assert(again == 0, "the next call answers the literal, not the filled vector: got {again}");
+}

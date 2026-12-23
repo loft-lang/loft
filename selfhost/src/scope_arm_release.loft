@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // The closure records a return releases inside its arms, and what each of them lets go of there
-// (`@FR-L-CapOwn`, `@FR-L-CapOne`): decided store by store and arm by arm, from the text.
+// (`@FR-L-CapOwn`, `@FR-L-CapOne`): decided store by store and arm by arm, from the text.  Part
+// of the scope and lifetime tracker (`@I60`).
 use ir;
 use ir_pass_tree;
 use scope_capture_adoption;

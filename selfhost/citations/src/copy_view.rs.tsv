@@ -1,3 +1,4 @@
 uncarried	0
 port	selfhost/src/scope_copy_view.loft
+port	lib/loft_ir/src/walk_view.loft
 registered	@C182	the port owes it: the choice operand of a linked tagged child's read (`if tag { payload } else { sentinel }`) in the copy-view operand walk; the port's layout keeps no tagged link and the IR of p3/late/l2c.loft holds no such choice on either side, and the nine probes p3/late/l2c*.loft answer as Rust; the program's answer is the same — loft-in-loft parity, @PLN91

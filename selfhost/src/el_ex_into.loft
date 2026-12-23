@@ -215,7 +215,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         }
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
-      if (member != "" && !el::use_exists(e, sn)) || base != null {
+      if !el::literal_qualifier_known(e, sn, member) || base != null {
         el::refuse(e, "a qualified struct literal or an update");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -1918,6 +1918,12 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         } else {
           x = dense_read(e, vars, x, at);
           fc = stored(e, vars, x, at);
+        }
+        if fc == null && !e.first_pass && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::peel_link(x.tp)) && el_types::base(at) is TyInteger {
+          // `@FR-Op-EnumNum` (`field_store_refusal`): a plain enum is no number; the cast is
+          // the cure, as for any scalar.
+          el::diag_error(e, closing_brace_after(e, el_ex_null::node_start(e, fe!)) + 1, "Cannot assign {display_type_name(e, x.tp)} to field {def.name}.{fname} of type {display_type_name(e, at)} — use 'as {display_type_name(e, at)}' to cast explicitly");
+          fc = x.code;
         }
         if fc == null {
           ab2 = el_types::base(at);

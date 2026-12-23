@@ -249,6 +249,16 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  scope end.  A second rebind before the next build finds the local on its own
                  store and replaces it in place.  Every spelling of the rebind is one rule: a
                  literal, a call, a variable, a branch, a field and `[]`.
+  (L-CapSelf)    a lambda built on the right-hand side of `name = …` does not capture `name`.
+                 On a FIRST binding the name holds nothing yet.  On a rebinding of a FUNCTION
+                 value the line reads as recursion (`fact = fn(n) { … fact(n - 1) }`), while
+                 the capture would answer the PREVIOUS function and so wrap it; the line does
+                 not say which is meant.  So a call or a read of `name` inside such a lambda
+                 is refused, bound or not, and the refusal names both cures: a file-scope
+                 `fn name(…)` for recursion, and a name of its own for the previous function
+                 (`base = log; log = fn(s) { base(…) }`).  A rebinding of a DATA value is not
+                 refused: a lambda there reads the previous value, as (L-CapScalar) and
+                 (L-CapHeap) say.
 ```
 
 ⚠ **A REASSIGNMENT of the captured variable is not a mutation-through, and the two are worth

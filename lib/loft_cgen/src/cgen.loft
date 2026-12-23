@@ -144,9 +144,8 @@ pub struct Cx {
   pub c: opt_range::Calls,
   // Per definition: is its name one two functions share (`duplicate_fn_names`)?
   pub dups: vector<boolean>,
-  // `@FR-R-RangedCall`'s gain verdicts and `@FR-R-GuardFree`'s.
+  // `@FR-R-RangedCall`'s gain verdicts.
   pub gains: opt_ranged_call::Gains,
-  pub guard: opt_frame_calls::GuardFree,
   // The twins a call site asked for, in the order they were first asked (`Cx::twins`).
   pub twins: vector<cgen_names::Twin>,
   // `@FR-R-BufferReturn`'s `__wr` twins per definition: 0 not asked, 1 declined, 2 written, 3
@@ -264,7 +263,6 @@ pub fn new_cx(b: ir::Bundle) -> Cx {
     c: opt_range::new_calls(),
     dups: cgen_names::duplicate_fn_names(b),
     gains: opt_ranged_call::new_gains(b),
-    guard: opt_frame_calls::new_guard_free(b),
     twins: [],
     work_twins: [for _ in 0..len(b.data.definitions) { 0 }],
     why_work: "",

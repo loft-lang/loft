@@ -650,7 +650,7 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
       }
       def = hd!;
       if !any_drop_hook_of(r.b)
-          || opt_lease::copy_reach(r.b, tp) == 0
+          || !opt_vr_leaves::owns_droppable(r.b, tp)
           || opt_names::drop_cascade_nr(r.b, def) < 0 {
         return;
       }
@@ -1870,6 +1870,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     findings: [for f in r.findings { f }],
     points_found: [for f in r.points_found { f }],
     sibling_write_found: [for f in r.sibling_write_found { f }],
+    caller_contract_found: [for f in r.caller_contract_found { f }],
     line: r.line,
     pending: [for p in r.pending { PendingEntry { pts: [for q in p.pts { q }] } }],
     end_lines: [for el in r.end_lines { el }],
@@ -2504,6 +2505,8 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       r.answer = summary_join(r.answer, summary_of(r, value.pts));
       r.answer_holds = r.answer_holds || holds_own(s, value.pts);
       capture_answer(r, value.pts);
+      value_answer(r, value.pts);
+      buffer_answer(r);
       returned_after_drop(r, s, value, xv);
       check_leaving(r, s, value, xv);
       hand_on_var(s, xv, value);

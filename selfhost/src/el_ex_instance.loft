@@ -1832,6 +1832,16 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           return t!;
         }
       }
+      // `@FR-G-Mono` — the deferred `== null` / `!= null` of a type-variable operand (a template
+      // the stdlib image carries, `null_first_less`): at the bound type it is the null test the
+      // concrete spelling makes, `builtin_op`'s dispatch, as Rust's `rewrite_generic_type_defaults`
+      // answers it with `null_test` or the typed-null compare.
+      if !is_tv_bound && h >= 0 && (bl.name == "tvnulleq" || bl.name == "tvnullne") && len(ops) == 1 {
+        nt = el_ex_generic::substitute_var(bl.result[0] ?? bound, h, bound);
+        if el_types::type_var(e, el_types::base(nt)) < 0 {
+          return el_ex_operator::builtin_op(e, vars, if bl.name == "tvnulleq" { "==" } else { "!=" }, ex(ops[0]!, nt), ex(ir::NdNull, ir::TyNull)).code;
+        }
+      }
       if !is_tv_bound && bl.name == "tvdefault" {
         return monomorph_default(e, vars, b);
       }

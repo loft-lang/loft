@@ -505,24 +505,6 @@ pub fn hosted_split(
     (carried, declined)
 }
 
-/// `@FR-L-Escape` (loft#2749) — the structs with a fn field that holds a capturing closure
-/// written outside the struct's own file: laid out and released as the program says, which a
-/// unit built from the struct's file alone does not know.
-pub(super) fn program_laid_out_structs(data: &Data) -> Vec<u32> {
-    (0..data.definitions())
-        .filter(|&s| {
-            let def = data.def(s);
-            def.def_type() == crate::data::DefType::Struct
-                && def.attributes().iter().any(|a| {
-                    matches!(a.typedef.base(), Type::Function(..))
-                        && a.assigned_lambda_d_nr != u32::MAX
-                        && data.def(a.assigned_lambda_d_nr).closure_record() != u32::MAX
-                        && data.def(a.assigned_lambda_d_nr).source != def.source
-                })
-        })
-        .collect()
-}
-
 /// `@FR-L-Escape` (loft#2749) — the sources whose code reads a struct this PROGRAM lays out
 /// otherwise than the struct's library parsed alone does, each with why.  A fn field takes its
 /// closure half from the capturing lambdas assigned to it (`assigned_lambda_d_nr`), and one
@@ -532,7 +514,22 @@ pub(super) fn program_laid_out_structs(data: &Data) -> Vec<u32> {
 /// named when it declares such a struct, or when a definition of it names one in a field, a
 /// parameter, a return or a local.
 fn program_laid_out_sources(data: &Data) -> std::collections::HashMap<u16, String> {
-    let relaid = program_laid_out_structs(data);
+    let mut relaid: Vec<u32> = Vec::new();
+    for s in 0..data.definitions() {
+        let def = data.def(s);
+        if def.def_type() != crate::data::DefType::Struct {
+            continue;
+        }
+        let foreign = def.attributes().iter().any(|a| {
+            matches!(a.typedef.base(), Type::Function(..))
+                && a.assigned_lambda_d_nr != u32::MAX
+                && data.def(a.assigned_lambda_d_nr).closure_record() != u32::MAX
+                && data.def(a.assigned_lambda_d_nr).source != def.source
+        });
+        if foreign {
+            relaid.push(s);
+        }
+    }
     let mut out = std::collections::HashMap::new();
     if relaid.is_empty() {
         return out;

@@ -1837,6 +1837,7 @@ impl Parser {
             .program_names_and_types()
             .into_iter()
             .filter(|(n, _)| !self.first_bind_targets.contains(n))
+            .filter(|(n, _)| !self.lambda_self_targets.iter().any(|(t, _, _)| t == n))
             .filter(|(n, _)| {
                 let v = outer_vars.var(crate::variables::VarName::written(n));
                 v == u16::MAX
@@ -4965,10 +4966,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                         want.source_name(&self.data)
                     );
                 } else {
+                    let cure = self.enum_number_cure(&elem_type, &want);
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "cannot store {} elements in a vector<{}>",
+                        "cannot store {} elements in a vector<{}>{cure}",
                         elem_type.source_name(&self.data),
                         want.source_name(&self.data)
                     );
@@ -8308,10 +8310,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     );
                 } else {
                     // Not a precision question, and no cast makes one of these the other.
+                    let cure = self.enum_number_cure(&t, in_t);
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "cannot store {} elements in a vector<{}>",
+                        "cannot store {} elements in a vector<{}>{cure}",
                         t.source_name(&self.data),
                         self.data.written_type_name(in_t)
                     );

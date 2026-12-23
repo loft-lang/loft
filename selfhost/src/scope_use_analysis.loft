@@ -41,7 +41,7 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     op_database: scope_fn::def_nr(b, "OpDatabase"),
     op_copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
     null_ops: [scope_fn::def_nr(b, "OpNullRefSentinel"), scope_fn::def_nr(b, "OpConvRefFromNull")],
-    frees: nrs(b, ["OpFreeRef", "OpFreeRefTag", "OpFreeRecordIn", "OpFreeRefIfDistinct", "OpFreeRefOrHandUp", "OpFreeText"]),
+    frees: nrs(b, ["OpFreeRef", "OpFreeRefTag", "OpFreeRecordIn", "OpFreeRefIfDistinct", "OpFreeText"]),
     drops: drops,
     projections: nrs(b, ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef"]),
     value_readers: nrs(b, ["OpGetInt", "OpGetByte", "OpGetEnum", "OpGetSingle", "OpGetCharacter", "OpLengthVector", "t_6vector_len"])
@@ -167,12 +167,12 @@ fn visit(o: Ops, u: Uses, node: ir::Node, other: boolean) {
   match n {
     NdVar { n: v } => {
       grow(u, v);
-      if u.last_use_pos[v] < pos {
+      if u.last_use_pos[v]! < pos {
         u.last_use_pos[v] = pos;
       }
       if other {
         u.ineligible[v] = true;
-        if u.other_max_pos[v] < pos {
+        if u.other_max_pos[v]! < pos {
           u.other_max_pos[v] = pos;
         }
       }
@@ -499,13 +499,13 @@ fn move_elidable_source(u: Uses, f: ir::Function, src: integer, end: integer) ->
     return -1;
   }
   grow(u, src);
-  if u.last_use_pos[src] > end {
+  if u.last_use_pos[src]! > end {
     return -1;
   }
   if u.database_vars[src] && u.def_valued[src] {
     return -1;
   }
-  vdb = u.def_vdb[src];
+  vdb = u.def_vdb[src]!;
   // `@FR-H-DropOnce` — and the buffer is the vector's ONLY build: the rewrites retarget every
   // build of `src` onto the destination, so a second bind would append to the first build.
   if vdb >= 0 {

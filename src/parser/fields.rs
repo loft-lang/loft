@@ -1155,6 +1155,7 @@ impl Parser {
                     return Type::Enum(dnr, true, crate::data::Deps::none());
                 }
             }
+            self.note_dollar_field(dnr, fnr, code);
             *code = Self::replace_record_ref(expr, &code.clone());
             let dep = Self::receiver_frame_deps(&t);
             t = self.data.attr_type(dnr, fnr);
@@ -2863,10 +2864,11 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 Some(&index_start),
             )
         {
+            let cure = self.enum_number_cure(&index_t, &crate::data::I32);
             diagnostic!(
                 self.lexer,
                 Level::Error,
-                "Invalid index type {} on vector",
+                "Invalid index type {} on vector{cure}",
                 index_t.show(&self.data, &self.vars)
             );
         }

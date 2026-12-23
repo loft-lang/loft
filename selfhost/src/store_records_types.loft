@@ -641,6 +641,9 @@ pub struct GraphNode {
   pub freed: integer,
   pub slots: vector<SlotTgt>,
   pub param: integer,
+  // A record a parameter's `reference<T>` slot names (`g_param_slot`): the caller's, but not
+  // the parameter's own record, so a guard asking the parameter's store does not vouch for it.
+  pub slot_of: boolean,
 }
 
 pub struct WalkHold {
@@ -999,6 +1002,12 @@ pub struct Run {
   // replaces (`sibling_views_of_written`): the heap graphs follow stores, not the records within
   // one, so they veto none of them.
   pub sibling_write_found: vector<Finding>,
+  // `Run.caller_contract_found` — a function breaking its contract with its caller: a body a call
+  // through a function value reaches answering a store a parameter holds (`value_answer`,
+  // `@FR-O-Opaque`), a return buffer holding a record of another definition (`buffer_answer`,
+  // `@FR-F-Ret`).  The fault is the caller's, in a frame the heap graphs of this one do not
+  // follow, so they veto none of them.
+  pub caller_contract_found: vector<Finding>,
   pub has_tuple_target: boolean,
   pub tuple_target: integer,
   // The free nodes after which the code generator resets their variable to null, a lift

@@ -1,18 +1,16 @@
-// `@FR-R-GuardFree` — a function from which NOTHING that registers a fn-ref return buffer
-// is reachable — no fn-ref call, no `parallel`, no `yield`, no user native function, no
-// `OpFreeRefOrHandUp` — over the closure of its call graph, cycles included, carries no
-// `FnRefBufGuard` on `--native`: its drop would find nothing above its mark, every time.
-// Every cell computes a value AND is scored on the leak channel: a frame that loses a guard
-// it needed leaks the buffers it should have released (`LOFT_NATIVE_LEAK_CHECK=1`), or
-// frees one twice (`LOFT_STRICT_STORES=1`).  The cells walk the axes the rule has: the
-// recursion shape (direct, mutual, through a stdlib native such as `println`), what the
-// guard-free function RETURNS (a scalar, a vector, a record — a heap answer travels up
-// through frames with no guard), and the registrants that must KEEP the guard (a fn-ref
-// dispatch in the function, in a callee, in a callee's callee; a capturing lambda whose tail
-// joins a capture with a mint — `OpFreeRefOrHandUp`'s shape; a generator).
-// `LOFT_NO_GUARD_FREE=1`, `LOFT_POISON=1`, `LOFT_STRICT_STORES=1` and
+// `@FR-O-Opaque` — recursion beside calls through function values: every store a call through
+// a value answers is its caller's, whether a bind takes it or the caller consumes it inline
+// (`len(f(n).xs)`), so each cell computes its value and leaves no store behind on either
+// backend.  The cells walk the recursion shape (direct, mutual, through a stdlib native such
+// as `println`), what the recursive function RETURNS (a scalar, a vector, a record — a heap
+// answer travels up through every frame), and where the call through a value sits (in the
+// function, in a callee, in a callee's callee; a capturing lambda whose tail joins a capture
+// with a mint; a generator).  `LOFT_POISON=1`, `LOFT_STRICT_STORES=1` and
 // `LOFT_NATIVE_LEAK_CHECK=1` must answer identically.
 //
+// The two receipts below were taken while a frame kept a run-time list of those stores and
+// `(R-GuardFree)` skipped it where no call through a value could reach (both retired, @PLN239
+// P4 S7: formal/rewrites-history.md); they show the leak channel these cells are scored on.
 // @falsified-at: hand-measured (2026-09-22) — `Output::is_guard_free` sabotaged to answer
 // `true` for every function: `LOFT_NATIVE_LEAK_CHECK=1` reports `1 stores not freed at
 // program exit: kt=85 Big×3` — g5's three delivered buffers, consumed without a bind
@@ -112,8 +110,8 @@ fn g5() {
   println("g5 {r}");
 }
 
-// g6 — a capturing lambda whose tail JOINS a capture with a mint (the shape whose exit is
-// `OpFreeRefOrHandUp`): its body and its caller keep their guards, and both arms are clean.
+// g6 — a capturing lambda whose tail JOINS a capture with a mint: its body keeps the guarded
+// release on every arm, and both arms are clean.
 fn g6() {
   held: Big? = Big { xs: [7, 8], tag: "h" };
   none: Big? = null;

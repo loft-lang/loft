@@ -1816,15 +1816,16 @@ impl Parser {
             .iter()
             .map(|a| {
                 let v = self.vars.var(crate::variables::VarName::written(&a.name));
+                // A shared vector's attribute names its ELEMENT, which for a `vector<T>` would
+                // bind to the bare `T`: the vector itself is what the instance captures.
+                let written = self
+                    .data
+                    .closure_shared_vectors
+                    .get(&(rec, a.name.clone()))
+                    .unwrap_or(&a.typedef);
                 let tp = if v != u16::MAX && !self.data.mentions_type_var(self.vars.tp(v)) {
                     self.vars.tp(v).clone()
                 } else {
-                    // A shared vector's own type is recorded beside its stored form.
-                    let written = self
-                        .data
-                        .closure_shared_vectors
-                        .get(&(rec, a.name.clone()))
-                        .unwrap_or(&a.typedef);
                     Self::substitute_all(written.clone(), bindings)
                 };
                 (a.name.clone(), tp, a.value_const)
@@ -2759,6 +2760,7 @@ impl Parser {
         for (id, args) in sites {
             let (worker, ret_type, elem_tp, extra_types) =
                 self.resolve_deferred_par_worker(d_nr, id, bindings);
+            let (worker, ret_type) = self.par_worker_value(worker, ret_type);
             plans.push((id, args, worker, ret_type, elem_tp, extra_types));
         }
         // Now the monomorph's frame: the lowering creates its own index / length / result

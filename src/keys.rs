@@ -1146,25 +1146,6 @@ pub fn trace_ret_promotion() -> bool {
     *ON.get_or_init(|| env_set("LOFT_TRACE_RETPROMO"))
 }
 
-/// `LOFT_NO_FNREF_BORROWED_RETURN=1` — the A/B switch for @PLN150's per-run channel.
-///
-/// The channel clears `COPY_FREE_SOURCE` for a bind whose source is a store the fn-ref frame
-/// did NOT mint, so the caller reads a capture instead of freeing it.  Every emission-changing
-/// mechanism owes a switch that puts the PREVIOUS form back: it is the first bisect step for a
-/// wrong answer or a changed store watermark in a program that calls through a fn-ref, and it
-/// is what separates "this mechanism" from "something else in the same commit" without a
-/// rebuild at another sha.
-///
-/// The measurement it was added for: a `fn(k) -> P { cap }` called in a loop kept one store per
-/// ITERATION alive to program exit rather than releasing it in the iteration, so a 70000-call
-/// loop exhausted the store table.  The allocation and free COUNTS were unchanged — only when
-/// the free happened — which is a shape no leak gate reports and only the watermark shows.
-#[must_use]
-pub fn no_fnref_borrowed_return() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_NO_FNREF_BORROWED_RETURN"))
-}
-
 /// `LOFT_LINK_WIDEN=1` — @PLN102 transparent-link widening. **OPT-IN, DEFAULT OFF** — built +
 /// validated (steps 1–4) but NOT defaulted on: step 5's copy-count measurement found the win is ~0
 /// in practice (the read-only-both field-bind pattern it targets is essentially absent in real loft
@@ -2890,6 +2871,27 @@ pub fn view_elision_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_VIEW_ELISION"))
 }
 
+/// `@FR-O-Move` (V-g) — the elision's witness is the store the borrowed record lives in: an
+/// argument read through a `reference<T>` field names a record in another store, and the bind
+/// keeps its copy (`use_analysis::in_store_of`).  `LOFT_NO_VIEW_WITNESS_STORE=1` lets such a
+/// bind elide, which frees the borrowed record at the local's end: the switch the store
+/// records' checker is held to.
+#[must_use]
+pub fn view_witness_store_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_VIEW_WITNESS_STORE"))
+}
+
+/// `@FR-R-Const` — a heap value handed to a native that does not declare the parameter `const`
+/// is written (`use_analysis::callee_written_params`), so a literal-bodied function's constant
+/// is not given to it.  `LOFT_NO_NATIVE_HAND_OFF_WRITE=1` reads such a hand-off as a read: the
+/// constant is admitted and the native fills the one shared copy.
+#[must_use]
+pub fn native_hand_off_read_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_NATIVE_HAND_OFF_WRITE"))
+}
+
 /// @PLN164 C2 (`@FR-R-Place`'s "the buffer IS the place") — a call whose vector result goes
 /// into a destination place that already EXISTS, and which no argument of the call reaches, is
 /// handed that place as its return buffer, so the result is built where it will live and
@@ -4435,6 +4437,15 @@ pub fn ncc_witness_handover() -> bool {
 pub fn witness_block_view_base() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_WITNESS_BLOCK_VIEW_BASE"))
+}
+
+/// `LOFT_NO_REBIND_VIEW_BASE=1` — a local bound to a view more than once keeps only the dep list
+/// of its last-parsed bind, so a source an earlier bind viewed is released at its own block's
+/// end while the local still reads it (`scopes::phase`, `@FR-O-Borrow`).
+#[must_use]
+pub fn rebind_view_base() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_REBIND_VIEW_BASE"))
 }
 
 /// `LOFT_NO_RETURNED_ADOPTER_DISARM=1` — a literal buffer whose adopter is a RETURN SOURCE of the

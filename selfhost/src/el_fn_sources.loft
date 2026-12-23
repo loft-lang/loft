@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // What a fn local's assignments so far may have given it, and the closures a branch chose it from
-// (`@FR-L-CapOne`): a lambda that captures the local captures those by name as well.
+// (`@FR-L-CapOne`): a lambda that captures the local captures those by name as well.  Part of the
+// parser (`@I58`).
 use el;
 use el_vars;
 use ir;

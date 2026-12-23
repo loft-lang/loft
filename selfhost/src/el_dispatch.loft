@@ -2510,6 +2510,23 @@ fn literal_width_cure(e: el::El, name: text, given: vector<ir::TypeT>, arg_vals:
   ""
 }
 
+// `Parser::enum_member_cure` (`@FR-Op-EnumNum`): a plain enum given where a member of the set
+// takes a number — the cure is `as` that number type.
+fn enum_member_cure(e: el::El, given: vector<ir::TypeT>, routines: vector<integer>) -> text {
+  for g in given {
+    for r in routines {
+      ats = el::def(e, r).attributes;
+      if g#index < len(ats) {
+        cure = el_convert::enum_number_cure(e, g, ats[g#index].typedef[0]);
+        if cure != "" {
+          return cure;
+        }
+      }
+    }
+  }
+  ""
+}
+
 // A call no single member takes, refused: two minimal members nothing ranks name both
 // (`@FR-Disp-Ambiguous`); none taking it names what was passed and what is declared
 // (`@FR-Disp-Exhaustive`).
@@ -2541,6 +2558,9 @@ fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT
   }
   declared = join([for r in routines { overload_signature(e, name, r) }], ", ");
   cure = if only < 0 { literal_width_cure(e, name, given, arg_vals) } else { "" };
+  if cure == "" {
+    cure = enum_member_cure(e, given, routines);
+  }
   el::diag_error(e, -1, "no definition of `{name}` takes ({shown}) — declared: {declared}{cure}");
 }
 

@@ -49,7 +49,6 @@ registered	DEBUG.md	Runtime code (the store's heap: its claims, frees, checks an
 registered	DEBUG_STORES.md	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	STORE_MODEL.md	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	loft#1058	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
-registered	loft#1185	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	loft#1405	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	loft#1481	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.
 registered	loft#1507	Runtime code (the store's heap: its claims, frees, checks and images), which the port runs on the shared C runtime and has no function for.

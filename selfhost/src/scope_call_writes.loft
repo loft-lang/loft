@@ -138,7 +138,7 @@ fn arg_roots(b: ir::Bundle, arg: ir::Node) -> vector<integer> {
   out
 }
 
-fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>) -> integer {
+pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, visiting: vector<integer>) -> integer {
   if callee < 0 || callee >= len(b.data.definitions) {
     return 0;
   }
@@ -173,6 +173,10 @@ fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boolean>,
     if i >= 0 && i < 60 && ((cm >> i) & 1) != 0 && v >= 0 && v < 60 {
       mask = mask | (1 << v);
     }
+    // A heap value handed to a native is written there (`scope_fn::native_writes`).
+    if v >= 0 && v < 60 && scope_fn::native_writes(b, c, i) && !(scope_fn::tp(func, v) is TyRefVar) && !scope_fn::fn_label(func, v).starts_with("__") {
+      mask = mask | (1 << v);
+    }
     k += 3;
   }
   cw_done[callee] = true;
@@ -200,6 +204,68 @@ fn collect_onward_calls(b: ir::Bundle, func: ir::Function, n: ir::Node, onward: 
   for ch in scope_fn::children(u) {
     collect_onward_calls(b, func, ch, onward);
   }
+}
+
+// Does `callee` hand its parameter `param` — itself or through a callee of its own, at any depth —
+// to a call through a function value?  Which function such a call runs is no fact of the body, so
+// it may write what it is handed; `callee_written_mask` does not count it.
+// `use_analysis::hands_to_a_value_call`.
+pub fn hands_to_a_value_call(b: ir::Bundle, callee: integer, param: integer, visiting: vector<integer>) -> boolean {
+  if callee < 0 || callee >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[callee]!;
+  key = callee * 65536 + param;
+  if len(def.code) == 0 || (def.code[0]! is NdNull) || scope_fn::has(visiting, key) {
+    return false;
+  }
+  // `visiting` keeps every pair this query has walked: one walked to the end without a value
+  // call answers no on every other path to it too, and a yes ends the query.
+  visiting += [key];
+  onward: vector<integer> = [];
+  if value_call_takes(b, def.code[0]!, param, onward) {
+    return true;
+  }
+  k = 0;
+  #decreases len(onward) - (k + 1)
+  while k + 1 < len(onward) {
+    if hands_to_a_value_call(b, onward[k]!, onward[k + 1]!, visiting) {
+      return true;
+    }
+    k += 2;
+  }
+  false
+}
+
+// Does a call through a function value in `n` take `param`?  Every loft call that takes it is
+// added to `onward` as its definition and argument position.
+fn value_call_takes(b: ir::Bundle, n: ir::Node, param: integer, onward: vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCallRef { args } => {
+      for arg in args {
+        if arg_roots(b, arg).contains(param) {
+          return true;
+        }
+      }
+    },
+    NdCall { def_nr: c, args } => {
+      if c >= 0 && c < len(b.data.definitions) && !b.data.definitions[c]!.name.starts_with("Op") {
+        for arg in args {
+          if arg_roots(b, arg).contains(param) {
+            onward += [c, arg#index];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if value_call_takes(b, ch, param, onward) {
+      return true;
+    }
+  }
+  false
 }
 
 pub fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
@@ -246,6 +312,28 @@ pub fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, 
 
 // The locals of `body` written through, a closure built in it counting as a write through each
 // capture its lambda writes (`@FR-L-CapWrite`).
+// `use_analysis::written_through_locals` as the scope pass reads it for a frame: the locals written
+// through, and a local returned bare (it is handed to code this walk does not read).
+pub fn frame_written_through(b: ir::Bundle, body: ir::Node) -> vector<integer> {
+  nd = len(b.data.definitions);
+  written = written_through_locals(b, body, [for _ in 0..nd { false }], [for _ in 0..nd { 0 }]);
+  bare_returns(body, written);
+  written
+}
+
+fn bare_returns(n: ir::Node, written: vector<integer>) {
+  match n {
+    NdReturn { inner } => match scope_fn::unspan(inner) {
+      NdVar { n: v } => if !scope_fn::has(written, v) { written += [v]; },
+      _ => {}
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    bare_returns(c, written);
+  }
+}
+
 pub fn written_through_locals(b: ir::Bundle, body: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
   written: vector<integer> = [];
   scope_value_struct::find_field_written_vars(b, body, written);

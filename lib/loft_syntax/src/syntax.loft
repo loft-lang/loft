@@ -2380,7 +2380,7 @@ fn string_hole(p: Syntax) -> integer? {
       end = if r == null { p.pos } else { p.pos - 1 };
       add(p, SHole { at: at + 1, e: e, spec: sp, spec_end: end })
     },
-    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, r: hole_close] => {
+    [StrHole { s }, (_w: space)*, e: hole_expr, (_x: space)*, _r: hole_close] => {
       _ = add(p, SText { at: at, s: s });
       end = p.pos - 1;
       add(p, SHole { at: at + 1, e: e, spec: end, spec_end: end })

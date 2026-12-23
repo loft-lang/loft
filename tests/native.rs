@@ -4363,6 +4363,31 @@ fn native_crate_package_links_and_runs_via_cabi() -> std::io::Result<()> {
     Ok(())
 }
 
+/// `@FR-R-Const` — a vector handed to a native that fills it is written: a literal-bodied
+/// function's constant is not given to it, so the next call still answers the literal
+/// (`c_scalar_pkg/tests/fill.loft`, on both backends).
+#[test]
+fn a_vector_a_native_fills_is_no_shared_constant() -> std::io::Result<()> {
+    let _guard = native_suite_lock()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let loft_bin = env!("CARGO_BIN_EXE_loft");
+    for mode in [&["--native"][..], &["--interpret"][..]] {
+        let pkg = Path::new("tests/lib/c_scalar_pkg");
+        let out = run_lib_test_in_temp_cwd(loft_bin, pkg, "fill", mode)?;
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            combined.contains("test result: ok"),
+            "c_scalar_pkg fill {mode:?}: the package's test did not pass:\n{combined}"
+        );
+    }
+    Ok(())
+}
+
 /// A program that says `#link static` ships as ONE file: its package's native C is linked
 /// into the binary, which runs alone in an empty directory.  The control is the same program
 /// under `#link dynamic`, whose `--out` writes the package's library beside the binary and

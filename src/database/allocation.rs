@@ -921,8 +921,6 @@ impl Stores {
         store.pinned = false;
         // The monotonic stamp: `stores_allocated` was bumped for THIS allocation just above,
         // so the slot carries a value no other live slot has and no reuse of this one repeats.
-        // `State::release_fnref_bufs` compares it against a per-call snapshot to tell a store
-        // the callee MINTED from one that was already there (loft#1185).
         store.alloc_serial = serial;
         // A slot made again holds no type until the mint names one (`set_known_type`), as the C
         // runtime's `loft_store_make` resets `known`: the previous occupant's type, left behind,

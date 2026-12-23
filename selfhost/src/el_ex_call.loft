@@ -850,7 +850,14 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         }
       }
     }
+    // `@FR-Op-EnumNum` — the standard library orders and compares two values of one plain enum
+    // through their variant numbers: the program wrote no integer.
+    asked = e.enum_number_asked;
+    if starts_with(def.name, "Op") && one_plain_enum(types) {
+      e.enum_number_asked = true;
+    }
     c = el_convert::convert_call_arg(e, vars, d, a#index, arg, at, pt, el_dispatch::original_name(def.name));
+    e.enum_number_asked = asked;
     if c != null {
       // loft#1729, `@FR-R-Const`: a constant's view handed to a parameter the callee may write
       // travels as a copy (`constant_arg_needs_copy`, `materialize_collection_value`).
@@ -873,7 +880,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}");
+      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
       conv += [arg];
     } else if display_type_name(e, pt) == display_type_name(e, at) && len(same_named_pair(e, pt, at)) == 2 {
       // (`validate_convert`: two different types that render alike — `vector<Fill>` against
@@ -914,7 +921,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
         return null;
       }
-    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || (record_enum(e, at) && plain_kind(pt))) {
+    } else if !e.first_pass && (((plain_kind(at) || el_convert::plain_enum(el_types::base(at))) && (plain_kind(pt) || el_convert::plain_enum(el_types::base(pt)))) || (el_convert::plain_enum(el_types::peel_link(at)) && el_types::base(pt) is TyInteger) || ((el_types::base(at) is TyFunction) && (el_types::base(pt) is TyFunction)) || ((el_types::base(at) is TyIterator) && (el_types::base(pt) is TyIterator)) || ((el_types::base(at) is TyVector) && (el_types::base(pt) is TyVector)) || (record_enum(e, at) && plain_kind(pt))) {
       // `validate_convert` (call_args.rs): a plain scalar or text its parameter does not take is
       // the program's error, reported as Rust reports it; a number, a flag or a character where
       // text is taken names the format string that renders it.  An enum whose variants carry
@@ -926,7 +933,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         shown = match el_ir::unspan(arg) { NdVar { n: sv } => vars.vars[sv].name, _ => "…" };
         ctx = "{ctx} — a format string turns a value into text: `\"{{{shown}}}\"`";
       }
-      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}");
+      el::diag_error(e, -1, "expected {display_type_name(e, pt)}, got {display_type_name(e, at)} on {ctx}{el_convert::enum_number_cure(e, at, pt)}");
       conv += [arg];
     } else {
       refuse_known(e, at, "an argument converted to its parameter: {type_kind(at)} to {type_kind(pt)}");
@@ -1247,6 +1254,27 @@ fn fn_type_source(e: el::El, t: ir::TypeT) -> text {
 
 // `convert`'s cases that need no conversion op: the same type, or a vector of any element into
 // a parameter declared as a bare `vector` (an unknown element, convert.rs's vector arm).
+// `Parser::one_plain_enum`: two operands, each a value of the same plain enum (a `&E` included);
+// a `never` operand is a value of the other's enum (`@FR-C-Never`).
+pub fn one_plain_enum(types: vector<ir::TypeT>) -> boolean {
+  if len(types) != 2 {
+    return false;
+  }
+  l = plain_enum_nr(types[0]!);
+  r = plain_enum_nr(types[1]!);
+  if l >= 0 && r >= 0 {
+    return l == r;
+  }
+  (l >= 0 && el_types::base(types[1]!) is TyNever) || (r >= 0 && el_types::base(types[0]!) is TyNever)
+}
+
+fn plain_enum_nr(t: ir::TypeT) -> integer {
+  match el_types::peel_link(t) {
+    TyEnum { n, is_ref } => if is_ref { -1 } else { n },
+    _ => -1
+  }
+}
+
 pub fn takes(e: el::El, param: ir::TypeT, arg: ir::TypeT) -> boolean {
   if el_types::is_equal(e, param, arg) {
     return true;

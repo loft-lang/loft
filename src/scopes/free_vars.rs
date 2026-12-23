@@ -65,10 +65,9 @@ impl Scopes<'_> {
     /// per-site heuristic anywhere else in codegen is the bug that rule names.
     /// Does `d_nr`'s published return BORROW the closure it carries?
     ///
-    /// The one question that decides whether a store this function mints and hands back will
-    /// have an owner at the call site.  `published_ret_type` keeps the `__closure` index only
-    /// where the caller is meant to read the result as a borrow, so its presence here IS the
-    /// caller's reading — asked off the same attribute list, so the two cannot drift.
+    /// Where it does, a join's sources keep the release guarded by store identity on every
+    /// arm (`free_vars`), since the store handed back may be the closure's.  Asked off the
+    /// same attribute list `published_ret_type` writes, so the two cannot drift.
     fn return_borrows_closure(data: &Data, d_nr: u32) -> bool {
         if d_nr == u32::MAX || d_nr >= data.definitions() {
             return false;
@@ -823,18 +822,12 @@ impl Scopes<'_> {
             let tmp = function.add_temp_var(&name, tp);
             self.var_scope.insert(tmp, self.scope);
             self.var_order.push(tmp);
-            // loft#1186 / @PLN150 — when this function's PUBLISHED return names its
-            // `__closure`, its callers read the result as a borrow, and the not-distinct leg
-            // then leaves the store the callee minted owned by nobody: the callee does not
-            // free it (it is the value it returns) and the caller will not (it borrows).
-            // `OpFreeRefOrHandUp` is `OpFreeRefIfDistinct` with an owner on that leg.  The
-            // distinct leg is identical, so a function whose return does not borrow keeps
-            // exactly the op it had.
-            let free_if = data.def_nr(if Self::return_borrows_closure(data, self.d_nr) {
-                "OpFreeRefOrHandUp"
-            } else {
-                "OpFreeRefIfDistinct"
-            });
+            // A function whose PUBLISHED return names its `__closure` keeps the guarded
+            // release on every arm, never the per-arm one: the store it hands back may be its
+            // closure's, and only the identity guard tells the two apart.  Its callers reach it
+            // through a function value and own the answer (@FR-O-Opaque).
+            let free_if = data.def_nr("OpFreeRefIfDistinct");
+            let borrows_closure = Self::return_borrows_closure(data, self.d_nr);
             let mut result = Vec::with_capacity(ls.len() + null_arm_record_sources.len() + 2);
             let distinct = data.def_nr("OpDistinctStore");
             let join_arm_dropped = &join_arm_dropped;
@@ -842,7 +835,7 @@ impl Scopes<'_> {
             // nothing below reads one; the guarded releases otherwise.
             let per_arm = if rebound_sources.is_empty()
                 && !view_guarded
-                && free_if == data.def_nr("OpFreeRefIfDistinct")
+                && !borrows_closure
                 && !return_sources
                     .iter()
                     .any(|s| self.owner_witness.contains_key(s))

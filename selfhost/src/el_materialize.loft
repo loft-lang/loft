@@ -1,0 +1,366 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A return's tail materialised into the caller's buffer: the arms of an `if`, a `match` or a
+// `vector_match` that answer a view or a variable they bound are each copied into a fresh
+// `__retbuf`, and the null sentinel stays.  `el_expressions`' return delivery asks it.  Part of
+// the parser (`@I58`).
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_convert;
+use el_trace;
+use el_ex_return;
+use el_ex_copy;
+use el_ex_deliver;
+use el_expressions;
+
+// `materialize_view_return` per arm of a `vector_match` tail: an arm that answers a variable it
+// bound (a slice binding, a view of the subject's element) is copied into a fresh `__retbuf`,
+// the null sentinel stays; null where any other arm is met.
+pub fn materialize_match_arms(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  bl = match code { NdBlock { block } => block[0], _ => return null };
+  if len(bl.operators) == 0 {
+    return null;
+  }
+  mv = materialize_match_value(e, vars, el_ir::unspan(el_ir::last(bl.operators)), rb, result);
+  if mv == null {
+    return null;
+  }
+  bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), mv!);
+  owned0 = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+  bl.result = [if result is TyOptional { ir::TyOptional { inner: owned0 } } else { owned0 }];
+  ir::NdBlock { block: [bl] }
+}
+
+pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  bl = match code { NdBlock { block } => block[0], _ => return null };
+  if len(bl.operators) == 0 || rb < 0 {
+    return null;
+  }
+  td = struct_ref(e, el_types::base(result));
+  if td < 0 {
+    td = el_types::struct_enum_def(el_types::base(result));
+  }
+  if td < 0 {
+    return null;
+  }
+  kt = el::def(e, td).known_type;
+  // (An arm that hands back a parameter — itself, a read rooted at it, or a call that may answer
+  // one — is no copy: `MergeAttr` publishes the parameter, or the buffer is renamed.)
+  if arm_hands_back(e, vars, el_ir::unspan(el_ir::last(bl.operators))) {
+    return null;
+  }
+  owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+  // (A struct enum's `τ?` branch is copied arm by arm, each view where present — the sentinel
+  // where absent — as its `τ?` join is: `copy_arms`.  A record's with no null arm keeps the road
+  // below: 1990's `if i == 99 { S { a: 5 } } else { e }` under `-> S?`.)
+  // (A record's the same where an arm yields null; one with no null arm keeps the road below.)
+  if_arms = el_ir::unspan(el_ir::last(bl.operators));
+  arms: ir::Node? = if result is TyOptional && (el_convert::struct_enum(el_types::base(result)) || el_expressions::branch_yields_null(e, if_arms) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false }) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
+  if arms == null {
+    arms = materialize_arm(e, vars, el_ir::unspan(el_ir::last(bl.operators)), rb, kt, owned, any_block: true);
+  }
+  if arms == null {
+    return null;
+  }
+  for ovl2 in opt_view_if_leaves(vars, if_arms) {
+    el_trace::retpromo(e, vars, ovl2, "Bind");
+  }
+  bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), arms!);
+  bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
+  rba = attr_nr(el::def(e, e.context), "__retbuf");
+  if rba >= 0 {
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(el::def(e, e.context).returned[0] ?? result, [rba])];
+  }
+  ir::NdBlock { block: [bl] }
+}
+
+// The body's tail copied whole into the buffer, the body typed by it, the result publishing the
+// buffer's attribute; null where the result is no record.
+pub fn materialize_whole_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  bl = match code { NdBlock { block } => block[0], _ => return null };
+  if len(bl.operators) == 0 || rb < 0 {
+    return null;
+  }
+  td = struct_ref(e, el_types::base(result));
+  if td < 0 {
+    td = el_types::struct_enum_def(el_types::base(result));
+  }
+  if td < 0 {
+    return null;
+  }
+  tail = el_ir::unspan(el_ir::last(bl.operators));
+  kt = ir::NdInt { n: el::def(e, td).known_type };
+  b = ir::NdVar { n: rb };
+  owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+  // (`bind_return_source`: a call through a function value whose slot's `fn(…) -> S?` says it may
+  // answer nothing is read once into `__ret_root_N`, and the copy is made only where it answered
+  // a record — the sentinel where it did not, `@FR-N-Road`.)
+  vca = el_ex_base::value_call_answer(vars, tail);
+  if !e.first_pass && vca != null && vca! is TyOptional {
+    vr = el_vars::create_unique(vars, "_ret_root", el_types::without_deps(vca!));
+    el_vars::set_defined(vars, vr);
+    vcopy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: vr }, b, kt]), b], owned, "materialized_view_return");
+    vtested = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: vr }]), el::cl(e, "OpNullRefSentinel", []), vcopy);
+    bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(vr, tail), vtested], owned, "return_source"));
+  } else {
+    bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
+  }
+  bl.result = [if result is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
+  rba = attr_nr(el::def(e, e.context), "__retbuf");
+  if rba >= 0 {
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(el::def(e, e.context).returned[0] ?? result, [rba])];
+  }
+  ir::NdBlock { block: [bl] }
+}
+
+pub fn opt_view_if_leaves(vars: el_vars::Vars, n: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  for arm in el_ex_deliver::branch_arms(el_ir::unspan(n), []) {
+    leaf = el_ir::unspan(el_expressions::join_leaf(arm));
+    match leaf {
+      NdVar { n: av } => if av >= 0 && av < len(vars.vars) && !vars.vars[av].argument && el_vars::tp(vars, av) is TyOptional && el_ex_copy::views_an_argument(vars, av) && !out.contains(av) {
+        out += [av];
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+pub fn arm_hands_back(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => arm_hands_back(e, vars, inner),
+    NdIf { cond: _, t, f } => arm_hands_back(e, vars, t) || arm_hands_back(e, vars, f),
+    NdBlock { block } => {
+      if block[0].name == "ncc" && len(block[0].operators) >= 2 {
+        return arm_hands_back(e, vars, el_ir::unspan(el_ir::last(block[0].operators)));
+      }
+      len(block[0].operators) > 0 && arm_hands_back(e, vars, el_ir::unspan(el_ir::last(block[0].operators)))
+    },
+    // (A `??` or `!` holder viewing a parameter hands that parameter back — `["h"]`; a user
+    // local viewing one is its own value, copied.)
+    NdVar { n: v } => (vars.vars[v].argument && !hidden_param(e, vars, v)) || ((starts_with(el_vars::label(vars, v), "__ncc_") || starts_with(el_vars::label(vars, v), "_ncr_")) && len([for hd in el_types::deps(el_vars::tp(vars, v)) if hd < len(vars.vars) && vars.vars[hd].argument && !hidden_param(e, vars, hd) { hd }]) > 0),
+    NdCall { def_nr, args: _ } => {
+      nm = el::def(e, def_nr).name;
+      if starts_with(nm, "n_") || starts_with(nm, "t_") {
+        return el_ex_base::returns_argument_view(el::def(e, def_nr));
+      }
+      pr = place_root(e, n);
+      pr >= 0 && vars.vars[pr].argument && !hidden_param(e, vars, pr)
+    },
+    _ => false
+  }
+}
+
+pub fn materialize_join_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  bl = match code { NdBlock { block } => block[0], _ => return null };
+  if len(bl.operators) == 0 || rb < 0 {
+    return null;
+  }
+  tail = el_ir::unspan(el_ir::last(bl.operators));
+  jt = match tail { NdBlock { block: tb } => if tb[0].name == "scalar_match" || tb[0].name == "block" { tb[0].result[0] ?? ir::TyVoid } else { return null }, _ => return null };
+  // (Every borrow a local of the body: a join that also hands back a parameter is answered
+  // through the parameters' own route.)
+  local_view = len(el_types::deps(jt)) > 0 && len([for jd in el_types::deps(jt) if jd >= len(vars.vars) || vars.vars[jd].argument { jd }]) == 0;
+  td = struct_ref(e, el_types::base(result));
+  if td < 0 {
+    td = el_types::struct_enum_def(el_types::base(result));
+  }
+  if !local_view || td < 0 {
+    return null;
+  }
+  kt = ir::NdInt { n: el::def(e, td).known_type };
+  b = ir::NdVar { n: rb };
+  owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+  // (A join that can leave — a `return` in an arm — is copied arm by arm, its exit building
+  // into the buffer itself: `materialize_return_into`'s `leaving_branch`.)
+  // (So is a `τ?` join: each arm's view copied where present, the sentinel where not — a dense
+  // join is copied whole, Rust's `MaterializeView` on the join.)
+  if el_ex_copy::returns_in([tail]) > 0 || result is TyOptional {
+    arms = el_ex_copy::copy_arms(e, vars, tail, rb, td, owned);
+    if arms == null {
+      return null;
+    }
+    bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), arms!);
+  } else {
+    bl.operators[-1] = el_ir::respan(el_ir::last(bl.operators), el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, kt]), el::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return"));
+  }
+  cur_ret = el::def(e, e.context).returned[0] ?? result;
+  vis_attr_deps: vector<integer> = [];
+  vis_var_deps: vector<integer> = [rb];
+  for rpa in el_types::deps(cur_ret) {
+    rpat = el::def(e, e.context).attributes[rpa];
+    if rpat != null && !rpat!.hidden {
+      if !vis_attr_deps.contains(rpa) {
+        vis_attr_deps += [rpa];
+      }
+      rpv = el_vars::var(vars, rpat!.name);
+      if rpv >= 0 && !vis_var_deps.contains(rpv) {
+        vis_var_deps += [rpv];
+      }
+    }
+  }
+  bl_owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), vis_var_deps);
+  bl.result = [if result is TyOptional { ir::TyOptional { inner: bl_owned } } else { bl_owned }];
+  rba = attr_nr(el::def(e, e.context), "__retbuf");
+  if rba >= 0 {
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(cur_ret, [rba] + vis_attr_deps)];
+  }
+  ir::NdBlock { block: [bl] }
+}
+
+// The `vector_match` block `tail` with each arm answering a variable it bound copied into the
+// buffer (`materialized_view_return`), a `null` arm the sentinel; null for any other value.
+pub fn materialize_match_value(e: el::El, vars: el_vars::Vars, tail: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  mb = match tail { NdBlock { block: tb } => if tb[0].name == "vector_match" { tb[0] } else { return null }, _ => return null };
+  if len(mb.operators) == 0 {
+    return null;
+  }
+  // (A struct enum is copied at its own record type, as a struct is.)
+  td = struct_ref(e, el_types::base(result));
+  if td < 0 {
+    td = el_types::struct_enum_def(el_types::base(result));
+  }
+  if td < 0 || rb < 0 {
+    return null;
+  }
+  kt = el::def(e, td).known_type;
+  owned = el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]);
+  vars.mat_binding = false;
+  vars.mat_dense = false;
+  arms = materialize_arm(e, vars, mb.operators[-1], rb, kt, owned);
+  if arms == null {
+    return null;
+  }
+  if (el_convert::struct_enum(el_types::base(result)) || struct_ref(e, el_types::base(result)) >= 0) && !el_ex_return::match_subject_is_local(vars, tail) {
+    for vmd2 in el_types::deps(mb.result[0] ?? ir::TyVoid) {
+      if vmd2 >= 0 && vmd2 < len(vars.vars) && !vars.vars[vmd2].argument && (el_convert::struct_enum(el_types::base(result)) || el_ex_copy::views_an_argument(vars, vmd2)) {
+        el_trace::retpromo(e, vars, vmd2, "Bind");
+      }
+    }
+  }
+  if has_null_arm(mb.operators[-1]) && !((mb.result[0] ?? ir::TyVoid) is TyOptional) {
+    mb.result = [ir::TyOptional { inner: mb.result[0] ?? ir::TyVoid }];
+  }
+  // (An element binding answered through its own null check: the match answers the buffer
+  // itself, `S["__retbuf"]`, its `?` the function block's.)
+  mb.operators[-1] = arms!;
+  // (A DENSE element binding copied in: the match answers the buffer; a nullable one keeps the
+  // binding's type, `S["a#1"]?`.)
+  if vars.mat_dense {
+    mb.result = [owned];
+  }
+  // (The result names the buffer it is delivered in, as a vector's does.)
+  rba = attr_nr(el::def(e, e.context), "__retbuf");
+  if rba >= 0 {
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(el::def(e, e.context).returned[0] ?? result, [rba])];
+  }
+  ir::NdBlock { block: [mb] }
+}
+
+fn has_null_arm(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => has_null_arm(inner),
+    NdIf { cond: _, t, f } => has_null_arm(t) || has_null_arm(f),
+    NdNull => true,
+    _ => false
+  }
+}
+
+fn materialize_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, kt: integer, owned: ir::TypeT, any_block: boolean = false) -> ir::Node? {
+  match n {
+    NdSpan { pos, inner } => {
+      r = materialize_arm(e, vars, inner, rb, kt, owned, any_block);
+      return if r == null { null } else { ir::NdSpan { pos: pos, inner: r! } };
+    },
+    NdIf { cond, t, f } => {
+      a = materialize_arm(e, vars, t, rb, kt, owned, any_block);
+      b = materialize_arm(e, vars, f, rb, kt, owned, any_block);
+      return if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } };
+    },
+    NdCall { def_nr } => { return if el::def(e, def_nr).name == "OpNullRefSentinel" { n } else { null }; },
+    // (A `null` arm answers the record's null: the sentinel, `type_null_arms`.)
+    NdNull => { return el::cl(e, "OpNullRefSentinel", []); },
+    NdBlock { block } => {
+      ab = block[0];
+      b = ir::NdVar { n: rb };
+      if !any_block && ab.name == "slice_binding" && len(ab.operators) > 0 {
+        match el_ir::unspan(el_ir::last(ab.operators)) {
+          NdIf { cond: ic, t: it, f: ifalse } => {
+            if calls(e, el_ir::unspan(it), "OpGetField") && calls(e, el_ir::unspan(ifalse), "OpNullRefSentinel") {
+              ncp = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [it, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+              ab.operators[-1] = el_ir::v_if(ic, ncp, ifalse);
+              ab.result = [owned];
+              vars.mat_binding = true;
+              vars.mat_dense = true;
+              return ir::NdBlock { block: [ab] };
+            }
+          },
+          _ => {}
+        }
+      }
+      if len(ab.operators) == 0 || (!any_block && !(el_ir::unspan(el_ir::last(ab.operators)) is NdVar)) {
+        return null;
+      }
+      // (An arm ending in a slice `match` that delivers itself — its element bindings copied in
+      // arm by arm, `materialize_match_value` — is a plain block typed as the buffer, no second
+      // copy around it: R-ValueRecord/1992's `else { match p { [a, ..] => a, … } }`.)
+      inner_last = el_ir::unspan(el_ir::last(ab.operators));
+      if any_block && match inner_last { NdBlock { block: ib } => ib[0].name == "vector_match", _ => false } {
+        imv = materialize_match_value(e, vars, inner_last, rb, owned);
+        if imv != null {
+          ab.operators[-1] = el_ir::respan(el_ir::last(ab.operators), imv!);
+          ab.result = [owned];
+          return ir::NdBlock { block: [ab] };
+        }
+      }
+      // (An arm that can leave — a `return` among its statements — is copied in at its tail
+      // value in Rust, its early exit building into the buffer itself (`leaving_branch`,
+      // `BuildIntoBuffer`): not carried, refused by name.)
+      if any_block && el_ex_copy::returns_in(ab.operators) > 0 {
+        el::refuse(e, "a record match arm that can leave, delivered into the return buffer");
+        return null;
+      }
+      // (A whole block copied in is typed without the store its own literal mints.)
+      if any_block && !(el_ir::unspan(el_ir::last(ab.operators)) is NdVar) {
+        ab.result = [el_types::without_deps(ab.result[0] ?? owned)];
+        return el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [ir::NdBlock { block: [ab] }, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+      }
+      // A NULLABLE binding is copied where present, inside its block: the sentinel where absent.
+      av = match el_ir::unspan(el_ir::last(ab.operators)) { NdVar { n: an } => an, _ => -1 };
+      // (A DENSE element binding of a slice arm is null-checked the same way — Rust keeps the
+      // check — its block then answering the buffer: `{#slice_binding … }: S["__retbuf"]`.)
+      dense_bind = av >= 0 && !(el_vars::tp(vars, av) is TyOptional) && ab.name == "slice_binding" && struct_ref(e, el_types::base(el_vars::tp(vars, av))) >= 0;
+      if dense_bind || (av >= 0 && el_vars::tp(vars, av) is TyOptional && ab.name == "slice_binding") {
+        vars.mat_binding = true;
+      }
+      if dense_bind {
+        vars.mat_dense = true;
+      }
+      if dense_bind {
+        dcp = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: av }, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+        ab.operators[-1] = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: av }]), el::cl(e, "OpNullRefSentinel", []), dcp);
+        ab.result = [owned];
+        return ir::NdBlock { block: [ab] };
+      }
+      if av >= 0 && el_vars::tp(vars, av) is TyOptional {
+        cp = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: av }, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+        ab.operators[-1] = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: av }]), el::cl(e, "OpNullRefSentinel", []), cp);
+        // (An `if` arm's block answers the buffer; a slice binding's keeps its own type.)
+        if any_block {
+          ab.result = [owned];
+        }
+        return ir::NdBlock { block: [ab] };
+      }
+      return el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el::cl(e, "OpDatabase", [b, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [n, b, ir::NdInt { n: kt }]), b], owned, "materialized_view_return");
+    },
+    _ => {}
+  }
+  null
+}

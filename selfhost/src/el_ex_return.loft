@@ -24,6 +24,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_expressions;
+use el_materialize;
 use el_ex_assign;
 use el_ex_place;
 use el_ex_object;
@@ -148,7 +149,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // `validate_convert("return", …)`: a plain scalar or text the result does not take.
     if !e.first_pass && el_ex_call::plain_kind(el_types::base(v.tp)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(v.tp))) && ((el_types::base(v.tp) is TyText) != (el_types::base(result) is TyText)) {
-      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, v.tp)} on return");
+      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}");
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // @FR-B-RefType-Return — a `-> &T` function's `return` hands back the place itself.
@@ -1040,7 +1041,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     enum_exit_work_ref(e, vars, result);
   }
   if vmatch && !e.first_pass && rb >= 0 {
-    mvx = el_expressions::materialize_match_value(e, vars, el_ir::unspan(x), rb, result);
+    mvx = el_materialize::materialize_match_value(e, vars, el_ir::unspan(x), rb, result);
     if mvx != null {
       return ex(ir::NdReturn { inner: mvx! }, ir::TyNever);
     }

@@ -89,7 +89,6 @@ registered	@PLN130	Cited on a `LOFT_*` switch's function, which the port does no
 registered	@PLN131	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN135	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@PLN139	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@PLN150	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN153	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN155	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN163	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -187,3 +186,4 @@ registered	@FR-L-CapOne	Cited on a `LOFT_*` switch's function, which the port do
 registered	loft#2947	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#2961	the port reads LOFT_NO_LOOP_FN_NAMES where the split is made, not in a switch table	selfhost/src/scope_loop_names.loft
 registered	loft#2961	the port reads LOFT_NO_FRAME_HOST_BORROW where the borrow is decided, not in a switch table	selfhost/src/scope_capture_adoption.loft
+registered	@FR-O-Borrow	the switch of the rebind join; the port reads `LOFT_NO_REBIND_VIEW_BASE` where it joins	selfhost/src/scope_phase.loft

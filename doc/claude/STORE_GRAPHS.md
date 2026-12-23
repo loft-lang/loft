@@ -76,6 +76,10 @@ most of them — an unknown local draws no finding, so this too only drops findi
   that parameter too; never at a guarded free (the guard asked its witness) or a cascade (the
   caller judges a slot's store); at a displaced free only where the records say the local
   names that store alone;
+- a parameter's unwritten `reference<T>` slot, read at a bind (`x = g.b`, `OpGetDbRef`), names a
+  node of the caller's made on that read (`param_slot`), not null: a guarded free of it IS judged,
+  since the guard asks the parameter's store and the slot's record is in another one
+  (`@FR-O-Move` V-g; `LOFT_RECORDS_NO_PARAM_SLOT=1` reads the slot as null);
 - a bind never takes a node of a site the records say the local cannot name: there it is
   unknown (`LOFT_RECORDS_SHAPES_NO_REDUCE=1` skips the check);
 - a node the graphs do not follow (a call through a fn-ref, a tuple, a loop) leaves the value

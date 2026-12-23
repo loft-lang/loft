@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN236 Q29 — a plain enum where an integer is expected (quiet-answers.md).
-// `@FR-C-Var` holds `Enum ⤳ Integer tag` and `@FR-Op-EnumNum` numbers the variants from 1, so
-// `Cold` is 2 at every one of these positions and no `as integer` is written.
+// `@FR-Op-EnumNum` makes the variant number a thing asked for by `as`: with no `as integer`
+// written, each of these positions is refused, naming the cure (`e06` writes it, and answers).
 enum Kind { Hot, Cold, Mild }
 struct R { n: integer }
 fn plus(n: integer) -> integer { n + 100 }
@@ -27,10 +27,4 @@ fn main() {
   println("element  literal:{w} appended:{v[4]} compound:{c} index:{v[k]}");
   for i in 0..Mild { println("range    {i}"); }
 }
-// EXPECT: argument integer:102 integer?:2 u8:2
-// EXPECT: operator k+1:3 1+k:3 k*10:20 -k:-2 k<3:true
-// EXPECT: store    local:2 field:2 assigned:2 return:2
-// EXPECT: element  literal:[2,2] appended:2 compound:7 index:30
-// EXPECT: range    0
-// EXPECT: range    1
-// EXPECT: range    2
+// REFUSED: a `Kind` is an enum, not a number: write `as integer`

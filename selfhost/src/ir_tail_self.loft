@@ -265,7 +265,7 @@ fn for_jump(b: ir::Bundle, op: ir::Node, x: integer, cx: Cx) -> ir::Node {
     NdCall { def_nr, args } => {
       if len(args) >= 2 && (ir_pass_tree::var_of(args[1]!) ?? -1) == x && scope_fn::unspan(args[1]!) is NdVar {
         name = ir_pass_tree::def_name(b, def_nr);
-        if name == "OpFreeRefIfDistinct" || name == "OpFreeRefOrHandUp" {
+        if name == "OpFreeRefIfDistinct" {
           return ir::NdCall { def_nr: cx.free_ref_if_distinct, args: [args[0]!, ir::NdCall { def_nr: cx.null_ref, args: [] }] };
         }
         if name == "OpFreeRefUnlessEntry" && len(args) == 3 {

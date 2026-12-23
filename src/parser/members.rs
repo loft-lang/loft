@@ -79,7 +79,23 @@ impl Parser {
         p
     }
 
+    /// #91, `@FR-F-Default-Field`: note a field a default or computed value reads through
+    /// `$` — every such read, a stored field's (`get_field`) and a computed one's, which is
+    /// replayed rather than read.
+    pub(super) fn note_dollar_field(&mut self, d_nr: u32, f_nr: usize, code: &Value) {
+        if self.init_field_tracking && *code == Value::Var(0) && f_nr != usize::MAX {
+            self.init_dollar_field_reads += 1;
+            let name = self.data.attr_name(d_nr, f_nr);
+            if !self.init_field_deps.contains(&name) {
+                self.init_field_deps.push(name);
+            }
+        }
+    }
+
     pub(super) fn get_field(&mut self, d_nr: u32, f_nr: usize, code: Value) -> Value {
+        // Here rather than in `get_field_read`, whose early answer for a generic struct's own
+        // reads would skip it.
+        self.note_dollar_field(d_nr, f_nr, &code);
         // @PLN196 step 9 — while a field default is parsed, the path of every stored field it
         // reads through `$` (`inner.label`), so `loft layout accept` can record where a
         // computed field's value comes from (`@FR-L-Upgrade-Source`).
@@ -150,13 +166,6 @@ impl Parser {
                 tp,
                 Self::TV_FIELD,
             );
-        }
-        // #91: track $.<field> accesses during init(expr) parsing.
-        if self.init_field_tracking && code == Value::Var(0) && f_nr != usize::MAX {
-            let name = self.data.attr_name(d_nr, f_nr);
-            if !self.init_field_deps.contains(&name) {
-                self.init_field_deps.push(name);
-            }
         }
         let tp = self.data.attr_type(d_nr, f_nr);
         let nullable = self.data.attr_nullable(d_nr, f_nr);
