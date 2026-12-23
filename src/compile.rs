@@ -127,6 +127,11 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("close/stream");
     crate::opt::stream::rewrite_program(data);
     laps.lap("stream");
+    // `@FR-R-GenInline` — a generator one `for` makes and walks runs as that loop.  After the
+    // stream rewrite, which reads the walks over vectors as the parser wrote them.
+    crate::timeout::checkpoint_phase("close/gen_inline");
+    crate::opt::gen_inline::rewrite_program(data);
+    laps.lap("gen_inline");
     // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
     // would be written.  After the leaf inlining, so a message calling a scalar helper is read
     // as the operators it inlined to.
