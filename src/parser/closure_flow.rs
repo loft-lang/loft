@@ -22,6 +22,7 @@ use crate::diagnostics::{Level, diagnostic_format};
 use crate::fxhash::{FxHashMap, FxHashSet};
 use crate::lexer::Position;
 use crate::parser::Parser;
+use crate::variables::Function;
 
 /// One call argument that may carry a closure record, recorded on pass 2.
 pub(crate) struct ClosureArgument {
@@ -67,6 +68,29 @@ fn sources(v: &Value, out: &mut Vec<u16>) {
     }
 }
 
+/// The tuples whose members a value reads: `t.i`, and each member of a written tuple.
+fn member_sources(v: &Value, out: &mut Vec<u16>) {
+    match v.unspan() {
+        Value::TupleGet(t, _) => out.push(*t),
+        Value::Tuple(members) => {
+            for m in members {
+                sources(m, out);
+                member_sources(m, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Is a value of `tp` a function, or a tuple with one in it?
+fn holds_fn(tp: &Type) -> bool {
+    match tp.base() {
+        Type::Function(..) => true,
+        Type::Tuple(members) => members.iter().any(holds_fn),
+        _ => false,
+    }
+}
+
 /// `start` and every variable it was assigned from (`from`: `(to, x)` per `to = x`), followed
 /// back through the assignments.
 fn reach_back(from: &[(u16, u16)], mut start: Vec<u16>) -> FxHashSet<u16> {
@@ -79,6 +103,89 @@ fn reach_back(from: &[(u16, u16)], mut start: Vec<u16>) -> FxHashSet<u16> {
         }
     }
     seen
+}
+
+/// Is this `OpSetInt4` a capture's write: `OpSetInt4(record, pos, FnRefDnr(v))` into a
+/// `__closure_*` record, which keeps the closure half beside the number?
+fn into_record(args: &[Value], data: &Data, vars: &Function) -> bool {
+    let [host, _, dnr] = args else { return false };
+    let Value::Var(h) = host.unspan() else {
+        return false;
+    };
+    matches!(dnr.unspan(), Value::FnRefDnr(_))
+        && matches!(vars.tp(*h).base(), Type::Reference(r, _) if data.def(*r).label().starts_with("__closure_"))
+}
+
+/// The variable whose fn member an `OpSetInt4` writes into a STORED tuple, which keeps its
+/// number alone: the write names the member, or the mirror local that reads it
+/// (`tuple_fn_mirror`).
+fn member_kept(args: &[Value], vars: &Function) -> Option<u16> {
+    match args.get(2)?.unspan() {
+        Value::Var(v) if matches!(vars.tp(*v).base(), Type::Function(..)) => Some(*v),
+        Value::TupleGet(t, i) => match vars.tp(*t).base() {
+            Type::Tuple(members) => members
+                .get(usize::from(*i))
+                .is_some_and(|m| matches!(m.base(), Type::Function(..)))
+                .then_some(*t),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What a body does with its function values, as [`kept_here`] reads it.
+#[derive(Default)]
+struct Written {
+    /// The variables whose function number is written to a slot alone.
+    numbers: FxHashSet<u16>,
+    /// `(to, x)` for each `to = x`.
+    from: Vec<(u16, u16)>,
+    /// `(callee, argument, x)` for each variable handed to a call.
+    calls: Vec<(u32, usize, u16)>,
+    /// The variables a `yield` hands over.
+    yields: Vec<u16>,
+}
+
+impl Written {
+    fn walk(&mut self, node: &Value, data: &Data, vars: &Function) {
+        match node.unspan() {
+            Value::FnRefDnr(v) => {
+                self.numbers.insert(*v);
+            }
+            Value::Yield(y) if !crate::keys::yield_fn_refuse_off() => {
+                sources(y, &mut self.yields);
+            }
+            Value::Call(d, args)
+                if data.def(*d).name() == "OpSetInt4" && into_record(args, data, vars) =>
+            {
+                for a in &args[..2] {
+                    self.walk(a, data, vars);
+                }
+                return;
+            }
+            Value::Set(to, val) => {
+                let mut s = Vec::new();
+                sources(val, &mut s);
+                member_sources(val, &mut s);
+                self.from.extend(s.into_iter().map(|x| (*to, x)));
+            }
+            Value::Call(d, args) => {
+                if data.def(*d).name() == "OpSetInt4"
+                    && let Some(v) = member_kept(args, vars)
+                {
+                    self.numbers.insert(v);
+                }
+                for (k, a) in args.iter().enumerate() {
+                    if let Value::Var(x) = a.unspan() {
+                        self.calls.push((*d, k, *x));
+                    }
+                }
+            }
+            _ => {}
+        }
+        node.unspan()
+            .for_each_child(&mut |c| self.walk(c, data, vars));
+    }
 }
 
 /// The fn-typed parameters of `function` that its body KEEPS beyond the call, by number:
@@ -98,70 +205,15 @@ fn kept_here(
 ) -> FxHashSet<u16> {
     let def = data.def(function);
     let vars = def.variables();
-    let is_fn_param =
-        |v: u16| vars.is_argument(v) && matches!(vars.tp(v).base(), Type::Function(..));
-    let mut written: FxHashSet<u16> = FxHashSet::default();
-    let mut from: Vec<(u16, u16)> = Vec::new();
-    // A capture's write: `OpSetInt4(record, pos, FnRefDnr(v))` into a `__closure_*` record.
-    let into_record = |args: &[Value]| -> bool {
-        let [host, _, dnr] = args else { return false };
-        let Value::Var(h) = host.unspan() else {
-            return false;
-        };
-        let host_type = vars.tp(*h).base();
-        matches!(dnr.unspan(), Value::FnRefDnr(_))
-            && matches!(host_type, Type::Reference(r, _) if data.def(*r).label().starts_with("__closure_"))
-    };
-    fn walk(
-        node: &Value,
-        data: &Data,
-        into_record: &dyn Fn(&[Value]) -> bool,
-        written: &mut FxHashSet<u16>,
-        from: &mut Vec<(u16, u16)>,
-        calls: &mut Vec<(u32, usize, u16)>,
-        yields: &mut Vec<u16>,
-    ) {
-        match node.unspan() {
-            Value::FnRefDnr(v) => {
-                written.insert(*v);
-            }
-            Value::Yield(y) if !crate::keys::yield_fn_refuse_off() => sources(y, yields),
-            Value::Call(d, args) if data.def(*d).name() == "OpSetInt4" && into_record(args) => {
-                for a in &args[..2] {
-                    walk(a, data, into_record, written, from, calls, yields);
-                }
-                return;
-            }
-            Value::Set(to, val) => {
-                let mut s = Vec::new();
-                sources(val, &mut s);
-                for x in s {
-                    from.push((*to, x));
-                }
-            }
-            Value::Call(d, args) => {
-                for (k, a) in args.iter().enumerate() {
-                    if let Value::Var(x) = a.unspan() {
-                        calls.push((*d, k, *x));
-                    }
-                }
-            }
-            _ => {}
-        }
-        node.unspan()
-            .for_each_child(&mut |c| walk(c, data, into_record, written, from, calls, yields));
-    }
-    let mut calls = Vec::new();
-    let mut yields = Vec::new();
-    walk(
-        &def.code,
-        data,
-        &into_record,
-        &mut written,
-        &mut from,
-        &mut calls,
-        &mut yields,
-    );
+    let is_fn_param = |v: u16| vars.is_argument(v) && holds_fn(vars.tp(v));
+    let mut found = Written::default();
+    found.walk(&def.code, data, vars);
+    let Written {
+        numbers: written,
+        from,
+        calls,
+        yields,
+    } = found;
     // A local written as a number, or yielded, reaches back to every variable it was assigned
     // from.
     let mut seen = reach_back(&from, written.iter().copied().collect());
@@ -172,8 +224,10 @@ fn kept_here(
         }
     }
     for (d, k, x) in calls {
-        if is_fn_param(x) {
-            forwards.push((function, x, d, k));
+        for p in reach_back(&from, vec![x]) {
+            if is_fn_param(p) {
+                forwards.push((function, p, d, k));
+            }
         }
     }
     seen.into_iter().filter(|&v| is_fn_param(v)).collect()
@@ -502,7 +556,7 @@ impl Parser {
                     });
                 }
             }
-            if self.fn_ref_source_captures(a) {
+            if self.fn_ref_source_captures(a) || self.tuple_captures(a) {
                 let at = arg_pos.get(k).copied().unwrap_or_else(|| *self.lexer.pos());
                 self.closure_arguments
                     .push(ClosureArgument { callee, arg: k, at });
@@ -527,7 +581,7 @@ impl Parser {
                 continue;
             }
             let def = self.data.def(c.callee);
-            let callee = def.name().trim_start_matches("n_").to_string();
+            let callee = crate::data::Data::form_of_key(&def.original_name()).to_string();
             let param = def
                 .attributes()
                 .get(usize::from(arg))
@@ -549,9 +603,9 @@ impl Parser {
                 &c.at,
                 Level::Error,
                 "a capturing closure cannot be passed to '{callee}' as '{param}': '{callee}' keeps \
-                 it in a collection or a struct field, which holds a plain function — pass a \
-                 function that captures nothing and reads its state from a struct field, or \
-                 build the closure where it is stored"
+                 it in a collection, a struct field or a stored tuple, which holds a plain \
+                 function — pass a function that captures nothing and reads its state from a \
+                 struct field, or build the closure where it is stored"
             );
         }
     }

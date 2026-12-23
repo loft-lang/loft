@@ -985,6 +985,21 @@ pub fn to_default(e: el::El, t: ir::TypeT) -> ir::Node {
   }
 }
 
+// The write of a stored tuple's function member at `pos` of `r`: its number (`@FR-L-Ref`), a
+// capturing closure refused (`@FR-L-Escape`).  Null for a value whose number is not carried.
+pub fn fn_member_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Node, item: ir::Node, ft: ir::TypeT) -> ir::Node? {
+  if stored_tuple_member_captures(e, vars, item) {
+    el::diag_error(e, -1, CAPTURING_IN_STORED_TUPLE);
+    return ir::NdNull;
+  }
+  // A member of a tuple local goes as it is (the writer pushes the number alone); a name or a fn
+  // local as a struct field's fn does, a named function by the number its `FnRef` holds.
+  if el_ir::unspan(item) is NdTupleGet {
+    return el::cl(e, "OpSetInt4", [r, pos, item]);
+  }
+  fn_number_write(e, vars, r, pos, match el_ir::unspan(item) { NdFnRef { def_nr: fd } => ir::NdInt { n: fd }, _ => item }, ft)
+}
+
 // `fn_number_write` (@PLN199 G0b-2): a named function stored at `pos` of `r` — bound to a
 // `__fn_ref_tmp` first, so the write is that variable's projection (`FnRefDnr`).  Null for a
 // value that is no bare function name (a local, a lambda, a call: not carried).  `h.f = inc`
@@ -1019,6 +1034,57 @@ pub fn fn_number_write(e: el::El, vars: el_vars::Vars, r: ir::Node, pos: ir::Nod
 
 // port: vectors.rs refuse_capturing_closure_in_collection (@C116, `@FR-L-Escape`).
 pub const CAPTURING_IN_COLLECTION = "a capturing closure cannot be stored in a collection: a collection has one element layout and each capture set is its own record shape — hold it in a struct field, or store a non-capturing fn that reads the state from a struct field";
+
+// port: refuse_closure_in_stored_tuple (`@FR-L-Escape`, `@FR-L-Ref`): a stored tuple keeps a
+// function's number in the member's slot and has no place for what a closure captured.
+pub const CAPTURING_IN_STORED_TUPLE = "a capturing closure cannot be stored in a tuple that is a collection element, a struct field, a capture, or a returned value with a text, a collection or a record in it: the member holds a plain function — store a non-capturing fn and pass it the state it needs (`t.1(x, t.0)`), or hold the closure in a struct's `fn` field";
+
+// port: stored_tuple_member_captures — does `src`, the value of a tuple's fn member, bring a
+// closure's captures?  A member read out of a tuple local is asked by its type, which notes the
+// record it came with; a dep on a collection or a record it was read out of is no closure.
+fn stored_tuple_member_captures(e: el::El, vars: el_vars::Vars, src: ir::Node) -> boolean {
+  match el_ir::unspan(src) {
+    NdTupleGet { var: t, idx } => {
+      members = match el_types::base(el_vars::tp(vars, t)) { TyTuple { elems } => elems, _ => [] };
+      deps = match el_types::base(members[idx] ?? ir::TyVoid) { TyFunction { dep } => dep, _ => [] };
+      for d in deps {
+        if d != 65535 && (d / 32768) % 2 == 1 {
+          return true;
+        }
+        if d >= 0 && d < len(vars.vars) && (vars.vars[d].name.starts_with("___clos") || fn_local_captures(vars, d, 0)) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => fn_ref_source_captures(e, vars, src)
+  }
+}
+
+// port: tuple_captures — does the tuple `p` bring a closure's captures in one of its members,
+// however deep?
+pub fn tuple_captures(e: el::El, vars: el_vars::Vars, p: ir::Node) -> boolean {
+  match el_ir::unspan(p) {
+    NdTuple { items } => {
+      for m in items {
+        if fn_ref_source_captures(e, vars, m) || tuple_captures(e, vars, m) {
+          return true;
+        }
+      }
+      false
+    },
+    NdVar { n: t } => {
+      members = match el_types::base(el_vars::tp(vars, t)) { TyTuple { elems } => elems, _ => [] };
+      for m in members {
+        if stored_tuple_member_captures(e, vars, ir::NdTupleGet { var: t, idx: m#index }) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
 
 // port: vectors.rs fn_ref_source_captures — may this fn value bring a closure (@C116)?  A fn-ref
 // naming its record, a call whose returned fn carries one, and a fn read out of a struct field
@@ -1581,18 +1647,11 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
         ops += [el::cl(e, "OpReplaceVector", [fref, item, ir::NdInt { n: el_ex_vector::append_row(e, mvin2) }])];
       }
     } else if fn_fit {
-      // `@FR-L-Ref`: the member's function id.  A member of a tuple local goes as it is (the
-      // writer pushes the id alone); a name or a fn local as a struct field's fn does.
-      if el_ir::unspan(item) is NdTupleGet {
-        ops += [el::cl(e, "OpSetInt4", [r, mpos, item])];
-      } else {
-        // (A named function reaches a tuple as its `FnRef`; the write takes its number.)
-        fw = fn_number_write(e, vars, r, mpos, match el_ir::unspan(item) { NdFnRef { def_nr: fd } => ir::NdInt { n: fd }, _ => item }, m);
-        if fw == null {
-          return null;
-        }
-        ops += [fw!];
+      fw = fn_member_write(e, vars, r, mpos, item, m);
+      if fw == null {
+        return null;
       }
+      ops += [fw!];
     } else {
       ops += [write_at(e, ta, r, mpos, item)];
     }
