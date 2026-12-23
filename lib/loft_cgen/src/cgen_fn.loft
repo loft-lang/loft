@@ -2865,7 +2865,9 @@ fn is_free(b: ir::Bundle, v: ir::Node) -> boolean {
 // by its declared result too; anything else is taken as a value.
 fn yields_nothing(b: ir::Bundle, v: ir::Node) -> boolean {
   match loop_shape::unspan(v) {
-    NdCall { def_nr, args: _ } => def_nr >= 0 && def_nr < len(b.data.definitions) && (b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyVoid,
+    // A generator's step and look are declared with no result, since what they answer is the
+    // item's type: both are values.
+    NdCall { def_nr, args: _ } => def_nr >= 0 && def_nr < len(b.data.definitions) && (b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyVoid && b.data.definitions[def_nr]!.name != "OpCoroutineNext" && b.data.definitions[def_nr]!.name != "OpCursorPeek",
     NdIf { cond: _, t, f } => loop_shape::unspan(f) is NdNull && (yields_nothing(b, t) || loop_shape::unspan(t) is NdSet),
     NdInsert { items } => {
       for i in items {

@@ -184,14 +184,15 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     }
     i = op#index;
     elm = -1;
-    outv = -1;
+    place = ir::NdNull;
     match el_ir::unspan(op) {
       NdSet { var: sv, inner: si } => {
         match el_ir::unspan(si) {
           NdCall { def_nr: nd, args: na } => {
             if el::def(e, nd).name == "OpNewRecord" && len(na) == 3 {
               elm = sv;
-              outv = match el_ir::unspan(na[0]!) { NdVar { n: ov } => ov, _ => -1 };
+              // (A variable, or the place a rebuild writes through: `t.got = [for x in t.got { … }]`.)
+              place = el_ir::unspan(na[0]!);
             }
           },
           _ => {}
@@ -201,7 +202,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     }
     src = ir::NdNull;
     matched = false;
-    if elm >= 0 && outv >= 0 && i + 2 < len(ops) {
+    if elm >= 0 && !(place is NdNull) && i + 2 < len(ops) {
       match el_ir::unspan(ops[i + 1]!) {
         NdCall { def_nr: cd, args: ca } => {
           if el::def(e, cd).name == "OpCopyRecord" && len(ca) == 3 {
@@ -211,7 +212,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
             };
             if dst_ok {
               row = match el_ir::unspan(ca[2]!) { NdInt { n: r } => r & 16383, _ => -1 };
-              fin = match el_ir::unspan(ops[i + 2]!) { NdCall { def_nr: fd, args: fa } => el::def(e, fd).name == "OpFinishRecord" && len(fa) == 4 && el_ir::unspan(fa[1]!) == ir::NdVar { n: elm }, _ => false };
+              fin = match el_ir::unspan(ops[i + 2]!) { NdCall { def_nr: fd, args: fa } => el::def(e, fd).name == "OpFinishRecord" && len(fa) == 4 && el_ir::unspan(fa[0]!) == place && el_ir::unspan(fa[1]!) == ir::NdVar { n: elm }, _ => false };
               if (row == stale || row == 0) && fin {
                 src = ca[0]!;
                 matched = true;
@@ -233,19 +234,24 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
       out += [op];
       continue;
     }
-    w = ir::NdVar { n: outv };
+    w = place;
+    lent = match place { NdVar { n: ov } => ov, _ => el_ex_base::place_root(e, place) };
+    lend: vector<integer> = if lent < 0 { [] } else { [lent] };
     at = ir::NdVar { n: elm };
     el_vars::set_var_type(vars, elm, match cb {
-      TyVector { inner: ci } => ir::TyVector { inner: ci, dep: [outv] },
-      TyTuple { elems: te } => ir::TyReference { n: el_types::tuple_def_of(e, te), dep: [outv] },
-      _ => ir::TyReference { n: type_def_nr(e, cb), dep: [outv] }
+      TyVector { inner: ci } => ir::TyVector { inner: ci, dep: lend },
+      TyTuple { elems: te } => ir::TyReference { n: el_types::tuple_def_of(e, te), dep: lend },
+      _ => ir::TyReference { n: type_def_nr(e, cb), dep: lend }
     });
     // (It REPLACES the template's own reservation of `out` directly in front, sized for the
     // parameter's placeholder: kept, the instance reserved twice, `@FR-H-Stride`.)
-    if len(out) > 0 && match out[-1]! { NdCall { def_nr: pd, args: pa } => el::def(e, pd).name == "OpPreAllocVector" && len(pa) > 0 && pa[0]! == w, _ => false } {
+    reserved = len(out) > 0 && match out[-1]! { NdCall { def_nr: pd, args: pa } => el::def(e, pd).name == "OpPreAllocVector" && len(pa) > 0 && el_ir::unspan(pa[0]!) == w, _ => false };
+    if reserved {
       out = out[0..len(out) - 1];
     }
-    out += [el::cl(e, "OpPreAllocVector", [w, ir::NdInt { n: 1 }, ir::NdInt { n: size }])];
+    if reserved || w is NdVar {
+      out += [el::cl(e, "OpPreAllocVector", [w, ir::NdInt { n: 1 }, ir::NdInt { n: size }])];
+    }
     out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: vec_tp }, ir::NdInt { n: 65535 }]))];
     if cb is TyVector {
       out += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];

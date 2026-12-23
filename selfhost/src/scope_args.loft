@@ -28,6 +28,7 @@ use scope_handoff;
 use scope_backings;
 use ir_fill_loop;
 use scope_place_result;
+use held;
 
 
 // The type of the value a node answers, where the node says it: a variable, a call, a call
@@ -336,7 +337,7 @@ fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer
         }
         return no_bind();
       }
-      return call_arm_bind(s, b, def_nr, tail, bound);
+      return call_arm_bind(s, b, def_nr, tail, bound, f);
     },
     NdVar { n: x } => {
       // The arm names the binding through the split `@FR-B-Scope` made of its name (`var_mapping`).
@@ -386,7 +387,17 @@ fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer
 // A named call's record answer takes a temp where the
 // caller must copy it (a borrowed or joined return), or an owned one where no binding is named:
 // the branch of a call argument, which no binding adopts (loft#2386).
-fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::Node, bound: integer) -> ArmBind {
+fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::Node, bound: integer, f: ir::Function) -> ArmBind {
+  // `@FR-G-Own` — a generator step's answer is the arm's own store: a binding that owns adopts
+  // it, one that borrows had it held before the scan (`scope_steps::hold_borrowed_steps`), and
+  // an argument's branch binds nothing.
+  given = held::step_hands_over(b, f, tail);
+  if given != null {
+    if bound != scope_fn::NONE && bound >= 0 {
+      return no_bind();
+    }
+    return ArmBind { kind: 1, tp: scope_inline_returns::reopt(given! is TyOptional, scope_inline_returns::with_deps(scope_inline_returns::peeled(given!), [])), elem: 0 };
+  }
   d = b.data.definitions[d_nr];
   if d == null || !binds::is_loft_defined(d!) {
     return no_bind();
@@ -839,10 +850,12 @@ fn lift_owned_call_tails(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home
     },
     NdCall { def_nr } => {
       d = b.data.definitions[def_nr];
-      if d == null || !binds::is_loft_defined(d!) {
+      // `@FR-G-Own` — a generator step mints for its consumer as a minting call does.
+      given = held::step_hands_over(b, f, n);
+      if d == null || (given == null && !binds::is_loft_defined(d!)) {
         return n;
       }
-      ret = d!.returned[0] ?? ir::TyVoid;
+      ret = given ?? d!.returned[0] ?? ir::TyVoid;
       opt = ret is TyOptional;
       t = match scope_fn::base(ret) {
         TyReference { n: r } => ir::TyReference { n: r, dep: [] },
@@ -852,7 +865,7 @@ fn lift_owned_call_tails(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home
       if t is TyVoid {
         return n;
       }
-      if !(scope_scan::ownership(s, b, n) is Owned) {
+      if given == null && !(scope_scan::ownership(s, b, n) is Owned) {
         return n;
       }
       tmp = scope_scan::new_lift_var(s, f, scope_inline_returns::reopt(opt, t));

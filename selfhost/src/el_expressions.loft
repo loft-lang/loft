@@ -1534,6 +1534,16 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
         if_copied = built != null;
       }
+      // An item a cursor keeps (`peek(c)`, `@FR-I-Peek`) is the cursor's: copied into the buffer.
+      if built == null && el_ex_base::calls(e, body_tail(code), "OpCursorPeek") {
+        built = el_materialize::materialize_whole_tail(e, vars, code, rb, result);
+        if built != null && result is TyOptional {
+          pbl = match built! { NdBlock { block: pbb } => pbb[0], _ => ir::Block { name: "", operators: [], result: [], scope: 0, var_size: 0 } };
+          pbl.operators[-1] = el_ir::v_if(el::cl(e, "OpRefIsNull", [body_tail(code)]), el::cl(e, "OpNullRefSentinel", []), el_ir::unspan(pbl.operators[-1]!));
+          built = ir::NdBlock { block: [pbl] };
+        }
+        if_copied = built != null;
+      }
       if built == null && (body_tail(code) is NdIf || match body_tail(code) { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false }) {
         built = el_materialize::materialize_if_tail(e, vars, code, rb, result);
         if_copied = built != null;

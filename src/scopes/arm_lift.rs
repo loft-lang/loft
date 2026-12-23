@@ -806,6 +806,7 @@ impl Scopes<'_> {
             if let Value::Set(v, rhs) = n
                 && matches!(function.tp(*v).base(), Type::Vector(..))
                 && !function.tp(*v).depend().is_empty()
+                && !function.proxy_says_owned(*v)
             {
                 self.hold_step_results(rhs, None, function, data);
             }

@@ -2665,7 +2665,7 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
     return ex(el::cl(e, "OpCoroutineExhausted", [recv_node]), ir::TyBoolean);
   }
   // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A record it
-  // answers is a view of the one the cursor keeps (the step that takes it hands it over); a text
+  // or vector it answers is a view of the one the cursor keeps (the step that takes it hands it over); a text
   // is a copy.
   if name == "peek" {
     if el_types::base(step) is TyTuple {
@@ -2674,22 +2674,21 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
       }
       return ex(ir::NdNull, step);
     }
-    pops = el_ex_loop::next_operands(step);
+    pops = el_ex_loop::step_operands(e, step);
     if len(pops) == 0 {
       el::refuse(e, "a `peek` of a cursor of this element type: {type_kind(step)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     ptp = step;
-    match el_ir::unspan(recv_node) {
-      NdVar { n: pv } => {
-        held_rec = match el_types::base(step) { TyReference { n: _ } => true, TyEnum { is_ref } => is_ref, _ => false };
-        if held_rec { ptp = el_types::with_deps(step, [pv]); }
-      },
-      _ => {}
+    // Whatever place holds the cursor — a variable, a field, an element — the item is its, and is
+    // released with it.
+    root = el_ex_base::place_root(e, recv_node);
+    if root >= 0 && el_ex_loop::handed_over(step) {
+      ptp = el_types::with_deps(step, [root]);
     }
-    return ex(el::cl(e, "OpCursorPeek", [recv_node] + [pops[0]!]), ptp);
+    return ex(el::cl(e, "OpCursorPeek", [recv_node] + pops), ptp);
   }
-  ops = el_ex_loop::next_operands(step);
+  ops = el_ex_loop::step_operands(e, step);
   if len(ops) == 0 {
     el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

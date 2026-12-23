@@ -202,8 +202,9 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
     // whose vector answer is the caller's (`@FR-R-WorkBuffer`'s function-value clause): the
     // holder owns it and the scope pass frees it.
     value_call = owned_value_call(vars, x.code);
-    native = el_ex_call::fresh_native_call(e, x.code) || value_call;
-    if !(x.code is NdVar) && !el_ex_call::buffered_loft_call(e, x.code) && !native {
+    // A generator's step hands its vector over (`@FR-G-Own`); a look views the cursor's.
+    native = el_ex_call::fresh_native_call(e, x.code) || value_call || el_ex_base::calls(e, x.code, "OpCoroutineNext");
+    if !(x.code is NdVar) && !el_ex_base::calls(e, x.code, "OpCursorPeek") && !el_ex_call::buffered_loft_call(e, x.code) && !native {
       el::refuse(e, "a vector `??` on something other than a local or a buffered loft call: {el_ex_call::node_kind(e, x.code)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }

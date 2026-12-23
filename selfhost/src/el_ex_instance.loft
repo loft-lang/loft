@@ -977,7 +977,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
   }
   code = retarget_vector_formats(e, f, code);
-  code = el_ex_loop::retarget_coroutine_next(e, f, code);
+  code = el_ex_loop::retarget_steps(e, code);
   // (An instance answering a vector answers it bare: its body's block names no store, as a
   // function's delivered vector result does not.)
   if el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyVector {
