@@ -70,7 +70,7 @@ a capability loft has is scored in the real spelling, and the row names it.
 | F10 `groupby` | **PASS** | `peek(g)` decides whether the run goes on; a run is a `vector<T>`, and the key is bound `K: Equatable` | `floor` | `(I-Peek)` |
 | F11 `any`, `all`, a count, `nth`, first match | **PASS** | plain generic functions; `any` stops at the first hit and leaves the rest in the cursor | `floor` | `(I-Cursor)` |
 | F12 `tee` | **PASS** | two generators share one record holding the source and a buffer | `floor` | this probe |
-| F13 `tee`, generic | FAIL | `--native` passes; the interpreter halts with *"panic: t.buf[i] is null"* | `open` | § Open defect |
+| F13 `tee`, generic | FAIL | `--native` passes; the interpreter halts with *"panic: t.buf[i] is null"* | `open` | § Open defects |
 
 ### What the eight gaps come to
 
@@ -85,16 +85,20 @@ a capability loft has is scored in the real spelling, and the row names it.
 - **No spelling** (C2, D6). C2's capability has another one: C4.
 - **Declined** (E1): a loop has no `else` arm, @C211.
 
-### Open defect
+### Open defects
 
-**F13 — the two backends disagree.** A generic generator that takes a generic record holding
-both a `vector<T>` and an `iterator<T>`, steps the record's generator and appends the item to
-the record's vector, reads that element back as null on the interpreter; `--native` answers
-`1234`. Measured at the commit above only, so it is not filed: whether `main` has it is not
-known. The neighbours pass on both backends: the same record with concrete types (F12), the
-same record stepped and appended by a plain generic function, and a generic generator
-appending to a `Box<T>` with the source handed in as a second parameter. Held constant in
-every failing cell: the vector starts empty, and the item is an `integer`.
+Each fails on the interpreter and is right on `--native` unless it says otherwise; each has
+its repro and its boundary in the issue.
+
+| probe | what fails | issue |
+|---|---|---|
+| F13 | a generic generator appending to a vector field of its generic record argument reads the item back as null; the record with concrete types (F12) is right | [loft#2969](https://github.com/loft-lang/loft/issues/2969) <!-- doc-lint: ok --> |
+| a look-ahead `takewhile` | `peek` on a cursor inside a generic generator panics; the generator for one item type is right | [loft#2967](https://github.com/loft-lang/loft/issues/2967) <!-- doc-lint: ok --> |
+| a sliding window | a vector rebound to a comprehension over itself inside a generic generator corrupts a store, and the C backend refuses the program; `held.remove(0)` is right on both | [loft#2968](https://github.com/loft-lang/loft/issues/2968) <!-- doc-lint: ok --> |
+
+The `iter` library (loft-libs-core) is written around the three: its `take_while` and `zip`
+take one item they do not give, its `windows` removes the first item in place, and it has no
+`tee`.
 
 ### Diagnostics the probes met
 
