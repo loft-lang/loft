@@ -26,7 +26,7 @@ commitment to implement.
 ## Evaluation
 
 Measured at `c7f2d2d71`, every probe on both backends, from a scratch directory. <!-- doc-lint: ok -->
-**The two backends agreed on every cell but F13.**  30 of 40 pass.  A probe whose spelling is wrong for
+**The two backends agreed on every cell but F13.**  31 of 40 pass.  A probe whose spelling is wrong for
 a capability loft has is scored in the real spelling, and the row names it.
 
 | entry | measured | what answered | disposition | where |
@@ -43,7 +43,7 @@ a capability loft has is scored in the real spelling, and the row names it.
 | B6 `itertools` written once | **PASS** | `take`, `mapg`, `keep`, `chain` as generic generators over an endless source | `floor` | this probe |
 | B7 `zip` written once | **PASS** | `iterator<(A, B)>`, destructured in the loop body | `floor` | this probe |
 | B8 fold a generator | **PASS** | the spelling is `g.reduce(0, f)`; `sum(g)` is refused, as `sum` takes a vector | `floor` | `(I-Reduce)` |
-| B9 `any` / `all` | FAIL | *"Unknown field vector<integer>.any"* | `low` | — |
+| B9 `any` / `all` | **PASS** | `any(v, test)`, `all(v, test)` and `count_if(v, test)` over a vector; the method spelling `v.any(test)` is refused, and so is a generator as the first argument | `floor` | this probe |
 | C1 generator return value | FAIL | refused: *"a generator has no `return` — it produces values only through `yield`"* | `low` | `(G-Return)` |
 | C2 send a value in | FAIL | `got = yield x` — *"Expect token ;"*: `yield` is a statement; the spelling loft has is C4 | `low` | — |
 | C3 yield an absent value | FAIL | `iterator<integer?>` refused: *"`iterator` elements are always dense"* | `low` | [COROUTINE.md CL-1](../COROUTINE.md#known-limitations) |
@@ -72,12 +72,13 @@ a capability loft has is scored in the real spelling, and the row names it.
 | F12 `tee` | **PASS** | two generators share one record holding the source and a buffer | `floor` | this probe |
 | F13 `tee`, generic | FAIL | `--native` passes; the interpreter halts with *"panic: t.buf[i] is null"* | `open` | § Open defect |
 
-### What the nine gaps come to
+### What the eight gaps come to
 
-- **Missing from the standard library, writable today** (B2, B4, B9): a lazy `map` and
-  `filter`, `zip`, `any` and `all`. B3, B6, B7 and tier F are each of them, and the rest of
+- **Missing from the standard library, writable today** (B2, B4): a lazy `map` and
+  `filter`, and `zip`. B3, B6, B7 and tier F are each of them, and the rest of
   `itertools`, written in loft, generic, on both backends. A program's own `fn map<T, U>(self: iterator<T>, …) -> iterator<U>` is
-  selected for a cursor receiver, so the lazy form can also carry the name `map`.
+  selected for a cursor receiver, so the lazy form can also carry the name `map`.  `any` and
+  `all` take a vector and no cursor (B9).
 - **Refused by a rule that records no rationale** (C1, C3, D2): `(G-Return)`, the dense item
   type and `(G-Hold)` each state the behaviour; no `DESIGN_DECISIONS.md` entry says why, so
   the rows read `low` and not `won't` ([README § Disposition](README.md#disposition--the-one-word-each-entry-carries)).
@@ -320,13 +321,17 @@ fn main() { t = up(1, 5).reduce(0, |a, b| { a + b }); assert(t == 10, "t {t}"); 
 
 ### B9_any_all
 
-Python: `any(x > 2 for x in v)`, `all(...)`.
+Python: `any(x > 2 for x in v)`, `all(...)`.  loft has both as calls over a vector, with
+`count_if` beside them; the probe is scored in that spelling.
 
 ```loft
 // @BAR: pass
 fn main() {
-  v = [1, 2, 3];
-  assert(v.any(|x| { x > 2 }) and !v.all(|x| { x > 2 }), "any and all");
+  v = [1, 2, 3, 4];
+  a = any(v, |x| { x > 3 });
+  b = all(v, |x| { x > 3 });
+  c = count_if(v, |x| { x > 2 });
+  assert(a and !b and c == 2, "vector: {a} {b} {c}");
 }
 ```
 
@@ -560,7 +565,8 @@ fn main() {
 ## Tier F — The rest of `itertools`, written once
 
 Each routine below is a loft generator or a plain generic function, with the call that
-proves it. None is in the standard library.
+proves it. None is in the standard library for a cursor: `any`, `all` and `count_if` there
+take a vector.
 
 ### F1_count_repeat_cycle
 

@@ -5564,9 +5564,10 @@ Python's `for … else` be a genuine addition?  Measured on `c7f2d2d71`:
   with the message of `(H-Write-Else)`: this statement writes no place.  Written without the
   closing `;`, as Python has it, the answer is `Expect token ;` after the arm, and the
   message that names the cause is not reached.
-- **What is missing instead.**  The standard library has `contains(value)` on a vector and no
-  routine that takes a predicate: no `any`, no `all`, no first match.  Each is written as a
-  generic function in PYTHON_BAR tier F and runs on both backends.
+- **What the standard library has instead.**  `any(v, test)`, `all(v, test)` and
+  `count_if(v, test)` take a predicate over a vector, and `contains(value)` tests
+  membership.  None of them takes a cursor, and there is no first match: those are written
+  as generic functions in PYTHON_BAR tier F and run on both backends.
 
 Alternatives weighed:
 

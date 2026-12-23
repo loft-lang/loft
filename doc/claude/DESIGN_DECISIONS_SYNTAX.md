@@ -709,8 +709,8 @@ reader could not tell what it does from the text:
   break, and test `if !flag`.
 
 **Revisit when.** Consumers' code shows flag loops that a function answering `T?` cannot
-replace, and the count of them grows once `any`, `all` and a first-match routine are in the
-standard library.  Decided 2026-12-23 (owner, on the measurements in the record) —
+replace, with `any(v, test)` and `all(v, test)` in the standard library and a first-match
+routine over any cursor in the `iter` library.  Decided 2026-12-23 (owner, on the measurements in the record) —
 [record](DESIGN_DECISIONS-history.md#c211--a-loop-has-no-else-arm-a-search-that-can-miss-is-a-function-answering-t).
 **Holds at:** `@C211` — `src/parser/store_else.rs` (the refusal); guard
 `c211_a_loop_takes_no_else_arm` in `tests/parse_errors.rs`.
