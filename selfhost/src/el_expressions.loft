@@ -1221,7 +1221,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     // (`leaves_on_every_path`: a body whose last statement leaves through a `return` on every
     // path has no tail value to deliver — its exits are judged together below,
     // `literal_exits_into_buffer`.)
-    leaves = !was_null_tail && el_ex_deliver::leaves_on_every_path(body_tail(code));
+    // (Not a `return if …` reading a tuple parameter's shadow: `branch_view_return` copies that
+    // inside its `return`, `returned_branch_reads_shadow`.)
+    leaves = !was_null_tail && el_ex_deliver::leaves_on_every_path(body_tail(code)) && !returned_branch_reads_shadow(vars, code);
     delivered = if was_null_tail { null } else if leaves { code } else { var_return(e, vars, code, rb) };
     if delivered == null && !was_null_tail {
       // The branch copied whole types the body as the buffer's record (`view_answer`).
@@ -4320,10 +4322,10 @@ pub fn branch_view_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   }
   // (A tail the work-ref rename answered through a `return` — `return if …` — is copied inside
   // it, the `return` kept.)
-  was_return = false;
-  if len(bl.operators) > 0 {
+  was_return = returned_branch_reads_shadow(vars, code);
+  if was_return {
     match el_ir::unspan(el_ir::last(bl.operators)) {
-      NdReturn { inner: wri } => { if el_ir::unspan(wri) is NdIf && reads_tuple_shadow(vars, wri) { was_return = true; bl.operators[-1] = el_ir::unspan(wri); } },
+      NdReturn { inner: wri } => { bl.operators[-1] = el_ir::unspan(wri); },
       _ => {}
     }
   }
@@ -4725,6 +4727,20 @@ fn rot_partner(vars: el_vars::Vars, v: integer) -> boolean {
     }
   }
   false
+}
+
+// Does body `code` end in `return if …` whose arms read a by-value tuple parameter's shadow
+// (`__tp_p`, `@FR-F-ParamTuple`)?  The work-ref rename answers such a tail through a `return`,
+// and its arm viewing the shadow is still copied into the buffer (`branch_view_return`).
+fn returned_branch_reads_shadow(vars: el_vars::Vars, code: ir::Node) -> boolean {
+  bl = match code { NdBlock { block } => block[0], _ => return false };
+  if len(bl.operators) == 0 {
+    return false;
+  }
+  match el_ir::unspan(el_ir::last(bl.operators)) {
+    NdReturn { inner } => el_ir::unspan(inner) is NdIf && reads_tuple_shadow(vars, inner),
+    _ => false
+  }
 }
 
 // Does the tree read a member of a by-value tuple parameter's shadow (`__tp_p.0`)?
