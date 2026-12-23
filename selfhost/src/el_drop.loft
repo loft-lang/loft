@@ -473,7 +473,7 @@ fn cascade_vectors(e: el::El, t: integer, h: Hook) -> vector<integer> {
 }
 
 // The vector a closure record's attribute `name` shares (`closure_shared_vectors`), or null.
-fn shared_vector(e: el::El, t: integer, name: text) -> ir::TypeT? {
+pub fn shared_vector(e: el::El, t: integer, name: text) -> ir::TypeT? {
   for sv in e.shared_vecs {
     if sv.rec == t && sv.name == name {
       return sv.tp;
