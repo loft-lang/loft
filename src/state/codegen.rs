@@ -4765,7 +4765,7 @@ impl State {
                 let stack_before = stack.position;
                 if self.push_forwarded_link(stack, &a.typedef, &parameters[a_nr]) {
                     tps.push(a.typedef.clone());
-                } else if stack.data.def(op).name() == "OpSetInt4"
+                } else if takes_fn_number(stack.data.def(op).name())
                     && let Value::TupleGet(tvar, tidx) = parameters[a_nr].unspan()
                     && let Type::Tuple(elems) = stack.function.tp(*tvar).clone()
                     && (*tidx as usize) < elems.len()
@@ -4789,7 +4789,7 @@ impl State {
                     stack.add_op("OpVarInt", self);
                     self.code_add(var_pos);
                     tps.push(crate::data::I64.clone());
-                } else if stack.data.def(op).name() == "OpSetInt4"
+                } else if takes_fn_number(stack.data.def(op).name())
                     && let Value::Var(fv) = parameters[a_nr].unspan()
                     && matches!(stack.function.tp(*fv).base(), Type::Function(..))
                 {
@@ -7299,6 +7299,12 @@ fn ir_reads_var(data: &crate::data::Data, value: &Value, v: u16) -> bool {
         found
     }
     walk(value, v, &data.op_sets().frees)
+}
+
+/// The operators handed a function value for its NUMBER: the write of a stored function
+/// (`@FR-L-Ref`) and the presence test of a tuple's member (`@FR-T-Absent`).
+fn takes_fn_number(op: &str) -> bool {
+    matches!(op, "OpSetInt4" | "OpConvBoolFromInt")
 }
 
 /// Recursively prints a `Value` IR tree to stderr in a loft-like syntax.

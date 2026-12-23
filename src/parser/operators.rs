@@ -4873,6 +4873,11 @@ impl Parser {
             // value's truthiness — so `false ?? x` keeps `false`.
             let null_b = self.cl("OpConvBoolFromNull", &[]);
             self.cl("OpNeBool", &[src.clone(), null_b])
+        } else if matches!(tp.base(), Type::Function(..)) {
+            // `@FR-T-Absent` — a function value is its number and its closure half, and it is
+            // there when the number is.  No `OpConv*FromX → Boolean` takes one, so the generic
+            // arm below handed the whole value back and its number was read as a boolean's byte.
+            self.cl("OpConvBoolFromInt", std::slice::from_ref(src))
         } else {
             let mut nc = src.clone();
             // @FR-N-Store admits a null TEST: this reads whether the value is absent, it
