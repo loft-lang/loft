@@ -765,3 +765,28 @@ cross_mode!(
     }
     "#
 );
+
+// `@FR-T-Absent` — a tuple with a function member, read as `T?` through a generic and through a
+// `!`, is there when its element is.  The plain `??` shapes are the suite cell
+// `T-Absent/a-tuple-that-holds-a-function-is-there-when-its-element-is`.
+cross_mode!(
+    a_tuple_that_holds_a_function_is_present_through_a_generic_and_a_bang,
+    r#"
+    fn a(x: integer) -> integer { x + 1 }
+    fn b(x: integer) -> integer { x + 2 }
+    fn at<T>(v: vector<T>, i: integer) -> T? { v[i] }
+    fn answered(i: integer) -> integer {
+        ts: vector<(text, fn(integer) -> integer)> = [("x", a)];
+        t = at(ts, i) ?? ("yy", b);
+        len(t.0) * 10 + t.1(1)
+    }
+    fn test() {
+        assert_eq(answered(0), 12, "there");
+        assert_eq(answered(4), 23, "past the end");
+        ts: vector<(fn(integer) -> integer, fn(integer) -> integer)> = [(a, b)];
+        t = ts[0]!;
+        assert_eq(t.0(1) * 10 + t.1(1), 23, "asked for");
+        println("done");
+    }
+    "#
+);

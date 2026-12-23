@@ -300,6 +300,9 @@ pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector
           m = el::cl(e, "OpNeBool", [get, el::cl(e, "OpConvBoolFromNull", [])]);
         } else if et is TyText {
           m = el::cl(e, "OpConvBoolFromText", [get]);
+        } else if et is TyFunction {
+          // `@FR-T-Absent` — a function value is there when its number is.
+          m = el::cl(e, "OpConvBoolFromInt", [get]);
         } else {
           m = el_convert::convert_admitting(e, vars, get, et, ir::TyBoolean);
         }
@@ -347,6 +350,8 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
           el::cl(e, "OpNeBool", [get!, el::cl(e, "OpConvBoolFromNull", [])])
         } else if et is TyText {
           el::cl(e, "OpConvBoolFromText", [get!])
+        } else if et is TyFunction {
+          el::cl(e, "OpConvBoolFromInt", [get!])
         } else {
           el_convert::convert_admitting(e, vars, get!, et, ir::TyBoolean)
         };
