@@ -823,15 +823,18 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     el_trace::route(e, "parse_object");
   }
   qv = el_ex_place::qualified_variant(e, name0, member0);
+  // A qualified variant names its enum, which picks the variant as a hint would.
+  qen = el_ex_place::qualified_enum(e, name0, member0);
+  hint = if qen >= 0 { qen } else { vars.enum_hint };
   name = if qv != "" { qv } else { name0 };
   member = if qv != "" { "" } else { member0 };
   if base != null && (member == "" || el::use_exists(e, name)) {
     if member != "" && el::use_exists(e, name) {
       _ = el_diag::check_qualified_visibility(e, el::get_source(e, name), name, member, if lit_at >= 0 { lit_at } else { e.at });
     }
-    ud0 = if member == "" && vars.enum_hint >= 0 && el::variant_of(e, vars.enum_hint, name) >= 0 { el::variant_of(e, vars.enum_hint, name) } else { el::literal_named_def(e, name, member) };
-    if ud0 < 0 && member == "" && vars.enum_hint >= 0 {
-      ud0 = el::variant_of(e, vars.enum_hint, name);
+    ud0 = if member == "" && hint >= 0 && el::variant_of(e, hint, name) >= 0 { el::variant_of(e, hint, name) } else { el::literal_named_def(e, name, member) };
+    if ud0 < 0 && member == "" && hint >= 0 {
+      ud0 = el::variant_of(e, hint, name);
     }
     return el_ex_into::update_value(e, vars, ud0, fields, base!);
   }
@@ -841,9 +844,9 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   }
   vis_at = if lit_at >= 0 { lit_at } else { e.at };
   qual_refused = member != "" && el::use_exists(e, name) && el_diag::check_qualified_visibility(e, el::get_source(e, name), name, member, vis_at);
-  d = if member == "" && vars.enum_hint >= 0 && el::variant_of(e, vars.enum_hint, name) >= 0 { el::variant_of(e, vars.enum_hint, name) } else { el::literal_named_def(e, name, member) };
-  if d < 0 && member == "" && vars.enum_hint >= 0 {
-    d = el::variant_of(e, vars.enum_hint, name);
+  d = if member == "" && hint >= 0 && el::variant_of(e, hint, name) >= 0 { el::variant_of(e, hint, name) } else { el::literal_named_def(e, name, member) };
+  if d < 0 && member == "" && hint >= 0 {
+    d = el::variant_of(e, hint, name);
   }
   if !literal_def(e, d) || el_types::is_open_instance(e, d) {
     // Refused, but answered as Rust answers it — the instance its values name — so a literal

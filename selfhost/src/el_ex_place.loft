@@ -2140,15 +2140,22 @@ pub fn staged_place_source(e: el::El, vars: el_vars::Vars, place: ir::Node, code
 // A variant literal qualified by its enum (`Ch::Beta { n: 2 }`) is the variant's literal: the
 // variant `member` of enum `name`, or "" when the qualifier names no enum holding it.
 pub fn qualified_variant(e: el::El, name: text, member: text) -> text {
+  if qualified_enum(e, name, member) >= 0 { member } else { "" }
+}
+
+// The enum `name` of a qualified variant `name::member`, or -1.  The variant is looked up under
+// its enum (`variant_of`, as Rust's `Data::variant_of`): a struct or another enum's variant of
+// the same name is no answer (`struct Pair` beside `Node::Pair`).
+pub fn qualified_enum(e: el::El, name: text, member: text) -> integer {
   if member == "" {
-    return "";
+    return -1;
   }
   en = el::def_nr(e, name);
-  vd = el::def_nr(e, member);
-  if en >= 0 && vd >= 0 && (el::def(e, en).def_type == el::DT_ENUM || el::def(e, en).def_type == el::DT_TYPE_TEMPLATE) && el::def(e, vd).def_type == el::DT_ENUM_VALUE && el::def(e, vd).parent == en {
-    return member;
+  if en >= 0 && (el::def(e, en).def_type == el::DT_ENUM || el::def(e, en).def_type == el::DT_TYPE_TEMPLATE) && el::variant_of(e, en, member) >= 0 {
+    en
+  } else {
+    -1
   }
-  ""
 }
 
 // Rewrite an enum-qualified variant literal node into its plain spelling, in place.
