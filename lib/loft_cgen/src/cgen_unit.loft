@@ -304,7 +304,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   if split {
     json += "#ifndef LOFT_HALT_RELEASE\n#define LOFT_HALT_RELEASE 1\n#endif\n";
   }
-  if fetches {
+  if fetches || x.seed.net {
     json += "#define LOFT_NET 1\n{b.tls_lines}";
   }
   if process {

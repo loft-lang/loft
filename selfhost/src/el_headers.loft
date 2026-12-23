@@ -634,6 +634,8 @@ pub fn try_place_library(
   }
 
   // Re-apply `@import`s exported by this placed file (`public == true`) into `placed_src`.
+  // (`@FR-Op-Conv`: placed `to_<t>` conversion definitions carry `operator_form` directly in the
+  // definition table, so `el_ex_cast` discovers them without a separate flag.)
   for imp in hdr.imports {
     if imp.public {
       lib_s = el::source_by_label(e, imp.label);

@@ -4081,17 +4081,6 @@ fn numeric_scalar(t: ir::TypeT) -> boolean {
 }
 
 #long "inherited"
-// A plain number type, not null: an `integer`, a `float` or a `single` is settled on the first
-// pass, so a declaration's conversion between them is decided there.
-fn numeric_scalar(t: ir::TypeT) -> boolean {
-  match t {
-    TyInteger { spec: _ } => true,
-    TyFloat => true,
-    TySingle => true,
-    _ => false
-  }
-}
-
 pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean = false) -> Ex {
   if !special && !value_const && tn != null && rhs != null && match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false } {
     ro = match e.p.nodes[rhs!] { SUnary { e: ue } => ue ?? -1, _ => -1 };

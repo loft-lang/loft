@@ -652,6 +652,30 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   ex(el_ir::v_block([el_ir::v_set(tmp, dense), ir::NdTuple { items: items }], ir::TyTuple { elems: [for be in elems { el_types::without_deps(be) }] }, "tuple_unbox"), ltp)
 }
 
+pub fn eval_tuple_member_rhs(e: el::El, vars: el_vars::Vars, op: text, mt: ir::TypeT, rhs: integer) -> Ex {
+  saved_itm = vars.in_tuple_member;
+  saved_en = vars.expect_node;
+  saved_et = ex(ir::NdNull, vars.expect);
+  saved_ln = vars.lambda_node;
+  saved_lh = ex(ir::NdNull, vars.lambda_hint);
+  vars.in_tuple_member = true;
+  if op == "=" {
+    vars.expect_node = rhs;
+    vars.expect = mt;
+    if el_types::base(mt) is TyFunction && e.p.nodes[rhs] is SLambda {
+      vars.lambda_node = rhs;
+      vars.lambda_hint = el_types::base(mt);
+    }
+  }
+  tx = el_ex_assign::expression(e, vars, rhs);
+  vars.in_tuple_member = saved_itm;
+  vars.expect_node = saved_en;
+  vars.expect = saved_et.tp;
+  vars.lambda_node = saved_ln;
+  vars.lambda_hint = saved_lh.tp;
+  tx
+}
+
 // `@FR-B-Ref-Uniform` (`1673`): evaluate a tuple literal against `wtd`'s member types.
 pub fn eval_expected_tuple(e: el::El, vars: el_vars::Vars, wtd: integer, rhs: integer) -> Ex {
   saved_n = vars.expect_node;
@@ -889,14 +913,30 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     return null;
   }
   mt = inner[tix]!;
-  if !(el_convert::plain_scalar(el_types::base(mt)) || mt is TyText) {
+  if !(el_convert::plain_scalar(el_types::base(mt)) || mt is TyText || el_types::base(mt) is TyFunction) {
     return null;
   }
-  if op != "=" && mt is TyText && op != "+=" {
+  if op != "=" && (mt is TyText || el_types::base(mt) is TyFunction) && !(mt is TyText && op == "+=") {
     return null;
   }
   lx = el_ex_assign::expression(e, vars, target);
+  saved_nen = vars.expect_node;
+  saved_net = ex(ir::NdNull, vars.expect);
+  saved_nln = vars.lambda_node;
+  saved_nlh = ex(ir::NdNull, vars.lambda_hint);
+  if op == "=" {
+    vars.expect_node = rhs;
+    vars.expect = mt;
+    if el_types::base(mt) is TyFunction && e.p.nodes[rhs] is SLambda {
+      vars.lambda_node = rhs;
+      vars.lambda_hint = el_types::base(mt);
+    }
+  }
   tx = el_ex_assign::expression(e, vars, rhs);
+  vars.expect_node = saved_nen;
+  vars.expect = saved_net.tp;
+  vars.lambda_node = saved_nln;
+  vars.lambda_hint = saved_nlh.tp;
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -949,7 +989,7 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
   if sv == null {
     return null;
   }
-  val = el_convert::guard_range(e, sv!, mt, tx.tp, false);
+  val = if el_types::base(mt) is TyFunction { el_ex_match::widen_bare_fn_ref(sv!, el_types::base(mt)) } else { el_convert::guard_range(e, sv!, mt, tx.tp, false) };
   pre: vector<ir::Node> = [];
   if mt is TyText {
     held = match el_vars::tp(vars, w) { TyTuple { elems } => elems[tix] ?? mt, _ => mt };

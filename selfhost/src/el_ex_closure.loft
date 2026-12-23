@@ -372,7 +372,12 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             }
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
-          return refuse_lambda(e, vars, at, params, names, body, "a short lambda (`|…|`) with no `fn(…)` its position expects", ret_at: ret);
+          if !e.first_pass {
+            for sn in names {
+              el::diag_error(e, at, "Cannot infer type for lambda parameter '{sn}'; pass the lambda where the expected type is known, or use fn(name: <type>) {{ ... }} (add `-> <ret>` only for non-void returns)");
+            }
+          }
+          hint = ir::TyFunction { args: [for _ in names { ir::TyUnknown { n: 0 } }], result: ir::TyUnknown { n: 0 }, dep: [], consts: 0 };
         }
       }
       if body == null {

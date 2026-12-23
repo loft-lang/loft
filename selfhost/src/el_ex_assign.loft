@@ -2472,10 +2472,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           el::refuse(e, "a vector literal appended to a keyed tuple member");
           return ex(ir::NdNull, ir::TyVoid);
         }
-        saved_itm_a = vars.in_tuple_member;
-        vars.in_tuple_member = true;
-        tx = expression(e, vars, rhs!);
-        vars.in_tuple_member = saved_itm_a;
+        tx = el_ex_tuple::eval_tuple_member_rhs(e, vars, op, mt, rhs!);
         // `q.1 += "b"`: built in a work text of its own — cleared, the member and the value
         // appended — then stored (each `+=` takes its own `__work_N`).
         // (Minted on the second pass alone: the first pass's work texts are numbered without it,
@@ -2530,8 +2527,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           put_vc = ir::NdTuplePut { var: tvar, idx: tix, inner: vc!.code };
           return ex(if len(pre_ops) == 0 { put_vc } else { ir::NdInsert { items: pre_ops + [put_vc] } }, ir::TyVoid);
         }
-        // (A `τ?` scalar member is written as its `τ` is: `u.0 = 5`.)
-        if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || el_types::base(mt) is TyText) {
+        // (A `τ?` scalar member is written as its `τ` is: `u.0 = 5`; a `fn(…)` member tops up any bare `d_nr` to the 20-byte closure pair.)
+        if op == "=" && (el_convert::plain_scalar(el_types::base(mt)) || el_types::base(mt) is TyText || el_types::base(mt) is TyFunction) {
           // (`stored` makes a `null` the member type's own null, as a field write does, so the
           // slot holds null rather than nothing — loft#1282.)
           sv = stored(e, vars, tx, mt);
@@ -2540,6 +2537,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
             // port: expressions.rs parse_assign_inner (`tuple_member_owned_copy` + text fill ahead of `TuplePut`)
             put_val = if (el_types::base(mt) is TyText) {
               el_ex_tuple::text_member_put_copy(e, vars, rhs_val, mt, pre_ops)
+            } else if (el_types::base(mt) is TyFunction) {
+              el_ex_match::widen_bare_fn_ref(rhs_val, el_types::base(mt))
             } else {
               el_convert::guard_range(e, rhs_val, mt, tx.tp, mt is TyOptional)
             };

@@ -2297,7 +2297,7 @@ fn finish(e: el::El) {
           }
         }
       }
-      if !starts_with(t.name, "__closure_") && f.target != NO_TYPE && (e.b.types[f.content]!.parts[0] ?? ir::PtBase) is PtDbRef && record_target(e.b.types[f.target]!) && !starts_with(e.b.types[f.target]!.name, "__") {
+      if !starts_with(unq_type_head(t.name), "__closure_") && f.target != NO_TYPE && (e.b.types[f.content]!.parts[0] ?? ir::PtBase) is PtDbRef && record_target(e.b.types[f.target]!) && !starts_with(unq_type_head(e.b.types[f.target]!.name), "__") {
         if !linked.contains(f.target) {
           linked += [f.target];
         }
@@ -2361,6 +2361,13 @@ fn finish(e: el::El) {
   }
 }
 
+fn unq_type_head(s: text) -> text {
+  lt = s.find("<") ?? -1;
+  head = if lt >= 0 { s[0..lt] } else { s };
+  sep = head.rfind("::") ?? -1;
+  if sep >= 0 { s[sep + 2..] } else { s }
+}
+
 fn link_inline_holders(e: el::El, linked: &vector<integer>) {
   if len(linked) == 0 || env_variable("LOFT_NO_INLINE_HOLDER_LINK") != null {
     return;
@@ -2370,7 +2377,8 @@ fn link_inline_holders(e: el::El, linked: &vector<integer>) {
     grown: vector<integer> = [];
     for t in e.b.types {
       tn = t#index;
-      if linked.contains(tn) || starts_with(t.name, "__closure_") || starts_with(t.name, "__tuple<") {
+      ut = unq_type_head(t.name);
+      if linked.contains(tn) || starts_with(ut, "__closure_") || starts_with(ut, "__tuple<") {
         continue;
       }
       holds = match t.parts[0] ?? ir::PtBase {

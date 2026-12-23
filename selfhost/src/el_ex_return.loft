@@ -42,12 +42,52 @@ use el_ex_proof;
 use el_ex_link;
 use el_ex_null;
 use el_ex_if;
+use el_ex_bind;
 
 // `break` and `continue` leave or restart the innermost loop (`Break(0)`, `Continue(0)`), typed
 // as never finishing; `return` leaves the function with its value — nothing (`return null`) from
 // a void function, a scalar of the declared return type as it is.  A `break` with a value, and a
 // return of a text or heap value (a hidden return buffer) or of a type it converts, are refused
 // by name.
+fn convert_scalar_tuple_return(e: el::El, vars: el_vars::Vars, code: ir::Node, src_tp: ir::TypeT, dst_tp: ir::TypeT) -> ir::Node? {
+  want = match dst_tp { TyTuple { elems: we } => we, _ => return null };
+  have = match src_tp { TyTuple { elems: he } => he, _ => [] };
+  match el_ir::unspan(code) {
+    NdTuple { items } => {
+      if len(items) != len(want) || len(have) != len(want) {
+        return null;
+      }
+      conv: vector<ir::Node> = [];
+      for it in items {
+        wfull = want[it#index] ?? ir::TyVoid;
+        wm = el_types::base(wfull);
+        hm = have[it#index] ?? ir::TyVoid;
+        if wm is TyTuple {
+          sub = convert_scalar_tuple_return(e, vars, it, hm, wfull);
+          if sub == null {
+            return null;
+          }
+          conv += [sub!];
+          continue;
+        }
+        mc = if hm is TyNull { el_convert::null_of(e, wm) } else { stored(e, vars, ex(it, hm), if (wfull is TyOptional) && (hm is TyOptional) { wfull } else { wm }) };
+        if mc == null {
+          refuse_known(e, hm, "a `return` tuple member its declared type converts: {type_kind(hm)} to {type_kind(wm)}");
+          return null;
+        }
+        conv += [mc!];
+      }
+      return el_convert::narrow_tuple_members(e, vars, ir::NdTuple { items: conv }, want, have);
+    },
+    _ => {
+      if el_types::is_equal(e, el_types::without_deps(src_tp), el_types::without_deps(dst_tp)) {
+        return code;
+      }
+      return null;
+    }
+  }
+}
+
 pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
   prev_un = e.ret_site_unsettled;
   res = jump_inner(e, vars, kind, x, e.at);
@@ -593,34 +633,14 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       },
       _ => {}
     }
-    scalar_tuple = match result { TyTuple { elems: rte } => len(rte) > 0 && len([for rm in rte if !el_ex_call::scalar(el_types::base(rm)) { 1 }]) == 0, _ => false };
+    scalar_tuple = el_ex_bind::scalar_tuple(result);
     if scalar_tuple && e.first_pass {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if scalar_tuple {
-      match el_ir::unspan(v.code) {
-        NdTuple { items } => {
-          want = match result { TyTuple { elems: we } => we, _ => [] };
-          have = match v.tp { TyTuple { elems: he } => he, _ => [] };
-          if len(items) == len(want) && len(have) == len(want) {
-            conv: vector<ir::Node> = [];
-            for it in items {
-              wm = el_types::base(want[it#index] ?? ir::TyVoid);
-              hm = have[it#index] ?? ir::TyVoid;
-              // (A nullable value into a nullable member is stored as the `τ?` it is — `(n as u8?,
-              // n)` — never into the member's dense base, which would refuse its null.)
-              wfull = want[it#index] ?? ir::TyVoid;
-              mc = if hm is TyNull { el_convert::null_of(e, wm) } else { stored(e, vars, ex(it, hm), if (wfull is TyOptional) && (hm is TyOptional) { wfull } else { wm }) };
-              if mc == null {
-                refuse_known(e, hm, "a `return` tuple member its declared type converts: {type_kind(hm)} to {type_kind(wm)}");
-                return ex(ir::NdNull, ir::TyNever);
-              }
-              conv += [mc!];
-            }
-            return ex(ir::NdReturn { inner: el_convert::narrow_tuple_members(e, vars, ir::NdTuple { items: conv }, want, have) }, ir::TyNever);
-          }
-        },
-        _ => {}
+      cst = convert_scalar_tuple_return(e, vars, v.code, v.tp, result);
+      if cst != null {
+        return ex(ir::NdReturn { inner: cst! }, ir::TyNever);
       }
     }
     // A fn-ref LOCAL is returned as it is, its closure record with it.  (A lambda built in the

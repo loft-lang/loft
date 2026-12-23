@@ -22,11 +22,12 @@ pub struct LinkSeed {
   pub sidecars: vector<text>,
   pub calls: vector<text>,
   pub drops: boolean,
+  pub net: boolean,
   pub recipes: hash<RecipeEntry[ident]>,
 }
 
 pub fn empty_seed() -> LinkSeed {
-  LinkSeed { active: false, types: [], fns: [], sidecars: [], calls: [], drops: false, recipes: [] }
+  LinkSeed { active: false, types: [], fns: [], sidecars: [], calls: [], drops: false, net: false, recipes: [] }
 }
 
 // Read and parse `LOFT_C_LINK_SEED` when set.
@@ -80,6 +81,8 @@ pub fn read_seed() -> LinkSeed {
       }
     } else if t.find("loft_drop_closure(") != null {
       s.drops = true;
+    } else if t == "#define LOFT_NET 1" {
+      s.net = true;
     }
   }
   s

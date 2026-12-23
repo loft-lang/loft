@@ -714,19 +714,4 @@ fn par_move_fn(id: u32, kt: &str) -> String {
     )
 }
 
-/// `@FR-O-Opaque` — is the record worker `d` answers the queue's own?  The parser calls a
-/// worker's value body wherever its answer borrows an argument (the element it was handed, a
-/// context argument), and that body copies the answer into a store of its own
-/// (`variants::answers_a_copy`).  Any other worker answers a store the queue owns unless
-/// its type names an argument it was handed — a worker with no value body (one an earlier
-/// load compiled, or under `LOFT_NO_VALUE_BODY=1`), whose answer the caller's store holds.  A
-/// dep on a hidden buffer names no argument.
-pub(crate) fn worker_answers_its_own(data: &crate::data::Data, d: u32) -> bool {
-    let def = data.def(d);
-    crate::variants::answers_a_copy(data, d)
-        || def
-            .returned()
-            .depend()
-            .into_iter()
-            .all(|a| def.attributes.get(a as usize).is_none_or(|at| at.hidden))
-}
+pub(crate) use crate::variants::worker_answers_its_own;

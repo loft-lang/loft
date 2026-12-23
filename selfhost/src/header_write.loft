@@ -12,7 +12,6 @@ use per_file;
 use call_groups;
 use scope_placed_facts;
 use opt_non_sentinel;
-use opt_frame_calls;
 
 pub const HEADER_SOURCE = 2;
 pub const STUB_SOURCE = 65535;
@@ -426,7 +425,6 @@ pub fn write_header_for_source(
   st: per_file::PlacedState,
   c_refuses: vector<text>,
   proof: opt_non_sentinel::Proof,
-  guard_free: opt_frame_calls::GuardFree,
   source: integer,
   hdr_path: text
 ) -> boolean {
@@ -550,7 +548,6 @@ pub fn write_header_for_source(
   }
 
   bodied_ix: vector<text> = [];
-  gf_ix: vector<text> = [];
   fact_lines: vector<text> = [];
   from_defs: vector<integer> = own_defs + stub_defs;
   to_defs: vector<integer> = [for idx2 in 0..len(from_defs) { idx2 }];
@@ -585,13 +582,7 @@ pub fn write_header_for_source(
         ans = scope_placed_facts::renumber_defs(fp.answer, from_defs, to_defs);
         fact_lines += ["@fact {i} {fp.name} {ans}"];
       }
-      if opt_frame_calls::is_guard_free(b, guard_free, d_nr) {
-        gf_ix += ["{i}"];
-      }
     }
-  }
-  if len(gf_ix) > 0 {
-    fact_lines += ["@guard_free {gf_ix.join(" ")}"];
   }
 
   stamp = compute_api_stamp(hdr_defs, own_count, fact_lines, type_keys);
@@ -624,12 +615,11 @@ pub fn write_or_check_headers(b: ir::Bundle, st: per_file::PlacedState) -> text 
   }
   c_refuses = scope_placed_facts::compute_c_refuses(b, st);
   proof = opt_non_sentinel::new_proof(b);
-  gf = opt_frame_calls::new_guard_free(b);
   for s in sources {
     lbl = per_file::get_source_label(st, b, s);
     if wdir != "" {
       hp = header_file_path(wdir, lbl);
-      if !write_header_for_source(b, st, c_refuses, proof, gf, s, hp) {
+      if !write_header_for_source(b, st, c_refuses, proof, s, hp) {
         return "cannot write header {hp}";
       }
     }

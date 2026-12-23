@@ -47,6 +47,7 @@ use el_loop_walk;
 use el_yield_fn;
 use el_ex_object;
 use el_ex_proof;
+use el_diag;
 
 // `Parser::parse_for` for one binding over a vector or an integer range.  The loop's variable
 // takes `loop_binding`'s name; the iterated value and the loop parts are built as `parse_for`
@@ -3180,6 +3181,12 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
     el::refuse(e, "a `map` through a function value");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  match el_types::base(types[1]!) {
+    TyFunction { args: mfa, consts: mfc } => if len(mfa) > 0 {
+      el_diag::report_const_callback_argument(e, vars, "map", 0, mfa[0]!, (mfc & 1) != 0, list[0]!, at);
+    },
+    _ => {}
+  }
   nm = el_types::elem_name(e, out);
   if nm != "" && el_schema::wants_vector_def(e, nm) {
     el_schema::make_vector_def(e, out, nm, el::pos_at(e, at), true);
@@ -3876,6 +3883,12 @@ pub fn reduce_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   if len(fn_args) != 2 || el_types::is_unknown(fn_ret) || (fn_ret is TyVoid) {
     el::refuse(e, "a `reduce` whose fold function does not take two arguments");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  match el_types::base(types[2]!) {
+    TyFunction { args: rfa, consts: rfc } => if len(rfa) > 1 {
+      el_diag::report_const_callback_argument(e, vars, "reduce", 1, rfa[1]!, ((rfc >> 1) & 1) != 0, list[0]!, at);
+    },
+    _ => {}
   }
   // The accumulator is the fold's first parameter, on both passes (loft#1959): read off the
   // fold rather than off the initial value, an empty `[]` init gets its type from it, and an
@@ -4652,10 +4665,23 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   }
   in_elem = match el_types::base(types[0]!) { TyVector { inner } => inner, _ => ir::TyVoid };
   answers_bool = match el_types::base(types[1]!) { TyFunction { args: _, result } => el_types::base(result) is TyBoolean, _ => false };
-  if !answers_bool || !el_convert::plain_scalar(in_elem) {
+  in_text = el_types::base(in_elem) is TyText && !(in_elem is TyOptional);
+  in_rec = !(in_elem is TyOptional) && struct_ref(e, el_types::base(in_elem)) >= 0 && el::def(e, struct_ref(e, el_types::base(in_elem))).def_type == el::DT_STRUCT;
+  in_enum = !(in_elem is TyOptional) && el_convert::struct_enum(el_types::base(in_elem));
+  in_vec = !(in_elem is TyOptional) && el_types::base(in_elem) is TyVector && element_vector_known(e, in_elem) >= 0;
+  opt_scalar_in = in_elem is TyOptional && el_convert::plain_scalar(el_types::base(in_elem));
+  in_ok = el_convert::plain_scalar(in_elem) || opt_scalar_in || in_text || in_rec || in_enum || in_vec;
+  if !answers_bool || !in_ok {
     el::refuse(e, "an `{name}` of an element of this kind: {type_kind(in_elem)}");
     return ex(ir::NdNull, rt);
   }
+  match el_types::base(types[1]!) {
+    TyFunction { args: pfa, consts: pfc } => if len(pfa) > 0 {
+      el_diag::report_const_callback_argument(e, vars, name, 0, pfa[0]!, (pfc & 1) != 0, list[0]!, at);
+    },
+    _ => {}
+  }
+  _ = el_ex_base::start_loop(e, vars);
   pre = if name == "count_if" { "cntif" } else { name };
   acc = el_vars::create_unique(vars, "{pre}_acc", rt);
   el_vars::set_defined(vars, acc);
@@ -4664,12 +4690,17 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   if fv >= 0 {
     el_vars::set_defined(vars, fv);
   }
-  mv = el_vars::create_unique(vars, "{name}_vec", types[0]!);
+  mv = el_vars::create_unique(vars, "{name}_vec", walked_type(list[0]!, types[0]!));
+  el_vars::set_defined(vars, mv);
   idx = el_vars::create_unique(vars, "{name}_idx", int_t);
   el_vars::set_defined(vars, idx);
-  elm = el_vars::create_unique(vars, "{name}_elm", in_elem);
+  elm_t = if in_text || in_rec || in_enum || in_vec { el_types::with_deps(el_types::without_deps(in_elem), [mv]) } else { in_elem };
+  elm = el_vars::create_unique(vars, "{name}_elm", elm_t);
   el_vars::set_defined(vars, elm);
-  _ = el_ex_base::start_loop(e, vars);
+  if !vars.loop_vars.contains(elm) {
+    vars.loop_vars += [elm];
+  }
+  vars.ord_stack = vars.ord_stack[..-1];
   nx = vector_step(e, mv, idx, in_elem);
   if nx == null {
     el::refuse(e, "an `{name}` of an element of this kind: {type_kind(in_elem)}");
@@ -4679,15 +4710,13 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   if fv >= 0 {
     test = ir::NdCallRef { var: fv, args: [ir::NdVar { n: elm }] };
   } else {
-    vars.call_at = at;
-    vars.call_tok = at;
-    cr = el_ex_call::call_args(e, vars, d, [ir::NdVar { n: elm }], [in_elem], callback: true);
-    vars.call_at = -2;
-    if cr == null {
+    cc = callback_call(e, vars, at, d, elm, elm_t);
+    if cc == null {
       return ex(ir::NdNull, rt);
     }
-    test = cr!.code;
+    test = cc!;
   }
+  step_v = el_ex_walk::split_loop_item_view(e, vars, elm, elm_t, types[0]!, false, el_ex_walk::after_call_paren(e, at), [test]);
   step: ir::Node = ir::NdNull;
   if name == "any" {
     step = el_ir::v_if(test, el_ir::v_block([el_ir::v_set(acc, ir::NdBoolean { b: true }), ir::NdBreak { n: 0 }], ir::TyVoid, "any_hit"), ir::NdNull);
@@ -4696,13 +4725,19 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   } else {
     step = el_ir::v_if(test, el_ir::v_set(acc, el::cl(e, "OpAddInt", [ir::NdVar { n: acc }, ir::NdInt { n: 1 }])), ir::NdNull);
   }
+  el_walk_replace::record_combinator(e, vars, list[0]!, types[0]!, -1, mv, elm, step_v);
   start: ir::Node = if name == "count_if" { ir::NdInt { n: 0 } } else { ir::NdBoolean { b: name == "all" } };
   stmts: vector<ir::Node> = [el_ir::v_set(acc, start), el_ir::v_set(mv, list[0]!)];
   if fv >= 0 {
     stmts += [el_ir::v_set(fv, list[1]!)];
   }
   stmts += [el_ir::v_set(idx, ir::NdInt { n: -1 })];
-  stmts += [el_ir::v_loop([el_ir::v_set(elm, nx!), ir::NdInsert { items: [vector_past_end(e, mv, idx)] }, step], name)];
+  loop_ops: vector<ir::Node> = [el_ir::v_set(step_v, nx!), ir::NdInsert { items: [vector_past_end(e, mv, idx)] }];
+  if step_v != elm {
+    loop_ops += [el_ir::v_set(elm, ir::NdVar { n: step_v })];
+  }
+  loop_ops += [step];
+  stmts += [el_ir::v_loop(loop_ops, name)];
   stmts += [ir::NdVar { n: acc }];
   ex(el_ir::v_block(stmts, rt, name), rt)
 }

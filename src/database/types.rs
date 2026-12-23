@@ -695,11 +695,17 @@ impl Stores {
                             Parts::Enum(variants) => variants.iter().any(|(v, _)| *v != u16::MAX),
                             _ => false,
                         };
+                    fn unq_head(s: &str) -> &str {
+                        let head = s.split_once('<').map_or(s, |(h, _)| h);
+                        head.rsplit_once("::").map_or(s, |(_, tail)| {
+                            &s[s.len() - tail.len() - (s.len() - head.len())..]
+                        })
+                    }
                     if matches!(self.types[f.content as usize].parts, Parts::DbRef)
                         && f.target != u16::MAX
                         && record_target
-                        && !self.types[t_nr].name.starts_with("__closure_")
-                        && !self.types[f.target as usize].name.starts_with("__")
+                        && !unq_head(&self.types[t_nr].name).starts_with("__closure_")
+                        && !unq_head(&self.types[f.target as usize].name).starts_with("__")
                     {
                         referenced.push(f.target);
                     }
@@ -782,9 +788,16 @@ impl Stores {
                 let t_nr = t_nr as u16;
                 // A tuple's `__tuple<…>` record stays inline: its element reads do not yet go
                 // through a record id, so linking it would read the id as the tuple.
+                let unq_t = {
+                    let s = t.name.as_str();
+                    let head = s.split_once('<').map_or(s, |(h, _)| h);
+                    head.rsplit_once("::").map_or(s, |(_, tail)| {
+                        &s[s.len() - tail.len() - (s.len() - head.len())..]
+                    })
+                };
                 if linked.contains(&t_nr)
-                    || t.name.starts_with("__closure_")
-                    || t.name.starts_with("__tuple<")
+                    || unq_t.starts_with("__closure_")
+                    || unq_t.starts_with("__tuple<")
                 {
                     continue;
                 }

@@ -1,3 +1,4 @@
 uncarried	0
+port	lib/loft_ir/src/binds.loft
 port	selfhost/src/scope_variants.loft
 registered	@PLN249	the port owes it: per-file compilation has no port yet

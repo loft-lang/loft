@@ -20,6 +20,7 @@ use el_ir;
 use diagnostics;
 use ir_tail_frame;
 use el_amp_advice;
+use el_ex_base;
 
 // A `const` local as its own initialising bind records it: that bind sets the value and is no
 // write `const` forbids (`@FR-Const-ConstructExempt`).
@@ -2775,6 +2776,35 @@ fn peel_caller_value_root(e: el::El, n: ir::Node) -> integer {
   -1
 }
 
+fn const_place_of(e: el::El, vars: el_vars::Vars, arg_node: ir::Node) -> text {
+  frz = el_ex_base::frozen_field_origin(e, vars, arg_node, true);
+  if frz != "" && !frz.starts_with("closure:") {
+    return frz;
+  }
+  rv = el_ex_base::const_view_root(e, arg_node, true);
+  if rv < 0 {
+    rv = peel_caller_value_root(e, arg_node);
+  }
+  if rv < 0 || rv >= len(vars.vars) || !vars.vars[rv]!.value_const {
+    return "";
+  }
+  for cv in vars.const_view_vars {
+    if cv == rv {
+      return vars.const_view_places[cv#index] ?? "";
+    }
+  }
+  vname = el_vars::written_name_of(vars, rv);
+  if vars.vars[rv]!.argument { "const parameter '{vname}'" } else { "const variable '{vname}'" }
+}
+
+fn const_what_of(vars: el_vars::Vars, arg_node: ir::Node, place: text) -> text {
+  av = match el_ir::unspan(arg_node) { NdVar { n } => n, _ => -1 };
+  if av >= 0 && vars.const_view_vars.contains(av) {
+    return "'{el_vars::written_name_of(vars, av)}', a view of {place},";
+  }
+  place
+}
+
 // `@FR-G-Default` / `@C124`: refuse passing a `const` heap or link value to a non-`const` / `&` parameter.
 pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, vis_idx: integer, a: ir::Attribute, arg_node: ir::Node, arg_at: integer) {
   if e.first_pass || a.hidden || a.value_const {
@@ -2789,18 +2819,60 @@ pub fn report_const_argument(e: el::El, vars: el_vars::Vars, callee_d: integer, 
   if !is_link && !is_heap {
     return;
   }
-  rv = peel_caller_value_root(e, arg_node);
-  if rv < 0 || rv >= len(vars.vars) || !vars.vars[rv]!.value_const {
+  place = const_place_of(e, vars, arg_node);
+  if place == "" {
     return;
   }
-  vname = el_vars::written_name_of(vars, rv);
-  what = if vars.vars[rv]!.argument { "const parameter '{vname}'" } else { "const variable '{vname}'" };
+  what = const_what_of(vars, arg_node, place);
   callee = diag_fn_short_name(el::def(e, callee_d).name);
   param_part = if a.name != "" && !a.name_made { " `{a.name}`" } else { "" };
   if is_link {
     el::diag_error(e, arg_at, "Cannot pass {what} to the `&` parameter {vis_idx + 1} of `{callee}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{callee}` only reads it");
   } else {
     el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to parameter {vis_idx + 1}{param_part} of `{callee}`, which is not `const`: its value is read-only, and a plain parameter names the caller's value — declare the parameter `const` if `{callee}` only reads it, or pass a local copy");
+  }
+}
+
+pub fn report_const_fnref_argument(e: el::El, vars: el_vars::Vars, callee_name: text, nr: integer, param_tp: ir::TypeT, param_const: boolean, arg_node: ir::Node, arg_at: integer) {
+  if e.first_pass || param_const {
+    return;
+  }
+  is_link = el_types::base(param_tp) is TyRefVar;
+  is_heap = !is_link && el_types::names_callers_value(param_tp);
+  if !is_link && !is_heap {
+    return;
+  }
+  place = const_place_of(e, vars, arg_node);
+  if place == "" {
+    return;
+  }
+  what = const_what_of(vars, arg_node, place);
+  label = if callee_name == "" { "the called function value" } else { "the function reference `{callee_name}`" };
+  if is_link {
+    el::diag_error(e, arg_at, "Cannot pass {what} to the `&` parameter {nr + 1} of {label}, which may modify it; its value is read-only — pass a local copy, or declare the parameter `const` in the function type (`fn(const …)`) if every function it holds only reads it");
+  } else {
+    el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to parameter {nr + 1} of {label}, whose function type does not declare it `const`: its value is read-only, and a plain parameter names the caller's value — declare it `const` in the function type (`fn(const …)`) if every function it holds only reads it, or pass a local copy");
+  }
+}
+
+pub fn report_const_callback_argument(e: el::El, vars: el_vars::Vars, builtin: text, nr: integer, param_tp: ir::TypeT, param_const: boolean, arg_node: ir::Node, arg_at: integer) {
+  if e.first_pass || param_const {
+    return;
+  }
+  is_link = el_types::base(param_tp) is TyRefVar;
+  is_heap = !is_link && el_types::names_callers_value(param_tp);
+  if !is_link && !is_heap {
+    return;
+  }
+  place = const_place_of(e, vars, arg_node);
+  if place == "" {
+    return;
+  }
+  what = "the elements of {place}";
+  if is_link {
+    el::diag_error(e, arg_at, "Cannot pass {what} to `{builtin}`'s callback, whose parameter {nr + 1} is `&` and may modify them; their value is read-only — pass a copy of the collection");
+  } else {
+    el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to `{builtin}`'s callback, whose parameter {nr + 1} is not `const`: their value is read-only, and a plain parameter names the caller's value — declare that parameter `const` if the callback only reads it, or pass a copy of the collection");
   }
 }
 

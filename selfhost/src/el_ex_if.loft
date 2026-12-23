@@ -383,7 +383,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   jt_tup = if tuple_open || tuple_diff { join_tuple_arms(e, t.tp, f.tp) } else { null };
   if tuple_open && jt_tup == null {
     if !e.first_pass {
-      el::refuse(e, "`if` tuple arms that do not join: {type_kind(f.tp)}");
+      el::diag_error(e, el_ex_null::node_start(e, other!), "expected {el_ex_base::display_type_name(e, t.tp)}, got {el_ex_base::display_type_name(e, f.tp)} on else");
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

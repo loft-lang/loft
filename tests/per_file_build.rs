@@ -4009,7 +4009,9 @@ fn a_placed_library_files_warnings_are_said_by_every_build() {
     let dir = scratch("placed_warnings");
     let _ = fa::remove_dir_all(&dir);
     fa::create_dir_all(dir.join("lib")).expect("lib dir");
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("lib");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("lib");
     for f in ["issue940lib.loft", "issue940_main.loft"] {
         let text = fa::read_to_string(src.join(f)).expect("read the issue940 sources");
         fa::write(dir.join("lib").join(f), text).expect("write a source");
@@ -4034,7 +4036,11 @@ fn a_placed_library_files_warnings_are_said_by_every_build() {
     let first = warned();
     let second = warned();
     let _ = fa::remove_dir_all(&dir);
-    assert_eq!((first, second), (2, 2), "the warnings of the first and second build");
+    assert_eq!(
+        (first, second),
+        (2, 2),
+        "the warnings of the first and second build"
+    );
 }
 
 /// @PLN249 B18 step 1 — a header names what each of its functions calls, by key, in the order

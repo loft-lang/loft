@@ -178,7 +178,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
 // message.  Both carry the file and the line of the call, and are wrapped in its position on
 // the second pass.  `assert` builds nothing on the first.
 pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: vector<integer>) -> Ex {
-  if kind != "assert" && kind != "panic" {
+  if kind != "assert" && kind != "panic" && kind != "debug_assert" {
     el::refuse(e, "the intrinsic `{kind}`");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -201,6 +201,12 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
       },
       _ => {}
     }
+  }
+  if kind == "debug_assert" {
+    if !e.first_pass {
+      el::diag_error(e, at, "`debug_assert` is reserved for a future release and does nothing yet — use `assert(…)`, which is checked in every build");
+    }
+    return ex(ir::NdNull, ir::TyVoid);
   }
   file_arg = ir::NdText { s: el::site_file(e, call_pos.file) };
   line_arg = ir::NdInt { n: call_pos.line };

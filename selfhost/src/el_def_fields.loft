@@ -1127,7 +1127,7 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
     }
     return tc;
   }
-  c = el_convert::convert(e, vars, x.code, x.tp, pt, false);
+  c = el_convert::convert_store(e, vars, x.code, x.tp, pt);
   if c == null {
     el::refuse(e, "a parameter default its parameter's type does not take");
   }

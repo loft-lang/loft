@@ -1123,6 +1123,13 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     }
     return ex(ir::NdInt { n: fd }, el_types::function_value_type(e, fd));
   }
+  if fd >= 0 && el::def(e, fd).def_type == el::DT_GENERIC && source < 0 {
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    el::diag_error(e, e.at, "`{name}` is a generic function, and a generic is not a function VALUE — it has no single body until a call fixes its type variables. Wrap one call of it in a lambda that names the types: `fn(x: integer) -> integer {{ {name}(x) }}`");
+    return ex(ir::NdNull, ir::TyNever);
+  }
   if source >= 0 && qual_lib != "" {
     fd_src = el::source_nr(e, source, "n_{name}");
     if fd_src >= 0 && el::def(e, fd_src).def_type == el::DT_GENERIC {
