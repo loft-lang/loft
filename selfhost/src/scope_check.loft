@@ -341,7 +341,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       code = scope_const_fn::rewrite(b, d_nr, code, ph.function);
       // `@FR-R-CopyView` (after `return_field`, `rebind_place` and `const_fn`, refused above
       // where they would fire).
-      code = scope_copy_view::rewrite(b, code, ph.function);
+      code = scope_copy_view::rewrite(b, d_nr, code, ph.function);
       // `@FR-R-Compact`.
       code = scope_compact::rewrite(b, code);
       // `@FR-R-MoveLast`'s local clause, after `@FR-R-Compact` (refused above where it would fire).

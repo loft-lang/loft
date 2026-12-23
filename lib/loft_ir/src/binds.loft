@@ -25,6 +25,7 @@
 // `own::UMAX`, where the Rust keeps them as values.
 use ir;
 use own;
+use walk_view;
 
 // ── `Type` questions (src/data.rs) ──
 
@@ -1976,6 +1977,11 @@ pub fn never_mints(b: ir::Bundle, ops: own::Ops, fn_nr: integer) -> boolean {
     return false;
   }
   if !is_loft_defined(d) || len(d.code) == 0 || (unspan_node(d.code[0]!) is NdNull) {
+    return true;
+  }
+  // `@FR-O-Move` — a walking tail local answers a view of the parameter it walks on every path,
+  // the one local between an exit and a parameter that names no store of its own.
+  if walk_view::walks_into_return(b, fn_nr) >= 0 {
     return true;
   }
   all_returns_answer_param(b, d, d.code[0]!) && answers_a_parameter(b, d, d.code[0]!, 0)
