@@ -99,7 +99,18 @@ impl Parser {
         const MAX_ROUNDS: usize = 16;
         let calls = calls.unwrap_or_else(|| static_calls(&self.data));
         let trace = crate::keys::trace_work_buffer();
-        for group in callee_first_groups(&calls, n_defs).iter() {
+        let groups = callee_first_groups(&calls, n_defs);
+        if crate::keys::work_buffer_pool_by_cycle_enabled() {
+            self.work_buffer_group = vec![u32::MAX; n_defs as usize];
+            for (gi, g) in groups.iter().enumerate() {
+                if g.len() > 1 || calls.of(g[0]).contains(&g[0]) {
+                    for &d in g {
+                        self.work_buffer_group[d as usize] = gi as u32;
+                    }
+                }
+            }
+        }
+        for group in groups.iter() {
             for round in 0..MAX_ROUNDS {
                 self.patch_callers_in(group);
                 let mut promoted = false;

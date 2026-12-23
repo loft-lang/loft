@@ -946,6 +946,72 @@ fn a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer()
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-R-WorkBuffer`, `@PLN253` — a callee on its caller's cycle of calls takes its work
+/// buffers from a pool of its own, so what the caller hands on does not depend on the order
+/// of Phase B's rounds.  `p::c` calls `o`, off its cycle, and `q::x`, on it; both take a
+/// `vector<integer>` work buffer, and `x` gains its own a round after `o`'s reached `c`.  One
+/// shared pool left `c`'s buffer for `o` promoted in the whole build (`x` came later) and
+/// local built alone (`x` came placed with its buffer, and the shared buffer met the cycle):
+/// `c` took 3 parameters against 2.  Answers by hand: `c(5)` = `o(5)` + `x(4)` = 10 + (40 +
+/// `c(3)`), `c(3)` = 3 + (20 + `c(1)`), `c(1)` = 0 + (0 + 1): 74.
+#[test]
+fn a_callee_on_the_cycle_pools_its_work_buffers_apart_so_a_member_alone_equals_its_cut() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("cycle_pool");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/p.loft",
+            "use q;\npub fn o(n: integer) -> integer {\n  v: vector<integer> = [];\n  \
+             for i in 0..n {\n    v += [i];\n  }\n  s = 0;\n  for x in v {\n    s += x;\n  \
+             }\n  s\n}\npub fn c(n: integer) -> integer {\n  if n <= 0 {\n    return 1;\n  \
+             }\n  o(n) + q::x(n - 1)\n}\n",
+        ),
+        (
+            "lib/q.loft",
+            "use p;\npub fn w(n: integer) -> integer {\n  v: vector<integer> = [];\n  \
+             for i in 0..n {\n    v += [i * 2];\n  }\n  len(v)\n}\n\
+             pub fn x(n: integer) -> integer {\n  w(n) * 10 + p::c(n - 1)\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use p;\nfn main() {\n  println(\"{p::c(5)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "74",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["p", "q"] {
+        let (cut, alone) = unit_alone(
+            loft,
+            &dir,
+            "whole.loft",
+            file,
+            &[("LOFT_PLACE_OVER_PARSED", "1")],
+        );
+        assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order`, `@FR-F-Reach` (@PLN249's gate) — a body's mention of a name reaches the
 /// functions of its own file and of the files it reaches, never one of a file that only uses
 /// it: `kv` mentions `tp`, and `y`, which uses `x`, declares a `tp` of its own that calls

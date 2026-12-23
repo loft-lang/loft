@@ -29,6 +29,13 @@ pub struct Pool {
   pub var: integer
 }
 
+// The frame pools of Phase B, and the group of the call graph each definition on a cycle of
+// calls is in (-1 for one on none): a callee in its caller's group pools apart.
+pub struct Pools {
+  pub entries: vector<Pool>,
+  pub group: vector<integer>
+}
+
 // The whole pass, over the program's definitions (the standard library's came promoted).
 pub fn promote_work_buffers(e: el::El) {
   promoted: vector<integer> = [];
@@ -72,14 +79,26 @@ pub fn promote_work_buffers(e: el::El) {
   if len(promoted) == 0 {
     return;
   }
-  pool: vector<Pool> = [];
+  groups = call_groups::callee_first_groups_placed(e.b, e.placed);
+  pool = Pools { entries: [], group: [for _ in e.b.data.definitions { -1 }] };
+  for g in groups {
+    cyclic = len(g.members) > 1;
+    if !cyclic && len(g.members) == 1 {
+      cyclic = call_groups::callees_of(el::def(e, g.members[0]).code[0] ?? ir::NdNull).contains(g.members[0]);
+    }
+    if cyclic {
+      for m in g.members {
+        pool.group[m] = g#index;
+      }
+    }
+  }
   fresh: vector<integer> = [];
   // The transitive clause: a buffer a caller only hands down climbs to the frame that loops.
   // Callees first, one strongly connected group at a time (`callee_first_groups`): a caller is
   // patched once every callee outside its group is final, so it takes each callee's buffers in
   // one patch, as it does a callee placed from a header.  A group is patched and promoted again
   // while a round promotes something; every round ends on a patch.
-  for g in call_groups::callee_first_groups_placed(e.b, e.placed) {
+  for g in groups {
     round = 0;
     #decreases 16 - round
     while round < 16 {
@@ -823,7 +842,7 @@ fn is_trio(e: el::El, ops: vector<ir::Node>, i: integer, v: integer, db: integer
 // Phase B: every call of a promoted definition takes the buffers its callee now declares — a
 // `__ref_N` pooled per frame, element and slot — and each buffer minted gets the top-level
 // null-init the parser's preamble would have given it.
-fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>, pool: vector<Pool>, fresh: vector<integer>) {
+fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>, pool: Pools, fresh: vector<integer>) {
   for cd in callers {
     // (Every definition's calls, as `patch_callers_in` walks them: a program calling a
     // library's promoted function hands its buffer too.)
@@ -874,7 +893,7 @@ fn calls_short(e: el::El, n: ir::Node, promoted: vector<integer>) -> boolean {
 }
 
 // `patch_tret_call` with `add_defaults`' vector arm: arguments first, then this call.
-fn patch_node(e: el::El, ctx: integer, vars: el_vars::Vars, n: ir::Node, promoted: vector<integer>, pool: vector<Pool>) -> ir::Node {
+fn patch_node(e: el::El, ctx: integer, vars: el_vars::Vars, n: ir::Node, promoted: vector<integer>, pool: Pools) -> ir::Node {
   match n {
     NdCall { def_nr, args } => {
       na: vector<ir::Node> = [];
@@ -889,7 +908,7 @@ fn patch_node(e: el::El, ctx: integer, vars: el_vars::Vars, n: ir::Node, promote
               el::refuse(e, "a call missing a parameter the work-buffer pass does not supply");
               return n;
             }
-            na += [ir::NdVar { n: pooled(ctx, vars, def, at#index, pool) }];
+            na += [ir::NdVar { n: pooled(ctx, vars, def, def_nr, at#index, pool) }];
           }
         }
       }
@@ -921,7 +940,7 @@ fn patch_node(e: el::El, ctx: integer, vars: el_vars::Vars, n: ir::Node, promote
   }
 }
 
-fn patch_list(e: el::El, ctx: integer, vars: el_vars::Vars, l: vector<ir::Node>, promoted: vector<integer>, pool: vector<Pool>) -> vector<ir::Node> {
+fn patch_list(e: el::El, ctx: integer, vars: el_vars::Vars, l: vector<ir::Node>, promoted: vector<integer>, pool: Pools) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for x in l {
     out += [patch_node(e, ctx, vars, x, promoted, pool)];
@@ -942,9 +961,12 @@ fn width_blind(t: ir::TypeT) -> ir::TypeT {
 
 // `pooled_work_buffer`: one `__ref_N` per frame, element type and the slot's rank among the
 // callee's work buffers of that element.
-fn pooled(ctx: integer, vars: el_vars::Vars, def: ir::Definition, a_nr: integer, pool: vector<Pool>) -> integer {
+fn pooled(ctx: integer, vars: el_vars::Vars, def: ir::Definition, d: integer, a_nr: integer, pool: Pools) -> integer {
   t = el_types::without_deps(def.attributes[a_nr]!.typedef[0] ?? ir::TyVoid);
-  key = "{t}";
+  // A callee on the caller's cycle of calls pools apart (`@FR-R-WorkBuffer`).
+  callee_group = pool.group[d] ?? -1;
+  on_cycle = callee_group >= 0 && callee_group == (pool.group[ctx] ?? -1);
+  key = if on_cycle { "{t} on the cycle" } else { "{t}" };
   // The rank is counted by Rust's `==` on the element, which ignores an integer's
   // `forced_size` (`IntegerSpec::eq`: `vector<i32>` ranks with `vector<integer>`); the key is
   // its debug form, which does not (`format!("{content:?}")`).
@@ -955,7 +977,7 @@ fn pooled(ctx: integer, vars: el_vars::Vars, def: ir::Definition, a_nr: integer,
       k += 1;
     }
   }
-  for p in pool {
+  for p in pool.entries {
     if p.ctx == ctx && p.elem == key && p.k == k && p.var < len(vars.vars) {
       // (`add_defaults` marks whatever `pooled_work_buffer` answers, a reused buffer too.)
       el_vars::mark_caller_hidden_buf(vars, p.var, "add_defaults");
@@ -964,7 +986,7 @@ fn pooled(ctx: integer, vars: el_vars::Vars, def: ir::Definition, a_nr: integer,
   }
   vr = el_vars::work_ref(vars, t);
   el_vars::mark_caller_hidden_buf(vars, vr, "add_defaults");
-  pool += [Pool { ctx: ctx, elem: key, k: k, var: vr }];
+  pool.entries += [Pool { ctx: ctx, elem: key, k: k, var: vr }];
   vr
 }
 

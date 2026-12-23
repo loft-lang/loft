@@ -1147,7 +1147,16 @@ impl Parser {
             a.work_buffer && matches!(a.typedef.base(), Type::Vector(c, _) if **c == *content)
         };
         let k = attrs[..a_nr].iter().filter(|a| same(a)).count();
-        let key = (self.context, format!("{content:?}"), k);
+        // A callee on the caller's cycle of calls pools apart: a buffer it shares is declined
+        // whole (`admit_work_ref`), and its buffers may arrive a round after the rest, so a
+        // shared pool would make the caller's buffers depend on the order of the rounds.
+        let group = |d: u32| self.work_buffer_group.get(d as usize).copied().unwrap_or(u32::MAX);
+        let on_cycle = group(d_nr) != u32::MAX && group(d_nr) == group(self.context);
+        let key = (
+            self.context,
+            format!("{content:?}{}", if on_cycle { " on the cycle" } else { "" }),
+            k,
+        );
         if let Some(&vr) = self.work_buffer_pool.as_ref()?.get(&key)
             && vr < self.vars.count()
         {
