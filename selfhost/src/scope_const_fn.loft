@@ -12,6 +12,7 @@
 
 use ir;
 use scope_fn;
+use scope_call_writes;
 use scope_args;
 use ir_pass_tree;
 use ir_fill_loop;
@@ -64,8 +65,9 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
     nv = scope_fn::count(f);
     oks: vector<boolean> = [for _ in 0..nv { true }];
     sets: vector<integer> = [for _ in 0..nv { 0 }];
-    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [] };
+    ro = Ro { mark: true, through: true, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: [for _ in 0..len(b.data.definitions) { false }], cw_mask: [for _ in 0..len(b.data.definitions) { 0 }] };
     ro_walk(b, ro, out, "", true);
+    settle_children(ro);
     for v in 0..len(ro.ok) {
       if ro.sets[v]! != 1 {
         ro.ok[v] = false;
@@ -152,8 +154,9 @@ fn unspan_path(n: ir::Node, path: text) -> text {
 pub fn read_only_record_locals(b: ir::Bundle, body: ir::Node, n_vars: integer) -> vector<boolean> {
   oks: vector<boolean> = [for _ in 0..n_vars { true }];
   sets: vector<integer> = [for _ in 0..n_vars { 0 }];
-  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [] };
+  ro = Ro { mark: false, through: false, ok: oks, sets: sets, calls: [], bound_path: [], bound_var: [], alias_w: [], alias_v: [], child_c: [], child_v: [], cw_done: [for _ in 0..len(b.data.definitions) { false }], cw_mask: [for _ in 0..len(b.data.definitions) { 0 }] };
   ro_walk(b, ro, body, "", true);
+  settle_children(ro);
   for v in 0..len(ro.ok) {
     if ro.sets[v]! != 1 {
       ro.ok[v] = false;
@@ -172,7 +175,74 @@ struct Ro {
   bound_path: vector<text>,
   bound_var: vector<integer>,
   alias_w: vector<integer>,
-  alias_v: vector<integer>
+  alias_v: vector<integer>,
+  // `c = <child view of v>` binds: `v` is read-only only while `c` is.
+  child_c: vector<integer>,
+  child_v: vector<integer>,
+  cw_done: vector<boolean>,
+  cw_mask: vector<integer>
+}
+
+// A child view is an alias of its root's record: a use of it that may write denies the root
+// (chains settle in a few rounds).  Its own set count does not: a match binding is set to null
+// before its arm binds it, and neither set reaches the root.
+fn settle_children(ro: Ro) {
+  moved = true;
+  #ends "a fixpoint: each round that goes on turns one more ro.ok entry false, and none turns back"
+  while moved {
+    moved = false;
+    for k in 0..len(ro.child_c) {
+      c = ro.child_c[k]!;
+      v = ro.child_v[k]!;
+      if !(ro.ok[c] ?? false) && (ro.ok[v] ?? false) {
+        ro.ok[v] = false;
+        moved = true;
+      }
+    }
+  }
+}
+
+// Does loft function `op` only READ what its argument `i` hands it: it writes nothing through that
+// parameter at any depth, it is not a `&` parameter, and its return does not borrow it?
+// `use_analysis::read_only_uses`' `reads_param`.
+fn reads_param(b: ir::Bundle, ro: Ro, op: integer, i: integer) -> boolean {
+  if op < 0 || op >= len(b.data.definitions) || i >= 60 {
+    return false;
+  }
+  d = b.data.definitions[op]!;
+  if d.name.starts_with("Op") || len(d.code) == 0 || (d.code[0]! is NdNull) || i >= len(d.attributes) {
+    return false;
+  }
+  if scope_fn::base(d.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar {
+    return false;
+  }
+  if len(d.returned) > 0 && scope_fn::has(scope_fn::depend(d.returned[0]!), i) {
+    return false;
+  }
+  ((scope_call_writes::callee_written_mask(b, op, ro.cw_done, ro.cw_mask, []) >> i) & 1) == 0
+}
+
+// The local a child view `rhs` is taken of — `OpRefFromChildRec(OpGetField(v, …))` or
+// `OpGetField(v, …)` — or -1.
+fn child_root(b: ir::Bundle, rhs: ir::Node) -> integer {
+  u = scope_fn::unspan(rhs);
+  match u {
+    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpRefFromChildRec" && len(args) == 1 {
+      u = scope_fn::unspan(args[0]!);
+    },
+    _ => {}
+  }
+  match u {
+    NdCall { def_nr, args } => if scope_args::def_name(b, def_nr) == "OpGetField" && len(args) > 0 {
+      match scope_fn::unspan(args[0]!) {
+        NdVar { n } => n,
+        _ => -1
+      }
+    } else {
+      -1
+    },
+    _ => -1
+  }
 }
 
 fn deny(ro: Ro, v: integer) {
@@ -248,6 +318,9 @@ fn ro_walk(b: ir::Bundle, ro: Ro, node: ir::Node, path: text, read: boolean) {
           ro_arg(b, ro, a, step(up, i), true, true);
         } else if i == 0 && projection {
           ro_arg(b, ro, a, step(up, i), read, read);
+        } else if reads_param(b, ro, def_nr, i) {
+          // Handed to a parameter the callee only reads: a pure read.
+          ro_arg(b, ro, a, step(up, i), true, true);
         } else {
           ro_arg(b, ro, a, step(up, i), false, false);
         }
@@ -256,6 +329,12 @@ fn ro_walk(b: ir::Bundle, ro: Ro, node: ir::Node, path: text, read: boolean) {
     NdSet { var: v, inner } => {
       if v >= 0 && v < len(ro.sets) {
         ro.sets[v] = ro.sets[v]! + 1;
+      }
+      cr = child_root(b, inner);
+      if cr >= 0 {
+        ro.child_c += [v];
+        ro.child_v += [cr];
+        return;
       }
       ru = scope_fn::unspan(inner);
       rp = unspan_path(inner, step(up, 0));

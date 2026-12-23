@@ -324,6 +324,9 @@ pub struct Scopes {
   // @PLN157 V-g — the record locals this function only ever reads, off the raw body: one
   // input of the view elision at a bind.
   pub read_only_locals: vector<boolean>,
+  // The locals something in this function writes through (`scope_call_writes::frame_written_through`):
+  // the view elision's test that the frame writes no record it was handed.
+  pub written_through: vector<integer> = [],
   pub callref_join_bases: vector<VarList>,
   pub snapshot_witness: vector<integer>,
   // loft#849, @PLN139 — the variables that no longer own what they hold, so their scope end
