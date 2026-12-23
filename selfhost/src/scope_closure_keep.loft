@@ -717,6 +717,10 @@ pub struct ClosureKeep {
   // captures a fn-ref (`OpSetDbRef(r, off, OpFnRefClosure(…))`).
   pub fn_slot_records: vector<integer>,
   pub fn_slot_offsets: vector<ir::Node>,
+  // The same slots with the fn local each captures: the record, the slot, the local.
+  pub fn_capture_records: vector<integer>,
+  pub fn_capture_offsets: vector<ir::Node>,
+  pub fn_capture_locals: vector<integer>,
   pub targets: vector<scope_scan::VarList>,
   pub links: vector<integer>,
   // Keyed `v * 65536 + r` -> `h` (`kept_k`, `kept_h`).
@@ -727,7 +731,8 @@ pub struct ClosureKeep {
 pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
     gated: false, records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
-    capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [], targets: [], links: [], kept_k: [], kept_h: []
+    capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [],
+    fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: []
   }
 }
 
@@ -1018,7 +1023,7 @@ fn keep_targets(n: ir::Node, records: vector<integer>, database: integer, target
 
 fn keep_captures(b: ir::Bundle, n: ir::Node, k: ClosureKeep) {
   set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
-  fn_closure = if env_variable("LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN") == null { scope_fn::def_nr(b, "OpFnRefClosure") } else { -1 };
+  fn_closure = scope_fn::def_nr(b, "OpFnRefClosure");
   keep_captures_walk(n, set_dbref, fn_closure, k);
 }
 
@@ -1036,9 +1041,17 @@ fn keep_captures_walk(n: ir::Node, set_dbref: integer, fn_closure: integer, k: C
         // A slot capturing a fn-ref: a record that holds another record through it keeps that
         // record from being rebuilt in place (`closure_keep_detach`).
         match scope_fn::unspan(args[2]!) {
-          NdCall { def_nr: c } => if c == fn_closure {
-            k.fn_slot_records += [r];
-            k.fn_slot_offsets += [args[1]!];
+          NdCall { def_nr: c, args: of } => if c == fn_closure {
+            held = if len(of) > 0 { var_of(of[0]) } else { -1 };
+            if held >= 0 {
+              k.fn_capture_records += [r];
+              k.fn_capture_offsets += [args[1]!];
+              k.fn_capture_locals += [held];
+            }
+            if env_variable("LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN") == null {
+              k.fn_slot_records += [r];
+              k.fn_slot_offsets += [args[1]!];
+            }
           },
           _ => {}
         }
@@ -1259,6 +1272,100 @@ fn collect_built_here(n: ir::Node, database: integer, out: vector<integer>) {
   }
 }
 
+// Is `off` one of the slots `outer`?
+fn lets_go(outer: vector<ir::Node>, off: ir::Node) -> boolean {
+  for o in outer {
+    if o == off {
+      return true;
+    }
+  }
+  false
+}
+
+// What a block binds, in the order it is written: per local its last bind, and where the record
+// asked about is built.
+struct BlockBinds {
+  at: integer,
+  built: integer,
+  locals: vector<integer>,
+  places: vector<integer>
+}
+
+fn block_binds(n: ir::Node, r: integer, database: integer, bb: BlockBinds) {
+  u = scope_fn::unspan(n);
+  bb.at += 1;
+  match u {
+    NdSet { var: v } => {
+      k = scope_scan::position(bb.locals, v);
+      if k < 0 {
+        bb.locals += [v];
+        bb.places += [bb.at];
+      } else {
+        bb.places[k] = bb.at;
+      }
+    },
+    NdCall { def_nr: d, args } => if d == database && len(args) > 0 && var_of(args[0]) == r {
+      bb.built = bb.at;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    block_binds(c, r, database, bb);
+  }
+}
+
+// port: captures_the_frame_holds — the slots of closure record `r`, which ends with the block
+// `bl`, whose store the frame still holds at that end: the record lets go of those.  Every
+// capture the block does not bind; a closure bound in the block has a record local of its own;
+// any other capture bound there is the frame's where its local outlives the block and is not
+// bound again after the build.
+fn captures_the_frame_holds(s: scope_scan::Scopes, r: integer, bl: ir::Block, here: vector<integer>) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  if env_variable("LOFT_NO_PASS_END_CAPTURE_LET_GO") != null {
+    return out;
+  }
+  bb = BlockBinds { at: 0, built: 0, locals: [], places: [] };
+  for op in bl.operators {
+    block_binds(op, r, s.ops.database, bb);
+  }
+  k = s.closure_keep;
+  for ci in 0..len(k.capture_records) {
+    if k.capture_records[ci]! != r {
+      continue;
+    }
+    x = k.capture_locals[ci]!;
+    at = bound_place(s, bb, x);
+    if at < 0 || (at < bb.built && !lives_in_block(s, here, x)) {
+      out += [k.capture_offsets[ci]!];
+    }
+  }
+  for fi in 0..len(k.fn_capture_records) {
+    if k.fn_capture_records[fi]! != r {
+      continue;
+    }
+    x = k.fn_capture_locals[fi]!;
+    if bound_place(s, bb, x) < 0 || lives_in_block(s, here, x) {
+      out += [k.fn_capture_offsets[fi]!];
+    }
+  }
+  out
+}
+
+fn bound_place(s: scope_scan::Scopes, bb: BlockBinds, x: integer) -> integer {
+  for v in [scope_scan::mapped(s, x), x] {
+    k = scope_scan::position(bb.locals, v);
+    if k >= 0 {
+      return bb.places[k]!;
+    }
+  }
+  -1
+}
+
+fn lives_in_block(s: scope_scan::Scopes, here: vector<integer>, x: integer) -> boolean {
+  m = scope_scan::mapped(s, x);
+  (here[m] ?? 0) == (s.mentions[m] ?? 0)
+}
+
 // At the end of a loop pass, releases what a
 // body fn-ref holds where no other name kept it.  A frame backing (`__vdb_N`) that names a store
 // the record's cascade releases lets go of it first, or the frame frees it again
@@ -1315,9 +1422,16 @@ pub fn closure_keep_pass_end(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block
     others = closure_keep_live(s, built_for);
     others += kl.temps;
     release: vector<ir::Node> = [];
+    // `@FR-L-CapOwn` — this record stays, and the frame outlives it: what the frame still holds
+    // is the frame's to release, or leaves with a record of a later pass.  So the record lets go
+    // of it before its cascade runs.
+    outer = captures_the_frame_holds(s, r, bl, here);
+    for off in outer {
+      release += [ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: r }, off, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] }];
+    }
     if env_variable("LOFT_NO_PASS_END_BACKING_DETACH") == null {
       for ci in 0..len(s.closure_keep.capture_records) {
-        if s.closure_keep.capture_records[ci]! != r {
+        if s.closure_keep.capture_records[ci]! != r || lets_go(outer, s.closure_keep.capture_offsets[ci]!) {
           continue;
         }
         bk = scope_scan::get(s.capture_build_backing.backing, s.closure_keep.capture_locals[ci]!);

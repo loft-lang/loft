@@ -309,13 +309,23 @@ impl Scopes<'_> {
             let mut others = self.closure_keep_live(&built_for);
             others.extend(links.iter().copied());
             let mut release = Vec::new();
+            // `@FR-L-CapOwn` — this record stays, and the frame outlives it: what the frame
+            // still holds is the frame's to release, or leaves with a record of a later pass.
+            // So the record lets go of it before its cascade runs.
+            let outer = self.captures_the_frame_holds(r, bl, &here, data);
+            for off in &outer {
+                release.push(Value::Call(
+                    data.def_nr("OpSetDbRef"),
+                    vec![Value::Var(r), off.clone(), sentinel()],
+                ));
+            }
             // `@FR-H-FreeTwice` — the record's cascade below releases the store each capture
             // slot holds; a frame BACKING that still names that store (`__vdb_N` of a loop-body
             // `w = [...]`) lets go of it first, or the frame's own release of the backing frees
             // it again (the pass nobody kept, then `__vdb_1` at the end).
             if crate::keys::pass_end_backing_detach() {
                 for (rec, off, x) in &self.closure_keep.captures {
-                    if *rec != r {
+                    if *rec != r || outer.contains(off) {
                         continue;
                     }
                     let Some(&b) = self.capture_build_backing.backing.get(x) else {
@@ -381,6 +391,63 @@ impl Scopes<'_> {
         }
         out.extend(link_post);
         out
+    }
+
+    /// The slots of closure record `r`, which ends with the block `bl`, whose store the frame
+    /// still holds at that end: the record lets go of those.
+    ///
+    /// That is every capture the block does not bind.  A closure bound in the block has a record
+    /// local of its own in the frame, which lets go of it where a rebind displaces it.  Any other
+    /// capture bound there is the frame's where its local outlives the block and is not bound
+    /// again after the build: bound again, it left its store to the record; living in the block
+    /// alone, it is released with the pass.
+    fn captures_the_frame_holds(
+        &self,
+        r: u16,
+        bl: &Block,
+        here: &HashMap<u16, usize>,
+        data: &Data,
+    ) -> Vec<Value> {
+        if !crate::keys::pass_end_capture_let_go() {
+            return Vec::new();
+        }
+        let database = data.def_nr("OpDatabase");
+        let (mut at, mut built) = (0usize, 0usize);
+        let mut bound: HashMap<u16, usize> = HashMap::default();
+        for op in &bl.operators {
+            op.walk(&mut |n| {
+                at += 1;
+                match n.unspan() {
+                    Value::Set(v, _) => {
+                        bound.insert(*v, at);
+                    }
+                    Value::Call(d, args)
+                        if *d == database
+                            && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == r) =>
+                    {
+                        built = at;
+                    }
+                    _ => {}
+                }
+            });
+        }
+        let k = &self.closure_keep;
+        let mapped = |x: &u16| *self.var_mapping.get(x).unwrap_or(x);
+        let bound_at = |x: &u16| bound.get(&mapped(x)).or_else(|| bound.get(x)).copied();
+        let lives_here = |x: &u16| here.get(&mapped(x)) == self.mentions.get(&mapped(x));
+        let captures = k
+            .captures
+            .iter()
+            .filter(|(_, _, x)| bound_at(x).is_none_or(|b| b < built && !lives_here(x)));
+        let closures = k
+            .captured_fns
+            .iter()
+            .filter(|(_, _, x)| bound_at(x).is_none() || lives_here(x));
+        captures
+            .chain(closures)
+            .filter(|(rec, _, _)| *rec == r)
+            .map(|(_, off, _)| off.clone())
+            .collect()
     }
 
     /// `@FR-L-CapKeep` at the scope-end release of the fn-ref `v`: null its closure half where
@@ -955,6 +1022,8 @@ pub(crate) struct ClosureKeep {
     captures: Vec<(u16, Value, u16)>,
     /// Every fn-ref closure half a build writes: `(record, offset)`.
     captured_fn_slots: Vec<(u16, Value)>,
+    /// The same slots with the fn local each captures: `(record, slot, local)`.
+    captured_fns: Vec<(u16, Value, u16)>,
     /// The fn-ref locals each record's build is bound to directly (`f = fn() {…}`).
     targets: HashMap<u16, Vec<u16>>,
     /// The `&fn(…)` parameters: a record written through one is the CALLER's name for it.
@@ -1269,6 +1338,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     let fn_closure = data.def_nr("OpFnRefClosure");
     let mut captures = Vec::new();
     let mut captured_fn_slots = Vec::new();
+    let mut captured_fns = Vec::new();
     code.walk(&mut |n| {
         if let Value::Call(d, args) = n.unspan()
             && *d == set_dbref
@@ -1281,13 +1351,15 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         {
             match third {
                 Value::Var(x) => captures.push((*r, off.clone(), *x)),
-                Value::Call(c, _)
-                    if *c == fn_closure
-                        && !crate::env_once!(crate::keys::env_set(
-                            "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
-                        )) =>
-                {
-                    captured_fn_slots.push((*r, off.clone()));
+                Value::Call(c, of) if *c == fn_closure => {
+                    if let Some(Value::Var(x)) = of.first().map(Value::unspan) {
+                        captured_fns.push((*r, off.clone(), *x));
+                    }
+                    if !crate::env_once!(crate::keys::env_set(
+                        "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
+                    )) {
+                        captured_fn_slots.push((*r, off.clone()));
+                    }
                 }
                 _ => {}
             }
@@ -1295,6 +1367,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     });
     out.captures = captures;
     out.captured_fn_slots = captured_fn_slots;
+    out.captured_fns = captured_fns;
     // A mirror re-reads the tuple it stands for, so its bind is foreign by spelling; it owns
     // what the tuple holds unless the tuple is a parameter's shadow, whose mirror depends on the
     // parameter and only views the caller's record (`tuple_fn_mirror`).

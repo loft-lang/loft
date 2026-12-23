@@ -3767,6 +3767,23 @@ pub fn pass_end_backing_detach() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_BACKING_DETACH"))
 }
 
+/// `LOFT_NO_PASS_END_CAPTURE_LET_GO=1` — a loop pass's record released at the pass end takes
+/// along what it captured from outside the loop, which the frame or a later pass's record still
+/// holds (`closure_keep_pass_end`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn pass_end_capture_let_go() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_CAPTURE_LET_GO"))
+}
+
+/// `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES=1` — a `return` inside a loop releases the stores the
+/// closure it answers captured (`leaving_exit`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn loop_return_keeps_captures() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES"))
+}
+
 /// `LOFT_NO_PASS_END_OWNER_GIVE_BACK=1` — a loop pass's record released at the pass end keeps
 /// the store its OWNER slot adopted even where the capture's local still names it
 /// (`closure_keep_pass_end`): the record's cascade frees the store the local goes on reading,
