@@ -331,8 +331,10 @@ parameter typed `&iterator<T>` may also rebind the caller's cursor slot).
 `c#next` takes one item — `x = c#next ?? break` in a `while` — on a type with `operator next` and
 on a generator alike, and `#next` after a field or an element steps the cursor kept there
 (`h.g#next`, `tasks[i]#next`).  `next(c)` and `c.next()` are refused, naming `c#next`: the step
-has one spelling.  To walk without moving `c`, walk a copy:
-`d = c; for x in d { }`.  A `const` cursor cannot be stepped
+has one spelling.  To walk a type with `operator next` without moving `c`, walk a copy:
+`d = c; for x in d { }`.  A generator and a cursor made with `as` have no copy: `d = c` is a
+second name for the one cursor, and a step through either moves both
+([formal/coroutines.md](formal/coroutines.md) `(G-Hold)`).  A `const` cursor cannot be stepped
 ([formal/iteration.md](formal/iteration.md) `(I-Cursor)`).
 
 Any source a `for` walks becomes a cursor with `as`: `args as iterator<text>`, `v[2..6] as

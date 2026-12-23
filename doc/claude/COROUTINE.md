@@ -216,10 +216,12 @@ fn patrol(id: integer, n: integer) -> iterator<integer> {
 fn main() {
     tasks: vector<iterator<integer>> = [];
     tasks += [patrol(1, 3), patrol(2, 1)];
+    #ends "every patrol finishes"
     while len(tasks) > 0 {
         i = 0;
+        #ends "i reaches len(tasks)"
         while i < len(tasks) {
-            x = next(tasks[i]);
+            x = tasks[i]#next;
             if x == null { tasks.remove(i); } else { println("{x}"); i += 1; }
         }
     }
@@ -261,10 +263,12 @@ representation differs from a collection iterator (it uses `store_nr ==
 COROUTINE_STORE` in the DbRef), which is how the for-loop compiler and the
 `OpCoroutineNext` opcode distinguish a coroutine from a store-backed iterator.
 
-### `next(gen: iterator<T>) -> T`
+### `gen#next` — one step
 
-Advances the iterator by one step and returns the yielded value, or null when
-the generator is exhausted. Bound to `OpCoroutineNext`.
+Advances the generator held at the place `gen` by one step and answers the yielded value,
+or null when the generator is exhausted. Bound to `OpCoroutineNext`.  It is the only
+spelling of the step: `next(gen)` and `gen.next()` are refused, naming `gen#next`
+(`formal/iteration.md` `(I-Cursor)`).
 
 ### `exhausted(gen: iterator<T>) -> boolean`
 
