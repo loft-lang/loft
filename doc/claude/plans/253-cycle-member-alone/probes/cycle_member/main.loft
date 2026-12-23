@@ -1,0 +1,10 @@
+// @PLN253 probe, @FR-F-Order: a member of the `use` cycle x -> y -> z -> x built alone, its
+// peers placed from their headers, compiles to the unit the whole build cuts for it.
+// Expected output: 102 102 4 (z's whole write at n == 2 resets the total to 100).
+use x;
+
+fn main() {
+  a = x::Acc { items: [], total: 0 };
+  r = x::fx(a, 5);
+  println("{r} {a.total} {len(a.items)}");
+}

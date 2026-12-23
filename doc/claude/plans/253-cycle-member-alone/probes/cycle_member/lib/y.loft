@@ -1,0 +1,8 @@
+// @PLN253 probe (@FR-F-Order): y writes a field of its parameter, a fact its callers read.
+use x;
+use z;
+
+pub fn fy(a: &x::Acc, n: integer) -> integer {
+  a.total += 1;
+  z::fz(a, n)
+}

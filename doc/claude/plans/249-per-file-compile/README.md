@@ -90,7 +90,9 @@ Open, in order:
    alone today reads "uses d, which this program parses"): with a partner placed, a placed
    function reaches a parsed one, and `work_buffer::reaches` and the body walks of B16 answer
    for a callee they cannot follow back.  The header would carry each function's reach into
-   its cycle's other files, and every such question would read it.
+   its cycle's other files, and every such question would read it.  This item is
+   [@PLN253](../253-cycle-member-alone/README.md): a prototype placed every peer of
+   `el_ex_place` (43 s against 429 s) and found the readers that differ.
 5. **The header image** — mapped, a sidecar in the image, decoded lazily.
 6. **B14** (loft#2903): an interpreted run builds no library unit before it starts, the
    store guard leaves a unit's key alone, and a unit build names its phase.  It stands on
@@ -448,6 +450,7 @@ bodies are 95 % of a used file — so the plan does not count on it.
 
 ## Cross-arc dependencies
 
+- **@PLN253** — a file of a `use` cycle built alone: open item 4 is its plan.
 - **@PLN250** — depends on its P1, the header sweep: a file of a `use` cycle compiles to the
   text of its declared-first order only once no body is read before every header (§ B15);
   the lil gate (Status, open item 1) closes after it.

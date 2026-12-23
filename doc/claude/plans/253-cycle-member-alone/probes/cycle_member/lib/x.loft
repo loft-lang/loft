@@ -1,0 +1,14 @@
+// @PLN253 probe (@FR-F-Order): x declares Acc BELOW its `use`, so a placed peer names it first.
+use y;
+
+pub struct Acc {
+  pub items: vector<integer>,
+  pub total: integer
+}
+
+pub fn fx(a: &Acc, n: integer) -> integer {
+  if n <= 0 {
+    return a.total;
+  }
+  y::fy(a, n - 1)
+}
