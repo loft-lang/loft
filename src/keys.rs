@@ -3784,6 +3784,14 @@ pub fn captured_fn_conditional_release() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE"))
 }
 
+/// `LOFT_NO_HELD_ANSWER_IN_PLACE=1` — of two closures sharing a store, a function that holds its
+/// answer in a local first (`r = if d { g } else { h }; r`) has no owner to name (`@FR-L-CapOne`).
+#[must_use]
+pub fn held_answer_in_place() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_HELD_ANSWER_IN_PLACE"))
+}
+
 /// `LOFT_NO_LOOP_BUILD_SNAPSHOT=1` — a vector built in a buffer of its own inside a loop reads the
 /// local it replaces after the buffer is emptied (`@FR-O-Detach`).
 #[must_use]

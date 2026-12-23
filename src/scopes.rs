@@ -106,6 +106,7 @@ pub(crate) use handoff::handle_handoff;
 mod index_proof;
 mod link_reaim;
 pub(crate) use link_reaim::rewrite_program as reaim_element_links;
+mod held_answer;
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;
@@ -829,6 +830,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `@FR-B-Scope` — one fn local per loop that binds its name, before anything reads closures.
     crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
     loop_names::one_local_per_loop(data, &fresh);
+    // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
+    held_answer::answer_in_place(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
     crate::pure_reuse::rewrite_program(data, database);

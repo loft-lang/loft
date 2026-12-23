@@ -727,14 +727,35 @@ impl FnCaptureWalk<'_> {
         }
     }
 
-    /// Two paths meet: a name that holds different closures on them was chosen by the branch.
-    fn meet(&mut self, other: HashMap<u16, FnValue>) {
-        for (v, theirs) in other {
-            let mine = self.held.entry(v).or_default();
-            let same = mine.roots.len() == theirs.roots.len()
-                && theirs.roots.iter().all(|r| mine.roots.contains(r));
-            mine.branch |= theirs.branch || !same;
-            theirs.roots.into_iter().for_each(|r| mine.add(r));
+    /// Two paths meet: a name that holds different closures on them was chosen by the branch.  A
+    /// name one path alone sets, to a closure made there for it, is no choice, whichever arm it
+    /// is: where the name holds none, that closure was not made.  A parameter the other path
+    /// left alone still holds the caller's.
+    fn meet(&mut self, mut other: HashMap<u16, FnValue>) {
+        let mut names: Vec<u16> = self.held.keys().chain(other.keys()).copied().collect();
+        names.sort_unstable();
+        names.dedup();
+        for v in names {
+            let (mine, theirs) = (self.held.remove(&v), other.remove(&v));
+            let met = match (mine, theirs) {
+                (Some(mut mine), Some(theirs)) => {
+                    let same = mine.roots.len() == theirs.roots.len()
+                        && theirs.roots.iter().all(|r| mine.roots.contains(r));
+                    mine.branch |= theirs.branch || !same;
+                    theirs.roots.into_iter().for_each(|r| mine.add(r));
+                    mine
+                }
+                (Some(mut one), None) | (None, Some(mut one)) => {
+                    let argument = self.function.is_argument(v);
+                    one.branch |= argument || one.roots.iter().any(|&(maker, _)| maker != v);
+                    if argument {
+                        one.add((v, 0));
+                    }
+                    one
+                }
+                (None, None) => continue,
+            };
+            self.held.insert(v, met);
         }
     }
 

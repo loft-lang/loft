@@ -1,0 +1,255 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#2929, `@FR-L-CapOne`: `r = if d { g } else { h }; r` answers `if d { g } else { h }`.  Which
+// closure leaves decides, arm by arm, which record keeps a store two of them captured; held in a
+// local first, the answer is one name for both and the arms are gone.  A fn local that is bound,
+// answered by the next statement and named nowhere else is that value, so the value is written
+// where the local was read, before anything reads the function's closures.  `r = h; if d { r = g; }
+// r` is the same choice with one arm written first.  Part of the scope and lifetime tracker
+// (`@I60`).
+
+use ir;
+use scope_fn;
+use ir_pass_tree;
+
+// Write every held answer of the bodies from `from` on where it is given.
+pub fn answer_in_place(b: ir::Bundle, from: integer) {
+  if env_variable("LOFT_NO_HELD_ANSWER_IN_PLACE") != null {
+    return;
+  }
+  for d_nr in from..len(b.data.definitions) {
+    for d in b.data.definitions[d_nr..d_nr + 1] {
+      if d.def_type != 1 || len(d.code) == 0 || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
+        continue;
+      }
+      if has_default(d.code[0]!, d.variables) {
+        d.code = [fold_defaults(d.code[0]!, d.variables)];
+      }
+      found: vector<integer> = [];
+      find(d.code[0]!, true, d.variables, found);
+      held = [for r in found if mentions(d.code[0]!, r) == 2 { r }];
+      if len(held) > 0 {
+        d.code = [write(d.code[0]!, held)];
+      }
+    }
+  }
+}
+
+// How often `n` names `v`: a write, a read or a call through it.
+fn mentions(n: ir::Node, v: integer) -> integer {
+  named = match n {
+    NdSet { var } => var,
+    NdVar { n: x } => x,
+    NdCallRef { var } => var,
+    NdTupleGet { var } => var,
+    NdFnRef { var } => var,
+    NdFnRefDnr { n: x } => x,
+    _ => -1
+  };
+  count = if named == v { 1 } else { 0 };
+  for c in scope_fn::children(n) {
+    count += mentions(c, v);
+  }
+  count
+}
+
+fn is_line(n: ir::Node) -> boolean {
+  scope_fn::unspan(n) is NdLine
+}
+
+// The next statement of `ops` after `i`, past the line marks; -1 for none.
+fn next(ops: vector<ir::Node>, i: integer) -> integer {
+  for j in i + 1..len(ops) {
+    if !is_line(ops[j]!) {
+      return j;
+    }
+  }
+  -1
+}
+
+fn is_fn_local(f: ir::Function, v: integer) -> boolean {
+  !scope_fn::is_argument(f, v) && scope_fn::base(scope_fn::tp(f, v)) is TyFunction
+}
+
+fn reads(n: ir::Node, v: integer) -> boolean {
+  match scope_fn::unspan(n) { NdVar { n: x } => x == v, _ => false }
+}
+
+fn set_var(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) { NdSet { var } => var, _ => -1 }
+}
+
+// Where the local statement `i` of `ops` binds is answered by the next statement: that one's place,
+// -1 where it is not.  `tail`: the last statement of `ops` is what the function answers.
+fn held_at(ops: vector<ir::Node>, i: integer, tail: boolean) -> integer {
+  r = set_var(ops[i]!);
+  j = next(ops, i);
+  if r < 0 || j < 0 {
+    return -1;
+  }
+  answers = match scope_fn::unspan(ops[j]!) {
+    NdReturn { inner } => reads(inner, r),
+    NdVar { n: x } => x == r && tail && next(ops, j) < 0,
+    _ => false
+  };
+  if answers { j } else { -1 }
+}
+
+fn find(n: ir::Node, tail: boolean, f: ir::Function, out: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => find_in(block[0]!.operators, tail, f, out),
+    NdInsert { items } => find_in(items, tail, f, out),
+    NdLoop { block } => find_in(block[0]!.operators, false, f, out),
+    NdIf { t, f: other } => {
+      find(t, tail, f, out);
+      find(other, tail, f, out);
+    },
+    _ => {}
+  }
+}
+
+fn find_in(ops: vector<ir::Node>, tail: boolean, f: ir::Function, out: vector<integer>) {
+  for i in 0..len(ops) {
+    r = set_var(ops[i]!);
+    if r >= 0 && is_fn_local(f, r) && held_at(ops, i, tail) >= 0 {
+      out += [r];
+    }
+    find(ops[i]!, tail && next(ops, i) < 0, f, out);
+  }
+}
+
+// Every local of `held` is bound once and read once, so both places are found by its name.
+fn write(n: ir::Node, held: vector<integer>) -> ir::Node {
+  kids = [for c in scope_fn::children(n) { write(c, held) }];
+  if !(n is NdBlock || n is NdLoop || n is NdInsert) {
+    return ir_pass_tree::with_children(n, kids);
+  }
+  ops: vector<ir::Node> = [];
+  value: ir::Node = ir::NdNull;
+  answer = -1;
+  for i in 0..len(kids) {
+    if i == answer {
+      ops += [if scope_fn::unspan(kids[i]!) is NdReturn { ir::NdReturn { inner: value } } else { value }];
+      continue;
+    }
+    r = set_var(kids[i]!);
+    if r >= 0 && held.contains(r) {
+      j = held_at(kids, i, true);
+      if j >= 0 {
+        answer = j;
+        value = match scope_fn::unspan(kids[i]!) { NdSet { inner } => inner, _ => ir::NdNull };
+        continue;
+      }
+    }
+    ops += [kids[i]!];
+  }
+  ir_pass_tree::with_children(n, ops)
+}
+
+// Where statement `i` of `ops` gives a fn local another local's closure and the next one gives it a
+// second under a condition and nothing else: that one's place, -1 for none.  The condition reads
+// neither, so it may come first.
+fn default_at(ops: vector<ir::Node>, i: integer, f: ir::Function) -> integer {
+  r = set_var(ops[i]!);
+  if r < 0 || !is_fn_local(f, r) {
+    return -1;
+  }
+  x = match scope_fn::unspan(ops[i]!) { NdSet { inner } => ir_pass_tree::var_of(inner) ?? -1, _ => -1 };
+  j = next(ops, i);
+  if x < 0 || j < 0 {
+    return -1;
+  }
+  match scope_fn::unspan(ops[j]!) {
+    NdIf { cond, t, f: other } => if empty(other) && rebinds(t, r) && mentions(cond, r) == 0 && mentions(cond, x) == 0 {
+      return j;
+    },
+    _ => {}
+  }
+  -1
+}
+
+fn empty(n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdNull => true,
+    NdBlock { block } => len([for o in block[0]!.operators if !is_line(o) { 1 }]) == 0,
+    _ => false
+  }
+}
+
+// Is a bind of `r` all that `arm` holds?
+fn rebinds(arm: ir::Node, r: integer) -> boolean {
+  match scope_fn::unspan(arm) {
+    NdBlock { block } => {
+      work = [for o in block[0]!.operators if !is_line(o) { set_var(o) }];
+      len(work) == 1 && work[0]! == r
+    },
+    _ => set_var(arm) == r
+  }
+}
+
+fn has_default(n: ir::Node, f: ir::Function) -> boolean {
+  kids = scope_fn::children(n);
+  if n is NdBlock || n is NdLoop || n is NdInsert {
+    for i in 0..len(kids) {
+      if default_at(kids, i, f) >= 0 {
+        return true;
+      }
+    }
+  }
+  for c in kids {
+    if has_default(c, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// Write `r = h; if d { r = g; }` as `r = if d { g } else { h };`.
+fn fold_defaults(n: ir::Node, f: ir::Function) -> ir::Node {
+  kids = [for c in scope_fn::children(n) { fold_defaults(c, f) }];
+  if !(n is NdBlock || n is NdLoop || n is NdInsert) {
+    return ir_pass_tree::with_children(n, kids);
+  }
+  ops: vector<ir::Node> = [];
+  folded = -1;
+  for i in 0..len(kids) {
+    if i == folded {
+      continue;
+    }
+    j = default_at(kids, i, f);
+    if j < 0 {
+      ops += [kids[i]!];
+      continue;
+    }
+    folded = j;
+    r = set_var(kids[i]!);
+    match scope_fn::unspan(kids[j]!) {
+      NdIf { cond, t } => {
+        choice = ir::NdIf { cond: cond, t: arm(set_value(t, r), scope_fn::tp(f, r)), f: arm(set_value(kids[i]!, r), scope_fn::tp(f, r)) };
+        ops += [scope_fn::v_set(r, choice)];
+      },
+      _ => {}
+    }
+  }
+  ir_pass_tree::with_children(n, ops)
+}
+
+fn arm(value: ir::Node, tp: ir::TypeT) -> ir::Node {
+  ir::NdBlock { block: [ir_pass_tree::block("arm", [value], tp, scope_fn::NONE)] }
+}
+
+// The value the one bind of `r` in `arm` gives it.
+fn set_value(arm: ir::Node, r: integer) -> ir::Node {
+  match scope_fn::unspan(arm) {
+    NdSet { var, inner } => if var == r { return inner; },
+    NdBlock { block } => for o in block[0]!.operators {
+      if set_var(o) == r {
+        return set_value(o, r);
+      }
+    },
+    _ => {}
+  }
+  ir::NdNull
+}
