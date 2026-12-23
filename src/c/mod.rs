@@ -4186,6 +4186,34 @@ fn emit_program_counted(
     Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
 }
 
+/// @PLN249, `@FR-L-Escape` — a fn field that a capturing lambda is assigned to holds the
+/// lambda's closure record beside it (`typedef::fill_database`), so the layout of the field's
+/// type follows from the file that writes the lambda.  A unit built apart lays each type out
+/// from its own file, and a file that only declares the type would lay it out without the
+/// record: a per-file build that sees such an assignment across files is refused, and the
+/// whole build answers.  The first such field, as the refusal.
+fn layout_from_another_file(data: &Data) -> Option<Refusal> {
+    (0..data.definitions()).find_map(|t| {
+        let def = data.def(t);
+        if !matches!(def.def_type, DefType::Struct | DefType::EnumValue) {
+            return None;
+        }
+        def.attributes().iter().find_map(|a| {
+            let lambda = a.assigned_lambda_d_nr;
+            (lambda != u32::MAX
+                && data.def(lambda).closure_record != u32::MAX
+                && data.def(lambda).position.file.as_str() != def.position.file.as_str())
+            .then(|| Refusal {
+                function: def.name().to_string(),
+                why: format!(
+                    "a capturing closure held in field `{}`, which another file declares",
+                    a.name
+                ),
+            })
+        })
+    })
+}
+
 /// @PLN249 — a per-file unit: `own` are the roots the program itself runs (its `main`, the
 /// tests), `callable` and `seeded` the ones written because another file's unit may call or
 /// name them.  A function the C backend refuses is no refusal of the build while nothing in
@@ -4204,6 +4232,9 @@ fn emit_per_file(
     seeded: &[u32],
     shape: &UnitShape,
 ) -> Result<(String, std::collections::HashSet<u32>), Refusal> {
+    if let Some(refusal) = layout_from_another_file(data) {
+        return Err(refusal);
+    }
     let mut unwritten = std::collections::HashSet::new();
     // Each function left out, by the least refusal its reach holds (`FACT_C_REFUSES`).
     let mut refusals: std::collections::HashMap<u32, String> = std::collections::HashMap::new();

@@ -92,7 +92,10 @@ part of a per-file build, the same command runs again whole (`LOFT_PER_FILE=0`),
 as it is asked to; `LOFT_TRACE_PER_FILE` names the refusal.  A function a file's own build
 leaves out of its unit, because the C refuses its reach and nothing that build runs reaches it,
 is carried by the file's header as refused (`headers::add_c_refusals`): a build that reaches it
-from another file is refused there, never linked to a unit that lacks it.  A check (`--check --native`) builds as
+from another file is refused there, never linked to a unit that lacks it.  So is a build that
+assigns a capturing lambda to a fn field of a type another file declares: the field holds the
+lambda's closure record beside it, so the type's layout follows from the lambda's file, which
+a unit built alone never reads (`c::layout_from_another_file`).  A check (`--check --native`) builds as
 a run of the program builds, so a live rebuild finds the units the running build left; the
 running world's layout it is handed (`LOFT_CHECK_WORLD`) is checked by the program's process,
 never a library's.  The state is the program's: builds of one program in one directory take

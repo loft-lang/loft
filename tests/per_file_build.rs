@@ -3880,3 +3880,86 @@ fn a_placed_library_that_loads_over_a_url_links() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// Build `files` in `dir`, then edit `lib/pk.loft` from `from` to `to` and build again: the
+/// second build runs the library's front end in a process of its own, which writes its unit
+/// with only the library's own files parsed.  The two answers.
+fn answers_around_a_library_edit(
+    name: &str,
+    files: &[(&str, &str)],
+    from: &str,
+    to: &str,
+) -> (String, String, Vec<String>) {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch(name);
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (file, text) in files {
+        fa::write(dir.join(file), text).expect("write a source");
+    }
+    let first = build(loft, &dir).answer;
+    edit(&dir, "lib/pk.loft", from, to);
+    let step = build(loft, &dir);
+    let _ = fa::remove_dir_all(&dir);
+    (first, step.answer, step.fronts)
+}
+
+/// `@FR-F-Package` (@PLN249 B10) — every function of a `#package` file can be called from the
+/// files beside and above it, `pub` or not, so the file's unit built alone exports them all.
+/// The library uses no other file, so its source has no import the parser records a file for.
+/// The answers by hand: `inner()` is 41, then 51 after the edit.
+/// @falsified-at 8315554e6e: the second build fails to link, `n_inner_m…` undefined.
+#[test]
+fn a_package_files_unpublished_function_links_from_its_unit_built_alone() {
+    let (first, second, fronts) = answers_around_a_library_edit(
+        "package_alone",
+        &[
+            ("lib/pk.loft", "#package\nfn inner() -> integer { 41 }\n"),
+            (
+                "main.loft",
+                "use pk;\n\nfn main() {\n  println(\"{pk::inner()}\");\n}\n",
+            ),
+        ],
+        "{ 41 }",
+        "{ 51 }",
+    );
+    assert_eq!(first, "41");
+    assert_eq!(second, "51");
+    assert_eq!(
+        fronts,
+        ["lib/pk.loft"],
+        "the edited library's front end ran"
+    );
+}
+
+/// `@FR-L-Escape` (@PLN249) — a fn field a capturing lambda is assigned to holds the lambda's
+/// closure record beside it, so its type's layout follows from the file that writes the
+/// lambda, here the program.  The library's unit built alone lays the type out without the
+/// record: the per-file build is refused and the whole build answers.  The answers by hand:
+/// `run` gives `f(1.0) + n`, `1 + 5 + 41` = 47, then `1 + 5 + 51` = 57.
+/// @falsified-at 8315554e6e: the second build fails to link, `t_3Ctx_OpDropAll_m…` undefined;
+/// with that cascade linked, the lambda's capture reads null.
+#[test]
+fn a_closure_another_file_puts_in_a_types_fn_field_builds_whole() {
+    let (first, second, _) = answers_around_a_library_edit(
+        "cascade_alone",
+        &[
+            (
+                "lib/pk.loft",
+                "pub struct Ctx { pub n: integer, pub f: fn(float) -> float }\n\n\
+                 pub fn base() -> integer { 41 }\n\n\
+                 pub fn run(c: const Ctx, x: float) -> float { c.f(x) + c.n as float }\n",
+            ),
+            (
+                "main.loft",
+                "use pk;\n\nfn main() {\n  v = [1, 2, 5];\n  \
+                 c = pk::Ctx { n: pk::base(), f: fn(x: float) -> float { x + v[2]! as float } };\n  \
+                 println(\"{pk::run(c, 1.0)}\");\n}\n",
+            ),
+        ],
+        "{ 41 }",
+        "{ 51 }",
+    );
+    assert_eq!(first, "47");
+    assert_eq!(second, "57");
+}

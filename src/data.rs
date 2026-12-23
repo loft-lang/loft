@@ -16262,24 +16262,18 @@ impl Data {
         crate::file_access::canonical(&path).unwrap_or(path)
     }
 
-    /// `@FR-F-Package` — does source file `source` say `#package`, showing its internals to
-    /// other files?
-    #[must_use]
-    pub fn source_shares_package(&self, source: u16) -> bool {
-        self.source_file(source)
-            .is_some_and(|f| self.file_shares_package(f))
-    }
-
     /// @PLN249 — can a file other than its own call definition `d`?  A `pub` one can, and so
     /// can every definition of a file that says `#package` (`@FR-F-Package`), and an
     /// `operator`, which any file holding a value of its type reaches through the form, never
     /// by name (`@FR-Op-Name`; the `drop` hook ends a value wherever it ends, `@FR-Op-Hook`).
     /// A per-file build decides what such a definition is from its own file alone
-    /// (`Data::per_file`).
+    /// (`Data::per_file`).  The file is the one the definition stands in: the parser records
+    /// a source's file only for some imports (`source_files`), so a `#package` file that uses
+    /// nothing would read as sharing nothing.
     #[must_use]
     pub fn callable_elsewhere(&self, d: u32) -> bool {
         let def = self.def(d);
-        def.pub_visible || def.operator_form || self.source_shares_package(def.source)
+        def.pub_visible || def.operator_form || self.file_shares_package(def.position.file.as_str())
     }
 
     /// `@FR-F-Package` — does `file` say `#package`?
