@@ -115,7 +115,11 @@ names agree with every other unit's.
   `LOFT_SCOPE_ORDER=def` walks the scope pass in definition order, for bisecting.
   `LOFT_TRACE_CALL_CYCLES=1` names each cycle of calls whose functions sit in more than one
   file: the files a build per file must build together, where a cycle of `use` between files
-  is wider.
+  is wider.  A name the compiler mints in a file is numbered by that file alone: a lambda is
+  `__lambda_<fn>_<k>`, `k` counted per file and function, so a function of the same name in
+  another file never moves it.  Two such names meet only in the type table, where the second
+  closure record takes its file's qualifier (`c::__closure_count_0`); every test on a
+  generated type's prefix reads the name without it (`database::types::declared_name`).
 - **Switches:** it is on for a native C build (a check included) that is not emitted, shipped,
   debugged or built for a page, wasm, ESP or Android, and for each test file
   `loft --tests --native-c` builds, but not for a build whose C the loft-written generator

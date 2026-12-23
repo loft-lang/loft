@@ -1633,7 +1633,7 @@ pub fn key_descriptors(e: el::El, t: integer) -> vector<ir::Key> {
 // `Stores::key_contents_for_field`: the (content, position) pairs one key field compares — a
 // `__tuple<…>` field's members, recursively, at their offsets; any other field itself.
 fn key_contents(e: el::El, content: integer, position: integer, cs: vector<integer>, ps: vector<integer>) {
-  if content > 5 && content < len(e.b.types) && starts_with(e.b.types[content]!.name, "__tuple<") && e.b.types[content]!.parts[0] is PtStruct {
+  if content > 5 && content < len(e.b.types) && starts_with(ir::declared_name(e.b.types[content]!.name), "__tuple<") && e.b.types[content]!.parts[0] is PtStruct {
     before = len(cs);
     for tf in struct_fields(e, content) {
       key_contents(e, tf.content, position + tf.position, cs, ps);
@@ -1692,7 +1692,7 @@ fn key_base(e: el::El, c: integer) -> integer {
 
 // `Stores::nullable_some_variant`: the `Some` variant's store type of a `__nullable<S>`, or -1.
 fn nullable_some_type(e: el::El, c: integer) -> integer {
-  if c < 0 || c >= len(e.b.types) || !starts_with(e.b.types[c]!.name, "__nullable<") {
+  if c < 0 || c >= len(e.b.types) || !starts_with(ir::declared_name(e.b.types[c]!.name), "__nullable<") {
     return -1;
   }
   schema_type(e, "{e.b.types[c]!.name}::Some")
@@ -2228,7 +2228,7 @@ fn finish(e: el::El) {
           }
         }
       }
-      if !starts_with(t.name, "__closure_") && f.target != NO_TYPE && (e.b.types[f.content]!.parts[0] ?? ir::PtBase) is PtDbRef && record_target(e.b.types[f.target]!) && !starts_with(e.b.types[f.target]!.name, "__") {
+      if !starts_with(ir::declared_name(t.name), "__closure_") && f.target != NO_TYPE && (e.b.types[f.content]!.parts[0] ?? ir::PtBase) is PtDbRef && record_target(e.b.types[f.target]!) && !starts_with(ir::declared_name(e.b.types[f.target]!.name), "__") {
         if !linked.contains(f.target) {
           linked += [f.target];
         }
@@ -2301,7 +2301,7 @@ fn link_inline_holders(e: el::El, linked: &vector<integer>) {
     grown: vector<integer> = [];
     for t in e.b.types {
       tn = t#index;
-      if linked.contains(tn) || starts_with(t.name, "__closure_") || starts_with(t.name, "__tuple<") {
+      if linked.contains(tn) || starts_with(ir::declared_name(t.name), "__closure_") || starts_with(ir::declared_name(t.name), "__tuple<") {
         continue;
       }
       holds = match t.parts[0] ?? ir::PtBase {

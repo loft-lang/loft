@@ -725,6 +725,73 @@ fn unit_built_with(
     (cut, alone)
 }
 
+/// `@FR-H-LongRef`, `@FR-F-Order` (loft#2964) — a closure record's capture fields link nothing,
+/// whatever name the type table gives the record, and a file's lambdas are numbered by the file
+/// alone.  `a` and `c` each declare `count` with a lambda; `c`'s captures `d`, a `b::Def`.  The
+/// whole build numbered `c`'s lambda after `a`'s (`__closure_count_1`); `c` built alone, `a`
+/// placed, numbered it 0, the type table qualified the clashing record `c::__closure_count_0`,
+/// and the `__closure_` test read the qualified name: `Def` was linked and every `vector<Def>`
+/// of `c`'s unit read as an `array<Def>` — the layout of no other unit.
+/// @falsified-at PENDING
+#[test]
+fn a_closure_named_like_another_files_links_nothing_and_is_numbered_by_its_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("closure_clash");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        ("lib/b.loft", "pub struct Def {\n  pub name: text,\n  pub n: integer\n}\n"),
+        (
+            "lib/a.loft",
+            "use b;\npub fn count(defs: vector<b::Def>, k: integer) -> integer {\n  \
+             big = fn(x: b::Def) -> boolean { x.n > k };\n  c = 0;\n  \
+             for x in defs {\n    if big(x) {\n      c += 1;\n    }\n  }\n  c\n}\n",
+        ),
+        (
+            "lib/c.loft",
+            "use a;\nuse b;\npub fn count(defs: vector<b::Def>, d: b::Def) -> integer {\n  \
+             same = fn(x: b::Def) -> boolean { x.name == d.name };\n  c = 0;\n  \
+             for x in defs {\n    if same(x) {\n      c += x.n;\n    }\n  }\n  c\n}\n\
+             pub fn twice(defs: vector<b::Def>) -> integer {\n  \
+             count(defs, defs[1]!) * 2 + a::count(defs, 10)\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use a;\nuse b;\nuse c;\nfn main() {\n  \
+             defs: vector<b::Def> = [b::Def { name: \"p\", n: 1 }, b::Def { name: \"q\", n: 20 }, \
+             b::Def { name: \"p\", n: 300 }];\n  defs += [b::Def { name: \"q\", n: 4000 }];\n  \
+             println(\"{c::count(defs, defs[0]!)} {c::twice(defs)} {len(defs)} {defs[3]!.n}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "301 8043 4 4000",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "c", &[]);
+    assert!(cut.contains("n_twice"), "the whole build has `c`'s unit");
+    assert!(
+        cut.contains("loft_vec_get(cx, v0_defs") && !cut.contains("loft_array_get(cx, v0_defs"),
+        "`c`'s unit reads `vector<Def>` as a vector: a capture field linked `Def`"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`c`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order`, `@FR-F-Reach` (@PLN249's gate) — a body's mention of a name reaches the
 /// functions of its own file and of the files it reaches, never one of a file that only uses
 /// it: `kv` mentions `tp`, and `y`, which uses `x`, declares a `tp` of its own that calls

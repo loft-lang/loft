@@ -1059,9 +1059,19 @@ static const char *loft_um_kind_word(loft_cx *cx, const loft_ln *n) {
         default: return "a trie";
         }
     case LOFT_LN_REF: return "a reference";
-    case LOFT_LN_CHILD: return "a captured closure";
+    case LOFT_LN_CHILD: return "an out-of-line record";
     default: return "nothing";
     }
+}
+
+/* `upgrade_map::change_why`: the two kinds, or the one kind when no plan pairs two nodes of it. */
+static void loft_um_change_why(loft_cx *cx, loft_ub *why, const loft_ln *on, const loft_ln *nn) {
+    const char *o = loft_um_kind_word(cx, on);
+    const char *n = loft_um_kind_word(cx, nn);
+    if (strcmp(o, n) == 0)
+        loft_ub_printf(cx, why, "holds %s, which an upgrade does not convert", o);
+    else
+        loft_ub_printf(cx, why, "changes from %s to %s", o, n);
 }
 
 static int loft_um_is_data(loft_cx *cx, const loft_lf *f) {
@@ -1372,7 +1382,7 @@ static int loft_um_how(loft_cx *cx, loft_upmap *m, uint32_t at, uint16_t old, ui
         int same = on->ikind == nn->ikind || (loft_um_sorted_kind(cx, on->ikind) && loft_um_sorted_kind(cx, nn->ikind));
         if (!same) {
             loft_ub why = { 0, 0, 0 };
-            loft_ub_printf(cx, &why, "changes from %s to %s", loft_um_kind_word(cx, on), loft_um_kind_word(cx, nn));
+            loft_um_change_why(cx, &why, on, nn);
             loft_um_refuse(cx, m, path, loft_ub_str(cx, &why));
             loft_ub_free(cx, &why);
             return 0;
@@ -1407,7 +1417,7 @@ static int loft_um_how(loft_cx *cx, loft_upmap *m, uint32_t at, uint16_t old, ui
         return 1;
     }
     loft_ub why = { 0, 0, 0 };
-    loft_ub_printf(cx, &why, "changes from %s to %s", loft_um_kind_word(cx, on), loft_um_kind_word(cx, nn));
+    loft_um_change_why(cx, &why, on, nn);
     loft_um_refuse(cx, m, path, loft_ub_str(cx, &why));
     loft_ub_free(cx, &why);
     return 0;

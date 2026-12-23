@@ -567,7 +567,7 @@ pub struct El {
   // follows the word `fn` in its text, as often as it does (`file_has_pending_fn`).
   pub fn_words_file: text,
   pub fn_words: vector<text>,
-  // `Parser::lambda_counters`: per enclosing function (its root name) the next lambda number,
+  // `Parser::lambda_counters`: per file and enclosing function (`<source>:<root>`) the next lambda number,
   // shared with the lambdas its lambdas make; cleared as each pass starts.
   pub lambda_roots: vector<text>,
   // The lambdas (`n___lambda_<root>_<k>`) that declare their result (`fn(x) -> T { … }`): their
@@ -2303,10 +2303,12 @@ pub fn lambda_root(ctx: text, made: boolean) -> text {
   if starts_with(ctx, "n_") { ctx[2..] } else { ctx }
 }
 
-// The next lambda number of `root` on this pass.
+// The next lambda number of `root` in the file being read, on this pass (`Parser::next_lambda_name`:
+// counted per file, so a file's lambdas are named alike whichever build read its neighbours).
 pub fn lambda_peek(el: El, root: text) -> integer {
+  key = "{el.source}:{root}";
   for r in el.lambda_roots {
-    if r == root {
+    if r == key {
       return el.lambda_next[r#index] ?? 0;
     }
   }
@@ -2315,14 +2317,15 @@ pub fn lambda_peek(el: El, root: text) -> integer {
 
 // The next lambda number of `root`, taken.
 pub fn lambda_take(el: El, root: text) -> integer {
+  key = "{el.source}:{root}";
   for r in el.lambda_roots {
-    if r == root {
+    if r == key {
       k = el.lambda_next[r#index] ?? 0;
       el.lambda_next[r#index] = k + 1;
       return k;
     }
   }
-  el.lambda_roots += [root];
+  el.lambda_roots += [key];
   el.lambda_next += [1];
   0
 }

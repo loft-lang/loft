@@ -477,7 +477,7 @@ fn type_from(p: &Parsed) -> Result<Type, SchemaDecodeError> {
     let field_groups = field_groups_from(field(p, "field_groups")?)?;
     let name = as_str(field(p, "name")?)?;
     Ok(Type {
-        nullable_wrapper: name.starts_with("__nullable<"),
+        nullable_wrapper: super::types::declared_name(&name).starts_with("__nullable<"),
         key_contents: super::types::KeyList::default(),
         name,
         parts: parts_from(field(p, "parts")?)?,
