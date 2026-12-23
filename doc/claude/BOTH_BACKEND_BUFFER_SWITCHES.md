@@ -356,8 +356,8 @@ the buffers climb one per call: a function of 150 calls takes 150 hidden paramet
 caller 150 more per call, which the scope pass pays for.  The pool is disjoint from the frame's OWN promoted locals, the only buffers
 that hold data across a call.  The bisect step between the rewrite and the pool: a wrong
 value that goes away here and not under `LOFT_NO_WORK_BUFFER` is two buffers of one frame
-sharing a store they must not.  A callee on the caller's cycle of calls pools apart (its own
-`(τ, k)`): a buffer shared with it would be declined whole, and its buffers can arrive a
+sharing a store they must not.  A callee on the caller's cycle of calls, other than the caller
+itself, pools apart (its own `(τ, k)`): a buffer shared with it would be declined whole, and its buffers can arrive a
 round after the rest, so one pool made the caller's hidden parameters depend on the rounds,
 and a file of a `use` cycle built alone differed from its cut.
 `LOFT_NO_WORK_BUFFER_POOL_CYCLE=1` shares the one pool again (guard:

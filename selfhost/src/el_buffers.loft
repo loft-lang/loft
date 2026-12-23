@@ -963,9 +963,10 @@ fn width_blind(t: ir::TypeT) -> ir::TypeT {
 // callee's work buffers of that element.
 fn pooled(ctx: integer, vars: el_vars::Vars, def: ir::Definition, d: integer, a_nr: integer, pool: Pools) -> integer {
   t = el_types::without_deps(def.attributes[a_nr]!.typedef[0] ?? ir::TyVoid);
-  // A callee on the caller's cycle of calls pools apart (`@FR-R-WorkBuffer`).
+  // Another function on the caller's cycle of calls pools apart; a self-call keeps the shared
+  // pool (`@FR-R-WorkBuffer`, `Parser::pooled_work_buffer`).
   callee_group = pool.group[d] ?? -1;
-  on_cycle = callee_group >= 0 && callee_group == (pool.group[ctx] ?? -1);
+  on_cycle = d != ctx && callee_group >= 0 && callee_group == (pool.group[ctx] ?? -1);
   key = if on_cycle { "{t} on the cycle" } else { "{t}" };
   // The rank is counted by Rust's `==` on the element, which ignores an integer's
   // `forced_size` (`IntegerSpec::eq`: `vector<i32>` ranks with `vector<integer>`); the key is

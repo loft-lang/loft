@@ -1147,11 +1147,15 @@ impl Parser {
             a.work_buffer && matches!(a.typedef.base(), Type::Vector(c, _) if **c == *content)
         };
         let k = attrs[..a_nr].iter().filter(|a| same(a)).count();
-        // A callee on the caller's cycle of calls pools apart: a buffer it shares is declined
-        // whole (`admit_work_ref`), and its buffers may arrive a round after the rest, so a
-        // shared pool would make the caller's buffers depend on the order of the rounds.
+        // Another function on the caller's cycle of calls pools apart: a buffer it shares is
+        // declined whole (`admit_work_ref`), and its buffers may arrive a round after the rest,
+        // so a shared pool would make the caller's buffers depend on the order of the rounds.
+        // A self-call keeps the shared pool: its buffers are the caller's own, which the
+        // caller's own round decides, and it takes the forwarded buffer an activation holds
+        // nothing in across the call (loft#1697).
         let group = |d: u32| self.work_buffer_group.get(d as usize).copied().unwrap_or(u32::MAX);
-        let on_cycle = group(d_nr) != u32::MAX && group(d_nr) == group(self.context);
+        let on_cycle =
+            d_nr != self.context && group(d_nr) != u32::MAX && group(d_nr) == group(self.context);
         let key = (
             self.context,
             format!("{content:?}{}", if on_cycle { " on the cycle" } else { "" }),
