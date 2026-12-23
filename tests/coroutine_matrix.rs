@@ -861,3 +861,98 @@ fn main() {{
         "an abandoned frame must give its store back, so the live-store peak cannot move with          the number of abandoned generators: peak {peak_small} at 50 rounds, {peak_large} at 800"
     );
 }
+
+// @FR-G-Arg-Share — an argument AFTER a reference (a cursor, a vector, a record: 12 bytes,
+// stepped to 16 on the stack) is found at its stepped offset.  The frame copies its text
+// arguments and holds the stores of its reference arguments; reading either at the unstepped
+// offset copies or holds garbage.  Each text here is built at run time, and its variable is
+// changed before the generator first runs, so a frame that kept the caller's view answers
+// with the changed text.
+cross_mode!(
+    a1_text_after_a_cursor,
+    r#"
+    fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
+    fn tagged(g: iterator<integer>, tag: text) -> iterator<text> {
+        #ends "g ends"
+        for x in g { yield "{tag}{x}"; }
+    }
+    fn test() {
+        tag = "n{7}";
+        g = tagged(up(1, 4), tag);
+        tag = "changed-after-the-call";
+        s = "";
+        #ends "tagged ends"
+        for t in g { s += "{t} "; }
+        print("{s}{tag}\n");
+        assert(s == "n71 n72 n73 ", "a1 text after a cursor: {s}");
+    }
+    "#
+);
+
+cross_mode!(
+    a2_text_after_a_vector_then_an_integer,
+    r#"
+    fn tagged(v: vector<integer>, tag: text, add: integer) -> iterator<text> {
+        for x in v { yield "{tag}{x + add}"; }
+    }
+    fn test() {
+        tag = "v{2}";
+        g = tagged([1, 2, 3], tag, 10);
+        tag = "changed-after-the-call";
+        s = "";
+        #ends "tagged ends"
+        for t in g { s += "{t} "; }
+        print("{s}{tag}\n");
+        assert(s == "v211 v212 v213 ", "a2 text after a vector: {s}");
+    }
+    "#
+);
+
+cross_mode!(
+    a3_two_texts_after_two_cursors,
+    r#"
+    fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
+    fn joined(a: iterator<integer>, b: iterator<integer>, left: text, right: text) -> iterator<text> {
+        #ends "a ends"
+        for x in a { y = b#next ?? -1; yield "{left}{x}{right}{y}"; }
+    }
+    fn test() {
+        left = "l{1}";
+        right = "r{2}";
+        g = joined(up(1, 4), up(7, 9), left, right);
+        left = "changed";
+        right = "changed";
+        s = "";
+        #ends "joined ends"
+        for t in g { s += "{t} "; }
+        print("{s}{left}{right}\n");
+        assert(s == "l11r27 l12r28 l13r2-1 ", "a3 two texts after two cursors: {s}");
+    }
+    "#
+);
+
+// The reference half: the frame holds the vector it was handed after a cursor.  `boxed`
+// returns with the generator still unrun and its own vector gone; a frame that held nothing
+// reads the store the next vector took and answers `w3` where the three-item vector has none.
+cross_mode!(
+    a4_a_vector_after_a_cursor_outlives_its_variable,
+    r#"
+    struct Box { g: iterator<text> }
+    fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
+    fn picked(g: iterator<integer>, names: vector<text>) -> iterator<text> {
+        #ends "g ends"
+        for x in g { yield names[x] ?? "?"; }
+    }
+    fn words(n: integer) -> vector<text> { [for i in 0..n { "w{i}" }] }
+    fn boxed() -> Box { w = words(3); Box { g: picked(up(0, 4), w) } }
+    fn test() {
+        b = boxed();
+        later = words(50);
+        s = "";
+        #ends "picked ends"
+        for t in b.g { s += "{t} "; }
+        print("{s}{len(later)}\n");
+        assert(s == "w0 w1 w2 ? ", "a4 a vector after a cursor: {s}");
+    }
+    "#
+);
