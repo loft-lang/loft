@@ -16,6 +16,7 @@ pub(crate) mod decode_structure;
 mod decode_view;
 mod deferred;
 mod files;
+mod gen_live;
 mod generator;
 mod keyed;
 mod loop_record;
@@ -277,6 +278,18 @@ pub(crate) struct FnWriter<'a> {
     /// The temporaries only a `LOFT_VERIFY` proof reads (`invariant_use`): declared under the
     /// same `#ifdef`, or every other build would hold a local nothing names.
     verify_temps: std::collections::HashSet<String>,
+    /// In a generator: the temporaries written and read with no `yield` between, which the
+    /// frame does not hold (`@FR-R-GenFrame`).
+    scratch: std::collections::HashSet<String>,
+    /// `@FR-R-GenStep` — the step and the end test that open a `for` over a cursor, each
+    /// keyed by where its arguments lie, with the pair's number; found on first use.
+    step_pairs: Option<std::collections::HashMap<*const Value, usize>>,
+    /// The flag each pair's step leaves for its end test.
+    step_flags: std::collections::HashMap<usize, String>,
+    /// The statements written so far, line markers aside, and the pair whose step the last
+    /// of them made: an end test reads the step's flag only in the statement right after.
+    stmt_seq: u64,
+    step_at: Option<(usize, u64)>,
     /// The owned text temporaries the current statement made.
     pending: Vec<String>,
     /// `@FR-R-BufferReturn`'s bind clause: the work buffers a `__wr` call of the current statement
@@ -1053,6 +1066,11 @@ impl<'a> FnWriter<'a> {
             body: String::new(),
             temps: Vec::new(),
             verify_temps: std::collections::HashSet::new(),
+            scratch: std::collections::HashSet::new(),
+            step_pairs: None,
+            step_flags: std::collections::HashMap::new(),
+            stmt_seq: 0,
+            step_at: None,
             pending: Vec::new(),
             pending_work: Vec::new(),
             loops: Vec::new(),
@@ -5651,6 +5669,9 @@ impl FnWriter<'_> {
     fn stmt(&mut self, v: &Value, ind: usize) -> Result<(), String> {
         if self.nk_skip == Some(std::ptr::from_ref(v.unspan()) as usize) {
             return Ok(());
+        }
+        if !matches!(v.unspan(), Value::Line(_)) {
+            self.stmt_seq += 1;
         }
         // `@FR-R-DecodeView`'s structure clause: a statement over positions.
         if self.ps.is_some() && self.ps_stmt(v, ind)? {

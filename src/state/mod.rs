@@ -2374,9 +2374,9 @@ impl State {
         let gen_ref = self.get_stack::<DbRef>();
         // `@FR-I-Peek` — a peeked item is taken without resuming the generator.
         if !self.cursor_stash.is_empty()
-            && let Some(stash) = self
-                .cursor_stash
-                .remove(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
+            && let Some(stash) =
+                self.cursor_stash
+                    .remove(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
         {
             if stash.is_some() {
                 self.count_cursor_step(gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
