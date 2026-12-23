@@ -6,11 +6,13 @@
 
 /* STORE_MODEL D46: the rows `lo..hi` whose record lies in a store the worker made (number
  * `parent_n` or past it) take that store into the caller's table, in its lowest free slot and
- * uncounted, as the interpreter's `adopt_store`.  The row names the new slot and is ADOPTED, so the
- * buffer's drop frees it; rows naming one store share it, the first adopting it.  Then every stored
- * reference the rows' records reach (type `kt`) that names a worker's store is renumbered, the
- * store it names taken in too when no row brought it (`loft_par_hold`), and followed into its
- * target.  A reference to a store the caller had stays as it is. */
+ * uncounted, as the interpreter's `adopt_store`; the row names the new slot.  Whether the
+ * buffer's drop frees it is the compiler's (`par_facts::worker_answers_its_own`,
+ * `@FR-O-Opaque`), written into the row's `adopted` as the worker was called; rows naming one
+ * store free it once, the row that brought it in.  Then every stored reference the rows' records
+ * reach (type `kt`) that names a worker's store is renumbered, the store it names taken in too
+ * when no row brought it (`loft_par_hold`), and followed into its target.  A reference to a
+ * store the caller had stays as it is. */
 typedef struct { loft_store_t *wt; uint32_t wn, parent_n; uint16_t *moved; } loft_par_move;
 
 /* Worker store `k` (`k >= parent_n`) in the caller's table: its slot there, taken now if no
@@ -52,14 +54,20 @@ static void loft_par_move_rows(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes
     if (!todo.tp) { fputs("loft: out of memory\n", stderr); abort(); }
     for (loft_word i = lo; i < hi; i++) {
         loft_ref r = b[i].r;
-        if (r.store_nr == 0xFFFF || r.rec == 0 || r.store_nr < parent_n || r.store_nr >= m.wn
-            || (m.moved[r.store_nr - parent_n] == 0xFFFF && !m.wt[r.store_nr].live)) {
+        /* A null answer frees nothing; one in a store the caller had is not moved, and the
+         * compiler's flag stays as written. */
+        if (r.store_nr == 0xFFFF || r.rec == 0) {
+            b[i].adopted = 0;
+            continue;
+        }
+        if (r.store_nr < parent_n) continue;
+        if (r.store_nr >= m.wn || (m.moved[r.store_nr - parent_n] == 0xFFFF && !m.wt[r.store_nr].live)) {
             b[i].adopted = 0;
             continue;
         }
         int fresh;
         b[i].r.store_nr = loft_par_take(cx, &m, r.store_nr, &fresh);
-        b[i].adopted = (uint8_t) fresh;
+        b[i].adopted = (uint8_t) (b[i].adopted && fresh);
         loft_refs_push_tp(cx, &todo, b[i].r, kt);
     }
     loft_refs seen = { 0, 0, 0, 0 };
