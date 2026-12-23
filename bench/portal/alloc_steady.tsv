@@ -94,7 +94,7 @@ lane	routine	I	S	W	kB_op	L	verdict
 22_expr	expr_eval	0	0	0	0.0	0	clean
 22_expr	expr_simplify	21	0	21	0.0	0	clean
 22_expr	expr_render	91	0	91	0.0	0	clean
-22_expr	expr_unspan	32	0	32	0.0	0	clean
+22_expr	expr_unspan	0	0	0	0.0	0	clean
 23_lru	lru_mixed	48	0	48	0.0	0	clean
 drawing	hash	0	0	0	0.0	0	clean
 drawing	hair	3	0	3	0.0	0	clean
