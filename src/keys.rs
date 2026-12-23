@@ -3776,6 +3776,22 @@ pub fn pass_end_capture_let_go() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_CAPTURE_LET_GO"))
 }
 
+/// `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE=1` — a closure captured by one that is built on some
+/// paths only is released by no one on the others (`@FR-L-CapOwn`).
+#[must_use]
+pub fn captured_fn_conditional_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE"))
+}
+
+/// `LOFT_NO_RECORD_TESTS_DECIDED=1` — a release that asks whether a closure record was built asks it
+/// on every run, also where the text gives the answer (`@FR-L-CapOwn`).
+#[must_use]
+pub fn record_tests_decided() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_RECORD_TESTS_DECIDED"))
+}
+
 /// `@FR-B-Scope` (loft#2961) — a fn local bound in one loop and again after it is a variable
 /// apart for each.  `LOFT_NO_LOOP_FN_NAMES=1` keeps the name one variable.
 #[must_use]

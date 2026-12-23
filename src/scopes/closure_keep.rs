@@ -393,6 +393,44 @@ impl Scopes<'_> {
         out
     }
 
+    /// loft#2961, `@FR-L-CapOwn` — what goes ahead of `frees`, the releases at the end of a loop
+    /// pass, a `continue` or a `break`: a closure in a struct they release lets go of the captures
+    /// that outlive the pass (`CaptureBuilds::pass_hosts`), and the frame has them to release.
+    pub(super) fn let_go_at_pass_end(&self, frees: &[Value], data: &Data) -> Vec<Value> {
+        let mut out = Vec::new();
+        let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
+        let mut hosts: Vec<_> = self.capture_build_backing.pass_hosts.iter().collect();
+        hosts.sort_by_key(|(h, _)| **h);
+        for (h, slots) in hosts {
+            if !crate::keys::pass_end_capture_let_go() {
+                break;
+            }
+            let h = self.var_mapping.get(h).unwrap_or(h);
+            if !frees
+                .iter()
+                .any(|f| super::insert_free::scope_free_op_var(f, data) == Some(*h))
+            {
+                continue;
+            }
+            let mut release = Vec::new();
+            for (at, (w, off)) in slots.iter().enumerate() {
+                release.push(Value::Call(
+                    data.def_nr("OpSetDbRef"),
+                    vec![Value::Var(*w), off.clone(), sentinel()],
+                ));
+                if slots.get(at + 1).is_none_or(|(next, _)| next != w) {
+                    release.push(v_set(*w, sentinel()));
+                    out.push(v_if(
+                        Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(*w)]),
+                        Value::Insert(std::mem::take(&mut release)),
+                        Value::Null,
+                    ));
+                }
+            }
+        }
+        out
+    }
+
     /// The slots of closure record `r`, which ends with the block `bl`, whose store the frame
     /// still holds at that end: the record lets go of those.
     ///

@@ -1406,6 +1406,8 @@ pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
   nm = scope_fn::name(f, v);
   pa = scope_fn::promoted_from(f, v);
   arg_name = if pa >= 0 && pa < scope_fn::count(f) && env_variable("LOFT_NO_SHADOW_CELL_OWNER") == null { scope_fn::name(f, pa) } else { "" };
+  // A captured closure is held through the closure half of its fn-ref.
+  clos_half = if (scope_fn::base(scope_fn::tp(f, v)) is TyFunction) && env_variable("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE") == null { "{nm}__clos" } else { "" };
   groups = capture_store_adopters(b, f, builds).groups;
   held = scope_arm_release::held_closures(s, b, f, groups);
   for g in groups {
@@ -1425,7 +1427,7 @@ pub fn owning_record_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functio
     for o in owners {
       at = scope_capture_builds::capture_name(b, f, g.records[o]!, g.attrs[o]!);
       av = scope_fn::var(f, at);
-      if at == nm || (arg_name != "" && arg_name == at) || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
+      if at == nm || (clos_half != "" && clos_half == at) || (arg_name != "" && arg_name == at) || (av >= 0 && scope_scan::get(builds.backing, av) == v) {
         locals += [g.locals[o]!];
       }
     }
@@ -1842,7 +1844,9 @@ pub struct HandedBuild {
   pub tp: integer,
   pub leaves: boolean,
   // Does the frame name what the record captured for as long as the host lives (`outlive`)?
-  pub outlived: boolean
+  pub outlived: boolean,
+  // Is the record built in a loop, in a host that is stored nowhere else?
+  pub each_pass: boolean
 }
 
 // One value the frame gives a local (`record` -1), or one capture of it by a closure record: when,
@@ -1914,6 +1918,70 @@ fn first_fill(l: Lifetimes, v: integer) -> vector<integer>? {
   null
 }
 
+fn built_in_a_loop(l: Lifetimes, record: integer) -> boolean {
+  for m in l.moments {
+    if m.record == record {
+      for p in m.path {
+        if p % 2 == 1 {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
+// Take out of the `(from, to)` pairs one for each copy a `return` makes.
+fn drop_returned_copies(n: ir::Node, copy_record: integer, returned: boolean, pairs: &vector<integer>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if returned && d == copy_record && len(args) > 1 {
+      src = base_var(args[0]!);
+      dst = base_var(args[1]!);
+      for i in 0..len(pairs) / 2 {
+        if src >= 0 && pairs[2 * i]! == src && pairs[2 * i + 1]! == dst {
+          pairs = pairs[0..2 * i] + pairs[2 * i + 2..len(pairs)];
+          break;
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    drop_returned_copies(ch, copy_record, returned || (u is NdReturn), pairs);
+  }
+}
+
+// loft#2961, `@FR-L-CapOwn` — the structs a loop builds on each pass that leave by a `return`
+// inside it, each with its closure records and the slots they captured into.  On a pass that does
+// not return, the struct ends and the loop reads the captures again, so the record lets go of them
+// first (`let_go_at_pass_end`).
+pub fn pass_hosts(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<scope_capture_builds::PassHost> {
+  out: vector<scope_capture_builds::PassHost> = [];
+  if !frame_host_borrows() {
+    return out;
+  }
+  for hb in handed_host_builds(o, b, f, code) {
+    if hb.leaves && hb.outlived && hb.each_pass && !scope_fn::is_argument(f, hb.host) {
+      captured_slots(code, scope_fn::def_nr(b, "OpSetDbRef"), hb.host, hb.record_local, out);
+    }
+  }
+  out
+}
+
+fn captured_slots(n: ir::Node, set_ref: integer, host: integer, record: integer, out: &vector<scope_capture_builds::PassHost>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCall { def_nr: d, args } => if d == set_ref && len(args) == 3 && match scope_fn::unspan(args[0]!) { NdVar { n: w } => w == record, _ => false } {
+      out += [scope_capture_builds::PassHost { host: host, record: record, slot: args[1]! }];
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    captured_slots(ch, set_ref, host, record, out);
+  }
+}
+
 // Does every local `record` captured keep its value while one of `holders` lives?  The blocks that
 // made it enclose the holders', and nothing gives it another value from the capture on, or anywhere
 // in a loop inside the holders' block that captures it again.
@@ -1923,7 +1991,8 @@ fn outlive(l: Lifetimes, record: integer, holders: vector<integer>) -> boolean {
   for h in holders {
     made = first_fill(l, h);
     if made != null {
-      life = if known { made![0..shared_blocks(life, made!)] } else { made! };
+      same = if known { shared_blocks(life, made!) } else { len(made!) };
+      life = [for i in 0..same { made![i]! }];
       known = true;
     }
   }
@@ -1996,10 +2065,13 @@ pub fn handed_host_builds(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, co
     follow_back(copies, sources);
   }
   follow_back(copies, handed);
+  // A copy a `return` makes leaves with the frame's answer: it is no place the struct stays in.
+  kept_in = reached + copies;
+  drop_returned_copies(code, scope_fn::def_nr(b, "OpCopyRecord"), false, kept_in);
   lives = Lifetimes { at: 0, moments: [] };
   read_lifetimes(o, b, code, scope_fn::def_nr(b, "OpDatabase"), scope_fn::def_nr(b, "OpSetDbRef"), [], lives);
   for hb in hosts {
-    out += [HandedBuild { record_local: hb.record_local, host: hb.host, handed: scope_fn::has(handed, hb.host), field: hb.field, tp: hb.tp, leaves: scope_fn::is_argument(f, hb.host) || scope_fn::has(sources, hb.host), outlived: outlive(lives, hb.record_local, follow_on(copies + reached, hb.host)) }];
+    out += [HandedBuild { record_local: hb.record_local, host: hb.host, handed: scope_fn::has(handed, hb.host), field: hb.field, tp: hb.tp, leaves: scope_fn::is_argument(f, hb.host) || scope_fn::has(sources, hb.host), outlived: outlive(lives, hb.record_local, follow_on(copies + reached, hb.host)), each_pass: built_in_a_loop(lives, hb.record_local) && len(follow_on(kept_in, hb.host)) == 1 }];
   }
   out
 }
@@ -2095,7 +2167,7 @@ fn handed_walk(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, n: ir::Node, 
             NdCall { def_nr: g, args: gargs } => if g == ho.get_field && len(gargs) > 0 && ftp >= 0 {
               h = base_var(gargs[0]!);
               if h >= 0 {
-                hosts += [HandedBuild { record_local: w, host: h, handed: false, field: args[0]!, tp: ftp, leaves: false, outlived: false }];
+                hosts += [HandedBuild { record_local: w, host: h, handed: false, field: args[0]!, tp: ftp, leaves: false, outlived: false, each_pass: false }];
                 reached += [w, h];
               }
             },

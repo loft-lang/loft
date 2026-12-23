@@ -599,6 +599,7 @@ pub(crate) fn capture_build_backings(
         _ => {}
     });
     pick_exit_hands(data, function, code, &mut out);
+    out.pass_hosts = super::capture_adoption::pass_hosts(data, function, code);
     if builds_records && crate::keys::branch_shared_borrow() {
         borrow_branch_shared(data, function, code, &mut out);
     }

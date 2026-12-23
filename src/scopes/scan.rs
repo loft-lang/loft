@@ -553,6 +553,7 @@ impl Scopes<'_> {
                     u16::MAX,
                     &Delivered::default(),
                 );
+                ls.splice(0..0, self.let_go_at_pass_end(&ls, data));
                 if ls.is_empty() {
                     Value::Break(*lv)
                 } else {
@@ -569,6 +570,7 @@ impl Scopes<'_> {
                     u16::MAX,
                     &Delivered::default(),
                 );
+                ls.splice(0..0, self.let_go_at_pass_end(&ls, data));
                 if ls.is_empty() {
                     Value::Continue(*lv)
                 } else {

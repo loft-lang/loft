@@ -1788,6 +1788,10 @@ pub(super) fn owning_record_locals(
         }
         _ => None,
     };
+    // A captured closure is held through the closure half of its fn-ref.
+    let clos_half = (crate::keys::captured_fn_conditional_release()
+        && matches!(function.tp(v).base(), Type::Function(..)))
+    .then(|| format!("{name}__clos"));
     let (adopters, _) = capture_store_adopters(data, function, builds);
     let held = held_closures(data, function, data.def(d_nr).code(), builds, &adopters);
     for group in adopters.values() {
@@ -1817,6 +1821,7 @@ pub(super) fn owning_record_locals(
             let (local, record, a) = group[owner];
             let attr = super::capture_builds::capture_name(data, function, record, a);
             if attr == name
+                || clos_half.as_deref() == Some(attr.as_str())
                 || arg_name.as_deref() == Some(attr.as_str())
                 || builds
                     .backing
@@ -2141,6 +2146,10 @@ pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value
 }
 
 /// One closure record built in a fn field of a local struct.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts of one build, each read by its own caller"
+)]
 pub(crate) struct HandedBuild {
     /// The `___clos_N` local the build fills.
     pub(crate) record_local: u16,
@@ -2157,6 +2166,8 @@ pub(crate) struct HandedBuild {
     /// Does the frame name what the record captured for as long as the host lives
     /// ([`Lifetimes::outlive`])?
     pub(crate) outlived: bool,
+    /// Is the record built in a loop, in a host that is stored nowhere else?
+    pub(crate) each_pass: bool,
 }
 
 /// Where the frame gives its locals their values, read off the block structure: what a closure
@@ -2211,6 +2222,12 @@ impl Lifetimes {
             .entry(v)
             .or_default()
             .push((self.at, self.path.clone()));
+    }
+
+    fn built_in_a_loop(&self, record: u16) -> bool {
+        self.captures
+            .iter()
+            .any(|(w, _, _, around)| *w == record && around.iter().any(|(_, looped)| *looped))
     }
 
     /// Does every local `record` captured keep its value while one of `holders` lives?  The
@@ -2334,6 +2351,22 @@ pub(crate) fn field_host_builds(
     let mut held_in = copied_into.clone();
     held_in.extend(&reached);
     follow_back(&copied_into, &mut handed);
+    // A copy a `return` makes leaves with the frame's answer: it is no place the struct stays in.
+    let mut kept_in = reached;
+    code.walk(&mut |n| {
+        if let Value::Return(inner) = n.unspan() {
+            inner.walk(&mut |m| {
+                if let Value::Call(d, args) = m.unspan()
+                    && *d == copy_record
+                    && let [src, dst, ..] = args.as_slice()
+                    && let (Some(src), Some(dst)) = (src.base_var(), dst.base_var())
+                    && let Some(at) = kept_in.iter().position(|p| *p == (src, dst))
+                {
+                    kept_in.swap_remove(at);
+                }
+            });
+        }
+    });
     host_of
         .into_iter()
         .map(|(w, h, field, tp)| HandedBuild {
@@ -2344,6 +2377,7 @@ pub(crate) fn field_host_builds(
             tp,
             leaves: function.is_argument(h) || leaving.contains(&h),
             outlived: lives.outlive(w, &follow_on(&held_in, h)),
+            each_pass: lives.built_in_a_loop(w) && follow_on(&kept_in, h).len() == 1,
         })
         .collect()
 }
@@ -2362,6 +2396,40 @@ fn follow_back(pairs: &[(u16, u16)], found: &mut HashSet<u16>) {
             return;
         }
     }
+}
+
+/// loft#2961, `@FR-L-CapOwn` — the structs a loop builds on each pass that leave by a `return`
+/// inside it, each with its closure records and the slots they captured into.  On a pass that
+/// does not return, the struct ends and the loop reads the captures again, so the record lets go
+/// of them first ([`super::Scopes::let_go_at_pass_end`]).
+pub(super) fn pass_hosts(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+) -> crate::fxhash::FxHashMap<u16, Vec<(u16, Value)>> {
+    let mut out: crate::fxhash::FxHashMap<u16, Vec<(u16, Value)>> =
+        crate::fxhash::FxHashMap::default();
+    if !crate::keys::frame_host_borrows() {
+        return out;
+    }
+    for b in field_host_builds(data, function, code) {
+        if !b.leaves || !b.outlived || !b.each_pass || function.is_argument(b.host) {
+            continue;
+        }
+        let set_ref = data.def_nr("OpSetDbRef");
+        code.walk(&mut |n| {
+            if let Value::Call(d, args) = n.unspan()
+                && *d == set_ref
+                && let [record, slot, _] = args.as_slice()
+                && matches!(record.unspan(), Value::Var(w) if *w == b.record_local)
+            {
+                out.entry(b.host)
+                    .or_default()
+                    .push((b.record_local, slot.clone()));
+            }
+        });
+    }
+    out
 }
 
 /// `from` and every local that what it holds is reached through.

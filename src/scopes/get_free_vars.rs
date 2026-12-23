@@ -1382,11 +1382,34 @@ impl Scopes<'_> {
                     && !crate::env_once!(
                         std::env::var_os("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN").is_some()
                     );
-                let emit = !leaves_frame
-                    && !function.is_skip_free(v)
-                    && !record_outlives
-                    && !adopted
-                    && !arm_released;
+                let may_free =
+                    !leaves_frame && !function.is_skip_free(v) && !record_outlives && !arm_released;
+                let emit = may_free && !adopted;
+                // `@FR-L-CapOwn` — where the build that adopted this closure sits on a path, a run
+                // that skips it leaves the release with the frame, as for a captured struct.
+                if may_free
+                    && adopted
+                    && crate::keys::captured_fn_conditional_release()
+                    && adoption_build_is_conditional(&self.capture_build_backing, v)
+                {
+                    let records = owning_record_locals(
+                        data,
+                        function,
+                        self.d_nr,
+                        &self.capture_build_backing,
+                        v,
+                    );
+                    if !records.is_empty()
+                        && let Some(made_here) =
+                            records_only_named_by(data.def(self.d_nr).code(), function, v)
+                    {
+                        let hook = data
+                            .any_closure_drop()
+                            .then(|| call("OpDropFnRef", v, data));
+                        let release = free_unless_record_built(v, &records, None, hook, data);
+                        guarded.push(also_forget(release, &made_here, data));
+                    }
+                }
                 if emit {
                     if scope_debug {
                         eprintln!(
@@ -2386,6 +2409,65 @@ fn release_reads(op: &Value, ops: (u32, u32, u32)) -> Vec<u16> {
     let freed = release_frees(op, ops);
     out.retain(|x| !freed.contains(x));
     out
+}
+
+/// What fn local `v` holds, read from its assignments: the closure record locals of this frame
+/// that made it, none where every one is a call's answer.  `None` where the frame may release
+/// its closure by another name as well, or cannot tell which name has it: `v` is given another
+/// local (or given to one), or a lambda on one assignment and a call's answer on another.  The
+/// release through `v` stands down there.
+fn records_only_named_by(code: &Value, function: &Function, v: u16) -> Option<Vec<u16>> {
+    let mut made_here = Vec::new();
+    let mut answered = false;
+    let mut known = true;
+    code.walk(&mut |n| {
+        let Value::Set(to, value) = n else {
+            return;
+        };
+        let mut leaves = vec![&**value];
+        while let Some(leaf) = leaves.pop() {
+            match leaf.unspan() {
+                Value::If(_, t, f) => leaves.extend([&**t, &**f]),
+                Value::Block(b) => leaves.extend(b.operators.last()),
+                Value::Insert(ops) => leaves.extend(ops.last()),
+                // The compiler's own copy of a name bound again is no name of the program's.
+                Value::Var(from) if *to != v => known &= *from != v || function.made(*to),
+                _ if *to != v => {}
+                Value::Null => {}
+                Value::FnRef(_, w, _) if super::capture_builds::is_record_local(function, *w) => {
+                    if !made_here.contains(w) {
+                        made_here.push(*w);
+                    }
+                }
+                Value::Call(..) | Value::CallRef(..) => answered = true,
+                _ => known = false,
+            }
+        }
+    });
+    // A name given a second lambda holds the last one: its type names that one alone.
+    let held = |w: &u16| match function.tp(v).base() {
+        Type::Function(_, _, deps, ..) => deps.frame_vars().contains(w),
+        _ => false,
+    };
+    (known && (!answered || made_here.is_empty()) && made_here.iter().all(held))
+        .then_some(made_here)
+}
+
+/// `release`, the frame's of a closure under a test, that ends the `records` holding it too: the
+/// closure is one store, and its record local releases nothing after it (`@FR-H-FreeTwice`).
+fn also_forget(release: Value, records: &[u16], data: &Data) -> Value {
+    let Value::If(test, then, other) = release else {
+        return release;
+    };
+    if records.is_empty() {
+        return Value::If(test, then, other);
+    }
+    let mut ops = vec![*other];
+    for &w in records {
+        let nothing = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
+        ops.push(v_set(w, nothing));
+    }
+    Value::If(test, then, Box::new(Value::Insert(ops)))
 }
 
 #[cfg(test)]

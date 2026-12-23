@@ -149,7 +149,17 @@ pub struct CaptureBuilds {
   pub join_arms_at_build: vector<scope_scan::VarList>,
   // loft#2889 — the builds whose captures the frame hands, at their release, to the record the
   // field holds then (`pick_exit_hands`).
-  pub exit_hands: vector<ExitHand>
+  pub exit_hands: vector<ExitHand>,
+  // loft#2961 — the closure records of each struct built on each pass that leaves by a `return`
+  // inside the loop, with the slots of what they captured, which outlives the pass.
+  pub pass_hosts: vector<PassHost>
+}
+
+// One captured slot of `pass_hosts`: the struct, its closure record, and the slot in the record.
+pub struct PassHost {
+  pub host: integer,
+  pub record: integer,
+  pub slot: ir::Node
 }
 
 // One build of `exit_hands`: its record local, and the field and record type it was built in.
@@ -163,7 +173,7 @@ pub fn no_capture_builds() -> CaptureBuilds {
   CaptureBuilds {
     backing: [], backings_at_builds: [], join_bound_builds: [], reassigned_after_build: [],
     rebuilt_in_loop: [], rebound_in_loop: [], pass_confined: [], handed_host: [], branch_shared: [], assigned: [],
-    built_conditionally: [], adopted: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], exit_hands: []
+    built_conditionally: [], adopted: [], adopted_root: [], buffer_adopted: [], join_arms_at_build: [], exit_hands: [], pass_hosts: []
   }
 }
 
@@ -1065,6 +1075,7 @@ pub fn capture_build_backings(s: scope_scan::Scopes, b: ir::Bundle, set_dbref: i
   captures_of_displaced_records(f, code, set_dbref, out.built_conditionally);
   build_walk(b, set_dbref, f, code, out, w);
   pick_exit_hands(s, b, f, code, out);
+  out.pass_hosts = scope_capture_adoption::pass_hosts(s.ops, b, f, code);
   if builds_records {
     out.branch_shared = scope_branch_shared::branch_shared_captures(b, f, set_dbref, code);
   }

@@ -1398,6 +1398,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       if len(ls) == 0 {
         return ir::NdBreak { n: lv };
       }
+      ls = scope_closure_keep::let_go_at_pass_end(s, ls) + ls;
       ls += [ir::NdBreak { n: lv }];
       ir::NdInsert { items: ls }
     },
@@ -1406,6 +1407,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       if len(ls) == 0 {
         return ir::NdContinue { n: lv };
       }
+      ls = scope_closure_keep::let_go_at_pass_end(s, ls) + ls;
       ls += [ir::NdContinue { n: lv }];
       ir::NdInsert { items: ls }
     },

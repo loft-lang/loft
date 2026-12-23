@@ -127,6 +127,7 @@ mod par_writes;
 mod phase;
 mod places;
 mod rebound_captures;
+mod record_presence;
 mod reshape_refusals;
 mod returns;
 mod scan;
@@ -1218,6 +1219,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
     rebound_captures::detach_staying_record_backings(data, &fresh);
     leaving_exit::keep_captures_at_loop_returns(data, &fresh);
+    // `@FR-L-CapOwn` — with every release in place: a test of a closure record the text answers.
+    record_presence::decide_record_tests(data, &fresh);
     // `(H-Copy-Lease)` — every copy of a type that declares `OpCopy` runs it on the new structure.
     crate::use_analysis::lease_calls(data, &fresh);
     // `@FR-H-TextReplace` — an assignment to a text field releases the text it replaces only
