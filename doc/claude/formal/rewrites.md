@@ -7598,6 +7598,18 @@ fused and kept.
                  variable another holder shares) and stays a cursor; the callee's own
                  release then has to run, so the site is admitted only when the consuming
                  body cannot leave the loop early and the callee has no early `return`.
+                 VECTOR CLAUSE.  A parameter that is a vector of numbers, which the callee
+                 never assigns and whose argument is a variable of the caller, is that
+                 variable, read where it lies: the generator's walk over it becomes a walk
+                 of the caller, judged with the loop's body like a `for` the program wrote
+                 (`(R-WalkPlain)`, `(R-ForwardWalk)`), and the position the generator
+                 noted for its cursor is not noted, since no cursor is made.  The clause
+                 is taken before the walks are decided and the scope pass places the
+                 releases, and only where the loop's body does not name the vector: what a
+                 body does to a vector it walks through a cursor is the cursor's to follow
+                 (`(I-Position)`).  At such a site every function argument is a function
+                 by number and every cursor of the chain is inlined; a source a write can
+                 replace under the walk is already its copy there (`(I-Replace)`).
                  JUMPS.  A `break` of the consuming loop leaves the generator's loops and
                  the rest of its body; a `continue` ends the turn at the `yield`; a jump to
                  a loop around the site, and a `return`, leave as they did.  Nothing the
@@ -7613,11 +7625,16 @@ whole life, none of that can be observed, and the generator is the loop it descr
 standard library's `map` and `filter` over a cursor (`@FR-I-Map`, `@FR-I-Filter`) are such
 generators, so a lazy chain over a generator of numbers is one loop that builds nothing.
 Site: `opt::gen_inline::rewrite_program`, after `(R-Stream)`; it lays out the frame of each
-function it changes again.  Not reached yet: a generator that holds a store (a text or a
-vector local, a vector parameter: the standard library's cursor over a vector is one), one
-that yields at two statements, and an item that is not a number.  Guard
-`tests/coroutine_inline.rs`: every case answers the staged answer on both backends with the
-rule on and off, and the trace names exactly the generators inlined and kept.
+function it changes again.  The vector clause is `rewrite_program_early`, in the parser's
+`after_pass2` between the isolation of replaced sources and the walk decision: the standard
+library's cursor over a vector (`v as iterator<T>`, `@FR-I-Cursor`) is such a generator, so a
+chain over a vector one loop owns is the counted loop over that vector, with no cursor, no
+registered walk and no copy.  Not reached yet: a generator that holds a store of its own (a
+text or a vector local), a vector argument that is no variable (a field, a call's result) or
+holds no numbers, a generator that yields at two statements, and an item that is not a
+number.  Guards `tests/coroutine_inline.rs` and `tests/coroutine_vector.rs`: every case
+answers the staged answer on both backends with the rule on and off, and the trace names
+exactly the generators inlined and kept.
 
 ### A yield writes to the frame what a later step reads
 

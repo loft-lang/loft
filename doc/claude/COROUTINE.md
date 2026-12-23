@@ -846,16 +846,18 @@ stack. No extra allocation occurs on the resume path.
 **Nothing, where one loop owns the generator.**  A generator that one `for` makes and walks,
 and that nothing else names, runs as that loop (`@FR-R-GenInline`): its body stands where the
 loop stood and the loop's body runs at the `yield`.  A chain of such generators — the standard
-library's `map` and `filter` over a cursor among them — is one loop that builds nothing: it
-runs at the speed of the loop written by hand, several times faster than the eager chain over
-a vector on the C backend and twice as fast on the interpreter.  `LOFT_TRACE_GEN_INLINE=1`
-names each site inlined or kept, and why.
+library's `map` and `filter` over a cursor among them — is one loop that builds nothing, at
+the speed of the loop written by hand.  A cursor over a vector is such a generator too:
+`for x in map(filter(v as iterator<T>, p), f)` is the counted loop over `v`, as long as the
+loop's body does not name `v`.  `LOFT_TRACE_GEN_INLINE=1` names each site inlined or kept,
+and why.
 
 **A suspend and a resume, where the cursor is a value.**  A cursor a program names again
 (stepped by hand, peeked, walked by two loops, handed on) stays a generator, and so does one
-the rule does not reach: a generator that holds a store (a text or a vector local, a vector
-parameter), one that yields at two statements, one whose item is not a number.  Each step is
-then a call through the generator table:
+the rule does not reach: a generator that holds a store of its own (a text or a vector
+local), a cursor over a vector its loop's body names or over a field (`d.items as
+iterator<T>`), one that yields at two statements, one whose item is not a number.  Each step
+is then a call through the generator table:
 
 - **C backend:** the cursor's slot is found once a turn (`loft_gen_step`, `@FR-R-GenStep`),
   the resume function is called through it, and the generator reads from its frame and writes
@@ -866,8 +868,11 @@ then a call through the generator table:
 
 A stepped chain is slower than the eager chain over a vector — about 2.5 times on both
 backends for a chain of three over numbers — because every item crosses one suspend and one
-resume per stage, where the eager chain runs one tight loop per stage.  Where speed matters
-and the whole chain is wanted, let one `for` own it.
+resume per stage, where the eager chain runs one tight loop per stage.  A stepped cursor over
+a VECTOR costs several times more again: on every item it steps a registered walk, so that it
+follows what its holders do to the vector between two steps, and notes its position for
+`#index` and `#remove`.  Where speed matters and the whole chain is wanted, let one `for` own
+it.
 
 What the forms measure, where each backend spends a step, and the floor a stepped chain has:
 [COROUTINE-history.md](COROUTINE-history.md#what-a-generator-step-costs-measured).

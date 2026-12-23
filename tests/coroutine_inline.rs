@@ -39,7 +39,8 @@ fn f_over_two_yields() -> text { total = 0; for x in two().map(|x| { x * 10 }) {
 fn from_opt(a: integer?, b: integer) -> iterator<integer> { s = a ?? 2; for i in s..b { yield i; } }
 fn pick(flag: boolean) -> integer? { if flag { 3 } else { null } }
 fn f_nullable() -> text { t = 0; #ends "from_opt ends" for x in from_opt(pick(false), 5) { t += x; } u = 0; #ends "from_opt ends" for x in from_opt(pick(true), 5) { u += x; } "{t} {u}" }
-fn k_left_over_a_cursor() -> text { v = [5, 6, 7, 8]; first = 0; for x in (v as iterator<integer>).map(|x| { x + 1 }) { first = x; break; } "{first}" }
+fn f_left_over_a_cursor() -> text { v = [5, 6, 7, 8]; first = 0; for x in (v as iterator<integer>).map(|x| { x + 1 }) { first = x; break; } "{first}" }
+fn k_left_over_two_yields() -> text { first = 0; for x in two().map(|x| { x * 10 }) { first = x; break; } "{first}" }
 fn k_resumed() -> text { total = 0; g = up(0, 5); #ends "break" for x in g { if x == 1 { break; } } #ends "g ends" for x in g { total += x; } "{total}" }
 fn k_stepped_by_hand() -> text { total = 0; g = up(0, 5); a = g#next ?? -1; #ends "g ends" for x in g { total += x; } "{a} {total}" }
 fn k_text_items() -> text { r = ""; for w in words().filter(|w| { len(w) > 2 }).map(|w| { "<{w}>" }) { r += w; } r }
@@ -61,7 +62,8 @@ fn main() {
   println("f_over_a_cursor {f_over_a_cursor()}");
   println("f_over_two_yields {f_over_two_yields()}");
   println("f_nullable {f_nullable()}");
-  println("k_left_over_a_cursor {k_left_over_a_cursor()}");
+  println("f_left_over_a_cursor {f_left_over_a_cursor()}");
+  println("k_left_over_two_yields {k_left_over_two_yields()}");
   println("k_resumed {k_resumed()}");
   println("k_stepped_by_hand {k_stepped_by_hand()}");
   println("k_text_items {k_text_items()}");
@@ -85,7 +87,8 @@ f_floats 5\n\
 f_over_a_cursor 30\n\
 f_over_two_yields 30\n\
 f_nullable 9 7\n\
-k_left_over_a_cursor 6\n\
+f_left_over_a_cursor 6\n\
+k_left_over_two_yields 10\n\
 k_resumed 9\n\
 k_stepped_by_hand 0 10\n\
 k_text_items <alpha><gamma>\n";
@@ -162,11 +165,12 @@ const VERDICTS: &[&str] = &[
     "n_f_floats n_halves inlined",
     "n_f_generator_breaks i_15integer#integer_t_8iterator_map inlined",
     "n_f_inside_generator n_doubled inlined",
+    "n_f_left_over_a_cursor i_15integer#integer_t_8iterator_map inlined",
     "n_f_nullable n_from_opt inlined",
     "n_f_outer_break i_15integer#integer_t_8iterator_map inlined",
     "n_f_over_a_cursor i_15integer#integer_t_8iterator_map inlined",
     "n_f_over_two_yields i_15integer#integer_t_8iterator_map inlined",
     "n_f_same_names n_twice inlined",
     "n_first_big i_15integer#integer_t_8iterator_map inlined",
-    "n_k_left_over_a_cursor i_15integer#integer_t_8iterator_map kept: a cursor argument stays a cursor, and the loop can be left early or the cursor is shared",
+    "n_k_left_over_two_yields i_15integer#integer_t_8iterator_map kept: a cursor argument stays a cursor, and the loop can be left early or the cursor is shared",
 ];

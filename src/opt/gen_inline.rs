@@ -407,7 +407,10 @@ fn param_kind(
         return Ok(Param::Bound);
     }
     if let Type::Vector(item, _) = tp {
-        let sets = count(shape.body, &mut |v| matches!(v, Value::Set(x, _) if *x == p));
+        let sets = count(
+            shape.body,
+            &mut |v| matches!(v, Value::Set(x, _) if *x == p),
+        );
         return match arg.unspan() {
             Value::Var(a) if pass.early && scalar(item) && sets == 0 => Ok(Param::InPlace(*a)),
             _ => Err("a parameter is no number, function or cursor"),
@@ -596,7 +599,11 @@ fn expand(
         let tp = redep(vars.tp(to), &map);
         vars.set_type(to, tp);
     }
-    let note = if pass.early { pass.ops.set_pos } else { u32::MAX };
+    let note = if pass.early {
+        pass.ops.set_pos
+    } else {
+        u32::MAX
+    };
     let mut stmts = callee_statements(def).expect("plan read the generator's statements");
     for s in &mut stmts {
         renamed(s, &map, &direct, scope, note);
@@ -743,10 +750,19 @@ fn rewrite_list(
                     }
                     let body = Value::Insert(lp.operators[from..].to_vec());
                     if read.iter().any(|a| mentions(&body, *a) > 0) {
-                        Err("the loop's body names the vector the generator walks")
-                    } else {
-                        pl
+                        // What the body does to the vector is a cursor's to follow
+                        // (`@FR-I-Position`): the pass after the scope pass decides the rest.
+                        if trace() {
+                            eprintln!(
+                                "gen-inline: {} {} walks its vector as a cursor: the loop's body names the vector",
+                                pass.fname,
+                                pass.data.def(callee).name
+                            );
+                        }
+                        at += 1;
+                        continue;
                     }
+                    pl
                 } else {
                     pl
                 }

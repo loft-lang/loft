@@ -357,4 +357,18 @@ opens an item walk), and about 100 more are the step taking those notes over
 straight to a parameter typed `iterator<T>`, through which nobody can ask for a position or
 a removal.  It also walks a copy of the vector, made where the cursor is made.
 
+**After the vector clause** (the same day, the same programs).  The cursor over a vector is
+inlined where one loop owns the chain and its body does not name the vector, and a cursor
+made in a loop's header no longer copies a source that only a write BEFORE the loop
+assigned (every `for x in v as iterator<T>` after `v = …` made the copy):
+
+| build | hand loop | eager chain | lazy chain |
+|---|---|---|---|
+| C backend, `-O3`, 20 million numbers, summed | 0.085 s | 0.082 s | 0.085 s (was 0.94 s) |
+| the same, collected into a vector | 0.109 s | 0.096 s | 0.094 s (was 0.98 s) |
+
+The emitted loop is the hand loop's: the vector's header held before the loop, a counted
+index, the `filter` test and the `map` expression in the body.  A cursor that stays a value
+(named again, or over a vector its loop's body names) is as slow as the table above says.
+
 
