@@ -36,6 +36,7 @@ src/build_phase.rs	host
 src/build_times.rs	host
 src/c/bodies.rs	not ported
 src/c/body/apart_value.rs	not ported
+src/c/body/gen_live.rs	not ported
 src/c/component.rs	host
 src/c/hosted.rs	host
 src/c/link.rs	not ported
@@ -153,6 +154,7 @@ src/op_census.rs	host
 src/op_layout.rs	not ported
 src/ops/number_text.rs	runtime
 src/opt/attrs.rs	not ported
+src/opt/gen_inline.rs	not ported
 src/opt/laps.rs	not ported
 src/opt/ledger_sites.rs	not ported
 src/opt/mod.rs	not ported

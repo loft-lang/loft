@@ -83,6 +83,7 @@
 <li class="toc-indent"><a href="#stdlib-stack-traces">Stack traces</a></li>
 <li class="toc-indent"><a href="#stdlib-coroutines">Coroutines</a></li>
 <li class="toc-indent"><a href="#stdlib-cursors">Cursors</a></li>
+<li class="toc-indent"><a href="#stdlib-lazy-map-and-filter">Lazy map and filter</a></li>
 <li class="toc-indent"><a href="#stdlib-json">JSON</a></li>
 <li class="toc-indent"><a href="#stdlib-json-reading-values">JSON: reading values</a></li>
 <li class="toc-indent"><a href="#stdlib-json-building-values">JSON: building values</a></li>
@@ -5534,6 +5535,15 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p><code></code><code>loft fn firsts&lt;C: Steps&gt;(c: C) -&gt; iterator&lt;C.Item&gt; { for x in c { yield x; } } </code><code></code></p>
 <p>**Any source a <code>for</code> walks becomes a cursor with <code>as iterator&lt;T&gt;</code>** — a vector, a slice, a range, a plain enum, a text (<code>iterator&lt;character&gt;</code>), a <code>sorted</code>, <code>index</code>, <code>hash</code>, <code>spatial</code> or <code>trie</code> — and gives the same items in the same order.  A cursor is one place every holder shares: <code>next(it)</code> takes one item, <code>peek(it)</code> answers the next item and leaves it there, and a <code>for x in it</code> goes on from where <code>next</code> left it.  What else a cursor answers is written in its type: <code>iterator&lt;T[#index]&gt;</code> (<code>it#index</code>, the position of the item last taken), <code>[#count]</code> (<code>it#count</code>, items taken so far), <code>[#remove]</code> (<code>it#remove</code> removes the item last taken from the collection), <code>[#last]</code> (<code>it#last</code> in a loop over it), and a parameter <code>c: iterator&lt;T[#break]&gt;</code> may end its caller's loop over <code>c</code> with <code>c#break</code>.</p>
 <p><code></code><code>loft v = [10, 20, 30]; it = v as iterator&lt;integer[#index]&gt;; first = next(it);        // 10, it#index is 0 ahead = peek(it);        // 20, still in the cursor for x in it { … }        // 20, then 30 </code><code></code></p>
+</div>
+<h2 id="stdlib-lazy-map-and-filter">Lazy map and filter</h2>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> map&lt;<span class="en">T</span>, <span class="en">U</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="en">U</span>) -&gt; iterator&lt;<span class="en">U</span>&gt;</code></pre>
+<p>What <code>f</code> answers for each item of a cursor, one per step: <code>map(g, f)</code> or <code>g.map(f)</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> filter&lt;<span class="en">T</span>&gt;(self: iterator&lt;<span class="en">T</span>&gt;, f: <span class="kw">fn</span>(<span class="en">T</span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; iterator&lt;<span class="en">T</span>&gt;</code></pre>
+<p>The items of a cursor <code>f</code> answers true for, one per step: <code>filter(g, f)</code> or <code>g.filter(f)</code>.</p>
 </div>
 <h2 id="stdlib-json">JSON</h2>
 <div class="item">

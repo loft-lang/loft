@@ -11,6 +11,9 @@
 //! hand (`pairs`), yields after a walk's end (`then_more`), a frame stopped before its end
 //! (`then_more_stopped`, `stopped_in_walk`, `filter_stopped`), a text local (`words`),
 //! straight-line code (`late`), a cursor stepped by hand, past its end and as a chain.
+//! And each way the one-call step must still do a step's bookkeeping: a cursor that counts
+//! its items (`count`, `count_end`), one that keeps the position of the item last taken
+//! (`index`, `index_end`), and one whose next item was looked at (`peek`).
 //! A second test reads the emitted C: the rules fire where they are on and nowhere where off.
 
 const PROGRAM: &str = r#"
@@ -26,6 +29,25 @@ fn then_more(g: iterator<integer>) -> iterator<integer> { #ends "g ends" for x i
 fn words(n: integer) -> iterator<text> { w = ""; for i in 0..n { w += "ab"; yield "{w}{i}"; } }
 fn late(n: integer) -> iterator<integer> { a = 3; b = 4; yield a; c = a + b; yield c; yield c * n + b; }
 fn total(g: iterator<integer>) -> integer { t = 0; #ends "g ends" for x in g { t += x; } t }
+
+fn kept() {
+  c = up(10, 20) as iterator<integer[#count]>;
+  first = c#next ?? -1;
+  s = 0; #ends "break" for x in c { if x == 14 { break; } s += x; }
+  println("count {first} {s} {c#count}");
+  #ends "c ends" for x in c { s += x; }
+  println("count_end {s} {c#count}");
+  v = [5, 6, 7, 8, 9];
+  p = v as iterator<integer[#index]>;
+  t = 0; for x in p { t += x#index * x; if x == 8 { break; } }
+  println("index {t} {p#index}");
+  for x in p { t += x; }
+  println("index_end {t} {p#index}");
+  q = up(3, 6) as iterator<integer[#last]>;
+  look = peek(q) ?? -1;
+  u = 0; #ends "q ends" for x in q { u = u * 10 + x; }
+  println("peek {look} {u}");
+}
 
 fn main() {
   println("acc {total(acc(5))}");
@@ -44,6 +66,7 @@ fn main() {
   g = acc(6); a = g#next ?? -1; b = g#next ?? -1; rest = 0; #ends "g ends" for x in g { rest += x; } println("hand {a} {b} {rest}");
   h = up(0, 4); n = 0; #ends "h ends" for x in h { n += x; } e = h#next ?? -9; println("past_end {n} {e}");
   k = map(filter(up(0, 10), |x| { x % 3 == 0 }), |x| { x * 2 }); f1 = k#next ?? -1; f2 = k#next ?? -1; println("chain_by_hand {f1} {f2}");
+  kept();
 }
 "#;
 
@@ -63,7 +86,12 @@ words ab0 abab1 ababab2 \n\
 late 84\n\
 hand 0 1 34\n\
 past_end 6 -9\n\
-chain_by_hand 0 6\n";
+chain_by_hand 0 6\n\
+count 10 36 5\n\
+count_end 121 10\n\
+index 44 3\n\
+index_end 53 null\n\
+peek 3 345\n";
 
 fn file(tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("loft_gen_step_{}", std::process::id()));

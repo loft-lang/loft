@@ -49,10 +49,11 @@ struct Pass<'a> {
     fname: &'a str,
 }
 
-/// A value that needs no release and is copied by its bytes.
+/// A value that needs no release and is copied by its bytes; a nullable one has the same
+/// shape (`@FR-N-Shape`).
 fn scalar(t: &Type) -> bool {
     matches!(
-        t,
+        t.base(),
         Type::Integer(_)
             | Type::Boolean
             | Type::Float
@@ -261,7 +262,7 @@ fn plan(
     if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
         return Err("the generator is no loft function");
     }
-    let Type::Iterator(item, ..) = &def.returned else {
+    let Type::Iterator(item, ..) = def.returned.base() else {
         return Err("the call makes no generator");
     };
     if !scalar(item) {
@@ -301,7 +302,7 @@ fn plan(
             let cursor_free = *op == ops.free_ref
                 && a.len() == 1
                 && var(&a[0]).is_some_and(|x| {
-                    params.contains(&x) && matches!(callee.tp(x), Type::Iterator(..))
+                    params.contains(&x) && matches!(callee.tp(x).base(), Type::Iterator(..))
                 });
             if name.starts_with("OpFree") && !cursor_free {
                 refused = Some("the generator releases a value of its own");
@@ -330,7 +331,7 @@ fn plan(
     stack.push(f);
     let mut out = Vec::new();
     for (&p, a) in params.iter().zip(args) {
-        let tp = callee.tp(p);
+        let tp = callee.tp(p).base();
         if matches!(a.unspan(), Value::Null) {
             stack.pop();
             return Err("a null argument");
@@ -383,6 +384,7 @@ fn plan(
 /// caller's scope and drop its line marks; a call through a `Direct` parameter calls the
 /// function itself.
 fn renamed(v: &mut Value, map: &HashMap<u16, u16>, direct: &HashMap<u16, u32>, scope: u16) {
+    let v = v.unspan_mut();
     if let Value::CallRef(x, a) = v
         && let Some(d) = direct.get(x)
     {
@@ -599,7 +601,7 @@ fn rewrite_list(
         let site = match list[i].unspan() {
             Value::Set(g, e) => match e.unspan() {
                 Value::Call(f, args)
-                    if matches!(pass.data.def(*f).returned, Type::Iterator(..))
+                    if matches!(pass.data.def(*f).returned.base(), Type::Iterator(..))
                         && pass.data.def(*f).def_type == DefType::Function =>
                 {
                     Some((*g, *f, args.clone()))
