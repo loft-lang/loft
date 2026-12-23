@@ -284,6 +284,15 @@ capturing lambda, so the field is the only other place the shape can be written.
 **Counted** (a scan, an upper bound): 111 lambdas assigned to a field in the tree, the suite,
 the 13 library repositories and the consumers; none calls the field it is assigned to.
 
+**A defect beside it, whichever way Q32 is ruled.**  A record whose field holds a lambda that
+captures the record is never freed: `h.f = fn(n) { n + h.x }` leaks `h` with no call of `h.f`
+in it, `o.h.f` capturing `o` leaks `o`, two records each holding a lambda that captures the
+other leak both, and in a loop one record leaks each pass (both backends).  The frame's release
+of `h` waits on the adopting closure record (`free_unless_record_built`), and that record lives
+inside `h`.  `(L-CapOwn)` gives the release to the frame, since a record written into a field
+of the frame's own holder does not leave it, so it is a defect, not a question.  B would refuse
+two of these shapes and leave the mutual pair, so the decision does not cure it.
+
 | | Rule | `h.f(5)` | the field wrapper | The corpus |
 |---|---|---|---|---|
 | A | as now: a field is read when the lambda runs (`(L-CapSelf)` names the boundary) | `120` | recurses | nothing changes |
