@@ -45,7 +45,7 @@ rebuilds); `LOFT_LIL_RUNNER=<exe>` and `LOFT_LIL_CGEN=<exe>` override with expli
 elaborated once for both halves, where the `run_front` shim elaborates it once per half.  Either
 override turns the verdict cache off: it keys a record by the tools it built itself.
 """
-import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile
+import argparse, concurrent.futures as cf, glob, hashlib, os, re, shutil, signal, subprocess, sys, tempfile, time
 import scratch  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -58,6 +58,7 @@ import census  # noqa: E402
 import cgen_survey  # noqa: E402
 import elab_gate  # noqa: E402
 import run_image_survey  # noqa: E402
+import step_timings  # noqa: E402
 import verdict_cache  # noqa: E402
 
 FAILS = os.path.join(HERE, "loft_in_loft.fails.tsv")
@@ -261,6 +262,28 @@ def _is_wrong_answer(fr, co):
 
 
 def _proc(cmd, env, timeout, cwd=None):
+    start = time.monotonic()
+    rc, out, err = _proc_untimed(cmd, env, timeout, cwd)
+    step_timings.record(cmd, time.monotonic() - start, rc, timed_out=(rc == -9 and err == "timeout"), start=start)
+    return rc, out, err
+
+
+def _timed(name, phase, fn, *a, **kw):
+    """`fn(*a, **kw)`, with the commands it runs filed under `name` for `--timings`."""
+    if not step_timings.on():
+        return fn(*a, **kw)
+    with step_timings.program(name, phase):
+        return fn(*a, **kw)
+
+
+def _chunk_name(chunk):
+    """A warm-up batch as `--timings` names it: its programs, which ran in one process."""
+    files = [c[0] if isinstance(c, tuple) else c for c in chunk]
+    names = [os.path.relpath(f, ROOT) for f in files]
+    return "batch of " + str(len(names)) + ": " + ", ".join(names)
+
+
+def _proc_untimed(cmd, env, timeout, cwd=None):
     with subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -859,7 +882,7 @@ def _take_oracle_sigs(paths, loft, env, suite, tmp, timeout, jobs):
         else:
             OSIG[f] = _oracle_sig(f, tuple(elab_gate.lib_dirs(src, f)), loft, src, env, suite, tmp, timeout)
     with cf.ThreadPoolExecutor(jobs) as ex:
-        list(ex.map(one, [p for p in paths if os.path.isfile(p)]))
+        list(ex.map(lambda p: _timed(os.path.relpath(p, ROOT), "oracle", one, p), [p for p in paths if os.path.isfile(p)]))
     return len(paths), time.monotonic() - t0
 
 
@@ -1408,10 +1431,12 @@ def _prewarm_batches(file_paths, loft, stages, std, tmp, env, timeout, suite, jo
         for kind, chunk, arg1, arg2 in tasks:
             if kind == "np":
                 futs.append(ex.submit(
+                    _timed, _chunk_name(chunk), "prewarm",
                     _prewarm_non_plain_chunk, chunk, arg1, arg2, loft, elab_exe, mid_exe, std, tmp, env, timeout,
                 ))
             else:
                 futs.append(ex.submit(
+                    _timed, _chunk_name(chunk), "prewarm",
                     _prewarm_legacy_plain_chunk, chunk, arg1, loft, elab_exe, std, tmp, front_env, timeout,
                 ))
         for fut in cf.as_completed(futs):
@@ -1621,6 +1646,9 @@ def main():
                          "the stdlib image, Rust's output), not on the Rust binary: a Rust rebuild keeps them")
     ap.add_argument("--cache-report", action="store_true",
                     help="print per stage what came from the cache and why the rest ran")
+    ap.add_argument("--timings", action="store_true",
+                    help="time every step of every program (Rust, the loft-in-loft stages, the C generator, "
+                         "the C compiler, the program) and print them per program, slowest first")
     ap.add_argument("--cache-report-tsv", metavar="FILE", default="",
                     help="with --cache-report: also write one line per program and stage to FILE")
     ap.add_argument("--cache-audit", type=int, default=0, metavar="N",
@@ -1629,6 +1657,8 @@ def main():
                     help="update loft_in_loft.fails.tsv (prune newly passing programs and refresh reasons); "
                          "builds the stage tools at -O3 unless LOFT_LIL_STAGE_TOOL_BUILD says otherwise")
     o = ap.parse_args()
+    if o.timings:
+        step_timings.enable()
     # Helpers run the binary from other directories (a program's own, a scratch one).
     o.loft = os.path.abspath(o.loft)
     if o.no_verdict_cache:
@@ -1744,6 +1774,7 @@ def main():
         with cf.ThreadPoolExecutor(o.jobs) as ex:
             futs = {
                 ex.submit(
+                    _timed, os.path.relpath(target_paths[n], ROOT), "check",
                     check, target_paths[n],
                     o.loft, runner, cgen, std, tmp, env,
                     min(o.timeout, 15) if (not o.write and "timeout" in " ".join(known_fails.get(n, ()))) else o.timeout,
@@ -1762,6 +1793,8 @@ def main():
         shutil.rmtree(tmp, ignore_errors=True)
     if o.cache_report or o.cache_audit:
         _report_cache(o, audit, suite, oracle_phase)
+    if o.timings:
+        step_timings.report({os.path.relpath(target_paths[n], ROOT): v for n, v in results.items()}, bound=o.timeout)
 
     passing = {n for n, (fr, co) in results.items() if fr == "agree" and co == "pass"}
     unexpected = []

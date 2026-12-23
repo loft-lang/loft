@@ -1080,6 +1080,7 @@ fn run_fn(
     yield_shared: [],
     points_found: [],
     sibling_write_found: [],
+    caller_contract_found: [],
     has_tuple_target: false,
     tuple_target: 0,
     resets: [for _ in 0..total_nodes { false }],
@@ -1096,6 +1097,7 @@ fn run_fn(
     freed_temps: [],
     par_sources: [],
     member_tuple: false,
+    identity_operand: false,
     pairs: [],
     shape: ShapeRun {
       findings: [],
@@ -1144,6 +1146,8 @@ fn run_fn(
     r.answer = summary_join(r.answer, summary_of(r, value.pts));
     r.answer_holds = r.answer_holds || holds_own(s, value.pts);
     capture_answer(r, value.pts);
+    value_answer(r, value.pts);
+    buffer_answer(r);
     check_leaving(r, s, value, tail_var(body));
     hand_on(s, value);
     check_exit(r, s, "the end of the function");
@@ -1480,15 +1484,11 @@ fn sorted_shape_findings(fs: vector<ShapeFinding>) -> vector<ShapeFinding> {
   out
 }
 
-// `Run::unvetoable`'s `points_found` and `sibling_write_found` clauses (`@FR-H-RefHome`,
-// `@FR-B-Ref-Reshape`).
-fn points_found_has(r: Run, f: Finding) -> boolean {
-  for p in r.points_found {
-    if p.kind == f.kind && p.site == f.site && p.detail == f.detail {
-      return true;
-    }
-  }
-  for p in r.sibling_write_found {
+// `Run::unvetoable`'s `points_found` (`@FR-H-RefHome`), `sibling_write_found`
+// (`@FR-B-Ref-Reshape`) and `caller_contract_found` (`@FR-O-Opaque`, `@FR-F-Ret`) clauses: `f`
+// is one of `found`.
+fn found_has(found: vector<Finding>, f: Finding) -> boolean {
+  for p in found {
     if p.kind == f.kind && p.site == f.site && p.detail == f.detail {
       return true;
     }
@@ -1603,7 +1603,7 @@ fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean)
               detail = terms_say(terms, f.detail, f.line);
               txt = "store-{f.kind} {site_label(r, f.site)}{detail}{line_note(f.line)}";
               subj = first_backtick_subject(f.detail);
-              vetoed = if iset_has(r.copy_shared, f.site) || iset_has(r.yield_shared, f.site) || points_found_has(r, f) {
+              vetoed = if iset_has(r.copy_shared, f.site) || iset_has(r.yield_shared, f.site) || found_has(r.points_found, f) || found_has(r.sibling_write_found, f) || found_has(r.caller_contract_found, f) {
                 false
               } else if f.kind == "leak" {
                 store_records_story::vetoes_leak(r, f.site)

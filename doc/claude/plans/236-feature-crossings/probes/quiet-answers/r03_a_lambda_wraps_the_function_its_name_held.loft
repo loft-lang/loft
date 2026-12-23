@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q31 — the same shape read as a wrapper (quiet-answers.md).
+// Before the ruling `log` inside the new lambda was the previous `log` (`@FR-L-CapHeap`, the
+// value at the build), so the line wrapped it; Python reads the same line as recursion and stops
+// with RecursionError.  Ruled C: refused (`@FR-L-CapSelf`); the wrapper names the previous
+// function first, `base = log`, which runs (suite `closures/L-CapSelf/`).
+// REFUSED: 'log' is the variable this lambda is being assigned to
+fn main() {
+  log = fn(s: text) -> text { "<{s}>" };
+  println(log("a"));
+  log = fn(s: text) -> text { log("[x] {s}") };
+  println(log("hi"));
+}

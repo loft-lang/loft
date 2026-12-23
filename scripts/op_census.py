@@ -52,7 +52,7 @@ loud.
 
 The same holds for WHICH FUNCTIONS are read.  A plain `introspect --show-bytecode` lists a
 file's `n_` functions and leaves out its lambdas, methods and drop cascades, so an operator
-emitted only inside a lambda (`OpFreeRefOrHandUp` is one) read as unexercised.  Every run
+emitted only inside a lambda read as unexercised.  Every run
 therefore asks for `--all-fns` and sorts the functions itself, by the file each
 `byte-code for <file>:` header names; `_guard` refuses a run that read no lambda body.
 

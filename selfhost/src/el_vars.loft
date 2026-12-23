@@ -176,6 +176,16 @@ pub struct PendingLoopWrite {
 // `Function::amp_link_edges`' pair: `link` was bound `&target`.
 pub struct LinkEdge { pub link: integer, pub target: integer }
 
+// The values a fn local may have been assigned: the fn locals named, in how many assignments,
+// whether one is a lambda that captures nothing, and whether one is a closure with no name.
+pub struct FnSources {
+  pub v: integer,
+  pub named: vector<integer> = [],
+  pub binds: integer = 0,
+  pub plain: boolean = false,
+  pub unnamed: boolean = false
+}
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -550,6 +560,8 @@ pub struct Vars {
   // (Beside each, the lambda it holds, -1 once it was bound to two: `fn_lambda_of`'s MAX.)
   pub closure_bound_d: vector<integer> = [],
   pub closure_made: boolean = false,
+  // What each fn local's assignments so far may have given it (`el_fn_sources`).
+  pub fn_sources: vector<FnSources> = [],
   pub closure_made_d: integer = -1,
   // The cell a re-pointed `&` PARAMETER points at (`repoint_slot_param`), per parameter, in step.
   pub repoint_cells: vector<integer> = [],
@@ -800,8 +812,8 @@ pub fn loop_kind(v: Vars, name: text) -> NameKind {
 // `@FR-B-Name` — `Function::find`: the variable `name` names in its kind's table; a `Spelled`
 // name is also looked up in the other.  -1 for none.
 fn find(v: Vars, name: text, kind: NameKind) -> integer {
-  made_nr = if v.made_names[name] == null { -1 } else { v.made_names[name].nr };
-  prog_nr = if v.names[name] == null { -1 } else { v.names[name].nr };
+  made_nr = if v.made_names[name] == null { -1 } else { v.made_names[name]!.nr };
+  prog_nr = if v.names[name] == null { -1 } else { v.names[name]!.nr };
   own = if in_made(kind) { made_nr } else { prog_nr };
   other = if in_made(kind) { prog_nr } else { made_nr };
   if own >= 0 || other < 0 {
@@ -1227,7 +1239,7 @@ pub fn unmark_built(v: Vars, nr: integer) {
 
 // `Parser::var_usages(nr, false)`: take back a use, never below none.
 pub fn drop_use(v: Vars, nr: integer) {
-  if v.vars[nr].uses > 0 {
+  if v.vars[nr]!.uses > 0 {
     v.vars[nr].uses -= 1;
   }
   // (`towards_set`: the `=` target's own mention, taken back by its route — loft#1816.)
@@ -1239,7 +1251,7 @@ pub fn drop_use(v: Vars, nr: integer) {
 // `Function::reads`: the mentions of `nr` that READ it — its uses minus the `=` target mentions
 // a route left counted (loft#1816).  What the dead-store and never-read lints ask.
 pub fn reads(v: Vars, nr: integer) -> integer {
-  u = v.vars[nr].uses;
+  u = v.vars[nr]!.uses;
   m = v.target_mentions[nr] ?? 0;
   if u > m { u - m } else { 0 }
 }

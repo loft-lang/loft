@@ -83,6 +83,10 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
   whose target is known (`use_analysis::callee_of`): bound into a local that also takes a
   borrow, its answer's only holder is the run-time hand-up (`@PLN239` P4 S7 step 4).
+- **A body a call through a value reaches, a record** (a lambda, a value body `__vb_…`)
+  answers in the call's buffer, never a store a parameter holds: the caller frees the
+  answer (`variants::value_call_answers_owned`), so such an answer is a `wrong-end` finding
+  (`@FR-O-Opaque`).  `LOFT_RECORDS_NO_VALUE_ANSWER=1` stays silent.
 - **Bind, a fn-ref known to hold one lambda** — the variable table's `fn_lambda_of(f) = L` says
   every value bound to `f` is `L`'s closure; `f`'s release then runs `L`'s record cascade and a
   call through `f` calls `L` directly.  A bind of any other value to such an `f` (null aside) is
@@ -722,6 +726,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_EVERY_BUILD_BACKING` — only the last build's backing is handed to a record.
 - `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS` — a staying record owns a join-bound capture rebound later.
 - `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.
+- `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one.
 - `LOFT_NO_ARM_WRITTEN_JOIN` — a written-out branch is not read as a join of its arms' stores.
 - `LOFT_NO_RECORD_SNAPSHOT_RELEASES` — a build releases a displaced slot the snapshot also releases.
 - `LOFT_NO_SNAPSHOT_KEEPS_REFILL` — a snapshot rebuild releases a capture the record takes again.
@@ -738,33 +743,32 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_PASS_CAPTURE_RECORD` — a record an earlier pass built keeps a pass's own capture from release (a leak).
 - `LOFT_NO_VALUE_CALL_OWNER` — a borrowing local holds a value call's answer by a bare pointer (a leak per call).
 - `LOFT_NO_FKEEP_REBUILD_DETACH` — a rebuild's release leaves the `__fkeep_N` snapshot naming the record.  Two closure records
-built over a loop-reassigned capture between the same two assignments group by the store
-they adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`);
-`LOFT_NO_LOOP_CAPTURE_GROUP=1` lets each own it, and both cascades free it.  Two captures
-through different locals over one root (a view `p = s.inner`, a fn alias `pick = fwd`) group by
-the root at its assignment; `LOFT_NO_CAPTURE_ROOT_GROUP=1` groups them by their own names.  A call that
+built over a loop-reassigned capture between the same two assignments group by the store they
+adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`); `LOFT_NO_LOOP_CAPTURE_GROUP=1` lets
+each own it, and both cascades free it.  Two captures through different locals over one root (a
+view `p = s.inner`, a fn alias `pick = fwd`) group by the root at its assignment;
+`LOFT_NO_CAPTURE_ROOT_GROUP=1` groups them by their own names, and `LOFT_NO_BRANCH_SHARED_BORROW=1` a branch's choice by its own name, not its arms'.
+`LOFT_NO_CHOSEN_CLOSURE_CAPTURE=1` lets a lambda capture a choice without what it was chosen from;
+`LOFT_NO_ARM_CAPTURE_RELEASE=1` picks one owner for every arm.  A call that
 delivers into the caller's hidden buffer gets no second owner from `own_fresh_binds`;
 `LOFT_FRESH_BIND_BESIDE_BUFFER=1` gives it one.  A yielded tuple unboxed from a call's record
 hands that record's work-ref to the consumer (`yield_handed_temps`), and one unboxed from an
 existing value copies its record members (`yield_owned_value`); `LOFT_NO_UNBOX_YIELD_HANDOVER=1`
-does neither.  The records model a handing-over `yield` (its stores are the consumer's, its
-handed temps forgotten) instead of giving up on a generator.  A `&` link to a collection
-(`c = &h`) never takes a free (every whole-value write goes through it);
-`LOFT_NO_LINK_NEVER_FREE=1` lets it free as an owner.  A local bound once to a projection of
-a lifted call result (`own = mk(n).bounds`) views the lift; `LOFT_NO_LIFT_PROJECTION_VIEW=1`
-keeps it owning.  A tagged-slot read off a call's record (`x = fresh_h(k).e`) borrows the
-work-ref that holds the record (`read_through_enum_slot`); `LOFT_NO_SLOT_READ_VIEW=1` types it
-as an owner.
-The records follow a tuple local's members as variables of their own (`t.i`), so a member's
-release and a second name's release of the same store meet.  At a
-scope's end the sweep releases one store once where two names hold it
+does neither.  The records model a handing-over `yield` (its stores are the consumer's, its handed
+temps forgotten) instead of giving up on a generator.  A `&` link to a collection (`c = &h`) never
+takes a free (every whole-value write goes through it); `LOFT_NO_LINK_NEVER_FREE=1` lets it free
+as an owner.  A local bound once to a projection of a lifted call result (`own = mk(n).bounds`)
+views the lift; `LOFT_NO_LIFT_PROJECTION_VIEW=1` keeps it owning.  A tagged-slot read off a call's
+record (`x = fresh_h(k).e`) borrows the work-ref that holds the record (`read_through_enum_slot`);
+`LOFT_NO_SLOT_READ_VIEW=1` types it as an owner. The records follow a tuple local's members as
+variables of their own (`t.i`), so a member's release and a second name's release of the same
+store meet.  At a scope's end the sweep releases one store once where two names hold it
 (`scopes::get_free_vars`): a fn-ref and the local closure record it was built over
 (`LOFT_NO_FNREF_STAND_DOWN=1` frees both), a record a capturing record's cascade adopts
 (`LOFT_NO_CAPTURED_RECORD_STAND_DOWN=1`, ordered innermost-first ahead of the earliest
-participating release unless `LOFT_NO_CAPTURED_STAND_DOWN_ORDER=1`), and a captured vector local beside its `__vdb_N`
-backing (`LOFT_NO_CAPTURED_VIEW_STAND_DOWN=1`).  A
-**guarded** free (one that asks first whether the store is live, as `OpStoreLive` does) is
-not a re-free.
+participating release unless `LOFT_NO_CAPTURED_STAND_DOWN_ORDER=1`), and a captured vector local
+beside its `__vdb_N` backing (`LOFT_NO_CAPTURED_VIEW_STAND_DOWN=1`).  A **guarded** free (one that
+asks first whether the store is live, as `OpStoreLive` does) is not a re-free.
 
 ## Measuring: the sweep
 
@@ -933,17 +937,21 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     buffer was renamed, and `@catches:` on the cell reading CAUGHT.
   - *A first bind's stale slot on the C backend* — cell `H-FreeTwice/a-temporary-first-bound-in-
     a-loop-takes-no-store-it-moved-on`, cure switch `LOFT_C_FIRST_KEEPS_SLOT=1`.  The sweep reads
-    CLEAN: the double free exists only in the C writer's assumption that a first bind's slot is
-    its own, which the IR the records read does not carry.  Owed: decide its home — a record of
-    a local whose value moved on to another name (the slot names a store it no longer owns), or
-    a lowering-census row for a first bind the C writer lowers into its held store.
+    CLEAN: the double free is the C writer's assumption that a first bind's slot is its own, which
+    the IR the records read does not carry.  Owed: a record of a local whose value moved on to
+    another name, or a lowering-census row for a first bind lowered into its held store.
   - *A deferred copy taken in an exit release* — cell `R-DeferredCopy/no-deferred-copy-is-
     taken-in-an-exit-release-after-the-local-is-dead`, cure switch `LOFT_NO_SCAFFOLD_SITE=1`.
     The sweep reads **MISS** with `--native` (leak) and CLEAN without: the copy point is the C
     writer's own (`@FR-R-DeferredCopy`), placed from `lease` liveness, and the IR the records
     read is the same with the switch on.  Owed: a record of each copy point the C writer takes
-    (a store minted into the witness), or the points decided in the IR where the records read
-    them.
+    (a store minted into the witness), or the points decided in the IR where the records read them.
+  - *Releases only the C writer makes*: `--native` reads **MISS**, the IR the records read is
+    unchanged; owed: their records.  A rebind copied from inside its own store (`O-Owner/a-rebind-
+    copied-…`, `LOFT_C_ALIASED_PRIOR_KEEP=1`, leak); a discarded `par` answer in its row's buffer
+    (`O-Owner/a-discarded-par-answer-…`, `LOFT_C_PAR_DISCARD_FREES_BUFFER=1`, re-free).
+  - *A view temp joined into a rebound local's deps* (`covered_by_deps`) — seen only in lil's
+    native elaborator (`walk_fn_lints` frees twice).  Owed: a cell, a switch on the cure, a reading.
   - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
     `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
     (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness
@@ -961,35 +969,28 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     that copy and of the buffer's free, and the three rows leaving `tests/catches_records.baseline`.
   - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
     cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
-    - `z0`, one value dropped twice.  Read only under `LOFT_RECORDS_HOOK_TWICE=1`, which is
-      opt-in: `dropped_must` means "hooked on every path where live", and a loop join leaves a
-      store only maybe live, so 92 correct programs read as two drops.  Owed: a path-sensitive
-      hook state.
+    - `z0`, one value dropped twice, read only under the opt-in `LOFT_RECORDS_HOOK_TWICE=1`: a
+      loop join leaves a store only maybe live, so 92 correct programs read as two drops under
+      `dropped_must` ("hooked on every path where live").  Owed: a path-sensitive hook state.
     - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
       file it under the call site's role, joined with pass one's freed store, and the identity
       test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
-    — the cure follows the self-host porter's report; no program here fails without it.  Owed:
-    the porter's failing shape as a suite cell, then its checker reading.
+    — no program here fails without the cure.  Owed: the porter's shape as a cell, its reading.
 
-- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's
-  real heap should match one graph of that line's state; none matching is a fault of the
-  graphs, named there.  It would test the graphs against the run rather than the suite's
-  runtime detectors.  Not built; no trigger yet.
+- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's heap
+  should match one graph of that line's state; none matching is a fault of the graphs.  Not built.
 
 ## Phases
 
-1. **Records beside the checker.**  Built, as an observer: `src/store_records.rs`.
-2. **The lowering decided once.**  Built for the store effect: `bind_lowering` decides every
-   assignment's arm and displaced free, the bytecode writer and the records read only that,
-   and the C writer is held to it by the census gate above.  Not built: the decision as a node
-   of the IR, which phase 5 needs before a writer can stop asking `bind_lowering` per site.
+Phases 1 and 2 are built ([STORE_RECORDS-history.md](STORE_RECORDS-history.md)).
+
 3. **Checks on the records.**  Re-base the leak, double-end, use-after-end and wrong-end
    checks on the records; drive the sweep's MISS and STATIC counts to 0, one shape at a time,
    each with its suite cell.
 4. **Gate.**  The suite runner and CI fail on a checker finding, as they do on a runtime one.
-5. **Frees from the records.**  The code generator places frees from the records, and the
-   `deps`-derived facts become one input to them rather than a second answer.
+5. **Frees from the records**, once each assignment's lowering is a node of the IR: the code
+   generator places frees from them, the `deps`-derived facts one input, not a second answer.
 6. **The port's own decisions.**  The checks read only `Data` (`lifetime_check::observe`), and
    `ir_read::read_data` rebuilds a `Data` from a store image, so the self-hosted front end's IR
    can be checked directly once it carries the port's own scope pass: today gate E compares the

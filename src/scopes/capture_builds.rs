@@ -12,6 +12,7 @@ use super::capture_adoption::{
     record_store_leaves_frame,
 };
 use super::closure_keep::pass_confined_records;
+use super::insert_free::expr_ends_in_return;
 use crate::data::{Data, Type, Value, v_if};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 pub(crate) use crate::variables::CaptureBuilds;
@@ -176,7 +177,7 @@ fn captured_only_by_borrowers(
     v: u16,
 ) -> bool {
     let handed = crate::keys::handed_host_borrows() && !built_with.handed_host.is_empty();
-    if built_with.pass_confined.is_empty() && !handed {
+    if built_with.pass_confined.is_empty() && !handed && built_with.branch_shared.is_empty() {
         return false;
     }
     // A boxed `__cell_` a closure mutates is minted FOR the record, which adopts it when the
@@ -201,7 +202,8 @@ fn captured_only_by_borrowers(
             continue;
         }
         let borrows = (handed && built_with.handed_host.contains(record))
-            || (!cell && built_with.pass_confined.contains(record));
+            || (!cell && built_with.pass_confined.contains(record))
+            || built_with.branch_shared.contains(&(*record, v));
         if !borrows {
             return false;
         }
@@ -597,7 +599,262 @@ pub(crate) fn capture_build_backings(
         _ => {}
     });
     pick_exit_hands(data, function, code, &mut out);
+    if builds_records && crate::keys::branch_shared_borrow() {
+        borrow_branch_shared(data, function, code, &mut out);
+    }
     out
+}
+
+/// One fn-ref capture of a closure build: the record local, the captured local, and the
+/// closures the capture may hold.
+struct FnCapture {
+    record_local: u16,
+    capture: u16,
+    held: FnValue,
+}
+
+/// The closures a fn-ref value may be, each named by the local that first held it and that
+/// local's assignment count, and whether a branch chose among its arms' — an arm that captures
+/// nothing names no closure, so one name alone does not say the value always holds it.
+#[derive(Clone, Default)]
+struct FnValue {
+    roots: Vec<(u16, u32)>,
+    branch: bool,
+}
+
+impl FnValue {
+    fn add(&mut self, root: (u16, u32)) {
+        if !self.roots.contains(&root) {
+            self.roots.push(root);
+        }
+    }
+}
+
+/// What fn-ref value `v` may hold ([`FnValue`]), added to `out`.  A lambda that captures nothing
+/// has no record to release and names none; a new record, or a call's answer, is held first by
+/// the local being assigned (`fresh`).
+fn fn_value(v: &Value, held: &HashMap<u16, FnValue>, fresh: (u16, u32), out: &mut FnValue) {
+    match v.unspan() {
+        Value::Var(w) => match held.get(w) {
+            Some(value) => {
+                value.roots.iter().for_each(|&r| out.add(r));
+                out.branch |= value.branch;
+            }
+            None => out.add((*w, 0)),
+        },
+        Value::If(_, t, f) => {
+            out.branch = true;
+            fn_value(t, held, fresh, out);
+            fn_value(f, held, fresh, out);
+        }
+        Value::Block(bl) => {
+            if let Some(last) = bl.operators.last() {
+                fn_value(last, held, fresh, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                fn_value(last, held, fresh, out);
+            }
+        }
+        Value::Int(_) | Value::Null | Value::FnRef(_, u16::MAX, _) => {}
+        _ => out.add(fresh),
+    }
+}
+
+/// The walk that names what each fn-ref capture may hold, path by path: the arms of a branch
+/// start from one state and meet in one, so `a = inner; if c { a = fwd }` is a branch's choice
+/// as `a = if c { fwd } else { inner }` is.
+struct FnCaptureWalk<'a> {
+    data: &'a Data,
+    function: &'a Function,
+    set_dbref: u32,
+    held: HashMap<u16, FnValue>,
+    count: HashMap<u16, u32>,
+    captures: Vec<FnCapture>,
+}
+
+impl FnCaptureWalk<'_> {
+    fn visit(&mut self, n: &Value) {
+        match n.unspan() {
+            Value::If(test, t, f) => {
+                self.visit(test);
+                let before = self.held.clone();
+                self.visit(t);
+                let then = std::mem::replace(&mut self.held, before);
+                self.visit(f);
+                // An arm that returns reaches nothing after the branch.
+                if expr_ends_in_return(f) {
+                    self.held = then;
+                } else if !expr_ends_in_return(t) {
+                    self.meet(then);
+                }
+            }
+            // A pass reads what the pass before it left, so the body is read twice.
+            Value::Loop(bl) => {
+                for _ in 0..2 {
+                    let before = self.held.clone();
+                    bl.operators.iter().for_each(|op| self.visit(op));
+                    self.meet(before);
+                }
+            }
+            Value::Set(v, rhs) => {
+                self.visit(rhs);
+                // A name set to null holds nothing to share: the scope pass empties each name
+                // where it lets go, and this walk answers the same before that pass and after.
+                if matches!(self.function.tp(*v).base(), Type::Function(..))
+                    && !matches!(rhs.unspan(), Value::Null)
+                {
+                    let c = self.count.entry(*v).or_default();
+                    *c += 1;
+                    let mut value = FnValue::default();
+                    fn_value(rhs, &self.held, (*v, *c), &mut value);
+                    self.held.insert(*v, value);
+                }
+            }
+            node => {
+                if let Value::Call(d, args) = node
+                    && *d == self.set_dbref
+                    && let Some(Value::Var(record_local)) = args.first().map(Value::unspan)
+                    && is_record_local(self.function, *record_local)
+                    && let Some((capture, true)) = filled_capture(self.data, args.get(2))
+                {
+                    self.capture(*record_local, capture);
+                }
+                node.for_each_child(&mut |c| self.visit(c));
+            }
+        }
+    }
+
+    /// Two paths meet: a name that holds different closures on them was chosen by the branch.
+    fn meet(&mut self, other: HashMap<u16, FnValue>) {
+        for (v, theirs) in other {
+            let mine = self.held.entry(v).or_default();
+            let same = mine.roots.len() == theirs.roots.len()
+                && theirs.roots.iter().all(|r| mine.roots.contains(r));
+            mine.branch |= theirs.branch || !same;
+            theirs.roots.into_iter().for_each(|r| mine.add(r));
+        }
+    }
+
+    fn capture(&mut self, record_local: u16, capture: u16) {
+        let now = self.held.get(&capture).cloned().unwrap_or_else(|| FnValue {
+            roots: vec![(capture, 0)],
+            branch: false,
+        });
+        match self
+            .captures
+            .iter_mut()
+            .find(|c| c.record_local == record_local && c.capture == capture)
+        {
+            Some(seen) => {
+                seen.held.branch |= now.branch;
+                now.roots.into_iter().for_each(|r| seen.held.add(r));
+            }
+            None => self.captures.push(FnCapture {
+                record_local,
+                capture,
+                held: now,
+            }),
+        }
+    }
+}
+
+/// Every fn-ref capture in `code`, in program order, with the closures it may hold there.
+fn fn_captures(data: &Data, function: &Function, code: &Value) -> Vec<FnCapture> {
+    let mut walk = FnCaptureWalk {
+        data,
+        function,
+        set_dbref: data.def_nr("OpSetDbRef"),
+        held: HashMap::default(),
+        count: HashMap::default(),
+        captures: Vec::new(),
+    };
+    walk.visit(code);
+    walk.captures
+}
+
+/// loft#2929, `@FR-L-CapOne` — `a = if c { fwd } else { inner }` hands a record that captures `a`
+/// the closure `fwd` on some runs, so a record that captures `fwd` beside it may hold the same
+/// store.  Which runs those are is not known here, but who OUTLIVES the frame is: a record that
+/// is only called in the scope it was built in ([`ClosureClass::Confined`]) never needs to own
+/// what it captured.  So each such record of the group borrows; the one record that is not
+/// confined owns, and where there is none the frame keeps the release it has.  Two records that
+/// may both leave have no owner the program text names, and keep their adoption.  One record
+/// that leaves owns through the capture that names the closure itself, where it has one.
+fn borrow_branch_shared(data: &Data, function: &Function, code: &Value, out: &mut CaptureBuilds) {
+    let caps = fn_captures(data, function, code);
+    if caps.len() < 2 || !caps.iter().any(|c| c.held.branch) {
+        return;
+    }
+    let confined: HashSet<u16> = super::closure_classes(data, function, code)
+        .into_iter()
+        .filter(|&(_, k)| k == super::ClosureClass::Confined)
+        .map(|(r, _)| r)
+        .collect();
+    let mut seen = vec![false; caps.len()];
+    for start in 0..caps.len() {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut group = vec![start];
+        let mut at = 0;
+        while at < group.len() {
+            let of = group[at];
+            for (i, other) in caps.iter().enumerate() {
+                if !seen[i]
+                    && other
+                        .held
+                        .roots
+                        .iter()
+                        .any(|r| caps[of].held.roots.contains(r))
+                {
+                    seen[i] = true;
+                    group.push(i);
+                }
+            }
+            at += 1;
+        }
+        let joined = group.iter().any(|&i| caps[i].held.branch);
+        let coexist = group.iter().enumerate().any(|(n, &i)| {
+            group[n + 1..].iter().any(|&j| {
+                let (a, b) = (caps[i].record_local, caps[j].record_local);
+                a == b || !super::capture_adoption::builds_are_mutually_exclusive(code, a, b)
+            })
+        });
+        if !joined || !coexist {
+            continue;
+        }
+        let leavers: Vec<usize> = group
+            .iter()
+            .copied()
+            .filter(|&i| !confined.contains(&caps[i].record_local))
+            .collect();
+        // One record may hold a closure both by its own name and through the branch
+        // (`fn(q) { if d { a(q) } else { fwd(q) } }`): the capture that always holds it owns.
+        // Asked record by record: a function may answer either of two such records, and the one
+        // that stays is stood down in the arm that returns the other.
+        let covered = leavers.iter().all(|&i| {
+            caps[i].held.roots.iter().all(|r| {
+                leavers.iter().any(|&j| {
+                    caps[j].record_local == caps[i].record_local
+                        && !caps[j].held.branch
+                        && caps[j].held.roots.contains(r)
+                })
+            })
+        });
+        if leavers.len() > 1 && !covered {
+            continue;
+        }
+        for &i in &group {
+            let c = &caps[i];
+            let borrows = confined.contains(&c.record_local) || (covered && c.held.branch);
+            if borrows && let Type::Reference(record, _) = function.tp(c.record_local).base() {
+                out.branch_shared.insert((*record, c.capture));
+            }
+        }
+    }
 }
 
 /// loft#2889, `@FR-L-CapOwn` — the builds whose captures the frame keeps and hands, at their

@@ -4,6 +4,7 @@
 // Expression elaboration, part: assignments to places (fields, elements, keyed slots), declarations
 // and record field defaults.
 // A compound write through a name that stands for a place is part of references `&T` (`@F21`).
+use el_fn_sources;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -1077,6 +1078,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   vars.self_read = outer_self;
   vars.self_stage = outer_stage;
   pt = p.tp;
+  // A DENSE record place is no slot of `S?`: a tagged value stored there is the pointer, as a
+  // local's is (`@FR-L-Null-Which`), and the store below reports it (`@FR-N-Store`, @C163).
+  if op == "=" {
+    x = el_ex_into::dense_read(e, vars, x, el_types::base(pt));
+  }
   // `@FR-Col-Insert` (`@FR-B-Ref-Read`) — collection `+=` routes in `el_ex_append`.
   if op == "+=" {
     pca = el_ex_append::place_collection_append(e, vars, p, x, is_tvfield);
@@ -1499,7 +1505,21 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     return ex(w1!, ir::TyVoid);
   }
   if op == "=" && struct_ref(e, el_types::base(pt)) >= 0 {
-    if !(pt is TyOptional) && (x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) == struct_ref(e, el_types::base(pt)) && el::def(e, struct_ref(e, el_types::base(pt))).def_type == el::DT_STRUCT && calls(e, el_ir::unspan(p.code), "OpGetField") {
+    // (An element whose index is proven is a dense place too.)
+    dense_place = calls(e, el_ir::unspan(p.code), "OpGetField") || calls(e, el_ir::unspan(p.code), "OpGetVector") || calls(e, el_ir::unspan(p.code), "OpVectorRef");
+    // A bare `null` into a dense record place is the type's default (@C163, `copy_ref`).
+    if !(pt is TyOptional) && x.tp is TyNull && el::def(e, struct_ref(e, el_types::base(pt))).def_type == el::DT_STRUCT && dense_place {
+      ntd = el_ex_object::object_expr(e, vars, el::def(e, struct_ref(e, el_types::base(pt))).name, "", [], null);
+      if !e.first_pass {
+        nnm = el_convert::source_type_name(e, el_types::base(pt));
+        el::diag_warn(e, "null-into-non-null", e.at, "`null` is stored into the assignment target of the non-null type `{nnm}` — the slot takes `{nnm}`'s default, as `?` gives it; declare it `{nnm}?` to make that explicit");
+      }
+      if e.first_pass || el_types::is_unknown(ntd.tp) {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      return record_place_write(e, vars, p.code, el_types::base(pt), ntd);
+    }
+    if !(pt is TyOptional) && (x.tp is TyOptional) && struct_ref(e, el_types::base(x.tp)) == struct_ref(e, el_types::base(pt)) && el::def(e, struct_ref(e, el_types::base(pt))).def_type == el::DT_STRUCT && dense_place {
       if !e.first_pass {
         fcure = el_convert::null_cure(e, vars, x.code, "the assignment target", el_convert::source_type_name(e, el_types::base(x.tp)), false);
         _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), el_types::base(pt), "the assignment target", e.at, consequence: "when it is null the slot takes `{el_convert::source_type_name(e, el_types::base(pt))}`'s default, as `?` gives it", cure_for: fcure);
@@ -2120,15 +2140,22 @@ pub fn staged_place_source(e: el::El, vars: el_vars::Vars, place: ir::Node, code
 // A variant literal qualified by its enum (`Ch::Beta { n: 2 }`) is the variant's literal: the
 // variant `member` of enum `name`, or "" when the qualifier names no enum holding it.
 pub fn qualified_variant(e: el::El, name: text, member: text) -> text {
+  if qualified_enum(e, name, member) >= 0 { member } else { "" }
+}
+
+// The enum `name` of a qualified variant `name::member`, or -1.  The variant is looked up under
+// its enum (`variant_of`, as Rust's `Data::variant_of`): a struct or another enum's variant of
+// the same name is no answer (`struct Pair` beside `Node::Pair`).
+pub fn qualified_enum(e: el::El, name: text, member: text) -> integer {
   if member == "" {
-    return "";
+    return -1;
   }
   en = el::def_nr(e, name);
-  vd = el::def_nr(e, member);
-  if en >= 0 && vd >= 0 && (el::def(e, en).def_type == el::DT_ENUM || el::def(e, en).def_type == el::DT_TYPE_TEMPLATE) && el::def(e, vd).def_type == el::DT_ENUM_VALUE && el::def(e, vd).parent == en {
-    return member;
+  if en >= 0 && (el::def(e, en).def_type == el::DT_ENUM || el::def(e, en).def_type == el::DT_TYPE_TEMPLATE) && el::variant_of(e, en, member) >= 0 {
+    en
+  } else {
+    -1
   }
-  ""
 }
 
 // Rewrite an enum-qualified variant literal node into its plain spelling, in place.
@@ -2136,7 +2163,9 @@ pub fn unqualify_literal(e: el::El, n: integer) {
   match e.p.nodes[n] {
     SStructLit { at, name, member, fields, base } => {
       v = qualified_variant(e, name, member);
-      if v != "" {
+      // (Only where the bare name is that variant: beside a `struct Pair`, `Node::Pair` stays
+      // qualified, and `object_expr` reads it under its enum.)
+      if v != "" && el::def_nr(e, v) == el::variant_of(e, qualified_enum(e, name, member), v) {
         e.p.nodes[n] = SStructLit { at: at, name: v, member: "", fields: fields, base: base };
       }
     },
@@ -2232,7 +2261,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   unqualify_literal(e, rhs);
   match e.p.nodes[rhs] {
     SStructLit { name: qn, member, fields: fs, base } => {
-      if (member != "" && !el::use_exists(e, qn)) || base != null {
+      if !el::literal_qualifier_known(e, qn, member) || base != null {
         el::refuse(e, "a qualified struct literal or an update");
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -4338,19 +4367,10 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   x = el_ex_assign::expression(e, vars, rhs!);
   vars.enum_hint = keep_decl_hint;
   vars.wide_lit_ok = keep_decl_wlo;
-  if vars.closure_made {
-    if v >= 0 && !vars.closure_bound.contains(v) {
-      vars.closure_bound += [v];
-      vars.closure_bound_d += [vars.closure_made_d];
-    } else if v >= 0 {
-      for dcb in vars.closure_bound {
-        if dcb == v && (vars.closure_bound_d[dcb#index] ?? -1) != vars.closure_made_d {
-          vars.closure_bound_d[dcb#index] = -1;
-        }
-      }
-    }
-    vars.closure_made = false;
+  if v >= 0 && el_types::base(declared!) is TyFunction {
+    el_fn_sources::note_value(e, vars, v, x.code);
   }
+  el_fn_sources::note_closure(vars, v);
   if vars.last_closure_w >= 0 && v >= 0 {
     vars.clos_fn += [v];
     vars.clos_w += [vars.last_closure_w];
@@ -4494,6 +4514,13 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // second pass, and the refusal would be lost.
   num_settled = numeric_scalar(x.tp) && numeric_scalar(declared!);
   if c == null && e.first_pass && !num_settled { c = x.code; }
+  // `@FR-Op-EnumNum`: a plain enum is no integer, a local declared `integer` included — refused
+  // with the cure where the value starts, as Rust's `refuse_enum_as_number` reports it.
+  if c == null && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::base(x.tp)) && el_types::base(declared!) is TyInteger {
+    dn = el_convert::source_type_name(e, el_types::base(declared!));
+    el::diag_error(e, el_ex_null::node_start(e, rhs!), "expected {dn}, got {el_convert::source_type_name(e, el_types::base(x.tp))} on `{name}`, declared `{dn}`{el_convert::enum_number_cure(e, x.tp, declared!)}");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   if c == null {
     if len([for de1 in e.diags.entries[diag_rhs0..] if de1.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
       if (!e.first_pass || num_settled) && !el_types::is_unknown(x.tp) && !el_types::is_unknown(declared!) {

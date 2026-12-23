@@ -111,6 +111,10 @@ pub fn demote_site(st: State, site: integer) {
   cur = skey(site, false);
   old = skey(site, true);
   got = info_get(st.stores, cur);
+  if got == null {
+    st.dropped_must = iset_rem(st.dropped_must, cur);
+    st.dropped_unless = unless_without(st.dropped_unless, cur);
+  }
   if got != null {
     info = got!;
     st.stores = stores_rem(st.stores, cur);
@@ -122,6 +126,15 @@ pub fn demote_site(st: State, site: integer) {
     } else {
       st.tagged = iset_rem(st.tagged, old);
     }
+    // Its hook state goes with it, as its tag does; the store minted next starts with none.
+    was_hooked = iset_has(st.dropped_must, cur);
+    st.dropped_must = iset_rem(st.dropped_must, cur);
+    if was_hooked && (old_quiet || iset_has(st.dropped_must, old)) {
+      st.dropped_must = iset_add(st.dropped_must, old);
+    } else {
+      st.dropped_must = iset_rem(st.dropped_must, old);
+    }
+    st.dropped_unless = unless_union([for du in st.dropped_unless { UnlessRow { sk: if du.sk == cur { old } else { du.sk }, spared: [for w in du.spared { w }] } }], []);
     old_got = info_get(st.stores, old);
     merged = if old_got != null {
       ji = join_info(old_got!, SInfo { sk: old, ..info });
@@ -410,7 +423,7 @@ pub fn join_state(r: Run, a: State, b: State) -> State {
     records: iset_union(a.records, b.records),
     placed: iset_union(a.placed, b.placed),
     dropped: iset_union(a.dropped, b.dropped),
-    dropped_unless: iset_union(a.dropped_unless, b.dropped_unless),
+    dropped_unless: unless_union(a.dropped_unless, b.dropped_unless),
     dropped_must: join_must_set(a, b, a.dropped_must, b.dropped_must),
     placeholders: join_must_set(a, b, a.placeholders, b.placeholders),
     lease_copied: lc,
@@ -573,7 +586,7 @@ pub fn state_eq(a: State, b: State) -> boolean {
   }
   if !iset_eq(a.nonnull, b.nonnull) || !iset_eq(a.copies, b.copies)
       || !iset_eq(a.records, b.records) || !iset_eq(a.placed, b.placed)
-      || !iset_eq(a.dropped, b.dropped) || !iset_eq(a.dropped_unless, b.dropped_unless)
+      || !iset_eq(a.dropped, b.dropped) || !unless_eq(a.dropped_unless, b.dropped_unless)
       || !iset_eq(a.dropped_must, b.dropped_must) || !iset_eq(a.tagged, b.tagged)
       || !iset_eq(a.placeholders, b.placeholders) {
     return false;

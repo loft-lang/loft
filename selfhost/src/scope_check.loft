@@ -64,6 +64,8 @@ use scope_exit_record;
 use scope_handles;
 use scope_capture_builds;
 use scope_rebound_captures;
+use scope_leaving_exit;
+use scope_capture_home;
 use store_records;
 use call_groups;
 
@@ -185,8 +187,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
         continue;
       }
       // A join copied into a container gives its bare call arms an owner before any analysis.
-      jr = scope_join_rewrite::write_out_joined_copies(b, d.code[0]!, d.variables);
       vars = scope_fn::copy_function(d.variables);
+      // `@FR-L-CapOwn` — a vector local captured in a loop has one backing.
+      homed = scope_capture_home::one_backing_per_capture(d.code[0]!, vars, ops);
+      jr = scope_join_rewrite::write_out_joined_copies(b, homed, vars);
       orig_code = scope_join_rewrite::reassociate_coalesce_chains(b, jr, vars);
       // `@FR-G-Hold` — a generator handle shared by a second holder takes a hold on its frame.
       orig_code = scope_handles::retain_shared_handles(b, d_nr, orig_code, vars);
@@ -341,7 +345,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       code = scope_const_fn::rewrite(b, d_nr, code, ph.function);
       // `@FR-R-CopyView` (after `return_field`, `rebind_place` and `const_fn`, refused above
       // where they would fire).
-      code = scope_copy_view::rewrite(b, code, ph.function);
+      code = scope_copy_view::rewrite(b, d_nr, code, ph.function);
       // `@FR-R-Compact`.
       code = scope_compact::rewrite(b, code);
       // `@FR-R-MoveLast`'s local clause, after `@FR-R-Compact` (refused above where it would fire).
@@ -438,6 +442,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   }
   // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
   scope_rebound_captures::detach_staying_record_backings(b, from, settled, ops);
+  scope_leaving_exit::keep_captures_at_loop_returns(b, from, settled, ops);
   // `@FR-H-Copy-Lease` — every copy of a type that declares `OpCopy` runs it on the new structure.
   scope_lease_calls::lease_calls(b, from, settled);
   // `@FR-H-TextReplace` — which text-field assignments release what they replace.

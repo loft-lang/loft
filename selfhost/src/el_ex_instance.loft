@@ -92,6 +92,12 @@ pub fn instance_for(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer 
   if inst < 0 { instantiate(e, g, types) } else { inst }
 }
 
+// Does the call bind a variable of template `g` to anything but that variable, from another
+// template (`instantiate_template`)?  A call `g` makes to itself has no instance to check against.
+fn binds_apart(e: el::El, g: integer, b: el_ex_generic::Binding) -> boolean {
+  g != e.context && len([for v in b.vars if match b.types[v#index] ?? ir::TyVoid { TyReference { n } => n != v, _ => true } { v }]) > 0
+}
+
 // Does this call bind each of template `g`'s variables to a type naming one of its own
 // variables (`instantiate_template`'s loft#761 arm) — inside a template that shares the
 // callee's placeholder?  A binding to ANOTHER variable is an open instance: refused by name.
@@ -101,6 +107,9 @@ pub fn binds_to_itself(e: el::El, g: integer, types: vector<ir::TypeT>) -> boole
   }
   b = el_ex_generic::template_binding(e, g, types);
   if b == null {
+    return false;
+  }
+  if binds_apart(e, g, b!) {
     return false;
   }
   for t in b!.types {
@@ -192,10 +201,15 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
       unbound += [if hash_at != null { tv_def[0..hash_at!] } else { tv_def }];
     }
   }
+  // The placeholders of two generics that spell a variable alike are one, so a call that binds it
+  // to another type (`g([x])`, both over `T`) mentions it too: it is checked at its own bindings.
+  renamed = in_template && binds_apart(e, g, b!);
   if len(unbound) > 0 {
-    if in_template || e.first_pass {
+    if (in_template && !renamed) || (e.first_pass && !in_template) {
       return g;
     }
+  }
+  if len(unbound) > 0 && !renamed {
     g_disp = if tmpl.name.starts_with("n_") { tmpl.name[2..] } else { tmpl.name };
     first_tmpl = if len(tmpl.attributes) > 0 {
       match el_types::base(tmpl.attributes[0]!.typedef[0] ?? ir::TyVoid) {
@@ -298,16 +312,12 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
 // (`@FR-F-Ret`): the substitution drops them, and they say which argument the answer borrows.
 fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text) -> integer {
   d = el::add_def(e, nm, ir::Position { ..el::def(e, g).position }, el::DT_FUNCTION);
-  tbinds: vector<el_types::TypeBinding> = [for hv0 in b.vars { el_types::TypeBinding { holder: hv0, bound: b.types[hv0#index] ?? ir::TyVoid } }];
   ai = 0;
   #decreases len(el::def(e, g).attributes) - ai
   while ai < len(el::def(e, g).attributes) {
     a = ir::Attribute { ..el::def(e, g).attributes[ai]! };
     at = a.typedef[0] ?? ir::TyVoid;
-    for hv in b.vars {
-      at = substitute(at, hv, b.types[hv#index] ?? ir::TyVoid);
-    }
-    at = el_types::close_open(e, at, tbinds);
+    at = el_ex_base::bind_holders(e, at, b.vars, b.types);
     // (`box_fn_tuple_return`: a callback the binding made answer a lifetime-bearing tuple
     // names its `__tuple<…>` record, as its concrete twin's type does.)
     at = el_ex_generic::inst_attr_type(e, at, ir::Position { ..el::def(e, g).position });
@@ -322,10 +332,7 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text
   rt = el::def(e, g).returned[0] ?? ir::TyVoid;
   from_tv = match el_types::base(rt) { TyReference { n: grn } => b.vars.contains(grn), _ => false };
   tmpl_ret_deps = el_types::deps(rt);
-  for hv in b.vars {
-    rt = substitute(rt, hv, b.types[hv#index] ?? ir::TyVoid);
-  }
-  rt = el_types::close_open(e, rt, tbinds);
+  rt = el_ex_base::bind_holders(e, rt, b.vars, b.types);
   if !el::def(e, g).returned_ref {
     rt = el_ex_tuple::tuple_return_rewrite(e, rt, from_tv, ir::Position { ..el::def(e, g).position });
   }
@@ -1804,6 +1811,16 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         t = el_ex_binary::present_check(e, vars, ops[0]!, b, b is TyReference && el_types::type_var(e, b) < 0, b is TyVector);
         if t != null {
           return t!;
+        }
+      }
+      // `@FR-G-Mono` — the deferred `== null` / `!= null` of a type-variable operand (a template
+      // the stdlib image carries, `null_first_less`): at the bound type it is the null test the
+      // concrete spelling makes, `builtin_op`'s dispatch, as Rust's `rewrite_generic_type_defaults`
+      // answers it with `null_test` or the typed-null compare.
+      if !is_tv_bound && h >= 0 && (bl.name == "tvnulleq" || bl.name == "tvnullne") && len(ops) == 1 {
+        nt = el_ex_generic::substitute_var(bl.result[0] ?? bound, h, bound);
+        if el_types::type_var(e, el_types::base(nt)) < 0 {
+          return el_ex_operator::builtin_op(e, vars, if bl.name == "tvnulleq" { "==" } else { "!=" }, ex(ops[0]!, nt), ex(ir::NdNull, ir::TyNull)).code;
         }
       }
       if !is_tv_bound && bl.name == "tvdefault" {

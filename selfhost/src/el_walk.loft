@@ -189,11 +189,11 @@ fn groups(edges: vector<vector<integer>>) -> vector<integer> {
       steps += 1;
       top = len(call) - 1;
       v = call[top];
-      k = cursor[top];
+      k = cursor[top]!;
       if k < len(edges[v]) {
         cursor[top] = k + 1;
         w = edges[v][k];
-        if index[w] < 0 {
+        if index[w]! < 0 {
           index[w] = counter;
           low[w] = counter;
           counter += 1;
@@ -361,7 +361,7 @@ pub fn rank(e: el::El) {
   index: vector<integer> = [for i in 0..n { -1 }];
   e.walk_members = [];
   for i in 0..n {
-    if index[comp[i]] < 0 {
+    if index[comp[i]]! < 0 {
       index[comp[i]] = len(e.walk_members);
       e.walk_members += [[]];
     }
@@ -443,7 +443,7 @@ fn first_needed(e: el::El, d: integer) -> integer {
   while len(at_g) > 0 {
     top = len(at_g) - 1;
     g = at_g[top];
-    k = at_k[top];
+    k = at_k[top]!;
     if k < len(e.walk_succ[g]!) {
       at_k[top] = k + 1;
       h = e.walk_succ[g]![k]!;

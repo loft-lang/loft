@@ -120,7 +120,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  other.  A closure record that LEAVES its defining frame takes the release over:
                  its cascade frees what it adopted, so the frame must not.  A record left BEHIND
                  never frees at all — the fn-ref type carries its frame dep so the scope sweep
-                 skips it — so there the frame's release is the store's only one.  The record's
+                 skips it — so there the frame's release is the store's only one.  In a loop
+                 the pass is the frame of what it binds: a record that ends with its pass
+                 lets go of every capture bound outside it, and a `return` inside the loop is
+                 the frame's end on that path, where the leaving record takes its captures.  The record's
                  reach is its CASCADE: a capture attribute the cascade does not follow is not
                  covered by any adoption, whatever the free-suppression believes.
                  The release a leaving closure takes over is the WHOLE of one — the
@@ -178,6 +181,22 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  and not only with its sibling: `if p { return |…| e.a; } return |…| e.a;`
                  builds one record inside the arm and one after it, never in opposite arms, and
                  the arm's return is what says the second cannot follow the first.
+                 A capture whose value a BRANCH chose (`a = if c { fwd } else { inner }`, or
+                 `if c { a = fwd }`) may hold any closure an arm names, so its record and one
+                 that captures `fwd` may adopt one store.  Of the records that may, each that is
+                 only called in the scope it was built in BORROWS, whichever arm ran; the one
+                 that leaves owns, and where none leaves the frame releases the closure.  One
+                 record that holds the closure both by its own name and through the branch owns
+                 it through the name.  A lambda that captures such a choice therefore captures
+                 the closures it was chosen from as well, each by its own name, and holds them
+                 as long as it lives.
+                 Where a function answers one of several records, exactly one OWNS the store in
+                 each arm: of the records that leave with that arm's value — the one handed
+                 out, and every closure it reaches through its captures — one.  That is one
+                 record in every arm where it can be, and different records in different arms
+                 where it cannot (`g` reaches the store through `m`, `h` holds it: `m` owns it
+                 where `g` leaves, `h` where `h` does).  A record that stays lets go, in that
+                 arm, of what leaves, and releases the rest after the arm's value is made.
   (L-CapTuple)   a tuple LITERAL with two or more closure members that capture one shared value
                  is REFUSED.  A tuple's members are released one by one, so (L-CapOne) has no
                  owner to pick: whichever member owned the value, a member released before the
@@ -187,7 +206,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  whether it is returned or kept in the frame.  A SCALAR capture is copied into
                  each record (L-CapScalar) and is not shared.  The cures the refusal names: one
                  closure that takes a selector argument, or a struct that holds the value with
-                 plain methods.
+                 plain methods.  A captured fn local that holds another local's closure, through
+                 an alias or a branch, shares THAT value: capturing `al` after `al = fwd` counts
+                 as capturing `fwd`, here and in (L-CapFields).
   (L-CapFields)  two closure FIELDS of one struct that capture one shared value are REFUSED,
                  for the reason (L-CapTuple) gives: the fields are released apart — an
                  overwrite of one field releases that field's record alone — so no one of them
@@ -218,6 +239,16 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  scope end.  A second rebind before the next build finds the local on its own
                  store and replaces it in place.  Every spelling of the rebind is one rule: a
                  literal, a call, a variable, a branch, a field and `[]`.
+  (L-CapSelf)    a lambda built on the right-hand side of `name = …` does not capture `name`.
+                 On a FIRST binding the name holds nothing yet.  On a rebinding of a FUNCTION
+                 value the line reads as recursion (`fact = fn(n) { … fact(n - 1) }`), while
+                 the capture would answer the PREVIOUS function and so wrap it; the line does
+                 not say which is meant.  So a call or a read of `name` inside such a lambda
+                 is refused, bound or not, and the refusal names both cures: a file-scope
+                 `fn name(…)` for recursion, and a name of its own for the previous function
+                 (`base = log; log = fn(s) { base(…) }`).  A rebinding of a DATA value is not
+                 refused: a lambda there reads the previous value, as (L-CapScalar) and
+                 (L-CapHeap) say.
 ```
 
 ⚠ **A REASSIGNMENT of the captured variable is not a mutation-through, and the two are worth
@@ -246,14 +277,6 @@ site, which only a NON-EMPTY keyed literal reaches, and keeps the `Set(v, Null)`
 `@FR-O-Latest`'s scan still learns the local was reassigned and the frame still frees what it
 now names.  Guard `1447b-a-captured-keyed-local-rebinds-into-a-fresh-store.loft`;
 `1324-…`'s keyed cell asserts the answer it used to leave open on purpose.
-
-The paragraph it replaces, kept because the shape of the question is worth reading: `e =
-[Row { k: 1, v: 51 }]` over a captured `hash` / `sorted` / `index` REFILLS the existing store
-rather than minting one, so the closure reads the reassigned value where the vector and struct
-spellings read the build-time one. Both are "the closure kept its `DbRef`"; what differs is
-whether a rebind mints. Measured on all three keyed kinds, both backends, and unchanged by
-loft#1324's fix — the store-lifetime half is correct either way, so this is a contract question
-rather than a leak, and it is open.
 
 ⚠ **Measured 2026-09-08 (loft#1447), and the shape of the fix is now known even though the
 contract call is not.** Both emission sites are the same two lines wearing different names —
@@ -307,6 +330,11 @@ vector shares it — mutating a field of the captured value afterwards shows up 
               spelled out or inferred from a literal, comprehension, `map` or generic instance);
               open-set per-element state lives in ordinary data fields beside a non-capturing
               `fn` field.
+              A STORED tuple is such a holder: a tuple that is a collection element, a struct
+              field, a capture, or a returned value with a text, a collection or a record in it
+              keeps a function's number in its `fn` member, so a capturing closure is refused
+              there, written in place, held in a tuple local, or handed to a callee that stores
+              the tuple.  A tuple of the frame holds one, is copied and is handed on.
               A fn LOCAL is capturing for this rule and for a fn-ref struct field when it ever
               held a closure: one built in this frame, one a call minted and handed it, or one
               read out of a tuple of this frame.  Such a local goes into neither a
@@ -339,7 +367,15 @@ with the closure's environment in scope.
 
 ## Deviations
 
-**OPEN: 0.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
+**OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
+
+- **D-clo-53** — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas and
+  the closure they may share has no name of its own, or a name that does not hold it on every run:
+  an arm of the choice is a lambda literal (`a = if c { fwd } else { fn(q) { q + k } }`), `fwd` is
+  bound again under a condition, or the answer is held in a local first (`r = if d { g } else { h };
+  r`).  The caller reads a released closure, or one is leaked.  The workaround: give each closure its own name before the branch, and return the
+  branch itself (`oth = fn(q) { q + k }; a = if c { fwd } else { oth }; …; if d { g } else { h }`).
+  Closes with closures as values (@PLN239 P5).
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2
 > → 0 → 1, each step a probe pushed one axis off what the oracle below holds fixed, and each

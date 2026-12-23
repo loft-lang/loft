@@ -4789,7 +4789,7 @@ log_info("Done in {(ticks() - start) / 1000} ms")
 
 = Safety
 
-Loft catches most mistakes at compile time. The ones that get through are surprises rather than crashes: a value that reads as null, a count in the wrong unit, a write that lands somewhere else than you meant. This page collects the ones that catch people out, and most sections prove themselves with a live example you can run. Helper used in the '??' double-evaluation example below. Increments the call counter and returns the given value unchanged.
+\@EXPECT\_WARNING: the left operand of this `\<` may be null Loft catches most mistakes at compile time. The ones that get through are surprises rather than crashes: a value that reads as null, a count in the wrong unit, a write that lands somewhere else than you meant. This page collects the ones that catch people out, and most sections prove themselves with a live example you can run. Helper used in the '??' double-evaluation example below. Increments the call counter and returns the given value unchanged.
 
 ```rust
 fn counted_call(calls: &integer, value: integer) -> integer {
@@ -4873,6 +4873,11 @@ For the first three, the reserved value is a value you can write, so there is on
   n = 1 / zero ?? null;
   assert(!n, "div-by-zero defended with `?? null` is null");
   assert(n != 0, "null is not zero; it is -9 223 372 036 854 775 808");
+```
+
+A null orders below every value, so `n \< 0` is true; comparing a value that may be null with `\<` warns, since a missing value passes every "less than" test.
+
+```rust
   assert(n < 0, "i64::MIN is the most negative 64-bit integer");
 ```
 

@@ -15,7 +15,6 @@ registered	@FR-I-Range	A range cursor's start is refused with the loop's answer 
 registered	@FR-I-Resume	The keyed cursor resumes by key in the port's `cursor_cast_expr`.	selfhost/src/el_ex_cast.loft
 registered	@FR-L-Null-Which	A struct enum's `E?` slot is read through to its record in the port's `read_through_enum_slot`.	selfhost/src/el_ex_into.loft
 registered	@FR-N-Join	An inferred local widened by a nullable write is the port's assignment elaboration.	selfhost/src/el_ex_assign.loft
-registered	@FR-Op-EnumNum	An integer names a plain enum's variant only in `1..=n` in the port's cast elaboration.	selfhost/src/el_ex_cast.loft
 registered	@FR-Slice-KeyedIter	A keyed range slice is refused at its own site in the port's vector elaboration.	selfhost/src/el_ex_vector.loft
 registered	@FR-Slice-Value	A vector slice met where a vector is wanted is materialised in the port's vector elaboration; a condition on a slice is refused by name by the port's `condition`.	selfhost/src/el_ex_vector.loft
 registered	@FR-T-Record	The port's `link_argument` refuses a tuple member handed to a `&` parameter by name.	selfhost/src/el_ex_link.loft

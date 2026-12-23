@@ -205,7 +205,7 @@ fn assigned_outside_loops_walk(n: ir::Node, out: vector<integer>) {
   }
 }
 
-fn built_backing(rhs: ir::Node, database: integer, get_field: integer) -> integer {
+pub fn built_backing(rhs: ir::Node, database: integer, get_field: integer) -> integer {
   u = scope_fn::unspan(rhs);
   match u {
     NdCall { def_nr: d, args } => if d == get_field && len(args) > 0 {
@@ -773,14 +773,14 @@ fn leaving_fnref_walk(n: ir::Node, f: ir::Function, g: integer, holders: vector<
   }
 }
 
-fn released_local(op: ir::Node, rb: Rebound) -> integer {
+pub fn released_local(op: ir::Node, free_ref: integer, free_distinct: integer) -> integer {
   u = scope_fn::unspan(op);
   match u {
-    NdCall { def_nr: d, args } => if (d == rb.op_free_ref || d == rb.op_free_distinct) && len(args) > 0 {
+    NdCall { def_nr: d, args } => if (d == free_ref || d == free_distinct) && len(args) > 0 {
       return ir_pass_tree::var_of(args[0]!) ?? -1;
     },
     NdIf { t, f: e } => if scope_fn::unspan(t) is NdNull {
-      return released_local(e, rb);
+      return released_local(e, free_ref, free_distinct);
     },
     _ => {}
   }
@@ -856,7 +856,7 @@ fn wrap_outside_leaving(n: ir::Node, rb: Rebound, kept_by: vector<KeptSlots>, st
 // assignment binds to a backing's store stands down: the backing's own release frees it
 // (`@FR-O-Complete`).
 fn wrap_leaving_op(op: ir::Node, rb: Rebound, kept_by: vector<KeptSlots>, stand_down: boolean) -> ir::Node? {
-  x = released_local(op, rb);
+  x = released_local(op, rb.op_free_ref, rb.op_free_distinct);
   if x < 0 {
     return null;
   }
@@ -892,8 +892,8 @@ fn wrap_leaving_op(op: ir::Node, rb: Rebound, kept_by: vector<KeptSlots>, stand_
   release
 }
 
-fn cascade_frees_slot(b: ir::Bundle, f: ir::Function, s: Slot, rb: Rebound) -> boolean {
-  rec = match scope_fn::base(scope_fn::tp(f, s.record)) {
+pub fn cascade_frees_slot(b: ir::Bundle, f: ir::Function, record: integer, off: integer, free_ref: integer, get_dbref: integer) -> boolean {
+  rec = match scope_fn::base(scope_fn::tp(f, record)) {
     TyReference { n: d } => d,
     _ => -1
   };
@@ -905,15 +905,15 @@ fn cascade_frees_slot(b: ir::Bundle, f: ir::Function, s: Slot, rb: Rebound) -> b
   if drop < 0 || len(b.data.definitions[drop]!.code) == 0 {
     return false;
   }
-  cascade_frees_walk(b.data.definitions[drop]!.code[0]!, s.off, rb)
+  cascade_frees_walk(b.data.definitions[drop]!.code[0]!, off, free_ref, get_dbref)
 }
 
-fn cascade_frees_walk(n: ir::Node, off: integer, rb: Rebound) -> boolean {
+fn cascade_frees_walk(n: ir::Node, off: integer, free_ref: integer, get_dbref: integer) -> boolean {
   u = scope_fn::unspan(n);
   match u {
-    NdCall { def_nr: op, args } => if op == rb.op_free_ref && len(args) == 1 {
+    NdCall { def_nr: op, args } => if op == free_ref && len(args) == 1 {
       match scope_fn::unspan(args[0]!) {
-        NdCall { def_nr: g, args: bargs } => if g == rb.op_get_dbref && len(bargs) == 2 && (ir_pass_tree::int_of(bargs[1]!) ?? -1) == off {
+        NdCall { def_nr: g, args: bargs } => if g == get_dbref && len(bargs) == 2 && (ir_pass_tree::int_of(bargs[1]!) ?? -1) == off {
           return true;
         },
         _ => {}
@@ -922,7 +922,7 @@ fn cascade_frees_walk(n: ir::Node, off: integer, rb: Rebound) -> boolean {
     _ => {}
   }
   for ch in scope_fn::children(u) {
-    if cascade_frees_walk(ch, off, rb) {
+    if cascade_frees_walk(ch, off, free_ref, get_dbref) {
       return true;
     }
   }
@@ -934,7 +934,7 @@ fn detach_backings_at_loop_exit(b: ir::Bundle, code: ir::Node, rb: Rebound, leav
   held: vector<BackingSlotLocal> = [];
   for entry in rb.slots {
     for s in entry.ss {
-      if scope_fn::has(leaving, s.record) || has_slot(rb.confined, s) || !cascade_frees_slot(b, f, s, rb) {
+      if scope_fn::has(leaving, s.record) || has_slot(rb.confined, s) || !cascade_frees_slot(b, f, s.record, s.off, rb.op_free_ref, rb.op_get_dbref) {
         continue;
       }
       for bk in backings_for(rb.backings, entry.c) {

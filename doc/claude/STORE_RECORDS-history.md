@@ -53,3 +53,12 @@ never what that store's records held, so the caller had no record of the capture
 drop skipped.  Closed by the answer-holds summary (STORE_RECORDS.md § The checks, beside the
 closure factories) and the cure switch `LOFT_NO_VARIANT_RELEASES_MEMBERS`, with which the cell
 reads CAUGHT; the cell carries `@catches:` for it.
+
+## Phases built, moved on 2026-12-22
+
+1. **Records beside the checker.**  Built, as an observer (`src/store_records.rs`): `LOFT_STORE_TABLE=<fn>`
+   prints them, `LOFT_OWN_ORACLE=check-records` reports their findings, `own_sweep.py --oracle check-records` counts them.
+2. **The lowering decided once.**  Built for the store effect: `bind_lowering` decides every
+   assignment's arm and displaced free, the bytecode writer and the records read only that,
+   and the C writer is held to it by the census gate above.  Not built: the decision as a node
+   of the IR, which phase 5 needs before a writer can stop asking `bind_lowering` per site.

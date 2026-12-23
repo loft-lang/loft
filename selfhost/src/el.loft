@@ -56,6 +56,15 @@ pub struct Capture {
 
 // `CaptureProofs::reads` (`@FR-N-Guard`): a capture read on pass 2, as the read of its record's
 // field; its proofs are kept under `el_ex_proof::CAPTURE_KEY` plus its place here.
+// `@FR-L-CapSelf` (`Parser::lambda_self_targets`): a name a lambda on the right-hand side of
+// the assignment being read may not capture — its first binding (`bound` false) or a rebinding of
+// a function value — with the function the assignment is read in.
+pub struct SelfTarget {
+  pub name: text,
+  pub context: integer,
+  pub bound: boolean
+}
+
 pub struct CaptureRead {
   pub code: ir::Node,
   pub name: text
@@ -484,6 +493,10 @@ pub struct El {
   // `Data::source`: 0 the standard library, 1 the program
   pub source: integer,
   pub first_pass: boolean,
+  // `Parser::enum_number_asked` (`@FR-Op-EnumNum`): the program asks for a plain enum's variant
+  // number here — an operator over two values of one enum, which the standard library answers
+  // through their numbers.  Anywhere else a plain enum is no integer (`el_convert::convert_value`).
+  pub enum_number_asked: boolean = false,
   // `Parser::header_sweep` (`@FR-F-Order`, @PLN250): pass 1 walks the program twice — 1 the
   // header sweep, which declares every item and steps over each function body; 2 the body
   // sweep, which reads each body into the definition the header sweep made; 0 otherwise.
@@ -693,6 +706,8 @@ pub struct El {
   // The lambda being read: the enclosing function's locals it captures, its closure record and
   // the `__closure` parameter they are read through (-1 where there is none yet).
   pub captures: vector<Capture>,
+  // `@FR-L-CapSelf`: the targets of the assignments being read, innermost last.
+  pub lambda_self_targets: vector<SelfTarget>,
   // The captures the lambda being read has read, and every write of one, by its own body or a
   // lambda nested in it (`Parser::relayed_capture_writes`): pass 1 fills it, pass 2 reads it.
   pub capture_reads: vector<CaptureRead> = [],
@@ -935,6 +950,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     stale: [],
     refused_instances: [],
     captures: [],
+    lambda_self_targets: [],
     shared_vecs: [],
     closure_rec: -1,
     closure_var: -1,
@@ -1133,6 +1149,34 @@ pub fn note_qualifier(el: El, name: text, lib: integer, at: integer) {
   }
   p = start_pos_at(el, at);
   el.qualifier_reach += [QualNote { from: el.source, name: name, lib: lib, file: p.file, line: p.line, pos: p.pos }];
+}
+
+// `@FR-L-CapSelf`: `name` is the target of an assignment whose right-hand side is being read.
+pub fn self_target(e: El, name: text) -> boolean {
+  for t in e.lambda_self_targets {
+    if t.name == name {
+      return true;
+    }
+  }
+  false
+}
+
+// `Parser::lambda_self_use`: the refusal for `name` used inside a lambda built on the right-hand
+// side of `name = …`; "" outside such a lambda, the assignment's own statement included.
+pub fn lambda_self_use(e: El, name: text) -> text {
+  i = len(e.lambda_self_targets) - 1;
+  #decreases i + 1
+  while i >= 0 {
+    t = e.lambda_self_targets[i]!;
+    if t.name == name && t.context != e.context {
+      if t.bound {
+        return "'{name}' is the variable this lambda is being assigned to — a lambda captures its variables when it is created, so here it would use the previous '{name}', not itself; for recursion declare a file-scope 'fn {name}(…)', and to wrap the previous function give it a name of its own first ('base = {name}')";
+      }
+      return "'{name}' is not bound yet — a lambda captures its variables when it is created, so it cannot use the variable it is being assigned to; for recursion declare a file-scope 'fn {name}(…)'";
+    }
+    i -= 1;
+  }
+  ""
 }
 
 pub fn diag_error(el: El, at: integer, msg: text) {
@@ -1906,9 +1950,18 @@ pub fn qualified_def(el: El, name: text, member: text) -> integer {
     return def_nr(el, name);
   }
   if !use_exists(el, name) {
-    return -1;
+    // `Enum::Variant` names the variant under its enum: its bare name may be another
+    // definition (`struct Pair` beside `Node::Pair`).
+    en = def_nr(el, name);
+    return if en >= 0 { variant_of(el, en, member) } else { -1 };
   }
   source_nr(el, get_source(el, name), member)
+}
+
+// Can a literal be qualified by `name`: a module that is used, or an enum `member` is a variant
+// of?  (Every other qualifier on a literal is refused.)
+pub fn literal_qualifier_known(el: El, name: text, member: text) -> boolean {
+  member == "" || use_exists(el, name) || qualified_def(el, name, member) >= 0
 }
 
 // `Data::any_source_nr`: the first definition named `name` in any source, or -1.
@@ -2168,13 +2221,26 @@ pub fn load_base(el: El, base: ir::Bundle, upto: integer, types_upto: integer) {
   el.base_def_count = len(el.b.data.definitions);
 }
 
-// `Data::get_possible`: the operator definitions named `prefix…`, in definition order.
+// `Data::op_family_member`: `name` is the family `op`'s name, alone or followed by its type's,
+// which starts with a capital letter (`OpNeInt`, never `OpNewRecord`).
+pub fn op_family_member(name: text, op: text) -> boolean {
+  if !name.starts_with(op) {
+    return false;
+  }
+  if len(name) == len(op) {
+    return true;
+  }
+  c = name[len(op)];
+  c >= 'A' && c <= 'Z'
+}
+
+// `Data::get_possible`: the operator definitions of the family `prefix`, in definition order.
 pub fn possible(el: El, prefix: text) -> vector<integer> {
   r: vector<integer> = [];
   for d in el.b.data.definitions {
-    if is_operator(d) && d.name.starts_with(prefix) {
+    if is_operator(d) && op_family_member(d.name, prefix) {
       for op in OP_PREFIXES {
-        if d.name.starts_with(op) && op == prefix {
+        if op_family_member(d.name, op) && op == prefix {
           r += [d#index];
         }
       }

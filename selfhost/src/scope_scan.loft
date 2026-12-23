@@ -42,7 +42,6 @@ pub struct Ops {
   pub free_text: integer,
   pub free_ref_tag: integer,
   pub free_if_distinct: integer,
-  pub free_or_hand_up: integer,
   pub create_stack: integer,
   pub database: integer,
   pub set_dbref: integer,
@@ -79,7 +78,6 @@ pub fn ops_of(b: ir::Bundle) -> Ops {
     free_text: scope_fn::def_nr(b, "OpFreeText"),
     free_ref_tag: scope_fn::def_nr(b, "OpFreeRefTag"),
     free_if_distinct: scope_fn::def_nr(b, "OpFreeRefIfDistinct"),
-    free_or_hand_up: scope_fn::def_nr(b, "OpFreeRefOrHandUp"),
     create_stack: scope_fn::def_nr(b, "OpCreateStack"),
     database: scope_fn::def_nr(b, "OpDatabase"),
     set_dbref: scope_fn::def_nr(b, "OpSetDbRef"),
@@ -324,6 +322,9 @@ pub struct Scopes {
   // @PLN157 V-g — the record locals this function only ever reads, off the raw body: one
   // input of the view elision at a bind.
   pub read_only_locals: vector<boolean>,
+  // The locals something in this function writes through (`scope_call_writes::frame_written_through`):
+  // the view elision's test that the frame writes no record it was handed.
+  pub written_through: vector<integer> = [],
   pub callref_join_bases: vector<VarList>,
   pub snapshot_witness: vector<integer>,
   // loft#849, @PLN139 — the variables that no longer own what they hold, so their scope end
@@ -1966,7 +1967,7 @@ pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
 
 // `op_sets().frees`
 pub fn is_free(s: Scopes, d: integer) -> boolean {
-  d >= 0 && (d == s.ops.free_ref || d == s.ops.free_ref_tag || d == s.ops.free_text || d == s.ops.free_if_distinct || d == s.ops.free_or_hand_up)
+  d >= 0 && (d == s.ops.free_ref || d == s.ops.free_ref_tag || d == s.ops.free_text || d == s.ops.free_if_distinct)
 }
 
 // The variables a block's result may point into, following getter chains and a `??` result's

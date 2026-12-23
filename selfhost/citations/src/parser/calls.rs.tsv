@@ -3,6 +3,7 @@ port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_materialize.loft
 port	selfhost/src/el_head_cells.loft
 registered	@F17	named arguments are resolved in the call by name, ported in el_ex_member.loft	selfhost/src/el_ex_member.loft
 registered	@FR-B-Scope	Parser::call is ported in el_ex_member.loft, which waits for pass 2 on a later declaration there	selfhost/src/el_ex_member.loft
@@ -32,3 +33,5 @@ registered	loft#788	A bare CALL two imports bind is refused as a bare name is, k
 registered	@FR-F-OneBody	A bare call reaches the receiver type's method, a method template included, which the call instantiates as `a.head()` does, in the port's `find_fn`; p3/settle/mc/onebody.loft (`head(a)` over `fn head<T>(self: vector<T>)`) answers as Rust on both halves.	selfhost/src/el_ex_member.loft
 registered	@FR-Slice-Value	A vector slice in any value position, a call's receiver included, is the fresh vector its range copies (`___iter_vec_N`) in the port's `slice`, so `len(v[a..b])` resolves for a vector; the suite cell Slice-Value/a-slice-is-a-fresh-vector-at-every-vector-position passes loft-in-loft.	selfhost/src/el_ex_vector.loft
 registered	loft#1728	A vector slice in any value position, a call's receiver included, is the fresh vector its range copies (`___iter_vec_N`) in the port's `slice`, so `len(v[a..b])` resolves for a vector; the suite cell Slice-Value/a-slice-is-a-fresh-vector-at-every-vector-position passes loft-in-loft.	selfhost/src/el_ex_vector.loft
+registered	@FR-L-CapSelf	the port keeps the rule beside `El`: `el::lambda_self_use` (the refusal) and `el_ex_assign::assignment` (the targets)	selfhost/src/el.loft
+registered	@FR-E-Truthy	the port keeps the record-against-a-value refusal in `el_ex_base`, beside the boolean-equality guard it extends (`is_record`)	selfhost/src/el_ex_base.loft

@@ -1036,7 +1036,11 @@ impl Run<'_> {
         }
         let x = val_var.unwrap_or(u16::MAX);
         if Self::stores_of(&value.pts).iter().any(|k| {
-            st.dropped_must.contains(k) || st.dropped_unless.iter().any(|(d, w)| d == k && *w != x)
+            st.dropped_must.contains(k)
+                || st
+                    .dropped_unless
+                    .iter()
+                    .any(|(d, ws)| d == k && !ws.contains(&x))
         }) {
             self.find(
                 "copied-lease",

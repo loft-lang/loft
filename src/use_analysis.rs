@@ -2495,6 +2495,15 @@ impl<'a> Ownership<'a> {
             self.ret_memo.insert(d_nr, (c, usize::MAX));
             return c;
         }
+        // `@FR-O-Move` — a tail local that walks one parameter answers that parameter's borrow,
+        // as the parser decided on the same verdict; on the parser's bodies its binds are still
+        // the copies the walk clause turns into views later in the scope pass.
+        if let Some(base) = crate::copy_view::walks_into_return(self.data, d_nr) {
+            let c = Own::Borrowed { base };
+            self.ret_memo.insert(d_nr, (c, usize::MAX));
+            span_put_return_class(self.data, d_nr, c);
+            return c;
+        }
         let tail = fn_body_tail(&def.code);
         // No loft body (native op / `#rust` stdlib): no intraprocedural join to
         // recover — the flattened canonical fact is exact. Its base is the first
@@ -4990,6 +4999,11 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
     if !def.is_loft_defined() || matches!(def.code, Value::Null) {
         return true;
     }
+    // `@FR-O-Move` — a walking tail local answers a view of the parameter it walks on every
+    // path, the one local between an exit and a parameter that names no store of its own.
+    if crate::copy_view::walks_into_return(data, fn_nr).is_some() {
+        return true;
+    }
     let mut direct = true;
     def.code.walk(&mut |n| {
         if let Value::Return(x) = n {
@@ -5476,6 +5490,58 @@ pub(crate) fn read_only_uses(
         bound: Vec<(usize, u16)>,
         /// `w = v` binds, as (w, v).
         aliases: Vec<(u16, u16)>,
+        /// `c = <child view of v>` binds, as (c, v): `v` is read-only only while `c` is.
+        children: Vec<(u16, u16)>,
+        /// The parameters each loft callee writes through ([`callee_written_params`]).
+        memo: HashMap<u32, HashSet<u16>>,
+    }
+    /// Does `op`, a loft function, only READ what its argument `i` hands it: it writes nothing
+    /// through that parameter at any depth (`callee_written_params`, which errs toward
+    /// written), it is not a `&` parameter, and its return does not borrow it — so nothing
+    /// the call answers can reach the record either.
+    fn reads_param(cx: &mut Cx, op: u32, i: usize) -> bool {
+        let def = cx.data.def(op);
+        if !def.loft_named() || def.name().starts_with("Op") || cx.data.is_native_callee(op) {
+            return false;
+        }
+        if matches!(
+            def.attributes.get(i).map(|a| a.typedef.base()),
+            None | Some(Type::RefVar(_))
+        ) || def.returned.depend().contains(&(i as u16))
+        {
+            return false;
+        }
+        // A body taken out for its own rewrite reads as writing nothing; only the program's
+        // summary answers for it then.
+        if *def.code() == Value::Null
+            && !cx.data.bodied_elsewhere.contains(&op)
+            && summarised_written_params(cx.data, op).is_none()
+        {
+            return false;
+        }
+        !callee_written_params(cx.data, op, &mut cx.memo, &mut Vec::new()).contains(&(i as u16))
+            && !hands_to_a_value_call(cx.data, op, i as u16, &mut Vec::new())
+    }
+    /// The local a child view `rhs` is taken of: `OpRefFromChildRec(OpGetField(v, …))` or a
+    /// record-valued `OpGetField(v, …)` — a view into `v`'s record that owns nothing.
+    fn child_root(cx: &Cx, rhs: &Value) -> Option<u16> {
+        let inner = match rhs.unspan() {
+            Value::Call(op, a)
+                if cx.data.def(*op).name() == "OpRefFromChildRec" && a.len() == 1 =>
+            {
+                a[0].unspan()
+            }
+            other => other,
+        };
+        match inner {
+            Value::Call(op, a) if cx.data.def(*op).name() == "OpGetField" => {
+                match a.first()?.unspan() {
+                    Value::Var(v) => Some(*v),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
     fn deny(cx: &mut Cx, v: u16) {
         if let Some(slot) = cx.ok.get_mut(v as usize) {
@@ -5528,6 +5594,9 @@ pub(crate) fn read_only_uses(
                         // A projection hands its result on: a read stays a read, a reach
                         // (the root of a setter, an argument) reaches the record.
                         arg(cx, a, pos, pos == Pos::Read);
+                    } else if reads_param(cx, *op, i) {
+                        // Handed to a parameter the callee only reads: a pure read.
+                        arg(cx, a, Pos::Read, true);
                     } else {
                         // Any other argument position — including a user call's — may
                         // write through what it is given.
@@ -5538,6 +5607,10 @@ pub(crate) fn read_only_uses(
             Value::Set(v, rhs) => {
                 if let Some(n) = cx.sets.get_mut(*v as usize) {
                     *n += 1;
+                }
+                if let Some(root) = child_root(cx, rhs) {
+                    cx.children.push((*v, root));
+                    return;
                 }
                 match rhs.unspan() {
                     Value::Var(u) if cx.through => cx.aliases.push((*v, *u)),
@@ -5593,8 +5666,24 @@ pub(crate) fn read_only_uses(
         calls: HashSet::default(),
         bound: Vec::new(),
         aliases: Vec::new(),
+        children: Vec::new(),
+        memo: HashMap::default(),
     };
     walk(&mut cx, body, Pos::Read);
+    // A child view is an alias of its root's record: a use of it that may write denies the
+    // root (chains settle in a few rounds).  Its own set count does not: a match binding is
+    // set to null before its arm binds it, and neither set reaches the root.
+    let mut moved = true;
+    while moved {
+        moved = false;
+        for &(c, v) in &cx.children {
+            let c_ok = cx.ok.get(c as usize).copied().unwrap_or(false);
+            if !c_ok && cx.ok.get(v as usize).copied().unwrap_or(false) {
+                cx.ok[v as usize] = false;
+                moved = true;
+            }
+        }
+    }
     for (v, ok) in cx.ok.iter_mut().enumerate() {
         if cx.sets[v] != 1 {
             *ok = false;
@@ -5765,12 +5854,15 @@ pub struct BodyFacts<'a> {
     pub multi_assigned: &'a HashSet<u16>,
     /// `scopes::assigned_in`: variables with any `Set` — a parameter's rebind test.
     pub assigned: &'a HashSet<u16>,
+    /// [`written_through_locals`]: the locals something in this frame writes through.
+    pub written_through: &'a HashSet<u16>,
 }
 
 /// @PLN157 § V-g — is `v = value` a record bind whose copy can be ELIDED: the callee's
-/// return borrows a nameable argument (`Own::Borrowed` / `Own::Join`), that argument is
-/// value-const and bound once (so it names the same store at every later free), and `v`
-/// is a dense record local bound once, never captured, and only ever read
+/// return borrows a nameable argument (`Own::Borrowed` / `Own::Join`) that is bound once (so
+/// it names the same store at every later free), the frame writes no record it was handed
+/// ([`writes_a_handed_record`]), and `v` is a dense record local — a struct or a
+/// struct-enum — bound once, never captured, and only ever read, its child views too
 /// (`read_only_record_locals`)?  Then `(O-Move)`'s copy is unobservable: `v` keeps the
 /// dep — a view — and the join's per-execution minted store is released by identity
 /// against the base at scope exit, the route a COLLECTION join already takes
@@ -5797,13 +5889,18 @@ pub fn view_elision_bind(
         read_only,
         multi_assigned,
         assigned,
+        written_through,
     } = *facts;
     if !crate::keys::view_elision_enabled() {
         return None;
     }
     // Bare, not `base()`: a nullable local's slot may hold the sentinel and takes the
-    // nullable join's own copy (`nullable_join_first_bind`).
-    if !matches!(function.tp(v), Type::Reference(_, _)) {
+    // nullable join's own copy (`nullable_join_first_bind`).  A struct-enum is a record of the
+    // same storage, and both copy arms read the mark for it (`bind_lowering::first_arm`).
+    if !matches!(
+        function.tp(v),
+        Type::Reference(_, _) | Type::Enum(_, true, _)
+    ) {
         return None;
     }
     if function.is_argument(v)
@@ -5814,7 +5911,7 @@ pub fn view_elision_bind(
     {
         return None;
     }
-    let Value::Call(fn_nr, _) = value.unspan() else {
+    let Value::Call(fn_nr, args) = value.unspan() else {
         return None;
     };
     if !data.loft_defined(*fn_nr) {
@@ -5828,20 +5925,78 @@ pub fn view_elision_bind(
         // declines exactly as `Owned` does and the bind keeps the copy `(O-Move)` asks for.
         Own::Owned | Own::Unknown => return None,
     };
-    // An ARGUMENT outlives every local of the frame, so it can stand witness at the
-    // local's scope exit; a value-const one is never written through in this frame
-    // (`Const-Value`), so the view reads what the copy would have.  One that is
-    // ASSIGNED at all would name a different store at the free, so it is declined
-    // outright rather than snapshotted (none is by `=`, which a parameter never takes).
+    // An ARGUMENT outlives every local of the frame, so it can stand witness at the local's
+    // scope exit.  The view reads what the copy would have only where the frame writes NO
+    // record it was handed: two parameters may name one record (`f(p, p)`), so a write
+    // through ANY parameter — a field or element write rooted at it or at a local borrowing
+    // it, a call writing either, a closure capturing one — may land in the base's record, a
+    // `const` base included.  One that is ASSIGNED at all would name a different store at the
+    // free, so it is declined outright rather than snapshotted (none is by `=`, which a
+    // parameter never takes).
     if base == u16::MAX
         || !function.is_argument(base)
-        || !function.is_value_const(base)
+        || writes_a_handed_record(function, written_through)
         || multi_assigned.contains(&base)
         || assigned.contains(&base)
     {
         return None;
     }
+    // The witness is the STORE the borrowed record lives in: each argument the return borrows
+    // is the base itself or a place inside its store ([`in_store_of`]).  A `reference<T>`
+    // field's record is in a store of its own (`OpGetDbRef`), so the free by identity against
+    // the base would release the record the local still names.
+    if !crate::keys::view_witness_store_off()
+        && data.def(*fn_nr).returned.depend().iter().any(|&j| {
+            args.get(j as usize)
+                .is_some_and(|a| !in_store_of(data, a, base))
+        })
+    {
+        return None;
+    }
     Some(base)
+}
+
+/// Is `arg` variable `base` or a place inside `base`'s store: a projection chain rooted at it
+/// ([`is_projection_op`], or a tuple element `TupleGet`)?  Anything else — a read through a
+/// stored reference, a temporary bound from one, a call's answer — may name a record in
+/// another store, and answers no, the answer that keeps the copy.
+fn in_store_of(data: &Data, arg: &Value, base: u16) -> bool {
+    match arg.unspan() {
+        Value::Var(v) | Value::TupleGet(v, _) => *v == base,
+        Value::Call(op, a) if is_projection_op(data, *op) => {
+            a.first().is_some_and(|x| in_store_of(data, x, base))
+        }
+        _ => false,
+    }
+}
+
+/// Does the frame write a record it was HANDED: is a local in `written_through` a parameter,
+/// or does its dep chain reach one, or is a parameter captured by a closure (whose writes
+/// `written_through_locals` does not see)?  `view_elision_bind`'s question; it errs toward
+/// yes, the answer that keeps the copy.
+fn writes_a_handed_record(
+    function: &crate::variables::Function,
+    written_through: &HashSet<u16>,
+) -> bool {
+    let n = function.count();
+    if (0..n).any(|a| function.is_argument(a) && function.is_captured(a)) {
+        return true;
+    }
+    written_through.iter().any(|&w| {
+        let mut seen: Vec<u16> = Vec::new();
+        let mut todo = vec![w];
+        while let Some(x) = todo.pop() {
+            if x >= n || seen.contains(&x) {
+                continue;
+            }
+            if function.is_argument(x) {
+                return true;
+            }
+            seen.push(x);
+            todo.extend(function.tp(x).depend().iter().copied());
+        }
+        false
+    })
 }
 
 /// The caller variable a fn-ref's COLLECTION `??` return may still be aliasing — the base a
@@ -11246,8 +11401,11 @@ pub(crate) fn params_written_through(data: &Data, callee: u32) -> HashSet<u16> {
 }
 
 /// [`write_through_params`] closed over the call graph: a parameter the callee writes through,
-/// or hands on to a callee that does.  `visiting` breaks a recursion: a cycle adds nothing a
-/// body on it does not already write.
+/// or hands on to a callee that does.  A native callee has no body to read, so a heap value
+/// handed to one that does not declare the parameter `const` is written
+/// (`crt::database(io, …)` hands `io` to the C function that fills it): read as only read, a
+/// literal-bodied function's constant was handed to it and filled (`@FR-R-Const`).  `visiting`
+/// breaks a recursion: a cycle adds nothing a body on it does not already write.
 pub(crate) fn callee_written_params(
     data: &Data,
     callee: u32,
@@ -11292,6 +11450,12 @@ pub(crate) fn callee_written_params(
         false
     });
     for (c, i, v) in onward {
+        if native_writes(data, c, i)
+            && !matches!(func.tp(v), Type::RefVar(_))
+            && !func.label(v).starts_with("__")
+        {
+            written.insert(v);
+        }
         if callee_written_params(data, c, memo, visiting).contains(&(i as u16)) {
             written.insert(v);
         }
@@ -11299,6 +11463,64 @@ pub(crate) fn callee_written_params(
     visiting.pop();
     memo.insert(callee, written.clone());
     written
+}
+
+/// Does native `c` write the heap value it is handed at position `i`: a vector, a record or a
+/// keyed collection it does not declare `const`?  `LOFT_NO_NATIVE_HAND_OFF_WRITE=1` answers no.
+fn native_writes(data: &Data, c: u32, i: usize) -> bool {
+    data.is_native_callee(c)
+        && !crate::keys::native_hand_off_read_off()
+        && data.def(c).attributes.get(i).is_some_and(|at| {
+            !at.constant
+                && (matches!(at.typedef.base(), Type::Vector(..) | Type::Reference(..))
+                    || crate::parser::vectors::is_keyed(&at.typedef))
+        })
+}
+
+/// Does `callee` hand its parameter `param` — itself or through a callee of its own, at any
+/// depth — to a call through a function value?  Which function such a call runs is no fact of
+/// the body, so it may write what it is handed; [`callee_written_params`] does not count it, and
+/// a caller that treats the parameter as only READ (`read_only_uses`' `reads_param`) asks this
+/// too.  A body-less callee hands nothing on; `visiting` breaks a recursion, as a cycle hands on
+/// nothing a body on it does not.
+pub(crate) fn hands_to_a_value_call(
+    data: &Data,
+    callee: u32,
+    param: u16,
+    visiting: &mut Vec<(u32, u16)>,
+) -> bool {
+    let def = data.def(callee);
+    if *def.code() == Value::Null || visiting.contains(&(callee, param)) {
+        return false;
+    }
+    visiting.push((callee, param));
+    let mut onward: Vec<(u32, u16)> = Vec::new();
+    let mut direct = false;
+    def.code().any_node(&mut |n| {
+        match n {
+            Value::CallRef(_, args) => {
+                if args.iter().any(|a| arg_roots(data, a).contains(&param)) {
+                    direct = true;
+                }
+            }
+            Value::Call(c, args) if !data.def(*c).name().starts_with("Op") => {
+                for (i, a) in args.iter().enumerate() {
+                    if arg_roots(data, a).contains(&param) {
+                        onward.push((*c, i as u16));
+                    }
+                }
+            }
+            _ => {}
+        }
+        direct
+    });
+    // `visiting` keeps every pair this query has walked: one walked to the end without a value
+    // call answers no on every other path to it too, and a yes ends the query.  Popped, a call
+    // graph with shared callees was walked once per path.
+    direct
+        || onward
+            .into_iter()
+            .any(|(c, i)| hands_to_a_value_call(data, c, i, visiting))
 }
 
 /// `@FR-B-View` — a write through a LINK local reaches the place the link names
@@ -13419,6 +13641,20 @@ fn written_params_of(data: &Data) -> WrittenParams {
             }
             false
         });
+        // A heap value handed to a native is written there (`native_writes`), as
+        // `callee_written_params` counts it.
+        let natively: Vec<u16> = on
+            .iter()
+            .filter(|&&(c, i, v)| {
+                native_writes(data, c, i)
+                    && !matches!(func.tp(v), Type::RefVar(_))
+                    && !func.label(v).starts_with("__")
+            })
+            .map(|&(_, _, v)| v)
+            .collect();
+        if let Some(w) = base.get_mut(&d) {
+            w.extend(natively);
+        }
         onward.insert(d, on);
     }
     let mut cur = base;

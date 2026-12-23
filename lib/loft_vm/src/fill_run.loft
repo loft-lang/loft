@@ -275,9 +275,7 @@ fn par_block(img: ir::RunImage, s: state::State) {
   args_size = frame.args_size;
   snapshot = crt::stack_read_bytes(s.stk, 0, top);
   base_par = len(s.par_depths);
-  base_bufs = len(s.fn_bufs);
   base_work = len(s.fn_work);
-  base_calls = len(s.fn_calls);
   base_dest = len(s.dest_calls);
   states: vector<ParArmState> = [];
   for arm in arms {
@@ -309,7 +307,7 @@ fn par_block(img: ir::RunImage, s: state::State) {
       arm_done = false;
       #ends "the arm hits PAR_ARM_DONE, s.stopped, or finishes its quantum at a clean frame boundary"
       while !s.stopped {
-        if steps >= 1024 && len(s.par_depths) == base_par && len(s.fn_bufs) == base_bufs && len(s.fn_work) == base_work && len(s.fn_calls) == base_calls && len(s.dest_calls) == base_dest && len(s.fnref_dest) == 0 {
+        if steps >= 1024 && len(s.par_depths) == base_par && len(s.fn_work) == base_work && len(s.dest_calls) == base_dest && len(s.fnref_dest) == 0 {
           break;
         }
         op = s.code_u8();

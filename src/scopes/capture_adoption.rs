@@ -124,7 +124,8 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
         // stores, and grouping by name made the second borrow one the first never held —
         // measured as a leaked `S` in
         // `a-captured-local-reassigned-after-the-build-frees-its-own-store.loft`.
-        for (_, mut group) in adopters {
+        let held = held_closures(data, function, data.def(d_nr).code(), &builds, &adopters);
+        for (_, group) in adopters {
             if group.len() < 2 {
                 continue;
             }
@@ -140,20 +141,16 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
             {
                 continue;
             }
-            let owner = adoption_owner_index(data, function, d_nr, &group);
+            let owners = adoption_owners(data, function, d_nr, &group, &held);
             // loft#2764 — the borrow marker is the record TYPE's, so a member sharing the
             // owner's type and slot (a fn field's union record) cannot be demoted alone: the
             // owner would stop releasing too.  Every member borrows, and the frame keeps its
             // own release (`shared_slot_keeps_frame_release`).
-            if shared_owner_slot(&group, owner) {
-                for (_, record, a) in group {
+            let shared = shared_owner_slot(&group, owners[0]);
+            for (i, (_, record, a)) in group.into_iter().enumerate() {
+                if shared || !owners.contains(&i) {
                     borrowed.push((record, a));
                 }
-                continue;
-            }
-            group.remove(owner);
-            for (_, record, a) in group {
-                borrowed.push((record, a));
             }
         }
     }
@@ -830,8 +827,14 @@ fn guard_on_owner(v: &mut Value, (get_dbref, conv_bool): (u32, u32), off: u16, o
 /// costs a leak the caller already has, while a wrong `false` frees a record the run is handing
 /// out, which is a use-after-free.  So only three shapes answer no — a bare def-number (a
 /// non-capturing lambda), a `FnRef` naming a different record, and a fn-ref LOCAL whose own type
-/// deps do not mention `r`.
-fn arm_value_delivers_record(leaf: &Value, r: u16, function: &Function) -> bool {
+/// deps do not mention `r` and that no bind in `code` gives it: the type names what the local
+/// was last bound to, and an earlier bind may be the one this arm hands out.
+pub(super) fn arm_value_delivers_record(
+    leaf: &Value,
+    r: u16,
+    function: &Function,
+    code: &Value,
+) -> bool {
     match leaf.unspan() {
         Value::Int(_) | Value::Long(_) => false,
         Value::FnRef(_, w, _) => *w == r,
@@ -841,11 +844,76 @@ fn arm_value_delivers_record(leaf: &Value, r: u16, function: &Function) -> bool 
         // record unfreed on every omitting path.
         Value::Var(v) if (*v as usize) < function.count() as usize => {
             match function.tp(*v).base() {
-                Type::Function(_, _, deps, ..) => deps.as_slice().contains(&r),
+                Type::Function(_, _, deps, ..) => {
+                    deps.as_slice().contains(&r)
+                        || (crate::keys::arm_capture_release()
+                            && possible_records(function, code, *v).contains(&r))
+                }
                 _ => true,
             }
         }
         _ => true,
+    }
+}
+
+/// `@FR-L-CapOwn` — give each arm of `op` whose value is a call that brings back no closure of
+/// this frame a local of its own (`stage`), so a release placed after the call runs after what
+/// it reads: `if d { g } else { pick(len(x)) }`.  A callee hands back a closure of this frame
+/// only where a parameter can bring it one, and any other arm is left as it is.
+pub(super) fn stage_arm_calls(op: &mut Value, data: &Data, stage: &mut dyn FnMut() -> u16) {
+    match op {
+        Value::Span(b) => stage_arm_calls(&mut b.1, data, stage),
+        Value::Drop(inner) => stage_arm_calls(inner, data, stage),
+        Value::If(_, t, f) => {
+            stage_arm_calls(t, data, stage);
+            stage_arm_calls(f, data, stage);
+        }
+        Value::Block(bl) => stage_last(&mut bl.operators, data, stage),
+        Value::Insert(ops) => stage_last(ops, data, stage),
+        leaf if brings_no_closure(leaf, data) => {
+            let tmp = stage();
+            let call = std::mem::replace(leaf, Value::Null);
+            *leaf = Value::Insert(vec![crate::data::v_set(tmp, call), Value::Var(tmp)]);
+        }
+        _ => {}
+    }
+}
+
+/// [`stage_arm_calls`] for a statement list: the call becomes a statement before its value.
+fn stage_last(ops: &mut Vec<Value>, data: &Data, stage: &mut dyn FnMut() -> u16) {
+    let Some(mut last) = ops.pop() else {
+        return;
+    };
+    if brings_no_closure(&last, data) {
+        let tmp = stage();
+        ops.push(crate::data::v_set(tmp, last));
+        last = Value::Var(tmp);
+    } else {
+        stage_arm_calls(&mut last, data, stage);
+    }
+    ops.push(last);
+}
+
+/// Is `v` a call of a loft function none of whose parameters can carry a closure?
+fn brings_no_closure(v: &Value, data: &Data) -> bool {
+    matches!(v.unspan(), Value::Call(d, _)
+        if matches!(data.def(*d).def_type, DefType::Function)
+            && data.def(*d).name.starts_with("n_")
+            && (0..data.attributes(*d)).all(|a| holds_no_closure(&data.attr_type(*d, a))))
+}
+
+/// Can a value of `tp` hold no closure, read off the type alone?  A record or an unlisted type
+/// answers no, which keeps the caller's hands off.
+fn holds_no_closure(tp: &Type) -> bool {
+    match tp.base() {
+        Type::Integer(..)
+        | Type::Boolean
+        | Type::Float
+        | Type::Single
+        | Type::Character
+        | Type::Text(_) => true,
+        Type::Vector(inner, _) => holds_no_closure(inner),
+        _ => false,
     }
 }
 
@@ -869,26 +937,27 @@ pub(super) fn free_record_in_omitting_arms(
     op: &mut Value,
     r: u16,
     function: &Function,
+    code: &Value,
     tp: &Type,
-    release: &[Value],
+    release: &dyn Fn(&Value) -> Vec<Value>,
 ) {
     match op {
-        Value::Span(b) => free_record_in_omitting_arms(&mut b.1, r, function, tp, release),
+        Value::Span(b) => free_record_in_omitting_arms(&mut b.1, r, function, code, tp, release),
         // `@FR-H-FreeTwice` — an explicit `return` was swept by its own `free_vars` (the scan's
         // `Return` case), which put this release before its value already; the body's tail sweep
         // reaching it again released the record twice (attic 1444, `if pick { return a; }
         // return b;`).  `LOFT_NO_RETURN_ARM_SWEPT_ONCE=1` releases it twice.
         Value::Return(inner) => {
             if crate::env_once!(std::env::var_os("LOFT_NO_RETURN_ARM_SWEPT_ONCE").is_some()) {
-                free_record_in_omitting_arms(inner, r, function, tp, release);
+                free_record_in_omitting_arms(inner, r, function, code, tp, release);
             }
         }
         Value::Drop(inner) => {
-            free_record_in_omitting_arms(inner, r, function, tp, release);
+            free_record_in_omitting_arms(inner, r, function, code, tp, release);
         }
         Value::If(_, t, f) => {
-            free_record_in_omitting_arms(t, r, function, tp, release);
-            free_record_in_omitting_arms(f, r, function, tp, release);
+            free_record_in_omitting_arms(t, r, function, code, tp, release);
+            free_record_in_omitting_arms(f, r, function, code, tp, release);
         }
         // A BLOCK takes the free as a STATEMENT before its value, never as a wrapper around it.
         // Wrapping produces an `Insert` standing in value position, and native then emitted the
@@ -898,13 +967,20 @@ pub(super) fn free_record_in_omitting_arms(
             let Some(last) = bl.operators.last() else {
                 return;
             };
-            if arm_value_delivers_record(last, r, function) {
+            if arm_value_delivers_record(last, r, function, code) {
                 let idx = bl.operators.len() - 1;
-                free_record_in_omitting_arms(&mut bl.operators[idx], r, function, tp, release);
+                free_record_in_omitting_arms(
+                    &mut bl.operators[idx],
+                    r,
+                    function,
+                    code,
+                    tp,
+                    release,
+                );
             } else {
                 let idx = bl.operators.len() - 1;
-                for (n, op) in release.iter().enumerate() {
-                    bl.operators.insert(idx + n, op.clone());
+                for (n, op) in release(&bl.operators[idx]).into_iter().enumerate() {
+                    bl.operators.insert(idx + n, op);
                 }
             }
         }
@@ -912,30 +988,331 @@ pub(super) fn free_record_in_omitting_arms(
             let Some(last) = ops.last() else {
                 return;
             };
-            if arm_value_delivers_record(last, r, function) {
+            if arm_value_delivers_record(last, r, function, code) {
                 let idx = ops.len() - 1;
-                free_record_in_omitting_arms(&mut ops[idx], r, function, tp, release);
+                free_record_in_omitting_arms(&mut ops[idx], r, function, code, tp, release);
             } else {
                 let idx = ops.len() - 1;
-                for (n, op) in release.iter().enumerate() {
-                    ops.insert(idx + n, op.clone());
+                for (n, op) in release(&ops[idx]).into_iter().enumerate() {
+                    ops.insert(idx + n, op);
                 }
             }
         }
         leaf => {
-            if arm_value_delivers_record(leaf, r, function) {
+            if arm_value_delivers_record(leaf, r, function, code) {
                 return;
             }
+            let mut ops = release(leaf);
             let mut held = std::mem::replace(leaf, Value::Null);
+            if ops.is_empty() {
+                *leaf = held;
+                return;
+            }
             // Widen before wrapping: an arm that omits the record commonly holds a
             // non-capturing lambda as a bare `Value::Int` def-number.  Wrapping it in an
             // `Insert` hides the bare `Int` from the block-result fn-ref pair completion, so
             // widen it to the complete fn-ref representation here first (loft#1469).
             crate::parser::widen_bare_fn_ref(&mut held, tp);
-            let mut ops = release.to_vec();
             ops.push(held);
             *leaf = Value::Insert(ops);
         }
+    }
+}
+
+/// The closure record captured fn local `c` holds on EVERY run, or `None`: `c` and each local it
+/// was bound from is bound once, to a lambda or to another fn local.  A branch's choice, a name
+/// bound again or a call's answer has none the text can name.
+fn captured_record(function: &Function, code: &Value, c: u16) -> Option<u16> {
+    fn holds(v: &Value) -> Option<Result<u16, u16>> {
+        match v.unspan() {
+            Value::Var(w) => Some(Err(*w)),
+            Value::FnRef(_, w, _) if *w != u16::MAX => Some(Ok(*w)),
+            Value::Block(bl) => bl.operators.last().and_then(holds),
+            Value::Insert(ops) => ops.last().and_then(holds),
+            _ => None,
+        }
+    }
+    let mut at = c;
+    // A chain of names is shorter than the variable table, and a name bound once cannot cycle.
+    for _ in 0..function.count() {
+        if at >= function.count() || !matches!(function.tp(at).base(), Type::Function(..)) {
+            return None;
+        }
+        let mut binds = 0usize;
+        let mut held = None;
+        code.walk(&mut |n| {
+            if let Value::Set(v, rhs) = n.unspan()
+                && *v == at
+                && !matches!(rhs.unspan(), Value::Null)
+            {
+                binds += 1;
+                held = holds(rhs);
+            }
+        });
+        match held {
+            Some(Ok(w)) if binds == 1 && super::capture_builds::is_record_local(function, w) => {
+                return Some(w);
+            }
+            Some(Err(w)) if binds == 1 => at = w,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Every closure record captured fn local `c` may hold on some run: what [`captured_record`]
+/// names, and each arm of a branch and each earlier bind besides.
+fn possible_records(function: &Function, code: &Value, c: u16) -> Vec<u16> {
+    fn tails(v: &Value, work: &mut Vec<u16>, out: &mut Vec<u16>) {
+        match v.unspan() {
+            Value::Var(w) => work.push(*w),
+            Value::FnRef(_, w, _) if *w != u16::MAX && !out.contains(w) => out.push(*w),
+            Value::If(_, t, f) => {
+                tails(t, work, out);
+                tails(f, work, out);
+            }
+            Value::Block(bl) => bl
+                .operators
+                .iter()
+                .rev()
+                .take(1)
+                .for_each(|l| tails(l, work, out)),
+            Value::Insert(ops) => ops.iter().rev().take(1).for_each(|l| tails(l, work, out)),
+            _ => {}
+        }
+    }
+    // A bind further on in the text cannot be the value taken here, unless a loop comes round.
+    let looped = code.any_node(&mut |n| matches!(n, Value::Loop(_)));
+    let mut out = Vec::new();
+    let mut seen = Vec::new();
+    let mut work = vec![(c, usize::MAX)];
+    while let Some((at, before)) = work.pop() {
+        if at >= function.count()
+            || seen.contains(&(at, before))
+            || !matches!(function.tp(at).base(), Type::Function(..))
+        {
+            continue;
+        }
+        seen.push((at, before));
+        let mut place = 0usize;
+        code.walk(&mut |n| {
+            place += 1;
+            if let Value::Set(v, rhs) = n.unspan()
+                && *v == at
+                && place < before
+            {
+                let mut named = Vec::new();
+                tails(rhs, &mut named, &mut out);
+                let from = if looped { usize::MAX } else { place };
+                work.extend(named.into_iter().map(|w| (w, from)));
+            }
+        });
+    }
+    out
+}
+
+/// `@FR-L-CapOwn` — the closure records a return releases in its arms, each with the records
+/// that may hold it as a capture: an arm that hands out one of those may hand the record out with
+/// it, and keeps its hands off.
+///
+/// `leaving` are the records the return delivers on some path.  A closure they captured is
+/// among them where the lambda that captured it is not built on every run: its release went to
+/// a record that may never exist, and no other place in the frame has it.
+pub(super) fn arm_released_records(
+    data: &Data,
+    function: &Function,
+    d_nr: u32,
+    builds: &CaptureBuilds,
+    adopters: &HashMap<(u16, u32), Vec<(u16, u32, usize)>>,
+    leaving: &[u16],
+) -> std::collections::BTreeMap<u16, Vec<u16>> {
+    let code = data.def(d_nr).code();
+    let mut out: std::collections::BTreeMap<u16, Vec<u16>> =
+        leaving.iter().map(|&v| (v, Vec::new())).collect();
+    if !crate::keys::arm_capture_release() {
+        return out;
+    }
+    let held = held_closures(data, function, code, builds, adopters);
+    // A store with an owner per arm is released in the arms by every one of them, so an owner
+    // that leaves inside another closure is stood down where that closure stays.
+    for group in adopters.values() {
+        if group.len() > 1
+            && !group_is_pairwise_exclusive(code, group)
+            && !group_every_record_leaves(data, function, d_nr, group)
+            && !group_leaver_is_per_run(data, function, d_nr, group)
+        {
+            let owners = adoption_owners(data, function, d_nr, group, &held);
+            if owners.len() > 1 {
+                for o in owners {
+                    out.entry(group[o].0).or_default();
+                }
+            }
+        }
+    }
+    // To a fixed point: a closure captured by a captured closure ends with it.
+    loop {
+        let before = out.len();
+        for &(w, r, conditional) in &held {
+            if conditional && out.contains_key(&r) {
+                out.entry(w).or_default();
+            }
+        }
+        if out.len() == before {
+            break;
+        }
+    }
+    for (&w, holders) in &mut out {
+        *holders = records_reaching(&held, w);
+    }
+    out
+}
+
+/// The closure records captured by a closure record, each with the record that captured it, and
+/// whether it is certain and that lambda not built on every run.
+fn held_closures(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+    builds: &CaptureBuilds,
+    adopters: &HashMap<(u16, u32), Vec<(u16, u32, usize)>>,
+) -> Vec<(u16, u16, bool)> {
+    let mut held = Vec::new();
+    for &(r, record, a) in adopters.values().flatten() {
+        let c = function.var(crate::variables::VarName::written(
+            &super::capture_builds::capture_name(data, function, record, a),
+        ));
+        if let Some(w) = captured_record(function, code, c)
+            && w != r
+        {
+            held.push((w, r, builds.built_conditionally.contains(&c)));
+        }
+        for w in possible_records(function, code, c) {
+            if w != r {
+                held.push((w, r, false));
+            }
+        }
+    }
+    held
+}
+
+/// The records that may reach closure record `w` through the closures they captured: handing one
+/// of them out hands `w` out with it.
+fn records_reaching(held: &[(u16, u16, bool)], w: u16) -> Vec<u16> {
+    let mut out: Vec<u16> = Vec::new();
+    let mut work = vec![w];
+    while let Some(at) = work.pop() {
+        for &(_, r, _) in held.iter().filter(|(of, r, _)| *of == at && *r != w) {
+            if !out.contains(&r) {
+                out.push(r);
+                work.push(r);
+            }
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+/// `@FR-L-CapOne` — the captures of `r` its release leaves to another record, in the arm whose
+/// value is `arm`: `(record, attribute)` positions of `groups` that `r` lets go of first.
+///
+/// Asked store by store and arm by arm.  Where the arm hands out another record of the store's
+/// group, or one that reaches it through a captured closure, the store leaves with it.  Where it hands out none, one record of the group
+/// releases it: the owner the marking chose, or the first where every record owns.  A capture
+/// only `r` adopted is `r`'s own to release in every arm.
+pub(super) struct ArmLetsGo {
+    /// One entry per store `r` adopted: the capture's attribute and local, the records an
+    /// arm may hand out that hold or reach that store, and whether `r` releases it where none of them leaves.
+    shared: Vec<(usize, u16, Vec<u16>, bool)>,
+    /// The captures the frame releases itself on the runs no record is there to
+    /// (`free_unless_record_built`).  `r`'s release in the arm leaves none there, so the arm
+    /// lets go of the capture and the frame's release is the one.
+    frame: Vec<usize>,
+}
+
+impl ArmLetsGo {
+    pub(super) fn new(
+        data: &Data,
+        function: &Function,
+        d_nr: u32,
+        builds: &CaptureBuilds,
+        adopters: &HashMap<(u16, u32), Vec<(u16, u32, usize)>>,
+        released: &std::collections::BTreeMap<u16, Vec<u16>>,
+        r: u16,
+    ) -> Self {
+        let mut out = ArmLetsGo {
+            shared: Vec::new(),
+            frame: Vec::new(),
+        };
+        let held = held_closures(data, function, data.def(d_nr).code(), builds, adopters);
+        for group in adopters.values() {
+            for &(_, record, a) in group.iter().filter(|(l, _, _)| *l == r) {
+                let c = function.var(crate::variables::VarName::written(
+                    &super::capture_builds::capture_name(data, function, record, a),
+                ));
+                if c != u16::MAX
+                    && !matches!(function.tp(c).base(), Type::Function(..))
+                    && super::capture_builds::adoption_build_is_conditional(builds, c)
+                {
+                    out.frame.push(a);
+                    continue;
+                }
+                let others: Vec<u16> = group
+                    .iter()
+                    .map(|(l, _, _)| *l)
+                    .filter(|l| *l != r)
+                    .collect();
+                // A captured closure this exit's arms release or hand out by themselves is
+                // released there, never by a record that stays (`if d { g } else { fwd }`).
+                let by_itself = captured_record(function, data.def(d_nr).code(), c)
+                    .is_some_and(|w| released.contains_key(&w));
+                let keeps = if by_itself {
+                    false
+                } else if others.is_empty() {
+                    true
+                } else if group_leaver_is_per_run(data, function, d_nr, group) {
+                    // The frame releases the store itself, once every record let go of it.
+                    false
+                } else if group_is_pairwise_exclusive(data.def(d_nr).code(), group) {
+                    true
+                } else if group_every_record_leaves(data, function, d_nr, group) {
+                    group[0].0 == r
+                } else {
+                    let owners = adoption_owners(data, function, d_nr, group, &held);
+                    !shared_owner_slot(group, owners[0]) && group[owners[0]].0 == r
+                };
+                let mut leaving = others;
+                for w in leaving.clone() {
+                    leaving.extend(records_reaching(&held, w));
+                }
+                leaving.retain(|&l| l != r);
+                leaving.sort_unstable();
+                leaving.dedup();
+                out.shared.push((a, c, leaving, keeps));
+            }
+        }
+        out
+    }
+
+    /// Does `r` still release its capture `a` in the arm that yields `arm`?  `None` for a capture
+    /// `r` did not adopt.
+    pub(super) fn releases(
+        &self,
+        a: usize,
+        arm: &Value,
+        function: &Function,
+        code: &Value,
+    ) -> Option<bool> {
+        if self.frame.contains(&a) {
+            return Some(false);
+        }
+        let (_, c, others, keeps) = self.shared.iter().find(|(at, ..)| *at == a)?;
+        Some(
+            *keeps
+                && !matches!(arm.unspan(), Value::Var(v) if v == c)
+                && !others
+                    .iter()
+                    .any(|o| arm_value_delivers_record(arm, *o, function, code)),
+        )
     }
 }
 
@@ -1299,6 +1676,82 @@ fn adoption_owner_index(
         .unwrap_or(0)
 }
 
+/// The members of a store's group that KEEP it (`@FR-L-CapOwn`, `@FR-L-CapOne`): of the records
+/// that leave with the value a return hands out, exactly one, whichever arm runs.
+///
+/// Where one record is that one in every arm it is the only owner ([`adoption_owner_index`]).
+/// Where the arms hand out different records — one returns the lambda that captured the store,
+/// the other a lambda that captured THAT closure — no single member is, and the smallest set
+/// that has one in each arm owns.  A member of such a set that stays is stood down in the arm
+/// ([`ArmLetsGo`]).  Where no set fits, the single owner stands and the arm it does not leave in
+/// keeps the store: a leak, never a second release.
+fn adoption_owners(
+    data: &Data,
+    function: &Function,
+    d_nr: u32,
+    group: &[(u16, u32, usize)],
+    held: &[(u16, u16, bool)],
+) -> Vec<usize> {
+    let first = adoption_owner_index(data, function, d_nr, group);
+    if !crate::keys::arm_capture_release() || held.is_empty() || group.len() > 8 {
+        return vec![first];
+    }
+    // One bit per member, one mask per arm: the members that leave with it.
+    let arms: Vec<u32> = returned_records_by_arm(data, function, d_nr)
+        .into_iter()
+        .map(|recs| {
+            (0..group.len())
+                .filter(|&i| {
+                    recs.contains(&group[i].0)
+                        || records_reaching(held, group[i].0)
+                            .iter()
+                            .any(|r| recs.contains(r))
+                })
+                .fold(0, |m, i| m | 1 << i)
+        })
+        .filter(|&m| m != 0)
+        .collect();
+    let fits = |set: u32| arms.iter().all(|m| (m & set).is_power_of_two());
+    let split =
+        |set: u32| -> Vec<usize> { (0..group.len()).filter(|i| set >> i & 1 == 1).collect() };
+    if fits(1 << first) {
+        return vec![first];
+    }
+    (1..1u32 << group.len())
+        .filter(|&set| fits(set) && !split(set).iter().any(|&o| shared_owner_slot(group, o)))
+        .min_by_key(|set| set.count_ones())
+        .map_or_else(|| vec![first], split)
+}
+
+/// The closure records each value in return position may hand out, one entry per arm.
+fn returned_records_by_arm(data: &Data, function: &Function, d_nr: u32) -> Vec<Vec<u16>> {
+    let body = data.def(d_nr).code();
+    let mut sources = Vec::new();
+    let leaves = returned_leaves(data, function, body, &mut sources);
+    leaves
+        .into_iter()
+        // The scope pass's return temp stands for the arms it was given, each read by itself.
+        .filter(|leaf| {
+            !matches!(leaf.unspan(), Value::Var(t)
+                if *t < function.count() && function.label(*t).starts_with("__ret_"))
+        })
+        .map(|leaf| {
+            let mut out = Vec::new();
+            if let Value::FnRef(_, w, _) = leaf.unspan() {
+                out.push(*w);
+            } else {
+                let mut from = Vec::new();
+                collect_return_sources(leaf, data, &mut from);
+                for v in from {
+                    closure_records_of_source(data, function, v, &mut out);
+                    out.extend(possible_records(function, body, v));
+                }
+            }
+            out
+        })
+        .collect()
+}
+
 /// The closure-record local whose cascade releases the store capture `v` names, if any.
 ///
 /// `@FR-L-CapOwn` — the frame gives up its own release only because some record's cascade takes
@@ -1336,6 +1789,7 @@ pub(super) fn owning_record_locals(
         _ => None,
     };
     let (adopters, _) = capture_store_adopters(data, function, builds);
+    let held = held_closures(data, function, data.def(d_nr).code(), builds, &adopters);
     for group in adopters.values() {
         // `@FR-L-CapOne` — every member owns where the records CANNOT COEXIST, the same condition
         // `mark_borrowed_captures` uses to leave them all owning.  The two must agree by
@@ -1343,18 +1797,20 @@ pub(super) fn owning_record_locals(
         // would have the frame free the store out from under that run's cascade.
         let owners: Vec<usize> = if group_is_pairwise_exclusive(data.def(d_nr).code(), group)
             || group_leaver_is_per_run(data, function, d_nr, group)
+            || (crate::keys::arm_capture_release()
+                && group_every_record_leaves(data, function, d_nr, group))
         {
             (0..group.len()).collect()
         } else {
-            let owner = adoption_owner_index(data, function, d_nr, group);
+            let owners = adoption_owners(data, function, d_nr, group, &held);
             // loft#2764 — a group whose owner shares its type and slot owns nothing: every
             // member borrows and the frame releases the store itself.
-            if shared_owner_slot(group, owner)
+            if shared_owner_slot(group, owners[0])
                 && !group_every_record_leaves(data, function, d_nr, group)
             {
                 continue;
             }
-            vec![owner]
+            owners
         };
         let mut locals = Vec::new();
         for owner in owners {
@@ -1794,19 +2250,9 @@ fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<
     let mut out = Vec::new();
     let mut sources: Vec<u16> = Vec::new();
     let body = data.def(d_nr).code();
-    // RETURN POSITION only: the body's tail, and the value of every `return`.  A `FnRef`
-    // anywhere else is a closure this frame keeps — collecting those made the record a KEPT
-    // lambda builds look delivered, which hands it a capture the escaping one owns.
-    let mut delivered: Vec<&Value> = vec![body];
-    body.walk(&mut |n| {
-        if let Value::Return(inner) = n.unspan() {
-            collect_return_sources(inner, data, &mut sources);
-            // `@FR-L-CapOwn` — only closures in the `return`'s RESULT position escape the frame
-            // (a direct `return fn() { … }`, an `if`/`match` arm, or a block tail).  Walking the
-            // entire `inner` subtree treated a synchronous callback argument in
-            // `return run(fn(x) { … });` as escaping and leaked its captures on both backends.
-            // `LOFT_NO_EXPLICIT_RETURN_DELIVERED=1` restores the full-subtree walk (`@catches`).
-            if crate::env_once!(crate::keys::env_set("LOFT_NO_EXPLICIT_RETURN_DELIVERED")) {
+    if crate::env_once!(crate::keys::env_set("LOFT_NO_EXPLICIT_RETURN_DELIVERED")) {
+        body.walk(&mut |n| {
+            if let Value::Return(inner) = n.unspan() {
                 inner.walk(&mut |m| {
                     if let Value::FnRef(_, w, _) = m.unspan()
                         && *w != u16::MAX
@@ -1815,7 +2261,48 @@ fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<
                         out.push(*w);
                     }
                 });
-            } else {
+            }
+        });
+    }
+    for leaf in returned_leaves(data, function, body, &mut sources) {
+        match leaf.unspan() {
+            Value::FnRef(_, w, _) => {
+                if !out.contains(w) {
+                    out.push(*w);
+                }
+            }
+            other => collect_return_sources(other, data, &mut sources),
+        }
+    }
+    for v in sources {
+        closure_records_of_source(data, function, v, &mut out);
+    }
+    out
+}
+
+/// The values in RETURN POSITION of `body`, one per arm: what [`returned_closure_records`] reads
+/// all together and [`returned_records_by_arm`] one by one.  `sources` takes the locals each
+/// `return` names.
+fn returned_leaves<'a>(
+    data: &Data,
+    function: &Function,
+    body: &'a Value,
+    sources: &mut Vec<u16>,
+) -> Vec<&'a Value> {
+    let mut leaves = Vec::new();
+    // RETURN POSITION only: the body's tail, and the value of every `return`.  A `FnRef`
+    // anywhere else is a closure this frame keeps — collecting those made the record a KEPT
+    // lambda builds look delivered, which hands it a capture the escaping one owns.
+    let mut delivered: Vec<&Value> = vec![body];
+    body.walk(&mut |n| {
+        if let Value::Return(inner) = n.unspan() {
+            collect_return_sources(inner, data, sources);
+            // `@FR-L-CapOwn` — only closures in the `return`'s RESULT position escape the frame
+            // (a direct `return fn() { … }`, an `if`/`match` arm, or a block tail).  Walking the
+            // entire `inner` subtree treated a synchronous callback argument in
+            // `return run(fn(x) { … });` as escaping and leaked its captures on both backends.
+            // `LOFT_NO_EXPLICIT_RETURN_DELIVERED=1` restores the full-subtree walk (`@catches`).
+            if !crate::env_once!(crate::keys::env_set("LOFT_NO_EXPLICIT_RETURN_DELIVERED")) {
                 delivered.push(inner);
             }
         }
@@ -1839,11 +2326,6 @@ fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<
     }
     while let Some(v) = delivered.pop() {
         match v.unspan() {
-            Value::FnRef(_, w, _) => {
-                if !out.contains(w) {
-                    out.push(*w);
-                }
-            }
             Value::Block(bl) => {
                 if let Some(last) = last_non_free_result(&bl.operators, data) {
                     delivered.push(last);
@@ -1865,13 +2347,10 @@ fn returned_closure_records(data: &Data, function: &Function, d_nr: u32) -> Vec<
             Value::Tuple(members) if !super::returns::tuple_fn_delivery_off() => {
                 delivered.extend(members.iter());
             }
-            other => collect_return_sources(other, data, &mut sources),
+            _ => leaves.push(v),
         }
     }
-    for v in sources {
-        closure_records_of_source(data, function, v, &mut out);
-    }
-    out
+    leaves
 }
 
 /// The closure records a SOURCE VARIABLE stands for, appended to `out`.
@@ -2143,6 +2622,11 @@ pub(super) fn record_adopts_capture(
     // A parameter never enters the scope-exit sweep at all (`variables()`:
     // "never return function arguments"), so it has no free to hand over.
     if v == u16::MAX || function.is_argument(v) {
+        return false;
+    }
+    // loft#2929 — a closure a branch may have chosen for another record as well: this one never
+    // leaves, so the frame, or the one record that leaves, releases it (`borrow_branch_shared`).
+    if builds.branch_shared.contains(&(record, v)) {
         return false;
     }
     // A self-reading comprehension / `map` / `filter` snapshots its destination into a

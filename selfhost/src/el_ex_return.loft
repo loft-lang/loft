@@ -24,6 +24,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_expressions;
+use el_materialize;
 use el_ex_assign;
 use el_ex_place;
 use el_ex_object;
@@ -148,7 +149,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // `validate_convert("return", …)`: a plain scalar or text the result does not take.
     if !e.first_pass && el_ex_call::plain_kind(el_types::base(v.tp)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(v.tp))) && ((el_types::base(v.tp) is TyText) != (el_types::base(result) is TyText)) {
-      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, v.tp)} on return");
+      el::diag_error(e, el_ex_null::node_start(e, x!), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, v.tp)} on return{el_convert::enum_number_cure(e, v.tp, result)}");
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // @FR-B-RefType-Return — a `-> &T` function's `return` hands back the place itself.
@@ -627,8 +628,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // capture, and a call answering it borrows `[32772]`.)
     // (So is a named function, a value of its definition number: `return add5;`.)
     // (So is a closure built in the `return`, `fn_ref_with_closure`, unless it answers a text.)
+    // (So is a branch between such locals: `return if d { g } else { h };`.)
     built_closure = (match el_ir::unspan(v.code) { NdBlock { block: rb } => rb[0].name == "fn_ref_with_closure", _ => false } || (e.first_pass && el_ir::unspan(v.code) is NdNull)) && !(match el_types::base(v.tp) { TyFunction { result: vr } => el_types::base(vr) is TyText, _ => true });
-    if result is TyFunction && v.tp is TyFunction && (el_ir::unspan(v.code) is NdVar || el_ir::unspan(v.code) is NdFnRef || el_ir::unspan(v.code) is NdInt || built_closure) {
+    if result is TyFunction && v.tp is TyFunction && (el_ir::unspan(v.code) is NdVar || el_ir::unspan(v.code) is NdFnRef || el_ir::unspan(v.code) is NdInt || built_closure || chooses_fn_locals(v.code)) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // A keyed literal returned (`return [R {…}]` under `-> hash<R[k]>`) is the collection it built,
@@ -1039,7 +1041,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     enum_exit_work_ref(e, vars, result);
   }
   if vmatch && !e.first_pass && rb >= 0 {
-    mvx = el_expressions::materialize_match_value(e, vars, el_ir::unspan(x), rb, result);
+    mvx = el_materialize::materialize_match_value(e, vars, el_ir::unspan(x), rb, result);
     if mvx != null {
       return ex(ir::NdReturn { inner: mvx! }, ir::TyNever);
     }
@@ -1996,5 +1998,22 @@ fn match_subject_var(n: ir::Node) -> integer {
       }
       -1
     }
+  }
+}
+
+// Is `n` a branch each arm of which answers a fn local?
+fn chooses_fn_locals(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { t, f } => answers_fn_local(t) && answers_fn_local(f),
+    NdBlock { block } => len(block[0]!.operators) == 1 && chooses_fn_locals(block[0]!.operators[0]!),
+    _ => false
+  }
+}
+
+fn answers_fn_local(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar => true,
+    NdBlock { block } => len(block[0]!.operators) > 0 && answers_fn_local(block[0]!.operators[len(block[0]!.operators) - 1]!),
+    _ => chooses_fn_locals(n)
   }
 }

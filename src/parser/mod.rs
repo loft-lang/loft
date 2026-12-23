@@ -746,6 +746,11 @@ pub struct Parser {
     /// name is not a capture there (`go = fn(i) { go(i - 1) }`); a rebinding is not listed and
     /// captures the previous value as usual.
     pub(crate) first_bind_targets: Vec<String>,
+    /// `@FR-L-CapSelf` — every name a lambda on the right-hand side of the assignment being
+    /// parsed may not capture: its FIRST binding (`bound` false), or a rebinding of a function
+    /// value (`bound` true), each with the function context the assignment is parsed in, so a
+    /// use inside a lambda built there is told apart from one in the statement itself.
+    pub(crate) lambda_self_targets: Vec<(String, u32, bool)>,
     /// Where each variable is first bound: pass 1 records `(function, variable)` → the
     /// position of the statement whose left-hand side CREATED the variable, and both passes
     /// read it back to tell a first binding from a rebinding.
@@ -2079,6 +2084,16 @@ pub struct Parser {
     /// the record" and did not, and the function pass 1 left behind held a `$` no frame
     /// ever allocated (loft#1086).
     pub(crate) init_reads_record: bool,
+    /// `@FR-F-Default-Field` — while a field's default or computed value is parsed, how many
+    /// times it names `$`, and how many of those are a field read (`$.x`).  More names than
+    /// field reads is a `$` used WHOLE — passed on, or a method's receiver — which reads every
+    /// field of the record, those not filled yet among them.
+    pub(crate) init_dollar_uses: u32,
+    /// `@FR-Op-EnumNum` — the program asks for a plain enum's variant number here: an `as`, or
+    /// an operator over two values of one enum, which the standard library answers through
+    /// their numbers.  Anywhere else a plain enum is no integer (`Parser::convert`).
+    pub(crate) enum_number_asked: bool,
+    pub(crate) init_dollar_field_reads: u32,
     /// @PLN196 — while a field default that reads `$` and builds a value is re-parsed into a
     /// function of its own, the struct whose record `$` is there: inside that function `$`
     /// is its first parameter, `self`.
@@ -2765,6 +2780,7 @@ impl Parser {
             unlink_word: false,
             amp_present: None,
             first_bind_targets: Vec::new(),
+            lambda_self_targets: Vec::new(),
             first_bind_at: HashMap::new(),
             earlier_views: HashMap::new(),
             update_literals: HashSet::new(),
@@ -3053,6 +3069,9 @@ impl Parser {
             default_paths: Vec::new(),
             default_path_reads: Vec::new(),
             init_reads_record: false,
+            init_dollar_uses: 0,
+            enum_number_asked: false,
+            init_dollar_field_reads: 0,
             dollar_record: None,
             upgrade_fills: false,
             in_par_body: false,

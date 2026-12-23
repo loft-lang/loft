@@ -324,6 +324,16 @@ static OPERATORS: &[&str] = &[
     "OpConv", "OpCast",
 ];
 
+/// Is the operator definition `name` a member of the family `op` (`OpNe` → `OpNeInt`, `OpNeRef`)?
+/// A member is the family's name followed by its type's, which starts with a capital letter, or
+/// the family's name alone.  A plain prefix test also took `OpNewRecord` into `!=`, `OpRemove…`
+/// into `%`, `OpLength…` into `<=` and `OpGet…` into `>=`, where an operand that fitted their
+/// first parameters reached them: `p != 1` built a record.
+fn op_family_member(name: &str, op: &str) -> bool {
+    name.strip_prefix(op)
+        .is_some_and(|rest| rest.chars().next().is_none_or(char::is_uppercase))
+}
+
 pub static I32: Type = Type::Integer(IntegerSpec::signed32());
 
 /// Full-width integer (post-2c, 8 bytes, i64 range up to u32::MAX bound).
@@ -2383,9 +2393,19 @@ impl Type {
         }
     }
 
-    /// [`Type::substitute`] for every `(holder, bound)` pair, in order.
+    /// [`Type::substitute`] for every `(holder, bound)` pair.  A bound that names another
+    /// pair's holder (`A := B, B := A`, a generic calling one whose variables share its names)
+    /// is not substituted again.
     #[must_use]
     pub fn substitute_all(self, bindings: &[(u32, Type)]) -> Type {
+        let names_a_holder = |b: &Type| {
+            b.any_node(
+                &mut |t| matches!(t.base(), Type::Reference(d, _) if bindings.iter().any(|(h, _)| h == d)),
+            )
+        };
+        if bindings.len() > 1 && bindings.iter().any(|(_, b)| names_a_holder(b)) {
+            return self.substitute_simultaneous(bindings);
+        }
         bindings
             .iter()
             .fold(self, |t, (holder, bound)| t.substitute(*holder, bound))
@@ -6553,10 +6573,6 @@ pub struct Data {
     /// (`headers::Header::loads`): the program makes the upgrade drain and its fill functions,
     /// which that file's own build calls, as it would for a caller parsed here.
     pub loads_elsewhere: bool,
-    /// @PLN249 — the functions placed from a header from which nothing that registers a
-    /// function value's buffer is reachable (`headers::Header::guard_free`): a caller's frame
-    /// keeps no guard for a call of one (`@FR-R-GuardFree`).
-    pub guard_free_elsewhere: HashSet<u32>,
     /// @PLN249 — of the functions placed from a header, what each answers through its hidden
     /// return buffer (`headers::Header::buffers`, the `headers::BUFFER_*` bits); absent is
     /// nothing.
@@ -7520,12 +7536,18 @@ impl Data {
     /// The definitions the C backend works from: each `#c_twin`'s loft body taken out, so the
     /// function is, to every pass of that backend, the `#c` binding it is there — the C routine
     /// with its declared arguments, no variant, no hoisted input.  The numbers of the twins come
-    /// with it (`Cx::c_twins`): their C routine may take a float, a binding's cannot.  `None`
-    /// when the program has no twin.
+    /// with it (`Cx::c_twins`): their C routine may take a float, a binding's cannot.  A twin
+    /// placed from its file's header (@PLN249) is one too: its body is in its file's unit, so
+    /// the definition holds none, and its header says it has one (`bodied_elsewhere`) — read
+    /// as a binding, a call passing it a float is refused where the file's own build writes
+    /// it.  `None` when the program has no twin.
     #[must_use]
     pub fn with_c_twins_bound(&self) -> Option<(Data, Vec<u32>)> {
         let twins: Vec<u32> = (0..self.definitions())
-            .filter(|&d| self.def(d).is_c_twin())
+            .filter(|&d| {
+                let def = self.def(d);
+                def.is_c_twin() || (!def.c_sig.is_empty() && self.bodied_elsewhere.contains(&d))
+            })
             .collect();
         if twins.is_empty() {
             return None;
@@ -7709,7 +7731,6 @@ impl Data {
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
             loads_elsewhere: false,
-            guard_free_elsewhere: HashSet::new(),
             buffers_elsewhere: HashMap::new(),
             closure_params_elsewhere: HashMap::new(),
             closure_shared_vectors: std::collections::HashMap::new(),
@@ -7999,7 +8020,7 @@ impl Data {
                     max_op = max_op.max(i32::from(def.op_code));
                 }
                 for op in OPERATORS {
-                    if def.name.starts_with(op) {
+                    if op_family_member(&def.name, op) {
                         self.possible
                             .entry((*op).to_string())
                             .or_default()
@@ -9326,6 +9347,31 @@ impl Data {
         } else {
             self.def(d_nr).def_type.clone()
         }
+    }
+
+    /// `@FR-F-Ret` — does `held` hold a record of another definition than `ret` names?  Such a
+    /// record is never a function's return buffer: renamed onto it, the buffer the caller
+    /// handed holds a record of another layout, and its displaced free releases the caller's
+    /// store.  A variant is its enum's record, and a record enum is the same heap record as a
+    /// struct (`Type::heap_def_nr`).  The parser asks it before it renames a local onto the
+    /// buffer, the store records after (`Run::buffer_answer`).
+    #[must_use]
+    pub fn another_record(&self, held: &Type, ret: &Type) -> bool {
+        let record_of = |d: u32| {
+            if self.def_type(d) == DefType::EnumValue {
+                self.def(d).parent()
+            } else {
+                d
+            }
+        };
+        let is_record = |d: u32| {
+            matches!(
+                self.def_type(d),
+                DefType::Struct | DefType::Enum | DefType::EnumValue
+            )
+        };
+        matches!((held.heap_def_nr(), ret.heap_def_nr()),
+            (Some(vd), Some(rd)) if is_record(vd) && is_record(rd) && record_of(vd) != record_of(rd))
     }
 
     /// The roots a unit or a generated program names its sources from: `hosted_root` for a hosted
@@ -12781,7 +12827,7 @@ impl Data {
         }
         if self.def(d_nr).is_operator() {
             for op in OPERATORS {
-                if self.def(d_nr).name.starts_with(op) {
+                if op_family_member(&self.def(d_nr).name, op) {
                     if !self.possible.contains_key(*op) {
                         self.possible.insert((*op).to_string(), Vec::new());
                     }
@@ -16241,24 +16287,18 @@ impl Data {
         crate::file_access::canonical(&path).unwrap_or(path)
     }
 
-    /// `@FR-F-Package` — does source file `source` say `#package`, showing its internals to
-    /// other files?
-    #[must_use]
-    pub fn source_shares_package(&self, source: u16) -> bool {
-        self.source_file(source)
-            .is_some_and(|f| self.file_shares_package(f))
-    }
-
     /// @PLN249 — can a file other than its own call definition `d`?  A `pub` one can, and so
     /// can every definition of a file that says `#package` (`@FR-F-Package`), and an
     /// `operator`, which any file holding a value of its type reaches through the form, never
     /// by name (`@FR-Op-Name`; the `drop` hook ends a value wherever it ends, `@FR-Op-Hook`).
     /// A per-file build decides what such a definition is from its own file alone
-    /// (`Data::per_file`).
+    /// (`Data::per_file`).  The file is the one the definition stands in: the parser records
+    /// a source's file only for some imports (`source_files`), so a `#package` file that uses
+    /// nothing would read as sharing nothing.
     #[must_use]
     pub fn callable_elsewhere(&self, d: u32) -> bool {
         let def = self.def(d);
-        def.pub_visible || def.operator_form || self.source_shares_package(def.source)
+        def.pub_visible || def.operator_form || self.file_shares_package(def.position.file.as_str())
     }
 
     /// `@FR-F-Package` — does `file` say `#package`?

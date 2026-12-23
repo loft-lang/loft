@@ -87,6 +87,7 @@ pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
 };
 mod capture_adoption;
+mod capture_home;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
 mod closure_keep;
@@ -111,6 +112,7 @@ mod last_use;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]
 mod leak_check;
+mod leaving_exit;
 mod move_elide;
 mod nested_ref_args;
 mod owner_handover;
@@ -907,6 +909,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.definitions[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
+        capture_home::one_backing_per_capture(&mut orig_code, &mut orig_vars, data);
         // A join copied into a container is written out per arm before any analysis reads it,
         // so each arm's copy hands its own source over (`formal/heap-history.md` D-heap-15).
         write_out_joined_copies(&mut orig_code, &orig_vars, data);
@@ -1207,6 +1210,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     mark_borrowed_captures(data, database);
     // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
     rebound_captures::detach_staying_record_backings(data, &fresh);
+    leaving_exit::keep_captures_at_loop_returns(data, &fresh);
     // `(H-Copy-Lease)` — every copy of a type that declares `OpCopy` runs it on the new structure.
     crate::use_analysis::lease_calls(data, &fresh);
     // `@FR-H-TextReplace` — an assignment to a text field releases the text it replaces only

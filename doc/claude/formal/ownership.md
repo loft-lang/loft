@@ -1,14 +1,15 @@
+<!-- size-exempt: a formal rule doc, read by rule tag and anchor (DOC_QUALITY § Maintainer docs 2) -->
 <!--
 Copyright (c) 2026 Jurjen Stellingwerff
 SPDX-License-Identifier: LGPL-3.0-or-later
 -->
 
-# formal/ownership.md — the `deps` ownership / borrow system (strict; register at `OPEN: 0`)
+# formal/ownership.md — the `deps` ownership / borrow system (strict; register at `OPEN: 1`)
 
 **Catalogue:** @F21 (references `&T`), @I60 (deps / lifetime tracker) — Goal E. Roadmap: @PLN85, @PLN87.
 
 > **Rules then deviations** (see [README](README.md)). The rules below are loft's
-> ownership model.  The register stands at **`OPEN: 0`** (below); a zero that an oracle cannot
+> ownership model.  The register stands at **`OPEN: 1`** (below); a zero that an oracle cannot
 > disturb is only as strong as the questions that oracle asks.  The five original `D-own-*`
 > deviations remain CLOSED on the **shipped path** (@PLN85 store-lifetime,
 > @PLN87 the `&` law both landed), validated by the @PLN89 differential oracle + the
@@ -63,6 +64,15 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 caller's binding; the callee never frees what it transfers.  If the return
                 *borrows* a parameter, the return type records it (`{Attr(param)}`) and the
                 caller COPIES to obtain its own store.
+                The return borrows a parameter when every exit answers a VIEW rooted at it
+                that is still a view at that exit (binding.md B-View: nothing wrote its place
+                since the bind): the parameter itself, a projection of it — a field, an
+                element, a pattern capture (P-Cap-View) — or a local whose every set is such
+                a view or a step to a child of itself (rewrites.md R-CopyView's walk clause).
+                The callee answers the borrow: it mints no store and copies nothing.  The
+                copy (O-Move) owes is the caller's bind (calls.md F-Ret), which B-View keeps a
+                view wherever the copy cannot be observed.  An exit that answers anything
+                else makes the answer owned on every path (F-Ret's join).
   (O-Opaque)    A RETURN TYPE THAT CANNOT RECORD.  O-Move puts the obligation on the return
                 type, which presumes a type able to carry it.  A fn TYPE cannot: `fn(τ) -> σ`
                 is the whole of what an author may spell, so a call through a fn-typed
@@ -83,7 +93,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 (binding.md B-Ref-Reshape, @C187).
   (O-Borrow)    BORROW TRACKING.  A value aliasing another (param / field / element / `&τ`)
                 carries the source in its `deps`; the borrower is skip-free; the single
-                owner frees once.
+                owner frees once.  A local bound to a view more than once carries the source
+                of EVERY such bind, not only the last one parsed: `bl = match f(w) { B { b } =>
+                b[0]!, … }` then rebound by a second `match` in a loop keeps both subjects'
+                stores until `bl` is done (`scopes::phase`, `LOFT_NO_REBIND_VIEW_BASE`).
   (O-Borrow-Scalar)  EXCEPT a `&` link at a SCALAR local, which owns no store and so has no
                 free decision to record: its `deps` stay EMPTY and the obligation it does
                 carry — that the place it names outlives it — is recorded on the TARGET
@@ -417,9 +430,9 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 store someone else owns.
   (O-Override)  a binding may carry an explicit never-free flag
                 (`variables::Function::is_skip_free`).  Its contract is "no free DERIVED
-                FROM OWNERSHIP is ever emitted for this binding" — in ANY of a free's five
-                spellings (`OpFreeRef`, `OpFreeRefTag`, `OpFreeText`, `OpFreeRefIfDistinct`,
-                `OpFreeRefOrHandUp`; `use_analysis::OpSets::frees` is the one home of that
+                FROM OWNERSHIP is ever emitted for this binding" — in ANY of a free's
+                spellings (`OpFreeRef`, `OpFreeRefTag`, `OpFreeRecordIn`, `OpFreeText`,
+                `OpFreeRefIfDistinct`; `use_analysis::OpSets::frees` is the one home of that
                 list, and a matcher spelling its own goes blind to the next one), from the
                 scope-exit sweep, a transition free, a pre-`Set` free or a move alike — so
                 it VETOES the proxy and the sweep alike.  It exists BECAUSE O-Proxy is
@@ -531,16 +544,26 @@ tenth stored variable field, and the cache format version is bumped so a stale b
 read (loft#1336 follow-up, QUALITY-history.md B7v).
 
 **And the copy `O-Move` asks for is ELIDED where no program can observe it** (@PLN157
-§ V-g).  A record local bound once from a call whose return borrows a value-const,
-never-rebound ARGUMENT, and read only through projections, keeps the view —
-`use_analysis::view_elision_bind`, one predicate for `scan_set`'s strip and both
-backends' copy arms — and releases the callee's per-execution minted store by identity
-against that argument at scope exit, the collection join's route (loft#1257).  The rule
-is unchanged: a written local, an escaping one (a call argument, a literal element, a
-return, a capture), a nullable one, a rebound or non-const base, all still copy.  The mark
-(`view_elided`) is the eleventh stored variable field, for the reason `__own_<name>` is the
-tenth — measured before it was stored: a warm `LOFT_PROGRAM_CACHE=1` run re-emitted the
-copy beside the stored identity free.
+§ V-g).  A record local — a struct or a struct-enum — bound once from a call whose return
+borrows a never-rebound ARGUMENT keeps the view when two things hold:
+
+* the local, and every child view a pattern or a projection binds of it, is only READ: a
+  getter, a test, a projection, or a hand-off to a parameter its callee neither writes (at any
+  depth) nor answers;
+* the frame writes no record it was HANDED: no write rooted at a parameter or at a local
+  borrowing one, no call writing either, no `return` of a parameter, no parameter captured
+  by a closure.  Two parameters may name one record (`f(p, p)`, or `f(p, p.inner)`), so a write
+  through any of them may land in the base's record, a `const` base included.
+
+`use_analysis::view_elision_bind` (lil: `scope_scan_set::view_elision_bind`) is one predicate
+for `scan_set`'s strip and both backends' copy arms.  The local releases the callee's
+per-execution minted store by identity against that argument at scope exit, the collection
+join's route (loft#1257).  Everything else copies: a written local, an escaping one (a <!-- doc-lint: ok -->
+literal element, a return, a capture, a hand-off to a writing or answering parameter), a
+nullable one, a rebound base, a frame that writes a record it was handed.  The mark
+(`view_elided`) is a stored variable field, for the reason `__own_<name>` is one: a warm
+`LOFT_PROGRAM_CACHE=1` run that did not keep it would emit the copy beside the stored identity
+free.
 
 ⚠ **`(O-Oracle)`'s interprocedural half has a failure mode of its own: it can lose the
 callee's answer on the way back to the caller.** The summary is stated in the CALLEE's
@@ -633,7 +656,20 @@ implication that reading `deps` is *sufficient*.
 
 ## Deviations
 
-**OPEN: 0.**  Every deviation this doc has carried is closed; the record — `D-own-57` back to
+**OPEN: 1.**
+
+**D-own-58 OPEN — a view rooted at a parameter is copied into the return buffer (O-Move).**
+The SPELLING of the exit decides, not what it answers.  A record result answers the borrow for
+the parameter, a field tail (`b.inner`), an element tail (`b.items[i]`) and a local that only
+walks the parameter (`at = n; while at is Span { … at = inner } at`, `R-CopyView`'s walk clause,
+`copy_view::walks_into_return`).  It copies into the buffer for the same view held in a
+projected local (`r = b.inner; r`) or a pattern capture (`Span { inner } => inner`); a vector
+result copies a field or an element of the parameter.  No answer changes; the cost is the
+answered subtree per call.  The routine `expr_unspan` (`bench/22_expr`) measures the walking
+spelling against a Rust twin that answers the borrow.  Probe and its cases that must keep the
+copy: `loft-suite/rules/ownership/O-Move/a-view-of-a-parameter-is-answered-as-its-borrow.loft`.
+
+Every earlier deviation is closed; the record — `D-own-57` back to
 the first — is in [ownership-history.md](ownership-history.md).  One shape keeps a store: a
 closure capturing a VECTOR inside a loop, because the witness is record-typed; the obvious
 widening answers wrong on `--native` (`D-own-38`).

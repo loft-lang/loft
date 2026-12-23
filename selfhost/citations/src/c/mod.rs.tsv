@@ -15,6 +15,7 @@ port	lib/loft_opt/src/cgen_types.loft
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@FR-R-FnRefValue	the port declines the plan with a function-value dispatch answering a tuple in the value-record plan itself	lib/loft_opt/src/opt_vr.loft
 registered	NATIVE.md	an open program takes no whole-program rewrite: the port asks it where each plan is made, the value-record plan among them	lib/loft_opt/src/opt_vr.loft
+registered	@FR-L-Escape	the per-file build refuses a capturing closure in a field another file declares; the port builds a program whole and meets no such unit
 registered	@FR-O-ViewField	it labels the rewrite census counter of the value-record functions with a view leaf; the port keeps no rewrite census
 registered	@PLN211	it names the plan step whose measure the rewrite census counter is; the port keeps no rewrite census
 registered	@PLN206	the port writes program units only, never a hosted one (cgen_clibs.loft), so it has no hosted unit, bridge or loop-head hand-over

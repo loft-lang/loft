@@ -15,9 +15,9 @@ word at the site asks for?**
 
 | Candidate | The quiet answer | The rule that gives it | Status |
 |---|---|---|---|
-| Q28 | a default that reads a field declared below it reads storage nothing wrote: 0, an empty vector, or a null inside a non-null type | `(F-Default-Field)` | the owner's call; recommended: refuse it where declared |
-| Q29 | a plain enum is its variant number wherever an integer is expected — at some positions, and refused at others | `(C-Var)`, `(Op-EnumNum)` | the owner's call; recommended: `as integer`, everywhere |
-| Q30 | a value that is not there is "less than" every value, a sum that overflowed included | `(E-NullArg)`, `(E-Uncomp)` | the owner's call; recommended: keep the order, warn at the site |
+| Q28 | a default that reads a field declared below it reads storage nothing wrote: 0, an empty vector, or a null inside a non-null type | `(F-Default-Field)` | ruled B (2026-12-22): a default reads a field above it or one with no default, through computed fields too; anything else refused where declared; built |
+| Q29 | a plain enum is its variant number wherever an integer is expected — at some positions, and refused at others | `(C-Var)`, `(Op-EnumNum)` | ruled B (2026-12-22): a plain enum is a number only by `as`; two values of one enum still compare and order; built |
+| Q30 | a value that is not there is "less than" every value, a sum that overflowed included | `(E-NullArg)`, `(E-Uncomp)` | ruled C (2026-12-22): the order kept, `ordering-of-a-nullable` warns at the site; built |
 
 None of the three is a defect.  Each is a WRITTEN rule, and the interpreter and the C backend
 keep it alike in every cell below, so each is a question of meaning
@@ -26,9 +26,10 @@ the builder stream with the cells that state it.
 
 **Measured** 2026-12-18 on `laptop-superinstructions` at `bad793d9d`, a debug build, on
 `--interpret` and `--native`.  Every probe carries what it prints today in its header, and
-[`probes/quiet-answers/check.py`](probes/quiet-answers/check.py) runs all fourteen on both
-backends in half a minute (14 of 14 as stated; a bent expectation reads `MOVED`).  The
-alternatives below are read off the rules, not run: none of them is built.
+[`probes/quiet-answers/check.py`](probes/quiet-answers/check.py) runs all sixteen on both
+backends in half a minute (16 of 16 as stated on `43663810f0`; a bent expectation reads
+`MOVED`).  Q28's and Q30's rulings are built; Q29's alternatives are run by a prototype behind a
+switch (§ Q29), not built.
 
 ## Q28 — a default reads a field its own default has not filled
 
@@ -57,6 +58,13 @@ first".  So one declaration answers three ways by where `b` stands and who write
 | `vector<integer>` | empty (`len` 0) | |
 | a struct | its fields as 0 | |
 
+An `init` field that reads a `computed` field below it goes further
+([`d04`](probes/quiet-answers/d04_an_init_reads_a_computed_field_below.loft), measured
+2026-12-22 on main eb6c43efab and on tuxedo-loft2 5ee3652d32): `a: integer init($.b * 5)` above
+`b: integer computed($.c)` stops the interpreter with "Write to read-only store" and answers
+`null` in a non-null `integer` on the C backend.  With `b` above `a` both backends answer 15.
+B refuses it where the struct is declared, so neither answer is reachable.
+
 The parameter's twin of the same sentence does not compile: `(F-Default)` binds a default to
 the EARLIER parameters, and `fn two(n: integer = m, m: integer = 2)` is refused, `Unknown
 variable 'm'` ([`d03`](probes/quiet-answers/d03_a_parameter_default_refuses_it.loft)).  And the
@@ -78,7 +86,18 @@ true.  **Cost, counted**
 `selfhost/`, `examples/`, `tests/` and the suite): 10,686 structs, 8 with a `$` read in a
 default, three reads of a field below — two of a field with no default, which B keeps, and
 one that is the refused cycle already (`attic/scripts/72-parse-error-caveats.loft`).  No
-program changes.
+program changes.  The published libraries and the games (re-counted 2026-12-22): 1,479 structs, no
+`$` read in any default.
+
+**Ruled B (2026-12-22), built.**  The walk goes through computed fields: `a: integer computed($.c)`
+above `b: integer init($.a)` with `c: integer = 7` below would read `c` unfilled, so `b` is
+refused naming `c` "through `a`"; a computed field's own reads stay free, since a read of it
+after construction sees every field filled.  A `$` used whole (an argument, a method's receiver)
+reads the field being filled, so it is refused too — no program has one.  The rule:
+`(F-Default-Field)`; the cells: `loft-suite/rules/calls/F-Default-Field/a-default-that-reads-a-field-filled-after-it-is-refused.loft`
+(eight refused shapes, falsified at eb6c43efab) and `a-default-reads-the-fields-filled-before-it.loft`
+(the shapes that stay, with their values).  Re-counted at the build over the tree, the suite and
+the published libraries: the cycle above is the only program refused.
 
 ## Q29 — a plain enum is a number where an integer is expected
 
@@ -119,14 +138,46 @@ conversion happened.
 **Recommended: B.**  `as integer` is the spelling `(Op-EnumNum)` already defines, and `==`, the
 float slot and the inferred local already ask for it: B gives the pair one answer.  With the
 `as` written, `names[k as integer]` is still off by one, but the reader sees a number being
-made and the rule that says which.  C keeps the two answers.  **Cost, partly counted**: the
-conversion census @PLN251 step S5 ran over 4,609 programs shows `OpConvIntFromEnum` at 897
-sites; 3 are a store through an argument, all suite cells that state the conversion (`cv5`,
-`f(Co.Green)`, `tag1932`), 10 are a written `as integer`, and 884 are operands, which that
-census cannot split: `a == B` between two values of one enum is lowered through the same
-operator as `k + 1`.  The operand count wants one more column in
-[`conv_census.patch`](../251-front-end-in-strata/probes/conv_census.patch) (the other
-operand's type) and is not taken here.
+made and the rule that says which.  C keeps the two answers: `n: integer = k` taken and `k == 2`
+refused, and `e04`'s store into an `integer?` field still parts the backends.
+
+**Cost, counted** 2026-12-22 on tuxedo-loft2 at `43663810f0`
+([`q29_prototype.patch`](probes/quiet-answers/q29_prototype.patch) with `LOFT_Q29_CENSUS=1`,
+[`q29_census_agg.py`](probes/quiet-answers/q29_census_agg.py)): 5,226 programs — the tree, the
+language suite, the published libraries and the three games — every one reaching the second
+pass, 495 sites where a plain enum becomes an integer, each counted once:
+
+| Where | Sites | Under B |
+|---|---|---|
+| an operator over two values of one enum (`a == b`, `d > North`) | 478 | kept: no integer is in the text |
+| a written `as integer` | 10 | kept |
+| an argument, a declared bind | 6 | refused: three suite cells that state this conversion (`Disp-Specific` `cv5`, `C-Var`, `T-Sub/1932`) |
+| `k + 1`, `-k`, `c += k`, `v[k]`, `[k, k]`, `0..Mild`, a return, a field | 0 | nobody writes one outside these probes |
+
+**The alternatives, run.**  The same patch with `LOFT_Q29_RULE=B` or `C` refuses an implicit
+conversion where each rule would, everywhere but an operator over two values of one enum and a
+written `as`.  On `e01`, B refuses all twenty conversions and C the eight at an operator, an
+index and a range; `e04` is refused under B and still parts the backends under C.
+[`e06`](probes/quiet-answers/e06_every_position_with_as_integer_written.loft), `e01` with the
+conversion written, answers what `e01` answers today under A, B and C on both backends — with
+one spelling to learn: a `u8` slot takes `k as u8`, since `k as integer` into it is a narrowing.
+Over the 309 programs with a conversion of their own, B refuses only the three cells above (a
+reference receiver, `self == Red` with `self: &Colour`, is one enum too; the prototype missed
+it), and C refuses none.
+
+**Ruled B (2026-12-22), built.**  `as` is the one conversion of a plain enum into an integer:
+`Parser::convert` and `can_convert` take it only where the program asks — an `as`, or an
+operator over two values of one enum (a `&E`, an `E?`, and a `never` beside one count as that
+enum, so `v > Unknown` after an unknown name adds no second error).  Every refusal names the
+cure, `as integer` (`as u8` for a `u8` slot), at the argument, the operator, the return, the
+declared local, the field, the element, the index and the overload set.  `e04` is refused on
+both backends now, its split gone.  The rule: `(Op-EnumNum)`, with `(C-Var)`'s parenthesis
+removed; the cells: `loft-suite/rules/operators/Op-EnumNum/a-plain-enum-is-a-number-only-where-as-says-so-refused.loft`
+(fifteen positions) and `a-plain-enum-is-a-number-where-as-says-so.loft` (the same positions
+with `as`, and the same-enum forms that stay); the three cells that stated the old conversion
+write `as integer`.  Re-checked at the build over all 5,226 programs against `17a200647d`: only
+those three cells and `tests/scripts/36-parse-errors.loft` changed, the last by the second
+error the `never` operand now avoids.
 
 ## Q30 — a missing value passes every "less than" test
 
@@ -160,9 +211,96 @@ spreadsheet model), and the first ordering test turns it into a definite yes.  A
 C keeps the meaning that was ruled and makes the site say it, the way a nullable stored into a
 non-null slot already warns (`(N-Store)`) and a nullable in a format hole does (ruling W in
 this plan).  It does not reach the overflow row: there the null sits in a non-null `integer`,
-and no type at the site shows it.  **Cost, not counted**: how many ordering sites have a `τ?`
-operand.  That is an assumption C rests on — that the count is small enough for a warning to
-be read — and it wants a census before C is built.
+and no type at the site shows it.
+
+**Cost, counted 2026-12-22** on tuxedo-loft2 @ a4820a70b1
+([`q30_census.patch`](probes/quiet-answers/q30_census.patch),
+[`q30_census_agg.py`](probes/quiet-answers/q30_census_agg.py)): 4,651 programs, each site
+counted once.  C warns at 192 of 26,914 ordering sites (0.7 %); 77 of them are in code that is
+not a test of null itself:
+
+| Corpus | Orderings | With a `τ?` operand |
+|---|---|---|
+| loft in loft (`selfhost/`, `lib/loft_*`) | 17,370 | 38 |
+| the published libraries | 4,650 | 18 |
+| moros | 132 | 10 |
+| tile-world-game | 1,392 | 4 |
+| the standard library (`default/`) | 71 | 4 |
+| the in-tree libraries | 111 | 1 |
+| the language suite and `tests/` | 2,905 | 115 |
+| installed registry releases the games use | 283 | 2 |
+
+The shapes: an element read (`v[i] < x`, which `(N-Index)` types `τ?`), a field declared
+`τ?`, and a call that answers `τ?` (`inner.find("://") >= 0`).  The standard library's four
+are its sort's `keys[j] < keys[i]`, where only the library can act on them.
+
+## Q31 — a lambda that calls the name it is assigned to
+
+`fact = fn(n: integer) -> integer { … n * fact(n - 1) }` reads as recursion.  When `fact` is
+not bound yet the call is refused, and the message names the cure, a file-scope `fn`
+(P17-G2; [`r01`](probes/quiet-answers/r01_a_lambda_calls_its_name_before_it_is_bound.loft)).
+When `fact` was bound once before, even to a placeholder, the line compiles and the lambda
+calls the placeholder: `(L-CapHeap)` keeps what the name held at the build.  `fact(5)` answers
+0 and `fib(10)` answers 0 on both backends, and nothing warns
+([`r02`](probes/quiet-answers/r02_a_lambda_calls_its_name_bound_before.loft)), though the
+refusal says a lambda "cannot call the variable it is being assigned to".  Python,
+JavaScript and Go answer 120 and 55.  The same shape written to wrap the previous function,
+`log = fn(s: text) -> text { log("[x] {s}") }`, wraps it in loft and recurses in Python
+([`r03`](probes/quiet-answers/r03_a_lambda_wraps_the_function_its_name_held.loft)).  So the
+line does not say which of the two it means.
+
+**Counted** (a scan of every lambda bound to a name, both forms, an upper bound): 2,061 in the
+tree, the language suite, the 13 library repositories and the consumers; none calls its own
+name outside these probes and P17's `i09`.
+
+| | Rule | `r01` | `r02` | `r03` | The corpus |
+|---|---|---|---|---|---|
+| A | as now | refused | `0 0` | wraps | nothing changes |
+| B | inside `name = fn …`, `name` is the function being defined (OCaml's `let rec`) | `120` | `120 55` | endless recursion | nothing changes |
+| C | a lambda that calls the name it is assigned to is refused, bound or not, in `r01`'s words | refused | refused | refused; `base = log` runs | nothing refused |
+
+C's cures run today: a file-scope `fn` answers 120 on both backends, and `r03`'s `base = log`
+answers what the wrapper does.
+
+**Ruled C (2026-12-22), built.**  `(L-CapSelf)` in [closures.md](../../formal/closures.md): a
+lambda built on the right-hand side of `name = …` does not capture `name` where it is the name's
+first binding or a rebinding of a function value, and a call or a read of it there is refused,
+naming a file-scope `fn` for recursion and `base = name` for a wrapper.  A rebinding of a data
+value is not refused.  `r02` and `r03` are now refused; the suite cells are under
+`closures/L-CapSelf/` (the refusal at every form and depth, and what the rule leaves running).
+Re-checked at the build over the 5,226 programs of Q29's census against `1989494a32`: no
+program's errors change.
+
+## Q32 — a lambda assigned to a field that it calls
+
+`(L-CapSelf)` refuses `fact = fn(n) { … fact(n - 1) }` for a local.  The same shape on a field,
+`h.f = fn(n) { … h.f(n - 1) }`, compiles and recurses: the lambda shares `h`'s record
+(`(L-CapHeap)`), so `h.f` inside reads the field when the lambda runs, and by then it holds the
+lambda itself.  `fact(5)` is 120, and the shape written as a wrapper recurses too, the earlier
+function gone ([`s01`](probes/quiet-answers/s01_a_lambda_assigned_to_a_field_it_calls.loft),
+both backends).  Python answers both lines the same way.  Under every alternative a wrapper on
+a field names its base as a file-scope `fn` (`h.f = fn(s) { base("[x] {s}") }` runs); the
+Python spelling `old = h.f` is refused already, since a closure read from a field may only be
+called where it is read, and so is storing a closure held in a local into the field.  A vector element cannot hold a
+capturing lambda, so the field is the only other place the shape can be written.
+
+**Counted** (a scan, an upper bound): 111 lambdas assigned to a field in the tree, the suite,
+the 13 library repositories and the consumers; none calls the field it is assigned to.
+
+**A defect beside it, whichever way Q32 is ruled.**  A record whose field holds a lambda that
+captures the record is never freed: `h.f = fn(n) { n + h.x }` leaks `h` with no call of `h.f`
+in it, `o.h.f` capturing `o` leaks `o`, two records each holding a lambda that captures the
+other leak both, and in a loop one record leaks each pass (both backends).  The frame's release
+of `h` waits on the adopting closure record (`free_unless_record_built`), and that record lives
+inside `h`.  `(L-CapOwn)` gives the release to the frame, since a record written into a field
+of the frame's own holder does not leave it, so it is a defect, not a question.  B would refuse
+two of these shapes and leave the mutual pair, so the decision does not cure it.
+
+| | Rule | `h.f(5)` | the field wrapper | The corpus |
+|---|---|---|---|---|
+| A | as now: a field is read when the lambda runs (`(L-CapSelf)` names the boundary) | `120` | recurses | nothing changes |
+| B | refuse it as for a local: a lambda on the right of `place = …` that reads `place` | refused | refused; the wrapper names its base as a file-scope `fn`, which runs (`old = h.f` is refused already: a field's closure is called only where it is read) | nothing refused |
+| C | the lambda reads the field as it was at the build | `0` | wraps | nothing changes; a capture of a record no longer reads it as it stands, against `(L-CapHeap)` |
 
 ## Checked, and one rule
 
@@ -179,8 +317,6 @@ eight positions with `k04` as their cell.
 
 ## Not looked at
 
-- An operand count for Q29 and a site count for Q30 (above).
+- An operand count for Q29 (above).
 - A struct-enum beside an integer, and an enum through a generic's `T`.
-- `init(…)` and `computed(…)` fields against Q28's order (`tests/scripts/49-init-fields.loft`
-  has a `computed` field that an `init` reads).
 - Text against a number, `character` arithmetic, and collections compared with `<`.

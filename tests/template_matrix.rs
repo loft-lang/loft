@@ -693,3 +693,75 @@ cross_mode!(
     }
     "#
 );
+
+// `@FR-G-Mono` — loft#2957: a generic method called from another generic at a VECTOR of the
+// caller's variable.  The other shapes are the suite cell `G-Mono/2957-…`.
+cross_mode!(
+    a_generic_method_is_called_at_a_vector_of_the_callers_variable,
+    r#"
+    fn size_of<A>(self: vector<A>) -> integer { len(self) }
+    fn deep<U>(rows: vector<vector<U>>) -> integer {
+        n = 0;
+        for r in rows { n += r.size_of(); }
+        n * 10 + rows.size_of()
+    }
+    fn test() {
+        assert_eq(deep([[1, 2], [3]]), 32, "numbers");
+        assert_eq(deep([["a"]]), 11, "texts");
+        println("done");
+    }
+    "#
+);
+
+// @FR-G-Mono — a generic binds a callee that spells its variable alike to the argument's own
+// type, a vector of the variable included.
+cross_mode!(
+    a_generic_calls_one_of_its_own_variable_name_at_a_vector,
+    r#"
+    fn size<T>(x: T, n: integer) -> integer { _ = x; n + 1 }
+    fn wrap<T>(x: T) -> integer { size([x], 1) }
+    fn count<T>(v: vector<T>) -> integer { len(v) }
+    fn rows<T>(v: vector<vector<T>>) -> integer { count(v) * 10 + count(v[0]!) }
+    fn test() {
+        assert_eq(wrap(3) * 10 + wrap("a"), 22, "a vector of the variable");
+        assert_eq(rows([[1, 2]]) + rows([["a"]]), 23, "one level down");
+        println("done");
+    }
+    "#
+);
+
+// @FR-G-Mono, @FR-L-CapHeap — a lambda in a generic shares the vector it captures: an append
+// through it reaches the enclosing one, and a tuple element is read out of it.
+cross_mode!(
+    a_lambda_in_a_generic_appends_to_the_vector_it_captures,
+    r#"
+    struct P { a: integer }
+    fn grow<T>(d: T) -> integer {
+        w: vector<T> = [];
+        f = fn(x: T) { w += [x]; };
+        f(d);
+        f(d);
+        len(w)
+    }
+    fn link<T>(v: &vector<T>, d: T) -> integer { f = fn(x: T) { v += [x]; }; f(d); f(d); len(v) }
+    fn nest<T>(v: vector<T>, d: T) -> T {
+        f = fn(i: integer) -> T { g = fn(j: integer) -> T { v[j] ?? d }; g(i + 1) };
+        f(0)
+    }
+    fn tup<T>(v: vector<(T, integer)>) -> integer {
+        f = fn(i: integer) -> integer { v[i]!.1 };
+        f(0)
+    }
+    fn test() {
+        assert_eq(grow(4) * 100 + grow("q") * 10 + grow(P { a: 1 }), 222, "a local vector");
+        a = [1];
+        b = ["x"];
+        assert_eq(link(a, 2) * 10 + len(a), 33, "a linked vector, integer");
+        assert_eq(link(b, "y") * 10 + len(b), 33, "a linked vector, text");
+        assert_eq(nest([1, 2], 9), 2, "a lambda in the lambda, integer");
+        assert_eq(nest(["a"], "z"), "z", "a lambda in the lambda, text");
+        assert_eq(tup([("a", 7)]) * 10 + tup([(1, 8)]), 78, "a vector of tuples");
+        println("done");
+    }
+    "#
+);

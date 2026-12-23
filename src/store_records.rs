@@ -194,8 +194,8 @@ struct State {
     /// (`@FR-H-DropOnce`); one freed bare from here has had its hook.
     dropped: BTreeSet<SKey>,
     /// A hook run under `OpDistinctStore(v, w)`: `v`'s store settled except where it is `w`'s,
-    /// `(store, w)`.  Returning `w` then hands on no settled lease.
-    dropped_unless: BTreeSet<(SKey, u16)>,
+    /// `(store, every such w around the hook)`.  Returning a `w` then hands on no settled lease.
+    dropped_unless: BTreeSet<(SKey, Vec<u16>)>,
     /// `@FR-H-Drop`, the placeholder clause: stores minted into a caller's hidden call buffer
     /// (`OpDatabase(__ref_N)`, the record pool's `@FR-R-Reuse` mint) that no call has answered
     /// on any path reaching here where they are live.  Such a store holds a record nobody built
@@ -731,6 +731,13 @@ fn demote(st: &mut State, site: u32) {
                 x.corr.clear();
             }
         }
+    } else {
+        // The earlier store ended and its entry with it, on every path here: its hook state is
+        // no state of the store minted next.
+        st.dropped.remove(&cur);
+        st.dropped_must.remove(&cur);
+        st.dropped_unless.retain(|(k, _)| *k != cur);
+        st.hooked_this_pass.retain(|(k, _)| *k != cur);
     }
     pairs::rename(st, cur, old);
 }
@@ -852,7 +859,7 @@ fn join_state(a: &State, b: &State) -> State {
         records: a.records.union(&b.records).copied().collect(),
         placed: a.placed.union(&b.placed).copied().collect(),
         dropped: a.dropped.union(&b.dropped).copied().collect(),
-        dropped_unless: a.dropped_unless.union(&b.dropped_unless).copied().collect(),
+        dropped_unless: a.dropped_unless.union(&b.dropped_unless).cloned().collect(),
         lease_copied: join_lease_copied(a, b),
         dropped_must: join_must(a, b, |st| &st.dropped_must),
         placeholders: join_must(a, b, |st| &st.placeholders),
@@ -1279,7 +1286,7 @@ const STEP_BUDGET: usize = 4_000_000;
 #[derive(Clone)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "four independent facts of one walk (imprecise, traced, member_tuple, releasing): no two are states of one thing"
+    reason = "five independent facts of one walk (imprecise, traced, member_tuple, releasing, identity_operand): no two are states of one thing"
 )]
 struct Run<'a> {
     data: &'a Data,
@@ -1452,6 +1459,12 @@ struct Run<'a> {
     /// lives on, and the heap graphs follow stores, not the records within one, so they veto
     /// none of them.
     sibling_write_found: BTreeSet<Finding>,
+    /// A function breaking its contract with its caller: a body a call through a function value
+    /// reaches answering a store a parameter holds (`Run::value_answer`, `@FR-O-Opaque`), a
+    /// return buffer holding a record of another definition (`Run::buffer_answer`,
+    /// `@FR-F-Ret`).  The fault is the caller's, in another frame, which the heap graphs of
+    /// this one do not follow, so they veto none of them.
+    caller_contract_found: BTreeSet<Finding>,
     /// The `par` loops being read, innermost last: the iterated vector and the worker, from
     /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
     par_sources: Vec<(Val, u32)>,
@@ -1462,6 +1475,10 @@ struct Run<'a> {
     /// (`OpFreeRef`, a null test, a cascade with no `drop` hook): it reads no record a stored
     /// reference in them names (`use_points`).
     releasing: bool,
+    /// Is the value being read an operand of a store identity test (`OpDistinctStore`)?  A
+    /// fn-ref's closure asked for there (`OpFnRefClosure(f)`) is a reference compared, no read
+    /// of the record it names.
+    identity_operand: bool,
     /// The pairs of places this function's identity tests compare (`pairs.rs`).
     pairs: BTreeSet<(pairs::Place, pairs::Place)>,
     /// The graph set's part of the walk (`shapes.rs`).
@@ -1549,6 +1566,7 @@ impl Run<'_> {
             || self.inline_slot_found.contains(f)
             || self.relay_end_found.contains(f)
             || self.sibling_write_found.contains(f)
+            || self.caller_contract_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -1975,9 +1993,11 @@ fn run_fn<'a>(
         inline_slot_found: BTreeSet::new(),
         relay_end_found: BTreeSet::new(),
         sibling_write_found: BTreeSet::new(),
+        caller_contract_found: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
         releasing: false,
+        identity_operand: false,
         pairs: BTreeSet::new(),
         shape: shapes::ShapeRun::for_fn(def.name()),
     };

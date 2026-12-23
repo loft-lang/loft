@@ -22,6 +22,43 @@ any field does: a write through `dev` no longer reaches `self.win.dev`.  Where t
 resource, such as a GPU device, the copy is refused at the write; for a plain record, a write
 that is lost this way is reported.  Bind with `&` to work on the field in place:
 `dev = &self.win.dev`.  graphics 0.16.4 does this.
+**Comparing a value that may be missing with `<` warns.**  A missing value orders below every
+value, so `p.age < 18` is true for a person with no age, and `x - 3 < 0` is true when `x` is
+missing.  That order is unchanged; `<`, `<=`, `>` and `>=` with an operand that may be null now
+say so at the line.  Test it first (`age != null && age < 18`), give it a stand-in
+(`(age ?? 0) < 18`), or write `!` where it cannot be missing.  Across the libraries and games
+we checked, 77 comparisons outside tests warn.
+
+**A field default reads only fields filled before it.**  Defaults are filled in the order the
+fields are declared, so `struct S { a: integer = $.b, b: integer = 2 }` gave `a` the value 0:
+`b` had not been filled yet.  That is now an error where the struct is declared; move `b` above
+`a`.  The same holds for a read through a computed field, and for a default that passes `$`
+whole.  A field with no default can still be read from anywhere.  No library or game we checked
+has such a default.
+
+**A literal in an `if` or `while` condition is text.**  In a function that returns a type with
+`operator lit` (a `SqlText`), `if t.refusal != "" { … }` built the `""` as a `SqlText` and the
+test answered `false` whatever `t.refusal` held; a `while` on such a test never ended.  The
+condition is no destination, so the literal is the text it spells.
+
+**A record compared with a number, a text or a boolean is refused.**  `p == 1` for a struct `p`,
+and `Circle { r: 2 } == "x"`, compiled and answered `true` for every pair; they now say `No
+matching operator '==' on 'P' and 'integer'`.  `p != 1` and `v % 1` on a vector stopped with an
+internal error naming `OpNewRecord` or `OpRemoveVector`; they are refused the same way.
+
+**A lambda cannot call the name it is being assigned to.**  `fact = fn(n: integer) -> integer {
+… n * fact(n - 1) }` reads like recursion, but when `fact` already held a function the lambda
+called that earlier function: `fact(5)` answered 0, with no warning.  This is now an error,
+whether `fact` held something before or not.  For recursion, declare a file-scope `fn fact(…)`;
+to wrap the earlier function, give it a name of its own first (`base = log`).  Across the
+libraries and games we checked, no program wrote this.
+
+**A simple enum is a number only where `as` says so.**  `enum Kind { Hot, Cold, Mild }` used to
+turn into its variant number silently in some places: `plus(k)` for an `integer` parameter,
+`k + 1`, `list[k]`, `n: integer = k`.  Variants count from 1, so `list[k]` read one row past the
+one meant.  Each of these is now an error that names the cure, `k as integer`.  Comparing and
+ordering two values of one enum (`d > North`, `sort`) needs no `as`.  Across the libraries and
+games we checked, no program converts an enum this way.
 
 **A tuple holds no `reference<T>`.**  A tuple member is a value, so `(integer, reference<Node>?)`
 is refused wherever a tuple type is written.  It used to compile and then read wrong: a stored

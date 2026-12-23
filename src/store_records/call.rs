@@ -555,6 +555,20 @@ impl Run<'_> {
         }
     }
 
+    /// The names the `OpDistinctStore(v, w)` tests around the step being read spare, sorted: a
+    /// hook on `v` there does not run where its store is any of theirs.
+    fn spared_by_guards(&self, v: u16) -> Vec<u16> {
+        let mut spared: Vec<u16> = self
+            .distinct_guards
+            .iter()
+            .filter(|(g, _)| *g == v)
+            .map(|(_, w)| *w)
+            .collect();
+        spared.sort_unstable();
+        spared.dedup();
+        spared
+    }
+
     /// `@FR-H-Lease`, `@FR-H-DropOnce`: a drop hook run on a variable whose value this path has
     /// handed on (its hand-off flag `__hoff_<v>` written true: the value moved into another
     /// structure, which drops it) runs the hook a second time for one value (a `return`
@@ -567,19 +581,14 @@ impl Run<'_> {
         let Some(v) = Self::first_var(args, 0) else {
             return;
         };
-        let unless = self
-            .distinct_guards
-            .iter()
-            .rev()
-            .find(|(g, _)| *g == v)
-            .map(|(_, w)| *w);
+        let unless = self.spared_by_guards(v);
         // A hook on a store whose lease a code-generator copy took runs it a second time for
         // one value: the copy's own release runs it too (`@FR-H-Lease`).
         let twice = Self::stores_of(&Self::pts(st, v))
             .into_iter()
             .find_map(|k| {
                 let c = *st.lease_copied.get(&k)?;
-                (info_of(st, k).has(LIVE) && unless != Some(c) && c != v).then_some(c)
+                (info_of(st, k).has(LIVE) && !unless.contains(&c) && c != v).then_some(c)
             });
         if let Some(c) = twice {
             let (name, copy) = (self.var_name(v), self.var_name(c));
@@ -614,7 +623,7 @@ impl Run<'_> {
         let any_name =
             !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOOK_TWICE_NAMES").is_some());
         let opt_in = crate::env_once!(std::env::var_os("LOFT_RECORDS_HOOK_TWICE").is_some());
-        if unless.is_none()
+        if unless.is_empty()
             && let Some(k) = Self::stores_of(&Self::pts(st, v)).into_iter().find(|k| {
                 info_of(st, *k).has(LIVE)
                     && ((opt_in && st.dropped_must.contains(k))
@@ -653,14 +662,14 @@ impl Run<'_> {
                 std::env::var_os("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP").is_some()
             );
         for k in Self::stores_of(&Self::pts(st, v)) {
-            if let Some(w) = unless {
-                st.dropped_unless.insert((k, w));
-            } else {
+            if unless.is_empty() {
                 st.dropped.insert(k);
                 if !displaced {
                     st.dropped_must.insert(k);
                     st.hooked_this_pass.insert((k, v));
                 }
+            } else {
+                st.dropped_unless.insert((k, unless.clone()));
             }
         }
         let function = &self.data.def(self.d_nr).variables;
@@ -1320,7 +1329,11 @@ impl Run<'_> {
         } else {
             false
         };
+        // The closure an identity test asks for: compared, not read, as a bare operand is.
+        let compared_closure =
+            std::mem::take(&mut self.identity_operand) && d == self.ops.fnref_closure;
         let own_record_op = fn_ref_arg
+            && !compared_closure
             && !self.factory_shared.is_empty()
             && matches!(
                 self.data.def(d).name(),
@@ -1357,6 +1370,7 @@ impl Run<'_> {
                 self.data.def(d).name(),
                 "OpEqRef" | "OpNeRef" | "OpStoreLive" | "OpRefIsNull" | "OpConvBoolFromRef"
             ) || (d == self.ops.distinct && identity_test_no_use())
+                || compared_closure
             {
                 // A reference COMPARISON reads the two references, never the stores they name:
                 // comparing a freed store's reference with another is no use of it — the store
@@ -1370,7 +1384,9 @@ impl Run<'_> {
                 let mut s = st;
                 let mut vals = Vec::with_capacity(args.len());
                 for a in args {
+                    self.identity_operand = d == self.ops.distinct;
                     let (s2, value) = self.eval(a, s)?;
+                    self.identity_operand = false;
                     vals.push(value);
                     s = s2;
                 }

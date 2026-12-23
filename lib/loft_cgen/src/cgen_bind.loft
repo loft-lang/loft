@@ -9,6 +9,7 @@
 // An arm not written yet refuses the function under its name.
 
 use cgen_transient;
+use el_ir;
 use ir;
 use cgen::(Cx);
 use own;
@@ -121,6 +122,42 @@ fn fresh_unless_owned(x: Cx, w: W, f: ir::Function, var: integer, value: ir::Nod
   if (first && (witnessed || first_resets)) || (!first && !binds::owns_displaced_store(x.b, f, var, value)) {
     line(w, ind, "{name} = loft_ref_null(cx);");
   }
+}
+
+// `release_aliased_prior` (`@FR-O-Owner`): a rebind copying into a variable that owns its
+// displaced store, from a call whose answer may lie in that store (a variable it reads has a
+// dep chain reaching the target), copies into a fresh store and lets go of the old one; the
+// bytecode frees it after the copy (`OpFreeRefUnlessEntry`), and so does this.  Empty where
+// the slot is reset or holds the caller's entry buffer.
+fn release_aliased_prior(x: Cx, w: W, f: ir::Function, var: integer, value: ir::Node, first: boolean, name: text, ind: integer) -> text {
+  if first || env_variable("LOFT_C_ALIASED_PRIOR_KEEP") != null || binds::owner_witness(f, var) != null || binds::entry_witness(f, var) != null || !binds::owns_displaced_store(x.b, f, var, value) || !reads_a_view_of(f, value, var) {
+    return "";
+  }
+  prior = temp(w, "ref");
+  line(w, ind, "{prior} = {name};");
+  " if ({prior}.store_nr != 0xFFFF && {name}.store_nr != 0xFFFF && {prior}.store_nr != {name}.store_nr) loft_free_ref(cx, {prior});"
+}
+
+// Does `value` read a variable whose dep chain reaches `var` (or `var` itself)?
+fn reads_a_view_of(f: ir::Function, value: ir::Node, var: integer) -> boolean {
+  todo = el_ir::vars_read(value, []);
+  at = 0;
+  #ends "a variable enters the list once; the frame has finitely many"
+  while at < len(todo) {
+    v = todo[at]!;
+    at += 1;
+    if v == var {
+      return true;
+    }
+    if v >= 0 && v < len(f.variables) {
+      for d in own::tp_depend(f, v) {
+        if !todo.contains(d) {
+          todo += [d];
+        }
+      }
+    }
+  }
+  false
 }
 
 // `keep_entry_on_null`: a promoted return buffer still holding its caller's entry witness must
@@ -426,22 +463,19 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     flush(w, ind);
     return;
   }
-  // `opaque_callref_stmt`: a record from a call through a function value — adopted where the
-  // callee minted it, copied where it answers a store that is not its to give.
+  // `opaque_callref_stmt`: a record from a call through a function value.  The body a function
+  // value names answers a store the caller owns on every exit (`@FR-O-Opaque`), so the binding
+  // adopts it and releases the store it displaces.
   fv = match bare_value {
     NdCallRef { var: through, args: _ } => through,
     _ => -1,
   };
   opaque = if fv >= 0 { binds::opaque_callref_bind(b, w.defs, tp, bare_value) } else { null };
   if opaque != null {
-    known = b.data.definitions[opaque!]!.known_type;
-    size = cgen_ref::enum_parent_size(b, known);
     witnessed = binds::owner_witness(f, var) != null;
     dst = temp(w, "ref");
     src_held = temp(w, "ref");
-    since = temp(w, "int");
     line(w, ind, "{dst} = {name};");
-    line(w, ind, "{since} = (int64_t) cx->stores_allocated;");
     // `@FR-R-FnRefBuffer`: a kept binding is handed to the target as its record buffer, and
     // an answer in that store is the binding already.
     in_place = (w.lr_recs[var] ?? -1) >= 0;
@@ -453,10 +487,12 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     line(w, ind, "{src_held} = {as_ref(w, e)};");
     if in_place {
       line(w, ind, "if ({src_held}.store_nr != 0xFFFF && {src_held}.store_nr == {name}.store_nr && {src_held}.rec == {name}.rec && {src_held}.pos == {name}.pos) {{");
-      line(w, ind, "}} else");
+      line(w, ind, "}} else {{");
+    } else {
+      line(w, ind, "{{");
     }
-    line(w, ind, "if (loft_fnref_minted(cx, {src_held}, (uint64_t) {since}, {w.names[fv]!}.clos)) {{");
-    line(w, ind + 1, "loft_fnref_adopt(cx, {src_held});");
+    // A parameter's displaced store is the caller's (a promoted return buffer the caller
+    // pools, `@FR-R-Reuse`): the bind only rebinds it.
     entry = binds::entry_witness(f, var);
     if !witnessed && !v.argument {
       line(w, ind + 1, "if ({dst}.store_nr != 0xFFFF && {dst}.store_nr != {src_held}.store_nr) loft_free_ref(cx, {dst});");
@@ -464,14 +500,6 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       line(w, ind + 1, "if ({dst}.store_nr != 0xFFFF && {dst}.store_nr != {src_held}.store_nr && {dst}.store_nr != {w.names[entry!]!}.store_nr) loft_free_ref(cx, {dst});");
     }
     line(w, ind + 1, "{name} = {src_held};");
-    line(w, ind, "}} else {{");
-    if witnessed && !first {
-      line(w, ind + 1, "{name} = loft_ref_null(cx);");
-    }
-    cgen_tables::describe_type(x, known);
-    line(w, ind + 1, "loft_database_typed(cx, &{name}, {size}, {known});");
-    cgen_tables::copy_type(x, known);
-    line(w, ind + 1, "loft_copy_record(cx, loft_types, {known}, {src_held}, {name}, 4);");
     line(w, ind, "}}");
     flush(w, ind);
     return;
@@ -514,12 +542,13 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       held = temp(w, "ref");
       line(w, ind, "{held} = {name};");
     }
+    release = release_aliased_prior(x, w, f, var, value, first, name, ind);
     fresh_unless_owned(x, w, f, var, value, first, name, ind);
     entry = if (env_variable("LOFT_C_NULL_FREES_ENTRY") ?? "") == "" { binds::entry_witness(f, var) } else { null };
     null_keeps_entry = if entry == null { "" } else { "if ({r}.store_nr == 0xFFFF && {name}.store_nr != 0xFFFF && {name}.store_nr == {w.names[entry!]!}.store_nr) {name} = loft_ref_null(cx); else " };
     if !frees {
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "{null_keeps_entry}loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});");
+      line(w, ind, "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});{release} }}");
       flush(w, ind);
       return;
     }
@@ -547,10 +576,10 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     // where the type allows it.
     if is_call && swap_safe(b, bytes, []) {
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes}, {r}, &{name}))) {{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r}); if ({keep}) loft_free_ref(cx, {r}); }}");
+      line(w, ind, "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes}, {r}, &{name}))) {{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});{release} if ({keep}) loft_free_ref(cx, {r}); }}");
     } else {
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r}); if ({keep}) loft_free_ref(cx, {r}); }}");
+      line(w, ind, "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});{release} if ({keep}) loft_free_ref(cx, {r}); }}");
     }
     flush(w, ind);
     return;

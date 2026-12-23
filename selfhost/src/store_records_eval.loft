@@ -602,7 +602,7 @@ fn returned_after_drop(r: Run, st: State, value: Val, val_var: integer?) {
       hit = true;
     }
     for du in st.dropped_unless {
-      if pair_a(du) == sk && pair_b(du) != xv {
+      if du.sk == sk && !iset_has(du.spared, xv) {
         hit = true;
       }
     }
@@ -650,7 +650,7 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
       }
       def = hd!;
       if !any_drop_hook_of(r.b)
-          || opt_lease::copy_reach(r.b, tp) == 0
+          || !opt_vr_leaves::owns_droppable(r.b, tp)
           || opt_names::drop_cascade_nr(r.b, def) < 0 {
         return;
       }
@@ -1752,12 +1752,16 @@ fn call_expr(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_
   }
   has_sum = d >= 0 && d < len(r.has_summary) && r.has_summary[d]!;
   nm = if d >= 0 && d < len(r.b.data.definitions) { r.b.data.definitions[d]!.name } else { "" };
+  // The closure an identity test asks for: compared, not read, as a bare operand is.
+  compared_closure = r.identity_operand && d == r.ops.fnref_closure;
+  r.identity_operand = false;
   no_use_op = nm == "OpEqRef"
     || nm == "OpNeRef"
     || nm == "OpStoreLive"
     || nm == "OpRefIsNull"
     || nm == "OpConvBoolFromRef"
-    || (d == r.ops.distinct && identity_test_no_use());
+    || (d == r.ops.distinct && identity_test_no_use())
+    || compared_closure;
 
   arg_out: ValSeqOut? = if has_sum {
     user_call_args(r, args, arg_nids, pre.st)
@@ -1766,7 +1770,9 @@ fn call_expr(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_
     vs: vector<Val> = [];
     failed = false;
     for i in 0..len(args) {
+      r.identity_operand = d == r.ops.distinct;
       ev = eval_expr(r, args[i]!, arg_nids[i]!, s);
+      r.identity_operand = false;
       if ev == null {
         failed = true;
         break;
@@ -1864,6 +1870,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     findings: [for f in r.findings { f }],
     points_found: [for f in r.points_found { f }],
     sibling_write_found: [for f in r.sibling_write_found { f }],
+    caller_contract_found: [for f in r.caller_contract_found { f }],
     line: r.line,
     pending: [for p in r.pending { PendingEntry { pts: [for q in p.pts { q }] } }],
     end_lines: [for el in r.end_lines { el }],
@@ -1899,6 +1906,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
       ParSource { val: Val { pts: [for q in ps.val.pts { q }], corr: [for c in ps.val.corr { c }] }, worker: ps.worker }
     }],
     member_tuple: r.member_tuple,
+    identity_operand: false,
     pairs: r.pairs,
     shape: ShapeRun {
       findings: [for sf in r.shape.findings { sf }],
@@ -2497,6 +2505,8 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       r.answer = summary_join(r.answer, summary_of(r, value.pts));
       r.answer_holds = r.answer_holds || holds_own(s, value.pts);
       capture_answer(r, value.pts);
+      value_answer(r, value.pts);
+      buffer_answer(r);
       returned_after_drop(r, s, value, xv);
       check_leaving(r, s, value, xv);
       hand_on_var(s, xv, value);

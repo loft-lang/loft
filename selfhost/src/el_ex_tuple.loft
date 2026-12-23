@@ -372,7 +372,34 @@ fn tuple_member_captures(e: el::El, vars: el_vars::Vars, m: ir::Node) -> vector<
     },
     _ => fn_refs_in(m, vars, out)
   }
-  [for v in out if v >= 0 && v < len(vars.vars) && !scalar_capture(el_types::base(el_vars::tp(vars, v))) { v }]
+  shared_captures(vars, out)
+}
+
+// (`@FR-L-CapTuple`, `@FR-L-CapFields`) — the values behind the
+// captured locals `caps` that another closure may share: a fn local bound from another
+// (`al = fwd`, `a = if c { fwd } else { inner }`) holds that one's closure, so capturing it
+// shares what it names too (loft#2929).
+pub fn shared_captures(vars: el_vars::Vars, caps: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  for c in caps {
+    if c >= 0 && c < len(vars.vars) && !scalar_capture(el_types::base(el_vars::tp(vars, c))) {
+      add_shared(vars, c, out);
+    }
+  }
+  out
+}
+
+fn add_shared(vars: el_vars::Vars, v: integer, out: &vector<integer>) {
+  if scope_fn::has(out, v) {
+    return;
+  }
+  out += [v];
+  deps: vector<integer> = match el_types::base(el_vars::tp(vars, v)) { TyFunction { dep } => dep, _ => [] };
+  for d in deps {
+    if d >= 0 && d < len(vars.vars) && el_types::base(el_vars::tp(vars, d)) is TyFunction && el_ex_object::fn_local_captures(vars, d, 0) {
+      add_shared(vars, d, out);
+    }
+  }
 }
 
 fn scalar_capture(t: ir::TypeT) -> boolean {
@@ -554,7 +581,7 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     !(t is TyOptional) && ((tb is TyVector && el_ex_vector::append_row(e, match tb { TyVector { inner: uvi } => uvi, _ => ir::TyVoid }) >= 0) || el_convert::struct_enum(tb))
   };
   // (A plain-struct record member is copied into a `__ref_p2_N` of the bind's own, below.)
-  if root < 0 || len([for um in elems if !(flat(um) || plain_struct_member(e, um) || heap_unbox(um) || match el_types::base(um) { TyTuple { elems: une } => len([for un in une if !flat(un) { 1 }]) == 0, _ => false }) { um }]) > 0 {
+  if root < 0 || len([for um in elems if !(flat(um) || um is TyFunction || plain_struct_member(e, um) || heap_unbox(um) || match el_types::base(um) { TyTuple { elems: une } => len([for un in une if !flat(un) { 1 }]) == 0, _ => false }) { um }]) > 0 {
     return null;
   }
   if td < 0 {
@@ -1422,7 +1449,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
             }
             opt_text = mt is TyOptional && (el_types::base(mt) is TyText);
             // (A plain enum member is its byte, read as a plain field is.)
-            if !(mt is TyText || opt_text || el_convert::plain_scalar(mt) || el_convert::plain_enum(mt) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
+            if !(mt is TyText || mt is TyFunction || opt_text || el_convert::plain_scalar(mt) || el_convert::plain_enum(mt) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
               el::refuse(e, "a member of a boxed tuple that is no plain scalar, text or record");
               return ex(ir::NdNull, ir::TyUnknown { n: 0 });
             }
@@ -1617,7 +1644,7 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
       // through `field_get` (`OpGetByte`, `OpGetEnum`, `NdTuple`, …).
       mb0 = el_types::base(mt);
       plain_en0 = !el_convert::struct_enum(mb0) && (mb0 is TyEnum);
-      via_fg = match mt { TyInteger { spec: nsp } => nsp.forced_size != 0 || el_types::narrow_width(nsp) > 0, _ => false } || plain_en0 || keyed_kind(mb0) || (mt is TyTuple) || ((mt is TyOptional) && (el_convert::plain_scalar(mb0) || (mb0 is TyText) || plain_en0));
+      via_fg = mt is TyFunction || match mt { TyInteger { spec: nsp } => nsp.forced_size != 0 || el_types::narrow_width(nsp) > 0, _ => false } || plain_en0 || keyed_kind(mb0) || (mt is TyTuple) || ((mt is TyOptional) && (el_convert::plain_scalar(mb0) || (mb0 is TyText) || plain_en0));
       if td >= 0 && elem_read && index >= 0 && index < len(ee) && via_fg {
         nw = unbox_cursor(e, vars, td, x.code);
         if e.first_pass {

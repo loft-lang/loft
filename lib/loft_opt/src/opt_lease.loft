@@ -35,7 +35,7 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 // `releases_first_arg`: a free (`Data::op_sets().frees`) or a drop function.
 pub fn releases_first_arg(b: ir::Bundle, d: integer) -> boolean {
   name = def_name(b, d);
-  if name == "OpFreeRef" || name == "OpFreeRefTag" || name == "OpFreeRecordIn" || name == "OpFreeRefIfDistinct" || name == "OpFreeRefOrHandUp" || name == "OpFreeText" {
+  if name == "OpFreeRef" || name == "OpFreeRefTag" || name == "OpFreeRecordIn" || name == "OpFreeRefIfDistinct" || name == "OpFreeText" {
     return true;
   }
   d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.def_type == 1 && (name.ends_with("_#drop") || name.ends_with("_OpDropAll") || name.ends_with("_OpDropAllExcept"))

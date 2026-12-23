@@ -1,0 +1,315 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91, @I60 — which closure records borrow a captured fn-ref because a branch may have given
+// it a closure another record captures as well (loft#2929, `@FR-L-CapOne`).
+
+use ir;
+use scope_fn;
+use scope_scan;
+use scope_closure_keep;
+use scope_capture_builds;
+use scope_capture_adoption;
+use scope_free_vars;
+
+// What fn-ref local `v` may hold: the closures, each `local * 4294967296 + assignment count` of
+// the local that first held it, and whether a branch chose — an arm that captures nothing names
+// no closure, so one name alone does not say the value always holds it.
+struct Held {
+  v: integer,
+  roots: vector<integer>,
+  branch: boolean
+}
+
+// One fn-ref capture of a closure build: the record local, the captured local, what it may hold.
+struct FnCapture {
+  w: integer,
+  c: integer,
+  roots: vector<integer>,
+  branch: boolean
+}
+
+struct SharedWalk {
+  b: ir::Bundle,
+  f: ir::Function,
+  set_dbref: integer,
+  held: vector<Held>,
+  count: vector<integer>,
+  caps: vector<FnCapture>
+}
+
+const ROOT = 4294967296;
+
+fn is_fn_local(f: ir::Function, v: integer) -> boolean {
+  scope_fn::base(scope_fn::tp(f, v)) is TyFunction
+}
+
+fn held_at(held: vector<Held>, v: integer) -> integer {
+  for h in held {
+    if h.v == v {
+      return h#index;
+    }
+  }
+  -1
+}
+
+// What `n` may hold, added to `out`: a lambda that captures nothing has no record to release
+// and names none; a new record, or a call's answer, is held first by the local being assigned.
+fn fn_value(sw: SharedWalk, n: ir::Node, fresh: integer, out: Held) {
+  match scope_fn::unspan(n) {
+    NdVar { n: x } => {
+      at = held_at(sw.held, x);
+      if at < 0 {
+        scope_scan::set_add(out.roots, x * ROOT);
+      } else {
+        for r in sw.held[at]!.roots {
+          scope_scan::set_add(out.roots, r);
+        }
+        if sw.held[at]!.branch {
+          out.branch = true;
+        }
+      }
+    },
+    NdIf { t, f: e } => {
+      out.branch = true;
+      fn_value(sw, t, fresh, out);
+      fn_value(sw, e, fresh, out);
+    },
+    NdBlock { block } => {
+      if len(block[0]!.operators) > 0 {
+        fn_value(sw, block[0]!.operators[-1]!, fresh, out);
+      }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        fn_value(sw, items[-1]!, fresh, out);
+      }
+    },
+    NdInt => {},
+    NdNull => {},
+    NdFnRef { var: r } => {
+      if r >= 0 && r != scope_fn::NONE {
+        scope_scan::set_add(out.roots, fresh);
+      }
+    },
+    _ => { scope_scan::set_add(out.roots, fresh); }
+  }
+}
+
+fn copy_held(held: vector<Held>) -> vector<Held> {
+  [for h in held { Held { v: h.v, roots: [for r in h.roots { r }], branch: h.branch } }]
+}
+
+// Two paths meet: a name that holds different closures on two paths was
+// chosen by the branch.
+fn meet(sw: SharedWalk, other: vector<Held>) {
+  for theirs in other {
+    at = held_at(sw.held, theirs.v);
+    if at < 0 {
+      sw.held += [Held { v: theirs.v, roots: [for r in theirs.roots { r }], branch: theirs.branch || len(theirs.roots) > 0 }];
+      continue;
+    }
+    same = len(sw.held[at]!.roots) == len(theirs.roots);
+    for r in theirs.roots {
+      if !scope_fn::has(sw.held[at]!.roots, r) {
+        same = false;
+      }
+    }
+    if theirs.branch || !same {
+      sw.held[at]!.branch = true;
+    }
+    for r in theirs.roots {
+      scope_scan::set_add(sw.held[at]!.roots, r);
+    }
+  }
+}
+
+fn note_capture(sw: SharedWalk, w: integer, c: integer) {
+  at = held_at(sw.held, c);
+  roots = if at < 0 { [c * ROOT] } else { [for r in sw.held[at]!.roots { r }] };
+  branch = at >= 0 && sw.held[at]!.branch;
+  for seen in sw.caps {
+    if seen.w == w && seen.c == c {
+      i = seen#index;
+      if branch {
+        sw.caps[i]!.branch = true;
+      }
+      for r in roots {
+        scope_scan::set_add(sw.caps[i]!.roots, r);
+      }
+      return;
+    }
+  }
+  sw.caps += [FnCapture { w: w, c: c, roots: roots, branch: branch }];
+}
+
+// The walk, path by path: the arms of a branch start from
+// one state and meet in one.
+fn visit(sw: SharedWalk, n: ir::Node) {
+  match scope_fn::unspan(n) {
+    NdIf { cond, t, f: e } => {
+      visit(sw, cond);
+      before = copy_held(sw.held);
+      visit(sw, t);
+      then = copy_held(sw.held);
+      sw.held = before;
+      visit(sw, e);
+      if scope_free_vars::expr_ends_in_return(e) {
+        sw.held = then;
+      } else if !scope_free_vars::expr_ends_in_return(t) {
+        meet(sw, then);
+      }
+    },
+    // A pass reads what the pass before it left, so the body is read twice.
+    NdLoop { block } => {
+      for _pass in 0..2 {
+        before = copy_held(sw.held);
+        for op in block[0]!.operators {
+          visit(sw, op);
+        }
+        meet(sw, before);
+      }
+    },
+    NdSet { var: v, inner } => {
+      visit(sw, inner);
+      // A name set to null holds nothing to share: the scope pass empties each name where it
+      // lets go, and this walk answers the same before that pass and after.
+      if v >= 0 && is_fn_local(sw.f, v) && !(scope_fn::unspan(inner) is NdNull) {
+        k = scope_scan::get(sw.count, v);
+        k = if k < 0 { 1 } else { k + 1 };
+        scope_scan::put(sw.count, v, k);
+        now = Held { v: v, roots: [], branch: false };
+        fn_value(sw, inner, v * ROOT + k, now);
+        at = held_at(sw.held, v);
+        if at < 0 {
+          sw.held += [now];
+        } else {
+          sw.held[at] = now;
+        }
+      }
+    },
+    NdCall { def_nr, args } => {
+      if def_nr == sw.set_dbref && len(args) > 2 {
+        w = match scope_fn::unspan(args[0]!) { NdVar { n: x } => x, _ => -1 };
+        c = scope_capture_builds::filled_capture(sw.b, args[2]);
+        if w >= 0 && c >= 0 && c % 2 == 1 && scope_capture_builds::is_record_local(sw.f, w) {
+          note_capture(sw, w, c / 2);
+        }
+      }
+      for ch in args {
+        visit(sw, ch);
+      }
+    },
+    _ => {
+      for ch in scope_fn::children(n) {
+        visit(sw, ch);
+      }
+    }
+  }
+}
+
+// The captures that borrow, `record type * 65536 + capture` for each.
+// A record that is only called in the scope it was built in never
+// needs to own what it captured, so of the records that may hold one closure each such record
+// borrows; the one record that is not confined owns, and where there is none the frame keeps the
+// release it has.  Two records that may both leave have no owner the program text names, and keep
+// their adoption.
+pub fn branch_shared_captures(b: ir::Bundle, f: ir::Function, set_dbref: integer, code: ir::Node) -> vector<integer> {
+  out: vector<integer> = [];
+  if env_variable("LOFT_NO_BRANCH_SHARED_BORROW") != null {
+    return out;
+  }
+  sw = SharedWalk { b: b, f: f, set_dbref: set_dbref, held: [], count: [], caps: [] };
+  visit(sw, code);
+  caps = sw.caps;
+  if len(caps) < 2 || len([for c in caps if c.branch { 1 }]) == 0 {
+    return out;
+  }
+  confined = scope_closure_keep::confined_records(b, f, code);
+  seen: vector<integer> = [];
+  for start in 0..len(caps) {
+    if scope_fn::has(seen, start) {
+      continue;
+    }
+    seen += [start];
+    group = [start];
+    at = 0;
+    #decreases len(caps) - at
+    while at < len(group) {
+      of = group[at]!;
+      for i in 0..len(caps) {
+        if !scope_fn::has(seen, i) && shares_root(caps[of]!, caps[i]!) {
+          seen += [i];
+          group += [i];
+        }
+      }
+      at += 1;
+    }
+    borrow_group(f, code, caps, group, confined, out);
+  }
+  out
+}
+
+fn shares_root(a: FnCapture, o: FnCapture) -> boolean {
+  for r in o.roots {
+    if scope_fn::has(a.roots, r) {
+      return true;
+    }
+  }
+  false
+}
+
+fn borrow_group(f: ir::Function, code: ir::Node, caps: vector<FnCapture>, group: vector<integer>, confined: vector<integer>, out: vector<integer>) {
+  joined = false;
+  coexist = false;
+  leavers: vector<integer> = [];
+  for i in group {
+    if caps[i]!.branch {
+      joined = true;
+    }
+    if !scope_fn::has(confined, caps[i]!.w) {
+      leavers += [i];
+    }
+    for j in group {
+      if j#index > i#index && (caps[i]!.w == caps[j]!.w || !scope_capture_adoption::builds_are_mutually_exclusive(code, caps[i]!.w, caps[j]!.w)) {
+        coexist = true;
+      }
+    }
+  }
+  if !joined || !coexist {
+    return;
+  }
+  // One record may hold a closure both by its own name and through the branch: the capture that
+  // always holds it owns.
+  // Asked record by record: a function may answer either of two such records, and the one that
+  // stays is stood down in the arm that returns the other.
+  covered = true;
+  for i in leavers {
+    named: vector<integer> = [];
+    for j in leavers {
+      if caps[j]!.w == caps[i]!.w && !caps[j]!.branch {
+        for r in caps[j]!.roots {
+          scope_scan::set_add(named, r);
+        }
+      }
+    }
+    for r in caps[i]!.roots {
+      if !scope_fn::has(named, r) {
+        covered = false;
+      }
+    }
+  }
+  if len(leavers) > 1 && !covered {
+    return;
+  }
+  for i in group {
+    owns = !scope_fn::has(confined, caps[i]!.w) && !(covered && caps[i]!.branch);
+    if !owns {
+      match scope_fn::base(scope_fn::tp(f, caps[i]!.w)) {
+        TyReference { n: record } => { scope_scan::set_add(out, record * 65536 + caps[i]!.c); },
+        _ => {}
+      }
+    }
+  }
+}

@@ -128,6 +128,7 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   vars.enum_hint = keep_hint;
   vars.wide_lit_ok = keep_bin_wlo;
   vars.lit_hint_node = -1;
+  ordering_of_a_nullable(e, at, op, a.tp, b.tp);
   // `@FR-E-Eq` — `v == []`: the empty literal names no element type, so it is the empty value
   // of the vector it is compared with (`Parser::empty_vector_value`, as an empty `if` arm is).
   if (op == "==" || op == "!=") && el_types::base(a.tp) is TyVector && match e.p.nodes[r] { SVecLit { items: rli } => len(rli) == 0, _ => false } {
@@ -923,6 +924,23 @@ pub fn register_default_literal(e: el::El, vars: el_vars::Vars, d: ir::Node, lhs
     },
     _ => {}
   }
+}
+
+// `Parser::warn_ordering_of_a_nullable` — `@FR-E-NullArg`: an ordering with an operand typed `τ?`
+// warns, since a null orders below every value and the test answers for a missing value as for
+// the lowest one.  An operand a guard, `??` or `!` discharged is no longer `τ?`.
+fn ordering_of_a_nullable(e: el::El, at: integer, op: text, lt: ir::TypeT, rt: ir::TypeT) {
+  if e.first_pass || !(op == "<" || op == "<=" || op == ">" || op == ">=") {
+    return;
+  }
+  lo = lt is TyOptional;
+  ro = rt is TyOptional;
+  if !lo && !ro {
+    return;
+  }
+  side = if lo && ro { "both operands" } else if lo { "the left operand" } else { "the right operand" };
+  nm = el_convert::source_type_name(e, if lo { lt } else { rt });
+  el::diag_warn(e, "ordering-of-a-nullable", at, "{side} of this `{op}` may be null (`{nm}`), and a null orders below every value, so the test answers for a missing value as for the lowest one");
 }
 
 fn is_comparison(op: text) -> boolean {

@@ -8,6 +8,8 @@
 // @FR-I-Text: a text walk yields characters and `#index` is the byte offset.
 // @FR-F-ParamNoAssign: a plain parameter grows the caller's vector, and a new whole value takes a name of its own.
 // @FR-B-Copy: a plain bind of a vector copies it.
+// @FR-E-NullArg: a null orders below every value, and a `<` over a value that may be null says so.
+// @EXPECT_WARNING: the left operand of this `<` may be null
 // Loft catches most mistakes at compile time. The ones that get through are
 // surprises rather than crashes: a value that reads as null, a count in the
 // wrong unit, a write that lands somewhere else than you meant. This page
@@ -74,6 +76,8 @@ fn main() {
   n = 1 / zero ?? null;
   assert(!n, "div-by-zero defended with `?? null` is null");
   assert(n != 0, "null is not zero; it is -9 223 372 036 854 775 808");
+  // A null orders below every value, so `n < 0` is true; comparing a value that may be null
+  // with `<` warns, since a missing value passes every "less than" test.
   assert(n < 0, "i64::MIN is the most negative 64-bit integer");
   // Arithmetic on null propagates: null plus anything is null.
   assert(! (n + 1), "null + 1 is still null");

@@ -2191,6 +2191,128 @@ fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// @PLN249, `@C170` (a build answers every program as the whole build does) — a header says
+/// what its file's unit holds: a function its file's unit leaves out, because the C
+/// refuses its reach and nothing the program runs reached it where the unit was built, is
+/// carried by the header as refused (`c_refuses`).  A file built later that calls it is then
+/// refused where the program reaches it, and the build answers as the whole build does,
+/// instead of linking a unit that names a function no unit defines.  Every step runs under
+/// `LOFT_C_REFUSE=unused`, so the units' inputs stay the same and only the edits move files:
+/// the first build is whole and stores `lb`'s unit without `unused`; the edit of `lc` builds
+/// it alone, with `lb` placed; the edit of `lb` builds it alone again, and its header carries
+/// the refusal as before; the last edit of `lc` calls `unused` no more, and the program runs
+/// natively.
+/// Answers by hand: `lb::twice(21)` is 42; `lc::go(5)` is 5 + 100 = 105, then
+/// `lb::unused(5) + 100` = 106 once `lc` calls `unused`.
+/// @falsified-at 3d1f3023b6 with no refusal added to the header: the build of `lc` alone links
+/// a unit that misses `n_unused_m…`, and `cc` rejects the program (exit 1).
+#[test]
+fn a_function_a_unit_leaves_out_is_refused_where_a_file_built_later_calls_it() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("left-out");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/lb.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n\
+         pub fn unused(n: integer) -> integer { n + 1 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("lib/lc.loft"),
+        "use lb;\n\npub fn go(n: integer) -> integer { n + 100 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use lb;\nuse lc;\n\nfn main() {\n  println(\"answer {lb::twice(21)} {lc::go(5)}\");\n}\n",
+    )
+    .expect("write a source");
+    let run = |per_file: &str| {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", per_file)
+            .env("LOFT_C_REFUSE", "unused")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
+            String::from_utf8_lossy(&out.stderr).trim_end().to_string(),
+        )
+    };
+    let native = (Some(0), "answer 42 105".to_string(), String::new());
+    let refused = (
+        Some(0),
+        "answer 42 106".to_string(),
+        "loft: the C backend does not carry this program yet: unused: refused on request \
+         (LOFT_C_REFUSE); running interpreted instead."
+            .to_string(),
+    );
+    assert_eq!(run("1"), native, "the first build, whole");
+    edit(&dir, "lib/lc.loft", "n + 100", "lb::unused(n) + 100");
+    assert_eq!(run("0"), refused, "the whole build");
+    assert_eq!(run("1"), refused, "lc built alone, lb placed");
+    edit(&dir, "lib/lb.loft", "n * 2", "n + n");
+    assert_eq!(run("1"), refused, "lb built alone");
+    edit(&dir, "lib/lc.loft", "lb::unused(n) + 100", "n + 100");
+    assert_eq!(run("1"), native, "lc calls unused no more");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249, `@C170` — a `#c_twin` placed from its file's header is still a twin where another
+/// file's own build calls it: the C backend calls its C routine, which may take a float, a
+/// binding's cannot (`Data::with_c_twins_bound`).  Read as a binding there, the call
+/// `lw::scaled` makes is refused and `lw`'s unit leaves `scaled` out.  The first build is
+/// whole; the edit of `lw` builds it alone with `lcshim` placed, and the program still builds
+/// file by file: `lw`'s unit is compiled again.
+/// Answers by hand: `twin_scale(1.25, 6)` is 7.5, plus 1.0 is 8.5, then plus 2.0 is 9.5.
+/// @falsified-at 3d1f3023b6 with a placed twin read as a binding: `lw`'s build alone refuses
+/// `twin_scale`, and the program is built whole (no unit compiled).
+#[test]
+fn a_placed_c_twin_takes_a_float_where_a_file_built_alone_calls_it() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed-twin");
+    let _ = fa::remove_dir_all(&dir);
+    let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c_abi/pkg/lcshim");
+    fa::create_dir_all(dir.join("lib/lcshim/src")).expect("package dir");
+    for file in [
+        "loft.toml",
+        "src/lcshim.loft",
+        "src/lc_shim.c",
+        "src/lc_shim_two.c",
+    ] {
+        fa::copy(pkg.join(file), dir.join("lib/lcshim").join(file)).expect("copy the package");
+    }
+    fa::write(
+        dir.join("lib/lw.loft"),
+        "use lcshim;\n\npub fn scaled(x: float, k: integer) -> float { \
+         lcshim::twin_scale(x, k) + 1.0 }\n",
+    )
+    .expect("write a source");
+    // The factor comes from the run, so no call is folded at compile time.
+    fa::write(
+        dir.join("main.loft"),
+        "use lw;\n\nfn main() {\n  k = if ticks() >= 0 { 6 } else { 3 };\n  \
+         println(\"answer {lw::scaled(1.25, k)}\");\n}\n",
+    )
+    .expect("write a source");
+    assert_eq!(build(loft, &dir).answer, "answer 8.5");
+    edit(&dir, "lib/lw.loft", "+ 1.0", "+ 2.0");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "answer 9.5");
+    assert_eq!(step.fronts, ["lib/lw.loft"]);
+    assert!(
+        step.compiled.iter().any(|f| f == "lib/lw.loft"),
+        "built file by file: {:?}",
+        step.compiled
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// @PLN249 — a library file built apart and placed links everything its unit needs from the
 /// program's link unit, as the whole build does: a type only its bodies make (a `hash<S[k]>`
 /// local) is made by the link build from the recipe the unit carries; a type's `operator drop`,
@@ -3757,4 +3879,134 @@ fn a_placed_library_that_loads_over_a_url_links() {
         step.fronts
     );
     let _ = fa::remove_dir_all(&dir);
+}
+
+/// Build `files` in `dir`, then edit `lib/pk.loft` from `from` to `to` and build again: the
+/// second build runs the library's front end in a process of its own, which writes its unit
+/// with only the library's own files parsed.  The two answers.
+fn answers_around_a_library_edit(
+    name: &str,
+    files: &[(&str, &str)],
+    from: &str,
+    to: &str,
+) -> (String, String, Vec<String>) {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch(name);
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    for (file, text) in files {
+        fa::write(dir.join(file), text).expect("write a source");
+    }
+    let first = build(loft, &dir).answer;
+    edit(&dir, "lib/pk.loft", from, to);
+    let step = build(loft, &dir);
+    let _ = fa::remove_dir_all(&dir);
+    (first, step.answer, step.fronts)
+}
+
+/// `@FR-F-Package` (@PLN249 B10) — every function of a `#package` file can be called from the
+/// files beside and above it, `pub` or not, so the file's unit built alone exports them all.
+/// The library uses no other file, so its source has no import the parser records a file for.
+/// The answers by hand: `inner()` is 41, then 51 after the edit.
+/// @falsified-at 8315554e6e: the second build fails to link, `n_inner_m…` undefined.
+#[test]
+fn a_package_files_unpublished_function_links_from_its_unit_built_alone() {
+    let (first, second, fronts) = answers_around_a_library_edit(
+        "package_alone",
+        &[
+            ("lib/pk.loft", "#package\nfn inner() -> integer { 41 }\n"),
+            (
+                "main.loft",
+                "use pk;\n\nfn main() {\n  println(\"{pk::inner()}\");\n}\n",
+            ),
+        ],
+        "{ 41 }",
+        "{ 51 }",
+    );
+    assert_eq!(first, "41");
+    assert_eq!(second, "51");
+    assert_eq!(
+        fronts,
+        ["lib/pk.loft"],
+        "the edited library's front end ran"
+    );
+}
+
+/// `@FR-L-Escape` (@PLN249) — a fn field a capturing lambda is assigned to holds the lambda's
+/// closure record beside it, so its type's layout follows from the file that writes the
+/// lambda, here the program.  The library's unit built alone lays the type out without the
+/// record: the per-file build is refused and the whole build answers.  The answers by hand:
+/// `run` gives `f(1.0) + n`, `1 + 5 + 41` = 47, then `1 + 5 + 51` = 57.
+/// @falsified-at 8315554e6e: the second build fails to link, `t_3Ctx_OpDropAll_m…` undefined;
+/// with that cascade linked, the lambda's capture reads null.
+#[test]
+fn a_closure_another_file_puts_in_a_types_fn_field_builds_whole() {
+    let (first, second, _) = answers_around_a_library_edit(
+        "cascade_alone",
+        &[
+            (
+                "lib/pk.loft",
+                "pub struct Ctx { pub n: integer, pub f: fn(float) -> float }\n\n\
+                 pub fn base() -> integer { 41 }\n\n\
+                 pub fn run(c: const Ctx, x: float) -> float { c.f(x) + c.n as float }\n",
+            ),
+            (
+                "main.loft",
+                "use pk;\n\nfn main() {\n  v = [1, 2, 5];\n  \
+                 c = pk::Ctx { n: pk::base(), f: fn(x: float) -> float { x + v[2]! as float } };\n  \
+                 println(\"{pk::run(c, 1.0)}\");\n}\n",
+            ),
+        ],
+        "{ 41 }",
+        "{ 51 }",
+    );
+    assert_eq!(first, "47");
+    assert_eq!(second, "57");
+}
+
+/// `@FR-F-Package` (@PLN249) — a library file's warnings are said by every build of the program
+/// that uses it, not only by the one that parsed it: a build that places the file's header
+/// parses no line of it and says what the file's own job recorded beside the header
+/// (`headers::write_diagnostics`).  The library is `tests/lib/issue940lib.loft`, whose two
+/// shadowed definitions warn once each (`shadowed-by-method`), and `LOFT_NO_CACHE=1` keeps the
+/// whole-program cache from replaying them in place of the placed headers.
+/// @falsified-at e5cf36de05: the first build warns twice, the second not at all.
+#[test]
+fn a_placed_library_files_warnings_are_said_by_every_build() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_warnings");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("lib");
+    for f in ["issue940lib.loft", "issue940_main.loft"] {
+        let text = fa::read_to_string(src.join(f)).expect("read the issue940 sources");
+        fa::write(dir.join("lib").join(f), text).expect("write a source");
+    }
+    let warned = || {
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_ERRORS", "compact")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .arg("--native")
+            .arg("--lib")
+            .arg("lib")
+            .arg("lib/issue940_main.loft")
+            .output()
+            .expect("run loft --native");
+        let err = String::from_utf8_lossy(&run.stderr).to_string();
+        assert!(run.status.success(), "the build failed: {err}");
+        err.matches("shadowed-by-method").count()
+    };
+    let first = warned();
+    let second = warned();
+    let _ = fa::remove_dir_all(&dir);
+    assert_eq!(
+        (first, second),
+        (2, 2),
+        "the warnings of the first and second build"
+    );
 }

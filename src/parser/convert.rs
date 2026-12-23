@@ -1155,6 +1155,49 @@ impl Parser {
         }
     }
 
+    /// `@FR-Op-EnumNum` — the cure a refusal appends when a plain enum stands where a number
+    /// is expected: `as` the number type, which takes the variant number.  Empty otherwise.
+    pub(crate) fn enum_number_cure(&self, from: &Type, to: &Type) -> String {
+        let from = from.peel_link();
+        if !matches!(from.base(), Type::Enum(_, false, _))
+            || !matches!(to.base(), Type::Integer(..) | Type::Float | Type::Single)
+        {
+            return String::new();
+        }
+        let n = if matches!(to.base(), Type::Integer(..)) {
+            to.base().source_name(&self.data)
+        } else {
+            "integer".to_string()
+        };
+        format!(
+            " — a `{}` is an enum, not a number: write `as {n}` for its variant number (the first \
+             variant is 1)",
+            from.base().source_name(&self.data)
+        )
+    }
+
+    /// `@FR-Op-EnumNum` — a plain enum bound to a local declared as a number, refused with the
+    /// cure.
+    pub(crate) fn refuse_enum_as_number(
+        &mut self,
+        from: &Type,
+        to: &Type,
+        local: &str,
+        at: &crate::lexer::Position,
+    ) {
+        if self.first_pass {
+            return;
+        }
+        let cure = self.enum_number_cure(from, to);
+        let msg = format!(
+            "expected {}, got {} on `{local}`, declared `{}`{cure}",
+            to.base().source_name(&self.data),
+            from.base().source_name(&self.data),
+            to.base().source_name(&self.data)
+        );
+        self.lexer.pos_diagnostic(Level::Error, at, &msg);
+    }
+
     /// `@FR-T-Sub` — a value synthesised as `is_type` is accepted where `should` is expected
     /// when `is_type ⤳ should`, and `code` is rewritten to deliver it (a widening, a member-wise
     /// tuple rebuild, a variant into its enum).  `false` when no conversion is licensed; the
@@ -1162,6 +1205,15 @@ impl Parser {
     #[track_caller]
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn convert(&mut self, code: &mut Value, is_type: &Type, should: &Type) -> bool {
+        // `@FR-Op-EnumNum` — a plain enum becomes its variant number only where the program asks
+        // for it (`enum_number_asked`): `k as integer`, never a slot that happens to hold one.
+        if !self.enum_number_asked
+            && !self.first_pass
+            && matches!(is_type.base(), Type::Enum(_, false, _))
+            && matches!(should.base(), Type::Integer(..))
+        {
+            return false;
+        }
         self.convert_cursor_keeps(code, is_type, should);
         // `@FR-N-Intro`, `@FR-C-Never` — a value typed `null` that is not the literal itself is
         // an `if` or `match` whose other arms never finish (`if c { return x } else { null }`):
@@ -1397,12 +1449,10 @@ impl Parser {
             // position alike.  Read through the tag, which answers the reference
             // null sentinel: what `S?` means once it is out of the slot.
             //
-            // Only the NULLABLE target takes this route.  A DENSE `S` target keeps the bare
-            // payload sub-ref, because `(N-Store)` has already told it that it cannot hold
-            // absence and because several sites downstream recognise that unwrap by its SHAPE —
-            // `control.rs::tail_is_nullable_unwrap` (the #306 view-return materialise) and
-            // `vectors.rs::new_record_field_op` both match `Value::Call(OpGetField, …)`, and an
-            // `If` is not that.  Splitting on the target keeps one spelling per question.
+            // A STORE into a dense `S` is read through the tag too, on its way to the
+            // `(N-Store)` junction below.  Only a caller that admits the unwrap (a test, an
+            // explicit cast) keeps the bare payload sub-ref, the shape
+            // `control.rs::tail_is_nullable_unwrap` matches.
             if !self.first_pass
                 && let Type::Enum(syn, true, _) = is_type
                 && let Type::Reference(struct_d, _) = inner.base()
@@ -1433,6 +1483,35 @@ impl Parser {
                 return self.convert(code, pointee, should);
             }
             return self.convert(code, is_type, inner);
+        }
+        // `@FR-L-Null-Which`, `@FR-N-Store` — a tagged `__nullable<S>` stored where a dense `S`
+        // or a `&S` is wanted is the slot's spelling of `S?`: it is read through its tag, and the pointer
+        // it answers meets the junction below as any `S?` does.  Taken as the bare payload
+        // sub-ref, an absent slot arrived as the record it last held, with nothing reported.  A
+        // caller that only TESTS (`convert_admitting`) and an explicit cast keep the sub-ref.
+        if !self.first_pass
+            && self.admit_unwrap == 0
+            && !self.in_explicit_cast
+            && self.tagged_for_dense(
+                is_type,
+                match should.base() {
+                    Type::RefVar(linked) => linked,
+                    _ => should,
+                },
+            )
+        {
+            let viewed = match code.unspan() {
+                Value::Var(v) if matches!(should.base(), Type::RefVar(_)) => Some(*v),
+                _ => None,
+            };
+            let mut held = is_type.clone();
+            self.read_through_tag(code, &mut held);
+            let accepted = self.convert(code, &held, should);
+            // `@FR-N-Guard` — the callee may write the place: what was proven ends here.
+            if let Some(v) = viewed {
+                self.end_proofs_of(v);
+            }
+            return accepted;
         }
         if let Type::Optional(inner) = is_type {
             // @FR-N-Store — THE junction: every `τ? ⤳ τ` peel in the compiler passes this arm
@@ -2486,7 +2565,11 @@ impl Parser {
             {
                 return true;
             }
-            if let (Type::Enum(_, false, _), Type::Integer(_)) = (test_type, should) {
+            // `@FR-Op-EnumNum` — a plain enum is its variant number only where the program asks
+            // (`enum_number_asked`); `convert` says the same.
+            if let (Type::Enum(_, false, _), Type::Integer(_)) = (test_type, should)
+                && (self.enum_number_asked || self.first_pass)
+            {
                 return true;
             }
             if let Type::Reference(r, _) = should
@@ -2669,11 +2752,12 @@ impl Parser {
                     self.data.def(have_nr).position()
                 );
             } else {
+                let cure = self.enum_number_cure(test_type, should);
                 diagnostic_at!(
                     self.lexer,
                     pos,
                     Level::Error,
-                    "expected {want}, got {have} on {context}"
+                    "expected {want}, got {have} on {context}{cure}"
                 );
             }
         }

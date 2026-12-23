@@ -152,7 +152,7 @@ pub fn tuple_arg_form(c: opt_vr_shape::Ctx, arg: ir::Node, tp: integer) -> integ
 
 fn is_free_op(b: ir::Bundle, d: integer) -> boolean {
   nm = opt_vr_shape::def_name(b, d);
-  nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeRefOrHandUp" || nm == "OpFreeText"
+  nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeText"
 }
 
 // `value_position`: where a statement list's value stands — its index (-1 none) — and in `pos`

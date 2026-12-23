@@ -1014,43 +1014,54 @@ impl Parser {
             .iter()
             .any(|(_, b)| tvs.iter().any(|tv| self.data.type_mentions(b, *tv)))
         {
-            if in_template
+            // The placeholders of two generics that spell a variable alike are one, so a call
+            // that binds it to another type (`g([x])`, both over `T`) mentions it too.  It is
+            // checked at its own bindings, as it is where the callee spells it apart.
+            let renames = in_template
+                && g_nr != self.context
+                && var_bindings.iter().any(|(tv, b)| {
+                    b.is_optional() || !matches!(b.base(), Type::Reference(d, _) if d == tv)
+                });
+            if renames {
+                // Falls through to the instance at these bindings.
+            } else if in_template
                 || self.first_pass
                 || crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_TYPE_BIND").is_some())
             {
                 return g_nr;
-            }
-            let unbound: Vec<String> = var_bindings
-                .iter()
-                .filter(|(_, b)| tvs.iter().any(|tv| self.data.type_mentions(b, *tv)))
-                .map(|(v, _)| Data::type_var_spelling(self.data.def(*v).name()).to_string())
-                .collect();
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "`{name}` cannot tell what {} is — no argument's type names it (a variant with no \
+            } else {
+                let unbound: Vec<String> = var_bindings
+                    .iter()
+                    .filter(|(_, b)| tvs.iter().any(|tv| self.data.type_mentions(b, *tv)))
+                    .map(|(v, _)| Data::type_var_spelling(self.data.def(*v).name()).to_string())
+                    .collect();
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}` cannot tell what {} is — no argument's type names it (a variant with no \
                  field of that type names none); give it a type where it is bound: `x: {}<…> = …`",
-                unbound.join(" and "),
-                self.data
-                    .def(g_nr)
-                    .attributes()
-                    .first()
-                    .map_or(String::new(), |a| {
-                        let t = a.typedef.base();
-                        match t {
-                            Type::Reference(d, _) | Type::Enum(d, _, _) => {
-                                let i = self.data.def(*d).instance_of;
-                                self.data
-                                    .def(if i == u32::MAX { *d } else { i })
-                                    .original_name()
-                                    .clone()
+                    unbound.join(" and "),
+                    self.data
+                        .def(g_nr)
+                        .attributes()
+                        .first()
+                        .map_or(String::new(), |a| {
+                            let t = a.typedef.base();
+                            match t {
+                                Type::Reference(d, _) | Type::Enum(d, _, _) => {
+                                    let i = self.data.def(*d).instance_of;
+                                    self.data
+                                        .def(if i == u32::MAX { *d } else { i })
+                                        .original_name()
+                                        .clone()
+                                }
+                                _ => String::new(),
                             }
-                            _ => String::new(),
-                        }
-                    })
-            );
-            self.reported_binding_clash = true;
-            return u32::MAX;
+                        })
+                );
+                self.reported_binding_clash = true;
+                return u32::MAX;
+            }
         }
         // An INFERRED tuple bound to a variable (`same((1, 2), (1, 2))`) has no stored form
         // until something registers it, and the monomorph's body is built on that form —
@@ -1786,10 +1797,17 @@ impl Parser {
             .iter()
             .map(|a| {
                 let v = self.vars.var(crate::variables::VarName::written(&a.name));
+                // A shared vector's attribute names its ELEMENT, which for a `vector<T>` would
+                // bind to the bare `T`: the vector itself is what the instance captures.
+                let written = self
+                    .data
+                    .closure_shared_vectors
+                    .get(&(rec, a.name.clone()))
+                    .unwrap_or(&a.typedef);
                 let tp = if v != u16::MAX && !self.data.mentions_type_var(self.vars.tp(v)) {
                     self.vars.tp(v).clone()
                 } else {
-                    Self::substitute_all(a.typedef.clone(), bindings)
+                    Self::substitute_all(written.clone(), bindings)
                 };
                 (a.name.clone(), tp, a.value_const)
             })
@@ -1801,6 +1819,7 @@ impl Parser {
             let stored = self.closure_attr_type(&f_tp);
             let a = self.data.add_attribute(&mut self.lexer, r, &f_name, stored);
             self.data.definitions[r as usize].attributes[a].value_const = f_const;
+            self.note_shared_vector(r, &f_name, &f_tp);
         }
         crate::typedef::fill_database(&mut self.data, &mut self.database, r);
         self.database.lay_out_record(self.data.def(r).known_type());
@@ -2722,6 +2741,7 @@ impl Parser {
         for (id, args) in sites {
             let (worker, ret_type, elem_tp, extra_types) =
                 self.resolve_deferred_par_worker(d_nr, id, bindings);
+            let (worker, ret_type) = self.par_worker_value(worker, ret_type);
             plans.push((id, args, worker, ret_type, elem_tp, extra_types));
         }
         // Now the monomorph's frame: the lowering creates its own index / length / result

@@ -1837,6 +1837,7 @@ impl Parser {
             .program_names_and_types()
             .into_iter()
             .filter(|(n, _)| !self.first_bind_targets.contains(n))
+            .filter(|(n, _)| !self.lambda_self_targets.iter().any(|(t, _, _)| t == n))
             .filter(|(n, _)| {
                 let v = outer_vars.var(crate::variables::VarName::written(n));
                 v == u16::MAX
@@ -2071,7 +2072,7 @@ or build a local and use that."
         let stored_name = format!("n_{lambda_name}");
 
         let outer_context = self.context;
-        let outer_vars = std::mem::replace(
+        let mut outer_vars = std::mem::replace(
             &mut self.vars,
             Function::new(&lambda_name, self.lexer.pos().file.as_str()),
         );
@@ -2237,6 +2238,7 @@ or build a local and use that."
         // Reference captures vs inline-bytes for everything else).
         // The collect helper accepts a missing closure_record and
         // takes the lambda's capture list instead.
+        self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
             collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
             self.note_relayed_capture_writes(outer_context, d_nr);
@@ -2557,7 +2559,7 @@ or build a local and use that."
         }
 
         let outer_context = self.context;
-        let outer_vars = std::mem::replace(
+        let mut outer_vars = std::mem::replace(
             &mut self.vars,
             Function::new(&lambda_name, self.lexer.pos().file.as_str()),
         );
@@ -2739,6 +2741,7 @@ or build a local and use that."
         // Reference captures vs inline-bytes for everything else).
         // The collect helper accepts a missing closure_record and
         // takes the lambda's capture list instead.
+        self.capture_chosen_closures(d_nr, &mut outer_vars);
         if !self.captured_names.is_empty() {
             collect_mutated_captures(&mut self.data, d_nr, &self.captured_names);
             self.note_relayed_capture_writes(outer_context, d_nr);
@@ -4465,7 +4468,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// Record that the closure record `rec`'s attribute `name` shares the captured vector of
     /// type `tp` — see [`Data::closure_shared_vectors`].  A `&vector<τ>` capture shares its
     /// pointee, as `closure_attr_type` stores it.
-    fn note_shared_vector(&mut self, rec: u32, name: &str, tp: &Type) {
+    pub(super) fn note_shared_vector(&mut self, rec: u32, name: &str, tp: &Type) {
         let tp = tp.peel_link();
         if matches!(tp, Type::Vector(_, _)) {
             self.data
@@ -4963,10 +4966,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                         want.source_name(&self.data)
                     );
                 } else {
+                    let cure = self.enum_number_cure(&elem_type, &want);
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "cannot store {} elements in a vector<{}>",
+                        "cannot store {} elements in a vector<{}>{cure}",
                         elem_type.source_name(&self.data),
                         want.source_name(&self.data)
                     );
@@ -8246,10 +8250,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     );
                 } else {
                     // Not a precision question, and no cast makes one of these the other.
+                    let cure = self.enum_number_cure(&t, in_t);
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "cannot store {} elements in a vector<{}>",
+                        "cannot store {} elements in a vector<{}>{cure}",
                         t.source_name(&self.data),
                         self.data.written_type_name(in_t)
                     );
@@ -8369,7 +8374,125 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
             }),
         }
-        out.retain(|v| self.is_shared_capture(*v));
+        self.shared_captures(&out)
+    }
+
+    /// `@FR-L-CapOne` — a lambda that captures a fn local a BRANCH chose (`a = if c { fwd } else
+    /// { inner }`) captures the closures the branch chose from as well, so its record holds each
+    /// under the name it was built as.  Which one `a` is stays a fact of the run; that the
+    /// record owns them all, where it leaves the frame, is a fact of the text
+    /// (`borrow_branch_shared`).  `outer` is the enclosing function's table.
+    ///
+    /// Only a local the enclosing frame built, still in scope: a parameter's closure is the
+    /// caller's.  The record's layout is the first pass's.
+    fn capture_chosen_closures(&mut self, d_nr: u32, outer: &mut Function) {
+        if self.captured_names.is_empty() || !crate::keys::chosen_closure_capture() {
+            return;
+        }
+        std::mem::swap(&mut self.vars, outer);
+        let mut found: Vec<u16> = Vec::new();
+        for (name, _) in &self.captured_names {
+            let v = self.vars.var(crate::variables::VarName::written(name));
+            if v != u16::MAX && !self.vars.is_argument(v) {
+                self.chosen_closures(v, &mut found);
+            }
+        }
+        let names: Vec<String> = found
+            .iter()
+            .map(|&v| self.vars.name(v).to_string())
+            .collect();
+        std::mem::swap(&mut self.vars, outer);
+        let record = self.data.def(d_nr).closure_record();
+        for name in names {
+            if self.captured_names.iter().any(|(n, _)| *n == name)
+                || (!self.first_pass
+                    && (record == u32::MAX || self.data.attr(record, &name) == usize::MAX))
+            {
+                continue;
+            }
+            if let Some(entry) = self.capture_context.iter().find(|(n, _)| *n == name) {
+                self.captured_names.push(entry.clone());
+            }
+        }
+    }
+
+    /// The fn locals, each holding a closure of its own, that fn local `v` was chosen from.
+    /// Empty where every assignment of `v` so far gave it one and the same local, and where a
+    /// choice is a closure with no name (`else { fn(q) { q + k } }`): no capture can own that
+    /// one, so owning the others by name would settle nothing.  The same where the closure's own
+    /// name was assigned again.
+    fn chosen_closures(&self, v: u16, out: &mut Vec<u16>) {
+        let mut chosen = false;
+        let mut found = Vec::new();
+        let mut work = vec![v];
+        let mut seen = Vec::new();
+        while let Some(d) = work.pop() {
+            if seen.contains(&d) {
+                continue;
+            }
+            seen.push(d);
+            let Some(given) = self.vars.fn_sources(d) else {
+                // A parameter, or a local bound some other way.
+                return;
+            };
+            if given.named.is_empty() {
+                if d == v {
+                    return;
+                }
+                // Assigned twice, its name may hold another closure than the choice took.
+                if given.unnamed && given.binds > 1 {
+                    return;
+                }
+                if given.unnamed {
+                    found.push(d);
+                }
+                continue;
+            }
+            if given.unnamed {
+                return;
+            }
+            chosen |= given.named.len() > 1 || given.plain;
+            work.extend(&given.named);
+        }
+        if chosen {
+            for d in found {
+                if !out.contains(&d) {
+                    out.push(d);
+                }
+            }
+        }
+    }
+
+    /// `@FR-L-CapTuple`, `@FR-L-CapFields` — the values behind the captured locals `caps` that
+    /// another closure may share.  A fn local bound from another (`al = fwd`, `a = if c { fwd }
+    /// else { inner }`) holds that one's closure, so capturing it shares what it names too
+    /// (loft#2929).
+    fn shared_captures(&self, caps: &[u16]) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        let mut work: Vec<u16> = caps
+            .iter()
+            .rev()
+            .copied()
+            .filter(|v| self.is_shared_capture(*v))
+            .collect();
+        while let Some(v) = work.pop() {
+            if out.contains(&v) {
+                continue;
+            }
+            out.push(v);
+            if let Type::Function(_, _, deps, ..) = self.vars.tp(v).base() {
+                work.extend(deps.entries().filter_map(|e| match e {
+                    crate::data::DepEntry::Attr(d)
+                        if d < self.vars.count()
+                            && matches!(self.vars.tp(d).base(), Type::Function(..))
+                            && self.fn_local_captures(d) =>
+                    {
+                        Some(d)
+                    }
+                    _ => None,
+                }));
+            }
+        }
         out
     }
 
@@ -8413,12 +8536,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let caps: Vec<u16> = self
             .closure_captures
             .get(&(false, self.context, w))
-            .map(|cs| {
-                cs.iter()
-                    .copied()
-                    .filter(|v| self.is_shared_capture(*v))
-                    .collect()
-            })
+            .map(|cs| self.shared_captures(cs))
             .unwrap_or_default();
         if caps.is_empty() {
             return;
@@ -8478,6 +8596,66 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
             }
         }
+    }
+
+    /// `@FR-L-Escape`, `@FR-L-Ref` — refuse the closure `src` written into a member of a STORED
+    /// tuple, and say whether it was.  Such a tuple (a collection element, a struct field, a
+    /// value a function returns beside a text or a record) keeps a function's number in the
+    /// member's slot and has no place for what a closure captured; read back, the call ran
+    /// without its captures.
+    pub(crate) fn refuse_closure_in_stored_tuple(&mut self, src: &Value) -> bool {
+        if self.first_pass || !self.stored_tuple_member_captures(src) {
+            return false;
+        }
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "a capturing closure cannot be stored in a tuple that is a collection element, a \
+             struct field, a capture, or a returned value with a text, a collection or a record \
+             in it: the member holds a plain function — store a non-capturing fn and pass it the \
+             state it needs (`t.1(x, t.0)`), or hold the closure in a struct's `fn` field"
+        );
+        true
+    }
+
+    /// Does the tuple `p` bring a closure's captures in one of its members, however deep?
+    pub(crate) fn tuple_captures(&self, p: &Value) -> bool {
+        match p.unspan() {
+            Value::Tuple(members) => members
+                .iter()
+                .any(|m| self.fn_ref_source_captures(m) || self.tuple_captures(m)),
+            Value::Var(t) => match self.vars.tp(*t).base() {
+                Type::Tuple(members) => (0..members.len() as u16)
+                    .any(|i| self.stored_tuple_member_captures(&Value::TupleGet(*t, i))),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Does `src`, the value of a tuple's fn member, bring a closure's captures?  A member read
+    /// out of a tuple local is asked by its type, which notes the record it came with; a dep on
+    /// a collection or a record it was read out of is no closure, since those hold plain fns.
+    fn stored_tuple_member_captures(&self, src: &Value) -> bool {
+        let Value::TupleGet(t, i) = src.unspan() else {
+            return self.fn_ref_source_captures(src);
+        };
+        let Type::Tuple(members) = self.vars.tp(*t).base() else {
+            return false;
+        };
+        let Some(member) = members.get(usize::from(*i)) else {
+            return false;
+        };
+        let Type::Function(_, _, deps, ..) = member.base() else {
+            return false;
+        };
+        deps.entries().any(|e| match e {
+            crate::data::DepEntry::CalleeFrame(_) => true,
+            crate::data::DepEntry::Attr(d) => {
+                d < self.vars.count()
+                    && (self.vars.label(d).starts_with("___clos_") || self.fn_local_captures(d))
+            }
+        })
     }
 
     pub(crate) fn refuse_capturing_closure_in_collection(&mut self) {

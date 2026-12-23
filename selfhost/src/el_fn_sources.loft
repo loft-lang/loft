@@ -1,0 +1,143 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// What a fn local's assignments so far may have given it, and the closures a branch chose it from
+// (`@FR-L-CapOne`): a lambda that captures the local captures those by name as well.  Part of the
+// parser (`@I58`).
+use el;
+use el_vars;
+use ir;
+use scope_fn;
+
+// Notes the assignment of `v` that `code` holds, its value found under the statement's wrappers.
+pub fn note_bind(e: el::El, vars: el_vars::Vars, v: integer, code: ir::Node) {
+  match scope_fn::unspan(code) {
+    NdSet { var: x, inner } => if x == v {
+      note_value(e, vars, v, inner);
+    },
+    NdInsert { items } => for op in items {
+      note_bind(e, vars, v, op);
+    },
+    NdBlock { block } => for op in block[0]!.operators {
+      note_bind(e, vars, v, op);
+    },
+    _ => {}
+  }
+}
+
+// Notes that `v` is assigned `value`, one entry per arm of a branch.
+pub fn note_value(e: el::El, vars: el_vars::Vars, v: integer, value: ir::Node) {
+  at = -1;
+  for g in vars.fn_sources {
+    if g.v == v {
+      at = g#index;
+    }
+  }
+  if at < 0 {
+    at = len(vars.fn_sources);
+    vars.fn_sources += [el_vars::FnSources { v: v }];
+  }
+  given = &vars.fn_sources[at]!;
+  given.binds += 1;
+  add_tail(e, given, value);
+}
+
+fn add_tail(e: el::El, given: el_vars::FnSources, value: ir::Node) {
+  match scope_fn::unspan(value) {
+    NdVar { n } => if n != given.v && !given.named.contains(n) {
+      given.named += [n];
+    },
+    NdIf { cond, t, f } => {
+      add_tail(e, given, t);
+      add_tail(e, given, f);
+    },
+    NdBlock { block } => if len(block[0]!.operators) > 0 {
+      add_tail(e, given, block[0]!.operators[len(block[0]!.operators) - 1]!);
+    } else {
+      given.unnamed = true;
+    },
+    NdInsert { items } => if len(items) > 0 {
+      add_tail(e, given, items[len(items) - 1]!);
+    } else {
+      given.unnamed = true;
+    },
+    NdNull => {},
+    NdInt { n: d } => note_def(e, given, d),
+    NdFnRef { def_nr: d } => note_def(e, given, d),
+    _ => { given.unnamed = true; }
+  }
+}
+
+fn note_def(e: el::El, given: el_vars::FnSources, d: integer) {
+  if d >= 0 && d < len(e.b.data.definitions) && el::def(e, d).closure_record >= 0 && el::def(e, d).closure_record != el::NONE {
+    given.unnamed = true;
+  } else {
+    given.plain = true;
+  }
+}
+
+// Notes that `v` was assigned the lambda just built, if one was (`vars.closure_made`): the lambda
+// it holds, or none once it was bound to two.
+pub fn note_closure(vars: el_vars::Vars, v: integer) {
+  if !vars.closure_made {
+    return;
+  }
+  vars.closure_made = false;
+  if v < 0 {
+    return;
+  }
+  if !vars.closure_bound.contains(v) {
+    vars.closure_bound += [v];
+    vars.closure_bound_d += [vars.closure_made_d];
+    return;
+  }
+  for cb in vars.closure_bound {
+    if cb == v && (vars.closure_bound_d[cb#index] ?? -1) != vars.closure_made_d {
+      vars.closure_bound_d[cb#index] = -1;
+    }
+  }
+}
+
+// The names of the locals, each holding a closure of its own, that fn local `v` was chosen from.
+// Empty where each of its assignments gave it one and the same local, where a choice is a
+// closure with no name, and where a named one was assigned again.
+pub fn chosen_closures(vars: el_vars::Vars, v: integer) -> vector<text> {
+  none: vector<text> = [];
+  out: vector<text> = [];
+  chosen = false;
+  seen: vector<integer> = [];
+  work = [v];
+  #ends "each name is followed once, and naming one adds its own sources only then"
+  while len(work) > 0 {
+    d = work[len(work) - 1]!;
+    work.remove(len(work) - 1);
+    if seen.contains(d) {
+      continue;
+    }
+    seen += [d];
+    at = -1;
+    for g in vars.fn_sources {
+      if g.v == d {
+        at = g#index;
+      }
+    }
+    if at < 0 {
+      return none;
+    }
+    given = vars.fn_sources[at]!;
+    if len(given.named) == 0 {
+      if d == v || (given.unnamed && given.binds > 1) {
+        return none;
+      }
+      if given.unnamed {
+        out += [vars.vars[d]!.name];
+      }
+      continue;
+    }
+    if given.unnamed {
+      return none;
+    }
+    chosen = chosen || len(given.named) > 1 || given.plain;
+    work += given.named;
+  }
+  if chosen { out } else { none }
+}

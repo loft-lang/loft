@@ -1433,7 +1433,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
         if a#index == 0 {
           arg0_tp = var_of(g, forwarded).type_def[0] ?? ir::TyVoid;
         }
-      } else if def.name == "OpSetInt4" && bgen_tuple::fn_dnr(g, arg) {
+      } else if (def.name == "OpSetInt4" || def.name == "OpConvBoolFromInt") && bgen_tuple::fn_dnr(g, arg) {
         // A function id stored into its field: the id alone (`bgen_tuple::fn_dnr`).
       } else {
         gen_tp = generate(g, arg, false);
@@ -3035,7 +3035,7 @@ fn block(g: Gen, bl: ir::Block, top: boolean) -> ir::TypeT {
         cleanup = match n {
           NdCall { def_nr, args: _ } => {
             nm = def_of(g, def_nr).name;
-            nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeRefOrHandUp" || nm == "OpFreeText"
+            nm == "OpFreeRef" || nm == "OpFreeRefTag" || nm == "OpFreeRecordIn" || nm == "OpFreeRefIfDistinct" || nm == "OpFreeText"
           }
           _ => false,
         };

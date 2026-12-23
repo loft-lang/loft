@@ -194,15 +194,10 @@ impl Cx<'_> {
                 let args: Vec<String> = std::iter::once("f".to_string())
                     .chain((0..params.len()).map(|i| format!("a{i}")))
                     .collect();
-                // A record answer the interpreter made is the caller's, as an arm's minted one.
-                let hold = *ret == CType::Ref && !buf;
+                // A record answer the interpreter made is the caller's (`@FR-O-Opaque`).
                 let call = format!("loft_up_{code}({})", super::cx_args(&args));
                 let body = if *ret == CType::Void {
                     format!("{call}; return;")
-                } else if hold {
-                    format!(
-                        "uint64_t sn = cx->stores_allocated; loft_ref r = {call}; loft_fnref_mint(cx, r, sn, f.clos); return r;"
-                    )
                 } else {
                     format!("return {call};")
                 };
@@ -534,20 +529,8 @@ impl Cx<'_> {
         for w in &buffers {
             let _ = write!(out, " loft_text {w} = {{ 0, 0, 0 }};");
         }
-        // A heap answer the call minted, or the buffer it delivered into, is held by the
-        // calling frame until a bind adopts it (`cr_fnref_minted`, `cr_fnref_buf`; the
-        // snapshot is taken before the buffer is made, as `__vc_seq` is).
-        let heap_answer = ret == CType::Ref
-            && matches!(
-                def.returned().base(),
-                Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-            );
-        // `@FR-R-FnRefBuffer`: a buffer call is made by a bind that adopts a minted answer or
-        // copies an older one at once (`opaque_callref_stmt`), so nothing is held for it.
-        let hold = heap_answer && !buf;
-        if hold {
-            out.push_str(" uint64_t sn = cx->stores_allocated;");
-        }
+        // The answer is the caller's: the body a function value names answers the buffer the
+        // call hands it, or a store of its own, on every exit (`@FR-O-Opaque`).
         let vec_tp = vec_buf.filter(|_| uses_vec_buf && ret == CType::Ref);
         if let Some(tp) = vec_tp {
             // The wrapper is made through the unit's type table, which a unit writes only for
@@ -564,12 +547,6 @@ impl Cx<'_> {
             let _ = write!(out, " {call};");
         } else {
             let _ = write!(out, " {} r = {call};", held(self, ret));
-        }
-        if vec_tp.is_some() {
-            out.push_str(" loft_fnref_buf(cx, r, hb);");
-        }
-        if hold {
-            out.push_str(" loft_fnref_mint(cx, r, sn, f.clos);");
         }
         for w in &buffers {
             let _ = write!(out, " loft_text_free(cx, &{w});");

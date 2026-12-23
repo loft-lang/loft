@@ -166,15 +166,17 @@ impl FnWriter<'_> {
             .then(|| dense_rows(result_shape))
             .flatten();
         let store = match result_shape {
-            _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape),
+            _ if name == "n_parallel_discard" => {
+                self.par_discard(&call, result_shape, d, &vec_buffers)
+            }
             _ if let Some((c, _)) = dense => format!("loft_b[loft_i] = ({c}) {call};"),
             CType::Int32 => format!("loft_b[loft_i].i = loft_w64(cx, {call});"),
             CType::Text => format!("loft_b[loft_i].t = loft_par_text_in(cx, {call});"),
-            // A result is ADOPTED when the worker made its store (`n_parallel_buf_drop_ref`
-            // frees only those); a pass-through of the element names the source's.
+            // A result is ADOPTED when it is the queue's (`n_parallel_buf_drop_ref` frees only
+            // those): `worker_answers_its_own`.
             CType::Ref => format!(
-                "{{ uint64_t loft_s = cx->stores_allocated; loft_b[loft_i].r = {call}; \
-                 loft_b[loft_i].adopted = (uint8_t) loft_fnref_minted(cx, loft_b[loft_i].r, loft_s, loft_ref_null(cx)); }}"
+                "loft_b[loft_i].r = {call}; loft_b[loft_i].adopted = {};",
+                u8::from(crate::variants::worker_answers_its_own(cx.data, d))
             ),
             CType::Fn => format!("loft_b[loft_i].fn = {call};"),
             CType::Void => format!("{call};"),
@@ -257,13 +259,15 @@ impl FnWriter<'_> {
             } = Self::worker_call(cx, d, esz, &extra)?;
             let call = format!("{}({})", c_name(cx.data, d), crate::c::cx_args(&call_args));
             store = match result_shape {
-                _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape),
+                _ if name == "n_parallel_discard" => {
+                    self.par_discard(&call, result_shape, d, &vec_buffers)
+                }
                 _ if let Some((c, _)) = dense => format!("loft_b[loft_i] = ({c}) {call};"),
                 CType::Int32 => format!("loft_b[loft_i].i = loft_w64(cx, {call});"),
                 CType::Text => format!("loft_b[loft_i].t = loft_par_text_in(cx, {call});"),
                 CType::Ref => format!(
-                    "{{ uint64_t loft_s = cx->stores_allocated; loft_b[loft_i].r = {call}; \
-                     loft_b[loft_i].adopted = (uint8_t) loft_fnref_minted(cx, loft_b[loft_i].r, loft_s, loft_ref_null(cx)); }}"
+                    "loft_b[loft_i].r = {call}; loft_b[loft_i].adopted = {};",
+                    u8::from(crate::variants::worker_answers_its_own(cx.data, d))
                 ),
                 CType::Fn => format!("loft_b[loft_i].fn = {call};"),
                 _ => format!("{call};"),
@@ -336,9 +340,13 @@ impl FnWriter<'_> {
         ))
     }
     /// `n_parallel_discard`'s row: the worker's result dropped with what it owns — a text, the
-    /// texts of a tuple, a record whose store the worker made (a pass-through of a store the
+    /// texts of a tuple, a record that is the queue's (`worker_answers_its_own`; a store the
     /// caller had stays) — as a dropped call's temporary is released.  `(void) call` leaked them.
-    fn par_discard(&self, call: &str, shape: CType) -> String {
+    /// A worker that answers a vector writes it into the row's buffer (`bufs`), which the row
+    /// frees after the call, so an answer that IS one of those buffers is left to that free
+    /// (`@FR-O-Owner`: one store, one release).  `LOFT_C_PAR_DISCARD_FREES_BUFFER=1` drops the
+    /// test (STORE_RECORDS.md § Open work).
+    fn par_discard(&self, call: &str, shape: CType, d: u32, bufs: &[String]) -> String {
         match shape {
             CType::Text => format!("{{ loft_text loft_t = {call}; loft_text_free(cx, &loft_t); }}"),
             CType::Tuple(id) => {
@@ -353,10 +361,23 @@ impl FnWriter<'_> {
                     crate::c::held(self.cx, shape)
                 )
             }
-            CType::Ref => format!(
-                "{{ uint64_t loft_s = cx->stores_allocated; loft_ref loft_r = {call}; \
-                 if (loft_fnref_minted(cx, loft_r, loft_s, loft_ref_null(cx))) loft_free_ref(cx, loft_r); }}"
-            ),
+            CType::Ref if crate::variants::worker_answers_its_own(self.cx.data, d) => {
+                // `LOFT_C_PAR_DISCARD_FREES_BUFFER=1` frees the answer whatever it is: the double
+                // free this test prevents, re-created for the store records' sweep.
+                let bufs = if crate::env_once!(
+                    std::env::var_os("LOFT_C_PAR_DISCARD_FREES_BUFFER").is_some()
+                ) {
+                    &[][..]
+                } else {
+                    bufs
+                };
+                let other = bufs.iter().fold(String::new(), |mut c, b| {
+                    let _ = write!(c, " && loft_r.store_nr != {b}.store_nr");
+                    c
+                });
+                format!("{{ loft_ref loft_r = {call}; if (1{other}) loft_free_ref(cx, loft_r); }}")
+            }
+            CType::Ref => format!("(void) {call};"),
             _ => format!("(void) {call};"),
         }
     }
@@ -394,14 +415,14 @@ impl FnWriter<'_> {
             .then(|| dense_rows(result_shape))
             .flatten();
         let store = match result_shape {
-            _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape),
+            _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape, d, &[]),
             _ if let Some((c, _)) = dense => format!("loft_b[loft_i] = ({c}) {call};"),
             CType::Int32 => format!("loft_b[loft_i].i = loft_w64(cx, {call});"),
             CType::Text => format!("loft_b[loft_i].t = loft_par_text_in(cx, {call});"),
-            // As the in-order route: the row's own store is ADOPTED when the worker made it.
+            // As the in-order route: the row's store is ADOPTED when it is the queue's.
             CType::Ref => format!(
-                "{{ uint64_t loft_s = cx->stores_allocated; loft_b[loft_i].r = {call}; \
-                 loft_b[loft_i].adopted = (uint8_t) loft_fnref_minted(cx, loft_b[loft_i].r, loft_s, loft_ref_null(cx)); }}"
+                "loft_b[loft_i].r = {call}; loft_b[loft_i].adopted = {};",
+                u8::from(crate::variants::worker_answers_its_own(cx.data, d))
             ),
             _ => format!("{call};"),
         };

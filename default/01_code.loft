@@ -1296,21 +1296,6 @@ fn OpFreeRefTag(v1: reference, tag: const u16);
 fn OpFreeRefIfDistinct(placeholder: reference, witness: reference);
 #rust"s.database.free_displaced(&@placeholder, &@witness);"
 #loft"s.load_table(); crt::free_displaced(placeholder.store_nr, placeholder.rec, placeholder.pos, witness.store_nr, witness.rec, witness.pos);"
-// `OpFreeRefIfDistinct` for a return whose CALLER reads it as a borrow.
-//
-// Same fresh-store leg: the callee allocated its own store, ignored the placeholder, so the
-// orphan is freed here.  The ADOPTION leg differs, and that is the whole point — when the two
-// name one store the callee is handing back the store it minted, and a caller that borrows the
-// result will never free it.  Nobody would.  So the store is handed to the frame that will
-// HOLD it, by the rule `State::release_fnref_bufs` already applies to a delivered return
-// buffer: owned by possession, released when that frame ends.
-//
-// Emitted only where the caller's reading is known to be a borrow — a lambda whose published
-// return names its `__closure` — so the adoption leg cannot collide with a caller that frees
-// the store itself.  See `formal/closures.md` D-clo-13.
-fn OpFreeRefOrHandUp(placeholder: reference, witness: reference);
-#rust"if @placeholder.store_nr == @witness.store_nr {{ s.hand_up_returned(@witness); }} else {{ s.database.free(&@placeholder); }}"
-#loft"crt::free_displaced(placeholder.store_nr, placeholder.rec, placeholder.pos, witness.store_nr, witness.rec, witness.pos);"
 // `OpFreeRefIfDistinct` for a promoted return buffer (@FR-O-Buffer): the displaced store is
 // also kept when it is `entry`, the store the CALLER handed in, which this frame never frees.
 // Emitted by the interpreter's rebind of the buffer, where the displaced value is already on
@@ -2656,6 +2641,15 @@ pub fn insert < T > (self: vector<T>, index: integer, elem: T) {
 }
 #builtin
 
+/// `a < b` with a missing value first: the order `sort`, `sort_by`, `min_by` and `max_by` keep,
+/// spelled out (`@FR-E-NullArg` orders a null below every value).  A null is less than any
+/// value and not less than another null.
+fn null_first_less < T: Ordered > (a: T?, b: T?) -> boolean {
+  if a == null { return b != null; }
+  if b == null { return false; }
+  a < b
+}
+
 /// Sort a vector in place, ascending: `sort(v)` or `v.sort()`.  Takes any element with a `<`
 /// (`Ordered`) — a struct defining `op <` sorts by it — and is stable: elements that compare
 /// equal keep their order.  A null element sorts first.
@@ -2676,7 +2670,7 @@ pub fn sort < T: Ordered > (self: vector<T>) {
       i = lo;
       j = mid;
       while i < mid || j < hi {
-        if j >= hi || (i < mid && !(src[j] < src[i])) {
+        if j >= hi || (i < mid && !null_first_less(src[j], src[i])) {
           dst += src[i..i + 1];
           i += 1;
         } else {
@@ -2724,7 +2718,7 @@ pub fn sort_by < T, K: Ordered > (self: vector<T>, key: fn(T) -> K) {
       i = lo;
       j = mid;
       while i < mid || j < hi {
-        if j >= hi || (i < mid && !(keys[j] < keys[i])) {
+        if j >= hi || (i < mid && !null_first_less(keys[j], keys[i])) {
           kd += keys[i..i + 1];
           pd += pos[i..i + 1];
           i += 1;
@@ -2757,7 +2751,7 @@ pub fn min_by < T, K: Ordered > (self: vector<T>, key: fn(T) -> K) -> T? {
   keys: vector<K> = [];
   for x in self {
     keys += [key(x)];
-    if at < 0 || keys[x#index] < keys[at] { at = x#index; }
+    if at < 0 || null_first_less(keys[x#index], keys[at]) { at = x#index; }
   }
   self[at]
 }
@@ -2769,7 +2763,7 @@ pub fn max_by < T, K: Ordered > (self: vector<T>, key: fn(T) -> K) -> T? {
   keys: vector<K> = [];
   for x in self {
     keys += [key(x)];
-    if at < 0 || keys[at] < keys[x#index] { at = x#index; }
+    if at < 0 || null_first_less(keys[at], keys[x#index]) { at = x#index; }
   }
   self[at]
 }

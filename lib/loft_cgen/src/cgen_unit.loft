@@ -78,29 +78,12 @@ fn arg_names(list: text) -> vector<text> {
   out
 }
 
-// Does a function returning `t` hand a heap value up (`FnRefBufGuard`'s `hands_up`)?
-fn hands_up(t: ir::TypeT) -> boolean {
-  match binds::base(t) {
-    TyReference { n: _, dep: _ } => true,
-    TyVector { inner: _, dep: _ } => true,
-    TyEnum { n: _, is_ref, dep: _ } => is_ref,
-    _ => false,
-  }
-}
 
-// `framed`'s wrapper body: the frame pushed, the texts' hold mark, the call of the body, the
-// function values' guard unless nothing that registers one is reachable (`@FR-R-GuardFree`).
+// `framed`'s wrapper body: the frame pushed, the texts' hold mark, the call of the body.
 // `dv_frame`: the frame a `@FR-R-DecodeView` root names for the length of its call ("" none).
 pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
-  def = x.b.data.definitions[d]!;
   push = cgen_fn::frame_push(x, d) + "    LOFT_HOLD_MARK(hm);\n";
-  ret_up = len(def.returned) > 0 && hands_up(def.returned[0]!);
-  guard_free = !ret_up && (env_variable("LOFT_NO_GUARD_FREE") ?? "0") == "0" && opt_frame_calls::is_guard_free(x.b, x.guard, d);
   release = "";
-  if !ret_up && !guard_free {
-    push += "    size_t fm = cx->nfnrefs;\n";
-    release = "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n";
-  }
   // A frame that registers a walk raises the depth, so a callee's walk never ends its
   // caller's walks (`@FR-I-Position`).
   if wr.text.contains("loft_walk_begin(") {

@@ -343,7 +343,185 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
       _ => {}
     }
   }
+  if !e.first_pass {
+    fills = field_fills(e, d, fields);
+    order_of_defaults(e, fills, circular_init(e, fills));
+  }
   e.context = ctx;
+}
+
+// `Parser::parse_struct`'s `FieldFill`: one field in declaration order, with what fills it at a
+// construction that omits it (0: nothing, the construction writes it; 1: its `= e` or `init(e)`;
+// 2: nothing, its `computed(e)` is replayed at each read), the fields its expression reads
+// through `$`, and whether it uses `$` whole (`@FR-F-Default-Field`).
+struct FieldFill { ff_name: text, ff_at: integer, ff_fill: integer, ff_reads: vector<text>, ff_whole: boolean }
+
+fn field_fills(e: el::El, d: integer, fields: vector<integer>) -> vector<FieldFill> {
+  names: vector<text> = [];
+  for a in el::def(e, d).attributes {
+    names += [a.name];
+  }
+  out: vector<FieldFill> = [];
+  for f in fields {
+    match e.p.nodes[f] {
+      SFieldDecl { at, public, lexeme, fixed, name: fname, mods } => {
+        x = field_computed(e, mods);
+        fill = 2;
+        if x == null {
+          fill = 1;
+          x = field_init_expr(e, mods);
+          if x == null {
+            x = field_init_node(e, mods);
+          }
+          if x == null {
+            fill = 0;
+          }
+        }
+        reads: vector<text> = [];
+        whole = false;
+        if x != null {
+          whole = dollar_count(e, x!) > dollar_field_reads(e, x!, names, reads);
+        }
+        // `parse_struct`'s `field_pos`: the field's NAME, past any `#lexeme`, `pub` and `const`.
+        name_at = at + (if lexeme { 1 } else { 0 }) + (if public { 1 } else { 0 }) + (if fixed { 1 } else { 0 });
+        out += [FieldFill { ff_name: fname, ff_at: name_at, ff_fill: fill, ff_reads: reads, ff_whole: whole }];
+      },
+      _ => {}
+    }
+  }
+  out
+}
+
+fn dollar_count(e: el::El, n: integer) -> integer {
+  c = if e.p.nodes[n] is SDollar { 1 } else { 0 };
+  for k in el_length::children(e, n) {
+    c += dollar_count(e, k);
+  }
+  c
+}
+
+// `Parser::note_dollar_field`: a `$.x` naming a field of the record, its name added to `reads`
+// once; answers how many there are.
+fn dollar_field_reads(e: el::El, n: integer, names: vector<text>, reads: &vector<text>) -> integer {
+  c = 0;
+  match e.p.nodes[n] {
+    SMember { e: me, name: fname, call } => {
+      if !call && me != null && e.p.nodes[me!] is SDollar && names.contains(fname) {
+        c = 1;
+        if !reads.contains(fname) {
+          reads += [fname];
+        }
+      }
+    },
+    _ => {}
+  }
+  for k in el_length::children(e, n) {
+    c += dollar_field_reads(e, k, names, reads);
+  }
+  c
+}
+
+fn fill_index(fills: vector<FieldFill>, name: text) -> integer {
+  for f in fills {
+    if f.ff_name == name {
+      return f#index;
+    }
+  }
+  -1
+}
+
+// `Parser::check_circular_init` (loft#91): a cycle among the defaults' `$` reads, reported at the
+// field it starts from; answers the fields it reported.
+fn circular_init(e: el::El, fills: vector<FieldFill>) -> vector<text> {
+  names: vector<text> = [];
+  for f in fills {
+    if f.ff_fill != 2 && len(f.ff_reads) > 0 {
+      names += [f.ff_name];
+    }
+  }
+  reported: vector<text> = [];
+  for f in fills {
+    if f.ff_fill == 2 || len(f.ff_reads) == 0 {
+      continue;
+    }
+    visited = [f.ff_name];
+    stack = f.ff_reads;
+    #ends "a name is pushed only with the reads of a field not yet visited, and there are finitely many"
+    while len(stack) > 0 {
+      dep = stack[len(stack) - 1]!;
+      stack = stack[0..len(stack) - 1];
+      if dep == f.ff_name {
+        visited += [f.ff_name];
+        el::diag_error(e, f.ff_at, "circular init dependency: {visited.join(" -> ")}");
+        reported += [f.ff_name];
+        break;
+      }
+      if names.contains(dep) && !visited.contains(dep) {
+        visited += [dep];
+        g = fill_index(fills, dep);
+        if g >= 0 {
+          stack += fills[g]!.ff_reads;
+        }
+      }
+    }
+  }
+  reported
+}
+
+// `Parser::check_default_order` (`@FR-F-Default-Field`): defaults fill in declaration order, so a
+// default reads, directly or through a computed field, only a field declared above it or a field
+// with no default; a `$` used whole reads every field, the field itself among them.
+fn order_of_defaults(e: el::El, fills: vector<FieldFill>, circular: vector<text>) {
+  for f in fills {
+    i = f#index;
+    if f.ff_fill != 1 || circular.contains(f.ff_name) {
+      continue;
+    }
+    seen = [i];
+    todo = [i];
+    vias: vector<text> = [""];
+    found = "";
+    #ends "a field joins todo only once, when seen first"
+    while len(todo) > 0 && found == "" {
+      k = todo[len(todo) - 1]!;
+      via = vias[len(vias) - 1]!;
+      todo = todo[0..len(todo) - 1];
+      vias = vias[0..len(vias) - 1];
+      through = if via == "" { "" } else { " through `{via}`" };
+      if fills[k]!.ff_whole {
+        found = "passes `$` whole{through}, which reads `{f.ff_name}` itself before it is filled — read the fields it needs, `$.field`";
+        break;
+      }
+      for r in fills[k]!.ff_reads {
+        j = fill_index(fills, r);
+        if j < 0 {
+          continue;
+        }
+        g = fills[j]!.ff_fill;
+        if g == 0 || seen.contains(j) && j != i {
+          continue;
+        }
+        if j == i {
+          found = "reads `{r}` itself{through}, before it is filled";
+        } else if j > i && g == 1 {
+          found = "reads `{r}`{through}, whose own default is declared below it — declare `{r}` above `{f.ff_name}`: defaults fill in declaration order";
+        } else if j > i {
+          found = "reads `{r}`{through}, a computed field declared below it — declare `{r}` above `{f.ff_name}`: a default reads only fields declared above it, or fields with no default";
+        } else if g == 2 {
+          seen += [j];
+          todo += [j];
+          vias += [if via == "" { r } else { "{via}` and `{r}" }];
+          continue;
+        } else {
+          continue;
+        }
+        break;
+      }
+    }
+    if found != "" {
+      el::diag_error(e, f.ff_at, "the default of `{f.ff_name}` {found}");
+    }
+  }
 }
 
 // A field declaration's one type, when it is nothing but a type and maybe a `= default`.

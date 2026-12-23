@@ -64,12 +64,26 @@ absence means:
   `-> float`) declares `-> float?`; a local that may hold nothing is `x: τ? = …`; a field is
   `f: τ?`.  The caller then decides.
 - **Decide with a guard** (`(N-Guard)`): `if body == null { return …; }` — after it, `body`
-  reads as `τ`.  `assert(x != null, …)` does the same where absence is a bug.
+  reads as `τ`.  `assert(x != null, …)` does the same where absence is a bug.  A guard proves
+  nothing of a variable a closure writes, so the warning stays: write `x!` at the read
+  (`(N-Present)`), since a call that reaches the closure may have made it null.
 - **Decide with `match`** (`(N-Match)`): `match x { null => …, n: _ => … n … }`.
 - **`x ?? d`** when there is a meaningful value to use instead (`(N-Coal)`).
 - **`x?`** only when the TYPE's default (`0`, `""`, an empty record) is itself the right
   answer (`(N-Default)`).  It is never the right way to silence a value that should not be
   null — that is `!`.
+
+### A nullable compared with `<`
+
+`ordering-of-a-nullable`: a null orders below every value, so `p.age < 18` is true for a
+person with no age and `p.age >= 18` is false.  Say which answer a missing value should get:
+
+- **It should fail the test:** `age != null && age < 18`, or a guard clause before it.
+- **It has a stand-in:** `(age ?? 0) < 18`.
+- **It cannot be missing here:** `v[i]! < x` — an index the code keeps in range, a lookup a
+  test just made.
+- **The null-first order is the point** (a sort): spell it, as the standard library's sorts
+  do — `if a == null { b != null } else if b == null { false } else { a < b }`.
 
 ### The null comes from a field of a nullable read
 

@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN236 Q28 — an `init` that reads a `computed` field declared below it (quiet-answers.md).
+// `@FR-F-Default-Field`: `a` fills at the construction, reading `b`, which computes from `c`.
+// With `b` declared above `a` this answers 15 on both backends (`tests/scripts/49-init-fields.loft`).
+// Declared below, the interpreter stopped with "Write to read-only store" and the C backend
+// answered null in the non-null `integer`, saying nothing.  Ruled B (quiet-answers.md § Q28):
+// refused where `S` is declared, naming `b`.
+struct S { a: integer init($.b * 5), b: integer computed($.c), c: integer }
+fn main() {
+  x = S { c: 3 };
+  println("{x.a}");
+}
+// REFUSED: the default of `a` reads `b`, a computed field declared below it

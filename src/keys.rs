@@ -1146,25 +1146,6 @@ pub fn trace_ret_promotion() -> bool {
     *ON.get_or_init(|| env_set("LOFT_TRACE_RETPROMO"))
 }
 
-/// `LOFT_NO_FNREF_BORROWED_RETURN=1` — the A/B switch for @PLN150's per-run channel.
-///
-/// The channel clears `COPY_FREE_SOURCE` for a bind whose source is a store the fn-ref frame
-/// did NOT mint, so the caller reads a capture instead of freeing it.  Every emission-changing
-/// mechanism owes a switch that puts the PREVIOUS form back: it is the first bisect step for a
-/// wrong answer or a changed store watermark in a program that calls through a fn-ref, and it
-/// is what separates "this mechanism" from "something else in the same commit" without a
-/// rebuild at another sha.
-///
-/// The measurement it was added for: a `fn(k) -> P { cap }` called in a loop kept one store per
-/// ITERATION alive to program exit rather than releasing it in the iteration, so a 70000-call
-/// loop exhausted the store table.  The allocation and free COUNTS were unchanged — only when
-/// the free happened — which is a shape no leak gate reports and only the watermark shows.
-#[must_use]
-pub fn no_fnref_borrowed_return() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_NO_FNREF_BORROWED_RETURN"))
-}
-
 /// `LOFT_LINK_WIDEN=1` — @PLN102 transparent-link widening. **OPT-IN, DEFAULT OFF** — built +
 /// validated (steps 1–4) but NOT defaulted on: step 5's copy-count measurement found the win is ~0
 /// in practice (the read-only-both field-bind pattern it targets is essentially absent in real loft
@@ -2890,6 +2871,27 @@ pub fn view_elision_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_VIEW_ELISION"))
 }
 
+/// `@FR-O-Move` (V-g) — the elision's witness is the store the borrowed record lives in: an
+/// argument read through a `reference<T>` field names a record in another store, and the bind
+/// keeps its copy (`use_analysis::in_store_of`).  `LOFT_NO_VIEW_WITNESS_STORE=1` lets such a
+/// bind elide, which frees the borrowed record at the local's end: the switch the store
+/// records' checker is held to.
+#[must_use]
+pub fn view_witness_store_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_VIEW_WITNESS_STORE"))
+}
+
+/// `@FR-R-Const` — a heap value handed to a native that does not declare the parameter `const`
+/// is written (`use_analysis::callee_written_params`), so a literal-bodied function's constant
+/// is not given to it.  `LOFT_NO_NATIVE_HAND_OFF_WRITE=1` reads such a hand-off as a read: the
+/// constant is admitted and the native fills the one shared copy.
+#[must_use]
+pub fn native_hand_off_read_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_NATIVE_HAND_OFF_WRITE"))
+}
+
 /// @PLN164 C2 (`@FR-R-Place`'s "the buffer IS the place") — a call whose vector result goes
 /// into a destination place that already EXISTS, and which no argument of the call reaches, is
 /// handed that place as its return buffer, so the result is built where it will live and
@@ -3767,6 +3769,31 @@ pub fn pass_end_backing_detach() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_BACKING_DETACH"))
 }
 
+/// `LOFT_NO_PASS_END_CAPTURE_LET_GO=1` — a loop pass's record released at the pass end takes
+/// along what it captured from outside the loop, which the frame or a later pass's record still
+/// holds (`closure_keep_pass_end`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn pass_end_capture_let_go() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_CAPTURE_LET_GO"))
+}
+
+/// `LOFT_NO_ONE_CAPTURED_BACKING=1` — a vector local captured in a loop keeps a backing per
+/// literal it is bound to (`capture_home`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn captured_vector_one_backing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ONE_CAPTURED_BACKING"))
+}
+
+/// `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES=1` — a `return` inside a loop releases the stores the
+/// closure it answers captured (`leaving_exit`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn loop_return_keeps_captures() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES"))
+}
+
 /// `LOFT_NO_PASS_END_OWNER_GIVE_BACK=1` — a loop pass's record released at the pass end keeps
 /// the store its OWNER slot adopted even where the capture's local still names it
 /// (`closure_keep_pass_end`): the record's cascade frees the store the local goes on reading,
@@ -3922,6 +3949,33 @@ pub fn loop_capture_group() -> bool {
 pub fn capture_root_group() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURE_ROOT_GROUP"))
+}
+
+/// `LOFT_NO_BRANCH_SHARED_BORROW=1` — a closure a branch chose is grouped by its own name, not by
+/// the closures its arms name (`borrow_branch_shared`, `@FR-L-CapOne`), so the record that
+/// captures it and one that captures an arm's closure directly both free that closure.
+#[must_use]
+pub fn branch_shared_borrow() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_BRANCH_SHARED_BORROW"))
+}
+
+/// `LOFT_NO_CHOSEN_CLOSURE_CAPTURE=1` — a lambda that captures a fn local a branch chose captures
+/// only that name (`Parser::capture_chosen_closures`, `@FR-L-CapOne`): of two such lambdas a
+/// function may answer, neither owns the closure on every run, and it is freed twice or leaks.
+#[must_use]
+pub fn chosen_closure_capture() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CHOSEN_CLOSURE_CAPTURE"))
+}
+
+/// `LOFT_NO_ARM_CAPTURE_RELEASE=1` — a closure record a return's arm leaves behind lets go of
+/// every capture where it shares one (`ArmLetsGo`, `@FR-L-CapOwn`): a store only that record
+/// adopted is then released by nobody.
+#[must_use]
+pub fn arm_capture_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ARM_CAPTURE_RELEASE"))
 }
 
 /// `LOFT_NO_BACKED_CAPTURE_STAND_DOWN=1` — a captured local that only names its backings'
@@ -4327,6 +4381,15 @@ pub fn ncc_witness_handover() -> bool {
 pub fn witness_block_view_base() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_WITNESS_BLOCK_VIEW_BASE"))
+}
+
+/// `LOFT_NO_REBIND_VIEW_BASE=1` — a local bound to a view more than once keeps only the dep list
+/// of its last-parsed bind, so a source an earlier bind viewed is released at its own block's
+/// end while the local still reads it (`scopes::phase`, `@FR-O-Borrow`).
+#[must_use]
+pub fn rebind_view_base() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_REBIND_VIEW_BASE"))
 }
 
 /// `LOFT_NO_RETURNED_ADOPTER_DISARM=1` — a literal buffer whose adopter is a RETURN SOURCE of the

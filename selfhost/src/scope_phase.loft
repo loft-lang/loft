@@ -11,6 +11,7 @@
 
 use ir;
 use scope_fn;
+use scope_call_writes;
 use scope_handles;
 use scope_tuple_members;
 use scope_scan;
@@ -140,6 +141,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     materialise_buffers: [],
     arm_projection_temps: arm_projection_temps_in(b, orig_code, orig_vars),
     read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars)),
+    written_through: scope_call_writes::frame_written_through(b, orig_code),
     callref_join_bases: [],
     snapshot_witness: [],
     drop_transferred: [],
@@ -308,6 +310,25 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
         if len(incoming) > 0 {
           function.variables[v].type_def = [scope_inline_returns::with_deps(scope_fn::tp(function, v), incoming)];
         }
+      }
+    }
+  }
+  // `@FR-O-Borrow` — a local bound to a view more than once views every source one of its
+  // binds named; the parser's deps name only the last-parsed bind's, so the join the witnessed
+  // locals take above is taken by every such local, less the bases that name no store of
+  // their own (`covered_by_deps`): joined, such a view temp only narrows the local's scope.
+  if env_variable("LOFT_NO_REBIND_VIEW_BASE") == null {
+    for v in rebound_view_locals(s, orig_code, function) {
+      joined = scope_fn::deps(function, v);
+      before = len(joined);
+      for x in scope_witness::view_bind_bases(b, orig_code, v, function) {
+        if !scope_fn::has(joined, x) && !covered_by_deps(function, x, joined) {
+          joined += [x];
+        }
+      }
+      if len(joined) > before {
+        incoming: vector<integer> = [for d in joined if d != scope_fn::NONE { d }];
+        function.variables[v].type_def = [scope_inline_returns::with_deps(scope_fn::tp(function, v), incoming)];
       }
     }
   }
@@ -873,6 +894,63 @@ fn view_rebind_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: i
     }
   }
   scope_handles::sorted(out)
+}
+
+// `@FR-O-Borrow` — does joining `x` into a local's deps name no new store?  True for a view
+// `x` whose every source is already in `deps` or reached from them through their own deps
+// (`phase::covered_by_deps`); a `x` that owns its store is never covered.
+fn covered_by_deps(f: ir::Function, x: integer, deps: vector<integer>) -> boolean {
+  sources: vector<integer> = [for d in scope_fn::deps(f, x) if d != x && d != scope_fn::NONE { d }];
+  if len(sources) == 0 {
+    return false;
+  }
+  reached: vector<integer> = [for d in deps if d != scope_fn::NONE { d }];
+  n = scope_fn::count(f);
+  i = 0;
+  #ends "a variable enters `reached` once and each round reads one entry; at most `n` rounds"
+  while i < len(reached) {
+    y = reached[i]!;
+    i += 1;
+    if y >= 0 && y < n {
+      for d in scope_fn::deps(f, y) {
+        if d != scope_fn::NONE && !scope_fn::has(reached, d) {
+          reached += [d];
+        }
+      }
+    }
+  }
+  for d in sources {
+    if !scope_fn::has(reached, d) {
+      return false;
+    }
+  }
+  true
+}
+
+// `@FR-O-Borrow` — the locals bound to a VIEW more than once: a record or a struct-enum that
+// borrows from another variable and is assigned by two or more binds.  A witnessed local takes
+// the join by its own protocol and a materialised one owns its copy; an argument's binds are
+// the caller's, and a compiler temp releases its own store by its own rule.
+fn rebound_view_locals(s: scope_scan::Scopes, code: ir::Node, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [];
+  for v in 0..len(f.variables) {
+    has_other_dep = false;
+    for d in scope_fn::deps(f, v) {
+      if d != v {
+        has_other_dep = true;
+      }
+    }
+    if has_other_dep
+      && !scope_fn::is_argument(f, v)
+      && !scope_fn::is_compiler_generated(f, v)
+      && scope_scan::get(s.owner_witness, v) < 0
+      && scope_scan::get(s.views_to_materialise, v) < 0
+      && scope_fn::is_record(scope_fn::tp(f, v))
+      && count_sets_of(code, v) > 1 {
+      out += [v];
+    }
+  }
+  out
 }
 
 fn count_sets_of(n: ir::Node, v: integer) -> integer {

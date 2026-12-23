@@ -429,3 +429,24 @@ The render arm applied the content test only under `json`/`loft`, so the plain f
 sentinel on the wire AS TEXT: `"{x}"` answered `{a:1,t:"\0"}`, a present one-character string
 where the program meant nothing.  `native.rs` had carried the total test for its own reader since
 loft#769 — the rule was discoverable in the code and simply not written down here.
+
+## D-layout — a tagged slot stored into a dense `S` skipped its tag (loft#2949)
+
+`(L-Null-Which)` names a parameter among the positions that are no slot, and `Parser::convert`
+read a tagged value through its tag for an `S?` target only.  For a dense `S` it took the payload's
+address without asking, on the premise that `(N-Store)` had reported the store already.  It had
+not: the junction asks an `Optional`, and a tagged slot is typed as its enum.  So an absent field,
+`vector<S?>` element or captured variable handed to a parameter, a `&S` parameter, a literal's
+field or an append arrived as the record the slot last held, silently, on both backends.  A
+receiver, a declared local and a return were right, each reading through the tag at its own site.
+`convert` now reads the tag first and hands the `S?` to the junction, and `read_through_tag`
+answers `S` for a variable a guard proved present, which a receiver and a declared local over a
+`vector<S?>` walk were falsely warned about.
+
+Two more stores asked nothing.  A tagged value assigned to a dense field or element was unwrapped
+by a copy of its own, which hid the `?` from the store (no report, no default of `@C163`) and which
+nobody freed: one record a store.  It is now read through its tag as a local's bind is.  An item
+appended to a keyed LOCAL (`h += [x]`) was parsed with its type thrown away: a tagged record was
+filed with its fields one slot early, a record of another struct was filed as it lay, a scalar
+panicked and an unknown name stopped the compiler.  It is now parsed by `Parser::parse_item`, as
+every other literal's item is.

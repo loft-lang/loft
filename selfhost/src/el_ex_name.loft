@@ -1013,7 +1013,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
     el_head_cells::refuse_breaking_fn_value(e, fd, e.at);
     // (`Parser::fn_value_def`: a vector answer that may borrow a parameter is called through its
     // value body, whose answer is the caller's — its type names no parameter, `fn_value_return`.)
-    vb = el_ex_closure::value_body(e, fd);
+    vb = el_ex_closure::value_body(e, fd, after_name(e, vars));
     if vb != fd {
       match el_types::function_value_type(e, vb) {
         TyFunction { args, result, dep, consts } => {
@@ -2044,3 +2044,13 @@ pub fn promote_monomorph_record_return(e: el::El, d: integer) {
   e.context = saved_ctx;
 }
 
+// The token after the name at `vars.site`, past each `::` of a qualified one (`lib::f`): where
+// the Rust parser's lexer stands once it has read the name.
+fn after_name(e: el::El, vars: el_vars::Vars) -> ir::Position {
+  k = match e.p.nodes[vars.site] { SName { at: na } => na, _ => e.at };
+  #decreases len(e.p.src) - k
+  while k + 2 < len(e.p.src) && e.p.src[k + 1] is Scope {
+    k += 2;
+  }
+  el::pos_at(e, k + 1)
+}

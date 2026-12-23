@@ -1495,6 +1495,7 @@ pub fn nameable_members(e: el::El, elems: vector<ir::TypeT>) -> boolean {
       TyTrie { n } => el::def(e, n).def_type == el::DT_STRUCT,
       TyVector { inner } => nameable_members(e, [inner]),
       TyTuple { elems: inner } => nameable_members(e, inner),
+      TyFunction { args: _ } => true,
       _ => false
     };
     if !ok {
@@ -1542,6 +1543,10 @@ pub fn tuple_spelling_e(e: el::El, elems: vector<ir::TypeT>, sep: text) -> text 
     // A generator handle member (`iterator<integer>`).
     if m == "" {
       m = match t { TyIterator { step: _ } => key_name(e, t), _ => "" };
+    }
+    // A function member as its type is named (`fn(integer) -> integer`).
+    if m == "" {
+      m = match t { TyFunction { args: _ } => key_name(e, t), _ => "" };
     }
     if m == "" {
       m = match t {

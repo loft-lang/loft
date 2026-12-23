@@ -1158,6 +1158,14 @@ impl Parser {
             // file placed only because a placed file uses it is resolved by no `use` here.
             let file = n.file.clone();
             self.register_manifest_in_ancestors(&file);
+            // What the file's own parse said, which this program does not repeat
+            // (`headers::write_diagnostics`): its warnings reach this run as they reached the
+            // run that built its unit.  A file is placed once, on the first pass.
+            for e in crate::headers::placed_diagnostics(&crate::headers::header_path(
+                dir, &n.file, &n.id,
+            )) {
+                self.diagnostics.restore_from_cache(e);
+            }
             if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
                 eprintln!(
                     "[headers] {} placed from {}{}",

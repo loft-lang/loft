@@ -956,6 +956,93 @@ impl Run<'_> {
         self.answer.summary = self.answer.summary.join(self.summary_of(pts));
         self.answer.holds |= Self::holds_own(s, pts);
         self.capture_answer(pts);
+        self.value_answer(pts);
+        self.buffer_answer();
+    }
+
+    /// `@FR-F-Ret`, `@FR-O-Buffer` — a function's hidden return buffer is the caller's store of
+    /// the answer's record: the variable it names never holds a record of another definition
+    /// (`Data::another_record`).  One that does was renamed onto the buffer from a local of
+    /// another type, so the function writes another layout into the caller's store and its
+    /// displaced free releases a store the caller owns.  Asked of the definition, once per
+    /// function (a finding is keyed by its text).  `LOFT_RECORDS_NO_BUFFER_TYPE=1` stays silent.
+    fn buffer_answer(&mut self) {
+        let def = self.data.def(self.d_nr);
+        let Some(a) = def.hidden_return_buffer_attr() else {
+            return;
+        };
+        let v = def.variables.var(def.attributes[a].var_name());
+        if v == u16::MAX
+            || !self.data.another_record(def.variables.tp(v), &def.returned)
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_BUFFER_TYPE").is_some())
+        {
+            return;
+        }
+        let name_of = |t: &crate::data::Type| {
+            t.heap_def_nr()
+                .map_or_else(String::new, |d| self.data.def(d).name.clone())
+        };
+        let detail = format!(
+            "the return buffer holds a `{}` where the answer is a `{}`: the caller's store gets \
+             another layout, and its displaced free releases a store the caller owns",
+            name_of(def.variables.tp(v)),
+            name_of(&def.returned)
+        );
+        self.caller_contract_found.insert(super::Finding {
+            kind: "wrong-end",
+            site: u32::MAX,
+            detail: detail.clone(),
+        });
+        self.find("wrong-end", u32::MAX, detail);
+    }
+
+    /// `@FR-O-Opaque`, @PLN239 P4 S7 — a function a call through a value reaches (a lambda, or
+    /// a function's value body `__vb_…`) answers a record (or an enum whose variants hold fields)
+    /// in the buffer the call hands it, never
+    /// a store one of its parameters holds: the caller of the value frees what it answers
+    /// (`variants::value_call_answers_owned`), and the parameter's owner would free it again.
+    /// A vector is copied into the buffer where its return is lowered, after the IR read here,
+    /// so it is not judged; a keyed answer has its own half ([`Self::capture_answer`]); a place
+    /// return answers a place.  `LOFT_RECORDS_NO_VALUE_ANSWER=1` stays silent.
+    fn value_answer(&mut self, pts: &Pts) {
+        let def = self.data.def(self.d_nr);
+        let reached = def.name.starts_with("__vb_")
+            || def.name.starts_with("n___lambda") && !def.name.contains('@');
+        // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an
+        // answer only where the compiler says it is the queue's (`@FR-O-Opaque`).
+        let queue_only = def.name.starts_with("__vb___par_destructure_w_")
+            && !crate::variants::worker_answers_its_own(self.data, self.d_nr);
+        let answer = def.returned.peel_optional().0.base();
+        if !reached
+            || queue_only
+            || def.returned_ref
+            || !crate::variants::answers_a_store(answer)
+            || matches!(answer, crate::data::Type::Vector(..))
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_ANSWER").is_some())
+        {
+            return;
+        }
+        let buffer = def
+            .hidden_return_buffer_attr()
+            .map(|a| def.variables.var(def.attributes[a].var_name()));
+        let Some(p) = pts.iter().find_map(|p| match p {
+            Pt::Param(i) | Pt::Slot(i, _) if Some(*i) != buffer => Some(*i),
+            _ => None,
+        }) else {
+            return;
+        };
+        let name = self.var_name(p);
+        let site = self.note_site();
+        let detail = format!(
+            "a call through a function value reaches this body, and it answers a store \
+             `{name}` holds: the caller frees the answer, and `{name}`'s owner frees it again"
+        );
+        self.caller_contract_found.insert(super::Finding {
+            kind: "wrong-end",
+            site,
+            detail: detail.clone(),
+        });
+        self.find("wrong-end", site, detail);
     }
 
     /// `@FR-H-Free`, @PLN239 P4 S7 — a lambda whose answer is a keyed collection answers a

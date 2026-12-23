@@ -318,7 +318,7 @@ fn collect_param_reassigns(b: ir::Bundle, code: ir::Node, n_params: integer, out
 // port: buffers.rs fn free_ops
 pub fn free_ops(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
-  for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRefOrHandUp", "OpFreeRefTag", "OpStoreTag", "OpDistinctStore"] {
+  for nm in ["OpFreeRef", "OpFreeRefIfDistinct", "OpFreeRefTag", "OpStoreTag", "OpDistinctStore"] {
     d = scope_fn::def_nr(b, nm);
     if d >= 0 {
       out += [d];

@@ -1164,6 +1164,13 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   i = el_ex_assign::expression(e, vars, keys[0]);
   // (A NULLABLE integer indexes as it is — `self.types[in_type]` with `in_type: u16?`: a
   // null index names no element, as an index past the end does.)
+  // `@FR-Op-EnumNum`: a plain enum is no index — its number is asked for by `as`.
+  if !(i.tp is TyOptional) && el_convert::plain_enum(el_types::base(i.tp)) {
+    if !e.first_pass {
+      el::diag_error(e, -1, "Invalid index type {el_convert::source_type_name(e, el_types::base(i.tp))} on vector{el_convert::enum_number_cure(e, i.tp, ir::TyInteger { spec: el_ex_base::wide_spec() })}");
+    }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   if !el_types::is_unknown(i.tp) && !(el_types::base(i.tp) is TyInteger) {
     el::refuse(e, "an index that is not an integer: {type_kind(i.tp)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1352,8 +1359,11 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       if e.first_pass {
         continue;
       }
+      kx = el_ex_into::record_item(e, vars, kx, ir::TyReference { n: el_d, dep: [] }, it#index);
       if struct_ref(e, el_types::base(kx.tp)) != el_d {
-        refuse_known(e, kx.tp, "a keyed collection item of another type: {type_kind(kx.tp)}");
+        if !el_types::is_unknown(kx.tp) {
+          el::diag_error(e, -1, "cannot store {el_convert::source_type_name(e, kx.tp)} elements in a vector<{el::def(e, el_d).name}>");
+        }
         return null;
       }
       el_vars::set_var_type(vars, elm, ir::TyReference { n: el_d, dep: [if link >= 0 { link } else { v }] });
@@ -1383,6 +1393,10 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
       continue;
     }
     if sd != el_d {
+      if !e.first_pass && el_d >= 0 {
+        el::diag_error(e, -1, "cannot store {el::def(e, sd).name} elements in a vector<{el::def(e, el_d).name}>");
+        return null;
+      }
       el::refuse(e, "a keyed collection item that is not a literal of its record");
       return null;
     }

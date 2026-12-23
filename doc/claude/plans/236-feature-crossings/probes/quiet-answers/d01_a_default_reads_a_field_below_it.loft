@@ -4,7 +4,8 @@
 // @PLN236 Q28 — a default that reads a field below it (quiet-answers.md).
 // `@FR-F-Default-Field` fills defaults in declaration order with `$` the record as it stands.
 // So `a = $.b + 1` answers by where `b` is declared: below it, `b` is not written yet and reads 0;
-// above it, or supplied at the construction, it reads 2.  Nothing is said in the first case.
+// above it, or supplied at the construction, it reads 2.  Nothing was said in the first case.
+// Ruled B (quiet-answers.md § Q28): `I` is refused where it is declared, naming `b`.
 struct I { a: integer = $.b + 1, b: integer = 2 }
 struct J { b: integer = 2, a: integer = $.b + 1 }
 fn main() {
@@ -13,4 +14,4 @@ fn main() {
   k = I { b: 2 };
   println("below:{i.a} above:{j.a} supplied:{k.a}");
 }
-// EXPECT: below:1 above:3 supplied:3
+// REFUSED: the default of `a` reads `b`, whose own default is declared below it

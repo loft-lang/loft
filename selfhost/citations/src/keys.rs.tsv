@@ -89,7 +89,6 @@ registered	@PLN130	Cited on a `LOFT_*` switch's function, which the port does no
 registered	@PLN131	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN135	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@PLN139	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@PLN150	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN153	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN155	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@PLN163	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -185,3 +184,4 @@ registered	@FR-Op-EnumNum	the port reads LOFT_NO_ENUM_DECLARED_ORDER where the r
 registered	@FR-H-Elide	the switches of the member-view cure (LOFT_NO_UNWRAP_MEMBER_VIEW, LOFT_NO_BUFFER_MEMBER_VIEW) are the Rust compiler's; the port has no switch
 registered	@FR-L-CapOne	Cited on a `LOFT_*` switch's function, which the port does not have: it reads the switch where the switch's rewrite is ported (`scope_capture_builds`), so this file owes no citation for it.
 registered	loft#2947	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
+registered	@FR-O-Borrow	the switch of the rebind join; the port reads `LOFT_NO_REBIND_VIEW_BASE` where it joins	selfhost/src/scope_phase.loft

@@ -1199,6 +1199,14 @@ impl Parser {
             } else {
                 self.cl("OpNot", &[valid])
             });
+        } else if let Some(at) = Self::is_existing_tuple(&self.data, tp)
+            .then(|| self.tuple_element_ref(&operand))
+            .flatten()
+        {
+            // `@FR-T-Absent`, `@FR-N-Index` — an element read at a trusted index carries no `?`
+            // and can still miss.  The element's place answers, so a stored `(null, null)` is
+            // there and an index past the end is not, as for an element of any other type.
+            self.cl("OpRefIsNull", &[at])
         } else if Self::is_existing_tuple(&self.data, tp) {
             // `@FR-T-Absent` — a tuple a program writes down EXISTS, whatever its members
             // hold: `(null, null)` is a tuple that is THERE, holding two nulls.  So `t == null`
@@ -4151,6 +4159,29 @@ impl Parser {
         Self::is_tuple_shape(data, t) && !Self::is_absent_tuple(data, t)
     }
 
+    /// The place of the element a tuple-typed `code` reads out of a vector (`v[5]`), whether
+    /// the read stands bare or inside the block that unboxes it; `None` for any other tuple.
+    fn tuple_element_ref(&self, code: &Value) -> Option<Value> {
+        let read = match code.unspan() {
+            Value::Block(b) => match b.operators.first().map(Value::unspan) {
+                Some(Value::Set(_, src)) if b.operators.len() == 2 => src.unspan(),
+                _ => return None,
+            },
+            other => other,
+        };
+        match read {
+            Value::Call(d, _)
+                if matches!(
+                    self.data.def(*d).name(),
+                    "OpGetVector" | "OpGetVectorNullable" | "OpVectorRef" | "OpVectorRefNullable"
+                ) =>
+            {
+                Some(read.clone())
+            }
+            _ => None,
+        }
+    }
+
     /// Does this `?` / `??` subject name a tuple the program HOLDS — a local, a field read, a
     /// literal — rather than an ELEMENT READ, whose value may not be there?
     ///
@@ -4873,6 +4904,11 @@ impl Parser {
             // value's truthiness — so `false ?? x` keeps `false`.
             let null_b = self.cl("OpConvBoolFromNull", &[]);
             self.cl("OpNeBool", &[src.clone(), null_b])
+        } else if matches!(tp.base(), Type::Function(..)) {
+            // `@FR-T-Absent` — a function value is its number and its closure half, and it is
+            // there when the number is.  No `OpConv*FromX → Boolean` takes one, so the generic
+            // arm below handed the whole value back and its number was read as a boolean's byte.
+            self.cl("OpConvBoolFromInt", std::slice::from_ref(src))
         } else {
             let mut nc = src.clone();
             // @FR-N-Store admits a null TEST: this reads whether the value is absent, it
@@ -5171,7 +5207,7 @@ impl Parser {
             // `__nullable<S>`: one notion, two spellings, and the hint has to answer for the
             // JOIN, not for the destination.  The two arms of the `if` this builds must have
             // the SAME shape, and reaching the dense target is a separate step the assignment
-            // site already does (`nullable_to_dense_assign` unwraps the payload and copies).
+            // site already does (`read_through_tag`, then the `(N-Store)` store).
             //
             // Hinted with the dense `S`, `?? S { … }` built a bare `S` record beside a
             // `__nullable<S>` one, and the payload projection over the join then read the
@@ -6787,9 +6823,11 @@ impl Parser {
                     } else {
                         self.operator_conversion(code, cast_src, &tp)
                     };
+                    let asked = std::mem::replace(&mut self.enum_number_asked, true);
                     let converted = by_operator == Some(true)
                         || self.convert(code, cast_src, &tp)
                         || self.cast(code, cast_src, &tp);
+                    self.enum_number_asked = asked;
                     if !converted && by_operator == Some(false) && !self.first_pass {
                         let t = tp.base().source_name(&self.data);
                         let f = cast_src.base().source_name(&self.data);
@@ -7260,6 +7298,7 @@ impl Parser {
             }
             self.eq_rhs_at = outer_rhs;
             self.known_var_or_type(&second_code, &second_pos);
+            self.warn_ordering_of_a_nullable(operator, ctp, &second_type, op_pos);
             let right_amp = self.amp_identity.take().and_then(|amp| {
                 let end = self.lexer.peek_pos();
                 if amp.start == (second_pos.line, second_pos.pos) && amp.end == (end.line, end.pos)

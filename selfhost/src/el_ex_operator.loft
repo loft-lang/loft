@@ -300,6 +300,9 @@ pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector
           m = el::cl(e, "OpNeBool", [get, el::cl(e, "OpConvBoolFromNull", [])]);
         } else if et is TyText {
           m = el::cl(e, "OpConvBoolFromText", [get]);
+        } else if et is TyFunction {
+          // `@FR-T-Absent` — a function value is there when its number is.
+          m = el::cl(e, "OpConvBoolFromInt", [get]);
         } else {
           m = el_convert::convert_admitting(e, vars, get, et, ir::TyBoolean);
         }
@@ -347,6 +350,8 @@ pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: in
           el::cl(e, "OpNeBool", [get!, el::cl(e, "OpConvBoolFromNull", [])])
         } else if et is TyText {
           el::cl(e, "OpConvBoolFromText", [get!])
+        } else if et is TyFunction {
+          el::cl(e, "OpConvBoolFromInt", [get!])
         } else {
           el_convert::convert_admitting(e, vars, get!, et, ir::TyBoolean)
         };
@@ -447,7 +452,10 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
         el::refuse(e, "a null test of a tuple that may be absent");
         return ex(ir::NdNull, ir::TyBoolean);
       }
-      f = ir::NdBoolean { b: false };
+      // `@FR-N-Index` — an element read at a trusted index carries no `?` and can still miss:
+      // the element's place answers (`tuple_element_ref`).
+      at = el_ex_null::tuple_element_ref(e, v.code);
+      f = if at != null { el::cl(e, "OpRefIsNull", [at!]) } else { ir::NdBoolean { b: false } };
       return ex(if op == "==" { f } else { el::cl(e, "OpNot", [f]) }, ir::TyBoolean);
     }
     if vb is TyFloat || vb is TySingle {

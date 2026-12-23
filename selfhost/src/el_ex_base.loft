@@ -2420,6 +2420,31 @@ pub fn enum_order_stub(e: el::El, d: integer, bound: ir::TypeT) -> integer {
   if kr == "OpLt" { el::def_nr(e, "OpLtInt") } else if kr == "#compare" { el::def_nr(e, "t_7integer_#compare") } else { -1 }
 }
 
+fn names_a_holder(e: el::El, bounds: vector<ir::TypeT>, holders: vector<integer>) -> boolean {
+  for b in bounds {
+    for h in holders {
+      if el_types::type_mentions(e, b, h) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// `Type::substitute_all` with the open instances closed (`close_open`): every holder replaced by
+// its bound, once.  A bound that names another holder (`A := B, B := A`, a generic calling one
+// whose variables share its names) must not be substituted again, so there `close_open` binds
+// alone — it does not walk a bound it brought in, and after `substitute` it would swap them back.
+pub fn bind_holders(e: el::El, t: ir::TypeT, holders: vector<integer>, bounds: vector<ir::TypeT>) -> ir::TypeT {
+  r = t;
+  if len(holders) < 2 || !names_a_holder(e, bounds, holders) {
+    for h in holders {
+      r = substitute(r, h, bounds[h#index] ?? ir::TyVoid);
+    }
+  }
+  el_types::close_open(e, r, [for b in holders { el_types::TypeBinding { holder: b, bound: bounds[b#index] ?? ir::TyVoid } }])
+}
+
 pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: substitute_code(e, inner, h, bound) },
@@ -4096,6 +4121,26 @@ pub fn vector_def(e: el::El, t: ir::TypeT, nm: text, lit: integer, declared: boo
   }
 }
 
+// The `}` closing the brace that token `tok` stands inside: a struct literal's end, read
+// from one of its field values.
+pub fn closing_brace_after(e: el::El, tok: integer) -> integer {
+  at = tok;
+  depth = 0;
+  #decreases len(e.p.src) - at
+  while at < len(e.p.src) {
+    if e.p.src[at] is LBrace {
+      depth += 1;
+    } else if e.p.src[at] is RBrace {
+      if depth == 0 {
+        return at;
+      }
+      depth -= 1;
+    }
+    at += 1;
+  }
+  at
+}
+
 // The token closing the `[` at token `lit`.
 pub fn closing_bracket(e: el::El, lit: integer) -> integer {
   at = lit;
@@ -4596,6 +4641,13 @@ fn cure_spelling(e: el::El, t: ir::TypeT, order: boolean) -> text {
 // `Parser::operator_cure` (@C132): what a program writes to give its own type the operator
 // `spelled`; empty when the left operand is not a program's type.
 fn operator_cure(e: el::El, spelled: text, types: vector<ir::TypeT>) -> text {
+  // `@FR-Op-EnumNum` — a plain enum beside a number (or alone under `-`) asks for its variant
+  // number, which is `as integer`.
+  en = [for t in types if el_convert::plain_enum(el_types::peel_link(t)) { t }];
+  nums = [for t in types if el_convert::plain_enum(el_types::peel_link(t)) || el_types::peel_link(t) is TyInteger || el_types::peel_link(t) is TyFloat || el_types::peel_link(t) is TySingle { t }];
+  if len(en) > 0 && len(nums) == len(types) && (len(types) == 1 || len(en) < len(types)) {
+    return el_convert::enum_number_cure(e, en[0]!, ir::TyInteger { spec: wide_spec() });
+  }
   if len(types) == 0 || programs_own_type(e, types[0]!) < 0 {
     return "";
   }
@@ -4652,6 +4704,10 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
       if comparable_value(a0) && comparable_value(b0) && !both_bool && !bool_int {
         return null;
       }
+      // `@FR-E-Truthy`: a record against a value is no truthiness position either.
+      if (is_record(a0) && comparable_value(b0)) || (comparable_value(a0) && is_record(b0)) {
+        return null;
+      }
     }
     if (def.name == "OpEqInt" || def.name == "OpNeInt") && ((a0 is TyEnum && b0 is TyInteger) || (a0 is TyInteger && b0 is TyEnum)) {
       return null;
@@ -4669,7 +4725,13 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
       args += [arg];
       continue;
     }
+    // `@FR-Op-EnumNum` — two values of one plain enum meet through their variant numbers.
+    asked = e.enum_number_asked;
+    if el_ex_call::one_plain_enum(types) {
+      e.enum_number_asked = true;
+    }
     c = el_convert::convert_admitting(e, vars, arg, at, pt);
+    e.enum_number_asked = asked;
     if c == null {
       return null;
     }
@@ -4687,6 +4749,15 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
 }
 
 // The `value` test of `call_nr`'s `OpEqBool` rule.
+// A record: a struct, or a value of an enum with fields.
+pub fn is_record(t: ir::TypeT) -> boolean {
+  match t {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false
+  }
+}
+
 pub fn comparable_value(t: ir::TypeT) -> boolean {
   t is TyInteger || t is TyFloat || t is TySingle || t is TyText || t is TyCharacter || t is TyBoolean || t is TyEnum
 }

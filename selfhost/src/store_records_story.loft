@@ -177,7 +177,7 @@ pub fn g_add_node(g: Graph, site: integer) -> integer {
   if idx >= TGT_UNKNOWN {
     return TGT_UNKNOWN;
   }
-  g.nodes += [GraphNode { site: site, freed: ND_LIVE, slots: [], param: VMAX }];
+  g.nodes += [GraphNode { site: site, freed: ND_LIVE, slots: [], param: VMAX, slot_of: false }];
   idx
 }
 
@@ -194,6 +194,31 @@ pub fn g_slot(g: Graph, t: integer, off: integer) -> integer {
     }
   }
   TGT_NULL
+}
+
+// `@FR-O-Borrow` — slot `off` of `t`, where `t` is a parameter's record and the slot is unwritten
+// here: the record it names is the caller's, never null, so it is made a node of that parameter on
+// first read.  Any other unwritten slot stays null (`g_slot`).
+pub fn g_param_slot(g: Graph, t: integer, off: integer) {
+  if !is_node_tgt(t) || t >= len(g.nodes) {
+    return;
+  }
+  nd = g.nodes[t]!;
+  if nd.param == VMAX {
+    return;
+  }
+  for s in nd.slots {
+    if s.off == off {
+      return;
+    }
+  }
+  made = g_add_node(g, UMAX);
+  if !is_node_tgt(made) {
+    return;
+  }
+  m = g.nodes[made]!;
+  g.nodes[made] = GraphNode { site: m.site, freed: m.freed, slots: m.slots, param: nd.param, slot_of: true };
+  g_set_slot(g, t, off, made);
 }
 
 pub fn g_set_slot(g: Graph, n: integer, off: integer, tgt: integer) {
@@ -220,7 +245,7 @@ pub fn g_set_slot(g: Graph, n: integer, off: integer, tgt: integer) {
   if !placed {
     out += [SlotTgt { off: off, tgt: tgt }];
   }
-  g.nodes[n] = GraphNode { site: nd.site, freed: nd.freed, slots: out, param: nd.param };
+  g.nodes[n] = GraphNode { site: nd.site, freed: nd.freed, slots: out, param: nd.param, slot_of: nd.slot_of };
 }
 
 pub fn g_freed(g: Graph, t: integer) -> boolean {

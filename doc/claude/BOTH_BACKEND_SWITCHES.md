@@ -73,6 +73,12 @@ literal's store lives to the function's end, so its hooks run a second time ther
 the literal is moved into the child record (`OpSetChildRec` with `COPY_FREE_SOURCE`) and its work
 variable reset.  The bisect step for a drop hook that runs twice on a recursive type; a
 correctness switch, the falsifier of the `2890-…` cell.
+**`LOFT_NO_VIEW_WITNESS_STORE=1`** (`@FR-O-Move`'s V-g elision, the scope pass, BOTH backends)
+lets a record bind keep the view where the borrowed argument is read through a `reference<T>`
+field (`x = pick(g.b, i)`): the local's end then releases by identity against `g`, whose store
+is not the record's, and frees the record `x` borrowed.  With it on, such a bind keeps its copy
+(`use_analysis::in_store_of`).  A correctness switch, the cure the store records' checker is
+held to.
 **`LOFT_NO_REBIND_DETACH=1`** (`@FR-O-Detach`, parse time, BOTH backends) re-initialises a
 record literal's construction temporary in place again when the literal rebinds a local that
 views (`x = v[i]` before it, `x = S { …, f: x }` in a loop the local was bound outside of) —
@@ -184,6 +190,14 @@ are `LOFT_STRICT_STORES` / `LOFT_POISON` / the native leak check on the cells.
 composition hand the inner call the caller's buffer even where the outer callee answers a view
 of a parameter: the store checker's switch, which re-creates a use after free of the caller's
 buffer.
+**`LOFT_NO_NATIVE_HAND_OFF_WRITE=1`** (`@FR-R-Const`, default-ON, scope pass, BOTH
+backends) reads a heap value handed to a native as only READ.  A native has no body to walk, so
+with it off a vector, record or keyed collection handed to one that does not declare the
+parameter `const` counts as written (`use_analysis::callee_written_params` and the program-wide
+summary beside it): a function that passes its parameter on to C (`fill_in_place(out)` handing
+`out` to `ns_fill`) writes it, and a literal-bodied function's constant is not given to it.  On,
+the constant is admitted and the native fills the one shared copy, so every later call answers
+the filled vector.  `tests/lib/c_scalar_pkg/tests/fill.loft` is its guard.
 **`LOFT_NO_CONST_VIEW=1`** (`@FR-R-Const`, default-ON, parse time + scope
 pass, BOTH backends) makes a literal-bodied function build its vector on every call again —
 with it off, a zero-parameter function whose whole body is ONE vector literal over literals

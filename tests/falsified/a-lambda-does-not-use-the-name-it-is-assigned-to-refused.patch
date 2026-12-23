@@ -1,0 +1,178 @@
+diff --git b/src/parser/calls.rs a/src/parser/calls.rs
+index a00d9be360..c9fe2d9504 100644
+--- b/src/parser/calls.rs
++++ a/src/parser/calls.rs
+@@ -24,32 +24,6 @@ fn store_text_view(data: &crate::data::Data, v: &Value) -> bool {
+ }
+ 
+ impl Parser {
+-    /// `@FR-L-CapSelf` — the refusal for `name` used inside a lambda built on the right-hand
+-    /// side of `name = …`: its first binding, where the name holds nothing yet, or a rebinding
+-    /// of a function value, where the capture would be the previous function.  `None` outside
+-    /// such a lambda, a use in the assignment's own statement included.
+-    pub(crate) fn lambda_self_use(&self, name: &str) -> Option<String> {
+-        let (_, _, bound) = self
+-            .lambda_self_targets
+-            .iter()
+-            .rev()
+-            .find(|(t, ctx, _)| t == name && *ctx != self.context)?;
+-        Some(if *bound {
+-            format!(
+-                "'{name}' is the variable this lambda is being assigned to — a lambda captures \
+-                 its variables when it is created, so here it would use the previous '{name}', \
+-                 not itself; for recursion declare a file-scope 'fn {name}(…)', and to wrap the \
+-                 previous function give it a name of its own first ('base = {name}')"
+-            )
+-        } else {
+-            format!(
+-                "'{name}' is not bound yet — a lambda captures its variables when it is created, \
+-                 so it cannot use the variable it is being assigned to; for recursion declare a \
+-                 file-scope 'fn {name}(…)'"
+-            )
+-        })
+-    }
+-
+     /// `@FR-F-ParamText` — a `text` parameter is bound to the argument's VALUE at the call.  An
+     /// argument that is a view of a store (`f(w, w.rs[0].name)`) would follow that store: a
+     /// callee growing it moves the bytes under the view, and the parameter reads garbage or
+@@ -636,10 +610,6 @@ impl Parser {
+                 types[0].base().source_name(&self.data)
+             );
+             self.reported_call(code)
+-        } else if let Some(msg) = self.lambda_self_use(name) {
+-            // `@FR-L-CapSelf`: the name a lambda is being assigned to is no capture of it.
+-            diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+-            self.reported_call(code)
+         } else if types.iter().any(|t| matches!(t.base(), Type::Never))
+             && self.lexer.diagnostics().error_count() > 0
+         {
+@@ -727,6 +697,15 @@ impl Parser {
+                     if let Some((msg, _)) = by_name {
+                         // `@FR-Op-Name` — `plus(a, b)` names an operator, reached by its form.
+                         diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
++                    } else if self.first_bind_targets.iter().any(|t| t == name) {
++                        diagnostic_at!(
++                            self.lexer,
++                            name_pos,
++                            Level::Error,
++                            "'{name}' is not bound yet — a lambda captures its variables when it \
++                             is created, so it cannot call the variable it is being assigned to; \
++                             for recursion declare a file-scope 'fn {name}(…)'"
++                        );
+                     } else if let Some(note) = self.importer_boundary_note(&format!("n_{name}")) {
+                         diagnostic_at!(self.lexer, name_pos, Level::Error, "{note}");
+                     } else if let Some(msg) =
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index 7b253e452e..5d74dc2ffb 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -13067,23 +13067,6 @@ use a separate collection or add after the loop"
+                 if let Some(name) = &first_bind {
+                     self.first_bind_targets.push(name.clone());
+                 }
+-                // `@FR-L-CapSelf`: a rebinding of a function value is no capture of the lambdas
+-                // on its right-hand side either.
+-                let self_target = first_bind.clone().map(|n| (n, false)).or_else(|| {
+-                    if op == "="
+-                        && let Value::Var(v) = to.unspan()
+-                        && self.vars.exists(*v)
+-                        && matches!(self.vars.tp(*v).base(), Type::Function(..))
+-                    {
+-                        Some((self.vars.name(*v).to_string(), true))
+-                    } else {
+-                        None
+-                    }
+-                });
+-                if let Some((name, bound)) = &self_target {
+-                    self.lambda_self_targets
+-                        .push((name.clone(), self.context, *bound));
+-                }
+                 let starts = if op == "="
+                     && let Value::Var(v) = to.unspan()
+                     && (first_bind.is_some()
+@@ -13113,9 +13096,6 @@ use a separate collection or add after the loop"
+                 if first_bind.is_some() {
+                     self.first_bind_targets.pop();
+                 }
+-                if self_target.is_some() {
+-                    self.lambda_self_targets.pop();
+-                }
+                 if starts {
+                     self.binding_starts.pop();
+                 }
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index 85cf9b2516..94725eae9a 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -746,11 +746,6 @@ pub struct Parser {
+     /// name is not a capture there (`go = fn(i) { go(i - 1) }`); a rebinding is not listed and
+     /// captures the previous value as usual.
+     pub(crate) first_bind_targets: Vec<String>,
+-    /// `@FR-L-CapSelf` — every name a lambda on the right-hand side of the assignment being
+-    /// parsed may not capture: its FIRST binding (`bound` false), or a rebinding of a function
+-    /// value (`bound` true), each with the function context the assignment is parsed in, so a
+-    /// use inside a lambda built there is told apart from one in the statement itself.
+-    pub(crate) lambda_self_targets: Vec<(String, u32, bool)>,
+     /// Where each variable is first bound: pass 1 records `(function, variable)` → the
+     /// position of the statement whose left-hand side CREATED the variable, and both passes
+     /// read it back to tell a first binding from a rebinding.
+@@ -2780,7 +2775,6 @@ impl Parser {
+             unlink_word: false,
+             amp_present: None,
+             first_bind_targets: Vec::new(),
+-            lambda_self_targets: Vec::new(),
+             first_bind_at: HashMap::new(),
+             earlier_views: HashMap::new(),
+             update_literals: HashSet::new(),
+diff --git b/src/parser/objects.rs a/src/parser/objects.rs
+index c63fe97932..93e7077954 100644
+--- b/src/parser/objects.rs
++++ a/src/parser/objects.rs
+@@ -1651,10 +1651,7 @@ impl Parser {
+                     // exist. Say what it is and what to write; the receiver types are listed
+                     // because a bare name can be a method on several.
+                     let receivers = self.method_receivers_named(name);
+-                    if let Some(msg) = self.lambda_self_use(name) {
+-                        // `@FR-L-CapSelf`: the name a lambda is being assigned to.
+-                        diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+-                    } else if let Some(msg) = self.generic_value_refusal(name) {
++                    if let Some(msg) = self.generic_value_refusal(name) {
+                         diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+                     } else if !receivers.is_empty() {
+                         let on = receivers.join("`, `");
+@@ -2035,10 +2032,7 @@ impl Parser {
+                         // VALUE is wanted (a fn-ref argument, `map(v, f)`). Naming what it is
+                         // beats reporting that the file's own function does not exist.
+                         let receivers = self.method_receivers_named(name);
+-                        if let Some(msg) = self.lambda_self_use(name) {
+-                            // `@FR-L-CapSelf`: the name a lambda is being assigned to.
+-                            diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+-                        } else if let Some(msg) = self.generic_value_refusal(name) {
++                        if let Some(msg) = self.generic_value_refusal(name) {
+                             diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+                         } else if receivers.is_empty() {
+                             if let Some(msg) =
+@@ -3892,10 +3886,7 @@ impl Parser {
+                 } else {
+                     crate::diagnostics::suggest_similar(&name, &candidates)
+                 };
+-                if let Some(msg) = self.lambda_self_use(&name) {
+-                    // `@FR-L-CapSelf`: the name a lambda is being assigned to.
+-                    diagnostic_at!(self.lexer, pos, Level::Error, "{msg}");
+-                } else if let Some(msg) =
++                if let Some(msg) =
+                     self.data
+                         .import_cure("Unknown variable", &name, self.data.source)
+                 {
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index 8bc7fe14d8..eeaf4e03bc 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -1837,7 +1837,6 @@ impl Parser {
+             .program_names_and_types()
+             .into_iter()
+             .filter(|(n, _)| !self.first_bind_targets.contains(n))
+-            .filter(|(n, _)| !self.lambda_self_targets.iter().any(|(t, _, _)| t == n))
+             .filter(|(n, _)| {
+                 let v = outer_vars.var(crate::variables::VarName::written(n));
+                 v == u16::MAX

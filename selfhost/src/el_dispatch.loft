@@ -1331,7 +1331,6 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
   // `Box<T>` and `B.Item` rank as the concrete types the binding names (@PLN165 D5,
   // `@FR-G-Companion`): the associated bindings above, and the open instances it closes.
   el_types::open_instance_bindings(e, d, fb.vars, fb.types);
-  tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
   params = visible_params(e, d);
   r: vector<integer> = [];
   for p in params[0..len(args)] {
@@ -1341,7 +1340,7 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
     // (A `&Self` / `&T` parameter ranks on the data it links, `rank` peeling the link on both
     // sides, not by a value conversion — `@FR-B-RefType`.)
     k = if len(tv) > 0 || el_types::names_type_var(e, p) {
-      kb = rank(e, arg, el_types::close_open(e, substitute_all(p, fb), tbinds));
+      kb = rank(e, arg, el_ex_base::bind_holders(e, p, fb.vars, fb.types));
       if kb < 0 || kb >= CONVERSION { -1 } else { GENERIC }
     } else {
       rank(e, arg, p)
@@ -1855,10 +1854,13 @@ pub fn check_template_bounds(e: el::El, d: integer, b: el_ex_generic::Binding, a
   for v in b.vars {
     bt = b.types[v#index] ?? ir::TyVoid;
     concrete = el_ex_base::type_def_nr(e, bt);
-    if concrete < 0 || el_types::is_type_var_placeholder(e, concrete) {
+    if concrete < 0 {
       continue;
     }
-    ibounds = var_bounds(e, d, v, v#index == 0);
+    // (`@FR-G-Check`: the caller's own variable is judged as the type it is — by the bounds its
+    // header gives it, then by the methods it has.)
+    declared = if el_types::is_type_var_placeholder(e, concrete) { var_bounds(e, d, concrete, false) } else { [] };
+    ibounds = [for ib in var_bounds(e, d, v, v#index == 0) if !declared.contains(ib) { ib }];
     checked_methods: vector<text> = [];
     var_emitted = false;
     for iface in ibounds {
@@ -2508,6 +2510,23 @@ fn literal_width_cure(e: el::El, name: text, given: vector<ir::TypeT>, arg_vals:
   ""
 }
 
+// `Parser::enum_member_cure` (`@FR-Op-EnumNum`): a plain enum given where a member of the set
+// takes a number — the cure is `as` that number type.
+fn enum_member_cure(e: el::El, given: vector<ir::TypeT>, routines: vector<integer>) -> text {
+  for g in given {
+    for r in routines {
+      ats = el::def(e, r).attributes;
+      if g#index < len(ats) {
+        cure = el_convert::enum_number_cure(e, g, ats[g#index].typedef[0]);
+        if cure != "" {
+          return cure;
+        }
+      }
+    }
+  }
+  ""
+}
+
 // A call no single member takes, refused: two minimal members nothing ranks name both
 // (`@FR-Disp-Ambiguous`); none taking it names what was passed and what is declared
 // (`@FR-Disp-Exhaustive`).
@@ -2539,6 +2558,9 @@ fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT
   }
   declared = join([for r in routines { overload_signature(e, name, r) }], ", ");
   cure = if only < 0 { literal_width_cure(e, name, given, arg_vals) } else { "" };
+  if cure == "" {
+    cure = enum_member_cure(e, given, routines);
+  }
   el::diag_error(e, -1, "no definition of `{name}` takes ({shown}) — declared: {declared}{cure}");
 }
 

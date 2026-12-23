@@ -83,10 +83,7 @@ impl Parser {
             return d_nr;
         }
         let borrows = def.hidden_return_buffer_attr().is_some()
-            && matches!(
-                def.returned().base(),
-                Type::Reference(..) | Type::Vector(..)
-            )
+            && crate::variants::answers_a_store(def.returned().base())
             && def.returned().depend().into_iter().any(|d| {
                 d != u16::MAX
                     && def

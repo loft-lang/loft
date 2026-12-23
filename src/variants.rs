@@ -869,19 +869,31 @@ fn copy_variant(data: &mut Data, f: u32, mask: u64) -> u32 {
         &name,
         "a parameter answered by a copy (@PLN239 P4 S5)",
     );
-    copy_body(data, v, mask);
+    copy_body(data, v, mask, f);
     v
 }
 
 /// Rewrite `v`'s body so each exit answering a parameter in `mask` as itself answers a copy
 /// of it in the return buffer, and its return names those parameters no more.
-fn copy_body(data: &mut Data, v: u32, mask: u64) {
+fn copy_body(data: &mut Data, v: u32, mask: u64, of: u32) {
     let w = retbuf_var(data, v).expect("a copy body answers in its return buffer");
     let masked = masked_params(data, v, mask);
     // `@FR-O-Move`: a struct-enum answer is a record too, so an exit answering a view of a
     // copied parameter (`return c.shape`) is copied as a record answer's is; left as it was,
     // that exit answered the parameter's store while the return no longer named it.
     let ret = copied_record(&data.def(v).returned).map(|td| (td, data.def(td).known_type()));
+    let (views, joins, masked) = if crate::keys::copy_bracket_off() {
+        (Vec::new(), Vec::new(), Vec::new())
+    } else {
+        let (views, joins) = copy_locals(
+            data,
+            &data.def(v).variables,
+            &data.def(v).code,
+            &masked,
+            Some(w),
+        );
+        (views, joins, masked)
+    };
     let ops = CopyOps {
         copy: data.def_nr("OpCopyRecord"),
         db: data.def_nr("OpDatabase"),
@@ -899,23 +911,17 @@ fn copy_body(data: &mut Data, v: u32, mask: u64) {
         .iter()
         .map(|n| data.def_nr(n))
         .collect(),
-        views: if crate::keys::copy_bracket_off() {
-            Vec::new()
-        } else {
-            view_locals(&data.def(v).variables, &data.def(v).code, &masked)
-        },
-        masked: if crate::keys::copy_bracket_off() {
-            Vec::new()
-        } else {
-            masked
-        },
+        views,
+        masked,
         ret,
+        buffer: w,
+        calls: borrowing_calls(data, v),
+        chain: Vec::new(),
     };
-    let joins = if crate::keys::copy_bracket_off() {
-        Vec::new()
-    } else {
-        join_locals(&data.def(v).variables, &data.def(v).code, &ops.masked)
-    };
+    let mut ops = ops;
+    if !ops.masked.is_empty() {
+        ops.chain = chain_targets(data, v, of, &ops.calls, !ops.dense);
+    }
     let mut params = Vec::new();
     {
         let def = data.def(v);
@@ -941,7 +947,12 @@ fn copy_body(data: &mut Data, v: u32, mask: u64) {
     copy_returns(&mut code, &params, w, &ops);
     for &j in &joins {
         copy_joins(&mut code, j, &params, w, &ops);
-        let tp = def.variables.tp(j).with_deps(&crate::data::Deps::frame1(w));
+        // The buffer itself, once each bind of it is a copy, views nothing.
+        let tp = if j == w {
+            def.variables.tp(j).without_deps()
+        } else {
+            def.variables.tp(j).with_deps(&crate::data::Deps::frame1(w))
+        };
         def.variables.set_type(j, tp);
     }
     if let Value::Block(bl) = &mut code {
@@ -989,23 +1000,7 @@ pub fn fill_value_bodies(data: &mut Data) {
         if data.def(of).variables.done {
             continue;
         }
-        data.refill_ir_twin(
-            of,
-            t,
-            crate::twins::Assumption::Variant("value body"),
-            "a function value answers in its return buffer (@PLN239 P4 S7)",
-        );
-        let mask = value_mask(data, t);
-        if let Ok(mask) = mask {
-            copy_body(data, t, mask);
-        }
-        if report {
-            eprintln!(
-                "value body {}: {}",
-                data.def(of).name,
-                mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
-            );
-        }
+        fill_record_value_body(data, t, of);
     }
     // A lambda is only ever called through a value, so its own body is its value body.
     let lambdas: Vec<u32> = (0..data.definitions())
@@ -1037,7 +1032,7 @@ pub fn fill_value_bodies(data: &mut Data) {
         }
         let mask = value_mask(data, d);
         if let Ok(mask) = mask {
-            copy_body(data, d, mask);
+            copy_body(data, d, mask, d);
         }
         if report
             && !matches!(
@@ -1051,6 +1046,28 @@ pub fn fill_value_bodies(data: &mut Data) {
                 mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
             );
         }
+    }
+}
+
+/// Give value body `t` its origin `of`'s body, each exit answering a parameter copying it
+/// ([`copy_body`]).
+fn fill_record_value_body(data: &mut Data, t: u32, of: u32) {
+    data.refill_ir_twin(
+        of,
+        t,
+        crate::twins::Assumption::Variant("value body"),
+        "a function value answers in its return buffer (@PLN239 P4 S7)",
+    );
+    let mask = value_mask(data, t);
+    if let Ok(mask) = mask {
+        copy_body(data, t, mask, of);
+    }
+    if crate::env_once!(std::env::var("LOFT_VALUE_BODY").is_ok_and(|v| v == "report")) {
+        eprintln!(
+            "value body {}: {}",
+            data.def(of).name,
+            mask.map_or_else(|e| format!("kept, {e}"), |m| format!("copies @cp{m}"))
+        );
     }
 }
 
@@ -1132,12 +1149,18 @@ fn value_mask(data: &Data, f: u32) -> Result<u64, &'static str> {
         return Err("no return buffer");
     }
     let attrs = data.def(f).attributes();
+    // A record answer names a collection parameter only through a read of it (`v[0]`,
+    // `q.items[i]`): each such exit is a projection the copy places, and any other leaf rooted
+    // there is refused by `answers_params_whole`.  So the parameter need not be a record when
+    // the answer is (`LOFT_NO_ELEMENT_VALUE_BODY=1` asks it of the parameter again).
+    let answers_record = copied_record(&data.def(f).returned).is_some()
+        && !crate::env_once!(std::env::var_os("LOFT_NO_ELEMENT_VALUE_BODY").is_some());
     let mut mask = 0u64;
     for d in data.def(f).returned().depend() {
         if d == u16::MAX || attrs.get(usize::from(d)).is_none_or(|a| a.hidden) {
             continue;
         }
-        if d >= 64 || copied_record(&attrs[usize::from(d)].typedef).is_none() {
+        if d >= 64 || (copied_record(&attrs[usize::from(d)].typedef).is_none() && !answers_record) {
             return Err("the answered parameter is not a record");
         }
         mask |= 1u64 << d;
@@ -1151,6 +1174,69 @@ fn value_mask(data: &Data, f: u32) -> Result<u64, &'static str> {
         }
     }
     Ok(mask)
+}
+
+/// The answers a function value's body hands back in a store of the caller's (`@FR-O-Opaque`):
+/// a record, an enum whose variants hold fields, and a vector (unless its value bodies are
+/// off).  [`value_call_answers_owned`] tells the caller it owns such an answer, and
+/// `Parser::value_body` makes the body that answers it — one list, read by both.  A `τ?` answer
+/// is asked as its `τ`: the null travels in the same store shape (`@FR-N-Shape`).
+pub(crate) fn answers_a_store(answer: &Type) -> bool {
+    match answer.base() {
+        Type::Reference(..) | Type::Enum(_, true, _) => true,
+        Type::Vector(..) => !crate::parser::vector_value_body_off(),
+        _ => false,
+    }
+}
+
+/// `@PLN239` P4 S7 — does `d_nr` answer a record the caller owns rather than a parameter it
+/// borrows, though its type says it borrows one?  A value body (`Parser::fn_value_def`) and a
+/// lambda answering a record into its return buffer do: [`fill_value_bodies`] copies each exit
+/// that answered a parameter (`@FR-O-Opaque`).  `Parser::fn_value_return` publishes such a
+/// value's type with no parameter named, and a `par` queue adopts such a worker's answer.
+pub(crate) fn answers_a_copy(data: &Data, d_nr: u32) -> bool {
+    let def = data.def(d_nr);
+    if crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some()) {
+        return false;
+    }
+    def.synthetic() == Some("value_body")
+        || def.name.starts_with("n___lambda")
+            && def.hidden_return_buffer_attr().is_some()
+            && answers_a_store(def.returned())
+}
+
+/// `@FR-O-Opaque` — is the record worker `d` answers the queue's own?  The parser calls a
+/// worker's value body wherever its answer borrows an argument (the element it was handed, a
+/// context argument), and that body copies the answer into a store of its own
+/// (`answers_a_copy`).  Any other worker answers a store the queue owns unless
+/// its type names an argument it was handed — a worker with no value body (one an earlier
+/// load compiled, or under `LOFT_NO_VALUE_BODY=1`), whose answer the caller's store holds.  A
+/// dep on a hidden buffer names no argument.
+pub(crate) fn worker_answers_its_own(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    answers_a_copy(data, d)
+        || def
+            .returned()
+            .depend()
+            .into_iter()
+            .all(|a| def.attributes.get(a as usize).is_none_or(|at| at.hidden))
+}
+
+/// `@FR-O-Opaque`, `@PLN239` P4 S7 — does a call through a value of function type `tp` answer a
+/// store its caller owns, whichever function the value holds?  A record or a vector answer of a
+/// non-place, non-keyed function type does: every function made a value answers one
+/// ([`fill_value_bodies`]: its copy body, or its own body where no exit borrows).  Off with
+/// `LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH=1`, or with the value bodies it rests on.
+pub(crate) fn value_call_answers_owned(tp: &Type) -> bool {
+    let Type::Function(_, ret, _, consts) = tp.base() else {
+        return false;
+    };
+    let answer = ret.peel_optional().0;
+    !consts.ret_ref()
+        && answers_a_store(answer)
+        && !crate::parser::vectors::is_keyed(answer)
+        && !crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
+        && !crate::env_once!(std::env::var_os("LOFT_NO_UNRESOLVED_VALUE_CALL_FRESH").is_some())
 }
 
 /// The variable of `f`'s hidden return buffer, when it has one.
@@ -1178,6 +1264,14 @@ struct CopyOps {
     masked: Vec<u16>,
     /// The answer's record: its definition and known type.
     ret: Option<(u32, u16)>,
+    /// The return buffer: an exit answering it answers the copy already.
+    buffer: u16,
+    /// The calls whose answer may be a borrow ([`copies_call_leaf`]): such a leaf is copied
+    /// into the buffer.
+    calls: Vec<u32>,
+    /// On an optional answer, each borrowing call's value body (`g` → `__vb_g`, or this body for
+    /// a call to its origin): the leaf calls it with this body's buffer ([`chain_targets`]).
+    chain: Vec<(u32, (u32, u16))>,
 }
 
 impl CopyOps {
@@ -1237,9 +1331,41 @@ fn copy_joins(node: &mut Value, j: u16, params: &[(u16, u32, u16)], w: u16, ops:
         && *x == j
     {
         copy_leaf(val, params, w, ops);
+        if j == w {
+            // A bind of the buffer itself: the copy already wrote the buffer, so the bind is
+            // the copy, and the buffer's slot is never rebound to the store it holds.
+            let val = std::mem::replace(val.as_mut(), Value::Null);
+            *node = unbind_buffer(val, w);
+        }
         return;
     }
     node.for_each_child_mut(&mut |c| copy_joins(c, j, params, w, ops));
+}
+
+/// A bind `w = val` of the buffer whose leaves [`copy_leaf`] copied: each copied leaf (the
+/// `materialized_view_return` block) stays as the statement that wrote `w`, and any other leaf
+/// (a null answer) is still bound to `w`.
+fn unbind_buffer(val: Value, w: u16) -> Value {
+    match val {
+        Value::Span(mut b) => {
+            let inner = std::mem::replace(&mut b.1, Value::Null);
+            b.1 = unbind_buffer(inner, w);
+            Value::Span(b)
+        }
+        Value::If(c, t, e) => Value::If(
+            c,
+            Box::new(unbind_buffer(*t, w)),
+            Box::new(unbind_buffer(*e, w)),
+        ),
+        Value::Block(mut bl) if bl.name == "materialized_view_return" => {
+            if matches!(bl.operators.last(), Some(Value::Var(x)) if *x == w) {
+                bl.operators.pop();
+            }
+            bl.result = Type::Void;
+            Value::Block(bl)
+        }
+        other => crate::data::v_set(w, other),
+    }
 }
 
 /// The leaves of an answer, through the arms and blocks that pass a value up: a leaf that is a
@@ -1268,6 +1394,7 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
                 copy_leaf(last, params, w, ops);
             }
         }
+        Value::Var(x) if *x == ops.buffer => {}
         Value::Var(p) if params.iter().any(|(q, _, _)| q == p) => {
             let Some(&(p, td, kt)) = params.iter().find(|(q, _, _)| q == p) else {
                 return;
@@ -1307,6 +1434,39 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
                 "materialized_view_return",
             );
             *node = ops.guard_null(leaf, copy);
+        }
+        // A call that may answer a borrow (`@FR-O-Opaque`): a self call, and any call on an
+        // optional answer, goes to the callee's value body with this buffer, which answers the
+        // buffer or null, so nothing is copied or bound and a self call stays a tail call;
+        // another call on a dense answer has its answer copied into the buffer, read once.
+        Value::Call(g, args)
+            if ops.calls.contains(g)
+                && !args
+                    .iter()
+                    .any(|a| matches!(a.unspan(), Value::Var(x) if *x == w)) =>
+        {
+            if let Some(&(_, (target, at))) = ops.chain.iter().find(|(c, _)| c == g) {
+                let mut args = std::mem::take(args);
+                args[usize::from(at)] = Value::Var(w);
+                *node = Value::Call(target, args);
+                return;
+            }
+            if !ops.dense {
+                return;
+            }
+            let Some((td, kt)) = ops.ret else {
+                return;
+            };
+            let leaf = std::mem::replace(node, Value::Null);
+            let kt = Value::Int(i32::from(kt));
+            let mut ls = ops.mint(w, &kt);
+            ls.push(Value::Call(ops.copy, vec![leaf, Value::Var(w), kt]));
+            ls.push(Value::Var(w));
+            *node = crate::data::v_block(
+                ls,
+                Type::Reference(td, crate::data::Deps::frame1(w)),
+                "materialized_view_return",
+            );
         }
         _ => {}
     }
@@ -1382,14 +1542,23 @@ fn answers_params_whole(
     }
     let masked = masked_params(data, f, mask);
     let p = def.variables.var(attrs[i].var_name());
-    if def
-        .code
-        .any_node(&mut |n| crate::use_analysis::writes_slot_here(n, p, data, false))
-    {
+    // A call through a function value counts as a write of every slot, but it reaches only
+    // the slots a closure captured (`@FR-L-CapWrite`): a parameter none captured is not
+    // written that way.
+    let uncaptured = !def.variables.is_captured(p);
+    if def.code.any_node(&mut |n| {
+        !(uncaptured && matches!(n, Value::CallRef(..)))
+            && crate::use_analysis::writes_slot_here(n, p, data, false)
+    }) {
         return Err("the callee writes the parameter's slot");
     }
-    let views = view_locals(&def.variables, &def.code, &masked);
-    let joins = join_locals(&def.variables, &def.code, &masked);
+    let (views, joins) = copy_locals(
+        data,
+        &def.variables,
+        &def.code,
+        &masked,
+        retbuf_var(data, f),
+    );
     let leaves = Leaves {
         masked: &masked,
         views: &views,
@@ -1427,7 +1596,9 @@ fn masked_params(data: &Data, f: u32, mask: u64) -> Vec<u16> {
 /// into a local with deps, so its value is a projection of the parameter.  A local bound from a
 /// value `if` is not one: the scope pass delivers each arm through a join temporary that copies
 /// already (`___ret_join_1` over `__lift_1 = a`), so copied into the buffer it would be twice.
-fn view_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
+/// An `if` with a null arm is no join but a null-guarded read of one place (an enum element
+/// read with `!`: null where the tag is 0, else the element), and a view like any other.
+fn view_locals(data: &Data, vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
     (0..vars.count())
         .filter(|&v| !masked.contains(&v) && !vars.is_argument(v))
         .filter(|&v| {
@@ -1437,10 +1608,36 @@ fn view_locals(vars: &Function, code: &Value, masked: &[u16]) -> Vec<u16> {
         .filter(|&v| {
             !code.any_node(&mut |n| {
                 matches!(n, Value::Set(x, val) if *x == v
-                    && matches!(last_value(val), Value::If(..)))
+                    && matches!(last_value(val), Value::If(_, t, f)
+                        if !is_null(data, t) && !is_null(data, f)))
             })
         })
         .collect()
+}
+
+/// The view and join locals a copy body copies through, for the masked parameters `masked`.
+/// A return buffer the body BINDS (`e = p[0]; e`, a slice pattern's element bound in it: the
+/// parser names the buffer after the returned local) is one more of each: every bind of it is
+/// copied in place ([`copy_joins`]), so it answers the copy, and a join over it is a join over
+/// the copied parameters.
+fn copy_locals(
+    data: &Data,
+    vars: &Function,
+    code: &Value,
+    masked: &[u16],
+    buffer: Option<u16>,
+) -> (Vec<u16>, Vec<u16>) {
+    let bound = buffer.filter(|&w| {
+        !crate::env_once!(std::env::var_os("LOFT_NO_BOUND_BUFFER_COPY").is_some())
+            && code.any_node(&mut |n| matches!(n, Value::Set(x, _) if *x == w))
+    });
+    let mut over = masked.to_vec();
+    over.extend(bound);
+    let mut views = view_locals(data, vars, code, masked);
+    let mut joins = join_locals(vars, code, &over);
+    views.extend(bound);
+    joins.extend(bound);
+    (views, joins)
 }
 
 /// The compiler's join locals over masked parameters (`___ret_join_1 = if c { a } else { b }`,
@@ -1582,9 +1779,12 @@ fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: b
         {
             whole
         }
-        Value::Call(g, _) if !is_projection(data, *g) && data.loft_defined(*g) => {
+        Value::Call(g, args) if !is_projection(data, *g) && data.loft_defined(*g) => {
             *g != f && !crate::use_analysis::may_return_a_borrow(data, *g)
+                || whole && copies_call_leaf(data, f, *g, args)
         }
+        // A call through a function value answers a store this body owns (S7's premise).
+        Value::CallRef(fv, _) => value_call_answers_owned(data.def(f).variables.tp(*fv)),
         _ => match crate::use_analysis::ownership_of(data, f, val) {
             Own::Owned => true,
             Own::Borrowed { base } | Own::Join { base } => {
@@ -1597,6 +1797,112 @@ fn copy_leaf_answers(data: &Data, f: u32, leaves: &Leaves, val: &Value, whole: b
             Own::Unknown => false,
         },
     }
+}
+
+/// `@FR-O-Opaque`, @PLN239 P4 S7 — can a call that may answer a borrow (a self call, or a callee
+/// answering an argument) be an exit of `f`'s copy body?  Its answer is copied into the return
+/// buffer where it is answered ([`copy_leaf`]), reading the call once; a self call, and any
+/// call on an optional answer, goes to the callee's value body with the buffer instead
+/// ([`chain_targets`]), which keeps a self call in tail position.  Only in a value body (a
+/// `__vb_…` body or a lambda's own): a copy variant keeps its exits.  Not where the call is
+/// handed the return buffer itself, whose copy would read the store it writes.
+/// `LOFT_NO_CALL_LEAF_COPY=1` keeps such a body.
+fn copies_call_leaf(data: &Data, f: u32, g: u32, args: &[Value]) -> bool {
+    let w = retbuf_var(data, f);
+    let name = &data.def(f).name;
+    (name.starts_with("__vb_") || name.starts_with("n___lambda"))
+        && !name.contains('@')
+        && copied_record(&data.def(f).returned).is_some()
+        && (!matches!(data.def(f).returned, Type::Optional(_)) || chainable(data, g))
+        && !args
+            .iter()
+            .any(|a| matches!(a.unspan(), Value::Var(x) if Some(*x) == w))
+        && !crate::env_once!(std::env::var_os("LOFT_NO_CALL_LEAF_COPY").is_some())
+}
+
+/// Can a call to `g` go to a value body of `g`'s, one answering in the buffer it is handed?  A
+/// record answer in a return buffer, from a function of this load with a body of its own: the
+/// parser's terms for a value body (`place_values::value_body`).
+fn chainable(data: &Data, g: u32) -> bool {
+    let def = data.def(g);
+    def.hidden_return_buffer_attr().is_some()
+        && copied_record(def.returned()).is_some()
+        && !def.variables.done
+        && !def.name.starts_with("n___lambda")
+        && def.closure_record() == u32::MAX
+        && !def.returned_ref
+        && def.type_params.is_empty()
+        && !def
+            .attributes
+            .iter()
+            .any(|a| matches!(a.typedef.base(), Type::RefVar(_)))
+        && !crate::env_once!(std::env::var_os("LOFT_NO_VALUE_BODY").is_some())
+}
+
+/// For each call in `calls` of copy body `v` (origin `of`), the value body that call goes to and
+/// the position of its return buffer: `v` itself for a call to `of`; and where `every` (an
+/// optional answer), `__vb_<callee>` for the others, made and filled here when no value of the
+/// callee asked for one (a cycle stops at the name, already made).  A callee [`chainable`]
+/// refuses is left out.
+fn chain_targets(
+    data: &mut Data,
+    v: u32,
+    of: u32,
+    calls: &[u32],
+    every: bool,
+) -> Vec<(u32, (u32, u16))> {
+    let mut out = Vec::new();
+    for &g in calls {
+        let Some(at) = data.def(g).hidden_return_buffer_attr() else {
+            continue;
+        };
+        let Ok(at) = u16::try_from(at) else {
+            continue;
+        };
+        let target = if g == of {
+            v
+        } else if every && chainable(data, g) {
+            // The parser files a value body under the source that made the value, so the name
+            // is looked up over every definition, not in one source's names.
+            let name = format!("__vb_{}", data.def(g).name);
+            let known = (0..data.definitions())
+                .find(|&d| data.def(d).name == name)
+                .unwrap_or(u32::MAX);
+            if known == u32::MAX {
+                let t = data.add_ir_twin(
+                    g,
+                    crate::twins::Assumption::Variant("value body"),
+                    &name,
+                    "a function value answers in its return buffer (@PLN239 P4 S7)",
+                );
+                fill_record_value_body(data, t, g);
+                t
+            } else {
+                known
+            }
+        } else {
+            continue;
+        };
+        out.push((g, (target, at)));
+    }
+    out
+}
+
+/// The functions `f`'s body calls that may answer a borrow: itself, or a callee answering an
+/// argument.
+fn borrowing_calls(data: &Data, f: u32) -> Vec<u32> {
+    let mut calls = Vec::new();
+    data.def(f).code.walk(&mut |n| {
+        if let Value::Call(g, _) = n
+            && !calls.contains(g)
+            && !is_projection(data, *g)
+            && data.loft_defined(*g)
+            && (*g == f || crate::use_analysis::may_return_a_borrow(data, *g))
+        {
+            calls.push(*g);
+        }
+    });
+    calls
 }
 
 fn answers_param_whole_in(

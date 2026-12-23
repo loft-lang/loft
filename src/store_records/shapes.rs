@@ -105,6 +105,10 @@ pub(super) struct Node {
     /// The parameter whose store this is, the caller's (`u16::MAX`: a store this frame
     /// made or reached).  Two parameters' stores may be one; neither is ever the frame's.
     param: u16,
+    /// A record a parameter's `reference<T>` slot names ([`Graph::param_slot`]): the
+    /// caller's, but not the parameter's own record, so a guard that asks the parameter's
+    /// store does not vouch for it.
+    slot_of: bool,
 }
 
 /// One heap graph: a local missing from `names` is unknown.  Two graphs are the same graph
@@ -404,8 +408,32 @@ impl Graph {
             freed: LIVE,
             slots: BTreeMap::new(),
             param: u16::MAX,
+            slot_of: false,
         });
         Tgt::Node(u16::try_from(self.nodes.len() - 1).unwrap_or(u16::MAX))
+    }
+
+    /// `@FR-O-Borrow` — slot `off` of `t`, where `t` is a parameter's record and the slot is
+    /// unwritten here: the record it names is the caller's, never null, so it is made a node
+    /// of that parameter on first read.  Any other unwritten slot stays null (`slot`).
+    fn param_slot(&mut self, t: Tgt, off: i32) {
+        let Tgt::Node(n) = t else { return };
+        let Some(node) = self.nodes.get(n as usize) else {
+            return;
+        };
+        if node.param == u16::MAX || node.slots.contains_key(&off) {
+            return;
+        }
+        let param = node.param;
+        self.nodes.push(Node {
+            site: u32::MAX,
+            freed: LIVE,
+            slots: BTreeMap::new(),
+            param,
+            slot_of: true,
+        });
+        let made = Tgt::Node(u16::try_from(self.nodes.len() - 1).unwrap_or(u16::MAX));
+        self.nodes[n as usize].slots.insert(off, made);
     }
 
     fn slot(&self, t: Tgt, off: i32) -> Tgt {
@@ -544,6 +572,7 @@ impl Graph {
                         site: old.site,
                         freed: old.freed,
                         param: old.param,
+                        slot_of: old.slot_of,
                         slots: old.slots.iter().map(|(o, t)| (*o, tr(*t))).collect(),
                     }
                 })
@@ -699,6 +728,13 @@ fn widen(gs: BTreeSet<Graph>) -> BTreeSet<Graph> {
 }
 
 /// Whether two targets name one store: `None` where the graph cannot say.
+/// `LOFT_RECORDS_NO_PARAM_SLOT=1`: a parameter's unwritten `reference<T>` slot reads as null,
+/// as a frame's own record's does (the records' bisect switch for `Graph::param_slot`).
+fn param_slots() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_PARAM_SLOT").is_none())
+}
+
 fn same(graph: &Graph, left: Tgt, right: Tgt) -> Option<bool> {
     match (left, right) {
         (Tgt::Unknown, _) | (_, Tgt::Unknown) => None,
@@ -938,12 +974,27 @@ impl Run<'_> {
         // advance of an exhausted cursor — `@FR-G-Own`): each graph splits into one where `x`
         // names the new store and one where it is null, so a test of `x` reaches both arms.
         // `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
+        // A read of a parameter's `reference<T>` slot (`OpGetDbRef(p, off)`): the record it
+        // names is made a node before the bind reads it (`Graph::param_slot`).
+        let param_slot_read = match tail {
+            Value::Call(d, a) if *d == self.ops.get_dbref && param_slots() => {
+                match (a.first().map(Value::unspan), Self::const_offset(a.get(1))) {
+                    (Some(Value::Var(r)), Some(off)) => Some((*r, off)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         let null_answer = bound_pts.contains(&super::Pt::Null)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER").is_some());
         self.shapes_map(st, |run, g| {
             let absent = (null_answer && call_fresh.is_some()).then(|| (g.clone(), true));
             let mut out = Vec::new();
             for (mut g, null) in std::iter::once((g, false)).chain(absent) {
+                if let Some((r, off)) = param_slot_read {
+                    let base = g.get(r);
+                    g.param_slot(base, off);
+                }
                 let Some(t) = run.bind_target(&mut g, fresh, join_base, val, is_fn, call_fresh, null)
                 else {
                     continue;
@@ -2359,7 +2410,10 @@ impl Run<'_> {
                     // its witness (as the records do, `Run::end_only`) — unless the witness is
                     // certainly another store, when the guard is distinct and the free runs
                     // on the caller's store (`@FR-O-Buffer`).
-                    if matches!(t, Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX)
+                    // A record a parameter's slot names is not judged away: the guard asks the
+                    // parameter's store, which is not that record's (`Graph::param_slot`).
+                    if matches!(t, Tgt::Node(n) if g.nodes[n as usize].param != u16::MAX
+                        && !g.nodes[n as usize].slot_of)
                         && !(guarded_rest_reports() && run.same_ops(&g, &args[0], w) == Some(false))
                     {
                         return vec![g];

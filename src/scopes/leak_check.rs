@@ -373,8 +373,7 @@ impl FrameReleases {
         // Every op that frees its first argument counts as that var's free site:
         // plain scope-exit `OpFreeRef`, tag-checked frees, witness-pair conditional
         // frees (`OpFreeRefIfDistinct`, which releases a ref-returning call's work
-        // ref when it does not alias the assigned var), and `OpFreeRefOrHandUp`
-        // (loft#1186, conditional free with owner transfer on the aliasing leg).
+        // ref when it does not alias the assigned var).
         // Every operator spelling that releases its first argument belongs in
         // `op_sets()` so this check does not report false leaks.
         let sets = data.op_sets();

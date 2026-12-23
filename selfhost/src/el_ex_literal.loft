@@ -1243,7 +1243,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     }
   }
   conv: vector<Ex> = [];
-  for x in xs {
+  for raw_x in xs {
+    x = el_ex_into::dense_read(e, vars, raw_x, in_t);
     // `@FR-N-Dense`, loft#1416 (`Parser::parse_item`): a `null` into a DENSE plain-enum element
     // is a real precision loss — the slot packs the discriminant byte, and the author asked for a
     // vector that holds a value, not its absence.  A `vector<E?>` element takes the typed null.
@@ -1291,7 +1292,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         nl = el_convert::null_of(e, el_types::base(in_t));
         if nl != null {
           // `@FR-N-Store`: the element is a slot, and a bare `null` into a non-null one is asked.
-          _ = el_convert::n_store_violation(e, x.tp, in_t, "element {x#index} of this vector literal", e.at);
+          _ = el_convert::n_store_violation(e, x.tp, in_t, "element {raw_x#index} of this vector literal", e.at);
           conv += [ex(if e.first_pass { x.code } else { nl! }, in_t)];
           continue;
         }
@@ -1301,7 +1302,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         // store face is LENIENT here (`convert_store_lenient`) — a nullable value into a non-null
         // element warns at every width, a narrow one too, and the store proceeds.
         if !e.first_pass && !(in_t is TyOptional) {
-          ew = "element {x#index} of this vector literal";
+          ew = "element {raw_x#index} of this vector literal";
           ecure = el_convert::null_cure(e, vars, x.code, ew, el_convert::source_type_name(e, el_types::base(x.tp)), false);
           _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew, e.at, cure_for: ecure, never_error: true);
         }
@@ -1377,11 +1378,17 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
     prev_what = e.nstore_what;
-    e.nstore_what = "element {x#index} of this vector literal";
+    e.nstore_what = "element {raw_x#index} of this vector literal";
     // (The first pass converts nothing: an element with a member declared below is unresolved
     // there on both sides, and the second pass decides — loft#944.)
     cx = if e.first_pass { x.code } else { el_convert::convert_store(e, vars, x.code, x.tp, in_t) ?? ir::NdNull };
     e.nstore_what = prev_what;
+    if !e.first_pass && el_ir::is_null(cx) && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::peel_link(x.tp)) && el_types::base(in_t) is TyInteger {
+      // `@FR-Op-EnumNum`: a plain enum element in a vector of numbers asks for its `as`.
+      el_tok = match e.p.nodes[n] { SVecLit { at: lt } => closing_bracket(e, lt) + 1, _ => -1 };
+      el::diag_error(e, el_tok, "cannot store {display_type_name(e, x.tp)} elements in a vector<{display_type_name(e, in_t)}>{el_convert::enum_number_cure(e, x.tp, in_t)}");
+      cx = x.code;
+    }
     if !e.first_pass && el_ir::is_null(cx) {
       el::refuse(e, "a vector item of another type than the first: {display_type_name(e, in_t)} then {display_type_name(e, x.tp)}");
       return refused_build();
@@ -1949,7 +1956,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         return refused_build();
       }
       if len(parts) != len(elems) {
-        tes = el_ex_object::tuple_field_set(e, vars, elems, at, 0, x.code, x.tp, "tuple_elem_set");
+        // (An element read, `[ts[0]]`, names the element's record: it is unboxed first, as a bind
+        // of one is, and its members are written one by one.)
+        elem_read = match el_ir::unspan(x.code) { NdCall { def_nr: erd } => el::def(e, erd).name == "OpGetVector" || el::def(e, erd).name == "OpGetVectorNullable", _ => false };
+        ubx = if elem_read && !e.first_pass { el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, td, elems) } else { null };
+        src_x = ubx ?? x;
+        tes = el_ex_object::tuple_field_set(e, vars, elems, at, 0, src_x.code, src_x.tp, "tuple_elem_set");
         if tes == null {
           el::refuse(e, "a vector of tuples with an item that is no tuple literal");
           return refused_build();
@@ -2004,6 +2016,15 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
               m_val = mnl_e!;
             }
           }
+        }
+        if el_types::base(mt_el) is TyFunction && !(el_ir::unspan(m) is NdNull) {
+          fmw = el_ex_object::fn_member_write(e, vars, at, ir::NdInt { n: fs[m#index]!.position }, m_val, mt_el);
+          if fmw == null {
+            el::refuse(e, "a vector of tuples with a function member of this shape");
+            return refused_build();
+          }
+          ls += [fmw!];
+          continue;
         }
         // (A four-byte member — `i32`, `u32` — is written at its width too, `OpSetInt4`: the
         // eight-byte `OpSetInt` spilled over the members packed behind it.)
