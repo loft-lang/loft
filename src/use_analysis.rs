@@ -5850,9 +5850,10 @@ pub struct BodyFacts<'a> {
 }
 
 /// @PLN157 § V-g — is `v = value` a record bind whose copy can be ELIDED: the callee's
-/// return borrows a nameable argument (`Own::Borrowed` / `Own::Join`), that argument is
-/// value-const and bound once (so it names the same store at every later free), and `v`
-/// is a dense record local bound once, never captured, and only ever read
+/// return borrows a nameable argument (`Own::Borrowed` / `Own::Join`) that is bound once (so
+/// it names the same store at every later free), the frame writes no record it was handed
+/// ([`writes_a_handed_record`]), and `v` is a dense record local — a struct or a
+/// struct-enum — bound once, never captured, and only ever read, its child views too
 /// (`read_only_record_locals`)?  Then `(O-Move)`'s copy is unobservable: `v` keeps the
 /// dep — a view — and the join's per-execution minted store is released by identity
 /// against the base at scope exit, the route a COLLECTION join already takes
@@ -5915,29 +5916,52 @@ pub fn view_elision_bind(
         // declines exactly as `Owned` does and the bind keeps the copy `(O-Move)` asks for.
         Own::Owned | Own::Unknown => return None,
     };
-    // An ARGUMENT outlives every local of the frame, so it can stand witness at the
-    // local's scope exit; one this frame never writes through — declared `const`
-    // (`Const-Value`), or written by nothing in the body: no field or element write rooted
-    // at it or at a local borrowing it, no call writing either, no closure capturing it —
-    // so the view reads what the copy would have.  One that is ASSIGNED at all would name a
-    // different store at the free, so it is declined outright rather than snapshotted (none
-    // is by `=`, which a parameter never takes).
-    let never_written = |b: u16| {
-        !function.is_captured(b)
-            && !written_through.contains(&b)
-            && !written_through
-                .iter()
-                .any(|&w| w < function.count() && function.tp(w).depend().contains(&b))
-    };
+    // An ARGUMENT outlives every local of the frame, so it can stand witness at the local's
+    // scope exit.  The view reads what the copy would have only where the frame writes NO
+    // record it was handed: two parameters may name one record (`f(p, p)`), so a write
+    // through ANY parameter — a field or element write rooted at it or at a local borrowing
+    // it, a call writing either, a closure capturing one — may land in the base's record, a
+    // `const` base included.  One that is ASSIGNED at all would name a different store at the
+    // free, so it is declined outright rather than snapshotted (none is by `=`, which a
+    // parameter never takes).
     if base == u16::MAX
         || !function.is_argument(base)
-        || !(function.is_value_const(base) || never_written(base))
+        || writes_a_handed_record(function, written_through)
         || multi_assigned.contains(&base)
         || assigned.contains(&base)
     {
         return None;
     }
     Some(base)
+}
+
+/// Does the frame write a record it was HANDED: is a local in `written_through` a parameter,
+/// or does its dep chain reach one, or is a parameter captured by a closure (whose writes
+/// `written_through_locals` does not see)?  `view_elision_bind`'s question; it errs toward
+/// yes, the answer that keeps the copy.
+fn writes_a_handed_record(
+    function: &crate::variables::Function,
+    written_through: &HashSet<u16>,
+) -> bool {
+    let n = function.count();
+    if (0..n).any(|a| function.is_argument(a) && function.is_captured(a)) {
+        return true;
+    }
+    written_through.iter().any(|&w| {
+        let mut seen: Vec<u16> = Vec::new();
+        let mut todo = vec![w];
+        while let Some(x) = todo.pop() {
+            if x >= n || seen.contains(&x) {
+                continue;
+            }
+            if function.is_argument(x) {
+                return true;
+            }
+            seen.push(x);
+            todo.extend(function.tp(x).depend().iter().copied());
+        }
+        false
+    })
 }
 
 /// The caller variable a fn-ref's COLLECTION `??` return may still be aliasing — the base a
