@@ -1474,6 +1474,7 @@ impl Scopes<'_> {
                         read_only: &self.read_only_locals,
                         multi_assigned: &self.multi_assigned,
                         assigned: &self.assigned,
+                        written_through: &self.written_through,
                     },
                 ) {
                     // @PLN157 § V-g — the copy is unobservable here, so the dep STAYS (a
@@ -3455,6 +3456,7 @@ impl Scopes<'_> {
                             read_only: &self.read_only_locals,
                             multi_assigned: &self.multi_assigned,
                             assigned: &self.assigned,
+                            written_through: &self.written_through,
                         },
                     )
                     .is_none()))

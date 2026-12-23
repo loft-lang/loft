@@ -5490,6 +5490,49 @@ pub(crate) fn read_only_uses(
         bound: Vec<(usize, u16)>,
         /// `w = v` binds, as (w, v).
         aliases: Vec<(u16, u16)>,
+        /// `c = <child view of v>` binds, as (c, v): `v` is read-only only while `c` is.
+        children: Vec<(u16, u16)>,
+        /// The parameters each loft callee writes through ([`callee_written_params`]).
+        memo: HashMap<u32, HashSet<u16>>,
+    }
+    /// Does `op`, a loft function, only READ what its argument `i` hands it: it writes nothing
+    /// through that parameter at any depth (`callee_written_params`, which errs toward
+    /// written), it is not a `&` parameter, and its return does not borrow it — so nothing
+    /// the call answers can reach the record either.
+    fn reads_param(cx: &mut Cx, op: u32, i: usize) -> bool {
+        let def = cx.data.def(op);
+        if !def.loft_named() || def.name().starts_with("Op") || cx.data.is_native_callee(op) {
+            return false;
+        }
+        if matches!(
+            def.attributes.get(i).map(|a| a.typedef.base()),
+            None | Some(Type::RefVar(_))
+        ) || def.returned.depend().contains(&(i as u16))
+        {
+            return false;
+        }
+        !callee_written_params(cx.data, op, &mut cx.memo, &mut Vec::new()).contains(&(i as u16))
+    }
+    /// The local a child view `rhs` is taken of: `OpRefFromChildRec(OpGetField(v, …))` or a
+    /// record-valued `OpGetField(v, …)` — a view into `v`'s record that owns nothing.
+    fn child_root(cx: &Cx, rhs: &Value) -> Option<u16> {
+        let inner = match rhs.unspan() {
+            Value::Call(op, a)
+                if cx.data.def(*op).name() == "OpRefFromChildRec" && a.len() == 1 =>
+            {
+                a[0].unspan()
+            }
+            other => other,
+        };
+        match inner {
+            Value::Call(op, a) if cx.data.def(*op).name() == "OpGetField" => {
+                match a.first()?.unspan() {
+                    Value::Var(v) => Some(*v),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
     fn deny(cx: &mut Cx, v: u16) {
         if let Some(slot) = cx.ok.get_mut(v as usize) {
@@ -5542,6 +5585,9 @@ pub(crate) fn read_only_uses(
                         // A projection hands its result on: a read stays a read, a reach
                         // (the root of a setter, an argument) reaches the record.
                         arg(cx, a, pos, pos == Pos::Read);
+                    } else if reads_param(cx, *op, i) {
+                        // Handed to a parameter the callee only reads: a pure read.
+                        arg(cx, a, Pos::Read, true);
                     } else {
                         // Any other argument position — including a user call's — may
                         // write through what it is given.
@@ -5552,6 +5598,10 @@ pub(crate) fn read_only_uses(
             Value::Set(v, rhs) => {
                 if let Some(n) = cx.sets.get_mut(*v as usize) {
                     *n += 1;
+                }
+                if let Some(root) = child_root(cx, rhs) {
+                    cx.children.push((*v, root));
+                    return;
                 }
                 match rhs.unspan() {
                     Value::Var(u) if cx.through => cx.aliases.push((*v, *u)),
@@ -5607,8 +5657,24 @@ pub(crate) fn read_only_uses(
         calls: HashSet::default(),
         bound: Vec::new(),
         aliases: Vec::new(),
+        children: Vec::new(),
+        memo: HashMap::default(),
     };
     walk(&mut cx, body, Pos::Read);
+    // A child view is an alias of its root's record: a use of it that may write denies the
+    // root (chains settle in a few rounds).  Its own set count does not: a match binding is
+    // set to null before its arm binds it, and neither set reaches the root.
+    let mut moved = true;
+    while moved {
+        moved = false;
+        for &(c, v) in &cx.children {
+            let c_ok = cx.ok.get(c as usize).copied().unwrap_or(false);
+            if !c_ok && cx.ok.get(v as usize).copied().unwrap_or(false) {
+                cx.ok[v as usize] = false;
+                moved = true;
+            }
+        }
+    }
     for (v, ok) in cx.ok.iter_mut().enumerate() {
         if cx.sets[v] != 1 {
             *ok = false;
@@ -5779,6 +5845,8 @@ pub struct BodyFacts<'a> {
     pub multi_assigned: &'a HashSet<u16>,
     /// `scopes::assigned_in`: variables with any `Set` — a parameter's rebind test.
     pub assigned: &'a HashSet<u16>,
+    /// [`written_through_locals`]: the locals something in this frame writes through.
+    pub written_through: &'a HashSet<u16>,
 }
 
 /// @PLN157 § V-g — is `v = value` a record bind whose copy can be ELIDED: the callee's
@@ -5811,13 +5879,18 @@ pub fn view_elision_bind(
         read_only,
         multi_assigned,
         assigned,
+        written_through,
     } = *facts;
     if !crate::keys::view_elision_enabled() {
         return None;
     }
     // Bare, not `base()`: a nullable local's slot may hold the sentinel and takes the
-    // nullable join's own copy (`nullable_join_first_bind`).
-    if !matches!(function.tp(v), Type::Reference(_, _)) {
+    // nullable join's own copy (`nullable_join_first_bind`).  A struct-enum is a record of the
+    // same storage, and both copy arms read the mark for it (`bind_lowering::first_arm`).
+    if !matches!(
+        function.tp(v),
+        Type::Reference(_, _) | Type::Enum(_, true, _)
+    ) {
         return None;
     }
     if function.is_argument(v)
@@ -5843,13 +5916,22 @@ pub fn view_elision_bind(
         Own::Owned | Own::Unknown => return None,
     };
     // An ARGUMENT outlives every local of the frame, so it can stand witness at the
-    // local's scope exit; a value-const one is never written through in this frame
-    // (`Const-Value`), so the view reads what the copy would have.  One that is
-    // ASSIGNED at all would name a different store at the free, so it is declined
-    // outright rather than snapshotted (none is by `=`, which a parameter never takes).
+    // local's scope exit; one this frame never writes through — declared `const`
+    // (`Const-Value`), or written by nothing in the body: no field or element write rooted
+    // at it or at a local borrowing it, no call writing either, no closure capturing it —
+    // so the view reads what the copy would have.  One that is ASSIGNED at all would name a
+    // different store at the free, so it is declined outright rather than snapshotted (none
+    // is by `=`, which a parameter never takes).
+    let never_written = |b: u16| {
+        !function.is_captured(b)
+            && !written_through.contains(&b)
+            && !written_through
+                .iter()
+                .any(|&w| w < function.count() && function.tp(w).depend().contains(&b))
+    };
     if base == u16::MAX
         || !function.is_argument(base)
-        || !function.is_value_const(base)
+        || !(function.is_value_const(base) || never_written(base))
         || multi_assigned.contains(&base)
         || assigned.contains(&base)
     {
