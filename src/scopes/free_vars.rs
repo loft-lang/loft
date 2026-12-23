@@ -784,6 +784,11 @@ impl Scopes<'_> {
                 // reassigned path (the 150-i306 `choose` shape; poison read
                 // the caller's field as 0xDEADBEEF).  Distinct stores free
                 // exactly as before.
+                //
+                // A local no reference moved between it and the returned value cannot hold the
+                // returned store, so its free stays plain (`@FR-O-Derived`, `StoreFlow`).  Except a
+                // closure record with a cascade: a plain free of one is where the cascade of what it
+                // adopted is placed, which this guard keeps out of.
                 if let Value::Call(d, args) = op
                     && *d == free_nr
                     && let Some(a0) = args.first()
@@ -792,6 +797,11 @@ impl Scopes<'_> {
                         function.tp(*w),
                         Type::Reference(_, _) | Type::Enum(_, true, _)
                     )
+                    && (!self.store_flow.apart(*w, ret_var)
+                        || crate::scopes::capture_adoption::cascades_on_release(
+                            data,
+                            function.tp(*w),
+                        ))
                 {
                     *op = Value::Call(free_if, vec![Value::Var(*w), Value::Var(ret_var)]);
                 }
@@ -872,6 +882,8 @@ impl Scopes<'_> {
             if matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _)) {
                 let free_distinct = data.def_nr("OpFreeRefIfDistinct");
                 let free_nr = data.def_nr("OpFreeRef");
+                // A local no store reaches from the value returned keeps its plain free (the
+                // `ret_var` leg's `StoreFlow` reading, asked of the joined value).
                 for op in &mut ls {
                     if let Value::Call(d, args) = op
                         && *d == free_nr
@@ -880,6 +892,11 @@ impl Scopes<'_> {
                             function.tp(*w).base(),
                             Type::Reference(_, _) | Type::Enum(_, true, _)
                         )
+                        && (!self.store_flow.apart_from(*w, expr)
+                            || crate::scopes::capture_adoption::cascades_on_release(
+                                data,
+                                function.tp(*w),
+                            ))
                     {
                         *op = Value::Call(free_distinct, vec![Value::Var(*w), Value::Var(tmp)]);
                     }
@@ -1174,6 +1191,11 @@ impl Scopes<'_> {
                         function.tp(*w),
                         Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
                     )
+                    && (!self.store_flow.apart_from(*w, expr)
+                        || crate::scopes::capture_adoption::cascades_on_release(
+                            data,
+                            function.tp(*w),
+                        ))
                 {
                     *op = Value::Call(free_if, vec![Value::Var(*w), Value::Var(tmp)]);
                 }

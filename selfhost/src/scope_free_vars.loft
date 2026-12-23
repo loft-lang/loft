@@ -26,6 +26,7 @@ use scope_scan_set;
 use scope_witness;
 use scope_alias_partition;
 use scope_backings;
+use scope_store_flow;
 
 // port: free_vars.rs struct Delivered — the return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
@@ -356,7 +357,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   // At a RETURN, any record local's store may BE the returned store: its free is conditional
   // on not being it, and so is the hook ahead of it (`hooks_follow_returned_frees`).
   if is_return && ret_var != scope_fn::NONE && ret_var < scope_fn::count(f) && bare_record(scope_fn::tp(f, ret_var)) {
-    distinct_frees(s, f, ls, ret_var, false);
+    distinct_frees(s, b, f, ls, ret_var, false, true, ir::NdVar { n: ret_var });
     hooks_follow_returned_frees(s, ls, ret_var);
   }
   expr_is_terminal = expr_ends_in_return(expr);
@@ -389,7 +390,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     if scope_fn::is_record(tp) {
       // Any record local's store may be the value returned — a lifted argument a callee answers
       // (`@FR-O-Derived`, loft#2295) — so each is freed only where it is not.
-      distinct_frees(s, f, ls, tmp, true);
+      distinct_frees(s, b, f, ls, tmp, true, true, expr);
       // loft#2671 — a buffer kept where a source that owns nothing still names it is keyed on
       // the value returned instead (`@FR-O-Buffer`, `@FR-O-Move`).
       for k in 0..len(ls) {
@@ -515,7 +516,8 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
           match scope_fn::unspan(args[0]!) {
             NdVar { n: w } => {
               wt = scope_fn::tp(f, w);
-              if bare_record(wt) || wt is TyVector {
+              keep = scope_store_flow::apart_from(s.store_flow, w, expr) && !scope_capture_adoption::cascades_on_release(b, wt);
+              if !keep && (bare_record(wt) || wt is TyVector) {
                 ls[i] = ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: w }, ir::NdVar { n: tmp }] };
               }
             },
@@ -809,14 +811,17 @@ fn store_is_the_callers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v
 
 // Every plain `OpFreeRef(w)` of a record local in `ls` freed only where `w` is not `ret`
 // (`OpFreeRefIfDistinct(w, ret)`); `through_base` reads the local's type through `base()`.
-fn distinct_frees(s: scope_scan::Scopes, f: ir::Function, ls: vector<ir::Node>, ret: integer, through_base: boolean) {
+// With `flow`, a local no store reaches from `asked`, the value returned, keeps its plain free
+// (`@FR-O-Derived`), unless it is a closure record whose plain free carries its cascade.
+fn distinct_frees(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>, ret: integer, through_base: boolean, flow: boolean, asked: ir::Node) {
   for i in 0..len(ls) {
     match ls[i]! {
       NdCall { def_nr, args } => if def_nr == s.ops.free_ref && len(args) > 0 {
         match scope_fn::unspan(args[0]!) {
           NdVar { n: w } => {
             wt = scope_fn::tp(f, w);
-            if (through_base && scope_fn::is_record(wt)) || (!through_base && bare_record(wt)) {
+            keep = flow && scope_store_flow::apart_from(s.store_flow, w, asked) && !scope_capture_adoption::cascades_on_release(b, wt);
+            if !keep && ((through_base && scope_fn::is_record(wt)) || (!through_base && bare_record(wt))) {
               ls[i] = ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: w }, ir::NdVar { n: ret }] };
             }
           },
