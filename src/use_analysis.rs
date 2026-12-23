@@ -11451,7 +11451,7 @@ pub(crate) fn callee_written_params(
     });
     for (c, i, v) in onward {
         if native_writes(data, c, i)
-            && !matches!(func.tp(v), Type::RefVar(_))
+            && !matches!(func.tp(v).base(), Type::RefVar(_))
             && !func.label(v).starts_with("__")
         {
             written.insert(v);
@@ -11601,7 +11601,7 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
     links_reach_their_places(func, &mut written);
     written.retain(|&v| {
         func.is_argument(v)
-            && !matches!(func.tp(v), Type::RefVar(_))
+            && !matches!(func.tp(v).base(), Type::RefVar(_))
             && !func.label(v).starts_with("__")
             && (func.rebind_orig(v).is_none()
                 || written_before_rebind(&def.code, data, v, &mut false))
@@ -13647,7 +13647,7 @@ fn written_params_of(data: &Data) -> WrittenParams {
             .iter()
             .filter(|&&(c, i, v)| {
                 native_writes(data, c, i)
-                    && !matches!(func.tp(v), Type::RefVar(_))
+                    && !matches!(func.tp(v).base(), Type::RefVar(_))
                     && !func.label(v).starts_with("__")
             })
             .map(|&(_, _, v)| v)

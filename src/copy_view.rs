@@ -1261,7 +1261,7 @@ pub fn walk_view_of_argument(body: &[Value], vars: &Function, data: &Data, t: u1
     let p = sources[0];
     (sources.iter().all(|&s| s == p)
         && vars.is_argument(p)
-        && !matches!(vars.tp(p), Type::RefVar(_)))
+        && !matches!(vars.tp(p).base(), Type::RefVar(_)))
     .then_some(p)
 }
 
