@@ -89,7 +89,10 @@ is named by what it was generated from besides its source (`per_file_build::unit
 switches that change generated code, and the components its package binds, found or absent,
 and where); a unit stored under other inputs is built again.  Where the C backend refuses any
 part of a per-file build, the same command runs again whole (`LOFT_PER_FILE=0`), which answers
-as it is asked to; `LOFT_TRACE_PER_FILE` names the refusal.  A check (`--check --native`) builds as
+as it is asked to; `LOFT_TRACE_PER_FILE` names the refusal.  A program that stores a
+capturing closure in a struct another file declares is refused too (`@FR-L-Escape`): the
+struct's layout is the program's, which that file built apart does not know
+(`LOFT_NO_PER_FILE_FOREIGN_CLOSURE_REFUSED=1` builds it all the same).  A check (`--check --native`) builds as
 a run of the program builds, so a live rebuild finds the units the running build left; the
 running world's layout it is handed (`LOFT_CHECK_WORLD`) is checked by the program's process,
 never a library's.  The state is the program's: builds of one program in one directory take

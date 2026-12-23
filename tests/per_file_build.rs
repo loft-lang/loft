@@ -3758,3 +3758,37 @@ fn a_placed_library_that_loads_over_a_url_links() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-L-Escape` — a program that stores a capturing closure in a struct a library file declares
+/// keeps the closure's captures in a per-file build: on the first build, on the second, which
+/// places the library, and after an edit of the library, which builds it apart from the program.
+/// Only the program knows that the field holds a closure, so the whole build answers for it.
+/// By hand: `run` answers `x + v[1]` and `n`, 1 + 20 + 3; with the edit, one more.
+/// @falsified-at: 10d12e383e — the second build's link misses `t_3Ctx_OpDropAll`; with that alone
+///   cured, the build after the edit reads `v` as null
+/// (`LOFT_NO_PER_FILE_FOREIGN_CLOSURE_REFUSED=1`).
+#[test]
+fn a_closure_in_a_library_struct_keeps_its_captures() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("foreign_closure");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/ctx.loft"),
+        "pub struct Ctx { pub n: integer, pub f: fn(integer) -> integer }\n\
+         pub fn run(c: const Ctx, x: integer) -> integer {\n  c.f(x) + c.n\n}\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use ctx;\nfn main() {\n  v = [10, 20];\n  \
+         c = ctx::Ctx { n: 3, f: fn(x: integer) -> integer { x + v[1]! } };\n  \
+         println(\"{ctx::run(c, 1)}\");\n}\n",
+    )
+    .expect("write a source");
+    assert_eq!(build(loft, &dir).answer, "24", "the first build");
+    assert_eq!(build(loft, &dir).answer, "24", "the second build");
+    edit(&dir, "lib/ctx.loft", "c.f(x) + c.n\n", "c.f(x) + c.n + 1\n");
+    assert_eq!(build(loft, &dir).answer, "25", "after the library's edit");
+    let _ = fa::remove_dir_all(&dir);
+}

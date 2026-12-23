@@ -4204,6 +4204,18 @@ fn emit_per_file(
     seeded: &[u32],
     shape: &UnitShape,
 ) -> Result<(String, std::collections::HashSet<u32>), Refusal> {
+    // Units built apart would disagree on such a struct: the whole build answers.
+    // `LOFT_NO_PER_FILE_FOREIGN_CLOSURE_REFUSED=1` builds them all the same.
+    if !crate::env_once!(crate::keys::env_set(
+        "LOFT_NO_PER_FILE_FOREIGN_CLOSURE_REFUSED"
+    )) && let Some(&s) = hosted::program_laid_out_structs(data).first()
+    {
+        return Err(Refusal {
+            function: data.def(s).original_name().clone(),
+            why: "holds a capturing closure another file stores, so its layout is the program's"
+                .to_string(),
+        });
+    }
     let mut unwritten = std::collections::HashSet::new();
     loop {
         let roots: Vec<u32> = own
