@@ -1790,8 +1790,9 @@ impl Parser {
         // not say what it stores: a captured `vector<T>` and a captured `T` are both a
         // reference to `T`'s definition there, so substituting it read the vector as its
         // element (an `integer` field holding a vector, loft#2947).  The capture's own type is
-        // the variable of that name in the instance being filled; a field no variable names
-        // keeps the substituted template field.
+        // the variable of that name in the instance being filled; a field no variable names (a
+        // lambda in a lambda reads it through the outer record) takes the type the template's
+        // capture was written with.
         let fields: Vec<(String, Type, bool)> = self.data.definitions[rec as usize]
             .attributes
             .iter()
@@ -1800,7 +1801,13 @@ impl Parser {
                 let tp = if v != u16::MAX && !self.data.mentions_type_var(self.vars.tp(v)) {
                     self.vars.tp(v).clone()
                 } else {
-                    Self::substitute_all(a.typedef.clone(), bindings)
+                    // A shared vector's own type is recorded beside its stored form.
+                    let written = self
+                        .data
+                        .closure_shared_vectors
+                        .get(&(rec, a.name.clone()))
+                        .unwrap_or(&a.typedef);
+                    Self::substitute_all(written.clone(), bindings)
                 };
                 (a.name.clone(), tp, a.value_const)
             })
