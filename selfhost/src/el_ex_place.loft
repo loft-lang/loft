@@ -2163,7 +2163,9 @@ pub fn unqualify_literal(e: el::El, n: integer) {
   match e.p.nodes[n] {
     SStructLit { at, name, member, fields, base } => {
       v = qualified_variant(e, name, member);
-      if v != "" {
+      // (Only where the bare name is that variant: beside a `struct Pair`, `Node::Pair` stays
+      // qualified, and `object_expr` reads it under its enum.)
+      if v != "" && el::def_nr(e, v) == el::variant_of(e, qualified_enum(e, name, member), v) {
         e.p.nodes[n] = SStructLit { at: at, name: v, member: "", fields: fields, base: base };
       }
     },
