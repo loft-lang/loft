@@ -923,6 +923,34 @@ pub fn free_unless_record_built(s: scope_scan::Scopes, v: integer, records: vect
   ir::NdIf { cond: present, t: ir::NdNull, f: release }
 }
 
+// `@FR-L-CapOwn` — the closure record in `record`, where one was built, lets go of the capture
+// its slot at `off` holds: its cascade, run when its host is released, then frees nothing of it
+// (`scope_capture_adoption::left_behind_records`).
+pub fn record_lets_go(s: scope_scan::Scopes, record: integer, off: integer) -> ir::Node {
+  present = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: record }] }, t: ir::NdBoolean { b: false }, f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: record }] } };
+  detach = ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: record }, ir::NdInt { n: off }, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] };
+  ir::NdIf { cond: present, t: detach, f: ir::NdNull }
+}
+
+// The byte position of the slot the closure record in
+// local `rec` holds capture `c` in, a slot of this frame's own in a fn field's union record
+// included (`capture_slot`); -1 where there is none.
+pub fn capture_release_slot(b: ir::Bundle, f: ir::Function, rec: integer, c: integer) -> integer {
+  record = match scope_fn::base(scope_fn::tp(f, rec)) {
+    TyReference { n } => n,
+    _ => -1
+  };
+  if record < 0 {
+    return -1;
+  }
+  a = capture_slot(b, f, record, scope_fn::name(f, c));
+  if a < 0 {
+    return -1;
+  }
+  off = scope_handles::position(b, b.data.definitions[record]!.known_type, b.data.definitions[record]!.attributes[a]!.name);
+  if off == scope_fn::NONE { -1 } else { off }
+}
+
 // loft#2281, `@FR-L-CapOne`: release `v`'s
 // store unless the record that LEAVES on this run holds it.  `owners` is flattened
 // `[local, off, …]`.

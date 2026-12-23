@@ -39,6 +39,10 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   // loft#2835 — the record slots a pass's guarded frees read, cleared after them: the record is
   // held by the fn-ref the build bound, and the next pass asks of its own.
   pass_records: vector<integer> = [];
+  // `@FR-L-CapOwn` — the records left behind let go of a capture the frame releases itself
+  // (`left_behind_records`), ahead of every release: a host freed first would take the record's
+  // slot with it.
+  let_go: vector<ir::Node> = [];
   // A keyed walk's snapshot (`@FR-I-Snapshot`) lives in the store of the collection it walks when
   // the two share one, and its release reads that store (`@FR-H-Read`: only a live one), so it
   // goes before every release of the sweep.  `LOFT_NO_SCRATCH_FIRST=1` keeps the registration
@@ -166,7 +170,7 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
       continue;
     }
     if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector || scope_fn::is_keyed(t)) && !(scope_fn::base(t) is TyRefVar) {
-      record_release(s, b, f, v, ret_var, delivered, link_delivered, ls, guarded, guarded_hooks, pass_records);
+      record_release(s, b, f, v, ret_var, delivered, link_delivered, ls, guarded, guarded_hooks, pass_records, let_go);
       continue;
     }
     // A generator HANDLE owns its coroutine frame (loft#835): released unless it is a view of a
@@ -244,6 +248,11 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
     scratches += ls;
     ls.clear();
     ls += scratches;
+  }
+  if len(let_go) > 0 {
+    let_go += ls;
+    ls.clear();
+    ls += let_go;
   }
   pair_literal_buffers(s, b, f, ls, delivered.sources);
   readers_before_their_witnesses(s, ls);
@@ -635,7 +644,7 @@ fn owns_text_copy(f: ir::Function, v: integer) -> boolean {
 
 // The heap leg of `get_free_vars` for one RECORD or VECTOR local.
 #long "inherited"
-fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, guarded_hooks: vector<integer>, pass_records: vector<integer>) {
+fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, ret_var: integer, delivered: scope_free_vars::Delivered, link_delivered: vector<integer>, ls: vector<ir::Node>, guarded: vector<ir::Node>, guarded_hooks: vector<integer>, pass_records: vector<integer>, let_go: vector<ir::Node>) {
   // `closure_keep`, `outer_collection_backing`, `outer_tuple_backings`: a closure record, a
   // vector, a tuple's members — refused where they are made.
   dep = scope_fn::deps(f, v);
@@ -755,7 +764,25 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
           scope_scan::set_add(pass_records, r);
         }
       }
-      guarded += [scope_capture_builds::free_unless_record_built(s, v, records, -1, owner_hook(s, b, f, v, guarded_hooks))];
+      // `@FR-L-CapOwn` — a record left behind for `v` never releases it: it lets go of the
+      // capture ahead of every release, and the frame keeps its own.
+      behind = scope_capture_adoption::left_behind_records(s, b, f, s.capture_build_backing, v, records);
+      waits: vector<integer> = [];
+      for r in records {
+        off = if scope_fn::has(behind, r) { scope_capture_builds::capture_release_slot(b, f, r, v) } else { -1 };
+        if off >= 0 {
+          let_go += [scope_capture_builds::record_lets_go(s, r, off)];
+        } else {
+          waits += [r];
+        }
+      }
+      hook = owner_hook(s, b, f, v, guarded_hooks);
+      if len(waits) == 0 {
+        release: ir::Node = ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: v }] };
+        guarded += [if hook != null { ir::NdInsert { items: [hook!, release] } } else { release }];
+      } else {
+        guarded += [scope_capture_builds::free_unless_record_built(s, v, waits, -1, hook)];
+      }
     }
   }
   if !emit {

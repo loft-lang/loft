@@ -462,6 +462,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A struct whose field holds a lambda over that struct is freed.**  After
+`h.f = fn(n) { n + h.x }`, `h` was never freed, nor were two structs whose fields each held a
+lambda over the other, so a loop that built one each pass kept every one.  Each is now freed
+once, at the end of its scope, as any struct is.
+
 **A match capture keeps what it bound when the subject is written another way.**  In
 `match e { Wrap { inner } => { … } }`, writing `e` through a link (`l = &e; l = Empty`), handing
 it to a function that replaces it, replacing the vector element a loop is on, or the consumer

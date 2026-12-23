@@ -1705,6 +1705,26 @@ pub(super) fn free_unless_record_built(
     v_if(present, Value::Null, release)
 }
 
+/// `@FR-L-CapOwn` — the closure record in `record`, where one was built, lets go of the
+/// capture its slot at `off` holds: its cascade, run when its host is released, then frees
+/// nothing of it (`scopes::capture_adoption::left_behind_records`).
+pub(super) fn record_lets_go(record: u16, off: i32, data: &Data) -> Value {
+    let present = v_if(
+        call("OpRefIsNull", record, data),
+        Value::Boolean(false),
+        call("OpConvBoolFromRef", record, data),
+    );
+    let detach = Value::Call(
+        data.def_nr("OpSetDbRef"),
+        vec![
+            Value::Var(record),
+            Value::Int(off),
+            Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new()),
+        ],
+    );
+    v_if(present, detach, Value::Null)
+}
+
 /// loft#2281, `@FR-L-CapOne` — release `v`'s store unless the record that LEAVES on this run
 /// holds it, where which record leaves is a fact of the run (`group_leaver_is_per_run`).
 ///

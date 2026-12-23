@@ -287,7 +287,7 @@ capturing lambda, so the field is the only other place the shape can be written.
 **Counted** (a scan, an upper bound): 111 lambdas assigned to a field in the tree, the suite,
 the 13 library repositories and the consumers; none calls the field it is assigned to.
 
-**A defect beside it, whichever way Q32 is ruled.**  A record whose field holds a lambda that
+**A defect beside it, whichever way Q32 is ruled (fixed with the ruling, below).**  A record whose field holds a lambda that
 captures the record is never freed: `h.f = fn(n) { n + h.x }` leaks `h` with no call of `h.f`
 in it, `o.h.f` capturing `o` leaks `o`, two records each holding a lambda that captures the
 other leak both, and in a loop one record leaks each pass (both backends).  The frame's release
@@ -301,6 +301,18 @@ two of these shapes and leave the mutual pair, so the decision does not cure it.
 | A | as now: a field is read when the lambda runs (`(L-CapSelf)` names the boundary) | `120` | recurses | nothing changes |
 | B | refuse it as for a local: a lambda on the right of `place = …` that reads `place` | refused | refused; the wrapper names its base as a file-scope `fn`, which runs (`old = h.f` is refused already: a field's closure is called only where it is read) | nothing refused |
 | C | the lambda reads the field as it was at the build | `0` | wraps | nothing changes; a capture of a record no longer reads it as it stands, against `(L-CapHeap)` |
+
+**Ruled A (2026-12-23), built.**  `(L-CapSelf)` in [closures.md](../../formal/closures.md) says
+where it stops: a field is no name, so `h.f` inside the lambda reads the field when it runs, and
+a wrapper on a field names its base as a file-scope `fn`.  The cell is
+`closures/L-CapSelf/a-lambda-assigned-to-a-field-reads-the-field-when-it-runs` (both nested
+depths, a wrapper, a field written after the build).  The holder leak is fixed with it:
+`(L-CapOwn)` now says that a record built in a field of a struct whose release leads back to the
+capture's is left behind, so it lets go of the capture and the frame frees the store.  This
+covers the struct itself, a ring of two or three, a nested field, a build in an `if` or a loop,
+and an early `return`.  The cell is
+`closures/L-CapOwn/a-record-in-a-field-of-what-it-captured-is-released-by-the-frame`, and
+`LOFT_NO_HOSTED_CAPTURE_RELEASE=1` brings the leak back, which the checker reports.
 
 ## Checked, and one rule
 

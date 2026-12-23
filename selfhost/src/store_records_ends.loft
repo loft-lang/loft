@@ -759,6 +759,34 @@ pub fn hand_on_var(st: State, x: integer?, val: Val) {
   }
 }
 
+// `@FR-L-CapOwn` — does a store `value` names hold the
+// store the fn field's record `w` is built in: that store itself, or one a record built in it
+// captured, and so on?  Then the record's cascade, run at its host's release, waits on the
+// capture's own.
+pub fn capture_holds_host(st: State, w: integer, value: Val) -> boolean {
+  hosts = stores_of(state_pts(st, w));
+  queue = stores_of(value.pts);
+  i = 0;
+  #ends "a store enters queue once (the iset_has test), and i steps through queue"
+  while i < len(queue) {
+    k = queue[i]!;
+    i += 1;
+    if iset_has(hosts, k) {
+      return true;
+    }
+    for fc in st.field_captures {
+      if pts_has(state_pts(st, fc.v), pt_store(k)) {
+        for c in stores_of(fc.pts) {
+          if !iset_has(queue, c) {
+            queue += [c];
+          }
+        }
+      }
+    }
+  }
+  false
+}
+
 // Whether a store `pts` names holds, in a record's slot or through
 // a record such a slot names (a fn field's record by its `field_captures`), a store of this
 // frame live here or handed to the record that captured it.
