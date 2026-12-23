@@ -126,6 +126,7 @@ mod reshape_refusals;
 mod returns;
 mod scan;
 mod scan_set;
+mod store_flow;
 mod stored_refs;
 mod text_replace;
 mod text_return_check;
@@ -547,6 +548,8 @@ struct Scopes<'s> {
     /// itself is never freed.  Keyed on every id the local is known by (the original and
     /// any scope copy `scan_set` makes of it).  [`owner_witness_locals`] picks them.
     owner_witness: HashMap<u16, u16>,
+    /// Which locals' stores can reach one another, read by the frees at a record return.
+    pub(crate) store_flow: store_flow::StoreFlow,
     /// `@FR-L-CapRebind` — the closure records the statement being scanned releases in its
     /// prefix (the record a rebuild is about to overwrite).  The rebuild's own
     /// snapshot (`displaced_drop`) skips them: one release per displaced record.

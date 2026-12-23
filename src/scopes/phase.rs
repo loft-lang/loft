@@ -268,6 +268,7 @@ pub(super) fn run_scan_phase(
         entry_witness: None,
         local_owns: HashMap::default(),
         owner_witness: HashMap::default(),
+        store_flow: super::store_flow::StoreFlow::default(),
         prefix_released: Vec::new(),
         displaced_owned,
         views_to_materialise,
@@ -437,6 +438,7 @@ pub(super) fn run_scan_phase(
             function.depend_on_all(v, &joined);
         }
     }
+    scopes.store_flow = super::store_flow::StoreFlow::of(orig_code, function.count(), d_nr);
     // @PLN219 `@FR-B-Ref-Repoint` — the cell a `&` PARAMETER is re-pointed to (`slot =
     // &slot.left` names the field through a compiler-made cell, `Parser::repoint_slot_param`)
     // is read through the parameter for the rest of the call, where its own name is not

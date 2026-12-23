@@ -171,6 +171,13 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
     cascade_before_record_frees(data, database);
 }
 
+/// A closure record whose release runs a cascade (`@FR-L-CapOwn`): what it adopted is released
+/// before it, at every plain `OpFreeRef` of it ([`cascade_before_record_frees`]).
+pub(super) fn cascades_on_release(data: &Data, tp: &Type) -> bool {
+    matches!(tp.base(), Type::Reference(r, _)
+        if data.def(*r).label().starts_with("__closure_") && data.drop_cascade_nr(*r) != u32::MAX)
+}
+
 /// `@FR-L-CapOwn` — every release of a closure RECORD runs the record's cascade first, so
 /// what the record adopted is released wherever the record is: the one rule, emitted at the
 /// one point that sees every release after adoption is final (CODEGEN_METHOD.md § Ownership
@@ -258,11 +265,7 @@ impl ReleaseOps {
     /// Does function `vars` have a local of a closure-record type with a cascade — the only
     /// kind of local a release in it can owe a cascade for?
     fn holds_a_record(data: &Data, vars: &Function) -> bool {
-        (0..vars.count()).any(|v| {
-            matches!(vars.tp(v).base(), Type::Reference(r, _)
-                if data.def(*r).label().starts_with("__closure_")
-                    && data.drop_cascade_nr(*r) != u32::MAX)
-        })
+        (0..vars.count()).any(|v| cascades_on_release(data, vars.tp(v)))
     }
 
     /// Place the cascades one statement list owes: before each release of a closure record,

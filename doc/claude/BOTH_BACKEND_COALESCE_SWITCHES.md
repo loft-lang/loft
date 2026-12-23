@@ -60,6 +60,10 @@ at its block's end and emptied the vector, so the second run releases nothing, a
 local outside its block.  Each is the
 bisect step for a hook that ran twice or not at all out of a `??` chain beside a plain record
 (`loft-suite/rules/heap/H-Drop/2552-a-chain-arm-beside-a-plain-record-runs-each-hook-once.loft`).
+**`LOFT_NO_STORE_FLOW=1`** makes a record local's free at a record return conditional on its store
+not being the one returned for every record local again, also one that no reference reaches from
+the value returned (`StoreFlow`, `@FR-O-Derived`): the bisect step for a store the return
+released that the caller still reads.
 **`LOFT_NO_NCC_PROJECTION_VIEW=1`** takes a `??` subject that is a projection of a call's
 answer (`pick(5).d ?? [9]`) for an owned vector again whenever its type names only the call's
 buffer, so the temp frees the field after the call's lift released the record: the bisect step

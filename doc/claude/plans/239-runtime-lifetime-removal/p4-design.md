@@ -973,10 +973,10 @@ build whose reuse point is one statement early.
 and free (`free_vars.rs`, the `null_arm_record_sources` loop).  Byte-identical over the corpus.
 Red: any DIFFERENT file — a shape still needs the guard.
 *Measured (2026-12-24, at 061283d36e):* `LOFT_NO_RETURNED_HOOK_GUARD=1` changes 38 programs' IR, 11
-programs' C, and breaks one (`H-Drop/2552-…`'s `handed`, both backends).  Its cause: at a record
-return `free_vars.rs` makes EVERY record local's free `OpFreeRefIfDistinct(w, ret)` (the hook guard
-is its second half), and the per-arm leg declines when `ret` is a rebound parameter.  Next: guard
-only the locals in `ret`'s may-alias set (its arms and raw-alias binds, an upper bound).
+programs' C, and breaks one (`H-Drop/2552-…`'s `handed`, both backends): every record local's free
+at a record return was guarded.  *Built:* `StoreFlow` (`scopes/store_flow.rs`; none where a function
+calls itself) keeps plain the free of a local no store reaches from the value returned, at all three
+legs: census IR M3 −49, M2 −3, none rising; a sentinel held all 823 pairs (its control fired).
 
 **S10 — the write-back deciders accepted for one PR (M).**  The owner let five sites through
 the PR of 2026-12-05 as temporary (RUNTIME_LIFETIME.md § Accepted until their phase removes

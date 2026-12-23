@@ -822,14 +822,20 @@ pub fn cascade_before_record_frees(b: ir::Bundle, ops: scope_scan::Ops, settled:
 // port: capture_adoption.rs fn ReleaseOps::holds_a_record
 fn holds_a_record(b: ir::Bundle, f: ir::Function) -> boolean {
   for v in 0..scope_fn::count(f) {
-    match scope_fn::base(scope_fn::tp(f, v)) {
-      TyReference { n: r } => if ir::def_label(b.data.definitions[r]!).starts_with("__closure_") && opt_names::drop_cascade_nr(b, r) != opt_names::NONE {
-        return true;
-      },
-      _ => {}
+    if cascades_on_release(b, scope_fn::tp(f, v)) {
+      return true;
     }
   }
   false
+}
+
+// A closure record whose release runs a cascade (`@FR-L-CapOwn`): what it adopted is released
+// before it, at every plain free of it (`cascade_before_record_frees`).
+pub fn cascades_on_release(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) {
+    TyReference { n: r } => ir::def_label(b.data.definitions[r]!).starts_with("__closure_") && opt_names::drop_cascade_nr(b, r) != opt_names::NONE,
+    _ => false
+  }
 }
 
 // port: capture_adoption.rs fn patch_statement_lists — the children first, then the node's own

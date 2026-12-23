@@ -319,6 +319,8 @@ pub struct Scopes {
   // @PLN157 V-g — the record locals this function only ever reads, off the raw body: one
   // input of the view elision at a bind.
   pub read_only_locals: vector<boolean>,
+  // Which locals can hold the same store (`scope_store_flow::sources`), read at a record return.
+  pub store_flow: vector<integer>,
   pub callref_join_bases: vector<VarList>,
   pub snapshot_witness: vector<integer>,
   // loft#849, @PLN139 — the variables that no longer own what they hold, so their scope end
