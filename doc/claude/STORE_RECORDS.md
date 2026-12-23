@@ -949,9 +949,8 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
   - *A rebind copied from inside the store it owns* — cell `O-Owner/a-rebind-copied-from-inside-
     its-own-store-…`, switch `LOFT_C_ALIASED_PRIOR_KEEP=1`: `--native` reads **MISS** (leak), the
     C writer's free of the old store is not in the IR the records read.  Owed: its record.
-  - *A view temp joined into a rebound local's deps* (`covered_by_deps`, `@FR-O-Borrow`) — no
-    cell or switch yet: only lil's natively built elaborator shows it, freeing `cx`'s store twice
-    in `walk_fn_lints`.  Owed: the shape as a suite cell, a switch on the cure, its checker reading.
+  - *A view temp joined into a rebound local's deps* (`covered_by_deps`) — seen only in lil's
+    native elaborator (`walk_fn_lints` frees twice).  Owed: a cell, a switch on the cure, a reading.
   - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
     `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
     (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness
