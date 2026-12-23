@@ -843,14 +843,17 @@ stack. No extra allocation occurs on the resume path.
 
 ## What a step costs
 
-A step of a generator is a call through the generator table on both backends, and no rewrite
-inlines a generator into the loop that consumes it.  So a lazy pipeline walked whole costs
-several times the eager chain over a vector, and many times the loop written by hand; it wins
-where the walk stops early or the source has no end.  Where each backend spends a step, and
-what the unspent forms measure:
-[COROUTINE-history.md](COROUTINE-history.md#what-a-generator-step-costs-measured).
+A step of a generator is a call through the generator table on both backends: its frame is
+loaded, run to the next `yield` and saved.  A generator that one `for` makes and walks, and
+that nothing else names, pays none of it: it runs as that loop (`@FR-R-GenInline`), and a
+chain of such generators (the standard library's `map` and `filter` over a cursor among them)
+is one loop that builds nothing, faster than the eager chain over a vector.  `LOFT_TRACE_GEN_INLINE=1`
+names each site inlined or kept, and why.
 
-Three things a step pays for and seldom uses, each removable without a change of meaning:
+A generator the rule keeps still steps through the table: one that holds a store (a text or a
+vector local, a vector parameter), one that yields at two statements, one whose item is not a
+number, and any cursor a program names again.  Two things such a step pays for and seldom
+uses, each removable without a change of meaning:
 
 - **C backend:** the walk remainder and the peek stash are handled on every step
   (`loft_gen_next` in `loft_rt.h`), and the table is looked up three times a step.
@@ -858,9 +861,9 @@ Three things a step pays for and seldom uses, each removable without a change of
   frame's local size is worked out again on every resume, and every step hashes the cursor's
   key for the peek stash (`coroutine_yield`, `coroutine_step`, `coroutine_next` in
   `src/state/mod.rs`).
-- **Both:** a generator whose only consumer is one `for` or one fold could run as that loop,
-  as a comprehension over a vector already does (`@FR-R-Stream`).
 
+Where each backend spends a step, and what the forms measure:
+[COROUTINE-history.md](COROUTINE-history.md#what-a-generator-step-costs-measured).
 Measure a pipeline with `loft --native-emit out.c prog.loft`, the C compiler at `-O3`, and
 `valgrind --tool=callgrind` on the result; the interpreter with callgrind on the release
 binary against a run of a few steps.

@@ -258,6 +258,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-ForwardWalk)` | `R-ForwardWalk` parse |
 | `(R-FrameHeadroom)` | not counted — executor: one capacity test per frame entry |
 | `(R-Fuse)` | `R-Fuse` interp · `/field` interp · `/jump` interp · `/tag` interp · `/text` interp |
+| `(R-GenInline)` | `R-GenInline` ir |
 | `(R-GuardedChain)` | `R-GuardedChain` c · `/operators` c · `/versions` c |
 | `(R-HandOver)` | `/rotate` c |
 | `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c |
@@ -7565,6 +7566,56 @@ comprehension fills a buffer the function is handed.  Guard `tests/stream_fusion
 `tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft`: every case answers the
 staged answer on every backend with the rule on and off, and the trace names exactly the walks
 fused and kept.
+
+### A generator one loop makes and walks runs as that loop
+
+```
+  (R-GenInline)  A generator that one `for` makes and walks, and that nothing else names,
+                 is not made: its body runs where the loop stood, and the loop's body runs
+                 at the `yield`, its element bound to the yielded value.  The shape, in one
+                 statement list: `G = gen(args)`; later the loop whose first statements are
+                 `x = OpCoroutineNext(G)` and the exhausted test; and `OpFreeRef(G)` where
+                 the scope pass released it.  `G` is named nowhere else, so no program can
+                 step, peek, count or hand on the cursor.
+                 ORDER.  A generator runs from one `yield` to the next between two turns of
+                 the loop that walks it; here the same statements run in the same order, in
+                 one frame.  The arguments are bound to fresh locals where `G` was made, in
+                 their order.
+                 The CALLEE is admitted when what it holds needs no release: it is a loft
+                 function that is not on the chain being inlined; its parameters are
+                 numbers, functions and cursors; it yields a number, at ONE statement
+                 (a statement of a block, a loop or an arm of an `if`); it frees nothing
+                 but a cursor parameter; and it neither sets its cursor position nor holds
+                 a parallel or raw statement.  Its `return` is the end of the walk.
+                 A FUNCTION parameter whose argument is a function by number, and which the
+                 callee only calls, is called directly; any other is bound as a value.
+                 A CURSOR parameter the callee walks in one loop outside every other loop,
+                 and names nowhere else but its release, whose argument is itself an
+                 admitted generator call, is inlined the same way: a chain becomes one
+                 loop.  Any other cursor argument must be a call (a fresh cursor, never a
+                 variable another holder shares) and stays a cursor; the callee's own
+                 release then has to run, so the site is admitted only when the consuming
+                 body cannot leave the loop early and the callee has no early `return`.
+                 JUMPS.  A `break` of the consuming loop leaves the generator's loops and
+                 the rest of its body; a `continue` ends the turn at the `yield`; a jump to
+                 a loop around the site, and a `return`, leave as they did.  Nothing the
+                 generator held is skipped by them: an admitted callee holds no store.
+                 Anything else keeps the generator.
+                 Switch `LOFT_NO_GEN_INLINE=1`; `LOFT_TRACE_GEN_INLINE=1` names each site
+                 inlined or kept, and why.
+```
+
+**In words.**  A step of a generator is a call through the generator table: its frame is
+loaded, run to the next `yield` and saved (`@FR-G-Next`).  Where one loop is the generator's
+whole life, none of that can be observed, and the generator is the loop it describes.  The
+standard library's `map` and `filter` over a cursor (`@FR-I-Map`, `@FR-I-Filter`) are such
+generators, so a lazy chain over a generator of numbers is one loop that builds nothing.
+Site: `opt::gen_inline::rewrite_program`, after `(R-Stream)`; it lays out the frame of each
+function it changes again.  Not reached yet: a generator that holds a store (a text or a
+vector local, a vector parameter: the standard library's cursor over a vector is one), one
+that yields at two statements, and an item that is not a number.  Guard
+`tests/coroutine_inline.rs`: every case answers the staged answer on both backends with the
+rule on and off, and the trace names exactly the generators inlined and kept.
 
 ### A log message without effect is formatted only when its record is written
 

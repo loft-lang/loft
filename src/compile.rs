@@ -79,6 +79,12 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("close/value_record");
     crate::value_record::rewrite_program(data, database);
     laps.lap("value_record");
+    // `@FR-R-GenInline` — a generator one `for` makes and walks runs as that loop.  Before the
+    // leaf inliner, so a function the generator was handed by number, and now calls directly,
+    // is inlined with every other scalar leaf.
+    crate::timeout::checkpoint_phase("close/gen_inline");
+    crate::opt::gen_inline::rewrite_program(data);
+    laps.lap("gen_inline");
     // `@FR-R-InlineLeaf` (with `R-MaskRange`, `R-SingleUse`, `R-ScaleFold` inside the
     // inlined bodies) — after the value records, so a leaf it inlines is final.
     crate::timeout::checkpoint_phase("close/leaf_inline");
@@ -127,11 +133,6 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("close/stream");
     crate::opt::stream::rewrite_program(data);
     laps.lap("stream");
-    // `@FR-R-GenInline` — a generator one `for` makes and walks runs as that loop.  After the
-    // stream rewrite, which reads the walks over vectors as the parser wrote them.
-    crate::timeout::checkpoint_phase("close/gen_inline");
-    crate::opt::gen_inline::rewrite_program(data);
-    laps.lap("gen_inline");
     // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
     // would be written.  After the leaf inlining, so a message calling a scalar helper is read
     // as the operators it inlined to.
