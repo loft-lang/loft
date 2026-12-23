@@ -5,7 +5,7 @@
 # moves it, with the reason.
 suite	3677c2843812db12f07c39dbb94de7bbd20df4ee
 
-layer	elab	agree	2218	of	2987
+layer	elab	agree	2222	of	2987
 elab	differ	lib/code.loft
 elab	differ	lib/loft_bgen/src/loft_bgen.loft
 elab	refused	lib/loft_cgen/src/cgen_split.loft
@@ -14,14 +14,14 @@ elab	differ	lib/loft_cgen/src/loft_cgen.loft
 elab	differ	lib/loft_cgen/tests/loft_cgen_test.loft
 elab	refused	lib/loft_ir/src/binds.loft
 elab	refused	lib/loft_ir/src/char_walk.loft
-elab	refused	lib/loft_ir/src/consts.loft
+elab	differ	lib/loft_ir/src/consts.loft
 elab	differ	lib/loft_ir/src/el_ir.loft
 elab	differ	lib/loft_ir/src/fold.loft
 elab	differ	lib/loft_ir/src/frame.loft
 elab	refused	lib/loft_ir/src/gen_facts.loft
 elab	differ	lib/loft_ir/src/ir.loft
 elab	differ	lib/loft_ir/src/load.loft
-elab	refused	lib/loft_ir/src/loft_ir.loft
+elab	differ	lib/loft_ir/src/loft_ir.loft
 elab	differ	lib/loft_ir/src/loop_shape.loft
 elab	refused	lib/loft_ir/src/lower.loft
 elab	differ	lib/loft_ir/src/narrow.loft
@@ -185,7 +185,6 @@ elab	differ	loft-suite/rules/calls/F-Ret/a-returned-branch-binds-each-arm-when-o
 elab	differ	loft-suite/rules/calls/F-Ret/a-text-match-tail-answers-each-arms-value-whatever-its-lowering-or-declaration-order.loft
 elab	differ	loft-suite/rules/calls/F-Ret/an-early-literal-return-beside-a-local-tail-answers-each-exit.loft
 elab	refused	loft-suite/rules/calls/F-Return/a-function-answers-the-value-its-return-or-its-tail-names.loft
-elab	differ	loft-suite/rules/calls/F-Return/a-function-value-that-answers-its-parameter-answers-a-copy-the-caller-owns.loft
 elab	unaligned	loft-suite/rules/closures/L-Apply/a-closure-call-reduces-its-arguments-in-order-and-drops-its-frame.loft
 elab	unaligned	loft-suite/rules/closures/L-Apply/a-fn-field-read-off-a-call-runs-the-call-once.loft
 elab	differ	loft-suite/rules/closures/L-Apply/a-function-value-that-returns-a-function-compiles-natively.loft
@@ -546,7 +545,6 @@ elab	differ	loft-suite/rules/ownership/O-NoDiverge/2452-a-returned-join-of-two-n
 elab	differ	loft-suite/rules/ownership/O-NoDiverge/a-copy-at-a-bind-is-the-same-copy-on-both-backends.loft
 elab	differ	loft-suite/rules/ownership/O-Opaque/2922-a-vector-through-a-fn-typed-parameter-is-the-callers-to-free.loft
 elab	differ	loft-suite/rules/ownership/O-Opaque/a-lambda-forwarding-a-captured-function-copies-its-answer-in.loft
-elab	differ	loft-suite/rules/ownership/O-Opaque/a-plain-bind-of-a-fn-ref-result-owns-a-copy-on-every-arm.loft
 elab	differ	loft-suite/rules/ownership/O-Oracle/2471-a-tuple-argument-is-witnessed-by-its-heap-member.loft
 elab	differ	loft-suite/rules/ownership/O-Oracle/2472-a-tuple-argument-with-several-heap-members-is-witnessed-by-each.loft
 elab	differ	loft-suite/rules/ownership/O-Oracle/a-rewritten-enum-tail-in-a-renamed-return-buffer-is-lifted-and-freed.loft
@@ -573,7 +571,6 @@ elab	unaligned	loft-suite/rules/rewrites/R-Demote/a-front-push-moves-the-old-nod
 elab	refused	loft-suite/rules/rewrites/R-ElemFirst/a-row-is-built-in-its-element-filling-its-own-vector.loft
 elab	differ	loft-suite/rules/rewrites/R-ElementPath/an-element-read-in-range-answers-what-the-full-path-answers.loft
 elab	differ	loft-suite/rules/rewrites/R-FieldAppend/an-append-to-a-record-field-lands-in-its-own-slot.loft
-elab	differ	loft-suite/rules/rewrites/R-FnRefBuffer/a-function-value-fills-mints-or-borrows-and-the-bind-tells-which.loft
 elab	unaligned	loft-suite/rules/rewrites/R-FnRefValue/a-fn-ref-dispatch-answers-the-tuple-its-arms-answer.loft
 elab	differ	loft-suite/rules/rewrites/R-ForwardResult/a-returned-local-built-by-a-call-holds-the-header-and-the-appended-payload.loft
 elab	differ	loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-length-where-the-body-can-change-it.loft
@@ -701,7 +698,6 @@ elab	differ	tests/scripts/1017b-a-conditional-borrow-into-its-own-binding.loft
 elab	differ	tests/scripts/1026-generic-discharged-null-return.loft
 elab	differ	tests/scripts/1092-lexer-revert-restores-the-cursor.loft
 elab	differ	tests/scripts/1259-the-parser-library-accepts-the-language-it-documents.loft
-elab	differ	tests/scripts/13-map-filter-reduce.loft
 elab	differ	tests/scripts/1300-a-generic-header-binds-its-own-type-variable.loft
 elab	differ	tests/scripts/1326-a-captured-keyed-collection-rebind-replaces.loft
 elab	differ	tests/scripts/1331-a-repointed-literal-accumulator-is-detached.loft
