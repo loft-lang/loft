@@ -153,17 +153,25 @@ fn header(ops: &Ops, lp: &Block, g: u16) -> Option<(u16, usize)> {
     Some((*elem, at[1] + 1))
 }
 
-/// Where statement `v` holds the loop that steps cursor `g`: `v` itself (`None`), or the
-/// statement of the block `v` is (`Some`), which is where a `for` over a named cursor puts
-/// its loop.
-fn site_loop(ops: &Ops, v: &Value, g: u16) -> Option<Option<usize>> {
+/// Where a statement holds the loop that steps a cursor.
+#[derive(Clone, Copy)]
+enum Held {
+    /// The statement is that loop.
+    Here,
+    /// The statement is a block and the loop is this statement of it: where a `for` over a
+    /// named cursor puts its loop.
+    Inside(usize),
+}
+
+/// Where statement `v` holds the loop that steps cursor `g`.
+fn site_loop(ops: &Ops, v: &Value, g: u16) -> Option<Held> {
     match v.unspan() {
-        Value::Loop(lp) if header(ops, lp, g).is_some() => Some(None),
+        Value::Loop(lp) if header(ops, lp, g).is_some() => Some(Held::Here),
         Value::Block(b) => b
             .operators
             .iter()
             .position(|o| matches!(o.unspan(), Value::Loop(lp) if header(ops, lp, g).is_some()))
-            .map(Some),
+            .map(Held::Inside),
         _ => None,
     }
 }
@@ -810,7 +818,7 @@ fn rewrite_list(
             let (named, frees) = root_counts.get(&cursor).copied().unwrap_or((0, 0));
             let verdict = if named == 3 + frees {
                 let held = match (list[loop_at].unspan(), inner) {
-                    (Value::Block(b), Some(k)) => b.operators[k].unspan(),
+                    (Value::Block(b), Held::Inside(k)) => b.operators[k].unspan(),
                     (v, _) => v,
                 };
                 let Value::Loop(lp) = held else {
@@ -839,7 +847,7 @@ fn rewrite_list(
             match verdict {
                 Ok(pl) => {
                     let (slot, scope) = match (list[loop_at].unspan_mut(), inner) {
-                        (Value::Block(b), Some(k)) => (&mut b.operators[k], b.scope),
+                        (Value::Block(b), Held::Inside(k)) => (&mut b.operators[k], b.scope),
                         _ => (&mut list[loop_at], scope),
                     };
                     let Value::Loop(lp) = slot.unspan_mut() else {

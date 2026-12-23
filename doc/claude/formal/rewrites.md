@@ -7580,9 +7580,10 @@ fused and kept.
                  is not made: its body runs where the loop stood, and the loop's body runs
                  at the `yield`, its element bound to the yielded value.  The shape, in one
                  statement list: `G = gen(args)`; later the loop whose first statements are
-                 `x = OpCoroutineNext(G)` and the exhausted test; and `OpFreeRef(G)` where
-                 the scope pass released it.  `G` is named nowhere else, so no program can
-                 step, peek, count or hand on the cursor.
+                 `x = OpCoroutineNext(G)` and the exhausted test, standing in that list or
+                 in the block a `for` over a named cursor makes (`c = gen(args); for x in
+                 c`); and `OpFreeRef(G)` where the scope pass released it.  `G` is named
+                 nowhere else, so no program can step, peek, count or hand on the cursor.
                  ORDER.  A generator runs from one `yield` to the next between two turns of
                  the loop that walks it; here the same statements run in the same order, in
                  one frame.  The arguments are bound to fresh locals where `G` was made, in
@@ -7610,9 +7611,8 @@ fused and kept.
                  (`(R-WalkPlain)`, `(R-ForwardWalk)`), and the position the generator
                  noted for its cursor is not noted, since no cursor is made.  The clause
                  is taken before the walks are decided and the scope pass places the
-                 releases, and only where the loop's body does not name the vector or the
-                 record its field is read from: what a
-                 body does to a vector it walks through a cursor is the cursor's to follow
+                 releases, so the loop's body may name the vector: an append, a removal or
+                 a write the body makes is followed as in any walk of the caller
                  (`(I-Position)`).  At such a site every function argument is a function
                  by number and every cursor of the chain is inlined; a source a write can
                  replace under the walk is already its copy there (`(I-Replace)`).

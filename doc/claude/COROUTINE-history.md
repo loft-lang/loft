@@ -375,4 +375,42 @@ The emitted loop is the hand loop's: the vector's header held before the loop, a
 index, the `filter` test and the `map` expression in the body.  A cursor that stays a value
 (named again, or over a vector its loop's body names) is as slow as the table above says.
 
+### Where the lazy form still loses (2026-12-23)
 
+C at `-O3`, best of three, 20 million numbers unless said; each lazy shape beside the loop a
+programmer would write by hand, after the field clause, the named cursor, the body that
+names its vector and the narrowed copy landed:
+
+| shape | hand loop | lazy | before that day |
+|---|---|---|---|
+| `map(filter(v as iterator<T>, p), f)` in a `for` | 0.094 s | 0.092 s | 0.94 s |
+| the same over a field, `d.items as iterator<T>` | 0.094 s | 0.093 s | 1.0 s |
+| the chain bound to a name, then walked | 0.094 s | 0.086 s | 1.03 s |
+| the loop's body reads `len(v)` | 0.094 s | 0.113 s | 0.91 s |
+| over a call's result, `f(v) as iterator<T>` | 0.171 s | 0.99 s | |
+| the chain handed to a function that walks it | 0.094 s | 0.93 s | |
+| a generator of the program walking a vector, two `yield`s | | 0.42 s | |
+| a generator of the program walking a range, two `yield`s | 0.022 s | 0.14 s | |
+| `filter` over 2 million texts | 0.117 s | 0.30 s (eager 0.21 s) | |
+| `filter` over 5 million records | 0.081 s | 0.77 s (eager 0.17 s) | |
+| `filter` over the characters of a 4 MB text | 0.018 s | 0.058 s | |
+
+What a stepped item costs, from those rows and a profile of the chain handed on (300 000
+numbers, 310 instructions an item after the two notes were removed by hand):
+
+- A step of a generator that walks a range: 7 ns.  This is the floor of a step.
+- A generator that walks a vector pays 12 ns more: its walk is registered, since a `yield`
+  hands control to code that may move the vector's elements (`(R-WalkPlain)`).
+- The standard library's vector cursor pays 25 ns more again: on every item it notes the
+  position (`OpCursorSetPos`) and stages the remainder for `#remove`
+  (`OpCursorStageVecRemove`, which registers a second walk), whether or not the cursor's
+  type keeps `#index` or `#remove`.  Removing both notes from the emitted C by hand took the
+  chain handed on from 0.98 s to 0.53 s; without the remainder alone it ran in 0.63 s.
+- Items that are texts or records are never inlined: the pass after the scope pass refuses
+  a generator that holds a store, and the vector clause takes numbers only.
+
+The copy of a cursor's source was also narrowed that day: a cursor made in a loop copied its
+source on every write to it in the function, the first assignment before the loop included.
+A write now reaches a cursor only where it follows the cursor in the text or stands with it
+in one loop (`LOFT_NO_WALK_LOOP_REACH=1` brings the old answer back); the guard's program
+emits 15 copies with it and 49 without.

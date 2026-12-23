@@ -5705,9 +5705,7 @@ use #count instead"
             self.last_range_till = None;
             self.last_range_open = None;
             let in_from = *self.lexer.peek_pos();
-            let outer_source = std::mem::replace(&mut self.for_source_loop, loop_nr);
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
-            self.for_source_loop = outer_source;
             let in_spelling = self.lexer.text_between(&in_from, self.lexer.peek_pos());
             // `@FR-I-Break` — the loop over a VARIABLE records it as its cursor here, on
             // both passes and for every source kind, so `c#break` in the body names this loop.

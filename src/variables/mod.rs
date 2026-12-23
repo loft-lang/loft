@@ -2090,9 +2090,21 @@ impl Function {
         depth
     }
 
-    /// The loop around loop `loop_nr`, or `u16::MAX` when it stands in no loop.
-    pub(crate) fn loop_around(&self, loop_nr: u16) -> u16 {
-        self.loops[loop_nr as usize].inside
+    /// Whether a statement in loop `a` and one in loop `b` stand in one loop together: some
+    /// loop is `a` or around it, and `b` or around it.  `u16::MAX` stands in no loop.
+    pub(crate) fn loops_meet(&self, a: u16, b: u16) -> bool {
+        let mut x = a;
+        while x != u16::MAX {
+            let mut y = b;
+            while y != u16::MAX {
+                if x == y {
+                    return true;
+                }
+                y = self.loops[y as usize].inside;
+            }
+            x = self.loops[x as usize].inside;
+        }
+        false
     }
 
     /**

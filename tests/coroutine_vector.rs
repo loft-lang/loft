@@ -333,6 +333,90 @@ fn v_n_left_early() -> text {
   "{total}/{n}/{len(v)}"
 }
 
+// `@FR-I-Replace` — a write reaches a cursor it follows in the text or shares a loop with: a
+// cursor kept across the turns of a loop, a write in a loop that ended before the cursor was
+// made, and a write under the walk in a loop around it.
+fn v_r_turn_before() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  c = v as iterator<integer>;
+  for k in 0..3 {
+    if k == 1 { v = [9, 9]; }
+    if k == 0 { c = v as iterator<integer>; }
+  }
+  for x in c { total += x; }
+  total * 10 + len(v)
+}
+fn v_r_earlier_loop() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for k in 0..2 { v = [k + 1, k + 2]; }
+  for j in 0..2 { for x in map(v as iterator<integer>, |x| { x * 10 }) { total += x + j; } }
+  total
+}
+fn v_r_same_loop_after() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for _k in 0..2 {
+    for x in map(v as iterator<integer>, |x| { x * 10 }) { total += x; if x == 20 { v = [5]; } }
+  }
+  total * 10 + len(v)
+}
+
+// A field whose loop body appends to it, removes from it, replaces it or its record, reads
+// it, and a field's cursor bound to a name: `total/turns/len(d.items)`, by hand.
+fn v_fm_append() -> text {
+  d = Shelf { items: [1, 2, 3], n: 0 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x; n += 1; if len(d.items) < 5 { d.items += [x + 10]; } }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_append_many() -> text {
+  d = Shelf { items: [1], n: 0 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x; n += 1; if len(d.items) < 3000 { d.items += [1]; } }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_remove() -> text {
+  d = Shelf { items: [1, 2, 3, 4, 5], n: 0 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 3 { d.items.remove(0); } }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_replace() -> text {
+  d = Shelf { items: [1, 2, 3], n: 0 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 2 { d.items = [7, 8]; } }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_record_replaced() -> text {
+  d = Shelf { items: [1, 2, 3], n: 0 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 2 { d = Shelf { items: [7], n: 0 }; } }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_reads() -> text {
+  d = Shelf { items: [1, 2, 3], n: 4 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x + d.n + d.items[0]; n += 1; }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_named() -> text {
+  d = Shelf { items: [1, 2, 3], n: 4 };
+  total = 0;
+  n = 0;
+  c = map(d.items as iterator<integer>, |x| { x * 2 });
+  d.items += [4];
+  for x in c { total += x; n += 1; }
+  "{total}/{n}/{len(d.items)}"
+}
+
 fn main() {
   println("v_chain {v_chain()}");
   println("v_direct {v_direct()}");
@@ -378,6 +462,16 @@ fn main() {
   println("v_n_stepped_first {v_n_stepped_first()}");
   println("v_n_in_loop {v_n_in_loop()}");
   println("v_n_left_early {v_n_left_early()}");
+  println("v_r_turn_before {v_r_turn_before()}");
+  println("v_r_earlier_loop {v_r_earlier_loop()}");
+  println("v_r_same_loop_after {v_r_same_loop_after()}");
+  println("v_fm_append {v_fm_append()}");
+  println("v_fm_append_many {v_fm_append_many()}");
+  println("v_fm_remove {v_fm_remove()}");
+  println("v_fm_replace {v_fm_replace()}");
+  println("v_fm_record_replaced {v_fm_record_replaced()}");
+  println("v_fm_reads {v_fm_reads()}");
+  println("v_fm_named {v_fm_named()}");
 }
 "#;
 
@@ -425,7 +519,17 @@ v_n_grown_between 100/4/4\n\
 v_n_replaced_between 60/3/2\n\
 v_n_stepped_first 50/2/10\n\
 v_n_in_loop 27/9/3\n\
-v_n_left_early 30/2/4\n";
+v_n_left_early 30/2/4\n\
+v_r_turn_before 62\n\
+v_r_earlier_loop 102\n\
+v_r_same_loop_after 1101\n\
+v_fm_append 29/5/5\n\
+v_fm_append_many 3000/3000/3000\n\
+v_fm_remove 15/5/4\n\
+v_fm_replace 6/3/2\n\
+v_fm_record_replaced 6/3/1\n\
+v_fm_reads 21/3/3\n\
+v_fm_named 20/4/4\n";
 
 /// The rule's verdict per site, sorted.
 const VERDICTS: &[&str] = &[
@@ -441,6 +545,14 @@ const VERDICTS: &[&str] = &[
     "n_v_field_local i_15integer#integer_t_8iterator_map inlined",
     "n_v_field_nested i_7integer_t_8iterator_filter inlined",
     "n_v_floats i_11float#float_t_8iterator_map inlined",
+    "n_v_fm_append i_15integer#integer_t_8iterator_map inlined",
+    "n_v_fm_append_many i_15integer#integer_t_8iterator_map inlined",
+    "n_v_fm_named i_15integer#integer_t_8iterator_map inlined",
+    "n_v_fm_reads i_15integer#integer_t_8iterator_map inlined",
+    "n_v_fm_record_replaced i_15integer#integer_t_8iterator_map inlined",
+    "n_v_fm_remove i_15integer#integer_t_8iterator_map inlined",
+    "n_v_fm_replace i_15integer#integer_t_8iterator_map inlined",
+    "n_v_held i_15integer#integer_t_8iterator_map kept: the generator is named beyond its one loop",
     "n_v_into_vector i_15integer#integer_t_8iterator_map inlined",
     "n_v_keeps_index i_7integer_n___cursor_vector kept: the generator is named beyond its one loop",
     "n_v_leaves_early i_7integer_t_8iterator_filter inlined",
@@ -469,18 +581,23 @@ const VERDICTS: &[&str] = &[
     "n_v_r_callee i_15integer#integer_t_8iterator_map inlined",
     "n_v_r_comprehension i_7integer_n___cursor_vector inlined",
     "n_v_r_direct i_7integer_n___cursor_vector inlined",
+    "n_v_r_earlier_loop i_15integer#integer_t_8iterator_map inlined",
     "n_v_r_outer i_7integer_t_8iterator_filter inlined",
+    "n_v_r_same_loop_after i_15integer#integer_t_8iterator_map inlined",
+    "n_v_r_turn_before i_7integer_n___cursor_vector kept: the generator is named beyond its one loop",
     "n_v_rev_walk i_15integer#integer_t_8iterator_map inlined",
     "n_v_skips i_15integer#integer_t_8iterator_map inlined",
     "n_v_twice i_15integer#integer_t_8iterator_map inlined",
     "n_v_twice i_7integer_t_8iterator_filter inlined",
 ];
 
-/// The cells whose source a write can replace while the cursor lives: a write in the body
-/// (`v_body_replaces`, `v_r_direct`, `v_r_comprehension`), through a callee (`v_r_callee`),
-/// after the loop (`v_r_after`), and a cursor made inside another loop (`v_nested`,
-/// `v_r_outer`).  Every other cell reads its vector where it lies.
-const COPIES: usize = 7;
+/// The copies of the cells whose source a write can replace while the cursor lives: a write
+/// in the body (`v_body_replaces`, `v_m_replace`, `v_fm_replace`, `v_fm_record_replaced`,
+/// `v_r_direct`, `v_r_comprehension`, `v_r_same_loop_after`), through a callee (`v_r_callee`), after the cursor was made
+/// (`v_r_after`, `v_n_replaced_between`), and in a loop the cursor shares (`v_r_outer`, and
+/// `v_r_turn_before` with four).  Every other cell reads its vector where it lies: a write
+/// before the loops around the cursor (`v_nested`, `v_n_in_loop`, `v_r_earlier_loop`) is none.
+const COPIES: usize = 15;
 
 fn file(tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("loft_gen_vector_{}", std::process::id()));
@@ -547,7 +664,7 @@ fn the_rule_inlines_exactly_the_walks_it_admits() {
 }
 
 /// The copies of a walked vector, and the registered walks, in the C emitted for the program.
-fn emitted(tag: &str, header_cursor_off: bool) -> (usize, usize) {
+fn emitted(tag: &str, reach_off: bool) -> (usize, usize) {
     let src = file(tag);
     let c = fa::with_extension(&src, "c");
     let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
@@ -556,8 +673,8 @@ fn emitted(tag: &str, header_cursor_off: bool) -> (usize, usize) {
         .arg(&src)
         .env("LOFT_TIMEOUT", "300")
         .env("LOFT_NO_CACHE", "1");
-    if header_cursor_off {
-        cmd.env("LOFT_NO_WALK_HEADER_CURSOR", "1");
+    if reach_off {
+        cmd.env("LOFT_NO_WALK_LOOP_REACH", "1");
     }
     let out = cmd.output().expect("run loft");
     assert!(
@@ -584,13 +701,14 @@ fn a_vector_is_copied_only_where_a_write_can_replace_it() {
     }
     let (copies, registered) = emitted("emit", false);
     assert_eq!(copies, COPIES, "copies of a walked vector in the emitted C");
-    // The one registered walk left is the vector cursor's own, for the cells that keep it.
-    assert_eq!(registered, 1, "registered walks in the emitted C");
-    // With the header cursor counted as made inside its loop, every cell whose vector was
-    // assigned before the loop copies it.
+    // The vector cursor's own walk, for the cells that keep it, and the five loops whose
+    // body appends to the vector they walk.
+    assert_eq!(registered, 6, "registered walks in the emitted C");
+    // With every write counted against a cursor made in a loop, a loop's header included,
+    // the cells whose vector was assigned before that loop copy it too.
     let (copies, _) = emitted("emit_off", true);
     assert!(
-        copies > COPIES + 10,
+        copies > COPIES + 20,
         "the switch brings the copies back: {copies}"
     );
 }
