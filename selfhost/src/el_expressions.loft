@@ -2314,7 +2314,9 @@ fn keyed_copied_roots(e: el::El, vars: el_vars::Vars, n: ir::Node) -> vector<int
         match items[1]! {
           NdCall { def_nr, args } => {
             if el::def(e, def_nr).name == "OpReplaceKeyed" && len(args) > 0 {
-              r = place_root(e, args[0]!);
+              // (A copied capture read's root is the closure, `capture_read_root`, as Rust's
+              // `keyed_field_leaves_copy_out` pushes it.)
+              r = if capture_read_root(e, vars, args[0]!) >= 0 { e.closure_var } else { place_root(e, args[0]!) };
               return if r >= 0 { [r] } else { [] };
             }
           },
