@@ -79,6 +79,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  F-ParamHeap — capture, like a call, shares heap state, copies scalars).  A
                  captured FN-REF is such a value: its closure record is shared, and owned or
                  borrowed by (L-CapOwn) exactly as a captured struct is.
+                 A closure built in a loop takes a COPY of a captured closure that itself captures
+                 plain values it does not write (scalars, texts): nothing can tell that copy from
+                 the original, and it has one owner (`src/scopes/capture_copy.rs`).
                  WHICH store is shared is (O-Latest)'s answer — the backing the capture named AT
                  THE BUILD — so a local rebound after the capture does not release the store it
                  displaces, since the closure still shares it (loft#1085), the record keeps that

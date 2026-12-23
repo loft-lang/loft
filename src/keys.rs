@@ -3776,6 +3776,14 @@ pub fn pass_end_capture_let_go() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_CAPTURE_LET_GO"))
 }
 
+/// `LOFT_NO_CAPTURED_CLOSURE_COPY=1` — a closure built in a loop shares the record of a closure it
+/// captures instead of taking a copy (`capture_copy`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn captured_closure_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_CLOSURE_COPY"))
+}
+
 /// `LOFT_NO_ONE_CAPTURED_BACKING=1` — a vector local captured in a loop keeps a backing per
 /// literal it is bound to (`capture_home`, `@FR-L-CapOwn`).
 #[must_use]
