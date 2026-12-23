@@ -7520,12 +7520,18 @@ impl Data {
     /// The definitions the C backend works from: each `#c_twin`'s loft body taken out, so the
     /// function is, to every pass of that backend, the `#c` binding it is there — the C routine
     /// with its declared arguments, no variant, no hoisted input.  The numbers of the twins come
-    /// with it (`Cx::c_twins`): their C routine may take a float, a binding's cannot.  `None`
-    /// when the program has no twin.
+    /// with it (`Cx::c_twins`): their C routine may take a float, a binding's cannot.  A twin
+    /// placed from its file's header (@PLN249) is one too: its body is in its file's unit, so
+    /// the definition holds none, and its header says it has one (`bodied_elsewhere`) — read
+    /// as a binding, a call passing it a float is refused where the file's own build writes
+    /// it.  `None` when the program has no twin.
     #[must_use]
     pub fn with_c_twins_bound(&self) -> Option<(Data, Vec<u32>)> {
         let twins: Vec<u32> = (0..self.definitions())
-            .filter(|&d| self.def(d).is_c_twin())
+            .filter(|&d| {
+                let def = self.def(d);
+                def.is_c_twin() || (!def.c_sig.is_empty() && self.bodied_elsewhere.contains(&d))
+            })
             .collect();
         if twins.is_empty() {
             return None;
