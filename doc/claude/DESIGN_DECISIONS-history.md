@@ -5578,3 +5578,40 @@ Alternatives weighed:
   construct that 23 loops would use.
 
 Revisit trigger: flag loops in consumers' code that a function answering `T?` cannot replace.
+
+## C212 — `map` and `filter` give back the kind they were given
+
+Decided 2026-12-23 by the owner: *"a programmer should not have to pick one above the other,
+we should give the correct one"*, against a pair of lazy names beside the eager ones.
+
+Measured before the change, on a build of `main` (`54be50fce`):
+
+- `map` and `filter` over a generator were eager in both call spellings: `up(1, 9).filter(t)`
+  ran `t` 8 times and printed `[2,4,6,8]`.
+- A program's own `map` / `filter` on `iterator<T>` took a cursor receiver in both spellings
+  on both backends, and a vector kept the built-in: the receiver's kind already decided.
+- A library on the path that defined `filter` on a cursor took the call over from a program
+  that never named the library (loft-lang/loft#2972).  With the two names in the standard
+  library a library can no longer define them.
+
+Measured with the change, 17 probe programs, each on the interpreter and the C backend with
+the same answer: the test of a filter runs 0 times before the first step and twice when the
+loop is left at the first kept item; a vector, a keyed collection and a slice keep their
+vector; `v as iterator<T>` becomes lazy; a generator declared below the call types the same;
+text items leave no store behind.  The 20 programs under `tests/scripts`, `tests/docs`,
+`tests/comparisons` and `examples` that call `map(` or `filter(` print the same on both
+builds.  Not measured: the language suite (its checkout was empty where this ran) and the
+loft-in-loft front end, whose four sites in `selfhost/src/el_ex_member.loft` still take the
+vector lowering for a cursor.
+
+Alternatives weighed:
+
+- **A — the receiver's kind decides** (taken).
+- **B — the compiler picks by how the answer is used.**  Refused: a `break` or a `len` added
+  below the call would change what the call does.
+- **C — two pairs of names**, the eager ones and `lazy_map` / `lazy_filter`.  Refused by the
+  owner: it hands the programmer a choice with a silent wrong side.
+
+What the lazy form costs, and what would remove the cost:
+[COROUTINE-history.md](COROUTINE-history.md#what-a-generator-step-costs-measured).
+

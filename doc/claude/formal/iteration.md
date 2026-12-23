@@ -506,7 +506,7 @@ under *Writes while a walk runs* says.  Pinned by `loft-suite/attic/scripts/iter
 
 > **Combinators are vector methods, not text methods.** `t.map(…)` / `t.filter(…)` are **not**
 > valid — `.map`/`.filter`/`.reduce` (`I-Map`/`I-Filter`/`I-Reduce`) dispatch on a vector, a
-> keyed collection or a generator, and text is `Unknown field text.map`. Text participates in the combinator
+> keyed collection or a cursor, and text is `Unknown field text.map`. Text participates in the combinator
 > world only as a **comprehension source**: `[for c in t { f(c) }]` builds a `vector<…>` of
 > per-codepoint results (this IS how you "map over text"). So text is a first-class `for` /
 > comprehension source but never a `.method` combinator receiver.
@@ -514,8 +514,10 @@ under *Writes while a walk runs* says.  Pinned by `loft-suite/attic/scripts/iter
 ### Combinators desugar to a comprehension over the same loop
 
 ```
-  (I-Map)      src.map(f)         ≡  [ for x in src { f(x) } ]
+  (I-Map)      src.map(f)         ≡  [ for x in src { f(x) } ]               src a vector or a keyed collection
+               cur.map(f)         ≡  gen { for x in cur { yield f(x) } }      cur a cursor (iterator<T>)
   (I-Filter)   src.filter(p)      ≡  [ for x in src if p(x) { x } ]          (keeps x where p(x))
+               cur.filter(p)      ≡  gen { for x in cur { if p(x) { yield x } } }
   (I-Reduce)   src.reduce(a, g)   ≡  { acc := a ; for x in src { acc := g(acc, x) } ; acc }
   (I-Comp)     [ for x in src { e } ]
                  ≡  out := alloc(vector) ;                    (a FRESH store, heap.md H-Alloc)
@@ -523,10 +525,15 @@ under *Writes while a walk runs* says.  Pinned by `loft-suite/attic/scripts/iter
                     out
 ```
 
-**In words.** The combinators are not primitive — each is the same left-to-right `for` loop
-building a **fresh** result vector (`I-Comp`): `map` appends `f(x)` for every element; `filter`
-appends `x` only where the predicate holds; `reduce` folds a running accumulator and yields it
-(not a vector). The result is a new store ([heap.md](heap.md) `H-Alloc`), so the source is
+**In words.** The combinators are not primitive — each is the same left-to-right `for` loop.
+`map` and `filter` give back the KIND they were given (@C212).  Over a vector or a keyed
+collection the loop builds a **fresh** result vector at once (`I-Comp`): `map` appends `f(x)`
+for every element, `filter` appends `x` only where the predicate holds.  Over a cursor the loop
+is a generator (`gen { … }` above: the standard library's `map` and `filter` on `iterator<T>`),
+so the answer is a cursor: `f` runs for an item when a step takes it, and never for an item no
+step reaches.  A vector slice (`v[1..3]`) is a vector here.  `reduce` folds a running
+accumulator over either kind and yields it (not a vector).  What follows about the result
+vector holds for the vector form. The result is a new store ([heap.md](heap.md) `H-Alloc`), so the source is
 untouched — `xs.map(f)` never mutates `xs`. Because they all lower to `I-For`, they inherit its
 **deterministic order**: `map` preserves order, `filter` preserves relative order, `reduce`
 folds left. The lambda `f`/`p`/`g` is an ordinary closure ([capabilities.md](capabilities.md)

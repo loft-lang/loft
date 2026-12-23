@@ -26,7 +26,7 @@ commitment to implement.
 ## Evaluation
 
 Measured at `c7f2d2d71`, every probe on both backends, from a scratch directory. <!-- doc-lint: ok -->
-**The two backends agreed on every cell but F13.**  31 of 40 pass.  A probe whose spelling is wrong for
+**The two backends agreed on every cell but F13.**  32 of 40 pass.  A probe whose spelling is wrong for
 a capability loft has is scored in the real spelling, and the row names it.
 
 | entry | measured | what answered | disposition | where |
@@ -36,7 +36,7 @@ a capability loft has is scored in the real spelling, and the row names it.
 | A3 generator resumes | **PASS** | `yield`, `yield from`, `exhausted(g)` | `floor` | `(G-Next)`, `(G-Delegate)` |
 | A4 `next(g)` as a function | **PASS** | refused: *"`next(g)` is not the step: a cursor steps with `#next` after the place that holds it, `g#next`"* | `floor` | `(I-Cursor)` |
 | B1 filtered comprehension | **PASS** | `[for x in v if c { e }]` | `floor` | `(I-Comp)` |
-| B2 `map` is lazy | FAIL | `gen.map(f)` is a `vector<integer>`, built at once; `m#next` on it is refused | `low` | `(I-Map)` |
+| B2 `map` is lazy | **PASS** | over a cursor `gen.map(f)` is a cursor, and `m#next` runs `f` once (@C212) | `floor` | `(I-Map)` |
 | B3 lazy `map` written once | **PASS** | two generic generator functions on `iterator<T>`, a capturing lambda, items made on demand | `floor` | this probe |
 | B4 `zip` | FAIL | *"Unknown function zip"* | `low` | — |
 | B5 `enumerate` | **PASS** | the spelling is `x#index`, and `x#last` answers the last element | `floor` | `(I-Index)`, `(I-Last)` |
@@ -72,12 +72,11 @@ a capability loft has is scored in the real spelling, and the row names it.
 | F12 `tee` | **PASS** | two generators share one record holding the source and a buffer | `floor` | this probe |
 | F13 `tee`, generic | FAIL | `--native` passes; the interpreter halts with *"panic: t.buf[i] is null"* | `open` | § Open defects |
 
-### What the eight gaps come to
+### What the seven gaps come to
 
-- **Missing from the standard library, writable today** (B2, B4): a lazy `map` and
-  `filter`, and `zip`. B3, B6, B7 and tier F are each of them, and the rest of
-  `itertools`, written in loft, generic, on both backends. A program's own `fn map<T, U>(self: iterator<T>, …) -> iterator<U>` is
-  selected for a cursor receiver, so the lazy form can also carry the name `map`.  `any` and
+- **Missing from the standard library, writable today** (B4): `zip`. B6, B7 and tier F are
+  it and the rest of `itertools`, written in loft, generic, on both backends.  `map` and
+  `filter` over a cursor are lazy in the standard library (B2, @C212).  `any` and
   `all` take a vector and no cursor (B9).
 - **Refused by a rule that records no rationale** (C1, C3, D2): `(G-Return)`, the dense item
   type and `(G-Hold)` each state the behaviour; no `DESIGN_DECISIONS.md` entry says why, so

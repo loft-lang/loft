@@ -263,3 +263,43 @@ but done by loft's own codegen.  The trade-off is deliberate:
   today — not wait for upstream.  The pattern is well understood.
 
 ---
+
+## What a generator step costs, measured
+
+Measured 2026-12-23 on the build with @C212.
+
+One pipeline, three spellings, the same answer: the multiples of three below `n`, doubled and
+summed.  *Inline* is the loop written by hand; *eager* is `map(filter(v, p), f)` over a vector
+of the numbers; *lazy* is two generators over a generator of the numbers.
+
+| build | inline | eager | lazy |
+|---|---|---|---|
+| C backend, the emitted C compiled `-O3`, 20 million numbers | 0.02 s | 0.13 s | 0.52 s |
+| the same, instructions per number (callgrind, 300,000 numbers) | 11 | 39 | 260 |
+| interpreter, release build, 2 million numbers | 0.09 s | 0.20 s | 1.23 s |
+
+**C backend.**  Every step goes through `loft_gen_next`, and 500,000 steps serve 300,000
+numbers.  Of the 260 instructions: the generator table is looked up three times a step
+(`loft_gen_of`: on entry, after the resume, and in `loft_gen_exhausted`), 46; the walk
+remainder a step hands on is cleared, copied and zeroed although no generator here sets one
+(`pending_rem`, `taken_rem`, `loft_gen_clear_rem`), about 75; the peek stash, the end test and
+the active-generator id, about 30; saving and loading each frame, about 45; the work itself,
+about 45.  Two hand edits of the emitted C, measured: skipping the remainder work while both
+remainders are empty, 0.52 s to 0.31 s; one lookup that also answers the end test, to 0.26 s.
+
+**Interpreter.**  One step is about 2,800 instructions (callgrind, 200,000 steps against a
+10-step run).  A yield copies the frame into two new heap blocks and the saved call frames
+into a third, and the resume copies it back into another: the allocator is 34 %.
+`coroutine_step` works out the frame's local size from the variable table on every resume
+(`gen_facts::zone2_size`, 11 %).  `coroutine_next` hashes the cursor's key for the peek stash
+on every step (10 %).  The step, yield and next routines themselves are 18 %, the bytecode
+loop 17 %.
+
+**What neither backend does.**  The eager chain is fused where the rule allows
+(`@FR-R-Stream`); a generator is never inlined into the loop that consumes it, so each stage
+stays a call through the table.  The inline column is what that inlining would give: a fifth
+of the eager time on the C backend.
+
+Reproduce: `loft --native-emit out.c prog.loft`, `cc -std=c11 -O3 -w out.c -lm -lpthread -ldl`,
+`valgrind --tool=callgrind`.
+

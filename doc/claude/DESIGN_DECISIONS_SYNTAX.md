@@ -715,3 +715,38 @@ routine over any cursor in the `iter` library.  Decided 2026-12-23 (owner, on th
 **Holds at:** `@C211` — `src/parser/store_else.rs` (the refusal); guard
 `c211_a_loop_takes_no_else_arm` in `tests/parse_errors.rs`.
 **Catalogue:** `formal/heap.md` `(H-Write-Else)` · [bars/PYTHON_BAR.md](bars/PYTHON_BAR.md) E1.
+
+## C212 — `map` and `filter` give back the kind they were given
+
+**Decision.** One name each, and the receiver decides what it answers:
+
+- over a vector or a keyed collection, `map` and `filter` answer a fresh vector at once;
+- over a cursor (`iterator<T>`: a generator, `x as iterator<T>`), they answer a cursor: `f`
+  runs for an item when a step takes it, and never for an item no step reaches;
+- a vector slice (`v[1..3]`) is a vector here.
+
+A programmer predicts a call with one sentence: *a vector in, a vector out; a cursor in, a
+cursor out*.  The receiver's kind is in its declaration, so nothing is inferred from how the
+result is used.
+
+**Why.** A second pair of names (`lazy_map`, `lazy_filter`) makes the programmer pick an
+implementation, and the wrong pick is silent: the eager form over an endless cursor never
+returns, the lazy form over a vector gives a value that cannot be indexed.  Picking by the
+CONSUMER (a `break` after the call, a `len` of the result) is refused: the same call would
+change meaning when a line below it changes.  The receiver's kind is already what `for`,
+`len` and indexing go by.
+
+**What it costs.** A program that mapped or filtered a cursor and then used the answer as a
+vector changes: `len` and an index are refused at compile time, and a format prints
+`iterator` where it printed the items.  A program's own `map` or `filter` on `iterator<T>` is
+refused, as any redefinition of a standard-library method is.
+
+**Revisit when.** A consumer's code needs the whole vector of a cursor often enough that
+`[for x in cur.map(f) { x }]` is a burden.  Decided 2026-12-23 (owner) —
+[record](DESIGN_DECISIONS-history.md#c212--map-and-filter-give-back-the-kind-they-were-given).
+**Holds at:** `@C212` — `src/parser/control.rs` (`dispatch_call`: a cursor receiver leaves the
+vector lowering), `default/05_coroutine.loft` (the two generators); guards
+`c212_filter_over_a_cursor_runs_its_test_per_item_taken`, `c212_map_over_a_cursor_is_a_cursor`
+and `c212_a_vector_keeps_its_vector` in `tests/coroutine_matrix.rs`.
+**Catalogue:** `formal/iteration.md` `(I-Map)`, `(I-Filter)` · [STDLIB.md](STDLIB.md).
+

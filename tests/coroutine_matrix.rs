@@ -956,3 +956,76 @@ cross_mode!(
     }
     "#
 );
+
+// `@FR-I-Map`, `@FR-I-Filter` (@C212) — the receiver's kind decides: over a cursor `map` and
+// `filter` answer a cursor, and run `f` only for an item that is taken; over a vector they
+// answer the whole vector at once.  Each cell counts the runs of `f`.
+cross_mode!(
+    c212_filter_over_a_cursor_runs_its_test_per_item_taken,
+    r#"
+    struct Tally { n: integer }
+    fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
+    fn even(t: Tally, x: integer) -> boolean { t.n += 1; x % 2 == 0 }
+    fn test() {
+        t = Tally { n: 0 };
+        g = up(1, 9).filter(|x| { even(t, x) });
+        assert_eq(t.n, 0, "runs before the first step");
+        a = g#next;
+        assert_eq(a, 2, "the first item kept");
+        assert_eq(t.n, 2, "runs for the first item");
+        u = Tally { n: 0 };
+        got = 0;
+        for x in filter(up(1, 9), |x| { even(u, x) }) { got = x; break; }
+        assert_eq(got, 2, "the call spelling, left at the first item");
+        assert_eq(u.n, 2, "runs when the loop is left at the first item");
+        print("{a} {t.n} {got} {u.n}\n");
+    }
+"#
+);
+
+cross_mode!(
+    c212_map_over_a_cursor_is_a_cursor,
+    r#"
+    struct Tally { n: integer }
+    fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
+    fn test() {
+        t = Tally { n: 0 };
+        v = [5, 6, 7, 8];
+        c = map(v as iterator<integer>, |x| { t.n += 1; x + 1 });
+        assert_eq(t.n, 0, "runs before the first step");
+        a = c#next;
+        assert_eq(a, 6, "the first item");
+        assert_eq(t.n, 1, "runs for one item");
+        total = 0;
+        for x in up(0, 10).filter(|x| { x % 3 == 0 }).map(|x| { x * 2 }) { total += x; }
+        assert_eq(total, 36, "a chain walked whole: 0 + 6 + 12 + 18");
+        words = "";
+        for s in up(3, 6).map(|x| { "n{x}" }) { words += s; }
+        assert_eq(words, "n3n4n5", "an item type the function changes");
+        print("{a} {t.n} {total} {words}\n");
+    }
+"#
+);
+
+cross_mode!(
+    c212_a_vector_keeps_its_vector,
+    r#"
+    struct Tally { n: integer }
+    fn even(t: Tally, x: integer) -> boolean { t.n += 1; x % 2 == 0 }
+    fn test() {
+        t = Tally { n: 0 };
+        v = [1, 2, 3, 4, 5, 6, 7, 8];
+        r = v.filter(|x| { even(t, x) });
+        assert_eq(t.n, 8, "every item is tested at once");
+        assert_eq(len(r), 4, "the answer is a vector");
+        assert_eq(r[3], 8, "indexed as one");
+        m = map(v, |x| { x * 10 });
+        assert_eq(len(m), 8, "map answers a vector");
+        assert_eq(m[7], 80, "indexed as one");
+        s = filter(v[1..3], |x| { x > 2 });
+        assert_eq(len(s), 1, "a slice is a vector here");
+        assert_eq(s[0], 3, "its one item");
+        print("{t.n} {r} {m} {s}\n");
+    }
+"#
+);
