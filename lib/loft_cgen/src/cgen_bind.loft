@@ -9,6 +9,7 @@
 // An arm not written yet refuses the function under its name.
 
 use cgen_transient;
+use el_ir;
 use ir;
 use cgen::(Cx);
 use own;
@@ -121,6 +122,42 @@ fn fresh_unless_owned(x: Cx, w: W, f: ir::Function, var: integer, value: ir::Nod
   if (first && (witnessed || first_resets)) || (!first && !binds::owns_displaced_store(x.b, f, var, value)) {
     line(w, ind, "{name} = loft_ref_null(cx);");
   }
+}
+
+// `release_aliased_prior` (`@FR-O-Owner`): a rebind copying into a variable that owns its
+// displaced store, from a call whose answer may lie in that store (a variable it reads has a
+// dep chain reaching the target), copies into a fresh store and lets go of the old one; the
+// bytecode frees it after the copy (`OpFreeRefUnlessEntry`), and so does this.  Empty where
+// the slot is reset or holds the caller's entry buffer.
+fn release_aliased_prior(x: Cx, w: W, f: ir::Function, var: integer, value: ir::Node, first: boolean, name: text, ind: integer) -> text {
+  if first || env_variable("LOFT_C_ALIASED_PRIOR_KEEP") != null || binds::owner_witness(f, var) != null || binds::entry_witness(f, var) != null || !binds::owns_displaced_store(x.b, f, var, value) || !reads_a_view_of(f, value, var) {
+    return "";
+  }
+  prior = temp(w, "ref");
+  line(w, ind, "{prior} = {name};");
+  " if ({prior}.store_nr != 0xFFFF && {name}.store_nr != 0xFFFF && {prior}.store_nr != {name}.store_nr) loft_free_ref(cx, {prior});"
+}
+
+// Does `value` read a variable whose dep chain reaches `var` (or `var` itself)?
+fn reads_a_view_of(f: ir::Function, value: ir::Node, var: integer) -> boolean {
+  todo = el_ir::vars_read(value, []);
+  at = 0;
+  #ends "a variable enters the list once; the frame has finitely many"
+  while at < len(todo) {
+    v = todo[at]!;
+    at += 1;
+    if v == var {
+      return true;
+    }
+    if v >= 0 && v < len(f.variables) {
+      for d in own::tp_depend(f, v) {
+        if !todo.contains(d) {
+          todo += [d];
+        }
+      }
+    }
+  }
+  false
 }
 
 // `keep_entry_on_null`: a promoted return buffer still holding its caller's entry witness must
@@ -514,12 +551,13 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       held = temp(w, "ref");
       line(w, ind, "{held} = {name};");
     }
+    release = release_aliased_prior(x, w, f, var, value, first, name, ind);
     fresh_unless_owned(x, w, f, var, value, first, name, ind);
     entry = if (env_variable("LOFT_C_NULL_FREES_ENTRY") ?? "") == "" { binds::entry_witness(f, var) } else { null };
     null_keeps_entry = if entry == null { "" } else { "if ({r}.store_nr == 0xFFFF && {name}.store_nr != 0xFFFF && {name}.store_nr == {w.names[entry!]!}.store_nr) {name} = loft_ref_null(cx); else " };
     if !frees {
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "{null_keeps_entry}loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});");
+      line(w, ind, "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});{release} }}");
       flush(w, ind);
       return;
     }
@@ -547,10 +585,10 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     // where the type allows it.
     if is_call && swap_safe(b, bytes, []) {
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes}, {r}, &{name}))) {{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r}); if ({keep}) loft_free_ref(cx, {r}); }}");
+      line(w, ind, "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes}, {r}, &{name}))) {{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});{release} if ({keep}) loft_free_ref(cx, {r}); }}");
     } else {
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r}); if ({keep}) loft_free_ref(cx, {r}); }}");
+      line(w, ind, "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});{release} if ({keep}) loft_free_ref(cx, {r}); }}");
     }
     flush(w, ind);
     return;

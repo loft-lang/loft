@@ -438,6 +438,32 @@ pub(super) fn run_scan_phase(
             function.depend_on_all(v, &joined);
         }
     }
+    // `@FR-O-Borrow` — a view must not outlive its source, and a local bound to a view more than
+    // once views every source one of its binds named.  The parser's dep list names the place
+    // the LAST-parsed bind read (`Function::change_var_type` adopts the incoming deps), so
+    // `bl = match f(n) { B { b } => b[0]!, … }` followed by a rebind in a loop kept only the
+    // second match's subject alive, and the first subject — a copy of `f`'s borrowed answer —
+    // was released at its own `match` block's end while `bl` still read it.  The join is the
+    // one the witnessed locals above take; it can only retain a store longer.
+    if crate::keys::rebind_view_base() {
+        for v in rebound_view_locals(
+            orig_code,
+            &function,
+            &scopes.owner_witness,
+            &scopes.views_to_materialise,
+        ) {
+            let mut joined: Vec<u16> = function.tp(v).depend();
+            let before = joined.len();
+            for b in crate::scopes::witness::view_bind_bases(orig_code, v, &function, data) {
+                if !joined.contains(&b) {
+                    joined.push(b);
+                }
+            }
+            if joined.len() > before {
+                function.depend_on_all(v, &joined);
+            }
+        }
+    }
     // loft#2145 — the view locals a `&` callee may rebind, and the snapshot of the store each
     // views.  Minted before the scan: `scan_args` protects the snapshot at every such call.
     for v in view_rebind_locals(
@@ -1183,6 +1209,47 @@ pub(super) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Da
     let idx = def.hidden_return_buffer_attr()?;
     let v = function.var(def.attributes().get(idx)?.var_name());
     (v != u16::MAX).then_some(v)
+}
+
+/// `@FR-O-Borrow` — the locals bound to a VIEW more than once: a record or a struct-enum that
+/// borrows from another variable (its deps name one) and is assigned by two or more binds.  A
+/// local bound once already carries its one bind's deps.  A witnessed local takes the join by
+/// its own protocol, and a MATERIALISED one owns the copy its bind took (`@FR-B-Copy`), so
+/// neither is one; an argument's binds are the caller's, and a compiler temp releases its own
+/// store by its own rule.
+fn rebound_view_locals(
+    code: &Value,
+    function: &Function,
+    owner_witness: &HashMap<u16, u16>,
+    materialised: &HashMap<u16, crate::scopes::disturbance::Disturbance>,
+) -> Vec<u16> {
+    let mut binds: HashMap<u16, usize> = HashMap::default();
+    fn count(v: &Value, out: &mut HashMap<u16, usize>) {
+        if let Value::Set(x, _) = v.unspan() {
+            *out.entry(*x).or_insert(0) += 1;
+        }
+        v.for_each_child(&mut |c| count(c, out));
+    }
+    count(code, &mut binds);
+    let mut out: Vec<u16> = binds
+        .into_iter()
+        .filter(|&(v, n)| {
+            n > 1
+                && (v as usize) < function.count() as usize
+                && !function.is_argument(v)
+                && !function.is_compiler_generated(v)
+                && !owner_witness.contains_key(&v)
+                && !materialised.contains_key(&v)
+                && matches!(
+                    function.tp(v).base(),
+                    Type::Reference(_, _) | Type::Enum(_, true, _)
+                )
+                && function.tp(v).depend().iter().any(|&d| d != v)
+        })
+        .map(|(v, _)| v)
+        .collect();
+    out.sort_unstable();
+    out
 }
 
 /// loft#2145 — the VIEW locals a `&` callee may rebind: each is handed to a `&` heap parameter

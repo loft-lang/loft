@@ -933,17 +933,19 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     buffer was renamed, and `@catches:` on the cell reading CAUGHT.
   - *A first bind's stale slot on the C backend* — cell `H-FreeTwice/a-temporary-first-bound-in-
     a-loop-takes-no-store-it-moved-on`, cure switch `LOFT_C_FIRST_KEEPS_SLOT=1`.  The sweep reads
-    CLEAN: the double free exists only in the C writer's assumption that a first bind's slot is
-    its own, which the IR the records read does not carry.  Owed: decide its home — a record of
-    a local whose value moved on to another name (the slot names a store it no longer owns), or
-    a lowering-census row for a first bind the C writer lowers into its held store.
+    CLEAN: the double free is the C writer's assumption that a first bind's slot is its own, which
+    the IR the records read does not carry.  Owed: a record of a local whose value moved on to
+    another name, or a lowering-census row for a first bind lowered into its held store.
   - *A deferred copy taken in an exit release* — cell `R-DeferredCopy/no-deferred-copy-is-
     taken-in-an-exit-release-after-the-local-is-dead`, cure switch `LOFT_NO_SCAFFOLD_SITE=1`.
     The sweep reads **MISS** with `--native` (leak) and CLEAN without: the copy point is the C
     writer's own (`@FR-R-DeferredCopy`), placed from `lease` liveness, and the IR the records
     read is the same with the switch on.  Owed: a record of each copy point the C writer takes
-    (a store minted into the witness), or the points decided in the IR where the records read
-    them.
+    (a store minted into the witness), or the points decided in the IR where the records read them.
+  - *A rebind copied from inside the store it owns* — cell `O-Owner/a-rebind-copied-from-inside-
+    its-own-store-releases-that-store`, cure switch `LOFT_C_ALIASED_PRIOR_KEEP=1`.  `--native`
+    reads **MISS** (leak): the C writer frees the old store after the copy, as the bytecode does,
+    and the IR the records read is the same with the switch on.  Owed: a record of that store.
   - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
     `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
     (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness
@@ -972,10 +974,9 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.
 
-- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's
-  real heap should match one graph of that line's state; none matching is a fault of the
-  graphs, named there.  It would test the graphs against the run rather than the suite's
-  runtime detectors.  Not built; no trigger yet.
+- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's real
+  heap should match one graph of that line's state; none matching is a fault of the graphs,
+  named there, tested against the run rather than the runtime detectors.  Not built.
 
 ## Phases
 

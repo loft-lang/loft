@@ -313,6 +313,24 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       }
     }
   }
+  // `@FR-O-Borrow` — a local bound to a view more than once views every source one of its
+  // binds named; the parser's deps name only the last-parsed bind's, so the join the witnessed
+  // locals take above is taken by every such local.  It can only retain a store longer.
+  if env_variable("LOFT_NO_REBIND_VIEW_BASE") == null {
+    for v in rebound_view_locals(s, orig_code, function) {
+      joined = scope_fn::deps(function, v);
+      before = len(joined);
+      for x in scope_witness::view_bind_bases(b, orig_code, v, function) {
+        if !scope_fn::has(joined, x) {
+          joined += [x];
+        }
+      }
+      if len(joined) > before {
+        incoming: vector<integer> = [for d in joined if d != scope_fn::NONE { d }];
+        function.variables[v].type_def = [scope_inline_returns::with_deps(scope_fn::tp(function, v), incoming)];
+      }
+    }
+  }
   // A nullable heap local that holds a PROJECTION VIEW owns no store it must free: marked
   // never-free (@FR-O-Override).  The displacing locals it excludes are empty here
   // (`nullable_locals_that_displace` answers none while `τ?` has a buffer); a witnessed local
@@ -875,6 +893,32 @@ fn view_rebind_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: i
     }
   }
   scope_handles::sorted(out)
+}
+
+// `@FR-O-Borrow` — the locals bound to a VIEW more than once: a record or a struct-enum that
+// borrows from another variable and is assigned by two or more binds.  A witnessed local takes
+// the join by its own protocol and a materialised one owns its copy; an argument's binds are
+// the caller's, and a compiler temp releases its own store by its own rule.
+fn rebound_view_locals(s: scope_scan::Scopes, code: ir::Node, f: ir::Function) -> vector<integer> {
+  out: vector<integer> = [];
+  for v in 0..len(f.variables) {
+    has_other_dep = false;
+    for d in scope_fn::deps(f, v) {
+      if d != v {
+        has_other_dep = true;
+      }
+    }
+    if has_other_dep
+      && !scope_fn::is_argument(f, v)
+      && !scope_fn::is_compiler_generated(f, v)
+      && scope_scan::get(s.owner_witness, v) < 0
+      && scope_scan::get(s.views_to_materialise, v) < 0
+      && scope_fn::is_record(scope_fn::tp(f, v))
+      && count_sets_of(code, v) > 1 {
+      out += [v];
+    }
+  }
+  out
 }
 
 fn count_sets_of(n: ir::Node, v: integer) -> integer {

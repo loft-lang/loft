@@ -93,7 +93,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 (binding.md B-Ref-Reshape, @C187).
   (O-Borrow)    BORROW TRACKING.  A value aliasing another (param / field / element / `&τ`)
                 carries the source in its `deps`; the borrower is skip-free; the single
-                owner frees once.
+                owner frees once.  A local bound to a view more than once carries the source
+                of EVERY such bind, not only the last one parsed: `bl = match f(w) { B { b } =>
+                b[0]!, … }` then rebound by a second `match` in a loop keeps both subjects'
+                stores until `bl` is done (`scopes::phase`, `LOFT_NO_REBIND_VIEW_BASE`).
   (O-Borrow-Scalar)  EXCEPT a `&` link at a SCALAR local, which owns no store and so has no
                 free decision to record: its `deps` stay EMPTY and the obligation it does
                 carry — that the place it names outlives it — is recorded on the TARGET

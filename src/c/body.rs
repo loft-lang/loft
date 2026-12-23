@@ -7101,6 +7101,68 @@ impl FnWriter<'_> {
         }
     }
 
+    /// `@FR-O-Owner` — a rebind copying into a variable that owns its displaced store, from a
+    /// call whose answer may lie in that very store (an argument's deps reach the variable:
+    /// `s = get(bl.ops[0]!)` with `bl` a view of `s`).  `loft_bind_copy` then copies into a
+    /// FRESH store, as it must — the source reads the old one — and lets go of the old store
+    /// without freeing it.  The bytecode writer holds the prior store and frees it after the
+    /// copy (`OpFreeRefUnlessEntry`); this emits the same: `prior = name;` before, and the
+    /// returned statement after the copy frees `prior` where the copy moved to another store.
+    /// A variable that does not own its displaced store had its slot reset by
+    /// [`Self::fresh_unless_owned`], and the caller's entry buffer is never released here, so
+    /// both answer the empty statement.  `LOFT_C_ALIASED_PRIOR_KEEP=1` emits nothing.
+    fn release_aliased_prior(
+        &mut self,
+        var: u16,
+        x: &Value,
+        first: bool,
+        name: &str,
+        ind: usize,
+    ) -> String {
+        if first
+            || crate::env_once!(std::env::var_os("LOFT_C_ALIASED_PRIOR_KEEP").is_some())
+            || self.vars.owner_witness(var).is_some()
+            || self.vars.entry_witness(var).is_some()
+            || !self.vars.owns_displaced_store(var, x, self.cx.data)
+            || !self.reads_a_view_of(x, var)
+        {
+            return String::new();
+        }
+        let prior = self.temp(CType::Ref);
+        self.line(ind, &format!("{prior} = {name};"));
+        format!(
+            " if ({prior}.store_nr != 0xFFFF && {name}.store_nr != 0xFFFF && {prior}.store_nr != {name}.store_nr) loft_free_ref(cx, {prior});"
+        )
+    }
+
+    /// Does `x` read a variable whose dep chain reaches `var` (or `var` itself)?  The fallback
+    /// is no: a value with no dep path to `var` cannot lie in `var`'s store.
+    fn reads_a_view_of(&self, x: &Value, var: u16) -> bool {
+        let mut read: Vec<u16> = Vec::new();
+        x.walk(&mut |n| {
+            if let Value::Var(v) = n.unspan() {
+                read.push(*v);
+            }
+        });
+        let mut seen: std::collections::HashSet<u16> = std::collections::HashSet::new();
+        while let Some(v) = read.pop() {
+            if v == var {
+                return true;
+            }
+            if !seen.insert(v) || v as usize >= self.vars.count() as usize {
+                continue;
+            }
+            read.extend(
+                self.vars
+                    .tp(v)
+                    .depend()
+                    .into_iter()
+                    .filter(|&d| d != u16::MAX),
+            );
+        }
+        false
+    }
+
     /// `@FR-O-Buffer` — a promoted return buffer still holding its caller's entry witness must
     /// not be passed live to `loft_bind_copy`, whose null arm frees `*dst`.
     fn keep_entry_on_null(&mut self, var: u16, src: &str, name: &str, first: bool, ind: usize) {
@@ -7715,6 +7777,7 @@ impl FnWriter<'_> {
             // slot, so a call handed the destination itself (`t = with_deps(t, …)`) that answers
             // that very store must be recognised by the store the slot held, or the copy frees
             // the store the local viewed.
+            let release = self.release_aliased_prior(var, x, first, &name, ind);
             let held = if frees && self.vars.owner_witness(var).is_some() {
                 let prior = self.temp(CType::Ref);
                 self.line(ind, &format!("{prior} = {name};"));
@@ -7781,14 +7844,14 @@ impl FnWriter<'_> {
                         ind,
                         &format!(
                             "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes_c}, {r}, &{name}))) {{ \
-                             loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r}); \
+                             loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});{release} \
                              if ({keep}) loft_free_ref(cx, {r}); }}", bytes_c = self.cx.type_number(bytes)),
                     );
                 } else {
                     self.line(
                         ind,
                         &format!(
-                            "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r}); \
+                            "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});{release} \
                              if ({keep}) loft_free_ref(cx, {r}); }}", bytes_c = self.cx.type_number(bytes)),
                     );
                 }
@@ -7796,7 +7859,7 @@ impl FnWriter<'_> {
                 self.line(
                     ind,
                     &format!(
-                        "{null_keeps_entry}loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});", bytes_c = self.cx.type_number(bytes)),
+                        "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});{release} }}", bytes_c = self.cx.type_number(bytes)),
                 );
             }
             self.flush(ind);
