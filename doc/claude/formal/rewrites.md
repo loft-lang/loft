@@ -258,7 +258,9 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-ForwardWalk)` | `R-ForwardWalk` parse |
 | `(R-FrameHeadroom)` | not counted — executor: one capacity test per frame entry |
 | `(R-Fuse)` | `R-Fuse` interp · `/field` interp · `/jump` interp · `/tag` interp · `/text` interp |
-| `(R-GenInline)` | `R-GenInline` ir |
+| `(R-GenFrame)` | counted; admitted on no bench program |
+| `(R-GenInline)` | counted; admitted on no bench program |
+| `(R-GenStep)` | counted; admitted on no bench program |
 | `(R-GuardedChain)` | `R-GuardedChain` c · `/operators` c · `/versions` c |
 | `(R-HandOver)` | `/rotate` c |
 | `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c |
@@ -7616,6 +7618,55 @@ vector local, a vector parameter: the standard library's cursor over a vector is
 that yields at two statements, and an item that is not a number.  Guard
 `tests/coroutine_inline.rs`: every case answers the staged answer on both backends with the
 rule on and off, and the trace names exactly the generators inlined and kept.
+
+### A yield writes to the frame what a later step reads
+
+```
+  (R-GenFrame)   A generator's C frame holds its locals between steps: a resume reads them
+                 into C locals, a `yield` writes them back.  A `yield` writes a local only
+                 where its field can differ from it and is read again:
+                 - a PLAIN local (a number, a boolean, a character, a plain enum) is written
+                   where it is LIVE after some `yield` of the body: read on a path from
+                   there before it is set.  A set kills, any other mention reads, an `if`
+                   joins its arms, a loop runs to a fixed point, a jump takes the set of its
+                   target; a node the walk cannot order reads every variable it names, and a
+                   `yield` inside one keeps every write;
+                 - a CURSOR or FUNCTION parameter the body only steps, tests, calls and
+                   releases keeps the value the frame was made with, so it is not written —
+                   unless a `yield` can follow its release, which would leave the field
+                   naming a freed cursor for the frame's own release to free again;
+                 - every other local (a text, a record, a tuple, a link) is written as before.
+                 A temporary the writer makes for a cursor's step — its item, where that is
+                 plain, and the end flag of `(R-GenStep)` — is written and read with no
+                 `yield` between: it is a C local of the resume and no field of the frame.
+                 Switch `LOFT_NO_GEN_FRAME=1`.
+```
+
+**In words.**  What a suspended generator is, is its frame; what a step changes of it is
+usually one or two numbers.  The standard library's `map` and `filter` over a cursor change
+nothing a later step reads, and write nothing at their `yield`.  Site: `c::body::gen_live`
+decides, `FnWriter::write_gen` writes.  The interpreter keeps a frame as the bytes of its
+stack span and moves them whole.  Guard `tests/coroutine_step.rs`.
+
+### A for over a cursor steps and tests it in one call
+
+```
+  (R-GenStep)    A loop that opens with `x = OpCoroutineNext(g, …)` and
+                 `if OpCoroutineExhausted(g) { … }` over one cursor variable — every `for`
+                 over a cursor — runs both as one call, `loft_gen_step`, whose answer the
+                 test reads: the cursor's slot is found once.  The call does the step's
+                 bookkeeping (`@FR-I-Keep`, `@FR-I-Peek`) only where there is some: before
+                 the resume when the cursor was peeked, counts its items or holds a position
+                 or remainder from its last step, and after it when the generator reached its
+                 end or a generator noted a position or remainder while it ran.  The test
+                 reads the step's answer only in the statement right after the step; anywhere
+                 else it asks the cursor.
+                 Switch `LOFT_NO_GEN_STEP=1`.
+```
+
+**In words.**  A step and its end test ask one question of one slot, and most steps hand over
+nothing but their item.  Site: `FnWriter::step_call` and the `OpCoroutineExhausted` arm of
+`gen_operator`; `loft_gen_step` in `loft_rt.h`.  Guard `tests/coroutine_step.rs`.
 
 ### A log message without effect is formatted only when its record is written
 

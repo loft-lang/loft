@@ -843,26 +843,33 @@ stack. No extra allocation occurs on the resume path.
 
 ## What a step costs
 
-A step of a generator is a call through the generator table on both backends: its frame is
-loaded, run to the next `yield` and saved.  A generator that one `for` makes and walks, and
-that nothing else names, pays none of it: it runs as that loop (`@FR-R-GenInline`), and a
-chain of such generators (the standard library's `map` and `filter` over a cursor among them)
-is one loop that builds nothing, faster than the eager chain over a vector.  `LOFT_TRACE_GEN_INLINE=1`
+**Nothing, where one loop owns the generator.**  A generator that one `for` makes and walks,
+and that nothing else names, runs as that loop (`@FR-R-GenInline`): its body stands where the
+loop stood and the loop's body runs at the `yield`.  A chain of such generators — the standard
+library's `map` and `filter` over a cursor among them — is one loop that builds nothing: it
+runs at the speed of the loop written by hand, several times faster than the eager chain over
+a vector on the C backend and twice as fast on the interpreter.  `LOFT_TRACE_GEN_INLINE=1`
 names each site inlined or kept, and why.
 
-A generator the rule keeps still steps through the table: one that holds a store (a text or a
-vector local, a vector parameter), one that yields at two statements, one whose item is not a
-number, and any cursor a program names again.  Two things such a step pays for and seldom
-uses, each removable without a change of meaning:
+**A suspend and a resume, where the cursor is a value.**  A cursor a program names again
+(stepped by hand, peeked, walked by two loops, handed on) stays a generator, and so does one
+the rule does not reach: a generator that holds a store (a text or a vector local, a vector
+parameter), one that yields at two statements, one whose item is not a number.  Each step is
+then a call through the generator table:
 
-- **C backend:** the walk remainder and the peek stash are handled on every step
-  (`loft_gen_next` in `loft_rt.h`), and the table is looked up three times a step.
-- **Interpreter:** a yield and a resume each copy the frame through fresh heap blocks, the
-  frame's local size is worked out again on every resume, and every step hashes the cursor's
-  key for the peek stash (`coroutine_yield`, `coroutine_step`, `coroutine_next` in
-  `src/state/mod.rs`).
+- **C backend:** the cursor's slot is found once a turn (`loft_gen_step`, `@FR-R-GenStep`),
+  the resume function is called through it, and the generator reads from its frame and writes
+  back only the locals a later step reads (`@FR-R-GenFrame`).  The bookkeeping of `#count`,
+  `#index`, `#remove` and a peek runs only on a cursor that uses them.
+- **Interpreter:** a yield copies the generator's stack span into the frame's buffer and a
+  resume copies it back; nothing is allocated per step.
 
-Where each backend spends a step, and what the forms measure:
+A stepped chain is slower than the eager chain over a vector — about 2.5 times on both
+backends for a chain of three over numbers — because every item crosses one suspend and one
+resume per stage, where the eager chain runs one tight loop per stage.  Where speed matters
+and the whole chain is wanted, let one `for` own it.
+
+What the forms measure, where each backend spends a step, and the floor a stepped chain has:
 [COROUTINE-history.md](COROUTINE-history.md#what-a-generator-step-costs-measured).
 Measure a pipeline with `loft --native-emit out.c prog.loft`, the C compiler at `-O3`, and
 `valgrind --tool=callgrind` on the result; the interpreter with callgrind on the release

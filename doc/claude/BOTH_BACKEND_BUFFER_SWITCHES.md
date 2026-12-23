@@ -231,6 +231,12 @@ recursion written as a loop, and the way to see the `MAX_CALL_DEPTH` cliff it re
 **`LOFT_TRACE_INLINE_LEAF=1`** names every inlined call, every declined leaf
 and every reduction, per function.
 
+**`LOFT_NO_GEN_INLINE=1`** (`@FR-R-GenInline`) keeps every generator a generator: a `for` over
+one steps it through the generator table instead of running its body as the loop.  The first
+bisect step for a wrong answer, a wrong order of output or a store left unfreed out of a `for`
+over a generator call or over `map`/`filter` of a cursor; **`LOFT_TRACE_GEN_INLINE=1`** names
+each site inlined or kept, and why.
+
 **A constructor's call is its literal (`@FR-R-CtorLiteral`, default-ON, both backends, after
 the leaf inliner):** `x = ctor(args)`, where `ctor`'s body is one record literal over its
 parameters, is replaced by that literal written into `x`, a vector-literal argument built in

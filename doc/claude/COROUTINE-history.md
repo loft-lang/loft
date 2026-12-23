@@ -303,3 +303,33 @@ of the eager time on the C backend.
 Reproduce: `loft --native-emit out.c prog.loft`, `cc -std=c11 -O3 -w out.c -lm -lpthread -ldl`,
 `valgrind --tool=callgrind`.
 
+### After the inlining and the step trims
+
+Measured 2026-12-23, same programs, same machine, on the build with `@FR-R-GenInline`,
+`@FR-R-GenFrame`, `@FR-R-GenStep` and the interpreter's step without allocation.  *Lazy, one
+loop* is the chain as one `for` walks it, which the inlining turns into that loop; *lazy,
+stepped* is the same chain with `LOFT_NO_GEN_INLINE=1`, what a cursor a program names pays.
+
+| build | inline | eager | lazy, one loop | lazy, stepped | stepped before |
+|---|---|---|---|---|---|
+| C backend, `-O3`, 20 million numbers | 0.020 s | 0.078–0.105 s | 0.017 s | 0.200 s | 0.505 s |
+| the same, instructions per number | 11 | 39 | — | 138 | 260 |
+| interpreter, release build, 2 million numbers | 0.078 s | 0.182 s | 0.086 s | 0.51 s | 1.40 s |
+
+**Where the stepped 138 go** (500,000 steps for 300,000 numbers): finding the cursor's slot
+and its three flags 18 a step, the end test 3, the active-generator id and the note count 9,
+the indirect call and its return 6, the test after it 9; the resume's own entry and exit about
+8; the rest is the work.  A hand edit of the emitted C in which the consumer keeps the
+generator's frame and calls its resume directly measures 0.125 s: the floor of a stepped
+chain of three generators, each item crossing three indirect calls, where the eager chain runs
+three tight loops.
+
+**What the trims were worth in C**, each measured on the emitted C: remainder bookkeeping only
+where a remainder exists, 0.505 s to 0.334 s; the frame writes cut to what a later step reads
+and the one-call step, to 0.200 s.
+
+**Interpreter.**  A yield writes into the frame's one buffer and moves the value on the stack;
+a resume reads that buffer in place; the local zone's size is kept in the frame; an empty
+stash or position table is not hashed.  2.7 times faster stepped; inlined, the chain runs at
+the hand-written loop's speed, twice as fast as the eager chain.
+

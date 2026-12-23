@@ -109,6 +109,7 @@ impl FnWriter<'_> {
                 self.scratch.insert(f.clone());
             }
             self.step_flags.insert(k, f.clone());
+            crate::rewrite_census::fired("R-GenStep", 1);
             f
         };
         self.step_at = Some((k, self.stmt_seq));
@@ -568,6 +569,9 @@ impl FnWriter<'_> {
                 .map(|(_, (_, n, _, _))| format!("fr->{n} = {n};"))
                 .collect()
         };
+        if !in_frame && saves.len() < fields.len() {
+            crate::rewrite_census::fired("R-GenFrame", fields.len() - saves.len());
+        }
         let mut bodies = format!(
             "\n#define LOFT_SAVE{d} do {{ {} }} while (0)\nstatic void loft_resume{d}(loft_cx *cx, void *frp, void *out) {{\n    loft_gen{d} *fr = (loft_gen{d} *) frp;\n",
             saves.join(" ")
