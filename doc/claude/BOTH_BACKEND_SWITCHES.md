@@ -73,6 +73,12 @@ literal's store lives to the function's end, so its hooks run a second time ther
 the literal is moved into the child record (`OpSetChildRec` with `COPY_FREE_SOURCE`) and its work
 variable reset.  The bisect step for a drop hook that runs twice on a recursive type; a
 correctness switch, the falsifier of the `2890-…` cell.
+**`LOFT_NO_VIEW_WITNESS_STORE=1`** (`@FR-O-Move`'s V-g elision, the scope pass, BOTH backends)
+lets a record bind keep the view where the borrowed argument is read through a `reference<T>`
+field (`x = pick(g.b, i)`): the local's end then releases by identity against `g`, whose store
+is not the record's, and frees the record `x` borrowed.  With it on, such a bind keeps its copy
+(`use_analysis::in_store_of`).  A correctness switch, the cure the store records' checker is
+held to.
 **`LOFT_NO_REBIND_DETACH=1`** (`@FR-O-Detach`, parse time, BOTH backends) re-initialises a
 record literal's construction temporary in place again when the literal rebinds a local that
 views (`x = v[i]` before it, `x = S { …, f: x }` in a loop the local was bound outside of) —

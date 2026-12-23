@@ -202,6 +202,67 @@ fn collect_onward_calls(b: ir::Bundle, func: ir::Function, n: ir::Node, onward: 
   }
 }
 
+// Does `callee` hand its parameter `param` — itself or through a callee of its own, at any depth —
+// to a call through a function value?  Which function such a call runs is no fact of the body, so
+// it may write what it is handed; `callee_written_mask` does not count it.
+// `use_analysis::hands_to_a_value_call`.
+pub fn hands_to_a_value_call(b: ir::Bundle, callee: integer, param: integer, visiting: vector<integer>) -> boolean {
+  if callee < 0 || callee >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[callee]!;
+  key = callee * 65536 + param;
+  if len(def.code) == 0 || (def.code[0]! is NdNull) || scope_fn::has(visiting, key) {
+    return false;
+  }
+  vis: vector<integer> = [for x in visiting { x }];
+  vis += [key];
+  onward: vector<integer> = [];
+  if value_call_takes(b, def.code[0]!, param, onward) {
+    return true;
+  }
+  k = 0;
+  #decreases len(onward) - (k + 1)
+  while k + 1 < len(onward) {
+    if hands_to_a_value_call(b, onward[k]!, onward[k + 1]!, vis) {
+      return true;
+    }
+    k += 2;
+  }
+  false
+}
+
+// Does a call through a function value in `n` take `param`?  Every loft call that takes it is
+// added to `onward` as its definition and argument position.
+fn value_call_takes(b: ir::Bundle, n: ir::Node, param: integer, onward: vector<integer>) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdCallRef { args } => {
+      for arg in args {
+        if arg_roots(b, arg).contains(param) {
+          return true;
+        }
+      }
+    },
+    NdCall { def_nr: c, args } => {
+      if c >= 0 && c < len(b.data.definitions) && !b.data.definitions[c]!.name.starts_with("Op") {
+        for arg in args {
+          if arg_roots(b, arg).contains(param) {
+            onward += [c, arg#index];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for ch in scope_fn::children(u) {
+    if value_call_takes(b, ch, param, onward) {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn call_written_roots(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_mask: vector<integer>) -> vector<integer> {
   written: vector<integer> = [];
   u = scope_fn::unspan(n);

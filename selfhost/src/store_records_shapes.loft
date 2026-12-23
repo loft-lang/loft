@@ -34,6 +34,7 @@ fn gnode_cmp(a: GraphNode, b: GraphNode) -> integer {
   sc = slots_cmp(a.slots, b.slots);
   if sc != 0 { return sc; }
   if a.param != b.param { return if a.param < b.param { -1 } else { 1 }; }
+  if a.slot_of != b.slot_of { return if b.slot_of { -1 } else { 1 }; }
   0
 }
 
@@ -282,7 +283,7 @@ pub fn graph_canon(g: Graph) -> Graph {
   for n in ord_n {
     old = g.nodes[n]!;
     sl: vector<SlotTgt> = if len(old.slots) == 0 { [] } else { [for s in old.slots { SlotTgt { off: s.off, tgt: tr_tgt(map, s.tgt) } }] };
-    nodes += [GraphNode { site: old.site, freed: old.freed, slots: sl, param: old.param }];
+    nodes += [GraphNode { site: old.site, freed: old.freed, slots: sl, param: old.param, slot_of: old.slot_of }];
   }
   born: vector<BornMeta> = [];
   for b in g.born {
@@ -490,7 +491,7 @@ fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph
     for i in 0..len(key.nodes) {
       nd = key.nodes[i]!;
       if nd.freed != ND_LIVE {
-        key.nodes[i] = GraphNode { site: nd.site, freed: ND_LIVE, slots: nd.slots, param: nd.param };
+        key.nodes[i] = GraphNode { site: nd.site, freed: ND_LIVE, slots: nd.slots, param: nd.param, slot_of: nd.slot_of };
       }
     }
     keys += [key];
@@ -510,7 +511,7 @@ fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph
         ma = mg.nodes[ni]!;
         gb = gb_g.nodes[ni]!;
         if ma.freed != gb.freed {
-          mg.nodes[ni] = GraphNode { site: ma.site, freed: ND_MAYBE, slots: ma.slots, param: ma.param };
+          mg.nodes[ni] = GraphNode { site: ma.site, freed: ND_MAYBE, slots: ma.slots, param: ma.param, slot_of: ma.slot_of };
         }
       }
       j += 1;
@@ -612,7 +613,7 @@ pub fn shapes_start(def: ir::Definition, enabled: boolean) -> Shapes {
         t = g_add_node(g, UMAX);
         if is_node_tgt(t) {
           nd = g.nodes[t]!;
-          g.nodes[t] = GraphNode { site: nd.site, freed: nd.freed, slots: nd.slots, param: p };
+          g.nodes[t] = GraphNode { site: nd.site, freed: nd.freed, slots: nd.slots, param: p, slot_of: nd.slot_of };
         }
         g_put(g, p, t);
       }
@@ -859,7 +860,7 @@ pub fn shape_free(r: Run, g: Graph, t: integer, how: text, cause: text) {
   } else {
     was = label_tgt(r, g, t);
     nd = g.nodes[t]!;
-    g.nodes[t] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param };
+    g.nodes[t] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param, slot_of: nd.slot_of };
     note_step(r, g, true, "{how} frees {was}");
   }
 }
@@ -1104,6 +1105,25 @@ fn tail_nid_of(r: Run, val: ir::Node, val_nid: integer) -> integer {
   id
 }
 
+// The value a bind ends in: `val` itself, or the last operator of its value block, unspanned.
+fn tail_node_of(val: ir::Node) -> ir::Node {
+  cur = binds::unspan_node(val);
+  #ends "cur steps into the last operator of its block each round; the IR is a finite tree"
+  while cur is NdBlock {
+    match cur {
+      NdBlock { block } => {
+        ops = block[0]!.operators;
+        if len(ops) == 0 {
+          return cur;
+        }
+        cur = binds::unspan_node(ops[len(ops) - 1]!);
+      }
+      _ => {}
+    }
+  }
+  cur
+}
+
 pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Node, val_nid: integer, before: vector<MintEntry>, alone_before: integer?) {
   if st.shapes.mode != SHAPES_SET {
     return;
@@ -1152,6 +1172,21 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
   has_verdict = !is_fn && r.facts_enabled;
   verdict = if has_verdict { own::ownership_of(r.b, r.ops.own_ops, r.d_nr, val) } else { own::Own.Owned };
   view_type = (tp_x is TyReference) || (tp_x is TyRefVar);
+  // A read of a parameter's `reference<T>` slot (`OpGetDbRef(p, off)`): the record it names is
+  // made a node before the bind reads it (`g_param_slot`; `LOFT_RECORDS_NO_PARAM_SLOT=1` skips).
+  ps_var: integer? = null;
+  ps_off: integer? = null;
+  if !env_on("LOFT_RECORDS_NO_PARAM_SLOT") {
+    match tail_node_of(val) {
+      NdCall { def_nr, args } => {
+        if def_nr >= 0 && def_nr < len(r.b.data.definitions) && r.b.data.definitions[def_nr]!.name == "OpGetDbRef" {
+          ps_var = first_var(args, 0);
+          ps_off = const_offset(args, 1);
+        }
+      },
+      _ => {}
+    }
+  }
   null_answer = pts_has(bound_pts, pt_null()) && !env_on("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER");
 
   gs_in = st.shapes.gs;
@@ -1161,6 +1196,9 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
     for arm_i in 0..arms {
       is_null_arm = arm_i == 1;
       g = clone_graph(g0);
+      if ps_var != null && ps_off != null {
+        g_param_slot(g, g_get(g, ps_var!), ps_off!);
+      }
       bt = bind_target_of(r, g, fresh, jbase, val, is_fn, call_fresh, is_null_arm);
       if bt == null {
         continue;
@@ -1609,7 +1647,7 @@ pub fn shapes_answer(r: Run, st: State, call_node: ir::Node, call_nid: integer, 
         for n in before..len(h.nodes) {
           if at != n {
             nd = h.nodes[n]!;
-            h.nodes[n] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param };
+            h.nodes[n] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param, slot_of: nd.slot_of };
           }
         }
       }
@@ -2088,7 +2126,7 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
       if is_node_tgt(gt) {
         replace_walked(r, g, gt, "`{rn}` was made again");
         nd = g.nodes[gt]!;
-        g.nodes[gt] = GraphNode { site: site, freed: ND_LIVE, slots: [], param: nd.param };
+        g.nodes[gt] = GraphNode { site: site, freed: ND_LIVE, slots: [], param: nd.param, slot_of: nd.slot_of };
         note_step(r, g, true, "`{rn}` re-initialised in place: {label_tgt(r, g, gt)}");
       } else {
         t = mint_node(r, g, site);
@@ -2172,7 +2210,7 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
       if is_node_tgt(from_t) && is_node_tgt(dst_t) {
         copied_slots: vector<SlotTgt> = [for s in g.nodes[from_t]!.slots { s }];
         nd = g.nodes[dst_t]!;
-        g.nodes[dst_t] = GraphNode { site: nd.site, freed: nd.freed, slots: copied_slots, param: nd.param };
+        g.nodes[dst_t] = GraphNode { site: nd.site, freed: nd.freed, slots: copied_slots, param: nd.param, slot_of: nd.slot_of };
       }
       if moves && is_node_tgt(from_t) && g.nodes[from_t]!.param == VMAX {
         cause = end_cause(r, g, src);
@@ -2240,7 +2278,9 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
       sm = same_ops(r, g, args[0]!, w_arg);
       // A caller's store is judged at a guarded free only where the witness is certainly
       // another store (`@FR-O-Buffer`).
-      if is_node_tgt(t) && g.nodes[t]!.param != VMAX
+      // A record a parameter's slot names is not judged away: the guard asks the parameter's
+      // store, which is not that record's (`g_param_slot`).
+      if is_node_tgt(t) && g.nodes[t]!.param != VMAX && !g.nodes[t]!.slot_of
           && !(guarded_rest_reports() && sm != null && !sm!) {
         out += [g];
         continue;

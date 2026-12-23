@@ -2871,6 +2871,17 @@ pub fn view_elision_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_VIEW_ELISION"))
 }
 
+/// `@FR-O-Move` (V-g) — the elision's witness is the store the borrowed record lives in: an
+/// argument read through a `reference<T>` field names a record in another store, and the bind
+/// keeps its copy (`use_analysis::in_store_of`).  `LOFT_NO_VIEW_WITNESS_STORE=1` lets such a
+/// bind elide, which frees the borrowed record at the local's end: the switch the store
+/// records' checker is held to.
+#[must_use]
+pub fn view_witness_store_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_VIEW_WITNESS_STORE"))
+}
+
 /// @PLN164 C2 (`@FR-R-Place`'s "the buffer IS the place") — a call whose vector result goes
 /// into a destination place that already EXISTS, and which no argument of the call reaches, is
 /// handed that place as its return buffer, so the result is built where it will live and

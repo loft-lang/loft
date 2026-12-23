@@ -1632,11 +1632,19 @@ fn view_elision_bind(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
   if scope_fn::is_argument(f, v) || scope_fn::is_skip_free(f, v) || scope_fn::is_captured(f, v) || scope_fn::has(s.multi_assigned, v) || !(s.read_only_locals[v] ?? false) {
     return -1;
   }
+  borrowed: vector<ir::Node> = [];
   match value {
-    NdCall { def_nr } => {
+    NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr];
       if d == null || !binds::is_loft_defined(d!) {
         return -1;
+      }
+      if len(d!.returned) > 0 {
+        for j in scope_fn::depend(d!.returned[0]!) {
+          if j >= 0 && j < len(args) {
+            borrowed += [args[j]!];
+          }
+        }
       }
     },
     _ => { return -1; }
@@ -1645,7 +1653,28 @@ fn view_elision_bind(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
   if base == null || base! == scope_fn::NONE || base! == own::MAX || !scope_fn::is_argument(f, base!) {
     return -1;
   }
-  if !writes_a_handed_record(f, s.written_through) && !scope_fn::has(s.multi_assigned, base!) && !scope_fn::has(s.assigned, base!) { base! } else { -1 }
+  if writes_a_handed_record(f, s.written_through) || scope_fn::has(s.multi_assigned, base!) || scope_fn::has(s.assigned, base!) {
+    return -1;
+  }
+  // The witness is the STORE the borrowed record lives in: a `reference<T>` field's record is in a
+  // store of its own, which the free by identity against the base would release.
+  for a in borrowed {
+    if env_variable("LOFT_NO_VIEW_WITNESS_STORE") == null && !in_store_of(b, a, base!) {
+      return -1;
+    }
+  }
+  base!
+}
+
+// Is `arg` variable `base` or a place inside `base`'s store: a projection chain rooted at it, or a
+// tuple element?  Anything else may name a record in another store.  `use_analysis::in_store_of`.
+fn in_store_of(b: ir::Bundle, arg: ir::Node, base: integer) -> boolean {
+  match scope_fn::unspan(arg) {
+    NdVar { n } => n == base,
+    NdTupleGet { var } => var == base,
+    NdCall { def_nr, args } => own::is_projection_op(b, def_nr) && len(args) > 0 && in_store_of(b, args[0]!, base),
+    _ => false
+  }
 }
 
 // Does the frame write a record it was HANDED: a written local is a parameter or its dep chain

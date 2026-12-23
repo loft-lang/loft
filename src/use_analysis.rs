@@ -5520,6 +5520,7 @@ pub(crate) fn read_only_uses(
             return false;
         }
         !callee_written_params(cx.data, op, &mut cx.memo, &mut Vec::new()).contains(&(i as u16))
+            && !hands_to_a_value_call(cx.data, op, i as u16, &mut Vec::new())
     }
     /// The local a child view `rhs` is taken of: `OpRefFromChildRec(OpGetField(v, …))` or a
     /// record-valued `OpGetField(v, …)` — a view into `v`'s record that owns nothing.
@@ -5910,7 +5911,7 @@ pub fn view_elision_bind(
     {
         return None;
     }
-    let Value::Call(fn_nr, _) = value.unspan() else {
+    let Value::Call(fn_nr, args) = value.unspan() else {
         return None;
     };
     if !data.loft_defined(*fn_nr) {
@@ -5940,7 +5941,33 @@ pub fn view_elision_bind(
     {
         return None;
     }
+    // The witness is the STORE the borrowed record lives in: each argument the return borrows
+    // is the base itself or a place inside its store ([`in_store_of`]).  A `reference<T>`
+    // field's record is in a store of its own (`OpGetDbRef`), so the free by identity against
+    // the base would release the record the local still names.
+    if !crate::keys::view_witness_store_off()
+        && data.def(*fn_nr).returned.depend().iter().any(|&j| {
+            args.get(j as usize)
+                .is_some_and(|a| !in_store_of(data, a, base))
+        })
+    {
+        return None;
+    }
     Some(base)
+}
+
+/// Is `arg` variable `base` or a place inside `base`'s store: a projection chain rooted at it
+/// ([`is_projection_op`], or a tuple element `TupleGet`)?  Anything else — a read through a
+/// stored reference, a temporary bound from one, a call's answer — may name a record in
+/// another store, and answers no, the answer that keeps the copy.
+fn in_store_of(data: &Data, arg: &Value, base: u16) -> bool {
+    match arg.unspan() {
+        Value::Var(v) | Value::TupleGet(v, _) => *v == base,
+        Value::Call(op, a) if is_projection_op(data, *op) => {
+            a.first().is_some_and(|x| in_store_of(data, x, base))
+        }
+        _ => false,
+    }
 }
 
 /// Does the frame write a record it was HANDED: is a local in `written_through` a parameter,
@@ -11427,6 +11454,51 @@ pub(crate) fn callee_written_params(
     visiting.pop();
     memo.insert(callee, written.clone());
     written
+}
+
+/// Does `callee` hand its parameter `param` — itself or through a callee of its own, at any
+/// depth — to a call through a function value?  Which function such a call runs is no fact of
+/// the body, so it may write what it is handed; [`callee_written_params`] does not count it, and
+/// a caller that treats the parameter as only READ (`read_only_uses`' `reads_param`) asks this
+/// too.  A body-less callee hands nothing on; `visiting` breaks a recursion, as a cycle hands on
+/// nothing a body on it does not.
+pub(crate) fn hands_to_a_value_call(
+    data: &Data,
+    callee: u32,
+    param: u16,
+    visiting: &mut Vec<(u32, u16)>,
+) -> bool {
+    let def = data.def(callee);
+    if *def.code() == Value::Null || visiting.contains(&(callee, param)) {
+        return false;
+    }
+    visiting.push((callee, param));
+    let mut onward: Vec<(u32, u16)> = Vec::new();
+    let mut direct = false;
+    def.code().any_node(&mut |n| {
+        match n {
+            Value::CallRef(_, args) => {
+                if args.iter().any(|a| arg_roots(data, a).contains(&param)) {
+                    direct = true;
+                }
+            }
+            Value::Call(c, args) if !data.def(*c).name().starts_with("Op") => {
+                for (i, a) in args.iter().enumerate() {
+                    if arg_roots(data, a).contains(&param) {
+                        onward.push((*c, i as u16));
+                    }
+                }
+            }
+            _ => {}
+        }
+        direct
+    });
+    let hands = direct
+        || onward
+            .into_iter()
+            .any(|(c, i)| hands_to_a_value_call(data, c, i, visiting));
+    visiting.pop();
+    hands
 }
 
 /// `@FR-B-View` — a write through a LINK local reaches the place the link names

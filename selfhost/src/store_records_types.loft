@@ -598,6 +598,9 @@ pub struct GraphNode {
   pub freed: integer,
   pub slots: vector<SlotTgt>,
   pub param: integer,
+  // A record a parameter's `reference<T>` slot names (`g_param_slot`): the caller's, but not
+  // the parameter's own record, so a guard asking the parameter's store does not vouch for it.
+  pub slot_of: boolean,
 }
 
 pub struct WalkHold {

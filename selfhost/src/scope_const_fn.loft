@@ -220,6 +220,7 @@ fn reads_param(b: ir::Bundle, ro: Ro, op: integer, i: integer) -> boolean {
     return false;
   }
   ((scope_call_writes::callee_written_mask(b, op, ro.cw_done, ro.cw_mask, []) >> i) & 1) == 0
+    && !scope_call_writes::hands_to_a_value_call(b, op, i, [])
 }
 
 // The local a child view `rhs` is taken of — `OpRefFromChildRec(OpGetField(v, …))` or
