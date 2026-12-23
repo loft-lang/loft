@@ -1130,9 +1130,12 @@ pub fn normalize_state(r: Run, st: State) {
 pub fn value_answer(r: Run, pts: vector<Pt>) {
   def = r.b.data.definitions[r.d_nr]!;
   reached = def.name.starts_with("__vb_") || (def.name.starts_with("n___lambda") && !def.name.contains("@"));
+  // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an answer
+  // only where the compiler says it is the queue's (`@FR-O-Opaque`).
+  queue_only = def.name.starts_with("__vb___par_destructure_w_") && !binds::worker_answers_its_own(r.b, r.d_nr);
   ret = def.returned[0] ?? ir::TyVoid;
   answer = scope_fn::base(match ret { TyOptional { inner } => inner, _ => ret });
-  if !reached || def.returned_ref || !own::answers_a_store(answer) || answer is TyVector || env_variable("LOFT_RECORDS_NO_VALUE_ANSWER") != null {
+  if !reached || queue_only || def.returned_ref || !own::answers_a_store(answer) || answer is TyVector || env_variable("LOFT_RECORDS_NO_VALUE_ANSWER") != null {
     return;
   }
   buffer = -1;
@@ -1145,7 +1148,9 @@ pub fn value_answer(r: Run, pts: vector<Pt>) {
     if (p.kind == PT_PARAM || p.kind == PT_SLOT) && p.param != buffer {
       name = var_name(r, p.param);
       site = add_site(r, -1, OR_NONE, 0);
-      add_finding(r, "wrong-end", site, "a call through a function value reaches this body, and it answers a store `{name}` holds: the caller frees the answer, and `{name}`'s owner frees it again");
+      detail = "a call through a function value reaches this body, and it answers a store `{name}` holds: the caller frees the answer, and `{name}`'s owner frees it again";
+      r.value_answer_found += [Finding { kind: "wrong-end", site: site, detail: detail, line: r.line }];
+      add_finding(r, "wrong-end", site, detail);
       return;
     }
   }

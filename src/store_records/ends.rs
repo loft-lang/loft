@@ -971,8 +971,13 @@ impl Run<'_> {
         let def = self.data.def(self.d_nr);
         let reached = def.name.starts_with("__vb_")
             || def.name.starts_with("n___lambda") && !def.name.contains('@');
+        // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an
+        // answer only where the compiler says it is the queue's (`@FR-O-Opaque`).
+        let queue_only = def.name.starts_with("__vb___par_destructure_w_")
+            && !crate::par_facts::worker_answers_its_own(self.data, self.d_nr);
         let answer = def.returned.peel_optional().0.base();
         if !reached
+            || queue_only
             || def.returned_ref
             || !crate::variants::answers_a_store(answer)
             || matches!(answer, crate::data::Type::Vector(..))
@@ -991,14 +996,16 @@ impl Run<'_> {
         };
         let name = self.var_name(p);
         let site = self.note_site();
-        self.find(
-            "wrong-end",
-            site,
-            format!(
-                "a call through a function value reaches this body, and it answers a store \
-                 `{name}` holds: the caller frees the answer, and `{name}`'s owner frees it again"
-            ),
+        let detail = format!(
+            "a call through a function value reaches this body, and it answers a store \
+             `{name}` holds: the caller frees the answer, and `{name}`'s owner frees it again"
         );
+        self.value_answer_found.insert(super::Finding {
+            kind: "wrong-end",
+            site,
+            detail: detail.clone(),
+        });
+        self.find("wrong-end", site, detail);
     }
 
     /// `@FR-H-Free`, @PLN239 P4 S7 — a lambda whose answer is a keyed collection answers a
