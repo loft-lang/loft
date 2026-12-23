@@ -70,6 +70,9 @@ fn seeds_a_fn(t: ir::TypeT) -> boolean {
 // null, a call's record — is refused by name.
 #long "inherited"
 pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
+  if e.first_pass && len(elems) > 300 {
+    el::diag_error(e, e.p.nodes[vars.site].at, "a tuple holds at most 300 elements, this literal has {len(elems)} — use a struct");
+  }
   in_boxed_tail = vars.boxed_tail >= 0 && vars.site == vars.boxed_tail;
   want_elems: vector<ir::TypeT> = if vars.expect_node == vars.site { match el_types::base(vars.expect) { TyTuple { elems: we0 } => we0, _ => [] } } else { [] };
   saved_expect_node = vars.expect_node;
@@ -172,7 +175,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (…and so is a FIELD of one, `(d.items, k)`: a projection rooted at a local.  Rooted at a
     // PARAMETER it is a view of the parameter, as the parameter member itself is.  A `&S?`
     // parameter is the link outside its `?`, so the bare `TyRefVar` test sees it, `@FR-N-Shape`.)
-    field_member = match el_ir::unspan(x.code) { NdCall { def_nr: fmd } => el::def(e, fmd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0, _ => false };
+    field_member = match el_ir::unspan(x.code) { NdCall { def_nr: fmd } => projection_op(el::def(e, fmd).name) && place_root(e, el_ir::unspan(x.code)) >= 0, _ => false };
     child_member = calls(e, el_ir::unspan(x.code), "OpRefFromChildRec") && place_root(e, el_ir::unspan(x.code)) >= 0;
     // (A tagged `S?` member of a boxed tail — a field or local read — is written through its tag
     // by the tail (`tuple_elem_tag_write`); Rust mints the copy's `__ref_p2_N` first.)
@@ -298,12 +301,14 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     ncr_place = (el_types::base(x.tp) is TyReference || el_convert::struct_enum(el_types::base(x.tp)) || el_types::base(x.tp) is TyVector || keyed_kind(el_types::base(x.tp))) && match el_ir::unspan(x.code) { NdBlock { block: nb } => nb[0].name == "ncr", _ => false };
     boxed_child = in_boxed_tail && (x.tp is TyOptional) && (xb is TyReference) && ((el_ir::unspan(x.code) is NdVar) || child_member || field_member);
+    boxed_heap = in_boxed_tail && (xb is TyVector || keyed_kind(xb) || el_convert::struct_enum(xb)) && (el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get);
+    opt_vec_member = (x.tp is TyOptional) && (xb is TyVector) && (el_ir::unspan(x.code) is NdVar || field_member || child_member || local_tup_get);
     owned_compound = (xb is TyReference || el_convert::struct_enum(xb) || xb is TyVector || keyed_kind(xb)) && (
       (e.first_pass && (el_ir::unspan(x.code) is NdNull)) ||
       (el_ir::unspan(x.code) is NdIf) ||
       match el_ir::unspan(x.code) { NdBlock { block: ocb } => ocb[0].name == "ncc" || ocb[0].name == "block" || ocb[0].name == "match" || ocb[0].name == "scalar_match", _ => false }
     );
-    if !(is_scalar(x.tp) || x.tp is TyText || x.tp is TyIterator || el_types::base(x.tp) is TyFunction || nullable_scalar || vec_lit || boxed_rec || boxed_child || boxed_tagged || owned_compound || plain_inner || call_rec || ncr_place) {
+    if !(is_scalar(x.tp) || x.tp is TyText || x.tp is TyIterator || el_types::base(x.tp) is TyFunction || nullable_scalar || vec_lit || boxed_rec || boxed_child || boxed_tagged || boxed_heap || opt_vec_member || owned_compound || plain_inner || call_rec || ncr_place) {
       el::refuse(e, "a tuple with a member of this type: {type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -1481,15 +1486,15 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
             }
             // (A record member is read where it lies: a view of the tuple's local, as a
             // struct-typed projection aliases without `&`, `@FR-B-View` in formal/binding.md.)
-            rec = ((struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt))) || el_convert::struct_enum(mt) || el_ex_object::variant_record(e, mt)) && !(mt is TyOptional);
+            rec = (((struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt))) || el_ex_object::variant_record(e, mt)) && !(mt is TyOptional)) || (el_convert::struct_enum(el_types::base(mt)) && !is_nullable_wrapper(e, mt));
             // (…and so is a collection member, a vector or a keyed one: its field,
             // `OpGetField(t, pos, …)`, a view of the tuple's local.)
-            if el_types::base(mt) is TyVector || keyed_kind(el_types::base(mt)) {
+            if el_types::base(mt) is TyVector || keyed_kind(el_types::base(mt)) || mt is TyTuple {
               rec = true;
             }
             opt_text = mt is TyOptional && (el_types::base(mt) is TyText);
             // (A plain enum member is its byte, read as a plain field is.)
-            if !(mt is TyText || mt is TyFunction || opt_text || el_convert::plain_scalar(mt) || el_convert::plain_enum(mt) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
+            if !(mt is TyText || mt is TyFunction || opt_text || el_convert::plain_scalar(mt) || el_convert::plain_enum(el_types::base(mt)) || rec || (mt is TyOptional && el_convert::plain_scalar(el_types::base(mt)))) {
               el::refuse(e, "a member of a boxed tuple that is no plain scalar, text or record");
               return ex(ir::NdNull, ir::TyUnknown { n: 0 });
             }

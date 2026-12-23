@@ -1165,6 +1165,16 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               ats += [at_t!];
             }
           }
+          takes_tp = len(el::def(e, tpl).type_params);
+          if len(args) != takes_tp {
+            if !e.first_pass {
+              tnm0 = el::def(e, tpl).name;
+              tsuf = if takes_tp == 1 { "" } else { "s" };
+              gverb = if len(args) == 1 { "is" } else { "are" };
+              el::diag_error(e, at, "`{tnm0}` takes {takes_tp} type argument{tsuf}, and {len(args)} {gverb} given");
+            }
+            return ir::TyNever;
+          }
           if len(ats) == len(args) {
             inst = instance_def(e, tpl, ats);
             if !e.first_pass && inst >= 0 {
@@ -1292,6 +1302,14 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         el::diag_error(e, at, "`{inm}` is an interface, not a type — a value always has a concrete type, and an interface only constrains one.  Take a type variable bounded by it, `fn f<T: {inm}>(x: T)`, or name the concrete type");
         return ir::TyNever;
       }
+      if el::def(e, d).def_type == el::DT_TYPE_TEMPLATE {
+        if !e.first_pass {
+          tnm = el::def(e, d).name;
+          el::diag_error(e, at, "`{tnm}` is a generic struct — name its type arguments, `{tnm}<integer>`");
+          return ir::TyNever;
+        }
+        return ir::TyUnknown { n: 0 };
+      }
       // `@FR-C-Var`: a variant TYPE is a record variant, the variant's own reference — not the
       // enum its values have.  A plain enum's value names no type; diagnosed on pass 2 (loft#1577).
       if el::def(e, d).def_type == el::DT_ENUM_VALUE {
@@ -1337,6 +1355,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           return null;
         }
         ts += [mt!];
+      }
+      if len(ts) > 300 && !e.first_pass {
+        el::diag_error(e, at, "a tuple holds at most 300 elements, this type has {len(ts)} — use a struct");
       }
       // A member not resolved yet defers the registration to the second pass (-1).
       _ = tuple_def(e, ts, el::pos_at(e, closing_paren(e, at) + 1));

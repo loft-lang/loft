@@ -1050,6 +1050,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
         if el::declares(e) && an != "_" && len([for da in arguments if da.name == an { 1 }]) > 0 {
           el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "Double attribute '{name}.{an}'");
         }
+        if e.first_pass && len(arguments) == 300 {
+          el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "`{name}` takes more than 300 parameters — pass a struct instead");
+        }
         arguments += [Argument { name: an, typedef: t!, constant: fixed, dflt: dv }];
       },
       _ => {}
@@ -1672,6 +1675,17 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     el_rows::close(e, reading);
   }
   if e.first_pass {
+    if e.context >= 0 && !made {
+      user_vcnt = 0;
+      for uvv in vars.vars {
+        if !uvv.argument && !starts_with(el_vars::label(vars, uvv#index), "_") && !uvv.name.contains("#") {
+          if user_vcnt == 300 {
+            el::diag_error(e, at, "`{name}` binds more than 300 variables — `{uvv.name}` is one more; move part of the work into a function of its own");
+          }
+          user_vcnt += 1;
+        }
+      }
+    }
     for s in el_vars::minted_parameters(vars) {
       e.step_over += [el::StepOver { d: e.context, name: el_vars::name_of(vars, s.nr), site: s.site }];
     }

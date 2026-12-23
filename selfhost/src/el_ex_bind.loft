@@ -401,10 +401,10 @@ pub fn file_field_of_local(e: el::El, vars: el_vars::Vars, target: integer) -> b
   }
 }
 
-// A tuple of scalar members alone.
+// A tuple of scalar members (or nested scalar tuples) alone.
 pub fn scalar_tuple(t: ir::TypeT) -> boolean {
   match el_types::base(t) {
-    TyTuple { elems } => len(elems) > 0 && len([for m in elems if !is_scalar(el_types::base(m)) { 1 }]) == 0,
+    TyTuple { elems } => len(elems) > 0 && len([for m in elems if !is_scalar(el_types::base(m)) && !scalar_tuple(m) { 1 }]) == 0,
     _ => false
   }
 }

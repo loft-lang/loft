@@ -80,8 +80,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   match e.p.nodes[n] {
     SStructLit { name: un, member: um, fields: ufs, base: ub } => {
       if (um == "" || el_ex_place::qualified_variant(e, un, um) != "" || el::use_exists(e, un)) && ub != null {
-        uqn = if el_ex_place::qualified_variant(e, un, um) != "" { el_ex_place::qualified_variant(e, un, um) } else { un };
-        uqm = if el_ex_place::qualified_variant(e, un, um) != "" { "" } else { um };
+        uqn = un;
+        uqm = um;
         if uqm != "" && el::use_exists(e, uqn) {
           _ = el_diag::check_qualified_visibility(e, el::get_source(e, uqn), uqn, uqm, e.p.nodes[n].at);
         }
@@ -215,7 +215,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         }
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
-      if (member != "" && !el::use_exists(e, sn)) || base != null {
+      if (member != "" && !el::use_exists(e, sn) && el_ex_place::qualified_enum(e, sn, member) < 0) || base != null {
         el::refuse(e, "a qualified struct literal or an update");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -1676,7 +1676,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           sub: vector<integer> = [];
           match e.p.nodes[fe!] {
             SStructLit { name: vn, member: vm, fields: vf, base: vb } => {
-              if vb == null && (vm == "" || el::use_exists(e, vn)) {
+              if vb == null && (vm == "" || el::use_exists(e, vn) || el_ex_place::qualified_enum(e, vn, vm) >= 0) {
                 vd = el::qualified_def(e, vn, vm);
                 if (vd < 0 || el::def(e, vd).parent != sed) && el::def(e, sed).instance_of >= 0 {
                   ivd = el::variant_of(e, sed, if vm == "" { vn } else { vm });
@@ -2536,7 +2536,7 @@ pub fn nullable_payload(e: el::El, syn: integer) -> integer {
 pub fn literal_of(e: el::El, node: integer, sd: integer) -> boolean {
   match e.p.nodes[node] {
     SStructLit { name: ln, member: lm, base: lb } => {
-      if (lm != "" && !el::use_exists(e, ln)) || lb != null || sd < 0 {
+      if (lm != "" && !el::use_exists(e, ln) && el_ex_place::qualified_enum(e, ln, lm) < 0) || lb != null || sd < 0 {
         return false;
       }
       ld = el::qualified_def(e, ln, lm);

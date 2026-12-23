@@ -843,6 +843,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_ex_base::display_type_name(e, result)}, got {el_ex_base::display_type_name(e, t)} on return from block{el_convert::enum_number_cure(e, t, result)}");
     t = result;
   }
+  if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::report_same_named_pair(e, result, t, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
+    t = result;
+  }
   // `validate_convert` at a body's tail: a plain scalar or text its result does not take is
   // the program's error (a text tail of `-> integer`), reported at the value as Rust reports it.
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) {
@@ -2646,6 +2649,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   }
   if op != "=" {
     return el_ex_place::compound_counted(e, vars, op, target, rhs!);
+  }
+  if op == "=" && el_ex_call::refuse_const_lhs_assign(e, vars, target) {
+    return ex(ir::NdNull, ir::TyVoid);
   }
   match e.p.nodes[target] {
     SName { name, member } => {

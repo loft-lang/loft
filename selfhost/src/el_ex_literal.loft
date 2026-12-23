@@ -60,7 +60,7 @@ fn item_literal_def(e: el::El, vars: el_vars::Vars, it: integer, item_want: ir::
   el_ex_place::unqualify_literal(e, it);
   match e.p.nodes[it] {
     SStructLit { name: ln, member: lm, fields: lfs, base: lb } => {
-      if lb != null || (lm != "" && !el::use_exists(e, ln)) {
+      if lb != null || (lm != "" && !el::use_exists(e, ln) && el_ex_place::qualified_enum(e, ln, lm) < 0) {
         return -1;
       }
       raw = el::qualified_def(e, ln, lm);
@@ -294,7 +294,7 @@ pub fn variant_literal(e: el::El, n: integer) -> boolean {
 fn literal_variant(e: el::El, n: integer) -> integer {
   el_ex_place::unqualify_literal(e, n);
   match e.p.nodes[n] {
-    SStructLit { name, member, base } => if member == "" && base == null { el::def_nr(e, name) } else { -1 },
+    SStructLit { name, member, base } => if base != null { -1 } else if member == "" { el::def_nr(e, name) } else if el_ex_place::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place::qualified_enum(e, name, member), member) } else { -1 },
     _ => -1
   }
 }
@@ -433,7 +433,7 @@ pub fn variant_literal_def(e: el::El, n: integer) -> integer {
 // The first pass of a struct literal: its field values read, for the locals they make.
 pub fn literal_field_exprs(e: el::El, vars: el_vars::Vars, n: integer, holder: integer = -1) {
   match e.p.nodes[n] {
-    SStructLit { name, fields } => { first_pass_fields(e, vars, el::def_nr(e, name), fields, holder: holder); },
+    SStructLit { name, member, fields } => { first_pass_fields(e, vars, el::qualified_def(e, name, member), fields, holder: holder); },
     _ => {}
   }
 }

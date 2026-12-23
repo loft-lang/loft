@@ -376,6 +376,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
             for sn in names {
               el::diag_error(e, at, "Cannot infer type for lambda parameter '{sn}'; pass the lambda where the expected type is known, or use fn(name: <type>) {{ ... }} (add `-> <ret>` only for non-void returns)");
             }
+            return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
           hint = ir::TyFunction { args: [for _ in names { ir::TyUnknown { n: 0 } }], result: ir::TyUnknown { n: 0 }, dep: [], consts: 0 };
         }
@@ -1792,7 +1793,7 @@ pub fn lambda_value_type(e: el::El, d: integer) -> ir::TypeT {
       // or a join with a place arm, `tail_is_a_place` / `tail_joins_with_a_place`.)
       ptail = !(el_types::base(result) is TyText) && tail_place(e, def.code[0] ?? ir::NdNull);
       copies = answers_its_buffer(def);
-      kept = [for x in el_types::deps(result) if (def.attributes[x] == null && ptail || def.attributes[x] != null && (!def.attributes[x]!.hidden && !copies || (own::attr_label(def.attributes[x]!) == "__closure" && ptail))) { x }];
+      kept = [for x in el_types::deps(result) if (def.attributes[x] == null && ptail || def.attributes[x] != null && (!def.attributes[x]!.hidden && own::attr_label(def.attributes[x]!) != "__closure" && !copies || (own::attr_label(def.attributes[x]!) == "__closure" && ptail))) { x }];
       if len(kept) == len(el_types::deps(result)) {
         return t;
       }
@@ -1877,11 +1878,34 @@ fn answers_its_buffer(def: ir::Definition) -> boolean {
 
 // `tail_is_a_place || tail_joins_with_a_place`: the body's tail is a variable or a projection
 // out of one (`OpGetField`, `OpGetVector`, `OpGetDbRef`), or an `if` with such an arm.
+fn tail_only_place(e: el::El, n: ir::Node) -> boolean {
+  node = el_ir::unspan(n);
+  #ends "each round steps into a return's value, the last item of an insert, or an OpGet call's base: the IR is a finite tree, so another node returns"
+  while true {
+    match node {
+      NdReturn { inner } => { node = el_ir::unspan(inner); },
+      NdInsert { items } => { if len(items) == 0 { return false; } node = el_ir::unspan(items[-1]!); },
+      NdVar { n: _ } => { return true; },
+      NdTupleGet { var: _ } => { return true; },
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        if (nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetDbRef") && len(args) > 0 {
+          node = el_ir::unspan(args[0]!);
+        } else {
+          return false;
+        }
+      },
+      _ => { return false; }
+    }
+  }
+  false
+}
+
 fn tail_place(e: el::El, body: ir::Node) -> boolean {
   node = el_ir::unspan(body);
   // (The body block's tail first.)
   match node { NdBlock { block } => { if len(block[0].operators) == 0 { return false; } node = el_ir::unspan(el_ir::last(block[0].operators)); }, _ => { return false; } }
-  if node_place(e, node) {
+  if tail_only_place(e, node) {
     return true;
   }
   #ends "each round steps into a return's value or the last item of an insert or block: the IR is a finite tree, so another node returns"

@@ -926,6 +926,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   if keyed_kind(el_types::base(result)) && len(el_types::deps(b.tp)) > 0 {
     kas: vector<integer> = [];
     for kpv in el_types::deps(b.tp) {
+      if kpv == e.closure_var && !(result is TyOptional) && env_variable("LOFT_NO_KEYED_CAPTURE_COPY") == null {
+        continue;
+      }
       ka = if kpv >= 0 && kpv < len(vars.vars) && vars.vars[kpv].argument && (!hidden_param(e, vars, kpv) || kpv == e.closure_var) { attr_nr(el::def(e, e.context), el_vars::name_of(vars, kpv)) } else { -1 };
       if ka < 0 {
         kas = [];

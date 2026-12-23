@@ -122,6 +122,11 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
     if e.first_pass {
       return;
     }
+    unsup_s = const_elem_unsupported(e, cst);
+    if unsup_s != "" {
+      el_diag::report_struct_constant_refusal(e, at, name, "has {unsup_s}, which a constant cannot hold", el_dispatch::source_type_name(e, cst));
+      return;
+    }
     rows = el_ex_base::vector_rows(e, cst, value!, false);
     built = if rows == null { null } else { struct_constant_as_vector(e, x.code, cst, rows!) };
     if built == null {
@@ -145,10 +150,12 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   if el_types::base(ctp) is TyVector && el_types::base(x.tp) is TyVector {
     el::set_returned(e, d, ctp);
     e.b.data.definitions[d].code = [x.code];
+    velem = match el_types::base(ctp) { TyVector { inner: vei } => vei, _ => ir::TyVoid };
+    unsup_v = if !e.first_pass { const_elem_unsupported(e, velem) } else { "" };
     // (Rust's `const_vector_blocker`: an element the constant store cannot build is refused,
     // never read back as null at every use, loft#1090.)
-    if !e.first_pass && consts::literal(e.b, d) == null {
-      el_diag::report_vector_constant_refusal(e, at, name, value!, el_dispatch::source_type_name(e, ctp));
+    if !e.first_pass && (unsup_v != "" || consts::literal(e.b, d) == null) {
+      el_diag::report_vector_constant_refusal(e, at, name, value!, el_dispatch::source_type_name(e, ctp), elem_what: unsup_v);
     } else if !e.first_pass {
       advise_const_reevaluated(e, at, name, x.code);
     }
@@ -1264,6 +1271,41 @@ pub fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
   }
   lit = sole_literal_node(e, body);
   lit >= 0 && el_ex_deliver::constant_literal(e, lit)
+}
+
+fn const_elem_unsupported(e: el::El, elem: ir::TypeT) -> text {
+  eb = el_types::base(elem);
+  if el_types::is_collection(eb) {
+    return "a collection as its element";
+  }
+  match eb {
+    TyTuple { elems } => {
+      for m in elems {
+        mb = el_types::base(m);
+        if el_types::is_collection(mb) || mb is TyReference || mb is TyEnum {
+          return "a nested record in tuple member {m#index}";
+        }
+      }
+    },
+    TyReference { n } => {
+      for a in el::def(e, n).attributes {
+        ab = el_types::base(a.typedef[0] ?? ir::TyVoid);
+        if el_types::is_collection(ab) || ab is TyReference || ab is TyEnum {
+          return "a nested record in `{el::def(e, n).name}.{a.name}`";
+        }
+      }
+    },
+    TyEnum { n, is_ref } => if is_ref {
+      for a in el::def(e, n).attributes {
+        ab = el_types::base(a.typedef[0] ?? ir::TyVoid);
+        if el_types::is_collection(ab) || ab is TyReference || ab is TyEnum {
+          return "a nested record in `{el::def(e, n).name}.{a.name}`";
+        }
+      }
+    },
+    _ => {}
+  }
+  ""
 }
 
 // `Data::is_hook_key` (`@FR-Op-Hook`): a hook the compiler calls on its own — `operator drop`,

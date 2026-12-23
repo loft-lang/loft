@@ -338,6 +338,9 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
             _ => {}
           }
         }
+        if e.first_pass && len(e.b.data.definitions[d].attributes) == 300 {
+          el::diag_error(e, e.p.nodes[f].at, "a struct holds at most 300 fields — `{fname}` is one more; group some of them into a struct of their own");
+        }
         e.b.data.definitions[d].attributes += [a];
       },
       _ => {}

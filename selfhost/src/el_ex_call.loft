@@ -99,6 +99,50 @@ fn collect_declared_defs(t: ir::TypeT, out: &vector<integer>) {
   }
 }
 
+// loft#2435 / @C101 (`@FR-G-Key`): report two different declared types that `want_tp` and
+// `have_tp` hold at the same position under one display name.
+pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT, ctx_s: text, sn_tok: integer) -> boolean {
+  if display_type_name(e, want_tp) != display_type_name(e, have_tp) {
+    return false;
+  }
+  snp = same_named_pair(e, want_tp, have_tp);
+  if len(snp) != 2 {
+    return false;
+  }
+  if !e.first_pass {
+    want_nr = snp[0]!;
+    have_nr = snp[1]!;
+    want_s = display_type_name(e, want_tp);
+    named_s = if want_nr == type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
+    former_s = if want_nr == type_def_nr(e, want_tp) { "" } else { "`{want_s}` with " };
+    std_cure = if el::def(e, have_nr).source == el::STD_SOURCE || el::def(e, want_nr).source == el::STD_SOURCE {
+      "; the program's `{named_s}` shadows the standard library's — write `std::{named_s}` where the standard library's is meant"
+    } else {
+      ""
+    };
+    pw = el::def(e, want_nr).position;
+    ph = el::def(e, have_nr).position;
+    el::diag_error(e, sn_tok, "expected {former_s}the `{named_s}` declared at {pw.file}:{pw.line}:{pw.pos}, got the one declared at {ph.file}:{ph.line}:{ph.pos} — two different types share this name on {ctx_s}{std_cure}");
+  }
+  true
+}
+
+pub fn refuse_const_lhs_assign(e: el::El, vars: el_vars::Vars, target: integer) -> boolean {
+  match e.p.nodes[target] {
+    SName { at: tat, name, member } => if member == "" && el_vars::var(vars, name) < 0 {
+      cd = el::def_nr(e, name);
+      if cd >= 0 && el::def(e, cd).def_type == el::DT_CONSTANT {
+        if !e.first_pass {
+          el::diag_error(e, tat, "the left side of this assignment is a value, not a variable. A file-scope `NAME: text = …` is a CONSTANT — it is inlined at every use, so there is nothing to assign to. Declare it inside a function, or wrap it in a zero-argument function and call that");
+        }
+        return true;
+      }
+    },
+    _ => {}
+  }
+  false
+}
+
 // loft#2435 (`@FR-G-Key`): first two different declared types that `a` and `b` hold at the same
 // position under one name (`[want_nr, have_nr]`, or `[]`).
 fn same_named_pair(e: el::El, a: ir::TypeT, b: ir::TypeT) -> vector<integer> {

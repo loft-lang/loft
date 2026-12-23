@@ -1779,8 +1779,9 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
         if !has_self && !is_op {
           for sd in b.data.definitions {
             // (`@FR-F-Std`: only a `pub` name is the standard library's in a program.)
-            if sd#index < std_upto && sd.def_type == 1 && sd.pub_visible && sd.name == "n_{fnm}" {
-              el::diag_error(e, at, "`{fnm}` is a standard-library function, and its name is reserved for it");
+            if sd#index < std_upto && (sd.def_type == el::DT_FUNCTION || sd.def_type == el::DT_GENERIC) && sd.pub_visible && sd.name == "n_{fnm}" {
+              spos = sd.position;
+              el::diag_error(e, at, "`{fnm}` is a standard-library function, and its name is reserved for it: a program cannot define its own `{fnm}` (the standard library's is at {spos.file}:{spos.line}:{spos.pos}); choose another name");
               break;
             }
           }
@@ -2378,8 +2379,12 @@ pub fn report_struct_constant_refusal(e: el::El, at: integer, name: text, what: 
   el::diag_error(e, at, "constant '{name}' {what} — a struct constant is pre-built in the constant store from its literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`");
 }
 
-pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_syn: integer, tn: text) {
+pub fn report_vector_constant_refusal(e: el::El, at: integer, name: text, val_syn: integer, tn: text, elem_what: text = "") {
   fn_name = name.to_lowercase();
+  if elem_what != "" {
+    el::diag_error(e, at, "constant '{name}' has {elem_what}, which a constant cannot hold — its elements are pre-built in the constant store from their literal fields, and anything they do not describe reads back empty.  Use a zero-argument function instead: `fn {fn_name}() -> {tn} {{ … }}`, then call `{fn_name}()`");
+    return;
+  }
   is_slice = val_syn >= 0 && val_syn < len(e.p.nodes) && match e.p.nodes[val_syn]! { syntax::SIndex { range } => range, _ => false };
   if is_slice {
     el::diag_error(e, at, "constant '{name}' has an initialiser that needs a temporary, and a constant is inlined at every reference — the slot it names belongs to this declaration, not to the function it is pasted into.  A call returning a struct is the usual cause.  Use a zero-argument function instead: `fn {fn_name}() -> … {{ … }}`, then call `{fn_name}()`");

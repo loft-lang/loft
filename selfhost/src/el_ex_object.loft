@@ -250,7 +250,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       fs: vector<integer> = [];
       match e.p.nodes[it] {
         SStructLit { name: qn, member, fields: lf, base } => {
-          if (member != "" && !el::use_exists(e, qn)) || base != null {
+          if (member != "" && !el::use_exists(e, qn) && el_ex_place::qualified_enum(e, qn, member) < 0) || base != null {
             el::refuse(e, "a qualified struct literal or an update");
             return null;
           }

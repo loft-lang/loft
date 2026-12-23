@@ -187,6 +187,26 @@ pub fn sty_to_expr_node(e: el::El, st: integer) -> integer {
   }
 }
 
+fn const_has_slot_var(n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  if u is NdVar {
+    return true;
+  }
+  if u is NdCall {
+    for ca in el_ir::children(u) {
+      if el_ir::is_null(el_ir::unspan(ca)) {
+        return true;
+      }
+    }
+  }
+  for ch in el_ir::children(u) {
+    if const_has_slot_var(ch) {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn type_name_value(e: el::El, t: ir::TypeT) -> Ex {
   text_t = ir::TyText { dep: [] };
   if e.first_pass {
@@ -1096,6 +1116,17 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   // names was complete): untyped there, resolved on the second, as a name declared below is.
   if e.first_pass && d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && (len(el::def(e, d).code) == 0 || el_types::is_unknown(el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 })) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if !e.first_pass && d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT {
+    dpos = el::def(e, d).position;
+    upos = el::pos_at(e, e.at);
+    above_decl = upos.file == dpos.file && (upos.line < dpos.line || (upos.line == dpos.line && upos.pos < dpos.pos));
+    cret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 };
+    unresolved_const = len(el::def(e, d).code) == 0 || (!(cret is TyOptional) && !(cret is TyNull) && el_ir::is_null(el_ir::unspan(el::def(e, d).code[0]!))) || el_types::is_unknown(cret) || const_has_slot_var(el::def(e, d).code[0]!);
+    if above_decl && !(el_types::base(cret) is TyReference) && unresolved_const {
+      el::diag_error(e, e.at, "constant '{name}' is read here, above its declaration at {dpos.file}:{dpos.line}:{dpos.pos}, and that declaration reads a name of its own that is only known later — move `{name}`'s declaration above this use");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
   }
   // A constant: its value inlined (a scalar's or a text's).
   if d >= 0 && el::def(e, d).def_type == el::DT_CONSTANT && len(el::def(e, d).code) > 0 {

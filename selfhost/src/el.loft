@@ -1955,6 +1955,10 @@ pub fn qualified_def(el: El, name: text, member: text) -> integer {
     return def_nr(el, name);
   }
   if !use_exists(el, name) {
+    en = def_nr(el, name);
+    if en >= 0 && (def(el, en).def_type == DT_ENUM || def(el, en).def_type == DT_TYPE_TEMPLATE) {
+      return variant_of(el, en, member);
+    }
     return -1;
   }
   source_nr(el, get_source(el, name), member)

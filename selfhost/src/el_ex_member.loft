@@ -212,7 +212,13 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   if call && (e.p.nodes[re!] is SCall || e.p.nodes[re!] is SIndex) {
     is_idx_recv = e.p.nodes[re!] is SIndex;
     hx = el_ex_assign::expression(e, vars, re!);
-    hd = if hx.tp is TyOptional { -1 } else { struct_ref(e, el_types::base(hx.tp)) };
+    if is_idx_recv && is_nullable_wrapper(e, hx.tp) {
+      rth = el_ex_into::read_through_tag(e, vars, hx);
+      if rth != null {
+        hx = rth!;
+      }
+    }
+    hd = if (hx.tp is TyOptional) && !is_idx_recv { -1 } else { struct_ref(e, el_types::base(hx.tp)) };
     ha = if hd >= 0 && el_ex_object::literal_def(e, hd) { attr_nr(el::def(e, hd), name) } else { -1 };
     hft = if ha >= 0 { el::def(e, hd).attributes[ha]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
     if ha >= 0 && el_types::base(hft) is TyFunction && (is_idx_recv || match el_ir::unspan(hx.code) { NdCall { def_nr: hc } => starts_with(el::def(e, hc).name, "n_"), _ => false }) {
