@@ -494,6 +494,17 @@ refused as though it moved the element.  Only a field that can hold the element 
 lambda over the other, so a loop that built one each pass kept every one.  Each is now freed
 once, at the end of its scope, as any struct is.
 
+**Generic functions over generators work with every item type.**  `peek(g)` and
+`t.src#next` inside a generic function, a vector rebuilt from itself in a generic generator, and
+a generic generator that yields an item its argument keeps, crashed, were refused or gave a
+missing item.  They now give the item, and a yielded or returned item is a copy of its own.
+**A generator that has ended answers null for `float`, `single` and `boolean` too.**  The
+interpreter answered `-0` or `false`, so `g#next ?? break` never left its loop.
+**A vector taken from a generator is always released.**  Used directly in a text, as an
+argument or in an `if` arm, it stayed in memory until the program ended.
+**Stopping a generator early no longer crashes a compiled program.**  This happened when an item
+was read with `?? break` inside an `if` and the loop over the generator stopped at a later
+`yield`.
 **A match capture keeps what it bound when the subject is written another way.**  In
 `match e { Wrap { inner } => { … } }`, writing `e` through a link (`l = &e; l = Empty`), handing
 it to a function that replaces it, replacing the vector element a loop is on, or the consumer

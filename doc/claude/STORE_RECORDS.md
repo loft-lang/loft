@@ -54,10 +54,10 @@ the scope pass has placed the frees, so it describes exactly what both backends 
 - **Call, join** — a callee whose answer is a fresh store on some runs and a view of an
   argument on others; the record carries the condition its end is guarded by.
 - **Call, generator frame** — a call to a generator: its handle holds a frame of its own, the
-  one hold the call hands over (`@FR-G-Hold`).  The records follow the frame to its releases —
-  two releases, or a read after one, is a finding — but not through a hand-on into a field, an
-  element, a tuple or another generator, whose cascade releases it; so a frame still live at an
-  exit is not read as a leak.  `LOFT_RECORDS_NO_GENERATOR_FRAME=1` reads the call as no store.
+  one hold the call hands over (`@FR-G-Hold`).  Two releases, or a read after one, is a finding;
+  a frame live at an exit is not, as a holder's cascade may release it.  A step (`g#next`)
+  answers a record or vector the consumer owns; a look (`peek(g)`) answers a view of the
+  cursor's store.  `LOFT_RECORDS_NO_GENERATOR_FRAME=1`, `…_NO_ADVANCE_MINT=1`, `…_NO_PEEK_VIEW=1`.
 - **Call, factory** — a call to a function answering a closure that captures some of its
   parameters with an owner slot (@C180): the answer names those arguments' stores, so a call
   through the closure after the owner's release is a read after the end.  The fn-ref's own
@@ -117,11 +117,11 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   re-free is never counted as a double free, and an unguarded one always is.
 - **Stop at a yield**: a generator's consumer may stop it at any yield, and its frame then
   releases what its locals hold (`gen_facts::stopped_frame_release`, the one answer the C
-  release reads too): each owned local, freed only where it does not name its witness's store
-  when a guard or a bind (`v = f(…, w)`, `v = {…; w}`) says it may.  The records run that
-  release at each yield over a copy of the state, through the same frees the body's own run
-  through, so a store it ends twice is a finding at the yield, and the heap graphs, which
-  follow no such stop, do not veto it.  A yield of a number, a boolean or a character hands the
+  release reads too): each owned local whose block holds a yield, freed only where it does not
+  name its witness's store when a guard or a bind (`v = f(…, w)`, `v = {…; w}`) says it may.
+  The records run that release at each yield over a copy of the state, so a store it ends twice
+  is a finding at the yield (`LOFT_NO_STOP_ENDED_LOCALS=1` brings one back), and the heap
+  graphs, which follow no such stop, do not veto it.  A yield of a number, a boolean or a character hands the
   consumer a copy and leaves the frame's stores as they were, so it keeps the function
   precise.  A yield of a fn value hands the consumer the closure record it names and forgets
   the temps a lambda written at the yield built (`yield_handed_temps`), as a record's yield does
