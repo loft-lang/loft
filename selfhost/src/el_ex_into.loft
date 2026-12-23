@@ -215,7 +215,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         }
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
-      if (member != "" && !el::use_exists(e, sn)) || base != null {
+      if !el::literal_qualifier_known(e, sn, member) || base != null {
         el::refuse(e, "a qualified struct literal or an update");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }

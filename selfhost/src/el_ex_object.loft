@@ -250,7 +250,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       fs: vector<integer> = [];
       match e.p.nodes[it] {
         SStructLit { name: qn, member, fields: lf, base } => {
-          if (member != "" && !el::use_exists(e, qn)) || base != null {
+          if !el::literal_qualifier_known(e, qn, member) || base != null {
             el::refuse(e, "a qualified struct literal or an update");
             return null;
           }
@@ -838,7 +838,7 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     }
     return el_ex_into::update_value(e, vars, ud0, fields, base!);
   }
-  if (member != "" && !el::use_exists(e, name)) || base != null {
+  if !el::literal_qualifier_known(e, name, member) || base != null {
     el::refuse(e, "a qualified struct literal or an update");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }

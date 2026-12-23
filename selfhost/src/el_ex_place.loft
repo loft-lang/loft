@@ -2261,7 +2261,7 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   unqualify_literal(e, rhs);
   match e.p.nodes[rhs] {
     SStructLit { name: qn, member, fields: fs, base } => {
-      if (member != "" && !el::use_exists(e, qn)) || base != null {
+      if !el::literal_qualifier_known(e, qn, member) || base != null {
         el::refuse(e, "a qualified struct literal or an update");
         return ex(ir::NdNull, ir::TyVoid);
       }

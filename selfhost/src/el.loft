@@ -1950,9 +1950,18 @@ pub fn qualified_def(el: El, name: text, member: text) -> integer {
     return def_nr(el, name);
   }
   if !use_exists(el, name) {
-    return -1;
+    // `Enum::Variant` names the variant under its enum: its bare name may be another
+    // definition (`struct Pair` beside `Node::Pair`).
+    en = def_nr(el, name);
+    return if en >= 0 { variant_of(el, en, member) } else { -1 };
   }
   source_nr(el, get_source(el, name), member)
+}
+
+// Can a literal be qualified by `name`: a module that is used, or an enum `member` is a variant
+// of?  (Every other qualifier on a literal is refused.)
+pub fn literal_qualifier_known(el: El, name: text, member: text) -> boolean {
+  member == "" || use_exists(el, name) || qualified_def(el, name, member) >= 0
 }
 
 // `Data::any_source_nr`: the first definition named `name` in any source, or -1.
