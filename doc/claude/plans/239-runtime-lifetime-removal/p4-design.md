@@ -442,7 +442,7 @@ scoped in a loop body never dropped or freed its first value from pass two on.  
 c1–c10); IR pin `a_droppable_vector_rebind_asks_no_store_identity`; the #1596 and #1582 cells
 and the matrix on both backends under strict stores, poison and both leak checks; the records
 ratchet passes.  The checker reads the double drop only with `LOFT_RECORDS_HOOK_TWICE=1` and
-misses the loop-body leak (STORE_RECORDS.md § Open work).
+misses the loop-body leak (STORE_RECORDS_OPEN.md).
 *Record (2026-12-07) — `fnref_call_rebind`, built.*  A fn-ref rebind asked one question at
 run time, in both its forms (`closure_keep_rebind`'s `__fkeep` and `fnref_call_rebind`'s
 `OpFnRefDetachShared`): is the new value the closure it displaced?  Over the corpus no site hands

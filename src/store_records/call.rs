@@ -600,7 +600,7 @@ impl Run<'_> {
         // OPT-IN (`LOFT_RECORDS_HOOK_TWICE=1`): `dropped_must` is "hooked on every path where
         // live", and a loop join leaves a store only maybe live, so the check reads correct
         // loops as two drops (92 over the corpus).  A ratchet, not a gate, until it is path-
-        // sensitive (STORE_RECORDS.md § Open work).
+        // sensitive (STORE_RECORDS_OPEN.md).
         // On by default where both hooks run through one variable in one pass of the loop around
         // them (`hooked_this_pass`): no join of a later pass carries the first one in, and no
         // second name of the store guards one hook on the other.

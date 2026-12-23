@@ -353,7 +353,14 @@ impl FnWriter<'_> {
                     crate::c::held(self.cx, shape)
                 )
             }
-            CType::Ref if crate::par_facts::worker_answers_its_own(self.cx.data, d) => {
+            // A vector answer lies in the buffer the row minted (as a plain call's does), which the
+            // row frees after the call: freeing the answer too would free that store twice.
+            CType::Ref
+                if crate::par_facts::worker_answers_its_own(self.cx.data, d)
+                    && !self.cx.data.def(d).attributes().iter().any(|a| {
+                        a.hidden && matches!(a.typedef.base(), crate::data::Type::Vector(..))
+                    }) =>
+            {
                 format!("{{ loft_ref loft_r = {call}; loft_free_ref(cx, loft_r); }}")
             }
             CType::Ref => format!("(void) {call};"),

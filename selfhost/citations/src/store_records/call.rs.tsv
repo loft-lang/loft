@@ -4,7 +4,7 @@ port	selfhost/src/store_records_state.loft
 registered	@C180	the port owes it: the store records' factory-capture reads (`borrowed_by`, `captured_params`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@FR-F-ParamHeap	the port owes it: the store records' moved-parameter hand-off; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@FR-L-CapHeap	the port owes it: the store records' factory-capture answer (`captured_params`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	STORE_RECORDS.md	the port owes it: the store records' opt-in hook-twice check; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
+registered	STORE_RECORDS_OPEN.md	the port owes it: the store records' opt-in hook-twice check; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#2764	the port owes it: the store records' borrowed-capture case of `OpSetDbRef`; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#2831	the port owes it: the store records' fresh fn answers and factory-capture filter; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#2907	the port owes it: the store records' points a record, collection or callee copy carries (`carry_points`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

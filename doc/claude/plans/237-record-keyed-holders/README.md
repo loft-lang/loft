@@ -45,7 +45,7 @@ false findings.
 | H3b — the graphs judge leaks | leak evidence vetoes false leaks; 6 more narrowings removed | `91517da87f` |
 | H4 — coverage from real defects | loft#2721's walk: every route reported with its cure off | `d74e732f42` |
 | H5 — findings in loft terms | no compiler temp, op or store number in 754 findings | `5f36c1b0b6` |
-| G2 — the graphs beside the running program | not built; moved to STORE_RECORDS.md § Open work | — |
+| G2 — the graphs beside the running program | not built; moved to STORE_RECORDS_OPEN.md | — |
 
 Also built on the way: the stores' facts (`LOFT_STORE_FACTS`, from loft2, `64ec28eba6`);
 three gaps in the graphs found by the leak evidence (`OpCopyRecord`'s move, a slot's free, a
