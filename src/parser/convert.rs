@@ -1494,14 +1494,14 @@ impl Parser {
             && !self.in_explicit_cast
             && self.tagged_for_dense(
                 is_type,
-                match should {
+                match should.base() {
                     Type::RefVar(linked) => linked,
-                    other => other,
+                    _ => should,
                 },
             )
         {
             let viewed = match code.unspan() {
-                Value::Var(v) if matches!(should, Type::RefVar(_)) => Some(*v),
+                Value::Var(v) if matches!(should.base(), Type::RefVar(_)) => Some(*v),
                 _ => None,
             };
             let mut held = is_type.clone();
