@@ -3,6 +3,7 @@ port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_instance.loft
 port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_materialize.loft
 port	selfhost/src/el_head_cells.loft
 registered	@F17	named arguments are resolved in the call by name, ported in el_ex_member.loft	selfhost/src/el_ex_member.loft
 registered	@FR-B-Scope	Parser::call is ported in el_ex_member.loft, which waits for pass 2 on a later declaration there	selfhost/src/el_ex_member.loft

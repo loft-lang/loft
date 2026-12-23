@@ -24,6 +24,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_expressions;
+use el_materialize;
 use el_ex_assign;
 use el_ex_place;
 use el_ex_object;
@@ -1040,7 +1041,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
     enum_exit_work_ref(e, vars, result);
   }
   if vmatch && !e.first_pass && rb >= 0 {
-    mvx = el_expressions::materialize_match_value(e, vars, el_ir::unspan(x), rb, result);
+    mvx = el_materialize::materialize_match_value(e, vars, el_ir::unspan(x), rb, result);
     if mvx != null {
       return ex(ir::NdReturn { inner: mvx! }, ir::TyNever);
     }
