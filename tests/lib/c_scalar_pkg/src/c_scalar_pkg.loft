@@ -14,6 +14,11 @@ pub fn native_answer() -> integer;
 pub fn native_sentinel() -> integer;
 #c "ns_sentinel" "int64_t(void)"
 
+// Half of `x`, rounded down by the C math library's `floor`: the shim links `libm` itself, so
+// it loads beside a host that does not keep it.
+pub fn native_floor_half(x: integer) -> integer;
+#c "ns_floor_half" "int64_t(int64_t)"
+
 fn ns_fill(out: vector<integer>);
 #c "ns_fill" "void(int64_t*, int64_t)"
 
