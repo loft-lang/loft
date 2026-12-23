@@ -550,6 +550,10 @@ struct Scopes<'s> {
     owner_witness: HashMap<u16, u16>,
     /// Which locals' stores can reach one another, read by the frees at a record return.
     pub(crate) store_flow: store_flow::StoreFlow,
+    /// The flow at the `return` being scanned, where it is known (`StoreFlow::at_return`).
+    pub(crate) flow_here: Option<store_flow::StoreFlow>,
+    /// The `return`s the scan has met, in its walk order.
+    pub(crate) returns_seen: usize,
     /// `@FR-L-CapRebind` — the closure records the statement being scanned releases in its
     /// prefix (the record a rebuild is about to overwrite).  The rebuild's own
     /// snapshot (`displaced_drop`) skips them: one release per displaced record.

@@ -269,6 +269,8 @@ pub(super) fn run_scan_phase(
         local_owns: HashMap::default(),
         owner_witness: HashMap::default(),
         store_flow: super::store_flow::StoreFlow::default(),
+        flow_here: None,
+        returns_seen: 0,
         prefix_released: Vec::new(),
         displaced_owned,
         views_to_materialise,

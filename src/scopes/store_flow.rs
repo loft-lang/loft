@@ -15,6 +15,12 @@
 //! none apart: `@FR-R-HostStore` may build every answer and every result of its self-calls in the
 //! caller's one store, and admits it only while their frees stay guarded.  `LOFT_NO_STORE_FLOW=1`
 //! guards every one.
+//!
+//! A `return` sees only the binds before it and those in a loop around it, whose next round
+//! reaches it: a bind after the return reaches no path through it ([`StoreFlow::at_return`]).
+//! The scan meets the returns in the order this walk does, and the `k`-th it meets is matched
+//! to the walk's `k`-th only when the returned values are equal — a rewrite that rebuilt or
+//! added a return before the scan leaves the function's whole flow to answer.
 
 use super::phase::var_mentions_in;
 use crate::data::Value;
@@ -24,8 +30,15 @@ use crate::data::Value;
 #[derive(Default)]
 pub(crate) struct StoreFlow {
     sources: Vec<Vec<u64>>,
-    /// `(from, to)`: `to` may hold whatever `from` holds.
-    edges: Vec<(u16, u16)>,
+    /// `(from, to, at)`: `to` may hold whatever `from` holds, from walk position `at` on (the
+    /// start of the outermost loop around the bind, whose next round reaches anything in it).
+    edges: Vec<(u16, u16, u32)>,
+    /// The walk position: one step per bind and per loop entered.
+    pos: u32,
+    /// Where the outermost loop around the walk began.
+    loop_start: Option<u32>,
+    /// Each `return`'s value, in walk order, and the position after it.
+    returns: Vec<(Value, u32)>,
 }
 
 impl StoreFlow {
@@ -41,40 +54,73 @@ impl StoreFlow {
     }
 
     fn build(&mut self, code: &Value, count: u16) {
-        let words = (count as usize).div_ceil(64);
-        self.sources = (0..count as usize)
+        self.sources = vec![Vec::new(); count as usize];
+        self.statement(code);
+        self.sources = self.reach(u32::MAX);
+    }
+
+    /// The sources over the binds a point at walk position `before` sees: each variable starts
+    /// as the source of its own store.
+    fn reach(&self, before: u32) -> Vec<Vec<u64>> {
+        let count = self.sources.len();
+        let words = count.div_ceil(64);
+        let mut sources: Vec<Vec<u64>> = (0..count)
             .map(|v| {
                 let mut set = vec![0u64; words];
                 set[v / 64] |= 1 << (v % 64);
                 set
             })
             .collect();
-        self.statement(code);
         let mut changed = true;
         while changed {
             changed = false;
-            for &(from, to) in &self.edges {
-                if from == to {
+            for &(from, to, at) in &self.edges {
+                if from == to || at >= before {
                     continue;
                 }
                 for i in 0..words {
-                    let add = self.sources[from as usize][i] & !self.sources[to as usize][i];
+                    let add = sources[from as usize][i] & !sources[to as usize][i];
                     if add != 0 {
-                        self.sources[to as usize][i] |= add;
+                        sources[to as usize][i] |= add;
                         changed = true;
                     }
                 }
             }
         }
-        self.edges = Vec::new();
+        sources
+    }
+
+    /// The flow at the `k`-th `return` the scan meets, whose value is `val`: only the binds
+    /// before it, or in a loop around it, reach it.  `None` where the walk's `k`-th return has
+    /// another value or there is none, and the whole function's flow answers instead.
+    pub(crate) fn at_return(&self, k: usize, val: &Value) -> Option<StoreFlow> {
+        let (walked, before) = self.returns.get(k)?;
+        if walked != val {
+            return None;
+        }
+        Some(StoreFlow {
+            sources: self.reach(*before),
+            ..StoreFlow::default()
+        })
     }
 
     fn statement(&mut self, node: &Value) {
         match node.unspan() {
-            Value::Block(bl) | Value::Loop(bl) => {
+            Value::Block(bl) => {
                 for op in &bl.operators {
                     self.statement(op);
                 }
+            }
+            Value::Loop(bl) => {
+                let outer = self.loop_start;
+                if outer.is_none() {
+                    self.loop_start = Some(self.pos);
+                }
+                self.pos += 1;
+                for op in &bl.operators {
+                    self.statement(op);
+                }
+                self.loop_start = outer;
             }
             Value::Insert(ops) => {
                 for op in ops {
@@ -114,7 +160,10 @@ impl StoreFlow {
             }
             Value::Var(v) => vec![*v],
             Value::Return(val) => {
+                let at = self.returns.len();
+                self.returns.push(((**val).clone(), 0));
                 self.value(val);
+                self.returns[at].1 = self.pos;
                 Vec::new()
             }
             Value::Loop(_) | Value::Set(..) | Value::TuplePut(..) => {
@@ -160,7 +209,9 @@ impl StoreFlow {
 
     fn flow(&mut self, from: u16, to: u16) {
         if (from as usize) < self.sources.len() && (to as usize) < self.sources.len() {
-            self.edges.push((from, to));
+            let at = self.loop_start.unwrap_or(self.pos);
+            self.edges.push((from, to, at));
+            self.pos += 1;
         }
     }
 

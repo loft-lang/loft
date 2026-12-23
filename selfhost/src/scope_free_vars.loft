@@ -517,7 +517,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
           match scope_fn::unspan(args[0]!) {
             NdVar { n: w } => {
               wt = scope_fn::tp(f, w);
-              keep = scope_store_flow::apart_from(s.store_flow, w, expr) && !scope_capture_adoption::cascades_on_release(b, wt);
+              keep = scope_store_flow::apart_from(flow_now(s), w, expr) && !scope_capture_adoption::cascades_on_release(b, wt);
               if !keep && (bare_record(wt) || wt is TyVector) {
                 ls[i] = ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: w }, ir::NdVar { n: tmp }] };
               }
@@ -821,7 +821,7 @@ fn distinct_frees(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vec
         match scope_fn::unspan(args[0]!) {
           NdVar { n: w } => {
             wt = scope_fn::tp(f, w);
-            keep = flow && scope_store_flow::apart_from(s.store_flow, w, asked) && !scope_capture_adoption::cascades_on_release(b, wt);
+            keep = flow && scope_store_flow::apart_from(flow_now(s), w, asked) && !scope_capture_adoption::cascades_on_release(b, wt);
             if !keep && ((through_base && scope_fn::is_record(wt)) || (!through_base && bare_record(wt))) {
               ls[i] = ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: w }, ir::NdVar { n: ret }] };
             }
@@ -2236,4 +2236,10 @@ fn released_arm(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, node: ir:
   }
   ops += [node];
   ir::NdInsert { items: ops }
+}
+
+// The flow a return's frees read: the one at the `return` being scanned where it is known, else
+// the whole function's.
+fn flow_now(s: scope_scan::Scopes) -> vector<integer> {
+  if len(s.flow_here) > 0 { s.flow_here } else { s.store_flow }
 }
