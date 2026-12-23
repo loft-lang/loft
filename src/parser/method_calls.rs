@@ -241,12 +241,16 @@ impl Parser {
     }
 
     /// loft#1539 — a method call that selected a generic METHOD template (`fn head<T>(self:
-    /// vector<T>)`, stored as `t_6vector_head`).  A template is not callable, so outside another
-    /// template the call names its monomorph, exactly as a bare call to a free generic does in
+    /// vector<T>)`, stored as `t_6vector_head`).  A template is not callable, so the
+    /// call names its monomorph, exactly as a bare call to a free generic does in
     /// `parse_call`: the first pass predicts the return type so a receiving binding is typed
     /// (`Ok`), the second instantiates.  `Err` carries the definition to call — the monomorph,
     /// or the selection unchanged when it is not a template or cannot be instantiated, which
     /// `call_nr` then reports as before.
+    ///
+    /// Inside another template too (`@FR-G-Mono`, loft#2957): the instance is then the one at the
+    /// CALLER's variable, whose bounds `(G-Check)` judges there.  Naming the template itself
+    /// matched its own variable against the caller's, and only two headers spelled alike agreed.
     fn generic_method_call(
         &mut self,
         val: &mut Value,
@@ -254,10 +258,7 @@ impl Parser {
         list: &[Value],
         types: &[Type],
     ) -> Result<Type, u32> {
-        if md_nr == u32::MAX
-            || self.data.def_type(md_nr) != DefType::Generic
-            || self.callable_target(md_nr)
-        {
+        if md_nr == u32::MAX || self.data.def_type(md_nr) != DefType::Generic {
             return Err(md_nr);
         }
         let name = Self::method_spelling(self.data.def(md_nr).name());
