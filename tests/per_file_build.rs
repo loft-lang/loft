@@ -867,6 +867,10 @@ fn a_placed_callee_growing_a_field_that_cannot_hold_the_element_is_no_hazard() {
 /// meets `q`'s header naming `p`'s own functions before `p` declares them: each is a stub its
 /// declaration adopts.  Answers by hand: `start(5)` = `twice(4)` = `sum_sq(4) * 2 + start(3)`
 /// = 14 * 2 + 2 = 30.
+/// @falsified-at fd4f1415ed with the placed calls dropped (`read_values_again`): `p`'s unit
+///   built alone declared `n_start(loft_cx *cx, int64_t a1, loft_ref a2)`, a work parameter
+///   more than its cut; and with function stubs not adopted (`Data::add_fn`): `p` built alone
+///   was refused, "Cannot redefine 'sum_sq'".
 #[test]
 fn a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer() {
     let loft = env!("CARGO_BIN_EXE_loft");
