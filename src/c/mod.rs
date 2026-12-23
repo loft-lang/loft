@@ -4194,8 +4194,11 @@ fn emit_program_counted(
 /// name them.  A function the C backend refuses is no refusal of the build while nothing in
 /// `own` reaches it — the one-unit build never writes what the program does not reach, so it
 /// never refuses it there — and the roots that reach it are left unwritten, as the one-unit
-/// build leaves them.  A refused function `own` reaches stays the build's refusal.  Answers
-/// the unit and the roots left unwritten.
+/// build leaves them.  A refused function `own` reaches stays the build's refusal.  What the
+/// unit leaves out of a file whose header this build wrote, that header says
+/// (`headers::add_c_refusals`): another file's unit calls a function its header carries a
+/// body for, so a build that reaches one left out must be refused there.  Answers the unit and
+/// the roots left unwritten.
 fn emit_per_file(
     data: &Data,
     stores: &Stores,
@@ -4205,6 +4208,8 @@ fn emit_per_file(
     shape: &UnitShape,
 ) -> Result<(String, std::collections::HashSet<u32>), Refusal> {
     let mut unwritten = std::collections::HashSet::new();
+    // Each function left out, by the least refusal its reach holds (`FACT_C_REFUSES`).
+    let mut refusals: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
     loop {
         let roots: Vec<u32> = own
             .iter()
@@ -4214,7 +4219,16 @@ fn emit_per_file(
             .filter(|d| !unwritten.contains(d))
             .collect();
         let refusal = match emit_unit_shaped(data, stores, &roots, shape) {
-            Ok(out) => return Ok((out, unwritten)),
+            Ok(out) => {
+                #[cfg(feature = "mmap")]
+                for line in crate::headers::add_c_refusals(data, &refusals) {
+                    // `LOFT_TRACE_PER_FILE` (NATIVE.md § The per-file build).
+                    if std::env::var_os("LOFT_TRACE_PER_FILE").is_some() {
+                        eprintln!("per-file: {line}");
+                    }
+                }
+                return Ok((out, unwritten));
+            }
             Err(r) => r,
         };
         // The function refused, or a placed one whose reach holds that refusal.
@@ -4232,9 +4246,16 @@ fn emit_per_file(
             return Err(refusal);
         }
         let before = unwritten.len();
+        let answer = format!("{}: {}", refusal.function, refusal.why);
         for &f in &refused {
             let above = crate::call_graph::reaching(data, f);
             unwritten.extend(roots.iter().copied().filter(|d| above.contains(d)));
+            for d in above {
+                let least = refusals.entry(d).or_insert_with(|| answer.clone());
+                if answer < *least {
+                    least.clone_from(&answer);
+                }
+            }
         }
         if unwritten.len() == before {
             return Err(refusal);

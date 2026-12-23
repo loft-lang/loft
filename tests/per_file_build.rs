@@ -2191,6 +2191,76 @@ fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// @PLN249 — a header says what its file's unit holds (`@FR-F-Surface`: another file calls
+/// what a library's surface publishes): a function its file's unit leaves out, because the C
+/// refuses its reach and nothing the program runs reached it where the unit was built, is
+/// carried by the header as refused (`c_refuses`).  A file built later that calls it is then
+/// refused where the program reaches it, and the build answers as the whole build does,
+/// instead of linking a unit that names a function no unit defines.  Every step runs under
+/// `LOFT_C_REFUSE=unused`, so the units' inputs stay the same and only the edits move files:
+/// the first build is whole and stores `lb`'s unit without `unused`; the edit of `lc` builds
+/// it alone, with `lb` placed; the edit of `lb` builds it alone again, and its header carries
+/// the refusal as before; the last edit of `lc` calls `unused` no more, and the program runs
+/// natively.
+/// Answers by hand: `lb::twice(21)` is 42; `lc::go(5)` is 5 + 100 = 105, then
+/// `lb::unused(5) + 100` = 106 once `lc` calls `unused`.
+#[test]
+fn a_function_a_unit_leaves_out_is_refused_where_a_file_built_later_calls_it() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("left-out");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/lb.loft"),
+        "pub fn twice(n: integer) -> integer { n * 2 }\n\
+         pub fn unused(n: integer) -> integer { n + 1 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("lib/lc.loft"),
+        "use lb;\n\npub fn go(n: integer) -> integer { n + 100 }\n",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use lb;\nuse lc;\n\nfn main() {\n  println(\"answer {lb::twice(21)} {lc::go(5)}\");\n}\n",
+    )
+    .expect("write a source");
+    let run = |per_file: &str| {
+        let out = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", per_file)
+            .env("LOFT_C_REFUSE", "unused")
+            .env_remove("LOFT_NO_CACHE")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .args(["--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
+            String::from_utf8_lossy(&out.stderr).trim_end().to_string(),
+        )
+    };
+    let native = (Some(0), "answer 42 105".to_string(), String::new());
+    let refused = (
+        Some(0),
+        "answer 42 106".to_string(),
+        "loft: the C backend does not carry this program yet: unused: refused on request \
+         (LOFT_C_REFUSE); running interpreted instead."
+            .to_string(),
+    );
+    assert_eq!(run("1"), native, "the first build, whole");
+    edit(&dir, "lib/lc.loft", "n + 100", "lb::unused(n) + 100");
+    assert_eq!(run("0"), refused, "the whole build");
+    assert_eq!(run("1"), refused, "lc built alone, lb placed");
+    edit(&dir, "lib/lb.loft", "n * 2", "n + n");
+    assert_eq!(run("1"), refused, "lb built alone");
+    edit(&dir, "lib/lc.loft", "lb::unused(n) + 100", "n + 100");
+    assert_eq!(run("1"), native, "lc calls unused no more");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// @PLN249 — a library file built apart and placed links everything its unit needs from the
 /// program's link unit, as the whole build does: a type only its bodies make (a `hash<S[k]>`
 /// local) is made by the link build from the recipe the unit carries; a type's `operator drop`,

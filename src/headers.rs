@@ -2736,3 +2736,101 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
     }
     out
 }
+
+/// @PLN249 — the functions a per-file unit leaves out because the C writer refused their reach
+/// (`c::emit_per_file`), carried by the header [`check_all`] wrote for their file: each as the
+/// fact `c_refuses` with the refusal it answers, and the file's `@api` stamp moved with them.
+/// A header says what its file's unit holds: a function it calls bodied and carries no
+/// refusal for is in the unit, so a file that calls it links to it, and one whose reach the
+/// unit left out is refused where it is reached, as the one-unit build refuses it.  The
+/// moved stamp builds again every file that placed the header before.  `answers` holds, by
+/// definition, the least refusal its reach holds, as the fact's own computation answers it
+/// (`scopes::placed_facts`); a header that carries a refusal for a function already keeps it.
+/// Answers what it changed, one line per file, for the per-file trace.
+#[cfg(feature = "mmap")]
+#[must_use]
+pub fn add_c_refusals(data: &Data, answers: &HashMap<u32, String>) -> Vec<String> {
+    use std::fmt::Write as _;
+    let Some(dir) = crate::per_file::write_dir() else {
+        return Vec::new();
+    };
+    let files = FileKeys::new(data);
+    let mut out = Vec::new();
+    for source in written_sources(data) {
+        let own = own_of(data, source);
+        let mut added: Vec<(u32, &str)> = own
+            .iter()
+            .enumerate()
+            .filter_map(|(i, d)| answers.get(d).map(|a| (i as u32, a.as_str())))
+            .collect();
+        if added.is_empty() {
+            continue;
+        }
+        let path = format!(
+            "{dir}/{}.hdr.keys",
+            files.of(data, source).replace("::", ".")
+        );
+        let Ok(text) = crate::file_access::read_to_string(&path) else {
+            continue;
+        };
+        let own_count: u32 = text
+            .lines()
+            .next()
+            .and_then(|l| l.parse().ok())
+            .unwrap_or(0);
+        let refused_fact = format!(" {} ", crate::scopes::FACT_C_REFUSES);
+        let carried: HashSet<u32> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("@fact "))
+            .filter(|l| l.contains(&refused_fact))
+            .filter_map(|l| l.split(' ').next().and_then(|i| i.parse().ok()))
+            .collect();
+        added.retain(|(i, _)| *i < own_count && !carried.contains(i));
+        if added.is_empty() {
+            continue;
+        }
+        let mut facts = String::new();
+        for (i, answer) in &added {
+            let _ = writeln!(
+                facts,
+                "@fact {i} {} {}",
+                crate::scopes::FACT_C_REFUSES,
+                answer.replace(['\n', '\r'], " ")
+            );
+        }
+        let mut keys = String::new();
+        for line in text.lines() {
+            if let Some(api) = line.strip_prefix("@api ") {
+                let api = crate::cache::stable_hash(&[api.as_bytes(), facts.as_bytes()]);
+                let _ = writeln!(keys, "@api {api:016x}");
+            } else {
+                keys.push_str(line);
+                keys.push('\n');
+            }
+        }
+        keys.push_str(&facts);
+        let tmp = format!("{path}.{}.tmp", crate::file_access::scratch_tag());
+        let saved = crate::file_access::write(&tmp, &keys)
+            .and_then(|()| crate::file_access::rename(&tmp, &path));
+        let label = files.of(data, source);
+        out.push(match saved {
+            Ok(()) => format!(
+                "header {label}: its unit leaves out {} (the C refuses their reach)",
+                added
+                    .iter()
+                    .map(|(i, _)| data.def(own[*i as usize]).original_name().clone())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            // A header that cannot say what its unit leaves out stands for no unit: without
+            // it the file is parsed where it is used, and built again in the next build.
+            Err(e) => {
+                let hdr = path.strip_suffix(".keys").unwrap_or(&path);
+                let _ = crate::file_access::remove_file(hdr);
+                let _ = crate::file_access::remove_file(&path);
+                format!("header {label}: not written: {e}")
+            }
+        });
+    }
+    out
+}
