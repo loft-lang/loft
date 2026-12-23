@@ -803,6 +803,8 @@ fn a_closure_named_like_another_files_links_nothing_and_is_numbered_by_its_file(
 /// grows `e.diags` (through `c::note`), a `vector<text>`.  The header's `dead_at` fact names the
 /// places that can hold the element only, so `b` built alone, `a` placed, read the missing pair
 /// as a live element and refused the call its whole build accepts.
+/// @falsified-at e6f4aa33b6 with `place_holds` left out of `param_dead_at_disturbance`: `b`
+/// built alone is refused, "cannot pass both `e` and a reference into it to `arity`".
 #[test]
 fn a_placed_callee_growing_a_field_that_cannot_hold_the_element_is_no_hazard() {
     let loft = env!("CARGO_BIN_EXE_loft");
