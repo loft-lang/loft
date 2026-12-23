@@ -325,21 +325,20 @@ fn the_rule_inlines_exactly_the_walks_it_admits() {
     assert_eq!(seen, VERDICTS.to_vec(), "the trace:\n{err}");
 }
 
-#[test]
-fn a_vector_is_copied_only_where_a_write_can_replace_it() {
-    if !loft::platform::c_runtime_posix_host() {
-        return;
-    }
-    let src = file("emit");
-    let c = src.with_extension("c");
-    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
-        .arg("--native-emit")
+/// The copies of a walked vector, and the registered walks, in the C emitted for the program.
+fn emitted(tag: &str, header_cursor_off: bool) -> (usize, usize) {
+    let src = file(tag);
+    let c = fa::with_extension(&src, "c");
+    let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+    cmd.arg("--native-emit")
         .arg(&c)
         .arg(&src)
         .env("LOFT_TIMEOUT", "300")
-        .env("LOFT_NO_CACHE", "1")
-        .output()
-        .expect("run loft");
+        .env("LOFT_NO_CACHE", "1");
+    if header_cursor_off {
+        cmd.env("LOFT_NO_WALK_HEADER_CURSOR", "1");
+    }
+    let out = cmd.output().expect("run loft");
     assert!(
         out.status.success(),
         "{}",
@@ -350,11 +349,27 @@ fn a_vector_is_copied_only_where_a_write_can_replace_it() {
         .lines()
         .filter(|l| l.contains("__walk_cp_") && l.contains("= loft_field(cx"))
         .count();
-    assert_eq!(copies, COPIES, "copies of a walked vector in the emitted C");
-    // The one registered walk left is the vector cursor's own, for the cells that keep it.
     let registered = text
         .lines()
         .filter(|l| l.contains("loft_walk_begin(cx"))
         .count();
+    (copies, registered)
+}
+
+#[test]
+fn a_vector_is_copied_only_where_a_write_can_replace_it() {
+    if !loft::platform::c_runtime_posix_host() {
+        return;
+    }
+    let (copies, registered) = emitted("emit", false);
+    assert_eq!(copies, COPIES, "copies of a walked vector in the emitted C");
+    // The one registered walk left is the vector cursor's own, for the cells that keep it.
     assert_eq!(registered, 1, "registered walks in the emitted C");
+    // With the header cursor counted as made inside its loop, every cell whose vector was
+    // assigned before the loop copies it.
+    let (copies, _) = emitted("emit_off", true);
+    assert!(
+        copies > COPIES + 10,
+        "the switch brings the copies back: {copies}"
+    );
 }

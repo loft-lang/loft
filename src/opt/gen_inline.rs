@@ -549,20 +549,16 @@ fn once_loop(operators: Vec<Value>, scope: u16) -> Value {
     }))
 }
 
-/// The statement that replaces the consuming loop: the generator `pl` as code, with `body`
-/// (the loop's statements after its header) at the yield and `x` bound to the yielded value.
-/// The arguments' bindings go to `prologue`.
-fn expand(
+/// The caller's variables for generator `pl`'s own: a fresh local each, but a parameter read
+/// in place (the caller's vector itself) and one called directly (no variable).  Answers the
+/// renaming and the direct calls.
+fn import_vars(
     pass: &Pass,
     vars: &mut Function,
     scope: u16,
     pl: &Plan,
-    x: u16,
-    mut body: Vec<Value>,
-    prologue: &mut Vec<Value>,
-) -> Value {
-    let def = pass.data.def(pl.f);
-    let callee = &def.variables;
+) -> (HashMap<u16, u16>, HashMap<u16, u32>) {
+    let callee = &pass.data.def(pl.f).variables;
     let params = callee.arguments();
     let mut map = HashMap::new();
     let mut direct = HashMap::new();
@@ -599,6 +595,25 @@ fn expand(
         let tp = redep(vars.tp(to), &map);
         vars.set_type(to, tp);
     }
+    (map, direct)
+}
+
+/// The statement that replaces the consuming loop: the generator `pl` as code, with `body`
+/// (the loop's statements after its header) at the yield and `x` bound to the yielded value.
+/// The arguments' bindings go to `prologue`.
+fn expand(
+    pass: &Pass,
+    vars: &mut Function,
+    scope: u16,
+    pl: &Plan,
+    x: u16,
+    mut body: Vec<Value>,
+    prologue: &mut Vec<Value>,
+) -> Value {
+    let def = pass.data.def(pl.f);
+    let callee = &def.variables;
+    let params = callee.arguments();
+    let (map, direct) = import_vars(pass, vars, scope, pl);
     let note = if pass.early {
         pass.ops.set_pos
     } else {

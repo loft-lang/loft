@@ -440,6 +440,7 @@ impl Parser {
         // no replacement under it.  A write in the body still is: it names the `for`'s loop.
         let loop_nr = if self.vars.current_loop != u16::MAX
             && self.vars.current_loop == self.for_source_loop
+            && !crate::env_once!(std::env::var_os("LOFT_NO_WALK_HEADER_CURSOR").is_some())
         {
             self.vars.loop_around(self.vars.current_loop)
         } else {

@@ -28,6 +28,14 @@ same-key re-insert into a keyed holder reads a replaced element.  The bisect ste
 whose source a marked statement replaces answers wrong; `LOFT_WALK_LOUD=1` names each walk
 copied at its start, with its reason.
 
+**`LOFT_NO_WALK_HEADER_CURSOR=1`** (`@FR-I-Replace`, `@FR-I-For`, default-ON, pass 2, BOTH
+backends) counts a cursor made in a loop's header (`for x in v as iterator<T>`, a chain over
+one, a comprehension's source) as made inside that loop, so every write to its source in the
+function copies the source, a write before the loop included.  With the switch off the cursor
+is made in the loop around the `for`: its source is copied where a write in the body, a call,
+a later statement or an enclosing loop can replace it.  The bisect step when a walk through a
+header cursor reads a replaced or freed vector.
+
 **`LOFT_NO_WALK_PLAIN=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
 backends) registers every vector and slice walk in the runtime active-walk table (`OpWalkBegin` /
 `OpWalkStep` / `OpWalkEnd`), even when no element move, `CallRef`, or `yield` can reach the

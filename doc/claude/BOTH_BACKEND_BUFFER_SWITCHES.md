@@ -234,8 +234,9 @@ and every reduction, per function.
 **`LOFT_NO_GEN_INLINE=1`** (`@FR-R-GenInline`) keeps every generator a generator: a `for` over
 one steps it through the generator table instead of running its body as the loop.  The first
 bisect step for a wrong answer, a wrong order of output or a store left unfreed out of a `for`
-over a generator call or over `map`/`filter` of a cursor; **`LOFT_TRACE_GEN_INLINE=1`** names
-each site inlined or kept, and why.
+over a generator call or over `map`/`filter` of a cursor, a cursor over a vector included
+(the rule's vector clause runs in the parser, before the walks are decided);
+**`LOFT_TRACE_GEN_INLINE=1`** names each site inlined or kept, and why.
 
 **A constructor's call is its literal (`@FR-R-CtorLiteral`, default-ON, both backends, after
 the leaf inliner):** `x = ctor(args)`, where `ctor`'s body is one record literal over its
