@@ -1453,7 +1453,7 @@ impl Parser {
             // `Circle { r: 2 } == "x"` — compared "the record is there" with "the value is
             // true" and answered `true` for every pair.  A record's null check is a record
             // or `null` on the other side, never a scalar.
-            let record = |t: &Type| matches!(t, Type::Reference(..) | Type::Enum(_, true, _));
+            let record = |t: &Type| matches!(t.base(), Type::Reference(..) | Type::Enum(_, true, _));
             if (record(a) && value(b)) || (value(a) && record(b)) {
                 return Type::Null;
             }
