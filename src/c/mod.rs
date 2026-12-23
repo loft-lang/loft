@@ -2793,13 +2793,16 @@ fn emit_unit_with(
     // instance) is numbered in the order the bodies were read, which a read ahead from another
     // file changes: by its place in the source, a file's functions are in the same order in
     // every build the file is in (@PLN249's gate).  The name, then the number, part the
-    // definitions made at one place.
+    // definitions made at one place.  A file by its name from its root, the name the C gives
+    // it, never where it lies: the same program writes the same C wherever loft and the
+    // program are (REPRODUCIBLE_OUTPUT.md).
+    let names = data.source_roots(shape.source_root.clone());
     fns.sort_by_cached_key(|d| {
         let def = data.def(*d);
         let at = def.position();
         (
             !roots.contains(d),
-            at.file.to_string(),
+            crate::source_name::name(&at.file, &names),
             at.line,
             at.pos,
             def.name().to_string(),

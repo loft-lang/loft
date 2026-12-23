@@ -26,7 +26,10 @@ source file is named from its root, in everything a build writes and in every ru
 The sites that apply it: the C writer (`Cx::source_name`), the parser where it makes a call site's `file` argument for an
 `assert`, a `panic` or a field check (`Parser::site_file`), and the interpreter's fault
 rendering (`RuntimeError::render`).  Compile-time diagnostics keep the absolute path: they
-are written into nothing, and an editor opens the file from it.
+are written into nothing, and an editor opens the file from it.  The C writer also ORDERS a program's
+functions by these names (`c::emit_unit_with`), so where the standard library lies beside
+the program moves nothing in the C; `repro-output.sh` builds with a copy of it on either side.
+
 
 ## Names that carry a hash
 
