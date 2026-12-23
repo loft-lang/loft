@@ -141,6 +141,9 @@ the same two cures. The gap between the rule and the model is
                 `t == null`       asks the in-flight tuple's MEMBERS — all null is how that
                                   absence is represented — and is constantly FALSE for a tuple
                                   that exists (`!=` constantly true).
+                                  `v[5] == null` at a trusted index is an element read, typed
+                                  without the `?`: it asks whether the ELEMENT is there, so a
+                                  stored `(null, null)` is not null and a miss is.
                 `a == b`          compares tuples that EXIST, element by element; a side that is
                                   absent makes `==` false and `!=` true.
                 `t.i`             is `τᵢ?` on an in-flight tuple (N-Prop); N-Store polices where
