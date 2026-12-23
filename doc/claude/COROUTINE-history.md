@@ -367,6 +367,10 @@ assigned (every `for x in v as iterator<T>` after `v = …` made the copy):
 | C backend, `-O3`, 20 million numbers, summed | 0.085 s | 0.082 s | 0.085 s (was 0.94 s) |
 | the same, collected into a vector | 0.109 s | 0.096 s | 0.094 s (was 0.98 s) |
 
+On the interpreter (the dev-profile binary, 2 million numbers, the three forms run by one
+binary): hand loop 0.224 s, eager chain 0.237 s, lazy chain 0.229 s summed; 0.217 s,
+0.238 s and 0.243 s collected.  The lazy chain was six times the hand loop there.
+
 The emitted loop is the hand loop's: the vector's header held before the loop, a counted
 index, the `filter` test and the `map` expression in the body.  A cursor that stays a value
 (named again, or over a vector its loop's body names) is as slow as the table above says.
