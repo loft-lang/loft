@@ -46,6 +46,18 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
   if env_variable("LOFT_NO_RETURN_FIELD") != null || !binds::is_loft_defined(d) {
     return code;
   }
+  ops = ops_of(b) ?? return code;
+  rb = own_return_buffer(d, f);
+  if rb < 0 || !ir_pass_tree::has_block(code, "materialized_view_return") {
+    return code;
+  }
+  cx = Cx { b: b, f: f, ops: ops, rb: rb, bind_var: [], bind_root: [] };
+  collect_binds(cx, code);
+  walk(cx, code)
+}
+
+// The operators this pass reads, null where the standard library lacks one.
+fn ops_of(b: ir::Bundle) -> Ops? {
   ops = Ops {
     database: scope_fn::def_nr(b, "OpDatabase"),
     copy: scope_fn::def_nr(b, "OpCopyRecord"),
@@ -58,15 +70,40 @@ pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function
     distinct_store: scope_fn::def_nr(b, "OpDistinctStore")
   };
   if ops.database < 0 || ops.copy < 0 || ops.get_field < 0 || ops.free_ref < 0 || ops.free_if_distinct < 0 || ops.free_text < 0 || ops.is_null < 0 || ops.null_sentinel < 0 || ops.distinct_store < 0 {
-    return code;
+    return null;
   }
+  ops
+}
+
+// `@FR-R-ReturnField` — may this pass take the materialised
+// exit whose operators are `bl_ops`?  The source half of the admission (the copy reads a field of
+// a record local the frame owns), asked by the scope pass before it releases a return join per
+// arm; `false` where this pass never takes the exit.
+pub fn may_take(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function, bl_ops: vector<ir::Node>) -> boolean {
+  if env_variable("LOFT_NO_RETURN_FIELD") != null || !binds::is_loft_defined(d) {
+    return false;
+  }
+  ops = ops_of(b) ?? return false;
   rb = own_return_buffer(d, f);
-  if rb < 0 || !ir_pass_tree::has_block(code, "materialized_view_return") {
-    return code;
+  if rb < 0 {
+    return false;
+  }
+  src: ir::Node = ir::NdNull;
+  for op in bl_ops {
+    if src is NdNull {
+      match scope_fn::unspan(op) {
+        NdCall { def_nr, args } => if def_nr == ops.copy && len(args) == 3 { src = args[0]!; },
+        _ => {}
+      }
+    }
+  }
+  if src is NdNull {
+    return false;
   }
   cx = Cx { b: b, f: f, ops: ops, rb: rb, bind_var: [], bind_root: [] };
   collect_binds(cx, code);
-  walk(cx, code)
+  r = source_root(cx, src);
+  r >= 0 && owned_local(cx, r)
 }
 
 // The hidden return buffer, where it is a parameter

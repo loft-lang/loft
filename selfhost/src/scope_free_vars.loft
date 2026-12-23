@@ -26,6 +26,7 @@ use scope_witness;
 use scope_alias_partition;
 use scope_backings;
 use scope_store_flow;
+use scope_return_field;
 
 // port: free_vars.rs struct Delivered — the return's sources; the locals whose hook the return
 // already placed (`arm_dropped`); the holders whose record it may be handing out
@@ -1959,8 +1960,9 @@ fn join_released_per_arm(s: scope_scan::Scopes, b: ir::Bundle, expr: ir::Node, f
   if len(sources) == 0 || env_variable("LOFT_NO_ARM_RELEASE") != null {
     return null;
   }
-  // A materialised field return is `return_field`'s to hand over (`R-ReturnField`).
-  if env_variable("LOFT_NO_RETURN_FIELD") == null && has_view_return_block(expr) {
+  // A materialised field return is `return_field`'s to hand over (`R-ReturnField`), where that
+  // pass may take it.
+  if s.d_nr >= 0 && s.d_nr < len(b.data.definitions) && has_takeable_view_return(s, b, f, expr) {
     return null;
   }
   arms: vector<integer> = [];
@@ -2019,13 +2021,13 @@ fn reads_any(n: ir::Node, vars: vector<integer>) -> boolean {
 }
 
 // Is there a `materialized_view_return` block anywhere in `n`?
-fn has_view_return_block(n: ir::Node) -> boolean {
+fn has_takeable_view_return(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
-  if match u { NdBlock { block } => block[0].name == "materialized_view_return", _ => false } {
+  if match u { NdBlock { block } => block[0].name == "materialized_view_return" && scope_return_field::may_take(b, b.data.definitions[s.d_nr]!, s.def_code, f, block[0].operators), _ => false } {
     return true;
   }
   for c in scope_fn::children(u) {
-    if has_view_return_block(c) {
+    if has_takeable_view_return(s, b, f, c) {
       return true;
     }
   }
