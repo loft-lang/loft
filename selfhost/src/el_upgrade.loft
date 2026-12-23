@@ -33,7 +33,7 @@ pub fn synth_upgrade_drain(e: el::El) {
       callers += [d#index];
     }
   }
-  if len(callers) == 0 {
+  if len(callers) == 0 && !e.placed.loads_elsewhere {
     return;
   }
   if drain < 0 {

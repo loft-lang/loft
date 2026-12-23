@@ -9,6 +9,7 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
+use cgen;
 use cgen::(Cx);
 use cgen_ref;
 
@@ -82,27 +83,24 @@ fn raw_width(b: ir::Bundle, tp: integer) -> integer {
 // `ser_code`: every registered type's writer and reader.
 pub fn ser_code(x: Cx) -> text {
   out = "";
-  for on in x.sers {
-    if on {
-      tp = on#index;
-      out += "static void loft_ser{tp}(loft_cx *cx, loft_text *b, loft_ref r, int le);\nstatic void loft_de{tp}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n);\n";
-    }
+  tps = cgen::table_order(x, x.sers);
+  for tp in tps {
+    sx = cgen::table_suffix(x, tp);
+    out += "static void loft_ser{sx}(loft_cx *cx, loft_text *b, loft_ref r, int le);\nstatic void loft_de{sx}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n);\n";
   }
-  for on in x.sers {
-    if on {
-      tp = on#index;
-      out += "static void loft_ser{tp}(loft_cx *cx, loft_text *b, loft_ref r, int le) {{\n" + ser_body(x.b, tp) + "}}\n";
-      out += "static void loft_de{tp}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n) {{\n" + de_body(x.b, tp) + "}}\n";
-    }
+  for tp in tps {
+    sx = cgen::table_suffix(x, tp);
+    out += "static void loft_ser{sx}(loft_cx *cx, loft_text *b, loft_ref r, int le) {{\n" + ser_body(x, tp) + "}}\n";
+    out += "static void loft_de{sx}(loft_cx *cx, loft_ref r, int le, const uint8_t *d, size_t n) {{\n" + de_body(x, tp) + "}}\n";
   }
   out
 }
 
-fn ser_fields(fields: vector<ir::DbField>) -> text {
+fn ser_fields(x: Cx, fields: vector<ir::DbField>) -> text {
   out = "";
   for f in fields {
     if serialised(f) {
-      out += "    loft_ser{f.content}(cx, b, loft_field(cx, r, {f.position}), le);\n";
+      out += "    loft_ser{cgen::table_suffix(x, f.content)}(cx, b, loft_field(cx, r, {f.position}), le);\n";
     }
   }
   out
@@ -110,16 +108,17 @@ fn ser_fields(fields: vector<ir::DbField>) -> text {
 
 // `read_data`: the value at `r` appended to `b`.
 // `@FR-L-Narrow-Decode` — a narrow integer's file form is its value, the bias undone.
-fn ser_body(b: ir::Bundle, tp: integer) -> text {
+fn ser_body(x: Cx, tp: integer) -> text {
+  b = x.b;
   out = "    loft_store_t *s = loft_store_of(cx, r);\n    (void) s; (void) le;\n";
   out += match b.types[tp]!.parts[0]! {
-    PtStruct { fields } => ser_fields(fields),
-    PtEnumValue { value: _, fields } => ser_fields(fields),
+    PtStruct { fields } => ser_fields(x, fields),
+    PtEnumValue { value: _, fields } => ser_fields(x, fields),
     PtShort { start, nullable: _ } => "    uint16_t raw;\n    memcpy(&raw, loft_at(cx, s, r.rec, r.pos), 2);\n    loft_put(cx, b, raw ? (uint16_t) (uint32_t) ((int64_t) raw - 1 + ({start})) : 0, 2, le);\n",
     PtShortRaw { start, nullable: _ } => "    uint16_t raw;\n    memcpy(&raw, loft_at(cx, s, r.rec, r.pos), 2);\n    loft_put(cx, b, (uint16_t) (uint32_t) ((int64_t) raw + ({start})), 2, le);\n",
     PtInt { start: _, nullable: _ } => "    loft_put(cx, b, loft_u32(cx, s, r.rec, r.pos), 4, le);\n",
     PtIntRaw { start: _, nullable: _ } => "    loft_put(cx, b, loft_u32(cx, s, r.rec, r.pos), 4, le);\n",
-    PtVector { content } => vector_ser(b, content),
+    PtVector { content } => vector_ser(x, content),
     PtByte { start, nullable: _ } => if start != 0 {
       "    loft_push_char(cx, b, (char) (uint8_t) (uint32_t) ((int64_t) *loft_at(cx, s, r.rec, r.pos) + ({start})));\n"
     } else {
@@ -130,7 +129,8 @@ fn ser_body(b: ir::Bundle, tp: integer) -> text {
   out
 }
 
-fn vector_ser(b: ir::Bundle, elem: integer) -> text {
+fn vector_ser(x: Cx, elem: integer) -> text {
+  b = x.b;
   size = b.types[elem]!.size;
   out = "    uint32_t v = loft_collection_rec(cx, s, r.rec, r.pos);\n    uint32_t n = v == 0 ? 0 : loft_u32(cx, s, v, 4);\n";
   // Elements whose stored bytes ARE their written bytes, in the host's order, are one block.
@@ -139,15 +139,16 @@ fn vector_ser(b: ir::Bundle, elem: integer) -> text {
     order = if w == 1 { "1" } else { "le == loft_host_le(cx)" };
     out += "    if (n && {order}) {{ loft_push(cx, b, (const char *) loft_at(cx, s, v, 8), (size_t) n * {w}); return; }}\n";
   }
-  out + "    for (uint32_t i = 0; i < n; i++) {{\n        loft_ref e = {{ r.store_nr, v, 8 + i * {size}, 0 }};\n        loft_ser{elem}(cx, b, e, le);\n    }}\n"
+  out + "    for (uint32_t i = 0; i < n; i++) {{\n        loft_ref e = {{ r.store_nr, v, 8 + i * {size}, 0 }};\n        loft_ser{cgen::table_suffix(x, elem)}(cx, b, e, le);\n    }}\n"
 }
 
-fn de_fields(b: ir::Bundle, fields: vector<ir::DbField>) -> text {
+fn de_fields(x: Cx, fields: vector<ir::DbField>) -> text {
+  b = x.b;
   out = "";
   off = 0;
   for f in fields {
     if serialised(f) {
-      out += "    loft_de{f.content}(cx, loft_field(cx, r, {f.position}), le, d + {off}, n > {off} ? n - {off} : 0);\n";
+      out += "    loft_de{cgen::table_suffix(x, f.content)}(cx, loft_field(cx, r, {f.position}), le, d + {off}, n > {off} ? n - {off} : 0);\n";
       off += cgen_ref::binary_size(b, f.content);
     }
   }
@@ -157,16 +158,17 @@ fn de_fields(b: ir::Bundle, fields: vector<ir::DbField>) -> text {
 // `write_data`: the value at `r` from the `n` bytes at `d`.
 // `@FR-L-Narrow-Decode` — the file bytes of a narrow integer are its value modulo the width: the
 // one value in `[min, min + 65536)` they name is stored.
-fn de_body(b: ir::Bundle, tp: integer) -> text {
+fn de_body(x: Cx, tp: integer) -> text {
+  b = x.b;
   out = "    loft_store_t *s = loft_store_of(cx, r);\n    (void) s; (void) le; (void) n;\n";
   out += match b.types[tp]!.parts[0]! {
-    PtStruct { fields } => de_fields(b, fields),
-    PtEnumValue { value: _, fields } => de_fields(b, fields),
+    PtStruct { fields } => de_fields(x, fields),
+    PtEnumValue { value: _, fields } => de_fields(x, fields),
     PtShort { start, nullable: _ } => "    uint16_t u = (uint16_t) loft_take(cx, d, 2, le);\n    loft_set_short(cx, r, 0, {start}, (int64_t) ({start}) + (int64_t) (uint16_t) (u - (uint16_t) (int64_t) ({start})));\n",
     PtShortRaw { start, nullable: _ } => "    uint16_t u = (uint16_t) loft_take(cx, d, 2, le);\n    loft_set_short_raw(cx, r, 0, {start}, (int64_t) ({start}) + (int64_t) (uint16_t) (u - (uint16_t) (int64_t) ({start})));\n",
     PtInt { start: _, nullable: _ } => "    uint32_t u = (uint32_t) loft_take(cx, d, 4, le);\n    memcpy(loft_at(cx, s, r.rec, r.pos), &u, 4);\n",
     PtIntRaw { start: _, nullable: _ } => "    uint32_t u = (uint32_t) loft_take(cx, d, 4, le);\n    memcpy(loft_at(cx, s, r.rec, r.pos), &u, 4);\n",
-    PtVector { content } => vector_de(b, content),
+    PtVector { content } => vector_de(x, content),
     PtByte { start, nullable: _ } => if start != 0 {
       "    *loft_at(cx, s, r.rec, r.pos) = (uint8_t) (uint32_t) ((int64_t) d[0] - ({start}));\n"
     } else {
@@ -179,12 +181,13 @@ fn de_body(b: ir::Bundle, tp: integer) -> text {
   out
 }
 
-fn vector_de(b: ir::Bundle, elem: integer) -> text {
+fn vector_de(x: Cx, elem: integer) -> text {
+  b = x.b;
   size = b.types[elem]!.size;
   if size == 0 {
     return "";
   }
   bs = cgen_ref::binary_size(b, elem);
   wire = if bs == 0 { size } else { bs };
-  "    for (size_t i = 0; i < n / {wire}; i++) {{\n        loft_ref e = loft_vec_append(cx, r, {size});\n        loft_de{elem}(cx, e, le, d + i * {wire}, {wire});\n        loft_vec_finish(cx, r);\n    }}\n"
+  "    for (size_t i = 0; i < n / {wire}; i++) {{\n        loft_ref e = loft_vec_append(cx, r, {size});\n        loft_de{cgen::table_suffix(x, elem)}(cx, e, le, d + i * {wire}, {wire});\n        loft_vec_finish(cx, r);\n    }}\n"
 }

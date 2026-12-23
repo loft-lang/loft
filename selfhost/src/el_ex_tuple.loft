@@ -1555,12 +1555,9 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
       // (`pair().1`): the tuple held in a work ref first (`tuple_tmp`).
       // (A generic's call is, on the first pass, its predicted type over no code, `pair(40).0`,
       // loft#1365: Rust's temporary-tuple arm takes the work ref there too.)
-      tcall_subj = match el_ir::unspan(x.code) {
-        NdCall { def_nr: tcd } => !starts_with(el::def(e, tcd).name, "Op"),
-        NdBlock { block: ttb } => len(ttb) > 0 && ttb[0].name == "tuple_tmp",
-        NdNull => e.first_pass && (e.p.nodes[te!] is SCall || match e.p.nodes[te!] { SMember { call: smc } => smc, _ => false }),
-        _ => false
-      };
+      is_idx_p1 = e.first_pass && (el_ir::unspan(x.code) is NdNull) && (e.p.nodes[te!] is SIndex);
+      is_tvtr = match el_ir::unspan(x.code) { NdBlock { block: tvb0 } => len(tvb0) > 0 && tvb0[0].name == "tvtupleread", _ => false };
+      tcall_subj = !elem_read && !is_tvtr && !is_idx_p1;
       if ((el_ir::unspan(x.code) is NdTupleGet) || tcall_subj) && index >= 0 && index < len(ee) && ((mt is TyText) || is_scalar(mt) || (el_types::base(mt) is TyTuple) || (el_types::base(mt) is TyVector) || (el_types::base(mt) is TyFunction) || ((el_types::base(mt) is TyReference) && struct_ref(e, el_types::base(mt)) >= 0) || el_convert::struct_enum(el_types::base(mt))) {
         tw = el_vars::work_ref(vars, x.tp);
         if !e.first_pass {

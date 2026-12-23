@@ -2900,3 +2900,24 @@ fn c_process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, or
 pub fn process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, or_: integer, op: integer, es: integer, er: integer, ep: integer) -> integer {
   c_process_run(stk, argv_at, in_at, os, or_, op, es, er, ep)
 }
+
+fn c_set_env(name: text, nlen: integer, val: text, vlen: integer);
+#c "loft_crt_set_env" "void(const char*, int64_t, const char*, int64_t)"
+
+fn c_unset_env(name: text, nlen: integer);
+#c "loft_crt_unset_env" "void(const char*, int64_t)"
+
+fn c_chmod_exec(path: text, plen: integer) -> integer;
+#c "loft_crt_chmod_exec" "int64_t(const char*, int64_t)"
+
+pub fn set_env(name: text, val: text) {
+  c_set_env(name, name.size(), val, val.size());
+}
+
+pub fn unset_env(name: text) {
+  c_unset_env(name, name.size());
+}
+
+pub fn chmod_exec(path: text) -> boolean {
+  c_chmod_exec(path, path.size()) != 0
+}

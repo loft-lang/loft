@@ -620,6 +620,27 @@ pub fn variant_record(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
+pub fn follow_type_alias(e: el::El, d0: integer) -> integer {
+  d = d0;
+  for _ in 0..16 {
+    if d < 0 || d >= len(e.b.data.definitions) || el::def(e, d).def_type != el::DT_TYPE {
+      return d;
+    }
+    rt = el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid);
+    next = match rt {
+      TyReference { n } => n,
+      TyEnum { n } => n,
+      TyUnknown { n } => if n > 0 { n } else { -1 },
+      _ => -1,
+    };
+    if next < 0 || next == d {
+      return d;
+    }
+    d = next;
+  }
+  d
+}
+
 pub fn literal_def(e: el::El, d: integer) -> boolean {
   d >= 0 && (el::def(e, d).def_type == el::DT_STRUCT || (el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0 && (el::def(e, d).parent < 0 || el::def(e, el::def(e, d).parent).def_type != el::DT_TYPE_TEMPLATE)))
 }
@@ -848,6 +869,14 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   if d < 0 && member == "" && hint >= 0 {
     d = el::variant_of(e, hint, name);
   }
+  d = follow_type_alias(e, d);
+  // A struct-enum's unit variant written with `{}` (`Empty {}`) builds that unit variant.
+  if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) == 0 && len(fields) == 0 {
+    pen = el::def(e, d).parent;
+    if pen >= 0 && !el_types::is_open_instance(e, pen) && (el::def(e, pen).returned[0]) == ir::TyEnum { n: pen, is_ref: true, dep: [] } && el::def(e, pen).def_type != el::DT_TYPE_TEMPLATE {
+      return el_ex_name::unit_variant(e, vars, pen, d);
+    }
+  }
   if !literal_def(e, d) || el_types::is_open_instance(e, d) {
     // Refused, but answered as Rust answers it — the instance its values name — so a literal
     // holding it (`Box { items: [Inner { v: 7 }] }`) binds through it (register, then refuse).
@@ -889,6 +918,17 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
       if !e.first_pass {
         // At the literal's name, as Rust reports it.
         el::diag_error(e, lit_at, unbound_literal_note(e, d));
+      }
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    } else if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
+      if !e.first_pass {
+        shown_nm = if member != "" { "{name}::{member}" } else { name };
+        ts = if member == "" { el_diag::suggest_type_name(e, name) } else { "" };
+        if ts != "" {
+          el::diag_error(e, vis_at, "unknown type '{shown_nm}' — did you mean '{ts}'?");
+        } else {
+          el::diag_error(e, vis_at, "unknown type '{shown_nm}'");
+        }
       }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     } else {

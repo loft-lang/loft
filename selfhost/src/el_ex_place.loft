@@ -4069,6 +4069,17 @@ pub fn text_payload_mirror(e: el::El, vars: el_vars::Vars, v: integer, assign_co
   out
 }
 
+// A plain number type, not null: an `integer`, a `float` or a `single` is settled on the first
+// pass, so a declaration's conversion between them is decided there.
+fn numeric_scalar(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    _ => false
+  }
+}
+
 #long "inherited"
 // A plain number type, not null: an `integer`, a `float` or a `single` is settled on the first
 // pass, so a declaration's conversion between them is decided there.

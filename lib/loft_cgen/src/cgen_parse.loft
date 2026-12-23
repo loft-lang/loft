@@ -322,6 +322,9 @@ pub fn parse_table(x: Cx) -> text {
     rows += ["[{tp}] = {{ {row}, .size = {t.size}, .name = {c_string(t.name)}{refs} }}"];
   }
   if last < 0 {
+    if x.split_units {
+      return "static const loft_tdesc *loft_parse_types(loft_cx *cx) {{ (void) cx; return loft_T; }}\n";
+    }
     return "";
   }
   out + "static const loft_ptype loft_ptypes[{last + 1}] = {{ {rows.join(", ")} }};\nstatic const loft_tdesc *loft_parse_types(loft_cx *cx) {{ (void) cx; return loft_types; }}\n"

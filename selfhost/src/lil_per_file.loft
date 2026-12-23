@@ -1,0 +1,1129 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 / @PLN249 B10d + B18 — Automatic incremental per-file build driver for the unified
+// self-hosted `loft` CLI executable (`doc/claude/plans/91-self-host/cli-driver.md` Step 10).
+//
+// Maintains `<prog_dir>/.loft/per-file/<stem>/{hdr,units,jobs,main.uses}`, detects moved library
+// files and `@api` header-hash cascades, partitions library use-cycles and cross-file `@calls`
+// cycles via iterative Tarjan SCCs, spawns parallel child `loft --native-emit` processes (with
+// `LOFT_LONE_MEMBER=1` for single moved members of a use-cycle outside cross-file call cycles),
+// parses the program's main file in-process with all libraries placed from `hdr/`, and splices
+// stored library C units into the final split-unit C output (`@FR-Art-Key`).
+
+use crt;
+use process;
+use ir;
+use per_file;
+use cgen_names;
+use el;
+use lil_test_run;
+use lil_c_driver;
+
+struct UsePair {
+  label: text,
+  path: text,
+}
+
+struct CallRow {
+  own: text,
+  callees: vector<text>,
+}
+
+struct Keys {
+  valid: boolean,
+  source_len: integer,
+  build: text,
+  uses: vector<UsePair>,
+  api: text,
+  bodied: boolean,
+  calls: vector<CallRow>,
+}
+
+struct Lib {
+  label: text,
+  path: text,
+  keys: Keys,
+}
+
+struct IntVec {
+  items: vector<integer>,
+}
+
+struct SccFrame {
+  d: integer,
+  at: integer,
+}
+
+struct Job {
+  group: integer,
+  members: vector<integer>,
+  lone: boolean,
+}
+
+struct JobOutcome {
+  status: integer, // 0 = ok, 1 = refused (fallback to whole), 2 = failed (compile error)
+  msg: text,
+}
+
+pub struct PerFileResult {
+  pub status: integer, // 0 = ok, 1 = refused (fallback to whole), 2 = failed (exit code in err_code)
+  pub err_code: integer,
+  pub cwd: boolean,
+  pub msg: text,
+}
+
+fn c_mark(tail: text) -> text {
+  open = "/";
+  "{open}*@LOFT_{tail}"
+}
+
+fn split_unit_mark() -> text {
+  c_mark("UNIT ")
+}
+
+fn split_placed_mark() -> text {
+  c_mark("PLACED*/")
+}
+
+fn copy_mark() -> text {
+  c_mark("COPY ")
+}
+
+fn empty_keys() -> Keys {
+  Keys { valid: false, source_len: -1, build: "", uses: [], api: "", bodied: false, calls: [] }
+}
+
+fn read_keys(keys_path: text) -> Keys {
+  raw = file(keys_path).content();
+  if raw == null {
+    return empty_keys();
+  }
+  k = Keys { valid: true, source_len: 0, build: "", uses: [], api: "", bodied: false, calls: [] };
+  for line in (raw ?? "").split('\n') {
+    if line.starts_with("@source ") {
+      k.source_len = (line[8..line.size()].trim() as integer?) ?? 0;
+    } else if line.starts_with("@build ") {
+      k.build = line[7..line.size()].trim();
+    } else if line.starts_with("@use ") || line.starts_with("@reaches ") {
+      rest = if line.starts_with("@use ") { line[5..line.size()] } else { line[9..line.size()] };
+      tb = rest.find("\t") ?? -1;
+      if tb > 0 {
+        lbl = rest[0..tb];
+        cp = lil_test_run::canonical_path(rest[tb + 1..rest.size()].trim());
+        k.uses += [UsePair { label: lbl, path: cp }];
+      }
+    } else if line.starts_with("@api ") {
+      k.api = line[5..line.size()].trim();
+    } else if line.starts_with("@bodied") {
+      k.bodied = true;
+    } else if line.starts_with("@calls ") {
+      words = [for w in line[7..line.size()].trim().split(' ') if w != "" { w }];
+      if len(words) >= 2 {
+        own_k = words[1]!;
+        cs: vector<text> = [];
+        for wi in 2..len(words) {
+          cs += [words[wi]!];
+        }
+        k.calls += [CallRow { own: own_k, callees: cs }];
+      }
+    }
+  }
+  k
+}
+
+fn header_stem(label: text) -> text {
+  label.replace("::", ".")
+}
+
+fn header_file(hdr_dir: text, label: text) -> text {
+  "{hdr_dir}/{header_stem(label)}.hdr"
+}
+
+fn remove_header(hdr_dir: text, label: text) {
+  h = header_file(hdr_dir, label);
+  _ = delete("{h}.keys");
+  _ = delete("{h}.dschema");
+  _ = delete(h);
+}
+
+fn unit_prefix(path: text) -> text {
+  stem = lil_c_driver::file_stem(path);
+  ph = lil_c_driver::fnv_hex([path]);
+  "{stem}-{ph}-"
+}
+
+fn unit_inputs() -> text {
+  lil_c_driver::fnv_hex([
+    env_variable("LOFT_WIDTH") ?? "",
+    env_variable("LOFT_CALL_CHAIN") ?? "",
+    env_variable("LOFT_PRODUCTION") ?? "",
+  ])
+}
+
+fn unit_file(units_dir: text, path: text) -> text {
+  "{units_dir}/{unit_prefix(path)}{unit_inputs()}.c"
+}
+
+fn file_byte_len(path: text) -> integer {
+  raw = read_bytes(path);
+  if raw == null { -1 } else { len(raw!) }
+}
+
+fn fresh(hdr_dir: text, lib: Lib) -> boolean {
+  if !lib.keys.valid {
+    return false;
+  }
+  h = header_file(hdr_dir, lib.label);
+  if !exists(h) || !exists(lib.path) {
+    return false;
+  }
+  if file_byte_len(lib.path) != lib.keys.source_len {
+    return false;
+  }
+  mtime(h) >= mtime(lib.path)
+}
+
+pub fn state_dir(abs_file: text) -> text {
+  d = lil_test_run::parent_dir(abs_file);
+  st = lil_c_driver::file_stem(abs_file);
+  if d == "" { ".loft/per-file/{st}" } else { "{d}/.loft/per-file/{st}" }
+}
+
+fn remove_dir_contents(dir_path: text) {
+  entries = list_dir(dir_path);
+  if entries == null {
+    return;
+  }
+  for name in entries! {
+    if name == "." || name == ".." {
+      continue;
+    }
+    full = "{dir_path}/{name}";
+    if is_dir(full) && !is_symlink(full) {
+      remove_dir_contents(full);
+      _ = rmdir(full);
+    } else {
+      _ = delete(full);
+    }
+  }
+}
+
+fn known_libs(state: text, hdr_dir: text) -> vector<Lib> {
+  paths: vector<text> = [];
+  labels: vector<text> = [];
+  raw = file("{state}/main.uses").content();
+  if raw != null {
+    for line in (raw ?? "").split('\n') {
+      tb = line.find("\t") ?? -1;
+      if tb > 0 {
+        lbl = line[0..tb];
+        cp = lil_test_run::canonical_path(line[tb + 1..line.size()].trim());
+        if cp != "" && !paths.contains(cp) {
+          paths += [cp];
+          labels += [lbl];
+        }
+      }
+    }
+  }
+  idx = 0;
+  #ends "each step advances idx toward len(paths); a path is appended only if not already in `paths`, bounded by reachable `.loft` files"
+  while idx < len(paths) {
+    lbl = labels[idx]!;
+    k = read_keys("{header_file(hdr_dir, lbl)}.keys");
+    if k.valid {
+      for u in k.uses {
+        if u.path != "" && !paths.contains(u.path) {
+          paths += [u.path];
+          labels += [u.label];
+        }
+      }
+    }
+    idx += 1;
+  }
+  // Sort deterministically by canonical path (`BTreeMap` order in Rust).
+  order: vector<integer> = [for i in 0..len(paths) { i }];
+  for i in 0..len(order) {
+    for j in i + 1..len(order) {
+      if paths[order[j]!]! < paths[order[i]!]! {
+        tmp = order[i]!;
+        order[i] = order[j]!;
+        order[j] = tmp;
+      }
+    }
+  }
+  out: vector<Lib> = [];
+  for oi in order {
+    p = paths[oi]!;
+    l = labels[oi]!;
+    out += [Lib { label: l, path: p, keys: read_keys("{header_file(hdr_dir, l)}.keys") }];
+  }
+  out
+}
+
+fn forget_unknown_headers(hdr_dir: text, libs: vector<Lib>) {
+  known: vector<text> = [for l in libs { header_file(hdr_dir, l.label) }];
+  entries = list_dir(hdr_dir);
+  if entries == null {
+    return;
+  }
+  for name in entries! {
+    full = "{hdr_dir}/{name}";
+    if name.ends_with(".hdr") && !known.contains(full) {
+      _ = delete("{full}.keys");
+      _ = delete("{full}.dschema");
+      _ = delete(full);
+    }
+  }
+}
+
+// Iterative Tarjan SCCs (`frame_calls::sccs_of_all`), dependencies first.
+fn sccs_of(n: integer, edges: vector<IntVec>) -> vector<IntVec> {
+  index: vector<integer> = [for _ in 0..n { -1 }];
+  low: vector<integer> = [for _ in 0..n { 0 }];
+  on_stack: vector<boolean> = [for _ in 0..n { false }];
+  stack: vector<integer> = [];
+  groups: vector<IntVec> = [];
+  next = 0;
+  for root in 0..n {
+    if index[root]! >= 0 {
+      continue;
+    }
+    work: vector<SccFrame> = [SccFrame { d: root, at: 0 }];
+    index[root] = next;
+    low[root] = next;
+    next += 1;
+    stack += [root];
+    on_stack[root] = true;
+    #ends "each vertex is pushed once and popped once; each iteration advances an edge cursor or pops a finished vertex"
+    while len(work) > 0 {
+      top = len(work) - 1;
+      d = work[top]!.d;
+      at = work[top]!.at;
+      cs = edges[d]!.items;
+      if at < len(cs) {
+        work[top].at = at + 1;
+        c = cs[at]!;
+        if c < 0 || c >= n {
+          continue;
+        }
+        if index[c]! < 0 {
+          index[c] = next;
+          low[c] = next;
+          next += 1;
+          stack += [c];
+          on_stack[c] = true;
+          work += [SccFrame { d: c, at: 0 }];
+        } else if on_stack[c]! && index[c]! < low[d]! {
+          low[d] = index[c]!;
+        }
+        continue;
+      }
+      work.remove(top);
+      if top > 0 {
+        p = work[top - 1]!.d;
+        if low[d]! < low[p]! {
+          low[p] = low[d]!;
+        }
+      }
+      if low[d]! == index[d]! {
+        members: vector<integer> = [];
+        #ends "pops stack down to `d`, which is on `stack`"
+        while len(stack) > 0 {
+          m = stack[len(stack) - 1]!;
+          stack.remove(len(stack) - 1);
+          on_stack[m] = false;
+          members += [m];
+          if m == d {
+            break;
+          }
+        }
+        members.sort();
+        groups += [IntVec { items: members }];
+      }
+    }
+  }
+  groups
+}
+
+fn find_lib_by_path(libs: vector<Lib>, path: text) -> integer {
+  for l in libs {
+    if l.path == path {
+      return l#index;
+    }
+  }
+  -1
+}
+
+fn ordered_groups(libs: vector<Lib>) -> vector<IntVec> {
+  edges: vector<IntVec> = [];
+  for l in libs {
+    cs: vector<integer> = [];
+    if l.keys.valid {
+      for u in l.keys.uses {
+        di = find_lib_by_path(libs, u.path);
+        if di >= 0 && !cs.contains(di) {
+          cs += [di];
+        }
+      }
+    }
+    edges += [IntVec { items: cs }];
+  }
+  sccs_of(len(libs), edges)
+}
+
+// `@PLN249 B18` — library indices whose `@calls` rows participate in a multi-file call cycle.
+fn in_call_cycles(libs: vector<Lib>) -> vector<integer> {
+  fn_keys: vector<text> = [];
+  file_of: vector<integer> = [];
+  for l in libs {
+    if !l.keys.valid {
+      continue;
+    }
+    for row in l.keys.calls {
+      if !fn_keys.contains(row.own) {
+        fn_keys += [row.own];
+        file_of += [l#index];
+      }
+    }
+  }
+  edges: vector<IntVec> = [for _ in 0..len(fn_keys) { IntVec { items: [] } }];
+  for l in libs {
+    if !l.keys.valid {
+      continue;
+    }
+    for row in l.keys.calls {
+      from = -1;
+      for k in fn_keys {
+        if k == row.own {
+          from = k#index;
+          break;
+        }
+      }
+      if from < 0 {
+        continue;
+      }
+      cs = edges[from]!.items;
+      for cal in row.callees {
+        for k in fn_keys {
+          if k == cal && !cs.contains(k#index) {
+            cs += [k#index];
+            break;
+          }
+        }
+      }
+      edges[from].items = cs;
+    }
+  }
+  out: vector<integer> = [];
+  for g in sccs_of(len(fn_keys), edges) {
+    files: vector<integer> = [];
+    for n in g.items {
+      f = file_of[n]!;
+      if !files.contains(f) {
+        files += [f];
+      }
+    }
+    if len(files) > 1 {
+      for f in files {
+        if !out.contains(f) {
+          out += [f];
+        }
+      }
+    }
+  }
+  out
+}
+
+fn levels_of(libs: vector<Lib>, groups: vector<IntVec>) -> vector<integer> {
+  lvl: vector<integer> = [for _ in 0..len(groups) { 0 }];
+  group_of: vector<integer> = [for _ in 0..len(libs) { 0 }];
+  for g in groups {
+    for m in g.items {
+      group_of[m] = g#index;
+    }
+  }
+  for g in groups {
+    gi = g#index;
+    for m in g.items {
+      l = libs[m]!;
+      if l.keys.valid {
+        for u in l.keys.uses {
+          di = find_lib_by_path(libs, u.path);
+          if di >= 0 {
+            dg = group_of[di]!;
+            if dg != gi && lvl[dg]! + 1 > lvl[gi]! {
+              lvl[gi] = lvl[dg]! + 1;
+            }
+          }
+        }
+      }
+    }
+  }
+  lvl
+}
+
+fn sh_quote(v: text) -> text {
+  escaped = v.replace("'", "'\\''");
+  "'{escaped}'"
+}
+
+fn self_exe_path() -> text {
+  ov = env_variable("LOFT_SELF_EXE") ?? "";
+  if ov != "" && exists(ov) {
+    return ov;
+  }
+  pdir = program_directory();
+  if pdir != "" && exists("{pdir}/loft") {
+    return "{pdir}/loft";
+  }
+  if pdir != "" && exists("{pdir}/loft.exe") {
+    return "{pdir}/loft.exe";
+  }
+  if exists("/proc/self/exe") {
+    return "/proc/self/exe";
+  }
+  "loft"
+}
+
+fn stored_unit_text(main_dir: text, std_dir: text, path: text, body: text) -> text {
+  nm = cgen_names::name_from(path, main_dir, std_dir);
+  "{split_unit_mark()}file {nm}*/\n{body}"
+}
+
+fn store_unit(units_dir: text, path: text, content_txt: text) -> boolean {
+  f = unit_file(units_dir, path);
+  pref = unit_prefix(path);
+  entries = list_dir(units_dir);
+  if entries != null {
+    for nm in entries! {
+      if nm.ends_with(".c") && nm.starts_with(pref) && "{units_dir}/{nm}" != f {
+        _ = delete("{units_dir}/{nm}");
+      }
+    }
+  }
+  tmp = "{f}.{ticks()}.tmp";
+  if !file(tmp).write(content_txt).ok() {
+    return false;
+  }
+  _ = delete(f);
+  move(tmp, f).ok()
+}
+
+fn trace_on() -> boolean {
+  (env_variable("LOFT_TRACE_PER_FILE") ?? "") != ""
+}
+
+fn prepare_job_dir(state: text, roots: text, lib_dirs: vector<text>, libs: vector<Lib>, job: Job, work_out: &text) -> process::Command {
+  work = "{state}/jobs/{job.group}-{ticks()}";
+  work_out = work;
+  _ = mkdir_all("{work}/hdr");
+  root_loft = "{work}/root.loft";
+  out_c = "{work}/unit.c";
+  src_txt = "";
+  binds: vector<text> = [];
+  for j in 0..len(job.members) {
+    m = libs[job.members[j]!]!;
+    id = "per_file_unit_{j}";
+    src_txt += "use {id};\n";
+    binds += ["{id}={m.label}={m.path}"];
+  }
+  src_txt += "\nfn main() {{\n}}\n";
+  _ = file(root_loft).write(src_txt);
+
+  exe = self_exe_path();
+  script = "#!/bin/sh\n";
+  script += "unset LOFT_CHECK_WORLD\n";
+  script += "LOFT_HEADERS={sh_quote("{state}/hdr")} \\\n";
+  script += "LOFT_WRITE_HEADERS={sh_quote("{work}/hdr")} \\\n";
+  script += "LOFT_C_UNITS='1' \\\n";
+  script += "LOFT_UNIT_USE={sh_quote(binds.join(";"))} \\\n";
+  script += "LOFT_PER_FILE='0' \\\n";
+  script += "LOFT_SOURCE_ROOTS={sh_quote(roots)} \\\n";
+  script += "LOFT_NO_CACHE='1' \\\n";
+  if job.lone {
+    script += "LOFT_LONE_MEMBER='1' \\\n";
+  }
+  script += sh_quote(exe);
+  for d in lib_dirs {
+    script += " '--lib' {sh_quote(lil_test_run::canonical_path(d))}";
+  }
+  script += " '--native-emit' {sh_quote(out_c)} {sh_quote(root_loft)} > {sh_quote("{work}/stdout.log")} 2> {sh_quote("{work}/stderr.log")}\n";
+  rerun = "{work}/rerun.sh";
+  _ = file(rerun).write(script);
+  _ = crt::chmod_exec(rerun);
+
+  if trace_on() {
+    names = [for mi in job.members { libs[mi]!.path }];
+    eprintln("per-file: front end {names.join(" ")}");
+    if job.lone {
+      eprintln("per-file: built alone {names.join(" ")}");
+    }
+  }
+  cmd: process::Command = "sh {process::path(rerun)}";
+  cmd
+}
+
+fn harvest_job(state: text, main_dir: text, std_dir: text, libs: vector<Lib>, job: Job, work: text, code: integer) -> JobOutcome {
+  out_c = "{work}/unit.c";
+  if code != 0 {
+    refused_txt = file("{out_c}.refused").content();
+    if refused_txt != null {
+      return JobOutcome { status: 1, msg: (refused_txt ?? "").trim() };
+    }
+    err_txt = file("{work}/stderr.log").content() ?? "library build failed";
+    return JobOutcome { status: 2, msg: err_txt.trim_end() };
+  }
+  if trace_on() || (env_variable("LOFT_TRACE_HEADERS") ?? "") != "" {
+    err_txt = file("{work}/stderr.log").content() ?? "";
+    for ln in err_txt.split('\n') {
+      if ln != "" {
+        eprintln("job: {ln}");
+      }
+    }
+  }
+  stems: vector<text> = [for mi in job.members { header_stem(libs[mi]!.label) }];
+  new_hdr = "{work}/hdr";
+  hdr_entries = list_dir(new_hdr);
+  if hdr_entries != null {
+    for nm in hdr_entries! {
+      dot = nm.find(".hdr") ?? -1;
+      if dot > 0 && stems.contains(nm[0..dot]) {
+        dst = "{state}/hdr/{nm}";
+        _ = delete(dst);
+        _ = move("{new_hdr}/{nm}", dst);
+      }
+    }
+  }
+  c_raw = file(out_c).content() ?? "";
+  mark = split_unit_mark();
+  placed_mk = split_placed_mark();
+  own_paths: vector<text> = [for mi in job.members { libs[mi]!.path }];
+  stored: vector<text> = [];
+  for part in c_raw.split_text(mark) {
+    if part == "" {
+      continue;
+    }
+    eh = part.find("*/\n") ?? -1;
+    if eh < 0 {
+      continue;
+    }
+    role = part[0..eh];
+    body = part[eh + 3..part.size()];
+    if !role.starts_with("file ") {
+      continue;
+    }
+    upath = lil_test_run::canonical_path(role[5..role.size()]);
+    if !own_paths.contains(upath) || body.find(placed_mk) != null {
+      continue;
+    }
+    if !store_unit("{state}/units", upath, stored_unit_text(main_dir, std_dir, upath, body)) {
+      return JobOutcome { status: 2, msg: "loft: cannot store unit for {upath}" };
+    }
+    if !stored.contains(upath) {
+      stored += [upath];
+    }
+  }
+  for mi in job.members {
+    mp = libs[mi]!.path;
+    if !stored.contains(mp) {
+      _ = store_unit("{state}/units", mp, "");
+    }
+  }
+  remove_dir_contents(work);
+  _ = rmdir(work);
+  JobOutcome { status: 0, msg: "" }
+}
+
+fn run_job_batch(state: text, main_dir: text, std_dir: text, roots: text, lib_dirs: vector<text>, libs: vector<Lib>, jobs: vector<Job>) -> vector<JobOutcome> {
+  n = len(jobs);
+  outcomes: vector<JobOutcome> = [for _ in 0..n { JobOutcome { status: 2, msg: "" } }];
+  if n == 0 {
+    return outcomes;
+  }
+  width = lil_c_driver::units_jobs();
+  if width < 1 {
+    width = 1;
+  }
+  works: vector<text> = [for _ in 0..n { "" }];
+  active_idx: vector<integer> = [];
+  active_proc: vector<process::Process> = [];
+  next_k = 0;
+  done_count = 0;
+  #ends "each job is started once (`next_k` increments to `n`) and harvested once (`done_count` increments to `n`)"
+  while done_count < n {
+    #ends "spawns at most `n - next_k` processes up to `width`"
+    while len(active_idx) < width && next_k < n {
+      wdir = "";
+      cmd = prepare_job_dir(state, roots, lib_dirs, libs, jobs[next_k]!, wdir);
+      works[next_k] = wdir;
+      p = cmd.start();
+      if p.error != "" {
+        outcomes[next_k] = JobOutcome { status: 2, msg: p.error };
+        done_count += 1;
+      } else {
+        active_idx += [next_k];
+        active_proc += [p];
+      }
+      next_k += 1;
+    }
+    if len(active_idx) == 0 {
+      break;
+    }
+    progressed = false;
+    i = 0;
+    #ends "walks active processes once, removing any finished handle"
+    while i < len(active_idx) {
+      wait_ms = if i == 0 && !progressed { 15 } else { 0 };
+      if active_proc[i]!.wait(wait_ms) {
+        k = active_idx[i]!;
+        code = active_proc[i]!.code;
+        outcomes[k] = harvest_job(state, main_dir, std_dir, libs, jobs[k]!, works[k]!, code);
+        active_idx.remove(i);
+        active_proc.remove(i);
+        done_count += 1;
+        progressed = true;
+      } else {
+        i += 1;
+      }
+    }
+  }
+  outcomes
+}
+
+fn prepare_libraries(abs_file: text, lib_dirs: vector<text>, main_dir: text, std_dir: text, state_out: &text) -> JobOutcome {
+  state = state_dir(abs_file);
+  state_out = state;
+  hdr_dir = "{state}/hdr";
+  units_dir = "{state}/units";
+  _ = mkdir_all(hdr_dir);
+  _ = mkdir_all(units_dir);
+  roots = "{main_dir}\n{std_dir}";
+
+  libs = known_libs(state, hdr_dir);
+  build_sig = env_variable("LOFT_BUILD_SIG") ?? "selfhost-v1";
+  sig_mismatch = false;
+  for l in libs {
+    if l.keys.valid && l.keys.build != build_sig {
+      sig_mismatch = true;
+      break;
+    }
+  }
+  if !exists("{state}/main.uses") || sig_mismatch {
+    remove_dir_contents(state);
+    _ = mkdir_all(hdr_dir);
+    _ = mkdir_all(units_dir);
+    return JobOutcome { status: 0, msg: "" };
+  }
+  libs = [for l in libs if exists(l.path) { l }];
+  forget_unknown_headers(hdr_dir, libs);
+  if len(libs) == 0 {
+    return JobOutcome { status: 0, msg: "" };
+  }
+
+  groups = ordered_groups(libs);
+  dirty: vector<boolean> = [for l in libs { !fresh(hdr_dir, l) || !exists(unit_file(units_dir, l.path)) }];
+  level_of = levels_of(libs, groups);
+  max_lvl = 0;
+  for lv in level_of {
+    if lv + 1 > max_lvl {
+      max_lvl = lv + 1;
+    }
+  }
+  lone_ok = (env_variable("LOFT_NO_LONE_MEMBER") ?? "") == "";
+
+  for level in 0..max_lvl {
+    level_groups: vector<integer> = [];
+    for g in groups {
+      gi = g#index;
+      if level_of[gi]! != level {
+        continue;
+      }
+      any_dirty = false;
+      for m in g.items {
+        if dirty[m]! {
+          any_dirty = true;
+          break;
+        }
+      }
+      if any_dirty {
+        level_groups += [gi];
+      }
+    }
+    if len(level_groups) == 0 {
+      continue;
+    }
+    before_api: vector<text> = [for l in libs { if l.keys.valid { l.keys.api } else { "" } }];
+    cycles: vector<integer> = if lone_ok { in_call_cycles(libs) } else { [] };
+    plan: vector<Job> = [];
+    for gi in level_groups {
+      gm = groups[gi]!.items;
+      edited: vector<integer> = [for m in gm if dirty[m]! { m }];
+      if lone_ok && len(gm) > 1 && len(edited) == 1 && !cycles.contains(edited[0]!) {
+        plan += [Job { group: gi, members: edited, lone: true }];
+      } else {
+        plan += [Job { group: gi, members: gm, lone: false }];
+      }
+    }
+    for jb in plan {
+      for mi in jb.members {
+        remove_header(hdr_dir, libs[mi]!.label);
+      }
+    }
+    results = run_job_batch(state, main_dir, std_dir, roots, lib_dirs, libs, plan);
+    whole: vector<Job> = [];
+    for k in 0..len(plan) {
+      jb = plan[k]!;
+      res = results[k]!;
+      if res.status != 0 {
+        if jb.lone {
+          if trace_on() {
+            eprintln("per-file: alone it answered {res.msg}");
+          }
+          whole += [Job { group: jb.group, members: groups[jb.group]!.items, lone: false }];
+          continue;
+        }
+        return res;
+      }
+      if jb.lone {
+        mi = jb.members[0]!;
+        nk = read_keys("{header_file(hdr_dir, libs[mi]!.label)}.keys");
+        new_api = if nk.valid { nk.api } else { "" };
+        if new_api != before_api[mi]! {
+          whole += [Job { group: jb.group, members: groups[jb.group]!.items, lone: false }];
+          continue;
+        }
+      }
+    }
+    if len(whole) > 0 {
+      for jb in whole {
+        for mi in jb.members {
+          remove_header(hdr_dir, libs[mi]!.label);
+        }
+      }
+      for res_w in run_job_batch(state, main_dir, std_dir, roots, lib_dirs, libs, whole) {
+        if res_w.status != 0 {
+          return res_w;
+        }
+      }
+    }
+    // Reload `.keys` of every member touched at this level and cascade `@api` changes.
+    for gi in level_groups {
+      for mi in groups[gi]!.items {
+        nk = read_keys("{header_file(hdr_dir, libs[mi]!.label)}.keys");
+        new_api = if nk.valid { nk.api } else { "" };
+        if new_api != before_api[mi]! {
+          changed_path = libs[mi]!.path;
+          for j in 0..len(libs) {
+            if libs[j]!.keys.valid {
+              for u in libs[j]!.keys.uses {
+                if u.path == changed_path {
+                  dirty[j] = true;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  JobOutcome { status: 0, msg: "" }
+}
+
+fn build_link_seed(units_dir: text) -> text {
+  seed = "";
+  entries = list_dir(units_dir);
+  if entries == null {
+    return seed;
+  }
+  for nm in entries! {
+    if !nm.ends_with(".c") {
+      continue;
+    }
+    raw = file("{units_dir}/{nm}").content();
+    if raw == null {
+      continue;
+    }
+    for ln in (raw ?? "").split('\n') {
+      t = ln.trim();
+      if ln.starts_with("extern const ")
+        || t.starts_with("/* @type ")
+        || (t.find("loft_call_") != null && t.ends_with(";"))
+        || t == "void loft_drop_closure(loft_cx *cx, loft_fn f);" {
+        seed += "{ln}\n";
+      }
+    }
+  }
+  seed
+}
+
+fn check_copies(units: vector<text>) -> text {
+  mark = split_unit_mark();
+  cmk = copy_mark();
+  seen_fn: vector<text> = [];
+  seen_unit: vector<text> = [];
+  seen_body: vector<text> = [];
+  for u in units {
+    uname = "";
+    if u.starts_with(mark) {
+      eh = u.find("*/") ?? -1;
+      if eh > mark.size() {
+        uname = u[mark.size()..eh];
+      }
+    }
+    at = u.find(cmk) ?? -1;
+    if at < 0 {
+      continue;
+    }
+    for cp in u[at..u.size()].split_text(cmk) {
+      if cp == "" {
+        continue;
+      }
+      eh2 = cp.find("*/\n") ?? -1;
+      if eh2 <= 0 {
+        continue;
+      }
+      fnm = cp[0..eh2];
+      body = cp[eh2 + 3..cp.size()];
+      found = -1;
+      for sf in seen_fn {
+        if sf == fnm {
+          found = sf#index;
+          break;
+        }
+      }
+      if found < 0 {
+        seen_fn += [fnm];
+        seen_unit += [uname];
+        seen_body += [body];
+      } else if seen_body[found]! != body {
+        return "the per-file build wrote `{fnm}` differently in unit {seen_unit[found]!} and unit {uname}";
+      }
+    }
+  }
+  ""
+}
+
+fn record_program_uses(b: ir::Bundle, st: per_file::PlacedState, state: text) {
+  used_sources: vector<integer> = [];
+  for bu in st.bare_uses {
+    if bu.into_source == el::MAIN_SOURCE && bu.lib_source != 0 && bu.lib_source != el::MAIN_SOURCE && !used_sources.contains(bu.lib_source) {
+      used_sources += [bu.lib_source];
+    }
+  }
+  for ai in st.applied_imports {
+    if ai.into_source == el::MAIN_SOURCE && ai.lib_source != 0 && ai.lib_source != el::MAIN_SOURCE && !used_sources.contains(ai.lib_source) {
+      used_sources += [ai.lib_source];
+    }
+  }
+  lines = "";
+  for s in used_sources {
+    p = per_file::get_source_path(st, s);
+    lbl = per_file::get_source_label(st, b, s);
+    if p != "" && lbl != "" {
+      lines += "{lbl}\t{lil_test_run::canonical_path(p)}\n";
+    }
+  }
+  _ = file("{state}/main.uses").write(lines);
+}
+
+fn splice_units(c_src: text, b: ir::Bundle, st: per_file::PlacedState, state: text, main_dir: text, std_dir: text, abs_file: text, err_out: &text) -> text {
+  units_dir = "{state}/units";
+  hdr_dir = "{state}/hdr";
+  placed_paths: vector<text> = [];
+  for ps in st.placed_sources {
+    p = per_file::get_source_path(st, ps);
+    if p != "" {
+      cp = lil_test_run::canonical_path(p);
+      if !placed_paths.contains(cp) {
+        placed_paths += [cp];
+      }
+    }
+  }
+  placed_paths.sort();
+
+  mark = split_unit_mark();
+  placed_mk = split_placed_mark();
+  head: vector<text> = [];
+  tail: vector<text> = [];
+  stored: vector<text> = [];
+  for part in c_src.split_text(mark) {
+    if part == "" {
+      continue;
+    }
+    eh = part.find("*/\n") ?? -1;
+    if eh < 0 {
+      continue;
+    }
+    role = part[0..eh];
+    body = part[eh + 3..part.size()];
+    full = "{mark}{role}*/\n{body}";
+    if role.starts_with("file ") {
+      raw_p = role[5..role.size()];
+      resolved_p = if raw_p.starts_with("/") {
+        lil_test_run::canonical_path(raw_p)
+      } else {
+        lil_test_run::canonical_path("{main_dir}/{raw_p}")
+      };
+      if placed_paths.contains(resolved_p) {
+        continue;
+      }
+      if resolved_p != abs_file && body.find(placed_mk) == null {
+        su = stored_unit_text(main_dir, std_dir, resolved_p, body);
+        if !store_unit(units_dir, resolved_p, su) {
+          err_out = "loft: cannot store unit of {resolved_p}";
+          return "";
+        }
+        if !stored.contains(resolved_p) {
+          stored += [resolved_p];
+        }
+        head += [su];
+        continue;
+      }
+    }
+    if role == "runtime" {
+      tail += [full];
+    } else {
+      head += [full];
+    }
+  }
+
+  // Record empty units for bodiless parsed library sources (`written_sources` in Rust).
+  for sp in st.source_paths {
+    if sp.source == 0 || sp.source == el::MAIN_SOURCE || st.placed_sources.contains(sp.source) {
+      continue;
+    }
+    cp = lil_test_run::canonical_path(sp.label);
+    if cp != "" && cp != abs_file && !stored.contains(cp) {
+      _ = store_unit(units_dir, cp, "");
+    }
+  }
+
+  for pp in placed_paths {
+    uf = unit_file(units_dir, pp);
+    utxt = file(uf).content();
+    if utxt == null {
+      err_out = "the per-file build has no unit of {pp}; remove {state} and build again";
+      return "";
+    }
+    if utxt! != "" {
+      head += [utxt!];
+    }
+  }
+
+  for tu in tail {
+    head += [tu];
+  }
+  copy_err = check_copies(head);
+  if copy_err != "" {
+    err_out = copy_err;
+    return "";
+  }
+  record_program_uses(b, st, state);
+  for lb in known_libs(state, hdr_dir) {
+    if lb.keys.valid && !lb.keys.bodied && !exists(unit_file(units_dir, lb.path)) {
+      _ = store_unit(units_dir, lb.path, "");
+    }
+  }
+  head.join("")
+}
+
+// Attempt an incremental per-file C build of `file_name` into `out_c`.
+// Returns `status == 0` when `out_c` holds the complete spliced split-unit C text,
+// `status == 1` when a library unit was refused by C codegen (caller falls back to whole-program),
+// or `status == 2` on a hard compile/diagnostic failure (`err_code` holds the CLI exit code).
+pub fn build_program_per_file_c(
+  std: ir::Bundle,
+  file_name: text,
+  lib_dirs: vector<text>,
+  project_dir: text,
+  no_warnings: boolean,
+  deny_warnings: boolean,
+  rt_dir: text,
+  loft_root: text,
+  out_c: text
+) -> PerFileResult {
+  abs_file = lil_test_run::canonical_path(file_name);
+  main_dir = cgen_names::program_dir(abs_file);
+  std_dir = if loft_root != "" && exists("{loft_root}/default/01_code.loft") {
+    "{loft_root}/default"
+  } else {
+    cgen_names::std_dir(std)
+  };
+  state = "";
+  prep = prepare_libraries(abs_file, lib_dirs, main_dir, std_dir, state);
+  if prep.status == 1 {
+    return PerFileResult { status: 1, err_code: 0, cwd: false, msg: prep.msg };
+  }
+  if prep.status != 0 {
+    if prep.msg != "" {
+      eprintln(prep.msg);
+    }
+    return PerFileResult { status: 2, err_code: 1, cwd: false, msg: prep.msg };
+  }
+
+  hdr_dir = "{state}/hdr";
+  units_dir = "{state}/units";
+  seed_file = "{state}/link.seed";
+  _ = file(seed_file).write(build_link_seed(units_dir));
+
+  // Save and set per-file environment around the main file's front-end + link-unit emit.
+  old_hdr = env_variable("LOFT_HEADERS") ?? "";
+  old_wr = env_variable("LOFT_WRITE_HEADERS") ?? "";
+  old_cu = env_variable("LOFT_C_UNITS") ?? "";
+  old_ls = env_variable("LOFT_C_LINK_SEED") ?? "";
+  old_sr = env_variable("LOFT_SOURCE_ROOTS") ?? "";
+
+  crt::set_env("LOFT_HEADERS", hdr_dir);
+  crt::set_env("LOFT_WRITE_HEADERS", hdr_dir);
+  crt::set_env("LOFT_C_UNITS", "1");
+  crt::set_env("LOFT_C_LINK_SEED", seed_file);
+  crt::set_env("LOFT_SOURCE_ROOTS", "{main_dir}\n{std_dir}");
+
+  placed = per_file::empty_placed_state();
+  rc_cmp = 0;
+  b_main = lil_test_run::compile_for_cli(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed, true, rc_cmp);
+  raw_main_c = "{state}/main.raw.c";
+  rc_em = if b_main != null {
+    lil_c_driver::emit_program_c_file(b_main!, placed, rt_dir, raw_main_c)
+  } else {
+    rc_cmp
+  };
+
+  // Restore environment cleanly.
+  if old_hdr == "" { crt::unset_env("LOFT_HEADERS"); } else { crt::set_env("LOFT_HEADERS", old_hdr); }
+  if old_wr == "" { crt::unset_env("LOFT_WRITE_HEADERS"); } else { crt::set_env("LOFT_WRITE_HEADERS", old_wr); }
+  if old_cu == "" { crt::unset_env("LOFT_C_UNITS"); } else { crt::set_env("LOFT_C_UNITS", old_cu); }
+  if old_ls == "" { crt::unset_env("LOFT_C_LINK_SEED"); } else { crt::set_env("LOFT_C_LINK_SEED", old_ls); }
+  if old_sr == "" { crt::unset_env("LOFT_SOURCE_ROOTS"); } else { crt::set_env("LOFT_SOURCE_ROOTS", old_sr); }
+  _ = delete(seed_file);
+
+  if b_main == null {
+    return PerFileResult { status: 2, err_code: rc_cmp, cwd: false, msg: "" };
+  }
+  main_cwd = b_main!.cwd;
+  if rc_em != 0 {
+    _ = delete("{raw_main_c}.refused");
+    _ = delete(raw_main_c);
+    return PerFileResult { status: 1, err_code: rc_em, cwd: main_cwd, msg: "main unit refused" };
+  }
+  c_text = file(raw_main_c).content() ?? "";
+  _ = delete(raw_main_c);
+  sp_err = "";
+  spliced = splice_units(c_text, b_main!, placed, state, main_dir, std_dir, abs_file, sp_err);
+  if sp_err != "" {
+    if trace_on() {
+      eprintln("per-file: splice fallback ({sp_err})");
+    }
+    return PerFileResult { status: 1, err_code: 0, cwd: main_cwd, msg: sp_err };
+  }
+  out_dir = lil_test_run::parent_dir(out_c);
+  if out_dir != "" {
+    _ = mkdir_all(out_dir);
+  }
+  if !file(out_c).write(spliced).ok() {
+    eprintln("loft: cannot write {out_c}");
+    return PerFileResult { status: 2, err_code: 2, cwd: main_cwd, msg: "" };
+  }
+  PerFileResult { status: 0, err_code: 0, cwd: main_cwd, msg: "" }
+}

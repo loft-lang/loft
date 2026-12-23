@@ -25,21 +25,36 @@ DISPATCH_FN_RE = re.compile(r'!strcmp\(\s*loft_only\s*,\s*"([^"]+)"\s*\)')
 SANDBOX_TOML_RE = re.compile(r"^\s*\[\s*sandbox\b", re.M)
 
 
+_TARGET_ONLY_ENV = (
+    "LOFT_HEADERS",
+    "LOFT_WRITE_HEADERS",
+    "LOFT_CHECK_HEADERS",
+    "LOFT_LONE_MEMBER",
+    "LOFT_UNIT_USE",
+    "LOFT_C_LINK_SEED",
+    "LOFT_C_UNITS",
+    "LOFT_TRACE_HEADERS",
+    "LOFT_SOURCE_ROOTS",
+    "LOFT_PER_FILE",
+)
+
+
 def _find_tools():
     loft_host = os.environ.get("LOFT_HOST_BIN") or os.path.join(ROOT, "target", "release", "loft")
     env = scratch.shared_native_env(ROOT, loft_host, dict(os.environ))
+    tool_env = {k: v for k, v in env.items() if k not in _TARGET_ONLY_ENV}
     runner = os.environ.get("LOFT_LIL_RUNNER")
     cgen = os.environ.get("LOFT_LIL_CGEN")
     std = os.environ.get("LOFT_LIL_STD_STORE")
     if not runner:
-        runner = lil_check.build_runner(loft_host, None, {**env, "LOFT_NO_WARNINGS": "1"})
+        runner = lil_check.build_runner(loft_host, None, {**tool_env, "LOFT_NO_WARNINGS": "1"})
     if not cgen:
-        cgen = lil_check.build_cgen(loft_host, None, {**env, "LOFT_NO_WARNINGS": "1"})
+        cgen = lil_check.build_cgen(loft_host, None, {**tool_env, "LOFT_NO_WARNINGS": "1"})
     if not std or not os.path.isfile(std):
         std = os.path.join(ROOT, "target", "selfhost-tools", "std.store")
         os.makedirs(os.path.dirname(std), exist_ok=True)
         if not os.path.isfile(std):
-            verdict_cache.ensure_std_store(ROOT, loft_host, {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_NO_WARNINGS": "1"}, std)
+            verdict_cache.ensure_std_store(ROOT, loft_host, {**tool_env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_NO_WARNINGS": "1"}, std)
     return loft_host, runner, cgen, std, env
 
 

@@ -2270,7 +2270,7 @@ pub fn condition(e: el::El, c: Ex) -> Ex? {
   if !e.first_pass && untyped_empty(c) {
     return ex(ir::NdBoolean { b: true }, ir::TyBoolean);
   }
-  b = el_types::base(c.tp);
+  b = el_types::base(el_types::peel_link(c.tp));
   if el_types::is_unknown(c.tp) || b is TyBoolean {
     return c;
   }

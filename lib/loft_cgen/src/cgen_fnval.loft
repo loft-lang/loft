@@ -12,6 +12,7 @@
 use ir;
 use binds;
 use lower;
+use cgen;
 use cgen::(Cx, request_twin);
 use cgen_w::*;
 use cgen_tables;
@@ -80,6 +81,22 @@ fn sig_params(key: text) -> vector<SigParam> {
 fn sig_ret(key: text) -> text {
   arrow = key.find("->") ?? return "void";
   key[arrow + 2..key.size()]
+}
+
+// `@PLN249` B8 (`Cx::fn_number`): in a split build, function values carry `loft_fnid_<c_name>`,
+// defined once in the shared/link unit, and register their signature's dispatcher.
+pub fn fn_number(x: Cx, d: integer) -> text {
+  if !x.split_units {
+    return "INT64_C({d})";
+  }
+  if !x.fn_ids.contains(d) {
+    x.fn_ids += [d];
+  }
+  vs = value_signature(x.b, d);
+  if vs != "" && !x.sigs.contains(vs) {
+    x.sigs += [vs];
+  }
+  "loft_fnid_{cgen_names::c_name_mode(x.b, x.dups, d, x.per_file)}"
 }
 
 // `Cx::sig_code`: the code the dispatcher of signature `key` is named by (`loft_call_<code>`,
@@ -243,7 +260,7 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
   if mask != 0 {
     request_twin(x, arm);
   }
-  call = "{cgen_names::twin_name(x.b, x.dups, arm)}({cx_args(args)})";
+  call = "{cgen_names::twin_name_mode(x.b, x.dups, arm, x.per_file)}({cx_args(args)})";
   out += "    case INT64_C({d}): {{";
   for w in buffers {
     out += " loft_text {w} = {{ 0, 0, 0 }};";
@@ -257,7 +274,7 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
     // The wrapper is made through the unit's type table, which a unit writes only for the
     // types it registers: one whose only use of the table is this call wrote none.
     cgen_tables::copy_type(x, vec_tp);
-    out += " loft_ref hb = loft_ref_null(cx); loft_database_wrapper(cx, loft_types, &hb, {x.b.types[vec_tp]!.size}, {vec_tp});";
+    out += " loft_ref hb = loft_ref_null(cx); loft_database_wrapper(cx, loft_types, &hb, {x.b.types[vec_tp]!.size}, {cgen::type_number(x, vec_tp)});";
   }
   if ret == "void" {
     out += " {call};";
@@ -330,7 +347,14 @@ fn dispatcher(x: Cx, fns: vector<integer>, key: text, id: integer, buf: boolean,
       }
       out += "\n#ifdef LOFT_HOSTED\nstatic {held(ret)} loft_up_{code}(loft_cx *cx, {proto.join(", ")});\n#endif\n";
     }
-    out += "\nstatic {held(ret)} loft_call_{code}{if buf { "b" } else { "" }}({cx_params(list)}) {{\n";
+    storage = if x.split_units { "" } else { "static " };
+    out += "\n{storage}{held(ret)} loft_call_{code}{if buf { "b" } else { "" }}({cx_params(list)}) {{\n";
+    if x.split_units {
+      out += "    (void) cx;\n";
+      for i in 0..len(ps) {
+        out += "    (void) a{i};\n";
+      }
+    }
     // A hosted unit's value carries the interpreter's number: the unit's own function is found
     // by it, any other is the program's, called in the interpreter.
     out += "#ifdef LOFT_HOSTED\n    int64_t loft_ud = loft_funit(cx, f.d);\n";
@@ -397,7 +421,7 @@ pub fn drop_code(x: Cx, fns: vector<integer>) -> text {
     d = v#index;
     cascade = opt_names::drop_cascade_nr(x.b, x.b.data.definitions[d]!.closure_record);
     if cascade >= 0 && cascade < len(x.b.data.definitions) && writes(fns, cascade) {
-      out += "    case INT64_C({d}): {cgen_names::c_name(x.b, x.dups, cascade)}(cx, f.clos); return;\n";
+      out += "    case INT64_C({d}): {cgen_names::c_name_mode(x.b, x.dups, cascade, x.per_file)}(cx, f.clos); return;\n";
     }
   }
   out + "    default:\n        return;\n    }}\n}}\n"

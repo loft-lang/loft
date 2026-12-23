@@ -4265,3 +4265,48 @@ int64_t loft_crt_process_run(int64_t stk, int64_t argv_at, int64_t in_at,
     loft_text_free(cx, &dummy_err);
     return code;
 }
+
+void loft_crt_set_env(const char *name, int64_t nlen, const char *val, int64_t vlen) {
+    if (!name || nlen <= 0 || nlen >= 512) return;
+    char nb[512];
+    memcpy(nb, name, (size_t) nlen);
+    nb[nlen] = '\0';
+    size_t vl = (val && vlen > 0) ? (size_t) vlen : 0;
+    char stack_vb[1024];
+    char *vb = vl < sizeof(stack_vb) ? stack_vb : (char *) malloc(vl + 1);
+    if (!vb) return;
+    if (vl > 0) memcpy(vb, val, vl);
+    vb[vl] = '\0';
+#if defined(_WIN32)
+    _putenv_s(nb, vb);
+#else
+    setenv(nb, vb, 1);
+#endif
+    if (vb != stack_vb) free(vb);
+}
+
+void loft_crt_unset_env(const char *name, int64_t nlen) {
+    if (!name || nlen <= 0 || nlen >= 512) return;
+    char nb[512];
+    memcpy(nb, name, (size_t) nlen);
+    nb[nlen] = '\0';
+#if defined(_WIN32)
+    _putenv_s(nb, "");
+#else
+    unsetenv(nb);
+#endif
+}
+
+int64_t loft_crt_chmod_exec(const char *path, int64_t plen) {
+    if (!path || plen <= 0 || plen >= 4096) return 0;
+#if defined(_WIN32)
+    (void) path;
+    (void) plen;
+    return 1;
+#else
+    char pb[4096];
+    memcpy(pb, path, (size_t) plen);
+    pb[plen] = '\0';
+    return chmod(pb, 0755) == 0 ? 1 : 0;
+#endif
+}

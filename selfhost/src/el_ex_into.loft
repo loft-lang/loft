@@ -234,6 +234,18 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       d = vd_hint;
     }
   }
+  d = el_ex_object::follow_type_alias(e, d);
+  if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) == 0 && len(fields) == 0 {
+    pen = el::def(e, d).parent;
+    if pen >= 0 && !el_types::is_open_instance(e, pen) && (el::def(e, pen).returned[0]) == ir::TyEnum { n: pen, is_ref: true, dep: [] } && el::def(e, pen).def_type != el::DT_TYPE_TEMPLATE {
+      uv = el_ex_name::unit_variant(e, vars, pen, d);
+      if v >= 0 {
+        _ = el_vars::change_var_type(e, vars, v, el_types::without_deps(uv.tp));
+        return ex(el_ir::v_set(v, uv.code), ir::TyRewritten { inner: el_types::without_deps(uv.tp) });
+      }
+      return uv;
+    }
+  }
   // (A struct declared below its literal: not built on the first pass, `forward_literal`.)
   lat = match e.p.nodes[n] { SStructLit { at: sat } => sat, _ => -1 };
   if lat >= 0 && el_ex_object::forward_literal(e, vars, name, qual, lat) {
@@ -265,6 +277,18 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
       if hic != "" {
         if !e.first_pass {
           el::diag_error(e, lat, hic);
+        }
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
+        if !e.first_pass {
+          shown_nm = if qual != "" { "{name}::{qual}" } else { name };
+          ts = if qual == "" { el_diag::suggest_type_name(e, name) } else { "" };
+          if ts != "" {
+            el::diag_error(e, into_lat, "unknown type '{shown_nm}' — did you mean '{ts}'?");
+          } else {
+            el::diag_error(e, into_lat, "unknown type '{shown_nm}'");
+          }
         }
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }

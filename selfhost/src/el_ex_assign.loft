@@ -1359,7 +1359,22 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         px
       }
     },
-    SSizeof { kind, tp: st, e: se } => if kind == "sizeof" { el_ex_name::sizeof_of(e, vars, st, se) } else if kind == "type_name" { el_ex_name::type_name_of(e, vars, st, se) } else { el_ex_name::sizeof_expr(e, vars, kind, st) },
+    SSizeof { at: sat, kind, tp: st, e: se } => {
+      if (st != null || se != null) && (el_dispatch::program_declares_fn(e, kind) || (e.first_pass && el_dispatch::file_has_pending_fn(e, kind))) && !el_ex_name::is_type_spelling(e, vars, st) {
+        arg_e = if se != null { se! } else { el_ex_name::sty_to_expr_node(e, st!) };
+        e.p.nodes += [SName { at: sat, name: kind, member: "" }];
+        fn_n = len(e.p.nodes) - 1;
+        e.p.nodes += [SArg { at: sat, name: "", e: arg_e }];
+        sarg_n = len(e.p.nodes) - 1;
+        el_ex_member::call_expression(e, vars, sat, fn_n, [sarg_n])
+      } else if kind == "sizeof" {
+        el_ex_name::sizeof_of(e, vars, st, se)
+      } else if kind == "type_name" {
+        el_ex_name::type_name_of(e, vars, st, se)
+      } else {
+        el_ex_name::sizeof_expr(e, vars, kind, st)
+      }
+    },
     STupleLit { elems } => el_ex_tuple::tuple_lit(e, vars, elems),
     // `wrap_chain`: the member read wrapped in its `.`'s position on the second pass, as a
     // field read is.
@@ -2196,20 +2211,40 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if rhs != null {
     match e.p.nodes[target] {
       SPostfix { op: dop, e: din } => {
-        if dop == "?" && din != null && op == "=" && (e.p.nodes[din!] is SName) {
-          target = din!;
+        if dop == "?" && din != null && (e.p.nodes[din!] is SName) {
+          dnv = match e.p.nodes[din!] { SName { name: dnn, member: dnm } => if dnm == "" { el_vars::var(vars, dnn) } else { -1 }, _ => -1 };
+          if op == "=" || (dnv >= 0 && el_types::is_collection(el_types::base(el_types::peel_link(el_vars::tp(vars, dnv))))) {
+            target = din!;
+          }
         } else if dop == "?" && din != null && (e.p.nodes[din!] is SIndex || e.p.nodes[din!] is SMember) {
-          _ = el_vars::create_unique(vars, "_ncc", count_type(e));
-          dw = el_ex_place::place_assignment(e, vars, op, din!, rhs!);
-          if op == "=" || e.first_pass {
-            return dw;
+          din_col = if op == "=" {
+            true
+          } else {
+            match e.p.nodes[din!] {
+              SMember { e: dme, name: dmn, call: dmc } => if !dmc && dme != null {
+                dmv = match e.p.nodes[dme!] { SName { name: dmbn, member: dmbm } => if dmbm == "" { el_vars::var(vars, dmbn) } else { -1 }, _ => -1 };
+                dmd = if dmv >= 0 { struct_ref(e, el_types::base(el_types::peel_link(el_vars::tp(vars, dmv)))) } else { -1 };
+                dma = if dmd >= 0 { attr_nr(el::def(e, dmd), dmn) } else { -1 };
+                dma >= 0 && el_types::is_collection(el_types::base(el::def(e, dmd).attributes[dma]!.typedef[0] ?? ir::TyVoid))
+              } else { false },
+              _ => false
+            }
+          };
+          if din_col {
+            target = din!;
+          } else {
+            _ = el_vars::create_unique(vars, "_ncc", count_type(e));
+            dw = el_ex_place::place_assignment(e, vars, op, din!, rhs!);
+            if op == "=" || e.first_pass {
+              return dw;
+            }
+            dseeded = el_ex_bind::discharge_seeded(e, dw.code);
+            if dseeded == null {
+              el::refuse(e, "a compound assignment through a `?` discharge of this element");
+              return ex(ir::NdNull, ir::TyVoid);
+            }
+            return ex(dseeded!, ir::TyVoid);
           }
-          dseeded = el_ex_bind::discharge_seeded(e, dw.code);
-          if dseeded == null {
-            el::refuse(e, "a compound assignment through a `?` discharge of this element");
-            return ex(ir::NdNull, ir::TyVoid);
-          }
-          return ex(dseeded!, ir::TyVoid);
         }
       },
       _ => {}

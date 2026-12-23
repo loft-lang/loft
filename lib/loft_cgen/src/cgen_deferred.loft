@@ -16,6 +16,7 @@
 
 use cgen_transient;
 use ir;
+use cgen;
 use cgen::(Cx);
 use cgen_w::*;
 use cgen_fn;
@@ -1278,10 +1279,10 @@ fn materialise(x: Cx, w: W, dv: DcVar, ind: integer, ks: vector<ir::Node>, index
   }
   line(w, ind, "if ({cond}) {{");
   line(w, ind + 1, "loft_ref loft_dcc = loft_ref_null(cx);");
-  line(w, ind + 1, "loft_bind_copy(cx, loft_types, {dv.tp}, &loft_dcc, {name});");
+  line(w, ind + 1, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, dv.tp)}, &loft_dcc, {name});");
   for dd in moved {
     dn = w.names[dd]!;
-    line(w, ind + 1, "{dn} = loft_dc_remap(cx, loft_types, {dv.tp}, {name}, loft_dcc, {dn});");
+    line(w, ind + 1, "{dn} = loft_dc_remap(cx, loft_types, {cgen::type_number(x, dv.tp)}, {name}, loft_dcc, {dn});");
   }
   line(w, ind + 1, "{name} = loft_dcc;");
   line(w, ind + 1, "{own} = loft_dcc;");

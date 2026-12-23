@@ -213,28 +213,22 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
       // Already refused where its type was lost.
       return ex(ir::NdNull, ir::TyVoid);
     }
-    // (A condition of another kind is converted to a boolean, `convert`'s `conv_bool_call`: a
-    // plain enum's truth is its ordinal's — `assert(delete(p), …)` over a `FileResult`.)
-    cb = if len(list) == 0 { ir::TyVoid } else { el_types::base(types[0]) };
-    conv = match cb {
-      TyInteger { spec: _ } => "OpConvBoolFromInt",
-      TyText { dep: _ } => "OpConvBoolFromText",
-      TyFloat => "OpConvBoolFromFloat",
-      TySingle => "OpConvBoolFromSingle",
-      TyCharacter => "OpConvBoolFromCharacter",
-      TyReference { n: _ } => "OpConvBoolFromRef",
-      _ => if el_convert::plain_enum(cb) { "OpConvBoolFromEnum" } else { "" }
-    };
-    if len(list) == 0 || (!(cb is TyBoolean) && conv == "") {
+    // (A condition of another kind is converted to a boolean, as `if` and `while` convert it.)
+    cc_as = if len(list) == 0 { null } else { el_ex_pattern::condition(e, ex(list[0]!, types[0]!)) };
+    if cc_as == null && len(list) > 0 && el_convert::struct_enum(el_types::base(el_types::peel_link(types[0]!))) {
+      absent_as = el_ex_null::enum_null_test(e, vars, list[0]!, el_types::base(el_types::peel_link(types[0]!)));
+      if absent_as != null {
+        cc_as = ex(el::cl(e, "OpNot", [absent_as!]), ir::TyBoolean);
+      }
+    }
+    if len(list) == 0 || cc_as == null {
       el::refuse(e, "an assert whose condition is not a boolean");
       return ex(ir::NdNull, ir::TyVoid);
     }
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if conv != "" {
-      list[0] = el::cl(e, conv, [list[0]!]);
-    }
+    list[0] = cc_as!.code;
     if len(list) >= 4 {
       file_arg = list[2];
       line_arg = list[3];

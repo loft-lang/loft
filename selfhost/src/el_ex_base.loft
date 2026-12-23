@@ -3101,7 +3101,7 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
 // `el_def_types::is_hook_key` first.)
 pub fn is_value_param(e: el::El, t: ir::TypeT) -> boolean {
   match el_types::base(t) {
-    TyReference { n } => n >= 0 && e.b.data.definitions[n]!.value_struct && (env_variable("LOFT_NO_PARAM_VALUE_COPY") ?? "0") == "0",
+    TyReference { n } => n >= 0 && n < len(e.b.data.definitions) && e.b.data.definitions[n]!.value_struct && (env_variable("LOFT_NO_PARAM_VALUE_COPY") ?? "0") == "0",
     _ => false
   }
 }

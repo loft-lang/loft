@@ -1065,6 +1065,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         if step == null {
           return null;
         }
+        if step! is TyOptional {
+          el::diag_error(e, at, "`?` (nullable element) is only valid on `vector` — `iterator` elements are always dense");
+          return ir::TyIterator { step: ir::TyUnknown { n: 0 }, inner: ir::TyNull, keeps: keeps };
+        }
         if !(e.first_pass && is_unknown(step!)) && !carried_step(step!) {
           // Refused, but answered as Rust answers it — the iterator of that element — so the
           // calls and matches over it register what Rust registers (register, then refuse).
@@ -1929,7 +1933,7 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
   match t {
     TyTuple { elems } => {
       for m in elems {
-        if tuple_member(m) == "" && !(m is TyReference) && !(match m { TyEnum { is_ref } => is_ref, _ => false }) {
+        if tuple_member(m) == "" && !(m is TyReference) && !(match m { TyEnum { is_ref } => is_ref, _ => false }) && !(m is TyVector) {
           return false;
         }
       }

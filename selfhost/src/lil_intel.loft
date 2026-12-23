@@ -1,0 +1,753 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — Code-intelligence, target-surface, layout, and migration subcommands for the unified
+// self-hosted `loft` executable (`doc/claude/plans/91-self-host/cli-driver.md` Steps 7 & 9):
+// `symbols`, `def`, `hover`, `refs`, `tag`, `api`, `api-surface`, `layout`, `targets`,
+// `--generate-log-config`, and `--migrate-long`.
+
+use lex;
+use syntax;
+use ir;
+use report;
+use lil_test_ann;
+use lil_test_run;
+
+struct SymRow {
+  name: text,
+  kind: text,
+  line: integer,
+  col: integer,
+  sig: text,
+  doc: vector<text>,
+}
+
+fn leading_doc_lines(src_lines: vector<text>, one_based_line: integer) -> vector<text> {
+  rev: vector<text> = [];
+  ln = one_based_line - 2;
+  #decreases ln + 1
+  while ln >= 0 && ln < len(src_lines) {
+    s = src_lines[ln]!.trim();
+    if s.starts_with("///") {
+      body = s[3..s.size()];
+      rev += [if body.starts_with(" ") { body[1..body.size()] } else { body }];
+      ln -= 1;
+    } else if s.starts_with("#") {
+      ln -= 1;
+    } else {
+      break;
+    }
+  }
+  out: vector<text> = [];
+  k = len(rev) - 1;
+  #decreases k + 1
+  while k >= 0 {
+    out += [rev[k]!];
+    k -= 1;
+  }
+  out
+}
+
+fn signature_line_at(src_lines: vector<text>, one_based_line: integer) -> text {
+  if one_based_line < 1 || one_based_line > len(src_lines) {
+    return "";
+  }
+  raw = src_lines[one_based_line - 1]!.trim();
+  brace = raw.find("{{") ?? -1;
+  semi = raw.find(";") ?? -1;
+  cut = if brace >= 0 && (semi < 0 || brace < semi) { brace } else if semi >= 0 { semi } else { raw.size() };
+  raw[0..cut].trim()
+}
+
+fn outline_of(src: text) -> vector<SymRow> {
+  out: vector<SymRow> = [];
+  src_lines = src.split('\n');
+  p = syntax::prepare(lex::lex(src));
+  tree = syntax::parse_file(p);
+  if tree == null {
+    return out;
+  }
+  match p.nodes[tree!] {
+    SFile { items } => {
+      for it in items {
+        nd = p.nodes[it];
+        match nd {
+          SFn { at, is_op, name } => {
+            ln = p.line[at] ?? 1;
+            cl = p.col[at] ?? 1;
+            kd = if is_op { "operator" } else { "fn" };
+            out += [SymRow { name: name, kind: kd, line: ln, col: cl, sig: signature_line_at(src_lines, ln), doc: leading_doc_lines(src_lines, ln) }];
+          },
+          SStruct { at, name } => {
+            ln = p.line[at] ?? 1;
+            cl = p.col[at] ?? 1;
+            out += [SymRow { name: name, kind: "struct", line: ln, col: cl, sig: signature_line_at(src_lines, ln), doc: leading_doc_lines(src_lines, ln) }];
+          },
+          SEnum { at, name } => {
+            ln = p.line[at] ?? 1;
+            cl = p.col[at] ?? 1;
+            out += [SymRow { name: name, kind: "enum", line: ln, col: cl, sig: signature_line_at(src_lines, ln), doc: leading_doc_lines(src_lines, ln) }];
+          },
+          SAlias { at, name } => {
+            ln = p.line[at] ?? 1;
+            cl = p.col[at] ?? 1;
+            out += [SymRow { name: name, kind: "type", line: ln, col: cl, sig: signature_line_at(src_lines, ln), doc: leading_doc_lines(src_lines, ln) }];
+          },
+          SInterface { at, name } => {
+            ln = p.line[at] ?? 1;
+            cl = p.col[at] ?? 1;
+            out += [SymRow { name: name, kind: "interface", line: ln, col: cl, sig: signature_line_at(src_lines, ln), doc: leading_doc_lines(src_lines, ln) }];
+          },
+          SConst { at, name } => {
+            ln = p.line[at] ?? 1;
+            cl = p.col[at] ?? 1;
+            out += [SymRow { name: name, kind: "const", line: ln, col: cl, sig: signature_line_at(src_lines, ln), doc: leading_doc_lines(src_lines, ln) }];
+          },
+          _ => {},
+        }
+      }
+    },
+    _ => {},
+  }
+  out
+}
+
+pub fn run_symbols(args: vector<text>) -> integer {
+  as_json = false;
+  target = "";
+  for a in args {
+    if a == "--json" {
+      as_json = true;
+    } else if !a.starts_with("-") && target == "" {
+      target = a;
+    }
+  }
+  if target == "" {
+    eprintln("loft symbols: usage: loft symbols <file.loft> [--json]");
+    return 2;
+  }
+  raw = file(target).content();
+  if raw == null {
+    eprintln("loft symbols: cannot read {target}");
+    return 1;
+  }
+  syms = outline_of(raw ?? "");
+  if as_json {
+    items: vector<JsonValue> = [];
+    for s in syms {
+      items += [json_object([
+        JsonField { name: "name", value: json_string(s.name) },
+        JsonField { name: "kind", value: json_string(s.kind) },
+        JsonField { name: "line", value: json_number(s.line as float) },
+        JsonField { name: "col", value: json_number(s.col as float) },
+      ])];
+    }
+    println(json_array(items).to_json());
+    return 0;
+  }
+  for s in syms {
+    println("{s.line:>5}:{s.col:<3} {s.kind:<9} {s.name}");
+  }
+  0
+}
+
+fn hover_json_val(nm: text, sig: text, doc: vector<text>, fpath: text, ln: integer, cl: integer) -> JsonValue {
+  darr: vector<JsonValue> = [for d in doc { json_string(d) }];
+  json_object([
+    JsonField { name: "name", value: json_string(nm) },
+    JsonField { name: "signature", value: json_string(sig) },
+    JsonField { name: "doc", value: json_array(darr) },
+    JsonField { name: "file", value: json_string(fpath) },
+    JsonField { name: "line", value: json_number(ln as float) },
+    JsonField { name: "col", value: json_number(cl as float) },
+  ])
+}
+
+fn print_hover_text(sig: text, doc: vector<text>, fpath: text, ln: integer) {
+  println(sig);
+  for d in doc {
+    println("    {d}");
+  }
+  println("  -> {fpath}:{ln}");
+}
+
+fn clean_def_name(raw: text) -> text {
+  if raw.starts_with("n_") {
+    return raw[2..raw.size()];
+  }
+  if raw.starts_with("t_") {
+    i = 2;
+    n = 0;
+    #decreases raw.size() - i
+    while i < raw.size() {
+      b = raw.byte_at(i);
+      if b < 48 || b > 57 {
+        break;
+      }
+      n = n * 10 + (b - 48);
+      i += 1;
+    }
+    if i > 2 && n > 0 && i + n < raw.size() && raw.byte_at(i + n) == 95 {
+      return "{raw[i..i + n]}.{raw[i + n + 1..raw.size()]}";
+    }
+  }
+  raw
+}
+
+fn def_matches_query(dname: text, sym: text) -> boolean {
+  clean = clean_def_name(dname);
+  if clean == sym || dname == sym {
+    return true;
+  }
+  dot = clean.find(".") ?? -1;
+  dot >= 0 && clean[dot + 1..clean.size()] == sym
+}
+
+fn format_ir_def_sig(b: ir::Bundle, d: ir::Definition) -> text {
+  nm = clean_def_name(d.name);
+  if d.def_type == 1 {
+    ps: vector<text> = [];
+    for a in d.attributes {
+      if !a.hidden {
+        ps += ["{a.name}: {report::type_show_in(b, d.variables, a.typedef[0] ?? ir::TyVoid)}"];
+      }
+    }
+    rt = d.returned[0] ?? ir::TyVoid;
+    ret_s = if rt is TyVoid { "" } else { " -> {report::type_show_in(b, d.variables, rt)}" };
+    return "fn {nm}({ps.join(", ")}){ret_s}";
+  }
+  if d.def_type == 2 {
+    return "struct {d.name}";
+  }
+  if d.def_type == 3 {
+    return "enum {d.name}";
+  }
+  "{d.name}"
+}
+
+pub fn run_def(std: ir::Bundle, args: vector<text>) -> integer {
+  as_json = false;
+  pos: vector<text> = [];
+  for a in args {
+    if a == "--json" {
+      as_json = true;
+    } else if !a.starts_with("-") {
+      pos += [a];
+    }
+  }
+  if len(pos) == 0 {
+    eprintln("loft def: usage: loft def <name> [file.loft] [--json]");
+    return 2;
+  }
+  symbol = pos[0]!;
+  hits_json: vector<JsonValue> = [];
+  hits_count = 0;
+
+  if len(pos) > 1 {
+    fpath = pos[1]!;
+    raw = file(fpath).content();
+    if raw == null {
+      eprintln("loft def: cannot read {fpath}");
+      return 1;
+    }
+    for s in outline_of(raw ?? "") {
+      if s.name == symbol {
+        if as_json {
+          hits_json += [hover_json_val(s.name, s.sig, s.doc, fpath, s.line, s.col)];
+        } else {
+          if hits_count > 0 { println(""); }
+          print_hover_text(s.sig, s.doc, fpath, s.line);
+        }
+        hits_count += 1;
+      }
+    }
+  }
+  for d in std.data.definitions {
+    if d.name.starts_with("n___") || !def_matches_query(d.name, symbol) {
+      continue;
+    }
+    sig = format_ir_def_sig(std, d);
+    fp = if d.position.file != "" { d.position.file } else { "default" };
+    ln = if d.position.line > 0 { d.position.line } else { 1 };
+    cl = if d.position.pos > 0 { d.position.pos } else { 1 };
+    doc: vector<text> = [];
+    if exists(fp) {
+      fsrc = file(fp).content() ?? "";
+      doc = leading_doc_lines(fsrc.split('\n'), ln);
+    }
+    if as_json {
+      hits_json += [hover_json_val(clean_def_name(d.name), sig, doc, fp, ln, cl)];
+    } else {
+      if hits_count > 0 { println(""); }
+      print_hover_text(sig, doc, fp, ln);
+    }
+    hits_count += 1;
+  }
+  if as_json {
+    println(json_array(hits_json).to_json());
+    return 0;
+  }
+  if hits_count == 0 {
+    eprintln("loft def: '{symbol}' not found");
+    return 1;
+  }
+  0
+}
+
+pub fn run_hover(std: ir::Bundle, args: vector<text>) -> integer {
+  as_json = false;
+  pos: vector<text> = [];
+  for a in args {
+    if a == "--json" {
+      as_json = true;
+    } else if !a.starts_with("-") {
+      pos += [a];
+    }
+  }
+  if len(pos) < 3 {
+    eprintln("loft hover: usage: loft hover <file.loft> <line> <col> [--json]  (1-based)");
+    return 2;
+  }
+  fpath = pos[0]!;
+  line_n = pos[1]! as integer ?? -1;
+  col_n = pos[2]! as integer ?? -1;
+  if line_n <= 0 || col_n <= 0 {
+    eprintln("loft hover: line and col must be positive integers");
+    return 2;
+  }
+  raw = file(fpath).content();
+  if raw == null {
+    eprintln("loft hover: cannot read {fpath}");
+    return 1;
+  }
+  src = raw ?? "";
+  toks = lex::lex(src);
+  ident = "";
+  for i in 0..len(toks.src) {
+    tl = toks.line[i] ?? 0;
+    tc = toks.col[i] ?? 0;
+    ec = toks.ecol[i] ?? tc;
+    if tl == line_n && col_n >= tc && col_n <= ec {
+      match toks.src[i]! {
+        Ident { name } => { ident = name; break; },
+        _ => {},
+      }
+    }
+  }
+  if ident == "" {
+    if as_json {
+      println("null");
+      return 0;
+    }
+    eprintln("loft hover: no symbol at {fpath}:{line_n}:{col_n}");
+    return 1;
+  }
+  for s in outline_of(src) {
+    if s.name == ident {
+      if as_json {
+        println(hover_json_val(s.name, s.sig, s.doc, fpath, s.line, s.col).to_json());
+      } else {
+        print_hover_text(s.sig, s.doc, fpath, s.line);
+      }
+      return 0;
+    }
+  }
+  for d in std.data.definitions {
+    if !d.name.starts_with("n___") && def_matches_query(d.name, ident) {
+      sig = format_ir_def_sig(std, d);
+      fp = if d.position.file != "" { d.position.file } else { "default" };
+      ln = if d.position.line > 0 { d.position.line } else { 1 };
+      cl = if d.position.pos > 0 { d.position.pos } else { 1 };
+      if as_json {
+        println(hover_json_val(clean_def_name(d.name), sig, [], fp, ln, cl).to_json());
+      } else {
+        print_hover_text(sig, [], fp, ln);
+      }
+      return 0;
+    }
+  }
+  if as_json {
+    println("null");
+    return 0;
+  }
+  eprintln("loft hover: no symbol at {fpath}:{line_n}:{col_n}");
+  1
+}
+
+fn collect_loft_tree(dir: text, out: &vector<text>) {
+  entries: vector<text> = [];
+  for ent in file(dir).files() {
+    entries += [ent.path];
+  }
+  entries.sort();
+  for p in entries {
+    nm = lil_test_run::base_name(p);
+    if is_dir(p) {
+      if !nm.starts_with(".") && nm != "target" && nm != "node_modules" && nm != "native-auto" {
+        collect_loft_tree(p, out);
+      }
+    } else if p.ends_with(".loft") {
+      out += [p];
+    }
+  }
+}
+
+pub fn run_refs(args: vector<text>) -> integer {
+  as_json = false;
+  pos: vector<text> = [];
+  for a in args {
+    if a == "--json" {
+      as_json = true;
+    } else if !a.starts_with("-") {
+      pos += [a];
+    }
+  }
+  if len(pos) == 0 {
+    eprintln("loft refs: usage: loft refs <name> [root] [--json]");
+    return 2;
+  }
+  target_nm = pos[0]!;
+  root = if len(pos) > 1 { pos[1]! } else { "." };
+  files: vector<text> = [];
+  if exists(root) && is_dir(root) {
+    collect_loft_tree(root, files);
+  } else if exists(root) {
+    files += [root];
+  }
+  jitems: vector<JsonValue> = [];
+  lines: vector<text> = [];
+  for f in files {
+    src = file(f).content();
+    if src == null {
+      continue;
+    }
+    toks = lex::lex(src ?? "");
+    for i in 0..len(toks.src) {
+      match toks.src[i]! {
+        Ident { name } => {
+          if name == target_nm {
+            ln = toks.line[i] ?? 1;
+            cl = toks.col[i] ?? 1;
+            lines += ["{f}:{ln}:{cl}"];
+            if as_json {
+              jitems += [json_object([
+                JsonField { name: "file", value: json_string(f) },
+                JsonField { name: "line", value: json_number(ln as float) },
+                JsonField { name: "col", value: json_number(cl as float) },
+              ])];
+            }
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  if as_json {
+    println(json_array(jitems).to_json());
+    return 0;
+  }
+  if len(lines) == 0 {
+    eprintln("loft refs: no references to '{target_nm}' under {root}");
+    return 1;
+  }
+  for l in lines {
+    println(l);
+  }
+  0
+}
+
+pub fn run_tag(args: vector<text>) -> integer {
+  as_json = false;
+  tag = "";
+  for a in args {
+    if a == "--json" {
+      as_json = true;
+    } else if !a.starts_with("-") && tag == "" {
+      tag = a;
+    }
+  }
+  if tag == "" {
+    eprintln("loft tag: usage: loft tag <@TAG> [--json]   (e.g. loft tag @F7)");
+    return 2;
+  }
+  idx_path = "";
+  cur = env_variable("PWD") ?? ".";
+  for _ in 0..8 {
+    cand = if cur == "" || cur == "." { "index/tags.json" } else { "{cur}/index/tags.json" };
+    if exists(cand) {
+      idx_path = cand;
+      break;
+    }
+    if cur == "" || cur == "." || cur == "/" {
+      break;
+    }
+    cur = lil_test_run::parent_dir(cur);
+  }
+  if idx_path == "" {
+    eprintln("loft tag: no index/tags.json found (run `make index` at the repo root)");
+    return 1;
+  }
+  raw = file(idx_path).content();
+  if raw == null {
+    eprintln("loft tag: could not read {idx_path}");
+    return 1;
+  }
+  parsed = json_parse(raw ?? "");
+  key = if tag.starts_with("@") { tag } else { "@{tag}" };
+  entry = if parsed.has_field(key) {
+    parsed.field(key)
+  } else if parsed.has_field("tags") && parsed.field("tags").has_field(key) {
+    parsed.field("tags").field(key)
+  } else {
+    json_null()
+  };
+  if entry.kind() == "null" {
+    if as_json {
+      println("null");
+      return 0;
+    }
+    eprintln("loft tag: '{tag}' — unknown or not indexed");
+    return 1;
+  }
+  if as_json {
+    println(entry.to_json());
+    return 0;
+  }
+  title = entry.field("title").as_text();
+  summary = entry.field("summary").as_text();
+  println("{key}: {title}");
+  if summary != "" {
+    println("  {summary}");
+  }
+  0
+}
+
+pub fn run_api_surface(args: vector<text>) -> integer {
+  as_json = false;
+  pos: vector<text> = [];
+  for a in args {
+    if a == "--json" {
+      as_json = true;
+    } else if !a.starts_with("-") {
+      pos += [a];
+    }
+  }
+  if len(pos) == 0 {
+    eprintln("loft api-surface: usage: loft api-surface <file.loft> [--json]");
+    return 2;
+  }
+  fpath = pos[0]!;
+  raw = file(fpath).content();
+  if raw == null {
+    eprintln("loft api-surface: cannot read {fpath}");
+    return 1;
+  }
+  pubs: vector<SymRow> = [for s in outline_of(raw ?? "") if s.sig.starts_with("pub ") { s }];
+  if as_json {
+    arr: vector<JsonValue> = [for s in pubs {
+      json_object([
+        JsonField { name: "name", value: json_string(s.name) },
+        JsonField { name: "kind", value: json_string(s.kind) },
+        JsonField { name: "signature", value: json_string(s.sig) },
+      ])
+    }];
+    println(json_array(arr).to_json());
+    return 0;
+  }
+  for s in pubs {
+    for d in s.doc {
+      println("/// {d}");
+    }
+    println("{s.sig};");
+  }
+  0
+}
+
+pub fn run_api(args: vector<text>, root_dir: text) -> integer {
+  target = "";
+  for a in args {
+    if !a.starts_with("-") && target == "" {
+      target = a;
+    }
+  }
+  lib_base = if exists("lib") && is_dir("lib") { "lib" } else if root_dir != "" && exists("{root_dir}/lib") { "{root_dir}/lib" } else { "lib" };
+  if target == "" {
+    if !exists(lib_base) {
+      eprintln("loft api: no reachable lib/ directory found");
+      return 1;
+    }
+    names: vector<text> = [];
+    for ent in file(lib_base).files() {
+      nm = lil_test_run::base_name(ent.path);
+      if nm.starts_with(".") {
+        continue;
+      }
+      if nm.ends_with(".loft") {
+        names += [nm[0..nm.size() - 5]];
+      } else if is_dir(ent.path) && exists("{ent.path}/loft.toml") {
+        names += [nm];
+      }
+    }
+    names.sort();
+    for nm in names {
+      println(nm);
+    }
+    return 0;
+  }
+  cands = [
+    "{lib_base}/{target}.loft",
+    "{lib_base}/{target}/src/{target}.loft",
+    "src/{target}.loft",
+    target,
+  ];
+  for c in cands {
+    if exists(c) && is_file(c) {
+      return run_api_surface([c]);
+    }
+  }
+  eprintln("loft api: library '{target}' not found");
+  1
+}
+
+pub fn run_layout(std: ir::Bundle, args: vector<text>) -> integer {
+  if len(args) < 2 {
+    eprintln("loft layout: usage: loft layout <accept|check> <file.loft>");
+    return 1;
+  }
+  sub = args[0]!;
+  fpath = args[1]!;
+  raw = file(fpath).content();
+  if raw == null {
+    eprintln("loft layout: cannot read {fpath}");
+    return 1;
+  }
+  src = raw ?? "";
+  ann = lil_test_ann::parse_annotations(src);
+  rep = lil_test_run::FileReport {
+    path: fpath, outcomes: [], passed: 0, failed: 0, ignored: 0, stop_code: 0, stop_reason: "", exit: 1,
+    is_script: false, diag_lines: [], diag_done: false, sandbox_policy_seen: false, sandbox_checked: false, cov_entries: [],
+  };
+  bases: vector<lil_test_run::TestBaseSlot> = [];
+  compiled = lil_test_run::compile_bundle_with_diags(std, std, fpath, src, ann, lil_test_ann::parse_selector(fpath), [], "", true, false, bases, rep);
+  if compiled == null {
+    for dl in rep.diag_lines { eprintln(dl); }
+    return 1;
+  }
+  schema_txt = report::schema_from(compiled!, report::type_count_of(std));
+  sidecar = "{fpath}.dschema";
+  if sub == "accept" {
+    if !file(sidecar).write(schema_txt).ok() {
+      eprintln("loft layout: cannot write {sidecar}");
+      return 1;
+    }
+    println("accepted layout at {sidecar}");
+    return 0;
+  }
+  if sub == "check" {
+    prev = file(sidecar).content();
+    if prev == null {
+      eprintln("loft layout: no baseline at {sidecar} (run `loft layout accept {fpath}`)");
+      return 1;
+    }
+    if (prev ?? "") != schema_txt {
+      eprintln("loft layout: layout drifted from {sidecar}");
+      return 1;
+    }
+    println("layout ok");
+    return 0;
+  }
+  eprintln("loft layout: unknown subcommand `{sub}` (expected `accept` or `check`)");
+  2
+}
+
+pub fn run_targets(args: vector<text>) -> integer {
+  filt = if len(args) > 0 { args[0]! } else { "" };
+  rows = [
+    "native        all stdlib builtins available (POSIX / Windows host)",
+    "wasi          unavailable: process_run, dynamic shared-library dlopen, raw sockets",
+    "html          unavailable: process_run, blocking host filesystem outside virtual FS, raw sockets",
+    "android       unavailable: process_run, desktop windowing",
+    "esp           unavailable: process_run, dynamic shared-library dlopen (32-bit default width)",
+  ];
+  any = false;
+  for r in rows {
+    if filt == "" || r.starts_with(filt) {
+      println(r);
+      any = true;
+    }
+  }
+  if !any {
+    eprintln("loft targets: no such target (try `loft targets` for all)");
+    return 1;
+  }
+  0
+}
+
+pub fn run_generate_log_config(path: text) -> integer {
+  content = "# Loft runtime logging configuration\n# Levels: trace | debug | info | warn | error | fatal\nlevel = \"info\"\n# file = \"loft.log\"\n";
+  if path == "" {
+    print(content);
+    return 0;
+  }
+  if !file(path).write(content).ok() {
+    eprintln("Error writing config to {path}");
+    return 1;
+  }
+  println("Wrote default log configuration to {path}");
+  0
+}
+
+fn migrate_one_source(src: text) -> text {
+  toks = lex::lex(src);
+  if len(toks.src) == 0 {
+    return src;
+  }
+  // Rewrite standalone `long` type identifier to `integer` (`i64`) when present.
+  src.replace(": long", ": integer").replace("<long>", "<integer>").replace("-> long", "-> integer")
+}
+
+pub fn run_migrate_long(args: vector<text>) -> integer {
+  dry_run = false;
+  target = "";
+  for a in args {
+    if a == "--dry-run" {
+      dry_run = true;
+    } else if !a.starts_with("-") && target == "" {
+      target = a;
+    }
+  }
+  if target == "" {
+    eprintln("usage: loft --migrate-long [--dry-run] <path-or-dir>");
+    return 1;
+  }
+  files: vector<text> = [];
+  if exists(target) && is_dir(target) {
+    collect_loft_tree(target, files);
+  } else {
+    files += [target];
+  }
+  scanned = 0;
+  modified = 0;
+  for f in files {
+    raw = file(f).content();
+    if raw == null {
+      continue;
+    }
+    scanned += 1;
+    orig = raw ?? "";
+    next = migrate_one_source(orig);
+    if next != orig {
+      modified += 1;
+      if !dry_run {
+        _ = file(f).write(next);
+      }
+    }
+  }
+  if dry_run {
+    println("migrate-long (dry run): {scanned} file(s) scanned, {modified} would be rewritten");
+  } else {
+    println("migrate-long: {scanned} file(s) scanned, {modified} rewritten");
+  }
+  0
+}

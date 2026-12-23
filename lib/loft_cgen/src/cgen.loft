@@ -42,6 +42,10 @@ use opt_destination;
 use opt_version;
 use opt_decode_view;
 use opt_decode_structure;
+use per_file;
+use lib_ids;
+use cgen_units;
+use cgen_link;
 
 // A unit, or why it was not written (`refused` is empty for a written unit).
 pub struct Unit {
@@ -254,9 +258,20 @@ pub struct Cx {
   // `Cx::ps_plan`), asked once.
   pub dv: opt_decode_view::DvPlan,
   pub ps: opt_decode_structure::PsPlan,
+  // `@PLN229` / `@PLN249`: split-unit and per-file compilation state.
+  pub split_units: boolean,
+  pub per_file: boolean,
+  pub placed: per_file::PlacedState,
+  pub tp_ids: vector<integer>,
+  pub fn_ids: vector<integer>,
+  pub seed: cgen_link::LinkSeed,
 }
 
 pub fn new_cx(b: ir::Bundle) -> Cx {
+  new_cx_with_placed(b, per_file::empty_placed_state(), false)
+}
+
+pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: boolean) -> Cx {
   Cx {
     b: b,
     p: opt_non_sentinel::new_proof(b),
@@ -311,11 +326,17 @@ pub fn new_cx(b: ir::Bundle) -> Cx {
     dlv_flats: [for _ in 0..len(b.types) { "" }],
     main_dir: cgen_names::program_dir(cgen_names::main_file(b)),
     std_dir: cgen_names::std_dir(b),
-    tids: cgen_names::type_idents(b),
+    tids: cgen_names::type_idents_for(b, placed),
     cycles: [for _ in 0..len(b.data.definitions) { 0 }],
     cids: cgen_names::const_idents(b),
     dv: opt_decode_view::no_plan(),
     ps: opt_decode_structure::no_plan(),
+    split_units: split,
+    per_file: placed.per_file,
+    placed: placed,
+    tp_ids: [],
+    fn_ids: [],
+    seed: if split { cgen_link::read_seed() } else { cgen_link::empty_seed() },
   }
 }
 
@@ -397,6 +418,50 @@ pub fn type_ident(x: Cx, tp: integer) -> text {
   x.tids[tp] ?? "{tp}"
 }
 
+// `@PLN249` A7 (`Cx::type_number`): in a split build, code names `loft_tp_<ident>` defined by the
+// shared unit so a file's cached object is independent of other files' type numbers.
+pub fn type_number(x: Cx, tp: integer) -> text {
+  if !x.split_units {
+    return "{tp}";
+  }
+  if tp >= 0 && !x.tp_ids.contains(tp) {
+    x.tp_ids += [tp];
+  }
+  "loft_tp_{type_ident(x, tp)}"
+}
+
+// `@PLN249` B10a (`Cx::table_suffix`): per-type helper/sidecar suffix (`__<ident>` for user types
+// in a split build, `<tp>` otherwise).
+pub fn table_suffix(x: Cx, tp: integer) -> text {
+  if x.split_units && tp >= lib_ids::BASE_TYPES {
+    "__{type_ident(x, tp)}"
+  } else {
+    "{tp}"
+  }
+}
+
+// `@PLN249` B10 (`Cx::table_order`): registered type indices in deterministic helper emission order.
+pub fn table_order(x: Cx, flags: vector<boolean>) -> vector<integer> {
+  out: vector<integer> = [for on in flags if on { on#index }];
+  if x.split_units {
+    i = 1;
+    #decreases len(out) - i
+    while i < len(out) {
+      cur = out[i]!;
+      cur_k = table_suffix(x, cur);
+      j = i;
+      #decreases j
+      while j > 0 && table_suffix(x, out[j - 1]!) > cur_k {
+        out[j] = out[j - 1]!;
+        j -= 1;
+      }
+      out[j] = cur;
+      i += 1;
+    }
+  }
+  out
+}
+
 // The name a fault site, a frame and a line mark give source `file` (`source_name::name`):
 // from its root, never from where the unit was built, so a unit is the same text wherever it
 // is built.  The standard library's files under `default/`, the program's from its directory,
@@ -457,6 +522,10 @@ fn def_index(b: ir::Bundle, name: text) -> integer {
 // statement has none, so what is carried today is the same text in both forms, and the form
 // becomes a parameter with the first statement written.
 pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
+  emit_program_placed(b, per_file::empty_placed_state(), runtime_text)
+}
+
+pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text) -> Unit {
   mi = cgen_names::main_index(b);
   main = if mi < 0 { null } else { b.data.definitions[mi] };
   if main == null {
@@ -464,13 +533,11 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
     if len(tests) == 0 {
       return refuse("main: neither a main nor a test");
     }
-    return emit_tests_of(b, runtime_text, tests, []);
+    return emit_tests_of_placed(b, st, runtime_text, tests, []);
   }
-  // `program_main`: a `main` that takes nothing, or the program's arguments as a
-  // `vector<text>` (`loft_arguments`, the ones after its name), freed when `main` returns.
-  // The program's `main` by its C name: a name two definitions share is spelt apart
-  // (`c_name`'s `_m<hash>`).
-  main_c = cgen_names::c_name(b, cgen_names::duplicate_fn_names(b), mi);
+  split = per_file::c_units_asked() || (st.per_file && per_file::active());
+  dups = cgen_names::duplicate_fn_names(b);
+  main_c = cgen_names::c_name_mode(b, dups, mi, st.per_file);
   pre = "";
   post = "";
   args: vector<text> = [];
@@ -491,9 +558,16 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
     post += "loft_free_ref(cx, loft_main_args); ";
   }
   call = "{{ {pre}{main_c}({cgen_w::cx_args(args)}); {post}}}";
-  if !empty_body(main.code) {
-    // U-1: the unit of every function `main` reaches (`emit_unit_for`).
-    a = cgen_unit::assemble(b, mi, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH);
+  if split || !empty_body(main.code) {
+    keep: vector<text> = [];
+    a = if st.per_file && split {
+      callable = cgen_unit::per_file_roots(b, st, mi, main.source);
+      seed = cgen_link::read_seed();
+      seeded = cgen_link::seeded_functions(b, dups, st.per_file, seed);
+      cgen_unit::emit_per_file(b, st, [mi], callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH, keep)
+    } else {
+      cgen_unit::assemble_roots_placed(b, st, split, [mi], cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH)
+    };
     if a.refused != "" {
       return refuse(a.refused);
     }
@@ -508,7 +582,8 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
     unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{cgen_tidy::tidy_unit("{a.written}{bind}")}";
     anchor = if load::program_relative(b) { 1 } else { 0 };
     unit += "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n";
-    return Unit { code: cgen_tidy::drop_unnamed(unit, RUNTIME_END), refused: "" };
+    tidied = cgen_tidy::drop_unnamed_keeping(unit, RUNTIME_END, keep);
+    return Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "" };
   }
   decls = "";
   bodies = "";
@@ -535,8 +610,8 @@ fn expected_subs_for(expected: vector<ExpectedFail>, name: text) -> vector<text>
   []
 }
 
-fn test_run_call(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
-  call = cgen_names::c_name(b, dups, d);
+fn test_run_call(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, d: integer) -> text {
+  call = cgen_names::c_name_mode(b, dups, d, per_f);
   def = b.data.definitions[d]!;
   match binds::base(def.returned[0] ?? ir::TyVoid) {
     TyReference { n: _, dep: _ } => "loft_free_ref(cx, {call}(cx));",
@@ -557,7 +632,22 @@ fn test_run_call(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
 // releasing leaked stores on fault, checking `@EXPECT_FAIL` substrings, and reporting store
 // leaks when no test failed.
 pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, expected: vector<ExpectedFail>) -> Unit {
-  a = cgen_unit::assemble_roots(b, tests, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH);
+  emit_tests_of_placed(b, per_file::empty_placed_state(), runtime_text, tests, expected)
+}
+
+pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, tests: vector<integer>, expected: vector<ExpectedFail>) -> Unit {
+  split = per_file::c_units_asked() || (st.per_file && per_file::active());
+  dups = cgen_names::duplicate_fn_names(b);
+  keep: vector<text> = [];
+  a = if st.per_file && split {
+    own_src = if len(tests) > 0 { b.data.definitions[tests[0]!]!.source } else { 65535 };
+    callable = [for c in cgen_unit::per_file_roots(b, st, -1, own_src) if !tests.contains(c) { c }];
+    seed = cgen_link::read_seed();
+    seeded = [for s in cgen_link::seeded_functions(b, dups, st.per_file, seed) if !tests.contains(s) { s }];
+    cgen_unit::emit_per_file(b, st, tests, callable, seeded, seed, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH, keep)
+  } else {
+    cgen_unit::assemble_roots_placed(b, st, split, tests, cgen_clibs::tables(b), type_name_table(b.types), MAX_CALL_DEPTH)
+  };
   if a.refused != "" {
     return refuse(a.refused);
   }
@@ -570,7 +660,6 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
   }
   out = "#define LOFT_HALT_RELEASE 1\n{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{RUNTIME_END}{cgen_tidy::tidy_unit("{a.written}{bind}")}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
-  dups = cgen_names::duplicate_fn_names(b);
   wrappers = "";
   // The selector in `argv[1]` stands where a program's path stands: taken out before
   // `loft_start`, so `arguments()` lists only what follows it (loft#2905).
@@ -581,7 +670,7 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
     name = cgen_names::original_name(def);
     subs = expected_subs_for(expected, name);
     main_body += "    if (!loft_only || !strcmp(loft_only, {c_string(name)})) {{\n";
-    run_call = test_run_call(b, dups, d);
+    run_call = test_run_call(b, dups, st.per_file, d);
     wrappers += "static void loft_test_run{i}(loft_cx *cx) {{ {run_call} }}\n";
     run_stmt = "{{ void (*volatile loft_f)(loft_cx *) = loft_test_run{i}; loft_f(cx); }}";
     if len(subs) == 0 {
@@ -597,7 +686,8 @@ pub fn emit_tests_of(b: ir::Bundle, runtime_text: text, tests: vector<integer>, 
   }
   main_body += "    if (!failed) loft_leak_report(cx);\n    return failed ? 1 : 0;\n}}\n";
   full = "{out}\n{wrappers}{main_body}";
-  Unit { code: cgen_tidy::drop_unnamed(full, RUNTIME_END), refused: "" }
+  tidied = cgen_tidy::drop_unnamed_keeping(full, RUNTIME_END, keep);
+  Unit { code: if split { cgen_units::into_units_exporting(tidied, RUNTIME_END, keep) } else { tidied }, refused: "" }
 }
 
 // One function body's line of the `bodies` layer.

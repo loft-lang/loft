@@ -2162,6 +2162,21 @@ fn last_segment(q: text) -> text {
 // two edits from it (`suggest_similar`, for a name longer than one character), else "Unknown
 // variable".  The rungs this port does not take — `_`, the importer's note, a generic or a
 // method named as a value, a definition another library holds — keep the refusal.
+pub fn suggest_type_name(e: el::El, name: text) -> text {
+  alias = match name { "int" => "integer", "u64" => "integer", "long" => "integer", "double" => "float", "f32" => "single", "str" => "text", "string" => "text", "bool" => "boolean", "char" => "character", _ => "" };
+  if alias != "" {
+    return alias;
+  }
+  cands: vector<text> = [];
+  for x in e.b.data.definitions {
+    kind = x.def_type == el::DT_STRUCT || x.def_type == el::DT_ENUM || x.def_type == el::DT_ENUM_VALUE || x.def_type == el::DT_TYPE;
+    if kind && !x.name.starts_with("__") && x.name != "Self" && len(x.name) > 1 {
+      cands += [x.name];
+    }
+  }
+  diagnostics::suggest_similar_capped(name, cands)
+}
+
 pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) {
   sv = el::lambda_self_use(e, name);
   if sv != "" {
@@ -2190,7 +2205,8 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
       cands += [v.name];
     }
   }
-  s = if diagnostics::char_count(name) <= 1 { "" } else { diagnostics::suggest_similar(name, cands) };
+  ts = if name != "" && name[0] >= 'A' && name[0] <= 'Z' { suggest_type_name(e, name) } else { "" };
+  s = if ts != "" { ts } else if diagnostics::char_count(name) <= 1 { "" } else { diagnostics::suggest_similar(name, cands) };
   if s != "" {
     el::diag_error_coded(e, "unknown-variable", e.at, "Unknown variable '{name}' — did you mean '{s}'?");
   } else {

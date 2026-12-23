@@ -9,6 +9,7 @@
 // needs) and the definition table (the Rust `Data`); the walk is in the `el_*` modules, one
 // subject each.
 use ir;
+use per_file;
 use lex::*;
 use syntax::*;
 use diagnostics;
@@ -828,7 +829,11 @@ pub struct El {
   pub unresolved_link_binds: vector<UnresolvedLinkBind> = [],
   pub minted_heads: vector<MintedHead> = [],
   pub dense_head_links: vector<DenseHeadLink> = [],
-  pub cursor_param_edges: vector<CursorBreakEdge> = []
+  pub cursor_param_edges: vector<CursorBreakEdge> = [],
+  pub placed: per_file::PlacedState = per_file::empty_placed_state(),
+  pub late_stub_keys: vector<text> = [],
+  pub late_call_edges: vector<text> = [],
+  pub placing_files: vector<text> = []
 }
 
 pub struct DeferredPar {
@@ -2210,6 +2215,28 @@ pub fn load_base(el: El, base: ir::Bundle, upto: integer, types_upto: integer) {
     }
   }
   el.base_def_count = len(el.b.data.definitions);
+}
+
+pub fn register_placed_def(el: El, source: integer, name: text, nr: integer) {
+  d = el.b.data.definitions[nr]!;
+  k = key(source, made_key(name, d.made));
+  if el.names[k] == null {
+    el.names += [DefName { key: k, nr: nr }];
+  }
+}
+
+pub fn source_by_label(el: El, label: text) -> integer {
+  for sl in el.placed.source_labels {
+    if sl.label == label {
+      return sl.source;
+    }
+  }
+  for u in el.use_names {
+    if u.name == label {
+      return u.source;
+    }
+  }
+  -1
 }
 
 // `Data::op_family_member`: `name` is the family `op`'s name, alone or followed by its type's,

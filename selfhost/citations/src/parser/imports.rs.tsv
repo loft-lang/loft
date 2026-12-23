@@ -5,7 +5,6 @@ port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_def_fields.loft
 port	selfhost/src/el_def_types.loft
 port	selfhost/src/el_def_place_return.loft
-registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
 registered	@FR-F-Package	A `#package` file's internals shown to its directory are the port's `note_package_file` and `shares_internals`.	selfhost/src/el.loft
 registered	tests/package_layout.rs	The guard tests the importer's note, which the port does not take: it keeps the refusal (`unknown_function`).
 registered	tests/load.loft	An example of a package's own test file in prose, not a pointer to a file of the repo.

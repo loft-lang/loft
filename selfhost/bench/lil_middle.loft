@@ -15,6 +15,8 @@ use ir_passes;
 use store_records;
 use report;
 use lil_stage_wire;
+use per_file;
+use header_write;
 
 fn run_defs(a: vector<text>) {
   b = load::load(a[0] ?? "");
@@ -119,6 +121,13 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
     exit(6);
   }
   store_records::observe(b!, upto);
+  st = per_file::load_placed(per_file::sidecar_path(in_raw));
+  st.scoped = true;
+  herr = header_write::write_or_check_headers(b!, st);
+  if herr != "" {
+    eprintln("stopped: {herr}");
+    exit(2);
+  }
   if legacy && env_variable("LOFT_FRONT_REPORT") == "1" {
     print(report::defs_report(b!, upto));
     if env_variable("LOFT_REPORT_STATE") == "1" {
@@ -129,6 +138,9 @@ fn run_close_single(in_raw: text, out_closed: text, std_path: text, legacy: bool
   if !load::save(b!, out_closed) {
     eprintln("stopped: cannot write image {out_closed}");
     exit(2);
+  }
+  if st.per_file {
+    _ = per_file::save_placed(st, per_file::sidecar_path(out_closed));
   }
   if live_txt != "" {
     lf = file("{out_closed}.live");

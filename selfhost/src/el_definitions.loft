@@ -62,6 +62,8 @@ use el_length;
 use el_def_fields;
 use el_def_types;
 use el_def_place_return;
+use per_file;
+use el_headers;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
@@ -128,6 +130,7 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
     judge_cycle_stubs(e);
     rewrite_adopted_stubs(e);
     settle_swept_returns(e, stubbed);
+    el_headers::bind_late(e);
     // The same walk again: each `use` binds the source number the header sweep gave its file,
     // and the imports are applied again as they are reached.
     e.header_sweep = 2;
@@ -211,12 +214,22 @@ pub fn elab_file(e: el::El, file: integer) {
   e.lambda_next = [];
   if !e.default && e.file != "" {
     el::note_source_file(e, e.source, e.file);
+    if e.source == el::MAIN_SOURCE && e.placed.per_file {
+      per_file::set_source_path(e.placed, e.source, el::absolute(e.file));
+      pk = el_def_package::package_key(e.file);
+      if pk != "" {
+        per_file::set_source_label(e.placed, e.source, pk);
+      }
+    }
   }
   el_walk::note_file(e);
   match e.p.nodes[file] {
     SFile { items } => {
       if !e.default && has_package_directive(e.p, items) {
         el::note_package_file(e, e.file);
+        if !e.placed.package_sources.contains(e.source) {
+          e.placed.package_sources += [e.source];
+        }
       }
       claim_declared_type_names(e, items);
       el_def_package::use_region(e, items);
@@ -490,12 +503,14 @@ fn judge_cycle_stubs(e: el::El) {
 // runs it so a type declared after a signature named it is that signature's type before any
 // body is read; between the passes it runs again inside `resolve_adopted_stubs`.
 fn rewrite_adopted_stubs(e: el::El) {
-  for st in e.adopted {
-    target = el_schema::named_type(e, st);
-    if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE || target is TyUnknown {
-      continue;
+  for _round in 0..4 {
+    for st in e.adopted {
+      target = el_schema::named_type(e, st);
+      if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE || target is TyUnknown {
+        continue;
+      }
+      rewrite_stub(e, st, target);
     }
-    rewrite_stub(e, st, target);
   }
   // (`Data::resolve_adopted_stubs`' last step: a tuple whose member was a stub could not register
   // its `__tuple<…>` record — a struct field above all, `struct W { t: (integer, Q) }`, which
@@ -2673,6 +2688,11 @@ fn fact_put(e: el::El, tn: integer) -> text {
 pub fn mark_width32(e: el::El, from: integer) {
   if len(e.width32_files) == 0 {
     return;
+  }
+  for sf in e.source_files {
+    if e.width32_files.contains(sf.name) && !e.placed.width32_sources.contains(sf.source) {
+      e.placed.width32_sources += [sf.source];
+    }
   }
   for wd in e.b.data.definitions {
     if wd#index >= from && wd.def_type == el::DT_FUNCTION && (wd.source != el::STD_SOURCE || wd.instance_of >= 0) && e.width32_files.contains(wd.position.file) {

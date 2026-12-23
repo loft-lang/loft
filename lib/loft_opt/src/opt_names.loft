@@ -11,6 +11,7 @@
 use ir;
 use cgen_types;
 use cgen_natives;
+use per_file;
 
 // No definition (`u32::MAX`, as the image stores it).
 pub NONE = 4294967295;
@@ -419,6 +420,10 @@ pub fn render_overrides(b: ir::Bundle) -> vector<RenderOverride> {
 // `reachable_functions`: every definition reachable from `roots` through calls and function
 // values, the roots included, as marks.
 pub fn reachable_functions(b: ir::Bundle, roots: vector<integer>) -> vector<boolean> {
+  reachable_functions_placed(b, per_file::empty_placed_state(), roots)
+}
+
+pub fn reachable_functions_placed(b: ir::Bundle, st: per_file::PlacedState, roots: vector<integer>) -> vector<boolean> {
   defs = b.data.definitions;
   reachable: vector<boolean> = [for _ in 0..len(defs) { false }];
   overrides = render_overrides(b);
@@ -451,6 +456,10 @@ pub fn reachable_functions(b: ir::Bundle, roots: vector<integer>) -> vector<bool
       collect_calls(def.code[0], defs, calls);
       returns_fn = len(def.returned) > 0 && function_type(def.returned[0]);
       collect_fn_ref_literals(def.code[0], defs, def.variables.variables, calls, returns_fn);
+    } else {
+      for ce in per_file::callees_elsewhere(st, d) {
+        mark(calls, ce);
+      }
     }
     // `@C177` — a record rendered for display calls the `operator to_text` of each type it
     // holds that has one (`@FR-F-Mode`), a call no node spells: every override is reachable
@@ -502,6 +511,10 @@ pub fn written_functions_from(b: ir::Bundle, root: integer, extra: vector<intege
 // function they and `extra` reach, in definition order — no operator, no native the runtime
 // implements.
 pub fn written_functions_of(b: ir::Bundle, roots: vector<integer>, extra: vector<integer>) -> vector<integer> {
+  written_functions_of_placed(b, per_file::empty_placed_state(), roots, extra)
+}
+
+pub fn written_functions_of_placed(b: ir::Bundle, st: per_file::PlacedState, roots: vector<integer>, extra: vector<integer>) -> vector<integer> {
   all: vector<integer> = [];
   for r in roots {
     all += [r];
@@ -509,7 +522,7 @@ pub fn written_functions_of(b: ir::Bundle, roots: vector<integer>, extra: vector
   for e in extra {
     all += [e];
   }
-  reach = reachable_functions(b, all);
+  reach = reachable_functions_placed(b, st, all);
   out: vector<integer> = [];
   for r in reach {
     if r && roots.contains(r#index) {

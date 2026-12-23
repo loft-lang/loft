@@ -951,6 +951,9 @@ fn null_literal(e: el::El, n: ir::Node) -> boolean {
 // Phase 1), and a short lambda is typed by the field's `fn(…)` as the same lambda passed as an
 // argument is — then converted to it, a value it does not take reported as `expected …, got …`.
 fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
+  if !(ft is TyOptional) && el_types::is_collection(ft) && match e.p.nodes[init] { SVecLit { items } => len(items) == 0, _ => false } {
+    return ir::NdNull;
+  }
   vars = field_table(e);
   match el_types::base(ft) {
     TyEnum { n: fen, is_ref: fer } => if !fer { vars.enum_hint = fen; },

@@ -11,6 +11,7 @@
 use cgen_transient;
 use el_ir;
 use ir;
+use cgen;
 use cgen::(Cx);
 use own;
 use binds;
@@ -224,15 +225,16 @@ pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
     cgen_tables::copy_type(x, stp);
     cell = w.raw[var]!;
     src = if releases { slot_self_step(b, value, var) } else { null };
+    stp_c = cgen::type_number(x, stp);
     if src != null {
       moved = cgen_fn::expr(x, w, src!, ind);
-      line(w, ind, "loft_slot_move(cx, loft_types, {stp}, {cell}, {as_ref(w, moved)});");
+      line(w, ind, "loft_slot_move(cx, loft_types, {stp_c}, {cell}, {as_ref(w, moved)});");
       flush(w, ind);
       return;
     }
     old = temp(w, "ref");
     line(w, ind, "{old} = (*{cell});");
-    line(w, ind, "loft_slot_write(cx, loft_types, {stp}, &(*{cell}), {r}, {if owned { 1 } else { 0 }});");
+    line(w, ind, "loft_slot_write(cx, loft_types, {stp_c}, &(*{cell}), {r}, {if owned { 1 } else { 0 }});");
     if owned {
       sw_tail = match loop_shape::unspan(value) {
         NdBlock { block } => {
@@ -332,7 +334,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
         line(w, ind, "loft_database(cx, &{name}, 8);");
       } else {
         cgen_tables::describe_type(x, keyed!);
-        line(w, ind, "loft_database_typed(cx, &{name}, {cgen_ref::enum_parent_size(b, keyed!)}, {keyed!});");
+        line(w, ind, "loft_database_typed(cx, &{name}, {cgen_ref::enum_parent_size(b, keyed!)}, {cgen::type_number(x, keyed!)});");
       }
     }
     return;
@@ -361,7 +363,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       size = cgen_ref::enum_parent_size(b, known);
       line(w, ind, "{name} = loft_ref_null(cx);");
       cgen_tables::describe_type(x, known);
-      line(w, ind, "loft_database_typed(cx, &{name}, {size}, {known});");
+      line(w, ind, "loft_database_typed(cx, &{name}, {size}, {cgen::type_number(x, known)});");
       return;
     }
   }
@@ -387,7 +389,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
         r = temp(w, "ref");
         line(w, ind, "{r} = {as_ref(w, e)};");
         fresh_unless_owned(x, w, f, var, value, first, name, ind);
-        line(w, ind, "loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});");
+        line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {r});");
         flush(w, ind);
         return;
       }
@@ -414,7 +416,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
         if jbc == null || jbc! == var { null } else { jbc }
       };
       join_base = if choice != null && choice! != 65535 && choice! != var { choice! } else { -1 };
-    } else if binds::is_loft_defined(b.data.definitions[callee!]!) && !b.data.definitions[callee!]!.returned_ref {
+    } else if (binds::is_loft_defined(b.data.definitions[callee!]!) || x.placed.bodied_elsewhere.contains(callee!)) && !b.data.definitions[callee!]!.returned_ref {
       join_base = own::named_join_base(own::ownership_of(b, x.ops, d, value)) ?? -1;
     }
   }
@@ -436,7 +438,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     line(w, ind, "if ({r}.store_nr != 0xFFFF && ({r}.store_nr == {witness}.store_nr)) {{");
     line(w, ind + 1, "{name} = loft_ref_null(cx);");
     cgen_tables::copy_type(x, bytes);
-    line(w, ind + 1, "loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});");
+    line(w, ind + 1, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {r});");
     line(w, ind, "}} else {{ {name} = {r}; }}");
     // loft#2686 — a promoted return buffer (an argument) frees what it displaces only with its
     // entry witness, never the store its caller handed (`join_stmt`, `@FR-O-Buffer`).
@@ -517,7 +519,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
         call_copy_ok = true;
         call_copy_frees = false;
       }
-    } else if callee != null && binds::is_loft_defined(b.data.definitions[callee!]!) {
+    } else if callee != null && (binds::is_loft_defined(b.data.definitions[callee!]!) || x.placed.bodied_elsewhere.contains(callee!)) {
       cdef = b.data.definitions[callee!]!;
       if cdef.returned_ref {
         elem_copy_first = first && len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null && !own::is_skip_free(f, var) && binds::is_copyable_projection(b, value);
@@ -548,7 +550,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     null_keeps_entry = if entry == null { "" } else { "if ({r}.store_nr == 0xFFFF && {name}.store_nr != 0xFFFF && {name}.store_nr == {w.names[entry!]!}.store_nr) {name} = loft_ref_null(cx); else " };
     if !frees {
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});{release} }}");
+      line(w, ind, "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {r});{release} }}");
       flush(w, ind);
       return;
     }
@@ -574,12 +576,13 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     };
     // `@FR-H-SwapRebind`: a call's result the bind gives up is exchanged into the destination
     // where the type allows it.
+    bytes_c = cgen::type_number(x, bytes);
     if is_call && swap_safe(b, bytes, []) {
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes}, {r}, &{name}))) {{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});{release} if ({keep}) loft_free_ref(cx, {r}); }}");
+      line(w, ind, "{null_keeps_entry}if (!({keep} && loft_swap_rebind(cx, loft_types, {bytes_c}, {r}, &{name}))) {{ loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});{release} if ({keep}) loft_free_ref(cx, {r}); }}");
     } else {
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});{release} if ({keep}) loft_free_ref(cx, {r}); }}");
+      line(w, ind, "{null_keeps_entry}{{ loft_bind_copy(cx, loft_types, {bytes_c}, &{name}, {r});{release} if ({keep}) loft_free_ref(cx, {r}); }}");
     }
     flush(w, ind);
     return;
@@ -604,7 +607,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     fresh_unless_owned(x, w, f, var, value, first, name, ind);
     keep_entry_on_null(w, f, var, r, name, first, ind);
     cgen_tables::copy_type(x, bytes);
-    line(w, ind, "loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});");
+    line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {r});");
     flush(w, ind);
     return;
   }
@@ -620,7 +623,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     line(w, ind, "{old} = {name};");
     line(w, ind, "{name} = loft_ref_null(cx);");
     cgen_tables::copy_type(x, bytes);
-    line(w, ind, "loft_bind_copy(cx, loft_types, {bytes}, &{name}, {r});");
+    line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {r});");
     line(w, ind, "if ({old}.store_nr != 0xFFFF) loft_free_ref(cx, {old});");
     flush(w, ind);
     return;
@@ -636,7 +639,7 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
       fresh_unless_owned(x, w, f, var, value, first, name, ind);
       keep_entry_on_null(w, f, var, sn, name, first, ind);
       cgen_tables::copy_type(x, bytes);
-      line(w, ind, "loft_bind_copy(cx, loft_types, {bytes}, &{name}, {sn});");
+      line(w, ind, "loft_bind_copy(cx, loft_types, {cgen::type_number(x, bytes)}, &{name}, {sn});");
       return;
     }
   }

@@ -1349,9 +1349,6 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     el::refuse(e, "a call that is not of a function by its bare name: {kind}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if source < 0 && ((name == "type_of" && len(args) == 1) || (name == "field_value" && len(args) == 2)) {
-    return el_ex_name::reflect_call(e, vars, at, name, args);
-  }
   built: vector<ir::TypeT> = [];
   list: vector<ir::Node> = [];
   types: vector<ir::TypeT> = [];
@@ -1393,7 +1390,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         el_ex_generic::hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
-        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 && el::written_nr(e, "n_{name}") < 0 {
+        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = el_ex_generic::argument_element_hint(e, hd, len(list), ae!);
@@ -1460,10 +1457,22 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return ex(ir::NdSpan { pos: cp, inner: el::cl(e, "n_{name}", [message, ir::NdText { s: el::site_file(e, cp.file) }, ir::NdInt { n: cp.line }]) }, ir::TyVoid);
     }
   }
+  is_special_name = source < 0 && (name == "type_of" || name == "field_value" || name == "type_name" || name == "typedef" || name == "clear" || name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "par_fold" || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if");
+  user_applies = is_special_name && ((el_dispatch::program_declares_fn(e, name) && el_dispatch::program_definition_applies(e, source, name, types)) || (e.first_pass && el_dispatch::file_has_pending_fn(e, name)));
+  special = if is_special_name && !user_applies { name } else { "" };
+  if (special == "type_of" && len(types) == 1) || (special == "field_value" && len(types) == 2) {
+    return el_ex_name::reflect_call_evaluated(e, name, list, types);
+  }
+  if special == "type_name" && len(types) == 1 {
+    return el_ex_name::type_name_value(e, types[0]!);
+  }
+  if special == "typedef" && len(types) == 1 {
+    return el_ex_name::typedef_value(e, types[0]!);
+  }
   first = if len(types) > 0 { types[0] } else { ir::TyUnknown { n: 0 } };
   // `next(g)` advances a generator's handle (`OpCoroutineNext`, typed as its element) and
   // `exhausted(g)` asks whether it is done; a tuple element's advance is not carried.
-  if source < 0 && name == "clear" && len(list) == 1 && (el_types::base(first) is TyVector || match first { TyRefVar { inner: cfri } => el_types::base(cfri) is TyVector, _ => false }) {
+  if special == "clear" && len(list) == 1 && (el_types::base(first) is TyVector || match first { TyRefVar { inner: cfri } => el_types::base(cfri) is TyVector, _ => false }) {
     cops = el_ex_into::vector_clear_lowering(e, vars, list[0]!, first);
     if cops != null {
       if el_trace::on() {
@@ -1472,19 +1481,19 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return ex(ir::NdInsert { items: cops! }, ir::TyVoid);
     }
   }
-  if source < 0 && name == "reserve" && !el_ex_store::own_reserve(e, first) {
+  if special == "reserve" && !el_ex_store::own_reserve(e, first) {
     return el_ex_store::reserve_call(e, list, types);
   }
-  if source < 0 && name == "reverse" && len(list) == 1 {
+  if special == "reverse" && len(list) == 1 && (el_types::base(el_types::peel_link(first)) is TyVector || el_types::is_unknown(first)) {
     return el_ex_store::reverse_call(e, list, types);
   }
-  if source < 0 && name == "insert" && len(list) == 3 {
+  if special == "insert" && len(list) == 3 && (el_types::base(el_types::peel_link(first)) is TyVector || el_types::is_unknown(first)) {
     return el_ex_store::insert_call(e, vars, list, types);
   }
-  if source < 0 && name == "sort" && sorts_itself(types) {
+  if special == "sort" && sorts_itself(types) {
     return sort_call(e, list, types);
   }
-  if source < 0 && name == "par_fold" && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_par_fold") < 0 {
+  if special == "par_fold" {
     if el_trace::on() {
       el_trace::route(e, "parse_par_fold");
     }
@@ -1507,25 +1516,25 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return ex(el::cl(e, "n_parallel_fold", [list[0]!, list[1]!, list[2]!, list[3]!, ir::NdInt { n: 0 }]), wint);
   }
   // `parse_map` / `parse_filter` / `parse_reduce` in the call spelling (`map(v, f)`): built in
-  // place as the method spelling is, where the program declares none of its own.
-  if source < 0 && len(types) > 0 && el_ex_loop::combinator_source_elem(e, first) != null && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_{name}") < 0 {
-    if name == "map" && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
+  // place as the method spelling is, where no program definition takes the call.
+  if special != "" && len(types) > 0 && el_ex_loop::combinator_source_elem(e, first) != null && !el_ex_generic::open_types(e, types) {
+    if special == "map" && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
       return el_ex_loop::map_call(e, vars, at, list, types);
     }
-    if name == "filter" && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
+    if special == "filter" && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
       return el_ex_loop::filter_call(e, vars, at, list, types);
     }
-    if el_types::base(first) is TyVector && !(first is TyOptional) && (name == "any" || name == "all" || name == "count_if") && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
+    if el_types::base(first) is TyVector && !(first is TyOptional) && (special == "any" || special == "all" || special == "count_if") && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
       return el_ex_loop::predicate_call(e, vars, at, name, list, types);
     }
-    if el_types::base(first) is TyVector && !(first is TyOptional) && name == "reduce" && len(list) == 3 && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) {
+    if el_types::base(first) is TyVector && !(first is TyOptional) && special == "reduce" && len(list) == 3 && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) {
       return el_ex_loop::reduce_call(e, vars, at, list, types);
     }
   }
-  if source < 0 && name == "reduce" && len(list) == 3 && !(el_types::peel_link(first) is TyVector) && el_ex_loop::combinator_source_elem(e, first) != null && (el_types::base(types[2]!) is TyFunction) && (!el_ex_generic::open_types(e, types) || (!el_definitions::mentions_type_var(e, first) && el_types::type_var(e, el_types::peel_link(types[1]!)) >= 0)) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
+  if special == "reduce" && len(list) == 3 && !(el_types::peel_link(first) is TyVector) && el_ex_loop::combinator_source_elem(e, first) != null && (el_types::base(types[2]!) is TyFunction) && (!el_ex_generic::open_types(e, types) || (!el_definitions::mentions_type_var(e, first) && el_types::type_var(e, el_types::peel_link(types[1]!)) >= 0)) {
     return el_ex_loop::reduce_call(e, vars, at, list, types);
   }
-  if source < 0 && ((name == "map" && len(list) == 2) || (name == "filter" && len(list) == 2) || (name == "reduce" && len(list) == 3)) && el_dispatch::own_set(e, name) < 0 && el::written_nr(e, "n_{name}") < 0 && el_ex_loop::combinator_source_elem(e, first) == null && !(first is TyOptional) && !el_types::is_unknown(first) && !(el_types::base(first) is TyNever) {
+  if ((special == "map" && len(list) == 2) || (special == "filter" && len(list) == 2) || (special == "reduce" && len(list) == 3)) && !el_dispatch::program_declares_fn(e, name) && el_ex_loop::combinator_source_elem(e, first) == null && !(first is TyOptional) && !el_types::is_unknown(first) && !(el_types::base(first) is TyNever) {
     if !e.first_pass {
       if el_types::base(el_types::peel_link(first)) is TyText {
         el::diag_error(e, at, "{name}: a text is not a {name} source — walk its characters with a comprehension: `[for c in t {{ … }}]`");
