@@ -11493,12 +11493,13 @@ pub(crate) fn hands_to_a_value_call(
         }
         direct
     });
-    let hands = direct
+    // `visiting` keeps every pair this query has walked: one walked to the end without a value
+    // call answers no on every other path to it too, and a yes ends the query.  Popped, a call
+    // graph with shared callees was walked once per path.
+    direct
         || onward
             .into_iter()
-            .any(|(c, i)| hands_to_a_value_call(data, c, i, visiting));
-    visiting.pop();
-    hands
+            .any(|(c, i)| hands_to_a_value_call(data, c, i, visiting))
 }
 
 /// `@FR-B-View` — a write through a LINK local reaches the place the link names
