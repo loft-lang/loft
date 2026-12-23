@@ -190,6 +190,14 @@ are `LOFT_STRICT_STORES` / `LOFT_POISON` / the native leak check on the cells.
 composition hand the inner call the caller's buffer even where the outer callee answers a view
 of a parameter: the store checker's switch, which re-creates a use after free of the caller's
 buffer.
+**`LOFT_NO_NATIVE_HAND_OFF_WRITE=1`** (`@FR-R-Const`, default-ON, scope pass, BOTH
+backends) reads a heap value handed to a native as only READ.  A native has no body to walk, so
+with it off a vector, record or keyed collection handed to one that does not declare the
+parameter `const` counts as written (`use_analysis::callee_written_params` and the program-wide
+summary beside it): a function that passes its parameter on to C (`fill_in_place(out)` handing
+`out` to `ns_fill`) writes it, and a literal-bodied function's constant is not given to it.  On,
+the constant is admitted and the native fills the one shared copy, so every later call answers
+the filled vector.  `tests/lib/c_scalar_pkg/tests/fill.loft` is its guard.
 **`LOFT_NO_CONST_VIEW=1`** (`@FR-R-Const`, default-ON, parse time + scope
 pass, BOTH backends) makes a literal-bodied function build its vector on every call again —
 with it off, a zero-parameter function whose whole body is ONE vector literal over literals

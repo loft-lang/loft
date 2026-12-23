@@ -28,6 +28,10 @@ pub fn native_span(n: integer) -> vector<integer> {
     v
 }
 
+// Fills a vector the caller owns, through the native: a loft function whose only use of `out`
+// is handing it to C, which writes it.
+pub fn fill_in_place(out: vector<integer>) { ns_fill(out); }
+
 // Loft functions over the natives: they compile into the library's own unit, which links the
 // C for the `#c` calls.
 pub fn answer_plus(k: integer) -> integer { native_answer() + k }

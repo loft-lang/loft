@@ -2882,6 +2882,16 @@ pub fn view_witness_store_off() -> bool {
     *OFF.get_or_init(|| env_set("LOFT_NO_VIEW_WITNESS_STORE"))
 }
 
+/// `@FR-R-Const` — a heap value handed to a native that does not declare the parameter `const`
+/// is written (`use_analysis::callee_written_params`), so a literal-bodied function's constant
+/// is not given to it.  `LOFT_NO_NATIVE_HAND_OFF_WRITE=1` reads such a hand-off as a read: the
+/// constant is admitted and the native fills the one shared copy.
+#[must_use]
+pub fn native_hand_off_read_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| env_set("LOFT_NO_NATIVE_HAND_OFF_WRITE"))
+}
+
 /// @PLN164 C2 (`@FR-R-Place`'s "the buffer IS the place") — a call whose vector result goes
 /// into a destination place that already EXISTS, and which no argument of the call reaches, is
 /// handed that place as its return buffer, so the result is built where it will live and

@@ -173,6 +173,10 @@ pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boole
     if i >= 0 && i < 60 && ((cm >> i) & 1) != 0 && v >= 0 && v < 60 {
       mask = mask | (1 << v);
     }
+    // A heap value handed to a native is written there (`scope_fn::native_writes`).
+    if v >= 0 && v < 60 && scope_fn::native_writes(b, c, i) && !(scope_fn::tp(func, v) is TyRefVar) && !scope_fn::fn_label(func, v).starts_with("__") {
+      mask = mask | (1 << v);
+    }
     k += 3;
   }
   cw_done[callee] = true;

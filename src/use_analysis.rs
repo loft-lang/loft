@@ -11401,8 +11401,11 @@ pub(crate) fn params_written_through(data: &Data, callee: u32) -> HashSet<u16> {
 }
 
 /// [`write_through_params`] closed over the call graph: a parameter the callee writes through,
-/// or hands on to a callee that does.  `visiting` breaks a recursion: a cycle adds nothing a
-/// body on it does not already write.
+/// or hands on to a callee that does.  A native callee has no body to read, so a heap value
+/// handed to one that does not declare the parameter `const` is written
+/// (`crt::database(io, …)` hands `io` to the C function that fills it): read as only read, a
+/// literal-bodied function's constant was handed to it and filled (`@FR-R-Const`).  `visiting`
+/// breaks a recursion: a cycle adds nothing a body on it does not already write.
 pub(crate) fn callee_written_params(
     data: &Data,
     callee: u32,
@@ -11447,6 +11450,12 @@ pub(crate) fn callee_written_params(
         false
     });
     for (c, i, v) in onward {
+        if native_writes(data, c, i)
+            && !matches!(func.tp(v), Type::RefVar(_))
+            && !func.label(v).starts_with("__")
+        {
+            written.insert(v);
+        }
         if callee_written_params(data, c, memo, visiting).contains(&(i as u16)) {
             written.insert(v);
         }
@@ -11454,6 +11463,18 @@ pub(crate) fn callee_written_params(
     visiting.pop();
     memo.insert(callee, written.clone());
     written
+}
+
+/// Does native `c` write the heap value it is handed at position `i`: a vector, a record or a
+/// keyed collection it does not declare `const`?  `LOFT_NO_NATIVE_HAND_OFF_WRITE=1` answers no.
+fn native_writes(data: &Data, c: u32, i: usize) -> bool {
+    data.is_native_callee(c)
+        && !crate::keys::native_hand_off_read_off()
+        && data.def(c).attributes.get(i).is_some_and(|at| {
+            !at.constant
+                && (matches!(at.typedef.base(), Type::Vector(..) | Type::Reference(..))
+                    || crate::parser::vectors::is_keyed(&at.typedef))
+        })
 }
 
 /// Does `callee` hand its parameter `param` — itself or through a callee of its own, at any
@@ -13620,6 +13641,20 @@ fn written_params_of(data: &Data) -> WrittenParams {
             }
             false
         });
+        // A heap value handed to a native is written there (`native_writes`), as
+        // `callee_written_params` counts it.
+        let natively: Vec<u16> = on
+            .iter()
+            .filter(|&&(c, i, v)| {
+                native_writes(data, c, i)
+                    && !matches!(func.tp(v), Type::RefVar(_))
+                    && !func.label(v).starts_with("__")
+            })
+            .map(|&(_, _, v)| v)
+            .collect();
+        if let Some(w) = base.get_mut(&d) {
+            w.extend(natively);
+        }
         onward.insert(d, on);
     }
     let mut cur = base;

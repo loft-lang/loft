@@ -800,6 +800,10 @@ pub fn callee_written_params(b: ir::Bundle, callee: integer, memo: &vector<Writt
     if cw.contains(p.a) && !written.contains(p.b) {
       written += [p.b];
     }
+    // A heap value handed to a native is written there (`scope_fn::native_writes`).
+    if scope_fn::native_writes(b, c_nr, p.a) && !written.contains(p.b) && !(scope_fn::tp(def.variables, p.b) is TyRefVar) && !starts_with(scope_fn::fn_label(def.variables, p.b), "__") {
+      written += [p.b];
+    }
   }
   memo += [WrittenParamsMemo { def_nr: callee, vars: written }];
   written

@@ -357,6 +357,25 @@ pub fn is_record(t: ir::TypeT) -> boolean {
 }
 
 // port: parser/vectors.rs fn is_keyed — through `base()`.
+// `use_analysis::native_writes` — does native `c` write the heap value it is handed at `i`: a
+// vector, a record or a keyed collection it does not declare `const`?  A native has no body to
+// read; `LOFT_NO_NATIVE_HAND_OFF_WRITE` answers no.
+pub fn native_writes(b: ir::Bundle, c: integer, i: integer) -> boolean {
+  if c < 0 || c >= len(b.data.definitions) || env_variable("LOFT_NO_NATIVE_HAND_OFF_WRITE") != null {
+    return false;
+  }
+  d = b.data.definitions[c]!;
+  if d.name.starts_with("Op") || (len(d.code) > 0 && !(d.code[0]! is NdNull)) {
+    return false;
+  }
+  at = d.attributes[i] ?? return false;
+  if at.constant {
+    return false;
+  }
+  t = base(at.typedef[0] ?? ir::TyVoid);
+  t is TyVector || t is TyReference || is_keyed(t)
+}
+
 pub fn is_keyed(t: ir::TypeT) -> boolean {
   match base(t) {
     TySorted => true,
