@@ -617,9 +617,10 @@ fn syn_binds_from_coalesce(e: el::El, n: integer, name: text) -> boolean {
 }
 
 // `@FR-O-Witness` with `@FR-O-Buffer` (`Parser::unrename_mixed_mid_return_locals`): at the end of
-// a body's first pass, a local renamed onto the buffer at a `return` and bound from a `??`
-// gives the buffer its name back, the variable table its flags back, and pass 2 never renames
-// it.  `LOFT_NO_MIXED_MID_RETURN_UNRENAME=1` keeps the rename.
+// a body's first pass, a local renamed onto the buffer at a `return` and bound from a store it
+// does not own — a `??`, or a view its dep list names (`x = v[i]!`, loft#2965) — gives the
+// buffer its name back, the variable table its flags back, and pass 2 never renames it.
+// `LOFT_NO_MIXED_MID_RETURN_UNRENAME=1` keeps the rename.
 pub fn unrename_mixed_mid_returns(e: el::El, vars: el_vars::Vars, d: integer, body: integer) {
   mine = [for r in e.mid_renames if r.fn_nr == d { r }];
   e.mid_renames = [for r in e.mid_renames if r.fn_nr != d { r }];
@@ -628,7 +629,13 @@ pub fn unrename_mixed_mid_returns(e: el::El, vars: el_vars::Vars, d: integer, bo
   }
   for r in mine {
     name = el_vars::name_of(vars, r.local);
-    if !syn_binds_from_coalesce(e, body, name) {
+    views_another = false;
+    for dv in el_types::deps(el_vars::tp(vars, r.local)) {
+      if dv != r.local {
+        views_another = true;
+      }
+    }
+    if !views_another && !syn_binds_from_coalesce(e, body, name) {
       continue;
     }
     if attr_nr(el::def(e, d), name) != r.attr {
