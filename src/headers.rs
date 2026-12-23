@@ -1023,15 +1023,18 @@ fn renumber_defs(answer: &str, to: impl Fn(u32) -> Option<u32>) -> Option<String
 /// A method is a member of its receiver's type (`Data::add_fn`): a struct of the file's own
 /// carries its members in the header, but a method on a type of another file — a built-in
 /// (`fn fi(self: integer)`) or another file's struct — adds its member to a definition the
-/// header names only by key.  Each placed method whose receiver lacks the member gets it here,
+/// header names only by key.  Each placed method whose receiver lacks the member gets it here
+/// — a generic one included, whose template is the member (`g.take(2)` on an `iterator<T>`) —
 /// the dense receiver's method taking the slot where both nullabilities are declared, as the
 /// parse gives it.
 #[cfg(feature = "mmap")]
 fn adopt_methods(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed: &[u32]) {
     for &d in placed {
         let def = data.def(d);
-        if def.def_type != crate::data::DefType::Function
-            || def.attributes.first().is_none_or(|a| a.name != "self")
+        if !matches!(
+            def.def_type,
+            crate::data::DefType::Function | crate::data::DefType::Generic
+        ) || def.attributes.first().is_none_or(|a| a.name != "self")
         {
             continue;
         }

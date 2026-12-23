@@ -493,6 +493,9 @@ refused as though it moved the element.  Only a field that can hold the element 
 `h.f = fn(n) { n + h.x }`, `h` was never freed, nor were two structs whose fields each held a
 lambda over the other, so a loop that built one each pass kept every one.  Each is now freed
 once, at the end of its scope, as any struct is.
+**A library's generic methods are found by every build.**  A program that called one on a
+generator, a vector or another library's type, such as `count_from(1).take(2)`, built the first
+time and then failed with "Unknown field" until the library was changed.
 
 **Generic functions over generators work with every item type.**  `peek(g)` and
 `t.src#next` inside a generic function, a vector rebuilt from itself in a generic generator, and

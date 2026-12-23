@@ -2927,6 +2927,76 @@ fn a_placed_library_links_a_narrow_vector_its_body_makes() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-F-Recv` (loft#2970) — a library's generic method on a type of another file is a member of
+/// that type in a program that places the library from its header, as in the one that parses it.
+/// The first build writes the header; the edit of the program makes the second one place it.
+/// Beside the generator's method: one bounded, one name on two receivers, and a plain method,
+/// which was placed all along (the control).
+/// Answers by hand: the first 2 of 1, 2, 3, … joined are `12`; the largest of 3, 9, 4 is 9; one
+/// element and three items; 4 doubled is 8.
+/// @falsified-at 4f8ea80fb8: the second build answered `Unknown field iterator<integer>.take`.
+#[test]
+fn a_placed_librarys_generic_methods_are_members_of_their_receivers() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("generic-member");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    fa::write(
+        dir.join("lib/it.loft"),
+        "pub fn count_from(start: integer) -> iterator<integer> {
+  i = start;
+  #ends \"the reader stops\"
+  while true { yield i; i += 1; }
+}
+pub fn take<T>(self: iterator<T>, n: integer) -> iterator<T> {
+  i = 0;
+  #ends \"after n\"
+  while i < n { x = self#next ?? break; yield x; i += 1; }
+}
+pub fn largest<T: Ordered>(self: vector<T>) -> T? {
+  m: T? = null;
+  for x in self { if m == null || x > m! { m = x; } }
+  m
+}
+pub fn count_of<T>(self: vector<T>) -> integer { len(self) }
+pub fn count_of<T>(self: iterator<T>) -> integer {
+  n = 0;
+  #ends \"self ends\"
+  for _ in self { n += 1; }
+  n
+}
+pub fn twice(self: integer) -> integer { self * 2 }
+",
+    )
+    .expect("write a source");
+    fa::write(
+        dir.join("main.loft"),
+        "use it::*;
+
+fn main() {
+  s = \"\";
+  #ends \"take ends\"
+  for x in count_from(1).take(2) { s += \"{x}\"; }
+  println(\"{s} {[3, 9, 4].largest() ?? 0} {[7].count_of()} {count_from(1).take(3).count_of()} {4.twice()}\");
+}
+",
+    )
+    .expect("write a source");
+    assert_eq!(build(loft, &dir).answer, "12 9 1 3 8", "the first build");
+    edit(&dir, "main.loft", "println(\"{s}", "println(\"again {s}");
+    let placed = build(loft, &dir);
+    assert_eq!(
+        placed.answer, "again 12 9 1 3 8",
+        "the build that places the library"
+    );
+    assert!(
+        placed.parsed.is_empty(),
+        "the library was parsed, not placed: {:?}",
+        placed.parsed
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// @PLN249 — a plain `--check` builds nothing native (it ends at its "ok" before any C is
 /// written), so it prepares no per-file build: no library file is built apart and no per-file
 /// state is written.  A check that asks for the native build (`--check --native`) builds per
