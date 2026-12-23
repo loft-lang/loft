@@ -109,15 +109,35 @@ cut with itself (`member.sh` prints the count).
 
 What the 57 units and the 2 refusals hold, by blocker:
 
-- **B1 — the call graph read from bodies** (findings 3 and 4): extra hidden work
-  parameters in 380 functions of 47 files, and the work references their callers mint for
-  them (`el_diag`, `el_vars`, `el_ex_builtin` differ only in those); forced-inline linkage in
-  26 functions of 19 files.  Cure: a `@calls` header line, read by `static_calls` and
-  `direct_callees` alike.  The difference runs both ways: `el_ex_call`'s `call_args_at`
-  takes one parameter FEWER alone (19 → 18).
-- **B2 — a function stub is never adopted.**  `el_types` declares `base` below its `use`; the
-  prototype's Unknown stub `n_base` is not taken over by the `pub fn`, and 26 calls fail with
-  "Unknown definition n_base".  Types adopt their stub; functions need the same.
+- **B1a — the call graph read from bodies, closed (fd4f1415ed)** (findings 3 and 4): extra
+  hidden work parameters in 380 functions of 47 files, and forced-inline linkage in 26
+  functions of 19 files.  A header now carries each function's calls (`@calls`, read through
+  `Data::calls_of` by `static_calls` and `direct_callees`).  Built alone with it,
+  `el_ex_place` finds the whole build's call cycles exactly (`LOFT_TRACE_CALL_CYCLES`: one of
+  247 functions over 38 files, both builds), and the linkage differences are gone.
+- **B1b — the work-buffer pool depends on the round order.**  With the graph equal, the work
+  parameters still differed (`compound` 17 in the cut, 9 alone).  Phase B pools a callee's
+  work buffers per caller frame by element type (`pooled_work_buffer`), and a pooled ref
+  handed to any callee on the caller's call cycle is declined whole.  The whole build gives
+  `compound` `builtin_op`'s last ten buffers a round after it promoted the refs it shares with
+  `operator_member` and `call_op`; built alone `builtin_op` comes placed with all of them, the
+  shared refs meet the cycle at once, and all 26 stay local.  Probe
+  ([held/pool-by-cycle.patch](held/pool-by-cycle.patch), `LOFT_POOL_BY_CYCLE=1`): a callee on
+  the caller's cycle gets its own pool.  An off-cycle callee sits in an earlier group, final
+  before the caller's group runs, so its pool no longer depends on the rounds.  With it every
+  function of `el_ex_place` and `el_ex_member` takes as many parameters alone as in its cut
+  (`compound` 19 and 19).  Splitting a pool only takes sharing away.
+- **B7 — the rounds leave residue in the variable table.**  With variables renumbered by first
+  use, `el_ex_place` and `el_types` still differ: the cut declares locals the alone unit does
+  not, and work-park names carry variable numbers (`loft_wp_n_record_place_write_…_13`
+  against `_10`).  Refs a round minted and a later round promoted or retired keep their slots.
+- **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
+  `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
+  `call_args_at` takes 18 parameters against 19.  Not yet traced.
+- **B2 — a function stub is never adopted, closed (fd4f1415ed).**  `el_types` declares `base`
+  below its `use`; the Unknown stub `n_base` was not taken over by the `pub fn`, and 26 calls
+  failed.  `Data::add_fn` now adopts it in place, as a type declaration does; `el_types`
+  builds alone with the whole build's diagnostics.
 - **B3 — a variant a caller asks for lands in the callee's unit.**  `el_ex_member`'s cut
   holds `argument_view@cp4`, the copy variant `variants::copy_variant` makes when a caller
   needs the third parameter answered by a copy; built alone, the callers are in placed files
@@ -171,8 +191,9 @@ predicts it with one sentence: a file of a cycle compiles as if the whole cycle 
 |---|---|---|---|
 | **P0** — the probe that can fail | finding 6 | [probes/work_buffer/control.sh](probes/work_buffer/control.sh): `q`'s unit differs between the old and new whole builds; `p` against `q`'s pre-edit header differs from its new cut | Built |
 | **P1** — the rule | § The rule | `@FR-F-Order` extended, a `@C` decision with its guard; `rounds.sh LOFT add --bottom-may` and `remove --bottom-may` reach the new whole facts; `--bottom-all` loses the must-facts (the rule's two halves each go red alone); `control.sh` step 4 reaches the new cut once the restart drops the cycle's work-buffer parameters (finding 6) | Open |
-| **P2** — a peer placed over a parsed file | findings 1, 2 | `alone.sh LOFT <m> --place` for every member of the probe and of the matrix: no peer parsed, a stub per key named early, `@params`/`@fact` equal the whole build's; a stub left out fails with "no definition of x::Acc"; a function declared below the `use` adopts its stub (B2: `el_types` builds) | Prototyped for types |
-| **P3a** — `@calls` | B1 | `direct_callees` and `static_calls` read a placed function's callees from its header: the probe units byte-identical to the cut, and `el_ex_place`'s 23 prototypes equal the cut's; with the line left out, the `LOFT_HOT_INLINE` line and the extra work parameters return | Open |
+| **P2** — a peer placed over a parsed file | findings 1, 2 | `alone.sh LOFT <m> --place` for every member of the probe and of the matrix: no peer parsed, a stub per key named early, `@params`/`@fact` equal the whole build's; a stub left out fails with "no definition of x::Acc"; a function declared below the `use` adopts its stub (B2: `el_types` builds) | Built behind `LOFT_PLACE_OVER_PARSED` (fd4f1415ed) |
+| **P3a** — `@calls` | B1a | `direct_callees` and `static_calls` read a placed function's callees from its header: `a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer` (both members' units byte-identical to their cuts; falsified with the calls dropped); `el_ex_place`'s call cycles equal the whole build's | Built (fd4f1415ed) |
+| **P3a′** — the pool and the rounds | B1b, B7 | the whole build's work parameters a function of the final call graph and its callees' final buffers: [held/pool-by-cycle.patch](held/pool-by-cycle.patch) made the counts equal; the residue (B7) needs the rounds to leave canonical numbering; every program's C census-diffed before it ships, since the whole build's C moves | Probed |
 | **P3b** — names the program numbers | B3, B4, B5 | a function the compiler makes, a type's name and a program-level comment are the same whatever else the program holds: `el_ex_member`, `el_buffers` and `el_walk` alone equal their cuts | Open |
 | **P3c** — every other body reader | — | the scope pass and the C writer audited for reads of a callee's body; each gets a header line or a byte comparison that shows it does not matter | Open |
 | **P4** — the driver | @PLN249 B10 | one job per file; an edited cycle reset as in P1, its members queued until no header line read moves; a compiler wrapper counts the front-end runs of a body-only edit (1) and of a fact-moving one (the members that read it) | Open |
