@@ -1739,11 +1739,13 @@ impl Scopes<'_> {
         // A materialised field return is `return_field`'s to hand over (`R-ReturnField`): that
         // pass reads the present arm's copy beside a bare null arm and replaces both with the
         // root's store, copy and guards gone — better than releasing per arm, so the join keeps
-        // the form it reads.
-        if crate::keys::return_field_enabled()
-            && expr.any_node(
-                &mut |n| matches!(n, Value::Block(bl) if bl.name == "materialized_view_return"),
-            )
+        // the form it reads.  Only where that pass may take the exit: a copy whose source is no
+        // field of a record this frame owns is never taken, and its arm releases here.
+        if self.d_nr != u32::MAX
+            && expr.any_node(&mut |n| {
+                matches!(n, Value::Block(bl)
+                    if crate::return_field::may_take(data, function, self.d_nr, bl))
+            })
         {
             return None;
         }

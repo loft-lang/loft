@@ -984,6 +984,16 @@ k-th return scanned is the walk's k-th when the values are equal: 215 501 matche
 −35, M2 −3 more, none rising; a sentinel at each return of the final IR found no free a
 flow-insensitive run did not, and its control (no binds seen) 754.  Ignoring loops changes 3
 programs, none failing: the frees it flips are over-approximations (a call's copy, not its operand).
+*Residue (at 3723556f24):* guard off changes 33 programs, 66 guarded hooks.  Why the per-arm leg
+(`join_released_per_arm`) declines each: 28 a materialised arm, left to `return_field` whether or
+not it can take the exit; 17 the sweep after the arms names a source (`j*_m`); 8 an arm that is a
+call; 2 a source viewing another (`handed`); 11 reach no join leg (6 closure records, 4 bind-site
+guards in 2552's loops, 1 other).  *Built:* the leg defers to `return_field` only where its source
+test admits the exit (`return_field::may_take`, the half of `admit` the scope pass can ask); the
+materialised arm then releases per arm.  72 programs change; `return_field` admits the same 18
+exits; census IR M3 −172, M2 −4 (18 functions +1: the buffer's entry-witness test now sits in each
+null arm, one runs per path), bc M2 −171, M3 −172; guarded hooks 66 → 44, the buffer group 31 → 9.
+Left: 23 user locals (`j*_m`, the sweep names a source), the closure records, 2552's bind sites.
 
 **S10 — the write-back deciders accepted for one PR (M).**  Done: the section and its result are in
 [p4-design-history.md](p4-design-history.md#s10).

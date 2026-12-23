@@ -94,15 +94,7 @@ pub fn rewrite(data: &mut Data, database: &Stores, d_nr: u32) {
     }
     let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
     let def = data.def(d_nr);
-    let mut binds: HashMap<u16, Vec<Option<u16>>> = HashMap::default();
-    code.walk(&mut |n| {
-        if let Value::Set(v, val) = n.unspan() {
-            binds
-                .entry(*v)
-                .or_default()
-                .push(field_path_root(&ops, val));
-        }
-    });
+    let binds = field_binds(&ops, &code);
     let mut cx = Cx {
         data,
         database,
@@ -153,6 +145,104 @@ fn field_path_root(ops: &Ops, v: &Value) -> Option<u16> {
         },
         _ => None,
     }
+}
+
+/// Every bind of each local in `code`, read as the root of the field path it binds (`None` for
+/// a bind that is not a field path).
+fn field_binds(ops: &Ops, code: &Value) -> HashMap<u16, Vec<Option<u16>>> {
+    let mut binds: HashMap<u16, Vec<Option<u16>>> = HashMap::default();
+    code.walk(&mut |n| {
+        if let Value::Set(v, val) = n.unspan() {
+            binds.entry(*v).or_default().push(field_path_root(ops, val));
+        }
+    });
+    binds
+}
+
+/// The root local the copy's source reads a field of: the root of a field path, or of the one
+/// local a source local views when every bind of it is a field of that root (`v = d.value`).
+fn source_root(
+    ops: &Ops,
+    function: &Function,
+    binds: &HashMap<u16, Vec<Option<u16>>>,
+    src: &Value,
+) -> Result<u16, &'static str> {
+    if let Some(root) = field_path_root(ops, src) {
+        return Ok(root);
+    }
+    let Value::Var(v) = src.unspan() else {
+        return Err("the copy's source is not a field path or a local");
+    };
+    if function.is_argument(*v) {
+        return Err("the source is a parameter");
+    }
+    let deps = function.tp(*v).depend();
+    if deps.len() != 1 || deps[0] >= function.count() {
+        return Err("the source local does not view one local");
+    }
+    if !binds
+        .get(v)
+        .is_some_and(|b| b.iter().all(|r| *r == Some(deps[0])))
+    {
+        return Err("a bind of the source local is not a field of its root");
+    }
+    Ok(deps[0])
+}
+
+/// Is `root` a record local this frame owns outright: not a parameter or a hidden buffer, freed
+/// here, present, and viewing nothing?
+fn owned_local(function: &Function, rb: u16, root: u16) -> Result<(), &'static str> {
+    if function.is_argument(root) {
+        return Err("the root is a parameter");
+    }
+    if function.is_caller_hidden_buf(root) || root == rb {
+        return Err("the root is a hidden buffer");
+    }
+    if function.is_skip_free(root) {
+        return Err("the root is never freed here");
+    }
+    // `@FR-N-Shape` — read the nullability marker rather than fall through a missing arm.
+    let (shape, nullable) = function.tp(root).peel_optional();
+    if nullable {
+        return Err("the root is nullable");
+    }
+    match shape {
+        Type::Reference(_, deps) | Type::Enum(_, true, deps) if deps.is_empty() => Ok(()),
+        _ => Err("the root is not an owned record local"),
+    }
+}
+
+/// `@FR-R-ReturnField` — may this pass take the materialised exit `bl` of function `d_nr`?
+/// Asked by the scope pass before it rewrites a return join one of whose arms is such an exit
+/// (`Scopes::join_released_per_arm`): it answers the SOURCE half of [`Cx::admit`] — the copy
+/// reads a field of a record local this frame owns — which the exit already has there.  The
+/// frees the other half reads are the scope pass's own, placed after it asks.  `false` means
+/// this pass never takes the exit, so the join is the scope pass's to release per arm; `true`
+/// where it may, and the join keeps the form this pass reads.  A body this pass skips
+/// altogether (the switch off, no own buffer) answers `false`.
+pub(crate) fn may_take(data: &Data, function: &Function, d_nr: u32, bl: &Block) -> bool {
+    if !crate::keys::return_field_enabled() || bl.name != "materialized_view_return" {
+        return false;
+    }
+    let Some(ops) = Ops::lookup(data) else {
+        return false;
+    };
+    let def = data.def(d_nr);
+    if !def.is_loft_defined() {
+        return false;
+    }
+    let Some(rb) = own_return_buffer(data, d_nr) else {
+        return false;
+    };
+    let Some(src) = bl.operators.iter().find_map(|op| match op.unspan() {
+        Value::Call(d, args) if *d == ops.copy && args.len() == 3 => Some(&args[0]),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let binds = field_binds(&ops, &def.code);
+    source_root(&ops, function, &binds, src)
+        .is_ok_and(|root| owned_local(function, rb, root).is_ok())
 }
 
 /// What the copy's source is: the field path's root local, and the source expression the
@@ -319,48 +409,11 @@ impl Cx<'_> {
     /// The source's root: a field path's root, or a local whose every bind is a field path of
     /// one root — the local's ONE dep.
     fn source_root(&self, src: &Value) -> Result<u16, &'static str> {
-        if let Some(root) = field_path_root(self.ops, src) {
-            return Ok(root);
-        }
-        let Value::Var(v) = src.unspan() else {
-            return Err("the copy's source is not a field path or a local");
-        };
-        if self.function.is_argument(*v) {
-            return Err("the source is a parameter");
-        }
-        let deps = self.function.tp(*v).depend();
-        if deps.len() != 1 || deps[0] >= self.function.count() {
-            return Err("the source local does not view one local");
-        }
-        if !self
-            .binds
-            .get(v)
-            .is_some_and(|b| b.iter().all(|r| *r == Some(deps[0])))
-        {
-            return Err("a bind of the source local is not a field of its root");
-        }
-        Ok(deps[0])
+        source_root(self.ops, self.function, &self.binds, src)
     }
 
     fn owned_local(&self, root: u16) -> Result<(), &'static str> {
-        if self.function.is_argument(root) {
-            return Err("the root is a parameter");
-        }
-        if self.function.is_caller_hidden_buf(root) || root == self.rb {
-            return Err("the root is a hidden buffer");
-        }
-        if self.function.is_skip_free(root) {
-            return Err("the root is never freed here");
-        }
-        // `@FR-N-Shape` — read the nullability marker rather than fall through a missing arm.
-        let (shape, nullable) = self.function.tp(root).peel_optional();
-        if nullable {
-            return Err("the root is nullable");
-        }
-        match shape {
-            Type::Reference(_, deps) | Type::Enum(_, true, deps) if deps.is_empty() => Ok(()),
-            _ => Err("the root is not an owned record local"),
-        }
+        owned_local(self.function, self.rb, root)
     }
 
     fn free_subject(&self, op: &Value) -> Option<u16> {
