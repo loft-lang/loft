@@ -972,10 +972,11 @@ build whose reuse point is one statement early.
 `hooks_follow_returned_frees` (and `LOFT_NO_RETURNED_HOOK_GUARD`) and the join leg's guarded hook
 and free (`free_vars.rs`, the `null_arm_record_sources` loop).  Byte-identical over the corpus.
 Red: any DIFFERENT file — a shape still needs the guard.
-*Measured (2026-12-24, at 061283d36e):* with `LOFT_NO_RETURNED_HOOK_GUARD=1` the corpus reads
-DIFFERENT 41 of 4382, 3 of them run-to-run noise; the 38 others are each a drop-hooked source on a
-return the per-arm release does not take (H-Drop 10, H-Move 4, O-Latest 3, closures 3, tuples).  Not ready: P2's
-residue (the `rebound_sources`, `view_guarded` and closure legs of `free_vars.rs`) goes first.
+*Measured (2026-12-24, at 061283d36e):* `LOFT_NO_RETURNED_HOOK_GUARD=1` changes 38 programs' IR, 11
+programs' C, and breaks one (`H-Drop/2552-…`'s `handed`, both backends).  Its cause: at a record
+return `free_vars.rs` makes EVERY record local's free `OpFreeRefIfDistinct(w, ret)` (the hook guard
+is its second half), and the per-arm leg declines when `ret` is a rebound parameter.  Next: guard
+only the locals in `ret`'s may-alias set (its arms and raw-alias binds, an upper bound).
 
 **S10 — the write-back deciders accepted for one PR (M).**  The owner let five sites through
 the PR of 2026-12-05 as temporary (RUNTIME_LIFETIME.md § Accepted until their phase removes
