@@ -580,9 +580,6 @@ impl Scopes<'_> {
         let mut ls: Vec<Value> = Vec::new();
         // loft#506 — POST-call store-backs for computed-lvalue `&`-write-back args.
         let mut postamble: Vec<Value> = Vec::new();
-        // `@FR-B-Ref-Write` — the record `&` links handed to a `&` parameter, with the snapshot of
-        // the place each names: a whole-value write the callee makes is copied INTO that place.
-        let mut amp_writeback: Vec<(u16, u16)> = Vec::new();
         // #248 (interpreter arg-layout) — when the call's first argument is a
         // borrowed receiver pushed via `OpCreateStack(Var(_))` (a `&self` / `&T`
         // method or free-function call), a LATER argument that is an inline
@@ -687,21 +684,6 @@ impl Scopes<'_> {
                 Value::Span(b) if matches!(b.1, Value::Insert(_)) => b.1,
                 other => other,
             };
-            // loft#2145 — a VIEW local handed to a `&` the callee may swap: the store the
-            // write-back displaces is the one it views, owned elsewhere (`Scopes::view_rebind`).
-            if outer_call != u32::MAX
-                && let Value::Call(cs, cargs) = scanned.unspan()
-                && *cs == create_stack_nr
-                && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
-                && let Some(&w) = self.view_rebind.get(v)
-                && Self::call_may_displace(data, outer_call, arg_idx)
-                && function.is_amp_link(*v)
-                && matches!(function.tp(*v).base(), Type::Reference(..))
-                && !crate::keys::env_set("LOFT_NO_LINK_ARG_WRITE_BACK")
-                && !amp_writeback.iter().any(|(x, _)| x == v)
-            {
-                amp_writeback.push((*v, w));
-            }
             if let Value::Insert(ops) = scanned {
                 // Existing A5.6 hoisting: lift Set(w, Null) for owned Reference.
                 let is_a56_hoisted = Self::is_null_init_preamble(&ops, function);
@@ -1046,53 +1028,7 @@ impl Scopes<'_> {
         for tmp in self.consumed_lifts.drain(consumed_from..) {
             postamble.push(v_set(tmp, Value::Null));
         }
-        // `@FR-B-Ref-Write` — a `&` link handed to a `&` parameter names its SOURCE, so a
-        // whole-value write through the parameter replaces the source's contents and does not
-        // re-point the link.  The callee writes the new record into the link's slot (it cannot
-        // tell a link from an owner), so the call site finishes the write: where the slot names
-        // another store after the call, that record is copied into the place the snapshot
-        // (`Scopes::view_rebind`) names, its store released, and the link pointed back.  The
-        // store a callee's whole-value write leaves is always the caller's own — a literal, a
-        // call's result, a copy of a parameter (`@FR-B-Copy`) — so the copy may consume it.
-        // `LOFT_NO_LINK_ARG_WRITE_BACK=1` leaves the link re-pointed and the source unwritten.
-        for (v, w) in amp_writeback {
-            let Some(rec) = function.tp(v).base().heap_def_nr() else {
-                continue;
-            };
-            let kt =
-                i32::from(data.def(rec).known_type()) | i32::from(crate::keys::COPY_FREE_SOURCE);
-            let distinct = Value::Call(
-                data.def_nr("OpDistinctStore"),
-                vec![Value::Var(v), Value::Var(w)],
-            );
-            let back = Value::Insert(vec![
-                Value::Call(
-                    data.def_nr("OpCopyRecord"),
-                    vec![Value::Var(v), Value::Var(w), Value::Int(kt)],
-                ),
-                v_set(
-                    v,
-                    Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(w)]),
-                ),
-            ]);
-            postamble.push(crate::data::v_if(distinct, back, Value::Null));
-        }
         (preamble, ls, postamble)
-    }
-
-    /// May a call of `outer_call` displace the record its `&` parameter `arg_idx` links — point
-    /// the caller's link at another store?  Only a parameter whose type the `&` rebinds, and —
-    /// C18 step 4, @C185 — only where the callee, or what it hands the parameter on to, SWAPS the link:
-    /// a record written into its place displaces nothing, so no call-site protection or
-    /// write-back is armed for it.  `LOFT_NO_PARAM_WRITE_INTO=1` takes every such call to may.
-    fn call_may_displace(data: &Data, outer_call: u32, arg_idx: usize) -> bool {
-        data.def(outer_call)
-            .attributes()
-            .get(arg_idx)
-            .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
-            && (crate::env_once!(std::env::var_os("LOFT_NO_PARAM_WRITE_INTO").is_some())
-                || u16::try_from(arg_idx)
-                    .is_ok_and(|i| super::nested_ref_args::swaps_ref_param(data, outer_call, i)))
     }
 
     /// `@FR-E-Left`, `@FR-F-Args` — operands are evaluated left to right, and a hoisted

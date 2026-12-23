@@ -50,14 +50,6 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
   scratches: vector<ir::Node> = [];
   scratch_first = env_variable("LOFT_NO_SCRATCH_FIRST") == null;
   vars = claimants_after_their_tuples(s, scope_scan::variables(s, to_scope));
-  // loft#2145 — the view locals among them a `&` callee may have rebound.
-  view_rebound: vector<integer> = [];
-  for v in vars {
-    vw = scope_scan::get(s.view_rebind, v);
-    if vw >= 0 {
-      view_rebound += [v * 65536 + vw];
-    }
-  }
   // loft#1443's second half — the closure records this frame writes OUT through a `&fn(…)` link:
   // delivered, as a `return` delivers (`@FR-B-Ref-Uniform`).
   link_delivered = scope_capture_adoption::link_written_closure_records(s, b, f);
@@ -220,19 +212,6 @@ pub fn get_free_vars(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, to_s
         if scope_fn::is_argument(f, p) && scope_fn::base(scope_fn::tp(f, p)) is TyIterator {
           ls += [ir::NdCall { def_nr: s.ops.free_ref, args: [ir::NdVar { n: p }] }];
         }
-      }
-    }
-  }
-  // A view local a `&` callee rebound holds the store the write-back installed, its own
-  // (`@FR-O-Latest`); one still naming the store it views equals its snapshot.
-  if len(view_rebound) > 0 {
-    put_ref = scope_fn::def_nr(b, "OpPutRef");
-    for p in view_rebound {
-      v = p / 65536;
-      w = p % 65536;
-      if v != ret_var && !scope_fn::has(delivered.sources, v) {
-        guarded += [ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: w }] }];
-        guarded += [ir::NdCall { def_nr: put_ref, args: [ir::NdVar { n: w }, ir::NdVar { n: v }] }];
       }
     }
   }

@@ -972,6 +972,10 @@ build whose reuse point is one statement early.
 `hooks_follow_returned_frees` (and `LOFT_NO_RETURNED_HOOK_GUARD`) and the join leg's guarded hook
 and free (`free_vars.rs`, the `null_arm_record_sources` loop).  Byte-identical over the corpus.
 Red: any DIFFERENT file — a shape still needs the guard.
+*Measured (2026-12-24, at 061283d36e):* with `LOFT_NO_RETURNED_HOOK_GUARD=1` the corpus reads
+DIFFERENT 41 of 4382, 3 of them run-to-run noise; the 38 others are each a drop-hooked source on a
+return the per-arm release does not take (H-Drop 10, H-Move 4, O-Latest 3, closures 3, tuples).  Not ready: P2's
+residue (the `rebound_sources`, `view_guarded` and closure legs of `free_vars.rs`) goes first.
 
 **S10 — the write-back deciders accepted for one PR (M).**  The owner let five sites through
 the PR of 2026-12-05 as temporary (RUNTIME_LIFETIME.md § Accepted until their phase removes
@@ -989,3 +993,6 @@ argument's place passes that argument by move, and a `&` argument's place always
   source's store.
 *Cells:* the C18 5b and P2-R1 cells with their values unchanged.  *Red if wrong:* a leak or
 re-free under strict stores; `runtime_lifetime.py --against` shows the five sites gone.
+*Done (2026-12-24):* four sites were already gone; the `&` write-back armed in no program since
+@C185 (4382 programs, emission identical with it off) and left with its `__vrb_` snapshot, both
+backends and the port; the B-Ref-Write cell now catches `LOFT_NO_PARAM_WRITE_INTO` (loft-suite 31873872).

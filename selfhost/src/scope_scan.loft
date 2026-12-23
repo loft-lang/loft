@@ -278,9 +278,6 @@ pub struct Scopes {
   pub fnref_depth: integer,
   pub keep_build_target: integer,
   pub pending_fkeep: integer,
-  // A view local handed to a `&` heap parameter, to the snapshot of the store it views: the
-  // local releases at scope exit only a store distinct from it (`@FR-B-Ref-Write`).
-  pub view_rebind: vector<integer>,
   // loft#1128 — the return buffer's runtime ownership witness (`rbuf_buf`, `rbuf_flag`): the
   // static answer is intersect-merged at every join (`@FR-O-Complete`), the flag holds it per
   // run.  And the entry witness of a promoted buffer (`entry_buf`, `entry_w`), which guards

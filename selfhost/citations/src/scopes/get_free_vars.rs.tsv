@@ -5,3 +5,4 @@ registered	@PLN94	names the `LOFT_OWN_INJECT_*` test-injection switches, which t
 registered	tests/ownership_oracle.rs	the gate of the `LOFT_OWN_INJECT_*` test-injection switches, which the port does not have
 registered	@FR-O-Oracle	asked only under the `LOFT_OWN_FREE=deny` switch, which the port does not have
 registered	STORE_RECORDS.md	names the home doc of a `LOFT_*` switch whose helper the port does not keep: it reads the switch inline
+registered	@FR-O-Latest	named in the comment of the `LOFT_OWN_FREE=deny` predicate, which the port does not have
