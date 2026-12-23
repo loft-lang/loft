@@ -712,6 +712,13 @@ pub(crate) fn static_calls(data: &Data) -> CallGraph {
                 callees.push(*c);
             }
         });
+        if let Some(cs) = data.calls_elsewhere.get(&d) {
+            for &c in cs {
+                if !callees[from..].contains(&c) {
+                    callees.push(c);
+                }
+            }
+        }
     }
     starts.push(callees.len() as u32);
     CallGraph { starts, callees }

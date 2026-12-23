@@ -857,6 +857,72 @@ fn a_placed_callee_growing_a_field_that_cannot_hold_the_element_is_no_hazard() {
     assert_eq!(cut, alone, "b built alone, a and c placed, is its cut");
 }
 
+/// `@PLN253` — a file of a `use` cycle built ALONE, its peer placed from its header
+/// (`LOFT_PLACE_OVER_PARSED`), compiles to the unit the whole build cut for it.  `p::start`
+/// calls `q::twice`, which calls `p::start` again: a cycle of calls through the placed file.
+/// The work-buffer pass and the C linkage find a cycle through the call graph
+/// (`Data::calls_of`), and a placed function has no body to read, so its header carries its
+/// calls (`@calls`); without them `p`'s `start` took a work parameter it does not take in the
+/// whole build, and both files' recursive bodies were forced inline.  Built alone, `p` also
+/// meets `q`'s header naming `p`'s own functions before `p` declares them: each is a stub its
+/// declaration adopts.  Answers by hand: `start(5)` = `twice(4)` = `sum_sq(4) * 2 + start(3)`
+/// = 14 * 2 + 2 = 30.
+#[test]
+fn a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("cycle_calls");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/p.loft",
+            "use q;\npub fn sum_sq(n: integer) -> integer {\n  v: vector<integer> = [];\n  \
+             for i in 0..n {\n    v += [i * i];\n  }\n  s = 0;\n  for x in v {\n    s += x;\n  \
+             }\n  s\n}\npub fn start(n: integer) -> integer {\n  if n <= 0 {\n    return 0;\n  \
+             }\n  q::twice(n - 1)\n}\n",
+        ),
+        (
+            "lib/q.loft",
+            "use p;\npub fn twice(n: integer) -> integer {\n  p::sum_sq(n) * 2 + p::start(n - 1)\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use p;\nfn main() {\n  println(\"{p::start(5)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "30",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["p", "q"] {
+        let (cut, alone) = unit_alone(
+            loft,
+            &dir,
+            "whole.loft",
+            file,
+            &[("LOFT_PLACE_OVER_PARSED", "1")],
+        );
+        assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order`, `@FR-F-Reach` (@PLN249's gate) — a body's mention of a name reaches the
 /// functions of its own file and of the files it reaches, never one of a file that only uses
 /// it: `kv` mentions `tp`, and `y`, which uses `x`, declares a `tp` of its own that calls

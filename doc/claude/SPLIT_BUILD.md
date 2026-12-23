@@ -115,7 +115,16 @@ names agree with every other unit's.
   `LOFT_SCOPE_ORDER=def` walks the scope pass in definition order, for bisecting.
   `LOFT_TRACE_CALL_CYCLES=1` names each cycle of calls whose functions sit in more than one
   file: the files a build per file must build together, where a cycle of `use` between files
-  is wider.  A name the compiler mints in a file is numbered by that file alone: a lambda is
+  is wider.  A placed function's header carries the functions its body calls (`@calls`,
+  `Data::calls_of`), so a cycle of calls through a placed file is the cycle the whole build
+  finds; only the members of one cycle of `use` can close one, so the `@api` stamp leaves
+  the calls out.
+- **A file of a `use` cycle built alone** (@PLN253, not yet the driver's job):
+  `LOFT_PLACE_OVER_PARSED=1` places a member's peers from their headers instead of parsing
+  the whole cycle.  A name of the parsed file that a placed peer names is a stub its
+  declaration adopts (`DefType::Unknown`, function or type).  Guard:
+  `a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer`; what is
+  still to settle before the driver builds so: [plans/253-cycle-member-alone](plans/253-cycle-member-alone/README.md).  A name the compiler mints in a file is numbered by that file alone: a lambda is
   `__lambda_<fn>_<k>`, `k` counted per file and function, so a function of the same name in
   another file never moves it.  Two such names meet only in the type table, where the second
   closure record takes its file's qualifier (`c::__closure_count_0`); every test on a

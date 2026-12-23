@@ -6536,20 +6536,15 @@ fn on_call_cycle(cx: &Cx, d: u32) -> bool {
     memo.get(&d).copied().unwrap_or(false)
 }
 
-/// Every function `d`'s body calls by name.  A missed call could hide a cycle and leave a
-/// recursive body forced inline, so the walk visits every node.
+/// Every function `d`'s body calls by name, or for one placed from its header the calls its
+/// header carries (`Data::calls_of`).  A missed call could hide a cycle and leave a recursive
+/// body forced inline, so the walk visits every node.
 fn direct_callees(cx: &Cx, d: u32) -> Vec<u32> {
-    let mut out = Vec::new();
     if d < cx.data.definitions() {
-        cx.data.def(d).code.walk(&mut |v| {
-            if let crate::data::Value::Call(c, _) = v
-                && !out.contains(c)
-            {
-                out.push(*c);
-            }
-        });
+        cx.data.calls_of(d)
+    } else {
+        Vec::new()
     }
-    out
 }
 
 /// `body` without its hand-over points (`FnWriter::expand_safepoints`).
