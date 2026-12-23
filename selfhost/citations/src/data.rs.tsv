@@ -101,3 +101,4 @@ registered	loft#1786	the port owes it: a missing error wording (a keyed collecti
 registered	COMPATIBILITY.md	The port keeps the split the doc justifies: an ambiguity is recorded at the import (`note_ambiguity`, `ambiguous`) and refused only at a bare use, so a program that never writes the shared name bare compiles.	selfhost/src/el.loft
 registered	@FR-R-GuardFree	a header's guard-free fact (`guard_free_elsewhere`) is per-file header placement, not ported yet; the port parses every used file in full
 registered	@FR-H-DropOnce	the port keeps the cascade test beside its one reader, the value-struct copy rewrite	selfhost/src/scope_value_struct.loft
+registered	@PLN253	the per-file build has no port yet: a cycle member built alone is part of it (@PLN249 B11)
