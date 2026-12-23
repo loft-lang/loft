@@ -5280,22 +5280,8 @@ impl Parser {
     /// 0).ts[0]! }` over a record enum `T` bound the call's `D` container as the buffer and
     /// freed the caller's store twice (loft#2515).  `LOFT_NO_RET_TYPE_MATCH=1` answers false.
     fn work_ref_of_another_record(&self, v: u16, ret: &Type) -> bool {
-        let record_of = |d: u32| {
-            if self.data.def_type(d) == DefType::EnumValue {
-                self.data.def(d).parent()
-            } else {
-                d
-            }
-        };
-        let is_record = |d: u32| {
-            matches!(
-                self.data.def_type(d),
-                DefType::Struct | DefType::Enum | DefType::EnumValue
-            )
-        };
         v < self.vars.count()
-            && matches!((self.vars.tp(v).heap_def_nr(), ret.heap_def_nr()),
-                (Some(vd), Some(rd)) if is_record(vd) && is_record(rd) && record_of(vd) != record_of(rd))
+            && self.data.another_record(self.vars.tp(v), ret)
             && !self.vars.is_argument(v)
             && !crate::env_once!(std::env::var_os("LOFT_NO_RET_TYPE_MATCH").is_some())
     }

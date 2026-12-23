@@ -1864,6 +1864,27 @@ pub fn answers_a_copy(def: ir::Definition) -> boolean {
 // argument it was handed — a worker with no value body, whose answer the caller's store holds.  A
 // dep on a hidden buffer names no argument.  The C writer reads it into each row, the bytecode
 // writer into the run image's worker (`RunWorker.owns`).
+// The record definition a heap type names (a variant's is its enum's), or -1
+// (`Data::another_record`'s `record_of`).
+fn heap_record(b: ir::Bundle, t: ir::TypeT) -> integer {
+  d = match base(t) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  x = b.data.definitions[d] ?? return -1;
+  // `DefType`'s ordinals: 3 an enum, 4 its variant, 5 a struct.
+  if x.def_type == 4 {
+    return x.parent;
+  }
+  if x.def_type == 3 || x.def_type == 5 { d } else { -1 }
+}
+
+// `@FR-F-Ret` — does `held` hold a record of another definition than `ret` names
+// (`Data::another_record`)?  Such a record is never a function's return buffer: renamed onto it,
+// the caller's store holds another layout and its displaced free releases a store the caller owns.
+pub fn another_record(b: ir::Bundle, held: ir::TypeT, ret: ir::TypeT) -> boolean {
+  vd = heap_record(b, held);
+  rd = heap_record(b, ret);
+  vd >= 0 && rd >= 0 && vd != rd
+}
+
 pub fn worker_answers_its_own(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
   if answers_a_copy(def) {
