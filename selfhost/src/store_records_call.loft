@@ -214,18 +214,18 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     return;
   }
   v = vv!;
-  unless_w: integer? = null;
-  for gi in rev(0..len(r.distinct_guards)) {
-    gp = r.distinct_guards[gi]!;
-    if pair_a(gp) == v && unless_w == null {
-      unless_w = pair_b(gp);
+  // Every name the tests around the hook spare: nested, each of them stands it down.
+  spared: vector<integer> = [];
+  for gp in r.distinct_guards {
+    if pair_a(gp) == v {
+      spared = iset_add(spared, pair_b(gp));
     }
   }
   twice_c: integer? = null;
   for sk in stores_of(state_pts(st, v)) {
     cv = lease_get(st.lease_copied, sk);
     if cv != null && sinfo_has(info_of(st, sk), ST_LIVE)
-        && (unless_w == null || unless_w! != cv!) && cv! != v && twice_c == null {
+        && !iset_has(spared, cv!) && cv! != v && twice_c == null {
       twice_c = cv!;
     }
   }
@@ -244,8 +244,8 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     displaced = cd >= 0 && cd < len(r.b.data.definitions) && ir::def_label(r.b.data.definitions[cd]!).starts_with("__closure_");
   }
   for sk in stores_of(state_pts(st, v)) {
-    if unless_w != null {
-      st.dropped_unless = iset_add(st.dropped_unless, pair_u16(sk, unless_w!));
+    if len(spared) > 0 {
+      st.dropped_unless = unless_union(st.dropped_unless, [UnlessRow { sk: sk, spared: spared }]);
     } else {
       st.dropped = iset_add(st.dropped, sk);
       if !displaced {
@@ -344,7 +344,7 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
       return;
     }
     for du in st.dropped_unless {
-      if pair_a(du) == sk {
+      if du.sk == sk {
         return;
       }
     }
@@ -603,7 +603,7 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
       for sk in stores_of(state_pts(st, dst_v!)) {
         st.dropped = iset_rem(st.dropped, sk);
         st.dropped_must = iset_rem(st.dropped_must, sk);
-        st.dropped_unless = [for du in st.dropped_unless if pair_a(du) != sk { du }];
+        st.dropped_unless = unless_without(st.dropped_unless, sk);
         st.lease_copied = lease_rem(st.lease_copied, sk);
         if carried != null {
           st.lease_copied = lease_put(st.lease_copied, sk, carried!);
@@ -799,7 +799,7 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
       for sk in stores_of(kept) {
         st.dropped = iset_rem(st.dropped, sk);
         st.dropped_must = iset_rem(st.dropped_must, sk);
-        st.dropped_unless = [for du in st.dropped_unless if pair_a(du) != sk { du }];
+        st.dropped_unless = unless_without(st.dropped_unless, sk);
         st.lease_copied = lease_rem(st.lease_copied, sk);
         st.tagged = iset_rem(st.tagged, sk);
       }

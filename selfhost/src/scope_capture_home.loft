@@ -1,0 +1,132 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — loft#2961, `@FR-L-CapOwn`: a vector local a closure captures in a loop has ONE backing.
+// Every vector literal mints a backing local of its own, so a captured local bound again on some
+// paths names one of two, and which one a leaving closure captured is a fact of the run.  Here the
+// later literals fill the first one's backing, so the local names that one on every path and the
+// frame's releases around the closure are decided by the text alone.  Only where every such bind
+// lies AHEAD of every build that captures the local: a bind after a build leaves the captured
+// elements to the closure, which still reads them.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_scan;
+use scope_backings;
+use scope_move_elide;
+use ir_pass_tree;
+
+// A literal bind of a captured local: the backing it fills, its place in the text, its loop depth.
+struct Bind { x: integer, backing: integer, at: integer, depth: integer }
+
+// The first build that captures a local, and whether one lies in a loop.
+struct Built { x: integer, at: integer, in_loop: boolean }
+
+struct Found {
+  at: integer,
+  binds: vector<Bind>,
+  // Locals bound to a value that is no literal of their own.
+  otherwise: vector<integer>,
+  built: vector<Built>
+}
+
+// Give each vector local captured in a loop one backing, where its binds allow it.
+pub fn one_backing_per_capture(code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
+  if env_variable("LOFT_NO_ONE_CAPTURED_BACKING") != null {
+    return code;
+  }
+  found = Found { at: 0, binds: [], otherwise: [], built: [] };
+  find(code, f, ops, 0, found);
+  found.built.sort_by(fn(e: Built) -> integer { e.x });
+  out = code;
+  for e in found.built {
+    binds = [for k in found.binds if k.x == e.x { k }];
+    if !e.in_loop || len(binds) == 0 || scope_fn::has(found.otherwise, e.x) {
+      continue;
+    }
+    home = binds[0]!.backing;
+    others: vector<integer> = [];
+    for k in binds {
+      if k.backing != home && !scope_fn::has(others, k.backing) {
+        others += [k.backing];
+      }
+    }
+    // The home lives where the first bind stands, which must hold every pass.
+    if len(others) == 0 || binds[0]!.depth != 0 || len([for k in binds if k.at > e.at { 1 }]) > 0
+        || names_another(f, e.x, home, others) {
+      continue;
+    }
+    for o in others {
+      out = rename_backing(out, o, home);
+    }
+    x = e.x;
+    f.variables[x].type_def = [scope_move_elide::with_deps(scope_fn::tp(f, x), [home])];
+  }
+  out
+}
+
+// Does a local the program declared, beside `x`, view it or one of its backings?  It would read the
+// elements of the later literal where it named those of the one before.
+fn names_another(f: ir::Function, x: integer, home: integer, others: vector<integer>) -> boolean {
+  for v in 0..scope_fn::count(f) {
+    if v != x && !scope_fn::is_compiler_generated(f, v) {
+      for d in scope_fn::depend(scope_fn::tp(f, v)) {
+        if d == x || d == home || scope_fn::has(others, d) {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
+fn rename_backing(n: ir::Node, from: integer, to: integer) -> ir::Node {
+  match n {
+    NdVar { n: v } => return if v == from { ir::NdVar { n: to } } else { n },
+    NdSet { var: v, inner } => return ir::NdSet { var: if v == from { to } else { v }, inner: rename_backing(inner, from, to) },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { rename_backing(c, from, to) }])
+}
+
+fn find(n: ir::Node, f: ir::Function, ops: scope_scan::Ops, depth: integer, found: Found) {
+  found.at += 1;
+  u = scope_fn::unspan(n);
+  inner_depth = if u is NdLoop { depth + 1 } else { depth };
+  match u {
+    NdSet { var: x, inner } => {
+      k = scope_backings::literal_backing_of(inner, f, ops.get_field);
+      if k >= 0 {
+        found.binds += [Bind { x: x, backing: k, at: found.at, depth: depth }];
+      } else if !(scope_fn::unspan(inner) is NdNull) {
+        found.otherwise += [x];
+      }
+    },
+    NdCall { def_nr: d, args } => if d == ops.set_dbref && len(args) > 2 {
+      r = ir_pass_tree::var_of(args[0]!) ?? -1;
+      x = ir_pass_tree::var_of(args[2]!) ?? -1;
+      if r >= 0 && x >= 0 && scope_fn::fn_label(f, r).starts_with("___clos_") {
+        note_build(found, x, depth > 0);
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    find(c, f, ops, inner_depth, found);
+  }
+}
+
+fn note_build(found: Found, x: integer, in_loop: boolean) {
+  for e in found.built {
+    if e.x == x {
+      e.in_loop = e.in_loop || in_loop;
+      return;
+    }
+  }
+  found.built += [Built { x: x, at: found.at, in_loop: in_loop }];
+}

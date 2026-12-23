@@ -109,6 +109,49 @@ pub fn skey_older(k: integer) -> boolean {
   (k & 1) != 0
 }
 
+// A store a drop hook ran on, and every local the tests around the hook spared (sorted).
+pub struct UnlessRow { pub sk: integer, pub spared: vector<integer> }
+
+fn unless_has(rows: vector<UnlessRow>, r: UnlessRow) -> boolean {
+  for x in rows {
+    if x.sk == r.sk && iset_eq(x.spared, r.spared) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn unless_copy(rows: vector<UnlessRow>) -> vector<UnlessRow> {
+  [for r in rows { UnlessRow { sk: r.sk, spared: [for w in r.spared { w }] } }]
+}
+
+pub fn unless_union(a: vector<UnlessRow>, b: vector<UnlessRow>) -> vector<UnlessRow> {
+  out = unless_copy(a);
+  for r in b {
+    if !unless_has(out, r) {
+      out += [UnlessRow { sk: r.sk, spared: [for w in r.spared { w }] }];
+    }
+  }
+  out
+}
+
+pub fn unless_eq(a: vector<UnlessRow>, b: vector<UnlessRow>) -> boolean {
+  if len(a) != len(b) {
+    return false;
+  }
+  for r in a {
+    if !unless_has(b, r) {
+      return false;
+    }
+  }
+  true
+}
+
+// The rows without those of the store `sk`.
+pub fn unless_without(rows: vector<UnlessRow>, sk: integer) -> vector<UnlessRow> {
+  unless_copy([for r in rows if r.sk != sk { r }])
+}
+
 pub fn pair_u16(a: integer, b: integer) -> integer {
   (a << 16) | (b & 65535)
 }
@@ -766,7 +809,8 @@ pub struct State {
   // The stores whose lease may be settled here; one handed to the caller may get its hook run a
   // second time there (`@FR-H-DropOnce`).
   pub dropped: vector<integer>,
-  pub dropped_unless: vector<integer>,
+  // A hook run under `OpDistinctStore(v, w)`: the store is settled except where it is a `w`'s.
+  pub dropped_unless: vector<UnlessRow>,
   pub dropped_must: vector<integer>,
   // `@FR-H-Drop`, the placeholder clause: stores minted into a caller's hidden call buffer (the
   // record pool's `@FR-R-Reuse` mint) that no call has answered on any path reaching here where they are live.  Such a store holds a
@@ -963,6 +1007,9 @@ pub struct Run {
   pub freed_temps: vector<integer>,
   pub par_sources: vector<ParSource>,
   pub member_tuple: boolean,
+  // Is the value being read an operand of a store identity test (`OpDistinctStore`)?  A fn-ref's
+  // closure asked for there (`OpFnRefClosure(f)`) is a reference compared, no read of its record.
+  pub identity_operand: boolean,
   pub pairs: vector<PlacePair>,
   pub shape: ShapeRun,
 }

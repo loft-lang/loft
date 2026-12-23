@@ -64,6 +64,7 @@ use scope_handles;
 use scope_capture_builds;
 use scope_rebound_captures;
 use scope_leaving_exit;
+use scope_capture_home;
 use store_records;
 use call_groups;
 
@@ -185,8 +186,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
         continue;
       }
       // A join copied into a container gives its bare call arms an owner before any analysis.
-      jr = scope_join_rewrite::write_out_joined_copies(b, d.code[0]!, d.variables);
       vars = scope_fn::copy_function(d.variables);
+      // `@FR-L-CapOwn` — a vector local captured in a loop has one backing.
+      homed = scope_capture_home::one_backing_per_capture(d.code[0]!, vars, ops);
+      jr = scope_join_rewrite::write_out_joined_copies(b, homed, vars);
       orig_code = scope_join_rewrite::reassociate_coalesce_chains(b, jr, vars);
       // `@FR-G-Hold` — a generator handle shared by a second holder takes a hold on its frame.
       orig_code = scope_handles::retain_shared_handles(b, d_nr, orig_code, vars);

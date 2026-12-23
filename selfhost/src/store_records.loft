@@ -1095,6 +1095,7 @@ fn run_fn(
     freed_temps: [],
     par_sources: [],
     member_tuple: false,
+    identity_operand: false,
     pairs: [],
     shape: ShapeRun {
       findings: [],

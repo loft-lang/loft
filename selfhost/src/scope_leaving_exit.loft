@@ -6,7 +6,8 @@
 // the closure it answers takes along the stores its record captured, and the frame's releases
 // ahead of it name none of them.  A forward walk knows which backing each captured local names and
 // which record captured it; a release on the way out of a store the leaving record holds on EVERY
-// path to it is dropped, and where the walk cannot say, the release stands.  Part of the scope and
+// path to it is dropped (a path on which the backing names nothing agrees with any other: its
+// release does nothing there), and where the walk cannot say, the release stands.  Part of the scope and
 // lifetime tracker (`@I60`).
 
 use ir;
@@ -20,12 +21,26 @@ struct Named {
   of: integer
 }
 
-// What holds on every path to the point the walk has reached: the backing whose store a local
-// names, the backings whose store a closure record captured, and the record local whose closure a
-// fn-ref local holds.
+// The slot of a closure record that captured a store.
+struct At {
+  rec: integer,
+  off: integer
+}
+
+// What is known of a backing local wherever the walk stands: `empty`, it names no store; else,
+// where it names one, every one of these holds of that store: the collection or record locals
+// that name it, and the closure record slots that captured it.
+struct Backing {
+  v: integer,
+  empty: boolean,
+  locals: vector<integer>,
+  slots: vector<At>
+}
+
+// What holds on every path to the point the walk has reached: what is known of each backing (one
+// not listed is unknown), and the record local whose closure a fn-ref local holds.
 struct Held {
-  backing: vector<Named>,
-  stores: vector<scope_scan::VarList>,
+  backings: vector<Backing>,
   closure: vector<Named>
 }
 
@@ -36,13 +51,23 @@ struct Exits {
   get_dbref: integer,
   free_ref: integer,
   free_distinct: integer,
-  changed: boolean
+  null_ref: integer,
+  conv_ref: integer,
+  distinct: integer,
+  changed: boolean,
+  // Only following the body, to learn what holds at a loop's head: no release is dropped.
+  learning: boolean,
+  // What holds at each `continue` of the loops being followed.
+  continues: vector<Held>
+}
+
+fn copy_backing(k: Backing) -> Backing {
+  Backing { v: k.v, empty: k.empty, locals: [for i in k.locals { i }], slots: [for s in k.slots { At { rec: s.rec, off: s.off } }] }
 }
 
 fn copy_held(h: Held) -> Held {
   Held {
-    backing: [for n in h.backing { Named { local: n.local, of: n.of } }],
-    stores: [for s in h.stores { scope_scan::VarList { v: s.v, items: [for i in s.items { i }] } }],
+    backings: [for k in h.backings { copy_backing(k) }],
     closure: [for n in h.closure { Named { local: n.local, of: n.of } }]
   }
 }
@@ -58,19 +83,104 @@ fn named(m: vector<Named>, local: integer) -> integer {
 
 // `v` names another store from here on.
 fn forget(h: Held, v: integer) {
-  h.backing = [for n in h.backing if n.local != v && n.of != v { Named { local: n.local, of: n.of } }];
   h.closure = [for n in h.closure if n.local != v && n.of != v { Named { local: n.local, of: n.of } }];
-  h.stores = [for s in h.stores if s.v != v { scope_scan::VarList { v: s.v, items: [for i in s.items if i != v { i }] } }];
+  h.backings = [for k in h.backings if k.v != v {
+    Backing { v: k.v, empty: k.empty, locals: [for i in k.locals if i != v { i }], slots: [for s in k.slots if s.rec != v { At { rec: s.rec, off: s.off } }] }
+  }];
+}
+
+// The slot `off` of the record `r` (every slot, where `off` is -1) no longer names what it captured.
+fn let_go(h: Held, r: integer, off: integer) {
+  h.backings = [for k in h.backings {
+    Backing { v: k.v, empty: k.empty, locals: [for i in k.locals { i }], slots: [for s in k.slots if s.rec != r || (off >= 0 && s.off != off) { At { rec: s.rec, off: s.off } }] }
+  }];
+}
+
+fn set_backing(h: Held, k: Backing) {
+  h.backings = [for o in h.backings if o.v != k.v { copy_backing(o) }];
+  h.backings += [k];
+}
+
+fn nothing(v: integer) -> Backing {
+  Backing { v: v, empty: true, locals: [], slots: [] }
+}
+
+// The slot `off` of the record `r` captured the store the local `x` names.
+fn capture(h: Held, r: integer, off: integer, x: integer) {
+  h.backings = [for k in h.backings {
+    c = copy_backing(k);
+    if !c.empty && scope_fn::has(c.locals, x) && !has_slot(c, r, off) {
+      c.slots += [At { rec: r, off: off }];
+    }
+    c
+  }];
+}
+
+// Does `k` say the record `r` holds it, in the slot `off` (in any, where `off` is -1)?
+fn has_slot(k: Backing, r: integer, off: integer) -> boolean {
+  for s in k.slots {
+    if s.rec == r && (off < 0 || s.off == off) {
+      return true;
+    }
+  }
+  false
+}
+
+fn holds(h: Held, r: integer, off: integer, b: integer) -> boolean {
+  for k in h.backings {
+    if k.v == b {
+      return !k.empty && has_slot(k, r, off);
+    }
+  }
+  false
+}
+
+// The record `r` names no store here, so neither does a backing it would hold.
+fn without(h: Held, r: integer) {
+  h.backings = [for k in h.backings { if !k.empty && has_slot(k, r, -1) { nothing(k.v) } else { copy_backing(k) } }];
+}
+
+fn meet_backing(k: Backing, o: Backing) -> Backing {
+  if o.empty {
+    return copy_backing(k);
+  }
+  if k.empty {
+    return copy_backing(o);
+  }
+  Backing { v: k.v, empty: false, locals: [for i in k.locals if scope_fn::has(o.locals, i) { i }], slots: [for s in k.slots if has_slot(o, s.rec, s.off) { At { rec: s.rec, off: s.off } }] }
 }
 
 // Keep what `other` holds too.
 fn meet(h: Held, other: Held) {
-  h.backing = [for n in h.backing if named(other.backing, n.local) == n.of { Named { local: n.local, of: n.of } }];
   h.closure = [for n in h.closure if named(other.closure, n.local) == n.of { Named { local: n.local, of: n.of } }];
-  h.stores = [for s in h.stores if scope_scan::list_has_key(other.stores, s.v) {
-    theirs = scope_scan::list_of(other.stores, s.v);
-    scope_scan::VarList { v: s.v, items: [for i in s.items if scope_fn::has(theirs, i) { i }] }
-  }];
+  kept: vector<Backing> = [];
+  for k in h.backings {
+    for o in other.backings {
+      if o.v == k.v {
+        kept += [meet_backing(k, o)];
+      }
+    }
+  }
+  h.backings = kept;
+}
+
+// `next` came out of `head` by taking facts away: is it `head` still?
+fn unchanged(head: Held, next: Held) -> boolean {
+  if len(head.backings) != len(next.backings) || len(head.closure) != len(next.closure) {
+    return false;
+  }
+  for k in head.backings {
+    same = false;
+    for o in next.backings {
+      if o.v == k.v {
+        same = o.empty == k.empty && len(o.locals) == len(k.locals) && len(o.slots) == len(k.slots);
+      }
+    }
+    if !same {
+      return false;
+    }
+  }
+  true
 }
 
 // Drop the releases a `return` inside a loop would make of what the returned closure holds.
@@ -90,9 +200,14 @@ pub fn keep_captures_at_loop_returns(b: ir::Bundle, from: integer, settled: vect
       get_dbref: ops.get_dbref,
       free_ref: ops.free_ref,
       free_distinct: ops.free_if_distinct,
-      changed: false
+      null_ref: ops.null_ref_sentinel,
+      conv_ref: scope_fn::def_nr(b, "OpConvBoolFromRef"),
+      distinct: scope_fn::def_nr(b, "OpDistinctStore"),
+      changed: false,
+      learning: false,
+      continues: []
     };
-    h = Held { backing: [], stores: [], closure: [] };
+    h = Held { backings: [], closure: [] };
     code = exit_walk(b, d.variables, x, d.code[0]!, h, false);
     if x.changed {
       b.data.definitions[i].code = [code];
@@ -138,23 +253,28 @@ fn leaves(v: ir::Node) -> boolean {
 fn exit_walk(b: ir::Bundle, f: ir::Function, x: Exits, n: ir::Node, h: Held, in_loop: boolean) -> ir::Node {
   match n {
     NdLoop { block } => {
-      // What the body touches is not known at its head, on any pass.
+      pass = at_the_head(b, f, x, block[0]!.operators, h);
+      walked = exit_list(b, f, x, block[0]!.operators, pass, true);
+      // A `break` leaves from anywhere, so after the loop what it touches is unknown.
       for op in block[0]!.operators {
         forget_touched(x, op, h);
       }
-      pass = copy_held(h);
-      return ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, exit_list(b, f, x, block[0]!.operators, pass, true))] };
+      return ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, walked)] };
+    },
+    NdContinue => {
+      x.continues += [copy_held(h)];
+      return n;
     },
     NdBlock { block } => return ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, exit_list(b, f, x, block[0]!.operators, h, in_loop))] },
     NdInsert { items } => return ir::NdInsert { items: exit_list(b, f, x, items, h, in_loop) },
     NdIf { cond, t, f: alt } => {
       c2 = exit_walk(b, f, x, cond, h, in_loop);
       other = copy_held(h);
+      read_test(x, c2, h, other);
       t2 = exit_walk(b, f, x, t, h, in_loop);
       f2 = exit_walk(b, f, x, alt, other, in_loop);
       if leaves(t2) {
-        h.backing = other.backing;
-        h.stores = other.stores;
+        h.backings = other.backings;
         h.closure = other.closure;
       } else if !leaves(f2) {
         meet(h, other);
@@ -173,7 +293,9 @@ fn exit_walk(b: ir::Bundle, f: ir::Function, x: Exits, n: ir::Node, h: Held, in_
       }
       forget(h, v);
       if bk >= 0 && bk != v {
-        h.backing += [Named { local: v, of: bk }];
+        set_backing(h, Backing { v: bk, empty: false, locals: [v], slots: [] });
+      } else if is_nothing(x, rhs) {
+        set_backing(h, nothing(v));
       }
       if r >= 0 {
         h.closure += [Named { local: v, of: r }];
@@ -191,15 +313,11 @@ fn exit_walk(b: ir::Bundle, f: ir::Function, x: Exits, n: ir::Node, h: Held, in_
         forget(h, at);
       } else if d == x.set_dbref {
         c = if len(walked) > 2 { ir_pass_tree::var_of(walked[2]!) ?? -1 } else { -1 };
-        if c < 0 {
-          h.stores = [for s in h.stores if s.v != at { scope_scan::VarList { v: s.v, items: [for i in s.items { i }] } }];
-        } else {
-          // A record that only borrows the capture leaves it to the frame.
-          off = ir_pass_tree::int_of(walked[1]!) ?? -1;
-          bk = named(h.backing, c);
-          if off >= 0 && bk >= 0 && scope_rebound_captures::cascade_frees_slot(b, f, at, off, x.free_ref, x.get_dbref) {
-            scope_scan::list_add(h.stores, at, bk);
-          }
+        off = if len(walked) > 1 { ir_pass_tree::int_of(walked[1]!) ?? -1 } else { -1 };
+        let_go(h, at, off);
+        // A record that only borrows the capture leaves it to the frame.
+        if c >= 0 && off >= 0 && scope_rebound_captures::cascade_frees_slot(b, f, at, off, x.free_ref, x.get_dbref) {
+          capture(h, at, off, c);
         }
       } else {
         gone = scope_rebound_captures::released_local(call, x.free_ref, x.free_distinct);
@@ -218,6 +336,79 @@ fn exit_walk(b: ir::Bundle, f: ir::Function, x: Exits, n: ir::Node, h: Held, in_
   ir_pass_tree::with_children(n, [for ch in kids { exit_walk(b, f, x, ch, h, in_loop) }])
 }
 
+fn is_nothing(x: Exits, v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdNull => true,
+    NdCall { def_nr: d } => d == x.null_ref,
+    _ => false
+  }
+}
+
+// What a test the scope pass writes says in each arm: a record that is not there holds nothing,
+// and a backing apart from the slot of the record that would hold it names nothing.
+fn read_test(x: Exits, cond: ir::Node, then_h: Held, alt_h: Held) {
+  match scope_fn::unspan(cond) {
+    NdCall { def_nr: d, args } => {
+      v = if len(args) > 0 { ir_pass_tree::var_of(args[0]!) ?? -1 } else { -1 };
+      if v < 0 {
+        return;
+      }
+      if d == x.conv_ref {
+        without(alt_h, v);
+      } else if d == x.distinct && len(args) > 1 {
+        match scope_fn::unspan(args[1]!) {
+          NdCall { def_nr: g, args: of } => if g == x.get_dbref && len(of) == 2 {
+            r = ir_pass_tree::var_of(of[0]!) ?? -1;
+            off = ir_pass_tree::int_of(of[1]!) ?? -1;
+            if r >= 0 && off >= 0 && holds(then_h, r, off, v) {
+              set_backing(then_h, nothing(v));
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+// What holds at the head of a loop on EVERY pass: what holds before it, less what a pass does not
+// leave as it found it.  Each round only takes facts away, so it settles; where it has not within a
+// few rounds, everything the body touches is unknown.
+fn at_the_head(b: ir::Bundle, f: ir::Function, x: Exits, body: vector<ir::Node>, before: Held) -> Held {
+  learning = x.learning;
+  outer = [for c in x.continues { copy_held(c) }];
+  x.learning = true;
+  head = copy_held(before);
+  falls_through = len([for op in body if leaves(op) { 1 }]) == 0;
+  settled = false;
+  for _ in 0..4 {
+    end = copy_held(head);
+    x.continues = [];
+    exit_list(b, f, x, body, end, true);
+    next = copy_held(head);
+    if falls_through {
+      meet(next, end);
+    }
+    for c in x.continues {
+      meet(next, c);
+    }
+    settled = unchanged(head, next);
+    if settled {
+      break;
+    }
+    head = next;
+  }
+  x.learning = learning;
+  x.continues = outer;
+  if !settled {
+    for op in body {
+      forget_touched(x, op, head);
+    }
+  }
+  head
+}
+
 fn exit_list(b: ir::Bundle, f: ir::Function, x: Exits, ops: vector<ir::Node>, h: Held, in_loop: boolean) -> vector<ir::Node> {
   answered = -1;
   if in_loop {
@@ -233,9 +424,13 @@ fn exit_list(b: ir::Bundle, f: ir::Function, x: Exits, ops: vector<ir::Node>, h:
     if answered >= 0 {
       gone = scope_rebound_captures::released_local(op, x.free_ref, x.free_distinct);
       r = named(h.closure, answered);
-      if gone >= 0 && r >= 0 && scope_fn::has(scope_scan::list_of(h.stores, r), gone) {
-        out += [ir::NdNull];
-        x.changed = true;
+      if gone >= 0 && r >= 0 && holds(h, r, -1, gone) {
+        if x.learning {
+          out += [op];
+        } else {
+          out += [ir::NdNull];
+          x.changed = true;
+        }
         continue;
       }
     }

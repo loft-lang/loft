@@ -1384,7 +1384,7 @@ pub fn clone_state(s: State) -> State {
     records: [for x in s.records { x }],
     placed: [for x in s.placed { x }],
     dropped: [for x in s.dropped { x }],
-    dropped_unless: [for x in s.dropped_unless { x }],
+    dropped_unless: unless_copy(s.dropped_unless),
     dropped_must: [for x in s.dropped_must { x }],
     placeholders: [for x in s.placeholders { x }],
     lease_copied: lc,
