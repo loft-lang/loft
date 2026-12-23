@@ -148,7 +148,6 @@ one is removed before its PR opens, and a stream that needs one adds the case to
 | site | mechanism | what it decides at run time | removed by |
 |---|---|---|---|
 | `src/capture_takeover.rs` (@C180) | M6, with its M2–M5 tests | whether a kept closure takes its owner's store at the owner's end | @PLN239 P5 S9 |
-| `src/scopes/args.rs` (`&` write-back, @PLN236 P2-R1) | M2 | whether a link handed to a `&` parameter still names its source's store | @PLN239 P4 |
 
 ## The PR phase
 

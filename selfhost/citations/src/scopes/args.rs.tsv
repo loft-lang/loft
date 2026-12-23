@@ -3,6 +3,4 @@ port	selfhost/src/scope.loft
 port	selfhost/src/scope_args.loft
 port	selfhost/src/scope_scan.loft
 registered	BOTH_BACKEND_SWITCHES.md	names the home doc of the `LOFT_NO_CHILD_REC_TAKES` switch, which is never carried
-registered	loft#2145	the port owes it: the call-site write-back of a `&` link a callee may swap (`amp_writeback`; the write lands through write-into-place); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	@C185	the port owes it: the `call_may_displace` gate of the call-site write-back of a `&` link; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	@PLN249	the port places no callee from a header: every callee body is in hand, so the append rewrite reads the body	selfhost/src/scope_args.loft

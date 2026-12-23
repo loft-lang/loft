@@ -318,10 +318,6 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   mix ownership be moved into a callee that may answer it (`variants::SiteCx::mixes_ownership`):
   the callee frees `h`'s record on a run where the local viewed it, or a store its witness
   releases again.  `LOFT_STRICT_STORES=1` and `LOFT_OWN_ORACLE=check-records` report it.
-- **`LOFT_NO_LINK_ARG_WRITE_BACK=1`** (scope pass, BOTH backends) leaves a record `&` link
-  handed to a `&` parameter re-pointed by the callee's whole-value write
-  (`scopes::args`): the link follows the new record and its source keeps the old value, where
-  `(B-Ref-Write)` writes the source.
 - **`LOFT_NO_BIND_SPELLING_REFUSE=1`** (parser, BOTH backends) accepts a `&` bind of a live
   binding bound plain (`link-of-a-copy`): the program reads the wrong record, a null or panics.
 - **`LOFT_NO_ARG_BRANCH_ROOTS=1`** (scope pass, BOTH backends) reads no arm of a `??` or `if`

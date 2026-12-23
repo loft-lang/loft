@@ -123,7 +123,6 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     fnref_depth: 0,
     keep_build_target: -1,
     pending_fkeep: -1,
-    view_rebind: [],
     rbuf_buf: -1,
     rbuf_flag: -1,
     entry_buf: -1,
@@ -320,14 +319,6 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       function.variables[v].skip_free = true;
     }
   }
-  // loft#2145 — the view locals a `&` callee may rebind, and the snapshot of the store each views.
-  for v in view_rebind_locals(s, b, orig_code, function) {
-    w = scope_fn::add_temp_var(function, "__vrb_{scope_fn::name(function, v)}", scope_fn::without_deps(scope_fn::tp(function, v)));
-    function.variables[w].type_def = [scope_inline_returns::with_deps(scope_fn::tp(function, w), [w])];
-    scope_scan::set_scope_of(s, w, 0);
-    s.var_order += [w];
-    scope_scan::put(s.view_rebind, v, w);
-  }
   // @PLN219 `@FR-B-Ref-Repoint` — the cell a `&` parameter is re-pointed to lives for the whole
   // function.
   slot_cells: vector<integer> = [];
@@ -431,18 +422,6 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // loft#1515 — and every hand-off flag: before the branch runs no copy has taken the source's
   // release.
   head = prepend_ops([for fl in scope_handoff::handoff_flags(s) { scope_fn::v_set(fl, ir::NdBoolean { b: false }) }], head);
-  if len(s.view_rebind) > 0 {
-    put_ref = scope_fn::def_nr(b, "OpPutRef");
-    vrb_ws: vector<integer> = [];
-    for w in s.view_rebind {
-      v = w#index;
-      if w >= 0 {
-        code = snapshot_after_bind(code, v, w, put_ref).node;
-        vrb_ws += [w];
-      }
-    }
-    head = prepend_ops([for w in vrb_ws { scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }) }], head);
-  }
   head = prepend_ops([for c in slot_cells { scope_fn::v_set(c, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }) }], head);
   // An owner witness starts at the null SENTINEL: before the local's first owning assignment
   // there is no store of its own to release (@FR-H-FreeNull).
@@ -839,120 +818,6 @@ fn captures_record_fnref(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean
     }
   }
   false
-}
-
-struct SnapStep {
-  node: ir::Node,
-  done: boolean
-}
-
-// The record view locals a `&` callee may rebind, bound
-// once by a statement, each snapshotted after its bind.  An argument is left to loft#1287's
-// release, a compiler temp is a slot, and a witnessed local keeps its owner witness.
-fn view_rebind_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
-  rebound = scope_buffers::amp_rebound_locals(b, s.ops.create_stack, [code]);
-  if len(rebound) == 0 {
-    return [];
-  }
-  out: vector<integer> = [];
-  for v in rebound {
-    has_other_dep = false;
-    for d in scope_fn::deps(f, v) {
-      if d != v {
-        has_other_dep = true;
-      }
-    }
-    if !scope_fn::is_argument(f, v)
-      && !scope_fn::is_compiler_generated(f, v)
-      && scope_scan::get(s.owner_witness, v) < 0
-      && scope_fn::is_record(scope_fn::tp(f, v))
-      && has_other_dep
-      && count_sets_of(code, v) == 1
-      && bound_by_statement(code, v) {
-      out += [v];
-    }
-  }
-  scope_handles::sorted(out)
-}
-
-fn count_sets_of(n: ir::Node, v: integer) -> integer {
-  u = scope_fn::unspan(n);
-  c = match u { NdSet { var: x } => if x == v { 1 } else { 0 }, _ => 0 };
-  for ch in scope_fn::children(u) {
-    c += count_sets_of(ch, v);
-  }
-  c
-}
-
-// Is `v`'s bind a statement of some block, not nested inside an expression?
-fn bound_by_statement(n: ir::Node, v: integer) -> boolean {
-  u = scope_fn::unspan(n);
-  match u {
-    NdBlock { block } => {
-      for op in block[0]!.operators {
-        match scope_fn::unspan(op) {
-          NdSet { var: x } => if x == v { return true; },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  for ch in scope_fn::children(u) {
-    if bound_by_statement(ch, v) {
-      return true;
-    }
-  }
-  false
-}
-
-// Insert `OpPutRef(w, v)` after the statement that binds `v`.
-fn snapshot_after_bind(n: ir::Node, v: integer, w: integer, put: integer) -> SnapStep {
-  match n {
-    NdSpan { pos, inner } => {
-      r = snapshot_after_bind(inner, v, w, put);
-      return SnapStep { node: ir::NdSpan { pos: pos, inner: r.node }, done: r.done };
-    },
-    NdBlock { block } => {
-      bl = block[0]!;
-      hit = -1;
-      for op in bl.operators {
-        if hit < 0 {
-          match scope_fn::unspan(op) {
-            NdSet { var: x } => if x == v { hit = op#index; },
-            _ => {}
-          }
-        }
-      }
-      if hit >= 0 {
-        ops: vector<ir::Node> = [];
-        for op in bl.operators {
-          ops += [op];
-          if op#index == hit {
-            ops += [ir::NdCall { def_nr: put, args: [ir::NdVar { n: w }, ir::NdVar { n: v }] }];
-          }
-        }
-        return SnapStep { node: ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] }, done: true };
-      }
-    },
-    _ => {}
-  }
-  kids: vector<ir::Node> = [];
-  done = false;
-  for ch in scope_fn::children(n) {
-    if !done {
-      r = snapshot_after_bind(ch, v, w, put);
-      kids += [r.node];
-      done = r.done;
-    } else {
-      kids += [ch];
-    }
-  }
-  if done {
-    SnapStep { node: ir_pass_tree::with_children(n, kids), done: true }
-  } else {
-    SnapStep { node: n, done: false }
-  }
 }
 
 // The locals whose one real bind follows a null of
