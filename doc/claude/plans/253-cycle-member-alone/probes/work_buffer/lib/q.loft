@@ -1,0 +1,6 @@
+// @PLN253 P0 probe (@FR-R-WorkBuffer): twice hands sum_sq a buffer and calls back into p.
+use p;
+
+pub fn twice(n: integer) -> integer {
+  p::sum_sq(n) * 2 + p::start(n - 1)
+}

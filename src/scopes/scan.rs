@@ -176,6 +176,28 @@ impl Scopes<'_> {
         Some(crate::data::v_if(live, give_back, Value::Null))
     }
 
+    /// The byte position of the slot the closure record in local `rec` holds capture `c` in,
+    /// a slot of this frame's own in a fn field's union record included (`capture_slot`).
+    pub(super) fn capture_release_slot(
+        &self,
+        function: &Function,
+        data: &Data,
+        rec: u16,
+        c: u16,
+    ) -> Option<i32> {
+        let Type::Reference(record, _) = function.tp(rec).base() else {
+            return None;
+        };
+        let a = super::capture_builds::capture_slot(data, function, *record, function.name(c));
+        if a == usize::MAX {
+            return None;
+        }
+        let pos = self
+            .database
+            .position(data.def(*record).known_type(), &data.attr_name(*record, a));
+        (pos != u16::MAX).then_some(i32::from(pos))
+    }
+
     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
     fn capture_slot_pos(&self, function: &Function, data: &Data, rec: u16, c: u16) -> Option<i32> {
         let c = *self.var_mapping.get(&c).unwrap_or(&c);

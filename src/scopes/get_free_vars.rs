@@ -7,14 +7,14 @@
 
 use super::backings::{member_backing, outer_collection_backing};
 use super::capture_adoption::{
-    closure_record_leaves_frame, closure_records_of_source, link_written_closure_records,
-    owning_record_locals, per_run_capture_owners,
+    closure_record_leaves_frame, closure_records_of_source, left_behind_records,
+    link_written_closure_records, owning_record_locals, per_run_capture_owners,
 };
 use super::capture_builds::{
     adoption_build_is_conditional, capture_adoption_owns_free, capture_store,
     escaping_record_holds, escaping_record_holds_buffer, free_unless_leaver_holds,
     free_unless_record_built, join_capture_witness, reassigned_join_capture_slot,
-    rebound_capture_slots,
+    rebound_capture_slots, record_lets_go,
 };
 use super::free_vars::Delivered;
 use super::tuple_members::{MemberFacts, tuple_owned_elem_frees};
@@ -275,6 +275,10 @@ impl Scopes<'_> {
         // loft#2835 — the record slots a pass's guarded frees read, cleared after them: the
         // record is held by the fn-ref the build bound, and the next pass asks of its own.
         let mut pass_records: Vec<u16> = Vec::new();
+        // `@FR-L-CapOwn` — the records left behind let go of a capture the frame releases itself
+        // (`left_behind_records`), ahead of every release: a host freed first would take the
+        // record's slot with it.
+        let mut let_go: Vec<Value> = Vec::new();
         let vars = self.claimants_after_their_tuples(self.variables(to_scope));
         // loft#2145 — the view locals among them a `&` callee may have rebound (released last
         // below, from this list: the sweep consumes `vars`).
@@ -826,7 +830,36 @@ impl Scopes<'_> {
                             }
                         }
                     }
-                    guarded.push(free_unless_record_built(v, &records, None, hook, data));
+                    // `@FR-L-CapOwn` — a record left behind for `v` (built in a field of a
+                    // struct whose release leads back to `v`'s) never releases it: it lets go
+                    // of the capture ahead of every release, and the frame keeps its own.
+                    let behind = left_behind_records(
+                        data,
+                        function,
+                        self.d_nr,
+                        &self.capture_build_backing,
+                        v,
+                        &records,
+                    );
+                    let mut waits: Vec<u16> = Vec::new();
+                    for &r in &records {
+                        match behind
+                            .contains(&r)
+                            .then(|| self.capture_release_slot(function, data, r, v))
+                            .flatten()
+                        {
+                            Some(off) => let_go.push(record_lets_go(r, off, data)),
+                            None => waits.push(r),
+                        }
+                    }
+                    guarded.push(if waits.is_empty() {
+                        match hook {
+                            Some(hook) => Value::Insert(vec![hook, call("OpFreeRef", v, data)]),
+                            None => call("OpFreeRef", v, data),
+                        }
+                    } else {
+                        free_unless_record_built(v, &waits, None, hook, data)
+                    });
                 }
                 if function.is_skip_free(v) && inject_free_skipfree() == Some(function.name(v)) {
                     ls.push(Value::Call(
@@ -1579,6 +1612,10 @@ impl Scopes<'_> {
         if !scratches.is_empty() {
             scratches.append(&mut ls);
             ls = scratches;
+        }
+        if !let_go.is_empty() {
+            let_go.append(&mut ls);
+            ls = let_go;
         }
         self.pair_literal_buffers(&mut ls, data, function, return_sources);
         readers_before_their_witnesses(&mut ls, data);

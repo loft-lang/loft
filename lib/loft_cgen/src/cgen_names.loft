@@ -168,120 +168,30 @@ pub fn original_name(d: ir::Definition) -> text {
   binds::original_name(d)
 }
 
-// `Data::def_nr("n_main")` (`get_or_std`): the program's own `main` — the definition of that
-// name in the program's source — before one of the same name elsewhere (a library's).
+// A program's files named from its roots (`source_name`): the helpers live in `opt_names`, which
+// orders a unit's functions by these names too.
 pub fn main_index(b: ir::Bundle) -> integer {
-  found = -1;
-  for d in b.data.definitions {
-    if d.name == "n_main" && (found < 0 || d.source == b.data.source) {
-      if found < 0 || b.data.definitions[found]!.source != b.data.source {
-        found = d#index;
-      }
-    }
-  }
-  found
+  opt_names::main_index(b)
 }
 
-// The directory of path `p` (`Path::parent`), "" for a bare name.
 pub fn parent_of(p: text) -> text {
-  at = -1;
-  for c in p {
-    if c == '/' {
-      at = c#index;
-    }
-  }
-  if at < 0 { "" } else if at == 0 { "/" } else { p[0..at] }
+  opt_names::parent_of(p)
 }
 
-// The file `main` was read from (`Data::source_roots`' `file_of(def_nr("n_main"))`).
 pub fn main_file(b: ir::Bundle) -> text {
-  m = main_index(b);
-  if m < 0 { "" } else { b.data.definitions[m]!.position.file }
+  opt_names::main_file(b)
 }
 
-// The directory the standard library was read from: that of the first standard-library
-// definition with a file (`STD_SOURCE`, source 0).
 pub fn std_dir(b: ir::Bundle) -> text {
-  for d in b.data.definitions {
-    if d.source == 0 && d.position.file != "" {
-      return parent_of(d.position.file);
-    }
-  }
-  ""
+  opt_names::std_dir(b)
 }
 
-// `source_name::program_dir`: the program's project root — the nearest directory at or above
-// its `main`'s that holds a `loft.toml` (`resolution_scope::project_root`) — else `main`'s own
-// directory.  The Rust side starts from the canonical directory; a path is taken here as the
-// definitions spell it, which agrees wherever no part of it is a symbolic link.
 pub fn program_dir(main_file: text) -> text {
-  if main_file == "" {
-    return "";
-  }
-  start = if is_dir(main_file) { main_file } else { parent_of(main_file) };
-  if start == "" {
-    start = directory();
-  }
-  cur = start;
-  for _ in 0..4096 {
-    if exists("{cur}/loft.toml") {
-      return cur;
-    }
-    up = parent_of(cur);
-    if up == "" || up == cur {
-      break;
-    }
-    cur = up;
-  }
-  parent_of(main_file)
+  opt_names::program_dir(main_file)
 }
 
-// `file` below directory `dir`: the rest after `dir/`, null when it is not below it.
-fn beneath(file: text, dir: text) -> text? {
-  d = dir;
-  #decreases d.size()
-  while d.ends_with("/") {
-    d = d[0..d.size() - 1];
-  }
-  if d == "" || !file.starts_with("{d}/") {
-    return null;
-  }
-  file[d.size() + 1..file.size()]
-}
-
-// `source_name` against the roots `main_dir` and `std_dir`.
 pub fn name_from(file: text, main_dir: text, std_dir: text) -> text {
-  if !file.starts_with("/") {
-    return file;
-  }
-  std_rest = beneath(file, std_dir);
-  if std_rest != null {
-    return "default/{std_rest}";
-  }
-  main_rest = beneath(file, main_dir);
-  if main_rest != null {
-    return main_rest;
-  }
-  cur = parent_of(file);
-  #ends "cur climbs one directory per round (parent_of) until it is empty or the root; a loft.toml returns or breaks"
-  while cur != "" && cur != "/" {
-    if exists("{cur}/loft.toml") {
-      holder = parent_of(cur);
-      rest = beneath(file, holder);
-      if rest != null {
-        return rest;
-      }
-      break;
-    }
-    cur = parent_of(cur);
-  }
-  at = -1;
-  for c in file {
-    if c == '/' {
-      at = c#index;
-    }
-  }
-  file[at + 1..file.size()]
+  opt_names::name_from(file, main_dir, std_dir)
 }
 
 // `name` as a C identifier, injectively (`c::c_ident`): a letter or digit stays, `_` is `__`,

@@ -1,0 +1,201 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// One interprocedural parameter question's answers over a pass (`ParamWalk`): is a parameter
+// reassigned (`scope_buffers::callee_param_reassigns`), rebound to a store the callee owns
+// (`el_ex_call::param_rebinds_owned`), or written whole
+// (`el_amp_advice::callee_param_whole_writes`) — here or by a callee it is handed on to.
+//
+// A function's answer is what its own body does to each parameter, joined with what each
+// callee's answer does to the argument it is handed.  Over a cycle of calls that is a least
+// fixpoint: the functions of one cycle (Tarjan's strongly connected components, found as the
+// walk goes) are walked again until no answer grows, so every answer is final and the same
+// from whichever function the question entered the cycle.
+//
+// The Rust keeps the whole query in one method; here the question's own walk calls the steps,
+// because the walk of a body differs per question:
+//
+//   if param_walk::known(w, f) { return param_walk::answer(w, f); }
+//   if <no body> { return param_walk::leaf(w, f, n); }
+//   param_walk::enter(w, f, n);
+//   members = param_walk::leave(w, f, <the body's own answer>);
+//   if len(members) > 0 {
+//     loop: for m in members { grew = param_walk::grow(w, m, <m's body's answer>) || grew }
+//     param_walk::settled(w, members);
+//   }
+//   param_walk::answer(w, f)
+use ir;
+
+pub struct PwDone {
+  f: integer,
+  w: vector<boolean>
+}
+
+pub struct PwOpen {
+  f: integer,
+  idx: integer,
+  w: vector<boolean>
+}
+
+pub struct ParamWalk {
+  // Final answers.
+  done: hash<PwDone[f]>,
+  // The functions still on the walk's stack: their Tarjan index and their answer so far.
+  open: hash<PwOpen[f]>,
+  stack: vector<integer>,
+  // Per open frame, the lowest index its walk reached (Tarjan's low-link).
+  lows: vector<integer>,
+  next: integer,
+  // The open functions a walk asked about while they were open: a cycle through them.
+  looped: vector<integer>,
+  // Above 0 while a cycle is walked again to its fixpoint: its members answer from `open`,
+  // and no frame's low-link moves.
+  settling: integer
+}
+
+pub fn new() -> ParamWalk {
+  ParamWalk { done: [], open: [], stack: [], lows: [], next: 0, looped: [], settling: 0 }
+}
+
+// Is `f` answered — finally, or (inside a cycle still being walked) so far?  Asked about an
+// open function it notes the cycle: the asking frame's low-link reaches `f`'s index.
+pub fn known(w: &ParamWalk, f: integer) -> boolean {
+  if w.done[f] != null {
+    return true;
+  }
+  o = w.open[f];
+  if o == null {
+    return false;
+  }
+  last = len(w.lows) - 1;
+  if w.settling == 0 && last >= 0 && o!.idx < w.lows[last]! {
+    w.lows[last] = o!.idx;
+  }
+  if !w.looped.contains(f) {
+    w.looped += [f];
+  }
+  true
+}
+
+// `f`'s answer: the final one, else the one so far, else none.
+pub fn answer(w: ParamWalk, f: integer) -> vector<boolean> {
+  d = w.done[f];
+  if d != null {
+    return [for x in d!.w { x }];
+  }
+  o = w.open[f];
+  if o != null {
+    return [for x in o!.w { x }];
+  }
+  []
+}
+
+// A function without a body, or without parameters: it writes none of them.
+pub fn leaf(w: &ParamWalk, f: integer, n: integer) -> vector<boolean> {
+  none: vector<boolean> = [for _ in 0..n { false }];
+  w.done += [PwDone { f: f, w: none }];
+  [for _ in 0..n { false }]
+}
+
+// Open `f` before its body is walked.
+pub fn enter(w: &ParamWalk, f: integer, n: integer) {
+  idx = w.next;
+  w.next += 1;
+  none: vector<boolean> = [for _ in 0..n { false }];
+  w.open += [PwOpen { f: f, idx: idx, w: none }];
+  w.stack += [f];
+  w.lows += [idx];
+}
+
+// Join `out` into open `f`'s answer; did it grow?
+pub fn grow(w: &ParamWalk, f: integer, out: vector<boolean>) -> boolean {
+  o = w.open[f];
+  if o == null {
+    return false;
+  }
+  idx = o!.idx;
+  old = o!.w;
+  grew = false;
+  joined: vector<boolean> = [];
+  for x in old {
+    j = x || (out[x#index] ?? false);
+    if j && !x {
+      grew = true;
+    }
+    joined += [j];
+  }
+  if grew {
+    w.open[f] = null;
+    w.open += [PwOpen { f: f, idx: idx, w: joined }];
+  }
+  grew
+}
+
+// Close `f` after its body's own answer `out`: the members of the cycle `f` is the first of,
+// when they must be walked again to their fixpoint (then `settled` closes them), else none —
+// `f` is then final, or one of a cycle a function still open settles.
+pub fn leave(w: &ParamWalk, f: integer, out: vector<boolean>) -> vector<integer> {
+  grow(w, f, out);
+  o = w.open[f];
+  idx = o!.idx;
+  last = len(w.lows) - 1;
+  low = w.lows[last]!;
+  w.lows.remove(last);
+  if last > 0 && low < w.lows[last - 1]! {
+    w.lows[last - 1] = low;
+  }
+  if low < idx {
+    return [];
+  }
+  at = 0;
+  for s in w.stack {
+    if s == f {
+      at = s#index;
+    }
+  }
+  members: vector<integer> = [];
+  for s in w.stack {
+    if s#index >= at {
+      members += [s];
+    }
+  }
+  while len(w.stack) > at {
+    w.stack.remove(len(w.stack) - 1);
+  }
+  if len(members) > 1 || w.looped.contains(f) {
+    w.settling += 1;
+    return members;
+  }
+  close(w, members);
+  []
+}
+
+// The cycle `members` reached its fixpoint: their answers are final.
+pub fn settled(w: &ParamWalk, members: vector<integer>) {
+  w.settling -= 1;
+  close(w, members);
+}
+
+fn close(w: &ParamWalk, members: vector<integer>) {
+  for m in members {
+    o = w.open[m];
+    if o != null {
+      a = o!.w;
+      w.open[m] = null;
+      w.done += [PwDone { f: m, w: a }];
+    }
+    i = 0;
+    while i < len(w.looped) {
+      if w.looped[i]! == m {
+        w.looped.remove(i);
+      } else {
+        i += 1;
+      }
+    }
+  }
+}
+
+// Is no function open — every question asked of `w` answered in full?
+pub fn idle(w: ParamWalk) -> boolean {
+  len(w.open) == 0 && len(w.stack) == 0 && len(w.lows) == 0 && len(w.looped) == 0 && w.settling == 0
+}

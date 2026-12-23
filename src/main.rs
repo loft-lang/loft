@@ -10130,6 +10130,12 @@ fn main() {
         }
         loft::headers::write_diagnostics(&p.data, p.diagnostics.entries());
         build_times::phase("headers", 1, begin, Vec::new(), 0, "");
+        if std::env::var_os("LOFT_TIMING").is_some() {
+            eprintln!(
+                "LOFT_TIMING headers={:.2}ms",
+                begin.elapsed().as_secs_f64() * 1000.0
+            );
+        }
     }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());
     // `--check` with warnings denied fails on a warning, as `--tests` does: a library's CI

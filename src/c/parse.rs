@@ -251,7 +251,7 @@ impl Cx<'_> {
                             variant_types.join(", ")
                         }
                     );
-                    let strict = !t.name.starts_with("__") && t.name != "JsonValue";
+                    let strict = !t.declared_name().starts_with("__") && t.name != "JsonValue";
                     format!(
                         ".kind = LOFT_P_ENUM, .n = {}, .vnames = {}, .vtypes = loft_pv{tp}, .strict_enum = {}{}",
                         values.len(),

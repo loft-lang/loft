@@ -2039,6 +2039,61 @@ fn follow_on(pairs: vector<integer>, from: integer) -> vector<integer> {
   found
 }
 
+// `@FR-L-CapOwn` — the records among `records` (those whose build takes `v`'s release over)
+// that are LEFT BEHIND for `v`: each is built in a fn field of a struct that stays in this
+// frame, and that host's own release leads back to `v`'s — it IS `v`, or it waits in the same
+// way on a record built in a store whose release does.  The record's cascade runs only at its host's release, so it never releases
+// `v`: the frame keeps the release, and the record lets go of its capture first.
+// `LOFT_NO_HOSTED_CAPTURE_RELEASE=1` leaves them all in place, so the store leaks.
+pub fn left_behind_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, v: integer, records: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  if env_variable("LOFT_NO_HOSTED_CAPTURE_RELEASE") != null {
+    return out;
+  }
+  hosts = handed_host_builds(s, b, f, s.def_code);
+  if len(hosts) == 0 {
+    return out;
+  }
+  for r in records {
+    h = staying_host(hosts, r);
+    if h >= 0 && host_release_reaches(s, b, f, builds, hosts, h, v) {
+      out += [r];
+    }
+  }
+  out
+}
+
+// The struct record local `r` is built in a fn field of, where that struct stays in the frame;
+// -1 otherwise.
+fn staying_host(hosts: vector<HandedBuild>, r: integer) -> integer {
+  for hb in hosts {
+    if hb.record_local == r && !hb.leaves {
+      return hb.host;
+    }
+  }
+  -1
+}
+
+// Does the release of `host` wait, through records built in structs that stay, on `v`'s?
+fn host_release_reaches(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, builds: scope_capture_builds::CaptureBuilds, hosts: vector<HandedBuild>, host: integer, v: integer) -> boolean {
+  todo: vector<integer> = [host];
+  i = 0;
+  while i < len(todo) {
+    h = todo[i]!;
+    i += 1;
+    if h == v {
+      return true;
+    }
+    for r in owning_record_locals(s, b, f, builds, h) {
+      next = staying_host(hosts, r);
+      if next >= 0 && !scope_fn::has(todo, next) {
+        todo += [next];
+      }
+    }
+  }
+  false
+}
+
 // port: capture_adoption.rs fn field_host_builds — loft#2885, loft#2889: every closure record
 // this frame builds IN a fn field of a struct, with whether the frame passes the struct to a
 // function and whether it leaves the frame.

@@ -1763,6 +1763,22 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     }
     if wv != null && is_closure_record(r, wv!) && !iset_has(r.leaving, wv!) {
       hold_slot(r, s, wv!, off, v2, first_var(args, 2));
+    } else if wv != null && is_closure_record(r, wv!) && !env_on("LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD") && capture_holds_host(s, wv!, v2) {
+      // `@FR-L-CapOwn` — a capture into a fn field's record whose host the captured store holds,
+      // itself or through the records built in it: the record's cascade runs only at its host's
+      // release, which waits on the capture's, so it takes nothing over: the slot holds the
+      // store, and the frame still releases it.
+      empty_hc: vector<Pt> = [];
+      eh = vpts_get(s.field_captures, wv!) ?? empty_hc;
+      s.field_captures = vpts_put(s.field_captures, wv!, pts_union(eh, v2.pts));
+      for sk in stores_of(v2.pts) {
+        got = info_get(s.stores, sk);
+        if got != null {
+          ni = got!;
+          ni.captured_by = iset_add(ni.captured_by, wv!);
+          s.stores = stores_put(s.stores, ni);
+        }
+      }
     } else if wv != null && is_closure_record(r, wv!) {
       empty_fc: vector<Pt> = [];
       ex = vpts_get(s.field_captures, wv!) ?? empty_fc;

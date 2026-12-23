@@ -498,6 +498,13 @@ fn field_record_holds() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_FIELD_RECORD_HOLDS").is_none())
 }
 
+/// `LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD=1`: a capture into a fn field's record is taken over
+/// even where the captured store holds the record's own host (the records' bisect switch).
+fn hosted_capture_hold() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_HOSTED_CAPTURE_HOLD").is_none())
+}
+
 /// `LOFT_RECORDS_NO_COPY_ALIAS=1`: a plain copy `k = h` is no alias a narrowing follows (the
 /// records' bisect switch).
 fn copy_alias() -> bool {

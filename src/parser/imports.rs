@@ -1009,6 +1009,7 @@ impl Parser {
                     } else if !self
                         .placed_files
                         .contains(&crate::file_access::plain_canonical_str(used_file))
+                        && std::env::var_os("LOFT_PLACE_OVER_PARSED").is_none()
                     {
                         header = Err(format!("uses {used}, which this program parses"));
                         break;
@@ -1087,6 +1088,48 @@ impl Parser {
             .iter()
             .map(|(h, f, _)| ((*f).to_string(), h.uses.clone()))
             .collect();
+        // @PLN253 — a file of a `use` cycle built alone (`LOFT_PLACE_OVER_PARSED`): a peer placed
+        // while the file is still parsed names the file's declarations before they exist; each
+        // gets the stub a forward reference makes, which the file's own declaration adopts
+        // (a type's by `parser::definitions`, a function's by `Data::add_fn`).
+        if std::env::var_os("LOFT_PLACE_OVER_PARSED").is_some() {
+            let files = crate::headers::FileKeys::new(&self.data);
+            let parsing: Vec<(String, u16)> = outside
+                .iter()
+                .filter(|(uf, _)| {
+                    !self
+                        .placed_files
+                        .contains(&crate::file_access::plain_canonical_str(uf))
+                })
+                .map(|(_, &src)| (format!("{}::", files.of(&self.data, src)), src))
+                .collect();
+            let mut wanted: Vec<(u16, String)> = Vec::new();
+            for (h, _, _) in &members {
+                for m in h.own..h.data.definitions() {
+                    let key = &h.data.def(m).name;
+                    for (label, src) in &parsing {
+                        if let Some(name) = key.strip_prefix(label.as_str())
+                            && !name.contains("::")
+                            && !name.contains(['<', ' ', '{'])
+                            && self.data.source_nr(*src, name) == u32::MAX
+                            && !wanted.iter().any(|(s, n)| s == src && n == name)
+                        {
+                            wanted.push((*src, name.to_string()));
+                        }
+                    }
+                }
+            }
+            for (src, name) in wanted {
+                let saved = self.data.source;
+                self.data.source = src;
+                let pos = *self.lexer.pos();
+                let d = self.data.add_def(&name, &pos, crate::data::DefType::Unknown);
+                self.data.source = saved;
+                if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
+                    eprintln!("[headers] stub {name} (def {d}) in source {src} for a cycle peer");
+                }
+            }
+        }
         let placement = crate::headers::place_group(
             &mut self.data,
             &self.database,

@@ -505,6 +505,17 @@ pub struct DbType {
   pub field_groups: vector<LinkedFieldGroup>,
 }
 
+// `types::declared_name` (`@FR-F-Order`): a type's name without the source qualifier a clash put
+// in front of it (a second `__closure_f_0` registers as `c::__closure_f_0`) — what a test on a
+// generated type's prefix reads, so it answers alike whichever build named the type.  The
+// qualifier is what lies before the last `::` ahead of any `<`.
+pub fn declared_name(name: text) -> text {
+  lt = name.find("<");
+  head = if lt != null { name[0..lt!] } else { name };
+  at = head.rfind("::");
+  if at != null { name[at! + 2..] } else { name }
+}
+
 // The store root for a saved bundle: the IR plus its database type schema, and whether the
 // program declared `#cwd` — its relative paths resolve against the working directory, not its
 // own (`Stores::program_relative`), which a run from the image must know as a compiled one does.

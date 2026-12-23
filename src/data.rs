@@ -6503,6 +6503,9 @@ pub struct Data {
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
     pub bodied_elsewhere: crate::fxhash::FxHashSet<u32>,
+    /// @PLN253 B1 — the loft functions each of [`Self::bodied_elsewhere`]'s functions calls by
+    /// name (`headers::Header::calls`): [`Data::calls_of`] answers them for a body not here.
+    pub calls_elsewhere: crate::fxhash::FxHashMap<u32, Vec<u32>>,
     /// @PLN249 — the keyed collection types the placed files' functions hold
     /// (`headers::Header::keyed`): no placed body is parsed here to register them, so the
     /// layout registers these (`typedef::fill_all`).
@@ -7731,6 +7734,7 @@ impl Data {
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
             loads_elsewhere: false,
+            calls_elsewhere: crate::fxhash::FxHashMap::default(),
             buffers_elsewhere: HashMap::new(),
             closure_params_elsewhere: HashMap::new(),
             closure_shared_vectors: std::collections::HashMap::new(),
@@ -12160,6 +12164,19 @@ impl Data {
         {
             join_as_method = true;
         }
+        // @PLN253 P2 — a function a cycle peer placed from its header names before this file
+        // declares it is a stub (`DefType::Unknown`, no attributes) under the function's key:
+        // the declaration adopts it, in place, as a struct declaration adopts a type's stub, so
+        // the peer's calls name the function this file defines.
+        let mut adopted = u32::MAX;
+        if d_nr != u32::MAX
+            && self.def(d_nr).def_type == DefType::Unknown
+            && self.def(d_nr).attributes.is_empty()
+            && self.def(d_nr).name.starts_with("n_")
+        {
+            adopted = d_nr;
+            d_nr = u32::MAX;
+        }
         // The duplicate this check reports, which the type's slot below must not report again.
         let mut reported_duplicate = false;
         if d_nr != u32::MAX {
@@ -12206,7 +12223,15 @@ impl Data {
             }
             name = shadow;
         }
-        d_nr = self.add_def(&name, lexer.pos(), DefType::Function);
+        d_nr = if adopted == u32::MAX {
+            self.add_def(&name, lexer.pos(), DefType::Function)
+        } else {
+            let def = &mut self.definitions[adopted as usize];
+            def.position = *lexer.pos();
+            def.def_type = DefType::Function;
+            self.note_stub_adopted(adopted);
+            adopted
+        };
         for a in arguments {
             let a_nr = self.add_attribute(lexer, d_nr, &a.name, a.typedef.clone());
             self.set_attr_value(d_nr, a_nr, a.default.clone());
@@ -16121,6 +16146,29 @@ impl Data {
                 .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
                 .collect(),
         )
+    }
+
+    /// Every definition `d`'s body calls by name, each once, in the order the body names them.
+    /// A function placed from its header has no body here: its header's calls answer, so a
+    /// cycle of calls through another file is the cycle the whole build sees (@PLN253 B1).
+    #[must_use]
+    pub fn calls_of(&self, d: u32) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        self.def(d).code.walk(&mut |v| {
+            if let Value::Call(c, _) = v
+                && !out.contains(c)
+            {
+                out.push(*c);
+            }
+        });
+        if let Some(cs) = self.calls_elsewhere.get(&d) {
+            for &c in cs {
+                if !out.contains(&c) {
+                    out.push(c);
+                }
+            }
+        }
+        out
     }
 
     /// Does function `d` have a loft body — here, or in the unit of the file a header placed it

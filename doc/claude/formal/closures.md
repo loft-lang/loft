@@ -129,6 +129,12 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  the frame's end on that path, where the leaving record takes its captures.  The record's
                  reach is its CASCADE: a capture attribute the cascade does not follow is not
                  covered by any adoption, whatever the free-suppression believes.
+                 A record built in a fn field of a struct that stays in the frame is left
+                 behind for a capture whose release its host's own leads back to: the struct
+                 itself (`h.f = fn(n) { n + h.x }`), or a struct whose release waits in the same
+                 way (two structs, each with a closure over the other).  Its cascade runs only
+                 at its host's release, which waits on the capture's, so it lets go of the
+                 capture and the frame releases the store.
                  The release a leaving closure takes over is the WHOLE of one — the
                  captures' (H-Drop) hooks as well as their stores, dispatched on the
                  record's own type ahead of the free (loft#1609).
@@ -259,6 +265,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  (`base = log; log = fn(s) { base(…) }`).  A rebinding of a DATA value is not
                  refused: a lambda there reads the previous value, as (L-CapScalar) and
                  (L-CapHeap) say.
+                 A FIELD is no name: `h.f = fn(n) { … h.f(n - 1) }` captures `h`, which it
+                 shares (L-CapHeap), so `h.f` inside reads the field when the lambda runs, by
+                 then the lambda itself, and the line recurses.  A wrapper on a field names its
+                 base as a file-scope `fn`.
 ```
 
 ⚠ **A REASSIGNMENT of the captured variable is not a mutation-through, and the two are worth

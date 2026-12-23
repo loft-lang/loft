@@ -60,6 +60,7 @@ use el_walk_replace;
 use el_compare;
 use el_ex_tuple;
 use el_ex_instance;
+use param_walk;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
@@ -185,17 +186,42 @@ pub fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
 // port: parser/mod.rs callee_param_rebinds_owned with closures.rs collect_param_rebinds_owned —
 // which of function `f`'s parameters its body rebinds with a store it owns (`p = <owned>`), or
 // hands to a callee that does.  The caller needs the answer at the call site: the write-back
-// lands in its binding, and the callee cannot see which store it owns (loft#1287).  `seen`
-// breaks recursion as Rust's cache seeds `false`.
-pub fn param_rebinds_owned(e: el::El, f: integer, seen: vector<integer>) -> vector<boolean> {
+// lands in its binding, and the callee cannot see which store it owns (loft#1287).  Over a
+// cycle of calls, the least fixpoint `param_walk` settles.
+pub fn param_rebinds_owned(e: el::El, f: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
+  if param_walk::known(w, f) {
+    return param_walk::answer(w, f);
+  }
+  df = el::def(e, f);
+  n = len(df.attributes);
+  if len(df.code) == 0 || el_ir::is_null(df.code[0]!) || n == 0 {
+    return param_walk::leaf(w, f, n);
+  }
+  param_walk::enter(w, f, n);
+  members = param_walk::leave(w, f, rebinds_owned_here(e, f, w));
+  if len(members) > 0 {
+    grew = true;
+    #ends "each round turns a member's answer bit true, and a cycle has finitely many"
+    while grew {
+      grew = false;
+      for m in members {
+        if param_walk::grow(w, m, rebinds_owned_here(e, m, w)) {
+          grew = true;
+        }
+      }
+    }
+    param_walk::settled(w, members);
+  }
+  param_walk::answer(w, f)
+}
+
+// What `f`'s own body rebinds with a store it owns, its callees asked through `w`: one step of
+// the walk's fixpoint.
+fn rebinds_owned_here(e: el::El, f: integer, w: &param_walk::ParamWalk) -> vector<boolean> {
   df = el::def(e, f);
   n = len(df.attributes);
   out: vector<boolean> = [for _ in 0..n { false }];
-  if seen.contains(f) || len(df.code) == 0 || el_ir::is_null(df.code[0]!) || n == 0 {
-    return out;
-  }
-  seen += [f];
-  collect_rebinds_owned(e, f, df.code[0]!, n, out, seen);
+  collect_rebinds_owned(e, f, df.code[0]!, n, out, w);
   out
 }
 
@@ -219,7 +245,7 @@ fn param_attr(e: el::El, f: integer, v: integer, n: integer) -> integer {
   -1
 }
 
-pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, out: vector<boolean>, seen: vector<integer>) {
+pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, out: vector<boolean>, w: &param_walk::ParamWalk) {
   c = el_ir::unspan(code);
   match c {
     NdSet { var, inner } => {
@@ -231,7 +257,7 @@ pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, 
     NdCall { def_nr, args } => {
       cd = el::def(e, def_nr);
       if len(cd.code) > 0 && !el_ir::is_null(cd.code[0]!) {
-        inner = param_rebinds_owned(e, def_nr, seen);
+        inner = param_rebinds_owned(e, def_nr, w);
         for ar in args {
           match el_ir::unspan(ar) {
             NdVar { n: v } => {
@@ -248,7 +274,7 @@ pub fn collect_rebinds_owned(e: el::El, f: integer, code: ir::Node, n: integer, 
     _ => {}
   }
   for ch in el_ir::children(c) {
-    collect_rebinds_owned(e, f, ch, n, out, seen);
+    collect_rebinds_owned(e, f, ch, n, out, w);
   }
 }
 

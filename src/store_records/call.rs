@@ -1890,6 +1890,25 @@ impl Run<'_> {
                         Self::first_var(args, 2),
                     );
                 }
+                // `@FR-L-CapOwn` — a capture into a fn field's record whose host the captured
+                // store holds, itself or through the records built in it: the record's cascade
+                // runs only at its host's release, which waits on the capture's, so it takes
+                // nothing over: the slot holds the store, and the frame still releases it.
+                Some(w)
+                    if self.is_closure_record(w)
+                        && super::hosted_capture_hold()
+                        && Self::capture_holds_host(&s, w, value) =>
+                {
+                    s.field_captures
+                        .entry(w)
+                        .or_default()
+                        .extend(value.pts.iter().copied());
+                    for k in Self::stores_of(&value.pts) {
+                        if let Some(info) = s.stores.get_mut(&k) {
+                            info.captured_by.insert(w);
+                        }
+                    }
+                }
                 // A capture into a record built inside another store (a fn field): the
                 // record takes it over, and its slot still answers a guard that reads it.
                 Some(w) if self.is_closure_record(w) => {

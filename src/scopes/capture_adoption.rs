@@ -2490,6 +2490,61 @@ fn carried_locals(v: &Value, data: &Data, out: &mut dyn FnMut(u16)) {
     }
 }
 
+/// `@FR-L-CapOwn` — the records among `records` (those whose build takes `v`'s release over)
+/// that are LEFT BEHIND for `v`: each is built in a fn field of a struct that stays in this
+/// frame, and that host's own release leads back to `v`'s.  The host IS `v`
+/// (`h.f = fn(n) { n + h.x }`), or its release waits, in the same way, on a record built in a
+/// store whose release does (two structs, each with a closure over the other).  The record's
+/// cascade runs only when its host is released, so it never releases `v`: the frame keeps the
+/// release, and the record lets go of its capture first (a record left behind never frees).
+/// `LOFT_NO_HOSTED_CAPTURE_RELEASE=1` leaves them all in place, so the store leaks.
+pub(super) fn left_behind_records(
+    data: &Data,
+    function: &Function,
+    d_nr: u32,
+    builds: &CaptureBuilds,
+    v: u16,
+    records: &[u16],
+) -> Vec<u16> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_HOSTED_CAPTURE_RELEASE").is_some()) {
+        return Vec::new();
+    }
+    let hosts = field_host_builds(data, function, data.def(d_nr).code());
+    if hosts.is_empty() {
+        return Vec::new();
+    }
+    let host_of = |r: u16| {
+        hosts
+            .iter()
+            .find(|b| b.record_local == r && !b.leaves)
+            .map(|b| b.host)
+    };
+    // Does the release of `host` wait, through records hosted in stores that stay, on `v`'s?
+    let reaches = |host: u16| {
+        let mut seen: HashSet<u16> = HashSet::default();
+        let mut todo = vec![host];
+        while let Some(h) = todo.pop() {
+            if h == v {
+                return true;
+            }
+            if !seen.insert(h) {
+                continue;
+            }
+            todo.extend(
+                owning_record_locals(data, function, d_nr, builds, h)
+                    .into_iter()
+                    .filter_map(host_of),
+            );
+        }
+        false
+    };
+    records
+        .iter()
+        .copied()
+        .filter(|&r| host_of(r).is_some_and(&reaches))
+        .collect()
+}
+
 /// Does the closure record held by local `v` itself leave the frame — the record's own STORE,
 /// handed out as a fn-ref value through the return or a `&fn(…)` link?  The frame does not
 /// free such a record.  A record whose contents were CLAIMED into a delivered struct does not

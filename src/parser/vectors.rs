@@ -2018,6 +2018,10 @@ or build a local and use that."
     /// inside a lambda counts in the function the outer one belongs to, and `k` is all
     /// digits, so the enclosing name is what lies between the prefix and the last `_`, and
     /// no two functions' lambdas share a name.  Outside any function: `__lambda_<k>`.
+    /// The count is the FILE's (`@FR-F-Order`): two files that each declare `count` number
+    /// their lambdas from 0, so a file's unit names them alike whether the build parsed the
+    /// other file first or placed it from its header.  The names meet only in the type table,
+    /// where the second closure record takes its file's qualifier (`types::declared_name`).
     pub(crate) fn next_lambda_name(&mut self) -> String {
         let root = if self.context == u32::MAX {
             String::new()
@@ -2032,7 +2036,10 @@ or build a local and use that."
                     .to_string(),
             }
         };
-        let k = self.lambda_counters.entry(root.clone()).or_insert(0);
+        let k = self
+            .lambda_counters
+            .entry(format!("{}:{root}", self.data.source))
+            .or_insert(0);
         let name = if root.is_empty() {
             format!("__lambda_{k}")
         } else {

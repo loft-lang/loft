@@ -21,10 +21,13 @@ use opt_names;
 use el_ir;
 use el_ex_base;
 use el_buffer_exits;
+use param_walk;
 
 // One `[contract]` line per function from definition `from` on.
 pub fn report(e: el::El, from: integer) -> text {
   r = "";
+  // One walk for the report: each answer it gives is final, inside a call cycle too.
+  rebinds_walk = param_walk::new();
   for d in e.b.data.definitions {
     // (`contract_report` skips a definition declared in the standard library — an instance of
     // a library generic too, which keeps its template's position — as Rust's `is_stdlib` does.)
@@ -36,7 +39,7 @@ pub fn report(e: el::El, from: integer) -> text {
     ops: vector<ir::Node> = [];
     w = opt_split_table::one_op_wrapper(e.b, d#index, ops);
     wrapper = if w >= 0 { e.b.data.definitions[w].name } else { "-" };
-    rb = el_ex_call::param_rebinds_owned(e, d#index, []);
+    rb = el_ex_call::param_rebinds_owned(e, d#index, rebinds_walk);
     rebinds = "";
     for a in d.attributes {
       if rb[a#index] ?? false {

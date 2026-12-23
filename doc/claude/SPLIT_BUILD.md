@@ -72,7 +72,12 @@ file uses).  A build then runs:
    Files that use each other are one job; jobs whose files use nothing still to be built run
    side by side, `LOFT_C_UNITS_JOBS` at a time, each worker taking the next job as it ends its
    last, so a slow file holds back no other.  Each front end's time and peak memory go to
-   the file's row of `times.tsv`.
+   the file's row of `times.tsv`.  A job that parses a file from source because the build
+   holds no header for it — a file built beside it, or one a stopped build left without its
+   header — leaves that file's header where the build holds none, so the jobs after it place
+   the file instead of parsing it again, and the next build reads its uses from it; the
+   file's own job still writes its header and unit.  `LOFT_NO_USED_HEADERS=1` keeps a
+   member's header alone.
 2. **The program's own file**, parsed in the program's process with every library placed.  Its
    front end runs in every build: its build writes the link unit, which defines what the other
    units name by constant — each type's number and its row of the type table, each function
@@ -114,6 +119,22 @@ names agree with every other unit's.
   walks callees first (`scopes::scope_order`), so only the members of one cycle of calls read
   each other unfinished, and a cycle never crosses a group of files built together.
   `LOFT_SCOPE_ORDER=def` walks the scope pass in definition order, for bisecting.
+  `LOFT_TRACE_CALL_CYCLES=1` names each cycle of calls whose functions sit in more than one
+  file: the files a build per file must build together, where a cycle of `use` between files
+  is wider.  A placed function's header carries the functions its body calls (`@calls`,
+  `Data::calls_of`), so a cycle of calls through a placed file is the cycle the whole build
+  finds; only the members of one cycle of `use` can close one, so the `@api` stamp leaves
+  the calls out.
+- **A file of a `use` cycle built alone** (@PLN253, not yet the driver's job):
+  `LOFT_PLACE_OVER_PARSED=1` places a member's peers from their headers instead of parsing
+  the whole cycle.  A name of the parsed file that a placed peer names is a stub its
+  declaration adopts (`DefType::Unknown`, function or type).  Guard:
+  `a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer`; what is
+  still to settle before the driver builds so: [plans/253-cycle-member-alone](plans/253-cycle-member-alone/README.md).  A name the compiler mints in a file is numbered by that file alone: a lambda is
+  `__lambda_<fn>_<k>`, `k` counted per file and function, so a function of the same name in
+  another file never moves it.  Two such names meet only in the type table, where the second
+  closure record takes its file's qualifier (`c::__closure_count_0`); every test on a
+  generated type's prefix reads the name without it (`database::types::declared_name`).
 - **Switches:** it is on for a native C build (a check included) that is not emitted, shipped,
   debugged or built for a page, wasm, ESP or Android, and for each test file
   `loft --tests --native-c` builds, but not for a build whose C the loft-written generator
@@ -122,8 +143,8 @@ names agree with every other unit's.
   loads no stdlib or program bundle: their keys hold no headers (`per_file::want`).
   `LOFT_TRACE_PER_FILE=1` names, on
   stderr, each library front end the build runs and each unit it compiles.  Each front end's command is
-  written to `rerun.sh` in its job directory (`.loft/per-file/<program>/jobs/<n>/`), which a
-  failed job leaves behind: `sh rerun.sh` runs that one job again, alone.  The build hands its
+  written to `rerun.sh` in its job directory (`.loft/per-file/<program>/jobs/<n>/`), kept with
+  the job's root after the build: `sh rerun.sh` runs that one job again, alone.  The build hands its
   library processes `LOFT_UNIT_USE=<id>=<label>=<file>` (the root's `use <id>;` is that file,
   labelled as the program labels it), `LOFT_SOURCE_ROOTS` ([REPRODUCIBLE_OUTPUT.md](REPRODUCIBLE_OUTPUT.md)),
   and the header directories (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`).  `LOFT_C_LINK_SEED=<file>`

@@ -2792,13 +2792,16 @@ fn emit_unit_with(
     // instance) is numbered in the order the bodies were read, which a read ahead from another
     // file changes: by its place in the source, a file's functions are in the same order in
     // every build the file is in (@PLN249's gate).  The name, then the number, part the
-    // definitions made at one place.
+    // definitions made at one place.  A file by its name from its root, the name the C gives
+    // it, never where it lies: the same program writes the same C wherever loft and the
+    // program are (REPRODUCIBLE_OUTPUT.md).
+    let names = data.source_roots(shape.source_root.clone());
     fns.sort_by_cached_key(|d| {
         let def = data.def(*d);
         let at = def.position();
         (
             !roots.contains(d),
-            at.file.to_string(),
+            crate::source_name::name(&at.file, &names),
             at.line,
             at.pos,
             def.name().to_string(),
@@ -6588,20 +6591,15 @@ fn on_call_cycle(cx: &Cx, d: u32) -> bool {
     memo.get(&d).copied().unwrap_or(false)
 }
 
-/// Every function `d`'s body calls by name.  A missed call could hide a cycle and leave a
-/// recursive body forced inline, so the walk visits every node.
+/// Every function `d`'s body calls by name, or for one placed from its header the calls its
+/// header carries (`Data::calls_of`).  A missed call could hide a cycle and leave a recursive
+/// body forced inline, so the walk visits every node.
 fn direct_callees(cx: &Cx, d: u32) -> Vec<u32> {
-    let mut out = Vec::new();
     if d < cx.data.definitions() {
-        cx.data.def(d).code.walk(&mut |v| {
-            if let crate::data::Value::Call(c, _) = v
-                && !out.contains(c)
-            {
-                out.push(*c);
-            }
-        });
+        cx.data.calls_of(d)
+    } else {
+        Vec::new()
     }
-    out
 }
 
 /// `body` without its hand-over points (`FnWriter::expand_safepoints`).

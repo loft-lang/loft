@@ -61,6 +61,7 @@ use el_ex_tuple;
 use el_ex_binary;
 use el_ex_call;
 use el_ex_instance_rewrite;
+use param_walk;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -2068,7 +2069,7 @@ pub fn collect_sets(n: ir::Node, out: vector<VarSet>) {
   }
 }
 
-pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>) {
+pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>, w: &param_walk::ParamWalk) {
   match el_ir::unspan(n) {
     NdCall { def_nr: callee, args } => if callee >= 0 && callee < len(e.b.data.definitions) {
       cd = el::def(e, callee);
@@ -2076,7 +2077,7 @@ pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>) {
         match el_ir::unspan(a) {
           NdCall { def_nr: op, args: cargs } => if el::def(e, op).name == "OpCreateStack" && len(cargs) > 0 {
             match el_ir::unspan(cargs[0]!) {
-              NdVar { n: v } => if !out.contains(v) && a#index < len(cd.attributes) && el_ex_call::amp_rebindable_heap(cd.attributes[a#index].typedef[0] ?? ir::TyVoid) && (el_ex_call::param_rebinds_owned(e, callee, [])[a#index] ?? false) {
+              NdVar { n: v } => if !out.contains(v) && a#index < len(cd.attributes) && el_ex_call::amp_rebindable_heap(cd.attributes[a#index].typedef[0] ?? ir::TyVoid) && (el_ex_call::param_rebinds_owned(e, callee, w)[a#index] ?? false) {
                 out += [v];
               },
               _ => {}
@@ -2089,7 +2090,7 @@ pub fn collect_amp_rebound(e: el::El, n: ir::Node, out: vector<integer>) {
     _ => {}
   }
   for c in el_ir::children(n) {
-    collect_amp_rebound(e, c, out);
+    collect_amp_rebound(e, c, out, w);
   }
 }
 
@@ -2099,7 +2100,8 @@ pub fn leaves_view(e: el::El, code: ir::Node, xs: vector<integer>, selfs: vector
   sets: vector<VarSet> = [];
   collect_sets(code, sets);
   rebound: vector<integer> = [];
-  collect_amp_rebound(e, code, rebound);
+  pw = param_walk::new();
+  collect_amp_rebound(e, code, rebound, pw);
   kept: vector<integer> = [];
   for x in xs {
     if !rebound.contains(x) && len([for s in sets if s.v == x && !(el_ir::unspan(s.rhs) is NdNull) { 1 }]) == 0 {

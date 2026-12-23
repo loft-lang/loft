@@ -398,6 +398,73 @@ fn what_only_a_files_bodies_use_links_from_units_built_apart() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-F-ParamRef`, `@FR-F-Order` — a parameter written whole "here or by a callee it is handed
+/// on to" is written whole when the hand-off reaches the write through a cycle of calls, and the
+/// header's parameter facts say so whichever function of the cycle is declared first.  `d`
+/// hands `p` to `b`, which hands it back as `d`'s `q`, which `d` writes whole: `d`'s facts name
+/// both `p` and `q`.  A walk that read the function it was still walking as writing nothing
+/// named `q` alone for the function the question entered the cycle at.
+#[test]
+fn a_parameter_written_through_a_cycle_of_calls_is_in_its_header_whichever_comes_first() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("param_cycle");
+    let _ = fa::remove_dir_all(&dir);
+    let s = "pub struct S {\n  pub x: integer\n}\n\n";
+    let d = "pub fn d(p: &S, q: &S, n: integer) {\n  if n > 0 {\n    b(p, n - 1);\n  }\n  \
+             q = S { x: 5 + n };\n}\n\n";
+    let b = "pub fn b(y: &S, n: integer) {\n  other = S { x: 0 };\n  d(other, y, n);\n}\n\n";
+    // Per order: the file's text, and the `@params <def> 2 <params>` lines its header must
+    // carry (kind 2, written whole; `d` and `b` are the file's definitions 1 and 2 in order).
+    let orders = [
+        (
+            "d_first",
+            format!("{s}{d}{b}"),
+            ["@params 1 2 0 1", "@params 2 2 0"],
+        ),
+        (
+            "b_first",
+            format!("{s}{b}{d}"),
+            ["@params 1 2 0", "@params 2 2 0 1"],
+        ),
+    ];
+    for (name, text, want) in orders {
+        let at = dir.join(name);
+        fa::create_dir_all(at.join("lib")).expect("lib dir");
+        fa::write(at.join("lib/cyc.loft"), text).expect("write cyc");
+        fa::write(
+            at.join("main.loft"),
+            "use cyc;\n\nfn main() {\n  a = cyc::S { x: 1 };\n  c = cyc::S { x: 2 };\n  \
+             cyc::d(a, c, 1);\n  println(\"{a.x} {c.x}\");\n}\n",
+        )
+        .expect("write main");
+        let hdr = at.join("hdr");
+        fa::create_dir_all(&hdr).expect("header dir");
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&at)
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_WRITE_HEADERS", &hdr)
+            .args(["--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim_end(),
+            "5 6",
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let keys = fa::read_dir(&hdr)
+            .expect("the header directory")
+            .into_iter()
+            .map(|e| e.os_spelling())
+            .find(|p| p.to_string_lossy().ends_with(".hdr.keys"))
+            .expect("cyc's header keys");
+        let text = fa::read_to_string(&keys).expect("read the keys");
+        let params: Vec<&str> = text.lines().filter(|l| l.starts_with("@params ")).collect();
+        assert_eq!(params, want, "{name}: the header's parameter facts");
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// The C unit of each file of `out`, by the file's name without its directory: a file reached
 /// through another `use` is named by its path as that `use` found it.
 fn file_units(out: &Path) -> std::collections::BTreeMap<String, String> {
@@ -656,6 +723,208 @@ fn unit_built_with(
     fa::write(dir.join(&root), format!("{uses}\nfn main() {{\n}}\n")).expect("write the root");
     let alone = emit(&root, "alone.c", ("LOFT_HEADERS", &held));
     (cut, alone)
+}
+
+/// `@FR-H-LongRef`, `@FR-F-Order` (loft#2964) — a closure record's capture fields link nothing,
+/// whatever name the type table gives the record, and a file's lambdas are numbered by the file
+/// alone.  `a` and `c` each declare `count` with a lambda; `c`'s captures `d`, a `b::Def`.  The
+/// whole build numbered `c`'s lambda after `a`'s (`__closure_count_1`); `c` built alone, `a`
+/// placed, numbered it 0, the type table qualified the clashing record `c::__closure_count_0`,
+/// and the `__closure_` test read the qualified name: `Def` was linked and every `vector<Def>`
+/// of `c`'s unit read as an `array<Def>` — the layout of no other unit.
+/// @falsified-at 3586ec5551 two ways: the link rule reading the raw `__closure_` name (`Def`
+/// linked, the `vector<Def>` read as an array) and the lambda counter keyed by function alone
+/// (the unit built alone names `__lambda_count_0` where its cut names `_1`).
+#[test]
+fn a_closure_named_like_another_files_links_nothing_and_is_numbered_by_its_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("closure_clash");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/b.loft",
+            "pub struct Def {\n  pub name: text,\n  pub n: integer\n}\n",
+        ),
+        (
+            "lib/a.loft",
+            "use b;\npub fn count(defs: vector<b::Def>, k: integer) -> integer {\n  \
+             big = fn(x: b::Def) -> boolean { x.n > k };\n  c = 0;\n  \
+             for x in defs {\n    if big(x) {\n      c += 1;\n    }\n  }\n  c\n}\n",
+        ),
+        (
+            "lib/c.loft",
+            "use a;\nuse b;\npub fn count(defs: vector<b::Def>, d: b::Def) -> integer {\n  \
+             same = fn(x: b::Def) -> boolean { x.name == d.name };\n  c = 0;\n  \
+             for x in defs {\n    if same(x) {\n      c += x.n;\n    }\n  }\n  c\n}\n\
+             pub fn twice(defs: vector<b::Def>) -> integer {\n  \
+             count(defs, defs[1]!) * 2 + a::count(defs, 10)\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use a;\nuse b;\nuse c;\nfn main() {\n  \
+             defs: vector<b::Def> = [b::Def { name: \"p\", n: 1 }, b::Def { name: \"q\", n: 20 }, \
+             b::Def { name: \"p\", n: 300 }];\n  defs += [b::Def { name: \"q\", n: 4000 }];\n  \
+             println(\"{c::count(defs, defs[0]!)} {c::twice(defs)} {len(defs)} {defs[3]!.n}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "301 8043 4 4000",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "c", &[]);
+    assert!(cut.contains("n_twice"), "the whole build has `c`'s unit");
+    assert!(
+        cut.contains("loft_vec_get(cx, v0_defs") && !cut.contains("loft_array_get(cx, v0_defs"),
+        "`c`'s unit reads `vector<Def>` as a vector: a capture field linked `Def`"
+    );
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`c`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-B-Ref-Reshape`, `@FR-F-Order` — a call handing `e` and an element of it to a callee that
+/// grows a field which cannot hold the element is no hazard, whether the callee's body is read or
+/// its header.  `b` hands `a::arity` the record `e` and `df`, an element of `e.defs`; `arity`
+/// grows `e.diags` (through `c::note`), a `vector<text>`.  The header's `dead_at` fact names the
+/// places that can hold the element only, so `b` built alone, `a` placed, read the missing pair
+/// as a live element and refused the call its whole build accepts.
+/// @falsified-at e6f4aa33b6 with `place_holds` left out of `param_dead_at_disturbance`: `b`
+/// built alone is refused, "cannot pass both `e` and a reference into it to `arity`".
+#[test]
+fn a_placed_callee_growing_a_field_that_cannot_hold_the_element_is_no_hazard() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("dead_at_unheld");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "use c;\npub struct Def {\n  pub name: text\n}\n\
+             pub struct E {\n  pub defs: vector<Def>,\n  pub diags: vector<text>\n}\n\
+             pub fn def(e: E, d: integer) -> Def {\n  e.defs[d]\n}\n\
+             pub fn arity(e: &E, df: Def, msg: text) -> integer {\n  c::note(e, msg);\n  \
+             len(e.diags) * 10 + len(e.defs)\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\npub fn call(e: &a::E, d: integer) -> integer {\n  df = a::def(e, d);\n  \
+             a::arity(e, df, \"m{len(df.name)}\")\n}\n",
+        ),
+        (
+            "lib/c.loft",
+            "use a;\npub fn note(e: &a::E, msg: text) {\n  e.diags += [msg];\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use b;\nuse a;\nfn main() {\n  \
+             e = a::E { defs: [a::Def { name: \"fff\" }], diags: [] };\n  \
+             println(\"{b::call(e, 0)} {e.diags[0]}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    // One diag and one definition after the growth: 1 * 10 + 1.
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "11 m3",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "b", &[]);
+    assert!(!cut.is_empty(), "the whole build cut a unit for b");
+    assert_eq!(cut, alone, "b built alone, a and c placed, is its cut");
+}
+
+/// `@PLN253` — a file of a `use` cycle built ALONE, its peer placed from its header
+/// (`LOFT_PLACE_OVER_PARSED`), compiles to the unit the whole build cut for it.  `p::start`
+/// calls `q::twice`, which calls `p::start` again: a cycle of calls through the placed file.
+/// The work-buffer pass and the C linkage find a cycle through the call graph
+/// (`Data::calls_of`), and a placed function has no body to read, so its header carries its
+/// calls (`@calls`); without them `p`'s `start` took a work parameter it does not take in the
+/// whole build, and both files' recursive bodies were forced inline.  Built alone, `p` also
+/// meets `q`'s header naming `p`'s own functions before `p` declares them: each is a stub its
+/// declaration adopts.  Answers by hand: `start(5)` = `twice(4)` = `sum_sq(4) * 2 + start(3)`
+/// = 14 * 2 + 2 = 30.
+/// @falsified-at fd4f1415ed with the placed calls dropped (`read_values_again`): `p`'s unit
+///   built alone declared `n_start(loft_cx *cx, int64_t a1, loft_ref a2)`, a work parameter
+///   more than its cut; and with function stubs not adopted (`Data::add_fn`): `p` built alone
+///   was refused, "Cannot redefine 'sum_sq'".
+#[test]
+fn a_cycle_member_built_alone_finds_the_cycle_of_calls_through_its_placed_peer() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("cycle_calls");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/p.loft",
+            "use q;\npub fn sum_sq(n: integer) -> integer {\n  v: vector<integer> = [];\n  \
+             for i in 0..n {\n    v += [i * i];\n  }\n  s = 0;\n  for x in v {\n    s += x;\n  \
+             }\n  s\n}\npub fn start(n: integer) -> integer {\n  if n <= 0 {\n    return 0;\n  \
+             }\n  q::twice(n - 1)\n}\n",
+        ),
+        (
+            "lib/q.loft",
+            "use p;\npub fn twice(n: integer) -> integer {\n  p::sum_sq(n) * 2 + p::start(n - 1)\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use p;\nfn main() {\n  println(\"{p::start(5)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "30",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["p", "q"] {
+        let (cut, alone) = unit_alone(
+            loft,
+            &dir,
+            "whole.loft",
+            file,
+            &[("LOFT_PLACE_OVER_PARSED", "1")],
+        );
+        assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
 }
 
 /// `@FR-F-Order`, `@FR-F-Reach` (@PLN249's gate) — a body's mention of a name reaches the
@@ -4009,4 +4278,80 @@ fn a_placed_library_files_warnings_are_said_by_every_build() {
         (2, 2),
         "the warnings of the first and second build"
     );
+}
+
+/// `@FR-F-Order` (@PLN249's gate) — a job that parses a file from source, because the build
+/// holds no header for it, leaves that file's header for the jobs after it.  A build stopped
+/// in a level has removed the headers of the level's files and written none: the next build
+/// knows them only from `main.uses`, builds each alone, and each job parses what it uses.
+/// `g` is used by `a` and by `b`; with one job at a time, `a`'s job parses `g` and `b`'s job
+/// places it.  Answers by hand: `a::twice(5)` is `g::base() * 2 + 5` = 19, `b::more(1)` is
+/// `g::base() + 1` = 8, so `19 8`; and `19 9` once `b` adds 2.
+/// @falsified-at: 57ca12ef16 + this change — `LOFT_NO_USED_HEADERS=1`, the driver keeping a
+/// member's header alone: `g` is parsed by both jobs and the count reads 2.
+#[test]
+fn a_header_a_job_wrote_for_a_file_it_parsed_is_placed_by_the_jobs_after_it() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("used-headers");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        ("lib/g.loft", "pub fn base() -> integer {\n  7\n}\n"),
+        (
+            "lib/a.loft",
+            "use g;\n\npub fn twice(n: integer) -> integer {\n  g::base() * 2 + n\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use g;\n\npub fn more(n: integer) -> integer {\n  g::base() + n\n}\n",
+        ),
+        (
+            "main.loft",
+            "use a;\nuse b;\n\nfn main() {\n  println(\"{a::twice(5)} {b::more(1)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "19 8", "the whole build");
+    // What a build stopped in the level of `g`, `a` and `b` leaves: none of their headers.
+    let hdr = dir.join(".loft").join("per-file").join("main").join("hdr");
+    let mut removed = 0;
+    for entry in fa::read_dir(&hdr).expect("the build's headers") {
+        let name = fa::file_name(&entry).unwrap_or_default();
+        if ["g.", "a.", "b."].iter().any(|s| name.contains(s)) && name.contains(".hdr") {
+            fa::remove_file(hdr.join(&name)).expect("remove a header");
+            removed += 1;
+        }
+    }
+    assert!(
+        removed >= 3,
+        "the three files' headers were there: {removed}"
+    );
+    edit(&dir, "lib/b.loft", "g::base() + n", "g::base() + n + 1");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_C_UNITS_JOBS", "1")
+        .env("LOFT_TRACE_PER_FILE", "1")
+        .env("LOFT_TRACE_HEADERS", "1")
+        .env_remove("LOFT_NO_CACHE")
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .arg("--native")
+        .arg("--lib")
+        .arg("lib")
+        .arg("main.loft")
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    assert!(run.status.success(), "the build failed: {err}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), "19 9");
+    let g_parsed = err
+        .lines()
+        .filter(|l| l.contains("[headers] g parsed: "))
+        .count();
+    assert_eq!(g_parsed, 1, "one job parses g, the next places it:\n{err}");
+    let again = build(loft, &dir);
+    assert_eq!(again.answer, "19 9");
+    let _ = fa::remove_dir_all(&dir);
 }
