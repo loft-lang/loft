@@ -1199,6 +1199,14 @@ impl Parser {
             } else {
                 self.cl("OpNot", &[valid])
             });
+        } else if let Some(at) = Self::is_existing_tuple(&self.data, tp)
+            .then(|| self.tuple_element_ref(&operand))
+            .flatten()
+        {
+            // `@FR-T-Absent`, `@FR-N-Index` — an element read at a trusted index carries no `?`
+            // and can still miss.  The element's place answers, so a stored `(null, null)` is
+            // there and an index past the end is not, as for an element of any other type.
+            self.cl("OpRefIsNull", &[at])
         } else if Self::is_existing_tuple(&self.data, tp) {
             // `@FR-T-Absent` — a tuple a program writes down EXISTS, whatever its members
             // hold: `(null, null)` is a tuple that is THERE, holding two nulls.  So `t == null`
@@ -4149,6 +4157,29 @@ impl Parser {
     /// the tuples.
     pub(crate) fn is_existing_tuple(data: &crate::data::Data, t: &Type) -> bool {
         Self::is_tuple_shape(data, t) && !Self::is_absent_tuple(data, t)
+    }
+
+    /// The place of the element a tuple-typed `code` reads out of a vector (`v[5]`), whether
+    /// the read stands bare or inside the block that unboxes it; `None` for any other tuple.
+    fn tuple_element_ref(&self, code: &Value) -> Option<Value> {
+        let read = match code.unspan() {
+            Value::Block(b) => match b.operators.first().map(Value::unspan) {
+                Some(Value::Set(_, src)) if b.operators.len() == 2 => src.unspan(),
+                _ => return None,
+            },
+            other => other,
+        };
+        match read {
+            Value::Call(d, _)
+                if matches!(
+                    self.data.def(*d).name(),
+                    "OpGetVector" | "OpGetVectorNullable" | "OpVectorRef" | "OpVectorRefNullable"
+                ) =>
+            {
+                Some(read.clone())
+            }
+            _ => None,
+        }
     }
 
     /// Does this `?` / `??` subject name a tuple the program HOLDS — a local, a field read, a

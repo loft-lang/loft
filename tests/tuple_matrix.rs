@@ -790,3 +790,18 @@ cross_mode!(
     }
     "#
 );
+
+// @FR-T-Absent, @FR-N-Index — a null test of an element read asks whether the element is there,
+// in a nested vector too.
+cross_mode!(
+    a_null_test_of_a_nested_tuple_element_asks_whether_it_is_there,
+    r#"
+    fn test() {
+        vv = [[(1, 2)]];
+        assert(vv[0][4] == null, "past the end");
+        assert(vv[3][0] == null, "in a vector that is not there");
+        assert(!(vv[0][0] == null), "in range");
+        println("done");
+    }
+    "#
+);
