@@ -2018,11 +2018,11 @@ pub fn another_record(b: ir::Bundle, held: ir::TypeT, ret: ir::TypeT) -> boolean
   vd >= 0 && rd >= 0 && vd != rd
 }
 
-// `c::body::par::worker_answers_its_own` (`@FR-O-Opaque`): is the record par worker `d` answers
+// `variants::worker_answers_its_own` (`@FR-O-Opaque`): is the record par worker `d` answers
 // the queue's own, to free when its buffer drops?  A value body copies a borrowed answer into a
 // store of its own (`answers_a_copy`); any other worker's answer is the queue's unless its type
 // names an argument it was handed — a worker with no value body, whose answer the caller's store
-// holds.  A dep on a hidden buffer names no argument.  The store records read it.
+// holds.  A dep on a hidden buffer names no argument.  The C writer and the store records read it.
 pub fn worker_answers_its_own(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
   if answers_a_copy(def) {

@@ -176,7 +176,7 @@ impl FnWriter<'_> {
             // those): `worker_answers_its_own`.
             CType::Ref => format!(
                 "loft_b[loft_i].r = {call}; loft_b[loft_i].adopted = {};",
-                u8::from(worker_answers_its_own(cx.data, d))
+                u8::from(crate::variants::worker_answers_its_own(cx.data, d))
             ),
             CType::Fn => format!("loft_b[loft_i].fn = {call};"),
             CType::Void => format!("{call};"),
@@ -267,7 +267,7 @@ impl FnWriter<'_> {
                 CType::Text => format!("loft_b[loft_i].t = loft_par_text_in(cx, {call});"),
                 CType::Ref => format!(
                     "loft_b[loft_i].r = {call}; loft_b[loft_i].adopted = {};",
-                    u8::from(worker_answers_its_own(cx.data, d))
+                    u8::from(crate::variants::worker_answers_its_own(cx.data, d))
                 ),
                 CType::Fn => format!("loft_b[loft_i].fn = {call};"),
                 _ => format!("{call};"),
@@ -361,7 +361,7 @@ impl FnWriter<'_> {
                     crate::c::held(self.cx, shape)
                 )
             }
-            CType::Ref if worker_answers_its_own(self.cx.data, d) => {
+            CType::Ref if crate::variants::worker_answers_its_own(self.cx.data, d) => {
                 // `LOFT_C_PAR_DISCARD_FREES_BUFFER=1` frees the answer whatever it is: the double
                 // free this test prevents, re-created for the store records' sweep.
                 let bufs = if crate::env_once!(
@@ -422,7 +422,7 @@ impl FnWriter<'_> {
             // As the in-order route: the row's store is ADOPTED when it is the queue's.
             CType::Ref => format!(
                 "loft_b[loft_i].r = {call}; loft_b[loft_i].adopted = {};",
-                u8::from(worker_answers_its_own(cx.data, d))
+                u8::from(crate::variants::worker_answers_its_own(cx.data, d))
             ),
             _ => format!("{call};"),
         };
@@ -712,21 +712,4 @@ fn par_move_fn(id: u32, kt: &str) -> String {
         "\nstatic void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn) {{\n    \
                  loft_par_move_rows(cx, loft_types, loft_ntypes, {kt}, ((loft_parctx{id} *) loft_vc)->b, loft_lo, loft_hi, loft_pn);\n}}\n"
     )
-}
-
-/// `@FR-O-Opaque` — is the record worker `d` answers the queue's own?  The parser calls a
-/// worker's value body wherever its answer borrows an argument (the element it was handed, a
-/// context argument), and that body copies the answer into a store of its own
-/// (`variants::answers_a_copy`).  Any other worker answers a store the queue owns unless
-/// its type names an argument it was handed — a worker with no value body (one an earlier
-/// load compiled, or under `LOFT_NO_VALUE_BODY=1`), whose answer the caller's store holds.  A
-/// dep on a hidden buffer names no argument.
-pub(crate) fn worker_answers_its_own(data: &crate::data::Data, d: u32) -> bool {
-    let def = data.def(d);
-    crate::variants::answers_a_copy(data, d)
-        || def
-            .returned()
-            .depend()
-            .into_iter()
-            .all(|a| def.attributes.get(a as usize).is_none_or(|at| at.hidden))
 }

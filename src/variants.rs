@@ -1205,6 +1205,23 @@ pub(crate) fn answers_a_copy(data: &Data, d_nr: u32) -> bool {
             && answers_a_store(def.returned())
 }
 
+/// `@FR-O-Opaque` — is the record worker `d` answers the queue's own?  The parser calls a
+/// worker's value body wherever its answer borrows an argument (the element it was handed, a
+/// context argument), and that body copies the answer into a store of its own
+/// (`answers_a_copy`).  Any other worker answers a store the queue owns unless
+/// its type names an argument it was handed — a worker with no value body (one an earlier
+/// load compiled, or under `LOFT_NO_VALUE_BODY=1`), whose answer the caller's store holds.  A
+/// dep on a hidden buffer names no argument.
+pub(crate) fn worker_answers_its_own(data: &Data, d: u32) -> bool {
+    let def = data.def(d);
+    answers_a_copy(data, d)
+        || def
+            .returned()
+            .depend()
+            .into_iter()
+            .all(|a| def.attributes.get(a as usize).is_none_or(|at| at.hidden))
+}
+
 /// `@FR-O-Opaque`, `@PLN239` P4 S7 — does a call through a value of function type `tp` answer a
 /// store its caller owns, whichever function the value holds?  A record or a vector answer of a
 /// non-place, non-keyed function type does: every function made a value answers one
