@@ -2261,6 +2261,54 @@ fn a_function_a_unit_leaves_out_is_refused_where_a_file_built_later_calls_it() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// @PLN249 — a `#c_twin` placed from its file's header is still a twin where another file's
+/// own build calls it: the C backend calls its C routine, which may take a float, a binding's
+/// cannot (`Data::with_c_twins_bound`).  Read as a binding there, the call `lw::scaled` makes
+/// was refused, so `lw`'s unit left `scaled` out.  The first build is whole; the edit of `lw`
+/// builds it alone with `lcshim` placed, and the program still builds file by file: `lw`'s
+/// unit is compiled again.
+/// Answers by hand: `twin_scale(1.25, 6)` is 7.5, plus 1.0 is 8.5, then plus 2.0 is 9.5.
+#[test]
+fn a_placed_c_twin_takes_a_float_where_a_file_built_alone_calls_it() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed-twin");
+    let _ = fa::remove_dir_all(&dir);
+    let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/c_abi/pkg/lcshim");
+    fa::create_dir_all(dir.join("lib/lcshim/src")).expect("package dir");
+    for file in [
+        "loft.toml",
+        "src/lcshim.loft",
+        "src/lc_shim.c",
+        "src/lc_shim_two.c",
+    ] {
+        fa::copy(pkg.join(file), dir.join("lib/lcshim").join(file)).expect("copy the package");
+    }
+    fa::write(
+        dir.join("lib/lw.loft"),
+        "use lcshim;\n\npub fn scaled(x: float, k: integer) -> float { \
+         lcshim::twin_scale(x, k) + 1.0 }\n",
+    )
+    .expect("write a source");
+    // The factor comes from the run, so no call is folded at compile time.
+    fa::write(
+        dir.join("main.loft"),
+        "use lw;\n\nfn main() {\n  k = if ticks() >= 0 { 6 } else { 3 };\n  \
+         println(\"answer {lw::scaled(1.25, k)}\");\n}\n",
+    )
+    .expect("write a source");
+    assert_eq!(build(loft, &dir).answer, "answer 8.5");
+    edit(&dir, "lib/lw.loft", "+ 1.0", "+ 2.0");
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "answer 9.5");
+    assert_eq!(step.fronts, ["lib/lw.loft"]);
+    assert!(
+        step.compiled.iter().any(|f| f == "lib/lw.loft"),
+        "built file by file: {:?}",
+        step.compiled
+    );
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// @PLN249 — a library file built apart and placed links everything its unit needs from the
 /// program's link unit, as the whole build does: a type only its bodies make (a `hash<S[k]>`
 /// local) is made by the link build from the recipe the unit carries; a type's `operator drop`,
