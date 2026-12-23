@@ -1787,3 +1787,13 @@ included, and the read of a cell a closure writes.
 The copy is named as the construction it is.  Under a name of its own no reader took it for one,
 and a local that had built a record and was then bound from a capture leaked what it held: true
 of the plain bind as well, on the released build.
+
+## A captured keyed local rebound outside the closure, before loft#1447
+
+`e =
+[Row { k: 1, v: 51 }]` over a captured `hash` / `sorted` / `index` REFILLS the existing store
+rather than minting one, so the closure reads the reassigned value where the vector and struct
+spellings read the build-time one. Both are "the closure kept its `DbRef`"; what differs is
+whether a rebind mints. Measured on all three keyed kinds, both backends, and unchanged by
+loft#1324's fix — the store-lifetime half is correct either way, so this is a contract question
+rather than a leak, and it is open.

@@ -722,6 +722,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_EVERY_BUILD_BACKING` — only the last build's backing is handed to a record.
 - `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS` — a staying record owns a join-bound capture rebound later.
 - `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.
+- `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured.
 - `LOFT_NO_ARM_WRITTEN_JOIN` — a written-out branch is not read as a join of its arms' stores.
 - `LOFT_NO_RECORD_SNAPSHOT_RELEASES` — a build releases a displaced slot the snapshot also releases.
 - `LOFT_NO_SNAPSHOT_KEEPS_REFILL` — a snapshot rebuild releases a capture the record takes again.
@@ -742,8 +743,7 @@ built over a loop-reassigned capture between the same two assignments group by t
 adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`); `LOFT_NO_LOOP_CAPTURE_GROUP=1` lets
 each own it, and both cascades free it.  Two captures through different locals over one root (a
 view `p = s.inner`, a fn alias `pick = fwd`) group by the root at its assignment;
-`LOFT_NO_CAPTURE_ROOT_GROUP=1` groups them by their own names, and
-`LOFT_NO_BRANCH_SHARED_BORROW=1` a branch's choice by its own name, not its arms'.
+`LOFT_NO_CAPTURE_ROOT_GROUP=1` groups them by their own names, and `LOFT_NO_BRANCH_SHARED_BORROW=1` a branch's choice by its own name, not its arms'.
 `LOFT_NO_CHOSEN_CLOSURE_CAPTURE=1` lets a lambda capture a choice without what it was chosen from;
 `LOFT_NO_ARM_CAPTURE_RELEASE=1` picks one owner for every arm.  A call that
 delivers into the caller's hidden buffer gets no second owner from `own_fresh_binds`;

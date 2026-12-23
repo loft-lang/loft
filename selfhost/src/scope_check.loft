@@ -64,6 +64,7 @@ use scope_exit_record;
 use scope_handles;
 use scope_capture_builds;
 use scope_rebound_captures;
+use scope_leaving_exit;
 use store_records;
 use call_groups;
 
@@ -438,6 +439,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   }
   // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
   scope_rebound_captures::detach_staying_record_backings(b, from, settled, ops);
+  scope_leaving_exit::keep_captures_at_loop_returns(b, from, settled, ops);
   // `@FR-H-Copy-Lease` — every copy of a type that declares `OpCopy` runs it on the new structure.
   scope_lease_calls::lease_calls(b, from, settled);
   // `@FR-H-TextReplace` — which text-field assignments release what they replace.

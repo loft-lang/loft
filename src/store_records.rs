@@ -731,6 +731,13 @@ fn demote(st: &mut State, site: u32) {
                 x.corr.clear();
             }
         }
+    } else {
+        // The earlier store ended and its entry with it, on every path here: its hook state is
+        // no state of the store minted next.
+        st.dropped.remove(&cur);
+        st.dropped_must.remove(&cur);
+        st.dropped_unless.retain(|(k, _)| *k != cur);
+        st.hooked_this_pass.retain(|(k, _)| *k != cur);
     }
     pairs::rename(st, cur, old);
 }

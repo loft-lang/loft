@@ -111,6 +111,7 @@ mod last_use;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]
 mod leak_check;
+mod leaving_exit;
 mod move_elide;
 mod nested_ref_args;
 mod owner_handover;
@@ -1207,6 +1208,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     mark_borrowed_captures(data, database);
     // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
     rebound_captures::detach_staying_record_backings(data, &fresh);
+    leaving_exit::keep_captures_at_loop_returns(data, &fresh);
     // `(H-Copy-Lease)` — every copy of a type that declares `OpCopy` runs it on the new structure.
     crate::use_analysis::lease_calls(data, &fresh);
     // `@FR-H-TextReplace` — an assignment to a text field releases the text it replaces only

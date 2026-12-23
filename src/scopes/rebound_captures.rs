@@ -19,9 +19,9 @@ use crate::variables::Function;
 
 /// One capture of a rebound local: the record local that holds it and the slot's offset.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Slot {
-    record: u16,
-    off: i32,
+pub(super) struct Slot {
+    pub(super) record: u16,
+    pub(super) off: i32,
 }
 
 /// The facts one function's rebound captures need.
@@ -181,7 +181,7 @@ fn assigned_backing(
 /// The backing local an assignment's right-hand side mints into: a collection's literal buffer
 /// (`OpGetField(__vdb_N, 0, …)`) or a record built in a work-ref
 /// (`{ OpDatabase(__ref_N, …); …; __ref_N }`).
-fn built_backing(rhs: &Value, database: u32, get_field: u32) -> Option<u16> {
+pub(super) fn built_backing(rhs: &Value, database: u32, get_field: u32) -> Option<u16> {
     match rhs.unspan() {
         Value::Call(d, args) if *d == get_field => match args.first().map(Value::unspan) {
             Some(Value::Var(b)) => Some(*b),
@@ -372,7 +372,7 @@ fn detach_backings_at_loop_exit(
 /// its type's live drop cascade (`OpFreeRef(OpGetDbRef(self, off))`): a record that BORROWS the
 /// capture (`mark_borrowed_captures`) has that walk stripped or its cascade retired, and handing
 /// it a store would leave the store to nobody.
-fn cascade_frees_slot(data: &Data, vars: &Function, s: Slot) -> bool {
+pub(super) fn cascade_frees_slot(data: &Data, vars: &Function, s: Slot) -> bool {
     let crate::data::Type::Reference(d, _) = vars.tp(s.record).base() else {
         return false;
     };
@@ -705,7 +705,7 @@ fn leaving_records(code: &Value, vars: &Function, data: &Data) -> HashSet<u16> {
 
 /// The local a frame release frees: `OpFreeRef(x)`, `OpFreeRefIfDistinct(x, …)`, or the
 /// conditional `if <a record is there> null else OpFreeRef(x)` a loop build's capture gets.
-fn released_local(op: &Value, data: &Data) -> Option<u16> {
+pub(super) fn released_local(op: &Value, data: &Data) -> Option<u16> {
     let free = data.def_nr("OpFreeRef");
     let free_distinct = data.def_nr("OpFreeRefIfDistinct");
     match op.unspan() {
