@@ -6025,7 +6025,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             self.vars.depend(elm, out);
             self.data.vector_def(&mut self.lexer, &in_t);
             *val = Value::Null;
-            let (tp, ls) = self.build_vector_list(
+            let staged = {
+                let mut parts: Vec<&mut Value> = res.iter_mut().collect();
+                self.snapshot_replaced_local(&in_t, &mut parts, true)
+            };
+            let (tp, mut ls) = self.build_vector_list(
                 val,
                 &out_tp,
                 elm,
@@ -6036,6 +6040,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 false,
                 false,
             );
+            ls.splice(0..0, staged);
             self.lexer.token("]");
             *val = v_block(ls, tp.clone(), "Vector");
             return tp;
@@ -6046,9 +6051,17 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let mut parts: Vec<&mut Value> = res.iter_mut().collect();
             self.snapshot_read_destination(vec, val, is_var, is_field, &in_t, &mut parts, true)
         };
+        // A literal that is a branch's or a block's value is built in a buffer of its own.
+        let staged = if snapshot.is_none() && !is_var && !is_field {
+            let mut parts: Vec<&mut Value> = res.iter_mut().collect();
+            self.snapshot_replaced_local(&in_t, &mut parts, true)
+        } else {
+            Vec::new()
+        };
         self.keyed_stage_end = None;
         let (tp, mut ls) =
             self.build_vector_list(val, parent_tp, elm, vec, &res, &in_t, tp, is_var, is_field);
+        ls.splice(0..0, staged);
         if let Some(snapshot) = snapshot {
             self.build_snapshot_len = snapshot.len();
             for (i, op) in snapshot.into_iter().enumerate() {
@@ -7381,6 +7394,53 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
         }
         Some(snap)
+    }
+
+    /// `@FR-O-Detach` for a build in a buffer of its OWN whose value a loop assigns to a local
+    /// it reads (`v = [f(v)]`, `v = if c { w[0..len(v)] } else { w }`).  The buffer is one per
+    /// site, so from the second pass on it is the store the local was left naming, and the
+    /// build's mint empties it ahead of the read.  Answers the ops that take the reads before
+    /// the mint ([`Self::snapshot_read_destination`]), with `parts` reading what they hold;
+    /// none outside a loop, where the site runs once.  `LOFT_NO_LOOP_BUILD_SNAPSHOT=1` answers
+    /// none.
+    pub(crate) fn snapshot_replaced_local(
+        &mut self,
+        in_t: &Type,
+        parts: &mut [&mut Value],
+        literal: bool,
+    ) -> Vec<Value> {
+        let target = self.assign_target;
+        if self.first_pass
+            || self.vars.loop_depth() == 0
+            || target >= self.vars.count()
+            || !crate::keys::loop_build_snapshot()
+        {
+            return Vec::new();
+        }
+        let reads = {
+            let ro: Vec<&Value> = parts.iter().map(|p| &**p).collect();
+            self.comprehension_reads_target(target, true, &ro)
+        };
+        let Type::Vector(held, _) = self.vars.tp(target).base().clone() else {
+            return Vec::new();
+        };
+        if !reads {
+            return Vec::new();
+        }
+        let scalar = crate::data::is_scalar(in_t) || matches!(in_t.base(), Type::Text(_));
+        if literal && scalar {
+            return self.stage_literal_parts(in_t, parts, true);
+        }
+        self.snapshot_read_destination(
+            target,
+            &Value::Var(target),
+            true,
+            false,
+            &held,
+            parts,
+            literal,
+        )
+        .unwrap_or_default()
     }
 
     /// `(E-Asgn-Compound)` for a literal: evaluate each non-constant part into a temp, in

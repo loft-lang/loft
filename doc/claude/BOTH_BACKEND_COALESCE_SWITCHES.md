@@ -218,6 +218,10 @@ wrong field, a leak or a double free in a record built from a nested literal.
 field expressions run between the element's mint and its finish again — with it off, a field
 that reads or grows its own container (`s.qs += [Q { b: g(s) }]`) is evaluated first; it is
 the bisect step for a lost or overwritten element out of such an append.
+**`LOFT_NO_LOOP_BUILD_SNAPSHOT=1`** (`@FR-O-Detach`) lets a vector a loop builds apart from the
+local it is assigned to (`v = [f(v)]`, `v = if c { w[0..len(v)] } else { w }`) empty its buffer
+before the build reads that local — with it off, the reads are taken first; it is the bisect
+step for a zero, an empty vector or a null element from the second pass on.
 
 **A literal assigned to the record it reads reads the old record (`@FR-E-Record`, `@FR-B-Copy`,
 default-ON, parse time, both backends):** a field that reads a PART of the target (`a = T {

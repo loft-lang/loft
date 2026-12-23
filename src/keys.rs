@@ -3784,6 +3784,14 @@ pub fn captured_fn_conditional_release() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE"))
 }
 
+/// `LOFT_NO_LOOP_BUILD_SNAPSHOT=1` — a vector built in a buffer of its own inside a loop reads the
+/// local it replaces after the buffer is emptied (`@FR-O-Detach`).
+#[must_use]
+pub fn loop_build_snapshot() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_BUILD_SNAPSHOT"))
+}
+
 /// `LOFT_NO_RECORD_TESTS_DECIDED=1` — a release that asks whether a closure record was built asks it
 /// on every run, also where the text gives the answer (`@FR-L-CapOwn`).
 #[must_use]

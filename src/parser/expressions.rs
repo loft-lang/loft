@@ -7749,9 +7749,16 @@ use a separate collection or add after the loop"
         {
             let want = Type::Vector(elm, Deps::none());
             let is_tp = s_type.clone();
+            // `@FR-O-Detach` — the slice's buffer is emptied before its bounds are read, and in
+            // a loop that buffer may be the destination's store (`snapshot_replaced_local`).
+            let outer = (self.assign_target, self.assign_replaces);
+            if let Value::Var(v) = to {
+                (self.assign_target, self.assign_replaces) = (*v, true);
+            }
             if let Some(vt) = self.iterator_as_vector(code, &is_tp, &want) {
                 s_type = vt;
             }
+            (self.assign_target, self.assign_replaces) = outer;
         }
         // Materialisable iter detection — by IR shape, NOT by s_type.  The
         // `s_type` is the type the RHS *evaluates to*, but parse_operators

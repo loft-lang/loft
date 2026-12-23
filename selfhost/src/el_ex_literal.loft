@@ -1434,6 +1434,23 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       }
     }
   }
+  // `@FR-O-Detach` — a literal in a buffer of its own that reads the local a loop replaces with
+  // it: its scalar items, and record items that are calls, are read ahead of the mint.  The
+  // other items read the snapshot taken once the build is made, below.
+  own_loop_build = value && !append && !e.first_pass && v != vars.assign_target;
+  loop_staged = false;
+  if own_loop_build && len(recs) == 0 && len(nested) == 0 && (scalar_elem || record_elem) && el_ex_loop::loop_build_reads(e, vars, [for x in xs { x.code }]) {
+    loop_staged = true;
+    if !scalar_elem {
+      for x in xs {
+        called = match el_ir::unspan(x.code) { NdCall { def_nr: lcd } => !starts_with(el::def(e, lcd).name, "Op") && (!(el_types::base(in_t) is TyVector) || el_ex_call::buffered_loft_call(e, x.code)), _ => false };
+        if !called && el_ex_loop::loop_build_reads(e, vars, [x.code]) {
+          loop_staged = false;
+        }
+      }
+    }
+    route4 = loop_staged;
+  }
   if route4 {
     s4: vector<Ex> = [];
     for x in xs {
@@ -1857,19 +1874,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       ls = ls[..old_staged_len] + asnap2 + ls[old_staged_len..];
     }
     if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && rec_reads_dest {
-      linked_rec_any = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
-      srow_rec = el_ex_vector::append_row(e, in_t);
-      if linked_rec_any || srow_rec < 0 {
-        el::refuse(e, "a vector literal rebinding a local it reads");
+      rsnap = rebind_snapshot(e, vars, v, in_t, r, ls, rec_write_idxs);
+      if rsnap == null {
         return refused_build();
       }
-      rsrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
-      el_vars::set_defined(vars, rsrc);
-      rsnap = literal_store(e, vars, rsrc, r) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: rsrc }, ir::NdVar { n: v }, ir::NdInt { n: srow_rec }])];
-      staged += rsnap;
-      for rwi in rec_write_idxs {
-        ls[rwi] = rename_reads(ls[rwi]!, v, rsrc);
-      }
+      staged += rsnap!;
     }
     xs = [];
   }
@@ -1879,15 +1888,17 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     inner_t = match el_types::base(in_t) { TyVector { inner } => inner, _ => ir::TyVoid };
     el_vars::set_var_type(vars, elm, ir::TyVector { inner: inner_t, dep: [v] });
     at = ir::NdVar { n: elm };
+    // The ops that fill an element, apart from the ones that make and finish it in `w`.
+    fills: vector<integer> = [];
     for it in items {
       ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }]))];
       ls += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       if e.p.nodes[it] is SComprehension {
         nc = el_ex_loop::comprehension_into(e, vars, elm, it, declared: inner_t, append: true);
         match nc.code {
-          NdInsert { items: nci } => { ls += nci; },
+          NdInsert { items: nci } => { fills += [for fi in len(ls)..len(ls) + len(nci) { fi }]; ls += nci; },
           NdNull => { return refused_build(); },
-          _ => { ls += [nc.code]; }
+          _ => { fills += [len(ls)]; ls += [nc.code]; }
         }
         ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
         continue;
@@ -1899,9 +1910,9 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
         b = vector_build(e, vars, elm, it, inner_t, append: true);
         match b.x.code {
-          NdInsert { items: bi } => { ls += bi; },
+          NdInsert { items: bi } => { fills += [for fi in len(ls)..len(ls) + len(bi) { fi }]; ls += bi; },
           NdNull => { return refused_build(); },
-          _ => { ls += [b.x.code]; }
+          _ => { fills += [len(ls)]; ls += [b.x.code]; }
         }
         ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
         continue;
@@ -1918,10 +1929,20 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         if ivt < 0 {
           return refused_build();
         }
+        fills += [len(ls)];
         ncopy = el::cl(e, "OpCopyRecord", [nx.code, at, ir::NdInt { n: ivt + 16384 }]);
         ls += [if in_t is TyOptional && nx.tp is TyOptional { el_ir::v_if(el::cl(e, "OpVectorIsNull", [nx.code]), el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), ncopy) } else { ncopy }];
       }
       ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: r.vec_known }, ir::NdInt { n: 65535 }])];
+    }
+    // `@FR-I-Comp`, `@FR-O-Detach`: a literal replacing the local it reads reads what the local
+    // held when the statement began.
+    if !append && has_store && !value && !vars.vars[v].argument && !e.first_pass && len([for fi in fills if el_ir::reads_var(ls[fi]!, v) { 1 }]) > 0 {
+      nsnap = rebind_snapshot(e, vars, v, in_t, r, ls, fills);
+      if nsnap == null {
+        return refused_build();
+      }
+      staged += nsnap!;
     }
     xs = [];
   }
@@ -2222,6 +2243,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
     if append && len(borrows) > 0 && elm >= 0 {
       el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(el_vars::tp(vars, elm)), borrows));
     }
+    if own_loop_build && !loop_staged {
+      before = el_ex_loop::loop_build_snapshot(e, vars, ls);
+      ls = before + ls;
+    }
     ls += [w];
     bt = if len(borrows) > 0 { el_types::with_deps(el_vars::tp(vars, v), borrows) } else { el_vars::tp(vars, v) };
     return Built { x: ex(el_ir::v_block(ls, bt, "Vector"), bt), items: codes, elem: in_t };
@@ -2229,6 +2254,24 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   Built { x: ex(ir::NdInsert { items: ls }, ir::TyVoid), items: codes, elem: in_t }
 }
 
+
+// `snapshot_read_destination` for a literal that replaces the local `v` it reads: the ops that copy
+// `v` into a `_build_src_N`, to stand ahead of the store it is built in, with the ops of `ls` at
+// `fills` reading the copy.  Null where a `&` links `v`, whose reads no rename can reach.
+fn rebind_snapshot(e: el::El, vars: el_vars::Vars, v: integer, in_t: ir::TypeT, r: VecRows, ls: &vector<ir::Node>, fills: vector<integer>) -> vector<ir::Node>? {
+  linked = vars.amp_vectors.contains(v) || len([for le in vars.link_edges if le.link == v || le.target == v { 1 }]) > 0;
+  row = el_ex_vector::append_row(e, in_t);
+  if linked || row < 0 {
+    el::refuse(e, "a vector literal rebinding a local it reads");
+    return null;
+  }
+  src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: el_types::without_deps(in_t), dep: [] });
+  el_vars::set_defined(vars, src);
+  for i in fills {
+    ls[i] = rename_reads(ls[i]!, v, src);
+  }
+  literal_store(e, vars, src, r) + [el::cl(e, "OpAppendVector", [ir::NdVar { n: src }, ir::NdVar { n: v }, ir::NdInt { n: row }])]
+}
 
 // The block at syntax node `n` ends in a `[]` with no items (`block_tail_empty_literal`).
 // The `[]` node `syntax_tail_empty` finds at `n`'s tail, else -1.
