@@ -2901,7 +2901,7 @@ pub fn check_closure_keeps(e: el::El) {
       if site.arg >= 0 && site.arg < len(cdef.attributes) {
         callee_nm = el_dispatch::original_name(cdef.name);
         param_nm = cdef.attributes[site.arg]!.name;
-        diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee_nm}' as '{param_nm}': '{callee_nm}' keeps it in a collection or a struct field, which holds a plain function — pass a function that captures nothing and reads its state from a struct field, or build the closure where it is stored", site.pos.file, site.pos.line, site.pos.pos);
+        diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee_nm}' as '{param_nm}': '{callee_nm}' keeps it in a collection, a struct field or a stored tuple, which holds a plain function — pass a function that captures nothing and reads its state from a struct field, or build the closure where it is stored", site.pos.file, site.pos.line, site.pos.pos);
       }
     }
   }

@@ -1956,7 +1956,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         return refused_build();
       }
       if len(parts) != len(elems) {
-        tes = el_ex_object::tuple_field_set(e, vars, elems, at, 0, x.code, x.tp, "tuple_elem_set");
+        // (An element read, `[ts[0]]`, names the element's record: it is unboxed first, as a bind
+        // of one is, and its members are written one by one.)
+        elem_read = match el_ir::unspan(x.code) { NdCall { def_nr: erd } => el::def(e, erd).name == "OpGetVector" || el::def(e, erd).name == "OpGetVectorNullable", _ => false };
+        ubx = if elem_read && !e.first_pass { el_ex_tuple::unbox_tuple_dbref(e, vars, x.code, td, elems) } else { null };
+        src_x = ubx ?? x;
+        tes = el_ex_object::tuple_field_set(e, vars, elems, at, 0, src_x.code, src_x.tp, "tuple_elem_set");
         if tes == null {
           el::refuse(e, "a vector of tuples with an item that is no tuple literal");
           return refused_build();
@@ -2011,6 +2016,15 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
               m_val = mnl_e!;
             }
           }
+        }
+        if el_types::base(mt_el) is TyFunction && !(el_ir::unspan(m) is NdNull) {
+          fmw = el_ex_object::fn_member_write(e, vars, at, ir::NdInt { n: fs[m#index]!.position }, m_val, mt_el);
+          if fmw == null {
+            el::refuse(e, "a vector of tuples with a function member of this shape");
+            return refused_build();
+          }
+          ls += [fmw!];
+          continue;
         }
         // (A four-byte member — `i32`, `u32` — is written at its width too, `OpSetInt4`: the
         // eight-byte `OpSetInt` spilled over the members packed behind it.)

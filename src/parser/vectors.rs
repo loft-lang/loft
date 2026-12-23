@@ -8598,6 +8598,66 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
+    /// `@FR-L-Escape`, `@FR-L-Ref` — refuse the closure `src` written into a member of a STORED
+    /// tuple, and say whether it was.  Such a tuple (a collection element, a struct field, a
+    /// value a function returns beside a text or a record) keeps a function's number in the
+    /// member's slot and has no place for what a closure captured; read back, the call ran
+    /// without its captures.
+    pub(crate) fn refuse_closure_in_stored_tuple(&mut self, src: &Value) -> bool {
+        if self.first_pass || !self.stored_tuple_member_captures(src) {
+            return false;
+        }
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "a capturing closure cannot be stored in a tuple that is a collection element, a \
+             struct field, a capture, or a returned value with a text, a collection or a record \
+             in it: the member holds a plain function — store a non-capturing fn and pass it the \
+             state it needs (`t.1(x, t.0)`), or hold the closure in a struct's `fn` field"
+        );
+        true
+    }
+
+    /// Does the tuple `p` bring a closure's captures in one of its members, however deep?
+    pub(crate) fn tuple_captures(&self, p: &Value) -> bool {
+        match p.unspan() {
+            Value::Tuple(members) => members
+                .iter()
+                .any(|m| self.fn_ref_source_captures(m) || self.tuple_captures(m)),
+            Value::Var(t) => match self.vars.tp(*t).base() {
+                Type::Tuple(members) => (0..members.len() as u16)
+                    .any(|i| self.stored_tuple_member_captures(&Value::TupleGet(*t, i))),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Does `src`, the value of a tuple's fn member, bring a closure's captures?  A member read
+    /// out of a tuple local is asked by its type, which notes the record it came with; a dep on
+    /// a collection or a record it was read out of is no closure, since those hold plain fns.
+    fn stored_tuple_member_captures(&self, src: &Value) -> bool {
+        let Value::TupleGet(t, i) = src.unspan() else {
+            return self.fn_ref_source_captures(src);
+        };
+        let Type::Tuple(members) = self.vars.tp(*t).base() else {
+            return false;
+        };
+        let Some(member) = members.get(usize::from(*i)) else {
+            return false;
+        };
+        let Type::Function(_, _, deps, ..) = member.base() else {
+            return false;
+        };
+        deps.entries().any(|e| match e {
+            crate::data::DepEntry::CalleeFrame(_) => true,
+            crate::data::DepEntry::Attr(d) => {
+                d < self.vars.count()
+                    && (self.vars.label(d).starts_with("___clos_") || self.fn_local_captures(d))
+            }
+        })
+    }
+
     pub(crate) fn refuse_capturing_closure_in_collection(&mut self) {
         diagnostic!(
             self.lexer,
