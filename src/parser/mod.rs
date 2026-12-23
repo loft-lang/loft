@@ -4543,6 +4543,11 @@ pub const FUSED_PUSH_OPS: [&str; 8] = [
 
 /// handle that separately.
 pub(crate) fn op_writes_first_arg(name: &str) -> bool {
+    // Every name below is an operator's: a walk asks this at each call it meets, and most
+    // name a function, so one prefix test answers them before the list is read.
+    if !name.starts_with("Op") {
+        return false;
+    }
     name.starts_with("OpSet")
         // @PLN157 § V-m — the fused scalar appends (`OpPush<Kind>(v, x)`), the one-op form
         // of `OpNewRecord` + `OpSet<Kind>` + `OpFinishRecord`.

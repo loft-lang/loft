@@ -601,6 +601,9 @@ pub struct ReshapeRefusal {
 pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<ReshapeRefusal> {
     let _param_writes = crate::parser::param_writes_summary_lazy(data);
     let _written_params = crate::use_analysis::written_params_summary_lazy(data);
+    // `data` is shared for the whole pass, so no body changes in it: the callee facts every
+    // definition's walks ask are kept across them.
+    let _span = crate::use_analysis::ownership_memo_scope(data);
     let removed = removed_params_map(data);
     // @FR-B-Ref-Reshape — *"The disturbance may be in this frame or in anything the frame
     // CALLS"*, and `(B-Disturb)` states the same for all four events: *"an event disturbs
@@ -668,7 +671,20 @@ pub(super) fn param_dead_at_disturbance(
         let want = format!("{},{}:{param}", place.0, place.1);
         return fact.is_some_and(|f| f.split(' ').any(|t| t == want));
     }
-    dead_params(
+    // Asked at every call a walk meets, and a walk runs nested in another: inside a span the
+    // answer is kept (`use_analysis::SpanMemo`), as no body changes there.
+    let key: crate::use_analysis::DeadKey = (
+        callee,
+        place,
+        param,
+        std::ptr::from_ref(removed) as usize,
+        disturbed.map_or(0, |d| std::ptr::from_ref(d) as usize),
+        std::ptr::from_ref(database) as usize,
+    );
+    if let Some(dead) = crate::use_analysis::span_dead(data, &key) {
+        return dead;
+    }
+    let dead = dead_params(
         data,
         callee,
         place,
@@ -678,7 +694,9 @@ pub(super) fn param_dead_at_disturbance(
         database,
         &mut PlainWalks::default(),
     )
-    .contains(&param)
+    .contains(&param);
+    crate::use_analysis::span_put_dead(data, key, dead);
+    dead
 }
 
 /// The unseeded walks [`dead_params`] compares a seeded one against: one of the body and one
@@ -766,6 +784,68 @@ fn dead_params(
         .collect()
 }
 
+/// `@FR-B-Ref-Reshape` — disturbing a container ends the `&` references INTO it: can the
+/// place `(slot, inner)` of a parameter typed `holder` hold an element a parameter typed
+/// `param` names?  The place is the field at byte offset `inner` inside the holder's record,
+/// or the whole holder at `ANY_FIELD`; the holder's field with the largest position at or
+/// below the offset holds every field nested at it (`use_analysis::projection_container_place`
+/// sums their offsets), so its type bounds what the place holds.  A disturbance of a place
+/// that cannot hold the element ends no reference to it, so the question is never asked of
+/// one.  Anything this cannot read — a parameter naming no record, a struct-enum holder whose
+/// variants share offsets, an unplaced field — answers yes.
+pub(super) fn place_holds(
+    data: &Data,
+    database: &crate::database::Stores,
+    holder: &Type,
+    inner: u32,
+    param: &Type,
+) -> bool {
+    let rec = param.base().heap_def_nr().or_else(|| match param.base() {
+        Type::RefVar(inner) => inner.heap_def_nr(),
+        _ => None,
+    });
+    let Some(rec) = rec else {
+        return true;
+    };
+    let mut seen = std::collections::HashSet::default();
+    let record = match holder.base() {
+        Type::Reference(d, _) => Some(*d),
+        Type::RefVar(t) => match t.base() {
+            Type::Reference(d, _) => Some(*d),
+            _ => None,
+        },
+        _ => None,
+    };
+    let key = record
+        .filter(|_| inner != ANY_FIELD)
+        .map(|d| (d, inner, rec));
+    if let Some(held) = key.and_then(|k| crate::use_analysis::span_holds(data, k)) {
+        return held;
+    }
+    let field = record
+        .filter(|_| inner != ANY_FIELD)
+        .filter(|&d| {
+            matches!(data.def(d).def_type, DefType::Struct)
+                && usize::from(data.def(d).known_type) < database.types.len()
+        })
+        .and_then(|d| {
+            let def = data.def(d);
+            def.attributes
+                .iter()
+                .filter_map(|a| {
+                    let pos = database.position(def.known_type, &a.name);
+                    (pos != u16::MAX && u32::from(pos) <= inner).then_some((pos, &a.typedef))
+                })
+                .max_by_key(|(pos, _)| *pos)
+                .map(|(_, t)| t)
+        });
+    let held = crate::typedef::type_reaches(data, field.unwrap_or(holder), rec, &mut seen);
+    if let Some(k) = key {
+        crate::use_analysis::span_put_holds(data, k, held);
+    }
+    held
+}
+
 /// @PLN249 B10 — [`param_dead_at_disturbance`]'s answers for every loft function, which a
 /// caller asks of a callee placed from its header: each place the function disturbs or
 /// removes from (`slot,inner`) with each parameter already dead there, as `slot,inner:param`.
@@ -773,14 +853,24 @@ pub(super) fn dead_at_facts(
     data: &Data,
     database: &crate::database::Stores,
 ) -> std::collections::HashMap<u32, String> {
+    // `data` is shared for the whole computation, so no body changes in it: the facts each
+    // walk asks of a callee, and of a place's type, are kept across the walks.
+    let _span = crate::use_analysis::ownership_memo_scope(data);
     let removed = removed_params_map(data);
     let disturbed =
         crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
     let mut out = std::collections::HashMap::new();
+    // `LOFT_TRACE_SCOPE_SLOW=<ms>` (PERFORMANCE.md § What makes a slow compile a bug): each
+    // function whose answers took that long, with the walks they took.
+    let slow: Option<u128> = std::env::var("LOFT_TRACE_SCOPE_SLOW")
+        .ok()
+        .map(|v| v.parse().unwrap_or(1000));
     for d in 0..data.definitions() {
         if !data.has_loft_body(d) {
             continue;
         }
+        let began = std::time::Instant::now();
+        let mut walks = 0;
         let mut places: Vec<ParamPlace> = disturbed
             .as_ref()
             .and_then(|m| m.get(&d))
@@ -805,8 +895,9 @@ pub(super) fn dead_at_facts(
         let mut plains = PlainWalks::default();
         let attrs = &data.def(d).attributes;
         for &place in &places {
-            // An argument naming an element inside the place has a type the place's own can
-            // hold: a parameter whose record no value of that type holds is never asked.
+            // An argument naming an element inside the place has a type the place can hold: a
+            // parameter whose record the place's field holds no value of is never asked
+            // (`place_holds`).
             let holder = (place.0 & CAPTURE_SLOT_BIT == 0)
                 .then(|| attrs.get(usize::from(place.0)).map(|a| &a.typedef))
                 .flatten();
@@ -815,27 +906,12 @@ pub(super) fn dead_at_facts(
                 .copied()
                 .filter(|&j| j != place.0)
                 .filter(|&j| {
-                    let (Some(holder), Some(rec)) = (
-                        holder,
-                        attrs[usize::from(j)]
-                            .typedef
-                            .base()
-                            .heap_def_nr()
-                            .or_else(|| match attrs[usize::from(j)].typedef.base() {
-                                Type::RefVar(inner) => inner.heap_def_nr(),
-                                _ => None,
-                            }),
-                    ) else {
-                        return true;
-                    };
-                    crate::typedef::type_reaches(
-                        data,
-                        holder,
-                        rec,
-                        &mut std::collections::HashSet::default(),
-                    )
+                    holder.is_none_or(|h| {
+                        place_holds(data, database, h, place.1, &attrs[usize::from(j)].typedef)
+                    })
                 })
                 .collect();
+            walks += params.len();
             let found = dead_params(
                 data,
                 d,
@@ -847,6 +923,17 @@ pub(super) fn dead_at_facts(
                 &mut plains,
             );
             dead.extend(found.iter().map(|j| format!("{},{}:{j}", place.0, place.1)));
+        }
+        if let Some(at_least) = slow {
+            let ms = began.elapsed().as_millis();
+            if ms >= at_least {
+                eprintln!(
+                    "dead_at: {ms} ms {} places={} walks={walks} dead={}",
+                    data.def(d).name(),
+                    places.len(),
+                    dead.len()
+                );
+            }
         }
         if !dead.is_empty() {
             out.insert(d, dead.join(" "));

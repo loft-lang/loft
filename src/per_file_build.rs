@@ -596,7 +596,10 @@ fn run_job(
     // The job's command, beside its work: a job that fails leaves its directory, and
     // `sh rerun.sh` runs it again by hand, alone (SPLIT_BUILD.md § The per-file build).
     let quote = |v: &str| format!("'{}'", v.replace('\'', "'\\''"));
-    let mut script = String::from("#!/bin/sh\n");
+    let mut script = format!(
+        "#!/bin/sh\nmkdir -p {}\n",
+        quote(&new_hdr.to_string_lossy())
+    );
     for (k, v) in &env {
         script.push_str(&format!("{k}={} \\\n", quote(v)));
     }
@@ -635,15 +638,38 @@ fn run_job(
             eprintln!("job: {line}");
         }
     }
-    // Only a member's header is this job's to keep: a header is placed with its file's stored
-    // unit, and a file this job only used has no unit stored here.
+    // A member's header replaces the one the build holds: a header is placed with its file's
+    // stored unit, which this job stores below.
     let stems: HashSet<String> = members.iter().map(|m| header_stem(&m.label)).collect();
+    let mut used: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for entry in fa::read_dir(&new_hdr).map_err(|e| e.to_string())? {
-        if let Some(name) = fa::file_name(&entry)
-            && name
-                .split_once(".hdr")
-                .is_some_and(|(stem, _)| stems.contains(stem))
-        {
+        let Some(name) = fa::file_name(&entry) else {
+            continue;
+        };
+        let Some((stem, _)) = name.split_once(".hdr") else {
+            continue;
+        };
+        if stems.contains(stem) {
+            let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
+        } else {
+            used.entry(stem.to_string()).or_default().push(name);
+        }
+    }
+    // A file this job parsed from source because the build held no header for it — one being
+    // built beside this job, or one whose header a stopped build removed — leaves its header
+    // too, so the jobs after this one place it instead of parsing it again, and a build stopped
+    // in this level leaves the next one the files' uses to group them by.  Only where the build
+    // holds none: the file's own job still runs, and its header and unit replace this one.  The
+    // `.hdr` itself moves last, so a job that finds it finds its keys and schema beside it.
+    // `LOFT_NO_USED_HEADERS=1` keeps a member's header alone.
+    let keep_used = std::env::var_os("LOFT_NO_USED_HEADERS").is_none();
+    for (stem, mut names) in used {
+        let header = format!("{stem}.hdr");
+        if !keep_used || fa::exists(prepared.hdr.join(&header)) {
+            continue;
+        }
+        names.sort_by_key(|n| *n == header);
+        for name in names {
             let _ = fa::rename(new_hdr.join(&name), prepared.hdr.join(&name));
         }
     }
@@ -687,7 +713,23 @@ fn run_job(
         ));
     }
     crate::unit_times::record(&prepared.hdr, &rows);
-    let _ = fa::remove_dir_all(&work);
+    // A job that ends well keeps its root and its `rerun.sh`, so the slowest job of the last
+    // build runs again by hand, alone or under a profiler (PERFORMANCE.md § What makes a slow
+    // compile a bug); its emitted C and the headers it wrote go.
+    for entry in fa::read_dir(&work).unwrap_or_default() {
+        let Some(name) = fa::file_name(&entry) else {
+            continue;
+        };
+        if name == "root.loft" || name == "rerun.sh" {
+            continue;
+        }
+        let path = work.join(&name);
+        let _ = if fa::is_dir(&path) {
+            fa::remove_dir_all(&path)
+        } else {
+            fa::remove_file(&path)
+        };
+    }
     let names: Vec<&str> = members
         .iter()
         .map(|m| m.path.rsplit(['/', '\\']).next().unwrap_or(&m.path))

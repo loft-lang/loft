@@ -6474,6 +6474,64 @@ pub(crate) fn defs_memo_scope(data: &Data, d_nr: u32) -> DefsMemoScope {
 pub(crate) struct SpanMemo {
     round_defs: HashMap<u32, std::sync::Arc<Defs>>,
     ret: HashMap<u32, Own>,
+    /// The scope pass's callee facts, each a function of bodies alone: which `&` parameters a
+    /// callee reassigns (`scopes::view_walk::reassigned_ref_params`), and whether a callee's
+    /// parameter is dead where it disturbs a place (`scopes::reshape_refusals::
+    /// param_dead_at_disturbance`, keyed with the addresses of the maps and store it was asked
+    /// against).  Every view walk asks them at each call it meets, and a walk runs nested in
+    /// another, so a callee's body was walked again per walk and per call site.
+    reassigned: HashMap<u32, HashSet<u16>>,
+    dead: HashMap<DeadKey, bool>,
+    /// Whether a field of a record can hold another record, as (the record, the field's byte
+    /// offset, the other record) — `scopes::reshape_refusals::place_holds`, asked of every
+    /// place a callee disturbs at every call a walk judges.  A fact of types alone.
+    holds: HashMap<(u32, u32, u32), bool>,
+}
+
+/// A `param_dead_at_disturbance` question: the callee, the place, the parameter, and the
+/// addresses of the removed and disturbed maps and the store it is asked against.
+pub(crate) type DeadKey = (u32, (u16, u32), u16, usize, usize, usize);
+
+/// The open span's answer to a callee-fact question, `None` when none is open or it was not
+/// asked yet.  The caller computes a missing answer OUTSIDE the span's lock (its walk may ask
+/// the span again) and stores it with [`span_put_reassigned`] / [`span_put_dead`].
+pub(crate) fn span_reassigned(data: &Data, d_nr: u32) -> Option<HashSet<u16>> {
+    data.span_memo
+        .with(|m: Option<&mut SpanMemo>| m.as_ref()?.reassigned.get(&d_nr).cloned())
+}
+
+pub(crate) fn span_put_reassigned(data: &Data, d_nr: u32, got: &HashSet<u16>) {
+    data.span_memo.with(|m: Option<&mut SpanMemo>| {
+        if let Some(s) = m {
+            s.reassigned.insert(d_nr, got.clone());
+        }
+    });
+}
+
+pub(crate) fn span_dead(data: &Data, key: &DeadKey) -> Option<bool> {
+    data.span_memo
+        .with(|m: Option<&mut SpanMemo>| m.as_ref()?.dead.get(key).copied())
+}
+
+pub(crate) fn span_put_dead(data: &Data, key: DeadKey, dead: bool) {
+    data.span_memo.with(|m: Option<&mut SpanMemo>| {
+        if let Some(s) = m {
+            s.dead.insert(key, dead);
+        }
+    });
+}
+
+pub(crate) fn span_holds(data: &Data, key: (u32, u32, u32)) -> Option<bool> {
+    data.span_memo
+        .with(|m: Option<&mut SpanMemo>| m.as_ref()?.holds.get(&key).copied())
+}
+
+pub(crate) fn span_put_holds(data: &Data, key: (u32, u32, u32), holds: bool) {
+    data.span_memo.with(|m: Option<&mut SpanMemo>| {
+        if let Some(s) = m {
+            s.holds.insert(key, holds);
+        }
+    });
 }
 
 pub(crate) type OwnershipMemoScope = crate::data::ScopedSpan;
@@ -6484,6 +6542,9 @@ pub(crate) fn ownership_memo_scope(data: &Data) -> OwnershipMemoScope {
     data.span_memo.open(SpanMemo {
         round_defs: HashMap::default(),
         ret: HashMap::default(),
+        reassigned: HashMap::default(),
+        dead: HashMap::default(),
+        holds: HashMap::default(),
     })
 }
 

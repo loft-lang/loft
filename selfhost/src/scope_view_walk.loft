@@ -2598,6 +2598,11 @@ fn dead_handed_views(w: VW, b: ir::Bundle, stmt: ir::Node) -> vector<integer> {
             continue;
           }
           judged += 1;
+          // A place that cannot hold the element `x` names ends no reference to it
+          // (`place_holds`), whatever the callee does after it.
+          if e.slot < opt_vr_fnvalue::CAPTURE && e.slot < len(cdef.attributes) && !place_holds(b, cdef.attributes[e.slot]!.typedef[0] ?? ir::TyVoid, e.f, cdef.attributes[i]!.typedef[0] ?? ir::TyVoid) {
+            continue;
+          }
           if all_dead && !callee_param_dead(b, w.dmap, d, e.slot, i, e.f) {
             all_dead = false;
           }
@@ -2610,6 +2615,55 @@ fn dead_handed_views(w: VW, b: ir::Bundle, stmt: ir::Node) -> vector<integer> {
     _ => {}
   }
   out
+}
+
+// `reshape_refusals::place_holds` (`@FR-B-Ref-Reshape`: disturbing a container ends the `&`
+// references INTO it) — can place `(slot, fld)` of a parameter typed `holder` hold an element a
+// parameter typed `param` names?  The place is the field at byte offset `fld` of the holder's
+// record, or the whole holder at `ANY`; the holder's field with the largest position at or
+// below the offset holds every field nested at it, so its type bounds what the place holds.
+// Anything this cannot read — a parameter naming no record, a struct-enum holder — answers yes.
+pub fn place_holds(b: ir::Bundle, holder: ir::TypeT, fld: integer, param: ir::TypeT) -> boolean {
+  rec = own::heap_def_nr(scope_fn::base(param));
+  if rec == null {
+    rec = match scope_fn::base(param) {
+      TyRefVar { inner } => own::heap_def_nr(inner),
+      _ => null
+    };
+  }
+  if rec == null {
+    return true;
+  }
+  record = match scope_fn::base(holder) {
+    TyReference { n, dep: _ } => n,
+    TyRefVar { inner } => match scope_fn::base(inner) {
+      TyReference { n, dep: _ } => n,
+      _ => -1
+    },
+    _ => -1
+  };
+  field = holder;
+  if record >= 0 && record < len(b.data.definitions) && fld != opt_vr_disturb::ANY {
+    rd = b.data.definitions[record]!;
+    kt = rd.known_type;
+    if rd.def_type == 5 && kt >= 0 && kt < len(b.types) && len(b.types[kt].parts) > 0 {
+      fields: vector<ir::DbField> = match b.types[kt].parts[0]! { PtStruct { fields } => fields, _ => [] };
+      best = -1;
+      for a in rd.attributes {
+        pos = 65535;
+        for fl in fields {
+          if fl.name == a.name {
+            pos = fl.position;
+          }
+        }
+        if pos != 65535 && pos <= fld && pos > best && len(a.typedef) > 0 {
+          best = pos;
+          field = a.typedef[0]!;
+        }
+      }
+    }
+  }
+  own::type_reaches(b, field, rec!, [])
 }
 
 struct HandedCalls {

@@ -784,6 +784,24 @@ host's latest run agrees ([bench/README.md § Which host's numbers
 count](../../bench/README.md#which-hosts-numbers-count)).  Before filing, the twin must have been audited like-for-like: a twin doing different
 work makes the ratio meaningless.
 
+## What makes a slow compile a bug
+
+**A loft source file compiles in at most 2 minutes, under load (owner).**  The bar is a file at
+the 5000-line ceiling (CLAUDE.md § Conventions): its unit in the per-file build
+([SPLIT_BUILD.md](SPLIT_BUILD.md)), from the source to the object file, on a development box
+that is busy with other work.  It is a HIGH bar, set by a language whose scope pass and
+rewrites do a lot of work, and lower is wanted; a unit over it is a defect, whatever the cause.
+
+- **Measured on the largest real code: loft in loft.**  Its elaborator's files sit near the
+  ceiling, so the slowest unit of `lil_elab`'s per-file build is the reading.  A job reruns on
+  its own with its `jobs/<n>/rerun.sh` (under `selfhost/bench/.loft/per-file/lil_elab/`).
+  `LOFT_TIMING=1` splits it by phase, `LOFT_TRACE_SCOPE_SLOW=<ms>` names each function whose
+  scope work took that long and the files whose functions took longest, and a profile of the
+  whole run names the routines.  A group of files that use each other is one job
+  ([SPLIT_BUILD.md](SPLIT_BUILD.md)): its time is the whole group's.
+- **Fix the routine, not the file.**  Splitting a source file further only hides a front-end
+  or emitter cost that grows faster than the code does, and the next big file meets it again.
+
 ## Open performance work
 
 Each row was checked against the tree: the evidence column says what is absent.  The full

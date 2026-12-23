@@ -2397,3 +2397,60 @@ fn int_through(n: ir::Node) -> integer {
     _ => -1
   }
 }
+
+// `type_reaches`: can a value of type `t` hold a record of definition `target`, at any depth?
+// A type this walk does not know answers yes.
+pub fn type_reaches(b: ir::Bundle, t: ir::TypeT, target: integer, seen: vector<integer>) -> boolean {
+  match t {
+    TyInteger { spec: _ } => false,
+    TyBoolean => false,
+    TyFloat => false,
+    TySingle => false,
+    TyCharacter => false,
+    TyText { dep: _ } => false,
+    TyNull => false,
+    TyVoid => false,
+    TyNever => false,
+    TyEnum { n, is_ref, dep: _ } => is_ref && def_reaches(b, n, target, seen),
+    TyReference { n, dep: _ } => def_reaches(b, n, target, seen),
+    TySorted { n, keys: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyIndex { n, keys: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyRadix { n, names: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyTrie { n, key: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyHash { n, names: _, dep: _ } => def_reaches(b, n, target, seen),
+    TyVector { inner, dep: _ } => type_reaches(b, inner, target, seen),
+    TyOptional { inner } => type_reaches(b, inner, target, seen),
+    TyRefVar { inner } => type_reaches(b, inner, target, seen),
+    TyRewritten { inner } => type_reaches(b, inner, target, seen),
+    TyTuple { elems } => {
+      for e in elems {
+        if type_reaches(b, e, target, seen) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => true,
+  }
+}
+
+fn def_reaches(b: ir::Bundle, d: integer, target: integer, seen: vector<integer>) -> boolean {
+  if d == target || d < 0 || d >= len(b.data.definitions) {
+    return true;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for a in b.data.definitions[d]!.attributes {
+    if len(a.typedef) > 0 && type_reaches(b, a.typedef[0]!, target, seen) {
+      return true;
+    }
+  }
+  for c in b.data.definitions {
+    if c.parent == d && c.def_type == 4 && def_reaches(b, c#index, target, seen) {
+      return true;
+    }
+  }
+  false
+}

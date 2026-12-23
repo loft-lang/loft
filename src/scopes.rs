@@ -775,7 +775,96 @@ fn scope_order(data: &Data) -> Vec<u32> {
             g.sort_by_cached_key(|&d| scope_key(data, d));
         }
     }
+    if crate::env_once!(std::env::var_os("LOFT_TRACE_CALL_CYCLES").is_some()) {
+        trace_call_cycles(data, &groups);
+    }
     groups.concat()
+}
+
+/// `LOFT_TRACE_SCOPE_SLOW=<ms>`: each function whose scope work took at least `<ms>`, then the
+/// ten files whose functions took longest in all — where a slow compile's scope pass goes
+/// (PERFORMANCE.md § What makes a slow compile a bug).  A function's time runs from its turn
+/// in the walk to the next function's, so a body the walk leaves early is counted too.
+struct SlowScopes {
+    at_least: u128,
+    current: Option<(String, String, u32, std::time::Instant)>,
+    per_file: HashMap<String, (u128, usize)>,
+}
+
+impl SlowScopes {
+    fn from_env() -> Option<Self> {
+        let at_least = std::env::var("LOFT_TRACE_SCOPE_SLOW")
+            .ok()?
+            .parse()
+            .unwrap_or(1000);
+        Some(Self {
+            at_least,
+            current: None,
+            per_file: HashMap::default(),
+        })
+    }
+
+    fn start(&mut self, data: &Data, d_nr: u32) {
+        self.close();
+        let def = data.def(d_nr);
+        let file = def.position.file.as_str();
+        let file = file.rsplit(['/', '\\']).next().unwrap_or(file).to_string();
+        self.current = Some((
+            def.name().to_string(),
+            file,
+            def.position.line,
+            std::time::Instant::now(),
+        ));
+    }
+
+    fn close(&mut self) {
+        if let Some((name, file, line, at)) = self.current.take() {
+            let ms = at.elapsed().as_millis();
+            if ms >= self.at_least {
+                eprintln!("scope: {ms} ms {name} {file}:{line}");
+            }
+            let row = self.per_file.entry(file).or_default();
+            row.0 += ms;
+            row.1 += 1;
+        }
+    }
+
+    fn report(&mut self) {
+        self.close();
+        let mut files: Vec<(&String, &(u128, usize))> = self.per_file.iter().collect();
+        files.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
+        for (file, (ms, n)) in files.into_iter().take(10) {
+            eprintln!("scope file: {ms} ms {file} ({n} functions)");
+        }
+    }
+}
+
+/// `LOFT_TRACE_CALL_CYCLES=1`: each cycle of calls whose members sit in more than one file, as
+/// its size and its files.  Those files are the ones a build per file must build together; a
+/// cycle of `use` between files that no cycle of calls spans needs no such job.
+fn trace_call_cycles(data: &Data, groups: &[Vec<u32>]) {
+    let mut spanning = 0;
+    for g in groups.iter().filter(|g| g.len() > 1) {
+        let mut files: Vec<&str> = g
+            .iter()
+            .map(|&d| {
+                let f = data.def(d).position.file.as_str();
+                f.rsplit(['/', '\\']).next().unwrap_or(f)
+            })
+            .collect();
+        files.sort_unstable();
+        files.dedup();
+        if files.len() > 1 {
+            spanning += 1;
+            eprintln!(
+                "call cycle: {} functions in {} files: {}",
+                g.len(),
+                files.len(),
+                files.join(" ")
+            );
+        }
+    }
+    eprintln!("call cycles over more than one file: {spanning}");
 }
 
 /// Where a definition stands in its source, as one text: its file's name, line, column and
@@ -897,9 +986,13 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     let disturbed =
         crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
     let disturbed = disturbed.as_ref();
+    let mut slow = SlowScopes::from_env();
     for d_nr in scope_order(data) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) || data.def(d_nr).variables.done {
             continue;
+        }
+        if let Some(s) = slow.as_mut() {
+            s.start(data, d_nr);
         }
         crate::data::checkpoint_def("scopes", data, d_nr);
         let _census_body = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
@@ -1182,6 +1275,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         }
         crate::data::checkpoint_def("scopes/slots", data, d_nr);
         assign_function_slots(data, d_nr);
+    }
+    if let Some(s) = slow.as_mut() {
+        s.report();
     }
     crate::timeout::checkpoint_phase("scopes/post-passes");
     // `@FR-O-Owner` — a literal buffer whose store a local owner takes over is detached, now

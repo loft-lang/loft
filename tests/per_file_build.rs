@@ -3763,3 +3763,79 @@ fn a_package_files_job_keeps_its_header() {
     );
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-F-Order` (@PLN249's gate) — a job that parses a file from source, because the build
+/// holds no header for it, leaves that file's header for the jobs after it.  A build stopped
+/// in a level has removed the headers of the level's files and written none: the next build
+/// knows them only from `main.uses`, builds each alone, and each job parses what it uses.
+/// `g` is used by `a` and by `b`; with one job at a time, `a`'s job parses `g` and `b`'s job
+/// places it.  Answers by hand: `a::twice(5)` is `g::base() * 2 + 5` = 19, `b::more(1)` is
+/// `g::base() + 1` = 8, so `19 8`; and `19 9` once `b` adds 2.
+/// @falsified-at: 57ca12ef16 + this change — `LOFT_NO_USED_HEADERS=1`, the driver keeping a
+/// member's header alone: `g` is parsed by both jobs and the count reads 2.
+#[test]
+fn a_header_a_job_wrote_for_a_file_it_parsed_is_placed_by_the_jobs_after_it() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("used-headers");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        ("lib/g.loft", "pub fn base() -> integer {\n  7\n}\n"),
+        (
+            "lib/a.loft",
+            "use g;\n\npub fn twice(n: integer) -> integer {\n  g::base() * 2 + n\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use g;\n\npub fn more(n: integer) -> integer {\n  g::base() + n\n}\n",
+        ),
+        (
+            "main.loft",
+            "use a;\nuse b;\n\nfn main() {\n  println(\"{a::twice(5)} {b::more(1)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "19 8", "the whole build");
+    // What a build stopped in the level of `g`, `a` and `b` leaves: none of their headers.
+    let hdr = dir.join(".loft").join("per-file").join("main").join("hdr");
+    let mut removed = 0;
+    for entry in fa::read_dir(&hdr).expect("the build's headers") {
+        let name = fa::file_name(&entry).unwrap_or_default();
+        if ["g.", "a.", "b."].iter().any(|s| name.contains(s)) && name.contains(".hdr") {
+            fa::remove_file(hdr.join(&name)).expect("remove a header");
+            removed += 1;
+        }
+    }
+    assert!(
+        removed >= 3,
+        "the three files' headers were there: {removed}"
+    );
+    edit(&dir, "lib/b.loft", "g::base() + n", "g::base() + n + 1");
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_C_UNITS_JOBS", "1")
+        .env("LOFT_TRACE_PER_FILE", "1")
+        .env("LOFT_TRACE_HEADERS", "1")
+        .env_remove("LOFT_NO_CACHE")
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .arg("--native")
+        .arg("--lib")
+        .arg("lib")
+        .arg("main.loft")
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    assert!(run.status.success(), "the build failed: {err}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim_end(), "19 9");
+    let g_parsed = err
+        .lines()
+        .filter(|l| l.contains("[headers] g parsed: "))
+        .count();
+    assert_eq!(g_parsed, 1, "one job parses g, the next places it:\n{err}");
+    let again = build(loft, &dir);
+    assert_eq!(again.answer, "19 9");
+    let _ = fa::remove_dir_all(&dir);
+}
