@@ -5543,3 +5543,37 @@ beside them: every one takes the status's low byte and flushes; only Python unwi
 Alternatives weighed (owner chose A, 2026-12-16): A the immediate end, as built; B unwind and run
 every live hook first (Python); C A plus end-of-program hooks (`atexit`, shutdown hooks).  A
 refusal of a constant status outside 0–255 was offered beside them and not taken.
+
+## C211 — A loop has no `else` arm; a search that can miss is a function answering `T?`
+
+The question (owner, 2026-12-23, from [bars/PYTHON_BAR.md](bars/PYTHON_BAR.md) E1): would
+Python's `for … else` be a genuine addition?  Measured on `c7f2d2d71`:
+
+- **The three uses have spellings.**  One program holds a search with a fallback (a function
+  answering `User?`, read through `??`), a primality test (a function whose fall-through is
+  the answer) and a retry that gives up (a flag).  It runs with no diagnostic on the
+  interpreter and the C backend.
+- **The shape is rare.**  A scan of 1,353 `.loft` files (`lib/`, `default/`, `selfhost/src/`,
+  `tests/scripts/`, `tests/docs/`) finds 15,418 `for` and `while` loops.  23 of them follow
+  `flag = false;` with a loop that sets the flag and breaks, and an `if !flag` after it.  The
+  pattern is narrow, so 23 is a floor.
+- **The arm does not fit every flag loop.**  `selfhost/src/el_walk.loft` has a loop with two
+  breaks of which one sets the flag: the code after the loop tells them apart, which an arm
+  that runs on "no break" cannot.
+- **The refusal today.**  `for x in v { … } else { … };` and the `while` form are refused
+  with the message of `(H-Write-Else)`: this statement writes no place.  Written without the
+  closing `;`, as Python has it, the answer is `Expect token ;` after the arm, and the
+  message that names the cause is not reached.
+- **What is missing instead.**  The standard library has `contains(value)` on a vector and no
+  routine that takes a predicate: no `any`, no `all`, no first match.  Each is written as a
+  generic function in PYTHON_BAR tier F and runs on both backends.
+
+Alternatives weighed:
+
+- **A — no arm** (taken).
+- **B — Python's arm**, run when no `break` did.  It needs a rule for `x#break`, `c#break` and
+  `return`, and a second meaning for `else` after a statement.
+- **C — an arm under another word** (`nobreak`).  It removes the two readings and keeps a
+  construct that 23 loops would use.
+
+Revisit trigger: flag loops in consumers' code that a function answering `T?` cannot replace.

@@ -95,6 +95,8 @@ impl Parser {
         let mut steps = Vec::new();
         flatten_inserts(std::mem::replace(n, Value::Null), &mut steps);
         let Some(shape) = self.store_shape(&steps) else {
+            // `@C211` — this is also what a loop followed by `else` meets: a `for` or a `while`
+            // writes no place, so it has no `else` arm.
             if !self.first_pass {
                 crate::diagnostic_at!(
                     self.lexer,

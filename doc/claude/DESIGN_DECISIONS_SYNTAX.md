@@ -684,3 +684,34 @@ Decided 2026-12-09 (owner, @PLN236 P5-F1, "C25: B") — [record](plans/236-featu
 **Guard:** `loft-suite/rules/operators/Op-Home/a-number-on-the-left-is-written-by-the-type-on-the-right.loft`,
 `…/a-number-on-the-left-of-another-packages-type-is-refused.loft`.
 
+## C211 — A loop has no `else` arm; a search that can miss is a function answering `T?`
+
+**Decision.** A `for` and a `while` take no `else` arm.  `else` after a loop is refused, by the
+rule for a statement that writes no place (`formal/heap.md` `(H-Write-Else)`, @C130).  What the
+arm is used for is written with what loft has:
+
+- a search that can miss is a function answering `T?`, read through `??` where it is called;
+- a test for "nothing matched" is a function whose last value is the answer;
+- a retry that gives up is a flag the loop sets.
+
+**Why.** The arm would add a rule to learn and nothing a program cannot already say, and a
+reader could not tell what it does from the text:
+
+- The word is read two ways: Python runs the arm when no `break` happened, the Jinja and Twig
+  template languages when there was no item.  Neither follows from `else`.
+- `else` after a statement means "the write did not take" (@C130).  A loop's arm would give
+  that position a second meaning.
+- loft's own breaks would each need a rule: whether `x#break` out of an inner loop skips that
+  loop's arm, and whether a `c#break` in a function the loop calls counts as a break.
+- A missed search answered by a function is a value the caller can pass on; an `else` arm is
+  not.
+- The shape is rare: 23 of the 15,418 loops in this repository's loft sources set a flag,
+  break, and test `if !flag`.
+
+**Revisit when.** Consumers' code shows flag loops that a function answering `T?` cannot
+replace, and the count of them grows once `any`, `all` and a first-match routine are in the
+standard library.  Decided 2026-12-23 (owner, on the measurements in the record) —
+[record](DESIGN_DECISIONS-history.md#c211--a-loop-has-no-else-arm-a-search-that-can-miss-is-a-function-answering-t).
+**Holds at:** `@C211` — `src/parser/store_else.rs` (the refusal); guard
+`c211_a_loop_takes_no_else_arm` in `tests/parse_errors.rs`.
+**Catalogue:** `formal/heap.md` `(H-Write-Else)` · [bars/PYTHON_BAR.md](bars/PYTHON_BAR.md) E1.

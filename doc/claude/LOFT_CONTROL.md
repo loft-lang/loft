@@ -252,6 +252,22 @@ iterations and any code between the inner loop's closing `}` and the end
 of the outer body.  A bare `continue` still targets only the innermost
 loop.
 
+**A loop has no `else` arm (@C211).**  `else` after a `for` or a `while` is refused: after a
+statement `else` belongs to a store ([LOFT.md](LOFT.md) § A store that did not take).  A
+search that can miss is a function answering `T?`, and the caller reads it through `??`:
+
+```
+fn first_adult(v: vector<User>) -> User? {
+    for u in v { if u.age >= 18 { return u; } }
+    null
+}
+
+name = (first_adult(users) ?? nobody).name;
+```
+
+A test for "nothing matched" is the same shape with a `boolean` answer, and a retry that
+gives up is a flag the loop sets before its `break`.
+
 ### Return
 
 ```

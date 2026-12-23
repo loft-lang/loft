@@ -54,7 +54,7 @@ a capability loft has is scored in the real spelling, and the row names it.
 | D4 any cursor type | **PASS** | `<C: Steps>` and `vector<C.Item>` | `floor` | `(I-Cursor)` |
 | D5 return a pipeline | **PASS** | the spelling is `yield from up(0, n * 2);`; a generator as the tail value is refused | `floor` | `(G-Return)`, `(G-Delegate)` |
 | D6 combinator over any cursor | FAIL | `f: fn(C.Item) -> U` — *"Syntax error: unexpected '->'"*: a companion type is not read inside a function type | `low` | — |
-| E1 `for … else` | FAIL | *"Expect token ;"* | `low` | — |
+| E1 `for … else` | FAIL | *"Expect token ;"*; with the closing `;` the refusal of a statement that writes no place | `won't` | @C211 |
 | E2 append while walking | **PASS** | refused: *"Cannot add elements to 'w' while it is being iterated"* | `floor` | `(I-Write)` |
 | E3 remove while walking | **PASS** | `x#remove` removes the current element and no element is skipped | `floor` | `(I-Remove)` |
 | E4 insert into a hash while walking | **PASS** | the walk gives the entries it started with; the two new ones are kept and not visited | `floor` | `(I-Snapshot)` |
@@ -81,7 +81,8 @@ a capability loft has is scored in the real spelling, and the row names it.
 - **Refused by a rule that records no rationale** (C1, C3, D2): `(G-Return)`, the dense item
   type and `(G-Hold)` each state the behaviour; no `DESIGN_DECISIONS.md` entry says why, so
   the rows read `low` and not `won't` ([README § Disposition](README.md#disposition--the-one-word-each-entry-carries)).
-- **No spelling** (C2, D6, E1). C2's capability has another one: C4.
+- **No spelling** (C2, D6). C2's capability has another one: C4.
+- **Declined** (E1): a loop has no `else` arm, @C211.
 
 ### Open defect
 
@@ -103,6 +104,7 @@ Each of these is a refusal that is right and a message that names the wrong thin
 | B2 | `m#next` on a vector | *"`m#next` is no longer a position: the byte offset after the item last taken is `m#after`"* | `m` is a vector; a cursor over it is `m as iterator<integer>` <!-- doc-lint: ok --> |
 | B8 | `sum(up(1, 5))` | *"`sum` cannot tell what T is — no argument's type names it"* | `sum` takes a vector; fold a generator with `reduce` |
 | D5 | a generator call as the tail value | *"`for v in <generator>() { yield v; }` forwards another generator's values"* | `yield from <generator>();` is the shorter form of the same |
+| E1 | `for … { } else { }` with no closing `;` | *"Expect token ;"* | a loop has no `else` arm; the message that says so is reached only with the `;` written |
 
 ### A yielded null
 
@@ -501,7 +503,8 @@ Python allows a list to change under its own loop and lets the loop carry an `el
 
 ### E1_for_else
 
-Python: `for … else` runs the `else` arm when no `break` did.
+Python: `for … else` runs the `else` arm when no `break` did.  loft declines the arm (@C211):
+a search that can miss is a function answering `T?`.
 
 ```loft
 // @BAR: pass

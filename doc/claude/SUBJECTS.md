@@ -290,6 +290,27 @@ always structural)
 
 ---
 
+### `loops` — how a loop ends and what follows it
+
+**loft's answer.** `for` walks a source and `while` takes a condition; `while true` is the
+endless form. A loop the compiler cannot prove ends says so with a marker, and a counted one
+says nothing. A loop has no `else` arm: a search that can miss is a function answering `T?`,
+read through `??` where it is called.
+
+**Rationale.** [@C211](DESIGN_DECISIONS.md) (a loop has no `else` arm) ·
+[@C203](DESIGN_DECISIONS.md) (a loop that cannot be proved to end says so with a checked
+measure). Why the endless form is `while true` and not a `loop` keyword is not recorded: the
+table below.
+
+**Verified by.** `tests/parse_errors.rs` (`c211_a_loop_takes_no_else_arm`) · `formal/heap.md`
+`(H-Write-Else)` · `formal/calls.md` `(F-Decreases)`, `(F-Counted)` ·
+**`tests/comparisons/loops.loft`**
+
+**Seen from.** vs Rust §5 · vs Python §4 (no `while … else`), §15 (no `for … else`) ·
+[bars/PYTHON_BAR.md](bars/PYTHON_BAR.md) E1
+
+---
+
 ### Subjects with no recorded rationale
 
 These have a documented behaviour and a user-facing comparison section, and **nothing says
@@ -298,7 +319,7 @@ has built on the behaviour.
 
 | subject | where it shows | what is missing |
 |---|---|---|
-| `loops` | vs Rust §5, vs Python §4 | why there is no `loop` keyword (`while true` is the form); OCAML_BAR carries this as an *erratum*, which is not a decision |
+| `loops` | vs Rust §5, vs Python §4 | why there is no `loop` keyword (`while true` is the form); OCAML_BAR carries this as an *erratum*, which is not a decision. The `else` arm is decided: @C211 |
 | `filtered-loops`, `loop-attributes`, `named-break` | vs Rust §6–8 | these are features (`@F`), not decisions — but the comparison presents them as trades, and the trade is unrecorded |
 | `methods` | vs Rust §9 | methods by `self` name rather than `impl` blocks; [@C123](DESIGN_DECISIONS.md) covers one name per receiver type but not the absence of `impl` |
 | `structs` | vs Python §3 | structs instead of classes AND dicts — two refusals presented as one |
