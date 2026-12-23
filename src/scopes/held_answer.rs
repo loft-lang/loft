@@ -57,11 +57,14 @@ pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
 
 /// The fn local a block binds and answers, and does nothing else.
 fn named_value(n: &Value) -> Option<u16> {
-    let Value::Block(body) = n else {
+    let Value::Block(body) = n.unspan() else {
         return None;
     };
-    match body.operators.as_slice() {
-        [Value::Set(v, _), Value::Var(w)] if v == w => Some(*v),
+    let [bind, answer] = body.operators.as_slice() else {
+        return None;
+    };
+    match (bind.unspan(), answer.unspan()) {
+        (Value::Set(v, _), Value::Var(w)) if v == w => Some(*v),
         _ => None,
     }
 }
@@ -71,7 +74,8 @@ fn named_value(n: &Value) -> Option<u16> {
 fn unread_arm_names(code: &Value, vars: &Function) -> Vec<u16> {
     let mut names = Vec::new();
     code.walk(&mut |n| {
-        if let Some(v) = named_value(n)
+        if !matches!(n, Value::Span(..))
+            && let Some(v) = named_value(n)
             && !vars.is_argument(v)
             && matches!(vars.tp(v).base(), Type::Function(..))
         {
@@ -80,27 +84,29 @@ fn unread_arm_names(code: &Value, vars: &Function) -> Vec<u16> {
     });
     names.retain(|&v| {
         let mut nulls = 0;
-        code.walk(&mut |n| nulls += usize::from(sets_null(n, &[v])));
+        code.walk(&mut |n| {
+            nulls += usize::from(!matches!(n, Value::Span(..)) && sets_null(n, &[v]));
+        });
         nulls == 1 && mentions(code, v) == 3
     });
     names
 }
 
 fn sets_null(n: &Value, names: &[u16]) -> bool {
-    matches!(n, Value::Set(v, rhs) if names.contains(v) && matches!(**rhs, Value::Null))
+    matches!(n.unspan(), Value::Set(v, rhs) if names.contains(v) && matches!(rhs.unspan(), Value::Null))
 }
 
 /// Put each arm of `names` back to the lambda it holds.
 fn unname(n: &mut Value, names: &[u16]) {
     if named_value(n).is_some_and(|v| names.contains(&v))
-        && let Value::Block(body) = n
-        && let Value::Set(_, value) = &mut body.operators[0]
+        && let Value::Block(body) = n.unspan_mut()
+        && let Value::Set(_, value) = body.operators[0].unspan_mut()
     {
         *n = std::mem::replace(&mut **value, Value::Null);
     }
-    if let Value::Block(body) | Value::Loop(body) = n {
+    if let Value::Block(body) | Value::Loop(body) = n.unspan_mut() {
         body.operators.retain(|op| !sets_null(op, names));
-    } else if let Value::Insert(ops) = n {
+    } else if let Value::Insert(ops) = n.unspan_mut() {
         let before = ops.len();
         ops.retain(|op| !sets_null(op, names));
         if ops.len() == 1 && before > 1 {
