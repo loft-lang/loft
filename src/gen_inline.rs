@@ -153,6 +153,21 @@ fn header(ops: &Ops, lp: &Block, g: u16) -> Option<(u16, usize)> {
     Some((*elem, at[1] + 1))
 }
 
+/// Where statement `v` holds the loop that steps cursor `g`: `v` itself (`None`), or the
+/// statement of the block `v` is (`Some`), which is where a `for` over a named cursor puts
+/// its loop.
+fn site_loop(ops: &Ops, v: &Value, g: u16) -> Option<Option<usize>> {
+    match v.unspan() {
+        Value::Loop(lp) if header(ops, lp, g).is_some() => Some(None),
+        Value::Block(b) => b
+            .operators
+            .iter()
+            .position(|o| matches!(o.unspan(), Value::Loop(lp) if header(ops, lp, g).is_some()))
+            .map(Some),
+        _ => None,
+    }
+}
+
 /// How the statements of a consuming body leave it: `out` for a `break` of the consuming loop,
 /// `again` for its `continue`, `far` for a `return` or a jump to a loop around it.
 #[derive(Default, Clone, Copy)]
@@ -789,13 +804,16 @@ fn rewrite_list(
             _ => None,
         };
         if let Some((cursor, callee, args)) = site
-            && let Some(loop_at) = (at + 1..list.len()).find(|&j| {
-                matches!(list[j].unspan(), Value::Loop(lp) if header(&pass.ops, lp, cursor).is_some())
-            })
+            && let Some((loop_at, inner)) = (at + 1..list.len())
+                .find_map(|j| site_loop(&pass.ops, &list[j], cursor).map(|inner| (j, inner)))
         {
             let (named, frees) = root_counts.get(&cursor).copied().unwrap_or((0, 0));
             let verdict = if named == 3 + frees {
-                let Value::Loop(lp) = list[loop_at].unspan() else {
+                let held = match (list[loop_at].unspan(), inner) {
+                    (Value::Block(b), Some(k)) => b.operators[k].unspan(),
+                    (v, _) => v,
+                };
+                let Value::Loop(lp) = held else {
                     unreachable!("the find above matched a loop")
                 };
                 let (_, from) = header(&pass.ops, lp, cursor).expect("matched above");
@@ -811,20 +829,6 @@ fn rewrite_list(
                         at += 1;
                         continue;
                     }
-                    let body = Value::Insert(lp.operators[from..].to_vec());
-                    if read.iter().any(|a| mentions(&body, *a) > 0) {
-                        // What the body does to the vector is a cursor's to follow
-                        // (`@FR-I-Position`): the pass after the scope pass decides the rest.
-                        if trace() {
-                            eprintln!(
-                                "gen-inline: {} {} walks its vector as a cursor: the loop's body names the vector",
-                                pass.fname,
-                                pass.data.def(callee).name
-                            );
-                        }
-                        at += 1;
-                        continue;
-                    }
                     pl
                 } else {
                     pl
@@ -834,14 +838,18 @@ fn rewrite_list(
             };
             match verdict {
                 Ok(pl) => {
-                    let Value::Loop(lp) = list[loop_at].unspan_mut() else {
+                    let (slot, scope) = match (list[loop_at].unspan_mut(), inner) {
+                        (Value::Block(b), Some(k)) => (&mut b.operators[k], b.scope),
+                        _ => (&mut list[loop_at], scope),
+                    };
+                    let Value::Loop(lp) = slot.unspan_mut() else {
                         unreachable!("the find above matched a loop")
                     };
                     let (elem, from) = header(&pass.ops, lp, cursor).expect("matched above");
                     let mut body = lp.operators.split_off(from);
                     strip_frees(&pass.ops, &mut body, cursor);
                     let mut prologue = Vec::new();
-                    list[loop_at] = expand(pass, vars, scope, &pl, elem, body, &mut prologue);
+                    *slot = expand(pass, vars, scope, &pl, elem, body, &mut prologue);
                     let added = prologue.len();
                     list.splice(at..=at, prologue);
                     strip_frees(&pass.ops, list, cursor);

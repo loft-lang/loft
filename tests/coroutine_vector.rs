@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! `@FR-R-GenInline`, the vector clause — a generator that walks a vector it is handed, made
-//! and walked by one `for` whose body does not name that vector, runs as the loop over the
-//! vector: `for x in map(filter(v as iterator<T>, p), f)` is the loop a programmer would
-//! write by hand.  And `@FR-I-Replace` for a cursor made in a loop's header: its source is
+//! and walked by one `for`, runs as the loop over the vector: `for x in map(filter(v as
+//! iterator<T>, p), f)` is the loop a programmer would write by hand, also where the cursor
+//! was bound to a name first and where the loop's body appends to the vector, removes from
+//! it or replaces it (`@FR-I-Position`, `@FR-I-Replace`).  And `@FR-I-Replace` for a cursor made in a loop's header: its source is
 //! copied only where a write can replace it while the cursor lives.
 //!
 //! The cases run on the interpreter and `--native`, with the rule on and off: every run
@@ -206,6 +207,132 @@ fn v_call_result() -> integer {
   total
 }
 
+// What a loop's body does to the vector it walks, and a cursor bound to a name before its
+// one loop: `total/turns/len(v)`, each computed by hand from `@FR-I-Position`.
+fn v_m_append() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if len(v) < 7 { v += [x + 10]; } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_rm_before() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 3 { v.remove(0); } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_rm_after() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 2 { v.remove(-1); } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_rm_current() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 3 { v.remove(2); } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_write_ahead() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 1 { v[4] = 99; } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_replace() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 2 { v = [7, 8]; } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_reads() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; total += v[0] + len(v); }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_rm_two() -> text {
+  v = [1, 2, 3, 4, 5, 6];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 4 { v.remove(0); v.remove(0); } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_grow_rm() -> text {
+  v = [1, 2, 3, 4];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 2 { v += [9]; v.remove(0); } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_append_many() -> text {
+  v = [1];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if len(v) < 3000 { v += [1]; } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_n_bound() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  c = map(filter(v as iterator<integer>, |x| { x % 2 == 1 }), |x| { x * 10 });
+  for x in c { total += x; n += 1; }
+  "{total}/{n}/{len(v)}"
+}
+fn v_n_grown_between() -> text {
+  v = [1, 2, 3];
+  total = 0;
+  n = 0;
+  c = map(v as iterator<integer>, |x| { x * 10 });
+  v += [4];
+  for x in c { total += x; n += 1; }
+  "{total}/{n}/{len(v)}"
+}
+fn v_n_replaced_between() -> text {
+  v = [1, 2, 3];
+  total = 0;
+  n = 0;
+  c = map(v as iterator<integer>, |x| { x * 10 });
+  v = [7, 8];
+  for x in c { total += x; n += 1; }
+  "{total}/{n}/{len(v)}"
+}
+fn v_n_stepped_first() -> text {
+  v = [1, 2, 3];
+  total = 0;
+  n = 0;
+  c = map(v as iterator<integer>, |x| { x * 10 });
+  first = c#next;
+  for x in c { total += x; n += 1; }
+  "{total}/{n}/{first}"
+}
+fn v_n_in_loop() -> text {
+  v = [1, 2, 3];
+  total = 0;
+  n = 0;
+  for k in 0..3 {
+    c = map(v as iterator<integer>, |x| { x + 1 });
+    for x in c { total += x * k; n += 1; }
+  }
+  "{total}/{n}/{len(v)}"
+}
+fn v_n_left_early() -> text {
+  v = [1, 2, 3, 4];
+  total = 0;
+  n = 0;
+  c = map(v as iterator<integer>, |x| { x * 10 });
+  for x in c { if x > 20 { break; } total += x; n += 1; }
+  "{total}/{n}/{len(v)}"
+}
+
 fn main() {
   println("v_chain {v_chain()}");
   println("v_direct {v_direct()}");
@@ -235,6 +362,22 @@ fn main() {
   println("v_field_nested {v_field_nested()}");
   println("v_field_body_names {v_field_body_names()}");
   println("v_call_result {v_call_result()}");
+  println("v_m_append {v_m_append()}");
+  println("v_m_rm_before {v_m_rm_before()}");
+  println("v_m_rm_after {v_m_rm_after()}");
+  println("v_m_rm_current {v_m_rm_current()}");
+  println("v_m_write_ahead {v_m_write_ahead()}");
+  println("v_m_replace {v_m_replace()}");
+  println("v_m_reads {v_m_reads()}");
+  println("v_m_rm_two {v_m_rm_two()}");
+  println("v_m_grow_rm {v_m_grow_rm()}");
+  println("v_m_append_many {v_m_append_many()}");
+  println("v_n_bound {v_n_bound()}");
+  println("v_n_grown_between {v_n_grown_between()}");
+  println("v_n_replaced_between {v_n_replaced_between()}");
+  println("v_n_stepped_first {v_n_stepped_first()}");
+  println("v_n_in_loop {v_n_in_loop()}");
+  println("v_n_left_early {v_n_left_early()}");
 }
 "#;
 
@@ -266,16 +409,28 @@ v_field 12\n\
 v_field_local 60\n\
 v_field_nested 46\n\
 v_field_body_names 15\n\
-v_call_result 14\n";
+v_call_result 14\n\
+v_m_append 38/7/7\n\
+v_m_rm_before 15/5/4\n\
+v_m_rm_after 10/4/4\n\
+v_m_rm_current 15/5/4\n\
+v_m_write_ahead 109/5/5\n\
+v_m_replace 15/5/2\n\
+v_m_reads 45/5/5\n\
+v_m_rm_two 21/6/4\n\
+v_m_grow_rm 19/5/4\n\
+v_m_append_many 3000/3000/3000\n\
+v_n_bound 90/3/5\n\
+v_n_grown_between 100/4/4\n\
+v_n_replaced_between 60/3/2\n\
+v_n_stepped_first 50/2/10\n\
+v_n_in_loop 27/9/3\n\
+v_n_left_early 30/2/4\n";
 
-/// The rule's verdict per site, sorted.  A chain whose loop names the walked vector keeps
-/// the vector's cursor (`@FR-I-Position`: the cursor follows what the body does to the
-/// vector) and has two lines: its `map` or `filter` still runs as the loop.
+/// The rule's verdict per site, sorted.
 const VERDICTS: &[&str] = &[
     "n_v_body_appends i_15integer#integer_t_8iterator_map inlined",
-    "n_v_body_appends i_15integer#integer_t_8iterator_map walks its vector as a cursor: the loop's body names the vector",
     "n_v_body_reads_len i_15integer#integer_t_8iterator_map inlined",
-    "n_v_body_reads_len i_15integer#integer_t_8iterator_map walks its vector as a cursor: the loop's body names the vector",
     "n_v_body_replaces i_15integer#integer_t_8iterator_map inlined",
     "n_v_call_result i_15integer#integer_t_8iterator_map inlined",
     "n_v_chain i_15integer#integer_t_8iterator_map inlined",
@@ -283,13 +438,28 @@ const VERDICTS: &[&str] = &[
     "n_v_empty i_15integer#integer_t_8iterator_map inlined",
     "n_v_field i_15integer#integer_t_8iterator_map inlined",
     "n_v_field_body_names i_15integer#integer_t_8iterator_map inlined",
-    "n_v_field_body_names i_15integer#integer_t_8iterator_map walks its vector as a cursor: the loop's body names the vector",
     "n_v_field_local i_15integer#integer_t_8iterator_map inlined",
     "n_v_field_nested i_7integer_t_8iterator_filter inlined",
     "n_v_floats i_11float#float_t_8iterator_map inlined",
     "n_v_into_vector i_15integer#integer_t_8iterator_map inlined",
     "n_v_keeps_index i_7integer_n___cursor_vector kept: the generator is named beyond its one loop",
     "n_v_leaves_early i_7integer_t_8iterator_filter inlined",
+    "n_v_m_append i_15integer#integer_t_8iterator_map inlined",
+    "n_v_m_append_many i_15integer#integer_t_8iterator_map inlined",
+    "n_v_m_grow_rm i_15integer#integer_t_8iterator_map inlined",
+    "n_v_m_reads i_15integer#integer_t_8iterator_map inlined",
+    "n_v_m_replace i_15integer#integer_t_8iterator_map inlined",
+    "n_v_m_rm_after i_15integer#integer_t_8iterator_map inlined",
+    "n_v_m_rm_before i_15integer#integer_t_8iterator_map inlined",
+    "n_v_m_rm_current i_15integer#integer_t_8iterator_map inlined",
+    "n_v_m_rm_two i_15integer#integer_t_8iterator_map inlined",
+    "n_v_m_write_ahead i_15integer#integer_t_8iterator_map inlined",
+    "n_v_n_bound i_15integer#integer_t_8iterator_map inlined",
+    "n_v_n_grown_between i_15integer#integer_t_8iterator_map inlined",
+    "n_v_n_in_loop i_15integer#integer_t_8iterator_map inlined",
+    "n_v_n_left_early i_15integer#integer_t_8iterator_map inlined",
+    "n_v_n_replaced_between i_15integer#integer_t_8iterator_map inlined",
+    "n_v_n_stepped_first i_15integer#integer_t_8iterator_map kept: the generator is named beyond its one loop",
     "n_v_named_fns i_15integer#integer_t_8iterator_map inlined",
     "n_v_nested i_15integer#integer_t_8iterator_map inlined",
     "n_v_nested i_7integer_t_8iterator_filter inlined",
