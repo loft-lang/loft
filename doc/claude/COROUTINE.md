@@ -184,6 +184,44 @@ fn range(from: integer, to: integer) -> iterator<integer> {
 }
 ```
 
+### Sending a value in — a record the generator shares
+
+`yield` is a statement: it hands a value out and has none of its own, so there is no
+`x = yield v` and no `send`.  A value goes IN through a record.  A struct, vector, collection
+or text argument is shared with the generator's frame, not copied
+(`formal/coroutines.md` `(G-Arg-Share)`): what the consumer writes into it between two steps,
+the generator reads at its next step.
+
+```loft
+struct Inbox { v: integer }
+
+fn running_total(inbox: Inbox) -> iterator<integer> {
+    total = 0;
+    #endless "the consumer stops asking"
+    while true { total += inbox.v; yield total; }
+}
+
+fn main() {
+    inbox = Inbox { v: 10 };
+    g = running_total(inbox);
+    a = g#next ?? 0;       // 10
+    inbox.v = 5;           // the value another language would `send`
+    b = g#next ?? 0;       // 15
+    assert(a == 10 and b == 15, "each step added what the inbox held: {a} {b}");
+}
+```
+
+The record carries a reply the same way: the generator writes a field, and the consumer
+reads it after the step.
+
+Two things do not reach the generator:
+
+- **A rebind of the variable.**  `inbox = Inbox { v: 100 }` gives the consumer's variable a
+  new record, and the generator keeps the one it was handed (`(G-Arg-Rebind)`).  Write the
+  field, `inbox.v = 100`.
+- **A scalar argument.**  An `integer`, `float`, `boolean` or `character` parameter is the
+  generator's own copy from the call on.  Put the value in a record.
+
 ### Exhausting a generator early
 
 A generator has **no `return`** — values leave it only through `yield`, so `return e`,

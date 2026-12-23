@@ -26,7 +26,7 @@ commitment to implement.
 ## Evaluation
 
 Measured at `c7f2d2d71`, every probe on both backends, from a scratch directory. <!-- doc-lint: ok -->
-**The two backends agreed on every cell but F13.**  29 of 39 pass.  A probe whose spelling is wrong for
+**The two backends agreed on every cell but F13.**  30 of 40 pass.  A probe whose spelling is wrong for
 a capability loft has is scored in the real spelling, and the row names it.
 
 | entry | measured | what answered | disposition | where |
@@ -45,8 +45,9 @@ a capability loft has is scored in the real spelling, and the row names it.
 | B8 fold a generator | **PASS** | the spelling is `g.reduce(0, f)`; `sum(g)` is refused, as `sum` takes a vector | `floor` | `(I-Reduce)` |
 | B9 `any` / `all` | FAIL | *"Unknown field vector<integer>.any"* | `low` | — |
 | C1 generator return value | FAIL | refused: *"a generator has no `return` — it produces values only through `yield`"* | `low` | `(G-Return)` |
-| C2 send a value in | FAIL | `got = yield x` — *"Expect token ;"*: `yield` is a statement | `low` | — |
+| C2 send a value in | FAIL | `got = yield x` — *"Expect token ;"*: `yield` is a statement; the spelling loft has is C4 | `low` | — |
 | C3 yield an absent value | FAIL | `iterator<integer?>` refused: *"`iterator` elements are always dense"* | `low` | [COROUTINE.md CL-1](../COROUTINE.md#known-limitations) |
+| C4 send through a shared record | **PASS** | the consumer writes a field of a record the generator holds, and the generator reads it at its next step; a rebind of the variable is not seen | `floor` | `(G-Arg-Share)`, `(G-Arg-Rebind)` |
 | D1 second pass over a copy | **PASS** | a bind of an `operator next` type copies it | `floor` | `(B-Copy)` |
 | D2 second pass over a generator | FAIL | `h = g` is a second name for one generator: the walk through `h` leaves `g` exhausted | `low` | `(G-Hold)` |
 | D3 `peek` and a count | **PASS** | `peek(it)`, `it#count` on `iterator<integer[#count]>` | `floor` | `(I-Peek)`, `(I-Keep)` |
@@ -80,7 +81,7 @@ a capability loft has is scored in the real spelling, and the row names it.
 - **Refused by a rule that records no rationale** (C1, C3, D2): `(G-Return)`, the dense item
   type and `(G-Hold)` each state the behaviour; no `DESIGN_DECISIONS.md` entry says why, so
   the rows read `low` and not `won't` ([README § Disposition](README.md#disposition--the-one-word-each-entry-carries)).
-- **No spelling** (C2, D6, E1).
+- **No spelling** (C2, D6, E1). C2's capability has another one: C4.
 
 ### Open defect
 
@@ -366,6 +367,31 @@ fn main() {
   #ends "g ends"
   for _ in g() { n += 1; }
   assert(n == 3, "n {n}");
+}
+```
+
+### C4_send_through_a_shared_record
+
+The capability of C2 in the spelling loft has. The third step shows that a rebind of the
+consumer's variable does not reach the generator.
+
+```loft
+// @BAR: pass
+struct Inbox { v: integer }
+fn running_total(inbox: Inbox) -> iterator<integer> {
+  total = 0;
+  #endless "the consumer stops asking"
+  while true { total += inbox.v; yield total; }
+}
+fn main() {
+  inbox = Inbox { v: 10 };
+  g = running_total(inbox);
+  a = g#next ?? 0;
+  inbox.v = 5;
+  b = g#next ?? 0;
+  inbox = Inbox { v: 100 };
+  c = g#next ?? 0;
+  assert(a == 10 and b == 15 and c == 20, "a {a} b {b} c {c}");
 }
 ```
 
