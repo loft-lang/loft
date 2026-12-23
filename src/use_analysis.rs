@@ -5511,6 +5511,14 @@ pub(crate) fn read_only_uses(
         {
             return false;
         }
+        // A body taken out for its own rewrite reads as writing nothing; only the program's
+        // summary answers for it then.
+        if *def.code() == Value::Null
+            && !cx.data.bodied_elsewhere.contains(&op)
+            && summarised_written_params(cx.data, op).is_none()
+        {
+            return false;
+        }
         !callee_written_params(cx.data, op, &mut cx.memo, &mut Vec::new()).contains(&(i as u16))
     }
     /// The local a child view `rhs` is taken of: `OpRefFromChildRec(OpGetField(v, …))` or a
