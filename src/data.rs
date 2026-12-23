@@ -324,6 +324,16 @@ static OPERATORS: &[&str] = &[
     "OpConv", "OpCast",
 ];
 
+/// Is the operator definition `name` a member of the family `op` (`OpNe` → `OpNeInt`, `OpNeRef`)?
+/// A member is the family's name followed by its type's, which starts with a capital letter, or
+/// the family's name alone.  A plain prefix test also took `OpNewRecord` into `!=`, `OpRemove…`
+/// into `%`, `OpLength…` into `<=` and `OpGet…` into `>=`, where an operand that fitted their
+/// first parameters reached them: `p != 1` built a record.
+fn op_family_member(name: &str, op: &str) -> bool {
+    name.strip_prefix(op)
+        .is_some_and(|rest| rest.chars().next().is_none_or(char::is_uppercase))
+}
+
 pub static I32: Type = Type::Integer(IntegerSpec::signed32());
 
 /// Full-width integer (post-2c, 8 bytes, i64 range up to u32::MAX bound).
@@ -8005,7 +8015,7 @@ impl Data {
                     max_op = max_op.max(i32::from(def.op_code));
                 }
                 for op in OPERATORS {
-                    if def.name.starts_with(op) {
+                    if op_family_member(&def.name, op) {
                         self.possible
                             .entry((*op).to_string())
                             .or_default()
@@ -12787,7 +12797,7 @@ impl Data {
         }
         if self.def(d_nr).is_operator() {
             for op in OPERATORS {
-                if self.def(d_nr).name.starts_with(op) {
+                if op_family_member(&self.def(d_nr).name, op) {
                     if !self.possible.contains_key(*op) {
                         self.possible.insert((*op).to_string(), Vec::new());
                     }

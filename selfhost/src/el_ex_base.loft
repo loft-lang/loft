@@ -4679,6 +4679,10 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
       if comparable_value(a0) && comparable_value(b0) && !both_bool && !bool_int {
         return null;
       }
+      // `@FR-E-Truthy`: a record against a value is no truthiness position either.
+      if (is_record(a0) && comparable_value(b0)) || (comparable_value(a0) && is_record(b0)) {
+        return null;
+      }
     }
     if (def.name == "OpEqInt" || def.name == "OpNeInt") && ((a0 is TyEnum && b0 is TyInteger) || (a0 is TyInteger && b0 is TyEnum)) {
       return null;
@@ -4720,6 +4724,15 @@ pub fn call_nr(e: el::El, vars: el_vars::Vars, d: integer, list: vector<ir::Node
 }
 
 // The `value` test of `call_nr`'s `OpEqBool` rule.
+// A record: a struct, or a value of an enum with fields.
+pub fn is_record(t: ir::TypeT) -> boolean {
+  match t {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false
+  }
+}
+
 pub fn comparable_value(t: ir::TypeT) -> boolean {
   t is TyInteger || t is TyFloat || t is TySingle || t is TyText || t is TyCharacter || t is TyBoolean || t is TyEnum
 }

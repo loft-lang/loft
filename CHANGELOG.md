@@ -36,6 +36,16 @@ fields are declared, so `struct S { a: integer = $.b, b: integer = 2 }` gave `a`
 whole.  A field with no default can still be read from anywhere.  No library or game we checked
 has such a default.
 
+**A literal in an `if` or `while` condition is text.**  In a function that returns a type with
+`operator lit` (a `SqlText`), `if t.refusal != "" { … }` built the `""` as a `SqlText` and the
+test answered `false` whatever `t.refusal` held; a `while` on such a test never ended.  The
+condition is no destination, so the literal is the text it spells.
+
+**A record compared with a number, a text or a boolean is refused.**  `p == 1` for a struct `p`,
+and `Circle { r: 2 } == "x"`, compiled and answered `true` for every pair; they now say `No
+matching operator '==' on 'P' and 'integer'`.  `p != 1` and `v % 1` on a vector stopped with an
+internal error naming `OpNewRecord` or `OpRemoveVector`; they are refused the same way.
+
 **A lambda cannot call the name it is being assigned to.**  `fact = fn(n: integer) -> integer {
 … n * fact(n - 1) }` reads like recursion, but when `fact` already held a function the lambda
 called that earlier function: `fact(5)` answered 0, with no warning.  This is now an error,

@@ -2212,13 +2212,26 @@ pub fn load_base(el: El, base: ir::Bundle, upto: integer, types_upto: integer) {
   el.base_def_count = len(el.b.data.definitions);
 }
 
-// `Data::get_possible`: the operator definitions named `prefix…`, in definition order.
+// `Data::op_family_member`: `name` is the family `op`'s name, alone or followed by its type's,
+// which starts with a capital letter (`OpNeInt`, never `OpNewRecord`).
+pub fn op_family_member(name: text, op: text) -> boolean {
+  if !name.starts_with(op) {
+    return false;
+  }
+  if len(name) == len(op) {
+    return true;
+  }
+  c = name[len(op)];
+  c >= 'A' && c <= 'Z'
+}
+
+// `Data::get_possible`: the operator definitions of the family `prefix`, in definition order.
 pub fn possible(el: El, prefix: text) -> vector<integer> {
   r: vector<integer> = [];
   for d in el.b.data.definitions {
-    if is_operator(d) && d.name.starts_with(prefix) {
+    if is_operator(d) && op_family_member(d.name, prefix) {
       for op in OP_PREFIXES {
-        if d.name.starts_with(op) && op == prefix {
+        if op_family_member(d.name, op) && op == prefix {
           r += [d#index];
         }
       }
