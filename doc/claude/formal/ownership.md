@@ -513,7 +513,12 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 it.  A store the witness adopts has no other owner (O-Owner): the
                 temp a call is lifted into hands it over when the local reads a field of
                 the call's result, and a call whose result a witnessed local adopts never
-                takes a pooled return buffer.  A CAPTURED such local — and one assigned
+                takes a pooled return buffer.  Nor is a witnessed local ever its own
+                function's return buffer (O-Buffer): the buffer is written in place, so a
+                local a `return` answers before a `??` or a view of another store binds it
+                (`x = v[i]!`, `x = s.r`) is copied into the buffer at each return.  Renamed
+                onto it, the view pointed the buffer at the viewed store, and that store
+                was released through both names (loft#2965).  A CAPTURED such local — and one assigned
                 more than once before a closure takes it — hands its witness to the
                 closure record at the build: a hidden owner slot beside the capture takes
                 the store the frame owned there, or the sentinel where the local held a
