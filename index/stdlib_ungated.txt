@@ -135,7 +135,6 @@ OpFormatText
 OpFreeRecordIn
 OpFreeRef
 OpFreeRefIfDistinct
-OpFreeRefOrHandUp
 OpFreeRefTag
 OpFreeRefUnlessEntry
 OpFreeScratch

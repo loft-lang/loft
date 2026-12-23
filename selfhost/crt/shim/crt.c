@@ -1077,8 +1077,9 @@ void loft_crt_release_frame_hold(int64_t s, int64_t r, int64_t p) {
 }
 
 /* The allocation count as it stands (`Stores::stores_allocated`), and store `nr`'s stamp
- * (`Store::alloc_serial`), 0 for none: a call through a function value tells a store it minted
- * from one already there by them (loft#1185, `State::release_fnref_bufs`). */
+ * (`Store::alloc_serial`), 0 for none: a `par` job tells a store its workers made from one
+ * already there by them (`ParJob.since`, RUNTIME_LIFETIME.md M16), and the test runner releases
+ * what a test left. */
 int64_t loft_crt_serial_now(void) {
     loft_cx *cx = &loft_main_cx;
     return (int64_t) cx->stores_allocated;

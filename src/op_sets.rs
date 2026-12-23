@@ -170,18 +170,16 @@ pub(crate) struct OpSets {
     pub(crate) write_first_arg: std::sync::Arc<HashSet<u32>>,
     /// Collection `len` methods — see [`is_length_op_name`].
     pub(crate) lengths: std::sync::Arc<HashSet<u32>>,
-    /// The ops that RELEASE their first argument — one notion, five spellings: the plain
-    /// reference free, its tag-checked twin, the text free, and the two witness-guarded
-    /// conditional frees.  Every matcher that asks *"is this a free?"* reads THIS set, because
-    /// a hand-spelled name list goes blind to a new spelling at once — `check_ref_leaks`
-    /// reported a leak the compiler did not have when `OpFreeRefOrHandUp` arrived, and of the
-    /// nine lists this replaced no two agreed.  @FR-O-Override's contract is stated
+    /// The ops that RELEASE their first argument — one notion, several spellings: the plain
+    /// reference free, its tag-checked twin, the record free, the text free, and the
+    /// witness-guarded conditional free.  Every matcher that asks *"is this a free?"* reads
+    /// THIS set, because a hand-spelled name list goes blind to a new spelling at once.  @FR-O-Override's contract is stated
     /// over this notion, not over the one name the rule spells.
     pub(crate) frees: std::sync::Arc<HashSet<u32>>,
     /// The UNCONDITIONAL reference frees — `OpFreeRef` and `OpFreeRefTag`.  A check that asks
     /// *"is this store released here, whatever the run"* reads this one.
     pub(crate) unconditional_ref_frees: std::sync::Arc<HashSet<u32>>,
-    /// The witness-GUARDED reference frees — `OpFreeRefIfDistinct` and `OpFreeRefOrHandUp`: a
+    /// The witness-GUARDED reference free — `OpFreeRefIfDistinct`: a
     /// no-op where the placeholder aliases its witness, so a path walk reads one as CLEARING a
     /// pending free rather than as a free.
     pub(crate) conditional_ref_frees: std::sync::Arc<HashSet<u32>>,
@@ -228,7 +226,7 @@ impl OpSets {
         // store — read as one here so the copy lint sees the local die at the exit rather
         // than survive its move.
         let unconditional_ref_frees = nrs(&["OpFreeRef", "OpFreeRefTag", "OpFreeRecordIn"]);
-        let conditional_ref_frees = nrs(&["OpFreeRefIfDistinct", "OpFreeRefOrHandUp"]);
+        let conditional_ref_frees = nrs(&["OpFreeRefIfDistinct"]);
         let text_free = data.def_nr("OpFreeText");
         let mut frees: HashSet<u32> = unconditional_ref_frees
             .iter()

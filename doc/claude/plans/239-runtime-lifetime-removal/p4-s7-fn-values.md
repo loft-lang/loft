@@ -462,7 +462,11 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    decision per run, by store number and by serial, and also for a tuple's members, which no
    value body covers: that is M16 in the register, its own step.  Guard
    `O-Opaque/a-par-worker-answering-what-it-was-handed-answers-a-store-the-queue-owns`.
-   Left: the op `OpFreeRefOrHandUp` (now the plain free), M16, then step 5.
+   *The op.*  `OpFreeRefOrHandUp` had become `OpFreeRefIfDistinct` under another name; it is
+   gone from the operator table, both backends and the port, and a closure-borrowing return
+   keeps the guarded release on every arm as it had.  `OpFreeRefUnlessEntry`, which the M11
+   count carried, is a sibling of M3 and is counted there; M11 reads zero.
+   Left: M16, then step 5.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns, and a `par` worker's answer
    is its queue's.

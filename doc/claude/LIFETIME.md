@@ -421,7 +421,7 @@ so every exit free is already in the body and can be told apart from a use — p
 use in an `if` condition or a bare arm takes the guard in front of the whole `if`, and a guard
 inside a loop mints once, because a re-mint clears the store the previous iteration's result
 local still reads.  A free is not a use: `OpFreeRef`, `OpFreeRefIfDistinct`,
-`OpFreeRefOrHandUp`, the tag ops and `OpDistinctStore` name a buffer without needing one, so the
+the tag ops and `OpDistinctStore` name a buffer without needing one, so the
 null-tolerant exit frees stand unchanged and a path that never mints frees nothing.  Both
 backends read one fact, `Variable::lazy_buffer` (IR schema, store and JSON codecs): a vector
 buffer's null-init writes the sentinel and the later `Set(b, Null)` is the mint, which native's

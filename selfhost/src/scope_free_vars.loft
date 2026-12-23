@@ -367,14 +367,16 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
     tmp = scope_fn::add_temp_var(f, "__ret_{s.ret_temp_counter}", tp);
     scope_scan::set_scope_of(s, tmp, s.scope);
     s.var_order += [tmp];
-    // Where the published return names its `__closure`, callers borrow the result, so the
-    // not-distinct leg hands the store up with an owner (`OpFreeRefOrHandUp`, loft#1186,
-    // @PLN150).
-    free_if = if return_borrows_closure(def) { scope_fn::def_nr(b, "OpFreeRefOrHandUp") } else { s.ops.free_if_distinct };
+    // A function whose published return names its `__closure` keeps the guarded release on
+    // every arm, never the per-arm one: the store it hands back may be its closure's, and only
+    // the identity guard tells the two apart.  Its callers reach it through a function value
+    // and own the answer (@FR-O-Opaque).
+    free_if = s.ops.free_if_distinct;
+    borrows_closure = return_borrows_closure(def);
     // @PLN239 P2 S3 — the sources released in the arms that do not hand them up, where nothing
     // below reads one; the guarded releases otherwise.
     per_arm: ir::Node? = null;
-    if len(rebound_sources) == 0 && !view_guarded && free_if == s.ops.free_if_distinct
+    if len(rebound_sources) == 0 && !view_guarded && !borrows_closure
       && len([for sr in sources if scope_scan::get(s.owner_witness, sr) >= 0 { sr }]) == 0 {
       per_arm = join_released_per_arm(s, b, expr, f, null_arm, arm_dropped, ls);
     }

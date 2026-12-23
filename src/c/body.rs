@@ -5931,7 +5931,7 @@ impl FnWriter<'_> {
             } else {
                 kept.iter()
                     .copied()
-                    .filter(|v| self.lr.fnref_bufs.contains(v))
+                    .filter(|v| self.lr.in_place.contains(v))
                     .collect()
             };
         for &v in &parked {
@@ -8148,7 +8148,7 @@ impl FnWriter<'_> {
         self.line(ind, &format!("{dst} = {name};"));
         // `@FR-R-FnRefBuffer`: a kept binding is handed to the target as its record buffer, and
         // an answer in that store is the binding already.
-        let in_place = self.lr.fnref_bufs.contains(&var) && self.lr_kept(var);
+        let in_place = self.lr.in_place.contains(&var) && self.lr_kept(var);
         if in_place {
             self.callref_buf = Some(name.to_string());
             crate::rewrite_census::fired("R-FnRefBuffer", 1);
@@ -11731,9 +11731,7 @@ impl FnWriter<'_> {
                     K::Void,
                 ))
             }
-            // `OpFreeRefOrHandUp` is the same free: the placeholder is released unless the
-            // answer is in its store, which the caller then owns (`@FR-O-Opaque`).
-            ("OpFreeRefIfDistinct" | "OpFreeRefOrHandUp", [_, _]) => {
+            ("OpFreeRefIfDistinct", [_, _]) => {
                 let (p, w) = self.two(name, args, ind)?;
                 Ok(E::new(
                     format!("loft_free_displaced(cx, {}, {})", as_ref(p)?, as_ref(w)?),

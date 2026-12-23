@@ -110,8 +110,8 @@ fn g5() {
   println("g5 {r}");
 }
 
-// g6 — a capturing lambda whose tail JOINS a capture with a mint (the shape whose exit is
-// `OpFreeRefOrHandUp`): its body and its caller keep their guards, and both arms are clean.
+// g6 — a capturing lambda whose tail JOINS a capture with a mint: its body keeps the guarded
+// release on every arm, and both arms are clean.
 fn g6() {
   held: Big? = Big { xs: [7, 8], tag: "h" };
   none: Big? = null;

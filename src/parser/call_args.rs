@@ -861,14 +861,11 @@ impl Parser {
             return ret;
         };
         let def = self.data.def(d_nr);
-        // A JOIN counts as well as a plain place, and the hand-up is what pays for it.  Read
-        // as OWNED, the arm that yields the CAPTURE is a use-after-free the moment the caller
-        // rebinds (loft#1186's present arm, and loft#1181's mechanism one shape over).  Read
-        // as a borrow, the arm that MINTS leaks — which is why this used to answer only for a
-        // tail that cannot join.  `OpFreeRefOrHandUp` keeps that mint at the one place the
-        // callee knows it is handing back its own store (the C backend still hands it up to
-        // the caller), so the borrow reading is the right one for both arms.  See
-        // `formal/closures-history.md` D-clo-13, @PLN150.
+        // A JOIN counts as well as a plain place.  Read as OWNED, the arm that yields the
+        // CAPTURE is a use-after-free the moment the caller rebinds (loft#1186's present arm,
+        // and loft#1181's mechanism one shape over).  Read as a borrow, the arm that MINTS
+        // still has an owner: a caller through a function value owns the answer whichever arm
+        // made it (@FR-O-Opaque).  See `formal/closures-history.md` D-clo-13, @PLN150.
         let place_tail = self.tail_is_a_place(def) || self.tail_joins_with_a_place(def);
         let copies = self.answers_its_buffer(d_nr);
         let kept: Vec<u16> = dep

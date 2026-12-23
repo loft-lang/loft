@@ -430,9 +430,9 @@ and a decision that reads the wrong one is wrong in the silent direction:
                 store someone else owns.
   (O-Override)  a binding may carry an explicit never-free flag
                 (`variables::Function::is_skip_free`).  Its contract is "no free DERIVED
-                FROM OWNERSHIP is ever emitted for this binding" — in ANY of a free's five
-                spellings (`OpFreeRef`, `OpFreeRefTag`, `OpFreeText`, `OpFreeRefIfDistinct`,
-                `OpFreeRefOrHandUp`; `use_analysis::OpSets::frees` is the one home of that
+                FROM OWNERSHIP is ever emitted for this binding" — in ANY of a free's
+                spellings (`OpFreeRef`, `OpFreeRefTag`, `OpFreeRecordIn`, `OpFreeText`,
+                `OpFreeRefIfDistinct`; `use_analysis::OpSets::frees` is the one home of that
                 list, and a matcher spelling its own goes blind to the next one), from the
                 scope-exit sweep, a transition free, a pre-`Set` free or a move alike — so
                 it VETOES the proxy and the sweep alike.  It exists BECAUSE O-Proxy is
