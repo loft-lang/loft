@@ -2708,6 +2708,51 @@ pub fn check_all(data: &Data, stores: &Stores, hooks: crate::scopes::FactHooks) 
     out
 }
 
+/// @PLN249 — what each written file's parse said, beside its header: `<dir>/<label>.hdr.diag`,
+/// one [`DiagEntry::encode_for_cache`] line per diagnostic whose file is that file.  A program
+/// that places the header parses no line of the file, so it says them from here
+/// ([`placed_diagnostics`]): a build from stored units warns as the build that made them did.
+/// Written for every header, empty when the file said nothing, so a placed file never replays
+/// what an earlier version of it said.
+#[cfg(feature = "mmap")]
+pub fn write_diagnostics(data: &Data, entries: &[crate::diagnostics::DiagEntry]) {
+    let Some(dir) = crate::per_file::write_dir() else {
+        return;
+    };
+    let files = FileKeys::new(data);
+    let canon = |f: &str| crate::file_access::plain_canonical_str(f);
+    for source in written_sources(data) {
+        let Some(path) = file_of(data, source) else {
+            continue;
+        };
+        let path = canon(path);
+        let mut text = String::new();
+        for e in entries
+            .iter()
+            .filter(|e| !e.file.is_empty() && canon(&e.file) == path)
+        {
+            text.push_str(&e.encode_for_cache());
+            text.push('\n');
+        }
+        let label = files.of(data, source).replace("::", ".");
+        let _ = crate::file_access::write(format!("{dir}/{label}.hdr.diag"), text);
+    }
+}
+
+/// The diagnostics the parse of a placed file said, as [`write_diagnostics`] kept them beside
+/// its header `header` (a path [`header_path`] names); none where there is no record.
+#[cfg(feature = "mmap")]
+#[must_use]
+pub fn placed_diagnostics(header: &str) -> Vec<crate::diagnostics::DiagEntry> {
+    crate::file_access::read_to_string(format!("{header}.diag"))
+        .map(|t| {
+            t.lines()
+                .filter_map(crate::diagnostics::DiagEntry::decode_from_cache)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// @PLN249 — the functions a per-file unit leaves out because the C writer refused their reach
 /// (`c::emit_per_file`), carried by the header [`check_all`] wrote for their file: each as the
 /// fact `c_refuses` with the refusal it answers, and the file's `@api` stamp moved with them.

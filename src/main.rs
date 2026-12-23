@@ -10128,6 +10128,7 @@ fn main() {
         for line in loft::headers::check_all(&p.data, &p.database, fact_hooks()) {
             eprintln!("{line}");
         }
+        loft::headers::write_diagnostics(&p.data, p.diagnostics.entries());
         build_times::phase("headers", 1, begin, Vec::new(), 0, "");
     }
     report_parse_diagnostics(&p.diagnostics, no_warnings, error_mode_arg.as_deref());

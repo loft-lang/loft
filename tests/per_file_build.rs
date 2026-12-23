@@ -3963,3 +3963,44 @@ fn a_closure_another_file_puts_in_a_types_fn_field_builds_whole() {
     assert_eq!(first, "47");
     assert_eq!(second, "57");
 }
+
+/// `@FR-F-Package` (@PLN249) — a library file's warnings are said by every build of the program
+/// that uses it, not only by the one that parsed it: a build that places the file's header
+/// parses no line of it and says what the file's own job recorded beside the header
+/// (`headers::write_diagnostics`).  The library is `tests/lib/issue940lib.loft`, whose two
+/// shadowed definitions warn once each (`shadowed-by-method`), and `LOFT_NO_CACHE=1` keeps the
+/// whole-program cache from replaying them in place of the placed headers.
+/// @falsified-at e5cf36de05: the first build warns twice, the second not at all.
+#[test]
+fn a_placed_library_files_warnings_are_said_by_every_build() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("placed_warnings");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("lib");
+    for f in ["issue940lib.loft", "issue940_main.loft"] {
+        let text = fa::read_to_string(src.join(f)).expect("read the issue940 sources");
+        fa::write(dir.join("lib").join(f), text).expect("write a source");
+    }
+    let warned = || {
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&dir)
+            .env("LOFT_PER_FILE", "1")
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_ERRORS", "compact")
+            .env_remove("LOFT_NATIVE_CACHE_DIR")
+            .arg("--native")
+            .arg("--lib")
+            .arg("lib")
+            .arg("lib/issue940_main.loft")
+            .output()
+            .expect("run loft --native");
+        let err = String::from_utf8_lossy(&run.stderr).to_string();
+        assert!(run.status.success(), "the build failed: {err}");
+        err.matches("shadowed-by-method").count()
+    };
+    let first = warned();
+    let second = warned();
+    let _ = fa::remove_dir_all(&dir);
+    assert_eq!((first, second), (2, 2), "the warnings of the first and second build");
+}
