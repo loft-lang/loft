@@ -79,6 +79,12 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
       _ => {}
     }
   }
+  if op == "++" {
+    if !e.first_pass {
+      el::diag_error(e, at + 1, "'++' is not a valid operator — use '+' for concatenation or addition");
+    }
+    return el_ex_vector::plus_run(e, vars, at, l, r);
+  }
   if op == "+" {
     return el_ex_vector::plus_run(e, vars, at, l, r);
   }
@@ -129,6 +135,15 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   vars.wide_lit_ok = keep_bin_wlo;
   vars.lit_hint_node = -1;
   ordering_of_a_nullable(e, at, op, a.tp, b.tp);
+  if !e.first_pass && (op == "==" || op == "!=") {
+    nn_lhs = if (b.tp is TyNull) && !(a.tp is TyOptional) { el_ex_null::not_null_field_name(e, l, a.tp) } else { "" };
+    nn_rhs = if (a.tp is TyNull) && !(b.tp is TyOptional) { el_ex_null::not_null_field_name(e, r, b.tp) } else { "" };
+    nn_name = if nn_lhs != "" { nn_lhs } else { nn_rhs };
+    if nn_name != "" {
+      always = if op == "==" { "false" } else { "true" };
+      el::diag_warn(e, "redundant-null-check", at, "Redundant null check — '{nn_name}' is 'not null', so this is {always} unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read)");
+    }
+  }
   // `@FR-E-Eq` — `v == []`: the empty literal names no element type, so it is the empty value
   // of the vector it is compared with (`Parser::empty_vector_value`, as an empty `if` arm is).
   if (op == "==" || op == "!=") && el_types::base(a.tp) is TyVector && match e.p.nodes[r] { SVecLit { items: rli } => len(rli) == 0, _ => false } {
@@ -390,14 +405,16 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   vars.dn4_coalesce = e.p.nodes[l] is SAs;
   x = el_ex_assign::expression(e, vars, l);
   vars.dn4_coalesce = outer;
-  if !e.first_pass && el_ex_null::is_existing_tuple(e, x.tp) && el_ex_null::tuple_subject_is_held(e, x.code) {
-    el::diag_error(e, e.p.nodes[r].at, "`??` has nothing to discharge — `{el_convert::source_type_name(e, x.tp)}` is a tuple that EXISTS, and only a tuple read out of range is absent.  Discharge the member you mean (`t.0 ?? d`)");
+  if el_ex_null::is_existing_tuple(e, x.tp) && el_ex_null::tuple_subject_is_held(e, x.code) {
+    if !e.first_pass {
+      el::diag_error(e, e.p.nodes[r].at, "`??` has nothing to discharge — `{el_convert::source_type_name(e, x.tp)}` is a tuple that EXISTS, and only a tuple read out of range is absent.  Discharge the member you mean (`t.0 ?? d`)");
+    }
     _ = el_ex_assign::expression(e, vars, r);
     return ex(x.code, x.tp);
   }
   if !e.first_pass && (el_types::base(x.tp) is TyBoolean) && match e.p.nodes[l] { SBin { op: clop } => is_comparison(clop) || clop == "&&" || clop == "and" || clop == "||" || clop == "or", _ => false } {
     el::diag_warn(e, "coalesce-of-a-test", e.p.nodes[r].at, "the left side of this `??` is a whole test — a comparison, `&&` or `||` — which is never null, so its default never runs; `??` binds looser than all three, so parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`");
-  } else if !e.first_pass && !(e.p.nodes[l] is SAs) && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(el_types::base(x.tp) is TyFunction) && !(el_types::base(x.tp) is TyTuple) {
+  } else if !e.first_pass && !(e.p.nodes[l] is SAs) && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyFunction) && !(el_types::base(x.tp) is TyTuple) {
     nn_fld = el_ex_null::not_null_field_name(e, l, x.tp);
     if nn_fld != "" {
       el::diag_warn(e, "redundant-coalesce", e.p.nodes[l].at, "Redundant null coalescing — '{nn_fld}' is 'not null', default is never used");
@@ -625,7 +642,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // (loft#1013, and loft#1506 for an owned record subject the join views).
   // (An operator's read — `k[6]`'s `OpGetVector` — is a view of a record some store holds,
   // not a call answering one.)
-  dbuf = match el_ir::unspan(d.code) { NdCall { def_nr: dc, args } => if starts_with(el::def(e, dc).name, "Op") { -2 } else { hidden_ref_arg(vars, args) }, _ => -2 };
+  dbuf = match el_ir::unspan(d.code) { NdCall { def_nr: dc, args } => if starts_with(el::def(e, dc).name, "Op") || el_ex_call::fresh_native_call(e, d.code) { -2 } else { hidden_ref_arg(vars, args) }, _ => -2 };
   // A default that is itself a `??` chain ending in a call (`a ?? b ?? make()`) owns that arm
   // as a view of the chain (`own_joined_call_arms`) — not carried.
   if !e.first_pass && chain_ends_in_call(vars, d.code) {

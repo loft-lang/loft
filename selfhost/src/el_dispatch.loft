@@ -2411,7 +2411,7 @@ pub fn source_set(e: el::El, source: integer, name: text) -> integer {
   if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC { set } else { -1 }
 }
 
-fn type_var_spelling(nm: text) -> text {
+pub fn type_var_spelling(nm: text) -> text {
   cut = nm.find("#") ?? len(nm);
   nm[0..cut]
 }
@@ -2422,6 +2422,7 @@ pub fn source_type_name(e: el::El, t: ir::TypeT) -> text {
     return type_var_spelling(el::def(e, tv).name);
   }
   match t {
+    TyInteger { spec } => el_ex_base::integer_spec_name(e, spec),
     TyOptional { inner } => "{source_type_name(e, inner)}?",
     TyRefVar { inner } => "&{source_type_name(e, inner)}",
     TyVector { inner } => "vector<{source_type_name(e, inner)}>",
@@ -3262,7 +3263,8 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
     extra = [for a in el::def(e, nr).attributes if a#index > 0 && !a.hidden { a }];
     for a in extra[common..] {
       if (a.value[0] ?? ir::NdNull) is NdNull {
-        el::refuse(e, "a variant method with a required parameter the other variants' lack");
+        dpos = el::def(e, nr).position;
+        diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "`{name}` cannot be dispatched on `{el::def(e, en).name}`: this implementation takes `{a.name}`, which the other variants' implementations do not, so a call through the enum has nothing to pass for it — give every implementation the same parameters, or a default", dpos.file, dpos.line, dpos.pos);
         return;
       }
     }

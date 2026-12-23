@@ -564,8 +564,15 @@ pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> 
       Ident { name } => {
         // (A name the width expression goes on past is read there, once.)
         whole = i + 1 >= to || match e.p.src[i + 1]! { Ident { name: rn0 } => radix_for(rn0) != null, _ => false };
-        if radix_for(name) == null && whole {
-          f.width = el_ex_name::name_expression(e, vars, name, "", false).code;
+        v_w = el_vars::var(vars, name);
+        var_known = (v_w >= 0 && (e.first_pass || el_vars::was_defined(vars, v_w) || vars.vars[v_w]!.argument))
+          || len([for c in e.captures if c.name == name { 1 }]) > 0
+          || el::written_nr(e, name) >= 0
+          || el::written_nr(e, "n_{name}") >= 0;
+        if radix_for(name) == null && whole && (e.first_pass || var_known) {
+          if !e.first_pass {
+            f.width = el_ex_name::name_expression(e, vars, name, "", false).code;
+          }
           i += 1;
         }
       },
@@ -578,6 +585,11 @@ pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> 
         r = radix_for(name);
         if r != null {
           f.radix = r!;
+          i += 1;
+        } else if !e.first_pass && i + 1 >= to {
+          lower = name.to_lowercase();
+          meant = if lower != name && radix_for(lower) != null { " — the spec is lower-case `{lower}`" } else { "" };
+          el::diag_error(e, i, "`{name}` is not a format spec{meant}.  The specs are `d` (decimal), `b` (binary), `o` (octal), `x` / `X` (hex), `e` (exponent) and `j` (JSON), after an optional width — a number, or a variable in scope");
           i += 1;
         }
       },

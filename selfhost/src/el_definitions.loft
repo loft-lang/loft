@@ -72,16 +72,18 @@ use el_headers;
 // it would claim and free a store record on every call (loft#808).  A generic template's result
 // is boxed alike where its shape names no type variable (`-> (text, text)`), so its instances
 // inherit the delivery (@PLN85 generic-tuple-return-fix.md).
+pub fn has_lifetime_concern(e: el::El, t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  match b {
+    TyTuple { elems } => len([for m in elems if has_lifetime_concern(e, m) { 1 }]) > 0,
+    _ => b is TyText || b is TyReference || b is TyVector || b is TyHash || b is TySorted || b is TyIndex || b is TyRadix || b is TyTrie || b is TyRefVar || (b is TyEnum && el_types::struct_enum_def(b) >= 0)
+  }
+}
+
 pub fn boxed_tuple_return(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match t {
     TyTuple { elems } => {
-      concern = false;
-      for m in elems {
-        b = el_types::base(m);
-        if b is TyText || b is TyReference || b is TyVector || b is TyHash || b is TySorted || b is TyIndex || (b is TyEnum && el_types::struct_enum_def(b) >= 0) {
-          concern = true;
-        }
-      }
+      concern = has_lifetime_concern(e, t);
       td = if concern { el_types::tuple_def(e, [for m in elems { el_types::without_deps(m) }], if e.at >= 0 { el::pos_at(e, e.at) } else { el::pos_at(e, 0) }) } else { -1 };
       if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
         el_schema::lay_out_late(e, td);
@@ -541,10 +543,10 @@ fn rewrite_stub(e: el::El, st: integer, target: ir::TypeT) {
         e.b.data.definitions[d].variables.variables[v].type_def = [r!];
       }
     }
-    if el::def(e, d).def_type == el::DT_FUNCTION {
+    if el::def(e, d).def_type == el::DT_FUNCTION || el::def(e, d).def_type == el::DT_TYPE {
       ret0 = el::def(e, d).returned[0] ?? ir::TyVoid;
       rb0 = el_types::base(ret0);
-      if (!(rb0 is TyUnknown) || el::def(e, d).synthetic == "enum_dispatcher") && !(rb0 is TyTuple) {
+      if (!(rb0 is TyUnknown) || el::def(e, d).def_type == el::DT_TYPE || el::def(e, d).synthetic == "enum_dispatcher") && !(rb0 is TyTuple) {
         rr = rewrite_unknown(ret0, st, target);
         if rr != null {
           e.b.data.definitions[d].returned = [rr!];
@@ -819,10 +821,18 @@ pub struct Argument {
 }
 
 pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = [], made: boolean = false) -> text {
+  reserved_fn = !e.default && !is_op && !made && (name_in == "assert" || name_in == "panic" || name_in == "sizeof" || name_in == "debug_assert");
+  kw_fn = !e.default && !is_op && !made && starts_with(name_in, "#kw#");
+  if reserved_fn && el::declares(e) {
+    el::diag_error(e, at, "`{name_in}` is reserved: the language gives it a meaning of its own, now and in later versions, so a program cannot define a function by that name; choose another name");
+  }
+  if kw_fn && el::declares(e) {
+    el::diag_error(e, at, "`{name_in[4..]}` is a keyword and cannot name a function; choose another name");
+  }
   // `@FR-Op-Def` — an `operator` whose name backs no form is refused on the second pass by the
   // name as written; its definition takes a private name so that it collides with nothing first
   // (`operator index(…)` met the stdlib's `index`).
-  name = if is_op && !e.default && el_op_def::backs_no_form(name_in) { "__refused_operator_{name_in}" } else if is_op { el::op_key(name_in) } else { name_in };
+  name = if reserved_fn { "__reserved_fn_{name_in}" } else if kw_fn { "__reserved_kw_{name_in[4..]}" } else if is_op && !e.default && el_op_def::backs_no_form(name_in) { "__refused_operator_{name_in}" } else if is_op { el::op_key(name_in) } else { name_in };
   // A capability (`fs#read`) and a `-> const` result are checks at the call and the return; the
   // definition's image is the plain one, so both are read past.  An `operator` form is the
   // method of its name, marked (`operator_form`) so the form it backs reaches it.
@@ -864,8 +874,12 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     ht = hint_args[sn#index];
     if ht == null || el_types::is_unknown(ht!) {
       if !e.first_pass {
-        el::refuse(e, "a short lambda parameter its hint does not type");
-        return "";
+        if e.unhinted_set != "" && !e.unhinted_set_refused {
+          el::diag_error_coded(e, "untyped-lambda-at-overload-set", at, "Cannot infer type for lambda parameter '{sn}': {e.unhinted_set} — give the parameter its type (`fn({sn}: T) -> R {{ … }}`) so the set can choose");
+          e.unhinted_set_refused = true;
+        } else if !e.unhinted_set_refused {
+          el::diag_error(e, at, "Cannot infer type for lambda parameter '{sn}'; pass the lambda where the expected type is known, or use fn(name: <type>) {{ ... }} (add `-> <ret>` only for non-void returns)");
+        }
       }
       arguments += [Argument { name: sn, typedef: ir::TyUnknown { n: 0 }, constant: ((hint_consts >> sn#index) & 1) == 1, dflt: ir::NdNull }];
       continue;
@@ -925,7 +939,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           }
           t = ir::TyRefVar { inner: t! };
         }
-        if an == "both" || (an == "self" && pn#index > 0) {
+        if (an == "self" || an == "both") && pn#index > 0 {
           e.pending_param_stubs = saved_pps;
           el::refuse(e, "a method: {an}");
           return "";
@@ -1030,7 +1044,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
             if own != "" {
               // (Only a default that reads `self` takes it, as a method; any other is a plain
               // function under its owner's name: `n___dflt_S_method_t` for `t: N = Void`.)
-              mn = if el_def_fields::names_any(e, init!, ["self"]) { "t_{len(own)}{own}___dflt_{own}_{name}_{an}" } else { "n___dflt_{own}_{name}_{an}" };
+              mn = if el_def_fields::names_any(e, init!, ["self", "both"]) { "t_{len(own)}{own}___dflt_{own}_{name}_{an}" } else { "n___dflt_{own}_{name}_{an}" };
               if el::def_nr(e, mn) < 0 {
                 mat2 = match e.p.nodes[init!] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, _ => el_def_fields::leftmost_token(e, init!) };
                 mdd = el::add_def(e, mn, el::pos_at(e, mat2), el::DT_FUNCTION);
@@ -1123,6 +1137,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       el::diag_error(e, after, "`main` takes no parameters, or one `vector<text>` for the invocation arguments — `fn main(args: vector<text>)`.  Any other signature is never filled, so it would read empty or worse");
     }
   }
+  if !e.default && !e.first_pass && !made && len(arguments) > 0 && arguments[0]!.name == "both" {
+    el::diag_warn(e, "both-receiver-deprecated", after, "`both` as a first parameter is deprecated — `self` already gives `{name}` both call spellings, `x.{name}(…)` and `{name}(x, …)`; rename the parameter to `self`");
+  }
   // `D-Every-Var` (@C126, @PLN165 C1): every declared type variable appears in SOME parameter,
   // which is where a call infers it from; a generic with no parameter infers nothing.
   if len(header) > 0 && !e.first_pass {
@@ -1140,7 +1157,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   // its full parameter spelling.
   // `@FR-Op-Home` (@C206) — `Data::add_fn`: an operator on a built-in left operand and a type of this
   // source is keyed by the pair, joins no set and takes no slot on the built-in type.
-  pair_rd = if !std_op && !made && is_op && len(arguments) > 0 && arguments[0].name == "self" { el_dispatch::builtin_left_operand(e, name_in, [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) } else { -1 };
+  pair_rd = if !std_op && !made && is_op && len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both") { el_dispatch::builtin_left_operand(e, name_in, [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) } else { -1 };
   builtin_left = pair_rd >= 0;
   if builtin_left {
     pair_key = el_dispatch::builtin_left_key(e, name_in, arguments[0]!.typedef, pair_rd);
@@ -2452,7 +2469,7 @@ pub fn takes_ret_buffer(e: el::El, t: ir::TypeT) -> boolean {
 // parameter) `t_<LEN><receiver>_<name>`, the receiver spelled `T?` when it is nullable.  A
 // receiver that is a variant, a generic instance or a bound holder is refused by name ("").
 pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
-  if len(arguments) == 0 || arguments[0].name != "self" {
+  if len(arguments) == 0 || (arguments[0].name != "self" && arguments[0].name != "both") {
     return "n_{name}";
   }
   // (@C132: a method written `fn OpEq(self: W, …)` is an ordinary method, `t_1W_OpEq`, which
@@ -2490,7 +2507,7 @@ fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, aft
   if len(arguments) == 0 {
     return;
   }
-  is_self = arguments[0].name == "self";
+  is_self = arguments[0].name == "self" || arguments[0].name == "both";
   scoped = e.source != el::STD_SOURCE && e.source != el::MAIN_SOURCE;
   first = arguments[0].typedef;
   twin = if el_types::unlink(first) is TyOptional { el_types::peel_link(first) } else { ir::TyOptional { inner: el_types::peel_link(first) } };
@@ -2579,7 +2596,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
   take_slot = -1;
   // (`@FR-Op-Home`, @C206: an operator keyed by its pair takes no slot on its built-in `self`.)
   builtin_left = name.starts_with("#") && el_dispatch::builtin_left_operand(e, name[1..], [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) >= 0;
-  if len(arguments) > 0 && arguments[0].name == "self" && !builtin_left {
+  if len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both") && !builtin_left {
     t = arguments[0].typedef;
     tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
     // (`method_family`: a method on a generic instance takes its member on the TEMPLATE —

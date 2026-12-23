@@ -1117,6 +1117,12 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     }
     return ex(code, ir::TyCharacter);
   }
+  if x.tp is TyNever {
+    for nk in keys {
+      _ = el_ex_assign::expression(e, vars, nk);
+    }
+    return ex(ir::NdNull, ir::TyNever);
+  }
   inner = ir::TyUnknown { n: 0 };
   match el_types::base(x.tp) {
     TyVector { inner: i } => { inner = i; },
@@ -1659,6 +1665,15 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
       pk_it = el_vars::create_unique(vars, "iter", ir::TyInteger { spec: wide_spec() });
       return ex(ir::NdIter { var: pk_it, create: ir::NdNull, next: ir::NdNull, init: ir::NdNull }, ir::TyReference { n: el_d, dep: el_types::deps(ct) });
     }
+    if len(keys) < len(names) {
+      for sk_e in keys {
+        _ = el_ex_assign::expression(e, vars, sk_e);
+      }
+      if !e.first_pass {
+        el::diag_error(e, at, "Too few key fields for `{el_convert::source_type_name(e, ct)}` — {len(keys)} given, {len(names)} declared");
+      }
+      return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
+    }
     el::refuse(e, "a keyed lookup with a partial key");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -1712,8 +1727,13 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
         continue;
       }
       if len(titems) != len(tms) {
-        el::refuse(e, "a tuple key");
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        for bti in titems {
+          _ = el_ex_assign::expression(e, vars, bti);
+        }
+        if !e.first_pass {
+          el::diag_error(e, at, "this collection keys on {el_convert::source_type_name(e, kt)} — a {len(tms)}-element tuple, but {len(titems)} were given");
+        }
+        return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
       }
       for ti in titems {
         tx = el_ex_assign::expression(e, vars, ti);

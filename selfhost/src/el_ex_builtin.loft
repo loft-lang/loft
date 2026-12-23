@@ -18,6 +18,7 @@ use el_ex_assign;
 use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
+use el_ex_call;
 use el_ex_object::(CLEAR_KEYED_VIEW);
 use el_ex_frame_release;
 
@@ -51,7 +52,153 @@ pub fn rust_builds_in_place(e: el::El, name: text, list: vector<ir::Node>, types
   if name == "sort" && len(types) == 1 {
     return match recv { TyVector { inner } => !(inner is TyOptional) && (el_types::base(inner) is TyInteger || el_types::base(inner) is TyFloat || el_types::base(inner) is TySingle || el_types::base(inner) is TyText), _ => false };
   }
-  (name == "map" || name == "filter") && len(list) == 2 && el_types::base(recv) is TyVector && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_{name}") < 0
+  (name == "map" || name == "filter") && len(list) == 2 && el_types::base(recv) is TyVector && !(el_dispatch::program_declares_fn(e, name) && el_dispatch::program_definition_applies(e, -1, name, types))
+}
+
+pub fn has_method_slot(e: el::El, recv: ir::TypeT, name: text) -> boolean {
+  rb = el_types::base(el_types::peel_link(recv));
+  if el_types::type_var(e, rb) >= 0 {
+    return true;
+  }
+  tn = type_def_nr(e, el_types::peel_link(recv));
+  if tn < 0 {
+    return false;
+  }
+  cands: vector<integer> = [tn, el::method_family(e, tn)];
+  if el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent >= 0 {
+    cands += [el::def(e, tn).parent, el::method_family(e, el::def(e, tn).parent)];
+  }
+  for cd in cands {
+    if cd >= 0 && cd < len(e.b.data.definitions) {
+      for a in el::def(e, cd).attributes {
+        if a.name == name && (el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRoutine) {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
+pub fn reduce_decl_takes(e: el::El, types: vector<ir::TypeT>) -> boolean {
+  if len(types) != 3 {
+    return false;
+  }
+  g = el::def_nr(e, "t_6vector_reduce");
+  if g < 0 {
+    return false;
+  }
+  b = el_ex_generic::template_binding(e, g, types);
+  if b == null {
+    return false;
+  }
+  tmpl = el::def(e, g);
+  ai = 0;
+  for a in tmpl.attributes {
+    if !a.hidden && !a.work_buffer {
+      if ai >= len(types) {
+        return false;
+      }
+      pt = el_ex_generic::substitute_many(e, a.typedef[0] ?? ir::TyVoid, b!.vars, b!.types);
+      if !el_types::is_equal(e, el_types::without_deps(types[ai]!), el_types::without_deps(pt)) && !el_ex_call::takes(e, pt, types[ai]!) && !el_convert::converts(e, types[ai]!, pt) {
+        return false;
+      }
+      ai += 1;
+    }
+  }
+  true
+}
+
+pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node, init_tp: ir::TypeT, elem_tp: ir::TypeT, params: vector<ir::TypeT>, ret: ir::TypeT, is_empty_lit: boolean) -> ir::Node? {
+  acc = el_types::without_deps(params[0]!);
+  elem_param = el_types::without_deps(params[1]!);
+  ret_bare = el_types::without_deps(ret);
+  init_bare = el_types::without_deps(init_tp);
+  if is_empty_lit || el_types::is_unknown(init_bare) {
+    if !el_types::is_unknown(acc) && !el_types::is_collection(el_types::base(acc)) {
+      el::diag_error(e, -1, "reduce: the initial value gives no type, and the fold accumulates `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
+      return null;
+    }
+    return init_code;
+  }
+  out_init = init_code;
+  if !el_types::is_unknown(acc) {
+    if !el_types::is_equal(e, init_bare, acc) {
+      c = el_convert::convert(e, vars, init_code, init_bare, acc, false);
+      if c == null {
+        el::diag_error(e, -1, "reduce: the initial value is `{el_convert::source_type_name(e, init_bare)}`, but the fold's accumulator parameter takes `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
+        return null;
+      }
+      out_init = c!;
+    }
+  }
+  elem_bare = el_types::without_deps(elem_tp);
+  if !el_types::is_unknown(elem_param) && !el_types::is_equal(e, elem_bare, elem_param) && !el_ex_call::takes(e, elem_param, elem_bare) && !el_convert::converts(e, elem_bare, elem_param) {
+    el::diag_error(e, -1, "reduce: the elements are `{el_convert::source_type_name(e, elem_tp)}`, but the fold's element parameter takes `{el_convert::source_type_name(e, elem_param)}`; the fold is `fn(accumulator, element) -> accumulator`");
+    return null;
+  }
+  if !el_types::is_unknown(acc) && !el_types::is_unknown(ret_bare) && !el_types::is_equal(e, ret_bare, acc) && !el_ex_call::takes(e, acc, ret_bare) && !el_convert::converts(e, ret_bare, acc) {
+    el::diag_error(e, -1, "reduce: the fold answers `{el_convert::source_type_name(e, ret_bare)}`, but its accumulator parameter takes `{el_convert::source_type_name(e, acc)}` — it answers what it accumulates; the fold is `fn(accumulator, element) -> accumulator`");
+    return null;
+  }
+  out_init
+}
+
+fn is_plain_int_tp(t: ir::TypeT) -> boolean {
+  !(t is TyOptional) && (el_types::base(t) is TyInteger)
+}
+
+pub fn par_fold_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>, wint: ir::TypeT) -> Ex {
+  if el_trace::on() {
+    el_trace::route(e, "parse_par_fold");
+  }
+  if e.first_pass {
+    return ex(ir::NdNull, wint);
+  }
+  if len(list) != 4 {
+    el::diag_error(e, -1, "par_fold requires exactly 4 arguments: items, init, fold, threads");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  elem_tp = match el_types::base(types[0]!) {
+    TyVector { inner: pfe } => pfe,
+    _ => {
+      el::diag_error(e, -1, "par_fold: first argument must be a vector<integer>");
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+  };
+  if !is_plain_int_tp(elem_tp) {
+    el::diag_error(e, -1, "par_fold (V1): items element type must be integer; got {el_convert::source_type_name(e, elem_tp)}");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if !is_plain_int_tp(types[1]!) {
+    el::diag_error(e, -1, "par_fold (V1): init must be integer; got {el_convert::source_type_name(e, types[1]!)}");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if (types[2]! is TyOptional) || !(el_types::base(types[2]!) is TyFunction) {
+    el::diag_error(e, -1, "par_fold: third argument must be a function — pass its name, or a lambda with typed parameters `fn(acc: integer, x: integer) -> integer {{ … }}`");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  sig_ok = match el_types::base(types[2]!) {
+    TyFunction { args: pfa, result: pfr } => len(pfa) == 2 && is_plain_int_tp(pfa[0]!) && is_plain_int_tp(pfa[1]!) && is_plain_int_tp(pfr),
+    _ => false
+  };
+  if !sig_ok {
+    el::diag_error(e, -1, "par_fold (V1): fold function must have signature `fn(integer, integer) -> integer`");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if !(el_ir::unspan(list[2]!) is NdInt) {
+    el::diag_error(e, -1, "par_fold: the fold must be a function named at the call — its name, or a lambda that captures nothing — so it can run as a parallel worker; to fold with context, write `for x in v par(b = f(x, k), threads) {{ total += b; }}`");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if !is_plain_int_tp(types[3]!) {
+    el::diag_error(e, -1, "par_fold: threads must be integer; got {el_convert::source_type_name(e, types[3]!)}");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if el::def_nr(e, "n_parallel_fold") < 0 {
+    el::refuse(e, "a `par_fold` without `n_parallel_fold`");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  ex(el::cl(e, "n_parallel_fold", [list[0]!, list[1]!, list[2]!, list[3]!, ir::NdInt { n: 0 }]), wint)
 }
 
 // `parse_sort`: `OpSortVector(v, elem)`, sorting in place by the elements' store type; nothing on
@@ -220,7 +367,8 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
       return ex(ir::NdNull, ir::TyVoid);
     }
     // (A condition of another kind is converted to a boolean, as `if` and `while` convert it.)
-    cc_as = if len(list) == 0 { null } else { el_ex_pattern::condition(e, ex(list[0]!, types[0]!)) };
+    as_at = match e.p.nodes[args[0] ?? 0] { SArg { e: ae0 } => if ae0 != null { el_ex_null::node_start(e, ae0!) } else { at }, _ => at };
+    cc_as = if len(list) == 0 { null } else { el_ex_pattern::condition(e, ex(list[0]!, types[0]!), at: as_at) };
     if cc_as == null && len(list) > 0 && el_convert::struct_enum(el_types::base(el_types::peel_link(types[0]!))) {
       absent_as = el_ex_null::enum_null_test(e, vars, list[0]!, el_types::base(el_types::peel_link(types[0]!)));
       if absent_as != null {

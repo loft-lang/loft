@@ -339,10 +339,11 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -
     return ex(ir::NdNull, int_t);
   }
   aft = assoc_field_type(e, vars, value!);
-  if aft != null {
+  aft_se = aft != null && match el_types::base(aft!) { TyEnum { is_ref } => is_ref && !is_nullable_wrapper(e, aft!), _ => false };
+  if aft != null && !aft_se {
     return sizeof_value(e, aft!, -1, int_t);
   }
-  x = match e.p.nodes[value!] { STy { name: nm } => name_expression(e, vars, nm, "", false), _ => el_ex_assign::expression(e, vars, value!) };
+  x = match e.p.nodes[value!] { STy { name: nm, assoc } => if assoc != "" { el_ex_assign::expression(e, vars, sty_to_expr_node(e, value!)) } else { name_expression(e, vars, nm, "", false) }, _ => el_ex_assign::expression(e, vars, value!) };
   en = match el_types::base(x.tp) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
   if en >= 0 {
     if e.first_pass {

@@ -2956,8 +2956,12 @@ void loft_crt_vec_keep(int64_t store, int64_t rec, int64_t pos, int64_t tp, int6
                        int64_t hi) {
     loft_cx *cx = &loft_main_cx;
     LOFT_CRT_TRY_VOID(cx);
-    loft_keep_vector_range(cx, (const loft_tdesc *) loft_crt_types, (uint16_t) tp,
-                           loft_crt_ref(cx, store, rec, pos), (uint32_t) size, lo, hi);
+    if (tp < 0) {
+        loft_vec_keep_range(cx, loft_crt_ref(cx, store, rec, pos), lo, hi, (uint32_t) size);
+    } else {
+        loft_keep_vector_range(cx, (const loft_tdesc *) loft_crt_types, (uint16_t) tp,
+                               loft_crt_ref(cx, store, rec, pos), (uint32_t) size, lo, hi);
+    }
     LOFT_CRT_END(cx);
 }
 

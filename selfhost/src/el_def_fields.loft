@@ -646,7 +646,11 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   if reads_dollar(e, init) {
     return false;
   }
-  if e.p.nodes[init] is SVecLit && t is TyVector {
+  empty_vec = !(t is TyOptional) && match e.p.nodes[init] { SVecLit { items } => len(items) == 0, _ => false };
+  if el_types::base(t) is TyVector && !(e.p.nodes[init] is SNull) {
+    return true;
+  }
+  if el_ex_base::keyed_kind(el_types::base(t)) && !(e.p.nodes[init] is SNull) && !empty_vec {
     return true;
   }
   // (A tuple default that builds a value — a member with a text hole, a branch, a match, a call
@@ -675,7 +679,11 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT) -> boolean {
     _ => {}
   }
   if t is TyText {
-    return match e.p.nodes[init] { SString { parts } => len([for p in parts if e.p.nodes[p] is SHole { 1 }]) > 0, _ => false };
+    return match e.p.nodes[init] {
+      SString { parts } => len([for p in parts if e.p.nodes[p] is SHole { 1 }]) > 0,
+      SNull => false,
+      _ => true
+    };
   }
   match t {
     TyReference { n: sd, dep } => len(dep) == 0 && el::def(e, sd).def_type == el::DT_STRUCT && (e.p.nodes[init] is SStructLit || e.p.nodes[init] is SCall),
@@ -1038,10 +1046,15 @@ fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::Ty
   items = match el_ir::unspan(x.code) { NdTuple { items: tis } => tis, _ => [] };
   for hm in have {
     hb = el_types::base(hm);
-    lit_text = hb is TyText && hm#index < len(items) && el_ir::unspan(items[hm#index]!) is NdText;
-    if !(el_convert::plain_scalar(hb) || el_convert::plain_enum(hb) || lit_text) {
+    nested_tup = hb is TyTuple && hm#index < len(want) && (el_types::base(want[hm#index]!) is TyTuple) && hm#index < len(items) && (el_ir::unspan(items[hm#index]!) is NdTuple);
+    if !(el_convert::plain_scalar(hb) || el_convert::plain_enum(hb) || hb is TyText || nested_tup) {
       el::refuse(e, "a field default of this kind: {el_ex_base::type_kind(x.tp)}");
       return if e.first_pass { ir::NdNull } else { null };
+    }
+    if nested_tup && e.first_pass {
+      if tuple_default_value(e, vars, init, want[hm#index]!, el_ex_base::ex(items[hm#index]!, hm)) == null {
+        return null;
+      }
     }
   }
   if e.first_pass {
@@ -1058,6 +1071,14 @@ fn tuple_default_value(e: el::El, vars: el_vars::Vars, init: integer, ft: ir::Ty
     ht = have[it#index]!;
     if wt is TyText && el_types::base(ht) is TyText {
       out += [it];
+      continue;
+    }
+    if wt is TyTuple && el_types::base(ht) is TyTuple && (el_ir::unspan(it) is NdTuple) {
+      sub = tuple_default_value(e, vars, init, wt, el_ex_base::ex(it, ht));
+      if sub == null {
+        return null;
+      }
+      out += [sub!];
       continue;
     }
     cm = el_convert::convert(e, vars, it, ht, wt, false);

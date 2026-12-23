@@ -321,7 +321,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       return ex(ir::NdNull, ir::TyNever);
     },
     TyNever => {
-      if !e.first_pass && match e.p.nodes[re!] { SName { name: urn, member: urm } => urm == "" && (el_vars::var(vars, urn) < 0 || (!el_vars::was_defined(vars, el_vars::var(vars, urn)) && !vars.vars[el_vars::var(vars, urn)].argument)) && el::def_nr(e, urn) < 0, _ => false } {
+      if !e.first_pass && match e.p.nodes[re!] { SName { name: urn, member: urm } => urm == "" && (el_vars::var(vars, urn) < 0 || (!el_vars::was_defined(vars, el_vars::var(vars, urn)) && !vars.vars[el_vars::var(vars, urn)].argument && !(el_vars::tp(vars, el_vars::var(vars, urn)) is TyNever))) && el::def_nr(e, urn) < 0, _ => false } {
         el::diag_error(e, at, "Field of unknown variable");
       }
       return ex(ir::NdNull, ir::TyNever);
@@ -1229,7 +1229,20 @@ fn literal_argument(e: el::El, a: integer) -> boolean {
 
 // A call by its name (`parse_call`), its answer then crossing the 32-bit regime's boundary
 // (`width32_call_result`).
-pub fn call_expression(e: el::El, vars: el_vars::Vars, at: integer, f: integer?, args: vector<integer>) -> Ex {
+pub fn call_expression(e: el::El, vars: el_vars::Vars, at: integer, f: integer?, args: vector<integer>, targs: vector<integer> = []) -> Ex {
+  if len(targs) > 0 {
+    cnm_ta = match e.p.nodes[f ?? 0] { SName { name: cn0, member: cm0 } => if cm0 == "" { cn0 } else { "" }, _ => "" };
+    if cnm_ta != "" && el_vars::var(vars, cnm_ta) >= 0 {
+      if !e.first_pass {
+        el::diag_error(e, at, "comparison operators do not chain — `>` follows another comparison, which would compare a boolean to the next value; join two tests with `&&` (`a < b && b < c`)");
+      }
+      return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
+    }
+    if !e.first_pass {
+      shown_ta = if cnm_ta != "" { cnm_ta } else { "f" };
+      el::diag_error(e, at, "a call does not take type arguments — `{shown_ta}(…)` infers them from its arguments; where an argument does not fix one, give the value a declared type (`a: vector<integer> = []`)");
+    }
+  }
   el_ex_call::width32_call_result(e, call_expression_inner(e, vars, at, f, args))
 }
 
@@ -1407,7 +1420,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         el_ex_generic::hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
-        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 {
+        if ((hd >= 0 && starts_with(el::def(e, hd).name, "t_6vector_")) || vars.lambda_node < 0) && source < 0 && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = el_ex_generic::argument_element_hint(e, hd, len(list), ae!);
@@ -1511,55 +1524,29 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return sort_call(e, list, types);
   }
   if special == "par_fold" {
-    if el_trace::on() {
-      el_trace::route(e, "parse_par_fold");
-    }
-    wint = ir::TyInteger { spec: wide_spec() };
-    if e.first_pass {
-      return ex(ir::NdNull, wint);
-    }
-    // The fold is a function named at the call, as a worker is: one chosen at run time is
-    // refused (loft#1960).
-    pf_ok = len(list) == 4 && el::def_nr(e, "n_parallel_fold") >= 0
-      && match types[0]! { TyVector { inner: pfe } => pfe is TyInteger, _ => false }
-      && (types[1]! is TyInteger)
-      && (types[3]! is TyInteger)
-      && (el_ir::unspan(list[2]!) is NdInt)
-      && match types[2]! { TyFunction { args: pfa, result: pfr } => len(pfa) == 2 && (pfa[0]! is TyInteger) && (pfa[1]! is TyInteger) && (pfr is TyInteger), _ => false };
-    if !pf_ok {
-      el::refuse(e, "a `par_fold` of unsupported arguments");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-    }
-    return ex(el::cl(e, "n_parallel_fold", [list[0]!, list[1]!, list[2]!, list[3]!, ir::NdInt { n: 0 }]), wint);
+    return par_fold_call(e, list, types, ir::TyInteger { spec: wide_spec() });
   }
   // `parse_map` / `parse_filter` / `parse_reduce` in the call spelling (`map(v, f)`): built in
   // place as the method spelling is, where no program definition takes the call.
-  if special != "" && len(types) > 0 && el_ex_loop::combinator_source_elem(e, first) != null && !el_ex_generic::open_types(e, types) {
-    if special == "map" && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
-      return el_ex_loop::map_call(e, vars, at, list, types);
-    }
-    if special == "filter" && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
-      return el_ex_loop::filter_call(e, vars, at, list, types);
-    }
-    if el_types::base(first) is TyVector && !(first is TyOptional) && (special == "any" || special == "all" || special == "count_if") && len(list) == 2 && el_types::base(types[1]!) is TyFunction {
-      return el_ex_loop::predicate_call(e, vars, at, name, list, types);
-    }
-    if el_types::base(first) is TyVector && !(first is TyOptional) && special == "reduce" && len(list) == 3 && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) {
+  if special == "map" {
+    return el_ex_loop::map_call(e, vars, at, list, types);
+  }
+  if special == "filter" {
+    return el_ex_loop::filter_call(e, vars, at, list, types);
+  }
+  if (special == "any" || special == "all" || special == "count_if") && !el_ex_generic::open_types(e, types) {
+    return el_ex_loop::predicate_call(e, vars, at, name, list, types);
+  }
+  if special == "reduce" {
+    if len(list) != 3 || !(el_types::base(types[2]!) is TyFunction) {
       return el_ex_loop::reduce_call(e, vars, at, list, types);
     }
-  }
-  if special == "reduce" && len(list) == 3 && !(el_types::peel_link(first) is TyVector) && el_ex_loop::combinator_source_elem(e, first) != null && (el_types::base(types[2]!) is TyFunction) && (!el_ex_generic::open_types(e, types) || (!el_definitions::mentions_type_var(e, first) && el_types::type_var(e, el_types::peel_link(types[1]!)) >= 0)) {
-    return el_ex_loop::reduce_call(e, vars, at, list, types);
-  }
-  if ((special == "map" && len(list) == 2) || (special == "filter" && len(list) == 2) || (special == "reduce" && len(list) == 3)) && !el_dispatch::program_declares_fn(e, name) && el_ex_loop::combinator_source_elem(e, first) == null && !(first is TyOptional) && !el_types::is_unknown(first) && !(el_types::base(first) is TyNever) {
-    if !e.first_pass {
-      if el_types::base(el_types::peel_link(first)) is TyText {
-        el::diag_error(e, at, "{name}: a text is not a {name} source — walk its characters with a comprehension: `[for c in t {{ … }}]`");
-      } else {
-        el::diag_error(e, at, "{name}: first argument must be a vector, a keyed collection or a generator");
-      }
+    if !(el_types::peel_link(first) is TyVector) && (!el_ex_generic::open_types(e, types) || (!el_definitions::mentions_type_var(e, first) && el_types::type_var(e, el_types::peel_link(types[1]!)) >= 0)) {
+      return el_ex_loop::reduce_call(e, vars, at, list, types);
     }
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    if (el_types::peel_link(first) is TyVector) && !el_ex_generic::open_types(e, types) && ((e.first_pass || (el_ir::unspan(list[2]!) is NdInt)) && el_ex_loop::reduce_is_special(e, types) || !reduce_decl_takes(e, types)) {
+      return el_ex_loop::reduce_call(e, vars, at, list, types);
+    }
   }
   if source < 0 && !e.first_pass && rust_builds_in_place(e, name, list, types) {
     el::refuse(e, "a `{name}` this port does not build in place");
@@ -1694,6 +1681,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return ex(ir::NdNull, ir::TyNever);
     }
     if el_dispatch::report_failed_generic_bounds(e, source, set, name, types, at) {
+      return ex(ir::NdNull, ir::TyNever);
+    }
+    if len([for t0 in types if el_types::base(t0) is TyNever { 1 }]) > 0 && (set >= 0 || el::def_nr(e, "n_{name}") >= 0) {
       return ex(ir::NdNull, ir::TyNever);
     }
     el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
@@ -2159,13 +2149,16 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   if name == "remove" && len(list) == 2 && match x.tp { TyRefVar { inner: ri } => el_types::base(ri) is TyVector && !(ri is TyOptional), _ => false } {
     return vector_remove(e, vars, at, ex(x.code, match x.tp { TyRefVar { inner: ri2 } => ri2, _ => x.tp }), ex(list[1], types[1]));
   }
-  if name == "reserve" && !el_ex_store::own_reserve(e, types[0] ?? ir::TyVoid) {
+  is_mspecial_name = name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if";
+  muser_applies = is_mspecial_name && ((el_dispatch::program_declares_fn(e, name) && el_dispatch::program_definition_applies(e, -1, name, types)) || (e.first_pass && el_dispatch::file_has_pending_fn(e, name)));
+  mspecial = if is_mspecial_name && !muser_applies { name } else { "" };
+  if mspecial == "reserve" && !el_ex_store::own_reserve(e, types[0] ?? ir::TyVoid) {
     return el_ex_store::reserve_call(e, list, types);
   }
-  if name == "reverse" && len(list) == 1 {
+  if mspecial == "reverse" && len(list) == 1 && (el_types::base(el_types::peel_link(x.tp)) is TyVector || el_types::is_unknown(x.tp)) {
     return el_ex_store::reverse_call(e, list, types);
   }
-  if name == "insert" && len(list) == 3 {
+  if mspecial == "insert" && len(list) == 3 && (el_types::base(el_types::peel_link(x.tp)) is TyVector || el_types::is_unknown(x.tp)) {
     ic = el_ex_store::insert_call(e, vars, list, types);
     if !e.first_pass && !(ic.code is NdNull) {
       return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ic.code }, ic.tp);
@@ -2179,37 +2172,28 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     ibc = iterator_builtin_call(e, vars, name, list[0]!, types[0]!, at: at);
     return if e.first_pass { ibc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ibc.code }, ibc.tp) };
   }
-  if name == "sort" && sorts_itself(types) {
+  if mspecial == "sort" && sorts_itself(types) {
     return sort_call(e, list, types);
   }
-  // `parse_map`: a combinator source's `map` is built in place, where the program declares none of its own.
-  if name == "map" && len(list) == 2 && el_ex_loop::combinator_source_elem(e, x.tp) != null && el_types::base(types[1]!) is TyFunction && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_map") < 0 {
+  if mspecial == "map" {
     return el_ex_loop::map_call(e, vars, at, list, types);
   }
-  // `parse_filter`, `parse_any`, `parse_all`, `parse_count_if`, `parse_reduce`: built in place as well.
-  if name == "filter" && len(list) == 2 && el_ex_loop::combinator_source_elem(e, x.tp) != null && el_types::base(types[1]!) is TyFunction && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_filter") < 0 {
+  if mspecial == "filter" {
     return el_ex_loop::filter_call(e, vars, at, list, types);
   }
-  if (name == "any" || name == "all" || name == "count_if") && len(list) == 2 && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && el_types::base(types[1]!) is TyFunction && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_{name}") < 0 {
+  if (mspecial == "any" || mspecial == "all" || mspecial == "count_if") && !el_ex_generic::open_types(e, types) {
     return el_ex_loop::predicate_call(e, vars, at, name, list, types);
   }
-  // (`reduce` through a function VALUE, or into a non-text heap accumulator `reduce<T, U>` covers,
-  // is a call of the standard library's generic; `reduce_is_special` keeps scalars and text.)
-  if name == "reduce" && len(list) == 3 && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) && !el_ex_generic::open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
-    return el_ex_loop::reduce_call(e, vars, at, list, types);
-  }
-  if name == "reduce" && len(list) == 3 && !(el_types::peel_link(x.tp) is TyVector) && el_ex_loop::combinator_source_elem(e, x.tp) != null && (el_types::base(types[2]!) is TyFunction) && (!el_ex_generic::open_types(e, types) || (!el_definitions::mentions_type_var(e, x.tp) && el_types::type_var(e, el_types::peel_link(types[1]!)) >= 0)) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
-    return el_ex_loop::reduce_call(e, vars, at, list, types);
-  }
-  if ((name == "map" && len(list) == 2) || (name == "filter" && len(list) == 2) || (name == "reduce" && len(list) == 3)) && el_dispatch::own_set(e, name) < 0 && el::written_nr(e, "n_{name}") < 0 && el_ex_loop::combinator_source_elem(e, x.tp) == null && !(x.tp is TyOptional) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyNever) {
-    if !e.first_pass {
-      if el_types::base(el_types::peel_link(x.tp)) is TyText {
-        el::diag_error(e, at, "{name}: a text is not a {name} source — walk its characters with a comprehension: `[for c in t {{ … }}]`");
-      } else {
-        el::diag_error(e, at, "{name}: first argument must be a vector, a keyed collection or a generator");
-      }
+  if mspecial == "reduce" {
+    if len(list) != 3 || !(el_types::base(types[2]!) is TyFunction) {
+      return el_ex_loop::reduce_call(e, vars, at, list, types);
     }
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    if !(el_types::peel_link(x.tp) is TyVector) && (!el_ex_generic::open_types(e, types) || (!el_definitions::mentions_type_var(e, x.tp) && el_types::type_var(e, el_types::peel_link(types[1]!)) >= 0)) {
+      return el_ex_loop::reduce_call(e, vars, at, list, types);
+    }
+    if (el_types::peel_link(x.tp) is TyVector) && !el_ex_generic::open_types(e, types) && ((e.first_pass || (el_ir::unspan(list[2]!) is NdInt)) && el_ex_loop::reduce_is_special(e, types) || !reduce_decl_takes(e, types)) {
+      return el_ex_loop::reduce_call(e, vars, at, list, types);
+    }
   }
   if !e.first_pass && rust_builds_in_place(e, name, list, types) {
     el::refuse(e, "a `{name}` this port does not build in place");
@@ -2217,9 +2201,10 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   // A method name that is an overload set reaches the member its argument types select, the
   // receiver first (`x.m(a)` is `m(x, a)`, `F-Recv`).
-  mset = el_dispatch::own_set(e, name);
   mrecv = routed_receiver(x.tp, types);
-  if mset < 0 {
+  mslot_ok = has_method_slot(e, mrecv, name);
+  mset = if mslot_ok { el_dispatch::own_set(e, name) } else { -1 };
+  if mset < 0 && mslot_ok {
     mrdef = match el_types::base(el_types::unlink(mrecv)) { TyReference { n: mrn } => mrn, TyEnum { n: men } => men, _ => -1 };
     if mrdef >= 0 {
       mset = el_dispatch::source_set(e, el::def(e, el::method_family(e, mrdef)).source, name);
@@ -2234,6 +2219,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   mhas_dflt = !(mrecv_tv >= 0 && len(el::def(e, mrecv_tv).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, -1, name)) > 0;
   diag_before = len(e.diags.entries);
   d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), arg_vals: list) } else { find_fn(e, name, mrecv) };
+  if d >= 0 && !(mset >= 0 || mhas_dflt) && !mslot_ok && starts_with(el::def(e, d).name, "n_") {
+    d = -1;
+  }
   // `Parser::field`'s routine arm: a method of a type another source declares (a used library's
   // `fn matches(self: Lexer, …)`) is reached through the type's member — the slot's routine
   // where no method spelling of this scope names it (`find_fn` asks this source and the
@@ -2285,6 +2273,8 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       tvd = el_types::type_var(e, el_types::base(el_types::peel_link(x.tp)));
       if hook_msg != "" {
         el::diag_error(e, at, hook_msg);
+      } else if el_ex_loop::nullable_collection_refusal(e, el_types::peel_link(x.tp), "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
+        return ex(ir::NdNull, ir::TyNever);
       } else if fcure != "" {
         el::diag_error(e, at, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {fcure}");
       } else if tvd >= 0 {

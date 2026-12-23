@@ -1537,6 +1537,19 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         }
         match at {
           TyVector { inner } => {
+            if match e.p.nodes[fe!] { SBlock { stmts } => len(stmts) == 0, _ => false } {
+              if !e.first_pass {
+                blk_end = match e.p.nodes[fe!] { SBlock { end } => end, _ => e.p.nodes[fe!].at };
+                el::diag_warn(e, "empty-braces-not-collection", blk_end, "empty `{{}}` is not a collection literal");
+                vnm_eb = el_types::elem_name(e, inner);
+                vrec_eb = match el_types::base(inner) { TyReference { n: rn } => el::def(e, rn).known_type, _ => if vnm_eb == "" { -1 } else { el_schema::schema_type(e, vnm_eb) } };
+                vkt_eb = vector_store(e, inner, vnm_eb);
+                vpl_eb = el::cl(e, "OpGetField", [r, ir::NdInt { n: field_position(e, d, fname) }, ir::NdInt { n: vkt_eb }]);
+                list += [el::cl(e, "OpAppendVector", [vpl_eb, vpl_eb, ir::NdInt { n: vrec_eb }])];
+              }
+              found += [fname];
+              continue;
+            }
             if !(e.p.nodes[fe!] is SVecLit) {
               c = field_vector_copy(e, vars, r, d, fname, inner, fe!);
               if c == null {
@@ -1568,6 +1581,21 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         // A keyed field given a literal is built in place as a vector field is: its header zeroed
         // here, each record made through the outer record and added.
         kd = el_types::keyed_elem(at);
+        if kd >= 0 && match e.p.nodes[fe!] { SBlock { stmts } => len(stmts) == 0, _ => false } {
+          if !e.first_pass {
+            kblk_end = match e.p.nodes[fe!] { SBlock { end } => end, _ => e.p.nodes[fe!].at };
+            el::diag_warn(e, "empty-braces-not-collection", kblk_end, "empty `{{}}` is not a collection literal");
+            kfp_eb = field_position(e, d, fname);
+            knr_eb = el_schema::keyed_type(e, el_types::base(at));
+            kpl_eb = el::cl(e, "OpGetField", [r, ir::NdInt { n: kfp_eb }, ir::NdInt { n: knr_eb }]);
+            if !group.contains(kfp_eb) {
+              list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: kfp_eb }, ir::NdInt { n: 0 }])];
+            }
+            list += [el::cl(e, "OpReplaceKeyed", [kpl_eb, kpl_eb, ir::NdInt { n: knr_eb }])];
+          }
+          found += [fname];
+          continue;
+        }
         if kd >= 0 && e.p.nodes[fe!] is SVecLit {
           built = el_ex_object::field_vector(e, vars, v, r, d, fname, fe!);
           if built == null {
@@ -3687,6 +3715,17 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           el::cl(e, "OpAppendVector", [el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: hvt }]), ir::NdCall { def_nr: hd, args: pre_c + [ir::NdVar { n: hw }] }, ir::NdInt { n: hrow }])
         ];
       }
+      if is_dflt && keyed_kind(ft) {
+        hkkt = el_schema::keyed_type(e, el_types::base(ft));
+        if hkkt < 0 || hkkt == el_schema::NO_TYPE {
+          el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
+          return null;
+        }
+        return [
+          el::cl(e, "OpSetInt4", [r, ir::NdInt { n: pos }, ir::NdInt { n: 0 }]),
+          el::cl(e, "OpReplaceKeyed", [ir::NdCall { def_nr: hd, args: pre_c }, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: hkkt }]), ir::NdInt { n: hkkt + 32768 }])
+        ];
+      }
     },
     _ => {}
   }
@@ -3968,6 +4007,9 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     _ = el_convert::nstore_null_report(e, ir::TyVector { inner: inner, dep: [] }, "the field", e.p.nodes[n].at);
     return [ir::NdNull];
   }
+  if !fnull && (x.tp is TyOptional) && (el_types::base(x.tp) is TyVector) {
+    _ = el_convert::n_store_violation(e, x.tp, ir::TyVector { inner: inner, dep: [] }, "the field", e.p.nodes[n].at);
+  }
   // `@FR-R-Place` — "the buffer IS the place": a non-nullable field whose call expression
   // passes `place_buffer_of` is handed the field itself (`place_answer_copy` on a foreign exit).
   if !fnull && el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), ir::TyVector { inner: inner, dep: [] }) {
@@ -4014,8 +4056,12 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
   if !whole && (el_ir::unspan(x.code) is NdIf || el_ex_copy::tail_kind(e, vars, x.code) == "if") && len(el_types::deps(x.tp)) > 0 && fresh_vector_arms(vars, x.code) {
     whole = true;
   }
-  if (x.tp is TyOptional && !fnull) || !(el_types::base(x.tp) is TyVector) || !whole || !el_types::is_equal(e, el_types::base(x.tp), ir::TyVector { inner: inner, dep: [] }) {
-    what = if x.tp is TyOptional { "a nullable vector" } else if !(el_types::base(x.tp) is TyVector) { display_type_name(e, x.tp) } else if !copies_whole_vector(e, vars, x.code) { el_ex_copy::tail_kind(e, vars, x.code) } else { "a vector of {display_type_name(e, x.tp)}" };
+  if (el_types::base(x.tp) is TyVector) && !el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), ir::TyVector { inner: inner, dep: [] }) {
+    el_convert::field_store_refusal(e, x.tp, ir::TyVector { inner: inner, dep: [] }, "", e.p.nodes[n].at);
+    return [ir::NdNull];
+  }
+  if !(el_types::base(x.tp) is TyVector) || !whole {
+    what = if !(el_types::base(x.tp) is TyVector) { display_type_name(e, x.tp) } else if !copies_whole_vector(e, vars, x.code) { el_ex_copy::tail_kind(e, vars, x.code) } else { "a vector of {display_type_name(e, x.tp)}" };
     refuse_known(e, x.tp, "a vector field written from something other than a literal or a vector place: {what}");
     return null;
   }

@@ -1266,6 +1266,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           }
         }
       }
+      if member == "" && (name == "hash" || name == "sorted" || name == "index" || name == "spatial" || name == "trie") && (len(args) > 1 || (len(args) == 1 && len(keys) == 0)) {
+        return ir::TyUnknown { n: 0 };
+      }
       if (member != "" && qual < 0) || len(args) > 0 || len(keys) > 0 || len(dl) > 0 || limit != null || assoc != "" {
         el::refuse(e, "a type with arguments, keys, a limit or a member: {name}");
         return null;

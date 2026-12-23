@@ -284,7 +284,7 @@ fn arm_drop_marks(e: el::El, h: Hook) {
     }
     self_var = -1;
     for v in el::def(e, tg).variables.variables {
-      if v.name == "self" && self_var < 0 {
+      if (v.name == "self" || v.name == "both") && self_var < 0 {
         self_var = v#index;
       }
     }

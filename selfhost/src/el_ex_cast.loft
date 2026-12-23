@@ -233,6 +233,14 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
   if !(x.tp is TyOptional && !(to is TyOptional)) && el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), el_types::without_deps(el_types::base(to))) && (to is TyReference || (to is TyOptional && el_types::base(to) is TyReference)) {
     return ex(x.code, el_types::with_deps(to, el_types::deps(x.tp)));
   }
+  src_vd = match el_types::base(el_types::peel_link(x.tp)) { TyReference { n: svn } => if el::def(e, svn).def_type == el::DT_ENUM_VALUE { svn } else { -1 }, _ => -1 };
+  dst_vd = match el_types::base(to) { TyReference { n: dvn } => if el::def(e, dvn).def_type == el::DT_ENUM_VALUE { dvn } else { -1 }, _ => -1 };
+  if src_vd >= 0 && dst_vd >= 0 && src_vd != dst_vd && el::def(e, src_vd).parent >= 0 && el::def(e, src_vd).parent == el::def(e, dst_vd).parent {
+    if !e.first_pass {
+      el::diag_error(e, cast_at, "a `{el::def(e, src_vd).name}` is never a `{el::def(e, dst_vd).name}` — this value is known to be the other variant, so the cast cannot succeed");
+    }
+    return ex(ir::NdNull, to);
+  }
   // `@FR-Op-Conv` (`operators.rs:6437-6455`): identity `text as text` / `text as text?` skips `format_as_text`.
   if !(x.tp is TyOptional && !(to is TyOptional)) && (el_types::base(el_types::peel_link(x.tp)) is TyText) && (el_types::base(to) is TyText) {
     ux_id = el_ex_format::un_ref(e, vars, x);
@@ -663,8 +671,11 @@ pub fn cast_expr_to(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, cast_a
     if u != null {
       return ex(u!, to);
     }
-    el::refuse(e, "a narrowing cast no constant answers");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    src_nm = el_convert::int_alias_name(x.tp);
+    dst_nm = el_convert::int_alias_name(to);
+    mask_cure = el_convert::narrowing_mask_cure(e, to);
+    el::diag_error(e, at_pos, "narrowing cast from {src_nm} to {dst_nm} may not fit at runtime; use `{dst_nm}?` for a checked cast (value or null), give it a fallback with `as {dst_nm} ?? <value>`{mask_cure}");
+    return ex(ir::NdNull, to);
   }
   c = el_convert::convert(e, vars, x.code, x.tp, to, true);
   if c == null {

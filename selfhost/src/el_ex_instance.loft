@@ -176,6 +176,91 @@ pub fn fill_all(e: el::El, d: integer, g: integer, hs: vector<integer>, bounds: 
 // is a LIST of holders: the variables, then each associated type the bounds declare
 // (@PLN125 A2c), and the open instances it closes (`Box<T>` ↦ `Box<integer>`) are minted before
 // the signature is substituted (@PLN165 D5).
+fn resolve_tv_in_param(e: el::El, param_tp: ir::TypeT, tv: integer, arg_tp: ir::TypeT) -> ir::TypeT {
+  tb = el_ex_generic::Binding { vars: [], types: [], ok: true };
+  el_ex_generic::bind_type_vars(e, param_tp, arg_tp, tb);
+  for bv in tb.vars {
+    if bv == tv {
+      return tb.types[bv#index] ?? ir::TyUnknown { n: 0 };
+    }
+  }
+  ir::TyUnknown { n: 0 }
+}
+
+pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  tmpl = el::def(e, g);
+  vis_names: vector<text> = [];
+  vis_tps: vector<ir::TypeT> = [];
+  for a in tmpl.attributes {
+    if !a.hidden && !a.work_buffer {
+      vis_names += [a.name];
+      vis_tps += [a.typedef[0] ?? ir::TyVoid];
+    }
+  }
+  bound_vars: vector<integer> = [];
+  bound_tps: vector<ir::TypeT> = [];
+  first_idx: vector<integer> = [];
+  for tv in tmpl.type_params {
+    bt = ir::TyUnknown { n: 0 };
+    fi = -1;
+    for pi in 0..len(vis_tps) {
+      if pi < len(types) && el_types::type_mentions(e, vis_tps[pi]!, tv) && !(el_types::base(vis_tps[pi]!) is TyFunction) {
+        cand = resolve_tv_in_param(e, vis_tps[pi]!, tv, types[pi]!);
+        if !el_types::is_unknown(cand) {
+          bt = cand;
+          fi = pi;
+          break;
+        }
+      }
+    }
+    bound_vars += [tv];
+    bound_tps += [bt];
+    first_idx += [fi];
+  }
+  for tv2 in bound_vars {
+    b0 = bound_tps[tv2#index]!;
+    f0 = first_idx[tv2#index]!;
+    if el_types::is_unknown(b0) || f0 < 0 {
+      continue;
+    }
+    for pi2 in (f0 + 1)..len(vis_tps) {
+      if pi2 >= len(types) || !el_types::type_mentions(e, vis_tps[pi2]!, tv2) || (el_types::base(vis_tps[pi2]!) is TyFunction) {
+        continue;
+      }
+      has_unbound = false;
+      for uv in bound_vars {
+        if el_types::is_unknown(bound_tps[uv#index]!) && el_types::type_mentions(e, vis_tps[pi2]!, uv) {
+          has_unbound = true;
+        }
+      }
+      if has_unbound {
+        continue;
+      }
+      other = resolve_tv_in_param(e, vis_tps[pi2]!, tv2, types[pi2]!);
+      if el_types::is_unknown(other) || el_types::is_equal(e, other, b0) {
+        continue;
+      }
+      expected = el_ex_generic::substitute_many(e, vis_tps[pi2]!, bound_vars, bound_tps);
+      if expected is TyRefVar {
+        ein = el_types::unlink(expected);
+        if el_dispatch::atom_identity(e, el_types::without_deps(el_types::base(el_types::peel_link(types[pi2]!)))) == el_dispatch::atom_identity(e, el_types::without_deps(el_types::base(ein))) {
+          continue;
+        }
+      } else if el_ex_call::takes(e, expected, types[pi2]!) || el_convert::converts(e, types[pi2]!, expected) {
+        continue;
+      }
+      spelled = el_dispatch::type_var_spelling(el::def(e, tv2).name);
+      fnm = el_dispatch::original_name(tmpl.name);
+      el::diag_error(e, -1, "`{fnm}` binds {spelled} to {el_dispatch::source_type_name(e, b0)} through `{vis_names[f0]!}` and to {el_dispatch::source_type_name(e, other)} through `{vis_names[pi2]!}` — a type variable is one type at a call; pass `{vis_names[pi2]!}` a value of the same type, or give the two parameters a variable each");
+      return true;
+    }
+  }
+  false
+}
+
 pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if el_trace::on() {
     el_trace::route(e, "try_generic_instantiation");
@@ -183,6 +268,10 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   tmpl = el::def(e, g);
   b = el_ex_generic::template_binding(e, g, types);
   if b == null {
+    if report_binding_clash(e, g, types) {
+      e.reported_binding_clash = true;
+      return -1;
+    }
     el::refuse(e, "a generic call whose argument types bind no type");
     return -1;
   }
@@ -1786,12 +1875,20 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         return ops[0]!;
       }
       if !is_tv_bound && bl.name == "tvnull" {
-        tpt = bl.result[0] ?? ir::TyVoid;
+        rhs_n = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
+        rbs_n = if len(abounds) > 0 { abounds } else { [bound] };
+        tpt = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_n, rbs_n);
+        if el_types::names_type_var(e, tpt) {
+          bl.result = [tpt];
+          bl.operators = ops;
+          return ir::NdBlock { block: [bl] };
+        }
         tb0 = el_types::base(tpt);
         if tb0 is TyTuple {
           if ctx_d >= 0 && (el_types::base(el::def(e, ctx_d).returned[0] ?? ir::TyVoid) is TyReference) {
             return el::cl(e, "OpNullRefSentinel", []);
           }
+          bl.result = [tpt];
           bl.operators = ops;
           return ir::NdBlock { block: [bl] };
         }
@@ -1808,7 +1905,16 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       // template's placeholder is a struct, and its reference test would stand over a scalar
       // slot (loft#1020).
       if !is_tv_bound && bl.name == "tvnullcheck" && len(ops) == 1 {
-        t = el_ex_binary::present_check(e, vars, ops[0]!, b, b is TyReference && el_types::type_var(e, b) < 0, b is TyVector);
+        rhs_nc = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
+        rbs_nc = if len(abounds) > 0 { abounds } else { [bound] };
+        tnc0 = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_nc, rbs_nc);
+        if el_types::names_type_var(e, tnc0) {
+          bl.result = [tnc0];
+          bl.operators = ops;
+          return ir::NdBlock { block: [bl] };
+        }
+        tnc = el_types::base(tnc0);
+        t = el_ex_binary::present_check(e, vars, ops[0]!, tnc, tnc is TyReference && el_types::type_var(e, tnc) < 0, tnc is TyVector);
         if t != null {
           return t!;
         }
@@ -1819,12 +1925,21 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       // answers it with `null_test` or the typed-null compare.
       if !is_tv_bound && h >= 0 && (bl.name == "tvnulleq" || bl.name == "tvnullne") && len(ops) == 1 {
         nt = el_ex_generic::substitute_var(bl.result[0] ?? bound, h, bound);
-        if el_types::type_var(e, el_types::base(nt)) < 0 {
+        if !el_types::names_type_var(e, nt) {
           return el_ex_operator::builtin_op(e, vars, if bl.name == "tvnulleq" { "==" } else { "!=" }, ex(ops[0]!, nt), ex(ir::NdNull, ir::TyNull)).code;
         }
+        bl.result = [nt];
       }
       if !is_tv_bound && bl.name == "tvdefault" {
-        return monomorph_default(e, vars, b);
+        rhs_df = if len(ahs) > 0 { ahs } else if h >= 0 { [h] } else { [] };
+        rbs_df = if len(abounds) > 0 { abounds } else { [bound] };
+        tdf0 = el_ex_generic::substitute_many(e, bl.result[0] ?? bound, rhs_df, rbs_df);
+        if el_types::names_type_var(e, tdf0) {
+          bl.result = [tdf0];
+          bl.operators = ops;
+          return ir::NdBlock { block: [bl] };
+        }
+        return monomorph_default(e, vars, el_types::base(tdf0));
       }
       bl.operators = ops;
       ir::NdBlock { block: [bl] }

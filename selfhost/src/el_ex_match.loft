@@ -1571,9 +1571,28 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
   match e.p.nodes[pn] {
           PWild => {},
           PTuple { elems: pes } => {
-            if len(pes) != len(elems) {
-              el::refuse(e, "a tuple pattern of another length");
-              return null;
+            for rpe in pes {
+              match e.p.nodes[rpe] {
+                PRest { at: rat } => {
+                  if !e.first_pass {
+                    el::diag_error(e, rat, "a `..` rest pattern is not supported in a tuple pattern — a tuple's arity is fixed, so write every position, using `_` for the ones you do not bind");
+                  }
+                  return TPat { cond: ir::NdBoolean { b: false }, binds: [], names: [], plain: true };
+                },
+                _ => {}
+              }
+            }
+            if len(pes) > len(elems) {
+              if !e.first_pass {
+                el::diag_error(e, e.p.nodes[pes[len(elems)]!].at, "tuple pattern has more elements than the {len(elems)}-element subject tuple");
+              }
+              return TPat { cond: ir::NdBoolean { b: false }, binds: [], names: [], plain: true };
+            }
+            if len(pes) < len(elems) {
+              if !e.first_pass {
+                el::diag_error(e, e.p.nodes[pn].at, "tuple pattern has {len(pes)} element{if len(pes) == 1 { "" } else { "s" }}, but subject tuple has {len(elems)}");
+              }
+              return TPat { cond: ir::NdBoolean { b: false }, binds: [], names: [], plain: true };
             }
             for pe in pes {
               if e.p.nodes[pe] is PWild {
@@ -1633,6 +1652,17 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
                 cond = if cond == null { tpv_c.code } else { el_ir::v_if(cond!, tpv_c.code, ir::NdBoolean { b: false }) };
                 continue;
               }
+              tpvos = el_ex_pattern::alt_variant_ords(e, tpe, et);
+              if len(tpvos) > 0 {
+                tpen2 = match el_types::base(et) { TyEnum { n: tpe_n2 } => tpe_n2, _ => -1 };
+                ac: ir::Node? = null;
+                for ao in tpvos {
+                  one_c = el_ex_operator::builtin_op(e, vars, "==", ex(tget, et), ex(ir::NdEnum { ord: ao, tp: tpen2 }, et)).code;
+                  ac = if ac == null { one_c } else { el_ir::v_if(ac!, ir::NdBoolean { b: true }, one_c) };
+                }
+                cond = if cond == null { ac } else { el_ir::v_if(cond!, ac!, ir::NdBoolean { b: false }) };
+                continue;
+              }
               tbn = el_ex_pattern::rename_of(e, tpe);
               if tbn != "" && struct_enum_of(e, et) < 0 {
                 if !el_ex_call::scalar(el_types::base(et)) && !(el_types::base(et) is TyText) && !(el_types::base(et) is TyTuple) {
@@ -1677,6 +1707,23 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
                 }
                 continue;
               }
+              match e.p.nodes[tpe] {
+                PName { name: bad_nm, member: bad_mb } => {
+                  c0 = if len(bad_nm) > 0 { bad_nm[0..1] } else { "" };
+                  if bad_mb == "" && c0 >= "A" && c0 <= "Z" && struct_enum_of(e, et) < 0 {
+                    if !e.first_pass && !el_types::is_unknown(et) {
+                      pen_nr = match el_types::base(et) { TyEnum { n: en0 } => en0, _ => -1 };
+                      if pen_nr >= 0 {
+                        el::diag_error(e, e.p.nodes[tpe].at, "'{bad_nm}' is not a variant of {el::def(e, pen_nr).name}");
+                      } else {
+                        el::diag_error(e, e.p.nodes[tpe].at, "'{bad_nm}' is not a variant — this tuple element is {el_convert::source_type_name(e, et)}, which has no variants; a binding is lower_case");
+                      }
+                    }
+                    continue;
+                  }
+                },
+                _ => {}
+              }
               sd = struct_enum_of(e, et);
               if sd < 0 {
                 el::refuse(e, "a tuple pattern member on a member of this type: {type_kind(et)}");
@@ -1685,6 +1732,9 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
               plain = false;
               mc = member_cond(e, vars, tpe, sd, ir::NdTupleGet { var: tmp, idx: pe#index });
               if mc.refused {
+                if diagnostics::has_errors(e.diags) {
+                  continue;
+                }
                 return null;
               }
               if mc.cond != null {
@@ -2342,6 +2392,7 @@ pub fn lexeme_lit_pattern(e: el::El, sed: integer, el0: integer) -> integer {
   if la < 0 {
     return -1;
   }
+  vps: vector<integer> = [];
   for vd in e.b.data.definitions {
     if vd.def_type == el::DT_ENUM_VALUE && vd.parent == sed {
       for a in vd.attributes {
@@ -2350,12 +2401,20 @@ pub fn lexeme_lit_pattern(e: el::El, sed: integer, el0: integer) -> integer {
           e.p.nodes += [PFieldPat { at: la, name: a.name, pat: el0 }];
           vp = len(e.p.nodes);
           e.p.nodes += [PName { at: la, name: vd.name, member: "", fields: [fp], braces: true }];
-          return vp;
+          vps += [vp];
         }
       }
     }
   }
-  -1
+  if len(vps) == 0 {
+    return -1;
+  }
+  if len(vps) == 1 {
+    return vps[0]!;
+  }
+  ap = len(e.p.nodes);
+  e.p.nodes += [PAlt { at: la, alts: vps }];
+  ap
 }
 
 // `Parser::cursor_shape`: a struct with a non-constant vector field (the first is the source)
@@ -3068,11 +3127,14 @@ fn buffer_arms(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, elm: ir::Type
     match code {
       NdBlock { block } => {
         bl = block[0];
+        if bl.name == "block" && len(bl.operators) > 0 && el_ex_literal::is_empty_literal(el_ir::last(bl.operators)) {
+          bl.operators[-1] = el_ex_literal::empty_literal_to(e, vars, ir::TyVector { inner: el_types::without_deps(elm), dep: [] });
+        }
         last = el_ir::unspan(el_ir::last(bl.operators));
         lvec = match last { NdBlock { block: lvb } => lvb[0].name == "Vector", _ => false };
         if bl.name == "Vector" {
           bl = copied_literal(e, bl, b, row);
-        } else if bl.name == "slice_binding" && lvec {
+        } else if (bl.name == "slice_binding" || bl.name == "block") && lvec {
           // (A literal answered under the arm's bindings, `[h, _i, _j] => [h]`.)
           vbl = match last { NdBlock { block: ivb } => ivb[0], _ => bl };
           vbl = copied_literal(e, vbl, b, row);
@@ -3224,8 +3286,19 @@ pub fn cursor_advance(e: el::El, cur: vector<integer>, new_pos: ir::Node) -> vec
   [adv, el_ex_object::set_field(e, cd, ff, ir::NdVar { n: cur[0]! }, maxed)]
 }
 
+fn clone_cond_node(x: ir::Node) -> ir::Node {
+  match x {
+    NdBoolean { b } => ir::NdBoolean { b: b },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: inner },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: args },
+    NdBlock { block } => ir::NdBlock { block: block },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: t, f: f },
+    _ => el_ir::v_if(x, ir::NdBoolean { b: true }, ir::NdBoolean { b: false })
+  }
+}
+
 fn both(c: ir::Node?, x: ir::Node) -> ir::Node {
-  if c == null { x } else { el_ir::v_if(c!, x, ir::NdBoolean { b: false }) }
+  if c == null { clone_cond_node(x) } else { el_ir::v_if(c!, x, ir::NdBoolean { b: false }) }
 }
 
 // `parse_slice_pattern` in a cursor match (`@FR-P-Rule`, the PEG matching of @PLN35): the
@@ -3283,7 +3356,11 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
       if ra == null {
         return null;
       }
-      rep_cond = both(cond, ra!.cond ?? ir::NdBoolean { b: true });
+      rc = ir::NdBoolean { b: true };
+      if ra!.cond != null {
+        rc = clone_cond_node(ra!.cond!);
+      }
+      rep_cond = both(cond, rc);
       back = el_ex_object::set_field(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! }, ir::NdVar { n: cur[3]! });
       binds += ra!.binds;
       return SliceArm { binds: binds, cond: el_ir::v_if(rep_cond, ir::NdBoolean { b: true }, el_ir::v_block([back, ir::NdBoolean { b: false }], ir::TyBoolean, "sub-rule miss")), shape: SliceShape { min: -1, exact: true }, pre: pre };

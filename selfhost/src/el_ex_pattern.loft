@@ -192,7 +192,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       // (A named element beside the group is a view into the subject: `mark_slice_element_view`.)
       el_ex_match::slice_element_view(vars, bv, named_t);
       binds += [el_ir::v_set(bv, slice_elem(e, elm, at))];
-    } else if e.p.nodes[h] is PName {
+    } else if (e.p.nodes[h] is PName) || (e.p.nodes[h] is PAlt) {
       va = slice_variant(e, vars, h, sed, slice_elem(e, elm, at), names);
       if va == null {
         return null;
@@ -695,7 +695,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       // (A named element around the run is a view into the subject: `mark_slice_element_view`.)
       el_ex_match::slice_element_view(vars, bv, named_t);
       binds += [el_ir::v_set(bv, slice_elem(e, elm, at))];
-    } else if e.p.nodes[h] is PName {
+    } else if (e.p.nodes[h] is PName) || (e.p.nodes[h] is PAlt) {
       va = slice_variant(e, vars, h, sed, slice_elem(e, elm, at), names);
       if va == null {
         return null;
@@ -833,7 +833,7 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       // (A named element around the run is a view into the subject: `mark_slice_element_view`.)
       el_ex_match::slice_element_view(vars, bv, named_t);
       binds += [el_ir::v_set(bv, slice_elem(e, elm, at))];
-    } else if e.p.nodes[t] is PName {
+    } else if (e.p.nodes[t] is PName) || (lt >= 0 && (e.p.nodes[t] is PAlt)) {
       va = slice_variant(e, vars, t, sed, slice_elem(e, elm, at), names);
       if va == null {
         return null;
@@ -965,6 +965,22 @@ pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
 // captures over the element `x`, as a struct-enum arm over a subject (`variant_arm`); the names it
 // binds are restored at the arm's end.  Null where refused.
 pub fn slice_variant(e: el::El, vars: el_vars::Vars, pat: integer, sed: integer, x: ir::Node, names: vector<el_vars::VarName>) -> VArm? {
+  match e.p.nodes[pat] {
+    PAlt { alts } => {
+      acc: ir::Node? = null;
+      for alt_p in alts {
+        ava = variant_arm(e, vars, [alt_p], sed, x);
+        if ava == null {
+          return null;
+        }
+        ac = ava!.cond ?? ir::NdBoolean { b: true };
+        branch = if ava!.fcond != null { el_ir::v_if(ac, ava!.fcond!, ir::NdBoolean { b: false }) } else { ac };
+        acc = if acc == null { branch } else { el_ir::v_if(acc!, ir::NdBoolean { b: true }, branch) };
+      }
+      return VArm { cond: acc, binds: [], aliases: [], alts: [], fcond: null };
+    },
+    _ => {}
+  }
   va = variant_arm(e, vars, [pat], sed, x);
   if va == null {
     return null;
@@ -2266,13 +2282,19 @@ pub fn pattern_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
 // heap handle as its presence (LOFT.md § Conversions); an untyped `[]` is a present vector
 // (`@FR-E-Truthy-1`).  Null for a value with no truth — a store, which answers nothing, among
 // them (@C130) — which the `if` or `while` refuses by name.
-pub fn condition(e: el::El, c: Ex) -> Ex? {
+pub fn condition(e: el::El, c: Ex, at: integer = -1) -> Ex? {
   if !e.first_pass && untyped_empty(c) {
     return ex(ir::NdBoolean { b: true }, ir::TyBoolean);
   }
   b = el_types::base(el_types::peel_link(c.tp));
   if el_types::is_unknown(c.tp) || b is TyBoolean {
     return c;
+  }
+  if b is TyVoid {
+    if !e.first_pass {
+      el::diag_error(e, at, "A condition needs a value, and this expression answers nothing — write `==` to compare, or move the store to its own line");
+    }
+    return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
   // `coalesce_not_null`: a collection is present where it is not null, a record where its
   // reference is; a record tuple (present by its members) and a struct enum are not carried.
@@ -2314,7 +2336,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, body ?? cond);
   c0 = el_ex_assign::expression(e, vars, cond);
   _ = start_loop(e, vars);
-  cc = condition(e, c0);
+  cc = condition(e, c0, at: el_ex_null::node_start(e, cond));
   if cc == null {
     el::refuse(e, "a `while` condition that is not a boolean: {type_kind(c0.tp)}");
     return ex(ir::NdNull, ir::TyVoid);

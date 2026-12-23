@@ -777,6 +777,7 @@ pub struct El {
   pub pass1_ended: vector<integer>,
   pub unsettled_calls: integer,
   pub ret_site_unsettled: boolean,
+  pub reported_binding_clash: boolean,
   pub unsettled_sites: vector<text>,
   pub unresolved_pass1: vector<integer>,
   // `Parser::pass1_unresolved` / `pass1_unresolved_binds` (`@FR-O-Borrow-Final`, loft#2912):
@@ -988,6 +989,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     pass1_ended: [],
     unsettled_calls: 0,
     ret_site_unsettled: false,
+    reported_binding_clash: false,
     unsettled_sites: [],
     unresolved_pass1: [],
     par_deferred: []

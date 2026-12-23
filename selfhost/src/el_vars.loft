@@ -1452,6 +1452,13 @@ fn change_var_type_core(e: el::El, v: Vars, nr: integer, t: ir::TypeT) -> boolea
   }
   // `@FR-N-Decl`: a declared `τ?` takes a `τ` or a null — the two share one slot, so neither is a
   // type change — borrowing what the value borrows; the value's own `?` is peeled (`@FR-N-Idem`).
+  if cur is TyTuple && t is TyTuple {
+    updated_tup = tuple_decl_merge(e, cur, t);
+    if updated_tup != null {
+      set_type(v, nr, updated_tup!);
+      return true;
+    }
+  }
   match cur {
     TyOptional { inner } => {
       if t is TyNull || el_types::is_equal(e, inner, el_types::base(t)) {
@@ -2759,4 +2766,32 @@ pub fn field_link_at(v: Vars, nr: integer) -> integer {
     }
   }
   -1
+}
+
+fn tuple_decl_merge(e: el::El, cur: ir::TypeT, t: ir::TypeT) -> ir::TypeT? {
+  ce = match cur { TyTuple { elems } => elems, _ => [] };
+  te = match t { TyTuple { elems } => elems, _ => [] };
+  if len(ce) == 0 || len(ce) != len(te) {
+    return null;
+  }
+  out: vector<ir::TypeT> = [];
+  for cm in ce {
+    tm = te[cm#index]!;
+    if el_types::is_equal(e, cm, tm) {
+      ds = el_types::deps(tm);
+      out += [if len(ds) > 0 { el_types::with_deps(cm, ds) } else { cm }];
+    } else if cm is TyOptional && (tm is TyNull || el_types::is_equal(e, el_types::base(cm), el_types::base(tm))) {
+      ds2 = el_types::deps(tm);
+      out += [if len(ds2) > 0 { el_types::with_deps(cm, ds2) } else { cm }];
+    } else if cm is TyTuple && tm is TyTuple {
+      sub = tuple_decl_merge(e, cm, tm);
+      if sub == null {
+        return null;
+      }
+      out += [sub!];
+    } else {
+      return null;
+    }
+  }
+  ir::TyTuple { elems: out }
 }

@@ -43,6 +43,7 @@ use el_ex_link;
 use el_ex_null;
 use el_ex_if;
 use el_ex_bind;
+use el_ex_tuple;
 
 // `break` and `continue` leave or restart the innermost loop (`Break(0)`, `Continue(0)`), typed
 // as never finishing; `return` leaves the function with its value — nothing (`return null`) from
@@ -104,6 +105,14 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if x == null {
       return ex(ir::NdBreak { n: 0 }, ir::TyNever);
     }
+    ret_tp_brk = if e.context >= 0 { el::def(e, e.context).returned[0] ?? ir::TyVoid } else { ir::TyVoid };
+    if ret_tp_brk is TyVoid {
+      _ = el_ex_assign::expression(e, vars, x!);
+      if !e.first_pass {
+        el::diag_error(e, jump_at, "`break <value>` requires a non-void function — the value is returned from the enclosing function");
+      }
+      return ex(ir::NdReturn { inner: ir::NdNull }, ir::TyNever);
+    }
     return jump_inner(e, vars, "return", x, jump_at);
   }
   if kind == "continue" {
@@ -123,13 +132,15 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // A `[`-led literal returned from a collection-typed function is read against the declared
     // result, its deps left out (`parse_return`, @P365): an empty `return []` is that vector, and
     // a keyed result is built in place the same way (loft#703).
-    hinted = (el_types::is_collection(el_types::base(result)) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension)) || (e.p.nodes[x!] is SString && el_ex_format::interpolation_target(e, result) >= 0);
+    th_ret = if el::def(e, e.context).returned_ref { ir::TyVoid } else { el_ex_tuple::tuple_hint_type(e, result) };
+    tup_ret_hint = !(th_ret is TyVoid) && (e.p.nodes[x!] is STupleLit || e.p.nodes[x!] is SIf || e.p.nodes[x!] is SMatch);
+    hinted = tup_ret_hint || (el_types::is_collection(el_types::base(result)) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension)) || (e.p.nodes[x!] is SString && el_ex_format::interpolation_target(e, result) >= 0);
     // `parent_tp` is `Null` there: the literal's element temp takes no context's type.
     outer_expect_node = vars.expect_node;
     outer_expect = ex(ir::NdNull, vars.expect);
     if hinted {
       vars.expect_node = x!;
-      vars.expect = el_types::without_deps(el_types::base(result));
+      vars.expect = if tup_ret_hint { th_ret } else { el_types::without_deps(el_types::base(result)) };
     }
     ret_mark = e.unsettled_calls;
     prev_ret_wlo = vars.wide_lit_ok;
@@ -472,6 +483,47 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           return ex(if len(pre2) == 0 { deliv2 } else { ir::NdInsert { items: pre2 + [deliv2] } }, ir::TyNever);
         }
       }
+      arm_ret_p1 = e.first_pass && (e.p.nodes[x!] is SIf || e.p.nodes[x!] is SMatch) && el_ex_deliver::syntax_deliverable_arms(e, vars, x!);
+      arm_ret_p2 = !e.first_pass && match el_ir::unspan(v.code) {
+        NdIf => el_ex_deliver::deliverable_arms(e, vars, v.code),
+        NdBlock { block: rmb } => (rmb[0].name == "scalar_match" || rmb[0].name == "match") && el_ex_deliver::deliverable_arms(e, vars, v.code),
+        NdInsert { items: rmi } => len(rmi) > 0 && el_ex_deliver::deliverable_arms(e, vars, rmi[-1]!),
+        _ => false
+      };
+      if arm_ret_p1 || arm_ret_p2 {
+        if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
+          sps_opt = el_ex_deliver::syntax_param_leaves(e, vars, x!);
+          sps = if sps_opt != null { sps_opt! } else { [] };
+          if len(sps) > 0 {
+            spr = el::def(e, e.context).returned[0] ?? result;
+            spds = el_types::deps(spr);
+            for spv in sps {
+              spa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, spv));
+              if spa >= 0 && !spds.contains(spa) {
+                spds += [spa];
+              }
+            }
+            e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::base(spr), spds)];
+          } else if !e.owed_buffer.contains(e.context) {
+            e.owed_buffer += [e.context];
+          }
+          return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+        }
+        abuf2 = vector_buffer(e, vars);
+        arow2 = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+        if abuf2 >= 0 && arow2 >= 0 {
+          aba2 = attr_nr(el::def(e, e.context), "__retbuf");
+          if aba2 < 0 {
+            aba2 = attr_nr(el::def(e, e.context), el_vars::name_of(vars, abuf2));
+          }
+          if aba2 >= 0 {
+            aret2 = el::def(e, e.context).returned[0] ?? result;
+            adel2 = el_types::with_deps(el_types::without_deps(el_types::base(aret2)), [aba2]);
+            e.b.data.definitions[e.context].returned = [if aret2 is TyOptional { ir::TyOptional { inner: adel2 } } else { adel2 }];
+          }
+          return ex(ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, v.code, abuf2, arow2) }, ir::TyNever);
+        }
+      }
       // A fresh literal is returned as it is; the tail's delivery copies it into the buffer.  The
       // first pass builds no literal block yet: the syntax says what it is.
       if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (e.p.nodes[x!] is SVecLit || e.p.nodes[x!] is SComprehension || slice_syn || (match e.p.nodes[x!] { SBin { op: bop } => bop == "+", _ => false }) || (v.code is NdNull && match e.p.nodes[x!] { SVarAttr { attr: ra } => ra == "read", _ => false })) {
@@ -511,7 +563,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             fnt = el_ex_deliver::tail_syntax(e, vars.body);
             fpa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, n));
             fpr = el::def(e, e.context).returned[0] ?? result;
-            if fnt >= 0 && e.p.nodes[fnt] is SNull && fpa >= 0 && !el_types::deps(fpr).contains(fpa) {
+            ftail_ok = fnt >= 0 && (e.p.nodes[fnt] is SNull || match e.p.nodes[fnt] { SJump { kind: fjk } => fjk == "return", _ => false });
+            if ftail_ok && fpa >= 0 && !el_types::deps(fpr).contains(fpa) {
               e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::base(fpr), el_types::deps(fpr) + [fpa])];
             }
           }
@@ -538,7 +591,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
             // (A body ending in `null` keeps the parameter's `MergeAttr` the first pass gave it —
             // the result naming the buffer in its place now — as the `τ?` road does.)
             dnt = el_ex_deliver::tail_syntax(e, vars.body);
-            if dnt >= 0 && e.p.nodes[dnt] is SNull {
+            dtail_ok = dnt >= 0 && (e.p.nodes[dnt] is SNull || match e.p.nodes[dnt] { SJump { kind: djk } => djk == "return", _ => false });
+            if dtail_ok {
               dpa = attr_nr(el::def(e, e.context), el_vars::name_of(vars, n));
               dba = attr_nr(el::def(e, e.context), el_vars::name_of(vars, buf));
               dpr = el::def(e, e.context).returned[0] ?? result;
@@ -549,6 +603,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
                   if !dods.contains(dnd) {
                     dods += [dnd];
                   }
+                }
+                if !dods.contains(dba) {
+                  dods += [dba];
                 }
                 e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::base(dpr), dods)];
               }
@@ -566,8 +623,12 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           froot = place_root(e, el_ir::unspan(v.code));
           // (A constant — loft#2585's option 1, loft30-gate c56adea85 — is copied as a
           // parameter's field is: the caller gets its own store.)
-          if (rfn == "OpGetField" && froot >= 0 && !hidden_param(e, vars, froot)) || rfn == "OpConstRef" {
+          fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => starts_with(el::def(e, rcd0).name, "n_") || starts_with(el::def(e, rcd0).name, "t_"), _ => false };
+          if (rfn == "OpGetField" && ((froot >= 0 && !hidden_param(e, vars, froot)) || fcall_root)) || rfn == "OpConstRef" {
             if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
+              if e.first_pass && fcall_root && !e.owed_buffer.contains(e.context) {
+                e.owed_buffer += [e.context];
+              }
               return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
             }
             fbuf = vector_buffer(e, vars);
@@ -605,6 +666,31 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
               e.b.data.definitions[e.context].returned = [if irc_ret is TyOptional { ir::TyOptional { inner: irc_del } } else { irc_del }];
               el_vars::unregister_work_ref(vars, irc_w);
               return ex(ir::NdReturn { inner: el_ex_base::rename_var(v.code, irc_w, irc_buf) }, ir::TyNever);
+            }
+          }
+        },
+        NdTupleGet { var: tgv } => {
+          if tgv >= 0 && !hidden_param(e, vars, tgv) {
+            if e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC {
+              if e.first_pass && !vars.vars[tgv].argument && !e.owed_buffer.contains(e.context) {
+                e.owed_buffer += [e.context];
+              }
+              return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+            }
+            tbuf = vector_buffer(e, vars);
+            trow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+            if tbuf >= 0 && trow >= 0 {
+              tba = attr_nr(el::def(e, e.context), "__retbuf");
+              if tba < 0 {
+                tba = attr_nr(el::def(e, e.context), el_vars::name_of(vars, tbuf));
+              }
+              if tba >= 0 {
+                tret = el::def(e, e.context).returned[0] ?? result;
+                tdel = el_types::with_deps(el_types::without_deps(el_types::base(tret)), [tba]);
+                e.b.data.definitions[e.context].returned = [if tret is TyOptional { ir::TyOptional { inner: tdel } } else { tdel }];
+              }
+              tb = ir::NdVar { n: tbuf };
+              return ex(ir::NdInsert { items: [el::cl(e, "OpClearVector", [tb]), el::cl(e, "OpAppendVector", [tb, v.code, ir::NdInt { n: trow }]), ir::NdReturn { inner: tb }] }, ir::TyNever);
             }
           }
         },
@@ -1390,7 +1476,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   dbref_src = match x { NdCall { def_nr: xdr } => el::def(e, xdr).name == "OpGetDbRef", _ => false };
   // (…or the `inline_container` a call was lifted into for its subscript, `cells(3)[i]`.)
   lroot = el_expressions::read_root(e, x);
-  lifted_src = match lroot { NdBlock { block: lrb } => lrb[0].name == "inline_container", _ => false };
+  lifted_src = match lroot { NdBlock { block: lrb } => lrb[0].name == "inline_container" || lrb[0].name == "inline ref copy", _ => false };
   tuple_proj_src = (x is NdTupleGet) || match x { NdBlock { block: tpb } => tpb[0].name == "tuple_tmp", _ => false };
   // (…or what a call through a fn-ref PARAMETER answered, `return f(4)`: `record_return`'s
   // leg for it.)

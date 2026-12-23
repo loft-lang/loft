@@ -347,7 +347,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
     e.context = d;
     t = el_types::parse_type(e, tp!);
     e.context = was;
-    if t != null && e.first_pass {
+    if t != null && (e.first_pass || !el_types::is_unknown(t!)) {
       el::set_returned(e, d, t!);
     }
   }

@@ -1265,7 +1265,7 @@ pub fn op_keep_range(s: state::State) {
   hi = s.get_stack_i64();
   lo = s.get_stack_i64();
   r = s.get_stack_dbref();
-  s.vec_keep(r, tp, lo, hi);
+  s.vec_keep_range(r, tp, lo, hi);
 }
 
 pub fn op_push_int(s: state::State) {

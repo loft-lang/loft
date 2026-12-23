@@ -1376,10 +1376,10 @@ pub fn jv_int(which: integer, s: integer, r: integer, p: integer, t: text) -> in
   c_jv(which, [], s, r, p, t, t.size(), 0, [0.0], [])
 }
 
-pub fn jv_float(which: integer, s: integer, r: integer, p: integer) -> float {
+pub fn jv_float(which: integer, s: integer, r: integer, p: integer) -> float? {
   f = [0.0];
   c_jv(which, [], s, r, p, "", 0, 0, f, []);
-  f[0] ?? 0.0
+  f[0]
 }
 
 pub fn jv_text(which: integer, s: integer, r: integer, p: integer) -> text? {
