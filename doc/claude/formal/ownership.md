@@ -558,12 +558,12 @@ borrows a never-rebound ARGUMENT keeps the view when two things hold:
 `use_analysis::view_elision_bind` (lil: `scope_scan_set::view_elision_bind`) is one predicate
 for `scan_set`'s strip and both backends' copy arms.  The local releases the callee's
 per-execution minted store by identity against that argument at scope exit, the collection
-join's route (loft#1257).  Everything else still copies: a written local, an escaping one (a
+join's route (loft#1257).  Everything else copies: a written local, an escaping one (a <!-- doc-lint: ok -->
 literal element, a return, a capture, a hand-off to a writing or answering parameter), a
 nullable one, a rebound base, a frame that writes a record it was handed.  The mark
-(`view_elided`) is the eleventh stored variable field, for the reason `__own_<name>` is the
-tenth — measured before it was stored: a warm `LOFT_PROGRAM_CACHE=1` run re-emitted the
-copy beside the stored identity free.
+(`view_elided`) is a stored variable field, for the reason `__own_<name>` is one: a warm
+`LOFT_PROGRAM_CACHE=1` run that did not keep it would emit the copy beside the stored identity
+free.
 
 ⚠ **`(O-Oracle)`'s interprocedural half has a failure mode of its own: it can lose the
 callee's answer on the way back to the caller.** The summary is stated in the CALLEE's
