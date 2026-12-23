@@ -278,7 +278,10 @@ program's errors change.
 (`(L-CapHeap)`), so `h.f` inside reads the field when the lambda runs, and by then it holds the
 lambda itself.  `fact(5)` is 120, and the shape written as a wrapper recurses too, the earlier
 function gone ([`s01`](probes/quiet-answers/s01_a_lambda_assigned_to_a_field_it_calls.loft),
-both backends).  Python answers both lines the same way.  A vector element cannot hold a
+both backends).  Python answers both lines the same way.  Under every alternative a wrapper on
+a field names its base as a file-scope `fn` (`h.f = fn(s) { base("[x] {s}") }` runs); the
+Python spelling `old = h.f` is refused already, since a closure read from a field may only be
+called where it is read, and so is storing a closure held in a local into the field.  A vector element cannot hold a
 capturing lambda, so the field is the only other place the shape can be written.
 
 **Counted** (a scan, an upper bound): 111 lambdas assigned to a field in the tree, the suite,
@@ -296,7 +299,7 @@ two of these shapes and leave the mutual pair, so the decision does not cure it.
 | | Rule | `h.f(5)` | the field wrapper | The corpus |
 |---|---|---|---|---|
 | A | as now: a field is read when the lambda runs (`(L-CapSelf)` names the boundary) | `120` | recurses | nothing changes |
-| B | refuse it as for a local: a lambda on the right of `place = …` that reads `place` | refused | refused; `old = h.f` then wrapping `old` runs | nothing refused |
+| B | refuse it as for a local: a lambda on the right of `place = …` that reads `place` | refused | refused; the wrapper names its base as a file-scope `fn`, which runs (`old = h.f` is refused already: a field's closure is called only where it is read) | nothing refused |
 | C | the lambda reads the field as it was at the build | `0` | wraps | nothing changes; a capture of a record no longer reads it as it stands, against `(L-CapHeap)` |
 
 ## Checked, and one rule
