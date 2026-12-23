@@ -2072,6 +2072,11 @@ impl Function {
         depth
     }
 
+    /// The loop around loop `loop_nr`, or `u16::MAX` when it stands in no loop.
+    pub(crate) fn loop_around(&self, loop_nr: u16) -> u16 {
+        self.loops[loop_nr as usize].inside
+    }
+
     /**
     Stop the current loop.
     # Panics

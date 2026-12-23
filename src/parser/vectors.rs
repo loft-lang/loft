@@ -4647,7 +4647,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // comprehension's length.
         self.last_range_from = None;
         self.last_range_till = None;
+        let outer_source = std::mem::replace(&mut self.for_source_loop, loop_nr);
         let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+        self.for_source_loop = outer_source;
         // `@FR-I-Done` — a `&vector` ends on its length, as the vector does.
         Self::walk_link_as_vector(&mut in_type);
         let orig_coll_expr = expr.clone();

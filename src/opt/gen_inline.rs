@@ -41,12 +41,16 @@ struct Ops {
     next: u32,
     exhausted: u32,
     free_ref: u32,
+    /// `OpCursorSetPos`: the position a collection cursor notes for whoever holds it.
+    set_pos: u32,
 }
 
 struct Pass<'a> {
     data: &'a Data,
     ops: Ops,
     fname: &'a str,
+    /// The pass before the walk decision and the scope pass (the VECTOR clause).
+    early: bool,
 }
 
 /// A value that needs no release and is copied by its bytes; a nullable one has the same
@@ -184,6 +188,19 @@ enum Param {
     Direct(u32),
     /// A cursor whose generator is inlined into the callee's loop over it.
     Inline(Box<Plan>),
+    /// A vector the generator only reads: the caller's variable, read where it lies.
+    InPlace(u16),
+}
+
+/// The caller's vectors the plan reads in place, through every generator of its chain.
+fn in_place(pl: &Plan, out: &mut Vec<u16>) {
+    for p in &pl.params {
+        match p {
+            Param::InPlace(a) => out.push(*a),
+            Param::Inline(inner) => in_place(inner, out),
+            Param::Bound | Param::Direct(_) => {}
+        }
+    }
 }
 
 struct Plan {
@@ -267,6 +284,9 @@ fn plan(
     if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
         return Err("the generator is no loft function");
     }
+    if pass.early && def.variables.done {
+        return Err("the generator's walks are decided already");
+    }
     let Type::Iterator(item, ..) = def.returned.base() else {
         return Err("the call makes no generator");
     };
@@ -311,7 +331,9 @@ fn plan(
                 });
             if name.starts_with("OpFree") && !cursor_free {
                 refused = Some("the generator releases a value of its own");
-            } else if name.starts_with("OpCursor") || name.starts_with("OpYield") {
+            } else if (name.starts_with("OpCursor") && !(pass.early && *op == ops.set_pos))
+                || name.starts_with("OpYield")
+            {
                 refused = Some("the generator sets its cursor position or delegates");
             }
         }
@@ -384,6 +406,13 @@ fn param_kind(
     if scalar(tp) {
         return Ok(Param::Bound);
     }
+    if let Type::Vector(item, _) = tp {
+        let sets = count(shape.body, &mut |v| matches!(v, Value::Set(x, _) if *x == p));
+        return match arg.unspan() {
+            Value::Var(a) if pass.early && scalar(item) && sets == 0 => Ok(Param::InPlace(*a)),
+            _ => Err("a parameter is no number, function or cursor"),
+        };
+    }
     if matches!(tp, Type::Function(..)) {
         let calls = count(
             shape.body,
@@ -392,6 +421,7 @@ fn param_kind(
         return match arg.unspan() {
             Value::Int(d) if calls == mentions(shape.body, p) => Ok(Param::Direct(*d as u32)),
             Value::Int(_) => Err("a function parameter is used as a value"),
+            _ if pass.early => Err("a function argument is a value"),
             _ => Ok(Param::Bound),
         };
     }
@@ -406,7 +436,7 @@ fn param_kind(
     };
     match (inner, arg.unspan()) {
         (Some(pl), _) => Ok(Param::Inline(Box::new(pl))),
-        (None, Value::Call(..)) if !shape.leaves_early => Ok(Param::Bound),
+        (None, Value::Call(..)) if !shape.leaves_early && !pass.early => Ok(Param::Bound),
         _ => Err(
             "a cursor argument stays a cursor, and the loop can be left early or the cursor is shared",
         ),
@@ -416,7 +446,13 @@ fn param_kind(
 /// Rename the callee's variables in `v` to the caller's fresh ones, give its blocks the
 /// caller's scope and drop its line marks; a call through a `Direct` parameter calls the
 /// function itself.
-fn renamed(v: &mut Value, map: &HashMap<u16, u16>, direct: &HashMap<u16, u32>, scope: u16) {
+fn renamed(
+    v: &mut Value,
+    map: &HashMap<u16, u16>,
+    direct: &HashMap<u16, u32>,
+    scope: u16,
+    note: u32,
+) {
     let v = v.unspan_mut();
     if let Value::CallRef(x, a) = v
         && let Some(d) = direct.get(x)
@@ -438,11 +474,33 @@ fn renamed(v: &mut Value, map: &HashMap<u16, u16>, direct: &HashMap<u16, u32>, s
         }
         Value::Block(b) | Value::Loop(b) => {
             b.scope = scope;
-            b.operators.retain(|o| !matches!(o, Value::Line(_)));
+            // The cursor is not made, so nobody can ask where it stands.
+            b.operators.retain(|o| {
+                !matches!(o, Value::Line(_))
+                    && !matches!(o.unspan(), Value::Call(op, _) if *op == note)
+            });
+            b.result = redep(&b.result, map);
         }
         _ => {}
     }
-    v.for_each_child_mut(&mut |c| renamed(c, map, direct, scope));
+    v.for_each_child_mut(&mut |c| renamed(c, map, direct, scope, note));
+}
+
+/// `tp` with the generator's variables in its deps renamed to the caller's.  Two steps, so
+/// that a caller's number that is also a generator's is not renamed twice.
+fn redep(tp: &Type, map: &HashMap<u16, u16>) -> Type {
+    const HELD: u16 = 0x8000;
+    if tp.depend().is_empty() {
+        return tp.clone();
+    }
+    let mut t = tp.clone();
+    for &from in map.keys() {
+        t.renumber_frame_deps(from, HELD | from);
+    }
+    for (&from, &to) in map {
+        t.renumber_frame_deps(HELD | from, to);
+    }
+    t
 }
 
 /// Move the consuming body's jumps to where its loops now are: `once` loops stand between the
@@ -510,21 +568,38 @@ fn expand(
             direct.insert(p, d);
         }
     }
+    for (i, &p) in params.iter().enumerate() {
+        if let Param::InPlace(a) = pl.params[i] {
+            map.insert(p, a);
+        }
+    }
+    let mut made = Vec::new();
     for v in 0..callee.count() {
-        if direct.contains_key(&v) {
+        if direct.contains_key(&v) || map.contains_key(&v) {
             continue;
         }
         let name = callee.name(v);
-        let prefix = if callee.label(v).starts_with("__") {
+        let prefix = if pass.early {
+            // The walk decision and the hoist know a walk's variables by how their names
+            // begin (`_vector_`), so the generator's name leads.
+            format!("{}_ig", name.trim_start_matches('_'))
+        } else if callee.label(v).starts_with("__") {
             format!("_ig{name}")
         } else {
             format!("ig_{name}")
         };
-        map.insert(v, vars.add_unique(&prefix, callee.tp(v), scope));
+        let to = vars.add_unique(&prefix, callee.tp(v), scope);
+        map.insert(v, to);
+        made.push(to);
     }
+    for to in made {
+        let tp = redep(vars.tp(to), &map);
+        vars.set_type(to, tp);
+    }
+    let note = if pass.early { pass.ops.set_pos } else { u32::MAX };
     let mut stmts = callee_statements(def).expect("plan read the generator's statements");
     for s in &mut stmts {
-        renamed(s, &map, &direct, scope);
+        renamed(s, &map, &direct, scope, note);
     }
     let l = leaves(&body);
     let once = u16::from(l.again);
@@ -566,7 +641,7 @@ fn expand(
     // The arguments, in their order; a cursor that is inlined puts its own in between.
     for (i, &p) in params.iter().enumerate() {
         match &pl.params[i] {
-            Param::Direct(_) => {}
+            Param::Direct(_) | Param::InPlace(_) => {}
             Param::Bound => prologue.push(Value::Set(map[&p], Box::new(pl.args[i].clone()))),
             Param::Inline(inner) => {
                 let g = map[&p];
@@ -655,7 +730,26 @@ fn rewrite_list(
                 };
                 let (_, from) = header(&pass.ops, lp, cursor).expect("matched above");
                 let left = leaves(&lp.operators[from..]);
-                plan(pass, callee, &args, left.out || left.far, &mut Vec::new())
+                let pl = plan(pass, callee, &args, left.out || left.far, &mut Vec::new());
+                if pass.early {
+                    let mut read = Vec::new();
+                    if let Ok(p) = &pl {
+                        in_place(p, &mut read);
+                    }
+                    if read.is_empty() {
+                        // No vector is read in place: the pass after the scope pass decides.
+                        at += 1;
+                        continue;
+                    }
+                    let body = Value::Insert(lp.operators[from..].to_vec());
+                    if read.iter().any(|a| mentions(&body, *a) > 0) {
+                        Err("the loop's body names the vector the generator walks")
+                    } else {
+                        pl
+                    }
+                } else {
+                    pl
+                }
             } else {
                 Err("the generator is named beyond its one loop")
             };
@@ -684,7 +778,7 @@ fn rewrite_list(
                     continue;
                 }
                 Err(why) => {
-                    if trace() {
+                    if trace() && !pass.early {
                         eprintln!(
                             "gen-inline: {} {} kept: {why}",
                             pass.fname,
@@ -723,12 +817,24 @@ fn rewrite_in(
 
 /// Run every generator its one loop makes and walks as that loop.  Answers the sites inlined.
 pub fn rewrite_program(data: &mut Data) -> usize {
+    rewrite_program_at(data, false)
+}
+
+/// The VECTOR clause: the sites whose generator reads a caller's vector in place, taken
+/// before the walk decision (`@FR-R-WalkPlain`) and the scope pass, which then judge the
+/// walk and place every release as for a `for` the program wrote.
+pub fn rewrite_program_early(data: &mut Data) -> usize {
+    rewrite_program_at(data, true)
+}
+
+fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
     if off() {
         return 0;
     }
     let next = data.def_nr("OpCoroutineNext");
     let exhausted = data.def_nr("OpCoroutineExhausted");
     let free_ref = data.def_nr("OpFreeRef");
+    let set_pos = data.def_nr("OpCursorSetPos");
     if next == u32::MAX || exhausted == u32::MAX || free_ref == u32::MAX {
         return 0;
     }
@@ -736,6 +842,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     for d in 0..data.definitions() {
         let def = data.def(d);
         if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+            continue;
+        }
+        if early && def.variables.done {
             continue;
         }
         if !def
@@ -760,6 +869,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             next,
             exhausted,
             free_ref,
+            set_pos,
         };
         for (g, c) in &mut root_counts {
             *c = (
@@ -771,14 +881,17 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             data,
             ops,
             fname: &fname,
+            early,
         };
         let n = rewrite_in(&pass, &mut vars, &root_counts, &mut code);
         data.definitions[d as usize].code = code;
         if n > 0 {
             data.set_body(d, vars);
-            data.definitions[d as usize].variables.reset_intervals();
-            crate::scopes::compute_function_intervals(data, d);
-            crate::scopes::assign_function_slots(data, d);
+            if !early {
+                data.definitions[d as usize].variables.reset_intervals();
+                crate::scopes::compute_function_intervals(data, d);
+                crate::scopes::assign_function_slots(data, d);
+            }
             total += n;
         }
     }

@@ -435,7 +435,16 @@ impl Parser {
             return;
         }
         let seq = self.next_walk_replace_seq();
-        let loop_nr = self.vars.current_loop;
+        // `@FR-I-For` — a `for` evaluates its source once, before its first turn: a cursor
+        // made there is made in the loop AROUND that `for`, so a write before the `for` is
+        // no replacement under it.  A write in the body still is: it names the `for`'s loop.
+        let loop_nr = if self.vars.current_loop != u16::MAX
+            && self.vars.current_loop == self.for_source_loop
+        {
+            self.vars.loop_around(self.vars.current_loop)
+        } else {
+            self.vars.current_loop
+        };
         let line = self.lexer.pos().line;
         let wr = self.walk_replace_mut();
         let occurrence = wr
