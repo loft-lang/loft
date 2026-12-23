@@ -666,6 +666,20 @@ pub(super) fn param_dead_at_disturbance(
     disturbed: Option<&DisturbedParams>,
     database: &crate::database::Stores,
 ) -> bool {
+    // A disturbance of a place that cannot hold the element `param` names ends no reference to
+    // it (`place_holds`), whatever the callee does with `param` after it.  Asked first, so a
+    // callee placed from its header (whose `dead_at` fact names the places that can hold the
+    // element only) and a callee walked here answer alike.
+    let attrs = &data.def(callee).attributes;
+    if place.0 & CAPTURE_SLOT_BIT == 0
+        && let (Some(holder), Some(elem)) = (
+            attrs.get(usize::from(place.0)),
+            attrs.get(usize::from(param)),
+        )
+        && !place_holds(data, database, &holder.typedef, place.1, &elem.typedef)
+    {
+        return true;
+    }
     // @PLN249 B10 — a callee placed from its header answers as its header carries it.
     if let Some(fact) = super::placed_fact(data, callee, super::FACT_DEAD_AT) {
         let want = format!("{},{}:{param}", place.0, place.1);

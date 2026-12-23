@@ -2768,6 +2768,12 @@ fn open_view(w: VW, x: integer) -> boolean {
 // question both the call-site refusal and `dead_handed_views` ask.
 pub fn callee_param_dead(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, callee: integer, k: integer, j: integer, fld: integer) -> boolean {
   cdef = b.data.definitions[callee]!;
+  // A disturbance of a place that cannot hold the element `j` names ends no reference to it
+  // (`place_holds`), whatever the callee does with `j` after it: asked first, so a callee
+  // placed from its header and one walked here answer alike.
+  if k < opt_vr_fnvalue::CAPTURE && k < len(cdef.attributes) && j < len(cdef.attributes) && !place_holds(b, cdef.attributes[k]!.typedef[0] ?? ir::TyVoid, fld, cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
+    return true;
+  }
   if len(cdef.code) == 0 || (scope_fn::unspan(cdef.code[0]!) is NdNull) {
     return false;
   }

@@ -742,7 +742,10 @@ fn a_closure_named_like_another_files_links_nothing_and_is_numbered_by_its_file(
     let _ = fa::remove_dir_all(&dir);
     fa::create_dir_all(dir.join("lib")).expect("lib dir");
     let files = [
-        ("lib/b.loft", "pub struct Def {\n  pub name: text,\n  pub n: integer\n}\n"),
+        (
+            "lib/b.loft",
+            "pub struct Def {\n  pub name: text,\n  pub n: integer\n}\n",
+        ),
         (
             "lib/a.loft",
             "use b;\npub fn count(defs: vector<b::Def>, k: integer) -> integer {\n  \
@@ -792,6 +795,64 @@ fn a_closure_named_like_another_files_links_nothing_and_is_numbered_by_its_file(
         "`c`'s unit built alone differs from its cut, first at {first:?}"
     );
     let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-B-Ref-Reshape`, `@FR-F-Order` — a call handing `e` and an element of it to a callee that
+/// grows a field which cannot hold the element is no hazard, whether the callee's body is read or
+/// its header.  `b` hands `a::arity` the record `e` and `df`, an element of `e.defs`; `arity`
+/// grows `e.diags` (through `c::note`), a `vector<text>`.  The header's `dead_at` fact names the
+/// places that can hold the element only, so `b` built alone, `a` placed, read the missing pair
+/// as a live element and refused the call its whole build accepts.
+#[test]
+fn a_placed_callee_growing_a_field_that_cannot_hold_the_element_is_no_hazard() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("dead_at_unheld");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/a.loft",
+            "use c;\npub struct Def {\n  pub name: text\n}\n\
+             pub struct E {\n  pub defs: vector<Def>,\n  pub diags: vector<text>\n}\n\
+             pub fn def(e: E, d: integer) -> Def {\n  e.defs[d]\n}\n\
+             pub fn arity(e: &E, df: Def, msg: text) -> integer {\n  c::note(e, msg);\n  \
+             len(e.diags) * 10 + len(e.defs)\n}\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\npub fn call(e: &a::E, d: integer) -> integer {\n  df = a::def(e, d);\n  \
+             a::arity(e, df, \"m{len(df.name)}\")\n}\n",
+        ),
+        (
+            "lib/c.loft",
+            "use a;\npub fn note(e: &a::E, msg: text) {\n  e.diags += [msg];\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use b;\nuse a;\nfn main() {\n  \
+             e = a::E { defs: [a::Def { name: \"fff\" }], diags: [] };\n  \
+             println(\"{b::call(e, 0)} {e.diags[0]}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    // One diag and one definition after the growth: 1 * 10 + 1.
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "11 m3",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "b", &[]);
+    assert!(!cut.is_empty(), "the whole build cut a unit for b");
+    assert_eq!(cut, alone, "b built alone, a and c placed, is its cut");
 }
 
 /// `@FR-F-Order`, `@FR-F-Reach` (@PLN249's gate) — a body's mention of a name reaches the
