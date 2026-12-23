@@ -1229,8 +1229,8 @@ fn kept_link(data: &mut Data, d: u32, r: &RemovalFollow, plan: &mut Plan) -> Opt
 /// ```
 ///
 /// with the state of `e`'s bind ([`LinkState`]); a link no copy is kept for has no `gone_e`.
-/// A followed insert gets [`insert_fixup`].  The keeps are returned: the caller nulls each at
-/// the function's entry.
+/// A followed insert gets [`insert_fixup`].  The keeps are returned in the order they were made:
+/// the caller nulls each at the function's entry.
 fn removal_fixups(
     data: &mut Data,
     d: u32,
