@@ -7,8 +7,11 @@
 // local first, the answer is one name for both and the arms are gone.  A fn local that is bound,
 // answered by the next statement and named nowhere else is that value, so the value is written
 // where the local was read, before anything reads the function's closures.  `r = h; if d { r = g; }
-// r` is the same choice with one arm written first.  Part of the scope and lifetime tracker
-// (`@I60`).
+// r` is the same choice with one arm written first.
+//
+// A lambda in an arm got a name for the lambdas that capture the choice to hold it under
+// (`el_fn_sources::name_arm_closures`).  Where none did, the name goes, and the arm is its lambda.
+// Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
@@ -16,6 +19,18 @@ use ir_pass_tree;
 
 // Write every held answer of the bodies from `from` on where it is given.
 pub fn answer_in_place(b: ir::Bundle, from: integer) {
+  for d_nr in from..len(b.data.definitions) {
+    for d in b.data.definitions[d_nr..d_nr + 1] {
+      if d.def_type == 1 && len(d.code) > 0 {
+        found: vector<integer> = [];
+        arm_names(d.code[0]!, d.variables, found);
+        names = [for v in found if null_sets(d.code[0]!, v) == 1 && mentions(d.code[0]!, v) == 3 { v }];
+        if len(names) > 0 {
+          d.code = [unname(d.code[0]!, names)];
+        }
+      }
+    }
+  }
   if env_variable("LOFT_NO_HELD_ANSWER_IN_PLACE") != null {
     return;
   }
@@ -35,6 +50,55 @@ pub fn answer_in_place(b: ir::Bundle, from: integer) {
       }
     }
   }
+}
+
+// The fn local a block binds and answers, and does nothing else; -1 for none.
+fn named_value(n: ir::Node) -> integer {
+  match n {
+    NdBlock { block } => if len(block[0]!.operators) == 2 {
+      v = match block[0]!.operators[0]! { NdSet { var } => var, _ => -1 };
+      return match block[0]!.operators[1]! { NdVar { n: x } => if x == v { v } else { -1 }, _ => -1 };
+    },
+    _ => {}
+  }
+  -1
+}
+
+// Adds the fn locals `n` holds as `named_value`.
+fn arm_names(n: ir::Node, f: ir::Function, out: vector<integer>) {
+  v = named_value(n);
+  if v >= 0 && is_fn_local(f, v) {
+    out += [v];
+  }
+  for c in scope_fn::children(n) {
+    arm_names(c, f, out);
+  }
+}
+
+fn sets_null(n: ir::Node, names: vector<integer>) -> boolean {
+  match n { NdSet { var, inner } => inner is NdNull && names.contains(var), _ => false }
+}
+
+fn null_sets(n: ir::Node, v: integer) -> integer {
+  count = if sets_null(n, [v]) { 1 } else { 0 };
+  for c in scope_fn::children(n) {
+    count += null_sets(c, v);
+  }
+  count
+}
+
+// `n` with each arm of `names` back to the lambda it holds.
+fn unname(n: ir::Node, names: vector<integer>) -> ir::Node {
+  v = named_value(n);
+  if v >= 0 && names.contains(v) {
+    return unname(match scope_fn::children(n)[0]! { NdSet { inner } => inner, _ => ir::NdNull }, names);
+  }
+  all = scope_fn::children(n);
+  if !(n is NdBlock || n is NdLoop || n is NdInsert) {
+    return ir_pass_tree::with_children(n, [for c in all { unname(c, names) }]);
+  }
+  kept = [for c in all if !sets_null(c, names) { unname(c, names) }];
+  if n is NdInsert && len(kept) == 1 && len(all) > 1 { kept[0]! } else { ir_pass_tree::with_children(n, kept) }
 }
 
 // How often `n` names `v`: a write, a read or a call through it.

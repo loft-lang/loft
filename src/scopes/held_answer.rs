@@ -9,12 +9,24 @@
 //! that is bound, answered by the next statement and named nowhere else is that value, so the
 //! value is written where the local was read, before anything reads the function's closures.
 //! `r = h; if d { r = g; } r` is the same choice with one arm written first.
+//!
+//! A lambda in an arm got a name for the lambdas that capture the choice to hold it under
+//! (`Parser::name_arm_closures`).  Where none did, the name goes, and the arm is its lambda.
 
 use crate::data::{Data, DefType, Type, Value, v_block, v_if};
 use crate::variables::Function;
 
 /// Write every held answer of the functions of `fresh` where it is given.
 pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
+    for &d_nr in fresh {
+        let def = data.def(d_nr);
+        if matches!(def.def_type, DefType::Function) {
+            let names = unread_arm_names(&def.code, def.variables());
+            if !names.is_empty() {
+                unname(&mut data.definitions[d_nr as usize].code, &names);
+            }
+        }
+    }
     if !crate::keys::held_answer_in_place() {
         return;
     }
@@ -41,6 +53,61 @@ pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
         }
         write(&mut data.definitions[d_nr as usize].code, &held);
     }
+}
+
+/// The fn local a block binds and answers, and does nothing else.
+fn named_value(n: &Value) -> Option<u16> {
+    let Value::Block(body) = n else {
+        return None;
+    };
+    match body.operators.as_slice() {
+        [Value::Set(v, _), Value::Var(w)] if v == w => Some(*v),
+        _ => None,
+    }
+}
+
+/// The names that hold an arm's lambda for no one: set to null ahead of the branch, bound and
+/// answered in the arm, and mentioned nowhere else.
+fn unread_arm_names(code: &Value, vars: &Function) -> Vec<u16> {
+    let mut names = Vec::new();
+    code.walk(&mut |n| {
+        if let Some(v) = named_value(n)
+            && !vars.is_argument(v)
+            && matches!(vars.tp(v).base(), Type::Function(..))
+        {
+            names.push(v);
+        }
+    });
+    names.retain(|&v| {
+        let mut nulls = 0;
+        code.walk(&mut |n| nulls += usize::from(sets_null(n, &[v])));
+        nulls == 1 && mentions(code, v) == 3
+    });
+    names
+}
+
+fn sets_null(n: &Value, names: &[u16]) -> bool {
+    matches!(n, Value::Set(v, rhs) if names.contains(v) && matches!(**rhs, Value::Null))
+}
+
+/// Put each arm of `names` back to the lambda it holds.
+fn unname(n: &mut Value, names: &[u16]) {
+    if named_value(n).is_some_and(|v| names.contains(&v))
+        && let Value::Block(body) = n
+        && let Value::Set(_, value) = &mut body.operators[0]
+    {
+        *n = std::mem::replace(&mut **value, Value::Null);
+    }
+    if let Value::Block(body) | Value::Loop(body) = n {
+        body.operators.retain(|op| !sets_null(op, names));
+    } else if let Value::Insert(ops) = n {
+        let before = ops.len();
+        ops.retain(|op| !sets_null(op, names));
+        if ops.len() == 1 && before > 1 {
+            *n = ops.remove(0);
+        }
+    }
+    n.for_each_child_mut(&mut |c| unname(c, names));
 }
 
 /// How often `code` names `v`: a write, a read or a call through it.
