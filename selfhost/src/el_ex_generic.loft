@@ -44,6 +44,7 @@ use el_ex_if;
 use el_ex_object;
 use el_ex_tuple;
 use el_ex_closure;
+use el_drop;
 use el_ex_vector;
 use el_tret;
 
@@ -518,13 +519,7 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
   el_types::open_instance_bindings(e, d, fb_vars, fb_types, at: at);
   r0 = el::def(e, d).returned[0] ?? ir::TyVoid;
   from_tv = len([for tv in fb_vars if match el_types::base(r0) { TyReference { n: rn } => rn == tv, _ => false } { 1 }]) > 0;
-  r = r0;
-  ptbinds: vector<el_types::TypeBinding> = [];
-  for t in fb_types {
-    r = substitute(r, fb_vars[t#index] ?? -1, t);
-    ptbinds += [el_types::TypeBinding { holder: fb_vars[t#index] ?? -1, bound: t }];
-  }
-  r = el_types::close_open(e, r, ptbinds);
+  r = el_ex_base::bind_holders(e, r0, fb_vars, fb_types);
   pos = if at >= 0 { el::pos_at(e, el::past_call(e, at)) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } };
   if el::def(e, d).returned_ref {
     rb = el_types::base(r);
@@ -947,12 +942,15 @@ pub fn instantiate_closure_record(e: el::El, vars: el_vars::Vars, rec: integer, 
   e.b.data.definitions[r].returned = [ir::TyReference { n: r, dep: [] }];
   for a in el::def(e, rec).attributes {
     cv = el_vars::var(vars, a.name, el_vars::Written);
-    f_tp = if cv >= 0 && !el_definitions::mentions_type_var(e, el_vars::tp(vars, cv)) { el_vars::tp(vars, cv) } else { substitute_many(e, a.typedef[0] ?? ir::TyVoid, hs, bounds) };
+    // A shared vector's attribute names its ELEMENT, which for a `vector<T>` would bind to the
+    // bare `T`: the vector itself is what the instance captures.
+    f_tp = if cv >= 0 && !el_definitions::mentions_type_var(e, el_vars::tp(vars, cv)) { el_vars::tp(vars, cv) } else { substitute_many(e, el_drop::shared_vector(e, rec, a.name) ?? (a.typedef[0] ?? ir::TyVoid), hs, bounds) };
     stored = el_ex_closure::closure_attr_type(e, f_tp);
     ca = el::attribute(a.name, stored);
     ca.value_const = a.value_const;
     ca.hidden = a.hidden;
     e.b.data.definitions[r].attributes += [ca];
+    el_ex_closure::note_shared_vector(e, r, a.name, f_tp);
   }
   el_schema::lay_out_late(e, r);
   r

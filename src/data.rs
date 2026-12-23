@@ -2393,9 +2393,19 @@ impl Type {
         }
     }
 
-    /// [`Type::substitute`] for every `(holder, bound)` pair, in order.
+    /// [`Type::substitute`] for every `(holder, bound)` pair.  A bound that names another
+    /// pair's holder (`A := B, B := A`, a generic calling one whose variables share its names)
+    /// is not substituted again.
     #[must_use]
     pub fn substitute_all(self, bindings: &[(u32, Type)]) -> Type {
+        let names_a_holder = |b: &Type| {
+            b.any_node(
+                &mut |t| matches!(t.base(), Type::Reference(d, _) if bindings.iter().any(|(h, _)| h == d)),
+            )
+        };
+        if bindings.len() > 1 && bindings.iter().any(|(_, b)| names_a_holder(b)) {
+            return self.substitute_simultaneous(bindings);
+        }
         bindings
             .iter()
             .fold(self, |t, (holder, bound)| t.substitute(*holder, bound))
