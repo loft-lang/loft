@@ -1,0 +1,9 @@
+// @PLN253 P0 probe, @FR-R-WorkBuffer and @FR-F-Order: p::sum_sq's vector local is a work buffer
+// its callers hand it, and p and q call each other, so the buffer is a fact that crosses the
+// `use` cycle and changes the caller's C.  Expected output: 30 (2 * 14 + 2 * 1); after
+// control.sh's edit (a text element, which keeps its store): 12 (2 * 4 + 2 * 2).
+use p;
+
+fn main() {
+  println("{p::start(5)}");
+}

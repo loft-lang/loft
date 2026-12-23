@@ -1,0 +1,21 @@
+// @PLN253 P0 probe (@FR-R-WorkBuffer): sum_sq's local `v` becomes a work buffer.
+use q;
+
+pub fn sum_sq(n: integer) -> integer {
+  v: vector<integer> = [];
+  for i in 0..n {
+    v += [i * i];
+  }
+  s = 0;
+  for x in v {
+    s += x;
+  }
+  s
+}
+
+pub fn start(n: integer) -> integer {
+  if n <= 0 {
+    return 0;
+  }
+  q::twice(n - 1)
+}
