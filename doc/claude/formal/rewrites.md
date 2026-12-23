@@ -7603,13 +7603,15 @@ fused and kept.
                  release then has to run, so the site is admitted only when the consuming
                  body cannot leave the loop early and the callee has no early `return`.
                  VECTOR CLAUSE.  A parameter that is a vector of numbers, which the callee
-                 never assigns and whose argument is a variable of the caller, is that
-                 variable, read where it lies: the generator's walk over it becomes a walk
+                 never assigns and whose argument is a variable of the caller or a field
+                 of one (`d.items`, `r.shelf.items`), is that place, read where the
+                 generator read its parameter: the generator's walk over it becomes a walk
                  of the caller, judged with the loop's body like a `for` the program wrote
                  (`(R-WalkPlain)`, `(R-ForwardWalk)`), and the position the generator
                  noted for its cursor is not noted, since no cursor is made.  The clause
                  is taken before the walks are decided and the scope pass places the
-                 releases, and only where the loop's body does not name the vector: what a
+                 releases, and only where the loop's body does not name the vector or the
+                 record its field is read from: what a
                  body does to a vector it walks through a cursor is the cursor's to follow
                  (`(I-Position)`).  At such a site every function argument is a function
                  by number and every cursor of the chain is inlined; a source a write can
@@ -7634,8 +7636,8 @@ function it changes again.  The vector clause is `rewrite_program_early`, in the
 library's cursor over a vector (`v as iterator<T>`, `@FR-I-Cursor`) is such a generator, so a
 chain over a vector one loop owns is the counted loop over that vector, with no cursor, no
 registered walk and no copy.  Not reached yet: a generator that holds a store of its own (a
-text or a vector local), a vector argument that is no variable (a field, a call's result) or
-holds no numbers, a generator that yields at two statements, and an item that is not a
+text or a vector local), a vector argument that is a call's result or an element read, or
+that holds no numbers, a generator that yields at two statements, and an item that is not a
 number.  Guards `tests/coroutine_inline.rs` and `tests/coroutine_vector.rs`: every case
 answers the staged answer on both backends with the rule on and off, and the trace names
 exactly the generators inlined and kept.

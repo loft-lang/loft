@@ -849,13 +849,14 @@ loop stood and the loop's body runs at the `yield`.  A chain of such generators 
 library's `map` and `filter` over a cursor among them — is one loop that builds nothing, at
 the speed of the loop written by hand.  A cursor over a vector is such a generator too:
 `for x in map(filter(v as iterator<T>, p), f)` is the counted loop over `v`, as long as the
-loop's body does not name `v`.  `LOFT_TRACE_GEN_INLINE=1` names each site inlined or kept,
+loop's body does not name `v`; a field of a record (`d.items as iterator<T>`) is walked the
+same way, as long as the body does not name `d`.  `LOFT_TRACE_GEN_INLINE=1` names each site inlined or kept,
 and why.
 
 **A suspend and a resume, where the cursor is a value.**  A cursor a program names again
 (stepped by hand, peeked, walked by two loops, handed on) stays a generator, and so does one
 the rule does not reach: a generator that holds a store of its own (a text or a vector
-local), a cursor over a vector its loop's body names or over a field (`d.items as
+local), a cursor over a vector its loop's body names or over a call's result (`f(v) as
 iterator<T>`), one that yields at two statements, one whose item is not a number.  Each step
 is then a call through the generator table:
 
