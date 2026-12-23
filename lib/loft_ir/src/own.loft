@@ -380,11 +380,15 @@ pub fn depend_of(t: ir::TypeT) -> vector<integer> {
 // or opaque type answers true.
 pub fn type_holds_stored_ref(b: ir::Bundle, from: ir::TypeT) -> boolean {
   seen: vector<integer> = [];
+  // A queue read by a cursor, not a stack cut down at every step: the answer is whether ANY
+  // reachable type holds one, which the order of the visit does not change, and a cut copies
+  // every type still waiting.
   work: vector<ir::TypeT> = [from];
+  at = 0;
   #ends "a type is a finite tree, and a definition's fields are queued only the first time it is met (seen guards it)"
-  while len(work) > 0 {
-    t = work[-1]!;
-    work = work[..len(work) - 1];
+  while at < len(work) {
+    t = work[at]!;
+    at += 1;
     match t {
       TyRefVar { inner } => { work += [inner]; continue; },
       TyRewritten { inner } => { work += [inner]; continue; },
