@@ -332,6 +332,16 @@ pub(super) fn run_scan_phase(
             scopes.materialise_buffers.insert(v, buffer);
         }
     }
+    // The holders of the step vectors a borrowing binding takes, for the same reason.
+    let step = data.def_nr("OpCoroutineNext");
+    let mut held_steps = Value::Null;
+    let orig_code = if orig_code.any_node(&mut |n| matches!(n, Value::Call(d, _) if *d == step)) {
+        held_steps.clone_from(orig_code);
+        scopes.hold_borrowed_steps(&mut held_steps, &mut function, data);
+        &held_steps
+    } else {
+        orig_code
+    };
     // loft#1128 — mint the return-buffer's runtime ownership witness BEFORE the scan, so the
     // first assignment that has to maintain it already has a flag to write.  Only for a body
     // that actually reaches a displacing site: everywhere else the static `owned_refs` answer
