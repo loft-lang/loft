@@ -1,3 +1,4 @@
 uncarried	0
 port	lib/loft_bgen/src/bgen_image.loft
 registered	@FR-C-Det	The extra parameters' kinds are read when the worker runs (`parallel_natives.rs`), on the runtime; the run image the port writes does not carry them.
+registered	@FR-O-Opaque	The port keeps whether a record par answer is the queue's in `binds::worker_answers_its_own`, which the run image's worker row and the C writer both read.	lib/loft_ir/src/binds.loft

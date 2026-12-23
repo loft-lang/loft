@@ -1073,7 +1073,7 @@ pub fn workers(b: ir::Bundle) -> vector<ir::RunWorker> {
         }
       }
     }
-    out += [ir::RunWorker { def: w, input: input, ret: ret, texts: texts, dests: dests, row: row }];
+    out += [ir::RunWorker { def: w, input: input, ret: ret, texts: texts, dests: dests, row: row, owns: binds::worker_answers_its_own(b, w) }];
   }
   out
 }

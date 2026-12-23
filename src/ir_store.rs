@@ -1601,6 +1601,7 @@ fn materialize_run_tables(
         e.set_field_int(stores, ds::RUNWORKER_RET, w.ret);
         e.set_field_int(stores, ds::RUNWORKER_TEXTS, w.texts);
         e.set_field_int(stores, ds::RUNWORKER_DESTS, w.dests);
+        e.set_field_bool(stores, ds::RUNWORKER_OWNS, w.owns);
         let lv = DbRef {
             pos: e.db_ref().pos + ds::RUNWORKER_ROW,
             ..e.db_ref()
@@ -1937,6 +1938,7 @@ pub fn run_image_workers(data: &Data, program: &Stores) -> Vec<RunWorkerShape> {
                 texts: i64::try_from(texts).unwrap_or(0),
                 dests: i64::try_from(dests).unwrap_or(0),
                 row,
+                owns: crate::par_facts::worker_answers_its_own(data, w),
             }
         })
         .collect()
@@ -1951,6 +1953,8 @@ pub struct RunWorkerShape {
     pub dests: i64,
     /// A tuple row's plan, four numbers per element (`parallel::tuple_row_plan`).
     pub row: Vec<i64>,
+    /// Whether a record answer is the queue's to free (`par_facts::worker_answers_its_own`).
+    pub owns: bool,
 }
 
 /// A persisted root type's sidecar, as the C backend's `sidecar_table` writes it.

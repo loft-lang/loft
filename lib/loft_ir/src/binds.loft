@@ -1858,6 +1858,27 @@ pub fn answers_a_copy(def: ir::Definition) -> boolean {
   def.synthetic == "value_body" || def.name.starts_with("n___lambda") && hidden_return_buffer_attr(def) != null && own::answers_a_store(def.returned[0] ?? ir::TyVoid)
 }
 
+// `par_facts::worker_answers_its_own` (`@FR-O-Opaque`): is the record par worker `d` answers the
+// queue's own, to free when its buffer drops?  A value body copies a borrowed answer into a store
+// of its own (`answers_a_copy`); any other worker's answer is the queue's unless its type names an
+// argument it was handed — a worker with no value body, whose answer the caller's store holds.  A
+// dep on a hidden buffer names no argument.  The C writer reads it into each row, the bytecode
+// writer into the run image's worker (`RunWorker.owns`).
+pub fn worker_answers_its_own(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d]!;
+  if answers_a_copy(def) {
+    return true;
+  }
+  ret = def.returned[0] ?? ir::TyVoid;
+  for a in own::depend_of(ret) {
+    at = def.attributes[a] ?? continue;
+    if !at.hidden {
+      return false;
+    }
+  }
+  true
+}
+
 // src/use_analysis.rs fn answers_its_buffer — does `fn_nr` answer its hidden return buffer on
 // every exit?  A caller handing a local as that buffer (S1) then gets back the store the local
 // held, or one minted into its null.  The reuse summary `answers_live_buffer` is the one home.

@@ -525,6 +525,10 @@ fn worker_dest(db: &mut Stores) -> DbRef {
 /// fields inside each adopted record.  Pass through unchanged from
 /// the parser-side gate.
 ///
+/// `answers_its_own` is whether each answer's store is the queue's to free at
+/// `n_parallel_buf_drop_ref` — the worker's compile-time fact
+/// (`par_facts::worker_answers_its_own`), the same one the C backend writes into its rows.
+///
 /// Currently `#[allow(dead_code)]` — 8d.1 is the first call-site
 /// consumer (`n_parallel_queue_ref` native fn).
 #[allow(dead_code, clippy::too_many_arguments)]
@@ -539,6 +543,7 @@ pub fn run_parallel_queue_ref(
     extra_args: &[crate::state::WorkerExtra],
     n_rows: usize,
     ret_type: &crate::data::Type,
+    answers_its_own: bool,
     data: &crate::data::Data,
     n_hidden_dests: usize,
     primitive_input_size: u32,
@@ -557,15 +562,6 @@ pub fn run_parallel_queue_ref(
     // `[off, off+SLOTS_PER_THREAD)` ranges with unbounded growth.
     // Cross-worker collisions are impossible because the atomic
     // dispenses globally-unique values.
-    // Every store the parent already had before this dispatch.  A worker's result may
-    // POINT at one of them — an identity worker (`fn w(x: Cell) -> Cell { x }`) returns the
-    // element it was handed, whose record lives in the caller's own store — and such a
-    // store is not the queue's to adopt.  The boundary is the same one `take_all_owned`
-    // and `StoreRebase` already use (`parent_store_count`); the revive walk below did not
-    // have it, so it adopted the CALLER's store and `par_buf_drop_ref` freed it: the
-    // caller's vector then pointed into freed records, which read back correct bytes until
-    // something reused the arena (visible only under `LOFT_POISON=1`).
-    let parent_store_count = stores.allocations.len() as u16;
     let dispenser = stores.make_worker_slot_dispenser();
     let n_workers = n_threads.max(1).min(n_rows.max(1));
     let input_t = *input;
@@ -715,7 +711,7 @@ pub fn run_parallel_queue_ref(
             ret_type,
             &mut visited,
             &mut adopted,
-            parent_store_count,
+            answers_its_own,
         );
     }
     // Update `max` to cover any slots the workers allocated past
@@ -745,7 +741,7 @@ fn revive_record_chain(
     record_type: &crate::data::Type,
     visited: &mut std::collections::HashSet<u16>,
     adopted: &mut Vec<u16>,
-    parent_store_count: u16,
+    answers_its_own: bool,
 ) {
     use crate::data::{Type, owned_elements};
 
@@ -753,19 +749,14 @@ fn revive_record_chain(
     if !visited.insert(store_nr) {
         return;
     }
-    // REVIVE and ADOPT are two different claims, and only the second is gated.
-    //
-    // Reviving is safe for any store the result chain reaches: a worker may have freed a
-    // slot during its own scope cleanup, and the parent needs it live again to read the
-    // result.  ADOPTING says "this store is the queue's, free it at `par_buf_drop_ref`" —
-    // which is only true of a store the WORKER made.  A store the parent already owned is
-    // reached whenever the worker returns something it was given (`fn w(x: Cell) -> Cell
-    // { x }` returns the caller's own element), and adopting that handed the drop a store
-    // the caller was still using: the caller's vector then pointed into freed records,
-    // reading back correct bytes until something reused the arena — visible only under
-    // `LOFT_POISON=1`.  The boundary is the one `take_all_owned` and `StoreRebase` already
-    // use.
-    let worker_made = store_nr >= parent_store_count;
+    // REVIVE and ADOPT are two different claims.  Reviving is safe for any store the answer
+    // reaches: a worker may have freed a slot during its own scope cleanup, and the parent needs
+    // it live again to read the answer.  ADOPTING says "this store is the queue's, free it at
+    // `par_buf_drop_ref`", and that is the worker's compile-time fact
+    // (`par_facts::worker_answers_its_own`, `@FR-O-Opaque`): a worker whose answer borrows what
+    // it was handed is called through its value body, which answers a copy; a worker without one
+    // whose type names an argument answers a store the caller holds, and adopting that would free
+    // the caller's records.
     if (store_nr as usize) >= stores.allocations.len() {
         return;
     }
@@ -781,7 +772,7 @@ fn revive_record_chain(
     if wi < stores.free_bits.len() {
         stores.free_bits[wi] &= !(1u64 << bi);
     }
-    if worker_made {
+    if answers_its_own {
         adopted.push(store_nr);
     }
 
@@ -809,7 +800,7 @@ fn revive_record_chain(
         let cur: DbRef =
             stores.allocations[store_nr as usize].read::<DbRef>(record_ref.rec, field_pos);
         if cur.store_nr != u16::MAX && (cur.store_nr as usize) < stores.allocations.len() {
-            revive_record_chain(stores, &cur, field_tp, visited, adopted, parent_store_count);
+            revive_record_chain(stores, &cur, field_tp, visited, adopted, answers_its_own);
         }
     }
 }

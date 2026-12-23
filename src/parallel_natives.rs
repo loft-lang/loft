@@ -440,6 +440,9 @@ fn parallel_queue_dispatch(stores: &mut Stores, stack: &mut DbRef, stitch: Queue
             let data: &crate::data::Data = data_ptr
                 .get()
                 .expect("a parallel context carries its program's definitions");
+            // Whether each answer is the queue's to free is the worker's compile-time fact,
+            // the one the C backend reads (`@FR-O-Opaque`).
+            let answers_its_own = crate::par_facts::worker_answers_its_own(data, v_func as u32);
             let (refs, adopted) = crate::parallel::run_parallel_queue_ref(
                 stores,
                 program,
@@ -450,6 +453,7 @@ fn parallel_queue_dispatch(stores: &mut Stores, stack: &mut DbRef, stitch: Queue
                 &extra_args,
                 n_rows,
                 &ret_type,
+                answers_its_own,
                 data,
                 n_hidden_dests,
                 primitive_input_size,

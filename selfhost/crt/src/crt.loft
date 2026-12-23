@@ -544,8 +544,6 @@ fn c_release_frame_hold(s: integer, r: integer, p: integer);
 #c "loft_crt_release_frame_hold" "void(int64_t, int64_t, int64_t)"
 fn c_serial_now() -> integer;
 #c "loft_crt_serial_now" "int64_t(void)"
-fn c_store_serial(nr: integer) -> integer;
-#c "loft_crt_store_serial" "int64_t(int64_t)"
 fn c_intern_text(val: text, bytes: integer) -> integer;
 #c "loft_crt_intern_text" "int64_t(const char*, int64_t)"
 fn c_stack_str_interned(store: integer, at: integer, handle: integer, len: integer);
@@ -1038,11 +1036,6 @@ pub fn release_frame_hold(s: integer, r: integer, p: integer) {
 // The allocation count as it stands (`Stores::stores_allocated`).
 pub fn serial_now() -> integer {
   c_serial_now()
-}
-
-// Store `nr`'s allocation stamp (`Store::alloc_serial`), 0 for none.
-pub fn store_serial(nr: integer) -> integer {
-  c_store_serial(nr)
 }
 
 // A text kept for the whole run, copied once; its handle.

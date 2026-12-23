@@ -1333,6 +1333,7 @@ fn bump(s: const Score) -> Score { Score { value: s.value + 100 } }
         &[],
         n as usize,
         &ret_type,
+        true, // `n_bump` answers a record it made: the queue's to free
         &data,
         n_dests,
         0,    // primitive_input_size: worker takes a struct ref (DbRef input)
@@ -1547,6 +1548,7 @@ fn bump(s: const Score) -> Score { Score { value: s.value + 100 } }
         &[],
         0,
         &ret_type,
+        true, // `n_bump` answers a record it made: the queue's to free
         &data,
         0,
         0,    // primitive_input_size: worker takes a struct ref (DbRef input)

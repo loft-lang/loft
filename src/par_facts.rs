@@ -101,6 +101,24 @@ pub(crate) fn worker_extra_kinds(def: &crate::data::Definition) -> Vec<InputKind
         .collect()
 }
 
+/// `@FR-O-Opaque` — is the record worker `d` answers the queue's own?  The parser calls a
+/// worker's value body wherever its answer borrows an argument (the element it was handed, a
+/// context argument), and that body copies the answer into a store of its own
+/// (`variants::answers_a_copy`).  Any other worker answers a store the queue owns unless
+/// its type names an argument it was handed — a worker with no value body (one an earlier
+/// load compiled, or under `LOFT_NO_VALUE_BODY=1`), whose answer the caller's store holds.  A
+/// dep on a hidden buffer names no argument.
+#[must_use]
+pub(crate) fn worker_answers_its_own(data: &crate::data::Data, d: u32) -> bool {
+    let def = data.def(d);
+    crate::variants::answers_a_copy(data, d)
+        || def
+            .returned()
+            .depend()
+            .into_iter()
+            .all(|a| def.attributes.get(a as usize).is_none_or(|at| at.hidden))
+}
+
 /// A `par` worker's hidden parameters, classified by TYPE (a name-prefix rule misclassified
 /// wrapper-promoted destinations as text buffers): its text work buffers, which a text queue makes
 /// for each row, and its hidden return destinations (a record, a vector or a struct enum), which a

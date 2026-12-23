@@ -457,15 +457,18 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    time (`worker_answers_its_own`): adopted where the worker answers a copy or names no
    argument, kept where no value body exists (a generic instance, `LOFT_NO_VALUE_BODY=1`), where
    a worker mixing a borrowed and a fresh answer leaks the fresh one, the recoverable direction.
-   `loft_fnref_minted` is gone.  The interpreter and loft in loft's runner make the same
-   decision per run, by store number and by serial, and also for a tuple's members, which no
-   value body covers: that is M16 in the register, its own step.  Guard
+   `loft_fnref_minted` is gone.  The interpreter and loft in loft's runner read the same fact
+   (M16): the interpreter from the worker's definition (`par_facts::worker_answers_its_own`),
+   the runner from its run image (`RunWorker.owns`, both image writers filling it from that
+   rule), where they had decided per run by store number and by serial.  A tuple answer needs
+   no rule of its own: a worker's tuple holding a store is boxed into one record
+   (`Parser::par_worker_defs`), so the record's store is the one decision.  Guard
    `O-Opaque/a-par-worker-answering-what-it-was-handed-answers-a-store-the-queue-owns`.
    *The op.*  `OpFreeRefOrHandUp` had become `OpFreeRefIfDistinct` under another name; it is
    gone from the operator table, both backends and the port, and a closure-borrowing return
    keeps the guarded release on every arm as it had.  `OpFreeRefUnlessEntry`, which the M11
    count carried, is a sibling of M3 and is counted there; M11 reads zero.
-   Left: M16, then step 5.
+   Left: step 5.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns, and a `par` worker's answer
    is its queue's.
