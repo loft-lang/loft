@@ -285,6 +285,13 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, if um2 is NdNull { ir::NdNull } else { raw_m })];
       continue;
     }
+    if mt is TyFunction && !(um2 is NdNull) {
+      fmw = el_ex_object::fn_member_write(e, vars, ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, raw_m, full);
+      if fmw != null {
+        ops += [fmw!];
+        continue;
+      }
+    }
     // (A nullable plain scalar or text is set as its value is, its null the type's own sentinel.)
     // (A plain enum is its byte and a variant record a record, as a struct field takes them.)
     if ((full is TyOptional) && !(el_convert::plain_scalar(mt) || (mt is TyText))) || !(el_convert::plain_scalar(mt) || (mt is TyText) || el_convert::plain_enum(mt) || struct_ref(e, mt) >= 0 || el_convert::struct_enum(mt) || el_ex_object::variant_record(e, mt)) {

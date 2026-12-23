@@ -15,6 +15,7 @@ use el;
 use el_ir;
 use el_vars;
 use el_types;
+use el_dispatch;
 use el_ex_object;
 use scope_fn;
 use scope_par_writes;
@@ -40,7 +41,7 @@ pub fn record_closure_arguments(e: el::El, vars: el_vars::Vars, callee: integer,
         e.carriers += [el::CarrierArg { function: e.context, value: cv, worker: "", param: "", callee: callee, arg: k, at: if cat >= 0 { el::start_pos_at(e, cat) } else { ir::Position { file: e.file, line: e.line, pos: 0 } } }];
       }
     }
-    if el_ex_object::fn_ref_source_captures(e, vars, a) {
+    if el_ex_object::fn_ref_source_captures(e, vars, a) || el_ex_object::tuple_captures(e, vars, a) {
       xt = arg_toks[k] ?? -1;
       at = if xt > 0 { xt } else { vars.call_at };
       written_at = if at >= 0 { el::start_pos_at(e, at) } else { ir::Position { file: e.file, line: e.line, pos: 0 } };
@@ -67,6 +68,37 @@ fn sources(v: ir::Node, out: vector<integer>) {
       }
     },
     _ => {}
+  }
+}
+
+// port: member_sources — the tuples whose members a value reads: `t.i`, and each member of a
+// written tuple.
+fn member_sources(v: ir::Node, out: vector<integer>) {
+  match el_ir::unspan(v) {
+    NdTupleGet { var } => { out += [var]; },
+    NdTuple { items } => {
+      for m in items {
+        sources(m, out);
+        member_sources(m, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+// port: holds_fn — is a value of `t` a function, or a tuple with one in it?
+fn holds_fn(t: ir::TypeT) -> boolean {
+  match el_types::base(t) {
+    TyFunction => true,
+    TyTuple { elems } => {
+      for m in elems {
+        if holds_fn(m) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
   }
 }
 
@@ -123,6 +155,25 @@ fn into_record(e: el::El, f: ir::Function, args: vector<ir::Node>) -> boolean {
   }
 }
 
+// port: member_kept — a tuple's fn member written into a STORED tuple keeps its number alone: the
+// write names the member, or the mirror local that reads it.  -1 for any other write.
+fn member_kept(f: ir::Function, args: vector<ir::Node>) -> integer {
+  if len(args) < 3 {
+    return -1;
+  }
+  match el_ir::unspan(args[2]!) {
+    NdVar { n: v } => if v >= 0 && v < len(f.variables) && (el_types::base(f.variables[v]!.type_def[0] ?? ir::TyVoid) is TyFunction) { v } else { -1 },
+    NdTupleGet { var: t, idx } => {
+      if t < 0 || t >= len(f.variables) {
+        return -1;
+      }
+      members = match el_types::base(f.variables[t]!.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => elems, _ => [] };
+      if (el_types::base(members[idx] ?? ir::TyVoid) is TyFunction) { t } else { -1 }
+    },
+    _ => -1
+  }
+}
+
 fn walk(e: el::El, f: ir::Function, node: ir::Node, k: KeptWalk) {
   n = el_ir::unspan(node);
   match n {
@@ -133,6 +184,7 @@ fn walk(e: el::El, f: ir::Function, node: ir::Node, k: KeptWalk) {
     NdSet { var: to, inner } => {
       s: vector<integer> = [];
       sources(inner, s);
+      member_sources(inner, s);
       for x in s {
         k.from_to += [to];
         k.from_x += [x];
@@ -143,6 +195,12 @@ fn walk(e: el::El, f: ir::Function, node: ir::Node, k: KeptWalk) {
         walk(e, f, args[0]!, k);
         walk(e, f, args[1]!, k);
         return;
+      }
+      if el::def(e, d).name == "OpSetInt4" {
+        mk = member_kept(f, args);
+        if mk >= 0 {
+          k.written += [mk];
+        }
       }
       for a in args {
         match el_ir::unspan(a) {
@@ -163,7 +221,7 @@ fn walk(e: el::El, f: ir::Function, node: ir::Node, k: KeptWalk) {
 }
 
 fn is_fn_param(f: ir::Function, v: integer) -> boolean {
-  v >= 0 && v < len(f.variables) && f.variables[v]!.argument && el_types::base(f.variables[v]!.type_def[0] ?? ir::TyVoid) is TyFunction
+  v >= 0 && v < len(f.variables) && f.variables[v]!.argument && holds_fn(f.variables[v]!.type_def[0] ?? ir::TyVoid)
 }
 
 pub struct Keeps {
@@ -219,11 +277,13 @@ fn kept_here(e: el::El, function: integer, ks: Keeps) {
   }
   for d in k.call_d {
     x = k.call_x[d#index]!;
-    if is_fn_param(f, x) {
-      ks.fw_caller += [function];
-      ks.fw_param += [x];
-      ks.fw_callee += [d];
-      ks.fw_arg += [k.call_k[d#index]!];
+    for p in reach_back(k.from_to, k.from_x, [x]) {
+      if is_fn_param(f, p) {
+        ks.fw_caller += [function];
+        ks.fw_param += [p];
+        ks.fw_callee += [d];
+        ks.fw_arg += [k.call_k[d#index]!];
+      }
     }
   }
   for v in seen {
@@ -288,14 +348,14 @@ pub fn check_closure_keeps(e: el::El) {
       continue;
     }
     def = el::def(e, c);
-    callee = if starts_with(def.name, "n_") { def.name[2..] } else { def.name };
+    callee = el_dispatch::original_name(def.name);
     param = if arg < len(def.variables.variables) { def.variables.variables[arg]!.name } else { "" };
     at = ats[i]!;
     if yielded_has(ks, c, arg) {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee}' as '{param}': '{callee}' yields it, and the consumer then owns the closure this caller still holds — pass a function that captures nothing, or let '{callee}' yield the lambda written in place", at.file, at.line, at.pos);
       continue;
     }
-    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee}' as '{param}': '{callee}' keeps it in a collection or a struct field, which holds a plain function — pass a function that captures nothing and reads its state from a struct field, or build the closure where it is stored", at.file, at.line, at.pos);
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee}' as '{param}': '{callee}' keeps it in a collection, a struct field or a stored tuple, which holds a plain function — pass a function that captures nothing and reads its state from a struct field, or build the closure where it is stored", at.file, at.line, at.pos);
   }
 }
 

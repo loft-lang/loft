@@ -1629,6 +1629,9 @@ impl Parser {
                 // write takes the d_nr half of the runtime
                 // `(u32, DbRef)` pair, as the direct fn-ref
                 // struct-field write (`emit_fn_ref_field_write`) does.
+                if self.refuse_closure_in_stored_tuple(&value) {
+                    return Vec::new();
+                }
                 let d_nr_only = match value {
                     Value::FnRef(d_nr, _, tp) => {
                         return vec![self.fn_number_write(ref_code.clone(), pos_v, d_nr, &tp)];
@@ -2186,6 +2189,12 @@ impl Parser {
                 // usize::MAX`); keyed-collection struct fields deep-copy earlier
                 // in `objects.rs`.
                 self.cl("OpSetInt4", &[ref_code, pos_val, val_code])
+            }
+            Type::Function(..)
+                if self.data.def(d_nr).name().starts_with("__tuple<")
+                    && self.refuse_closure_in_stored_tuple(&val_code) =>
+            {
+                Value::Null
             }
             Type::Function(..) => {
                 // P213: storage is now TWO database fields per loft
