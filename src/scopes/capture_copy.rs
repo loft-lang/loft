@@ -153,7 +153,7 @@ impl Held {
 }
 
 /// The function and the record local of the closure build `n`.
-fn built(n: &Value) -> Option<(i32, u16)> {
+pub(super) fn built(n: &Value) -> Option<(i32, u16)> {
     match n.unspan() {
         Value::FnRef(d, w, _) => Some((*d, *w)),
         Value::Block(b) if b.name == "fn_ref_with_closure" => match b.operators.last()?.unspan() {

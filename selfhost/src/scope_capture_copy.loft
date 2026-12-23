@@ -177,7 +177,7 @@ fn is_build(n: ir::Node) -> boolean {
 }
 
 // The function value the closure build `n` ends in, `NdNull` for anything else.
-fn built(n: ir::Node) -> ir::Node {
+pub fn built(n: ir::Node) -> ir::Node {
   u = scope_fn::unspan(n);
   match u {
     NdFnRef => u,

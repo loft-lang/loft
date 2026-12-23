@@ -3776,6 +3776,13 @@ pub fn pass_end_capture_let_go() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_CAPTURE_LET_GO"))
 }
 
+/// `@FR-B-Scope` (loft#2961) — a fn local bound in one loop and again after it is a variable
+/// apart for each.  `LOFT_NO_LOOP_FN_NAMES=1` keeps the name one variable.
+#[must_use]
+pub fn loop_fn_names() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_LOOP_FN_NAMES").is_some())
+}
+
 /// `LOFT_NO_CAPTURED_CLOSURE_COPY=1` — a closure built in a loop shares the record of a closure it
 /// captures instead of taking a copy (`capture_copy`, `@FR-L-CapOwn`).
 #[must_use]

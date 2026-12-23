@@ -111,6 +111,7 @@ mod insert_free;
 mod join_rewrite;
 mod kept_closure;
 mod last_use;
+mod loop_names;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]
 mod leak_check;
@@ -824,6 +825,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
     fresh.extend(crate::variants::rewrite_program(data, &fresh));
+    // `@FR-B-Scope` — one fn local per loop that binds its name, before anything reads closures.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
+    loop_names::one_local_per_loop(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
     crate::pure_reuse::rewrite_program(data, database);
