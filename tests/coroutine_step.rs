@@ -16,6 +16,8 @@
 //! (`index`, `index_end`), and one whose next item was looked at (`peek`).
 //! A second test reads the emitted C: the rules fire where they are on and nowhere where off.
 
+use loft::file_access as fa;
+
 const PROGRAM: &str = r#"
 fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
 fn acc(n: integer) -> iterator<integer> { s = 0; for i in 0..n { s += i; yield s; } }
@@ -95,9 +97,9 @@ peek 3 345\n";
 
 fn file(tag: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("loft_gen_step_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    fa::create_dir_all(&dir).expect("temp dir");
     let file = dir.join(format!("gen_step_{tag}.loft"));
-    std::fs::write(&file, PROGRAM).expect("write the program");
+    fa::write(&file, PROGRAM).expect("write the program");
     file
 }
 
@@ -155,7 +157,7 @@ fn every_case_answers_the_staged_answer_on_every_backend() {
 /// The C the writer emits for the program, with the named rules off.
 fn emitted(tag: &str, off: &[&str]) -> String {
     let path = file(tag);
-    let c = path.with_extension("c");
+    let c = fa::with_extension(&path, "c");
     let out = command(
         &[
             "--native-emit",
@@ -171,7 +173,7 @@ fn emitted(tag: &str, off: &[&str]) -> String {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    std::fs::read_to_string(&c).expect("the emitted C")
+    fa::read_to_string(&c).expect("the emitted C")
 }
 
 /// The frame writes of each generator's `yield`, in the order the generators are written.

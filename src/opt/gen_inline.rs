@@ -109,41 +109,44 @@ fn is_free_of(ops: &Ops, v: &Value, x: u16) -> bool {
 /// The element variable of the loop `lp` and where its body starts, when its first statements
 /// step cursor `g` and leave at its end.
 fn header(ops: &Ops, lp: &Block, g: u16) -> Option<(u16, usize)> {
-    let st: Vec<usize> = (0..lp.operators.len())
+    let at: Vec<usize> = (0..lp.operators.len())
         .filter(|&i| !matches!(lp.operators[i], Value::Line(_)))
         .collect();
-    if st.len() < 2 {
+    if at.len() < 2 {
         return None;
     }
-    let Value::Set(x, e) = lp.operators[st[0]].unspan() else {
+    let Value::Set(elem, step) = lp.operators[at[0]].unspan() else {
         return None;
     };
-    let Value::Call(op, a) = e.unspan() else {
+    let Value::Call(step_op, step_args) = step.unspan() else {
         return None;
     };
-    if *op != ops.next || a.len() != 2 || var(&a[0]) != Some(g) {
+    if *step_op != ops.next || step_args.len() != 2 || var(&step_args[0]) != Some(g) {
         return None;
     }
-    let Value::If(c, t, f) = lp.operators[st[1]].unspan() else {
+    let Value::If(test, then, other) = lp.operators[at[1]].unspan() else {
         return None;
     };
-    let Value::Call(op, a) = c.unspan() else {
+    let Value::Call(test_op, test_args) = test.unspan() else {
         return None;
     };
-    if *op != ops.exhausted || a.len() != 1 || var(&a[0]) != Some(g) {
+    if *test_op != ops.exhausted || test_args.len() != 1 || var(&test_args[0]) != Some(g) {
         return None;
     }
-    if !matches!(f.unspan(), Value::Null) {
+    if !matches!(other.unspan(), Value::Null) {
         return None;
     }
-    let Value::Block(b) = t.unspan() else {
+    let Value::Block(leaving) = then.unspan() else {
         return None;
     };
-    let mut leave = b.operators.iter().filter(|o| !matches!(o, Value::Line(_)));
+    let mut leave = leaving
+        .operators
+        .iter()
+        .filter(|o| !matches!(o, Value::Line(_)));
     if !matches!(leave.next().map(Value::unspan), Some(Value::Break(0))) || leave.next().is_some() {
         return None;
     }
-    Some((*x, st[1] + 1))
+    Some((*elem, at[1] + 1))
 }
 
 /// How the statements of a consuming body leave it: `out` for a `break` of the consuming loop,
@@ -167,7 +170,9 @@ fn leaves(body: &[Value]) -> Leaves {
         }
     }
     let mut l = Leaves::default();
-    body.iter().for_each(|v| walk(v, 0, &mut l));
+    for v in body {
+        walk(v, 0, &mut l);
+    }
     l
 }
 
@@ -331,45 +336,18 @@ fn plan(
     stack.push(f);
     let mut out = Vec::new();
     for (&p, a) in params.iter().zip(args) {
-        let tp = callee.tp(p).base();
-        if matches!(a.unspan(), Value::Null) {
-            stack.pop();
-            return Err("a null argument");
-        }
-        let kind = if scalar(tp) {
-            Param::Bound
-        } else if matches!(tp, Type::Function(..)) {
-            let calls = count(&body, &mut |v| matches!(v, Value::CallRef(x, _) if *x == p));
-            match a.unspan() {
-                Value::Int(d) if calls == mentions(&body, p) => Param::Direct(*d as u32),
-                Value::Int(_) => {
-                    stack.pop();
-                    return Err("a function parameter is used as a value");
-                }
-                _ => Param::Bound,
-            }
-        } else if matches!(tp, Type::Iterator(..)) {
-            let frees = count(&body, &mut |v| is_free_of(ops, v, p));
-            let walked = top_walk(ops, &stmts, p) && mentions(&body, p) == 2 + frees;
-            let inner = match a.unspan() {
-                Value::Call(g, ga) if walked => plan(pass, *g, ga, true, stack).ok(),
-                _ => None,
-            };
-            match (inner, a.unspan()) {
-                (Some(pl), _) => Param::Inline(Box::new(pl)),
-                (None, Value::Call(..)) if !exits && !early => Param::Bound,
-                _ => {
-                    stack.pop();
-                    return Err(
-                        "a cursor argument stays a cursor, and the loop can be left early or the cursor is shared",
-                    );
-                }
-            }
-        } else {
-            stack.pop();
-            return Err("a parameter is no number, function or cursor");
+        let shape = Shape {
+            body: &body,
+            stmts: &stmts,
+            leaves_early: exits || early,
         };
-        out.push(kind);
+        match param_kind(pass, callee.tp(p), p, a, &shape, stack) {
+            Ok(kind) => out.push(kind),
+            Err(why) => {
+                stack.pop();
+                return Err(why);
+            }
+        }
     }
     stack.pop();
     Ok(Plan {
@@ -378,6 +356,61 @@ fn plan(
         params: out,
         returns: early,
     })
+}
+
+/// What `param_kind` reads of the generator: its body, its statements, and whether the loop
+/// can be left before the generator's end (by the consuming body or the generator itself).
+struct Shape<'a> {
+    body: &'a Value,
+    stmts: &'a [Value],
+    leaves_early: bool,
+}
+
+/// How parameter `p` of type `tp` is given its argument `arg`, or why the site is kept.
+fn param_kind(
+    pass: &Pass,
+    tp: &Type,
+    p: u16,
+    arg: &Value,
+    shape: &Shape,
+    stack: &mut Vec<u32>,
+) -> Result<Param, &'static str> {
+    let ops = &pass.ops;
+    // A nullable parameter has its type's own shape (`@FR-N-Shape`).
+    let tp = tp.base();
+    if matches!(arg.unspan(), Value::Null) {
+        return Err("a null argument");
+    }
+    if scalar(tp) {
+        return Ok(Param::Bound);
+    }
+    if matches!(tp, Type::Function(..)) {
+        let calls = count(
+            shape.body,
+            &mut |v| matches!(v, Value::CallRef(x, _) if *x == p),
+        );
+        return match arg.unspan() {
+            Value::Int(d) if calls == mentions(shape.body, p) => Ok(Param::Direct(*d as u32)),
+            Value::Int(_) => Err("a function parameter is used as a value"),
+            _ => Ok(Param::Bound),
+        };
+    }
+    if !matches!(tp, Type::Iterator(..)) {
+        return Err("a parameter is no number, function or cursor");
+    }
+    let frees = count(shape.body, &mut |v| is_free_of(ops, v, p));
+    let walked = top_walk(ops, shape.stmts, p) && mentions(shape.body, p) == 2 + frees;
+    let inner = match arg.unspan() {
+        Value::Call(g, ga) if walked => plan(pass, *g, ga, true, stack).ok(),
+        _ => None,
+    };
+    match (inner, arg.unspan()) {
+        (Some(pl), _) => Ok(Param::Inline(Box::new(pl))),
+        (None, Value::Call(..)) if !shape.leaves_early => Ok(Param::Bound),
+        _ => Err(
+            "a cursor argument stays a cursor, and the loop can be left early or the cursor is shared",
+        ),
+    }
 }
 
 /// Rename the callee's variables in `v` to the caller's fresh ones, give its blocks the
@@ -595,11 +628,11 @@ fn rewrite_list(
     list: &mut Vec<Value>,
     scope: u16,
 ) -> usize {
-    let mut n = 0;
-    let mut i = 0;
-    while i < list.len() {
-        let site = match list[i].unspan() {
-            Value::Set(g, e) => match e.unspan() {
+    let mut done = 0;
+    let mut at = 0;
+    while at < list.len() {
+        let site = match list[at].unspan() {
+            Value::Set(g, made) => match made.unspan() {
                 Value::Call(f, args)
                     if matches!(pass.data.def(*f).returned.base(), Type::Iterator(..))
                         && pass.data.def(*f).def_type == DefType::Function =>
@@ -610,44 +643,44 @@ fn rewrite_list(
             },
             _ => None,
         };
-        if let Some((g, f, args)) = site
-            && let Some(j) = (i + 1..list.len()).find(|&j| {
-                matches!(list[j].unspan(), Value::Loop(b) if header(&pass.ops, b, g).is_some())
+        if let Some((cursor, callee, args)) = site
+            && let Some(loop_at) = (at + 1..list.len()).find(|&j| {
+                matches!(list[j].unspan(), Value::Loop(lp) if header(&pass.ops, lp, cursor).is_some())
             })
         {
-            let (named, frees) = root_counts.get(&g).copied().unwrap_or((0, 0));
-            let verdict = if named != 3 + frees {
-                Err("the generator is named beyond its one loop")
-            } else {
-                let Value::Loop(b) = list[j].unspan() else {
+            let (named, frees) = root_counts.get(&cursor).copied().unwrap_or((0, 0));
+            let verdict = if named == 3 + frees {
+                let Value::Loop(lp) = list[loop_at].unspan() else {
                     unreachable!("the find above matched a loop")
                 };
-                let (_, from) = header(&pass.ops, b, g).expect("matched above");
-                let l = leaves(&b.operators[from..]);
-                plan(pass, f, &args, l.out || l.far, &mut Vec::new())
+                let (_, from) = header(&pass.ops, lp, cursor).expect("matched above");
+                let left = leaves(&lp.operators[from..]);
+                plan(pass, callee, &args, left.out || left.far, &mut Vec::new())
+            } else {
+                Err("the generator is named beyond its one loop")
             };
             match verdict {
                 Ok(pl) => {
-                    let Value::Loop(b) = list[j].unspan_mut() else {
+                    let Value::Loop(lp) = list[loop_at].unspan_mut() else {
                         unreachable!("the find above matched a loop")
                     };
-                    let (x, from) = header(&pass.ops, b, g).expect("matched above");
-                    let mut body = b.operators.split_off(from);
-                    strip_frees(&pass.ops, &mut body, g);
+                    let (elem, from) = header(&pass.ops, lp, cursor).expect("matched above");
+                    let mut body = lp.operators.split_off(from);
+                    strip_frees(&pass.ops, &mut body, cursor);
                     let mut prologue = Vec::new();
-                    list[j] = expand(pass, vars, scope, &pl, x, body, &mut prologue);
+                    list[loop_at] = expand(pass, vars, scope, &pl, elem, body, &mut prologue);
                     let added = prologue.len();
-                    list.splice(i..=i, prologue);
-                    strip_frees(&pass.ops, list, g);
+                    list.splice(at..=at, prologue);
+                    strip_frees(&pass.ops, list, cursor);
                     if trace() {
                         eprintln!(
                             "gen-inline: {} {} inlined",
                             pass.fname,
-                            pass.data.def(f).name
+                            pass.data.def(callee).name
                         );
                     }
-                    n += 1;
-                    i += added;
+                    done += 1;
+                    at += added;
                     continue;
                 }
                 Err(why) => {
@@ -655,18 +688,18 @@ fn rewrite_list(
                         eprintln!(
                             "gen-inline: {} {} kept: {why}",
                             pass.fname,
-                            pass.data.def(f).name
+                            pass.data.def(callee).name
                         );
                     }
                 }
             }
         }
-        i += 1;
+        at += 1;
     }
     for s in list {
-        n += rewrite_in(pass, vars, root_counts, s);
+        done += rewrite_in(pass, vars, root_counts, s);
     }
-    n
+    done
 }
 
 fn rewrite_in(

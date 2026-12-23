@@ -2602,16 +2602,14 @@ impl State {
                 // skip drop".  Only needed for `Created` — `Suspended` frames have
                 // already been through this path and their locals were live-assigned
                 // before the preceding yield.
-                if status == CoroutineStatus::Created {
-                    if zone_size > 0 {
-                        let zone_abs = self.stack_cur.pos + stack_base + frame_len as u32;
-                        let store = self.database.store_mut(&self.stack_cur);
-                        let ptr = store.addr_span_mut(self.stack_cur.rec, zone_abs, zone_size);
-                        // SAFETY: zone_abs points inside the stack store; zone_size
-                        // bytes there are within the pre-reserved frame region.
-                        unsafe {
-                            std::ptr::write_bytes(ptr, 0, zone_size);
-                        }
+                if status == CoroutineStatus::Created && zone_size > 0 {
+                    let zone_abs = self.stack_cur.pos + stack_base + frame_len as u32;
+                    let store = self.database.store_mut(&self.stack_cur);
+                    let ptr = store.addr_span_mut(self.stack_cur.rec, zone_abs, zone_size);
+                    // SAFETY: zone_abs points inside the stack store; zone_size
+                    // bytes there are within the pre-reserved frame region.
+                    unsafe {
+                        std::ptr::write_bytes(ptr, 0, zone_size);
                     }
                 }
 

@@ -110,17 +110,17 @@ impl Walk {
             Value::Var(x) => self.read(*x, after),
             Value::Set(x, e) => {
                 self.out.loud.insert(*x);
-                let mut l = after;
-                l.remove(x);
-                self.live(e, l)
+                let mut before = after;
+                before.remove(x);
+                self.live(e, before)
             }
             Value::Block(b) => self.list(&b.operators, after),
             Value::Insert(ops) | Value::Tuple(ops) => self.list(ops, after),
             Value::Drop(e) => self.live(e, after),
-            Value::If(c, t, e) => {
-                let mut l = self.live(t, after.clone());
-                l.extend(self.live(e, after));
-                self.live(c, l)
+            Value::If(test, then, other) => {
+                let mut arms = self.live(then, after.clone());
+                arms.extend(self.live(other, after));
+                self.live(test, arms)
             }
             Value::Loop(b) => {
                 self.loops.push((after, HashSet::new()));

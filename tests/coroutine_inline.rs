@@ -6,6 +6,8 @@
 //! a value or an order of output) and frees every store, and the rule's trace names exactly
 //! the generators it inlined and the ones it kept, with the reason.
 
+use loft::file_access as fa;
+
 const PROGRAM: &str = r#"
 struct Tally { n: integer }
 fn up(a: integer, b: integer) -> iterator<integer> { for i in a..b { yield i; } }
@@ -90,12 +92,12 @@ k_text_items <alpha><gamma>\n";
 
 fn run(mode: &str, rule_off: bool, trace: bool) -> (String, String) {
     let dir = std::env::temp_dir().join(format!("loft_gen_inline_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
+    fa::create_dir_all(&dir).expect("temp dir");
     let file = dir.join(format!(
         "gen_inline_{}_{rule_off}_{trace}.loft",
         mode.trim_start_matches('-')
     ));
-    std::fs::write(&file, PROGRAM).expect("write the program");
+    fa::write(&file, PROGRAM).expect("write the program");
     let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
     // A cached image skips the passes: the rule's switch and its trace would read nothing.
     cmd.arg(mode)

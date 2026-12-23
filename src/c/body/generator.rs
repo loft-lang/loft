@@ -61,32 +61,33 @@ impl FnWriter<'_> {
             let mut pairs = std::collections::HashMap::new();
             let code = self.code;
             code.walk(&mut |n| {
-                let Value::Loop(b) = n else { return };
-                let [first, second, ..] = b.operators.as_slice() else {
+                let Value::Loop(lp) = n else { return };
+                let [first, second, ..] = lp.operators.as_slice() else {
                     return;
                 };
-                let Value::Set(_, e) = first.unspan() else {
+                let Value::Set(_, stepped) = first.unspan() else {
                     return;
                 };
-                let Value::Call(op, a) = e.unspan() else {
+                let Value::Call(step_op, step_args) = stepped.unspan() else {
                     return;
                 };
-                let Some(Value::Var(g)) = a.first().map(Value::unspan) else {
+                let Some(Value::Var(cursor)) = step_args.first().map(Value::unspan) else {
                     return;
                 };
-                let Value::If(c, _, _) = second.unspan() else {
+                let Value::If(test, _, _) = second.unspan() else {
                     return;
                 };
-                let Value::Call(op2, a2) = c.unspan() else {
+                let Value::Call(test_op, test_args) = test.unspan() else {
                     return;
                 };
-                if *op == next
-                    && *op2 == exhausted
-                    && matches!(a2.as_slice(), [h] if matches!(h.unspan(), Value::Var(h) if h == g))
+                if *step_op == next
+                    && *test_op == exhausted
+                    && matches!(test_args.as_slice(),
+                        [of] if matches!(of.unspan(), Value::Var(of) if of == cursor))
                 {
-                    let k = pairs.len() / 2;
-                    pairs.insert(a.as_ptr(), k);
-                    pairs.insert(a2.as_ptr(), k);
+                    let pair = pairs.len() / 2;
+                    pairs.insert(step_args.as_ptr(), pair);
+                    pairs.insert(test_args.as_ptr(), pair);
                 }
             });
             self.step_pairs = Some(pairs);
@@ -473,6 +474,50 @@ impl FnWriter<'_> {
         }
     }
 
+    /// `@FR-R-GenFrame` — what a `yield` writes to the frame: the locals whose field a later
+    /// step reads and that can differ from it.  `vars` counts the IR variables among `fields`;
+    /// the rest are the writer's temporaries.
+    fn frame_saves(
+        &self,
+        code: &Value,
+        fields: &[(String, String, CType, bool)],
+        vars: usize,
+        in_frame: bool,
+    ) -> Vec<String> {
+        if in_frame {
+            return Vec::new();
+        }
+        let live = (!whole_frame()).then(|| super::gen_live::of(self.cx.data, code));
+        let unsaved = |v: usize| -> bool {
+            let Some(live) = &live else { return false };
+            if live.every || v >= vars || self.links[v] {
+                return false;
+            }
+            let x = v as u16;
+            if plain(self.shapes[v]) {
+                return !live.across.contains(&x);
+            }
+            // A cursor or function parameter only stepped, tested, called and released.
+            self.params[v]
+                && matches!(self.shapes[v], CType::Ref | CType::Fn)
+                && matches!(
+                    self.vars.tp(x).base(),
+                    Type::Iterator(..) | Type::Function(..)
+                )
+                && !live.loud.contains(&x)
+        };
+        let saves: Vec<String> = fields
+            .iter()
+            .enumerate()
+            .filter(|(v, _)| !unsaved(*v))
+            .map(|(_, (_, n, _, _))| format!("fr->{n} = {n};"))
+            .collect();
+        if saves.len() < fields.len() {
+            crate::rewrite_census::fired("R-GenFrame", fields.len() - saves.len());
+        }
+        saves
+    }
+
     /// The generator: its creator's body, the frame, the resume and the release.
     pub(crate) fn write_gen(mut self) -> Result<(String, GenParts), String> {
         let d = self.d;
@@ -538,40 +583,7 @@ impl FnWriter<'_> {
         // A generator with a link names its locals IN the frame: a link to one points at the
         // frame field, which lives across resumes, where a restored copy would not.
         let in_frame = self.links.iter().any(|l| *l);
-        // `@FR-R-GenFrame`: a `yield` writes the locals whose field a later step reads and
-        // that can differ from it.
-        let live = (!whole_frame()).then(|| super::gen_live::of(self.cx.data, code));
-        let unsaved = |v: usize| -> bool {
-            let Some(live) = &live else { return false };
-            if live.every || v >= vars || self.links[v] {
-                return false;
-            }
-            let x = v as u16;
-            if plain(self.shapes[v]) {
-                return !live.across.contains(&x);
-            }
-            // A cursor or function parameter only stepped, tested, called and released.
-            self.params[v]
-                && matches!(self.shapes[v], CType::Ref | CType::Fn)
-                && matches!(
-                    self.vars.tp(x).base(),
-                    Type::Iterator(..) | Type::Function(..)
-                )
-                && !live.loud.contains(&x)
-        };
-        let saves: Vec<String> = if in_frame {
-            Vec::new()
-        } else {
-            fields
-                .iter()
-                .enumerate()
-                .filter(|(v, _)| !unsaved(*v))
-                .map(|(_, (_, n, _, _))| format!("fr->{n} = {n};"))
-                .collect()
-        };
-        if !in_frame && saves.len() < fields.len() {
-            crate::rewrite_census::fired("R-GenFrame", fields.len() - saves.len());
-        }
+        let saves = self.frame_saves(code, &fields, vars, in_frame);
         let mut bodies = format!(
             "\n#define LOFT_SAVE{d} do {{ {} }} while (0)\nstatic void loft_resume{d}(loft_cx *cx, void *frp, void *out) {{\n    loft_gen{d} *fr = (loft_gen{d} *) frp;\n",
             saves.join(" ")
