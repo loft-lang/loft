@@ -11,6 +11,7 @@
 
 use ir;
 use scope_fn;
+use scope_call_writes;
 use scope_handles;
 use scope_tuple_members;
 use scope_scan;
@@ -140,6 +141,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     materialise_buffers: [],
     arm_projection_temps: arm_projection_temps_in(b, orig_code, orig_vars),
     read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars)),
+    written_through: scope_call_writes::frame_written_through(b, orig_code),
     callref_join_bases: [],
     snapshot_witness: [],
     drop_transferred: [],

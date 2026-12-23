@@ -1613,14 +1613,20 @@ pub fn field_projection_root(expr: ir::Node, get_field: integer) -> integer {
   }
 }
 
-// The value-const parameter base a read-only record local bound once from a borrowing loft
-// call aliases, or -1: the copy the caller would make is elided where no program can observe it,
-// and the local is then a value aliasing the argument, carried in its deps (`@FR-O-Borrow`).
+// The parameter base a read-only record local — a struct or a struct-enum — bound once from a
+// borrowing loft call aliases, or -1: the copy the caller would make is elided where no program can
+// observe it — the frame writes no record it was handed — and the local is then a value aliasing the
+// argument, carried in its deps (`@FR-O-Borrow`, `@FR-O-Move`).  `use_analysis::view_elision_bind`.
 fn view_elision_bind(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> integer {
   if env_variable("LOFT_NO_VIEW_ELISION") != null {
     return -1;
   }
-  if !(scope_fn::tp(f, v) is TyReference) {
+  record = match scope_fn::tp(f, v) {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref,
+    _ => false
+  };
+  if !record {
     return -1;
   }
   if scope_fn::is_argument(f, v) || scope_fn::is_skip_free(f, v) || scope_fn::is_captured(f, v) || scope_fn::has(s.multi_assigned, v) || !(s.read_only_locals[v] ?? false) {
@@ -1639,8 +1645,39 @@ fn view_elision_bind(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: i
   if base == null || base! == scope_fn::NONE || base! == own::MAX || !scope_fn::is_argument(f, base!) {
     return -1;
   }
-  x = f.variables[base!];
-  if x != null && x!.value_const && !scope_fn::has(s.multi_assigned, base!) && !scope_fn::has(s.assigned, base!) { base! } else { -1 }
+  if !writes_a_handed_record(f, s.written_through) && !scope_fn::has(s.multi_assigned, base!) && !scope_fn::has(s.assigned, base!) { base! } else { -1 }
+}
+
+// Does the frame write a record it was HANDED: a written local is a parameter or its dep chain
+// reaches one, or a parameter is captured by a closure?  Two parameters may name one record, so a
+// write through any of them may land in the base's.  `use_analysis::writes_a_handed_record`.
+fn writes_a_handed_record(f: ir::Function, written: vector<integer>) -> boolean {
+  n = scope_fn::count(f);
+  for a in 0..n {
+    if scope_fn::is_argument(f, a) && scope_fn::is_captured(f, a) {
+      return true;
+    }
+  }
+  for w in written {
+    seen: vector<integer> = [];
+    todo: vector<integer> = [w];
+    #ends "each round takes one variable off `todo`, and a variable is expanded once"
+    while len(todo) > 0 {
+      x = todo[len(todo) - 1]!;
+      todo = [for t in todo[0..len(todo) - 1] { t }];
+      if x < 0 || x >= n || scope_fn::has(seen, x) {
+        continue;
+      }
+      if scope_fn::is_argument(f, x) {
+        return true;
+      }
+      seen += [x];
+      for d in scope_fn::depend(scope_fn::tp(f, x)) {
+        todo += [d];
+      }
+    }
+  }
+  false
 }
 
 // The projection chain `value` with its silent element

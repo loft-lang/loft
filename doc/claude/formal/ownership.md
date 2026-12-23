@@ -541,13 +541,23 @@ tenth stored variable field, and the cache format version is bumped so a stale b
 read (loft#1336 follow-up, QUALITY-history.md B7v).
 
 **And the copy `O-Move` asks for is ELIDED where no program can observe it** (@PLN157
-§ V-g).  A record local bound once from a call whose return borrows a value-const,
-never-rebound ARGUMENT, and read only through projections, keeps the view —
-`use_analysis::view_elision_bind`, one predicate for `scan_set`'s strip and both
-backends' copy arms — and releases the callee's per-execution minted store by identity
-against that argument at scope exit, the collection join's route (loft#1257).  The rule
-is unchanged: a written local, an escaping one (a call argument, a literal element, a
-return, a capture), a nullable one, a rebound or non-const base, all still copy.  The mark
+§ V-g).  A record local — a struct or a struct-enum — bound once from a call whose return
+borrows a never-rebound ARGUMENT keeps the view when two things hold:
+
+* the local, and every child view a pattern or a projection binds of it, is only READ: a
+  getter, a test, a projection, or a hand-off to a parameter its callee neither writes (at any
+  depth) nor answers;
+* the frame writes no record it was HANDED: no write rooted at a parameter or at a local
+  borrowing one, no call writing either, no `return` of a parameter, no parameter captured
+  by a closure.  Two parameters may name one record (`f(p, p)`, or `f(p, p.inner)`), so a write
+  through any of them may land in the base's record, a `const` base included.
+
+`use_analysis::view_elision_bind` (lil: `scope_scan_set::view_elision_bind`) is one predicate
+for `scan_set`'s strip and both backends' copy arms.  The local releases the callee's
+per-execution minted store by identity against that argument at scope exit, the collection
+join's route (loft#1257).  Everything else still copies: a written local, an escaping one (a
+literal element, a return, a capture, a hand-off to a writing or answering parameter), a
+nullable one, a rebound base, a frame that writes a record it was handed.  The mark
 (`view_elided`) is the eleventh stored variable field, for the reason `__own_<name>` is the
 tenth — measured before it was stored: a warm `LOFT_PROGRAM_CACHE=1` run re-emitted the
 copy beside the stored identity free.
@@ -646,15 +656,15 @@ implication that reading `deps` is *sufficient*.
 **OPEN: 1.**
 
 **D-own-58 OPEN — a view rooted at a parameter is copied into the return buffer (O-Move).**
-The SPELLING of the exit decides, not what it answers: a record result answers the borrow for the
-parameter, a field tail (`b.inner`) and an element tail (`b.items[i]`), and copies into the buffer
-for the same view held in a local (`r = b.inner; r`), a pattern capture (`Span { inner } => inner`)
-or a walking local; a vector result copies a field or an element of the parameter.  No answer
-changes; the cost is the answered subtree per call, so a walk that calls such a helper at every
-node (`fn unspan(n: Nd) -> Nd { at = n; while at is Span { … at = inner } at }`) is quadratic in
-the tree; it is most of loft in loft's elaboration time on its largest test programs.  The
-routine `expr_unspan` (`bench/22_expr`) measures it against a Rust twin that answers the borrow.
-Probe and its cases that must keep the copy: `loft-suite/rules/ownership/O-Move/a-view-of-a-parameter-is-answered-as-its-borrow.loft`.
+The SPELLING of the exit decides, not what it answers.  A record result answers the borrow for
+the parameter, a field tail (`b.inner`), an element tail (`b.items[i]`) and a local that only
+walks the parameter (`at = n; while at is Span { … at = inner } at`, `R-CopyView`'s walk clause,
+`copy_view::walks_into_return`).  It copies into the buffer for the same view held in a
+projected local (`r = b.inner; r`) or a pattern capture (`Span { inner } => inner`); a vector
+result copies a field or an element of the parameter.  No answer changes; the cost is the
+answered subtree per call.  The routine `expr_unspan` (`bench/22_expr`) measures the walking
+spelling against a Rust twin that answers the borrow.  Probe and its cases that must keep the
+copy: `loft-suite/rules/ownership/O-Move/a-view-of-a-parameter-is-answered-as-its-borrow.loft`.
 
 Every earlier deviation is closed; the record — `D-own-57` back to
 the first — is in [ownership-history.md](ownership-history.md).  One shape keeps a store: a
