@@ -732,7 +732,9 @@ fn unit_built_with(
 /// placed, numbered it 0, the type table qualified the clashing record `c::__closure_count_0`,
 /// and the `__closure_` test read the qualified name: `Def` was linked and every `vector<Def>`
 /// of `c`'s unit read as an `array<Def>` — the layout of no other unit.
-/// @falsified-at PENDING
+/// @falsified-at 3586ec5551 two ways: the link rule reading the raw `__closure_` name (`Def`
+/// linked, the `vector<Def>` read as an array) and the lambda counter keyed by function alone
+/// (the unit built alone names `__lambda_count_0` where its cut names `_1`).
 #[test]
 fn a_closure_named_like_another_files_links_nothing_and_is_numbered_by_its_file() {
     let loft = env!("CARGO_BIN_EXE_loft");
