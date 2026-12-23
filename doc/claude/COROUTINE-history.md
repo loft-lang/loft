@@ -333,3 +333,28 @@ a resume reads that buffer in place; the local zone's size is kept in the frame;
 stash or position table is not hashed.  2.7 times faster stepped; inlined, the chain runs at
 the hand-written loop's speed, twice as fast as the eager chain.
 
+### Over a vector
+
+Measured 2026-12-23 on the same build.  The same pipeline with a vector of the numbers as
+its source, the vector's build included (0.054 s of each C figure, 0.082 s of each
+interpreter one):
+
+| build | hand loop | eager `map(filter(v))` | lazy `map(filter(v as iterator))` |
+|---|---|---|---|
+| C backend, `-O3`, 20 million numbers, summed | 0.086 s | 0.084 s | 0.94 s |
+| the same, collected into a vector | 0.104 s | 0.095 s | 0.98 s |
+| interpreter, release build, 2 million, summed | 0.164 s | 0.174 s | 1.02 s |
+| the same, collected | 0.176 s | 0.178 s | 1.04 s |
+
+The eager chain over a vector IS the hand loop: `@FR-R-Stream` fuses it.  The lazy chain is
+eleven times slower, and none of it is the stepping of `map` and `filter`: `map` is inlined,
+and the vector cursor is not, because its parameter is a vector.  Per number the lazy chain
+runs 566 instructions (callgrind, 300,000 numbers); 326 are the vector cursor's own resume,
+which on every item steps a registered walk, notes its position for `#index`
+(`OpCursorSetPos`) and stages a remainder for `#remove` (`OpCursorStageVecRemove`, which
+opens an item walk), and about 100 more are the step taking those notes over
+(`loft_gen_took`, `loft_gen_clear_rem`, `loft_gen_stepped`).  The cursor here is handed
+straight to a parameter typed `iterator<T>`, through which nobody can ask for a position or
+a removal.  It also walks a copy of the vector, made where the cursor is made.
+
+

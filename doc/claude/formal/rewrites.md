@@ -7658,7 +7658,8 @@ stack span and moves them whole.  Guard `tests/coroutine_step.rs`.
                  bookkeeping (`@FR-I-Keep`, `@FR-I-Peek`) only where there is some: before
                  the resume when the cursor was peeked, counts its items or holds a position
                  or remainder from its last step, and after it when the generator reached its
-                 end or a generator noted a position or remainder while it ran.  The test
+                 end or noted a position or remainder while it ran — its own note: each step
+                 keeps the note of the step around it.  The test
                  reads the step's answer only in the statement right after the step; anywhere
                  else it asks the cursor.
                  Switch `LOFT_NO_GEN_STEP=1`.

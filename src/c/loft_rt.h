@@ -3273,10 +3273,12 @@ static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
         return;
     }
     uint64_t prev_uid = cx->active_gen_uid;
+    uint64_t prev_noted = cx->gen_noted;
     uint64_t uid = s->uid;
     cx->active_gen_uid = uid;
     s->resume(cx, s->frame, out);
     cx->active_gen_uid = prev_uid;
+    cx->gen_noted = prev_noted;
     loft_gen_stepped(cx, g, uid);
 }
 
@@ -3285,8 +3287,9 @@ static uint8_t loft_gen_exhausted(loft_cx *cx, loft_ref g);
 /* `@FR-R-GenStep` — one turn of a `for` over a cursor: the step, and whether it found the
  * end, which the loop tests next.  A cursor nobody peeked or counts, whose last step handed
  * over no position and no remainder, has nothing to replace before it runs; and a resume
- * during which no generator noted one (`gen_notes`) and that did not reach the end has
- * nothing to hand over after it.  Every other turn is the step and the test as two calls.
+ * during which the generator noted none (`gen_noted`, which every step keeps for the step
+ * around it) and that did not reach the end has nothing to hand over after it.  Every other
+ * turn is the step and the test as two calls.
  * The frame is the generator's own allocation, which stands while a holder steps it, so it
  * is read after the resume without finding the slot again. */
 static inline int loft_gen_step(loft_cx *cx, loft_ref g, void *out) {
@@ -3296,11 +3299,14 @@ static inline int loft_gen_step(loft_cx *cx, loft_ref g, void *out) {
         if (h->done) return 1;
         uint64_t prev_uid = cx->active_gen_uid;
         uint64_t uid = s->uid;
-        uint64_t notes = cx->gen_notes;
+        uint64_t prev_noted = cx->gen_noted;
         cx->active_gen_uid = uid;
+        cx->gen_noted = 0;
         s->resume(cx, h, out);
         cx->active_gen_uid = prev_uid;
-        if (!h->done && cx->gen_notes == notes) return 0;
+        uint64_t noted = cx->gen_noted;
+        cx->gen_noted = prev_noted;
+        if (!h->done && !noted) return 0;
         loft_gen_stepped(cx, g, uid);
         return loft_gen_exhausted(cx, g);
     }
@@ -3323,10 +3329,12 @@ static void loft_gen_peek(loft_cx *cx, loft_ref g, void *out, uint32_t size, int
             if (!buf) { fputs("loft: out of memory\n", stderr); abort(); }
             memcpy(buf, out, size);
             uint64_t prev_uid = cx->active_gen_uid;
+            uint64_t prev_noted = cx->gen_noted;
             uint64_t uid = s->uid;
             cx->active_gen_uid = uid;
             s->resume(cx, s->frame, buf);
             cx->active_gen_uid = prev_uid;
+            cx->gen_noted = prev_noted;
             s = loft_gen_of(cx, g);
             if (!s) { free(buf); return; }
             if (((loft_gen_head *) s->frame)->done) {
@@ -3352,7 +3360,7 @@ static loft_ref loft_cursor_keep_count(loft_cx *cx, loft_ref g) {
     loft_gen_slot *s = loft_gen_of(cx, g);
     if (s) s->counted = 1;
     /* A cursor that starts counting while it is stepped counts that step. */
-    cx->gen_notes++;
+    cx->gen_noted = 1;
     return g;
 }
 
@@ -3365,7 +3373,7 @@ static loft_int loft_cursor_count(loft_cx *cx, loft_ref g) {
 static void loft_cursor_set_pos(loft_cx *cx, loft_int idx, loft_int nxt) {
     loft_gen_slot *g = loft_active_gen(cx);
     if (!g) return;
-    cx->gen_notes++;
+    cx->gen_noted = 1;
     g->pending_idx = idx;
     g->pending_nxt = nxt;
 }

@@ -306,9 +306,10 @@ struct loft_cx {
     uint32_t walk_peer;
     uint64_t active_gen_uid;
     uint64_t next_gen_uid;
-    /* Counts what a running generator notes for its consumer (a position, a remainder): a
-     * step during which it did not move has nothing to hand over (`loft_gen_step`). */
-    uint64_t gen_notes;
+    /* Set when the generator being resumed notes something for its consumer (a position, a
+     * remainder): a step during which it stayed clear has nothing to hand over.  Each step
+     * keeps the flag of the step around it (`loft_gen_step`, `loft_gen_next`). */
+    uint64_t gen_noted;
     /* stored images (`loft_image.h`) */
     char *pg_refusal;
     int gate_paged;
