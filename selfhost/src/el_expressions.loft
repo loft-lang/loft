@@ -3870,6 +3870,10 @@ pub fn var_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -
     }
     return code;
   }
+  // `@FR-O-Move`'s walk rung: a local walking one parameter answers its borrow, uncopied.
+  if el_retpromo::walk_return(e, vars, code, v) {
+    return code;
+  }
   // `SkipReassigned`: two records made through the local — it is returned as it is.
   if el_ex_copy::child_allocs(e, vars, code, v) >= 2 {
     return code;

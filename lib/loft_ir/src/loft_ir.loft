@@ -18,6 +18,7 @@ use el_ir;
 use frame;
 use own;
 use binds;
+use walk_view;
 use loop_shape;
 use gen_facts;
 use ret_adopt;
