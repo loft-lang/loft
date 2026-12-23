@@ -946,9 +946,10 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     writer's own (`@FR-R-DeferredCopy`), placed from `lease` liveness, and the IR the records
     read is the same with the switch on.  Owed: a record of each copy point the C writer takes
     (a store minted into the witness), or the points decided in the IR where the records read them.
-  - *A rebind copied from inside the store it owns* — cell `O-Owner/a-rebind-copied-from-inside-
-    its-own-store-…`, switch `LOFT_C_ALIASED_PRIOR_KEEP=1`: `--native` reads **MISS** (leak), the
-    C writer's free of the old store is not in the IR the records read.  Owed: its record.
+  - *Releases only the C writer makes*: `--native` reads **MISS**, the IR the records read is
+    unchanged; owed: their records.  A rebind copied from inside its own store (`O-Owner/a-rebind-
+    copied-…`, `LOFT_C_ALIASED_PRIOR_KEEP=1`, leak); a discarded `par` answer in its row's buffer
+    (`O-Owner/a-discarded-par-answer-…`, `LOFT_C_PAR_DISCARD_FREES_BUFFER=1`, re-free).
   - *A view temp joined into a rebound local's deps* (`covered_by_deps`) — seen only in lil's
     native elaborator (`walk_fn_lints` frees twice).  Owed: a cell, a switch on the cure, a reading.
   - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
@@ -968,10 +969,9 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     that copy and of the buffer's free, and the three rows leaving `tests/catches_records.baseline`.
   - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
     cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
-    - `z0`, one value dropped twice.  Read only under `LOFT_RECORDS_HOOK_TWICE=1`, which is
-      opt-in: `dropped_must` means "hooked on every path where live", and a loop join leaves a
-      store only maybe live, so 92 correct programs read as two drops.  Owed: a path-sensitive
-      hook state.
+    - `z0`, one value dropped twice, read only under the opt-in `LOFT_RECORDS_HOOK_TWICE=1`: a
+      loop join leaves a store only maybe live, so 92 correct programs read as two drops under
+      `dropped_must` ("hooked on every path where live").  Owed: a path-sensitive hook state.
     - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
       file it under the call site's role, joined with pass one's freed store, and the identity
       test that skips it reads as may.  Owed: an answer tied to the buffer's null state.

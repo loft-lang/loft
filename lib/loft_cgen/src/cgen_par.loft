@@ -218,21 +218,29 @@ fn worker_answers_its_own(b: ir::Bundle, d: integer) -> boolean {
 }
 
 // `par_discard`'s row: the worker's result dropped with what it owns (a record only where it is
-// the queue's, `worker_answers_its_own`).
-fn discard(call: text, shape: text, own: boolean) -> text {
+// the queue's, `worker_answers_its_own`).  An answer that IS one of the row's vector buffers
+// (`bufs`) is left to the row's free of that buffer (`@FR-O-Owner`: one store, one release);
+// `LOFT_C_PAR_DISCARD_FREES_BUFFER=1` drops the test.
+fn discard(call: text, shape: text, own: boolean, bufs: vector<text>) -> text {
   if shape == "text" {
     "{{ loft_text loft_t = {call}; loft_text_free(cx, &loft_t); }}"
   } else if shape == "ref" && own {
-    "{{ loft_ref loft_r = {call}; loft_free_ref(cx, loft_r); }}"
+    other = "";
+    if (env_variable("LOFT_C_PAR_DISCARD_FREES_BUFFER") ?? "") == "" {
+      for b in bufs {
+        other += " && loft_r.store_nr != {b}.store_nr";
+      }
+    }
+    "{{ loft_ref loft_r = {call}; if (1{other}) loft_free_ref(cx, loft_r); }}"
   } else {
     "(void) {call};"
   }
 }
 
 // The statement that files a row's result (`store`), "" with `why` set where it has none.
-fn row_store(name: text, call: text, shape: text, threaded: boolean, own: boolean, why: &text) -> text {
+fn row_store(name: text, call: text, shape: text, threaded: boolean, own: boolean, bufs: vector<text>, why: &text) -> text {
   if name == "n_parallel_discard" {
-    return discard(call, shape, own);
+    return discard(call, shape, own, bufs);
   }
   dense = dense_row(shape);
   if dense != "" {
@@ -338,7 +346,7 @@ fn queue(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
   }
   call = "{cgen_names::c_name(x.b, x.dups, d)}({cx_args(wc.args)})";
   why = "";
-  store = row_store(name, call, shape, false, worker_answers_its_own(x.b, d), why);
+  store = row_store(name, call, shape, false, worker_answers_its_own(x.b, d), wc.vectors, why);
   if why != "" {
     refuse(w, why);
     return none();
@@ -385,7 +393,7 @@ fn queue(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
     }
     wc = worker_call(x, d, esz, extra);
     call = "{cgen_names::c_name(x.b, x.dups, d)}({cx_args(wc.args)})";
-    store = row_store(name, call, shape, false, worker_answers_its_own(x.b, d), why);
+    store = row_store(name, call, shape, false, worker_answers_its_own(x.b, d), wc.vectors, why);
   }
   n = temp(w, "int");
   line(w, ind, "{n} = loft_vec_len(cx, {input});");
@@ -435,7 +443,7 @@ fn threaded_site(x: Cx, w: W, name: text, input: text, esz: integer, threads: ir
   wc = worker_call(x, d, esz, fields);
   call = "{cgen_names::c_name(x.b, x.dups, d)}({cx_args(wc.args)})";
   why = "";
-  store = row_store(name, call, shape, true, worker_answers_its_own(x.b, d), why);
+  store = row_store(name, call, shape, true, worker_answers_its_own(x.b, d), [], why);
   dense = if name == "n_parallel_discard" { "" } else { dense_row(shape) };
   row_c = if dense == "" { "loft_par_slot" } else { dense };
   push = if dense == "" { "loft_par_push" } else { dense_push(shape) };

@@ -166,7 +166,9 @@ impl FnWriter<'_> {
             .then(|| dense_rows(result_shape))
             .flatten();
         let store = match result_shape {
-            _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape, d),
+            _ if name == "n_parallel_discard" => {
+                self.par_discard(&call, result_shape, d, &vec_buffers)
+            }
             _ if let Some((c, _)) = dense => format!("loft_b[loft_i] = ({c}) {call};"),
             CType::Int32 => format!("loft_b[loft_i].i = loft_w64(cx, {call});"),
             CType::Text => format!("loft_b[loft_i].t = loft_par_text_in(cx, {call});"),
@@ -257,7 +259,9 @@ impl FnWriter<'_> {
             } = Self::worker_call(cx, d, esz, &extra)?;
             let call = format!("{}({})", c_name(cx.data, d), crate::c::cx_args(&call_args));
             store = match result_shape {
-                _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape, d),
+                _ if name == "n_parallel_discard" => {
+                    self.par_discard(&call, result_shape, d, &vec_buffers)
+                }
                 _ if let Some((c, _)) = dense => format!("loft_b[loft_i] = ({c}) {call};"),
                 CType::Int32 => format!("loft_b[loft_i].i = loft_w64(cx, {call});"),
                 CType::Text => format!("loft_b[loft_i].t = loft_par_text_in(cx, {call});"),
@@ -338,7 +342,11 @@ impl FnWriter<'_> {
     /// `n_parallel_discard`'s row: the worker's result dropped with what it owns — a text, the
     /// texts of a tuple, a record that is the queue's (`worker_answers_its_own`; a store the
     /// caller had stays) — as a dropped call's temporary is released.  `(void) call` leaked them.
-    fn par_discard(&self, call: &str, shape: CType, d: u32) -> String {
+    /// A worker that answers a vector writes it into the row's buffer (`bufs`), which the row
+    /// frees after the call, so an answer that IS one of those buffers is left to that free
+    /// (`@FR-O-Owner`: one store, one release).  `LOFT_C_PAR_DISCARD_FREES_BUFFER=1` drops the
+    /// test (STORE_RECORDS.md § Open work).
+    fn par_discard(&self, call: &str, shape: CType, d: u32, bufs: &[String]) -> String {
         match shape {
             CType::Text => format!("{{ loft_text loft_t = {call}; loft_text_free(cx, &loft_t); }}"),
             CType::Tuple(id) => {
@@ -354,7 +362,20 @@ impl FnWriter<'_> {
                 )
             }
             CType::Ref if worker_answers_its_own(self.cx.data, d) => {
-                format!("{{ loft_ref loft_r = {call}; loft_free_ref(cx, loft_r); }}")
+                // `LOFT_C_PAR_DISCARD_FREES_BUFFER=1` frees the answer whatever it is: the double
+                // free this test prevents, re-created for the store records' sweep.
+                let bufs = if crate::env_once!(
+                    std::env::var_os("LOFT_C_PAR_DISCARD_FREES_BUFFER").is_some()
+                ) {
+                    &[][..]
+                } else {
+                    bufs
+                };
+                let other = bufs.iter().fold(String::new(), |mut c, b| {
+                    let _ = write!(c, " && loft_r.store_nr != {b}.store_nr");
+                    c
+                });
+                format!("{{ loft_ref loft_r = {call}; if (1{other}) loft_free_ref(cx, loft_r); }}")
             }
             CType::Ref => format!("(void) {call};"),
             _ => format!("(void) {call};"),
@@ -394,7 +415,7 @@ impl FnWriter<'_> {
             .then(|| dense_rows(result_shape))
             .flatten();
         let store = match result_shape {
-            _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape, d),
+            _ if name == "n_parallel_discard" => self.par_discard(&call, result_shape, d, &[]),
             _ if let Some((c, _)) = dense => format!("loft_b[loft_i] = ({c}) {call};"),
             CType::Int32 => format!("loft_b[loft_i].i = loft_w64(cx, {call});"),
             CType::Text => format!("loft_b[loft_i].t = loft_par_text_in(cx, {call});"),
