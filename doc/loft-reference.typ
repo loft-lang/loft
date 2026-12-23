@@ -5560,7 +5560,7 @@ By default, you can only assign and return T — no arithmetic, and no compariso
 Each bound guarantees EXACTLY the operations in this table, and no more — a `+` under `Numeric` is refused as surely as one under no bound at all. Each names the FEWEST methods it needs, because the operators are derived: `\<`, `\<=`, `\>` and `\>=` all read `compare`, and `!=` comes from `==`.
 
 ```
-Ordered    — declares `compare`; gives you `<=>`, `<`, `<=`, `>`, `>=`
+Ordered    — declares `compare`; gives you `<=>`, `<`, `<=`, `>`, `>=`, and `==`, `!=`
 Equatable  — declares nothing; every type has `==` and `!=`
 Addable      — `+` only.  NOT `-`
 Numeric      — `*` and the UNARY `-a`.  NOT `+`, NOT `/`
@@ -5784,7 +5784,7 @@ fn test_two_variables() {
 The compiler rejects operations the bound does not cover, and it says which:
 
 ```
-`x + y` on unbounded T   — "generic type T: operator '+' requires a concrete type"
+`x + y` on unbounded T   — "generic type T: operator '+' needs the bound `Addable`; add it to the bounds of T"
 `x.field` on T           — "generic type T: field access requires a concrete type"
 ```
 
@@ -8246,7 +8246,7 @@ Where one value stands against another: what `compare` answers.  An enum rather 
 == Interfaces
 
 ```rust
-pub interface Ordered {
+pub interface Ordered: Equatable {
   operator compare(self: Self, other: Self) -> Ordering
 }
 ```
@@ -8254,6 +8254,7 @@ pub interface Ordered {
 Standard interfaces for bounded generic functions. A type satisfies an interface by defining the `operator` method or the method it names — a built-in type by the stdlib's own, a program's type by its own (`formal/operators.md`). Types that support the `\<` comparison operator. Satisfied by integer, single, float, text, and any type defining `operator compare`.
 `boolean` is NOT among them, deliberately: it satisfies Equatable below and has no ordering, so `false \< true` is a refusal rather than a convention the language picks for you.  A program that wants it says so — `(a as integer) \< (b as integer)`.  The same line bounds how null is ordered: that applies to the ordered types only, and a boolean null still compares with `==` like every other scalar.
 ONE method is all a type has to define: inside a generic bounded by this, `\<`, `\<=`, `\>` and `\>=` all read it, each evaluating its operands exactly once.
+`==` and `!=` come with it, as with every type: they compare content, never the order.  Two values an order ranks alike (`(a \<=\> b) == Equal`) can still differ under `==`.
 
 ```rust
 pub interface Equatable {

@@ -72,7 +72,7 @@
 <h2 id="bounded-generics-with-interfaces">Bounded generics with interfaces</h2>
 <p>By default, you can only assign and return T — no arithmetic, and no comparison either: <code>a == b</code> on an unbounded T is refused. To use an operator on T, add an interface bound.</p>
 <p>Each bound guarantees EXACTLY the operations in this table, and no more — a <code>+</code> under <code>Numeric</code> is refused as surely as one under no bound at all. Each names the FEWEST methods it needs, because the operators are derived: <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code> all read <code>compare</code>, and <code>!=</code> comes from <code>==</code>.</p>
-<pre><code>Ordered    — declares `compare`; gives you `&lt;=&gt;`, `&lt;`, `&lt;=`, `&gt;`, `&gt;=`
+<pre><code>Ordered    — declares `compare`; gives you `&lt;=&gt;`, `&lt;`, `&lt;=`, `&gt;`, `&gt;=`, and `==`, `!=`
 Equatable  — declares nothing; every type has `==` and `!=`
 Addable      — `+` only.  NOT `-`
 Numeric      — `*` and the UNARY `-a`.  NOT `+`, NOT `/`
@@ -248,7 +248,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">show</span>(tiles) == <span class="st">"tiles:2"</span> &amp;&amp; <span class="fn-call">show</span>(heights) == <span class="st">"[3][5]"</span>, <span class="st">"{show(heights)}"</span>);
 }</code></pre>
 <h2 id="disallowed-operations">Disallowed operations</h2>
-<p>The compiler rejects operations the bound does not cover, and it says which: <code>x + y</code> on unbounded T   — "generic type T: operator <code>+</code> requires a concrete type" <code>x.field</code> on T           — "generic type T: field access requires a concrete type" The same wording covers an operator OUTSIDE a bound: <code>x + y</code> under <code>Numeric</code> and <code>x - y</code> under <code>Addable</code> are refused in exactly those words.</p>
+<p>The compiler rejects operations the bound does not cover, and it says which: <code>x + y</code> on unbounded T   — "generic type T: operator <code>+</code> needs the bound <code>Addable</code>; add it to the bounds of T" <code>x.field</code> on T           — "generic type T: field access requires a concrete type" The same wording covers an operator OUTSIDE a bound: <code>x + y</code> under <code>Numeric</code> and <code>x - y</code> under <code>Addable</code> are refused in exactly those words.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {
   <span class="fn-call">test_identity</span>();
   <span class="fn-call">test_pick_second</span>();
@@ -354,7 +354,7 @@ fn test_vector_generics() {
 // Each names the FEWEST methods it needs, because the operators are derived:
 // `&lt;`, `&lt;=`, `&gt;` and `&gt;=` all read `compare`, and `!=` comes from `==`.
 //
-//   Ordered    — declares `compare`; gives you `&lt;=&gt;`, `&lt;`, `&lt;=`, `&gt;`, `&gt;=`
+//   Ordered    — declares `compare`; gives you `&lt;=&gt;`, `&lt;`, `&lt;=`, `&gt;`, `&gt;=`, and `==`, `!=`
 //   Equatable  — declares nothing; every type has `==` and `!=`
 //   Addable      — `+` only.  NOT `-`
 //   Numeric      — `*` and the UNARY `-a`.  NOT `+`, NOT `/`
@@ -575,7 +575,7 @@ fn test_two_variables() {
 }
 // ## Disallowed operations
 // The compiler rejects operations the bound does not cover, and it says which:
-//   `x + y` on unbounded T   — "generic type T: operator '+' requires a concrete type"
+//   `x + y` on unbounded T   — "generic type T: operator '+' needs the bound `Addable`; add it to the bounds of T"
 //   `x.field` on T           — "generic type T: field access requires a concrete type"
 // The same wording covers an operator OUTSIDE a bound: `x + y` under `Numeric`
 // and `x - y` under `Addable` are refused in exactly those words.
