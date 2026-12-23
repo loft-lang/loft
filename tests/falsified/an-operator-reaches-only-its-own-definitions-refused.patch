@@ -1,0 +1,89 @@
+diff --git b/src/data.rs a/src/data.rs
+index 3e0bc74860..e4a18c26a6 100644
+--- b/src/data.rs
++++ a/src/data.rs
+@@ -324,16 +324,6 @@ static OPERATORS: &[&str] = &[
+     "OpConv", "OpCast",
+ ];
+ 
+-/// Is the operator definition `name` a member of the family `op` (`OpNe` → `OpNeInt`, `OpNeRef`)?
+-/// A member is the family's name followed by its type's, which starts with a capital letter, or
+-/// the family's name alone.  A plain prefix test also took `OpNewRecord` into `!=`, `OpRemove…`
+-/// into `%`, `OpLength…` into `<=` and `OpGet…` into `>=`, where an operand that fitted their
+-/// first parameters reached them: `p != 1` built a record.
+-fn op_family_member(name: &str, op: &str) -> bool {
+-    name.strip_prefix(op)
+-        .is_some_and(|rest| rest.chars().next().is_none_or(char::is_uppercase))
+-}
+-
+ pub static I32: Type = Type::Integer(IntegerSpec::signed32());
+ 
+ /// Full-width integer (post-2c, 8 bytes, i64 range up to u32::MAX bound).
+@@ -8003,7 +7993,7 @@ impl Data {
+                     max_op = max_op.max(i32::from(def.op_code));
+                 }
+                 for op in OPERATORS {
+-                    if op_family_member(&def.name, op) {
++                    if def.name.starts_with(op) {
+                         self.possible
+                             .entry((*op).to_string())
+                             .or_default()
+@@ -12785,7 +12775,7 @@ impl Data {
+         }
+         if self.def(d_nr).is_operator() {
+             for op in OPERATORS {
+-                if op_family_member(&self.def(d_nr).name, op) {
++                if self.def(d_nr).name.starts_with(op) {
+                     if !self.possible.contains_key(*op) {
+                         self.possible.insert((*op).to_string(), Vec::new());
+                     }
+diff --git b/src/parser/calls.rs a/src/parser/calls.rs
+index 2e70d5d052..a00d9be360 100644
+--- b/src/parser/calls.rs
++++ a/src/parser/calls.rs
+@@ -1449,14 +1449,6 @@ impl Parser {
+             if value(a) && value(b) && !both_bool && !bool_int {
+                 return Type::Null;
+             }
+-            // `@FR-E-Truthy`: the same fallback between a RECORD and a value — `p == 1`,
+-            // `Circle { r: 2 } == "x"` — compared "the record is there" with "the value is
+-            // true" and answered `true` for every pair.  A record's null check is a record
+-            // or `null` on the other side, never a scalar.
+-            let record = |t: &Type| matches!(t, Type::Reference(..) | Type::Enum(_, true, _));
+-            if (record(a) && value(b)) || (value(a) && record(b)) {
+-                return Type::Null;
+-            }
+         }
+         // @PLN102 pre-freeze — an enum compared to a RAW integer coerces the enum to
+         // its INTERNAL discriminant (`OpConvIntFromEnum`, +1-biased so variant 0 is
+diff --git b/src/parser/control.rs a/src/parser/control.rs
+index 9313c8018f..b008edef07 100644
+--- b/src/parser/control.rs
++++ a/src/parser/control.rs
+@@ -7672,11 +7672,7 @@ impl Parser {
+         let outer_head = self.in_control_head;
+         self.in_control_head = true;
+         let cond_at = self.lexer.peek().position;
+-        // `@FR-F-Target-Pos` — a condition is no destination: a literal in it is text, never a
+-        // value the enclosing return position builds (`if t != "" {…}` in a `-> SqlText` body).
+-        let outer_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
+         let tp = self.expression(&mut test);
+-        self.expected = outer_expected;
+         let cond_fact = std::mem::take(&mut self.operand_fact);
+         self.check_subject(&cond_fact, "branching on it"); // @PLN187
+         self.in_control_head = outer_head;
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index 1efbd54d6c..7b253e452e 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -1914,10 +1914,7 @@ impl Parser {
+         let outer_head = self.in_control_head;
+         self.in_control_head = true;
+         let cond_at = self.lexer.peek().position;
+-        // `@FR-F-Target-Pos` — a condition is no destination (as `parse_if_expecting`'s).
+-        let outer_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
+         let cond_tp = self.expression(&mut cond);
+-        self.expected = outer_expected;
+         self.in_control_head = outer_head;
+         // The same coercion `if` performs — a `while` over a collection handle is the
+         // identical position, and reading a pointer's first byte as the flag is how the
