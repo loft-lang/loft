@@ -1331,7 +1331,6 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
   // `Box<T>` and `B.Item` rank as the concrete types the binding names (@PLN165 D5,
   // `@FR-G-Companion`): the associated bindings above, and the open instances it closes.
   el_types::open_instance_bindings(e, d, fb.vars, fb.types);
-  tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
   params = visible_params(e, d);
   r: vector<integer> = [];
   for p in params[0..len(args)] {
@@ -1341,7 +1340,7 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
     // (A `&Self` / `&T` parameter ranks on the data it links, `rank` peeling the link on both
     // sides, not by a value conversion — `@FR-B-RefType`.)
     k = if len(tv) > 0 || el_types::names_type_var(e, p) {
-      kb = rank(e, arg, el_types::close_open(e, substitute_all(p, fb), tbinds));
+      kb = rank(e, arg, el_ex_base::bind_holders(e, p, fb.vars, fb.types));
       if kb < 0 || kb >= CONVERSION { -1 } else { GENERIC }
     } else {
       rank(e, arg, p)

@@ -2420,6 +2420,31 @@ pub fn enum_order_stub(e: el::El, d: integer, bound: ir::TypeT) -> integer {
   if kr == "OpLt" { el::def_nr(e, "OpLtInt") } else if kr == "#compare" { el::def_nr(e, "t_7integer_#compare") } else { -1 }
 }
 
+fn names_a_holder(e: el::El, bounds: vector<ir::TypeT>, holders: vector<integer>) -> boolean {
+  for b in bounds {
+    for h in holders {
+      if el_types::type_mentions(e, b, h) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// `Type::substitute_all` with the open instances closed (`close_open`): every holder replaced by
+// its bound, once.  A bound that names another holder (`A := B, B := A`, a generic calling one
+// whose variables share its names) must not be substituted again, so there `close_open` binds
+// alone — it does not walk a bound it brought in, and after `substitute` it would swap them back.
+pub fn bind_holders(e: el::El, t: ir::TypeT, holders: vector<integer>, bounds: vector<ir::TypeT>) -> ir::TypeT {
+  r = t;
+  if len(holders) < 2 || !names_a_holder(e, bounds, holders) {
+    for h in holders {
+      r = substitute(r, h, bounds[h#index] ?? ir::TyVoid);
+    }
+  }
+  el_types::close_open(e, r, [for b in holders { el_types::TypeBinding { holder: b, bound: bounds[b#index] ?? ir::TyVoid } }])
+}
+
 pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: substitute_code(e, inner, h, bound) },
