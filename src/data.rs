@@ -9349,6 +9349,31 @@ impl Data {
         }
     }
 
+    /// `@FR-F-Ret` — does `held` hold a record of another definition than `ret` names?  Such a
+    /// record is never a function's return buffer: renamed onto it, the buffer the caller
+    /// handed holds a record of another layout, and its displaced free releases the caller's
+    /// store.  A variant is its enum's record, and a record enum is the same heap record as a
+    /// struct (`Type::heap_def_nr`).  The parser asks it before it renames a local onto the
+    /// buffer, the store records after (`Run::buffer_answer`).
+    #[must_use]
+    pub fn another_record(&self, held: &Type, ret: &Type) -> bool {
+        let record_of = |d: u32| {
+            if self.def_type(d) == DefType::EnumValue {
+                self.def(d).parent()
+            } else {
+                d
+            }
+        };
+        let is_record = |d: u32| {
+            matches!(
+                self.def_type(d),
+                DefType::Struct | DefType::Enum | DefType::EnumValue
+            )
+        };
+        matches!((held.heap_def_nr(), ret.heap_def_nr()),
+            (Some(vd), Some(rd)) if is_record(vd) && is_record(rd) && record_of(vd) != record_of(rd))
+    }
+
     /// The roots a unit or a generated program names its sources from: `hosted_root` for a hosted
     /// unit (its package's parent), else the program's directory (`source_name::program_dir`: its
     /// project root, else its `main`'s directory); and the directory

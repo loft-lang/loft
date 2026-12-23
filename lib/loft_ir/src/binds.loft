@@ -1997,6 +1997,27 @@ pub fn answers_a_copy(def: ir::Definition) -> boolean {
   def.synthetic == "value_body" || def.name.starts_with("n___lambda") && hidden_return_buffer_attr(def) != null && own::answers_a_store(def.returned[0] ?? ir::TyVoid)
 }
 
+// The record definition a heap type names (a variant's is its enum's), or -1
+// (`Data::another_record`'s `record_of`).
+fn heap_record(b: ir::Bundle, t: ir::TypeT) -> integer {
+  d = match base(t) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  x = b.data.definitions[d] ?? return -1;
+  // `DefType`'s ordinals: 3 an enum, 4 its variant, 5 a struct.
+  if x.def_type == 4 {
+    return x.parent;
+  }
+  if x.def_type == 3 || x.def_type == 5 { d } else { -1 }
+}
+
+// `@FR-F-Ret` — does `held` hold a record of another definition than `ret` names
+// (`Data::another_record`)?  Such a record is never a function's return buffer: renamed onto it,
+// the caller's store holds another layout and its displaced free releases a store the caller owns.
+pub fn another_record(b: ir::Bundle, held: ir::TypeT, ret: ir::TypeT) -> boolean {
+  vd = heap_record(b, held);
+  rd = heap_record(b, ret);
+  vd >= 0 && rd >= 0 && vd != rd
+}
+
 // src/use_analysis.rs fn answers_its_buffer — does `fn_nr` answer its hidden return buffer on
 // every exit?  A caller handing a local as that buffer (S1) then gets back the store the local
 // held, or one minted into its null.  The reuse summary `answers_live_buffer` is the one home.

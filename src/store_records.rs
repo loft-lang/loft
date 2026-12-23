@@ -1459,10 +1459,12 @@ struct Run<'a> {
     /// lives on, and the heap graphs follow stores, not the records within one, so they veto
     /// none of them.
     sibling_write_found: BTreeSet<Finding>,
-    /// A body a call through a function value reaches answering a store a parameter holds
-    /// (`Run::value_answer`, `@FR-O-Opaque`).  The second free is the caller's, in another
-    /// frame, which the heap graphs of this one do not follow, so they veto none of them.
-    value_answer_found: BTreeSet<Finding>,
+    /// A function breaking its contract with its caller: a body a call through a function value
+    /// reaches answering a store a parameter holds (`Run::value_answer`, `@FR-O-Opaque`), a
+    /// return buffer holding a record of another definition (`Run::buffer_answer`,
+    /// `@FR-F-Ret`).  The fault is the caller's, in another frame, which the heap graphs of
+    /// this one do not follow, so they veto none of them.
+    caller_contract_found: BTreeSet<Finding>,
     /// The `par` loops being read, innermost last: the iterated vector and the worker, from
     /// each `n_parallel_queue_ref` until its `n_parallel_buf_drop_ref` (`Run::par_row`).
     par_sources: Vec<(Val, u32)>,
@@ -1564,7 +1566,7 @@ impl Run<'_> {
             || self.inline_slot_found.contains(f)
             || self.relay_end_found.contains(f)
             || self.sibling_write_found.contains(f)
-            || self.value_answer_found.contains(f)
+            || self.caller_contract_found.contains(f)
             || (f.kind != "leak" && self.tuple_handed.contains(&f.site))
     }
 
@@ -1991,7 +1993,7 @@ fn run_fn<'a>(
         inline_slot_found: BTreeSet::new(),
         relay_end_found: BTreeSet::new(),
         sibling_write_found: BTreeSet::new(),
-        value_answer_found: BTreeSet::new(),
+        caller_contract_found: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
         releasing: false,
