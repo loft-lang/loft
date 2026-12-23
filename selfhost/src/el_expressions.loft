@@ -958,6 +958,18 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
           if kpo != null {
             kpb.operators[len(kpb.operators) - 1] = kpo!;
             code = ir::NdBlock { block: [kpb] };
+            // The copied roots leave the result's deps (`ls.retain(|d| !roots.contains(d))`):
+            // a copied capture is the caller's own store, so the closure is no borrow of it.
+            kgone: vector<integer> = [];
+            for kr in keyed_copied_roots(e, vars, kpo!) {
+              if kr >= 0 && kr < len(vars.vars) && vars.vars[kr]!.argument {
+                kgone += [attr_nr(el::def(e, e.context), el_vars::name_of(vars, kr))];
+              }
+            }
+            if len(kgone) > 0 {
+              kr1 = el::def(e, e.context).returned[0] ?? result;
+              e.b.data.definitions[e.context].returned = [el_types::with_deps(kr1, [for d in el_types::deps(kr1) if !kgone.contains(d) { d }])];
+            }
           }
         }
       },
