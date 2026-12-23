@@ -1,0 +1,262 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — loft#2960, `@FR-L-CapOwn`: a `return` inside a loop is the frame's end on that path, so
+// the closure it answers takes along the stores its record captured, and the frame's releases
+// ahead of it name none of them.  A forward walk knows which backing each captured local names and
+// which record captured it; a release on the way out of a store the leaving record holds on EVERY
+// path to it is dropped, and where the walk cannot say, the release stands.  Part of the scope and
+// lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_scan;
+use scope_rebound_captures;
+use ir_pass_tree;
+
+struct Named {
+  local: integer,
+  of: integer
+}
+
+// What holds on every path to the point the walk has reached: the backing whose store a local
+// names, the backings whose store a closure record captured, and the record local whose closure a
+// fn-ref local holds.
+struct Held {
+  backing: vector<Named>,
+  stores: vector<scope_scan::VarList>,
+  closure: vector<Named>
+}
+
+struct Exits {
+  database: integer,
+  set_dbref: integer,
+  get_field: integer,
+  get_dbref: integer,
+  free_ref: integer,
+  free_distinct: integer,
+  changed: boolean
+}
+
+fn copy_held(h: Held) -> Held {
+  Held {
+    backing: [for n in h.backing { Named { local: n.local, of: n.of } }],
+    stores: [for s in h.stores { scope_scan::VarList { v: s.v, items: [for i in s.items { i }] } }],
+    closure: [for n in h.closure { Named { local: n.local, of: n.of } }]
+  }
+}
+
+fn named(m: vector<Named>, local: integer) -> integer {
+  for n in m {
+    if n.local == local {
+      return n.of;
+    }
+  }
+  -1
+}
+
+// `v` names another store from here on.
+fn forget(h: Held, v: integer) {
+  h.backing = [for n in h.backing if n.local != v && n.of != v { Named { local: n.local, of: n.of } }];
+  h.closure = [for n in h.closure if n.local != v && n.of != v { Named { local: n.local, of: n.of } }];
+  h.stores = [for s in h.stores if s.v != v { scope_scan::VarList { v: s.v, items: [for i in s.items if i != v { i }] } }];
+}
+
+// Keep what `other` holds too.
+fn meet(h: Held, other: Held) {
+  h.backing = [for n in h.backing if named(other.backing, n.local) == n.of { Named { local: n.local, of: n.of } }];
+  h.closure = [for n in h.closure if named(other.closure, n.local) == n.of { Named { local: n.local, of: n.of } }];
+  h.stores = [for s in h.stores if scope_scan::list_has_key(other.stores, s.v) {
+    theirs = scope_scan::list_of(other.stores, s.v);
+    scope_scan::VarList { v: s.v, items: [for i in s.items if scope_fn::has(theirs, i) { i }] }
+  }];
+}
+
+// Drop the releases a `return` inside a loop would make of what the returned closure holds.
+pub fn keep_captures_at_loop_returns(b: ir::Bundle, from: integer, settled: vector<boolean>, ops: scope_scan::Ops) {
+  if env_variable("LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES") != null {
+    return;
+  }
+  for d in b.data.definitions {
+    i = d#index;
+    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d.code) == 0 || !returns_in_a_loop(d.code[0]!, false) {
+      continue;
+    }
+    x = Exits {
+      database: ops.database,
+      set_dbref: ops.set_dbref,
+      get_field: ops.get_field,
+      get_dbref: ops.get_dbref,
+      free_ref: ops.free_ref,
+      free_distinct: ops.free_if_distinct,
+      changed: false
+    };
+    h = Held { backing: [], stores: [], closure: [] };
+    code = exit_walk(b, d.variables, x, d.code[0]!, h, false);
+    if x.changed {
+      b.data.definitions[i].code = [code];
+    }
+  }
+}
+
+fn returns_in_a_loop(n: ir::Node, in_loop: boolean) -> boolean {
+  u = scope_fn::unspan(n);
+  if in_loop && u is NdReturn {
+    return true;
+  }
+  inner = in_loop || u is NdLoop;
+  for c in scope_fn::children(u) {
+    if returns_in_a_loop(c, inner) {
+      return true;
+    }
+  }
+  false
+}
+
+// The record local of the closure `v` builds as its value, -1 for none.
+fn built_closure(v: ir::Node) -> integer {
+  match scope_fn::unspan(v) {
+    NdFnRef { var: r } => if r == scope_fn::NONE { -1 } else { r },
+    NdBlock { block } => if len(block[0]!.operators) > 0 { built_closure(block[0]!.operators[-1]!) } else { -1 },
+    NdInsert { items } => if len(items) > 0 { built_closure(items[-1]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// Does control never reach the statement after `v`?
+fn leaves(v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdReturn | NdBreak | NdContinue => true,
+    NdBlock { block } => len([for op in block[0]!.operators if leaves(op) { 1 }]) > 0,
+    NdInsert { items } => len([for op in items if leaves(op) { 1 }]) > 0,
+    NdIf { t, f } => leaves(t) && leaves(f),
+    _ => false
+  }
+}
+
+fn exit_walk(b: ir::Bundle, f: ir::Function, x: Exits, n: ir::Node, h: Held, in_loop: boolean) -> ir::Node {
+  match n {
+    NdLoop { block } => {
+      // What the body touches is not known at its head, on any pass.
+      for op in block[0]!.operators {
+        forget_touched(x, op, h);
+      }
+      pass = copy_held(h);
+      return ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, exit_list(b, f, x, block[0]!.operators, pass, true))] };
+    },
+    NdBlock { block } => return ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, exit_list(b, f, x, block[0]!.operators, h, in_loop))] },
+    NdInsert { items } => return ir::NdInsert { items: exit_list(b, f, x, items, h, in_loop) },
+    NdIf { cond, t, f: alt } => {
+      c2 = exit_walk(b, f, x, cond, h, in_loop);
+      other = copy_held(h);
+      t2 = exit_walk(b, f, x, t, h, in_loop);
+      f2 = exit_walk(b, f, x, alt, other, in_loop);
+      if leaves(t2) {
+        h.backing = other.backing;
+        h.stores = other.stores;
+        h.closure = other.closure;
+      } else if !leaves(f2) {
+        meet(h, other);
+      }
+      return ir::NdIf { cond: c2, t: t2, f: f2 };
+    },
+    NdSet { var: v, inner } => {
+      rhs = exit_walk(b, f, x, inner, h, in_loop);
+      bk = scope_rebound_captures::built_backing(rhs, x.database, x.get_field);
+      r = built_closure(rhs);
+      if r < 0 {
+        g = ir_pass_tree::var_of(rhs) ?? -1;
+        if g >= 0 {
+          r = named(h.closure, g);
+        }
+      }
+      forget(h, v);
+      if bk >= 0 && bk != v {
+        h.backing += [Named { local: v, of: bk }];
+      }
+      if r >= 0 {
+        h.closure += [Named { local: v, of: r }];
+      }
+      return ir::NdSet { var: v, inner: rhs };
+    },
+    NdCall { def_nr: d, args } => {
+      walked = [for a in args { exit_walk(b, f, x, a, h, in_loop) }];
+      call = ir::NdCall { def_nr: d, args: walked };
+      at = if len(walked) > 0 { ir_pass_tree::var_of(walked[0]!) ?? -1 } else { -1 };
+      if at < 0 {
+        return call;
+      }
+      if d == x.database {
+        forget(h, at);
+      } else if d == x.set_dbref {
+        c = if len(walked) > 2 { ir_pass_tree::var_of(walked[2]!) ?? -1 } else { -1 };
+        if c < 0 {
+          h.stores = [for s in h.stores if s.v != at { scope_scan::VarList { v: s.v, items: [for i in s.items { i }] } }];
+        } else {
+          // A record that only borrows the capture leaves it to the frame.
+          off = ir_pass_tree::int_of(walked[1]!) ?? -1;
+          bk = named(h.backing, c);
+          if off >= 0 && bk >= 0 && scope_rebound_captures::cascade_frees_slot(b, f, at, off, x.free_ref, x.get_dbref) {
+            scope_scan::list_add(h.stores, at, bk);
+          }
+        }
+      } else {
+        gone = scope_rebound_captures::released_local(call, x.free_ref, x.free_distinct);
+        if gone >= 0 {
+          forget(h, gone);
+        }
+      }
+      return call;
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for ch in kids { exit_walk(b, f, x, ch, h, in_loop) }])
+}
+
+fn exit_list(b: ir::Bundle, f: ir::Function, x: Exits, ops: vector<ir::Node>, h: Held, in_loop: boolean) -> vector<ir::Node> {
+  answered = -1;
+  if in_loop {
+    for op in ops {
+      match scope_fn::unspan(op) {
+        NdReturn { inner } => if answered < 0 { answered = ir_pass_tree::var_of(inner) ?? -1; },
+        _ => {}
+      }
+    }
+  }
+  out: vector<ir::Node> = [];
+  for op in ops {
+    if answered >= 0 {
+      gone = scope_rebound_captures::released_local(op, x.free_ref, x.free_distinct);
+      r = named(h.closure, answered);
+      if gone >= 0 && r >= 0 && scope_fn::has(scope_scan::list_of(h.stores, r), gone) {
+        out += [ir::NdNull];
+        x.changed = true;
+        continue;
+      }
+    }
+    out += [exit_walk(b, f, x, op, h, in_loop)];
+  }
+  out
+}
+
+fn forget_touched(x: Exits, n: ir::Node, h: Held) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: v } => forget(h, v),
+    NdCall { def_nr: d, args } => if (d == x.database || d == x.set_dbref) && len(args) > 0 {
+      v = ir_pass_tree::var_of(args[0]!);
+      if v != null {
+        forget(h, v!);
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    forget_touched(x, c, h);
+  }
+}

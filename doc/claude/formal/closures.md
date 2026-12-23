@@ -120,7 +120,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  other.  A closure record that LEAVES its defining frame takes the release over:
                  its cascade frees what it adopted, so the frame must not.  A record left BEHIND
                  never frees at all — the fn-ref type carries its frame dep so the scope sweep
-                 skips it — so there the frame's release is the store's only one.  The record's
+                 skips it — so there the frame's release is the store's only one.  In a loop
+                 the pass is the frame of what it binds: a record that ends with its pass
+                 lets go of every capture bound outside it, and a `return` inside the loop is
+                 the frame's end on that path, where the leaving record takes its captures.  The record's
                  reach is its CASCADE: a capture attribute the cascade does not follow is not
                  covered by any adoption, whatever the free-suppression believes.
                  The release a leaving closure takes over is the WHOLE of one — the
@@ -265,14 +268,6 @@ site, which only a NON-EMPTY keyed literal reaches, and keeps the `Set(v, Null)`
 now names.  Guard `1447b-a-captured-keyed-local-rebinds-into-a-fresh-store.loft`;
 `1324-…`'s keyed cell asserts the answer it used to leave open on purpose.
 
-The paragraph it replaces, kept because the shape of the question is worth reading: `e =
-[Row { k: 1, v: 51 }]` over a captured `hash` / `sorted` / `index` REFILLS the existing store
-rather than minting one, so the closure reads the reassigned value where the vector and struct
-spellings read the build-time one. Both are "the closure kept its `DbRef`"; what differs is
-whether a rebind mints. Measured on all three keyed kinds, both backends, and unchanged by
-loft#1324's fix — the store-lifetime half is correct either way, so this is a contract question
-rather than a leak, and it is open.
-
 ⚠ **Measured 2026-09-08 (loft#1447), and the shape of the fix is now known even though the
 contract call is not.** Both emission sites are the same two lines wearing different names —
 `state::codegen::gen_keyed_null` and `generation::dispatch::emit_null_dbref`, each `if first {
@@ -325,6 +320,11 @@ vector shares it — mutating a field of the captured value afterwards shows up 
               spelled out or inferred from a literal, comprehension, `map` or generic instance);
               open-set per-element state lives in ordinary data fields beside a non-capturing
               `fn` field.
+              A STORED tuple is such a holder: a tuple that is a collection element, a struct
+              field, a capture, or a returned value with a text, a collection or a record in it
+              keeps a function's number in its `fn` member, so a capturing closure is refused
+              there, written in place, held in a tuple local, or handed to a callee that stores
+              the tuple.  A tuple of the frame holds one, is copied and is handed on.
               A fn LOCAL is capturing for this rule and for a fn-ref struct field when it ever
               held a closure: one built in this frame, one a call minted and handed it, or one
               read out of a tuple of this frame.  Such a local goes into neither a
@@ -362,9 +362,8 @@ with the closure's environment in scope.
 - **D-clo-53** — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas and
   the closure they may share has no name of its own, or a name that does not hold it on every run:
   an arm of the choice is a lambda literal (`a = if c { fwd } else { fn(q) { q + k } }`), `fwd` is
-  bound again under a condition, the answer is held in a local first (`r = if d { g } else { h };
-  r`), or a lambda built in a loop is returned from it (loft#2960).  The caller reads a released closure, or
-  one is leaked.  The workaround: give each closure its own name before the branch, and return the
+  bound again under a condition, or the answer is held in a local first (`r = if d { g } else { h };
+  r`).  The caller reads a released closure, or one is leaked.  The workaround: give each closure its own name before the branch, and return the
   branch itself (`oth = fn(q) { q + k }; a = if c { fwd } else { oth }; …; if d { g } else { h }`).
   Closes with closures as values (@PLN239 P5).
 

@@ -111,6 +111,10 @@ pub fn demote_site(st: State, site: integer) {
   cur = skey(site, false);
   old = skey(site, true);
   got = info_get(st.stores, cur);
+  if got == null {
+    st.dropped_must = iset_rem(st.dropped_must, cur);
+    st.dropped_unless = [for du in st.dropped_unless if pair_a(du) != cur { du }];
+  }
   if got != null {
     info = got!;
     st.stores = stores_rem(st.stores, cur);
@@ -122,6 +126,15 @@ pub fn demote_site(st: State, site: integer) {
     } else {
       st.tagged = iset_rem(st.tagged, old);
     }
+    // Its hook state goes with it, as its tag does; the store minted next starts with none.
+    was_hooked = iset_has(st.dropped_must, cur);
+    st.dropped_must = iset_rem(st.dropped_must, cur);
+    if was_hooked && (old_quiet || iset_has(st.dropped_must, old)) {
+      st.dropped_must = iset_add(st.dropped_must, old);
+    } else {
+      st.dropped_must = iset_rem(st.dropped_must, old);
+    }
+    st.dropped_unless = [for du in st.dropped_unless { if pair_a(du) == cur { pair_u16(old, pair_b(du)) } else { du } }];
     old_got = info_get(st.stores, old);
     merged = if old_got != null {
       ji = join_info(old_got!, SInfo { sk: old, ..info });
