@@ -1914,7 +1914,10 @@ impl Parser {
         let outer_head = self.in_control_head;
         self.in_control_head = true;
         let cond_at = self.lexer.peek().position;
+        // `@FR-F-Target-Pos` — a condition is no destination (as `parse_if_expecting`'s).
+        let outer_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
         let cond_tp = self.expression(&mut cond);
+        self.expected = outer_expected;
         self.in_control_head = outer_head;
         // The same coercion `if` performs — a `while` over a collection handle is the
         // identical position, and reading a pointer's first byte as the flag is how the

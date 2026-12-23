@@ -7672,7 +7672,11 @@ impl Parser {
         let outer_head = self.in_control_head;
         self.in_control_head = true;
         let cond_at = self.lexer.peek().position;
+        // `@FR-F-Target-Pos` — a condition is no destination: a literal in it is text, never a
+        // value the enclosing return position builds (`if t != "" {…}` in a `-> SqlText` body).
+        let outer_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
         let tp = self.expression(&mut test);
+        self.expected = outer_expected;
         let cond_fact = std::mem::take(&mut self.operand_fact);
         self.check_subject(&cond_fact, "branching on it"); // @PLN187
         self.in_control_head = outer_head;

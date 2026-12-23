@@ -650,7 +650,7 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
       }
       def = hd!;
       if !any_drop_hook_of(r.b)
-          || opt_lease::copy_reach(r.b, tp) == 0
+          || !opt_vr_leaves::owns_droppable(r.b, tp)
           || opt_names::drop_cascade_nr(r.b, def) < 0 {
         return;
       }
