@@ -12,6 +12,9 @@ by file, line and kind.  An operator site is SAME-ENUM when every operator on it
 values of one enum (`a == b`, `a < b`) — no integer is in the program's text, and B keeps it.
 """
 import glob, re, collections
+import argparse
+
+argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
 
 KIND = {
     'src/parser/call_args.rs:429': 'argument',
@@ -41,7 +44,7 @@ def is_test(f):
 conv = set()
 ops = collections.defaultdict(list)
 for p in glob.glob('out/*.txt'):
-    for l in open(p, errors='replace'):
+    for l in open(p, encoding='utf-8', errors='replace'):
         l = l.strip()
         m = re.match(r'Q29CONV (\S+):(\d+) caller=(\S+)', l)
         if m:

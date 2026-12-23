@@ -122,11 +122,8 @@ pub(crate) struct FactCx<'a> {
     hooks: FactHooks,
     all: std::collections::HashMap<&'static str, std::collections::HashMap<u32, String>>,
     _spans: [crate::data::ScopedSpan; 3],
-    /// The parameter walks' caches over one header pass (`headers::params_of`): each kept
-    /// answer is one no root can change.
-    pub(crate) param_walks: [std::collections::HashMap<u32, Vec<bool>>; 3],
-    /// Per definition, does its call graph reach a call cycle (`headers::params_of`)?
-    pub(crate) reaches_cycle: Option<Vec<bool>>,
+    /// The parameter walks over one header pass (`headers::params_of`), one per kind.
+    pub(crate) param_walks: [crate::parser::ParamWalk; 3],
 }
 
 /// The facts whose answer a layer above this one computes, handed in by the driver
@@ -150,7 +147,6 @@ impl<'a> FactCx<'a> {
             hooks,
             all: std::collections::HashMap::new(),
             param_walks: Default::default(),
-            reaches_cycle: None,
             _spans: [
                 crate::parser::param_writes_summary_lazy(data),
                 crate::use_analysis::written_params_summary_lazy(data),

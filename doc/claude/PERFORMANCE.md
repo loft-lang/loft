@@ -693,7 +693,9 @@ and guarded by a COUNT, never by a time (@PLN166).
   per definition), and `compiled stdlib: … (N us)` is the dispatch mark.  Past the front end,
   `close_program` prints one line naming each whole-program rewrite pass's time, and
   `value_records` one naming its analysis steps (the site gate summed over the fixpoint's
-  rounds, the callers it walked, and the five costliest).  Under `loft test` each file prints
+  rounds, the callers it walked, and the five costliest).  A run that writes or checks file
+  headers (a per-file job, `LOFT_WRITE_HEADERS`) prints `headers`, the header pass.  Under
+  `loft test` each file prints
   its own `parse` / `scopes` / `lints` line, and whether it started from a shared base.
 - **Inside a phase.**  With a deadline armed as well (`LOFT_TIMEOUT=<s>`), `LOFT_TIMING`
   samples the timeout breadcrumb every 5 ms and prints one `LOFT_TIMING phase <ms> <name>`
@@ -801,6 +803,11 @@ rewrites do a lot of work, and lower is wanted; a unit over it is a defect, what
   ([SPLIT_BUILD.md](SPLIT_BUILD.md)): its time is the whole group's.
 - **Fix the routine, not the file.**  Splitting a source file further only hides a front-end
   or emitter cost that grows faster than the code does, and the next big file meets it again.
+- **A fact a function takes from its callees is computed once a pass.**  Over a cycle of
+  calls it is the least fixpoint of the cycle (`parser::ParamWalk`, Tarjan's components walked
+  again until no answer grows), so every answer is final and a pass keeps it.  An answer that
+  depends on where the question entered the cycle cannot be kept: each question walks the
+  whole cycle again, and the cost grows with the square of its size.
 
 ## Open performance work
 

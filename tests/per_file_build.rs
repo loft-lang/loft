@@ -398,6 +398,73 @@ fn what_only_a_files_bodies_use_links_from_units_built_apart() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-F-ParamRef`, `@FR-F-Order` — a parameter written whole "here or by a callee it is handed
+/// on to" is written whole when the hand-off reaches the write through a cycle of calls, and the
+/// header's parameter facts say so whichever function of the cycle is declared first.  `d`
+/// hands `p` to `b`, which hands it back as `d`'s `q`, which `d` writes whole: `d`'s facts name
+/// both `p` and `q`.  A walk that read the function it was still walking as writing nothing
+/// named `q` alone for the function the question entered the cycle at.
+#[test]
+fn a_parameter_written_through_a_cycle_of_calls_is_in_its_header_whichever_comes_first() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("param_cycle");
+    let _ = fa::remove_dir_all(&dir);
+    let s = "pub struct S {\n  pub x: integer\n}\n\n";
+    let d = "pub fn d(p: &S, q: &S, n: integer) {\n  if n > 0 {\n    b(p, n - 1);\n  }\n  \
+             q = S { x: 5 + n };\n}\n\n";
+    let b = "pub fn b(y: &S, n: integer) {\n  other = S { x: 0 };\n  d(other, y, n);\n}\n\n";
+    // Per order: the file's text, and the `@params <def> 2 <params>` lines its header must
+    // carry (kind 2, written whole; `d` and `b` are the file's definitions 1 and 2 in order).
+    let orders = [
+        (
+            "d_first",
+            format!("{s}{d}{b}"),
+            ["@params 1 2 0 1", "@params 2 2 0"],
+        ),
+        (
+            "b_first",
+            format!("{s}{b}{d}"),
+            ["@params 1 2 0", "@params 2 2 0 1"],
+        ),
+    ];
+    for (name, text, want) in orders {
+        let at = dir.join(name);
+        fa::create_dir_all(at.join("lib")).expect("lib dir");
+        fa::write(at.join("lib/cyc.loft"), text).expect("write cyc");
+        fa::write(
+            at.join("main.loft"),
+            "use cyc;\n\nfn main() {\n  a = cyc::S { x: 1 };\n  c = cyc::S { x: 2 };\n  \
+             cyc::d(a, c, 1);\n  println(\"{a.x} {c.x}\");\n}\n",
+        )
+        .expect("write main");
+        let hdr = at.join("hdr");
+        fa::create_dir_all(&hdr).expect("header dir");
+        let run = loft::platform::process::harness_command(loft)
+            .current_dir(&at)
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_WRITE_HEADERS", &hdr)
+            .args(["--lib", "lib", "main.loft"])
+            .output()
+            .expect("run loft");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim_end(),
+            "5 6",
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let keys = fa::read_dir(&hdr)
+            .expect("the header directory")
+            .into_iter()
+            .map(|e| e.os_spelling())
+            .find(|p| p.to_string_lossy().ends_with(".hdr.keys"))
+            .expect("cyc's header keys");
+        let text = fa::read_to_string(&keys).expect("read the keys");
+        let params: Vec<&str> = text.lines().filter(|l| l.starts_with("@params ")).collect();
+        assert_eq!(params, want, "{name}: the header's parameter facts");
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// The C unit of each file of `out`, by the file's name without its directory: a file reached
 /// through another `use` is named by its path as that `use` found it.
 fn file_units(out: &Path) -> std::collections::BTreeMap<String, String> {

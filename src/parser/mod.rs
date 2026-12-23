@@ -2508,8 +2508,8 @@ pub(super) mod objects;
 pub(super) mod operators;
 mod result_buffer;
 use closures::{
-    callee_param_writes, collect_param_reassigns, collect_param_rebinds_owned, collect_vars_in,
-    emit_fn_ref_field_write, lambda_mutated_captures, merge_dependencies,
+    callee_param_writes, collect_vars_in, emit_fn_ref_field_write, lambda_mutated_captures,
+    merge_dependencies,
 };
 pub(crate) use closures::{param_writes_summary, param_writes_summary_lazy, settle_param_writes};
 use imports::{ImportSpec, PendingImport};
@@ -2534,7 +2534,7 @@ mod closure_flow;
 pub(crate) use closure_flow::closure_keeps_fact;
 mod closures;
 pub(crate) use closures::FN_FIELD_REPLACE;
-pub(crate) use closures::callee_param_whole_writes;
+pub(crate) use closures::{ParamWalk, callee_param_whole_writes};
 mod binder_assign;
 mod compare;
 mod compound_place;
@@ -4747,33 +4747,11 @@ pub(crate) fn find_written_vars(
 /// its callee does — so the one shape where a `&` is carrying someone else's write-back is
 /// exactly the shape a body-local walk reads as redundant (loft#1286).
 ///
-/// The recursion is broken by the same placeholder-then-merge the write query uses, and the
-/// `cache` is shared with it deliberately: both are keyed by definition and neither writes an
-/// entry the other reads, because this one never calls `find_written_vars`.
-pub(crate) fn callee_param_reassigns(
-    fn_nr: u32,
-    data: &Data,
-    cache: &mut HashMap<u32, Vec<bool>>,
-) -> Vec<bool> {
+/// Over a cycle of calls the answer is the least fixpoint [`ParamWalk`] computes, the
+/// same from whichever function the question enters.
+pub(crate) fn callee_param_reassigns(fn_nr: u32, data: &Data, walk: &mut ParamWalk) -> Vec<bool> {
     data.trace_row_read(fn_nr, "code", "callee_param_reassigns");
-    if let Some(v) = cache.get(&fn_nr) {
-        return v.clone();
-    }
-    let def = data.def(fn_nr);
-    let n = def.attributes().len();
-    if let Some(v) = data.placed_params(fn_nr, crate::data::PARAMS_REASSIGNS, n) {
-        return v;
-    }
-    cache.insert(fn_nr, vec![false; n]);
-    if *def.code() == Value::Null || n == 0 {
-        return vec![false; n];
-    }
-    let mut out = vec![false; n];
-    collect_param_reassigns(def.code(), data, n, &mut out, cache);
-    let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
-    let merged: Vec<bool> = prev.iter().zip(out.iter()).map(|(a, b)| *a || *b).collect();
-    cache.insert(fn_nr, merged.clone());
-    merged
+    walk.query(fn_nr, data, closures::ParamKind::Reassigns)
 }
 
 /// For each parameter of `fn_nr`, does a call to it REBIND that parameter to a store the
@@ -4790,32 +4768,15 @@ pub(crate) fn callee_param_reassigns(
 /// owns (loft#1287).
 ///
 /// Interprocedural for the same reason its sibling is — a FORWARDER never reassigns, its
-/// callee does — and it shares the recursion-breaking placeholder-then-merge.  The `cache` is
-/// its own: the two queries answer different questions about the same key.
+/// callee does — and answered by the same least fixpoint over a cycle of calls; the `walk` is
+/// its own, as each [`ParamWalk`] answers one question.
 pub(crate) fn callee_param_rebinds_owned(
     fn_nr: u32,
     data: &Data,
-    cache: &mut HashMap<u32, Vec<bool>>,
+    walk: &mut ParamWalk,
 ) -> Vec<bool> {
     data.trace_row_read(fn_nr, "code", "callee_param_rebinds_owned");
-    if let Some(v) = cache.get(&fn_nr) {
-        return v.clone();
-    }
-    let def = data.def(fn_nr);
-    let n = def.attributes().len();
-    if let Some(v) = data.placed_params(fn_nr, crate::data::PARAMS_REBINDS_OWNED, n) {
-        return v;
-    }
-    cache.insert(fn_nr, vec![false; n]);
-    if *def.code() == Value::Null || n == 0 {
-        return vec![false; n];
-    }
-    let mut out = vec![false; n];
-    collect_param_rebinds_owned(def.code(), fn_nr, data, n, &mut out, cache);
-    let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
-    let merged: Vec<bool> = prev.iter().zip(out.iter()).map(|(a, b)| *a || *b).collect();
-    cache.insert(fn_nr, merged.clone());
-    merged
+    walk.query(fn_nr, data, closures::ParamKind::RebindsOwned)
 }
 
 /// Whether the operator `name` writes the record or collection its FIRST argument names: a

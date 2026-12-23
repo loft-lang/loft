@@ -4,3 +4,4 @@ port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_view_walk.loft
 registered	@C184	the port keeps the nested `&` arguments refusal in its own file, as `nested_ref_args.rs` does	selfhost/src/scope_nested_refs.loft
 registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
+registered	PERFORMANCE.md	The scope-time trace (`LOFT_TRACE_SCOPE_SLOW`) is the Rust compiler's own instrument; the port has no twin of it.

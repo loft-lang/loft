@@ -85,7 +85,7 @@ pub(super) fn amp_rebound_locals(ops: &[Value], data: &Data) -> HashSet<u16> {
     struct Walk<'a> {
         data: &'a Data,
         create_stack: u32,
-        cache: std::collections::HashMap<u32, Vec<bool>>,
+        cache: crate::parser::ParamWalk,
         out: HashSet<u16>,
     }
     fn walk(v: &Value, w: &mut Walk) {
@@ -113,7 +113,7 @@ pub(super) fn amp_rebound_locals(ops: &[Value], data: &Data) -> HashSet<u16> {
     let mut w = Walk {
         data,
         create_stack: data.def_nr("OpCreateStack"),
-        cache: std::collections::HashMap::new(),
+        cache: crate::parser::ParamWalk::default(),
         out: HashSet::default(),
     };
     for op in ops {

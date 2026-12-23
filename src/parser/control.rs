@@ -18769,7 +18769,7 @@ impl<'a> ViewWalk<'a> {
             n: &Value,
             data: &crate::data::Data,
             cs: u32,
-            cache: &mut std::collections::HashMap<u32, Vec<bool>>,
+            cache: &mut crate::parser::ParamWalk,
             out: &mut Vec<u16>,
         ) {
             if let Value::Call(callee, args) = n.unspan()
@@ -18797,7 +18797,7 @@ impl<'a> ViewWalk<'a> {
             n.for_each_child(&mut |c| walk(c, data, cs, cache, out));
         }
         let cs = data.def_nr("OpCreateStack");
-        let mut cache = std::collections::HashMap::new();
+        let mut cache = crate::parser::ParamWalk::default();
         let mut out = Vec::new();
         for op in ops {
             walk(op, data, cs, &mut cache, &mut out);

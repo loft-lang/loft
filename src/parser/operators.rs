@@ -8145,7 +8145,7 @@ impl Parser {
             // whole write, so `callee_param_whole_writes` — not `callee_param_reassigns`, which
             // asks what a callee displaces — answers for the callees.
             let mut reassigned = false;
-            let mut cache = std::collections::HashMap::<u32, Vec<bool>>::new();
+            let mut cache = crate::parser::ParamWalk::default();
             let body = &self.data.definitions[self.context as usize].code;
             let data = &self.data;
             body.walk(&mut |node| {

@@ -1159,11 +1159,8 @@ fn guard_free_of(data: &Data, own: &[u32]) -> Vec<u32> {
 /// One loft function's parameter facts of every kind (`data::PARAMS_REASSIGNS`, …): the
 /// parameters each answers, in order.  What [`Header::params`] holds and the API stamp reads.
 ///
-/// Each walk answers a callee met inside a call cycle relative to where the walk entered the
-/// cycle, so it starts every function from its own cache — and so walked every callee again
-/// for every caller.  A callee whose calls reach no cycle answers the same from every caller:
-/// its answer stays in the pass's cache ([`crate::scopes::FactCx::param_walks`]) and every
-/// other is dropped after each function, so each answer is the one a fresh cache gives.
+/// The pass keeps one walk per kind ([`crate::scopes::FactCx::param_walks`]): every answer a
+/// walk gives is final, inside a call cycle too, so each function's body is walked once a pass.
 fn params_of(cx: &mut crate::scopes::FactCx, d: u32) -> [Vec<u16>; 3] {
     let data = cx.data;
     let flags = |v: Vec<bool>| -> Vec<u16> {
@@ -1173,36 +1170,12 @@ fn params_of(cx: &mut crate::scopes::FactCx, d: u32) -> [Vec<u16>; 3] {
             .map(|(p, _)| p as u16)
             .collect()
     };
-    let cyclic = cx.reaches_cycle.get_or_insert_with(|| reaches_cycle(data));
     let [reassigns, rebinds, whole] = &mut cx.param_walks;
-    let out = [
+    [
         flags(crate::parser::callee_param_reassigns(d, data, reassigns)),
         flags(crate::parser::callee_param_rebinds_owned(d, data, rebinds)),
         flags(crate::parser::callee_param_whole_writes(d, data, whole)),
-    ];
-    for cache in &mut cx.param_walks {
-        cache.retain(|&f, _| !cyclic.get(f as usize).copied().unwrap_or(true));
-    }
-    out
-}
-
-/// Per definition: can its calls reach a call cycle (a function that calls itself, or a group
-/// that call each other)?  The calls of every body (`work_buffer::static_calls`), a superset
-/// of what the parameter walks follow, so a definition answered "no" truly reaches none.
-fn reaches_cycle(data: &Data) -> Vec<bool> {
-    let calls = crate::parser::work_buffer::static_calls(data);
-    let n = data.definitions();
-    let mut out = vec![false; n as usize];
-    for group in crate::parser::work_buffer::callee_first_groups(&calls, n) {
-        let cyclic = group.len() > 1
-            || group
-                .iter()
-                .any(|&d| calls.of(d).contains(&d) || calls.of(d).iter().any(|&c| out[c as usize]));
-        for &d in &group {
-            out[d as usize] = cyclic;
-        }
-    }
-    out
+    ]
 }
 
 /// Every body fact a header carries for loft function `d`, as one text: what the API stamp
