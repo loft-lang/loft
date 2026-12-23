@@ -171,6 +171,41 @@ fn v_r_after() -> integer {
   total * 10 + v[0]
 }
 
+// A field of a record: read where the generator read its parameter.
+struct Shelf { items: vector<integer>, n: integer }
+struct Room { shelf: Shelf }
+fn same(v: vector<integer>) -> vector<integer> { [for x in v { x }] }
+fn v_field(d: Shelf) -> integer {
+  total = 0;
+  for x in map(d.items as iterator<integer>, |x| { x * 2 }) { total += x; }
+  total
+}
+fn v_field_local() -> integer {
+  d = Shelf { items: [1, 2, 3, 4], n: 0 };
+  total = 0;
+  for x in map(filter(d.items as iterator<integer>, |x| { x % 2 == 0 }), |x| { x * 10 }) { total += x; }
+  total
+}
+fn v_field_nested() -> integer {
+  r = Room { shelf: Shelf { items: [4, 5, 6], n: 0 } };
+  total = 0;
+  for x in filter(r.shelf.items as iterator<integer>, |x| { x != 5 }) { total = total * 10 + x; }
+  total
+}
+fn v_field_body_names() -> integer {
+  d = Shelf { items: [1, 2, 3], n: 1 };
+  total = 0;
+  for x in map(d.items as iterator<integer>, |x| { x * 2 }) { total += x + d.n; }
+  total
+}
+// A call's result is a value somebody must hold: its cursor stays a cursor.
+fn v_call_result() -> integer {
+  v = [1, 2, 3, 4];
+  total = 0;
+  for x in map(same(v) as iterator<integer>, |x| { x + 1 }) { total += x; }
+  total
+}
+
 fn main() {
   println("v_chain {v_chain()}");
   println("v_direct {v_direct()}");
@@ -195,6 +230,11 @@ fn main() {
   println("v_r_comprehension {v_r_comprehension()}");
   println("v_r_callee {v_r_callee()}");
   println("v_r_after {v_r_after()}");
+  println("v_field {v_field(Shelf { items: [1, 2, 3], n: 0 })}");
+  println("v_field_local {v_field_local()}");
+  println("v_field_nested {v_field_nested()}");
+  println("v_field_body_names {v_field_body_names()}");
+  println("v_call_result {v_call_result()}");
 }
 "#;
 
@@ -221,7 +261,12 @@ v_r_direct 6100\n\
 v_r_outer 1611\n\
 v_r_comprehension 12339\n\
 v_r_callee 67\n\
-v_r_after 45\n";
+v_r_after 45\n\
+v_field 12\n\
+v_field_local 60\n\
+v_field_nested 46\n\
+v_field_body_names 15\n\
+v_call_result 14\n";
 
 /// The rule's verdict per site, sorted.  A chain whose loop names the walked vector keeps
 /// the vector's cursor (`@FR-I-Position`: the cursor follows what the body does to the
@@ -232,9 +277,15 @@ const VERDICTS: &[&str] = &[
     "n_v_body_reads_len i_15integer#integer_t_8iterator_map inlined",
     "n_v_body_reads_len i_15integer#integer_t_8iterator_map walks its vector as a cursor: the loop's body names the vector",
     "n_v_body_replaces i_15integer#integer_t_8iterator_map inlined",
+    "n_v_call_result i_15integer#integer_t_8iterator_map inlined",
     "n_v_chain i_15integer#integer_t_8iterator_map inlined",
     "n_v_direct i_7integer_n___cursor_vector inlined",
     "n_v_empty i_15integer#integer_t_8iterator_map inlined",
+    "n_v_field i_15integer#integer_t_8iterator_map inlined",
+    "n_v_field_body_names i_15integer#integer_t_8iterator_map inlined",
+    "n_v_field_body_names i_15integer#integer_t_8iterator_map walks its vector as a cursor: the loop's body names the vector",
+    "n_v_field_local i_15integer#integer_t_8iterator_map inlined",
+    "n_v_field_nested i_7integer_t_8iterator_filter inlined",
     "n_v_floats i_11float#float_t_8iterator_map inlined",
     "n_v_into_vector i_15integer#integer_t_8iterator_map inlined",
     "n_v_keeps_index i_7integer_n___cursor_vector kept: the generator is named beyond its one loop",

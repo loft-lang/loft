@@ -190,13 +190,35 @@ enum Param {
     Inline(Box<Plan>),
     /// A vector the generator only reads: the caller's variable, read where it lies.
     InPlace(u16),
+    /// A vector the generator reads at one place: the caller's field, read there.  The
+    /// variable is the record the field is read from.
+    Place(u16, Value),
+}
+
+/// The variable a chain of field reads starts at (`d.a.items`), when `v` is one.  Fallback
+/// `None`: an element read evaluates an index and a call answers a value somebody must hold,
+/// so neither is a place that reading later leaves the same.
+fn field_root(data: &Data, v: &Value) -> Option<u16> {
+    match v.unspan() {
+        Value::Call(op, a)
+            if data.def(*op).name == "OpGetField"
+                && a.len() == 3
+                && a[1..].iter().all(|x| matches!(x.unspan(), Value::Int(_))) =>
+        {
+            match a[0].unspan() {
+                Value::Var(root) => Some(*root),
+                _ => field_root(data, &a[0]),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// The caller's vectors the plan reads in place, through every generator of its chain.
 fn in_place(pl: &Plan, out: &mut Vec<u16>) {
     for p in &pl.params {
         match p {
-            Param::InPlace(a) => out.push(*a),
+            Param::InPlace(a) | Param::Place(a, _) => out.push(*a),
             Param::Inline(inner) => in_place(inner, out),
             Param::Bound | Param::Direct(_) => {}
         }
@@ -411,9 +433,15 @@ fn param_kind(
             shape.body,
             &mut |v| matches!(v, Value::Set(x, _) if *x == p),
         );
-        return match arg.unspan() {
-            Value::Var(a) if pass.early && scalar(item) && sets == 0 => Ok(Param::InPlace(*a)),
-            _ => Err("a parameter is no number, function or cursor"),
+        if !pass.early || !scalar(item) || sets != 0 {
+            return Err("a parameter is no number, function or cursor");
+        }
+        return match (arg.unspan(), field_root(pass.data, arg)) {
+            (Value::Var(a), _) => Ok(Param::InPlace(*a)),
+            // Read where the generator read its parameter, which is where its walk starts:
+            // the one read keeps the field read once.
+            (_, Some(root)) if mentions(shape.body, p) == 1 => Ok(Param::Place(root, arg.clone())),
+            _ => Err("a vector argument is no variable and no field"),
         };
     }
     if matches!(tp, Type::Function(..)) {
@@ -487,6 +515,16 @@ fn renamed(
         _ => {}
     }
     v.for_each_child_mut(&mut |c| renamed(c, map, direct, scope, note));
+}
+
+/// Put the field read `read` where the generator's statements name its record `root`: the one
+/// place the generator read the parameter (`param_kind` counted it).
+fn put_read(v: &mut Value, root: u16, read: &Value) {
+    if matches!(v.unspan(), Value::Var(x) if *x == root) {
+        *v.unspan_mut() = read.clone();
+        return;
+    }
+    v.for_each_child_mut(&mut |c| put_read(c, root, read));
 }
 
 /// `tp` with the generator's variables in its deps renamed to the caller's.  Two steps, so
@@ -568,8 +606,11 @@ fn import_vars(
         }
     }
     for (i, &p) in params.iter().enumerate() {
-        if let Param::InPlace(a) = pl.params[i] {
-            map.insert(p, a);
+        // A field's parameter is named as its record until `expand` puts the read there:
+        // what the generator's variables depend on is then the record, as for a `for` over
+        // the field.
+        if let Param::InPlace(a) | Param::Place(a, _) = &pl.params[i] {
+            map.insert(p, *a);
         }
     }
     let mut made = Vec::new();
@@ -623,6 +664,13 @@ fn expand(
     for s in &mut stmts {
         renamed(s, &map, &direct, scope, note);
     }
+    for p in &pl.params {
+        if let Param::Place(root, read) = p {
+            for s in &mut stmts {
+                put_read(s, *root, read);
+            }
+        }
+    }
     let l = leaves(&body);
     let once = u16::from(l.again);
     let wrap = u16::from(l.out || pl.returns);
@@ -663,7 +711,7 @@ fn expand(
     // The arguments, in their order; a cursor that is inlined puts its own in between.
     for (i, &p) in params.iter().enumerate() {
         match &pl.params[i] {
-            Param::Direct(_) | Param::InPlace(_) => {}
+            Param::Direct(_) | Param::InPlace(_) | Param::Place(..) => {}
             Param::Bound => prologue.push(Value::Set(map[&p], Box::new(pl.args[i].clone()))),
             Param::Inline(inner) => {
                 let g = map[&p];
