@@ -194,8 +194,8 @@ struct State {
     /// (`@FR-H-DropOnce`); one freed bare from here has had its hook.
     dropped: BTreeSet<SKey>,
     /// A hook run under `OpDistinctStore(v, w)`: `v`'s store settled except where it is `w`'s,
-    /// `(store, w)`.  Returning `w` then hands on no settled lease.
-    dropped_unless: BTreeSet<(SKey, u16)>,
+    /// `(store, every such w around the hook)`.  Returning a `w` then hands on no settled lease.
+    dropped_unless: BTreeSet<(SKey, Vec<u16>)>,
     /// `@FR-H-Drop`, the placeholder clause: stores minted into a caller's hidden call buffer
     /// (`OpDatabase(__ref_N)`, the record pool's `@FR-R-Reuse` mint) that no call has answered
     /// on any path reaching here where they are live.  Such a store holds a record nobody built
@@ -859,7 +859,7 @@ fn join_state(a: &State, b: &State) -> State {
         records: a.records.union(&b.records).copied().collect(),
         placed: a.placed.union(&b.placed).copied().collect(),
         dropped: a.dropped.union(&b.dropped).copied().collect(),
-        dropped_unless: a.dropped_unless.union(&b.dropped_unless).copied().collect(),
+        dropped_unless: a.dropped_unless.union(&b.dropped_unless).cloned().collect(),
         lease_copied: join_lease_copied(a, b),
         dropped_must: join_must(a, b, |st| &st.dropped_must),
         placeholders: join_must(a, b, |st| &st.placeholders),
@@ -1286,7 +1286,7 @@ const STEP_BUDGET: usize = 4_000_000;
 #[derive(Clone)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "four independent facts of one walk (imprecise, traced, member_tuple, releasing): no two are states of one thing"
+    reason = "five independent facts of one walk (imprecise, traced, member_tuple, releasing, identity_operand): no two are states of one thing"
 )]
 struct Run<'a> {
     data: &'a Data,
@@ -1469,6 +1469,10 @@ struct Run<'a> {
     /// (`OpFreeRef`, a null test, a cascade with no `drop` hook): it reads no record a stored
     /// reference in them names (`use_points`).
     releasing: bool,
+    /// Is the value being read an operand of a store identity test (`OpDistinctStore`)?  A
+    /// fn-ref's closure asked for there (`OpFnRefClosure(f)`) is a reference compared, no read
+    /// of the record it names.
+    identity_operand: bool,
     /// The pairs of places this function's identity tests compare (`pairs.rs`).
     pairs: BTreeSet<(pairs::Place, pairs::Place)>,
     /// The graph set's part of the walk (`shapes.rs`).
@@ -1985,6 +1989,7 @@ fn run_fn<'a>(
         par_sources: Vec::new(),
         member_tuple: false,
         releasing: false,
+        identity_operand: false,
         pairs: BTreeSet::new(),
         shape: shapes::ShapeRun::for_fn(def.name()),
     };

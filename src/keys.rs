@@ -3768,6 +3768,14 @@ pub fn pass_end_capture_let_go() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_CAPTURE_LET_GO"))
 }
 
+/// `LOFT_NO_ONE_CAPTURED_BACKING=1` — a vector local captured in a loop keeps a backing per
+/// literal it is bound to (`capture_home`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn captured_vector_one_backing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ONE_CAPTURED_BACKING"))
+}
+
 /// `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES=1` — a `return` inside a loop releases the stores the
 /// closure it answers captured (`leaving_exit`, `@FR-L-CapOwn`).
 #[must_use]
