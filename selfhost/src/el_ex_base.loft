@@ -4487,6 +4487,22 @@ fn different_enums(a: ir::TypeT, b: ir::TypeT) -> boolean {
   }
 }
 
+// `Parser::bound_for_operator`: the stdlib interface whose bound gives a type variable `op` at
+// `arity` operands, for a refusal to name (`@FR-G-Gen`); empty for an operator no bound gives.
+fn bound_for_operator(op: text, arity: integer) -> text {
+  if arity == 1 {
+    return if op == "-" { "Numeric" } else { "" };
+  }
+  match op {
+    "==" | "!=" => "Equatable",
+    "<" | "<=" | ">" | ">=" | "<=>" => "Ordered",
+    "+" => "Addable",
+    "-" => "Subtractable",
+    "*" => "Numeric",
+    _ => ""
+  }
+}
+
 // `Parser::call_op_as`, the builtin-operator path: the first `Op<name>…` candidate whose
 // parameters take these arguments.
 // `spelled` (`Parser::call_op_as`): the operator as the program wrote it, which a refusal names —
@@ -4541,8 +4557,12 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
           return ex(el::cl(e, "OpNot", [r!.code]), ir::TyBoolean);
         }
       }
-      el::refuse(e, "an operator on a type variable its bounds do not declare: {op}");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      token = if spelled == "" { op } else { spelled };
+      bound = if len([for u in types if generic_holder(e, u) != tv { 1 }]) == 0 { bound_for_operator(token, len(types)) } else { "" };
+      who = hn[0..hn.find("#") ?? len(hn)];
+      cure = if bound == "" { "requires a concrete type" } else { "needs the bound `{bound}`; add it to the bounds of {who}" };
+      el::diag_error(e, -1, "generic type {who}: operator '{token}' {cure}");
+      return ex(ir::NdNull, ir::TyNever);
     }
   }
   for c in el::possible(e, "Op{rename(op)}") {

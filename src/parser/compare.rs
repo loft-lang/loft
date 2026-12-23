@@ -563,6 +563,27 @@ impl Parser {
         Some(m)
     }
 
+    /// The stdlib interface whose bound gives a type variable the operator `spelled`, for a
+    /// refusal to name (`@FR-G-Gen`).  Only where every operand is that one variable: a bound
+    /// makes no operator between a `T` and another type.
+    fn bound_for_operator(&self, spelled: &str, types: &[Type]) -> Option<&'static str> {
+        let first = self.generic_type_name(types.first()?)?;
+        if types
+            .iter()
+            .any(|t| self.generic_type_name(t) != Some(first))
+        {
+            return None;
+        }
+        match (spelled, types.len()) {
+            ("==" | "!=", 2) => Some("Equatable"),
+            ("<" | "<=" | ">" | ">=" | "<=>", 2) => Some("Ordered"),
+            ("+", 2) => Some("Addable"),
+            ("-", 2) => Some("Subtractable"),
+            ("*", 2) | ("-", 1) => Some("Numeric"),
+            _ => None,
+        }
+    }
+
     /// [`Self::call_op`] where the operator the author WROTE differs from the one being
     /// resolved (loft#1151).
     ///
@@ -993,11 +1014,17 @@ impl Parser {
             .find_map(|t| self.generic_type_name(t))
             .map(crate::data::Data::type_var_spelling);
         if let Some(tv_name) = generic_name {
+            let cure = match self.bound_for_operator(spelled, types) {
+                Some(bound) => {
+                    format!("needs the bound `{bound}`; add it to the bounds of {tv_name}")
+                }
+                None => "requires a concrete type".to_string(),
+            };
             specific!(
                 self.lexer,
                 &self.lexer.peek().clone(),
                 Level::Error,
-                "generic type {tv_name}: operator '{spelled}' requires a concrete type",
+                "generic type {tv_name}: operator '{spelled}' {cure}",
             );
         } else if types.len() > 1 {
             // `a > b` and `a >= b` are resolved as `b < a` and `b <= a` (`handle_operator`'s

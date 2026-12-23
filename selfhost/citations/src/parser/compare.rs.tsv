@@ -9,6 +9,8 @@ port	selfhost/src/el_op_def.loft
 registered	@C132	Only a standard-library `Op…` backs an operator, and the cure a refusal names is `operator_cure`'s, both in the port's operator call.	selfhost/src/el_ex_base.loft
 registered	@FR-C-Int	Two vectors of different number widths meet in the port's `sound_vector_eq`, beside the content comparison.	selfhost/src/el_ex_operator.loft
 registered	@FR-Cap-Read	The port's sandbox admission walks the syntax tree and reads both operands of a `==` / `!=` there, not at the operator.	selfhost/src/sandbox.loft
+registered	@FR-F-Recv	An operator over a program's type is one call of its `operator` member, chosen in the form's overload set as the call spelling chooses and a template member instantiated by `call_args`, in the port's `operator_member`; the suite cell F-Recv/1826-an-operator-reaches-a-template-member-as-its-call-does passes loft-in-loft.	selfhost/src/el_ex_operator.loft
+registered	@FR-G-Gen	The bound an operator refusal names is the port's `bound_for_operator`, beside its operator call.	selfhost/src/el_ex_base.loft
 registered	@FR-Op-Back	A form on the program's own type is judged on the second pass in the port's `call_op`.	selfhost/src/el_ex_base.loft
 registered	@FR-Op-Left	The program's own left operand is the port's `programs_own_type`.	selfhost/src/el_ex_base.loft
 registered	@PLN25	`!` on an inline `__nullable<S>` reads its discriminant in the port's `enum_null_test`, which `!` reaches through `unary`.	selfhost/src/el_ex_null.loft
@@ -16,4 +18,3 @@ registered	loft#1151	The `<=` derived from a bound's `<`, and the refusal naming
 registered	loft#1794	An operator member answers only at the use's arity in the port's `operator_def`.	selfhost/src/el_ex_operator.loft
 registered	loft#1807	The port hands a prefix operator to `call_op` as its token and renames it inside, so a refusal names the token with no second spelling to carry.
 registered	tests/issues/inconsistencies.rs	A Rust test of the Rust parser's two first-pass deferrals; it does not run the port.
-registered	@FR-F-Recv	An operator over a program's type is one call of its `operator` member, chosen in the form's overload set as the call spelling chooses and a template member instantiated by `call_args`, in the port's `operator_member`; the suite cell F-Recv/1826-an-operator-reaches-a-template-member-as-its-call-does passes loft-in-loft.	selfhost/src/el_ex_operator.loft

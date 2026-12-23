@@ -197,7 +197,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   (Op-Iface)   an interface member written `operator` (`Printable`'s `operator to_text`) is met
                only by an `operator` definition; a member written `fn` by a plain method.
 
-  (Op-Bound)   `Ordered`'s `op <` is met by `operator compare(self: C, other: C) -> Ordering`,
+  (Op-Bound)   `Ordered` extends `Equatable`, so its `==` is (G-Sat-Eq)'s content comparison and
+               never `(a <=> b) == Equal`; its `op <` is met by
+               `operator compare(self: C, other: C) -> Ordering`,
                and by every plain enum, through its declaration ((Op-EnumNum)),
                `Addable`'s `op +` by `operator plus(self: C, other: C) -> C`, `Subtractable`'s
                binary `op -` by `operator minus(…) -> C`, and `Numeric`'s `op *` by `operator
