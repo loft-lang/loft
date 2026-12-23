@@ -8,21 +8,34 @@
 //!
 //! Decided here, never at run time: a forward walk knows which backing each captured local names
 //! and which record captured it, and a release on the way out of a store the leaving record
-//! holds on EVERY path to it is dropped.  Where the walk cannot say, the release stands as the
-//! scope pass placed it.
+//! holds on EVERY path to it is dropped.  A path on which the backing names nothing agrees with
+//! any other: its release does nothing there.  Where the walk cannot say, the release stands as
+//! the scope pass placed it.
 
 use super::rebound_captures::{Slot, built_backing, cascade_frees_slot, released_local};
 use crate::data::{Data, DefType, Value};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
+/// What is known of a backing local wherever the walk stands.
+#[derive(Clone, PartialEq)]
+enum Backing {
+    /// It names no store.
+    Empty,
+    /// Where it names a store, every one of these holds of that store.
+    Is {
+        /// The collection or record locals that name it.
+        locals: HashSet<u16>,
+        /// The slots of closure records that captured it and still name it, `(record, offset)`.
+        slots: HashSet<(u16, i32)>,
+    },
+}
+
 /// What holds on every path to the point the walk has reached.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Held {
-    /// The backing local whose store a collection or record local names.
-    backing: HashMap<u16, u16>,
-    /// The backings whose store a closure record captured and that still name it.
-    stores: HashMap<u16, HashSet<u16>>,
+    /// What is known of each backing; one not listed is unknown.
+    backings: HashMap<u16, Backing>,
     /// The record local whose closure a fn-ref local holds.
     closure: HashMap<u16, u16>,
 }
@@ -30,23 +43,84 @@ struct Held {
 impl Held {
     /// `v` names another store from here on.
     fn forget(&mut self, v: u16) {
-        self.backing.retain(|x, b| *x != v && *b != v);
         self.closure.retain(|g, r| *g != v && *r != v);
-        self.stores.remove(&v);
-        for bs in self.stores.values_mut() {
-            bs.remove(&v);
+        self.backings.remove(&v);
+        for b in self.backings.values_mut() {
+            if let Backing::Is { locals, slots } = b {
+                locals.remove(&v);
+                slots.retain(|(r, _)| *r != v);
+            }
+        }
+    }
+
+    /// The slot `off` of the record `r` (every slot, where the offset is not known) names nothing
+    /// it captured from here on.
+    fn let_go(&mut self, r: u16, off: Option<i32>) {
+        for b in self.backings.values_mut() {
+            if let Backing::Is { slots, .. } = b {
+                slots.retain(|(s, o)| *s != r || off.is_some_and(|off| off != *o));
+            }
+        }
+    }
+
+    /// The local `x` names the store of the backing `b`.
+    fn bind(&mut self, x: u16, b: u16) {
+        self.backings.insert(
+            b,
+            Backing::Is {
+                locals: HashSet::from_iter([x]),
+                slots: HashSet::default(),
+            },
+        );
+    }
+
+    /// The slot `at` of a record captured the store the local `x` names.
+    fn capture(&mut self, at: (u16, i32), x: u16) {
+        for b in self.backings.values_mut() {
+            if let Backing::Is { locals, slots } = b
+                && locals.contains(&x)
+            {
+                slots.insert(at);
+            }
+        }
+    }
+
+    fn holds(&self, r: u16, b: u16) -> bool {
+        matches!(self.backings.get(&b), Some(Backing::Is { slots, .. }) if slots.iter().any(|(s, _)| *s == r))
+    }
+
+    fn holds_at(&self, at: (u16, i32), b: u16) -> bool {
+        matches!(self.backings.get(&b), Some(Backing::Is { slots, .. }) if slots.contains(&at))
+    }
+
+    /// The record `r` names no store here, so neither does a backing it would hold.
+    fn without(&mut self, r: u16) {
+        for b in self.backings.values_mut() {
+            if matches!(b, Backing::Is { slots, .. } if slots.iter().any(|(s, _)| *s == r)) {
+                *b = Backing::Empty;
+            }
         }
     }
 
     /// Keep what `other` holds too.
     fn meet(&mut self, other: &Held) {
-        self.backing.retain(|x, b| other.backing.get(x) == Some(b));
         self.closure.retain(|g, r| other.closure.get(g) == Some(r));
-        self.stores.retain(|r, bs| {
-            let Some(o) = other.stores.get(r) else {
-                return false;
-            };
-            bs.retain(|b| o.contains(b));
+        self.backings.retain(|b, mine| {
+            match (&mut *mine, other.backings.get(b)) {
+                (_, None) => return false,
+                (_, Some(Backing::Empty)) => {}
+                (Backing::Empty, Some(theirs)) => *mine = theirs.clone(),
+                (
+                    Backing::Is { locals, slots },
+                    Some(Backing::Is {
+                        locals: l,
+                        slots: r,
+                    }),
+                ) => {
+                    locals.retain(|x| l.contains(x));
+                    slots.retain(|x| r.contains(x));
+                }
+            }
             true
         });
     }
@@ -59,6 +133,10 @@ struct Exits<'a> {
     set_dbref: u32,
     get_field: u32,
     changed: bool,
+    /// Only following the body, to learn what holds at a loop's head: no release is dropped.
+    learning: bool,
+    /// What holds at each `continue` of the loops being followed.
+    continues: Vec<Held>,
 }
 
 /// Drop the releases a `return` inside a loop would make of what the returned closure holds.
@@ -78,6 +156,8 @@ pub(super) fn keep_captures_at_loop_returns(data: &mut Data, fresh: &[u32]) {
             set_dbref: data.def_nr("OpSetDbRef"),
             get_field: data.def_nr("OpGetField"),
             changed: false,
+            learning: false,
+            continues: Vec::new(),
         };
         let mut code = def.code.clone();
         exits.walk(&mut code, &mut Held::default(), false);
@@ -124,18 +204,20 @@ impl Exits<'_> {
     fn walk(&mut self, n: &mut Value, held: &mut Held, in_loop: bool) {
         match n.unspan_mut() {
             Value::Loop(bl) => {
-                // What the body touches is not known at its head, on any pass.
+                let mut pass = self.at_the_head(&mut bl.operators, held);
+                self.list(&mut bl.operators, &mut pass, true);
+                // A `break` leaves from anywhere, so after the loop what it touches is unknown.
                 for op in &bl.operators {
                     self.forget_touched(op, held);
                 }
-                let mut pass = held.clone();
-                self.list(&mut bl.operators, &mut pass, true);
             }
             Value::Block(bl) => self.list(&mut bl.operators, held, in_loop),
             Value::Insert(ops) => self.list(ops, held, in_loop),
+            Value::Continue(_) => self.continues.push(held.clone()),
             Value::If(cond, then, alt) => {
                 self.walk(cond, held, in_loop);
                 let mut other = held.clone();
+                self.read_test(cond, held, &mut other);
                 self.walk(then, held, in_loop);
                 self.walk(alt, &mut other, in_loop);
                 if leaves(then) {
@@ -156,7 +238,9 @@ impl Exits<'_> {
                 if let Some(b) = backing
                     && b != v
                 {
-                    held.backing.insert(v, b);
+                    held.bind(v, b);
+                } else if self.is_nothing(rhs) {
+                    held.backings.insert(v, Backing::Empty);
                 }
                 if let Some(r) = closure {
                     held.closure.insert(v, r);
@@ -173,24 +257,56 @@ impl Exits<'_> {
                 if d == self.database {
                     held.forget(*at);
                 } else if d == self.set_dbref {
-                    match args.get(2).map(Value::unspan) {
-                        Some(Value::Var(x)) => {
-                            // A record that only borrows the capture leaves it to the frame.
-                            let owns = matches!(args.get(1).map(Value::unspan), Some(Value::Int(off))
-                                if cascade_frees_slot(self.data, self.vars, Slot { record: *at, off: *off }));
-                            if owns && let Some(&b) = held.backing.get(x) {
-                                held.stores.entry(*at).or_default().insert(b);
-                            }
-                        }
-                        _ => {
-                            held.stores.remove(at);
-                        }
+                    let off = match args.get(1).map(Value::unspan) {
+                        Some(Value::Int(off)) => Some(*off),
+                        _ => None,
+                    };
+                    held.let_go(*at, off);
+                    // A record that only borrows the capture leaves it to the frame.
+                    if let Some(off) = off
+                        && let Some(Value::Var(x)) = args.get(2).map(Value::unspan)
+                        && cascade_frees_slot(self.data, self.vars, Slot { record: *at, off })
+                    {
+                        held.capture((*at, off), *x);
                     }
                 } else if let Some(x) = released_local(n, self.data) {
                     held.forget(x);
                 }
             }
             other => other.for_each_child_mut(&mut |c| self.walk(c, held, in_loop)),
+        }
+    }
+
+    fn is_nothing(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Null => true,
+            Value::Call(d, _) => self.data.def(*d).name() == "OpNullRefSentinel",
+            _ => false,
+        }
+    }
+
+    /// What a test the scope pass writes says in each arm: a record that is not there holds
+    /// nothing, and a backing apart from the slot of the record that would hold it names nothing.
+    fn read_test(&self, cond: &Value, then: &mut Held, alt: &mut Held) {
+        let Value::Call(d, args) = cond.unspan() else {
+            return;
+        };
+        let Some(Value::Var(v)) = args.first().map(Value::unspan) else {
+            return;
+        };
+        match self.data.def(*d).name() {
+            "OpConvBoolFromRef" => alt.without(*v),
+            "OpDistinctStore" => {
+                if let Some(Value::Call(get, of)) = args.get(1).map(Value::unspan)
+                    && self.data.def(*get).name() == "OpGetDbRef"
+                    && let [r, off] = of.as_slice()
+                    && let (Value::Var(r), Value::Int(off)) = (r.unspan(), off.unspan())
+                    && then.holds_at((*r, *off), *v)
+                {
+                    then.backings.insert(*v, Backing::Empty);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -205,15 +321,52 @@ impl Exits<'_> {
         for op in ops {
             if let Some(g) = answered
                 && let Some(x) = released_local(op, self.data)
-                && let Some(r) = held.closure.get(&g)
-                && held.stores.get(r).is_some_and(|bs| bs.contains(&x))
+                && let Some(&r) = held.closure.get(&g)
+                && held.holds(r, x)
             {
-                *op = Value::Null;
-                self.changed = true;
+                if !self.learning {
+                    *op = Value::Null;
+                    self.changed = true;
+                }
                 continue;
             }
             self.walk(op, held, in_loop);
         }
+    }
+
+    /// What holds at the head of a loop on EVERY pass: what holds before it, less what a pass
+    /// does not leave as it found it.  Each round only takes facts away, so it settles; where
+    /// it has not within a few rounds, everything the body touches is unknown.
+    fn at_the_head(&mut self, body: &mut [Value], before: &Held) -> Held {
+        let learning = std::mem::replace(&mut self.learning, true);
+        let outer = std::mem::take(&mut self.continues);
+        let mut head = before.clone();
+        let mut settled = false;
+        for _ in 0..4 {
+            let mut end = head.clone();
+            self.continues.clear();
+            self.list(body, &mut end, true);
+            let mut next = head.clone();
+            if !body.iter().any(leaves) {
+                next.meet(&end);
+            }
+            for at in std::mem::take(&mut self.continues) {
+                next.meet(&at);
+            }
+            settled = next == head;
+            if settled {
+                break;
+            }
+            head = next;
+        }
+        self.learning = learning;
+        self.continues = outer;
+        if !settled {
+            for op in body.iter() {
+                self.forget_touched(op, &mut head);
+            }
+        }
+        head
     }
 
     fn forget_touched(&self, n: &Value, held: &mut Held) {
