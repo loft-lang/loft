@@ -65,19 +65,25 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 caller COPIES to obtain its own store.
   (O-Opaque)    A RETURN TYPE THAT CANNOT RECORD.  O-Move puts the obligation on the return
                 type, which presumes a type able to carry it.  A fn TYPE cannot: `fn(τ) -> σ`
-                is the whole of what an author may spell, so a call through a fn-typed
-                PARAMETER arrives with empty deps whatever its target does.  Empty deps are
-                then read as *"the callee minted this"* — the one reading that licenses a
-                free — and the caller releases its own argument on the arm where the closure
-                handed it back.  Where the type cannot record, the caller assumes the return
-                BORROWS every heap argument it passed — EXCEPT a VECTOR answer, which the
-                caller OWNS: every function made a value answers a vector in the buffer the
-                call hands it (a lambda copies its tail; a value body or a lambda whose answer
-                may be a parameter's store calls its origin with a buffer of its own and copies
-                the answer, `variants::vector_forwarder`), so no target can hand an argument
-                back, and the buffer is released in the iteration that made it (loft#2922).  A
-                place return (`-> &…`) answers a place and still borrows.  Nor can it record what its target
-                GROWS or REMOVES: where the value can hold any function, the call is taken to
+                is the whole of what an author may spell, so a call through a fn-typed value
+                arrives with no deps whatever its target does.  The obligation moves to the
+                target instead: A CALL THROUGH A FUNCTION VALUE ANSWERS A VALUE THE CALLER
+                OWNS.  Every function made a value answers a record or a vector in a store of
+                its own (the buffer the call hands it, or one it mints); an exit that would
+                answer a parameter's store copies it into that store (its value body,
+                `variants::fill_value_bodies`; a vector's is released in the iteration that
+                made it, loft#2922).  So no target hands an argument back, and the caller
+                frees the answer as it frees any it minted.  A place return (`-> &…`) answers a
+                place and still borrows; a keyed collection answers its own store or an
+                argument's, and the caller still tells them apart at run time
+                (`use_analysis::value_call_witnesses`).  AND A `par` WORKER'S ANSWER IS ITS
+                QUEUE'S: a worker whose answer borrows what it was handed is called through its
+                value body, and every backend frees an answer from the compiler's fact
+                (`par_facts::worker_answers_its_own`), never from a run-time test.  The queue
+                leaves an answer only where the worker's type still names an argument it was
+                handed (a worker with no value body, or a value body keeping an exit its copy
+                cannot place).  Nor can a fn type record what its target GROWS or REMOVES:
+                where the value can hold any function, the call is taken to
                 grow or remove from every argument that reaches a collection or a record
                 field, and a reference into one handed beside it is refused
                 (binding.md B-Ref-Reshape, @C187).
@@ -826,7 +832,7 @@ analysis directly (the certifier sidesteps it).
   and the second pass finds the capture's store gone. Pre-existing, and it is the cell that
   proves the instrument above works.
 
-- **An opaque fn-ref return borrows its arguments (`O-Opaque`, loft#1327)** — a closure called
+- **A call through a fn-typed parameter leaves its arguments intact (`O-Opaque`, loft#1327)** — a closure called
   through a fn-typed PARAMETER leaves the caller's vector intact over 300 calls with a filler
   allocation between them, at the nullable and dense parameter spellings and across a branch
   over both arms, while the same call in the frame that OWNS the closure and a named function

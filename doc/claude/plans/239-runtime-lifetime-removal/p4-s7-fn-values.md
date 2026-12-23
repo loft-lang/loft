@@ -469,10 +469,12 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    keeps the guarded release on every arm as it had.  `OpFreeRefUnlessEntry`, which the M11
    count carried, is a sibling of M3 and is counted there; M11 reads zero.
    The C backend's threaded row move (`loft_par_move_rows`) keeps the flag the compiler wrote
-   into each row rather than deciding by store number.  M16 reads zero.  Left: step 5.
+   into each row rather than deciding by store number.  M16 reads zero.
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns, and a `par` worker's answer
-   is its queue's.
+   is its queue's.  *Done:* `(O-Opaque)` in `formal/ownership.md` states both, with the two
+   answers outside the first (a place return, a keyed collection) and the one outside the
+   second (a worker whose type still names an argument it was handed).
 
 ## Cells
 
