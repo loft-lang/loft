@@ -1377,6 +1377,10 @@ fn stamped_answer(name: &str, answer: String) -> String {
 /// edit to any of them leaves the files that use this one as they were: only an edit that
 /// moves this stamp compiles them again.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "each fact of a declaration's public face folds into the one stamp, in order"
+)]
 pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16) -> u64 {
     let data = cx.data;
     use std::collections::BTreeSet;

@@ -8,7 +8,8 @@
 // ownership oracle (`own::return_ownership`) and `binds::never_mints` ask it of a tail local that
 // walks a parameter (`walk_view_of_argument`, `walks_into_return`), so the four read one answer.
 // It reads only the IR, so it is recomputed from the body each stage holds.  The plain clause's
-// live-range and disturbance helpers live here too, shared with it.  Rust: `src/copy_view.rs`.
+// live-range and disturbance helpers live here too, shared with it.  Part of the scope and
+// lifetime tracker (`@I60`).
 
 use ir;
 use own;
