@@ -1434,6 +1434,18 @@ impl Parser {
             && self.data.def(d).label().starts_with("n___lambda_")
     }
 
+    /// Is the function being filled an instance of the template lambda `d`?
+    pub(crate) fn is_instance_of_lambda(&self, d: u32) -> bool {
+        self.is_template_lambda(d)
+            && self.context != u32::MAX
+            && self
+                .data
+                .def(self.context)
+                .name()
+                .strip_prefix(self.data.def(d).name())
+                .is_some_and(|rest| rest.starts_with("_in_"))
+    }
+
     /// The instance of the template lambda `d` that belongs to the instance being filled
     /// (`self.context`), bound with that instance's bindings — `(G-Mono)` for a lambda: an
     /// instance's lambda is the lambda its concrete twin would have written.  Named after the

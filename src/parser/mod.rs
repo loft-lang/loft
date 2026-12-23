@@ -754,6 +754,9 @@ pub struct Parser {
     /// value (`bound` true), each with the function context the assignment is parsed in, so a
     /// use inside a lambda built there is told apart from one in the statement itself.
     pub(crate) lambda_self_targets: Vec<(String, u32, bool)>,
+    /// `@FR-L-FnNested` — the name of each `fn` written inside a body, by where its parameter
+    /// list opens: the lambda it is reads its own name there.
+    pub(crate) nested_fns: std::collections::HashMap<(String, u32, u32), String>,
     /// Where each variable is first bound: pass 1 records `(function, variable)` → the
     /// position of the statement whose left-hand side CREATED the variable, and both passes
     /// read it back to tell a first binding from a rebinding.
@@ -2790,6 +2793,7 @@ impl Parser {
             amp_present: None,
             first_bind_targets: Vec::new(),
             lambda_self_targets: Vec::new(),
+            nested_fns: std::collections::HashMap::new(),
             first_bind_at: HashMap::new(),
             earlier_views: HashMap::new(),
             update_literals: HashSet::new(),

@@ -2076,6 +2076,12 @@ impl Parser {
                 self.lower_instance_param_write(*bl)
             }
             Value::Block(bl) if bl.name == Self::TV_OBJECT => self.lower_open_object(&bl),
+            // `@FR-L-FnNested` — a nested `fn`'s own name inside its body: this instance of it.
+            Value::FnRef(d, w, tp) if d >= 0 && self.is_instance_of_lambda(d as u32) => {
+                let bindings = self.instance_bindings.clone();
+                let tp = Self::substitute_all(*tp, &bindings);
+                Value::FnRef(self.context as i32, w, Box::new(tp))
+            }
             // A template lambda, non-capturing: the instance calls its own instance of it.
             Value::FnRef(d, w, _)
                 if w == u16::MAX && d >= 0 && self.is_template_lambda(d as u32) =>

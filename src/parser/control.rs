@@ -937,6 +937,28 @@ impl Parser {
         brace
     }
 
+    /// `@FR-L-FnNested` — at a `fn name(…)` inside a body: it is read as `name = fn(…)`, and the
+    /// lambda reads `name` inside its own body.  False, with nothing read, for any other
+    /// `fn`.
+    fn nested_fn_statement(&mut self) -> bool {
+        let at = self.lexer.peek().clone();
+        let Some((name, open)) = self.lexer.nested_fn_as_bind() else {
+            return false;
+        };
+        if self.first_pass && self.vars.name_exists(VarName::written(&name)) {
+            self.lexer.specific(
+                &at,
+                Level::Error,
+                &format!(
+                    "'{name}' already names a variable here; give the function a name of its own"
+                ),
+            );
+        }
+        self.nested_fns
+            .insert(super::vectors::nested_fn_key(&open), name);
+        true
+    }
+
     /// Skip one `{ … }` block, nested braces included, when the parser is at its `{`.
     pub(super) fn skip_braced_block(&mut self) {
         if !self.lexer.peek_token("{") {
@@ -1208,6 +1230,7 @@ impl Parser {
             // errors like "Expect token =" + "Expect constants to be in
             // upper case".  `fn` is special-cased because `fn(args) {...}`
             // is also a lambda expression — only reject `fn <name>(...)`.
+            let nested_fn = self.lexer.peek_token("fn") && self.nested_fn_statement();
             let bad_kw: Option<&'static str> = if self.lexer.peek_token("struct") {
                 Some("struct")
             } else if self.lexer.peek_token("enum") {
@@ -1825,6 +1848,8 @@ impl Parser {
                 Some(
                     Value::If(_, _, _) | Value::Loop(_) | Value::Block(_) | Value::Parallel(_),
                 ) => (),
+                // `@FR-L-FnNested` — a definition ends at its body, as one at file scope does.
+                _ if nested_fn => (),
                 _ => {
                     if !self.lexer.token(";") {
                         // L1: recover to the next statement boundary or the
@@ -16734,6 +16759,9 @@ impl Parser {
                     // rather than through the bare-name read that asks it.
                     if !self.first_pass {
                         self.check_block_scope(v_nr, name, name_pos);
+                        if self.known_var_or_type(&Value::Var(v_nr), name_pos) {
+                            return Type::Never;
+                        }
                     }
                     // @PLN85 L1 — callee-attr-space deps must not leak into the
                     // caller (see `fnref_result_type`), and an index naming no visible
@@ -17748,6 +17776,11 @@ impl Parser {
         // spelling decides.  The zero-argument twin asks the same question at its own site.
         if !self.first_pass {
             self.check_block_scope(v_nr, name, name_pos);
+            // A local called ahead of its binding holds nothing (`@FR-B-Scope`), as one read
+            // there does.  A capture's local is a placeholder; its record is what is read.
+            if outer_fnref_type.is_none() && self.known_var_or_type(&Value::Var(v_nr), name_pos) {
+                return Some(Type::Never);
+            }
         }
         // @PLN85 L1 — callee-attr-space deps must not leak into the caller
         // (see `fnref_result_type`): map visible-param deps through the actual
