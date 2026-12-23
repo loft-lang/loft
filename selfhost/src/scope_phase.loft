@@ -315,13 +315,14 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   // `@FR-O-Borrow` — a local bound to a view more than once views every source one of its
   // binds named; the parser's deps name only the last-parsed bind's, so the join the witnessed
-  // locals take above is taken by every such local.  It can only retain a store longer.
+  // locals take above is taken by every such local, less the bases that name no store of
+  // their own (`covered_by_deps`): joined, such a view temp only narrows the local's scope.
   if env_variable("LOFT_NO_REBIND_VIEW_BASE") == null {
     for v in rebound_view_locals(s, orig_code, function) {
       joined = scope_fn::deps(function, v);
       before = len(joined);
       for x in scope_witness::view_bind_bases(b, orig_code, v, function) {
-        if !scope_fn::has(joined, x) {
+        if !scope_fn::has(joined, x) && !covered_by_deps(function, x, joined) {
           joined += [x];
         }
       }
@@ -893,6 +894,37 @@ fn view_rebind_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: i
     }
   }
   scope_handles::sorted(out)
+}
+
+// `@FR-O-Borrow` — does joining `x` into a local's deps name no new store?  True for a view
+// `x` whose every source is already in `deps` or reached from them through their own deps
+// (`phase::covered_by_deps`); a `x` that owns its store is never covered.
+fn covered_by_deps(f: ir::Function, x: integer, deps: vector<integer>) -> boolean {
+  sources: vector<integer> = [for d in scope_fn::deps(f, x) if d != x && d != scope_fn::NONE { d }];
+  if len(sources) == 0 {
+    return false;
+  }
+  reached: vector<integer> = [for d in deps if d != scope_fn::NONE { d }];
+  n = scope_fn::count(f);
+  i = 0;
+  #ends "a variable enters `reached` once and each round reads one entry; at most `n` rounds"
+  while i < len(reached) {
+    y = reached[i]!;
+    i += 1;
+    if y >= 0 && y < n {
+      for d in scope_fn::deps(f, y) {
+        if d != scope_fn::NONE && !scope_fn::has(reached, d) {
+          reached += [d];
+        }
+      }
+    }
+  }
+  for d in sources {
+    if !scope_fn::has(reached, d) {
+      return false;
+    }
+  }
+  true
 }
 
 // `@FR-O-Borrow` — the locals bound to a VIEW more than once: a record or a struct-enum that

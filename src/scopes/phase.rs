@@ -444,7 +444,11 @@ pub(super) fn run_scan_phase(
     // `bl = match f(n) { B { b } => b[0]!, … }` followed by a rebind in a loop kept only the
     // second match's subject alive, and the first subject — a copy of `f`'s borrowed answer —
     // was released at its own `match` block's end while `bl` still read it.  The join is the
-    // one the witnessed locals above take; it can only retain a store longer.
+    // one the witnessed locals above take, less the bases that name no store of their own: a
+    // view temp whose every source the local already reaches (`rnd = cx.p.nodes[i]!` binds
+    // through an `_ncr_N` view of `cx`).  Joined, such a temp only narrows the local's scope to
+    // the temp's own, which splits the local and gives the copy an owner witness that frees the
+    // view (`covered_by_deps`).
     if crate::keys::rebind_view_base() {
         for v in rebound_view_locals(
             orig_code,
@@ -455,7 +459,7 @@ pub(super) fn run_scan_phase(
             let mut joined: Vec<u16> = function.tp(v).depend();
             let before = joined.len();
             for b in crate::scopes::witness::view_bind_bases(orig_code, v, &function, data) {
-                if !joined.contains(&b) {
+                if !joined.contains(&b) && !covered_by_deps(&function, b, &joined) {
                     joined.push(b);
                 }
             }
@@ -1209,6 +1213,40 @@ pub(super) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Da
     let idx = def.hidden_return_buffer_attr()?;
     let v = function.var(def.attributes().get(idx)?.var_name());
     (v != u16::MAX).then_some(v)
+}
+
+/// `@FR-O-Borrow` — does joining `b` into a local's deps `deps` name no new store?  True for
+/// a view `b` (deps other than itself) whose every source is already in `deps` or reached
+/// from them through the deps of the variables `deps` names: such a `b` holds no store, so the
+/// stores the local must keep are already kept.  A `b` that owns its store (no other deps) is
+/// never covered — it is the store the join exists to keep.
+fn covered_by_deps(function: &Function, b: u16, deps: &[u16]) -> bool {
+    let count = function.count() as usize;
+    let sources: Vec<u16> = function
+        .tp(b)
+        .depend()
+        .into_iter()
+        .filter(|&d| d != b)
+        .collect();
+    if sources.is_empty() {
+        return false;
+    }
+    let mut reached: Vec<u16> = deps.to_vec();
+    let mut i = 0;
+    // Each round reads one variable's deps; a variable enters `reached` once, so the walk ends
+    // after at most `count` rounds.
+    while i < reached.len() {
+        let x = reached[i];
+        i += 1;
+        if (x as usize) < count {
+            for d in function.tp(x).depend() {
+                if !reached.contains(&d) {
+                    reached.push(d);
+                }
+            }
+        }
+    }
+    sources.iter().all(|d| reached.contains(d))
 }
 
 /// `@FR-O-Borrow` — the locals bound to a VIEW more than once: a record or a struct-enum that
