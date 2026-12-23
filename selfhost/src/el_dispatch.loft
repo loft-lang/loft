@@ -1855,10 +1855,13 @@ pub fn check_template_bounds(e: el::El, d: integer, b: el_ex_generic::Binding, a
   for v in b.vars {
     bt = b.types[v#index] ?? ir::TyVoid;
     concrete = el_ex_base::type_def_nr(e, bt);
-    if concrete < 0 || el_types::is_type_var_placeholder(e, concrete) {
+    if concrete < 0 {
       continue;
     }
-    ibounds = var_bounds(e, d, v, v#index == 0);
+    // (`@FR-G-Check`: the caller's own variable is judged as the type it is — by the bounds its
+    // header gives it, then by the methods it has.)
+    declared = if el_types::is_type_var_placeholder(e, concrete) { var_bounds(e, d, concrete, false) } else { [] };
+    ibounds = [for ib in var_bounds(e, d, v, v#index == 0) if !declared.contains(ib) { ib }];
     checked_methods: vector<text> = [];
     var_emitted = false;
     for iface in ibounds {
