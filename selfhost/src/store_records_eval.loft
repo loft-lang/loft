@@ -1822,6 +1822,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     }],
     findings: [for f in r.findings { f }],
     points_found: [for f in r.points_found { f }],
+    value_answer_found: [for f in r.value_answer_found { f }],
     line: r.line,
     pending: [for p in r.pending { PendingEntry { pts: [for q in p.pts { q }] } }],
     end_lines: [for el in r.end_lines { el }],

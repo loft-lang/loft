@@ -941,6 +941,10 @@ pub struct Run {
   // follow no stored reference, so they veto none of them.  `LOFT_RECORDS_VETO_POINT_READS=1`
   // lets them veto the reads again.
   pub points_found: vector<Finding>,
+  // `Run.value_answer_found` — `@FR-O-Opaque`, a body a call through a function value reaches
+  // answering a store a parameter holds (`value_answer`): the second free is the caller's, in a
+  // frame the heap graphs of this one do not follow, so they veto none of them.
+  pub value_answer_found: vector<Finding>,
   pub has_tuple_target: boolean,
   pub tuple_target: integer,
   // The free nodes after which the code generator resets their variable to null, a lift
