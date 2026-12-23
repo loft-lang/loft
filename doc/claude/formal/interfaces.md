@@ -143,7 +143,10 @@ method it is allowed to call on a `T`. Multiple bounds combine with `+`.
              every CONSTANT derived from a type — a schema row, an element width, `type_of`,
              `field_value`, `type_name`, `for f in x#fields` unrolling, and the op a builtin
              lowers to; and every method call re-resolved to C's concrete function).
-             A method template `x.m()` specialises the same way.  This happens ONCE, in
+             A method template `x.m()` specialises the same way.  Inside another template the
+             C̄ are that template's variables: the call names the instance at them, whichever
+             spelling and bounds the two headers have, and each copy of the caller closes it.
+             This happens ONCE, in
              the parser, before backend selection — so the interpreter and `--native` receive the
              SAME specialised IR.  There is NO runtime interface value and NO dynamic dispatch.
 ```
@@ -192,7 +195,10 @@ without end, so it is refused where it is declared rather than where it is first
   (G-Check)  at each instantiation f[T ↦ C], the checker verifies C ⊨ Iⱼ for every bound.  A
              missing method is a STATIC error — `'C' does not satisfy interface 'I': missing m` —
              and the program does NOT compile.  The check is at the USE, not the interface
-             declaration (an unused interface constrains nothing).
+             declaration (an unused interface constrains nothing).  A caller's own type
+             variable is judged as any C is: `U ⊨ Iⱼ` where U's bounds give Iⱼ's methods, or
+             where every type has them (`Equatable`), so an unbounded `<U>` may pass its values
+             to `v.contains(x)` and not to a `T: Ordered` parameter.
 ```
 
 **In words.** If you call a `T: Sizable` generic with a type lacking `size`, you get a compile

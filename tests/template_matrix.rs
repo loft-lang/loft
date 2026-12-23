@@ -693,3 +693,22 @@ cross_mode!(
     }
     "#
 );
+
+// `@FR-G-Mono` — loft#2957: a generic method called from another generic at a VECTOR of the
+// caller's variable.  The other shapes are the suite cell `G-Mono/2957-…`.
+cross_mode!(
+    a_generic_method_is_called_at_a_vector_of_the_callers_variable,
+    r#"
+    fn size_of<A>(self: vector<A>) -> integer { len(self) }
+    fn deep<U>(rows: vector<vector<U>>) -> integer {
+        n = 0;
+        for r in rows { n += r.size_of(); }
+        n * 10 + rows.size_of()
+    }
+    fn test() {
+        assert_eq(deep([[1, 2], [3]]), 32, "numbers");
+        assert_eq(deep([["a"]]), 11, "texts");
+        println("done");
+    }
+    "#
+);
