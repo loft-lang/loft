@@ -109,6 +109,7 @@ pub(crate) use link_reaim::rewrite_program as reaim_element_links;
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;
+mod kept_closure;
 mod last_use;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]

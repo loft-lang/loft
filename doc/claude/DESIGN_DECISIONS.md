@@ -189,3 +189,4 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C179](DESIGN_DECISIONS_PLATFORM.md#c179--lock-is-removed-a-value-is-made-read-only-by-const-refused-when-the-program-is-built) — `#lock` is removed: a value is made read-only by `const`, refused when the program is built
 - [C197](DESIGN_DECISIONS_PLATFORM.md#c197--file_map-trusts-other-programs-not-to-change-the-file-while-its-vector-lives) — `file_map` trusts other programs not to change the file while its vector lives
 - [C180](DESIGN_DECISIONS_OWNERSHIP.md#c180--a-closure-that-outlives-the-owner-of-a-parameter-it-captured-takes-that-store-over) — A closure that outlives the owner of a parameter it captured takes that store over
+- [C211](DESIGN_DECISIONS_OWNERSHIP.md#c211--a-closure-made-in-a-loop-is-not-kept-past-its-pass-where-every-pass-shares-a-closure-it-calls) — A closure made in a loop is not kept past its pass where every pass shares a closure it calls

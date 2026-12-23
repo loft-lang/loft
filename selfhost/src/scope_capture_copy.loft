@@ -31,7 +31,7 @@ struct Given {
   unknown: boolean
 }
 
-struct Held { locals: vector<Given> }
+pub struct Held { locals: vector<Given> }
 
 // Fn locals a build still captures as they are, and those a build took a copy of.
 struct Taken { shared: vector<integer>, copied: vector<integer> }
@@ -45,8 +45,7 @@ pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: s
   if env_variable("LOFT_NO_CAPTURED_CLOSURE_COPY") != null {
     return code;
   }
-  held = Held { locals: [] };
-  find(code, f, held);
+  held = held_of(code, f);
   taken = Taken { shared: [], copied: [] };
   out = lists(b, code, f, ops, held, taken, false);
   for x in taken.copied {
@@ -56,6 +55,48 @@ pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: s
     }
   }
   out
+}
+
+pub fn held_of(code: ir::Node, f: ir::Function) -> Held {
+  held = Held { locals: [] };
+  find(code, f, held);
+  held
+}
+
+// `x` and the locals whose closure it may name.
+pub fn names_of(held: Held, x: integer) -> vector<integer> {
+  seen: vector<integer> = [x];
+  at = 0;
+  while at < len(seen) {
+    y = seen[at]!;
+    at += 1;
+    for g in held.locals {
+      if g.x == y {
+        for o in g.named {
+          if !scope_fn::has(seen, o) {
+            seen += [o];
+          }
+        }
+      }
+    }
+  }
+  seen
+}
+
+// Does a build that captures `x` share a closure this frame releases?  Not where the build takes a
+// copy, and not where every closure `x` may hold was passed in by the caller.
+pub fn is_shared(b: ir::Bundle, held: Held, x: integer, f: ir::Function) -> boolean {
+  if len(copyable(b, held, x, f).lambdas) > 0 {
+    return false;
+  }
+  for y in names_of(held, x) {
+    for g in held.locals {
+      if g.x == y && (g.unknown || len(g.lambdas) > 0) {
+        return true;
+      }
+    }
+  }
+  false
 }
 
 fn find(n: ir::Node, f: ir::Function, held: Held) {

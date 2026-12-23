@@ -161,6 +161,13 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  still holds outlives the pass.  Which name is last is a per-run fact, so it
                  is decided by store identity when a name lets go, never by which pass the
                  program text says might keep it.
+                 One build cannot be kept past its pass: a build in a loop that captures a CLOSURE
+                 holding more than plain values, made by this function or answered by a call.
+                 That closure's record is shared by every pass (L-CapHeap), so its last name
+                 cannot be read from the text.  Storing such a build in a variable from outside
+                 the loop is refused, and so is returning it from a loop that gives the captured
+                 local another closure (@C211).  A closure the caller passed in is the caller's
+                 to release, and is not refused.
                  A closure read out of a struct FIELD is never such a copy: it is called
                  where it is read (L-FieldCall), so the field's record has one name, the
                  field.

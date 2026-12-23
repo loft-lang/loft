@@ -25,8 +25,7 @@ pub(super) fn own_copy_per_build(code: &mut Value, vars: &mut Function, data: &D
     if !crate::keys::captured_closure_copy() {
         return;
     }
-    let mut held = Held::default();
-    held.walk(code, vars);
+    let held = Held::of(code, vars);
     let mut shared = HashSet::default();
     let mut copied = HashSet::default();
     let mut cx = Cx {
@@ -45,7 +44,7 @@ pub(super) fn own_copy_per_build(code: &mut Value, vars: &mut Function, data: &D
 
 /// What the assignments of the body's fn locals give them.
 #[derive(Default)]
-struct Held {
+pub(super) struct Held {
     /// Per fn local: `(function, closure record)` of each lambda it is bound to.
     lambdas: HashMap<u16, Vec<(i32, u32)>>,
     /// Locals that may also hold a function that captures nothing: it has no record to copy.
@@ -57,6 +56,33 @@ struct Held {
 }
 
 impl Held {
+    pub(super) fn of(code: &Value, vars: &Function) -> Held {
+        let mut held = Held::default();
+        held.walk(code, vars);
+        held
+    }
+
+    /// `x` and the locals whose closure it may name.
+    pub(super) fn names(&self, x: u16) -> HashSet<u16> {
+        let (mut work, mut seen) = (vec![x], HashSet::default());
+        while let Some(y) = work.pop() {
+            if seen.insert(y) {
+                work.extend(self.named.get(&y).into_iter().flatten());
+            }
+        }
+        seen
+    }
+
+    /// Does a build that captures `x` share a closure this frame releases?  Not where the build
+    /// takes a copy, and not where every closure `x` may hold was passed in by the caller.
+    pub(super) fn is_shared(&self, x: u16, vars: &Function, data: &Data) -> bool {
+        self.copyable(x, vars, data).is_none()
+            && self
+                .names(x)
+                .iter()
+                .any(|y| self.unknown.contains(y) || self.lambdas.contains_key(y))
+    }
+
     fn walk(&mut self, n: &Value, vars: &Function) {
         if let Value::Set(x, rhs) = n.unspan()
             && matches!(vars.tp(*x).base(), Type::Function(..))
