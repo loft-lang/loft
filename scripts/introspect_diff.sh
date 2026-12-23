@@ -10,6 +10,8 @@
 # Usage:
 #   scripts/introspect_diff.sh <before-loft> <after-loft> [--env VAR=VALUE]... [--jobs N] [--root DIR]
 #                              [--c] [--extra LIST] [--per-fn]
+# `--env` sets the variable for BOTH binaries; to compare a switch against its absence, give
+# the after side as a wrapper script that sets it.
 # `--c` compares the C writer's output instead (`--emit-c`, once checked and once under
 # `LOFT_RELEASE_PASS_PROBE=1`, the ship lane's unit); `--extra LIST` adds the programs LIST
 # names, one path per line, each run from its package root (a library's `bench/bench.loft`
