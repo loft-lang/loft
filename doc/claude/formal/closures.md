@@ -79,6 +79,9 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  F-ParamHeap — capture, like a call, shares heap state, copies scalars).  A
                  captured FN-REF is such a value: its closure record is shared, and owned or
                  borrowed by (L-CapOwn) exactly as a captured struct is.
+                 A closure built in a loop takes a COPY of a captured closure that itself captures
+                 plain values it does not write (scalars, texts): nothing can tell that copy from
+                 the original, and it has one owner (`src/scopes/capture_copy.rs`).
                  WHICH store is shared is (O-Latest)'s answer — the backing the capture named AT
                  THE BUILD — so a local rebound after the capture does not release the store it
                  displaces, since the closure still shares it (loft#1085), the record keeps that
@@ -158,6 +161,13 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  still holds outlives the pass.  Which name is last is a per-run fact, so it
                  is decided by store identity when a name lets go, never by which pass the
                  program text says might keep it.
+                 One build cannot be kept past its pass: a build in a loop that captures a CLOSURE
+                 holding more than plain values, made by this function or answered by a call.
+                 That closure's record is shared by every pass (L-CapHeap), so its last name
+                 cannot be read from the text.  Storing such a build in a variable from outside
+                 the loop is refused, and so is returning it from a loop that gives the captured
+                 local another closure (@C211).  A closure the caller passed in is the caller's
+                 to release, and is not refused.
                  A closure read out of a struct FIELD is never such a copy: it is called
                  where it is read (L-FieldCall), so the field's record has one name, the
                  field.
@@ -369,12 +379,11 @@ with the closure's environment in scope.
 
 **OPEN: 1.**  Every closed entry is recorded in [closures-history.md](closures-history.md).
 
-- **D-clo-53** — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas and
-  the closure they may share has no name of its own, or a name that does not hold it on every run:
-  an arm of the choice is a lambda literal (`a = if c { fwd } else { fn(q) { q + k } }`), `fwd` is
-  bound again under a condition, or the answer is held in a local first (`r = if d { g } else { h };
-  r`).  The caller reads a released closure, or one is leaked.  The workaround: give each closure its own name before the branch, and return the
-  branch itself (`oth = fn(q) { q + k }; a = if c { fwd } else { oth }; …; if d { g } else { h }`).
+- **D-clo-53** *(loft#2929)* — `(L-CapOne)` names no owner where a function answers EITHER of two lambdas and
+  the closure they may share has no name that holds it on every run: an arm of the choice is a
+  call's answer (`a = if c { fwd } else { made(j) }`), or `fwd` is bound again under a condition.
+  The caller reads a released closure, or one is leaked.  The workaround: give each closure a name
+  of its own, bound once, before the branch (`oth = made(j); a = if c { fwd } else { oth }`).
   Closes with closures as values (@PLN239 P5).
 
 > **An `OPEN: 0` is a claim to re-measure, and this one moved four times in a day** — 0 → 1 → 2

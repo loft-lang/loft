@@ -761,7 +761,9 @@ impl Run<'_> {
                 let Some(m) = st.slots.get(&r) else {
                     continue;
                 };
-                let offs = self.cascade_frees(r);
+                let offs = self
+                    .cascade_frees(r)
+                    .or_else(|| self.copied_cascades.get(&r.site).cloned().flatten());
                 // `@FR-L-CapOwn` — a store is released ONCE.  The cascade frees each slot it
                 // names, so a store two of those slots hold — a capture that is a view of
                 // another capture's store, taken as an owner — is freed once per slot.  Counted only where a slot names that one store: a slot that MAY hold

@@ -387,6 +387,11 @@ no longer told to drop its `&`.
 
 ### New
 
+**`==` works on a generic value that can be ordered.**  Inside `fn same<T: Ordered>(a: T, b: T)`,
+`a == b` and `a != b` now compile, without writing `T: Ordered + Equatable`.  They compare
+content, as they do everywhere: two values that your `operator compare` ranks alike can still be
+different.  When a generic lacks the bound an operator needs, the error names that bound.
+
 **`--native` builds a program one file at a time.**  Each library file is compiled once into a
 unit of its own, and an edit rebuilds only the files it reaches: a change inside a function body
 recompiles that one file.  The program answers exactly as a whole-program build does.  A

@@ -854,7 +854,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
   if !out.gated {
     return no_closure_keep();
   }
-  keep_captures(b, code, out);
+  keep_captures(b, f, code, out);
   // A mirror owns what its tuple holds unless the tuple is a parameter's shadow.
   for h in out.holders {
     if !scope_fn::has(kw.foreign, h) || (scope_tuple_fn_mirror::is_mirror(f, h) && len(scope_fn::depend(scope_fn::tp(f, h))) == 0) {
@@ -1021,23 +1021,27 @@ fn keep_targets(n: ir::Node, records: vector<integer>, database: integer, target
   }
 }
 
-fn keep_captures(b: ir::Bundle, n: ir::Node, k: ClosureKeep) {
+fn keep_captures(b: ir::Bundle, f: ir::Function, n: ir::Node, k: ClosureKeep) {
   set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
   fn_closure = scope_fn::def_nr(b, "OpFnRefClosure");
-  keep_captures_walk(n, set_dbref, fn_closure, k);
+  // loft#2961 — a record in a struct that stays borrows, and ends with the struct: no name keeps
+  // it, and its slot may not be read past the struct's end.
+  hosted = scope_capture_adoption::staying_records(b, f, n);
+  named = [for r in k.records if !scope_fn::has(hosted, match scope_fn::base(scope_fn::tp(f, r)) { TyReference { n: t } => t, _ => -1 }) { r }];
+  keep_captures_walk(n, set_dbref, fn_closure, named, k);
 }
 
-fn keep_captures_walk(n: ir::Node, set_dbref: integer, fn_closure: integer, k: ClosureKeep) {
+fn keep_captures_walk(n: ir::Node, set_dbref: integer, fn_closure: integer, named: vector<integer>, k: ClosureKeep) {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => if def_nr == set_dbref && len(args) > 2 {
       r = var_of(args[0]);
       x = var_of(args[2]);
-      if r >= 0 && x >= 0 && scope_fn::has(k.records, r) {
+      if r >= 0 && x >= 0 && scope_fn::has(named, r) {
         k.capture_records += [r];
         k.capture_offsets += [args[1]!];
         k.capture_locals += [x];
-      } else if r >= 0 && fn_closure >= 0 && scope_fn::has(k.records, r) {
+      } else if r >= 0 && fn_closure >= 0 && scope_fn::has(named, r) {
         // A slot capturing a fn-ref: a record that holds another record through it keeps that
         // record from being rebuilt in place (`closure_keep_detach`).
         match scope_fn::unspan(args[2]!) {
@@ -1060,7 +1064,7 @@ fn keep_captures_walk(n: ir::Node, set_dbref: integer, fn_closure: integer, k: C
     _ => {}
   }
   for ch in scope_fn::children(u) {
-    keep_captures_walk(ch, set_dbref, fn_closure, k);
+    keep_captures_walk(ch, set_dbref, fn_closure, named, k);
   }
 }
 
@@ -1312,6 +1316,48 @@ fn block_binds(n: ir::Node, r: integer, database: integer, bb: BlockBinds) {
   for c in scope_fn::children(u) {
     block_binds(c, r, database, bb);
   }
+}
+
+// loft#2961, `@FR-L-CapOwn` — what goes ahead of `frees`, the releases at the end of a loop pass, a
+// `continue` or a `break`: a closure in a struct they release lets go of the captures that outlive
+// the pass (`CaptureBuilds.pass_hosts`), and the frame has them to release.
+pub fn let_go_at_pass_end(s: scope_scan::Scopes, frees: vector<ir::Node>) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  slots = s.capture_build_backing.pass_hosts;
+  if len(slots) == 0 || env_variable("LOFT_NO_PASS_END_CAPTURE_LET_GO") != null {
+    return out;
+  }
+  hosts: vector<integer> = [];
+  for ps in slots {
+    if !scope_fn::has(hosts, ps.host) {
+      hosts += [ps.host];
+    }
+  }
+  hosts = scope_handles::sorted(hosts);
+  for h in hosts {
+    m = scope_scan::mapped(s, h);
+    freed = false;
+    for fr in frees {
+      if scope_scan::scope_free_op_var(s, fr) == m {
+        freed = true;
+      }
+    }
+    if !freed {
+      continue;
+    }
+    of_host = [for ps in slots if ps.host == h { ps }];
+    release: vector<ir::Node> = [];
+    for i in 0..len(of_host) {
+      w = of_host[i]!.record;
+      release += [ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: w }, of_host[i]!.slot, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] }];
+      if i + 1 == len(of_host) || of_host[i + 1]!.record != w {
+        release += [scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+        out += [ir::NdIf { cond: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: w }] }, t: ir::NdInsert { items: release }, f: ir::NdNull }];
+        release = [];
+      }
+    }
+  }
+  out
 }
 
 // port: captures_the_frame_holds — the slots of closure record `r`, which ends with the block
@@ -1978,13 +2024,27 @@ pub fn hand_over_owned_captures(b: ir::Bundle, from: integer, settled: vector<bo
   }
 }
 
+fn lets_go_each_pass(s: scope_scan::Scopes, rec: integer) -> boolean {
+  if env_variable("LOFT_NO_PASS_END_CAPTURE_LET_GO") != null {
+    return false;
+  }
+  for ps in s.capture_build_backing.pass_hosts {
+    if ps.record == rec {
+      return true;
+    }
+  }
+  false
+}
+
 fn walk_adopted_detach(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node, seen: vector<text>, out: vector<ir::Node>) {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr: d, args } => if d == s.ops.set_dbref && len(args) > 2 {
       rec = var_of(args[0]!);
       x = var_of(args[2]!);
-      if rec >= 0 && x >= 0 && scope_drops::rebuild_releases_displaced(b, f, rec) && scope_fn::has(s.capture_build_backing.rebuilt_in_loop, x) {
+      // A record that lets go of its captures where its pass ends (`let_go_at_pass_end`) leaves them
+      // to the frame's holder, which keeps naming them.
+      if rec >= 0 && x >= 0 && !lets_go_each_pass(s, rec) && scope_drops::rebuild_releases_displaced(b, f, rec) && scope_fn::has(s.capture_build_backing.rebuilt_in_loop, x) {
         holders: vector<integer> = [];
         bk = scope_scan::get(s.capture_build_backing.backing, x);
         if bk >= 0 {

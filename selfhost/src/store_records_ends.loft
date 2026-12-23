@@ -624,6 +624,16 @@ struct SoleSlots {
   offs: vector<integer>,
 }
 
+// What the cascade of a copied record frees (`Run.copied_cascades`), null where nothing says.
+fn copied_cascade(r: Run, rk: integer) -> vector<integer>? {
+  for cc in r.copied_cascades {
+    if cc.site == skey_site(rk) && cc.known {
+      return cc.offs;
+    }
+  }
+  null
+}
+
 #long "inherited"
 pub fn end_slots(r: Run, st: State, w: integer, how: text) {
   held: vector<integer> = [];
@@ -643,7 +653,7 @@ pub fn end_slots(r: Run, st: State, w: integer, how: text) {
       if sm == null {
         continue;
       }
-      offs = cascade_frees(r, rk);
+      offs = cascade_frees(r, rk) ?? copied_cascade(r, rk);
       sole: vector<SoleSlots> = [];
       for sv in sm! {
         if offs != null && !iset_has(offs!, sv.off) {

@@ -641,6 +641,7 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
         out.extend(super::nested_ref_args::nested_ref_arg_refusals(
             data, d_nr, &written,
         ));
+        out.extend(super::kept_closure::kept_closure_refusals(data, d_nr));
     }
     out
 }

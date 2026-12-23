@@ -102,7 +102,7 @@ fn pick_second<T>(a: T, b: T) -> T { _x = a; b }
 type), and `for f in x#fields` (unrolled per concrete struct monomorph).
 
 **Disallowed on T (compile-time errors):**
-- Arithmetic: `x + y` → *"generic type T: operator '+' requires a concrete type"*
+- Arithmetic: `x + y` → *"generic type T: operator '+' needs the bound `Addable`; add it to the bounds of T"*
 - Field access: `x.field` → *"generic type T: field access requires a concrete type"*
 - Method calls: `x.method()` → *"generic type T: method call requires a concrete type"*
 - Match, cast, struct construction on T.

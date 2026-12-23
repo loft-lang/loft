@@ -7752,9 +7752,16 @@ use a separate collection or add after the loop"
         {
             let want = Type::Vector(elm, Deps::none());
             let is_tp = s_type.clone();
+            // `@FR-O-Detach` — the slice's buffer is emptied before its bounds are read, and in
+            // a loop that buffer may be the destination's store (`snapshot_replaced_local`).
+            let outer = (self.assign_target, self.assign_replaces);
+            if let Value::Var(v) = to {
+                (self.assign_target, self.assign_replaces) = (*v, true);
+            }
             if let Some(vt) = self.iterator_as_vector(code, &is_tp, &want) {
                 s_type = vt;
             }
+            (self.assign_target, self.assign_replaces) = outer;
         }
         // Materialisable iter detection — by IR shape, NOT by s_type.  The
         // `s_type` is the type the RHS *evaluates to*, but parse_operators
@@ -13117,6 +13124,9 @@ use a separate collection or add after the loop"
                         && lambda != u32::MAX
                         && assigned_fn_ref(code, var_nr) == Some(lambda);
                     self.vars.note_fn_lambda(var_nr, held.then_some(lambda));
+                    if op == "=" {
+                        self.name_arm_closures(code, var_nr);
+                    }
                     let mut given = crate::variables::FnSources::default();
                     assigned_fn_sources(code, var_nr, &self.data, &mut given);
                     self.vars.note_fn_sources(var_nr, given);
@@ -15789,6 +15799,67 @@ use a separate collection or add after the loop"
         ops
     }
 
+    /// `@FR-L-CapOne` — `a = if c { fwd } else { fn(q) { q + k } }`: give the lambda an arm
+    /// answers a name of its own, as `oth = fn(q) { q + k }` before the branch would, so a
+    /// lambda that captures `a` can capture every closure the branch chose from
+    /// ([`Self::capture_chosen_closures`]).
+    fn name_arm_closures(&mut self, code: &mut Value, var: u16) {
+        if !crate::keys::chosen_closure_capture() {
+            return;
+        }
+        let value = match code {
+            Value::Set(v, value) if *v == var => &mut **value,
+            Value::Insert(ops) => match ops.iter_mut().find_map(|op| match op {
+                Value::Set(v, value) if *v == var => Some(&mut **value),
+                _ => None,
+            }) {
+                Some(value) => value,
+                None => return,
+            },
+            _ => return,
+        };
+        let mut arms = Vec::new();
+        if !unnamed_arm_closures(value, &self.data, false, &mut arms) {
+            return;
+        }
+        let mut unset = Vec::new();
+        for (arm, d) in arms {
+            let tp = match arm.unspan() {
+                Value::Block(bl) => bl.result.clone(),
+                _ => self.vars.tp(var).clone(),
+            };
+            // One of the program's names to every pass, for it holds a closure the program wrote,
+            // with a spelling no program can write: the lambda's own, the same on both passes.
+            let spelling = format!("arm closure {}", self.data.def(d).name);
+            let name = self.vars.add_variable(
+                crate::variables::VarName::written(&spelling),
+                &tp,
+                &mut self.lexer,
+            );
+            self.vars.defined(name);
+            unset.push(v_set(name, Value::Null));
+            self.vars.note_fn_lambda(name, Some(d));
+            self.vars.note_fn_sources(
+                name,
+                crate::variables::FnSources {
+                    unnamed: true,
+                    ..Default::default()
+                },
+            );
+            let lambda = std::mem::replace(arm, Value::Null);
+            *arm = v_block(
+                vec![v_set(name, lambda), Value::Var(name)],
+                tp,
+                "arm closure",
+            );
+        }
+        // Another arm leaves the name unset, and the lambda that captures it reads it.
+        if !unset.is_empty() {
+            unset.push(std::mem::replace(code, Value::Null));
+            *code = Value::Insert(unset);
+        }
+    }
+
     pub(crate) fn materialize_iterator(
         &mut self,
         code: &mut Value,
@@ -16199,6 +16270,53 @@ fn assigned_fn_ref(code: &Value, var: u16) -> Option<u32> {
         Value::Insert(ops) => ops.iter().find_map(|op| assigned_fn_ref(op, var)),
         Value::Block(bl) => bl.operators.iter().find_map(|op| assigned_fn_ref(op, var)),
         _ => None,
+    }
+}
+
+/// The capturing lambda literals `v` answers in an arm of a branch, each with its definition.
+/// Answers whether every arm has a name then: a call's answer has none.
+fn unnamed_arm_closures<'a>(
+    v: &'a mut Value,
+    data: &crate::data::Data,
+    in_arm: bool,
+    out: &mut Vec<(&'a mut Value, u32)>,
+) -> bool {
+    // The first pass has the definition's number alone where the second builds the record.
+    let made = |v: &Value| {
+        let (Value::FnRef(d, _, _) | Value::Int(d)) = v.unspan() else {
+            return None;
+        };
+        u32::try_from(*d).ok().filter(|&d| d < data.definitions())
+    };
+    let literal = match v.unspan() {
+        // The record's build: the statements that fill it, then the closure.
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .filter(|last| matches!(last.unspan(), Value::FnRef(..)))
+            .and_then(made),
+        n => made(n),
+    };
+    if let Some(d) = literal {
+        if in_arm && data.def(d).closure_record() != u32::MAX {
+            out.push((v, d));
+        }
+        return true;
+    }
+    match v.unspan_mut() {
+        Value::If(_, t, f) => {
+            let then = unnamed_arm_closures(t, data, true, out);
+            unnamed_arm_closures(f, data, true, out) && then
+        }
+        Value::Block(bl) => bl
+            .operators
+            .last_mut()
+            .is_none_or(|last| unnamed_arm_closures(last, data, in_arm, out)),
+        Value::Insert(ops) => ops
+            .last_mut()
+            .is_none_or(|last| unnamed_arm_closures(last, data, in_arm, out)),
+        Value::Var(_) | Value::Null => true,
+        _ => false,
     }
 }
 

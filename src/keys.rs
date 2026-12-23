@@ -3778,6 +3778,53 @@ pub fn pass_end_capture_let_go() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_CAPTURE_LET_GO"))
 }
 
+/// `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE=1` — a closure captured by one that is built on some
+/// paths only is released by no one on the others (`@FR-L-CapOwn`).
+#[must_use]
+pub fn captured_fn_conditional_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE"))
+}
+
+/// `LOFT_NO_HELD_ANSWER_IN_PLACE=1` — of two closures sharing a store, a function that holds its
+/// answer in a local first (`r = if d { g } else { h }; r`) has no owner to name (`@FR-L-CapOne`).
+#[must_use]
+pub fn held_answer_in_place() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_HELD_ANSWER_IN_PLACE"))
+}
+
+/// `LOFT_NO_LOOP_BUILD_SNAPSHOT=1` — a vector built in a buffer of its own inside a loop reads the
+/// local it replaces after the buffer is emptied (`@FR-O-Detach`).
+#[must_use]
+pub fn loop_build_snapshot() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LOOP_BUILD_SNAPSHOT"))
+}
+
+/// `LOFT_NO_RECORD_TESTS_DECIDED=1` — a release that asks whether a closure record was built asks it
+/// on every run, also where the text gives the answer (`@FR-L-CapOwn`).
+#[must_use]
+pub fn record_tests_decided() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_RECORD_TESTS_DECIDED"))
+}
+
+/// `@FR-B-Scope` (loft#2961) — a fn local bound in one loop and again after it is a variable
+/// apart for each.  `LOFT_NO_LOOP_FN_NAMES=1` keeps the name one variable.
+#[must_use]
+pub fn loop_fn_names() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_LOOP_FN_NAMES").is_some())
+}
+
+/// `LOFT_NO_CAPTURED_CLOSURE_COPY=1` — a closure built in a loop shares the record of a closure it
+/// captures instead of taking a copy (`capture_copy`, `@FR-L-CapOwn`).
+#[must_use]
+pub fn captured_closure_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_CLOSURE_COPY"))
+}
+
 /// `LOFT_NO_ONE_CAPTURED_BACKING=1` — a vector local captured in a loop keeps a backing per
 /// literal it is bound to (`capture_home`, `@FR-L-CapOwn`).
 #[must_use]
@@ -3903,6 +3950,15 @@ pub fn frame_capture_slots() -> bool {
 #[must_use]
 pub fn handed_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
+}
+
+/// `LOFT_NO_FRAME_HOST_BORROW=1` — a closure record built in a field of a struct that stays in
+/// the frame adopts what it captured, unless the frame hands the struct to a call
+/// (`scopes::capture_adoption::handed_host_records`, loft#2961): the struct's end and the frame
+/// each release the capture.
+#[must_use]
+pub fn frame_host_borrows() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_HOST_BORROW").is_some())
 }
 
 /// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture

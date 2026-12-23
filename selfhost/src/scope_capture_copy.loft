@@ -1,0 +1,385 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — loft#2961, `@FR-L-CapOwn`: a closure built in a loop owns a COPY of a closure it captures.
+// A record that outlives its pass would share the captured closure's record with the frame and with
+// the passes beside it, so which of them lets go of it last is a fact of the run.  Where nobody can
+// tell a copy from the original, each build takes one, and the local stays the frame's.  That is
+// where every closure the local may hold captures plain values it does not write, held in the record
+// itself: a capture the closure writes is a cell of its own store and a heap capture a handle, both
+// shared by `@FR-L-CapHeap`.  Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_scan;
+use scope_capture_builds;
+use ir_pass_tree;
+
+// A lambda a fn local is bound to, and the closure record its build fills.
+struct Lambda { def_nr: integer, record: integer }
+
+// What the assignments of one fn local give it.
+struct Given {
+  x: integer,
+  lambdas: vector<Lambda>,
+  // The locals whose closure it may name (`y = x`).
+  named: vector<integer>,
+  // It may also hold a function that captures nothing: that one has no record to copy.
+  plain: boolean,
+  // It is bound to a value whose closure the text does not name.
+  unknown: boolean
+}
+
+pub struct Held { locals: vector<Given> }
+
+// Fn locals a build still captures as they are, and those a build took a copy of.
+struct Taken { shared: vector<integer>, copied: vector<integer> }
+
+// A captured fn local of one build, and the local that holds its copy.
+struct Copy { x: integer, c: integer }
+
+// Give each closure built in a loop a copy of the closures it captures, where a copy cannot be told
+// from the original.
+pub fn own_copy_per_build(b: ir::Bundle, code: ir::Node, f: ir::Function, ops: scope_scan::Ops) -> ir::Node {
+  if env_variable("LOFT_NO_CAPTURED_CLOSURE_COPY") != null {
+    return code;
+  }
+  held = held_of(code, f);
+  taken = Taken { shared: [], copied: [] };
+  out = lists(b, code, f, ops, held, taken, false);
+  for x in taken.copied {
+    // Every record that captured `x` took a copy: the frame's own again.
+    if !scope_fn::has(taken.shared, x) {
+      f.variables[x].captured = false;
+    }
+  }
+  out
+}
+
+pub fn held_of(code: ir::Node, f: ir::Function) -> Held {
+  held = Held { locals: [] };
+  find(code, f, held);
+  held
+}
+
+// `x` and the locals whose closure it may name.
+pub fn names_of(held: Held, x: integer) -> vector<integer> {
+  seen: vector<integer> = [x];
+  at = 0;
+  while at < len(seen) {
+    y = seen[at]!;
+    at += 1;
+    for g in held.locals {
+      if g.x == y {
+        for o in g.named {
+          if !scope_fn::has(seen, o) {
+            seen += [o];
+          }
+        }
+      }
+    }
+  }
+  seen
+}
+
+// Does a build that captures `x` share a closure this frame releases?  Not where the build takes a
+// copy, and not where every closure `x` may hold was passed in by the caller.
+pub fn is_shared(b: ir::Bundle, held: Held, x: integer, f: ir::Function) -> boolean {
+  if len(copyable(b, held, x, f).lambdas) > 0 {
+    return false;
+  }
+  for y in names_of(held, x) {
+    for g in held.locals {
+      if g.x == y && (g.unknown || len(g.lambdas) > 0) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn find(n: ir::Node, f: ir::Function, held: Held) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdSet { var: x, inner } => if scope_fn::base(scope_fn::tp(f, x)) is TyFunction {
+      given(held, x, inner, f);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    find(c, f, held);
+  }
+}
+
+fn local_of(held: Held, x: integer) -> integer {
+  for g in held.locals {
+    if g.x == x {
+      return g#index;
+    }
+  }
+  held.locals += [Given { x: x, lambdas: [], named: [], plain: false, unknown: false }];
+  len(held.locals) - 1
+}
+
+// Note what the assigned value `rhs` may give fn local `x`, arm by arm.
+fn given(held: Held, x: integer, rhs: ir::Node, f: ir::Function) {
+  at = local_of(held, x);
+  match built(rhs) {
+    NdFnRef { def_nr: d, var: w } => {
+      if w == 65535 {
+        held.locals[at].plain = true;
+        return;
+      }
+      match scope_fn::base(scope_fn::tp(f, w)) {
+        TyReference { n: rec } => {
+          if len([for l in held.locals[at]!.lambdas if l.def_nr == d && l.record == rec { 1 }]) == 0 {
+            held.locals[at].lambdas += [Lambda { def_nr: d, record: rec }];
+          }
+        },
+        _ => {
+          held.locals[at].unknown = true;
+        }
+      }
+      return;
+    },
+    _ => {}
+  }
+  match scope_fn::unspan(rhs) {
+    NdInt => {
+      held.locals[at].plain = true;
+    },
+    NdNull => {},
+    NdVar { n: y } => {
+      if !scope_fn::has(held.locals[at]!.named, y) {
+        held.locals[at].named += [y];
+      }
+    },
+    NdIf { t, f: other } => {
+      given(held, x, t, f);
+      given(held, x, other, f);
+    },
+    NdBlock { block } => {
+      if len(block[0]!.operators) > 0 {
+        given(held, x, block[0]!.operators[-1]!, f);
+      } else {
+        held.locals[at].unknown = true;
+      }
+    },
+    _ => {
+      held.locals[at].unknown = true;
+    }
+  }
+}
+
+fn is_build(n: ir::Node) -> boolean {
+  match n { NdBlock { block } => block[0]!.name == "fn_ref_with_closure", _ => false }
+}
+
+// The function value the closure build `n` ends in, `NdNull` for anything else.
+pub fn built(n: ir::Node) -> ir::Node {
+  u = scope_fn::unspan(n);
+  match u {
+    NdFnRef => u,
+    NdBlock { block } => {
+      last = if is_build(u) { scope_fn::unspan(block[0]!.operators[-1] ?? ir::NdNull) } else { ir::NdNull };
+      match last { NdFnRef => last, _ => ir::NdNull }
+    },
+    _ => ir::NdNull
+  }
+}
+
+// What a copy of the closure `x` holds is made from: the lambdas it may hold, and whether it may
+// hold a function without a closure instead.  No lambdas where a copy could be told apart.
+fn copyable(b: ir::Bundle, held: Held, x: integer, f: ir::Function) -> Given {
+  none = Given { x: x, lambdas: [], named: [], plain: false, unknown: true };
+  all = Given { x: x, lambdas: [], named: [], plain: false, unknown: false };
+  work: vector<integer> = [x];
+  seen: vector<integer> = [];
+  at = 0;
+  while at < len(work) {
+    y = work[at]!;
+    at += 1;
+    if scope_fn::has(seen, y) {
+      continue;
+    }
+    seen += [y];
+    if scope_fn::is_argument(f, y) {
+      return none;
+    }
+    for g in held.locals {
+      if g.x == y {
+        if g.unknown {
+          return none;
+        }
+        for l in g.lambdas {
+          if len([for o in all.lambdas if o.def_nr == l.def_nr && o.record == l.record { 1 }]) == 0 {
+            all.lambdas += [Lambda { def_nr: l.def_nr, record: l.record }];
+          }
+        }
+        all.plain = all.plain || g.plain;
+        for o in g.named {
+          work += [o];
+        }
+      }
+    }
+  }
+  for l in all.lambdas {
+    if !plain_record(b, l.record) {
+      return none;
+    }
+  }
+  // The arms below are written in the order of the text, whatever the walk's.
+  all.lambdas.sort_by(fn(l: Lambda) -> integer { l.def_nr });
+  all
+}
+
+// Does record `rec` hold plain values alone, each in the record itself?
+fn plain_record(b: ir::Bundle, rec: integer) -> boolean {
+  for a in b.data.definitions[rec]!.attributes {
+    plain = match scope_fn::base(a.typedef[0] ?? ir::TyVoid) {
+      TyInteger => true,
+      TyFloat => true,
+      TySingle => true,
+      TyCharacter => true,
+      TyBoolean => true,
+      TyText => true,
+      TyEnum { is_ref } => !is_ref,
+      _ => false
+    };
+    if !plain {
+      return false;
+    }
+  }
+  true
+}
+
+// Walk the statement lists, each build's copies going ahead of the statement it lies in.
+fn lists(b: ir::Bundle, n: ir::Node, f: ir::Function, ops: scope_scan::Ops, held: Held, taken: Taken, in_loop: boolean) -> ir::Node {
+  u = scope_fn::unspan(n);
+  is_list = match u { NdBlock => !is_build(u), NdLoop => true, NdInsert => true, _ => false };
+  inner_loop = in_loop || u is NdLoop;
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  if !is_list || n is NdSpan {
+    return ir_pass_tree::with_children(n, [for c in kids { lists(b, c, f, ops, held, taken, in_loop) }]);
+  }
+  out: vector<ir::Node> = [];
+  for c in kids {
+    ahead: vector<ir::Node> = [];
+    done = builds(b, lists(b, c, f, ops, held, taken, inner_loop), f, ops, held, taken, inner_loop, ahead);
+    out += ahead;
+    out += [done];
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+// The builds of statement `n` outside any statement list of its own.
+fn builds(b: ir::Bundle, n: ir::Node, f: ir::Function, ops: scope_scan::Ops, held: Held, taken: Taken, in_loop: boolean, ahead: vector<ir::Node>) -> ir::Node {
+  u = scope_fn::unspan(n);
+  if !is_build(u) {
+    kids = scope_fn::children(n);
+    if len(kids) == 0 || u is NdBlock || u is NdLoop || u is NdInsert {
+      return n;
+    }
+    return ir_pass_tree::with_children(n, [for c in kids { builds(b, c, f, ops, held, taken, in_loop, ahead) }]);
+  }
+  steps = scope_fn::children(u);
+  mine: vector<Copy> = [];
+  for s in steps {
+    x = captured(s, ops);
+    if x >= 0 && len([for m in mine if m.x == x { 1 }]) == 0 {
+      c = if in_loop { copy(b, s, x, f, ops, held, ahead) } else { -1 };
+      if c >= 0 {
+        mine += [Copy { x: x, c: c }];
+        taken.copied += [x];
+      } else {
+        taken.shared += [x];
+      }
+    }
+  }
+  if len(mine) == 0 {
+    return n;
+  }
+  named = ir_pass_tree::with_children(u, [for s in steps { name_the_copy(s, ops, mine) }]);
+  match n { NdSpan { pos } => ir::NdSpan { pos: pos, inner: named }, _ => named }
+}
+
+// The fn local whose closure the capture write `s` hands to the record, or -1.
+fn captured(s: ir::Node, ops: scope_scan::Ops) -> integer {
+  match scope_fn::unspan(s) {
+    NdCall { def_nr: d, args } => if d == ops.set_dbref && len(args) > 2 { closure_of(args[2]!, ops) } else { -1 },
+    _ => -1
+  }
+}
+
+// The fn local whose closure `n` reads, or -1.
+fn closure_of(n: ir::Node, ops: scope_scan::Ops) -> integer {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr: d, args } => if d == ops.fn_ref_closure && len(args) > 0 { ir_pass_tree::var_of(args[0]!) ?? -1 } else { -1 },
+    _ => -1
+  }
+}
+
+// The statements that copy the closure `x` holds, into `ahead`; answers the local that holds the
+// copy, or -1 where the build shares it.
+fn copy(b: ir::Bundle, s: ir::Node, x: integer, f: ir::Function, ops: scope_scan::Ops, held: Held, ahead: vector<ir::Node>) -> integer {
+  from = copyable(b, held, x, f);
+  if len(from.lambdas) == 0 {
+    return -1;
+  }
+  r = match scope_fn::unspan(s) { NdCall { args } => ir_pass_tree::var_of(args[0]!) ?? -1, _ => -1 };
+  if r < 0 {
+    return -1;
+  }
+  record = match scope_fn::base(scope_fn::tp(f, r)) { TyReference { n } => n, _ => -1 };
+  if record < 0 {
+    return -1;
+  }
+  // Named as the slot it fills: a capture is looked up by its local's name.
+  nm = "{scope_fn::name(f, x)}__clos";
+  slot = scope_capture_builds::capture_slot(b, f, record, nm);
+  if slot < 0 {
+    return -1;
+  }
+  of = match scope_fn::base(b.data.definitions[record]!.attributes[slot]!.typedef[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
+  if of < 0 {
+    return -1;
+  }
+  no_deps: vector<integer> = [];
+  c = scope_fn::copy_variable(f, scope_fn::add_temp_var(f, nm, ir::TyReference { n: of, dep: no_deps }));
+  f.variables[c].captured = true;
+  ahead += [ir::NdSet { var: c, inner: ir::NdNull }];
+  steps: ir::Node = ir::NdNull;
+  for i in rev(0..len(from.lambdas)) {
+    l = from.lambdas[i]!;
+    kt = b.data.definitions[l.record]!.known_type;
+    take = ir::NdInsert { items: [
+      ir::NdCall { def_nr: ops.database, args: [ir::NdVar { n: c }, ir::NdInt { n: kt }] },
+      ir::NdCall { def_nr: ops.copy_record, args: [
+        ir::NdCall { def_nr: ops.fn_ref_closure, args: [ir::NdVar { n: x }] }, ir::NdVar { n: c }, ir::NdInt { n: kt }] }
+    ] };
+    steps = if len(from.lambdas) == 1 && !from.plain { take } else {
+      ir::NdIf { cond: scope_fn::op(b, "OpEqInt", [ir::NdFnRefDnr { n: x }, ir::NdInt { n: l.def_nr }]), t: take, f: steps }
+    };
+  }
+  ahead += [steps];
+  c
+}
+
+// Make the build statement `n` read each copied closure from its copy.
+fn name_the_copy(n: ir::Node, ops: scope_scan::Ops, mine: vector<Copy>) -> ir::Node {
+  x = closure_of(n, ops);
+  for m in mine {
+    if m.x == x {
+      return ir::NdVar { n: m.c };
+    }
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { name_the_copy(c, ops, mine) }])
+}

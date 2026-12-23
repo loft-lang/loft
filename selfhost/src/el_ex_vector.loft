@@ -47,6 +47,7 @@ use el_ex_proof;
 use el_ex_iter_attr;
 use el_walk_replace;
 use el_ex_walk;
+use el_ex_loop;
 
 // `@FR-L-OutOfLine`: the first field of `d_nr` (or of an inline struct it embeds) that is an
 // out-of-line child record, or "" when `d_nr` is fixed-width.
@@ -242,6 +243,9 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     }
     tmp = el_vars::create_unique(vars, "__iter_vec", vec_t);
     el_vars::set_defined(vars, tmp);
+    slice_parts = [it.code];
+    before = el_ex_loop::loop_build_snapshot(e, vars, slice_parts);
+    it.code = slice_parts[0]!;
     copy = slice_copy(e, vars, tmp, it);
     if copy == null {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -249,7 +253,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     // `materialise_slice_leaves`: typed as the hidden local now is — a view of the store its
     // materialisation minted (`@FR-B-View`).
     mt = el_vars::tp(vars, tmp);
-    return ex(el_ir::v_block([copy!, ir::NdVar { n: tmp }], mt, "iter_vec"), mt);
+    return ex(el_ir::v_block(before + [copy!, ir::NdVar { n: tmp }], mt, "iter_vec"), mt);
   }
   if !(el_types::base(x.tp) is TyText) {
     if keyed_slice_value(e, x.tp) {
@@ -1019,12 +1023,14 @@ pub fn slice_block_value(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   }
   tmp = el_vars::create_unique(vars, "__iter_vec", vec_t);
   el_vars::set_defined(vars, tmp);
-  copy = slice_copy(e, vars, tmp, ex(t, ir::TyIterator { step: it, inner: ir::TyNull }));
+  slice_parts = [t];
+  before = el_ex_loop::loop_build_snapshot(e, vars, slice_parts);
+  copy = slice_copy(e, vars, tmp, ex(slice_parts[0]!, ir::TyIterator { step: it, inner: ir::TyNull }));
   if copy == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   mt = el_vars::tp(vars, tmp);
-  bl.operators[-1] = el_ir::v_block([copy!, ir::NdVar { n: tmp }], mt, "iter_vec");
+  bl.operators[-1] = el_ir::v_block(before + [copy!, ir::NdVar { n: tmp }], mt, "iter_vec");
   bl.result = [mt];
   ex(ir::NdBlock { block: [bl] }, mt)
 }

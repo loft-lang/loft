@@ -10,7 +10,6 @@ port	selfhost/src/el_par.loft
 port	selfhost/src/el_walk_replace.loft
 registered	@FR-C-Int	The instance name spells a bound type by its full identity (`el_dispatch::identity`), so the port has no width-collapsing key to set against a widening.	selfhost/src/el_ex_object.loft
 registered	@FR-F-OneBody	The port names an instance after its template's own definition, which already tells a method template from a free one, so its name owes nothing to one receiver per name.	selfhost/src/el_ex_object.loft
-registered	@FR-G-Gen	The header variable's lookup is the port's type resolution, and a bound is checked where a template is selected, not at its instantiation.	selfhost/src/el_types.loft
 registered	@FR-G-Type	A variant literal that names no type variable is refused at the literal, before any instance is asked for.	selfhost/src/el_ex_object.loft
 registered	@FR-O-Proxy	The port instantiates no lambda written in a generic template (no twin of `instantiate_template_lambda`), so the lambda instance's answer copy is not owed here.
 registered	loft#1275	An interface child's method name, read past its `#<arity>`, is the port's `interface_method_name`.	selfhost/src/el_definitions.loft

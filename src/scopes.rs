@@ -87,6 +87,7 @@ pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
 };
 mod capture_adoption;
+mod capture_copy;
 mod capture_home;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
@@ -105,10 +106,13 @@ pub(crate) use handoff::handle_handoff;
 mod index_proof;
 mod link_reaim;
 pub(crate) use link_reaim::rewrite_program as reaim_element_links;
+mod held_answer;
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;
+mod kept_closure;
 mod last_use;
+mod loop_names;
 // The debug build's leak asserts (`check_ref_leaks`, `check_arg_ref_allocs`).
 #[cfg(debug_assertions)]
 mod leak_check;
@@ -124,6 +128,7 @@ mod par_writes;
 mod phase;
 mod places;
 mod rebound_captures;
+mod record_presence;
 mod reshape_refusals;
 mod returns;
 mod scan;
@@ -822,6 +827,11 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
     fresh.extend(crate::variants::rewrite_program(data, &fresh));
+    // `@FR-B-Scope` — one fn local per loop that binds its name, before anything reads closures.
+    crate::timeout::checkpoint_phase("scopes/pre-passes/loop-names");
+    loop_names::one_local_per_loop(data, &fresh);
+    // `@FR-L-CapOne` — an answer held in a fn local first, written where it is given.
+    held_answer::answer_in_place(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::timeout::checkpoint_phase("scopes/pre-passes/pure-reuse");
     crate::pure_reuse::rewrite_program(data, database);
@@ -909,6 +919,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
         let mut orig_code = data.definitions[d_nr as usize].code.clone();
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
+        capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);
         capture_home::one_backing_per_capture(&mut orig_code, &mut orig_vars, data);
         // A join copied into a container is written out per arm before any analysis reads it,
         // so each arm's copy hands its own source over (`formal/heap-history.md` D-heap-15).
@@ -1211,6 +1222,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // loft#2357's let-go point 5, once the borrow verdicts above are in the cascades.
     rebound_captures::detach_staying_record_backings(data, &fresh);
     leaving_exit::keep_captures_at_loop_returns(data, &fresh);
+    // `@FR-L-CapOwn` — with every release in place: a test of a closure record the text answers.
+    record_presence::decide_record_tests(data, &fresh);
     // `(H-Copy-Lease)` — every copy of a type that declares `OpCopy` runs it on the new structure.
     crate::use_analysis::lease_calls(data, &fresh);
     // `@FR-H-TextReplace` — an assignment to a text field releases the text it replaces only

@@ -1492,6 +1492,16 @@ impl Run<'_> {
             && Self::is_record(&s, w)
         {
             self.end_slots(&mut s, w, "its cascade");
+        } else if def.name().ends_with("_OpDropAll")
+            && !def.name().contains("__closure_")
+            && let Some(h) = Self::first_var(args, 0)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOST_CASCADE_END").is_some())
+        {
+            // `@FR-L-CapOwn` (loft#2961) — the cascade of a struct runs the cascade of each
+            // closure record in its fn fields: what such a record took over ends here.  (The
+            // record a rewritten field displaces has a cascade of its own, `___oldrec_N`.)
+            // `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads it as ending nothing.
+            self.end_field_records(&mut s, h, "the cascade of its struct");
         }
         // `OpDropFnRef(f)` runs the same cascade on the record the fn-ref names
         // (`@FR-L-CapOwn`): where the record's own release stood down (`___clos_N` reset because
@@ -1599,6 +1609,12 @@ impl Run<'_> {
             for k in Self::stores_of(&v.pts) {
                 s.dropped.insert(k);
             }
+            if let (Some(built), Some(host)) = (
+                args.first().and_then(Self::tail_var),
+                self.holder_root(args.get(1)),
+            ) {
+                self.placed_in.entry(host).or_default().insert(built);
+            }
         }
         // `OpCopyRecord(src, dst, tp)` copies the record's reference fields: a closure record
         // displaced into a copy (`__disp_N`, a captured type with a drop hook) leaves the stores
@@ -1622,7 +1638,19 @@ impl Run<'_> {
                     }
                 });
             if let Some(merged) = merged {
+                let frees: Option<BTreeSet<i32>> = from
+                    .iter()
+                    .map(|k| self.cascade_frees(*k))
+                    .collect::<Option<Vec<_>>>()
+                    .map(|each| each.into_iter().flatten().collect());
                 for k in Self::stores_of(&Self::pts(&s, dst)) {
+                    self.copied_cascades
+                        .entry(k.site)
+                        .and_modify(|known| match (known.as_mut(), &frees) {
+                            (Some(known), Some(more)) => known.extend(more),
+                            _ => *known = None,
+                        })
+                        .or_insert_with(|| frees.clone());
                     // The stores a call's answer held (`held_by_answer`) stay with the
                     // destination's store beside the copy's: a vector's store holds what each
                     // element copied into it brought.
@@ -2667,48 +2695,59 @@ impl Run<'_> {
             if s.field_captures.is_empty() || !rewrites_fn_field(self.data, d, i, 0) {
                 continue;
             }
-            let host = Self::stores_of(&Self::pts(s, h));
-            let built: Vec<u16> = s
+            self.end_field_records(s, h, "the fn field rewrite in the call");
+        }
+    }
+
+    /// The closure records this frame built in a field of the struct `h` end by `how`, and so does
+    /// every store they took over (`@FR-L-CapOwn`).
+    fn end_field_records(&mut self, s: &mut State, h: u16, how: &str) {
+        if s.field_captures.is_empty() {
+            return;
+        }
+        let mut host = Self::stores_of(&Self::pts(s, h));
+        for v in self.placed_in.get(&h).into_iter().flatten() {
+            host.extend(Self::stores_of(&Self::pts(s, *v)));
+        }
+        let built: Vec<u16> = s
+            .field_captures
+            .keys()
+            .copied()
+            .filter(|w| {
+                Self::stores_of(&Self::pts(s, *w))
+                    .iter()
+                    .any(|k| host.contains(k))
+            })
+            .collect();
+        let count = self.data.def(self.d_nr).variables.count();
+        for w in built {
+            s.stale_records.insert(w);
+            self.end_slots(s, w, "its cascade");
+            // A store the record took over (`HANDED`, captured by it) is the frame's no
+            // longer, so `end_slots` passed it by; the cascade ends it under
+            // every variable here that still names it.
+            for k in s
                 .field_captures
-                .keys()
-                .copied()
-                .filter(|w| {
-                    Self::stores_of(&Self::pts(s, *w))
-                        .iter()
-                        .any(|k| host.contains(k))
-                })
-                .collect();
-            let count = self.data.def(self.d_nr).variables.count();
-            for w in built {
-                s.stale_records.insert(w);
-                self.end_slots(s, w, "its cascade");
-                // A store the record took over (`HANDED`, captured by it) is the frame's no
-                // longer, so `end_slots` passed it by; the cascade in the callee ends it under
-                // every variable here that still names it.
-                for k in s
-                    .field_captures
-                    .get(&w)
-                    .map(Self::stores_of)
-                    .unwrap_or_default()
-                {
-                    let info = info_of(s, k);
-                    if !info.has(HANDED) || !info.captured_by.contains(&w) {
-                        continue;
-                    }
-                    let mut next = info.clone();
-                    next.ended = (0..count)
-                        .filter(|v| Self::pts(s, *v).contains(&Pt::Store(k)))
-                        .collect();
-                    next.status = (info.status & !(HANDED | LIVE)) | ENDED;
-                    next.captured_by.remove(&w);
-                    let label = format!("the fn field rewrite in the call({})", self.var_name(w));
-                    self.sites[k.site as usize].ends.insert(label);
-                    s.stores.insert(k, next);
+                .get(&w)
+                .map(Self::stores_of)
+                .unwrap_or_default()
+            {
+                let info = info_of(s, k);
+                if !info.has(HANDED) || !info.captured_by.contains(&w) {
+                    continue;
                 }
-                // The field holds the callee's record: this record's captures are ended above,
-                // and the host's own cascade does not reach them again.
-                s.field_captures.remove(&w);
+                let mut next = info.clone();
+                next.ended = (0..count)
+                    .filter(|v| Self::pts(s, *v).contains(&Pt::Store(k)))
+                    .collect();
+                next.status = (info.status & !(HANDED | LIVE)) | ENDED;
+                next.captured_by.remove(&w);
+                let label = format!("{how}({})", self.var_name(w));
+                self.sites[k.site as usize].ends.insert(label);
+                s.stores.insert(k, next);
             }
+            // Ended above: a later cascade of the host does not reach them again.
+            s.field_captures.remove(&w);
         }
     }
 

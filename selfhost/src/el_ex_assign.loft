@@ -1798,6 +1798,7 @@ pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, o
   if op == "=" {
     fsv = match e.p.nodes[target] { SName { name: fsn, member: fsm } => if fsm == "" { el_vars::var(vars, fsn) } else { -1 }, _ => -1 };
     if fsv >= 0 && el_types::base(el_vars::tp(vars, fsv)) is TyFunction {
+      r.code = el_fn_sources::name_arm_closures(e, vars, fsv, r.code);
       el_fn_sources::note_bind(e, vars, fsv, r.code);
     }
   }
@@ -3542,7 +3543,14 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     return ex(el_ir::v_set(v, x.code), ir::TyVoid);
   }
   if x.tp is TyIterator {
+    // The slice is copied here, after the value was read, and it may read the local it replaces.
+    slice_target = vars.assign_target;
+    slice_bind = vars.bind_rhs;
+    vars.assign_target = v;
+    vars.bind_rhs = op == "=";
     sb = el_ex_vector::slice_block_value(e, vars, x);
+    vars.assign_target = slice_target;
+    vars.bind_rhs = slice_bind;
     if sb == null {
       el::refuse(e, "an iterator value bound to a local");
       return ex(ir::NdNull, ir::TyVoid);

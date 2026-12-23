@@ -766,7 +766,7 @@ fn a_prefix_operator_refusal_names_the_token_written() {
     // names the token.  Measured against ec35ee1de: FAILS there with *"generic type T:
     // operator 'Min' requires a concrete type"*.
     code!("fn neg<T: Subtractable>(x: T) -> T { -x }\nfn bn<T: Subtractable>(x: T) -> T { ~x }")
-        .error("generic type T: operator '-' requires a concrete type at a_prefix_operator_refusal_names_the_token_written:1:41")
+        .error("generic type T: operator '-' needs the bound `Numeric`; add it to the bounds of T at a_prefix_operator_refusal_names_the_token_written:1:41")
         .error("generic type T: operator '~' requires a concrete type at a_prefix_operator_refusal_names_the_token_written:2:40");
 }
 
@@ -1663,7 +1663,7 @@ fn keyword_panic_as_fn() {
 #[test]
 fn generic_operator_error() {
     code!("fn bad<T>(x: T, y: T) -> T { x + y }\nfn test() {}").error(
-        "generic type T: operator '+' requires a concrete type at generic_operator_error:1:36",
+        "generic type T: operator '+' needs the bound `Addable`; add it to the bounds of T at generic_operator_error:1:36",
     );
 }
 
@@ -2305,20 +2305,20 @@ fn formatting_an_unbounded_type_variable_is_refused() {
 #[test]
 fn an_unbounded_type_variable_reaches_no_bound_s_method() {
     code!("fn bad<T>(a: T, b: T) -> boolean { a == b }\nfn test() {}")
-        .error("generic type T: operator '==' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
+        .error("generic type T: operator '==' needs the bound `Equatable`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
     code!("fn bad<T>(a: T, b: T) -> boolean { a != b }\nfn test() {}")
-        .error("generic type T: operator '!=' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
+        .error("generic type T: operator '!=' needs the bound `Equatable`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
     code!("fn bad<T>(a: T, b: T) -> boolean { a < b }\nfn test() {}")
-        .error("generic type T: operator '<' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:42");
+        .error("generic type T: operator '<' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:42");
     // loft#1151 — the SWAPPED spellings name the operator the author WROTE.  `handle_operator`
     // resolves `a > b` as `b < a` and `a >= b` as `b <= a`, and the refusal used to report the
     // rewritten one: a program that typed `>=` was told about `<=`.
     code!("fn bad<T>(a: T, b: T) -> boolean { a > b }\nfn test() {}")
-        .error("generic type T: operator '>' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:42");
+        .error("generic type T: operator '>' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:42");
     code!("fn bad<T>(a: T, b: T) -> boolean { a >= b }\nfn test() {}")
-        .error("generic type T: operator '>=' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
+        .error("generic type T: operator '>=' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
     code!("fn bad<T>(a: T, b: T) -> boolean { a <= b }\nfn test() {}")
-        .error("generic type T: operator '<=' requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
+        .error("generic type T: operator '<=' needs the bound `Ordered`; add it to the bounds of T at an_unbounded_type_variable_reaches_no_bound_s_method:1:43");
     code!("fn bad<T>(v: T) -> text { v.to_text() }\nfn test() {}")
         .error("generic type T: field access requires a concrete type at an_unbounded_type_variable_reaches_no_bound_s_method:1:37");
 }
@@ -5020,7 +5020,7 @@ fn enum_variant_limit_refuses_the_255th() {
 #[test]
 fn generic_bound_addable_refuses_subtraction() {
     code!("fn probe<T: Addable>(a: T, b: T) -> T { a - b }\nfn test() { }").error(
-        "generic type T: operator '-' requires a concrete type at \
+        "generic type T: operator '-' needs the bound `Subtractable`; add it to the bounds of T at \
          generic_bound_addable_refuses_subtraction:1:47",
     );
 }
@@ -5029,7 +5029,7 @@ fn generic_bound_addable_refuses_subtraction() {
 #[test]
 fn generic_bound_numeric_refuses_addition() {
     code!("fn probe<T: Numeric>(a: T, b: T) -> T { a + b }\nfn test() { }").error(
-        "generic type T: operator '+' requires a concrete type at \
+        "generic type T: operator '+' needs the bound `Addable`; add it to the bounds of T at \
          generic_bound_numeric_refuses_addition:1:47",
     );
 }
@@ -5048,7 +5048,7 @@ fn generic_bound_numeric_refuses_division() {
 #[test]
 fn an_unbounded_generic_refuses_equality() {
     code!("fn probe<T>(a: T, b: T) -> boolean { a == b }\nfn test() { }").error(
-        "generic type T: operator '==' requires a concrete type at \
+        "generic type T: operator '==' needs the bound `Equatable`; add it to the bounds of T at \
          an_unbounded_generic_refuses_equality:1:45",
     );
 }
@@ -5120,7 +5120,7 @@ fn a_user_type_missing_the_operator_is_refused_at_the_call() {
 fn binary_minus_under_numeric_is_refused_not_bound_to_the_unary_op() {
     code!("fn gsub<T: Numeric>(a: T, b: T) -> T { a - b }\nfn run() -> integer { gsub(9, 4) }")
         .error(
-            "generic type T: operator '-' requires a concrete type at \
+            "generic type T: operator '-' needs the bound `Subtractable`; add it to the bounds of T at \
              binary_minus_under_numeric_is_refused_not_bound_to_the_unary_op:1:46",
         );
 }

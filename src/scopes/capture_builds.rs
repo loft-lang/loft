@@ -599,6 +599,7 @@ pub(crate) fn capture_build_backings(
         _ => {}
     });
     pick_exit_hands(data, function, code, &mut out);
+    out.pass_hosts = super::capture_adoption::pass_hosts(data, function, code);
     if builds_records && crate::keys::branch_shared_borrow() {
         borrow_branch_shared(data, function, code, &mut out);
     }
@@ -726,14 +727,35 @@ impl FnCaptureWalk<'_> {
         }
     }
 
-    /// Two paths meet: a name that holds different closures on them was chosen by the branch.
-    fn meet(&mut self, other: HashMap<u16, FnValue>) {
-        for (v, theirs) in other {
-            let mine = self.held.entry(v).or_default();
-            let same = mine.roots.len() == theirs.roots.len()
-                && theirs.roots.iter().all(|r| mine.roots.contains(r));
-            mine.branch |= theirs.branch || !same;
-            theirs.roots.into_iter().for_each(|r| mine.add(r));
+    /// Two paths meet: a name that holds different closures on them was chosen by the branch.  A
+    /// name one path alone sets, to a closure made there for it, is no choice, whichever arm it
+    /// is: where the name holds none, that closure was not made.  A parameter the other path
+    /// left alone still holds the caller's.
+    fn meet(&mut self, mut other: HashMap<u16, FnValue>) {
+        let mut names: Vec<u16> = self.held.keys().chain(other.keys()).copied().collect();
+        names.sort_unstable();
+        names.dedup();
+        for v in names {
+            let (mine, theirs) = (self.held.remove(&v), other.remove(&v));
+            let met = match (mine, theirs) {
+                (Some(mut mine), Some(theirs)) => {
+                    let same = mine.roots.len() == theirs.roots.len()
+                        && theirs.roots.iter().all(|r| mine.roots.contains(r));
+                    mine.branch |= theirs.branch || !same;
+                    theirs.roots.into_iter().for_each(|r| mine.add(r));
+                    mine
+                }
+                (Some(mut one), None) | (None, Some(mut one)) => {
+                    let argument = self.function.is_argument(v);
+                    one.branch |= argument || one.roots.iter().any(|&(maker, _)| maker != v);
+                    if argument {
+                        one.add((v, 0));
+                    }
+                    one
+                }
+                (None, None) => continue,
+            };
+            self.held.insert(v, met);
         }
     }
 
@@ -1540,6 +1562,10 @@ pub(crate) fn backs_an_adopted_capture(
 /// on purpose (loft#1248's minting capture, which still declines the lift), and reading only
 /// `frame_owns_capture_store` here suppressed its free while the record declined to adopt it,
 /// so the store leaked at program exit.
+///
+/// Several records may capture `c`, some borrowing it (`CaptureBuilds::handed_host`) beside one
+/// that takes it over: any that does is the store's owner, whichever was built first
+/// (`@FR-L-CapOne`).
 fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, c: u16) -> bool {
     let name = function.name(c);
     for w in 0..function.next_var() {
@@ -1561,10 +1587,11 @@ fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, 
             if matches!(data.attr_type(record, a).base(), Type::Function(..)) {
                 continue;
             }
-            if !capture_attr_is_cascade_relevant(data, record, a) {
-                return false;
+            if capture_attr_is_cascade_relevant(data, record, a)
+                && record_adopts_capture(data, function, builds, record, a)
+            {
+                return true;
             }
-            return record_adopts_capture(data, function, builds, record, a);
         }
     }
     false

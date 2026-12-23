@@ -101,13 +101,21 @@ fn copy_held(held: vector<Held>) -> vector<Held> {
   [for h in held { Held { v: h.v, roots: [for r in h.roots { r }], branch: h.branch } }]
 }
 
-// Two paths meet: a name that holds different closures on two paths was
-// chosen by the branch.
+// Two paths meet: a name that holds different closures on them was chosen by the branch.  A name
+// one path alone sets, to a closure made there for it, is no choice, whichever arm it is: where
+// the name holds none, that closure was not made.
 fn meet(sw: SharedWalk, other: vector<Held>) {
+  for mine in sw.held {
+    if held_at(other, mine.v) < 0 {
+      set_on_one_path(sw, mine);
+    }
+  }
   for theirs in other {
     at = held_at(sw.held, theirs.v);
     if at < 0 {
-      sw.held += [Held { v: theirs.v, roots: [for r in theirs.roots { r }], branch: theirs.branch || len(theirs.roots) > 0 }];
+      one = Held { v: theirs.v, roots: [for r in theirs.roots { r }], branch: theirs.branch };
+      set_on_one_path(sw, one);
+      sw.held += [one];
       continue;
     }
     same = len(sw.held[at]!.roots) == len(theirs.roots);
@@ -122,6 +130,20 @@ fn meet(sw: SharedWalk, other: vector<Held>) {
     for r in theirs.roots {
       scope_scan::set_add(sw.held[at]!.roots, r);
     }
+  }
+}
+
+// `one` is set on one of two paths.  A parameter the other path left alone still holds the
+// caller's closure.
+fn set_on_one_path(sw: SharedWalk, one: Held) {
+  for r in one.roots {
+    if r / ROOT != one.v {
+      one.branch = true;
+    }
+  }
+  if scope_fn::is_argument(sw.f, one.v) {
+    one.branch = true;
+    scope_scan::set_add(one.roots, one.v * ROOT);
   }
 }
 

@@ -968,3 +968,24 @@ update in `parse_object_update` (switch `LOFT_NO_UPDATE_THROUGH_LINK`); `(I-Loop
 `…/a-link-is-made-of-a-local-a-part-or-a-link`.
 **Catalogue:** `(F-ParamNoAssign)`, `(I-LoopNoAssign)` and `(P-CapNoAssign)` · P4-R1 and VP-R1 of
 [plans/236-feature-crossings](plans/236-feature-crossings/value-or-place-build.md) · @F21 (references)
+
+## C211 — A closure made in a loop is not kept past its pass where every pass shares a closure it calls
+
+**Decision.** A closure built in a loop that captures another closure `x` takes a copy of `x`
+where `x` captures plain values it does not write.  Where it cannot — `x` holds a collection, a
+record, another closure or a value it changes, or a call answered it — storing the built closure in
+a variable from outside the loop is refused, and so is returning it from a loop that gives `x`
+another closure.  Calling it in its own pass, returning it where `x` stays what it was, and a
+closure the caller passed in are untouched.
+**Why.** Every pass and the frame share `x`'s record, so who releases it last was a fact of the
+run: such programs released it twice or answered wrong.  Telling the cases apart needs a count or
+a store compare at run time, which loft does not take on ([RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md)).
+The rule is wider than the failures: storing one build and leaving the loop with `break` ran, but
+two such loops did not, and neither did a store on any pass but the first.
+**Revisit when.** A real program must keep such a closure and cannot write what `x` does inside it.
+Decided 2026-12-23 (the owner, on loft#2961).
+**Holds at:** `@C211` — `src/scopes/kept_closure.rs` (the refusal, run from `reshape_refusals`),
+`src/scopes/capture_copy.rs` (the copy); `(L-CapKeep)` in [formal/closures.md](formal/closures.md);
+switches `LOFT_NO_KEPT_CLOSURE_REFUSAL=1`, `LOFT_NO_CAPTURED_CLOSURE_COPY=1`; guards: the
+`loft-suite` cells `closures/L-CapOwn/2961b-*`, `2961c-*` and its control `2961d-*`.
+**Catalogue:** narrows `(L-CapKeep)` · `(L-CapOwn)` · `(L-CapHeap)`

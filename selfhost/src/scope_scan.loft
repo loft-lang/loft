@@ -1399,6 +1399,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       if len(ls) == 0 {
         return ir::NdBreak { n: lv };
       }
+      ls = scope_closure_keep::let_go_at_pass_end(s, ls) + ls;
       ls += [ir::NdBreak { n: lv }];
       ir::NdInsert { items: ls }
     },
@@ -1407,6 +1408,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       if len(ls) == 0 {
         return ir::NdContinue { n: lv };
       }
+      ls = scope_closure_keep::let_go_at_pass_end(s, ls) + ls;
       ls += [ir::NdContinue { n: lv }];
       ir::NdInsert { items: ls }
     },
@@ -1940,20 +1942,25 @@ fn has_continue(n: ir::Node) -> boolean {
 // `OpDistinctStore(v, b)` guards on that same local (a call that may answer in one of several
 // buffers, `@FR-H-FreeTwice`).  `LOFT_NO_GUARDED_RELEASE_VAR=1` reads only the plain call.
 pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
+  freed_var(s.ops, n)
+}
+
+// The same, asked with the operators alone.
+pub fn freed_var(o: Ops, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdIf { cond, t, f } => {
       if scope_fn::unspan(f) is NdNull && env_variable("LOFT_NO_GUARDED_RELEASE_VAR") == null {
         gv = match scope_fn::unspan(cond) {
-          NdCall { def_nr: gd, args: ga } => if gd == s.ops.distinct_store { match scope_fn::unspan(ga[0] ?? ir::NdNull) { NdVar { n: gw } => gw, _ => -1 } } else { -1 },
+          NdCall { def_nr: gd, args: ga } => if gd == o.distinct_store { match scope_fn::unspan(ga[0] ?? ir::NdNull) { NdVar { n: gw } => gw, _ => -1 } } else { -1 },
           _ => -1
         };
-        if gv >= 0 && scope_free_op_var(s, t) == gv {
+        if gv >= 0 && freed_var(o, t) == gv {
           return gv;
         }
       }
     },
     NdCall { def_nr, args } => {
-      if is_free(s, def_nr) {
+      if is_free_op(o, def_nr) {
         match scope_fn::unspan(args[0] ?? ir::NdNull) {
           NdVar { n: v } => { return v; },
           _ => {}
@@ -1967,7 +1974,11 @@ pub fn scope_free_op_var(s: Scopes, n: ir::Node) -> integer {
 
 // `op_sets().frees`
 pub fn is_free(s: Scopes, d: integer) -> boolean {
-  d >= 0 && (d == s.ops.free_ref || d == s.ops.free_ref_tag || d == s.ops.free_text || d == s.ops.free_if_distinct)
+  is_free_op(s.ops, d)
+}
+
+pub fn is_free_op(o: Ops, d: integer) -> boolean {
+  d >= 0 && (d == o.free_ref || d == o.free_ref_tag || d == o.free_text || d == o.free_if_distinct)
 }
 
 // The variables a block's result may point into, following getter chains and a `??` result's

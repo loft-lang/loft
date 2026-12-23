@@ -351,9 +351,10 @@ with a message that says so.
 |----------|-------------|
 | `sum<T: Addable>(v: vector<T>, init: T? = null) -> T` | Sum of all elements. `init` is the identity to start from; leave it out and the element type's own zero is used (`0`, `0.0`) — `text` is not `Addable`. |
 | `sum_of(v: vector<integer>) -> integer` | Superseded by `sum` — kept working. Sum of all elements; returns 0 for an empty vector. |
-**A bound declares the MINIMUM, and the rest derives.** `Ordered` declares `op <` alone and
-`Equatable` declares `op ==` alone, so a user type satisfies either by defining one method —
-and inside a generic all six comparisons work anyway:
+**A bound declares the MINIMUM, and the rest derives.** `Ordered` declares
+`compare` alone and extends `Equatable`, which declares nothing because `==` compares the content
+of every type.  A user type meets `Ordered` by defining that one method, and inside a generic
+bounded by it all six comparisons work:
 
 | written | resolved as |
 |---|---|

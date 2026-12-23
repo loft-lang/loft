@@ -516,6 +516,8 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
   }
   // `content_eq_type`: two references of one struct compare by content (`OpEqContent`),
   // through every field — where the struct has no `OpEq` / `OpNe` method of its own.
+  // A type variable reads as a struct with no fields and has no content: only its bound gives
+  // it `==` (`@FR-G-Gen`), which `call_op` answers.
   if op == "==" || op == "!=" {
     lhs = a;
     rhs = b;
@@ -543,7 +545,7 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       }
       return vse!;
     }
-    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && !starts_with(el::def(e, ad).name, "__tuple<") && !has_operator_method(e, ad) {
+    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && !starts_with(el::def(e, ad).name, "__tuple<") && !has_operator_method(e, ad) && el_types::type_var(e, lhs.tp) < 0 {
       return ex(el::cl(e, if op == "==" { "OpEqContent" } else { "OpNeContent" }, [lhs.code, rhs.code, ir::NdInt { n: el::def(e, ad).known_type }]), ir::TyBoolean);
     }
     // Two vectors of one element layout compare by content too, with the vector's own row

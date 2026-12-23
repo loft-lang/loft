@@ -687,7 +687,7 @@ What `default/01_code.loft` ships, each member spelled as the definition that me
 (`(Op-Iface)`):
 
 ```loft
-pub interface Ordered      { operator compare(self: Self, other: Self) -> Ordering }
+pub interface Ordered: Equatable { operator compare(self: Self, other: Self) -> Ordering }
 pub interface Equatable    { }                     // every type meets it: `==` is structural
 pub interface Addable      { operator plus(self: Self, other: Self) -> Self }
 pub interface Subtractable { operator minus(self: Self, other: Self) -> Self }
@@ -714,7 +714,9 @@ and `tests/parse_errors.rs`'s `generic_bound_*` family the refused half.
 
 **The list is narrower than it looks, and deliberately so.** Each bound names the FEWEST
 operators its forms need: `Ordered` carries only `compare` because all four order forms read
-it, and `Equatable` nothing at all.  An interface demanding every
+it, and `Equatable` nothing at all.  `Ordered` extends `Equatable`, which no type can fail, so
+`<T: Ordered>` gives `==` too: by content, never by the order, so two values that `compare`
+calls `Equal` can still differ under `==`.  An interface demanding every
 spelling would break every type that implements the minimum.
 
 ⚠ **`Numeric`'s `-` is UNARY negation (`negate`); binary subtraction is `Subtractable`
