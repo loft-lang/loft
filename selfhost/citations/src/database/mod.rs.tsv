@@ -78,5 +78,4 @@ registered	loft#885	Store runtime code (the store table, its native entry points
 registered	loft#984	Store runtime code (the store table, its native entry points and the per-run state kept beside it), which the port runs on the shared C runtime and has no function for.
 registered	tests/dispatch_stop.rs	A Rust test of the Rust interpreter's dispatch loop, which the port does not replace.
 registered	tests/dumps	The Rust interpreter's execution trace files, host tooling the port does not replace.
-registered	tests/parallel_rebase.rs	A Rust test of the store runtime, which the port runs on the shared C runtime.
 registered	tests/threading.rs	A Rust test of the store runtime, which the port runs on the shared C runtime.

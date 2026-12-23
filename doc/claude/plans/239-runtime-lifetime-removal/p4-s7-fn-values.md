@@ -468,7 +468,10 @@ value carries the borrow (`reference(909, deps { items: [0] })`), so the count r
    gone from the operator table, both backends and the port, and a closure-borrowing return
    keeps the guarded release on every arm as it had.  `OpFreeRefUnlessEntry`, which the M11
    count carried, is a sibling of M3 and is counted there; M11 reads zero.
-   Left: step 5.
+   Left: the C runtime's threaded row move (`loft_par_move_rows`), which overwrites that
+   fact by store number, then step 5.  (A vector worker's per-row buffer, freed unless the
+   answer is in it, is M3's; its discarded arm frees one store twice,
+   `987-par-empty-body-discard`, `test_987_discard_vector`.)
 5. **The rule.**  `(L-FnValue)` or the rule a function value's call cites gains the sentence:
    a call through a function value answers a value the caller owns, and a `par` worker's answer
    is its queue's.

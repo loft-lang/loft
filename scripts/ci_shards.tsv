@@ -276,7 +276,6 @@ panic_halts_both_backends	2.0
 par_discard	2.0
 par_element_borrow	11.9
 par_nested	11.6
-parallel_rebase	0.1
 parse_errors	11.9
 parse_str	0.1
 parser_statement	2.9

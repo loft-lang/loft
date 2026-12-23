@@ -1207,8 +1207,8 @@ fn worker_triple(r: const Num) -> integer { r.v * 3 }
 /// (workers can write to log/host_io but that's via host bridges, not
 /// shared parent state).
 ///
-/// Verifies the `parent_store_count` invariant: the parent's allocations
-/// table has the same count before and after the par call.  This is
+/// Verifies the parent's allocations table has the same count before and
+/// after the par call.  This is
 /// step-8's load-bearing invariant — Concat's retirement assumes Discard
 /// does not adopt or otherwise grow the parent's store table.
 #[test]
@@ -1509,7 +1509,7 @@ fn par_queue_ref_dispenser_bypass_assertion_fires() {
 /// returned refs and adopted lists are both empty.  Locks the
 /// short-circuit invariant 8d.1's native fn relies on (otherwise it
 /// would push an empty buffer onto par_ref_buffer_stack and call
-/// `adopt_worker_excess` on stale state).
+/// adopt stores on stale state).
 #[test]
 fn par_queue_ref_empty_input() {
     let code = r#"

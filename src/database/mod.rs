@@ -21,8 +21,6 @@ pub(crate) use format::fill_display_marks;
 mod io;
 pub mod journal;
 pub mod lazy;
-mod rebase;
-pub use rebase::StoreRebase;
 #[cfg(not(feature = "wasm"))]
 pub mod loft_file;
 mod search;
@@ -747,9 +745,8 @@ pub struct Stores {
     /// Plan-06 PRIORITY.md spine step 8d.1 — sibling stack for
     /// reference / struct-enum-payload / vector-returning par
     /// workers.  Each entry is `(refs, adopted_store_nrs)`:
-    /// - `refs` — rebased `DbRef`s in input-row order, valid in the
-    ///   parent's namespace after `Stores::adopt_worker_excess` +
-    ///   `rebase_walk_record` (8d.0's `run_parallel_queue_ref`).
+    /// - `refs` — the answers' `DbRef`s in input-row order, valid in the
+    ///   parent's namespace (8d.0's `run_parallel_queue_ref`).
     /// - `adopted_store_nrs` — parent-side store_nrs that the queue
     ///   adopted from worker output stores.  `n_parallel_buf_drop_ref`
     ///   frees these at the body-tail to release the worker memory.
@@ -851,8 +848,8 @@ pub struct Stores {
     /// When true, `database_named`'s slot allocator skips `find_free_slot`
     /// and always pushes a new store at the end of `allocations`.  Set on
     /// workers spawned by `run_parallel_queue_ref` so each worker-created
-    /// Result record lands at an index ≥ `parent_store_count`, where
-    /// `adopt_worker_excess` can move it into the parent's namespace.
+    /// Result record lands in a slot of its own, which
+    /// `Stores::swap_in_worker_slots` moves into the parent's namespace.
     /// Without this flag, workers reuse their own freed slots — each
     /// `transform()` call's local Result store gets freed at fn return and
     /// the next call picks the same slot, so the per-row `DbRef`s collected
@@ -1168,40 +1165,6 @@ impl WorkerStores {
         let sentinel = crate::store::Store::new_freed_sentinel();
         std::mem::replace(&mut self.stores.allocations[pos], sentinel)
     }
-
-    /// Extract every worker-allocated Store (those at index ≥
-    /// `parent_store_count`) for adoption by the parent.  Returns
-    /// `(worker_local_store_nr, Store)` pairs in ascending store_nr order.
-    ///
-    /// Each returned slot is sentinel-replaced in the worker's
-    /// allocations table, so the worker's `Drop` won't double-free
-    /// adopted stores.  Slots that were freed by the worker during
-    /// execution (free=true) are skipped.
-    ///
-    /// `parent_store_count` is the number of stores the parent had
-    /// before the worker ran — these are clones of parent stores
-    /// (the worker only read them) and must NOT be adopted.
-    ///
-    /// Used by the parent's stitch logic in conjunction with
-    /// `Stores::adopt_store` and the `StoreRebase` rebase map (see
-    /// `src/parallel.rs::StoreRebase`).
-    pub fn take_all_owned(&mut self, parent_store_count: u16) -> Vec<(u16, Store)> {
-        let mut out = Vec::new();
-        for (nr, slot) in self
-            .stores
-            .allocations
-            .iter_mut()
-            .enumerate()
-            .skip(parent_store_count as usize)
-        {
-            if !slot.live {
-                continue;
-            }
-            let s = std::mem::replace(slot, crate::store::Store::new_freed_sentinel());
-            out.push((nr as u16, s));
-        }
-        out
-    }
 }
 
 /// A snapshot of the execution heap for the reverse-step ring: a writable deep
@@ -1514,47 +1477,6 @@ impl Stores {
         store_nr
     }
 
-    /// Adopt all stores a worker allocated beyond `parent_store_count` and
-    /// build a `StoreRebase` mapping worker-local `store_nr` → parent-side
-    /// `store_nr` for each.
-    ///
-    /// `clone_for_light_worker` borrows every parent allocation into the
-    /// worker (so worker's `allocations[0..parent_store_count]` are
-    /// read-only views); any store the worker creates above that
-    /// index is genuinely new.  This helper takes those new stores
-    /// (replacing each with a freed sentinel so the worker's drop is
-    /// a no-op for that slot) and adopts them into `self`.
-    ///
-    /// Returns the per-worker rebase map.  The caller uses
-    /// `rebase.translate(db_ref)` to convert any worker-handed-out
-    /// `DbRef` into a parent-side reference, and
-    /// `rebase_walk_record(...)` to translate inner DbRef fields
-    /// inside an adopted record.
-    ///
-    /// Self-tested in `tests/parallel_rebase.rs::adopt_worker_excess_*`.
-    #[allow(dead_code)]
-    pub fn adopt_worker_excess(
-        &mut self,
-        worker: &mut Stores,
-        parent_store_count: u16,
-    ) -> StoreRebase {
-        let mut rebase = StoreRebase::with_parent_count(parent_store_count);
-        for (nr, slot) in worker
-            .allocations
-            .iter_mut()
-            .enumerate()
-            .skip(parent_store_count as usize)
-        {
-            if !slot.live {
-                continue;
-            }
-            let s = std::mem::replace(slot, crate::store::Store::new_freed_sentinel());
-            let parent_nr = self.adopt_store(s);
-            rebase.add(nr as u16, parent_nr);
-        }
-        rebase
-    }
-
     /// ARC.md A2 — create a shared atomic dispenser for
     /// `run_parallel_queue_ref` workers.  The first dispensed index is
     /// `self.allocations.len() + 1` — the `+1` skips over the index
@@ -1674,125 +1596,6 @@ mod worker_output_slot_tests {
     fn take_slot_out_of_range_panics() {
         let mut ws = WorkerStores::new(Stores::new());
         let _ = ws.take_slot(9999);
-    }
-
-    #[test]
-    fn take_all_owned_skips_parent_clone_slots() {
-        // Parent has 2 stores; worker will get 2 clones + add 1 output.
-        let mut parent = Stores::new();
-        parent.allocations.push(crate::store::Store::new(8));
-        parent.allocations.push(crate::store::Store::new(8));
-        parent.max = 2;
-        let parent_count = parent.allocations.len() as u16;
-
-        // Build a synthetic worker view with 2 cloned slots + 1 output.
-        let mut ws_inner = Stores::new();
-        ws_inner.allocations.push(crate::store::Store::new(8));
-        ws_inner.allocations.push(crate::store::Store::new(8));
-        ws_inner.max = 2;
-        let mut ws = WorkerStores::new(ws_inner);
-        let _slot = ws.add_output_slot(16);
-
-        let owned = ws.take_all_owned(parent_count);
-        assert_eq!(owned.len(), 1, "only worker-allocated slot is adopted");
-        assert_eq!(owned[0].0, 2, "adopted slot is at parent_count");
-    }
-
-    #[test]
-    fn take_all_owned_returns_multiple_in_order() {
-        let mut ws = WorkerStores::new(Stores::new());
-        let _s0 = ws.add_output_slot(8);
-        let _s1 = ws.add_output_slot(16);
-        let _s2 = ws.add_output_slot(32);
-        let owned = ws.take_all_owned(0);
-        assert_eq!(owned.len(), 3);
-        assert_eq!(owned[0].0, 0);
-        assert_eq!(owned[1].0, 1);
-        assert_eq!(owned[2].0, 2);
-    }
-
-    #[test]
-    fn take_all_owned_skips_freed_slots() {
-        let mut ws = WorkerStores::new(Stores::new());
-        let s0 = ws.add_output_slot(8);
-        let _s1 = ws.add_output_slot(16);
-        // Mark s0 as freed.
-        ws.stores.allocations[s0.store_nr as usize].live = false;
-        let owned = ws.take_all_owned(0);
-        assert_eq!(owned.len(), 1, "freed slot skipped");
-        assert_eq!(owned[0].0, 1);
-    }
-}
-
-#[cfg(test)]
-mod store_rebase_tests {
-    use super::DbRef;
-    use super::StoreRebase;
-
-    #[test]
-    fn translate_passes_through_unmapped() {
-        // PARENT-SHARED pass-through (D11c row 2): unmapped but below the
-        // parent store count.  An unmapped ref at/above the count is the
-        // CROSS-WORKER row — debug-panic, not pass-through — covered by
-        // `translate_cross_worker_is_a_debug_panic` below.
-        let r = StoreRebase::with_parent_count(6);
-        let db = DbRef {
-            store_nr: 5,
-            rec: 10,
-            pos: 8,
-        };
-        let out = r.translate(&db);
-        assert_eq!(out.store_nr, 5);
-        assert_eq!(out.rec, 10);
-        assert_eq!(out.pos, 8);
-    }
-
-    /// D11c row 3 — a DbRef that is neither mapped nor parent-shared is a
-    /// codegen bug: debug builds panic at the fault, release builds log and
-    /// pass through (graceful degradation).  Pin BOTH profiles.
-    #[test]
-    #[cfg_attr(debug_assertions, should_panic(expected = "cross-worker DbRef"))]
-    fn translate_cross_worker_is_a_debug_panic() {
-        let r = StoreRebase::new();
-        let db = DbRef {
-            store_nr: 5,
-            rec: 10,
-            pos: 8,
-        };
-        let out = r.translate(&db);
-        // Only reached in release builds (debug_assertions off).
-        assert_eq!(out.store_nr, 5, "release path passes through unchanged");
-    }
-
-    #[test]
-    fn translate_rewrites_mapped() {
-        let mut r = StoreRebase::new();
-        r.add(2, 7);
-        let db = DbRef {
-            store_nr: 2,
-            rec: 1,
-            pos: 4,
-        };
-        let out = r.translate(&db);
-        assert_eq!(out.store_nr, 7, "store_nr translated");
-        assert_eq!(out.rec, 1, "rec preserved");
-        assert_eq!(out.pos, 4, "pos preserved");
-    }
-
-    #[test]
-    fn multiple_translations_disjoint() {
-        let mut r = StoreRebase::new();
-        r.add(2, 7);
-        r.add(3, 8);
-        r.add(4, 9);
-        for (worker_nr, expected_parent) in [(2, 7), (3, 8), (4, 9)] {
-            let db = DbRef {
-                store_nr: worker_nr,
-                rec: 0,
-                pos: 0,
-            };
-            assert_eq!(r.translate(&db).store_nr, expected_parent);
-        }
     }
 }
 

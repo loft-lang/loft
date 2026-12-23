@@ -63,7 +63,6 @@ src/database/journal.rs	runtime
 src/database/layout_parse.rs	runtime
 src/database/lazy.rs	runtime
 src/database/loft_file.rs	runtime
-src/database/rebase.rs	runtime
 src/database/release.rs	runtime
 src/database/search.rs	runtime
 src/database/snapshot.rs	runtime

@@ -685,7 +685,7 @@ fn stored_value(cx: &crate::c::Cx<'_>, at: &str, tp: &Type) -> Option<String> {
 
 /// STORE_MODEL D46 — a record site's adopt step: each row whose record lies in a store the worker
 /// made takes that store into the caller's table, its stored references renumbered
-/// (`loft_par_move_rows`), as the interpreter's `adopt_worker_excess` + `rebase_walk_record`.
+/// (`loft_par_move_rows`), as the interpreter swaps a worker's stores into its own table.
 fn par_move_fn(id: u32, kt: &str) -> String {
     format!(
         "\nstatic void loft_paradopt{id}(loft_cx *cx, void *loft_vc, int64_t loft_lo, int64_t loft_hi, uint32_t loft_pn) {{\n    \

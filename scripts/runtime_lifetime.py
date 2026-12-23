@@ -69,7 +69,7 @@ MECHANISMS = [
     ("M13", "allocator parking (slice carriers, fn-ref and work-text parks, the text pool, kept blocks)",
      r"loft_slice_(give|take)|loft_park_(put|take)|loft_wpark_(take|put)|loft_tp_(take|give)"
      r"|loft_keep_(take|give)"),
-    ("M16", "par worker store boundary", r"parent_store_count|worker_made"),
+    ("M16", "par worker store boundary", r"parent_store_count|worker_made|adopted = \(uint8_t\) fresh"),
     ("M14", "hash entry ownership flip", r"loft_hash_owns_entries|hash::owns_entries|hash_owns_entries|fn owns_entries\b"),
     ("M15", "referenced mark",
      # the field's reads and its C twin; `data.rs`'s `referenced` map is another thing

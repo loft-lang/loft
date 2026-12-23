@@ -685,10 +685,8 @@ fn n_parallel_buf_drop_text(stores: &mut Stores, _stack: &mut DbRef) {
 /// Plan-06 spine step 8d.1 — reference-return Queue runtime entry.
 /// Same arg layout as `n_parallel_queue` but workers return a
 /// `DbRef` into their own output stores.  `run_parallel_queue_ref`
-/// (8d.0) adopts each worker's output stores into the parent's
-/// allocations table and rebases the per-row `DbRef`s into the
-/// parent's namespace via `Stores::adopt_worker_excess` +
-/// `rebase_walk_record`.  The resulting `(refs, adopted_stores)`
+/// (8d.0) moves each worker's output stores into the parent's
+/// allocations table.  The resulting `(refs, adopted_stores)`
 /// pair is pushed onto `stores.par_ref_buffer_stack`; the row count
 /// is pushed onto the operand stack so the caller can use it as a
 /// loop bound.

@@ -8044,8 +8044,7 @@ use #count instead"
         // 8d.2: reference / struct-enum-payload returns route through
         // `n_parallel_queue_ref` + `par_ref_buffer_stack` — workers
         // return DbRefs into their own output stores, the dispatcher
-        // adopts those stores into the parent and rebases the DbRefs
-        // via `Stores::adopt_worker_excess` + `rebase_walk_record`.
+        // moves those stores into the parent (`run_parallel_queue_ref`).
         // Vector returns stay on the legacy materialised path for
         // now — they're treated as a Reference but the
         // `parallel_execute_and_collect` branch picks the heap-vector

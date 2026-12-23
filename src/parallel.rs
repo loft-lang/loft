@@ -18,9 +18,6 @@
 //! writes are rejected at compile time by `scopes::worker_calls_parent_write_deep` (@C93); I/O
 //! side effects have no defined interleaving across workers.
 
-// `StoreRebase`, the worker -> parent `store_nr` translation, lives with the stores it
-// translates between (`database::rebase`); this is the path the parallel runtime names.
-pub use crate::database::StoreRebase;
 use crate::database::{Call, Stores, WorkerStores};
 use crate::keys::DbRef;
 use crate::state::State;
@@ -232,81 +229,6 @@ pub enum Stitch {
     Queue { capacity: u32 },
 }
 
-/// Plan-06 phase 2 — type-driven recursive walk that translates every
-/// DbRef field inside a record so the worker's store-local references
-/// become valid in the parent's namespace after store adoption.
-///
-/// `record_ref` is a parent-side DbRef pointing at a record (typically
-/// in an adopted worker output store) that needs its DbRef-shaped
-/// fields translated.  `record_type` describes the layout used to
-/// locate those fields: a `Type::Reference(struct_d, _)` looks up the
-/// struct's attribute types from `data`, a `Type::Tuple(elems)` reads
-/// `elems` directly.  Any other shape has no DbRef fields and the walk
-/// returns immediately.
-///
-/// Cycles are broken via `visited` (keyed by `(store_nr, rec, pos)`).
-///
-/// Currently unused at runtime — phase 2b's reference-path switch is
-/// the first consumer.  Lives here so it can be unit-tested in
-/// isolation against synthetic Stores before the larger phase-2b
-/// surgery wires it into `run_parallel_ref`.
-#[allow(dead_code)]
-pub fn rebase_walk_record(
-    stores: &mut Stores,
-    record_ref: &DbRef,
-    record_type: &crate::data::Type,
-    data: &crate::data::Data,
-    map: &StoreRebase,
-    visited: &mut std::collections::HashSet<(u16, u32, u32)>,
-) {
-    use crate::data::{Type, owned_elements};
-    let key = (record_ref.store_nr, record_ref.rec, record_ref.pos);
-    if !visited.insert(key) {
-        return;
-    }
-    let elem_types: Vec<Type> = match record_type.base() {
-        Type::Reference(struct_d, _) | Type::Enum(struct_d, true, _) => data
-            .def(*struct_d)
-            .attributes
-            .iter()
-            .map(|a| a.typedef.clone())
-            .collect(),
-        Type::Tuple(elems) => elems.clone(),
-        _ => return,
-    };
-    let owned: Vec<(usize, usize)> = owned_elements(&elem_types);
-    for (offset, idx) in owned {
-        let field_pos = record_ref.pos + offset as u32;
-        let field_tp = &elem_types[idx];
-        // `owned_elements` already decided membership, so the only question left is which
-        // of the two owning shapes this is.  Restating its variant list here is what the
-        // `_` arm used to guard with a `debug_assert` — absent from release builds and from
-        // the ordinary debug build too, since the loft package turns debug assertions off.
-        // One list, asked once, cannot drift.  Peeled for the same reason it is peeled
-        // there: a nullable element holds the bare one's `DbRef` (@FR-L-Null).
-        //
-        // A text field is the one owning shape with nothing to translate: it holds a
-        // `Str { ptr, len }` whose pointer is a raw heap address, not a store-relative
-        // slot, and adoption does not move those bytes.
-        if matches!(field_tp.base(), Type::Text(_)) {
-            continue;
-        }
-        let store = &mut stores.allocations[record_ref.store_nr as usize];
-        let cur: DbRef = store.read::<DbRef>(record_ref.rec, field_pos);
-        let translated = map.translate(&cur);
-        if translated != cur {
-            store.write::<DbRef>(record_ref.rec, field_pos, translated);
-        }
-        // Recurse into the pointed-at record using the field's declared type so the next
-        // layer's `owned_elements` call sees the right shape.
-        if translated.store_nr != u16::MAX
-            && (translated.store_nr as usize) < stores.allocations.len()
-        {
-            rebase_walk_record(stores, &translated, field_tp, data, map, visited);
-        }
-    }
-}
-
 /// Channel-based parallel: one u64 per row.
 ///
 /// Plan-06 phase 3c: production paths now use `run_parallel_direct`
@@ -502,36 +424,23 @@ fn worker_dest(db: &mut Stores) -> DbRef {
     d
 }
 
-/// Plan-06 PRIORITY.md spine step 8d.0 — `Stitch::Queue` runtime for
-/// reference / struct-enum-payload / vector return shapes.
+/// The `par` queue for a record, struct-enum or vector answer (`Stitch::Queue`).
 ///
-/// Builds on `run_parallel_ref` but post-processes the per-worker
-/// batches into a flat `Vec<DbRef>` ordered by input row, with each
-/// DbRef rebased into the parent's store namespace via
-/// `Stores::adopt_worker_excess` + `rebase_walk_record`.  Returns the
-/// rebased refs alongside the list of adopted parent-side store_nrs
-/// so `n_parallel_buf_drop_ref` (8d.1) can free them when the body
-/// loop completes.
+/// Each worker allocates its stores at slot numbers a shared dispenser hands out in the
+/// parent's own numbering (`Stores::make_worker_slot_dispenser`), so the `DbRef`s it answers
+/// need no translation: after the workers join, `Stores::swap_in_worker_slots` moves those
+/// stores into the parent's table, no record copied, and `revive_record_chain` marks every
+/// store an answer reaches live.  Returns the answers in input-row order, with the stores
+/// `n_parallel_buf_drop_ref` frees when the body loop completes.
 ///
-/// Adoption (vs. deep-copy) is the cost-saving move that makes Queue
-/// for refs cheaper than the legacy Concat path: workers' output
-/// stores are moved into the parent's allocations table — no
-/// per-record memcpy — and DbRef fields are translated in place via
-/// `rebase_walk_record` so cross-record references stay valid.
-///
-/// `ret_type` is the worker's declared return type
-/// (`Type::Reference(_, _)`, `Type::Enum(_, true, _)`, or
-/// `Type::Vector(_, _)`); used by `rebase_walk_record` to find DbRef
-/// fields inside each adopted record.  Pass through unchanged from
-/// the parser-side gate.
+/// `ret_type` is the worker's declared return type (`Type::Reference(_, _)`,
+/// `Type::Enum(_, true, _)`, `Type::Vector(_, _)`, or a tuple's), which `revive_record_chain`
+/// reads.
 ///
 /// `answers_its_own` is whether each answer's store is the queue's to free at
 /// `n_parallel_buf_drop_ref` — the worker's compile-time fact
 /// (`par_facts::worker_answers_its_own`), the same one the C backend writes into its rows.
-///
-/// Currently `#[allow(dead_code)]` — 8d.1 is the first call-site
-/// consumer (`n_parallel_queue_ref` native fn).
-#[allow(dead_code, clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn run_parallel_queue_ref(
     stores: &mut Stores,
@@ -723,11 +632,9 @@ pub fn run_parallel_queue_ref(
     (refs, adopted)
 }
 
-/// 8d.3 — mark a result record's slot (and any DbRef sub-field
-/// chain) as active in the parent's namespace, after `mem::swap`
-/// has moved worker data into parent.  Mirrors `rebase_walk_record`'s
-/// recursion shape but with a "revive" action (clear `free` flag,
-/// reset `ref_count`, clear `free_bits`) instead of "translate".
+/// 8d.3 — mark a result record's slot (and a tuple answer's members) as active in the
+/// parent's namespace, after `mem::swap` has moved worker data into parent: clear its `free`
+/// flag and its `free_bits`.
 ///
 /// The worker may have freed the result store during scope
 /// cleanup; the bytes are still in memory but the store is flagged
@@ -791,9 +698,8 @@ fn revive_record_chain(
     for (offset, idx) in owned {
         let field_pos = record_ref.pos + offset as u32;
         let field_tp = &elem_types[idx];
-        // The same one-list reading as `rebase_walk_record` above: membership is
-        // `owned_elements`', and `text` is the shape that owns no store.
-        // `text` again: a heap `String` pointer, not a store-relative slot.
+        // Membership is `owned_elements`', and `text` is the shape among them that owns no
+        // store: a heap `String` pointer, not a store-relative slot.
         if matches!(field_tp.base(), Type::Text(_)) {
             continue;
         }

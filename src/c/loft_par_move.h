@@ -4,14 +4,13 @@
  * (`par_move_fn`); the runtime itself does not, so a unit of the runtime alone, the self-host
  * shim, leaves it out. */
 
-/* STORE_MODEL D46 (`Stores::adopt_worker_excess` + `rebase_walk_record`): the rows `lo..hi`
- * whose record lies in a store the worker made (number `parent_n` or past it) take that store
- * into the caller's table, in its lowest free slot and uncounted, as the interpreter's
- * `adopt_store`.  The row names the new slot and is ADOPTED, so the buffer's drop frees it; rows
- * naming one store share it, the first adopting it.  Then every stored reference the rows' records
- * reach (type `kt`) that names a worker's store is renumbered, the store it names taken in too
- * when no row brought it (`loft_par_hold`), and followed into its target.  A reference to a
- * store the caller had stays as it is. */
+/* STORE_MODEL D46: the rows `lo..hi` whose record lies in a store the worker made (number
+ * `parent_n` or past it) take that store into the caller's table, in its lowest free slot and
+ * uncounted, as the interpreter's `adopt_store`.  The row names the new slot and is ADOPTED, so the
+ * buffer's drop frees it; rows naming one store share it, the first adopting it.  Then every stored
+ * reference the rows' records reach (type `kt`) that names a worker's store is renumbered, the
+ * store it names taken in too when no row brought it (`loft_par_hold`), and followed into its
+ * target.  A reference to a store the caller had stays as it is. */
 typedef struct { loft_store_t *wt; uint32_t wn, parent_n; uint16_t *moved; } loft_par_move;
 
 /* Worker store `k` (`k >= parent_n`) in the caller's table: its slot there, taken now if no
@@ -83,8 +82,8 @@ static void loft_par_move_rows(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes
             loft_store_t *hs = loft_store_of(cx, sl);
             loft_ref x = { (uint16_t) loft_u32(cx, hs, sl.rec, sl.pos), loft_u32(cx, hs, sl.rec, sl.pos + 4),
                            loft_u32(cx, hs, sl.rec, sl.pos + 8), 0 };
-            /* A reference into a store the worker freed names nothing to take: the interpreter
-             * adopts only live stores (`adopt_worker_excess`), and leaves such a number as it is. */
+            /* A reference into a store the worker freed names nothing to take: such a number is
+             * left as it is. */
             if (x.store_nr == 0xFFFF || x.store_nr < parent_n || x.store_nr >= m.wn) continue;
             if (m.moved[x.store_nr - parent_n] == 0xFFFF && !m.wt[x.store_nr].live) continue;
             int fresh;
