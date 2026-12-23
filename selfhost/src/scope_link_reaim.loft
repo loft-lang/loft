@@ -1550,7 +1550,7 @@ fn removal_fixups(b: ir::Bundle, fn_vars: ir::Function, code: ir::Node, idt: IdT
       removal_fixup(b, fn_vars, code, idt, sid, links, followed, plan);
     }
   }
-  // In the order the keeps were made, so every compile of one program nulls them alike.
+  // Sorted, so every compile of one program nulls the keeps alike (REPRODUCIBLE_OUTPUT.md).
   keeps = [for s in states if s.has_keep { s.keep_var }];
   keeps.sort();
   keeps
