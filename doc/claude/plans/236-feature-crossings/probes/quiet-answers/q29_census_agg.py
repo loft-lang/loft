@@ -41,7 +41,7 @@ def is_test(f):
 conv = set()
 ops = collections.defaultdict(list)
 for p in glob.glob('out/*.txt'):
-    for l in open(p, errors='replace'):
+    for l in open(p, encoding='utf-8', errors='replace'):
         l = l.strip()
         m = re.match(r'Q29CONV (\S+):(\d+) caller=(\S+)', l)
         if m:
