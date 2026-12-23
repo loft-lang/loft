@@ -10,7 +10,8 @@
 // (`@FR-O-Derived`).  A variable made after the scan has none, and `apart` answers no for it.  A
 // function that calls itself has none apart: `@FR-R-HostStore` may build every answer and every
 // result of its self-calls in the caller's one store, and admits it only while their frees stay
-// guarded.
+// guarded.  At a `return`, only the binds before it, or in a loop around it, can reach it
+// (`at_return`): the scan meets the returns in the order this walk does.
 // Part of the scope and lifetime tracker (`@I60`).  `LOFT_NO_STORE_FLOW=1` leaves it empty.
 
 use ir;
@@ -20,39 +21,58 @@ use scope_phase;
 // Bits used per word: clear of the sign bit, which holds an integer's null.
 BITS = 60;
 
-struct Flow {
-  count: integer,
-  words: integer,
-  // `count * words` words: per variable, the variables whose store it may hold.
-  src: vector<integer>,
-  // `from * 65536 + to`: `to` may hold whatever `from` holds.
-  edges: vector<integer>
+pub struct Flow {
+  // The variables the walk saw; one made after it is apart from nothing.
+  pub count: integer,
+  // False under the switch and in a function that calls itself: nothing is apart.
+  walked: boolean,
+  // `from * 65536 + to`: `to` may hold whatever `from` holds, from walk position `at` on.
+  pub edges: vector<integer>,
+  // Per edge, its `at`: the start of the outermost loop around the bind, else its own position.
+  pub ats: vector<integer>,
+  // Per `return`, in walk order, the walk position after its value, and the value.
+  pub rets: vector<integer>,
+  pub ret_values: vector<ir::Node>,
+  // The walk position: one step per bind and per loop entered.
+  pos: integer,
+  // Where the outermost loop around the walk began, or -1.
+  loop_start: integer
 }
 
-// The sources, flattened: the word count first, then `count * words` words.
-pub fn sources(n: ir::Node, count: integer, d_nr: integer) -> vector<integer> {
-  if env_variable("LOFT_NO_STORE_FLOW") != null || calls(n, d_nr) {
-    return [];
+// The binds of `n` and its returns; none under the switch or in a function that calls itself.
+pub fn of(n: ir::Node, count: integer, d_nr: integer) -> Flow {
+  fl = Flow { count: count, walked: false, edges: [], ats: [], rets: [], ret_values: [], pos: 0, loop_start: -1 };
+  if env_variable("LOFT_NO_STORE_FLOW") == null && !calls(n, d_nr) {
+    fl.walked = true;
+    statement(n, fl);
   }
+  fl
+}
+
+// The sources over the edges a point at walk position `before` sees, flattened: the word count
+// first, then `count * words` words, per variable the variables whose store it may hold.  Empty
+// for a flow with no binds walked.
+pub fn reach(fl: Flow, before: integer) -> vector<integer> {
+  count = fl.count;
   words = (count + BITS - 1) / BITS;
-  fl = Flow { count: count, words: words, src: [for _ in 0..count * words { 0 }], edges: [] };
+  src: vector<integer> = [for _ in 0..count * words { 0 }];
   for v in 0..count {
-    fl.src[v * words + v / BITS] = 1 << (v % BITS);
+    src[v * words + v / BITS] = 1 << (v % BITS);
   }
-  statement(n, fl);
   changed = true;
   #ends "each round that changes adds a bit, and the sets are finite"
   while changed {
     changed = false;
-    for e in fl.edges {
+    for k in 0..len(fl.edges) {
+      e = fl.edges[k]!;
       from = e / 65536;
       to = e % 65536;
-      if from != to {
+      if from != to && fl.ats[k]! < before {
         for i in 0..words {
-          had = fl.src[to * words + i]!;
-          now = had | fl.src[from * words + i]!;
+          had = src[to * words + i]!;
+          now = had | src[from * words + i]!;
           if now != had {
-            fl.src[to * words + i] = now;
+            src[to * words + i] = now;
             changed = true;
           }
         }
@@ -60,8 +80,26 @@ pub fn sources(n: ir::Node, count: integer, d_nr: integer) -> vector<integer> {
     }
   }
   res = [words];
-  res += fl.src;
+  res += src;
   res
+}
+
+// The sources of the whole function: every bind reaches its end.
+pub fn sources(fl: Flow) -> vector<integer> {
+  if !fl.walked {
+    return [];
+  }
+  reach(fl, 1 << 62)
+}
+
+// The sources at the `k`-th return the scan meets, whose value is `val`: the binds before it and
+// those in a loop around it.  Empty where the walk's `k`-th return has another value (a rewrite
+// before the scan rebuilt or added one) or there is none, and the whole function's are asked.
+pub fn at_return(edges: vector<integer>, ats: vector<integer>, rets: vector<integer>, ret_values: vector<ir::Node>, count: integer, k: integer, val: ir::Node) -> vector<integer> {
+  if k >= len(rets) || ret_values[k]! != val {
+    return [];
+  }
+  reach(Flow { count: count, walked: true, edges: edges, ats: ats, rets: [], ret_values: [], pos: 0, loop_start: -1 }, rets[k]!)
 }
 
 fn calls(n: ir::Node, d_nr: integer) -> boolean {
@@ -87,9 +125,15 @@ fn statement(n: ir::Node, fl: Flow) {
       }
     },
     NdLoop { block } => {
+      outer = fl.loop_start;
+      if outer < 0 {
+        fl.loop_start = fl.pos;
+      }
+      fl.pos += 1;
       for op in block[0]!.operators {
         statement(op, fl);
       }
+      fl.loop_start = outer;
     },
     NdInsert { items } => {
       for op in items {
@@ -140,7 +184,11 @@ fn value(n: ir::Node, fl: Flow) -> vector<integer> {
       out = [v];
     },
     NdReturn { inner } => {
+      at = len(fl.rets);
+      fl.rets += [0];
+      fl.ret_values += [inner];
       _ = value(inner, fl);
+      fl.rets[at] = fl.pos;
     },
     NdLoop { block: _ } => statement(n, fl),
     NdSet { var: _ } => statement(n, fl),
@@ -187,6 +235,8 @@ fn list_value(ops: vector<ir::Node>, fl: Flow) -> vector<integer> {
 fn flow(fl: Flow, from: integer, to: integer) {
   if from >= 0 && to >= 0 && from < fl.count && to < fl.count {
     fl.edges += [from * 65536 + to];
+    fl.ats += [if fl.loop_start >= 0 { fl.loop_start } else { fl.pos }];
+    fl.pos += 1;
   }
 }
 

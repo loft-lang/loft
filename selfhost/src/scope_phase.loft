@@ -50,6 +50,7 @@ pub struct Phase {
 // analyses of it.
 #long "inherited"
 pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code: ir::Node, orig_vars: ir::Function, stale: vector<integer>, confined: vector<integer>, late: vector<integer>, sunk: vector<integer>, def_code: ir::Node) -> scope_scan::Scopes {
+  flow = scope_store_flow::of(orig_code, scope_fn::count(orig_vars), d_nr);
   scope_scan::Scopes {
     ops: ops,
     d_nr: d_nr,
@@ -142,7 +143,14 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     arm_projection_temps: arm_projection_temps_in(b, orig_code, orig_vars),
     read_only_locals: scope_const_fn::read_only_record_locals(b, orig_code, scope_fn::count(orig_vars)),
     written_through: scope_call_writes::frame_written_through(b, orig_code),
-    store_flow: scope_store_flow::sources(orig_code, scope_fn::count(orig_vars), d_nr),
+    store_flow: scope_store_flow::sources(flow),
+    flow_edges: flow.edges,
+    flow_ats: flow.ats,
+    flow_rets: flow.rets,
+    flow_ret_values: flow.ret_values,
+    flow_count: flow.count,
+    flow_here: [],
+    returns_seen: 0,
     callref_join_bases: [],
     snapshot_witness: [],
     drop_transferred: [],

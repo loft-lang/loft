@@ -35,6 +35,7 @@ use scope_capture_builds;
 use scope_closure_keep;
 use scope_capture_adoption;
 use scope_handles;
+use scope_store_flow;
 
 // The definitions the pass keys on, looked up once per image.
 pub struct Ops {
@@ -324,6 +325,16 @@ pub struct Scopes {
   pub written_through: vector<integer> = [],
   // Which locals can hold the same store (`scope_store_flow::sources`), read at a record return.
   pub store_flow: vector<integer>,
+  // The binds that flow and their positions, and each return's (`scope_store_flow::at_return`).
+  pub flow_edges: vector<integer>,
+  pub flow_ats: vector<integer>,
+  pub flow_rets: vector<integer>,
+  pub flow_ret_values: vector<ir::Node>,
+  pub flow_count: integer,
+  // The flow at the `return` being scanned, empty where it is not known.
+  pub flow_here: vector<integer>,
+  // The `return`s the scan has met, in its walk order.
+  pub returns_seen: integer,
   pub callref_join_bases: vector<VarList>,
   pub snapshot_witness: vector<integer>,
   // loft#849, @PLN139 — the variables that no longer own what they hold, so their scope end
@@ -1412,9 +1423,15 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       ir::NdInsert { items: ls }
     },
     NdReturn { inner } => {
+      here = scope_store_flow::at_return(s.flow_edges, s.flow_ats, s.flow_rets, s.flow_ret_values, s.flow_count, s.returns_seen, inner);
+      s.returns_seen += 1;
       expr = scan(s, b, inner, f);
       ret = b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid;
-      ir::NdInsert { items: scope_free_vars::free_vars(s, b, true, expr, f, ret, 1) }
+      outer = s.flow_here;
+      s.flow_here = here;
+      ls = scope_free_vars::free_vars(s, b, true, expr, f, ret, 1);
+      s.flow_here = outer;
+      ir::NdInsert { items: ls }
     },
     NdBlock { block } => scan_block(s, b, block[0], f),
     NdCall { def_nr, args } => {

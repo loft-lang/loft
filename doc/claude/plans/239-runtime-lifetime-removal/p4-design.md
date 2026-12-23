@@ -979,6 +979,11 @@ calls itself) keeps plain the free of a local no store reaches from the value re
 legs: census IR M3 −49, M2 −3, none rising; a sentinel held all 823 pairs (its control fired).
 Guard off then changes 33 of 4382 programs' IR, 14 C, and `handed` still breaks: what is left are
 join sources (`j7`'s three-way return, `handed`'s join-bound `r`) the per-arm leg declines.
+*Built:* order — a return sees only the binds before it or in a loop around it (`at_return`; the
+k-th return scanned is the walk's k-th when the values are equal: 215 501 matched, 0 not).  IR M3
+−35, M2 −3 more, none rising; a sentinel at each return of the final IR found no free a
+flow-insensitive run did not, and its control (no binds seen) 754.  Ignoring loops changes 3
+programs, none failing: the frees it flips are over-approximations (a call's copy, not its operand).
 
 **S10 — the write-back deciders accepted for one PR (M).**  Done: the section and its result are in
 [p4-design-history.md](p4-design-history.md#s10).

@@ -797,7 +797,7 @@ impl Scopes<'_> {
                         function.tp(*w),
                         Type::Reference(_, _) | Type::Enum(_, true, _)
                     )
-                    && (!self.store_flow.apart(*w, ret_var)
+                    && (!self.flow_at_return().apart(*w, ret_var)
                         || crate::scopes::capture_adoption::cascades_on_release(
                             data,
                             function.tp(*w),
@@ -892,7 +892,7 @@ impl Scopes<'_> {
                             function.tp(*w).base(),
                             Type::Reference(_, _) | Type::Enum(_, true, _)
                         )
-                        && (!self.store_flow.apart_from(*w, expr)
+                        && (!self.flow_at_return().apart_from(*w, expr)
                             || crate::scopes::capture_adoption::cascades_on_release(
                                 data,
                                 function.tp(*w),
@@ -1191,7 +1191,7 @@ impl Scopes<'_> {
                         function.tp(*w),
                         Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
                     )
-                    && (!self.store_flow.apart_from(*w, expr)
+                    && (!self.flow_at_return().apart_from(*w, expr)
                         || crate::scopes::capture_adoption::cascades_on_release(
                             data,
                             function.tp(*w),
@@ -1701,6 +1701,12 @@ pub(super) struct Delivered {
 }
 
 impl Scopes<'_> {
+    /// The store flow a return's frees read: the one at the `return` being scanned where the
+    /// scan matched it to the flow's walk, else the whole function's (`StoreFlow::at_return`).
+    fn flow_at_return(&self) -> &super::store_flow::StoreFlow {
+        self.flow_here.as_ref().unwrap_or(&self.store_flow)
+    }
+
     /// @PLN239 P2 S3 — a return join whose sources are released in its arms, where the arm is
     /// the path: each arm releases, hook then store, every source it does not hand up, ahead of
     /// the value it yields.  No release then asks which arm ran (`OpDistinctStore` / `OpFreeRefIfDistinct`

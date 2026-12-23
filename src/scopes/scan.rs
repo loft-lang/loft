@@ -601,15 +601,20 @@ impl Scopes<'_> {
                 }
             }
             Value::Return(v) => {
+                let here = self.store_flow.at_return(self.returns_seen, v);
+                self.returns_seen += 1;
                 let expr = self.scan(v, function, data);
-                Value::Insert(self.free_vars(
+                let outer = std::mem::replace(&mut self.flow_here, here);
+                let ls = self.free_vars(
                     true,
                     &expr,
                     function,
                     data,
                     &data.def(self.d_nr).returned,
                     1,
-                ))
+                );
+                self.flow_here = outer;
+                Value::Insert(ls)
             }
             Value::Block(bl) => {
                 // pre-register a block-result Reference variable at the OUTER scope
