@@ -21,6 +21,8 @@ mod keyed;
 mod loop_record;
 mod misc;
 mod par;
+/// Whether a `par` worker's answer is the queue's own (`par::worker_answers_its_own`).
+pub(crate) use par::worker_answers_its_own;
 mod parallel;
 mod peel;
 mod spec_chain;

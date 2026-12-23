@@ -1011,7 +1011,7 @@ impl Run<'_> {
         // A destructuring `par` loop's wrapper is reached by its queue alone, which frees an
         // answer only where the compiler says it is the queue's (`@FR-O-Opaque`).
         let queue_only = def.name.starts_with("__vb___par_destructure_w_")
-            && !crate::par_facts::worker_answers_its_own(self.data, self.d_nr);
+            && !crate::c::worker_answers_its_own(self.data, self.d_nr);
         let answer = def.returned.peel_optional().0.base();
         if !reached
             || queue_only

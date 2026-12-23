@@ -721,7 +721,7 @@ fn par_move_fn(id: u32, kt: &str) -> String {
 /// its type names an argument it was handed — a worker with no value body (one an earlier
 /// load compiled, or under `LOFT_NO_VALUE_BODY=1`), whose answer the caller's store holds.  A
 /// dep on a hidden buffer names no argument.
-fn worker_answers_its_own(data: &crate::data::Data, d: u32) -> bool {
+pub(crate) fn worker_answers_its_own(data: &crate::data::Data, d: u32) -> bool {
     let def = data.def(d);
     crate::variants::answers_a_copy(data, d)
         || def

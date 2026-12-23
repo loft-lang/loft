@@ -18,6 +18,8 @@
 
 pub mod bodies;
 mod body;
+/// Whether a `par` worker's answer is the queue's own: the store records read it too.
+pub(crate) use body::worker_answers_its_own;
 pub mod component;
 mod deliver;
 mod eq;
