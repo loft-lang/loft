@@ -194,6 +194,8 @@ struct VW {
   // walks that judge a callee's parameter dead (`param_dead`), so a recursive callee does not
   // ask the question of itself again; it then keeps the read, the safe direction.
   judge_dead: boolean,
+  // `place_holds`' answers in this walk, keyed `record:offset:element` (`holds_key`).
+  holds: hash<HoldsEntry[key]>,
   // The disturbances deferred to the end of the statement being walked, as triples (view,
   // `shaken`, `shaken_by`): a later read of the view is still a use across them, the argument
   // read that handed it to the callee is not.
@@ -490,6 +492,7 @@ fn new_walk(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_
     temp_names: [for _ in 0..n { -1 }],
     write_backs: [],
     judge_dead: true,
+    holds: [],
     deferred: []
   }
 }
@@ -2600,7 +2603,7 @@ fn dead_handed_views(w: VW, b: ir::Bundle, stmt: ir::Node) -> vector<integer> {
           judged += 1;
           // A place that cannot hold the element `x` names ends no reference to it
           // (`place_holds`), whatever the callee does after it.
-          if e.slot < opt_vr_fnvalue::CAPTURE && e.slot < len(cdef.attributes) && !place_holds(b, cdef.attributes[e.slot]!.typedef[0] ?? ir::TyVoid, e.f, cdef.attributes[i]!.typedef[0] ?? ir::TyVoid) {
+          if e.slot < opt_vr_fnvalue::CAPTURE && e.slot < len(cdef.attributes) && !place_holds_memo(w, b, cdef.attributes[e.slot]!.typedef[0] ?? ir::TyVoid, e.f, cdef.attributes[i]!.typedef[0] ?? ir::TyVoid) {
             continue;
           }
           if all_dead && !callee_param_dead(b, w.dmap, d, e.slot, i, e.f) {
@@ -2624,6 +2627,38 @@ fn dead_handed_views(w: VW, b: ir::Bundle, stmt: ir::Node) -> vector<integer> {
 // below the offset holds every field nested at it, so its type bounds what the place holds.
 // Anything this cannot read — a parameter naming no record, a struct-enum holder — answers yes.
 pub fn place_holds(b: ir::Bundle, holder: ir::TypeT, fld: integer, param: ir::TypeT) -> boolean {
+  rec = element_record(param);
+  if rec < 0 {
+    return true;
+  }
+  own::type_reaches(b, place_type(b, holder, fld), rec, [])
+}
+
+struct HoldsEntry {
+  key: text,
+  holds: boolean
+}
+
+// `place_holds`, asked once per walk for each record, offset and element: a callee taking a
+// record of many fields disturbs each of them, at every call the walk judges.
+fn place_holds_memo(w: VW, b: ir::Bundle, holder: ir::TypeT, fld: integer, param: ir::TypeT) -> boolean {
+  rec = element_record(param);
+  if rec < 0 {
+    return true;
+  }
+  record = holder_record(holder);
+  k = "{record}:{fld}:{rec}";
+  e = w.holds[k];
+  if e != null {
+    return e!.holds;
+  }
+  h = own::type_reaches(b, place_type(b, holder, fld), rec, []);
+  w.holds += [HoldsEntry { key: k, holds: h }];
+  h
+}
+
+// The record an element parameter of type `param` names, -1 for none.
+fn element_record(param: ir::TypeT) -> integer {
   rec = own::heap_def_nr(scope_fn::base(param));
   if rec == null {
     rec = match scope_fn::base(param) {
@@ -2631,39 +2666,56 @@ pub fn place_holds(b: ir::Bundle, holder: ir::TypeT, fld: integer, param: ir::Ty
       _ => null
     };
   }
-  if rec == null {
-    return true;
-  }
-  record = match scope_fn::base(holder) {
+  rec ?? -1
+}
+
+// The record a parameter of type `holder` is, through one `&`; -1 for none.
+fn holder_record(holder: ir::TypeT) -> integer {
+  match scope_fn::base(holder) {
     TyReference { n, dep: _ } => n,
     TyRefVar { inner } => match scope_fn::base(inner) {
       TyReference { n, dep: _ } => n,
       _ => -1
     },
     _ => -1
-  };
-  field = holder;
-  if record >= 0 && record < len(b.data.definitions) && fld != opt_vr_disturb::ANY {
-    rd = b.data.definitions[record]!;
-    kt = rd.known_type;
-    if rd.def_type == 5 && kt >= 0 && kt < len(b.types) && len(b.types[kt].parts) > 0 {
-      fields: vector<ir::DbField> = match b.types[kt].parts[0]! { PtStruct { fields } => fields, _ => [] };
-      best = -1;
-      for a in rd.attributes {
-        pos = 65535;
-        for fl in fields {
-          if fl.name == a.name {
-            pos = fl.position;
-          }
-        }
-        if pos != 65535 && pos <= fld && pos > best && len(a.typedef) > 0 {
-          best = pos;
-          field = a.typedef[0]!;
-        }
-      }
+  }
+}
+
+// The type of place `fld` of a holder typed `holder`: the holder's field with the largest
+// position at or below the offset, or the whole holder at `ANY` or when it is no struct.
+fn place_type(b: ir::Bundle, holder: ir::TypeT, fld: integer) -> ir::TypeT {
+  record = holder_record(holder);
+  if record < 0 || record >= len(b.data.definitions) || fld == opt_vr_disturb::ANY {
+    return holder;
+  }
+  rd = b.data.definitions[record]!;
+  kt = rd.known_type;
+  if rd.def_type != 5 || kt < 0 || kt >= len(b.types) || len(b.types[kt].parts) == 0 {
+    return holder;
+  }
+  fields: vector<ir::DbField> = match b.types[kt].parts[0]! { PtStruct { fields } => fields, _ => [] };
+  // Each attribute's position, read from one table of the fields by name.
+  at: hash<FieldAt[name]> = [];
+  for fl in fields {
+    if at[fl.name] == null {
+      at += [FieldAt { name: fl.name, position: fl.position }];
     }
   }
-  own::type_reaches(b, field, rec!, [])
+  best = -1;
+  tp = holder;
+  for a in rd.attributes {
+    p = at[a.name];
+    if p != null && len(a.typedef) > 0 && p!.position <= fld && p!.position > best {
+      best = p!.position;
+      tp = a.typedef[0]!;
+    }
+  }
+  tp
+}
+
+struct FieldAt {
+  name: text,
+  position: integer
 }
 
 struct HandedCalls {
