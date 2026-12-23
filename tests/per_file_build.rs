@@ -2191,8 +2191,8 @@ fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// @PLN249 — a header says what its file's unit holds (`@FR-F-Surface`: another file calls
-/// what a library's surface publishes): a function its file's unit leaves out, because the C
+/// @PLN249, `@C170` (a build answers every program as the whole build does) — a header says
+/// what its file's unit holds: a function its file's unit leaves out, because the C
 /// refuses its reach and nothing the program runs reached it where the unit was built, is
 /// carried by the header as refused (`c_refuses`).  A file built later that calls it is then
 /// refused where the program reaches it, and the build answers as the whole build does,
@@ -2204,6 +2204,8 @@ fn a_library_function_refused_but_never_reached_leaves_the_program_native() {
 /// natively.
 /// Answers by hand: `lb::twice(21)` is 42; `lc::go(5)` is 5 + 100 = 105, then
 /// `lb::unused(5) + 100` = 106 once `lc` calls `unused`.
+/// @falsified-at 3d1f3023b6 with no refusal added to the header: the build of `lc` alone links
+/// a unit that misses `n_unused_m…`, and `cc` rejects the program (exit 1).
 #[test]
 fn a_function_a_unit_leaves_out_is_refused_where_a_file_built_later_calls_it() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -2261,13 +2263,15 @@ fn a_function_a_unit_leaves_out_is_refused_where_a_file_built_later_calls_it() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-/// @PLN249 — a `#c_twin` placed from its file's header is still a twin where another file's
-/// own build calls it: the C backend calls its C routine, which may take a float, a binding's
-/// cannot (`Data::with_c_twins_bound`).  Read as a binding there, the call `lw::scaled` makes
-/// was refused, so `lw`'s unit left `scaled` out.  The first build is whole; the edit of `lw`
-/// builds it alone with `lcshim` placed, and the program still builds file by file: `lw`'s
-/// unit is compiled again.
+/// @PLN249, `@C170` — a `#c_twin` placed from its file's header is still a twin where another
+/// file's own build calls it: the C backend calls its C routine, which may take a float, a
+/// binding's cannot (`Data::with_c_twins_bound`).  Read as a binding there, the call
+/// `lw::scaled` makes is refused and `lw`'s unit leaves `scaled` out.  The first build is
+/// whole; the edit of `lw` builds it alone with `lcshim` placed, and the program still builds
+/// file by file: `lw`'s unit is compiled again.
 /// Answers by hand: `twin_scale(1.25, 6)` is 7.5, plus 1.0 is 8.5, then plus 2.0 is 9.5.
+/// @falsified-at 3d1f3023b6 with a placed twin read as a binding: `lw`'s build alone refuses
+/// `twin_scale`, and the program is built whole (no unit compiled).
 #[test]
 fn a_placed_c_twin_takes_a_float_where_a_file_built_alone_calls_it() {
     let loft = env!("CARGO_BIN_EXE_loft");
