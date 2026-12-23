@@ -943,9 +943,11 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     read is the same with the switch on.  Owed: a record of each copy point the C writer takes
     (a store minted into the witness), or the points decided in the IR where the records read them.
   - *A rebind copied from inside the store it owns* — cell `O-Owner/a-rebind-copied-from-inside-
-    its-own-store-releases-that-store`, cure switch `LOFT_C_ALIASED_PRIOR_KEEP=1`.  `--native`
-    reads **MISS** (leak): the C writer frees the old store after the copy, as the bytecode does,
-    and the IR the records read is the same with the switch on.  Owed: a record of that store.
+    its-own-store-…`, switch `LOFT_C_ALIASED_PRIOR_KEEP=1`: `--native` reads **MISS** (leak), the
+    C writer's free of the old store is not in the IR the records read.  Owed: its record.
+  - *A view temp joined into a rebound local's deps* (`covered_by_deps`, `@FR-O-Borrow`) — no
+    cell or switch yet: only lil's natively built elaborator shows it, freeing `cx`'s store twice
+    in `walk_fn_lints`.  Owed: the shape as a suite cell, a switch on the cure, its checker reading.
   - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
     `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
     (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness
@@ -971,12 +973,10 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
       file it under the call site's role, joined with pass one's freed store, and the identity
       test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
-    — the cure follows the self-host porter's report; no program here fails without it.  Owed:
-    the porter's failing shape as a suite cell, then its checker reading.
+    — no program here fails without the cure.  Owed: the porter's shape as a cell, its reading.
 
-- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's real
-  heap should match one graph of that line's state; none matching is a fault of the graphs,
-  named there, tested against the run rather than the runtime detectors.  Not built.
+- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's heap
+  should match one graph of that line's state; none matching is a fault of the graphs.  Not built.
 
 ## Phases
 
