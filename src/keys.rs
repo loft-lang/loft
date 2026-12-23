@@ -4329,6 +4329,15 @@ pub fn witness_block_view_base() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_WITNESS_BLOCK_VIEW_BASE"))
 }
 
+/// `LOFT_NO_REBIND_VIEW_BASE=1` — a local bound to a view more than once keeps only the dep list
+/// of its last-parsed bind, so a source an earlier bind viewed is released at its own block's
+/// end while the local still reads it (`scopes::phase`, `@FR-O-Borrow`).
+#[must_use]
+pub fn rebind_view_base() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_REBIND_VIEW_BASE"))
+}
+
 /// `LOFT_NO_RETURNED_ADOPTER_DISARM=1` — a literal buffer whose adopter is a RETURN SOURCE of the
 /// exit, an owner assigned more than once, keeps its exit free guarded against that adopter
 /// (`Scopes::pair_literal_buffers`): the adopter's rebind and the buffer both release the store.
