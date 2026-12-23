@@ -3918,6 +3918,15 @@ pub fn handed_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
 }
 
+/// `LOFT_NO_FRAME_HOST_BORROW=1` — a closure record built in a field of a struct that stays in
+/// the frame adopts what it captured, unless the frame hands the struct to a call
+/// (`scopes::capture_adoption::handed_host_records`, loft#2961): the struct's end and the frame
+/// each release the capture.
+#[must_use]
+pub fn frame_host_borrows() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_HOST_BORROW").is_some())
+}
+
 /// `LOFT_NO_LAMBDA_INSTANCE_COPY=1` — a generic lambda's instance answers a view of a capture
 /// or a parameter as it is, which its signature reads as a store the call made: the caller
 /// adopts the captured store, and it is freed twice (`parser::generics`, loft#2883, loft#2947).

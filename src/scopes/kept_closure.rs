@@ -56,6 +56,8 @@ struct Capture {
 struct Body<'a> {
     sets: Vec<(u16, &'a Value, At)>,
     captures: Vec<Capture>,
+    /// `(from, to)`: the struct in `from` is copied into a place of `to`.
+    copies: Vec<(u16, u16)>,
     returns: Vec<(&'a Value, At)>,
     loops: u32,
 }
@@ -66,7 +68,13 @@ impl<'a> Body<'a> {
         match n {
             Value::Set(t, rhs) => self.sets.push((*t, rhs, at.clone())),
             Value::Return(v) => self.returns.push((v, at.clone())),
-            Value::Call(..) => {
+            Value::Call(op, args) => {
+                if *op == data.def_nr("OpCopyRecord")
+                    && let [from, to, ..] = args.as_slice()
+                    && let (Some(from), Some(to)) = (copied_local(from), to.base_var())
+                {
+                    self.copies.push((from, to));
+                }
                 if let Some((record, x)) = capture_of(n, data) {
                     self.captures.push(Capture {
                         record,
@@ -142,8 +150,30 @@ impl<'a> Body<'a> {
             } else {
                 return None;
             };
-            self.outlives(host, c, vars).then_some((host, at.line))
+            self.written_into(host, vars)
+                .into_iter()
+                .find(|h| self.outlives(*h, c, vars))
+                .map(|h| (h, at.line))
         })
+    }
+
+    /// The variables of the text a closure put in `host` reaches: `host` itself, or what a
+    /// struct built in a temporary (`Q { o: O { f: … } }`) is copied into.
+    fn written_into(&self, host: u16, vars: &Function) -> Vec<u16> {
+        let mut reached = vec![host];
+        let mut at = 0;
+        while let Some(&h) = reached.get(at) {
+            at += 1;
+            if vars.name(h).starts_with("__") {
+                for (from, to) in &self.copies {
+                    if *from == h && !reached.contains(to) {
+                        reached.push(*to);
+                    }
+                }
+            }
+        }
+        reached.retain(|h| !vars.name(*h).starts_with("__"));
+        reached
     }
 
     /// Does a loop around `build` give one of `names` another closure than it held?
@@ -202,6 +232,14 @@ fn hands_on(v: &Value, record: u16, held: &HashSet<u16>) -> bool {
         }
         // Every other value is no closure: a number, a text, a record.
         _ => false,
+    }
+}
+
+/// The local a struct copy reads: named, or the last value of the block that built it.
+fn copied_local(v: &Value) -> Option<u16> {
+    match v.unspan() {
+        Value::Block(b) => b.operators.last().and_then(Value::base_var),
+        other => other.base_var(),
     }
 }
 

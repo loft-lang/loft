@@ -1540,6 +1540,10 @@ pub(crate) fn backs_an_adopted_capture(
 /// on purpose (loft#1248's minting capture, which still declines the lift), and reading only
 /// `frame_owns_capture_store` here suppressed its free while the record declined to adopt it,
 /// so the store leaked at program exit.
+///
+/// Several records may capture `c`, some borrowing it (`CaptureBuilds::handed_host`) beside one
+/// that takes it over: any that does is the store's owner, whichever was built first
+/// (`@FR-L-CapOne`).
 fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, c: u16) -> bool {
     let name = function.name(c);
     for w in 0..function.next_var() {
@@ -1561,10 +1565,11 @@ fn capture_is_adopted(data: &Data, function: &Function, builds: &CaptureBuilds, 
             if matches!(data.attr_type(record, a).base(), Type::Function(..)) {
                 continue;
             }
-            if !capture_attr_is_cascade_relevant(data, record, a) {
-                return false;
+            if capture_attr_is_cascade_relevant(data, record, a)
+                && record_adopts_capture(data, function, builds, record, a)
+            {
+                return true;
             }
-            return record_adopts_capture(data, function, builds, record, a);
         }
     }
     false

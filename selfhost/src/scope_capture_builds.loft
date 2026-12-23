@@ -596,10 +596,11 @@ pub fn capture_is_adopted(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds,
       if scope_fn::base(at.typedef[0] ?? ir::TyVoid) is TyFunction {
         continue;
       }
-      if !scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) {
-        return false;
+      // Several records may capture `c`: any that takes the store over is its owner
+      // (`@FR-L-CapOne`).
+      if scope_capture_adoption::capture_attr_is_cascade_relevant(b, record, a) && scope_capture_adoption::record_adopts_capture(b, f, builds, record, a) {
+        return true;
       }
-      return scope_capture_adoption::record_adopts_capture(b, f, builds, record, a);
     }
   }
   false
@@ -1059,7 +1060,7 @@ pub fn capture_build_backings(s: scope_scan::Scopes, b: ir::Bundle, set_dbref: i
   captures_built_in_a_loop(code, set_dbref, fn_closure, false, out.rebuilt_in_loop);
   captures_rebound_in_a_loop(code, set_dbref, fn_closure, out.rebound_in_loop);
   out.pass_confined = scope_closure_keep::pass_confined_records(b, f, code);
-  out.handed_host = scope_capture_adoption::handed_host_records(s, b, f, code);
+  out.handed_host = scope_capture_adoption::handed_host_records(s.ops, b, f, code);
   captures_built_conditionally(code, set_dbref, fn_closure, false, out.built_conditionally);
   captures_of_displaced_records(f, code, set_dbref, out.built_conditionally);
   build_walk(b, set_dbref, f, code, out, w);
@@ -1088,7 +1089,7 @@ fn pick_exit_hands(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, code: 
   pick_heap: vector<scope_scan::VarList> = [];
   // Per capture, the `host * 65536 + record` fields it is handed to.
   handed: vector<scope_scan::VarList> = [];
-  builds = scope_capture_adoption::handed_host_builds(s, b, f, code);
+  builds = scope_capture_adoption::handed_host_builds(s.ops, b, f, code);
   for hb in builds {
     record = match scope_fn::base(scope_fn::tp(f, hb.record_local)) {
       TyReference { n } => n,

@@ -1337,6 +1337,15 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     let set_dbref = data.def_nr("OpSetDbRef");
     let fn_closure = data.def_nr("OpFnRefClosure");
     let mut captures = Vec::new();
+    // loft#2961 — a record in a struct that stays borrows, and ends with the struct: no name keeps
+    // it, and its slot may not be read past the struct's end.
+    let hosted = if crate::keys::frame_host_borrows() {
+        super::capture_adoption::handed_host_records(data, function, code)
+    } else {
+        HashSet::default()
+    };
+    let is_hosted =
+        |r: u16| matches!(function.tp(r).base(), Type::Reference(rec, _) if hosted.contains(rec));
     let mut captured_fn_slots = Vec::new();
     let mut captured_fns = Vec::new();
     code.walk(&mut |n| {
@@ -1348,6 +1357,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                 args.get(2).map(Value::unspan),
             )
             && out.records.contains(r)
+            && !is_hosted(*r)
         {
             match third {
                 Value::Var(x) => captures.push((*r, off.clone(), *x)),

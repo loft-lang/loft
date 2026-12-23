@@ -1077,6 +1077,8 @@ fn run_fn(
     first_sets: [for _ in 0..total_nodes { false }],
     moved_away: [],
     copy_shared: [],
+    copied_cascades: [],
+    placed_in: [],
     yield_shared: [],
     points_found: [],
     sibling_write_found: [],

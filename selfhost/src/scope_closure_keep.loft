@@ -854,7 +854,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
   if !out.gated {
     return no_closure_keep();
   }
-  keep_captures(b, code, out);
+  keep_captures(b, f, code, out);
   // A mirror owns what its tuple holds unless the tuple is a parameter's shadow.
   for h in out.holders {
     if !scope_fn::has(kw.foreign, h) || (scope_tuple_fn_mirror::is_mirror(f, h) && len(scope_fn::depend(scope_fn::tp(f, h))) == 0) {
@@ -1021,23 +1021,27 @@ fn keep_targets(n: ir::Node, records: vector<integer>, database: integer, target
   }
 }
 
-fn keep_captures(b: ir::Bundle, n: ir::Node, k: ClosureKeep) {
+fn keep_captures(b: ir::Bundle, f: ir::Function, n: ir::Node, k: ClosureKeep) {
   set_dbref = scope_fn::def_nr(b, "OpSetDbRef");
   fn_closure = scope_fn::def_nr(b, "OpFnRefClosure");
-  keep_captures_walk(n, set_dbref, fn_closure, k);
+  // loft#2961 — a record in a struct that stays borrows, and ends with the struct: no name keeps
+  // it, and its slot may not be read past the struct's end.
+  hosted = scope_capture_adoption::staying_records(b, f, n);
+  named = [for r in k.records if !scope_fn::has(hosted, match scope_fn::base(scope_fn::tp(f, r)) { TyReference { n: t } => t, _ => -1 }) { r }];
+  keep_captures_walk(n, set_dbref, fn_closure, named, k);
 }
 
-fn keep_captures_walk(n: ir::Node, set_dbref: integer, fn_closure: integer, k: ClosureKeep) {
+fn keep_captures_walk(n: ir::Node, set_dbref: integer, fn_closure: integer, named: vector<integer>, k: ClosureKeep) {
   u = scope_fn::unspan(n);
   match u {
     NdCall { def_nr, args } => if def_nr == set_dbref && len(args) > 2 {
       r = var_of(args[0]);
       x = var_of(args[2]);
-      if r >= 0 && x >= 0 && scope_fn::has(k.records, r) {
+      if r >= 0 && x >= 0 && scope_fn::has(named, r) {
         k.capture_records += [r];
         k.capture_offsets += [args[1]!];
         k.capture_locals += [x];
-      } else if r >= 0 && fn_closure >= 0 && scope_fn::has(k.records, r) {
+      } else if r >= 0 && fn_closure >= 0 && scope_fn::has(named, r) {
         // A slot capturing a fn-ref: a record that holds another record through it keeps that
         // record from being rebuilt in place (`closure_keep_detach`).
         match scope_fn::unspan(args[2]!) {
@@ -1060,7 +1064,7 @@ fn keep_captures_walk(n: ir::Node, set_dbref: integer, fn_closure: integer, k: C
     _ => {}
   }
   for ch in scope_fn::children(u) {
-    keep_captures_walk(ch, set_dbref, fn_closure, k);
+    keep_captures_walk(ch, set_dbref, fn_closure, named, k);
   }
 }
 

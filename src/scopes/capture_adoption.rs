@@ -2091,23 +2091,52 @@ pub(super) fn claimed_into_delivered(data: &Data, function: &Function, d_nr: u32
             out.push(*w);
         }
     });
+    // loft#2961 — a struct delivered under another name, in a tuple, inside another struct or
+    // captured by a closure that is delivered takes its records along as one named by the return.
+    if crate::keys::frame_host_borrows() {
+        for b in field_host_builds(data, function, body) {
+            if b.leaves && !out.contains(&b.record_local) {
+                out.push(b.record_local);
+            }
+        }
+    }
     out
 }
 
-/// loft#2885, `@FR-L-CapOwn` — the closure record TYPES built IN a fn field of a local struct
-/// (`W = OpChildRec(OpGetField(h, …), …)`) that this frame passes to a function.  The callee
-/// may write the field again and release the record it replaces (`@FR-L-CapOwn`'s "whichever
-/// outlives the other"): that record then ends inside the callee, while the frame still names
-/// the locals it captured, so it must borrow them.  A host the frame returns, or one that is
-/// itself an argument, is left out: its record leaves with it and takes the release over.
+/// loft#2885, loft#2961, `@FR-L-CapOwn` — the closure record TYPES built IN a fn field of a
+/// local struct (`W = OpChildRec(OpGetField(h, …), …)`) that stays in this frame.  The record
+/// ends with the struct: at the end of the block or the pass that made it, at the next write of
+/// the field, or inside a callee that writes it.  Where the frame still names what the record
+/// captured then ("whichever outlives the other"), the record borrows it; a local made in a
+/// block inside the struct's life, or given another value during it, is the record's to
+/// release.  A host that leaves is left out: its record leaves with it and takes the release
+/// over.
+///
+/// `LOFT_NO_FRAME_HOST_BORROW=1` keeps the rule to the hosts the frame hands to a call.
 pub(crate) fn handed_host_records(data: &Data, function: &Function, code: &Value) -> HashSet<u32> {
-    field_host_builds(data, function, code)
-        .into_iter()
-        .filter(|b| b.handed && !b.leaves)
-        .filter_map(|b| match function.tp(b.record_local).base() {
-            Type::Reference(r, _) => Some(*r),
-            _ => None,
-        })
+    let builds = field_host_builds(data, function, code);
+    let record_of = |w: u16| match function.tp(w).base() {
+        Type::Reference(r, _) => Some(*r),
+        _ => None,
+    };
+    // One type may serve several closures of one text, and the answer is the type's: a closure
+    // of it that is in no staying struct keeps the adoption for all of them.
+    let stays = |r: u32| {
+        crate::keys::frame_host_borrows()
+            && (0..function.next_var())
+                .filter(|&w| {
+                    super::capture_builds::is_record_local(function, w) && record_of(w) == Some(r)
+                })
+                .all(|w| {
+                    builds
+                        .iter()
+                        .any(|b| b.record_local == w && !b.leaves && b.outlived)
+                })
+    };
+    builds
+        .iter()
+        .filter(|b| !b.leaves)
+        .filter_map(|b| record_of(b.record_local).filter(|&r| b.handed || stays(r)))
         .collect()
 }
 
@@ -2125,6 +2154,100 @@ pub(crate) struct HandedBuild {
     pub(crate) tp: u16,
     /// Does the host leave the frame — its answer, or an argument?
     pub(crate) leaves: bool,
+    /// Does the frame name what the record captured for as long as the host lives
+    /// ([`Lifetimes::outlive`])?
+    pub(crate) outlived: bool,
+}
+
+/// Where the frame gives its locals their values, read off the block structure: what a closure
+/// record in a struct may borrow (`@FR-L-CapOwn`, "whichever of the two outlives the other").
+#[derive(Default)]
+struct Lifetimes {
+    at: u32,
+    /// The blocks around the walk, outermost first, each with whether it is a loop's.
+    path: Vec<(u32, bool)>,
+    /// Each local's values: when, and in which blocks.
+    fills: HashMap<u16, Vec<(u32, Vec<(u32, bool)>)>>,
+    /// Each capture: the record, the captured local, when and in which blocks.
+    captures: Vec<(u16, u16, u32, Vec<(u32, bool)>)>,
+}
+
+impl Lifetimes {
+    fn read(&mut self, n: &Value, data: &Data, ops: (u32, u32)) {
+        let n = n.unspan();
+        self.at += 1;
+        let (database, set_ref) = ops;
+        match n {
+            Value::Set(v, rhs) if !matches!(rhs.unspan(), Value::Null) => self.fill(*v),
+            Value::Call(d, args) if *d == database => {
+                if let Some(Value::Var(v)) = args.first().map(Value::unspan) {
+                    self.fill(*v);
+                }
+            }
+            Value::Call(d, args) if *d == set_ref && args.len() > 2 => {
+                if let Some(record) = args[0].base_var() {
+                    let mut held = Vec::new();
+                    carried_locals(&args[2], data, &mut |c| held.push(c));
+                    for c in held {
+                        self.captures.push((record, c, self.at, self.path.clone()));
+                    }
+                }
+            }
+            _ => {}
+        }
+        let looped = matches!(n, Value::Loop(_));
+        let nested = looped || matches!(n, Value::Block(_));
+        if nested {
+            self.path.push((self.at, looped));
+        }
+        n.for_each_child(&mut |c| self.read(c, data, ops));
+        if nested {
+            self.path.pop();
+        }
+    }
+
+    fn fill(&mut self, v: u16) {
+        self.fills
+            .entry(v)
+            .or_default()
+            .push((self.at, self.path.clone()));
+    }
+
+    /// Does every local `record` captured keep its value while one of `holders` lives?  The
+    /// blocks that made it enclose the holders', and nothing gives it another value from the
+    /// capture on — or anywhere in a loop inside the holders' block that captures it again.
+    fn outlive(&self, record: u16, holders: &[u16]) -> bool {
+        let mut life: Option<Vec<(u32, bool)>> = None;
+        for (_, made) in holders.iter().filter_map(|h| self.fills.get(h)?.first()) {
+            let same = life.as_ref().map_or(made.len(), |l| {
+                l.iter().zip(made).take_while(|(a, b)| a == b).count()
+            });
+            life = Some(made[..same].to_vec());
+        }
+        let life = life.unwrap_or_default();
+        self.captures
+            .iter()
+            .filter(|(w, ..)| *w == record)
+            .all(|(_, c, at, around)| {
+                let Some(fills) = self.fills.get(c) else {
+                    return true;
+                };
+                let encloses = fills
+                    .first()
+                    .is_some_and(|(_, made)| life.starts_with(made));
+                encloses
+                    && !fills.iter().any(|(when, inside)| {
+                        inside.starts_with(&life)
+                            && (when > at
+                                || inside
+                                    .iter()
+                                    .zip(around)
+                                    .skip(life.len())
+                                    .take_while(|(a, b)| a == b)
+                                    .any(|((_, looped), _)| *looped))
+                    })
+            })
+    }
 }
 
 /// loft#2885, loft#2889 — every closure record this frame builds IN a fn field of a struct,
@@ -2144,7 +2267,10 @@ pub(crate) fn field_host_builds(
     // (`OpCopyRecord({…; tmp}, o.h, _)`): the copy's record lives in `o`, so the temporary is
     // handed wherever `o` is.
     let mut copied_into: Vec<(u16, u16)> = Vec::new();
+    // `(from, to)`: what `from` holds is reached through `to` as well.
+    let mut reached: Vec<(u16, u16)> = Vec::new();
     let mut sources: Vec<u16> = Vec::new();
+    let set_ref = data.def_nr("OpSetDbRef");
     code.walk(&mut |n| match n.unspan() {
         Value::Set(w, rhs) if function.label(*w).starts_with("___clos_") => {
             if let Value::Call(d, args) = rhs.unspan()
@@ -2155,6 +2281,17 @@ pub(crate) fn field_host_builds(
                 && let Some(Value::Int(tp)) = args.get(1).map(Value::unspan)
             {
                 host_of.push((*w, h, args[0].clone(), *tp as u16));
+                reached.push((*w, h));
+            }
+        }
+        Value::Set(to, rhs) | Value::TuplePut(to, _, rhs) => {
+            if holds_a_store(function.tp(*to)) {
+                carried_locals(rhs, data, &mut |from| reached.push((from, *to)));
+            }
+        }
+        Value::Call(d, args) if *d == set_ref && args.len() > 2 => {
+            if let Some(record) = args[0].base_var() {
+                carried_locals(&args[2], data, &mut |from| reached.push((from, record)));
             }
         }
         Value::Call(d, args) if *d == copy_record && args.len() > 1 => {
@@ -2171,27 +2308,32 @@ pub(crate) fn field_host_builds(
             // each lets the callee reach the field.
             handed.extend(args.iter().filter_map(Value::base_var));
         }
-        Value::Return(inner) => collect_return_sources(inner, data, &mut sources),
+        Value::Return(inner) => {
+            carried_locals(inner, data, &mut |v| sources.push(v));
+        }
         _ => {}
     });
     if host_of.is_empty() {
         return Vec::new();
     }
     if let Some(tail) = last_non_free_result(std::slice::from_ref(code), data) {
-        collect_return_sources(tail, data, &mut sources);
+        carried_locals(tail, data, &mut |v| sources.push(v));
     }
-    // A host copied into a struct the frame returns leaves with it; one copied into a handed
-    // struct is handed.  Followed to a fixed point over the copies, which are few.
-    for _ in 0..copied_into.len() {
-        for &(src, dst) in &copied_into {
-            if sources.contains(&dst) && !sources.contains(&src) {
-                sources.push(src);
-            }
-            if handed.contains(&dst) {
-                handed.insert(src);
-            }
-        }
+    // A host copied into a struct the frame returns leaves with it, and so does one reached
+    // through a name, a closure or a tuple that leaves; one copied into a handed struct is
+    // handed.  Each is followed until nothing is added.
+    let mut leaving: HashSet<u16> = sources.into_iter().collect();
+    if crate::keys::frame_host_borrows() {
+        reached.extend(&copied_into);
+        follow_back(&reached, &mut leaving);
+    } else {
+        follow_back(&copied_into, &mut leaving);
     }
+    let mut lives = Lifetimes::default();
+    lives.read(code, data, (data.def_nr("OpDatabase"), set_ref));
+    let mut held_in = copied_into.clone();
+    held_in.extend(&reached);
+    follow_back(&copied_into, &mut handed);
     host_of
         .into_iter()
         .map(|(w, h, field, tp)| HandedBuild {
@@ -2200,9 +2342,84 @@ pub(crate) fn field_host_builds(
             handed: handed.contains(&h),
             field,
             tp,
-            leaves: function.is_argument(h) || sources.contains(&h),
+            leaves: function.is_argument(h) || leaving.contains(&h),
+            outlived: lives.outlive(w, &follow_on(&held_in, h)),
         })
         .collect()
+}
+
+/// Add to `found` every local whose value moves on, over the pairs `(from, to)`, into one that is
+/// in it.
+fn follow_back(pairs: &[(u16, u16)], found: &mut HashSet<u16>) {
+    loop {
+        let before = found.len();
+        for (from, to) in pairs {
+            if found.contains(to) {
+                found.insert(*from);
+            }
+        }
+        if found.len() == before {
+            return;
+        }
+    }
+}
+
+/// `from` and every local that what it holds is reached through.
+fn follow_on(pairs: &[(u16, u16)], from: u16) -> Vec<u16> {
+    let mut found = vec![from];
+    let mut at = 0;
+    while let Some(&v) = found.get(at) {
+        at += 1;
+        for &(_, to) in pairs.iter().filter(|(f, _)| *f == v) {
+            if !found.contains(&to) {
+                found.push(to);
+            }
+        }
+    }
+    found
+}
+
+/// Can a local of type `tp` hold a store, or a tuple or a closure that reaches one?
+fn holds_a_store(tp: &Type) -> bool {
+    crate::data::is_dbref(tp.base()) || matches!(tp.base(), Type::Function(..) | Type::Tuple(_))
+}
+
+/// Name to `out` each local the value `v` may be, or be a part of: a local by its name, the
+/// record of a closure, the base of a place, on every arm of a choice.
+fn carried_locals(v: &Value, data: &Data, out: &mut dyn FnMut(u16)) {
+    match v.unspan() {
+        Value::Var(x) | Value::FnRef(_, x, _) | Value::TupleGet(x, _) => out(*x),
+        Value::Return(inner) | Value::Drop(inner) => carried_locals(inner, data, out),
+        Value::Block(b) => {
+            if let Some(last) = last_non_free_result(&b.operators, data) {
+                carried_locals(last, data, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = last_non_free_result(ops, data) {
+                carried_locals(last, data, out);
+            }
+        }
+        Value::If(_, then, other) => {
+            carried_locals(then, data, out);
+            carried_locals(other, data, out);
+        }
+        Value::Tuple(members) => {
+            for m in members {
+                carried_locals(m, data, out);
+            }
+        }
+        Value::Call(d, args)
+            if holds_a_store(data.def(*d).returned()) && data.def(*d).is_operator() =>
+        {
+            if let Some(place) = args.first() {
+                carried_locals(place, data, out);
+            }
+        }
+        // A user function answers a store of its own: one that hands a parameter holding a
+        // closure back is refused (`copy-of-droppable`).  Every other value is no store.
+        _ => {}
+    }
 }
 
 /// Does the closure record held by local `v` itself leave the frame — the record's own STORE,

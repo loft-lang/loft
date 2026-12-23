@@ -24,6 +24,9 @@ struct Leave { value: ir::Node, loops: vector<integer>, line: integer }
 struct Body {
   set_op: integer,
   closure_op: integer,
+  copy_op: integer,
+  // `(from, to)` in pairs: the struct in `from` is copied into a place of `to`.
+  copies: vector<integer>,
   sets: vector<Bind>,
   captures: vector<Capture>,
   returns: vector<Leave>,
@@ -64,7 +67,7 @@ fn captures_in_loop(n: ir::Node, in_loop: boolean, set_op: integer, closure_op: 
 
 fn refuse_in(b: ir::Bundle, def: ir::Definition, set_op: integer, closure_op: integer, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
   f = def.variables;
-  body = Body { set_op: set_op, closure_op: closure_op, sets: [], captures: [], returns: [], loops: 0 };
+  body = Body { set_op: set_op, closure_op: closure_op, copy_op: scope_fn::def_nr(b, "OpCopyRecord"), copies: [], sets: [], captures: [], returns: [], loops: 0 };
   walk(def.code[0]!, [], def.position.line, body);
   given = scope_capture_copy::held_of(def.code[0]!, f);
   returns_a_closure = scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction;
@@ -87,8 +90,9 @@ fn refuse_in(b: ir::Bundle, def: ir::Definition, set_op: integer, closure_op: in
       }
       // A struct's closure field: the record is made in place, inside the struct.
       host = if s.var == c.record { place_base(s.rhs) } else if scope_fn::has(held, s.var) && hands_on(s.rhs, c.record, held) { s.var } else { -1 };
-      if host >= 0 && outlives(body, host, c, f) {
-        t = scope_fn::name(f, host);
+      kept = if host < 0 { -1 } else { kept_in(body, host, c, f) };
+      if kept >= 0 {
+        t = scope_fn::name(f, kept);
         message = "`{t}` is from outside the loop, so it cannot keep a closure made in the loop that calls `{x}`: `{x}` holds more than plain values and cannot be copied for each pass — write what `{x}` does inside the closure, or call the closure in the pass that makes it";
         line = s.line;
         break;
@@ -118,7 +122,14 @@ fn walk(n: ir::Node, loops: vector<integer>, line: integer, body: Body) {
     NdReturn { inner } => {
       body.returns += [Leave { value: inner, loops: loops, line: line }];
     },
-    NdCall { args } => {
+    NdCall { def_nr: op, args } => {
+      if op == body.copy_op && len(args) > 1 {
+        from = place_root(match scope_fn::unspan(args[0]!) { NdBlock { block } => block[0]!.operators[-1] ?? ir::NdNull, _ => args[0]! });
+        to = place_root(args[1]!);
+        if from >= 0 && to >= 0 {
+          body.copies += [from, to];
+        }
+      }
       x = captured_by(u, body.set_op, body.closure_op);
       if x >= 0 {
         r = match scope_fn::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 };
@@ -226,6 +237,34 @@ fn place_base(v: ir::Node) -> integer {
     },
     _ => -1
   }
+}
+
+fn place_root(v: ir::Node) -> integer {
+  match scope_fn::unspan(v) { NdVar { n: o } => o, _ => place_base(v) }
+}
+
+// The variable of the text from outside the loop that a closure put in `host` reaches: `host`
+// itself, or what a struct built in a temporary (`Q { o: O { f: … } }`) is copied into; -1 for none.
+fn kept_in(body: Body, host: integer, c: Capture, f: ir::Function) -> integer {
+  reached = [host];
+  at = 0;
+  #decreases len(f.variables) - at
+  while at < len(reached) {
+    h = reached[at]!;
+    at += 1;
+    if !scope_fn::name(f, h).starts_with("__") {
+      if outlives(body, h, c, f) {
+        return h;
+      }
+      continue;
+    }
+    for i in 0..len(body.copies) / 2 {
+      if body.copies[2 * i]! == h && !scope_fn::has(reached, body.copies[2 * i + 1]!) {
+        reached += [body.copies[2 * i + 1]!];
+      }
+    }
+  }
+  -1
 }
 
 // Is `t` a variable from outside the innermost loop around the build of `c`: a parameter, or one the

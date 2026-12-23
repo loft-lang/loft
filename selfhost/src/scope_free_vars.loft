@@ -1551,11 +1551,15 @@ pub fn collect_tuple_fn_members(s: scope_scan::Scopes, f: ir::Function, n: ir::N
 
 // port: returns.rs fn last_non_free_result — its index, -1 for none.
 pub fn last_non_free_result(s: scope_scan::Scopes, ops: vector<ir::Node>) -> integer {
+  last_result(s.ops, ops)
+}
+
+pub fn last_result(o: scope_scan::Ops, ops: vector<ir::Node>) -> integer {
   k = len(ops);
   i = k - 1;
   while i >= 0 {
     op = ops[i]!;
-    if !is_scope_exit_cleanup(s, op) && !(scope_fn::unspan(op) is NdLine) {
+    if !is_cleanup(o, op) && !(scope_fn::unspan(op) is NdLine) {
       return i;
     }
     i -= 1;
@@ -1569,26 +1573,34 @@ pub fn last_non_free_result(s: scope_scan::Scopes, ops: vector<ir::Node>) -> int
 // `if <distinct> { null } else { <release> }` (loft#2519, guarded by
 // `tests/scripts/2519-a-tail-match-over-a-call-answers-its-arm-past-a-captured-release.loft`).
 pub fn is_scope_exit_cleanup(s: scope_scan::Scopes, op: ir::Node) -> boolean {
-  if scope_scan::scope_free_op_var(s, op) >= 0 {
+  is_cleanup(s.ops, op)
+}
+
+pub fn is_cleanup(o: scope_scan::Ops, op: ir::Node) -> boolean {
+  if scope_scan::freed_var(o, op) >= 0 {
     return true;
   }
   match scope_fn::unspan(op) {
-    NdCall { def_nr, args } => scope_scan::is_free(s, def_nr) && scope_fn::unspan(args[0] ?? ir::NdNull) is NdTupleGet,
+    NdCall { def_nr, args } => scope_scan::is_free_op(o, def_nr) && scope_fn::unspan(args[0] ?? ir::NdNull) is NdTupleGet,
     NdSet { inner } => match scope_fn::unspan(inner) {
-      NdCall { def_nr, args } => len(args) == 0 && def_nr == s.ops.null_ref_sentinel,
+      NdCall { def_nr, args } => len(args) == 0 && def_nr == o.null_ref_sentinel,
       _ => false
     },
     NdIf { cond, t, f } => {
-      (is_distinct_test(s, cond) && scope_fn::unspan(f) is NdNull && is_scope_exit_cleanup(s, t)) || (scope_fn::unspan(t) is NdNull && is_scope_exit_cleanup(s, f))
+      (is_distinct_op(o, cond) && scope_fn::unspan(f) is NdNull && is_cleanup(o, t)) || (scope_fn::unspan(t) is NdNull && is_cleanup(o, f))
     },
-    NdInsert { items } => len(items) > 0 && is_scope_exit_cleanup(s, items[len(items) - 1]!),
+    NdInsert { items } => len(items) > 0 && is_cleanup(o, items[len(items) - 1]!),
     _ => false
   }
 }
 
 fn is_distinct_test(s: scope_scan::Scopes, cond: ir::Node) -> boolean {
+  is_distinct_op(s.ops, cond)
+}
+
+fn is_distinct_op(o: scope_scan::Ops, cond: ir::Node) -> boolean {
   match scope_fn::unspan(cond) {
-    NdCall { def_nr } => def_nr == s.ops.distinct_store,
+    NdCall { def_nr } => def_nr == o.distinct_store,
     _ => false
   }
 }

@@ -186,3 +186,4 @@ registered	@FR-H-Elide	the switches of the member-view cure (LOFT_NO_UNWRAP_MEMB
 registered	@FR-L-CapOne	Cited on a `LOFT_*` switch's function, which the port does not have: it reads the switch where the switch's rewrite is ported (`scope_capture_builds`), so this file owes no citation for it.
 registered	loft#2947	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	loft#2961	the port reads LOFT_NO_LOOP_FN_NAMES where the split is made, not in a switch table	selfhost/src/scope_loop_names.loft
+registered	loft#2961	the port reads LOFT_NO_FRAME_HOST_BORROW where the borrow is decided, not in a switch table	selfhost/src/scope_capture_adoption.loft

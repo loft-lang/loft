@@ -930,6 +930,10 @@ pub struct SrOps {
   pub own_ops: own::Ops,
 }
 
+pub struct CopiedCascade { pub site: integer, pub known: boolean, pub offs: vector<integer> }
+
+pub struct PlacedIn { pub host: integer, pub built: integer }
+
 pub struct Run {
   pub b: ir::Bundle,
   pub ops: SrOps,
@@ -976,6 +980,12 @@ pub struct Run {
   // its source through a closure's captures (`@FR-L-CapOwn`, loft#2879); the heap graphs veto no
   // finding about one.
   pub copy_shared: vector<integer>,
+  // `@FR-L-CapOwn` (loft#2961) — what the cascade of a record copied from another frees: the slots
+  // its source's does, by the copy's site.  `known: false` where a source's is unknown.
+  pub copied_cascades: vector<CopiedCascade>,
+  // The work references whose record a literal was built in and copied into a field, with the
+  // variable that field is rooted at: a closure built there ends with that variable.
+  pub placed_in: vector<PlacedIn>,
   // `@FR-G-Own` — the sites of the stores an advance answers because the generator yields what
   // an argument brought in (`Run.yields`, loft#2909): the heap graphs do not follow a cursor into
   // the arguments its frame holds, so they veto no finding about one.
