@@ -1224,8 +1224,8 @@ fn kept_link(data: &mut Data, d: u32, r: &RemovalFollow, plan: &mut Plan) -> Opt
 /// ```
 ///
 /// with the state of `e`'s bind ([`LinkState`]); a link no copy is kept for has no `gone_e`.
-/// A followed insert gets [`insert_fixup`].  The keeps are returned: the caller nulls each at
-/// the function's entry.
+/// A followed insert gets [`insert_fixup`].  The keeps are returned in the order they were made:
+/// the caller nulls each at the function's entry.
 fn removal_fixups(
     data: &mut Data,
     d: u32,
@@ -1259,10 +1259,14 @@ fn removal_fixups(
             removal_fixup(data, d, stmt, &followed, plan);
         }
     }
-    states
+    // `states` is a hash map, whose order differs from run to run; sorted, two compiles of one
+    // program null the keeps alike (REPRODUCIBLE_OUTPUT.md).
+    let mut keeps: Vec<u16> = states
         .values()
         .filter_map(|s| s.keep.as_ref().map(|k| k.var))
-        .collect()
+        .collect();
+    keeps.sort_unstable();
+    keeps
 }
 
 /// The fix-up of one followed removal ([`removal_fixups`]).

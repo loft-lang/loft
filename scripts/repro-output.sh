@@ -64,6 +64,21 @@ use alpha;
 use beta;
 use twice;
 struct Tally { key: text, n: integer }
+struct Rec { n: integer, t: text }
+// six links followed across a removal, each with a kept copy: their order is the compiler's
+fn kept(j: integer) -> text {
+  v = [Rec { n: 1, t: "a" }, Rec { n: 2, t: "b" }, Rec { n: 3, t: "c" }, Rec { n: 4, t: "d" }, Rec { n: 5, t: "e" }, Rec { n: 6, t: "f" }];
+  a = &v[0];
+  b = &v[1];
+  c = &v[2];
+  d = &v[3];
+  e = &v[4];
+  f = &v[5];
+  v.remove(j);
+  a.n += 10;
+  f.n += 60;
+  "{a.n}{b.n}{c.n}{d.n}{e.n}{f.n} {len(v)}"
+}
 fn main() {
   v = [shapes::Shape { name: "tri", sides: 3 }, shapes::Shape { name: "sq", sides: 4 }];
   h: hash<Tally[key]> = [];
@@ -71,6 +86,7 @@ fn main() {
   t = h["tri"];
   println("{shapes::describe(v[1])} {t.n} {alpha::helper(4)} {beta::helper(5)} {twice::twice(21)}");
   assert(len(v) == 2, "two shapes");
+  assert(kept(2) == "11234566 5", "the removed element's link keeps its copy");
 }
 EOF
 fi
