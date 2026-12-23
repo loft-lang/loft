@@ -3120,6 +3120,14 @@ impl State {
             self.stack_pos += step;
             return;
         }
+        // `@FR-L-Null` — a `float`, a `single` and a `boolean` have a null of their own, which
+        // neither the integer sentinel of their width nor zero bytes is.
+        match (tag, value_size) {
+            (3, 8) => return self.put_stack(f64::NAN),
+            (4, 4) => return self.put_stack(f32::NAN),
+            (0, 1) => return self.put_stack(255u8),
+            _ => {}
+        }
         match value_size {
             4 => self.put_stack(i32::MIN), // integer null sentinel
             8 => self.put_stack(i64::MIN), // long null sentinel

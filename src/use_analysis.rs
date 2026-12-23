@@ -10589,6 +10589,10 @@ impl DoubleMove<'_> {
 pub(crate) fn projection_root(node: &Value, data: &Data) -> Option<u16> {
     match node.unspan() {
         Value::TupleGet(base, _) => Some(*base),
+        // A field of an open instance (`t.src` with `t: Src<T>`): the read an instance lowers.
+        Value::Block(bl) if bl.name == crate::data::TV_FIELD => {
+            place_root(bl.operators.last()?, data)
+        }
         Value::Call(d, args) => {
             let name = data.def(*d).name();
             if name.starts_with("OpGet") || matches!(name, "OpVectorRef" | "OpVectorRefNullable") {

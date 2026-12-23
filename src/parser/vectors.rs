@@ -10650,14 +10650,24 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     /// value must not release the generator's.  A type that owns a droppable is refused there
     /// (`@FR-H-Copy-Refuse`): the copy would be a second structure releasing the resource again.
     pub(crate) fn yield_owned_value(&mut self, val: &mut Value, tp: &Type) {
+        if !matches!(tp.base(), Type::Tuple(_)) && self.value_is_fresh(val, tp) {
+            return;
+        }
+        self.yield_copied_value(val, tp);
+    }
+
+    /// [`Self::yield_owned_value`] for a value already known to EXIST: the copy its type needs,
+    /// or nothing for a type a yield does not hand over (a scalar, a text).
+    ///
+    /// A monomorph asks this directly (`settle_parametric_yield_copies`): whether the value is
+    /// fresh was decided in the template, where its type still named the place it was read
+    /// from, and the copy's own type no longer says it.
+    pub(crate) fn yield_copied_value(&mut self, val: &mut Value, tp: &Type) {
         if self.first_pass || !crate::coroutine_layout::yield_handed_over(tp) {
             return;
         }
         if let Type::Tuple(elems) = tp.base() {
             self.yield_owned_tuple(val, elems);
-            return;
-        }
-        if self.value_is_fresh(val, tp) {
             return;
         }
         let rec = tp.heap_def_nr();
@@ -10729,11 +10739,19 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let elem_tp = self.append_elem_tp(&elm);
         ops.push(self.cl("OpAppendVector", &[Value::Var(o), src, Value::Int(elem_tp)]));
         ops.push(Value::Var(o));
-        *val = v_block(
+        let copy = v_block(
             ops,
             Type::Vector(Box::new(elm), Deps::frame1(o)),
             "yield_copy",
         );
+        // An absent vector stays absent: appended, it would become the empty one.
+        *val = if matches!(tp, Type::Optional(_))
+            && let Some(is_null) = self.null_test(val.clone(), tp, false)
+        {
+            v_if(is_null, self.null_value(tp), copy)
+        } else {
+            copy
+        };
     }
 
     /// The tuple half of [`Self::yield_owned_value`].
@@ -10799,7 +10817,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         match tail {
             Value::Var(v) => !named(*v),
-            Value::Call(d, _) => !crate::use_analysis::is_projection_op(&self.data, *d),
+            // `peek(c)` shows an item the cursor keeps (`@FR-I-Peek`).
+            Value::Call(d, _) => {
+                !crate::use_analysis::is_projection_op(&self.data, *d)
+                    && *d != self.data.def_nr("OpCursorPeek")
+            }
             _ => false,
         }
     }

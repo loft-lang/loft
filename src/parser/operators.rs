@@ -1173,6 +1173,11 @@ impl Parser {
                 && !crate::env_once!(
                     std::env::var_os("LOFT_NO_NULL_TEST_PROJECTION_VIEW").is_some()
                 );
+            // An item a cursor keeps (`peek(c)`) is the cursor's, whatever its declared deps say
+            // once an instance has substituted them.
+            let projection = projection
+                || matches!(operand.unspan(), Value::Call(op, _)
+                    if *op == self.data.def_nr("OpCursorPeek"));
             let w = if matches!(operand.unspan(), Value::Var(_)) || borrows || projection {
                 u16::MAX
             } else {

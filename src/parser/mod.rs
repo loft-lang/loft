@@ -3224,6 +3224,10 @@ impl Parser {
     /// substitution cannot mint the unboxing temp (it has no frame), so it stamps the read and
     /// the monomorph lowers it through `unbox_tuple_from_dbref`.
     pub(crate) const TV_TUPLE_READ: &'static str = "tvtupleread";
+    /// The empty block a template's generator step carries as its last operand, typed as the
+    /// item it gives: substitution rewrites that type with every other, and the instance reads
+    /// its step's size and channel off it (`retarget_parametric_steps`).
+    pub(crate) const TV_STEP_ITEM: &'static str = "tvstepitem";
     /// A struct field of tuple type read while a `&` link parses: `[Drop(OpGetField(record,
     /// pos, kt)), Tuple(member reads)]`, the address a link to the field names (loft#1883).
     pub(crate) const TUPLE_FIELD_PLACE: &'static str = "tuple_field_place";

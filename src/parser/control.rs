@@ -4912,6 +4912,10 @@ impl Parser {
                 // the frame frees.  The H9 projection test, as the explicit return asks.
                 || (context == "return from block"
                     && l.last().is_some_and(|t| self.return_projects_into_local(t)))
+                // An item a cursor keeps (`peek(c)`) is borrowed from the cursor's own store.
+                || (context == "return from block"
+                    && l.last()
+                        .is_some_and(|t| self.return_reads_a_stored_reference(t)))
                 // …and an EARLIER `return v` whose `v` views such a temporary
                 // (`own = def(e, h).bounds; if … { return own; }`) beside a tail that
                 // borrows an argument: published as a borrow of the argument, that exit
@@ -12949,7 +12953,10 @@ impl Parser {
             // (`@FR-H-RefHome`), one projection further.  `LOFT_NO_LINKED_PLACE_COPY=1` copies
             // only the link's own read.
             Value::Call(d, args) => {
+                // An item a cursor keeps (`peek(c)`, `@FR-I-Peek`) lies in a store of the
+                // cursor's, which the caller's argument names no more than a link's record.
                 *d == self.data.def_nr("OpGetDbRef")
+                    || *d == self.data.def_nr("OpCursorPeek")
                     || (crate::use_analysis::names_a_place(&self.data, *d)
                         && !crate::env_once!(
                             std::env::var_os("LOFT_NO_LINKED_PLACE_COPY").is_some()
@@ -13692,7 +13699,10 @@ impl Parser {
             // left `len(cap) == 0` and every later read null, on both backends.  The copy is
             // what the sibling arm already pays; the closure keeps its own store, so nothing
             // is freed here — the same terms as the projection leg below.
-            Value::Call(d, _) if self.data.def(*d).name() == "OpGetDbRef" => {
+            // An item a cursor keeps (`peek(c)`) is the cursor's in the same way.
+            Value::Call(d, _)
+                if matches!(self.data.def(*d).name(), "OpGetDbRef" | "OpCursorPeek") =>
+            {
                 let rec_tp = self.append_elem_tp(elm);
                 let proj = std::mem::replace(op, Value::Null);
                 let clear = self.cl("OpClearVector", &[Value::Var(w)]);
@@ -17197,28 +17207,9 @@ impl Parser {
         // (`next(tasks[i])`, loft#1585) — and a null one advances to done.
         if let Type::Iterator(inner, ..) = types[0].peel_link().base() {
             let yield_tp = (**inner).clone();
-            let byte_size = i32::from(crate::variables::size(
-                &yield_tp,
-                &crate::data::Context::Argument,
-            ));
-            // Same packed encoding as the
-            // for-loop's `iterator()` path; tag 1 = layout-driven
-            // tuple walk (kind codes appended as extra args), tag 2 =
-            // fn-ref.  `tuple_kinds` is the shared gate so the consumer
-            // and the generator's producer never diverge.
-            let tkinds = crate::coroutine_layout::tuple_kinds(&yield_tp);
-            // #401 — shared channel decision (float/single/enum get their
-            // own tags); the for-loop path uses the same helper, so manual
-            // `next()` no longer diverges (it dropped float/single/enum →
-            // a native type mismatch on `let var: f64 = coroutine_next_i64(..)`).
-            let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
-            let value_size: i32 = (channel_tag << 8) | byte_size;
             let op = self.data.def_nr("OpCoroutineNext");
             let mut args = list.to_vec();
-            args.push(Value::Int(value_size));
-            if let Some(kinds) = &tkinds {
-                args.extend(kinds.iter().map(|k| Value::Int(k.code())));
-            }
+            args.extend(self.step_operands(&yield_tp));
             // A TUPLE has no null of its own: an exhausted advance answers a present
             // tuple whose every member is null — what a missed read of a tuple answers
             // (`v[i]` past the end, `@FR-T-Absent`).  The channel cannot say so (the
@@ -17590,7 +17581,7 @@ impl Parser {
             }
             // A nullable iterator is one too: a null handle answers true (`coroutine_exhausted`).
             // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A
-            // record it answers is a view of the one the cursor keeps (the step that takes it
+            // record or vector it answers is a view of the one the cursor keeps (the step that takes it
             // hands it over); a text is a copy.
             "peek"
                 if types.len() == 1
@@ -17611,19 +17602,16 @@ impl Parser {
                     }
                     return yield_tp;
                 }
-                let byte_size = i32::from(crate::variables::size(
-                    &yield_tp,
-                    &crate::data::Context::Argument,
-                ));
-                let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
-                let value_size: i32 = (channel_tag << 8) | byte_size;
-                *val = Value::Call(
-                    self.data.def_nr("OpCursorPeek"),
-                    vec![list[0].clone(), Value::Int(value_size)],
-                );
-                return match (yield_tp.base(), list[0].unspan()) {
-                    (Type::Reference(..) | Type::Enum(_, true, _), Value::Var(v)) => {
-                        yield_tp.depending(*v)
+                let mut look = vec![list[0].clone()];
+                look.extend(self.step_operands(&yield_tp));
+                *val = Value::Call(self.data.def_nr("OpCursorPeek"), look);
+                // Null at the end, whatever the place that holds the cursor is (`generator_step`).
+                self.expr_not_null = false;
+                // Whatever place holds the cursor — a variable, a field, an element — the item
+                // is its, and is released with it.
+                return match crate::use_analysis::place_root(&list[0], &self.data) {
+                    Some(v) if crate::coroutine_layout::yield_handed_over(&yield_tp) => {
+                        yield_tp.depending(v)
                     }
                     _ => yield_tp,
                 };

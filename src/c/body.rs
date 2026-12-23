@@ -3747,6 +3747,12 @@ impl FnWriter<'_> {
                         self.cx.data.def(*d).returned.base(),
                         crate::data::Type::Void
                     )
+                    // A generator's step and look are declared with no result, since what they
+                    // answer is the item's type: both are values.
+                    && !matches!(
+                        self.cx.data.def(*d).name(),
+                        "OpCoroutineNext" | "OpCursorPeek"
+                    )
             }
             Value::If(_, t, e) => {
                 matches!(e.unspan(), Value::Null)

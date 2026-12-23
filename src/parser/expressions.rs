@@ -1690,9 +1690,8 @@ impl Parser {
                     // read down the scalar path on `--native` (`coroutine_next_i64(…) as i32`
                     // for a `(u32, DbRef)`, a compile error), and the interpreter's
                     // exhausted advance pushed zero bytes for it rather than the fn-ref null.
-                    let (value_size, kinds) = crate::coroutine_layout::next_operands(&elem_tp);
-                    let mut next_args = vec![Value::Var(sub_var), Value::Int(value_size)];
-                    next_args.extend(kinds.into_iter().map(Value::Int));
+                    let mut next_args = vec![Value::Var(sub_var)];
+                    next_args.extend(self.step_operands(&elem_tp));
                     let next_call = Value::Call(op, next_args);
                     let test = self.cl("OpCoroutineExhausted", &[Value::Var(sub_var)]);
                     let lp = vec![
