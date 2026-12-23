@@ -1550,7 +1550,7 @@ fn walk_fn_syn_diags(
     SIs { e: ie } => {
       if ie != null { walk_fn_syn_diags(cx, b, def, ie!, is_gen, false, st); }
     }
-    SLambda { params: lparams, ret: lret, body: lbody, names: lnames } => {
+    SLambda { params: lparams, ret: lret, body: lbody, names: lnames, own_name: lown } => {
       check_syn_type(cx, lret);
       clear_all_unread(st);
       saved_live = len(st.live_vars);
@@ -1574,6 +1574,10 @@ fn walk_fn_syn_diags(
       for lnm in lnames {
         add_live_var(st, lnm);
         st.plain_vars += [lnm];
+      }
+      if lown != "" {
+        add_live_var(st, lown);
+        st.plain_vars += [lown];
       }
       if lbody != null {
         lam_gen = is_iterator_syn_type(cx.p, lret);

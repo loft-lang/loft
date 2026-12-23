@@ -2500,12 +2500,13 @@ fn p85c_enum_inside_fn_emits_diagnostic() {
     );
 }
 
-/// @C63 — no nested `fn` inside a fn body.
+/// @C63 — a plain nested `fn` is a local (`@FR-L-FnNested`); a generic one stays a definition of
+/// the file scope.
 #[test]
-fn p85c_named_fn_inside_fn_emits_diagnostic() {
-    code!("fn test() {\n  fn inner() -> integer { 5 }\n  x = 5;\n}").error(
+fn p85c_generic_fn_inside_fn_emits_diagnostic() {
+    code!("fn test() {\n  fn inner<T>(x: T) -> T { x }\n  x = 5;\n}").error(
         "'fn' definitions must be at file scope, not inside a function or block \
-         at p85c_named_fn_inside_fn_emits_diagnostic:2:3",
+         at p85c_generic_fn_inside_fn_emits_diagnostic:2:3",
     );
 }
 

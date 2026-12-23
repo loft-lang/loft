@@ -115,8 +115,8 @@ Chain methods:
 | `.fatal(msg)` | Expect a fatal panic with this message. |
 
 The loft source must declare `fn test() { ... }` — the framework
-runs `test` after parsing.  Helper fns at file scope are fine.  **No
-nested fns.**
+runs `test` after parsing.  Helper fns at file scope are fine; one
+inside a body is a local helper, never a test.
 
 `expr!` is shorthand for "wrap a single expression in `fn test() { … }`":
 
@@ -426,7 +426,6 @@ for runtime panics that have no diagnostic-printing path.
 - [ ] If un-ignoring, the commit message names the reason being retired.
 - [ ] Ran the targeted-suite list, not the full suite, unless the change is multi-subsystem.
 - [ ] `cargo fmt --all` applied and both clippy variants are green.
-- [ ] No nested `fn` definitions in any loft body string.
 - [ ] No `->` arm separators in any `match` (use `=>`).
 - [ ] No `cross_mode!` body shorter than `fn test() { … }` (the harness appends `fn main`, nothing else).
 - [ ] If introducing a new `tests/*.rs` binary, its name matches a subject pattern in `scripts/test_subjects.sh` (or extend one).

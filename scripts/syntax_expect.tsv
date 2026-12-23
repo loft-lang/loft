@@ -92,6 +92,7 @@ ca-recv-rec	*	s=4
 ca-callee	*	s=4
 ca-fnval-arg	*	s=2
 ca-lambda-body	*	s=4
+ca-nested-fn-body	*	s=4
 op-add-left	*	s=4
 op-add-right	*	s=4
 op-sub	*	s=2

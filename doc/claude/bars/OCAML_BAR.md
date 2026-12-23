@@ -42,7 +42,7 @@ it.
 | B1 closures in a vector | FAIL | named refusal: *"a capturing closure cannot be stored in a collection …"* |
 | B2 handler table | FAIL | B1, and `hash<(…)>` has no tuple element type |
 | B3 two closures, one written scalar | FAIL | named refusal: *"mutated through a closure and captured by 2 closures"* — design-negotiable |
-| B4 local recursive function | FAIL | `fn` only at file scope; the self-referencing lambda is refused naming the cure (*"'go' is not bound yet … declare a file-scope 'fn go(…)'"*) |
+| B4 local recursive function | **PASS** | `fn go(n: integer) -> integer { … go(n - 1) … }` inside the body, capturing what a lambda does (`@FR-L-FnNested`).  Two that call each other stay at file scope (@C63) |
 | B5 capture a `&` parameter | **PASS** | capturing and writing through a `&` parameter works (`[1,10]` → `[2,11]`), written `fn(i: integer) { v[i] += 1; }` |
 | B6 compose | **PASS** | `compose<T, U, V>` returning `\|x\| { g(f(x)) }`, called with `fn(n: integer) -> integer { … }` lambdas or named functions.  An untyped `\|n\|` argument is not inferred through a generic parameter (*"No matching operator '+' on 'T'"*) |
 | C1 nested constructor pattern | **PASS** | non-recursive nesting, and the recursive shape through a `reference<Expr>` field, both backends (guard `a-field-sub-pattern-asks-the-record-a-reference-field-points-at.loft`; loft#1870, fixed pending merge) <!-- doc-lint: ok --> |

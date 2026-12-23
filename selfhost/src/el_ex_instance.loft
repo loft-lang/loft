@@ -1621,7 +1621,11 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
   is_tv_bound = el_types::type_var(e, el_types::peel_link(bound)) >= 0;
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lower_tv_blocks(e, vars, inner, bound, stale, h: h, ctx_d: ctx_d, ahs: ahs, abounds: abounds) },
-    NdFnRef { def_nr: lfd, var: lfw } => {
+    NdFnRef { def_nr: lfd, var: lfw, t: lft } => {
+      // `@FR-L-FnNested` — a nested `fn`'s own name inside its body: this instance of it.
+      if ctx_d >= 0 && el_ex_generic::is_template_lambda(e, lfd) && starts_with(el::def(e, ctx_d).name, "{el::def(e, lfd).name}_in_") {
+        return ir::NdFnRef { def_nr: ctx_d, var: lfw, t: [for lt in lft { el_ex_base::substitute(lt, h, bound) }] };
+      }
       if !is_tv_bound && lfw == 65535 && el_ex_generic::is_template_lambda(e, lfd) {
         rhs = if len(ahs) > 0 { ahs } else { [h] };
         rbs = if len(abounds) > 0 { abounds } else { [bound] };

@@ -3402,30 +3402,39 @@ impl Lexer {
         }
     }
 
-    /// `@FR-L-FnNested` — a named `fn` inside a body, read as the bind it means: at a `fn`
-    /// followed by a name and `(`, the tokens served next are `name = fn (`.  Answers the name
-    /// and where the `(` stands, or `None` with nothing changed for any other `fn`.
-    pub fn nested_fn_as_bind(&mut self) -> Option<(String, Position)> {
+    /// The name of the function a `fn name(` here defines and where its `(`
+    /// stands, with nothing read; `None` for any other `fn`.
+    pub fn nested_fn_name(&mut self) -> Option<(String, Position)> {
         let link = self.link();
-        let at = link.pos;
         self.cont();
-        let LexItem::Identifier(name) = self.peek.has.clone() else {
-            self.revert(link);
-            return None;
+        let name = match &self.peek.has {
+            LexItem::Identifier(name) => Some(name.clone()),
+            _ => None,
         };
         self.cont();
         let open = self.peek.position;
-        let is_fn = self.peek_token("(") && at + 2 < self.memory.len();
-        if is_fn {
-            let named = self.memory[at + 1].clone();
+        let is_fn = self.peek_token("(");
+        self.revert(link);
+        name.filter(|_| is_fn).map(|name| (name, open))
+    }
+
+    /// Read the `fn name(` here ([`Self::nested_fn_name`]) as the bind it means: the tokens served
+    /// next are `target = fn (`.
+    pub fn nested_fn_as_bind(&mut self, target: &str) {
+        let link = self.link();
+        let at = link.pos;
+        self.cont();
+        self.cont();
+        if at + 2 <= self.memory.len() {
+            let mut named = self.memory[at + 1].clone();
             let mut bind = named.clone();
             bind.res.has = LexItem::Token("=");
             let mut lambda = named.clone();
             lambda.res.has = LexItem::Token("fn");
+            named.res.has = LexItem::Identifier(target.to_string());
             self.memory.splice(at..at + 2, [named, bind, lambda]);
         }
         self.revert(link);
-        is_fn.then_some((name, open))
     }
 
     /// Rewind the token stream to `link`.

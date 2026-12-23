@@ -342,7 +342,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   uset = e.unhinted_set;
   e.unhinted_set = "";
   match e.p.nodes[n] {
-    SLambda { at, params, ret, ret_amp, ret_const, body, short, names } => {
+    SLambda { at, params, ret, ret_amp, ret_const, body, short, names, own_name } => {
       if body == null && !short && len(names) == 1 {
         if !e.first_pass {
           el::diag_error(e, at, "Use the function name directly, without 'fn' prefix");
@@ -392,6 +392,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       own: vector<text> = names;
+      if own_name != "" {
+        own += [own_name];
+      }
       for pn in params {
         match e.p.nodes[pn] {
           SParam { name: pname } => { own += [pname]; },
@@ -633,7 +636,15 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.closure_var = -1;
       // A lambda's by-value parameters are its own, as a function's are (`@FR-F-ParamValue`,
       // `@FR-F-ParamTuple`, `@FR-F-ParamScalar`): its definition is read as one.
+      // (Inside a nested `fn` its name is the function itself, so a lambda in the body may capture
+      // it: the bind it stands for, `@FR-L-CapSelf`, is none of the body's.)
+      saved_targets = e.lambda_self_targets;
+      if own_name != "" {
+        e.lambda_self_targets = [for st in saved_targets if st.name != own_name { st }];
+      }
+      e.own_fn_name = own_name;
       key = el_definitions::parse_function(e, at, nm, params, ret, body, made: true, ret_const: ret_const, short_names: if short { names } else { [] }, hint: hint, short: short, ret_amp: ret_amp);
+      e.lambda_self_targets = saved_targets;
       e.captures = saved_caps;
       e.capture_reads = saved_reads;
       e.closure_rec = saved_rec;
@@ -2148,11 +2159,14 @@ pub fn captured_names(e: el::El, vars: el_vars::Vars, n: integer, own: vector<te
         r += [avar];
       }
     },
-    SLambda { params: lps, names: lns, body: lb } => {
+    SLambda { params: lps, names: lns, body: lb, own_name: lown } => {
       if lb == null {
         return r;
       }
       inner_own = own + lns;
+      if lown != "" {
+        inner_own += [lown];
+      }
       for lpn in lps {
         match e.p.nodes[lpn] {
           SParam { name: lpname } => { inner_own += [lpname]; },

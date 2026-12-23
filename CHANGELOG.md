@@ -387,6 +387,12 @@ no longer told to drop its `&`.
 
 ### New
 
+**A function can be defined inside a function, and may call itself.**  `fn go(n: integer) ->
+integer { … go(n - 1) … }` inside a body is a local function.  It uses the variables around it as
+a lambda does, and can be passed on or returned.  Before, a helper that calls itself had to move
+to the top of the file and take everything it used as a parameter.  It is known from its
+definition to the end of its block.
+
 **`==` works on a generic value that can be ordered.**  Inside `fn same<T: Ordered>(a: T, b: T)`,
 `a == b` and `a != b` now compile, without writing `T: Ordered + Equatable`.  They compare
 content, as they do everywhere: two values that your `operator compare` ranks alike can still be

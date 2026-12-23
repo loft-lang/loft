@@ -1422,8 +1422,8 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       if !e.first_pass { el::diag_error(e, nea, "'enum' definitions must be at file scope, not inside a function or block"); }
       ex(ir::NdNull, ir::TyVoid)
     },
-    SFn { at: nfa } => {
-      if !e.first_pass { el::diag_error(e, nfa, "'fn' definitions must be at file scope, not inside a function or block"); }
+    SFn { at: nfa, is_op: nfo } => {
+      if !e.first_pass { el::diag_error(e, nfa, "'{if nfo { "operator" } else { "fn" }}' definitions must be at file scope, not inside a function or block"); }
       ex(ir::NdNull, ir::TyVoid)
     },
     // port: objects.rs parse_vector_parse (`vector<T>.parse(text)`)
@@ -1746,7 +1746,25 @@ fn record_link_bind(e: el::El, vars: el_vars::Vars, op: text, target: integer, r
   }
 }
 
+// `Parser::nested_fn_statement` (`@FR-L-FnNested`): a nested `fn` whose name is a variable here is
+// refused, and binds nothing, so the variable it would have replaced is not reported too.
+fn refuse_taken_fn_name(e: el::El, vars: el_vars::Vars, target: integer, rhs: integer) {
+  match e.p.nodes[rhs] {
+    SLambda { at: fat, own_name: fnm } => {
+      held = if fnm == "" { -1 } else { el_vars::program_var(vars, fnm) };
+      if held >= 0 && !el_vars::binding_ended(vars, held) {
+        el::diag_error(e, fat, "'{fnm}' already names a variable here; give the function a name of its own");
+        e.p.nodes[target] = SName { at: fat, name: "_", member: "" };
+      }
+    },
+    _ => {}
+  }
+}
+
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
+  if rhs != null && e.first_pass {
+    refuse_taken_fn_name(e, vars, target, rhs!);
+  }
   // @PLN236 value-or-place census: `=` / `⊕=` on a binder, a `&` parameter re-pointed.
   el_vp_census::assignment(e, vars, at, op, target, rhs);
   if op == "=" {

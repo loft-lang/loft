@@ -942,10 +942,16 @@ impl Parser {
     /// `fn`.
     fn nested_fn_statement(&mut self) -> bool {
         let at = self.lexer.peek().clone();
-        let Some((name, open)) = self.lexer.nested_fn_as_bind() else {
+        let Some((name, open)) = self.lexer.nested_fn_name() else {
             return false;
         };
-        if self.first_pass && self.vars.name_exists(VarName::written(&name)) {
+        let key = super::vectors::nested_fn_key(&open);
+        // Asked on pass 1, where the names above this one are the only ones bound.
+        let taken = match self.nested_fns.get(&key) {
+            Some((_, taken)) if !self.first_pass => *taken,
+            _ => self.names_live_local(&name),
+        };
+        if self.first_pass && taken {
             self.lexer.specific(
                 &at,
                 Level::Error,
@@ -954,9 +960,19 @@ impl Parser {
                 ),
             );
         }
-        self.nested_fns
-            .insert(super::vectors::nested_fn_key(&open), name);
+        // A refused one binds nothing, so the variable it would have replaced is not reported too.
+        self.lexer
+            .nested_fn_as_bind(if taken { "_" } else { &name });
+        self.nested_fns.insert(key, (name, taken));
         true
+    }
+
+    /// Does `name` name a local or parameter whose binding has not ended (`@FR-B-Scope`)?
+    fn names_live_local(&self, name: &str) -> bool {
+        self.vars.name_exists(VarName::written(name)) && {
+            let v = self.vars.var(VarName::written(name));
+            !self.binding_ended(v)
+        }
     }
 
     /// Skip one `{ … }` block, nested braces included, when the parser is at its `{`.
@@ -1266,8 +1282,8 @@ impl Parser {
                     // position rather than taking `report_pos`'s consumed-source default,
                     // which would put the caret on the line above.
                     let at = self.lexer.peek().clone();
-                    // @C63 — a `fn` is defined at file scope only; one inside a body or block is
-                    // refused.
+                    // @C63 — a plain nested `fn` was read as a local (`nested_fn_statement`); a
+                    // generic one, or one marked `pub`, is refused.
                     self.lexer.specific(
                         &at,
                         Level::Error,

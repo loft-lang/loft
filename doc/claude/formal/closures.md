@@ -27,6 +27,9 @@ ergonomics:
 | `fn(p: T, …) -> R { body }` | **yes** | explicit parameter + return types; use anywhere |
 | `\|p, …\| { body }` / `\|\| { body }` | **yes** | parameter types INFERRED from context (a `map`/`filter` callee's element type); no `->` return annotation |
 
+A lambda that needs a name and calls itself is written `fn name(p: T, …) -> R { body }` inside the
+body: the same closure, bound to a local (L-FnNested).
+
 A bare function name (`f`, not `f()`) is a **function reference** — a first-class value of type
 `fn(T…) -> R`, a closure with an empty environment.
 
@@ -48,6 +51,16 @@ pair `⟨code, env⟩`: the lambda body plus a captured environment (the outer v
              does not bind.  The two forms are equivalent modulo type-annotation ergonomics.
   (L-FnRef)  a bare function name f (in a value position / fn-typed context) is a fn-ref value —
              a closure with an empty environment.
+  (L-FnNested)  fn name(p₁…pₙ) -> R { body }  written inside a body is the statement
+             name = fn(p₁…pₙ) -> R { body };  whose `body` may use `name`.  There `name` is the
+             function itself over the captures the RUNNING call was handed: calling it captures
+             nothing again, and `name` is no capture of the closure, so a closure never holds
+             itself.  Its captures, its escape and its release are therefore a lambda's
+             (L-CapScalar … L-CapOwn).  `name` is a local bound where the definition stands: it
+             is in scope from there to the end of its block (@FR-B-Scope), so nothing above it,
+             the body of a sibling `fn` included, reaches it, and a name that already names a
+             variable there is refused.  A generic `fn name<T>` and an `operator` stay
+             definitions of the file scope (@C63).
   (L-FnAbsent)  a fn-ref read where nothing is — an element of a `vector<fn(…)>` out of range —
              is the ABSENT function.  A function type has no null (types.md `(N-Opt)`), so the
              absence is not a value a program can test: `f != null` and `f ?? g` are both
@@ -260,8 +273,8 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  value the line reads as recursion (`fact = fn(n) { … fact(n - 1) }`), while
                  the capture would answer the PREVIOUS function and so wrap it; the line does
                  not say which is meant.  So a call or a read of `name` inside such a lambda
-                 is refused, bound or not, and the refusal names both cures: a file-scope
-                 `fn name(…)` for recursion, and a name of its own for the previous function
+                 is refused, bound or not, and the refusal names both cures: writing
+                 it as `fn name(…) { … }` (L-FnNested) for recursion, and a name of its own for the previous function
                  (`base = log; log = fn(s) { base(…) }`).  A rebinding of a DATA value is not
                  refused: a lambda there reads the previous value, as (L-CapScalar) and
                  (L-CapHeap) say.

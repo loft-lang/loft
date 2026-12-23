@@ -2107,7 +2107,7 @@ or build a local and use that."
         let nested_name = self
             .nested_fns
             .get(&nested_fn_key(self.lexer.peek_pos()))
-            .cloned();
+            .map(|(name, _)| name.clone());
         self.lexer.token("(");
         let mut arguments = Vec::new();
         self.parse_arguments(&lambda_name, &mut arguments);

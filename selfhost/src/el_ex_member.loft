@@ -1308,7 +1308,13 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
   }
   if source < 0 && name != "" && el_vars::var(vars, name) >= 0 && el_types::base(el_vars::tp(vars, el_vars::var(vars, name))) is TyFunction {
-    rf = call_ref(e, vars, el_vars::var(vars, name), args);
+    // A local called ahead of its binding holds nothing (`@FR-B-Scope`), as one read there does.
+    crv = el_vars::var(vars, name);
+    if !e.first_pass && !vars.vars[crv].argument && !el_vars::was_defined(vars, crv) && len([for cc in e.captures if cc.name == name { 1 }]) == 0 {
+      el_diag::unknown_variable(e, vars, name, "`{name}` is not declared");
+      return ex(ir::NdNull, ir::TyNever);
+    }
+    rf = call_ref(e, vars, crv, args);
     // `parse_call`'s position wrap takes a call through a function value as it takes a call
     // (`Value::with_span` of a `CallRef`); a call with no arguments returns before it.
     if !e.first_pass && len(args) > 0 && rf.code is NdCallRef {
