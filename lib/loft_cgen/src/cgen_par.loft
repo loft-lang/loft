@@ -220,7 +220,7 @@ fn worker_answers_its_own(b: ir::Bundle, d: integer) -> boolean {
 // `par_discard`'s row: the worker's result dropped with what it owns (a record only where it is
 // the queue's, `worker_answers_its_own`).  An answer that IS one of the row's vector buffers
 // (`bufs`) is left to the row's free of that buffer (`@FR-O-Owner`: one store, one release);
-// `LOFT_C_PAR_DISCARD_FREES_BUFFER=1` drops the test.
+// `LOFT_C_PAR_DISCARD_FREES_BUFFER=1` drops the test (STORE_RECORDS.md § Open work).
 fn discard(call: text, shape: text, own: boolean, bufs: vector<text>) -> text {
   if shape == "text" {
     "{{ loft_text loft_t = {call}; loft_text_free(cx, &loft_t); }}"
