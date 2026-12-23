@@ -4544,23 +4544,9 @@ fn every_rust_file_is_accounted_for_in_the_port_citations() {
     }
 }
 
-/// The loft-in-loft holdout list (`selfhost/bench/loft_in_loft.fails.tsv`) is a shrink-only
-/// ratchet (@PLN91, `doc/claude/plans/91-self-host/test-runner.md` Sub-arcs C–E): every new defined
-/// `.loft` test (including `@EXPECT_ERROR` and `@EXPECT_WARNING` diagnostic tests) must pass both
-/// self-hosted halves rather than growing the holdout list, rows stay sorted and machine-free, and
-/// silent-wrong verdicts (`differ` / `fail`) are never baselineable.
-///
-/// @falsified-at: none — the ratchet is new with its guard; checked by hand: appending a 767th row
-/// or a `differ` row to `selfhost/bench/loft_in_loft.fails.tsv` fails this test, and restoring the
-/// 766-row baseline passes.
-#[test]
-fn loft_in_loft_fails_tsv_only_shrinks() {
-    // The programs loft-in-loft does not yet answer as Rust loft does.  A change ports its Rust
-    // side to selfhost/ with it, so the list only shrinks (plans/91 § After parity).
-    const MAX_LIL_FAILS: usize = 0;
-
+fn check_lil_fails_tsv(rel_tsv: &str, max_fails: usize, prune_cmd: &str, noun: &str) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tsv = root.join("selfhost/bench/loft_in_loft.fails.tsv");
+    let tsv = root.join(rel_tsv);
     let content =
         fa::read_to_string(&tsv).unwrap_or_else(|e| panic!("cannot read {}: {e}", tsv.display()));
 
@@ -4601,7 +4587,7 @@ fn loft_in_loft_fails_tsv_only_shrinks() {
         }
         if fr == "agree" && co == "pass" {
             errors.push(format!(
-                "  line {ln}: `{prog}` already passes both halves; prune with `lil_check.py --only-failing --write`"
+                "  line {ln}: `{prog}` already passes both halves; prune with `{prune_cmd}`"
             ));
         }
         if fr.starts_with("differ") || co.starts_with("fail") {
@@ -4615,14 +4601,53 @@ fn loft_in_loft_fails_tsv_only_shrinks() {
             ));
         }
     }
-    if count > MAX_LIL_FAILS {
+    if count > max_fails {
         errors.push(format!(
-            "  holdout count grew from ceiling {MAX_LIL_FAILS} to {count}: new defined `.loft` tests must pass on loft-in-loft"
+            "  holdout count grew from ceiling {max_fails} to {count}: new {noun} `.loft` tests must pass on loft-in-loft"
         ));
     }
     assert!(
         errors.is_empty(),
-        "`selfhost/bench/loft_in_loft.fails.tsv` violated its shrink-only ratchet:\n{}",
+        "`{rel_tsv}` violated its shrink-only ratchet:\n{}",
         errors.join("\n")
+    );
+}
+
+/// The loft-in-loft holdout list (`selfhost/bench/loft_in_loft.fails.tsv`) is a shrink-only
+/// ratchet (@PLN91, `doc/claude/plans/91-self-host/test-runner.md` Sub-arcs C–E): every new defined
+/// `.loft` test (including `@EXPECT_ERROR` and `@EXPECT_WARNING` diagnostic tests) must pass both
+/// self-hosted halves rather than growing the holdout list, rows stay sorted and machine-free, and
+/// silent-wrong verdicts (`differ` / `fail`) are never baselineable.
+///
+/// @falsified-at: none — the ratchet is new with its guard; checked by hand: appending a 767th row
+/// or a `differ` row to `selfhost/bench/loft_in_loft.fails.tsv` fails this test, and restoring the
+/// 766-row baseline passes.
+#[test]
+fn loft_in_loft_fails_tsv_only_shrinks() {
+    // The programs loft-in-loft does not yet answer as Rust loft does.  A change ports its Rust
+    // side to selfhost/ with it, so the list only shrinks (plans/91 § After parity).
+    const MAX_LIL_FAILS: usize = 0;
+    check_lil_fails_tsv(
+        "selfhost/bench/loft_in_loft.fails.tsv",
+        MAX_LIL_FAILS,
+        "lil_check.py --only-failing --write",
+        "defined",
+    );
+}
+
+/// The companion attic holdout list (`selfhost/bench/loft_in_loft.attic.fails.tsv`) over
+/// `loft-suite/attic/scripts` follows the same shrink-only ratchet as `loft_in_loft.fails.tsv`.
+///
+/// @falsified-at: none — checked by hand: appending a 250th row or a `differ` row to
+/// `selfhost/bench/loft_in_loft.attic.fails.tsv` fails this test, and restoring the 249-row
+/// baseline passes.
+#[test]
+fn loft_in_loft_attic_fails_tsv_only_shrinks() {
+    const MAX_LIL_ATTIC_FAILS: usize = 139;
+    check_lil_fails_tsv(
+        "selfhost/bench/loft_in_loft.attic.fails.tsv",
+        MAX_LIL_ATTIC_FAILS,
+        "lil_check.py --attic --only-failing --write",
+        "attic",
     );
 }

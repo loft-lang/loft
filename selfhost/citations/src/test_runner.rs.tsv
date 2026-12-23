@@ -16,5 +16,4 @@ registered	tests/doc_commands.rs	The guard over the transcripts the reference pa
 registered	tests/greet.loft	An example path in a comment, not a citation.
 registered	@FR-R-InlineLeaf	the port owes it: a missing coverage count (a leaf the inliner replaced reads as never entered); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	RUN_BOUNDS.md	the port owes it: the test runner's hang guard restarted per file; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
 registered	NATIVE.md	not owed: the section names the C backend's answer to a refused per-file build (a whole build); the loft runner builds no C per file, so it has no refusal to answer

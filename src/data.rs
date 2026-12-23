@@ -6503,9 +6503,6 @@ pub struct Data {
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
     pub bodied_elsewhere: crate::fxhash::FxHashSet<u32>,
-    /// @PLN253 B1 — the loft functions each of [`Self::bodied_elsewhere`]'s functions calls by
-    /// name (`headers::Header::calls`): [`Data::calls_of`] answers them for a body not here.
-    pub calls_elsewhere: crate::fxhash::FxHashMap<u32, Vec<u32>>,
     /// @PLN249 — the keyed collection types the placed files' functions hold
     /// (`headers::Header::keyed`): no placed body is parsed here to register them, so the
     /// layout registers these (`typedef::fill_all`).
@@ -6523,6 +6520,13 @@ pub struct Data {
     /// @PLN249 — the parameters each of [`Self::bodied_elsewhere`]'s functions writes through,
     /// from its header (`headers::Header::writes`); absent is none.
     pub written_elsewhere: HashMap<u32, HashSet<u16>>,
+    /// @PLN249 B18 — the functions each of [`Self::bodied_elsewhere`]'s functions calls, by
+    /// key, from its header (`headers::Header::calls`; resolved by `headers::placed_calls`).
+    pub calls_elsewhere: HashMap<u32, Vec<String>>,
+    /// @PLN249 B18 — the sources of the files a job builds as one member of a `use` cycle by
+    /// itself (`per_file::lone_member`): a partner placed before such a file declared its
+    /// functions names them by a late mark (`headers::bind_late`).
+    pub lone_sources: Vec<u16>,
     /// @PLN249 B10 — what each of [`Self::bodied_elsewhere`]'s functions answers, as its body's
     /// return class (`use_analysis::return_ownership`), from its header
     /// (`headers::Header::returns`, encoded by `use_analysis::own_code`).
@@ -7719,6 +7723,8 @@ impl Data {
             rows: crate::rows::Rows::default(),
             placed_sources: HashSet::new(),
             written_elsewhere: HashMap::new(),
+            calls_elsewhere: HashMap::new(),
+            lone_sources: Vec::new(),
             returns_elsewhere: HashMap::new(),
             params_elsewhere: HashMap::new(),
             never_mints_elsewhere: HashSet::new(),
@@ -7734,7 +7740,6 @@ impl Data {
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
             loads_elsewhere: false,
-            calls_elsewhere: crate::fxhash::FxHashMap::default(),
             buffers_elsewhere: HashMap::new(),
             closure_params_elsewhere: HashMap::new(),
             closure_shared_vectors: std::collections::HashMap::new(),
@@ -16146,29 +16151,6 @@ impl Data {
                 .map(|i| set.is_some_and(|s| s.contains(&(i as u16))))
                 .collect(),
         )
-    }
-
-    /// Every definition `d`'s body calls by name, each once, in the order the body names them.
-    /// A function placed from its header has no body here: its header's calls answer, so a
-    /// cycle of calls through another file is the cycle the whole build sees (@PLN253 B1).
-    #[must_use]
-    pub fn calls_of(&self, d: u32) -> Vec<u32> {
-        let mut out: Vec<u32> = Vec::new();
-        self.def(d).code.walk(&mut |v| {
-            if let Value::Call(c, _) = v
-                && !out.contains(c)
-            {
-                out.push(*c);
-            }
-        });
-        if let Some(cs) = self.calls_elsewhere.get(&d) {
-            for &c in cs {
-                if !out.contains(&c) {
-                    out.push(c);
-                }
-            }
-        }
-        out
     }
 
     /// Does function `d` have a loft body — here, or in the unit of the file a header placed it

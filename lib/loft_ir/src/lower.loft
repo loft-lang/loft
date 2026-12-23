@@ -1614,6 +1614,17 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     value(l, b, args[2]!, KInt);
     value(l, b, args[3]!, KInt);
     emit(l, VecKeep, KRef, tp, if et!.linked { 0 } else { et!.size });
+  } else if name == "OpKeepRange" {
+    tp = literal(l, args[3]!);
+    et = b.types[tp];
+    if et == null {
+      refuse(l, "a range kept of a vector of an unknown element type");
+      return true;
+    }
+    value(l, b, args[0]!, KRef);
+    value(l, b, args[1]!, KInt);
+    value(l, b, args[2]!, KInt);
+    emit(l, VecKeep, KRef, -1, et!.size);
   } else if name == "OpAppendTextBytes" {
     value(l, b, args[0]!, KRef);
     value(l, b, args[1]!, KText);

@@ -10,6 +10,7 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
+use cgen;
 use cgen::(Cx);
 use cgen_w::*;
 use cgen_names;
@@ -62,7 +63,7 @@ fn show_fields(x: Cx, fields: vector<ir::DbField>) {
 }
 
 // `show_fn`: the C function that renders a value of type `tp`.
-pub fn show_fn(tp: integer) -> text {
+pub fn show_fn(x: Cx, tp: integer) -> text {
   if tp == 0 || tp == 1 {
     "loft_show_long"
   } else if tp == 2 {
@@ -76,7 +77,7 @@ pub fn show_fn(tp: integer) -> text {
   } else if tp == 6 {
     "loft_show_char"
   } else {
-    "loft_show{tp}"
+    "loft_show{cgen::table_suffix(x, tp)}"
   }
 }
 
@@ -131,7 +132,8 @@ fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -
     }
   }
   any = flag(len(shown) > 0);
-  out = "static void loft_showf{tp}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind, int complex_type) {{\n";
+  fx = cgen::table_suffix(x, tp);
+  out = "static void loft_showf{fx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind, int complex_type) {{\n";
   out += "    int c = loft_show_open(cx, s, fmt, ind, complex_type, {any});\n";
   for f in shown {
     if f#index > 0 {
@@ -148,17 +150,17 @@ fn fields_fn(x: Cx, tp: integer, fields: vector<ir::DbField>, chains: boolean) -
         ptp = -1;
         pp = 0;
         if tagged_child_payload(x.b, tail, ptp, pp) {
-          out += "    loft_show_tail_tagged(cx, s, loft_show1_{ptp}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), {pp}, ind + 1);\n";
+          out += "    loft_show_tail_tagged(cx, s, loft_show1_{cgen::table_suffix(x, ptp)}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), {pp}, ind + 1);\n";
         } else {
-          out += "    loft_show_tail(cx, s, loft_show1_{tail}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), ind + 1);\n";
+          out += "    loft_show_tail(cx, s, loft_show1_{cgen::table_suffix(x, tail)}, loft_ref_from_child_rec(cx, loft_field(cx, r, {f.position})), ind + 1);\n";
         }
         continue;
       }
     }
     if is_reference_field(x.b, f) {
-      out += "    loft_show_ref_field(cx, s, loft_field(cx, r, {f.position}), fmt, ind + 1, {show_fn(f.target)});\n";
+      out += "    loft_show_ref_field(cx, s, loft_field(cx, r, {f.position}), fmt, ind + 1, {show_fn(x, f.target)});\n";
     } else {
-      out += "    {show_fn(f.content)}(cx, s, loft_field(cx, r, {f.position}), fmt, ind + 1);\n";
+      out += "    {show_fn(x, f.content)}(cx, s, loft_field(cx, r, {f.position}), fmt, ind + 1);\n";
     }
     out += "    loft_rr_pop(cx);\n";
   }
@@ -180,7 +182,7 @@ fn enum_body(x: Cx, name: text, values: vector<ir::EnumPair>, complex: integer, 
           PtEnumValue { value: _, fields } => {
             for pf in fields {
               if pf.name == "payload" {
-                out += "    case {v#index + 1}: {show_fn(pf.content)}(cx, s, loft_field(cx, r, {pf.position}), fmt, ind); return;\n";
+                out += "    case {v#index + 1}: {show_fn(x, pf.content)}(cx, s, loft_field(cx, r, {pf.position}), fmt, ind); return;\n";
                 break;
               }
             }
@@ -194,9 +196,10 @@ fn enum_body(x: Cx, name: text, values: vector<ir::EnumPair>, complex: integer, 
   out = "{jv_prefix}    uint8_t v = *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos);\n    switch (v) {{\n";
   for v in values {
     payload = v.nr >= 0 && v.nr < len(x.b.types) && (x.b.types[v.nr]!.parts[0]! is PtEnumValue);
+    vx = if payload { cgen::table_suffix(x, v.nr) } else { "" };
     json_open = c_string("{{\"{v.name}\":");
-    body = if payload { "loft_showf{v.nr}(cx, s, r, fmt, ind, {complex});" } else { "loft_push(cx, s, \"{{}}\", 2);" };
-    plain = if payload { " loft_push_char(cx, s, ' '); loft_showf{v.nr}(cx, s, r, fmt, ind, {complex});" } else { "" };
+    body = if payload { "loft_showf{vx}(cx, s, r, fmt, ind, {complex});" } else { "loft_push(cx, s, \"{{}}\", 2);" };
+    plain = if payload { " loft_push_char(cx, s, ' '); loft_showf{vx}(cx, s, r, fmt, ind, {complex});" } else { "" };
     out += "    case {v#index + 1}:\n        if (fmt & 2) {{ loft_push_cstr(cx, s, {json_open}); {body} {brace} }}\n        else {{ loft_push_cstr(cx, s, {c_string(v.name)});{plain} }}\n        return;\n";
   }
   out + "    default:\n        loft_push_cstr(cx, s, (fmt & 2) || v == 0 || v == 255 ? \"null\" : \"?\");\n    }}\n"
@@ -206,13 +209,14 @@ fn enum_body(x: Cx, name: text, values: vector<ir::EnumPair>, complex: integer, 
 fn show_body(x: Cx, tp: integer, chains: boolean) -> text {
   brace = if chains { "loft_show_brace(cx, s);" } else { "loft_push_char(cx, s, '}}');" };
   t = x.b.types[tp]!;
+  sx = cgen::table_suffix(x, tp);
   complex = flag(t.complex);
   match t.parts[0]! {
-    PtStruct { fields: _ } => "    loft_showf{tp}(cx, s, r, fmt, ind, {complex});\n",
+    PtStruct { fields: _ } => "    loft_showf{sx}(cx, s, r, fmt, ind, {complex});\n",
     PtEnumValue { value: _, fields: _ } => {
       open = c_string("{{\"{t.name}\":");
       named = c_string("{t.name} ");
-      "    if (fmt & 2) {{ loft_push_cstr(cx, s, {open}); loft_showf{tp}(cx, s, r, fmt, ind, {complex}); {brace} }}\n    else {{ loft_push_cstr(cx, s, {named}); loft_showf{tp}(cx, s, r, fmt, ind, {complex}); }}\n"
+      "    if (fmt & 2) {{ loft_push_cstr(cx, s, {open}); loft_showf{sx}(cx, s, r, fmt, ind, {complex}); {brace} }}\n    else {{ loft_push_cstr(cx, s, {named}); loft_showf{sx}(cx, s, r, fmt, ind, {complex}); }}\n"
     },
     PtEnum { values } => enum_body(x, t.name, values, complex, brace),
     PtHash { content, fields: _ } => keyed_body(x, tp, content, 1),
@@ -231,7 +235,7 @@ fn show_body(x: Cx, tp: integer, chains: boolean) -> text {
     PtDbRef => "    (void) fmt; (void) ind;\n    loft_show_dbref(cx, s, r);\n",
     PtChildRec { content } => {
       if child_is_value(x.b, content) {
-        "    {show_fn(content)}(cx, s, loft_ref_from_child_rec(cx, r), fmt, ind);\n"
+        "    {show_fn(x, content)}(cx, s, loft_ref_from_child_rec(cx, r), fmt, ind);\n"
       } else {
         "    (void) fmt; (void) ind;\n    loft_show_child(cx, s, r);\n"
       }
@@ -243,12 +247,12 @@ fn show_body(x: Cx, tp: integer, chains: boolean) -> text {
 fn keyed_body(x: Cx, tp: integer, elem: integer, kind: integer) -> text {
   e = x.b.types[elem]!;
   keys = cgen_tables::keys_name(x, tp);
-  "    loft_show_keyed(cx, s, r, fmt, ind, {kind}, {keys}, {len(x.b.types[tp]!.keys)}, {flag(e.complex)}, {flag(is_record(e.parts[0]!))}, {show_fn(elem)});\n"
+  "    loft_show_keyed(cx, s, r, fmt, ind, {kind}, {keys}, {len(x.b.types[tp]!.keys)}, {flag(e.complex)}, {flag(is_record(e.parts[0]!))}, {show_fn(x, elem)});\n"
 }
 
 fn list_body(x: Cx, elem: integer) -> text {
   e = x.b.types[elem]!;
-  "    if (loft_vec_absent(cx, r)) {{ loft_push(cx, s, \"null\", 4); return; }}\n    loft_show_list(cx, s, r, fmt, ind, {e.size}, {flag(e.complex)}, {flag(is_record(e.parts[0]!))}, {show_fn(elem)});\n"
+  "    if (loft_vec_absent(cx, r)) {{ loft_push(cx, s, \"null\", 4); return; }}\n    loft_show_list(cx, s, r, fmt, ind, {e.size}, {flag(e.complex)}, {flag(is_record(e.parts[0]!))}, {show_fn(x, elem)});\n"
 }
 
 fn override_fn_for(overrides: vector<opt_names::RenderOverride>, tp: integer) -> integer {
@@ -330,42 +334,31 @@ pub fn show_code(x: Cx) -> text {
     }
   }
   overrides = opt_names::render_overrides(x.b);
+  tps = cgen::table_order(x, x.shows);
   out = "";
-  for on in x.shows {
-    if on {
-      out += display_override_proto(x, overrides, on#index);
-    }
+  for tp in tps {
+    out += display_override_proto(x, overrides, tp);
   }
-  for on in x.shows {
-    if !on {
-      continue;
-    }
-    tp = on#index;
-    out += "static void loft_show{tp}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);\n";
+  for tp in tps {
+    sx = cgen::table_suffix(x, tp);
+    out += "static void loft_show{sx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);\n";
     if chains {
-      out += "static void loft_show1_{tp}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);\n";
+      out += "static void loft_show1_{sx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind);\n";
     }
   }
-  for on in x.shows {
-    if !on {
-      continue;
-    }
-    tp = on#index;
+  for tp in tps {
     match x.b.types[tp]!.parts[0]! {
       PtStruct { fields } => { out += fields_fn(x, tp, fields, chains); },
       PtEnumValue { value: _, fields } => { out += fields_fn(x, tp, fields, chains); },
       _ => {},
     }
   }
-  for on in x.shows {
-    if !on {
-      continue;
-    }
-    tp = on#index;
-    body = "loft_show{tp}";
+  for tp in tps {
+    sx = cgen::table_suffix(x, tp);
+    body = "loft_show{sx}";
     if chains {
-      out += "static void loft_show{tp}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind) {{\n    loft_show_run(cx, s, loft_show1_{tp}, r, fmt, ind);\n}}\n";
-      body = "loft_show1_{tp}";
+      out += "static void loft_show{sx}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind) {{\n    loft_show_run(cx, s, loft_show1_{sx}, r, fmt, ind);\n}}\n";
+      body = "loft_show1_{sx}";
     }
     out += "static void {body}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind) {{\n";
     out += "    if (r.rec == 0) {{ loft_push(cx, s, \"null\", 4); return; }}\n";

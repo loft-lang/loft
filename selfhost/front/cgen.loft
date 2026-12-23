@@ -17,6 +17,7 @@ use loft_opt;
 use loft_bgen;
 use loft_cgen;
 use load;
+use per_file;
 use cgen;
 
 fn add_expect_fail(expected: &vector<cgen::ExpectedFail>, spec: text) {
@@ -61,6 +62,7 @@ fn main(args: vector<text>) {
     eprintln("cgen: the runtime header {missing} cannot be read");
     exit(2);
   }
+  st = per_file::load_placed(per_file::sidecar_path(args[0]!));
   unit = if len(args) > 3 && args[3] == "--tests" {
     fns: vector<integer> = [];
     expected: vector<cgen::ExpectedFail> = [];
@@ -84,11 +86,15 @@ fn main(args: vector<text>) {
     if len(fns) == 0 {
       fns = cgen::test_functions(b);
     }
-    cgen::emit_tests_of(b, runtime, fns, expected)
+    cgen::emit_tests_of_placed(b, st, runtime, fns, expected)
   } else {
-    cgen::emit_program(b, runtime)
+    cgen::emit_program_placed(b, st, runtime)
   };
   if unit.refused != "" {
+    if st.per_file {
+      rf = file("{args[1]!}.refused");
+      _ = rf.write("{unit.refused}\n");
+    }
     eprintln("cgen: not carried: {unit.refused}");
     exit(3);
   }

@@ -1,0 +1,323 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: the link seed and type recipes of a per-file build
+// @PLN249 — `LOFT_C_LINK_SEED` reader, `/* @type ... */` recipe writer (`@FR-H-LongRef`), and type adoption
+
+use ir;
+use lib_ids;
+use per_file;
+use cgen_names;
+
+pub struct RecipeEntry {
+  pub ident: text,
+  pub recipe: text,
+}
+
+// Parsed contents of the `LOFT_C_LINK_SEED` file handed to the link unit's build (@PLN249 B9).
+pub struct LinkSeed {
+  pub active: boolean,
+  pub types: vector<text>,
+  pub fns: vector<text>,
+  pub sidecars: vector<text>,
+  pub calls: vector<text>,
+  pub drops: boolean,
+  pub net: boolean,
+  pub recipes: hash<RecipeEntry[ident]>,
+}
+
+pub fn empty_seed() -> LinkSeed {
+  LinkSeed { active: false, types: [], fns: [], sidecars: [], calls: [], drops: false, net: false, recipes: [] }
+}
+
+// Read and parse `LOFT_C_LINK_SEED` when set.
+pub fn read_seed() -> LinkSeed {
+  path = per_file::link_seed_path();
+  if path == "" {
+    return empty_seed();
+  }
+  raw = file(path).content();
+  if raw == null {
+    return empty_seed();
+  }
+  s = empty_seed();
+  s.active = true;
+  for line in raw!.split('\n') {
+    t = line.trim();
+    if t.starts_with("/* @type ") && t.ends_with("*/") {
+      inner = t[9..t.size() - 2].trim();
+      sp = inner.find(" ") ?? -1;
+      if sp > 0 {
+        id = inner[0..sp];
+        how = inner[sp + 1..inner.size()].trim();
+        if s.recipes[id] == null {
+          s.recipes += [RecipeEntry { ident: id, recipe: how }];
+        }
+      }
+    } else if t.starts_with("extern const uint32_t loft_tp_") && t.ends_with(";") {
+      id = t[30..t.size() - 1].trim();
+      if id != "" && !s.types.contains(id) {
+        s.types += [id];
+      }
+    } else if t.starts_with("extern const int64_t loft_fnid_") && t.ends_with(";") {
+      fn_nm = t[31..t.size() - 1].trim();
+      if fn_nm != "" && !s.fns.contains(fn_nm) {
+        s.fns += [fn_nm];
+      }
+    } else if t.starts_with("extern const loft_sidecar loft_sidecar") && t.ends_with(";") {
+      sc = t[26..t.size() - 1].trim();
+      if sc != "" && !s.sidecars.contains(sc) {
+        s.sidecars += [sc];
+      }
+    } else if t.find("loft_call_") != null {
+      pos = t.find("loft_call_")!;
+      after = t[pos + 10..t.size()];
+      par = after.find("(") ?? -1;
+      if par > 0 {
+        code = after[0..par].trim();
+        if code != "" && !s.calls.contains(code) {
+          s.calls += [code];
+        }
+      }
+    } else if t.find("loft_drop_closure(") != null {
+      s.drops = true;
+    } else if t == "#define LOFT_NET 1" {
+      s.net = true;
+    }
+  }
+  s
+}
+
+// `from_c_ident`: inverse of `cgen_names::c_ident`.
+pub fn from_c_ident(s: text) -> text? {
+  out = "";
+  i = 0;
+  n = s.size();
+  #decreases n - i
+  while i < n {
+    c = s.byte_at(i);
+    if c != 95 {
+      out += s[i..i + 1];
+      i += 1;
+      continue;
+    }
+    if i + 1 >= n {
+      return null;
+    }
+    nx = s.byte_at(i + 1);
+    if nx == 95 {
+      out += "_";
+      i += 2;
+    } else if nx == 117 {
+      if i + 8 > n {
+        return null;
+      }
+      cp = parse_hex(s[i + 2..i + 8]);
+      if cp < 0 {
+        return null;
+      }
+      out += "{cp as character}";
+      i += 8;
+    } else {
+      if i + 3 > n {
+        return null;
+      }
+      cp = parse_hex(s[i + 1..i + 3]);
+      if cp < 0 {
+        return null;
+      }
+      out += "{cp as character}";
+      i += 3;
+    }
+  }
+  out
+}
+
+fn parse_hex(h: text) -> integer {
+  v = 0;
+  if h == "" {
+    return -1;
+  }
+  for i in 0..h.size() {
+    b = h.byte_at(i);
+    d = if b >= 48 && b <= 57 {
+      b - 48
+    } else if b >= 97 && b <= 102 {
+      b - 87
+    } else if b >= 65 && b <= 70 {
+      b - 55
+    } else {
+      return -1;
+    };
+    v = v * 16 + d;
+  }
+  v
+}
+
+fn key_owner(types: vector<ir::DbType>, c: integer) -> integer {
+  if c < 0 || c >= len(types) {
+    return c;
+  }
+  match types[c]!.parts[0]! {
+    PtChildRec { content } => content,
+    _ => c,
+  }
+}
+
+fn key_field_name(types: vector<ir::DbType>, c: integer, f: integer) -> text? {
+  owner = key_owner(types, c);
+  if owner < 0 || owner >= len(types) {
+    return null;
+  }
+  match types[owner]!.parts[0]! {
+    PtStruct { fields } => if f >= 0 && f < len(fields) { cgen_names::c_ident(fields[f]!.name) } else { null },
+    PtEnumValue { value: _, fields } => if f >= 0 && f < len(fields) { cgen_names::c_ident(fields[f]!.name) } else { null },
+    _ => null,
+  }
+}
+
+fn build_recipe(b: ir::Bundle, tids: vector<text>, tn: lib_ids::TypeNames, tp: integer, out: &vector<text>, depth: integer) -> boolean {
+  if tp < lib_ids::BASE_TYPES || lib_ids::is_declared(tn, tp) {
+    return true;
+  }
+  id = tids[tp] ?? "{tp}";
+  for r in out {
+    sp = r.find(" ") ?? r.size();
+    if r[0..sp] == id {
+      return true;
+    }
+  }
+  if depth > 16 || tp < 0 || tp >= len(b.types) {
+    return false;
+  }
+  row = b.types[tp]!;
+  how = "";
+  match row.parts[0]! {
+    // An array is the vector of a linked element (`@FR-H-LongRef`).
+    PtVector { content } => {
+      if !build_recipe(b, tids, tn, content, out, depth + 1) { return false; }
+      how = "vector {tids[content] ?? "{content}"}";
+    },
+    PtArray { content } => {
+      if !build_recipe(b, tids, tn, content, out, depth + 1) { return false; }
+      how = "vector {tids[content] ?? "{content}"}";
+    },
+    PtHash { content, fields } => {
+      if !build_recipe(b, tids, tn, content, out, depth + 1) { return false; }
+      how = "hash {tids[content] ?? "{content}"}";
+      for f in fields {
+        kn = key_field_name(b.types, content, f) ?? return false;
+        how += " {kn}";
+      }
+    },
+    PtRadix { content, fields } => {
+      if !build_recipe(b, tids, tn, content, out, depth + 1) { return false; }
+      how = "spatial {tids[content] ?? "{content}"}";
+      for f in fields {
+        kn = key_field_name(b.types, content, f) ?? return false;
+        how += " {kn}";
+      }
+    },
+    PtSorted { content, keys } => {
+      if !build_recipe(b, tids, tn, content, out, depth + 1) { return false; }
+      how = "sorted {tids[content] ?? "{content}"}";
+      for k in keys {
+        kn = key_field_name(b.types, content, k.nr) ?? return false;
+        how += " {kn}:{if k.asc { 1 } else { 0 }}";
+      }
+    },
+    PtIndex { content, keys } => {
+      if !build_recipe(b, tids, tn, content, out, depth + 1) { return false; }
+      how = "index {tids[content] ?? "{content}"}";
+      for k in keys {
+        kn = key_field_name(b.types, content, k.nr) ?? return false;
+        how += " {kn}:{if k.asc { 1 } else { 0 }}";
+      }
+    },
+    PtTrie { content, key } => {
+      if !build_recipe(b, tids, tn, content, out, depth + 1) { return false; }
+      kn = key_field_name(b.types, content, key) ?? return false;
+      how = "trie {tids[content] ?? "{content}"} {kn}";
+    },
+    PtByte { start, nullable } => { how = "byte {start} {if nullable { 1 } else { 0 }}"; },
+    PtShort { start, nullable } => { how = "short {start} {if nullable { 1 } else { 0 }}"; },
+    PtInt { start, nullable } => { how = "int {start} {if nullable { 1 } else { 0 }}"; },
+    PtShortRaw { start, nullable } => { how = "shortraw {start} {if nullable { 1 } else { 0 }}"; },
+    PtIntRaw { start, nullable } => { how = "intraw {start} {if nullable { 1 } else { 0 }}"; },
+    PtStruct { fields } => {
+      is_tup = len(row.field_groups) == 1 && row.field_groups[0]!.kind == 2 && row.field_groups[0]!.instance == 0 && len(row.field_groups[0]!.field_indices) == len(fields);
+      if is_tup {
+        g = row.field_groups[0]!;
+        how = "tuple {cgen_names::c_ident(row.name)} {g.alignment} {g.size}";
+      } else if len(row.field_groups) == 0 {
+        how = "struct {cgen_names::c_ident(row.name)}";
+      } else {
+        return false;
+      }
+      for f in fields {
+        if len(f.default) > 0 || f.target != 65535 {
+          return false;
+        }
+        if !build_recipe(b, tids, tn, f.content, out, depth + 1) {
+          return false;
+        }
+        cid = tids[f.content] ?? "{f.content}";
+        how += " {cgen_names::c_ident(f.name)}:{cid}:{if f.nullable { 1 } else { 0 }}";
+      }
+    },
+    _ => { return false; },
+  }
+  out += ["{id} {how}"];
+  true
+}
+
+// `/* @type <ident> <recipe> */\n` comment lines preceding `extern const uint32_t loft_tp_<ident>;`.
+pub fn recipe_comment(b: ir::Bundle, tids: vector<text>, tn: lib_ids::TypeNames, tp: integer) -> text {
+  out: vector<text> = [];
+  if !build_recipe(b, tids, tn, tp, out, 0) || len(out) == 0 {
+    return "";
+  }
+  lines: vector<text> = [for r in out { "/* @type {r} */\n" }];
+  lines.join("")
+}
+
+// The functions in `b` named by `seed.fns`, so the link unit writes their dispatch arms and IDs.
+pub fn seeded_functions(b: ir::Bundle, dups: vector<boolean>, per_f: boolean, seed: LinkSeed) -> vector<integer> {
+  out: vector<integer> = [];
+  if !seed.active || len(seed.fns) == 0 {
+    return out;
+  }
+  for d in b.data.definitions {
+    if d.def_type != 1 {
+      continue;
+    }
+    cn = cgen_names::c_name_mode(b, dups, d#index, per_f);
+    if seed.fns.contains(cn) {
+      out += [d#index];
+    }
+  }
+  out
+}
+
+pub fn seeded_kept(seed: LinkSeed) -> vector<text> {
+  out: vector<text> = [];
+  if !seed.active {
+    return out;
+  }
+  for tp_id in seed.types {
+    out += ["loft_tp_{tp_id}"];
+  }
+  for fn_nm in seed.fns {
+    out += ["loft_fnid_{fn_nm}"];
+  }
+  for sc in seed.sidecars {
+    out += [sc];
+  }
+  for code in seed.calls {
+    out += ["loft_call_{code}"];
+  }
+  if seed.drops {
+    out += ["loft_drop_closure"];
+  }
+  out
+}

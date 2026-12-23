@@ -548,7 +548,10 @@ impl<'a> Cx<'a> {
             source_lines: false,
             trace_sites: crate::keys::c_trace_sites(),
             open: false,
-            source_roots: data.source_roots(None),
+            // The roots a job or a placed worker is handed, as the function names take them
+            // (`opt::names`), else the program's own: a file is named alike in every process.
+            source_roots: crate::source_name::program_roots()
+                .unwrap_or_else(|| data.source_roots(None)),
             type_idents: std::cell::OnceCell::new(),
             const_idents: std::cell::OnceCell::new(),
             tuples: std::cell::RefCell::new(Vec::new()),
@@ -6591,15 +6594,20 @@ fn on_call_cycle(cx: &Cx, d: u32) -> bool {
     memo.get(&d).copied().unwrap_or(false)
 }
 
-/// Every function `d`'s body calls by name, or for one placed from its header the calls its
-/// header carries (`Data::calls_of`).  A missed call could hide a cycle and leave a recursive
-/// body forced inline, so the walk visits every node.
+/// Every function `d`'s body calls by name.  A missed call could hide a cycle and leave a
+/// recursive body forced inline, so the walk visits every node.
 fn direct_callees(cx: &Cx, d: u32) -> Vec<u32> {
+    let mut out = Vec::new();
     if d < cx.data.definitions() {
-        cx.data.calls_of(d)
-    } else {
-        Vec::new()
+        cx.data.def(d).code.walk(&mut |v| {
+            if let crate::data::Value::Call(c, _) = v
+                && !out.contains(c)
+            {
+                out.push(*c);
+            }
+        });
     }
+    out
 }
 
 /// `body` without its hand-over points (`FnWriter::expand_safepoints`).

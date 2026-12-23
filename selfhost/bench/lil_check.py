@@ -62,6 +62,7 @@ import step_timings  # noqa: E402
 import verdict_cache  # noqa: E402
 
 FAILS = os.path.join(HERE, "loft_in_loft.fails.tsv")
+ATTIC_FAILS = os.path.join(HERE, "loft_in_loft.attic.fails.tsv")
 RUNTIME_DIR = os.path.join(ROOT, "src", "c")
 DIAGNOSTIC_ANN = re.compile(r"^\s*//\s*(?:@EXPECT_ERROR:|@EXPECT_WARNING:|#warn\s)", re.M)
 SCRIPT_ANN = re.compile(r"^\s*//\s*@SCRIPT\b", re.M)
@@ -182,17 +183,32 @@ def defined_corpus(suite):
     })
 
 
+def attic_corpus(suite):
+    """Sorted machine-free names of every `.loft` test in the suite's inherited attic (`loft-suite/attic/scripts`)."""
+    files = []
+    if suite and os.path.isdir(os.path.join(suite, "attic", "scripts")):
+        top = os.path.join(suite, "attic", "scripts")
+        for fn in os.listdir(top):
+            if fn.endswith(".loft"):
+                files.append(os.path.join(top, fn))
+    return sorted({
+        baseline.name_of(os.path.abspath(f), ROOT, suite)
+        for f in files
+        if os.path.isfile(f)
+    })
+
+
 def plain_corpus(suite):
     """Alias kept for callers importing `lil_check.plain_corpus`."""
     return defined_corpus(suite)
 
 
-def read_fails():
-    """Return `{program: (interpreter_verdict, compiler_verdict)}` from `loft_in_loft.fails.tsv`."""
+def read_fails(fails_path=FAILS):
+    """Return `{program: (interpreter_verdict, compiler_verdict)}` from `fails_path`."""
     out = {}
-    if not os.path.exists(FAILS):
+    if not os.path.exists(fails_path):
         return out
-    with open(FAILS, encoding="utf-8") as fh:
+    with open(fails_path, encoding="utf-8") as fh:
         for raw in fh:
             line = raw.rstrip("\r\n")
             if not line.strip() or line.startswith("#"):
@@ -216,15 +232,21 @@ FAILS_HEADER = (
     "# Every defined test not listed here must pass both halves (`agree` and `pass`).\n"
     "# Shrink-only ratchet checked by `selfhost/bench/lil_check.py` and `tests/doc_hygiene.rs`.\n"
 )
-FAILS_HEADER_LINES = set(FAILS_HEADER.strip().splitlines())
+ATTIC_FAILS_HEADER = (
+    "# Attic test programs (`loft-suite/attic/scripts`) that do not yet pass both halves of loft-in-loft:\n"
+    "#   <program> <TAB> <interpreter> <TAB> <compiler>\n"
+    "# Every attic test not listed here must pass both halves (`agree` and `pass`).\n"
+    "# Shrink-only ratchet checked by `selfhost/bench/lil_check.py --attic` and `tests/doc_hygiene.rs`.\n"
+)
+FAILS_HEADER_LINES = set(FAILS_HEADER.strip().splitlines()) | set(ATTIC_FAILS_HEADER.strip().splitlines())
 
 
-def read_fail_notes():
-    """Return `{program: [comment_line, ...]}` for per-row `#` attribution comments in `FAILS`."""
+def read_fail_notes(fails_path=FAILS):
+    """Return `{program: [comment_line, ...]}` for per-row `#` attribution comments in `fails_path`."""
     notes, pending = {}, []
-    if not os.path.exists(FAILS):
+    if not os.path.exists(fails_path):
         return notes
-    with open(FAILS, encoding="utf-8") as fh:
+    with open(fails_path, encoding="utf-8") as fh:
         for raw in fh:
             line = raw.rstrip("\r\n")
             if not line.strip():
@@ -240,11 +262,11 @@ def read_fail_notes():
     return notes
 
 
-def write_fails(rows):
+def write_fails(rows, fails_path=FAILS, header=FAILS_HEADER):
     """Write `rows` (`{program: (interpreter_verdict, compiler_verdict)}`) sorted by program."""
-    notes = read_fail_notes()
-    with open(FAILS, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(FAILS_HEADER)
+    notes = read_fail_notes(fails_path)
+    with open(fails_path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(header)
         for n in sorted(rows):
             for c in notes.get(n, ()):
                 fh.write(f"{c}\n")
@@ -1526,7 +1548,7 @@ def _git(args, cwd):
     return p.stdout
 
 
-def changed_programs(base, suite, corpus_set):
+def changed_programs(base, suite, corpus_set, attic=False):
     """The corpus programs the branch changed since its merge base with `base`: the tree's own
     `.loft` tests (committed or not) and the suite cells between the base's pin and the
     current one.  A deleted program is not listed."""
@@ -1541,7 +1563,8 @@ def changed_programs(base, suite, corpus_set):
     with open(os.path.join(ROOT, "tests", "loft-suite.pin"), encoding="utf-8") as fh:
         new_pin = fh.read().strip()
     if old_pin != new_pin:
-        for rel in _git(["diff", "--name-only", "--diff-filter=AMR", old_pin, new_pin, "--", "rules"],
+        suite_sub = "attic/scripts" if attic else "rules"
+        for rel in _git(["diff", "--name-only", "--diff-filter=AMR", old_pin, new_pin, "--", suite_sub],
                         suite).splitlines():
             if rel.endswith(".loft"):
                 names.add(baseline.name_of(os.path.realpath(os.path.join(suite, rel)), ROOT, suite))
@@ -1630,7 +1653,9 @@ def main():
     ap.add_argument("--changed", nargs="?", const="origin/main", default=None, metavar="BASE",
                     help="check the corpus programs changed since the merge base with BASE (origin/main)")
     ap.add_argument("--only-failing", action="store_true",
-                    help="re-check only the holdouts currently listed in loft_in_loft.fails.tsv")
+                    help="re-check only the holdouts currently listed in loft_in_loft[.attic].fails.tsv")
+    ap.add_argument("--attic", action="store_true",
+                    help="check the inherited attic corpus (loft-suite/attic/scripts) against loft_in_loft.attic.fails.tsv")
     ap.add_argument("--build-tool", choices=("runner", "cgen", "cli"), default=None,
                     help="build only one self-host tool (or full CLI dir) into --out and exit")
     ap.add_argument("--out", default=None, help="output directory for --build-tool")
@@ -1700,13 +1725,16 @@ def main():
         else:
             print(build_cli(o.loft, out, env))
         return 0
-    corpus = defined_corpus(suite)
+    fails_path = ATTIC_FAILS if o.attic else FAILS
+    fails_header = ATTIC_FAILS_HEADER if o.attic else FAILS_HEADER
+    corpus_label = "attic" if o.attic else "defined"
+    corpus = attic_corpus(suite) if o.attic else defined_corpus(suite)
     corpus_set = set(corpus)
-    known_fails = read_fails()
+    known_fails = read_fails(fails_path)
     skipped = []
     explicit_paths = {}
     if o.changed:
-        cand_args = changed_programs(o.changed, suite, corpus_set)
+        cand_args = changed_programs(o.changed, suite, corpus_set, attic=o.attic)
         if not cand_args:
             print(f"0 corpus programs changed since {o.changed}")
             return 0
@@ -1723,8 +1751,8 @@ def main():
         names = [n for n in sorted(known_fails) if n in corpus_set]
         if not names:
             if o.write and known_fails:
-                write_fails({})
-            print("0 listed failing programs remain in the defined corpus")
+                write_fails({}, fails_path, fails_header)
+            print(f"0 listed failing programs remain in the {corpus_label} corpus")
             return 0
     else:
         names = [n for i, n in enumerate(corpus) if i % shard[1] == shard[0]] if shard else corpus
@@ -1839,8 +1867,8 @@ def main():
                     updated[n] = (fr, co)
         else:
             updated = {n: results[n] for n in sorted(results) if n in corpus_set and n not in passing}
-        write_fails(updated)
-        print(f"{os.path.relpath(FAILS, ROOT)}: {len(updated)} failing program(s) recorded")
+        write_fails(updated, fails_path, fails_header)
+        print(f"{os.path.relpath(fails_path, ROOT)}: {len(updated)} failing program(s) recorded")
         return 0
 
     suffix = f" (shard {shard[0]}/{shard[1]})" if shard else ""

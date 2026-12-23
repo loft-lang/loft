@@ -401,10 +401,10 @@ pub fn file_field_of_local(e: el::El, vars: el_vars::Vars, target: integer) -> b
   }
 }
 
-// A tuple of scalar members alone.
+// A tuple of scalar members (or nested scalar tuples) alone.
 pub fn scalar_tuple(t: ir::TypeT) -> boolean {
   match el_types::base(t) {
-    TyTuple { elems } => len(elems) > 0 && len([for m in elems if !is_scalar(el_types::base(m)) { 1 }]) == 0,
+    TyTuple { elems } => len(elems) > 0 && len([for m in elems if !is_scalar(el_types::base(m)) && !scalar_tuple(m) { 1 }]) == 0,
     _ => false
   }
 }
@@ -1342,11 +1342,22 @@ pub fn widened(e: el::El, vars: el_vars::Vars, op: text, x: Ex, v: integer) -> E
   if op != "=" {
     return x;
   }
-  wc = el_convert::variable_widening(e, vars, x.code, x.tp, el_vars::tp(vars, v));
+  cur_vt = el_vars::tp(vars, v);
+  if cur_vt is TyTuple && x.tp is TyTuple && !el_types::is_equal(e, cur_vt, x.tp) {
+    want_te = match cur_vt { TyTuple { elems: wte } => wte, _ => [] };
+    prev_tw = e.nstore_what;
+    e.nstore_what = "this tuple";
+    td_c = el_ex_closure::tuple_declared(e, vars, x, want_te);
+    e.nstore_what = prev_tw;
+    if td_c != null {
+      return ex(td_c!, el_ex_closure::tuple_declared_type(x, want_te));
+    }
+  }
+  wc = el_convert::variable_widening(e, vars, x.code, x.tp, cur_vt);
   if wc == null {
     return x;
   }
-  ex(wc!, el_vars::tp(vars, v))
+  ex(wc!, cur_vt)
 }
 
 // The `=` target state an assignment saves and puts back (`assign_target_discounted`,

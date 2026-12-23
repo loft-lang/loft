@@ -20,8 +20,12 @@ fn scratch(name: &str) -> PathBuf {
 struct Step {
     answer: String,
     fronts: Vec<String>,
+    /// The members a job built alone, its cycle's other files placed (@PLN249 B18).
+    alone: Vec<String>,
     compiled: Vec<String>,
     parsed: Vec<String>,
+    /// What the library jobs parsed besides their members (`job: [headers] <id> parsed:`).
+    job_parsed: Vec<String>,
 }
 
 fn build(loft: &str, dir: &Path) -> Step {
@@ -30,50 +34,7 @@ fn build(loft: &str, dir: &Path) -> Step {
 
 /// [`build`] with the library directory `lib`.
 fn build_from(loft: &str, dir: &Path, lib: &str) -> Step {
-    let run = loft::platform::process::harness_command(loft)
-        .current_dir(dir)
-        .env("LOFT_PER_FILE", "1")
-        .env("LOFT_TRACE_PER_FILE", "1")
-        .env("LOFT_TRACE_HEADERS", "1")
-        .env_remove("LOFT_NO_CACHE")
-        // The program's own object cache, not the harness's shared one: an object another run
-        // compiled is not compiled again.
-        .env_remove("LOFT_NATIVE_CACHE_DIR")
-        .arg("--native")
-        .arg("--lib")
-        .arg(lib)
-        .arg("main.loft")
-        .output()
-        .expect("run loft --native");
-    let err = String::from_utf8_lossy(&run.stderr).to_string();
-    assert!(run.status.success(), "the build failed: {err}");
-    // The trace names a file by its host path (`\` between parts on Windows): both sides are
-    // read with `/` so a name compares as the same text on every host.
-    let base = format!(
-        "{}/",
-        fa::plain_canonical_str(&dir.to_string_lossy()).replace('\\', "/")
-    );
-    let named = |prefix: &str| -> Vec<String> {
-        err.lines()
-            .filter_map(|l| l.strip_prefix(prefix))
-            .flat_map(|l| {
-                l.split(' ')
-                    .map(|f| f.replace('\\', "/").replace(&base, ""))
-            })
-            .collect()
-    };
-    Step {
-        answer: String::from_utf8_lossy(&run.stdout).trim_end().to_string(),
-        fronts: named("per-file: front end "),
-        compiled: named("per-file: compile "),
-        // A job's own file is its root's `per_file_unit_<n>`, parsed on purpose.
-        parsed: err
-            .lines()
-            .filter_map(|l| l.strip_prefix("[headers] "))
-            .filter(|l| l.contains(" parsed: ") && !l.starts_with("per_file_unit_"))
-            .map(|l| l.replace('\\', "/").replace(&base, ""))
-            .collect(),
-    }
+    build_with(loft, dir, lib, &[])
 }
 
 fn edit(dir: &Path, file: &str, from: &str, to: &str) {
@@ -203,10 +164,12 @@ fn a_per_file_build_runs_again_only_what_an_edit_moved() {
     let back = build(loft, &dir);
     assert_eq!(back.answer, format!("={first} él"));
     assert_eq!(back.fronts, ["lib/ld.loft"]);
-    assert_eq!(
-        back.compiled,
-        ["lib/ld.loft"],
-        "the link unit kept its text"
+    // A job names its files as the whole build does: the unit is the first build's text
+    // again, whose object is reused, and the link unit kept its text.
+    assert!(
+        back.compiled.is_empty(),
+        "the first build's unit again: {:?}",
+        back.compiled
     );
     let _ = fa::remove_dir_all(&dir);
 }
@@ -265,10 +228,13 @@ fn a_file_built_with_the_files_its_methods_come_from() {
     edit(&dir, "lib/a.loft", "+ 1", "+ 2");
     let moved = build(loft, &dir);
     assert_eq!(moved.answer, "36");
+    // `a` reaches `b` by no `use`: built alone it cannot see `bump`, and the two build as
+    // one job.
+    assert_eq!(moved.alone, ["lib/a.loft"]);
     assert_eq!(
         moved.fronts,
-        ["lib/a.loft", "lib/b.loft"],
-        "one job of both"
+        ["lib/a.loft", "lib/a.loft", "lib/b.loft"],
+        "alone, then one job of both"
     );
     let _ = fa::remove_dir_all(&dir);
 }
@@ -2293,8 +2259,9 @@ fn a_file_naming_its_importers_type_is_built_with_it() {
 /// record variant, kept its pass-1 reading, and the C backend refused the incremental build.
 /// Each `*_lone` function is called by no member, so no body read ahead reaches it, whichever
 /// member the job takes first.  Answers by hand: `top(4)` is `(4 + 300) * 2 + 1`, 609, and 809
-/// once `area` adds 400; the `*_lone` calls take the default, `n` times 10, 100 or 1000; `area`
-/// of a 3 by 5 box and 1 is 16.
+/// once `area` adds 400, 1009 at 500; the `*_lone` calls take the default, `n` times 10, 100 or
+/// 1000; `area` of a 3 by 5 box and 1 is 16.  The first edit builds `c` alone, the second, with
+/// `LOFT_NO_LONE_MEMBER=1`, the group.
 /// @falsified-at: e5fa44f631 — the second build refused `__dflt_b_lone_hint: a reference
 /// expected, a Enum found`.
 #[test]
@@ -2359,14 +2326,20 @@ fn a_group_job_reads_every_member_again_on_pass_2() {
     }
     let step = build_from(loft, &dir, "lib/pk/src");
     assert_eq!(step.answer, "609 50 600 7000 16");
+    // `area` calls into no other file: `c` is built alone (@PLN249 B18).
     edit(&dir, "lib/pk/src/c.loft", "n + 300", "n + 400");
     let step = build_from(loft, &dir, "lib/pk/src");
+    assert_eq!(step.alone, ["lib/pk/src/c.loft"]);
+    assert_eq!(step.answer, "809 50 600 7000 16");
+    // The group job, which reads every member again on pass 2.
+    edit(&dir, "lib/pk/src/c.loft", "n + 400", "n + 500");
+    let step = build_with(loft, &dir, "lib/pk/src", &[("LOFT_NO_LONE_MEMBER", "1")]);
     assert!(
         step.fronts.iter().any(|f| f.ends_with("b.loft")),
         "the edit rebuilt the cycle in one job: {:?}",
         step.fronts
     );
-    assert_eq!(step.answer, "809 50 600 7000 16");
+    assert_eq!(step.answer, "1009 50 600 7000 16");
     let _ = fa::remove_dir_all(&dir);
 }
 
@@ -4353,5 +4326,331 @@ fn a_header_a_job_wrote_for_a_file_it_parsed_is_placed_by_the_jobs_after_it() {
     assert_eq!(g_parsed, 1, "one job parses g, the next places it:\n{err}");
     let again = build(loft, &dir);
     assert_eq!(again.answer, "19 9");
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// [`build_from`] with the switches `env` set.
+fn build_with(loft: &str, dir: &Path, lib: &str, env: &[(&str, &str)]) -> Step {
+    let mut cmd = loft::platform::process::harness_command(loft);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let run = cmd
+        .current_dir(dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_TRACE_PER_FILE", "1")
+        .env("LOFT_TRACE_HEADERS", "1")
+        .env_remove("LOFT_NO_CACHE")
+        // The program's own object cache, not the harness's shared one: an object another run
+        // compiled is not compiled again.
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .arg("--native")
+        .arg("--lib")
+        .arg(lib)
+        .arg("main.loft")
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    assert!(run.status.success(), "the build failed: {err}");
+    // The trace names a file by its host path (`\` between parts on Windows): both sides are
+    // read with `/` so a name compares as the same text on every host.
+    let base = format!(
+        "{}/",
+        fa::plain_canonical_str(&dir.to_string_lossy()).replace('\\', "/")
+    );
+    let named = |prefix: &str| -> Vec<String> {
+        err.lines()
+            .filter_map(|l| l.strip_prefix(prefix))
+            .flat_map(|l| {
+                l.split(' ')
+                    .map(|f| f.replace('\\', "/").replace(&base, ""))
+            })
+            .collect()
+    };
+    Step {
+        answer: String::from_utf8_lossy(&run.stdout).trim_end().to_string(),
+        fronts: named("per-file: front end "),
+        alone: named("per-file: built alone "),
+        compiled: named("per-file: compile "),
+        // A job's own file is its root's `per_file_unit_<n>`, parsed on purpose.
+        parsed: err
+            .lines()
+            .filter_map(|l| l.strip_prefix("[headers] "))
+            .filter(|l| l.contains(" parsed: ") && !l.starts_with("per_file_unit_"))
+            .map(|l| l.replace('\\', "/").replace(&base, ""))
+            .collect(),
+        job_parsed: err
+            .lines()
+            .filter_map(|l| l.strip_prefix("job: [headers] "))
+            .filter(|l| l.contains(" parsed: ") && !l.starts_with("per_file_unit_"))
+            .map(|l| l.replace('\\', "/").replace(&base, ""))
+            .collect(),
+    }
+}
+
+/// @PLN249 B18 step 1 — a header names what each of its functions calls, by key, in the order
+/// its body first calls them: the edges a placed function keeps in the call graph
+/// (`work_buffer::static_calls`).  Operators have no body and are left out.  Answers by hand:
+/// `user(3)` is `g(3) + f(3)` = `(3 + 1) * 3 + (3 + 1)` = 16.
+/// @falsified-at: 026f06039d with the `@calls` lines left unwritten — `u`'s calls read `[]`.
+#[test]
+fn a_header_names_what_its_functions_call() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("header_calls");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/h.loft",
+            "pub fn f(x: integer) -> integer { x + 1 }\npub fn g(x: integer) -> integer { f(x) * 3 }\n",
+        ),
+        (
+            "lib/u.loft",
+            "use h;\npub fn user(n: integer) -> integer { h::g(n) + h::f(n) }\n",
+        ),
+        (
+            "main.loft",
+            "use u;\nfn main() {\n  println(\"{u::user(3)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let step = build(loft, &dir);
+    assert_eq!(step.answer, "16");
+    let keys = |file: &str| {
+        fa::read_to_string(dir.join(".loft/per-file/main/hdr").join(file))
+            .unwrap_or_else(|e| panic!("read {file}: {e}"))
+    };
+    let calls = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter_map(|l| l.strip_prefix("@calls "))
+            .map(str::to_string)
+            .collect()
+    };
+    assert_eq!(calls(&keys("u.hdr.keys")), ["0 u::n_user h::n_g h::n_f"]);
+    assert_eq!(calls(&keys("h.hdr.keys")), ["1 h::n_g h::n_f"]);
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// The units the per-file build of `dir`'s program stores, by file name.
+fn stored_units(dir: &Path) -> std::collections::BTreeMap<String, String> {
+    let units = dir.join(".loft/per-file/main/units");
+    fa::read_dir(&units)
+        .expect("the units directory")
+        .iter()
+        .filter_map(fa::file_name)
+        .map(|name| {
+            let text = fa::read_to_string(units.join(&name)).expect("read a unit");
+            (name, text)
+        })
+        .collect()
+}
+
+/// Edit `file` of the program in `dir`, build it per file, and check the units it stores
+/// against a build of the edited sources from nothing: what an edit ran again must be what
+/// the program's own files give.  The build's trace, and its answer, are returned.
+fn edit_and_compare_cuts(loft: &str, dir: &Path, file: &str, from: &str, to: &str) -> Step {
+    edit(dir, file, from, to);
+    let step = build(loft, dir);
+    let after_edit = stored_units(dir);
+    let _ = fa::remove_dir_all(dir.join(".loft"));
+    let fresh = build(loft, dir);
+    assert_eq!(
+        fresh.answer, step.answer,
+        "a fresh build answers as the edited one"
+    );
+    for (name, text) in &stored_units(dir) {
+        let kept = after_edit.get(name).map_or("", String::as_str);
+        let first = text
+            .lines()
+            .zip(kept.lines())
+            .position(|(a, b)| a != b)
+            .map(|i| text.lines().nth(i).unwrap_or_default().to_string());
+        assert!(
+            kept == text,
+            "`{name}` stored after the edit differs from a fresh build's, first at {first:?}"
+        );
+    }
+    step
+}
+
+/// @PLN249 B18 — a body edit of one member of a `use` cycle runs that member's front end
+/// alone, the cycle's other files placed from their headers, when no cycle of calls joins it
+/// to another file.  `a` and `d` use each other; `a::tag` calls `d::back`, and nothing of `d`
+/// calls into `a`.  `twice(4)`: `tag(4, "w")` is 3 + 2 (the `seen` index below 4) plus
+/// `back(4)` = `mark(4, "")` (1 × 1000, `why` gets "m") + 1 = 1006, tripled 3018, `why` "w2".
+/// The edit adds 7 to `back`: 3039.  The unit `d` stores is the one a fresh build cuts.
+/// @falsified-at 68ff346dfa with the lone plan off (`LOFT_NO_LONE_MEMBER=1`) — the edit ran
+/// `a` and `d` together, not `d` alone.
+#[test]
+fn a_member_whose_calls_stay_in_its_file_is_built_alone() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("lone_member");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/c.loft",
+            "pub fn first<T>(v: vector<T>) -> T { v[0] }\n",
+        ),
+        (
+            "lib/a.loft",
+            "use c;\nuse d;\npub fn tag(n: integer, why: &text) -> integer {\n  t = 3;\n  seen: vector<integer> = [2, 5, 7];\n  for i in 0..n { if seen.contains(i) { t += i; } }\n  why += \"{c::first(seen)}\";\n  t + d::back(n)\n}\n",
+        ),
+        (
+            "lib/d.loft",
+            "use a;\nuse c;\npub fn mark(n: integer, why: &text) -> integer {\n  seen: vector<integer> = [1, 4];\n  if seen.contains(n) { why += \"m\"; }\n  c::first(seen) * 1000\n}\npub fn back(n: integer) -> integer { w = \"\"; mark(n, w) + len(w) }\n",
+        ),
+        (
+            "lib/b.loft",
+            "use a;\npub fn twice(n: integer) -> text { w = \"w\"; r = a::tag(n, w) * 3; \"{r}{w}\" }\n",
+        ),
+        (
+            "main.loft",
+            "use b;\nfn main() {\n  println(\"{b::twice(4)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "3018w2");
+    let step = edit_and_compare_cuts(
+        loft,
+        &dir,
+        "lib/d.loft",
+        "mark(n, w) + len(w) }",
+        "mark(n, w) + len(w) + 7 }",
+    );
+    assert_eq!(step.answer, "3039w2");
+    assert_eq!(step.alone, ["lib/d.loft"]);
+    assert_eq!(step.fronts, ["lib/d.loft"]);
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// @PLN249 B18 — a member built alone whose partner it names, and that names it back: the
+/// partner is placed at the member's `use` of it, before the member declared what the
+/// partner's header names, and each such reference is bound when the member's header sweep
+/// ends (`headers::bind_late`).  Three shapes, `d` edited each time, `d`'s unit held against
+/// a fresh build's:
+/// - the member names the partner's type: `tag(4)` is `back(Job { n: 4 })`, 40, plus 1 — 41;
+///   `back` multiplying by 100 makes it 401;
+/// - the partner's body travels (a written `&text` parameter) and calls the member: `tag(4,
+///   "x")` writes "xt" and adds its length to 40 — 42, then 402;
+/// - the partner's signature names the member's type: `show(make(4))` is 40 + 1 — 41, then 401.
+///
+/// @falsified-at 6650336cd0 two ways: `bind_late` binding nothing — the third shape's lone job
+/// failed and the group ran; the parsed-file rule kept for a lone job — the job parsed `a`
+/// ("uses d, which this program parses").
+#[test]
+fn a_member_and_its_partner_naming_each_other_are_built_alone() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let cases = [
+        (
+            "lone_type",
+            "use d;\npub struct Job { pub n: integer }\npub fn tag(n: integer) -> integer { d::back(Job { n: n }) + 1 }\n",
+            "use a;\npub fn back(j: a::Job) -> integer { j.n * 10 }\n",
+            "use a;\nfn main() {\n  println(\"{a::tag(4)}\");\n}\n",
+            ("41", "j.n * 10", "j.n * 100", "401"),
+        ),
+        (
+            "lone_travel",
+            "use d;\npub struct Job { pub n: integer }\npub fn tag(n: integer, why: &text) -> integer { why += \"t\"; d::back(Job { n: n }) + len(why) }\n",
+            "use a;\npub fn back(j: a::Job) -> integer { j.n * 10 }\n",
+            "use a;\nfn main() {\n  w = \"x\";\n  println(\"{a::tag(4, w)} {w}\");\n}\n",
+            ("42 xt", "j.n * 10", "j.n * 100", "402 xt"),
+        ),
+        (
+            "lone_back_type",
+            "use d;\npub fn show(t: d::Thing) -> integer { t.v + 1 }\npub fn tag(n: integer) -> integer { show(d::make(n)) }\n",
+            "use a;\npub struct Thing { pub v: integer }\npub fn make(n: integer) -> Thing { Thing { v: n * 10 } }\n",
+            "use a;\nfn main() {\n  println(\"{a::tag(4)}\");\n}\n",
+            ("41", "n * 10", "n * 100", "401"),
+        ),
+    ];
+    for (name, a, d, main, (first, from, to, second)) in cases {
+        let dir = scratch(name);
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(dir.join("lib")).expect("lib dir");
+        for (file, text) in [("lib/a.loft", a), ("lib/d.loft", d), ("main.loft", main)] {
+            fa::write(dir.join(file), text).expect("write a source");
+        }
+        assert_eq!(build(loft, &dir).answer, first, "{name}");
+        let step = edit_and_compare_cuts(loft, &dir, "lib/d.loft", from, to);
+        assert_eq!(step.answer, second, "{name}");
+        assert_eq!(step.alone, ["lib/d.loft"], "{name}");
+        assert_eq!(
+            step.fronts,
+            ["lib/d.loft"],
+            "{name}: built alone, nothing after"
+        );
+        // The partner is placed, not parsed: the job read only its member.
+        assert!(
+            step.job_parsed.is_empty(),
+            "{name}: the job parsed {:?}",
+            step.job_parsed
+        );
+        let _ = fa::remove_dir_all(&dir);
+    }
+}
+
+/// @PLN249 B18 — a member a cycle of calls joins to another file's is built with its group:
+/// the other file's header facts are one fixpoint with the member's old bodies.  `p` and `q` use
+/// each other; `p::ping` calls `q::pong`.  `ping(5)` reaches `pong(4)`, which pushes 4 and
+/// returns 1 + `seed()`, 3.  The edit has `pong` call `ping(n - 1)` instead, a cycle the headers
+/// do not show: `q` is tried alone, refused, and the group runs — `ping(5)` now pushes 4, 2 and
+/// 0 and returns the length, 3.  The next edit, adding 10 to that (13), is in a cycle the
+/// headers show, and the group runs at once.  Every unit is the one a fresh build cuts.
+/// @falsified-at 0615b06f83 two ways: `refuse_lone_cycles` returning at once — `q` built alone,
+/// `p`'s unit kept `ping` LOFT_HOT_INLINE where a fresh build, `ping` now in a cycle, has it
+/// `static inline`; `in_call_cycles` answering nothing — the last edit tried `p` alone.
+#[test]
+fn a_member_in_a_cycle_of_calls_across_files_is_built_with_its_group() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("lone_refused");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/p.loft",
+            "use q;\npub fn ping(n: integer, acc: &vector<integer>) -> integer {\n  if n <= 0 { return len(acc); }\n  q::pong(n - 1, acc)\n}\npub fn seed() -> integer { 2 }\n",
+        ),
+        (
+            "lib/q.loft",
+            "use p;\npub fn pong(n: integer, acc: &vector<integer>) -> integer {\n  acc += [n];\n  len(acc) + p::seed()\n}\n",
+        ),
+        (
+            "main.loft",
+            "use p;\nfn main() {\n  v: vector<integer> = [];\n  println(\"{p::ping(5, v)} {v}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "3 [4]");
+    let step = edit_and_compare_cuts(
+        loft,
+        &dir,
+        "lib/q.loft",
+        "len(acc) + p::seed()",
+        "p::ping(n - 1, acc)",
+    );
+    assert_eq!(step.answer, "3 [4,2,0]");
+    assert_eq!(step.alone, ["lib/q.loft"]);
+    assert_eq!(step.fronts, ["lib/q.loft", "lib/p.loft", "lib/q.loft"]);
+    let step = edit_and_compare_cuts(
+        loft,
+        &dir,
+        "lib/p.loft",
+        "return len(acc);",
+        "return len(acc) + 10;",
+    );
+    assert_eq!(step.answer, "13 [4,2,0]");
+    assert!(
+        step.alone.is_empty(),
+        "the headers show the cycle: {:?}",
+        step.alone
+    );
+    assert_eq!(step.fronts, ["lib/p.loft", "lib/q.loft"]);
     let _ = fa::remove_dir_all(&dir);
 }

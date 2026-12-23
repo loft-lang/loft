@@ -564,8 +564,15 @@ pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> 
       Ident { name } => {
         // (A name the width expression goes on past is read there, once.)
         whole = i + 1 >= to || match e.p.src[i + 1]! { Ident { name: rn0 } => radix_for(rn0) != null, _ => false };
-        if radix_for(name) == null && whole {
-          f.width = el_ex_name::name_expression(e, vars, name, "", false).code;
+        v_w = el_vars::var(vars, name);
+        var_known = (v_w >= 0 && (e.first_pass || el_vars::was_defined(vars, v_w) || vars.vars[v_w]!.argument))
+          || len([for c in e.captures if c.name == name { 1 }]) > 0
+          || el::written_nr(e, name) >= 0
+          || el::written_nr(e, "n_{name}") >= 0;
+        if radix_for(name) == null && whole && (e.first_pass || var_known) {
+          if !e.first_pass {
+            f.width = el_ex_name::name_expression(e, vars, name, "", false).code;
+          }
           i += 1;
         }
       },
@@ -578,6 +585,11 @@ pub fn hole_spec(e: el::El, vars: el_vars::Vars, from: integer, to: integer) -> 
         r = radix_for(name);
         if r != null {
           f.radix = r!;
+          i += 1;
+        } else if !e.first_pass && i + 1 >= to {
+          lower = name.to_lowercase();
+          meant = if lower != name && radix_for(lower) != null { " — the spec is lower-case `{lower}`" } else { "" };
+          el::diag_error(e, i, "`{name}` is not a format spec{meant}.  The specs are `d` (decimal), `b` (binary), `o` (octal), `x` / `X` (hex), `e` (exponent) and `j` (JSON), after an optional width — a number, or a variable in scope");
           i += 1;
         }
       },
@@ -897,9 +909,15 @@ pub fn append_data(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
 // `append_data` under a spec; `stack`: a `&text` accumulator (a promoted return buffer) takes the
 // `OpFormatStack…` ops.
 #long "inherited"
-pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: integer, val: ir::Node, tp: ir::TypeT, stack: boolean, f: Fmt) {
+pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: integer, val_in: ir::Node, tp_in: ir::TypeT, stack: boolean, f: Fmt) {
   start = if stack { "OpFormatStack" } else { "OpFormat" };
   w = ir::NdVar { n: var };
+  b0 = el_types::base(tp_in);
+  tp = match b0 { TyRefVar { inner } => inner, _ => tp_in };
+  val = match b0 {
+    TyRefVar { inner } => if el_types::base(inner) is TyInteger { el_convert::guard_range(e, val_in, inner, tp_in, inner is TyOptional) } else { val_in },
+    _ => val_in,
+  };
   b = el_types::base(tp);
   // `@FR-F-Spec` composed with `@FR-F-Render`: a width on a value that renders through no padded
   // op (a character, a record, a vector, an enum) renders into a scratch work text with the
@@ -949,19 +967,6 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
       } else {
         list += [format_text_as(e, start, w, val, f)];
       }
-    },
-    // A link to a text or integer variable is read as the value it names.
-    TyRefVar { inner } => {
-      if inner is TyText {
-        list += [format_text_as(e, start, w, val, f)];
-        return;
-      }
-      if el_types::base(inner) is TyInteger {
-        iv = el_convert::guard_range(e, val, inner, tp, inner is TyOptional);
-        list += [el::cl(e, "{start}Int", [w, iv, ir::NdInt { n: f.radix }, f.width, ir::NdInt { n: f.pad }, ir::NdBoolean { b: f.plus }, ir::NdBoolean { b: f.note }, ir::NdInt { n: f.dir }])];
-        return;
-      }
-      el::refuse(e, "a formatted value of this type: {type_kind(tp)}");
     },
     TyBoolean => {
       list += [format_text_as(e, start, w, el::cl(e, "OpCastTextFromBool", [val]), f)];
@@ -1087,6 +1092,11 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     },
     TyIterator { step: _ } => {
       list += [el::cl(e, "OpAppendText", [w, ir::NdText { s: "iterator" }])];
+    },
+    TyTuple { elems: _ } => {
+      if !e.first_pass {
+        el::diag_error(e, e.at, "Cannot format type {el_convert::source_type_name(e, tp)}");
+      }
     },
     TyUnknown { n: _ } => {},
     // A value already refused where its type was lost.

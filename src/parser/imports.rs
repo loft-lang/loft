@@ -8,6 +8,10 @@
 
 use super::{DefType, Level, Parser, diagnostic_format, other_sep, script_dir, sep_str};
 
+/// Why a header is not placed while the file it uses is parsed (`Parser::place_file`).
+#[cfg(feature = "mmap")]
+const USES_PARSED: &str = "which this program parses";
+
 /**
 The number of defined reserved text worker variables. A worker variable is needed when
 two texts are added or a formatting text is used, and the result is used as a parameter to a call.
@@ -917,10 +921,84 @@ impl Parser {
         if !self.declares() || self.data.use_exists(id) || !crate::file_access::exists(f) {
             return;
         }
+        // @PLN249 B18 — a job that builds one member of a `use` cycle by itself places its
+        // partners, which use the member: their references to the member's functions are bound
+        // once its header sweep has declared them (`headers::bind_late`).
+        if crate::per_file::lone_member() && self.data.lone_sources.is_empty() {
+            self.data.lone_sources = crate::per_file::unit_ids()
+                .iter()
+                .map(|id| self.data.get_source(id))
+                .filter(|&s| s != u16::MAX)
+                .collect();
+        }
         if let Err(why) = self.place_file(&dir, id, f)
             && std::env::var_os("LOFT_TRACE_HEADERS").is_some()
         {
             eprintln!("[headers] {id} parsed: {why}");
+        }
+    }
+
+    /// @PLN249 B18 — bind the late marks of the partners a lone job placed before the member's
+    /// header sweep declared what they name (`headers::bind_late`): asked when that sweep ends.
+    /// A key the member no longer declares refuses the job, and the driver builds the group.
+    #[cfg(feature = "mmap")]
+    pub(super) fn bind_late_places(&mut self) {
+        if let Err(why) =
+            crate::headers::bind_late(&mut self.data, &self.database, &self.placed_headers)
+        {
+            diagnostic!(
+                self.lexer,
+                Level::Fatal,
+                "{} a partner names what it no longer declares: {why}",
+                crate::per_file::LONE_REFUSED
+            );
+        }
+    }
+
+    /// @PLN249 B18 — a member built alone reads its partners' facts from their headers, which
+    /// were computed against the member's old bodies.  Across a call cycle that joins one of
+    /// its functions to another file's, those facts are one fixpoint with the member's, so the
+    /// old ones may hold up what the new bodies no longer do: the job refuses, and the driver
+    /// builds the group.  Asked once the second pass has read the member's bodies; a placed
+    /// function's edges are its header's calls (`headers::placed_calls`).
+    pub(super) fn refuse_lone_cycles(&mut self) {
+        if !crate::per_file::lone_member() {
+            return;
+        }
+        let members: std::collections::HashSet<u16> = crate::per_file::unit_ids()
+            .iter()
+            .map(|id| self.data.get_source(id))
+            .filter(|&s| s != u16::MAX)
+            .collect();
+        let calls = crate::parser::work_buffer::static_calls(&self.data);
+        let n = self.data.definitions();
+        let user = |d: u32| {
+            let s = self.data.def(d).source;
+            s != crate::data::STD_SOURCE && s != crate::data::MAIN_SOURCE
+        };
+        for group in crate::parser::work_buffer::callee_first_groups(&calls, n).iter() {
+            let Some(&inside) = group
+                .iter()
+                .find(|&&d| members.contains(&self.data.def(d).source))
+            else {
+                continue;
+            };
+            if let Some(&outside) = group
+                .iter()
+                .find(|&&d| user(d) && !members.contains(&self.data.def(d).source))
+            {
+                let (a, b) = (
+                    self.data.def(inside).name.clone(),
+                    self.data.def(outside).name.clone(),
+                );
+                diagnostic!(
+                    self.lexer,
+                    Level::Fatal,
+                    "{} {a} and {b} of another file call each other",
+                    crate::per_file::LONE_REFUSED
+                );
+                return;
+            }
         }
     }
 
@@ -1006,12 +1084,13 @@ impl Parser {
                 for (used, used_file) in &h.uses {
                     if self.source_loaded_from(used_file).is_none() {
                         todo.push((used.clone(), used_file.clone()));
-                    } else if !self
-                        .placed_files
-                        .contains(&crate::file_access::plain_canonical_str(used_file))
+                    } else if self.data.lone_sources.is_empty()
+                        && !self
+                            .placed_files
+                            .contains(&crate::file_access::plain_canonical_str(used_file))
                         && std::env::var_os("LOFT_PLACE_OVER_PARSED").is_none()
                     {
-                        header = Err(format!("uses {used}, which this program parses"));
+                        header = Err(format!("uses {used}, {USES_PARSED}"));
                         break;
                     }
                 }
@@ -1062,7 +1141,7 @@ impl Parser {
                 .iter()
                 .find(|u| !group.contains(u) && failed.contains_key(u))
             {
-                return Err(format!("uses {}, which this program parses", nodes[*u].id));
+                return Err(format!("uses {}, {USES_PARSED}", nodes[*u].id));
             }
         }
         let members: Vec<(&crate::headers::Header, &str, &str)> = group
@@ -1123,7 +1202,9 @@ impl Parser {
                 let saved = self.data.source;
                 self.data.source = src;
                 let pos = *self.lexer.pos();
-                let d = self.data.add_def(&name, &pos, crate::data::DefType::Unknown);
+                let d = self
+                    .data
+                    .add_def(&name, &pos, crate::data::DefType::Unknown);
                 self.data.source = saved;
                 if std::env::var_os("LOFT_TRACE_HEADERS").is_some() {
                     eprintln!("[headers] stub {name} (def {d}) in source {src} for a cycle peer");

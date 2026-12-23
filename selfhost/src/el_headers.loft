@@ -1,0 +1,855 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser / IR headers: loading and placing `.hdr` + `.hdr.keys` at a `use`
+// @PLN249 — B4/B5/B11/B18 header reader, placement, late binding (`LOFT_LONE_MEMBER`), and cross-file call-cycle refusal
+// (`@FR-Art-Key`, `@FR-F-Package`, `@FR-F-Surface`, `@FR-G-Key`, `@FR-N-Shape`, `@FR-R-GuardFree`)
+
+use ir;
+use load;
+use lib_ids;
+use per_file;
+use el;
+use el_types;
+use el_schema;
+use call_groups;
+use scope_placed_facts;
+
+pub const TUPLE_MARK = 268435456;
+pub const LATE_MARK = 536870912;
+
+pub struct UseLine {
+  pub label: text,
+  pub path: text,
+}
+
+pub struct ImportLine {
+  pub label: text,
+  pub name: text,
+  pub bind: text,
+  pub public: boolean,
+}
+
+pub struct AliasLine {
+  pub qual: text,
+  pub label: text,
+}
+
+pub struct WritesLine {
+  pub idx: integer,
+  pub params: vector<integer>,
+}
+
+pub struct CallsLine {
+  pub idx: integer,
+  pub own_key: text,
+  pub callees: vector<text>,
+}
+
+pub struct FactLine {
+  pub idx: integer,
+  pub name: text,
+  pub answer: text,
+}
+
+// Parsed representation of a `.hdr` + `.hdr.keys` pair.
+pub struct LoadedHeader {
+  pub bundle: ir::Bundle,
+  pub own: integer,
+  pub source_len: integer,
+  pub build: text,
+  pub uses: vector<UseLine>,
+  pub reaches: vector<UseLine>,
+  pub imports: vector<ImportLine>,
+  pub aliases: vector<AliasLine>,
+  pub package: boolean,
+  pub width32: boolean,
+  pub loads: boolean,
+  pub api: text,
+  pub bodied: vector<integer>,
+  pub writes: vector<WritesLine>,
+  pub calls: vector<CallsLine>,
+  pub facts: vector<FactLine>,
+  pub guard_free: vector<integer>,
+  pub type_keys: vector<text>,
+}
+
+pub struct LateCallEdge {
+  pub d: integer,
+  pub callee_key: text,
+}
+
+pub fn header_file_path(dir: text, label: text) -> text {
+  stem = label.replace("::", ".");
+  "{dir}/{stem}.hdr"
+}
+
+fn parse_space_ints(s: text) -> vector<integer> {
+  out: vector<integer> = [];
+  t = s.trim();
+  if t == "" {
+    return out;
+  }
+  for w in t.split(' ') {
+    n = (w.trim() as integer?) ?? -1;
+    if n >= 0 {
+      out += [n];
+    }
+  }
+  out
+}
+
+// Load a `.hdr` + `.hdr.keys` pair, or return `null` when absent or unreadable.
+pub fn load_header(hdr_path: text) -> LoadedHeader? {
+  keys_raw = file("{hdr_path}.keys").content();
+  if keys_raw == null {
+    return null;
+  }
+  hb = load::load(hdr_path);
+  if hb == null {
+    return null;
+  }
+  lines = keys_raw!.split('\n');
+  if len(lines) == 0 {
+    return null;
+  }
+  own = (lines[0]!.trim() as integer?) ?? -1;
+  if own < 0 {
+    return null;
+  }
+  h = LoadedHeader {
+    bundle: hb!,
+    own: own,
+    source_len: -1,
+    build: "",
+    uses: [],
+    reaches: [],
+    imports: [],
+    aliases: [],
+    package: false,
+    width32: false,
+    loads: false,
+    api: "",
+    bodied: [],
+    writes: [],
+    calls: [],
+    facts: [],
+    guard_free: [],
+    type_keys: [],
+  };
+  for idx in 1..len(lines) {
+    line = lines[idx]!;
+    if line == "" {
+      continue;
+    }
+    if line.starts_with("@source ") {
+      h.source_len = (line[8..line.size()].trim() as integer?) ?? -1;
+    } else if line.starts_with("@build ") {
+      h.build = line[7..line.size()].trim();
+    } else if line.starts_with("@components ") {
+      // parsed and ignored in the front end
+    } else if line.starts_with("@use ") {
+      rest = line[5..line.size()];
+      tb = rest.find("\t") ?? rest.size();
+      h.uses += [UseLine { label: rest[0..tb], path: if tb < rest.size() { rest[tb + 1..rest.size()] } else { "" } }];
+    } else if line.starts_with("@reaches ") {
+      rest = line[9..line.size()];
+      tb = rest.find("\t") ?? rest.size();
+      h.reaches += [UseLine { label: rest[0..tb], path: if tb < rest.size() { rest[tb + 1..rest.size()] } else { "" } }];
+    } else if line.starts_with("@import ") {
+      cols = line[8..line.size()].split('\t');
+      if len(cols) >= 4 {
+        h.imports += [ImportLine {
+          label: cols[0]!,
+          name: cols[1]!,
+          bind: cols[2]!,
+          public: cols[3]! == "true",
+        }];
+      }
+    } else if line.starts_with("@alias ") {
+      rest = line[7..line.size()];
+      tb = rest.find("\t") ?? rest.size();
+      h.aliases += [AliasLine { qual: rest[0..tb], label: if tb < rest.size() { rest[tb + 1..rest.size()] } else { "" } }];
+    } else if line == "@package" {
+      h.package = true;
+    } else if line == "@width32" {
+      h.width32 = true;
+    } else if line == "@loads" {
+      h.loads = true;
+    } else if line.starts_with("@api ") {
+      h.api = line[5..line.size()].trim();
+    } else if line.starts_with("@bodied ") {
+      h.bodied = parse_space_ints(line[8..line.size()]);
+    } else if line.starts_with("@writes ") {
+      ns = parse_space_ints(line[8..line.size()]);
+      if len(ns) >= 2 {
+        h.writes += [WritesLine { idx: ns[0]!, params: [for k in 1..len(ns) { ns[k]! }] }];
+      }
+    } else if line.starts_with("@calls ") {
+      words = [for w in line[7..line.size()].split(' ') if w != "" { w }];
+      if len(words) >= 2 {
+        ci = (words[0]! as integer?) ?? -1;
+        if ci >= 0 {
+          h.calls += [CallsLine {
+            idx: ci,
+            own_key: words[1]!,
+            callees: [for k in 2..len(words) { words[k]! }],
+          }];
+        }
+      }
+    } else if line.starts_with("@fact ") {
+      rest = line[6..line.size()];
+      sp1 = rest.find(" ") ?? -1;
+      if sp1 > 0 {
+        fi = (rest[0..sp1] as integer?) ?? -1;
+        after1 = rest[sp1 + 1..rest.size()];
+        sp2 = after1.find(" ") ?? after1.size();
+        fnm = after1[0..sp2];
+        ans = if sp2 < after1.size() { after1[sp2 + 1..after1.size()] } else { "" };
+        if fi >= 0 {
+          h.facts += [FactLine { idx: fi, name: fnm, answer: ans }];
+        }
+      }
+    } else if line.starts_with("@guard_free ") {
+      h.guard_free = parse_space_ints(line[12..line.size()]);
+    } else if line.starts_with("@") {
+      // Other optional `@` directives (`@value`, `@holders`, `@returns`, `@params`, `@buffer`, `@shared`, `@vector`, `@keyed`).
+    } else {
+      h.type_keys += [line];
+    }
+  }
+  h
+}
+
+struct KeyLookupEntry {
+  key: text,
+  def_nr: integer,
+}
+
+fn build_def_lookup(e: el::El, tn: lib_ids::TypeNames) -> hash<KeyLookupEntry[key]> {
+  out: hash<KeyLookupEntry[key]> = [];
+  for d in e.b.data.definitions {
+    if d.known_type >= lib_ids::BASE_TYPES && d.known_type != 65535 && (d.name.starts_with("__tuple<") || d.name.starts_with("__nullable<") || d.name.starts_with("main_vector<") || d.instance_of >= 0) {
+      sk = lib_ids::key(tn, e.b, d.known_type);
+      if out[sk] == null {
+        out += [KeyLookupEntry { key: sk, def_nr: d#index }];
+      }
+    }
+    lbl = per_file::get_source_label(e.placed, e.b, d.source);
+    dk = "{lbl}::{d.name}";
+    if out[dk] == null {
+      out += [KeyLookupEntry { key: dk, def_nr: d#index }];
+    }
+  }
+  out
+}
+
+fn build_type_lookup(e: el::El, tn: lib_ids::TypeNames) -> hash<KeyLookupEntry[key]> {
+  out: hash<KeyLookupEntry[key]> = [];
+  for t in e.b.types {
+    tk = lib_ids::key(tn, e.b, t#index);
+    if out[tk] == null {
+      out += [KeyLookupEntry { key: tk, def_nr: t#index }];
+    }
+  }
+  out
+}
+
+fn map_placed_def(n: integer, own: integer, placed_own: vector<integer>, stub_map: vector<integer>) -> integer {
+  if n < 0 {
+    return n;
+  }
+  if n < own {
+    return placed_own[n] ?? -1;
+  }
+  si = n - own;
+  if si >= 0 && si < len(stub_map) {
+    return stub_map[si]!;
+  }
+  n
+}
+
+fn map_placed_type_t(t: ir::TypeT, own: integer, placed_own: vector<integer>, stub_map: vector<integer>) -> ir::TypeT {
+  match t {
+    TyReference { n, dep } => ir::TyReference { n: map_placed_def(n, own, placed_own, stub_map), dep: dep },
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: map_placed_def(n, own, placed_own, stub_map), is_ref: is_ref, dep: dep },
+    TyUnknown { n } => ir::TyUnknown { n: if n > 0 { map_placed_def(n, own, placed_own, stub_map) } else { n } },
+    TyRoutine { n } => ir::TyRoutine { n: map_placed_def(n, own, placed_own, stub_map) },
+    TySorted { n, keys, dep } => ir::TySorted { n: map_placed_def(n, own, placed_own, stub_map), keys: keys, dep: dep },
+    TyIndex { n, keys, dep } => ir::TyIndex { n: map_placed_def(n, own, placed_own, stub_map), keys: keys, dep: dep },
+    TyRadix { n, names, dep } => ir::TyRadix { n: map_placed_def(n, own, placed_own, stub_map), names: names, dep: dep },
+    TyHash { n, names, dep } => ir::TyHash { n: map_placed_def(n, own, placed_own, stub_map), names: names, dep: dep },
+    TyTrie { n, key, dep } => ir::TyTrie { n: map_placed_def(n, own, placed_own, stub_map), key: key, dep: dep },
+    TyOptional { inner } => ir::TyOptional { inner: map_placed_type_t(inner, own, placed_own, stub_map) },
+    TyVector { inner, dep } => ir::TyVector { inner: map_placed_type_t(inner, own, placed_own, stub_map), dep: dep },
+    TyRefVar { inner } => ir::TyRefVar { inner: map_placed_type_t(inner, own, placed_own, stub_map) },
+    TyRewritten { inner } => ir::TyRewritten { inner: map_placed_type_t(inner, own, placed_own, stub_map) },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { map_placed_type_t(m, own, placed_own, stub_map) }] },
+    TyIterator { step, inner, keeps } => ir::TyIterator {
+      step: map_placed_type_t(step, own, placed_own, stub_map),
+      inner: map_placed_type_t(inner, own, placed_own, stub_map),
+      keeps: keeps,
+    },
+    TyFunction { args, result, dep, consts } => ir::TyFunction {
+      args: [for m in args { map_placed_type_t(m, own, placed_own, stub_map) }],
+      result: map_placed_type_t(result, own, placed_own, stub_map),
+      dep: dep,
+      consts: consts,
+    },
+    _ => t,
+  }
+}
+
+fn map_placed_node(n: ir::Node, own: integer, placed_own: vector<integer>, stub_map: vector<integer>) -> ir::Node {
+  match n {
+    NdCall { def_nr, args } => ir::NdCall { def_nr: map_placed_def(def_nr, own, placed_own, stub_map), args: [for a in args { map_placed_node(a, own, placed_own, stub_map) }] },
+    NdFnRef { def_nr, var, t } => ir::NdFnRef {
+      def_nr: map_placed_def(def_nr, own, placed_own, stub_map),
+      var: var,
+      t: [for ft in t { map_placed_type_t(ft, own, placed_own, stub_map) }],
+    },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: map_placed_node(inner, own, placed_own, stub_map) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: map_placed_node(inner, own, placed_own, stub_map) },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: map_placed_node(cond, own, placed_own, stub_map),
+      t: map_placed_node(t, own, placed_own, stub_map),
+      f: map_placed_node(f, own, placed_own, stub_map),
+    },
+    NdReturn { inner } => ir::NdReturn { inner: map_placed_node(inner, own, placed_own, stub_map) },
+    NdDrop { inner } => ir::NdDrop { inner: map_placed_node(inner, own, placed_own, stub_map) },
+    NdYield { inner } => ir::NdYield { inner: map_placed_node(inner, own, placed_own, stub_map) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: map_placed_node(inner, own, placed_own, stub_map) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { map_placed_node(a, own, placed_own, stub_map) }] },
+    NdInsert { items } => ir::NdInsert { items: [for it in items { map_placed_node(it, own, placed_own, stub_map) }] },
+    NdTuple { items } => ir::NdTuple { items: [for it in items { map_placed_node(it, own, placed_own, stub_map) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { map_placed_node(ar, own, placed_own, stub_map) }] },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.result = [for rt in bl.result { map_placed_type_t(rt, own, placed_own, stub_map) }];
+      bl.operators = [for op in bl.operators { map_placed_node(op, own, placed_own, stub_map) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.result = [for rt in bl.result { map_placed_type_t(rt, own, placed_own, stub_map) }];
+      bl.operators = [for op in bl.operators { map_placed_node(op, own, placed_own, stub_map) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdIter { var, create, next, init } => ir::NdIter {
+      var: var,
+      create: map_placed_node(create, own, placed_own, stub_map),
+      next: map_placed_node(next, own, placed_own, stub_map),
+      init: map_placed_node(init, own, placed_own, stub_map),
+    },
+    _ => n,
+  }
+}
+
+fn is_parsed_source(e: el::El, path: text) -> boolean {
+  canon = el::absolute(path);
+  for sf in e.source_files {
+    if el::absolute(sf.name) == canon && !e.placed.placed_sources.contains(sf.source) {
+      return true;
+    }
+  }
+  false
+}
+
+// Attempt to place library `id` (at canonical file `f`, label `pkg_label`) from `LOFT_HEADERS`.
+// Returns `true` if placed (or already placed); `false` if no fresh header exists or a stub cannot
+// be resolved, in which case the caller falls back to parsing `f` from source.
+#long "inherited"
+pub fn try_place_library(
+  e: el::El,
+  id: text,
+  alias: text,
+  f: text,
+  pkg_label: text,
+  load_dep: fn(el::El, text, text, text)
+) -> boolean {
+  hdir = per_file::headers_dir();
+  if hdir == "" {
+    return false;
+  }
+  canon = el::absolute(f);
+  // Already placed on an earlier `use` or pass: bind `id` / `alias` immediately without recursing.
+  for sf in e.source_files {
+    if el::absolute(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
+      el::use_alias(e, id, sf.source);
+      if alias != "" {
+        el::use_alias(e, alias, sf.source);
+      }
+      return true;
+    }
+  }
+  // Break mutual `@use` cycles between placed headers (`ca.hdr` <-> `cb.hdr`).
+  if e.placing_files.contains(canon) {
+    return true;
+  }
+  eff_label = if pkg_label != "" { pkg_label } else { id };
+  hp = header_file_path(hdir, eff_label);
+  h = load_header(hp);
+  if h == null {
+    return false;
+  }
+  hdr = h!;
+  // Freshness check (`@source <len>`).
+  src_raw = file(f).content();
+  if src_raw == null || (hdr.source_len >= 0 && src_raw!.size() != hdr.source_len) {
+    return false;
+  }
+  lone = per_file::lone_member();
+  // Unless `LOFT_LONE_MEMBER=1`, a header that uses a file this run parses cannot be placed:
+  // it would miss changes to that parsed file.
+  if !lone {
+    for u in hdr.uses {
+      if u.path != "" && is_parsed_source(e, u.path) {
+        return false;
+      }
+    }
+  }
+  e.placing_files += [canon];
+  cycle_prefixes: vector<text> = [];
+  // Ensure dependencies in `@use` are loaded or placed first (skipping in-flight cycle partners or lone parsed files).
+  for u in hdr.uses {
+    if u.path != "" {
+      if is_parsed_source(e, u.path) {
+        cycle_prefixes += ["{u.label}::"];
+        continue;
+      }
+      ucanon = el::absolute(u.path);
+      if e.placing_files.contains(ucanon) {
+        cycle_prefixes += ["{u.label}::"];
+        continue;
+      }
+      short = u.label;
+      dc = short.rfind("::");
+      if dc != null {
+        short = short[dc! + 2..short.size()];
+      }
+      load_dep(e, short, "", u.path);
+    }
+  }
+  e.placing_files.remove(len(e.placing_files) - 1);
+
+  for sf in e.source_files {
+    if el::absolute(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
+      el::use_alias(e, id, sf.source);
+      if alias != "" {
+        el::use_alias(e, alias, sf.source);
+      }
+      return true;
+    }
+  }
+
+  tn = lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
+  def_lu = build_def_lookup(e, tn);
+  tp_lu = build_type_lookup(e, tn);
+
+  // Resolve stubs (`own .. len(hdr.bundle.data.definitions)`).
+  lone_prefixes: vector<text> = cycle_prefixes;
+  if lone {
+    for ls in e.placed.lone_sources {
+      lone_prefixes += ["{per_file::get_source_label(e.placed, e.b, ls)}::"];
+    }
+  }
+  stub_map: vector<integer> = [];
+  total_defs = len(hdr.bundle.data.definitions);
+  for si in hdr.own..total_defs {
+    sdef = hdr.bundle.data.definitions[si]!;
+    found = def_lu[sdef.name];
+    if found != null {
+      stub_map += [found.def_nr];
+      continue;
+    }
+    if sdef.name.starts_with("__tuple{{") || sdef.name.starts_with("opt___tuple{{") || sdef.name.starts_with("main_vector{{") || sdef.name.starts_with("opt_main_vector{{") {
+      // Synthesize a local copy of the spelled definition on the fly.
+      nd = sdef;
+      nd.source = 1;
+      new_nr = len(e.b.data.definitions);
+      e.b.data.definitions += [nd];
+      stub_map += [new_nr];
+      continue;
+    }
+    is_late = false;
+    for lp in lone_prefixes {
+      if sdef.name.starts_with(lp) {
+        is_late = true;
+      }
+    }
+    if is_late {
+      e.late_stub_keys += [sdef.name];
+      stub_map += [LATE_MARK + len(e.late_stub_keys) - 1];
+      continue;
+    }
+    if (env_variable("LOFT_TRACE_HEADERS") ?? "") != "" {
+      eprintln("headers: cannot place {eff_label}: missing stub {sdef.name}");
+    }
+    return false;
+  }
+
+  // Allocate a fresh source number for this placed file and register its definitions.
+  keep_source = e.source;
+  el::use_add(e, id);
+  placed_src = e.source;
+  e.source = keep_source;
+  el::note_source_file(e, placed_src, f);
+  el::key_source(e, placed_src, eff_label);
+  per_file::set_source_label(e.placed, placed_src, eff_label);
+  per_file::set_source_path(e.placed, placed_src, canon);
+  if !e.placed.placed_sources.contains(placed_src) {
+    e.placed.placed_sources += [placed_src];
+  }
+  if alias != "" {
+    el::use_alias(e, alias, placed_src);
+  }
+  if hdr.package && !e.placed.package_sources.contains(placed_src) {
+    e.placed.package_sources += [placed_src];
+  }
+  if hdr.width32 {
+    if !e.placed.width32_sources.contains(placed_src) {
+      e.placed.width32_sources += [placed_src];
+    }
+    if !e.width32_files.contains(f) {
+      e.width32_files += [f];
+    }
+  }
+  if hdr.loads {
+    e.placed.loads_elsewhere = true;
+  }
+
+  base_nr = len(e.b.data.definitions);
+  placed_own: vector<integer> = [for i in 0..hdr.own { base_nr + i }];
+
+  for i in 0..hdr.own {
+    decl = hdr.bundle.data.definitions[i]!;
+    decl.source = placed_src;
+    if decl.position.file == "" {
+      decl.position.file = f;
+    }
+    // Map `known_type` via `hdr.type_keys`.
+    if decl.known_type >= lib_ids::BASE_TYPES && decl.known_type != 65535 {
+      tk_idx = decl.known_type - lib_ids::BASE_TYPES;
+      if tk_idx >= 0 && tk_idx < len(hdr.type_keys) {
+        tk = hdr.type_keys[tk_idx]!;
+        thit = tp_lu[tk];
+        if thit != null {
+          decl.known_type = thit.def_nr;
+        } else {
+          // Allocate a matching `DbType` shell if not laid out yet; `el_schema` lays out structs/enums in `between_passes`.
+          decl.known_type = el_schema::NO_TYPE;
+        }
+      } else {
+        decl.known_type = el_schema::NO_TYPE;
+      }
+    }
+    if decl.parent >= 0 {
+      decl.parent = map_placed_def(decl.parent, hdr.own, placed_own, stub_map);
+    }
+    if decl.closure_record >= 0 {
+      decl.closure_record = map_placed_def(decl.closure_record, hdr.own, placed_own, stub_map);
+    }
+    if decl.instance_of >= 0 {
+      decl.instance_of = map_placed_def(decl.instance_of, hdr.own, placed_own, stub_map);
+    }
+    decl.type_params = [for tp in decl.type_params { map_placed_def(tp, hdr.own, placed_own, stub_map) }];
+    decl.bounds = [for bd in decl.bounds { map_placed_def(bd, hdr.own, placed_own, stub_map) }];
+    decl.returned = [for rt in decl.returned { map_placed_type_t(rt, hdr.own, placed_own, stub_map) }];
+    decl.attributes = [for a in decl.attributes {
+      na = a;
+      na.typedef = [for at in a.typedef { map_placed_type_t(at, hdr.own, placed_own, stub_map) }];
+      na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map) }];
+      na
+    }];
+    fn_copy = decl.variables;
+    fn_copy.variables = [for v in decl.variables.variables {
+      nv = v;
+      nv.type_def = [for vt in v.type_def { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }];
+      nv
+    }];
+    decl.variables = fn_copy;
+    decl.code = [for c in decl.code { map_placed_node(c, hdr.own, placed_own, stub_map) }];
+
+    new_d = len(e.b.data.definitions);
+    e.b.data.definitions += [decl];
+    el::register_placed_def(e, placed_src, decl.name, new_d);
+  }
+
+  // Record `@bodied`, `@writes`, `@calls`, `@fact`.
+  for bi in hdr.bodied {
+    if bi >= 0 && bi < len(placed_own) {
+      pd = placed_own[bi]!;
+      if len(e.b.data.definitions[pd]!.code) == 0 && !e.placed.bodied_elsewhere.contains(pd) {
+        e.placed.bodied_elsewhere += [pd];
+      }
+    }
+  }
+  for wl in hdr.writes {
+    if wl.idx >= 0 && wl.idx < len(placed_own) {
+      pd = placed_own[wl.idx]!;
+      for p in wl.params {
+        per_file::note_written_elsewhere(e.placed, pd, p);
+      }
+    }
+  }
+
+  // Rebuild lookup with newly placed definitions so internal `@calls` resolve immediately.
+  tn2 = lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
+  def_lu2 = build_def_lookup(e, tn2);
+  from_defs: vector<integer> = [for idx2 in 0..total_defs { idx2 }];
+  to_defs: vector<integer> = placed_own + stub_map;
+
+  for cl in hdr.calls {
+    if cl.idx >= 0 && cl.idx < len(placed_own) {
+      pd = placed_own[cl.idx]!;
+      cs: vector<integer> = [];
+      for ck in cl.callees {
+        chit = def_lu2[ck];
+        if chit != null {
+          if !cs.contains(chit.def_nr) {
+            cs += [chit.def_nr];
+          }
+        } else {
+          e.late_call_edges += ["{pd}\t{ck}"];
+        }
+      }
+      per_file::set_callees_elsewhere(e.placed, pd, cs);
+    }
+  }
+  for fl in hdr.facts {
+    if fl.idx >= 0 && fl.idx < len(placed_own) {
+      pd = placed_own[fl.idx]!;
+      if fl.name.ends_with(scope_placed_facts::PARSED_SUFFIX) {
+        base_nm = fl.name[0..fl.name.size() - 2];
+        if fl.answer == "-" {
+          e.placed.parsed_facts_elsewhere += [per_file::PlacedFact { d: pd, name: base_nm, answer: "", has_answer: false }];
+        } else if fl.answer.starts_with("=") {
+          ans = scope_placed_facts::renumber_defs(fl.answer[1..fl.answer.size()], from_defs, to_defs);
+          e.placed.parsed_facts_elsewhere += [per_file::PlacedFact { d: pd, name: base_nm, answer: ans, has_answer: true }];
+        }
+      } else {
+        ans = scope_placed_facts::renumber_defs(fl.answer, from_defs, to_defs);
+        e.placed.facts_elsewhere += [per_file::PlacedFact { d: pd, name: fl.name, answer: ans, has_answer: true }];
+      }
+    }
+  }
+
+  // Re-apply `@import`s exported by this placed file (`public == true`) into `placed_src`.
+  // (`@FR-Op-Conv`: placed `to_<t>` conversion definitions carry `operator_form` directly in the
+  // definition table, so `el_ex_cast` discovers them without a separate flag.)
+  for imp in hdr.imports {
+    if imp.public {
+      lib_s = el::source_by_label(e, imp.label);
+      if lib_s >= 0 {
+        if imp.name == "*" {
+          el::import_all(e, lib_s, placed_src, true);
+        } else {
+          _ = el::import_name(e, lib_s, placed_src, imp.name, imp.bind, true);
+        }
+      }
+    }
+  }
+
+  if len(e.placing_files) == 0 && !lone && (len(e.late_stub_keys) > 0 || len(e.late_call_edges) > 0) {
+    bind_late(e);
+  }
+  if (env_variable("LOFT_TRACE_HEADERS") ?? "") != "" {
+    eprintln("headers: placed {eff_label} ({hdr.own} defs) from {hp}");
+  }
+  true
+}
+
+// Resolve `LATE_MARK` definition references and deferred `@calls` edges once the lone member's
+// header sweep has declared its own types and functions (@PLN249 B18 step 2, `headers::bind_late`).
+pub fn bind_late(e: el::El) {
+  if len(e.late_stub_keys) == 0 && len(e.late_call_edges) == 0 {
+    return;
+  }
+  tn = lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
+  def_lu = build_def_lookup(e, tn);
+
+  resolved: vector<integer> = [];
+  for sk in e.late_stub_keys {
+    hit = def_lu[sk];
+    resolved += [if hit != null { hit.def_nr } else { -1 }];
+  }
+
+  if len(resolved) > 0 {
+    for di in 0..len(e.b.data.definitions) {
+      d = e.b.data.definitions[di]!;
+      if !e.placed.placed_sources.contains(d.source) {
+        continue;
+      }
+      if d.parent >= 0 {
+        d.parent = resolve_late_nr(d.parent, resolved);
+      }
+      if d.closure_record >= 0 {
+        d.closure_record = resolve_late_nr(d.closure_record, resolved);
+      }
+      if d.instance_of >= 0 {
+        d.instance_of = resolve_late_nr(d.instance_of, resolved);
+      }
+      d.type_params = [for tp in d.type_params { resolve_late_nr(tp, resolved) }];
+      d.bounds = [for bd in d.bounds { resolve_late_nr(bd, resolved) }];
+      d.returned = [for rt in d.returned { resolve_late_type(rt, resolved) }];
+      d.attributes = [for a in d.attributes {
+        na = a;
+        na.typedef = [for at in a.typedef { resolve_late_type(at, resolved) }];
+        na.value = [for av in a.value { resolve_late_node(av, resolved) }];
+        na
+      }];
+      fn_copy = d.variables;
+      fn_copy.variables = [for v in d.variables.variables {
+        nv = v;
+        nv.type_def = [for vt in v.type_def { resolve_late_type(vt, resolved) }];
+        nv
+      }];
+      d.variables = fn_copy;
+      d.code = [for c in d.code { resolve_late_node(c, resolved) }];
+      e.b.data.definitions[di] = d;
+    }
+  }
+
+  for edge in e.late_call_edges {
+    tb = edge.find("\t") ?? -1;
+    if tb > 0 {
+      pd = (edge[0..tb] as integer?) ?? -1;
+      ck = edge[tb + 1..edge.size()];
+      hit = def_lu[ck];
+      if pd >= 0 && hit != null {
+        cur = per_file::callees_elsewhere(e.placed, pd);
+        if !cur.contains(hit.def_nr) {
+          per_file::set_callees_elsewhere(e.placed, pd, cur + [hit.def_nr]);
+        }
+      }
+    }
+  }
+  all_resolved = true;
+  for r in resolved {
+    if r < 0 {
+      all_resolved = false;
+    }
+  }
+  if all_resolved {
+    e.late_stub_keys = [];
+  }
+  e.late_call_edges = [];
+}
+
+fn resolve_late_nr(n: integer, resolved: vector<integer>) -> integer {
+  if n >= LATE_MARK {
+    idx = n - LATE_MARK;
+    if idx >= 0 && idx < len(resolved) && resolved[idx]! >= 0 {
+      return resolved[idx]!;
+    }
+  }
+  n
+}
+
+fn resolve_late_type(t: ir::TypeT, resolved: vector<integer>) -> ir::TypeT {
+  match t {
+    TyReference { n, dep } => ir::TyReference { n: resolve_late_nr(n, resolved), dep: dep },
+    TyEnum { n, is_ref, dep } => ir::TyEnum { n: resolve_late_nr(n, resolved), is_ref: is_ref, dep: dep },
+    TyUnknown { n } => ir::TyUnknown { n: resolve_late_nr(n, resolved) },
+    TyRoutine { n } => ir::TyRoutine { n: resolve_late_nr(n, resolved) },
+    TySorted { n, keys, dep } => ir::TySorted { n: resolve_late_nr(n, resolved), keys: keys, dep: dep },
+    TyIndex { n, keys, dep } => ir::TyIndex { n: resolve_late_nr(n, resolved), keys: keys, dep: dep },
+    TyRadix { n, names, dep } => ir::TyRadix { n: resolve_late_nr(n, resolved), names: names, dep: dep },
+    TyHash { n, names, dep } => ir::TyHash { n: resolve_late_nr(n, resolved), names: names, dep: dep },
+    TyTrie { n, key, dep } => ir::TyTrie { n: resolve_late_nr(n, resolved), key: key, dep: dep },
+    TyOptional { inner } => ir::TyOptional { inner: resolve_late_type(inner, resolved) },
+    TyVector { inner, dep } => ir::TyVector { inner: resolve_late_type(inner, resolved), dep: dep },
+    TyRefVar { inner } => ir::TyRefVar { inner: resolve_late_type(inner, resolved) },
+    TyRewritten { inner } => ir::TyRewritten { inner: resolve_late_type(inner, resolved) },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { resolve_late_type(m, resolved) }] },
+    TyIterator { step, inner, keeps } => ir::TyIterator {
+      step: resolve_late_type(step, resolved),
+      inner: resolve_late_type(inner, resolved),
+      keeps: keeps,
+    },
+    TyFunction { args, result, dep, consts } => ir::TyFunction {
+      args: [for m in args { resolve_late_type(m, resolved) }],
+      result: resolve_late_type(result, resolved),
+      dep: dep,
+      consts: consts,
+    },
+    _ => t,
+  }
+}
+
+fn resolve_late_node(n: ir::Node, resolved: vector<integer>) -> ir::Node {
+  match n {
+    NdCall { def_nr, args } => ir::NdCall { def_nr: resolve_late_nr(def_nr, resolved), args: [for a in args { resolve_late_node(a, resolved) }] },
+    NdFnRef { def_nr, var, t } => ir::NdFnRef {
+      def_nr: resolve_late_nr(def_nr, resolved),
+      var: var,
+      t: [for ft in t { resolve_late_type(ft, resolved) }],
+    },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: resolve_late_node(inner, resolved) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: resolve_late_node(inner, resolved) },
+    NdIf { cond, t, f } => ir::NdIf {
+      cond: resolve_late_node(cond, resolved),
+      t: resolve_late_node(t, resolved),
+      f: resolve_late_node(f, resolved),
+    },
+    NdReturn { inner } => ir::NdReturn { inner: resolve_late_node(inner, resolved) },
+    NdDrop { inner } => ir::NdDrop { inner: resolve_late_node(inner, resolved) },
+    NdYield { inner } => ir::NdYield { inner: resolve_late_node(inner, resolved) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: resolve_late_node(inner, resolved) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { resolve_late_node(a, resolved) }] },
+    NdInsert { items } => ir::NdInsert { items: [for it in items { resolve_late_node(it, resolved) }] },
+    NdTuple { items } => ir::NdTuple { items: [for it in items { resolve_late_node(it, resolved) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for ar in arms { resolve_late_node(ar, resolved) }] },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.result = [for rt in bl.result { resolve_late_type(rt, resolved) }];
+      bl.operators = [for op in bl.operators { resolve_late_node(op, resolved) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.result = [for rt in bl.result { resolve_late_type(rt, resolved) }];
+      bl.operators = [for op in bl.operators { resolve_late_node(op, resolved) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdIter { var, create, next, init } => ir::NdIter {
+      var: var,
+      create: resolve_late_node(create, resolved),
+      next: resolve_late_node(next, resolved),
+      init: resolve_late_node(init, resolved),
+    },
+    _ => n,
+  }
+}
+
+// `@PLN249 B18` step 3 (`Parser::refuse_lone_cycles`): when `LOFT_LONE_MEMBER=1`, refuse with
+// `per_file::LONE_REFUSED` if any strongly connected component of the call graph joins a function
+// of a parsed library member (`lone_sources`) with a function of another file.
+pub fn refuse_lone_cycles(e: el::El) {
+  if !per_file::lone_member() || len(e.placed.lone_sources) == 0 {
+    return;
+  }
+  for g in call_groups::callee_first_groups_placed(e.b, e.placed) {
+    if len(g.members) <= 1 {
+      continue;
+    }
+    has_lone = false;
+    has_other = false;
+    witness = -1;
+    for d in g.members {
+      src = e.b.data.definitions[d]!.source;
+      if e.placed.lone_sources.contains(src) {
+        has_lone = true;
+        if witness < 0 {
+          witness = d;
+        }
+      } else if src != 0 {
+        has_other = true;
+      }
+    }
+    if has_lone && has_other && witness >= 0 {
+      nm = e.b.data.definitions[witness]!.name;
+      el::diag_error(e, -1, "{per_file::LONE_REFUSED} {nm} is in a cross-file call cycle");
+      return;
+    }
+  }
+}

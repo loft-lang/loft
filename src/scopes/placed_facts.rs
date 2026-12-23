@@ -34,7 +34,7 @@ pub(crate) const FACT_APPENDS_ONLY: &str = "appends_only";
 /// The function hands back a store its own callee delivered, not one built into its buffer
 /// (`parser::control::forwards_foreign_store`): present when it does.
 pub(crate) const FACT_FORWARDS_FOREIGN: &str = "forwards_foreign";
-/// The `&` parameters a call swaps (`nested_ref_args::swaps_ref_param`): their numbers.
+/// The `&` parameters a call swaps (`nested_ref_args::swap_facts`): their numbers.
 pub(crate) const FACT_SWAPS: &str = "swaps";
 /// The `&` record parameters a call writes whole, and how
 /// (`nested_ref_args::whole_written_ref_params`): `p:i` into the place, `p:s` a swap.

@@ -699,7 +699,9 @@ impl Stores {
                         && f.target != u16::MAX
                         && record_target
                         && !self.types[t_nr].declared_name().starts_with("__closure_")
-                        && !self.types[f.target as usize].declared_name().starts_with("__")
+                        && !self.types[f.target as usize]
+                            .declared_name()
+                            .starts_with("__")
                     {
                         referenced.push(f.target);
                     }
@@ -1252,7 +1254,9 @@ impl Stores {
     /// derivation and two consumers.
     pub(crate) fn key_contents_for_field(&self, content: u16, position: u16) -> Vec<(u16, u16)> {
         if (content as usize) < self.types.len()
-            && self.types[content as usize].declared_name().starts_with("__tuple<")
+            && self.types[content as usize]
+                .declared_name()
+                .starts_with("__tuple<")
             && let Parts::Struct(fields) = &self.types[content as usize].parts
         {
             let out: Vec<(u16, u16)> = fields
@@ -1855,7 +1859,9 @@ impl Stores {
     #[must_use]
     pub fn child_rec_is_value(&self, content: u16) -> bool {
         (content as usize) < self.types.len()
-            && !self.types[content as usize].declared_name().starts_with("__")
+            && !self.types[content as usize]
+                .declared_name()
+                .starts_with("__")
     }
 
     /// P213: register a `Parts::ChildRec(content)` type — a 4-byte u32

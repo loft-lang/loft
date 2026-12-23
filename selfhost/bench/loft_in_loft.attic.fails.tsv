@@ -1,0 +1,143 @@
+# Attic test programs (`loft-suite/attic/scripts`) that do not yet pass both halves of loft-in-loft:
+#   <program> <TAB> <interpreter> <TAB> <compiler>
+# Every attic test not listed here must pass both halves (`agree` and `pass`).
+# Shrink-only ratchet checked by `selfhost/bench/lil_check.py --attic` and `tests/doc_hygiene.rs`.
+loft-suite/attic/scripts/1020-generic-null-comparison.loft	unwritten	refused a reference expected, a Int found
+loft-suite/attic/scripts/1028-generic-null-typed-per-monomorph.loft	refused a vector `??` on something other than a local or a buffered loft call: null	pass
+loft-suite/attic/scripts/1074-combinators-over-tuple-elements.loft	refused a `map` over or to an element of this kind: TyFunction to TyInteger	pass, unit differs
+loft-suite/attic/scripts/1086-default-naming-a-later-declaration.loft	refused a parameter default other than a constant	pass
+loft-suite/attic/scripts/1097-a-null-arm-in-a-collection-tail-join.loft	fault FAIL test_the_record_family_is_unchanged  —  assertion failed: record null arm	fault test_the_record_family_is_unchanged: FAIL test_the_record_family_is_unchanged
+loft-suite/attic/scripts/1148-a-linked-collection-type-is-emitted-under-its-own-id.loft	refused an iterator of an element other than a plain scalar, a text, a record or a tuple of those	pass
+loft-suite/attic/scripts/1180-a-captured-collection-is-not-the-callers-to-take.loft	fault exit 1	pass
+loft-suite/attic/scripts/1182-a-captured-place-tail-reserves-no-buffer.loft	fault exit -11	pass
+loft-suite/attic/scripts/1195-a-comprehension-reads-its-destination-field.loft	refused a formatted vector with no rows yet: no vector definition for `integer?`	refused (refused a formatted vector with no rows yet: no vector definition for `integer?`)
+loft-suite/attic/scripts/1196-a-comprehension-appended-to-what-it-reads.loft	fault exit -6	fault test_the_destination_is_the_source: loft: Vector capacity overflow: count=872415230 size=8
+loft-suite/attic/scripts/1205-a-discharged-place-writes-through-to-its-place.loft	refused a compound assignment to a place that is not a known local	pass
+loft-suite/attic/scripts/1214-a-discharged-keyed-receiver-writes-through-to-its-collection.loft	refused a keyed write into a field or a nullable keyed local	refused (refused a keyed write into a field or a nullable keyed local)
+loft-suite/attic/scripts/1218-a-null-collection-capture-has-a-slot-to-share.loft	refused a lambda that captures a local of its function: written by it, of this type TyOptional	pass
+loft-suite/attic/scripts/1225-a-keyed-collection-assigns-into-a-tuple-element.loft	refused a vector literal appended to a keyed tuple member	pass
+loft-suite/attic/scripts/1228-a-tuple-element-append-addresses-its-place-once.loft	refused a compound assignment to a place that is not a known local	pass
+loft-suite/attic/scripts/1229-a-constructed-literal-does-not-wear-its-destinations-nullability.loft	refused a vector literal appended to a keyed tuple member	refused (refused a vector literal appended to a keyed tuple member)
+loft-suite/attic/scripts/1231-an-annotated-declaration-boxes-like-its-inferred-twin.loft	refused a compound assignment to a place that is not a known local	pass
+loft-suite/attic/scripts/1236-a-lambda-inside-a-lambda-sees-the-enclosing-scope.loft	refused a compound assignment to a place that is not a known local	pass
+loft-suite/attic/scripts/1248-a-capture-that-cannot-be-borrowed-from-does-not-decline-the-lift.loft	refused a lambda that captures a local of its function: of this type TyTuple	refused (refused a lambda that captures a local of its function: of this type TyTuple)
+loft-suite/attic/scripts/1279-a-captured-collection-rebind-replaces.loft	fault FAIL a_rebind_replaces_whatever_the_source_is  —  assertion failed: call source: [1,2]	pass
+loft-suite/attic/scripts/1361-a-tuple-with-a-heap-member-copies-like-any-other-value.loft	refused a compound assignment to a place that is not a known local	refused (refused a compound assignment to a place that is not a known local)
+loft-suite/attic/scripts/1365-a-tuple-member-typed-by-a-type-variable-is-copied.loft	refused a `return` with a value of this type: TyTuple	pass, unit differs
+loft-suite/attic/scripts/1408c-a-nullable-parameter-written-from-a-closure-is-refused.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/1410b-a-slice-pattern-says-which-field-stopped-it.loft	refused a struct match pattern of this form: PSlice	refused (refused a struct match pattern of this form: PSlice)
+loft-suite/attic/scripts/1450c-a-method-on-a-nullable-collection-names-the-null.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/1451-a-generic-nullable-return-at-a-tuple-matches-the-plain-read.loft	refused a `??` on a record with a default of another type: TyTuple	pass
+loft-suite/attic/scripts/1453-a-nullable-collection-is-refused-by-name-in-the-collection-builtins.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/1485-a-lambda-does-not-return-a-view-of-its-capture.loft	fault exit 1	pass
+loft-suite/attic/scripts/1494-a-nested-block-yielding-a-locals-collection-copies-it.loft	refused a function returning a vector from this tail: block block	pass
+loft-suite/attic/scripts/1495-a-diverging-arm-beside-a-value-arm-still-yields.loft	refused a function returning a vector from this tail: if	pass
+loft-suite/attic/scripts/153-a-cursor-match-over-a-nullable-subject-advances.loft	refused a struct match pattern of this form: PSlice	pass
+loft-suite/attic/scripts/153-a-forward-alias-field-keeps-one-optional.loft	refused a field write of this type: TyOptional	pass
+loft-suite/attic/scripts/153-n-store-a-declared-local-warns-at-every-full-width-kind.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/1578b-a-rebinding-lambda-captures-the-previous-value.loft	noimage error: aborting due to 1 previous error	refused error: aborting due to 1 previous error
+loft-suite/attic/scripts/1604-a-narrowing-write-through-a-link-is-refused.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/1657-an-appended-part-that-writes-its-destination.loft	fault exit 1	pass
+loft-suite/attic/scripts/167-a-ref-parameter-refuses-a-place-it-cannot-link.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/170-parallel-capture-soundness.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/1708-every-holder-of-a-generator-releases-its-own-hold.loft	refused a record item appended that is not a literal	pass
+loft-suite/attic/scripts/180-nested-vector-elem-compound-assign.loft	refused an append to a collection that is not a field of a record: OpGetVector of TyVector	pass
+loft-suite/attic/scripts/1829-an-overloaded-function-as-a-value-is-the-one-its-slot-expects.loft	refused a name that is not a variable: `bump` is a dynamic function	pass
+loft-suite/attic/scripts/1895-a-returned-vector-rebound-from-a-call-that-reads-it.loft	fault FAIL test_a_walking_callee_reads_the_value_it_was_handed  —  assertion failed: length: got	fault test_a_walking_callee_reads_the_value_it_was_handed: FAIL test_a_walking_callee_reads_the_value_it_was_handed
+loft-suite/attic/scripts/1923-a-subscripted-literal-is-not-built-into-its-destination.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/1925-a-set-member-takes-the-conversions-its-lone-twin-takes.loft	noimage error: aborting due to 2 previous errors	refused error: aborting due to 2 previous errors
+loft-suite/attic/scripts/1927b-a-member-returning-the-declared-type-satisfies-a-bound.loft	fault exit 1	pass
+loft-suite/attic/scripts/1959-a-reduce-fold-that-does-not-fit-is-refused.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/2008-a-keyed-literal-reads-its-destination-as-it-began.loft	refused a field append whose item reads the field: through a place that is no local	pass
+loft-suite/attic/scripts/29-strings.loft	refused a call with defaulted or hidden parameters: n_add_default	refused (refused a call with defaulted or hidden parameters: n_add_default)
+loft-suite/attic/scripts/302-vector-buffer-delivery.loft	refused a vector `return` before the body's end	refused (refused a vector `return` before the body's end)
+loft-suite/attic/scripts/444-issue-475-nested-vector-handle-stride.loft	refused an append to a collection that is not a field of a record: OpGetVector of TyVector	refused (refused an append to a collection that is not a field of a record: OpGetVector of TyVector)
+loft-suite/attic/scripts/447-coroutine-yield-borrow.loft	refused a yield of an existing record that holds something other than plain scalars and texts	refused (refused a yield of an existing record that holds something other than plain scalars and texts)
+loft-suite/attic/scripts/562-ncc-owned-subject-consumers.loft	refused a vector `??` on something other than a local or a buffered loft call: block ncc	pass
+loft-suite/attic/scripts/564-nullflow-param-arg.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/744-const-initialiser-slot-free.loft	refused a constant of this kind: TyText	pass
+loft-suite/attic/scripts/772-amp-vector-reassign.loft	fault exit 1	pass
+loft-suite/attic/scripts/808-tuple-return-value-abi.loft	refused a `par` worker answering this type: TyTuple	pass
+loft-suite/attic/scripts/822-vector-tuple-spellings.loft	fault exit 1	pass
+loft-suite/attic/scripts/823-element-bind-ownership.loft	unwritten	pass, unit differs
+loft-suite/attic/scripts/824-reference-parameter-dispatch.loft	unscoped returns::move_join_hooks_into_arms: a unknown (type #0) return	pass
+loft-suite/attic/scripts/832-tuple-pattern-refused.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/85-store-lifetime-457-vector-adopt-free.loft	refused a vector `return` before the body's end	pass
+loft-suite/attic/scripts/85-store-lifetime-borrowed-view-query.loft	refused a function returning a vector from this tail: return	pass
+loft-suite/attic/scripts/85-store-lifetime-empty-vector-match-arm.loft	refused a vector match tail arm of this form: block block	pass
+loft-suite/attic/scripts/85-store-lifetime-param-return-copy.loft	refused a function returning a vector from this tail: return	pass
+loft-suite/attic/scripts/85-store-lifetime-vector-match-return.loft	refused a function returning a vector from this tail: return	pass
+loft-suite/attic/scripts/857-vector-tuple-element-read-borrow.loft	refused an appended item that reads the vector it is appended to, staged or snapshotted	pass
+loft-suite/attic/scripts/86-writeread-struct.loft	fault exit 1	pass
+loft-suite/attic/scripts/869-narrow-vector-comprehension.loft	refused a comprehension of this element type: TyInteger	pass
+loft-suite/attic/scripts/872-vector-return-into-struct-literal-field.loft	refused a field append whose item reads the field: through a place that is no local	pass
+loft-suite/attic/scripts/884-constant-comprehension-fill.loft	refused a range comprehension that fills or unrolls a constant	pass
+loft-suite/attic/scripts/892-repeat-literal-addressed-container.loft	refused a repeated vector item	pass
+loft-suite/attic/scripts/893-field-store-type.loft	refused a vector field of this record bound whole: the value is Wrap	refused (refused a vector field of this record bound whole: the value is Wrap)
+loft-suite/attic/scripts/909b-nullable-collection-local-literal.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/922-collection-field-null-assign.loft	refused a vector field of this record bound whole: the value is null	pass
+loft-suite/attic/scripts/93-vector-advanced.loft	refused a vector `return` before the body's end	refused (refused a vector `return` before the body's end)
+loft-suite/attic/scripts/931-i32-narrowing-is-checked.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/977-struct-enum-collection-field-write.loft	refused an append to a collection that is not a field of a record: a value of TyVoid	pass
+loft-suite/attic/scripts/996-opindex-composite-subscript.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-bare-variant-is-typed-by-the-key-it-looks-up.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-branch-joining-null-is-optional-for-every-kind.loft	fault FAIL test_every_kind_is_optional  —  assertion failed: tuple chain, scalar: -1 -1	pass
+loft-suite/attic/scripts/a-call-does-not-take-type-arguments.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-cast-cure-refusal-of-a-field-store.loft	refused an assignment to a nullable place: a field of TyInteger given TyFloat	refused (refused an assignment to a nullable place: a field of TyInteger given TyFloat)
+loft-suite/attic/scripts/a-cast-cure-refusals-name-the-written-type.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-const-value-is-not-written-through-a-const-lambda-or-a-closure.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-const-value-reaches-a-function-reference-only-through-const.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-const-value-reaches-only-a-const-parameter.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-conversion-and-an-instantiation-are-not-ranked.loft	oracle-fail exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-decoded-text-keeps-its-value-when-the-frame-changes.loft	refused a local that changes type: `fr` is vector<u8>, the value vector<integer>	pass
+loft-suite/attic/scripts/a-generic-declares-several-type-variables.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-generic-enum-is-an-enum-per-instance.loft	fault exit 2	refused (exit 2)
+loft-suite/attic/scripts/a-generic-function-over-a-generic-enum-equals-its-twin.loft	fault FAIL test_a_vector_of_the_enum_and_a_nested_generic  —  assertion failed: 1 0	refused a text expected, a Ref found
+loft-suite/attic/scripts/a-generic-instance-returns-what-its-concrete-twin-returns.loft	refused a `return` with a value of this type: TyTuple	refused (refused a `return` with a value of this type: TyTuple)
+loft-suite/attic/scripts/a-generic-literal-reads-its-values-without-a-trace.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-generic-match-falls-back-to-its-variables-null.loft	agree	refused an enum value expected, a Ref found
+loft-suite/attic/scripts/a-generic-struct-names-itself-regularly.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-generic-structs-method-reaches-every-instance.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-keyed-view-joins-a-nullable-element-vector.loft	refused a vector field of this record bound whole: the record is not a plain struct	pass
+loft-suite/attic/scripts/a-lambda-inside-a-generic-is-instantiated-with-it.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-literal-infers-its-instance-from-its-field-values.loft	refused a literal of something other than a declared struct	refused (refused a literal of something other than a declared struct)
+loft-suite/attic/scripts/a-loop-variable-over-a-vector-of-a-struct-enum-is-the-enum.loft	refused a place assignment its type converts: TyNull to TyEnum	refused (refused a place assignment its type converts: TyNull to TyEnum)
+loft-suite/attic/scripts/a-match-on-a-struct-name-cannot-hang-the-parser.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-null-or-empty-match-arm-answers-alike-in-every-chain.loft	refused a tuple match answering this type: TyVector	refused (refused a tuple match answering this type: TyVector)
+loft-suite/attic/scripts/a-null-struct-enum-slot-leaves-its-slot-as-null.loft	refused an assignment to a nullable place: an element of TyEnum given TyOptional	pass
+loft-suite/attic/scripts/a-parameter-default-keeps-its-forward-declared-call.loft	refused a parameter default other than a constant	pass
+loft-suite/attic/scripts/a-payload-binding-warns-when-its-subject-is-given-another-variant.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-record-written-through-a-local-link-is-copied-into-it.loft	refused a `&` reference to something other than a scalar or a vector place: TyReference	pass
+loft-suite/attic/scripts/a-refused-loop-source-reports-once.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-set-called-inside-a-generic-is-decided-per-instance.loft	refused a named argument	refused (refused a named argument)
+loft-suite/attic/scripts/a-set-member-reached-in-an-instance-returns-what-the-body-was-typed-with.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-store-in-condition-position-is-refused.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-struct-enum-slot-holding-null-reads-null-wherever-it-goes.loft	refused a place assignment its type converts: TyNull to TyEnum	refused (refused a place assignment its type converts: TyNull to TyEnum)
+loft-suite/attic/scripts/a-tuple-member-write-releases-the-record-it-replaces.loft	refused a write to a tuple member that is no plain scalar, or a text member appended	pass
+loft-suite/attic/scripts/a-tuple-pattern-refuses-a-name-that-is-no-variant.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-variant-compared-in-a-condition-keeps-its-body.loft	noimage error: aborting due to 1 previous error	refused error: aborting due to 1 previous error
+loft-suite/attic/scripts/a-variant-decision-reaches-a-generic-at-the-variant.loft	fault exit -11	nobuild prog.c:41465:14: error: implicit declaration of function ‘f_2_0_area’ [-Wimplicit-function-declaration]
+loft-suite/attic/scripts/a-vector-of-vectors-element-is-read-as-its-own-handle.loft	refused an append to a collection that is not a field of a record: OpGetVector of TyVector	pass
+loft-suite/attic/scripts/a-view-of-a-const-value-is-read-only.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/a-view-of-a-droppable-member-stays-a-view.loft	refused a record item appended that is not a literal	pass
+loft-suite/attic/scripts/a-yielded-null-record-reaches-the-consumer.loft	refused a yield of an existing nullable record	pass
+loft-suite/attic/scripts/an-expression-nested-past-the-bound-is-refused.loft	fault timeout	refused (fault timeout)
+loft-suite/attic/scripts/an-instance-at-text-stages-a-self-reading-assignment.loft	refused a generic instance at text whose body holds a text set from a value reading it	refused (refused a generic instance at text whose body holds a text set from a value reading it)
+loft-suite/attic/scripts/an-unknown-subject-of-a-coalesce-reports-once.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/coroutine-yields-a-dbref-value.loft	refused an iterator of an element other than a plain scalar, a text, a record or a tuple of those	refused (refused an iterator of an element other than a plain scalar, a text, a record or a tuple of those)
+loft-suite/attic/scripts/discard-slot-per-type-795.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/filter-map-and-reduce-are-builtin-methods.loft	refused a generic instance at text whose body holds a text set from a value reading it	refused (refused a generic instance at text whose body holds a text set from a value reading it)
+loft-suite/attic/scripts/fn-ref-field-non-inline-refused.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/h3-narrow-int-width.loft	refused a vector field of records written from a literal: an item that is no literal	pass
+loft-suite/attic/scripts/match-text-payload-write-673.loft	fault FAIL test_match_text_payload_write  —  assertion failed: multi-pattern, second listed vari	fault test_match_text_payload_write: FAIL test_match_text_payload_write
+loft-suite/attic/scripts/nested-generic-monomorph.loft	fault exit 1	pass
+loft-suite/attic/scripts/nullable-heap-return-of-call-793.loft	refused a vector `return` before the body's end	refused (refused a vector `return` before the body's end)
+loft-suite/attic/scripts/one-type-variable-bound-to-two-types-names-both-parameters.loft	refused a generic call whose argument types bind no type	refused (refused a generic call whose argument types bind no type)
+loft-suite/attic/scripts/persist-bind-field-store-757.loft	fault exit 1	refused (exit 1)
+loft-suite/attic/scripts/pln102-f2-place-once.loft	fault exit 1	pass
+loft-suite/attic/scripts/pln125-a-forward-return.loft	unwritten	pass
+loft-suite/attic/scripts/recursive-vector-return-663.loft	refused a vector `return` before the body's end	refused (refused a vector `return` before the body's end)
+loft-suite/attic/scripts/the-lexer-decodes-an-escape-once.loft	noimage error: aborting due to 1 previous error	refused error: aborting due to 1 previous error
+loft-suite/attic/scripts/the-reference-par-refuses-the-two-shapes-it-warns-about.loft	refused a `par` method worker on an element of this kind: TyReference	refused (refused a `par` method worker on an element of this kind: TyReference)
+loft-suite/attic/scripts/tuple-collection-keys.loft	refused a tuple key	pass
+loft-suite/attic/scripts/two-patterns-neither-an-instance-are-not-ranked.loft	fault exit 1	refused (exit 1)

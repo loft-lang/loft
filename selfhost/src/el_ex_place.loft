@@ -458,26 +458,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
   // (`tuple_field_set_via_assign`), a tuple being the record of its members (`@FR-T-Record`).
   tuple_reads = match el_ir::unspan(p.code) { NdTuple { items: ti } => ti, _ => [] };
   if len(tuple_reads) > 0 && p.tp is TyTuple {
-    tx = el_ex_assign::expression(e, vars, rhs);
-    r0 = el_ir::unspan(tuple_reads[0]!);
-    r0 = match r0 { NdCall { def_nr: r0d, args: r0a } => if el::def(e, r0d).name == "OpRefFromChildRec" && len(r0a) == 1 { el_ir::unspan(r0a[0]!) } else { r0 }, _ => r0 };
-    first = match r0 { NdCall { args: fa } => fa, _ => [] };
-    fpos = match el_ir::unspan(first[1] ?? ir::NdNull) { NdInt { n: fp } => fp, _ => -1 };
-    tw: ir::Node? = null;
-    if op == "=" && fpos >= 0 {
-      pe = match p.tp { TyTuple { elems: tpe } => tpe, _ => [] };
-      td = if e.first_pass { -1 } else { el_types::tuple_def_of(e, pe) };
-      m0_off = if td >= 0 && len(el::def(e, td).attributes) > 0 { el_schema::field_position(e, el::def(e, td).known_type, el::def(e, td).attributes[0]!.name) } else { 0 };
-      tw = el_ex_object::tuple_field_set(e, vars, pe, first[0]!, fpos - m0_off, tx.code, tx.tp, "tuple_field_set_via_assign");
-    }
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    if tw == null {
-      el::refuse(e, "a tuple field given something other than a tuple of plain scalars and texts");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    return ex(tw!, ir::TyVoid);
+    return el_ex_tuple::assign_tuple_field(e, vars, op, p, tuple_reads, rhs);
   }
   // loft#821 (`@FR-T-Cons`): a whole tuple written into a `vector<(…)>` element is set
   // member by member in the element's record (`emit_tuple_set_ops` at the element), whichever
@@ -4069,7 +4050,6 @@ pub fn text_payload_mirror(e: el::El, vars: el_vars::Vars, v: integer, assign_co
   out
 }
 
-#long "inherited"
 // A plain number type, not null: an `integer`, a `float` or a `single` is settled on the first
 // pass, so a declaration's conversion between them is decided there.
 fn numeric_scalar(t: ir::TypeT) -> boolean {
@@ -4081,6 +4061,7 @@ fn numeric_scalar(t: ir::TypeT) -> boolean {
   }
 }
 
+#long "inherited"
 pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text, tn: integer?, rhs: integer?, value_const: boolean = false) -> Ex {
   if !special && !value_const && tn != null && rhs != null && match e.p.nodes[rhs!] { SUnary { op: uo } => uo == "&", _ => false } {
     ro = match e.p.nodes[rhs!] { SUnary { e: ue } => ue ?? -1, _ => -1 };
@@ -4097,6 +4078,12 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       return ex(ir::NdNull, ir::TyVoid);
     }
     cx = el_ex_assign::expression(e, vars, rhs!);
+    if el_ir::unspan(cx.code) is NdVar {
+      match cx.tp {
+        TyRefVar { inner: crvi } => { cx = ex(cx.code, el_types::without_deps(crvi)); },
+        _ => {}
+      }
+    }
     if !el_types::is_unknown(cx.tp) {
       _ = el_vars::change_var_type(e, vars, cv, cx.tp);
     }
@@ -4427,6 +4414,12 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if v >= 0 && el_types::base(x.tp) is TyIterator && el_ir::handle_rhs_kinds(e.b, x.code)[0]! {
     el_vars::set_skip_free(vars, v, "parse_assign_op_inner");
   }
+  if !(declared! is TyRefVar) && el_ir::unspan(x.code) is NdVar {
+    match x.tp {
+      TyRefVar { inner: drvi } => { x = ex(x.code, el_types::without_deps(drvi)); },
+      _ => {}
+    }
+  }
   if el_types::base(x.tp) is TyVector && copies_whole_vector(e, vars, x.code) && !el_ex_bind::is_link(e, rhs!) {
     return el_ex_bind::vec_copy_bind(e, vars, v, x);
   }
@@ -4451,17 +4444,22 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   prev_at = e.at;
   prev_what = e.nstore_what;
   rhs_first = el_ex_null::node_start(e, rhs!);
+  errs_before = len([for de0 in e.diags.entries if de0.level >= diagnostics::DG_ERROR { 1 }]);
   e.at = if rhs_first > 0 { rhs_first } else { e.p.nodes[rhs!].at };
-  e.nstore_what = "the local `{name}`";
+  e.nstore_what = if (declared! is TyTuple) && !(x.tp is TyOptional) { "this tuple" } else { "the local `{name}`" };
   c = if pre != null { pre } else { stored(e, vars, x, declared!) };
   e.nstore_what = prev_what;
   e.at = prev_at;
   vars.assign_seam = false;
+  errs_after = len([for de1 in e.diags.entries if de1.level >= diagnostics::DG_ERROR { 1 }]);
   // A tuple into a local declared a tuple of other member types converts member by member.
-  if c == null && x.tp is TyTuple {
+  if c == null && errs_after == errs_before && x.tp is TyTuple {
     match declared! {
       TyTuple { elems: want } => {
+        prev_tw2 = e.nstore_what;
+        e.nstore_what = "this tuple";
         c = el_ex_closure::tuple_declared(e, vars, x, want);
+        e.nstore_what = prev_tw2;
         if c != null && !e.first_pass {
           _ = el_vars::change_var_type(e, vars, v, el_ex_closure::tuple_declared_type(x, want));
         }

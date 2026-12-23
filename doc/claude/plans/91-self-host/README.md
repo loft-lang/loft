@@ -17,7 +17,10 @@ goes first again:** the lexer and the parser in loft, now; 1b's open items wait 
 program `lil_check.py` still holds (`selfhost/bench/loft_in_loft.fails.tsv`): wrong answers and
 lifetime defects first, then the refusal topics, the diagnostics the port does not give, and
 the single-program refusals, each with its port or Rust site.  It is generated:
-`python3 selfhost/bench/holdout_worklist.py` after each `lil_check.py --write`.
+`python3 selfhost/bench/holdout_worklist.py` after each `lil_check.py --write`.  The inherited
+suite attic (`loft-suite/attic/scripts`) has its companion ratchet
+`selfhost/bench/loft_in_loft.attic.fails.tsv` (`lil_check.py --attic`) and work order
+[attic-holdout-worklist.md](attic-holdout-worklist.md) (`python3 selfhost/bench/holdout_worklist.py --attic`).
 
 The path, in order, with the gate each stage passes before the next starts, is
 [§ The path](#the-path--stages-and-gates); the plan that takes it to a `loft` built with no

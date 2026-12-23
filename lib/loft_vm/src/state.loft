@@ -1921,6 +1921,12 @@ pub fn vec_keep(self: State, r: DbRef, tp: integer, lo: integer?, hi: integer?) 
   self.check_crt_fault();
 }
 
+// `Stores::vector_keep_range`: scalar self-slice `r = r[lo..hi]` in place.
+pub fn vec_keep_range(self: State, r: DbRef, tp: integer, lo: integer?, hi: integer?) {
+  crt::vec_keep(r.store_nr, r.rec, r.pos, -1, self.types[tp]!.size, lo ?? 0, hi ?? 0);
+  self.check_crt_fault();
+}
+
 // `Stores::vector_slice` / `vector_slice_view`: `r` made the elements `lo..hi` of `src`, a
 // copy or (`view`) a view of them.
 pub fn vec_slice(self: State, r: DbRef, src: DbRef, lo: integer?, hi: integer?, tp: integer, view: boolean) {

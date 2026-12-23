@@ -13,6 +13,7 @@
 
 use ir;
 use loop_shape;
+use cgen;
 use cgen::(Cx);
 use cgen_w::*;
 use cgen_fn;
@@ -364,7 +365,7 @@ fn copy(x: Cx, w: W, args: vector<ir::Node>, ind: integer, done: &boolean) -> E 
     line(w, ind, "}} else {{");
     null_arm = fresh_null_arm(x, args, d);
     if null_arm == "" {
-      null_arm = "loft_copy_record(cx, loft_types, {tp}, loft_ref_null(cx), {d}, {flags});";
+      null_arm = "loft_copy_record(cx, loft_types, {cgen::type_number(x, tp)}, loft_ref_null(cx), {d}, {flags});";
     }
     line(w, ind + 1, null_arm);
     line(w, ind, "}}");
@@ -461,7 +462,7 @@ fn write_fields(x: Cx, w: W, key: integer, d: text, s: text, base: integer, end:
       cgen_tables::copy_type(x, elem);
       add = if x.b.types[elem].linked { "loft_vec_add_array" } else { "loft_vec_add" };
       line(w, ind, "loft_set_int4(cx, {d}, {a}, INT64_C(0));");
-      line(w, ind, "{add}(cx, loft_types, {elem}, loft_field(cx, {d}, {a}), {s}.f{i});");
+      line(w, ind, "{add}(cx, loft_types, {cgen::type_number(x, elem)}, loft_field(cx, {d}, {a}), {s}.f{i});");
       continue;
     }
     line(w, ind, if rt == "f64" { "loft_set_float(cx, {d}, {a}, {s}.f{i});" } else if rt == "f32" { "loft_set_single(cx, {d}, {a}, {s}.f{i});" } else if rt == "bool" { "loft_set_byte(cx, {d}, {a}, {s}.f{i});" } else { "loft_set_int(cx, {d}, {a}, {s}.f{i});" });
@@ -1127,7 +1128,7 @@ pub fn forward(x: Cx, w: W, call: text, key: integer, buf: integer, ind: integer
   tp = opt_vr_layout::layout_record(key);
   size = cgen_ref::enum_parent_size(x.b, tp);
   cgen_tables::describe_type(x, tp);
-  line(w, ind, "if (!({b}.store_nr != 0xFFFF && {b}.rec != 0)) loft_database_typed(cx, &{b}, {size}, {tp});");
+  line(w, ind, "if (!({b}.store_nr != 0xFFFF && {b}.rec != 0)) loft_database_typed(cx, &{b}, {size}, {cgen::type_number(x, tp)});");
   write_fields(x, w, key, b, t, 0, 9223372036854775807, "", ind);
   E { code: b, kind: K_REF }
 }

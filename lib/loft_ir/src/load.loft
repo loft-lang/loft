@@ -23,6 +23,11 @@ pub fn save(b: ir::Bundle, path: text) -> boolean {
   store_persist_copy(b, path)
 }
 
+// Persist a compiled `ir::RunImage` (`loft --emit-run-image`).
+pub fn save_run(r: ir::RunImage, path: text) -> boolean {
+  store_persist_copy(r, path)
+}
+
 // The RUN image at `path` (`loft --emit-run-image`): the bytecode as the Rust writer produced
 // it, read in place.  Null when it is missing or written under another layout.
 pub fn load_run(path: text) -> ir::RunImage? {

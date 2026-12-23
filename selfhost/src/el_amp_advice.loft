@@ -298,7 +298,7 @@ pub fn warn_redundant_amp(e: el::El, vars: el_vars::Vars, d: integer, body_at: i
   rrp = returned_ref_param(e, d);
   for a in dd.attributes {
     a_nr = a#index;
-    if a.hidden || a.name == "self" || (dd.returned_ref && rrp == a_nr) {
+    if a.hidden || a.name == "self" || a.name == "both" || (dd.returned_ref && rrp == a_nr) {
       continue;
     }
     var = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));
@@ -651,7 +651,7 @@ pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks
   collect_fnref_mutated(e, body, fnref_mut);
   for a in dd.attributes {
     a_nr = a#index;
-    if a.hidden || a.value_const || a.name == "self" || (dd.returned_ref && (rrp == a_nr || dd.def_type == el::DT_GENERIC)) {
+    if a.hidden || a.value_const || a.name == "self" || a.name == "both" || (dd.returned_ref && (rrp == a_nr || dd.def_type == el::DT_GENERIC)) {
       continue;
     }
     var = el_vars::var(vars, a.name, el_vars::kind_of(a.name_made));

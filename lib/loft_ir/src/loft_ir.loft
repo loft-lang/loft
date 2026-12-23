@@ -24,3 +24,5 @@ use gen_facts;
 use ret_adopt;
 use lower;
 use char_walk;
+use lib_ids;
+use per_file;

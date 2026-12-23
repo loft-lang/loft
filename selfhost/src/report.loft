@@ -1022,6 +1022,10 @@ fn type_deps(t: ir::TypeT) -> vector<integer> {
   }
 }
 
+pub fn type_count_of(b: ir::Bundle) -> integer {
+  len(b.types)
+}
+
 pub fn defs_report(b: ir::Bundle, from: integer, templates: boolean = false) -> text {
   r = "";
   for d in b.data.definitions {

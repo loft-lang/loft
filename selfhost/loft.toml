@@ -18,3 +18,4 @@ loft_opt     = { path = "../lib/loft_opt" }
 loft_bgen    = { path = "../lib/loft_bgen" }
 loft_vm      = { path = "../lib/loft_vm" }
 loft_cgen    = { path = "../lib/loft_cgen" }
+process      = { path = "../lib/process" }

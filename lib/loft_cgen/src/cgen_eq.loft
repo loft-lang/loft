@@ -8,6 +8,7 @@
 // Part of the native C generator (`@I68`).
 
 use ir;
+use cgen;
 use cgen::(Cx);
 use cgen_tables;
 
@@ -65,7 +66,7 @@ fn eq_fields_reach(x: Cx, fields: vector<ir::DbField>) -> text {
 }
 
 // `eq_fn`: the C function that compares two values of type `tp`.
-pub fn eq_fn(tp: integer) -> text {
+pub fn eq_fn(x: Cx, tp: integer) -> text {
   if tp == 0 || tp == 1 {
     "loft_eq_long"
   } else if tp == 2 {
@@ -79,11 +80,11 @@ pub fn eq_fn(tp: integer) -> text {
   } else if tp == 6 {
     "loft_eq_u32"
   } else {
-    "loft_eq{tp}"
+    "loft_eq{cgen::table_suffix(x, tp)}"
   }
 }
 
-fn eq_fields(fields: vector<ir::DbField>, ind: text) -> text {
+fn eq_fields(x: Cx, fields: vector<ir::DbField>, ind: text) -> text {
   out = "";
   for f in fields {
     if !compared(f) {
@@ -94,9 +95,9 @@ fn eq_fields(fields: vector<ir::DbField>, ind: text) -> text {
     test = if f.name == "enum" {
       "loft_eq_byte(cx, {pa}, {pb})"
     } else if f.target != 65535 {
-      "loft_eq_reference(cx, {pa}, {pb}, {f.target}, {eq_fn(f.target)})"
+      "loft_eq_reference(cx, {pa}, {pb}, {cgen::type_number(x, f.target)}, {eq_fn(x, f.target)})"
     } else {
-      "{eq_fn(f.content)}(cx, {pa}, {pb})"
+      "{eq_fn(x, f.content)}(cx, {pa}, {pb})"
     };
     out += "{ind}if (!{test}) return 0;\n";
   }
@@ -106,23 +107,18 @@ fn eq_fields(fields: vector<ir::DbField>, ind: text) -> text {
 // `eq_code`: every registered type's comparison.
 pub fn eq_code(x: Cx) -> text {
   out = "";
-  for on in x.eqs {
-    if on {
-      out += "static int loft_eq{on#index}(loft_cx *cx, loft_ref a, loft_ref b);\n";
-    }
+  tps = cgen::table_order(x, x.eqs);
+  for tp in tps {
+    out += "static int loft_eq{cgen::table_suffix(x, tp)}(loft_cx *cx, loft_ref a, loft_ref b);\n";
   }
-  for on in x.eqs {
-    if !on {
-      continue;
-    }
-    tp = on#index;
+  for tp in tps {
     t = x.b.types[tp]!;
-    out += "static int loft_eq{tp}(loft_cx *cx, loft_ref a, loft_ref b) {{\n";
+    out += "static int loft_eq{cgen::table_suffix(x, tp)}(loft_cx *cx, loft_ref a, loft_ref b) {{\n";
     out += "    if (loft_same_place(cx, a, b)) return 1;\n";
     out += "    if (a.rec == 0 || b.rec == 0) return a.rec == 0 && b.rec == 0;\n";
     out += match t.parts[0]! {
-      PtStruct { fields } => eq_fields(fields, "    ") + "    return 1;\n",
-      PtEnumValue { value: _, fields } => eq_fields(fields, "    ") + "    return 1;\n",
+      PtStruct { fields } => eq_fields(x, fields, "    ") + "    return 1;\n",
+      PtEnumValue { value: _, fields } => eq_fields(x, fields, "    ") + "    return 1;\n",
       PtEnum { values } => enum_eq(x, values),
       PtHash { content, fields: _ } => keyed_eq(x, tp, content, 1),
       PtIndex { content, keys: _ } => keyed_eq(x, tp, content, 2),
@@ -130,9 +126,9 @@ pub fn eq_code(x: Cx) -> text {
       PtArray { content } => keyed_eq(x, tp, content, 0),
       PtRadix { content, fields: _ } => keyed_eq(x, tp, content, 3),
       PtTrie { content, key: _ } => keyed_eq(x, tp, content, 3),
-      PtVector { content } => "    return loft_eq_vector(cx, a, b, {x.b.types[content]!.size}, {eq_fn(content)}, {nests(x, content)});\n",
-      PtSorted { content, keys: _ } => "    return loft_eq_vector(cx, a, b, {x.b.types[content]!.size}, {eq_fn(content)}, {nests(x, content)});\n",
-      PtChildRec { content } => "    return loft_eq_child(cx, a, b, {eq_fn(content)});\n",
+      PtVector { content } => "    return loft_eq_vector(cx, a, b, {x.b.types[content]!.size}, {eq_fn(x, content)}, {nests(x, content)});\n",
+      PtSorted { content, keys: _ } => "    return loft_eq_vector(cx, a, b, {x.b.types[content]!.size}, {eq_fn(x, content)}, {nests(x, content)});\n",
+      PtChildRec { content } => "    return loft_eq_child(cx, a, b, {eq_fn(x, content)});\n",
       PtByte { start, nullable: _ } => "    (void) {start};\n    return loft_eq_byte(cx, a, b);\n",
       PtShort { start: _, nullable: _ } => "    return loft_eq_u16(cx, a, b);\n",
       PtShortRaw { start: _, nullable: _ } => "    return loft_eq_u16(cx, a, b);\n",
@@ -151,7 +147,7 @@ fn enum_eq(x: Cx, values: vector<ir::EnumPair>) -> text {
     if v.nr >= 0 && v.nr < len(x.b.types) {
       match x.b.types[v.nr]!.parts[0]! {
         PtEnumValue { value: _, fields } => {
-          out += "    case {v#index + 1}:\n" + eq_fields(fields, "        ") + "        return 1;\n";
+          out += "    case {v#index + 1}:\n" + eq_fields(x, fields, "        ") + "        return 1;\n";
         },
         _ => {},
       }
@@ -162,7 +158,7 @@ fn enum_eq(x: Cx, values: vector<ir::EnumPair>) -> text {
 
 fn keyed_eq(x: Cx, tp: integer, elem: integer, kind: integer) -> text {
   keys = cgen_tables::keys_name(x, tp);
-  "    return loft_eq_keyed(cx, a, b, {kind}, {keys}, {len(x.b.types[tp]!.keys)}, {eq_fn(elem)});\n"
+  "    return loft_eq_keyed(cx, a, b, {kind}, {keys}, {len(x.b.types[tp]!.keys)}, {eq_fn(x, elem)});\n"
 }
 
 // `@FR-F-Render-Child`: 1 when an element of type `elem` can nest, so `loft_eq_vector` compares

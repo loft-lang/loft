@@ -88,6 +88,8 @@ struct Keys {
     /// The file declares a loft function with a body (`@bodied`): only then does its unit hold
     /// anything.
     bodied: bool,
+    /// Each function's key and the keys of the functions it calls (`@calls`, @PLN249 B18).
+    calls: Vec<(String, Vec<String>)>,
 }
 
 fn read_keys(path: &Path) -> Option<Keys> {
@@ -99,6 +101,7 @@ fn read_keys(path: &Path) -> Option<Keys> {
         api: String::new(),
         components: None,
         bodied: false,
+        calls: Vec::new(),
     };
     for line in text.lines() {
         if let Some(v) = line.strip_prefix("@source ") {
@@ -118,6 +121,12 @@ fn read_keys(path: &Path) -> Option<Keys> {
             keys.api = v.to_string();
         } else if line.starts_with("@bodied ") {
             keys.bodied = true;
+        } else if let Some(v) = line.strip_prefix("@calls ") {
+            let mut words = v.split(' ').skip(1);
+            if let Some(own) = words.next() {
+                keys.calls
+                    .push((own.to_string(), words.map(str::to_string).collect()));
+            }
         }
     }
     Some(keys)
@@ -321,13 +330,16 @@ pub(crate) fn prepare(
                 )
             })
             .collect();
-        for &g in &jobs {
-            for &i in &groups[g] {
-                remove_header(&hdr, &libs[i].label);
-            }
-        }
-        prepared.front_ends += run_level(&prepared, abs_file, lib_flags, &groups, &libs, &jobs)?;
-        rebuilt += jobs.iter().map(|&g| groups[g].len()).sum::<usize>();
+        rebuilt += build_level(
+            &mut prepared,
+            abs_file,
+            lib_flags,
+            &groups,
+            &libs,
+            &jobs,
+            &dirty,
+            &before,
+        )?;
         // A header whose `@api` moved rebuilds the files that use it.
         for (&i, old) in &before {
             let label = libs[i].label.clone();
@@ -352,6 +364,123 @@ pub(crate) fn prepare(
     }
     crate::build_times::reused_libraries(libs.len() - rebuilt.min(libs.len()), false);
     Ok(prepared)
+}
+
+/// Build the groups `jobs` of one level (@PLN249 B18): a group of more than one file with one
+/// dirty member, the others' headers fresh, runs that member's front end alone against them,
+/// unless the headers put it in a cross-file call cycle ([`in_call_cycles`]); the group is built
+/// whole when that fails (a call cycle the edit made, a partner that cannot be placed or is
+/// reached by no `use`) or the member's `@api` moved, which its partners read.
+/// `LOFT_NO_LONE_MEMBER=1` builds every group whole.  `before` holds each member's `@api`
+/// before the level ran; how many files were built is returned.
+///
+/// # Errors
+/// A group that does not compile: its process's diagnostics.
+#[allow(clippy::too_many_arguments)]
+fn build_level(
+    prepared: &mut Prepared,
+    abs_file: &str,
+    lib_flags: &[String],
+    groups: &[Vec<usize>],
+    libs: &[Lib],
+    jobs: &[usize],
+    dirty: &HashSet<usize>,
+    before: &HashMap<usize, String>,
+) -> Result<usize, Stop> {
+    let hdr = prepared.hdr.clone();
+    let mut rebuilt = 0;
+    let lone_ok = std::env::var_os("LOFT_NO_LONE_MEMBER").is_none();
+    let cycles = if lone_ok {
+        in_call_cycles(libs)
+    } else {
+        HashSet::new()
+    };
+    let plan: Vec<Job> = jobs
+        .iter()
+        .map(|&g| {
+            let edited: Vec<usize> = groups[g]
+                .iter()
+                .copied()
+                .filter(|i| dirty.contains(i))
+                .collect();
+            if lone_ok && groups[g].len() > 1 && edited.len() == 1 && !cycles.contains(&edited[0]) {
+                Job {
+                    group: g,
+                    members: edited,
+                    lone: true,
+                }
+            } else {
+                Job {
+                    group: g,
+                    members: groups[g].clone(),
+                    lone: false,
+                }
+            }
+        })
+        .collect();
+    for job in &plan {
+        for &i in &job.members {
+            remove_header(&hdr, &libs[i].label);
+        }
+    }
+    let results = run_level(prepared, abs_file, lib_flags, libs, &plan)?;
+    prepared.front_ends += plan.len();
+    let mut whole: Vec<Job> = Vec::new();
+    for (job, result) in plan.iter().zip(results) {
+        match result {
+            // A member that fails alone is built with its group, whose diagnostics are the
+            // program's: a refusal (`LONE_REFUSED`), or a name only a partner reached by
+            // no `use` declares — a group is also formed by a type a file names.
+            Err(e) if job.lone => {
+                if trace() {
+                    let msg = match &e {
+                        Stop::Refused(s) | Stop::Failed(s) => s.as_str(),
+                    };
+                    let why = msg
+                        .lines()
+                        .find(|l| {
+                            l.contains(loft::per_file::LONE_REFUSED) || l.starts_with("error")
+                        })
+                        .unwrap_or_default();
+                    eprintln!("per-file: alone it answered {why}");
+                }
+            }
+            Err(e) => return Err(e),
+            Ok(()) if job.lone => {
+                let i = job.members[0];
+                let moved = read_keys(&with_ext(&header_file(&hdr, &libs[i].label), "keys"))
+                    .map(|k| k.api)
+                    .unwrap_or_default()
+                    != before.get(&i).cloned().unwrap_or_default();
+                if !moved {
+                    rebuilt += 1;
+                    continue;
+                }
+            }
+            Ok(()) => {
+                rebuilt += job.members.len();
+                continue;
+            }
+        }
+        whole.push(Job {
+            group: job.group,
+            members: groups[job.group].clone(),
+            lone: false,
+        });
+    }
+    if !whole.is_empty() {
+        for job in &whole {
+            for &i in &job.members {
+                remove_header(&hdr, &libs[i].label);
+            }
+        }
+        for result in run_level(prepared, abs_file, lib_flags, libs, &whole)? {
+            result?;
+        }
+        prepared.front_ends += whole.len();
+        rebuilt += whole.iter().map(|j| j.members.len()).sum::<usize>();
+    }
+    Ok(rebuilt)
 }
 
 /// `LOFT_TRACE_PER_FILE`: name each library front end the build runs and each unit it compiles
@@ -395,19 +524,27 @@ fn levels_of(libs: &[Lib], groups: &[Vec<usize>]) -> Vec<usize> {
     level_of
 }
 
-/// Build the groups `jobs` of one level, `LOFT_C_UNITS_JOBS` processes at a time: a pool of
-/// workers each taking the next group, so a slow file holds back no other; how many ran.
+/// One front end a level runs: the files of group `group` it builds, all of them or (`lone`,
+/// @PLN249 B18) its one dirty member against the other members' headers.
+struct Job {
+    group: usize,
+    members: Vec<usize>,
+    lone: bool,
+}
+
+/// Build the `jobs` of one level, `LOFT_C_UNITS_JOBS` processes at a time: a pool of
+/// workers each taking the next job, so a slow file holds back no other; each job's result,
+/// in `jobs` order — a job that does not compile answers its process's diagnostics.
 ///
 /// # Errors
-/// The first group in `jobs` order that does not compile: its process's diagnostics.
+/// A worker thread that panicked.
 fn run_level(
     prepared: &Prepared,
     abs_file: &str,
     lib_flags: &[String],
-    groups: &[Vec<usize>],
     libs: &[Lib],
-    jobs: &[usize],
-) -> Result<usize, Stop> {
+    jobs: &[Job],
+) -> Result<Vec<Result<(), Stop>>, Stop> {
     let width = crate::c_driver::units_jobs().max(1);
     let begin = std::time::Instant::now();
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -418,9 +555,9 @@ fn run_level(
             s.spawn(|| {
                 loop {
                     let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(&g) = jobs.get(k) else { break };
-                    let members: Vec<&Lib> = groups[g].iter().map(|&i| &libs[i]).collect();
-                    let r = run_job(prepared, abs_file, lib_flags, g, &members);
+                    let Some(job) = jobs.get(k) else { break };
+                    let members: Vec<&Lib> = job.members.iter().map(|&i| &libs[i]).collect();
+                    let r = run_job(prepared, abs_file, lib_flags, job.group, &members, job.lone);
                     if let Ok(mut all) = results.lock() {
                         all.push((k, r));
                     }
@@ -436,11 +573,12 @@ fn run_level(
     }
     all.sort_by_key(|(k, _)| *k);
     let mut procs = Vec::with_capacity(all.len());
+    let mut out = Vec::with_capacity(all.len());
     for (_, r) in all {
-        procs.push(r?);
+        out.push(r.map(|p| procs.push(p)));
     }
     crate::build_times::phase("library front ends", width, begin, procs, 0, "");
-    Ok(jobs.len())
+    Ok(out)
 }
 
 fn with_ext(p: &Path, ext: &str) -> PathBuf {
@@ -481,6 +619,7 @@ fn known_libs(state: &Path, hdr: &Path) -> Vec<Lib> {
                 api: String::new(),
                 components: None,
                 bodied: false,
+                calls: Vec::new(),
             }),
         );
     }
@@ -514,6 +653,40 @@ fn forget_unknown_headers(hdr: &Path, libs: &[Lib]) {
 }
 
 /// The libraries in groups of files that use each other, each group after the groups it uses.
+/// @PLN249 B18 — the files a function of which is in a cycle of calls with another file's, by
+/// the calls their headers name (`@calls`): a member of these built alone would be refused
+/// (`Parser::refuse_lone_cycles`), so the driver builds its group at once.  The headers are
+/// the last build's: an edit that joins a file to such a cycle is refused by its lone job.
+fn in_call_cycles(libs: &[Lib]) -> HashSet<usize> {
+    let mut node: HashMap<&str, u32> = HashMap::new();
+    let mut file_of: Vec<usize> = Vec::new();
+    for (i, l) in libs.iter().enumerate() {
+        for (own, _) in l.keys.iter().flat_map(|k| &k.calls) {
+            node.entry(own.as_str()).or_insert_with(|| {
+                file_of.push(i);
+                file_of.len() as u32 - 1
+            });
+        }
+    }
+    let mut edges: Vec<Vec<u32>> = vec![Vec::new(); file_of.len()];
+    for l in libs {
+        for (own, callees) in l.keys.iter().flat_map(|k| &k.calls) {
+            let from = node[own.as_str()] as usize;
+            edges[from].extend(callees.iter().filter_map(|c| node.get(c.as_str()).copied()));
+        }
+    }
+    let mut out = HashSet::new();
+    for group in
+        loft::frame_calls::sccs_of_all(file_of.len() as u32, &|n| &edges[n as usize]).iter()
+    {
+        let files: HashSet<usize> = group.iter().map(|&n| file_of[n as usize]).collect();
+        if files.len() > 1 {
+            out.extend(files);
+        }
+    }
+    out
+}
+
 fn ordered_groups(libs: &[Lib]) -> Vec<Vec<usize>> {
     let index: HashMap<&str, u32> = libs
         .iter()
@@ -550,8 +723,13 @@ fn run_job(
     lib_flags: &[String],
     job: usize,
     members: &[&Lib],
+    lone: bool,
 ) -> Result<crate::build_times::Proc, Stop> {
-    let work = prepared.state.join("jobs").join(job.to_string());
+    // A directory no other build of the program writes at the same time.
+    let work = prepared
+        .state
+        .join("jobs")
+        .join(format!("{job}-{}", fa::scratch_tag()));
     let _ = fa::remove_dir_all(&work);
     let new_hdr = work.join("hdr");
     fa::create_dir_all(&new_hdr).map_err(|e| e.to_string())?;
@@ -578,7 +756,7 @@ fn run_job(
     args.push("--native-emit".to_string());
     args.push(out.to_string_lossy().to_string());
     args.push(root.to_string_lossy().to_string());
-    let env = [
+    let mut env = vec![
         ("LOFT_HEADERS", prepared.hdr.to_string_lossy().to_string()),
         ("LOFT_WRITE_HEADERS", new_hdr.to_string_lossy().to_string()),
         ("LOFT_C_UNITS", "1".to_string()),
@@ -587,6 +765,9 @@ fn run_job(
         ("LOFT_SOURCE_ROOTS", prepared.roots.clone()),
         ("LOFT_NO_CACHE", "1".to_string()),
     ];
+    if lone {
+        env.push(("LOFT_LONE_MEMBER", "1".to_string()));
+    }
     for a in &args {
         cmd.push_arg(a);
     }
@@ -616,6 +797,9 @@ fn run_job(
     if trace() {
         let names: Vec<&str> = members.iter().map(|m| m.path.as_str()).collect();
         eprintln!("per-file: front end {}", names.join(" "));
+        if lone {
+            eprintln!("per-file: built alone {}", names.join(" "));
+        }
     }
     let start = std::time::Instant::now();
     let ran = cmd
@@ -690,11 +874,7 @@ fn run_job(
         if !own.contains(&path) || body.contains(loft::c::SPLIT_PLACED) {
             continue;
         }
-        store_unit(
-            &prepared.units,
-            &path,
-            &format!("{}{name}*/\n{body}", loft::c::SPLIT_UNIT),
-        )?;
+        store_unit(&prepared.units, &path, &stored_unit(prepared, &path, body))?;
         stored.insert(path);
     }
     let mut rows = Vec::new();
@@ -747,6 +927,26 @@ fn run_job(
         cpu_ms: ran.cpu_ms,
         peak_kib: ran.peak_kib,
     })
+}
+
+/// The unit of library file `path` as it is stored: its marker names the file from the
+/// program's roots (`source_name::name`), however the process that built it opened the file —
+/// by the path a job is handed, or by the one a `use` found — so a unit is the same text
+/// whichever build wrote it.
+fn stored_unit(prepared: &Prepared, path: &str, body: &str) -> String {
+    let (main_dir, std_dir) = prepared
+        .roots
+        .split_once('\n')
+        .unwrap_or((&prepared.roots, ""));
+    let roots = loft::source_name::Roots {
+        main_dir: main_dir.to_string(),
+        std_dir: std_dir.to_string(),
+    };
+    format!(
+        "{}file {}*/\n{body}",
+        loft::c::SPLIT_UNIT,
+        loft::source_name::name(path, &roots)
+    )
 }
 
 fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
@@ -824,6 +1024,7 @@ pub(crate) fn splice(
         match path.as_deref() {
             Some(path) if placed.contains(path) => {}
             Some(path) if path != abs_file && !body.contains(loft::c::SPLIT_PLACED) => {
+                let unit = stored_unit(prepared, path, body);
                 store_unit(&prepared.units, path, &unit)?;
                 stored.insert(path.to_string());
                 head.push(unit);

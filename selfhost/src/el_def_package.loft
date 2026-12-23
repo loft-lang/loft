@@ -33,6 +33,32 @@ use el_ir;
 use own;
 use el_definitions;
 use el_diag;
+use per_file;
+use el_headers;
+
+fn note_placed_use(e: el::El, into_src: integer, qual: text, lib_src: integer) {
+  if !e.placed.per_file || qual == "" || lib_src < 0 || into_src == lib_src {
+    return;
+  }
+  for bu in e.placed.bare_uses {
+    if bu.into_source == into_src && bu.qual == qual && bu.lib_source == lib_src {
+      return;
+    }
+  }
+  e.placed.bare_uses += [per_file::PlacedUse { into_source: into_src, qual: qual, lib_source: lib_src }];
+}
+
+fn note_placed_import(e: el::El, into_src: integer, lib_src: integer, name: text, bind: text, public: boolean) {
+  if !e.placed.per_file || lib_src < 0 || into_src == lib_src {
+    return;
+  }
+  for ai in e.placed.applied_imports {
+    if ai.into_source == into_src && ai.lib_source == lib_src && ai.name == name && ai.bind == bind && ai.public == public {
+      return;
+    }
+  }
+  e.placed.applied_imports += [per_file::PlacedImport { into_source: into_src, lib_source: lib_src, name: name, bind: bind, public: public }];
+}
 
 // `parse_file`'s use region: a library is loaded the first time a `use` names it — elaborated
 // under a source of its own, ahead of this file's definitions, as the Rust parser switches to
@@ -121,6 +147,31 @@ fn use_decl(e: el::El, it: integer) {
     target = if own { "self::{lib}" } else { lib };
     el::diag_error(e, use_at, "`pub use {target};` passes nothing on — a bare `use` binds only the `{target}::` qualifier.  Write `pub use {target}::*;` to pass on all its names, or `pub use {target}::(…);` for some");
   }
+  // @PLN249 (`LOFT_UNIT_USE` `<id>=<label>=<file>`): synthetic root binding a per-file member.
+  if !own {
+    ub = per_file::find_unit_bind(lib);
+    if ub != null {
+      if !el::use_exists(e, ub!.id) {
+        load_library_labeled(e, ub!.id, alias, ub!.path, ub!.label);
+      } else if alias != "" {
+        el::use_alias(e, alias, el::get_source(e, ub!.id));
+      }
+      if !el::use_exists(e, ub!.id) {
+        return;
+      }
+      usrc = el::get_source(e, ub!.id);
+      note_placed_use(e, e.source, if alias != "" { alias } else { ub!.id }, usrc);
+      uimports: vector<el::ImportName> = [];
+      for un in names {
+        match e.p.nodes[un] {
+          SImport { name: uin, alias: ubind } => { uimports += [el::ImportName { name: uin, bind: if ubind == "" { uin } else { ubind } }]; },
+          _ => {}
+        }
+      }
+      e.pending += [el::PendingImport { for_source: e.source, lib_source: usrc, star: star, names: uimports, public: public }];
+      return;
+    }
+  }
   root = package_root(e.file);
   pkg = if root != "" { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
   if own {
@@ -143,6 +194,7 @@ fn use_decl(e: el::El, it: integer) {
       return;
     }
     ksrc = el::get_source(e, key);
+    note_placed_use(e, e.source, if alias != "" { alias } else { lib }, ksrc);
     kimports: vector<el::ImportName> = [];
     for kn in names {
       match e.p.nodes[kn] {
@@ -170,6 +222,7 @@ fn use_decl(e: el::El, it: integer) {
         return;
       }
       ksrc = el::get_source(e, key);
+      note_placed_use(e, e.source, if alias != "" { alias } else { lib }, ksrc);
       kimports: vector<el::ImportName> = [];
       for kn in names {
         match e.p.nodes[kn] {
@@ -211,6 +264,7 @@ fn use_decl(e: el::El, it: integer) {
   if alias != "" {
     el::use_alias(e, alias, src);
   }
+  note_placed_use(e, e.source, if alias != "" { alias } else { lib }, src);
   imports: vector<el::ImportName> = [];
   for n in names {
     match e.p.nodes[n] {
@@ -248,12 +302,21 @@ fn source_loaded_from(e: el::El, f: text) -> integer {
 // read, so a call inside it qualified with its own name (`graphics::color_r` in
 // `graphics.loft`) finds it (loft#656).
 fn load_library(e: el::El, id: text, alias: text, f: text) {
+  load_library_labeled(e, id, alias, f, "");
+}
+
+fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: text) {
   existing = source_loaded_from(e, f);
   if existing >= 0 {
     el::use_alias(e, id, existing);
     if alias != "" {
       el::use_alias(e, alias, existing);
     }
+    return;
+  }
+  pk = package_key(f);
+  eff_lbl = if forced_lbl != "" { forced_lbl } else if pk != "" { pk } else { id };
+  if el_headers::try_place_library(e, id, alias, f, eff_lbl, load_library) {
     return;
   }
   src = file(f).content() ?? "";
@@ -273,7 +336,14 @@ fn load_library(e: el::El, id: text, alias: text, f: text) {
   e.loading += [keep_source];
   el::use_add(e, id);
   el::note_source_file(e, e.source, f);
-  el::key_source(e, e.source, package_key(f));
+  el::key_source(e, e.source, if forced_lbl != "" { forced_lbl } else { pk });
+  if e.placed.per_file {
+    per_file::set_source_label(e.placed, e.source, eff_lbl);
+    per_file::set_source_path(e.placed, e.source, el::absolute(f));
+    if per_file::lone_member() && len(e.loading) == 1 && e.loading[0] == el::MAIN_SOURCE && !e.placed.lone_sources.contains(e.source) {
+      e.placed.lone_sources += [e.source];
+    }
+  }
   if alias != "" {
     el::use_alias(e, alias, e.source);
   }
@@ -412,10 +482,12 @@ fn apply_pending_imports(e: el::El) {
     e.applied_imports += [pi];
     el::import_operators(e, pi.lib_source, cur);
     if pi.star {
+      note_placed_import(e, cur, pi.lib_source, "*", "*", pi.public);
       el::import_all(e, pi.lib_source, cur, pi.public);
     } else {
       suspended = e.loading.contains(pi.lib_source);
       for n in pi.names {
+        note_placed_import(e, cur, pi.lib_source, n.name, n.bind, pi.public);
         if !el::import_name(e, pi.lib_source, cur, n.name, n.bind, pi.public) {
           if suspended {
             if e.first_pass {

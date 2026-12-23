@@ -598,6 +598,10 @@ fn defined_name(l: text) -> Defined? {
 // whole text is what names them.  Repeated until nothing changes, since a function dropped may
 // have been its callee's last caller.
 pub fn drop_unnamed(program: text, runtime_end: text) -> text {
+  drop_unnamed_keeping(program, runtime_end, [])
+}
+
+pub fn drop_unnamed_keeping(program: text, runtime_end: text, keep: vector<text>) -> text {
   found = program.find(runtime_end) ?? return program;
   at = found + runtime_end.size();
   runtime = program[0..at];
@@ -636,7 +640,7 @@ pub fn drop_unnamed(program: text, runtime_end: text) -> text {
     while i < len(lines) {
       l = lines[i]!;
       d = defined_name(l);
-      unused = d != null && d.name != "main"
+      unused = d != null && d.name != "main" && !keep.contains(d.name)
         && count_of(counts, d.name) <= count_of(decls, d.name) + count_of(own, d.name);
       if d != null && unused && d.opens {
         changed = true;

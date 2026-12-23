@@ -1,0 +1,1110 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native generators: one written C unit cut into the units of a split build
+// @PLN229 — one written unit cut into the units of a split build (`@C169` split-build exception)
+// @PLN249 — per-file unit cutting, exported linkage, and `@copy` duplication
+
+pub const SPLIT_COPY = "@copy";
+
+// Assemble `/*@LOFT_...` markers at runtime so compiling `cgen_units` itself through `--native-c`
+// never emits a literal `/*@LOFT_...` sequence into `cgen_units`'s own C source.
+fn c_mark(tail: text) -> text {
+  open = "/";
+  "{open}*@LOFT_{tail}"
+}
+
+pub fn split_shared() -> text {
+  "\n{c_mark("SPLIT_SHARED*/")}\n"
+}
+
+pub fn split_fn() -> text {
+  c_mark("SPLIT_FN ")
+}
+
+pub fn split_placed() -> text {
+  c_mark("PLACED*/")
+}
+
+pub fn split_fn_end() -> text {
+  c_mark("SPLIT_FN_END*/")
+}
+
+pub fn split_unit() -> text {
+  c_mark("UNIT ")
+}
+
+pub fn copy_mark() -> text {
+  c_mark("COPY ")
+}
+
+struct IdEntry {
+  name: text,
+}
+
+struct StrMapEntry {
+  key: text,
+  val: text,
+}
+
+struct IntMapEntry {
+  key: text,
+  val: integer,
+}
+
+struct HeadItem {
+  body: text,
+  defines: vector<text>,
+  always: boolean,
+}
+
+struct CopyChunk {
+  defines: vector<text>,
+  body: text,
+}
+
+struct FileUnit {
+  file: text,
+  body: text,
+}
+
+struct ProtoPair {
+  name: text,
+  line: text,
+}
+
+fn is_alnum_under(c: integer) -> boolean {
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+fn is_digit(c: integer) -> boolean {
+  c >= 48 && c <= 57
+}
+
+fn is_upper(c: integer) -> boolean {
+  c >= 65 && c <= 90
+}
+
+fn split_lines_inclusive(s: text) -> vector<text> {
+  out: vector<text> = [];
+  if s == "" {
+    return out;
+  }
+  parts = s.split('\n');
+  n = len(parts);
+  for i in 0..n {
+    p = parts[i]!;
+    if i + 1 < n {
+      out += ["{p}\n"];
+    } else if p != "" {
+      out += [p];
+    }
+  }
+  out
+}
+
+pub fn without_storage(line: text) -> text {
+  rest = line;
+  for _ in 0..8 {
+    if rest.starts_with("static ") {
+      rest = rest[7..rest.size()];
+    } else if rest.starts_with("inline ") {
+      rest = rest[7..rest.size()];
+    } else if rest.starts_with("LOFT_HOT_INLINE ") {
+      rest = rest[16..rest.size()];
+    } else {
+      return rest;
+    }
+  }
+  rest
+}
+
+pub fn function_name(line: text) -> text? {
+  if line == "" {
+    return null;
+  }
+  c0 = line.byte_at(0);
+  if c0 == 32 || c0 == 9 || c0 == 35 || c0 == 47 || c0 == 125 || c0 == 123 {
+    return null;
+  }
+  paren = line.find("(") ?? return null;
+  if paren + 1 < line.size() && line.byte_at(paren + 1) == 42 {
+    return null;
+  }
+  head = line[0..paren];
+  if head.find("=") != null || head.find("\"") != null {
+    return null;
+  }
+  th = head.trim_end();
+  if th == "" {
+    return null;
+  }
+  end = th.size();
+  start = end;
+  #decreases start
+  while start > 0 && is_alnum_under(th.byte_at(start - 1)) {
+    start -= 1;
+  }
+  name = th[start..end];
+  if name == "" || is_digit(name.byte_at(0)) {
+    return null;
+  }
+  name
+}
+
+fn is_definition(line: text) -> boolean {
+  line.trim_end().ends_with("{{")
+}
+
+fn has_id(set: hash<IdEntry[name]>, k: text) -> boolean {
+  set[k] != null
+}
+
+fn add_id(set: &hash<IdEntry[name]>, k: text) {
+  if k != "" && set[k] == null {
+    set += [IdEntry { name: k }];
+  }
+}
+
+fn give_linkage(src: text, defined: hash<IdEntry[name]>, prototypes: boolean) -> text {
+  out = "";
+  for line in split_lines_inclusive(src) {
+    bare = without_storage(line);
+    fn_nm = function_name(bare);
+    rewrite = bare.size() != line.size()
+      && fn_nm != null
+      && has_id(defined, fn_nm!)
+      && (is_definition(bare) || (prototypes && bare.trim_end().ends_with(";")));
+    out += if rewrite { bare } else { line };
+  }
+  out
+}
+
+pub fn identifiers(src: text) -> hash<IdEntry[name]> {
+  out: hash<IdEntry[name]> = [];
+  n = src.size();
+  i = 0;
+  #decreases n - i
+  while i < n {
+    c = src.byte_at(i);
+    if c == 47 && i + 1 < n && src.byte_at(i + 1) == 42 {
+      rel = src[i + 2..n].find("*/");
+      i = if rel == null { n } else { i + 4 + rel! };
+    } else if c == 47 && i + 1 < n && src.byte_at(i + 1) == 47 {
+      rel = src[i..n].find("\n");
+      i = if rel == null { n } else { i + rel! };
+    } else if c == 34 || c == 39 {
+      q = c;
+      i += 1;
+      #decreases n - i
+      while i < n && src.byte_at(i) != q {
+        i += if src.byte_at(i) == 92 { 2 } else { 1 };
+      }
+      if i < n {
+        i += 1;
+      }
+    } else if is_alnum_under(c) {
+      start = i;
+      #decreases n - i
+      while i < n && is_alnum_under(src.byte_at(i)) {
+        i += 1;
+      }
+      if !is_digit(c) {
+        add_id(out, src[start..i]);
+      }
+    } else {
+      i += 1;
+    }
+  }
+  out
+}
+
+fn plain_runtime_fn(line: text) -> text? {
+  if !line.starts_with("static ") {
+    return null;
+  }
+  rest = line[7..line.size()];
+  if rest == "" || is_upper(rest.byte_at(0)) || rest.starts_with("inline ") {
+    return null;
+  }
+  function_name(rest)
+}
+
+struct RuntimeSplit {
+  hot: text,
+  cold: text,
+  callbacks: hash<IdEntry[name]>,
+}
+
+fn split_runtime(runtime: text) -> RuntimeSplit {
+  lines = split_lines_inclusive(runtime);
+  cold_names: hash<IdEntry[name]> = [];
+  defined: hash<IdEntry[name]> = [];
+  for line in lines {
+    if !line.trim_end().ends_with(";") {
+      fn_nm = function_name(without_storage(line));
+      if fn_nm != null {
+        add_id(defined, fn_nm!);
+      }
+    }
+    if is_definition(line) {
+      pn = plain_runtime_fn(line);
+      if pn != null {
+        add_id(cold_names, pn!);
+      }
+    }
+  }
+  callbacks: hash<IdEntry[name]> = [];
+  for line in lines {
+    if !is_definition(line) && line.trim_end().ends_with(";") {
+      pn = plain_runtime_fn(line);
+      if pn != null && !has_id(defined, pn!) {
+        add_id(callbacks, pn!);
+      }
+    }
+  }
+  hot = "";
+  cold = "";
+  i = 0;
+  n = len(lines);
+  #decreases n - i
+  while i < n {
+    line = lines[i]!;
+    pn = plain_runtime_fn(line);
+    matched = pn != null && (has_id(cold_names, pn!) || has_id(callbacks, pn!));
+    if matched && is_definition(line) {
+      bare = line[7..line.size()];
+      trimmed = bare.trim_end();
+      head = trimmed[0..trimmed.size() - 1].trim_end();
+      hot += "{head};\n";
+      cold += bare;
+      i += 1;
+      #decreases n - i
+      while i < n {
+        cur = lines[i]!;
+        cold += cur;
+        end = cur.starts_with("}}");
+        i += 1;
+        if end {
+          break;
+        }
+      }
+      continue;
+    }
+    if matched && line.trim_end().ends_with(";") {
+      bare = line[7..line.size()];
+      hot += bare;
+      cold += bare;
+    } else {
+      hot += line;
+      cold += line;
+    }
+    i += 1;
+  }
+  RuntimeSplit { hot: hot, cold: cold, callbacks: callbacks }
+}
+
+fn brace_delta(line: text, comment: &boolean) -> integer {
+  n = line.size();
+  d = 0;
+  i = 0;
+  #decreases n - i
+  while i < n {
+    if comment {
+      if line.byte_at(i) == 42 && i + 1 < n && line.byte_at(i + 1) == 47 {
+        comment = false;
+        i += 2;
+      } else {
+        i += 1;
+      }
+    } else {
+      c = line.byte_at(i);
+      if c == 47 && i + 1 < n && line.byte_at(i + 1) == 42 {
+        comment = true;
+        i += 2;
+      } else if c == 47 && i + 1 < n && line.byte_at(i + 1) == 47 {
+        return d;
+      } else if c == 34 || c == 39 {
+        q = c;
+        i += 1;
+        #decreases n - i
+        while i < n && line.byte_at(i) != q {
+          i += if line.byte_at(i) == 92 { 2 } else { 1 };
+        }
+        if i < n {
+          i += 1;
+        }
+      } else {
+        if c == 123 {
+          d += 1;
+        } else if c == 125 {
+          d -= 1;
+        }
+        i += 1;
+      }
+    }
+  }
+  d
+}
+
+fn cut_before_any(s: text, a: text, b: text, c: text) -> text {
+  end = s.size();
+  pa = s.find(a);
+  if pa != null && pa! < end {
+    end = pa!;
+  }
+  pb = s.find(b);
+  if pb != null && pb! < end {
+    end = pb!;
+  }
+  pc = s.find(c);
+  if pc != null && pc! < end {
+    end = pc!;
+  }
+  s[0..end]
+}
+
+fn is_constant_decl(decl: text) -> boolean {
+  head = cut_before_any(decl, "=", ";", ";");
+  if head.find("[") != null {
+    return head.trim_start().starts_with("const ");
+  }
+  star = head.rfind("*");
+  if star != null {
+    return head[star! + 1..head.size()].trim_start().starts_with("const ");
+  }
+  for w in head.split(' ') {
+    if w.trim() == "const" {
+      return true;
+    }
+  }
+  false
+}
+
+fn trailing_ident(t: text) -> text? {
+  s = t.trim_end();
+  if s == "" {
+    return null;
+  }
+  end = s.size();
+  start = end;
+  #decreases start
+  while start > 0 && is_alnum_under(s.byte_at(start - 1)) {
+    start -= 1;
+  }
+  nm = s[start..end];
+  if nm == "" || is_digit(nm.byte_at(0)) {
+    return null;
+  }
+  nm
+}
+
+fn whitespace_words(s: text, max_words: integer) -> vector<text> {
+  out: vector<text> = [];
+  n = s.size();
+  i = 0;
+  #decreases n - i
+  while i < n && len(out) < max_words {
+    c = s.byte_at(i);
+    if c == 32 || c == 9 || c == 10 || c == 13 {
+      i += 1;
+    } else {
+      st = i;
+      #decreases n - i
+      while i < n {
+        cc = s.byte_at(i);
+        if cc == 32 || cc == 9 || cc == 10 || cc == 13 {
+          break;
+        }
+        i += 1;
+      }
+      out += [s[st..i]];
+    }
+  }
+  out
+}
+
+fn declared_names(src: text) -> vector<text> {
+  nl = src.find("\n") ?? src.size();
+  first = src[0..nl];
+  if first.starts_with("#define ") {
+    rest = first[8..first.size()];
+    end = 0;
+    #decreases rest.size() - end
+    while end < rest.size() && is_alnum_under(rest.byte_at(end)) {
+      end += 1;
+    }
+    nm = rest[0..end];
+    return if nm == "" { [] } else { [nm] };
+  }
+  bare = without_storage(first);
+  fn_nm = function_name(bare);
+  if fn_nm != null {
+    return [fn_nm!];
+  }
+  names: vector<text> = [];
+  words = whitespace_words(src, 4);
+  for w in words {
+    if (w == "struct" || w == "union" || w == "enum") && w#index + 1 < len(words) {
+      raw_tag = words[w#index + 1]!;
+      while raw_tag.ends_with("{{") || raw_tag.ends_with(";") {
+        raw_tag = raw_tag[0..raw_tag.size() - 1];
+      }
+      tg = trailing_ident(raw_tag);
+      if tg != null {
+        names += [tg!];
+      }
+      break;
+    }
+  }
+  open = src.find("{{");
+  close = src.rfind("}}");
+  if open != null && close != null && open! < close! {
+    has_enum = false;
+    for ew in whitespace_words(src[0..open!], 16) {
+      if ew == "enum" {
+        has_enum = true;
+      }
+    }
+    if has_enum {
+      for id_e in identifiers(src[open! + 1..close!]) {
+        if !names.contains(id_e.name) {
+          names += [id_e.name];
+        }
+      }
+    }
+  }
+  tail = if open != null && close != null && src[0..open!].find("=") == null {
+    src[close! + 1..src.size()]
+  } else {
+    src
+  };
+  decl = cut_before_any(tail, "=", "[", ";");
+  fp = decl.find("(*");
+  if fp != null {
+    after_fp = decl[fp! + 2..decl.size()];
+    rp = after_fp.find(")") ?? after_fp.size();
+    decl = after_fp[0..rp];
+  }
+  dn = trailing_ident(decl);
+  if dn != null && dn! != "struct" && dn! != "union" && dn! != "enum" && !names.contains(dn!) {
+    names += [dn!];
+  }
+  names
+}
+
+fn head_items(src: text) -> vector<HeadItem> {
+  lines = split_lines_inclusive(src);
+  items: vector<HeadItem> = [];
+  pending = "";
+  i = 0;
+  n = len(lines);
+  #decreases n - i
+  while i < n {
+    line = lines[i]!;
+    t = line.trim();
+    if t == "" || t.starts_with("//") || (t.starts_with("/*") && t.ends_with("*/")) {
+      pending += line;
+      i += 1;
+      continue;
+    }
+    item = pending;
+    pending = "";
+    if line.starts_with("#") {
+      always = !line.starts_with("#define ");
+      if line.starts_with("#if") {
+        nest = 0;
+        #decreases n - i
+        while i < n {
+          l = lines[i]!;
+          item += l;
+          if l.starts_with("#if") {
+            nest += 1;
+          } else if l.starts_with("#endif") {
+            nest -= 1;
+          }
+          i += 1;
+          if nest <= 0 {
+            break;
+          }
+        }
+        always = true;
+      } else {
+        #decreases n - i
+        while i < n {
+          cur_l = lines[i]!;
+          item += cur_l;
+          i += 1;
+          if !cur_l.trim_end().ends_with("\\") {
+            break;
+          }
+        }
+      }
+      defs = if always { [] } else { declared_names(item) };
+      items += [HeadItem { body: item, defines: defs, always: always || len(defs) == 0 }];
+      continue;
+    }
+    depth = 0;
+    comment = false;
+    start = item.size();
+    #decreases n - i
+    while i < n {
+      l = lines[i]!;
+      item += l;
+      depth += brace_delta(l, comment);
+      i += 1;
+      end = l.trim_end();
+      if depth <= 0 && !comment && (end.ends_with(";") || end.ends_with("}}")) {
+        break;
+      }
+    }
+    defs = declared_names(item[start..item.size()]);
+    items += [HeadItem { body: item, defines: defs, always: len(defs) == 0 }];
+  }
+  if pending != "" {
+    items += [HeadItem { body: pending, defines: [], always: true }];
+  }
+  items
+}
+
+fn is_table_item(item: HeadItem) -> boolean {
+  item.defines.contains("loft_types") || item.defines.contains("loft_ntypes")
+}
+
+fn is_sidecar_item(item: HeadItem) -> boolean {
+  for d in item.defines {
+    if d.starts_with("loft_sidecar_") {
+      return true;
+    }
+  }
+  false
+}
+
+fn table_linkage(src: text, declare: boolean) -> text {
+  out = "";
+  for line in split_lines_inclusive(src) {
+    if !line.starts_with("static const ") {
+      if !declare {
+        out += line;
+      }
+      continue;
+    }
+    rest = line[13..line.size()];
+    if !declare {
+      out += "const {rest}";
+      continue;
+    }
+    eq = rest.find(" = ") ?? rest.size();
+    decl = rest[0..eq].trim_end();
+    ob = decl.find("[");
+    cb = decl.rfind("]");
+    if ob != null && cb != null && ob! < cb! {
+      decl = "{decl[0..ob!]}[]";
+    }
+    out += "extern const {decl};\n";
+  }
+  out
+}
+
+fn has_state_line(s: text) -> boolean {
+  for l in s.split('\n') {
+    if l.starts_with("LOFT_STATE ") {
+      return true;
+    }
+  }
+  false
+}
+
+fn unit_head(items: vector<HeadItem>, names: hash<IdEntry[name]>, own: boolean) -> text {
+  want: hash<IdEntry[name]> = [];
+  for e in names {
+    add_id(want, e.name);
+  }
+  take: vector<boolean> = [for _ in 0..len(items) { false }];
+  for _ in 0..len(items) + 2 {
+    grew = false;
+    for k in 0..len(items) {
+      if take[k]! {
+        continue;
+      }
+      item = items[k]!;
+      tbl = is_table_item(item);
+      sc = is_sidecar_item(item);
+      if !own && (tbl || sc) {
+        continue;
+      }
+      state = own && has_state_line(item.body);
+      owned = own && sc;
+      wanted = false;
+      for d in item.defines {
+        if has_id(want, d) {
+          wanted = true;
+        }
+      }
+      if item.always || state || owned || wanted {
+        take[k] = true;
+        grew = true;
+        for id_e in identifiers(item.body) {
+          add_id(want, id_e.name);
+        }
+      }
+    }
+    if !grew {
+      break;
+    }
+  }
+  head = "";
+  for k in 0..len(items) {
+    if !take[k]! {
+      continue;
+    }
+    item = items[k]!;
+    if own && (is_table_item(item) || is_sidecar_item(item)) {
+      head += table_linkage(item.body, false);
+    } else {
+      head += item.body;
+    }
+  }
+  prefix = "";
+  if !own {
+    for item in items {
+      if is_sidecar_item(item) {
+        hit = false;
+        for d in item.defines {
+          if has_id(want, d) {
+            hit = true;
+          }
+        }
+        if hit {
+          prefix += table_linkage(item.body, true);
+        }
+      }
+    }
+    if has_id(want, "loft_types") || has_id(want, "loft_ntypes") {
+      tbl_decl = "";
+      for item in items {
+        if is_table_item(item) {
+          tbl_decl += table_linkage(item.body, true);
+        }
+      }
+      prefix = "{prefix}{tbl_decl}";
+    }
+  }
+  "{prefix}{head}"
+}
+
+fn defined_names(src: text) -> vector<text> {
+  out: vector<text> = [];
+  for raw in src.split('\n') {
+    bare = without_storage(raw);
+    if is_definition(bare) {
+      fn_nm = function_name(bare);
+      if fn_nm != null {
+        out += [fn_nm!];
+      }
+    }
+  }
+  out
+}
+
+fn copies_for(body: text, copies: vector<CopyChunk>, by_name: hash<IntMapEntry[key]>) -> text {
+  if len(copies) == 0 {
+    return "";
+  }
+  taken: vector<boolean> = [for _ in 0..len(copies) { false }];
+  todo: vector<text> = [for e in identifiers(body) { e.name }];
+  at = 0;
+  #ends "at advances by 1 each iteration; each copy chunk is pushed to todo at most once (taken[idx] transitions false -> true)"
+  while at < len(todo) {
+    nm = todo[at]!;
+    at += 1;
+    hit = by_name[nm];
+    if hit != null && !taken[hit.val]! {
+      taken[hit.val] = true;
+      for id_e in identifiers(copies[hit.val]!.body) {
+        todo += [id_e.name];
+      }
+    }
+  }
+  cm = copy_mark();
+  out = "";
+  for i in 0..len(copies) {
+    if taken[i]! {
+      cp = copies[i]!;
+      nm = cp.defines[0] ?? "";
+      out += "{cm}{nm}*/\n{cp.body}";
+    }
+  }
+  out
+}
+
+fn stretch_parts(part: text) -> text {
+  sf = split_fn();
+  sfe = split_fn_end();
+  out = "";
+  chunk_lines: vector<text> = [];
+  depth = 0;
+  for line in split_lines_inclusive(part) {
+    bare = without_storage(line);
+    if depth == 0 && is_definition(bare) && function_name(bare) != null {
+      keep_from = len(chunk_lines);
+      #decreases keep_from
+      while keep_from > 0 {
+        prev = chunk_lines[keep_from - 1]!;
+        if !(prev.starts_with("#define") || prev.starts_with("/*") || prev.starts_with("//")) {
+          break;
+        }
+        keep_from -= 1;
+      }
+      before = [for k in 0..keep_from { chunk_lines[k]! }].join("");
+      if before.trim() == "" {
+        out += before;
+      } else {
+        out += "\n{sf}{SPLIT_COPY}*/\n{before}{sfe}\n";
+      }
+      chunk_lines = [for k in keep_from..len(chunk_lines) { chunk_lines[k]! }];
+    }
+    if line.starts_with("#if") {
+      depth += 1;
+    } else if line.starts_with("#endif") && depth > 0 {
+      depth -= 1;
+    }
+    chunk_lines += [line];
+  }
+  rem = chunk_lines.join("");
+  if rem.trim() == "" {
+    out += rem;
+  } else {
+    out += "\n{sf}{SPLIT_COPY}*/\n{rem}{sfe}\n";
+  }
+  out
+}
+
+// Wrap unmarked helper functions in `split_fn() @copy` (@PLN249).
+pub fn parts_as_copies(src: text) -> text {
+  sf = split_fn();
+  sfe = split_fn_end();
+  out = "";
+  cursor = src;
+  #decreases cursor.size()
+  while cursor != "" {
+    open = cursor.find(sf);
+    if open == null {
+      out += stretch_parts(cursor);
+      break;
+    }
+    out += stretch_parts(cursor[0..open!]);
+    marked = cursor[open!..cursor.size()];
+    close = marked.find(sfe);
+    end = if close == null { marked.size() } else { close! + sfe.size() };
+    out += marked[0..end];
+    cursor = marked[end..marked.size()];
+  }
+  out
+}
+
+// Wrap unmarked helper functions written past `from` in `split_fn() <file>`.
+pub fn mark_helpers(bodies: text, from: integer, file: text) -> text {
+  if from >= bodies.size() {
+    return bodies;
+  }
+  sf = split_fn();
+  sfe = split_fn_end();
+  head = bodies[0..from];
+  rest = bodies[from..bodies.size()];
+  out = head;
+  #decreases rest.size()
+  while rest != "" {
+    open = rest.find(sf);
+    if open == null {
+      if rest.trim() != "" {
+        out += "\n{sf}{file}*/\n{rest}{sfe}\n";
+      }
+      break;
+    }
+    pre = rest[0..open!];
+    if pre.trim() != "" {
+      out += "\n{sf}{file}*/\n{pre}{sfe}\n";
+    }
+    after_open = rest[open!..rest.size()];
+    close = after_open.find(sfe);
+    if close == null {
+      out += after_open;
+      break;
+    }
+    end = close! + sfe.size();
+    out += after_open[0..end];
+    rest = after_open[end..after_open.size()];
+  }
+  out
+}
+
+fn unshared_statics(hot: text, kept: text) -> vector<text> {
+  out: vector<text> = [];
+  for line in "{hot}\n{kept}".split('\n') {
+    if line.starts_with("static ") {
+      rest = line[7..line.size()];
+      if !rest.starts_with("inline ") && function_name(rest) == null && !is_constant_decl(rest) {
+        head = cut_before_any(rest, "=", "[", ";");
+        nm = trailing_ident(head);
+        if nm != null {
+          out += [nm!];
+        }
+      }
+    }
+  }
+  out
+}
+
+// Cut a split-shared C unit into shared, per-file, and runtime units (@PLN229 B1, @PLN249 B10a).
+#long "inherited"
+pub fn into_units_exporting(unit: text, runtime_end: text, called_elsewhere: vector<text>) -> text {
+  ss = split_shared();
+  sf = split_fn();
+  sfe = split_fn_end();
+  sp = split_placed();
+  su = split_unit();
+  at = unit.find(ss) ?? return unit;
+  head = unit[0..at];
+  rest = unit[at + ss.size()..unit.size()];
+
+  shared = "";
+  files_map: vector<FileUnit> = [];
+  copies: vector<CopyChunk> = [];
+  cursor = rest;
+  #decreases cursor.size()
+  while cursor != "" {
+    open = cursor.find(sf);
+    if open == null {
+      shared += cursor;
+      break;
+    }
+    gap = cursor[0..open!];
+    if gap.trim() != "" {
+      shared += gap;
+    }
+    after = cursor[open! + sf.size()..cursor.size()];
+    name_end = after.find("*/");
+    if name_end == null {
+      break;
+    }
+    fname = after[0..name_end!];
+    body_start = after[name_end! + 2..after.size()];
+    close = body_start.find(sfe);
+    if close == null {
+      break;
+    }
+    chunk = body_start[0..close!];
+    if fname == SPLIT_COPY {
+      copies += [CopyChunk { defines: defined_names(chunk), body: chunk }];
+    } else {
+      found_f = -1;
+      for fu in files_map {
+        if fu.file == fname {
+          found_f = fu#index;
+        }
+      }
+      if found_f >= 0 {
+        files_map[found_f].body += chunk;
+      } else {
+        files_map += [FileUnit { file: fname, body: chunk }];
+      }
+    }
+    cursor = body_start[close! + sfe.size()..body_start.size()];
+  }
+  files_map.sort_by(fn(a: FileUnit) -> text { a.file });
+
+  bodies: vector<text> = [shared] + [for fu in files_map { fu.body }];
+  definer: hash<IntMapEntry[key]> = [];
+  heads: hash<StrMapEntry[key]> = [];
+  for u in 0..len(bodies) {
+    for line in bodies[u]!.split('\n') {
+      if line.starts_with(sp) {
+        proto = line[sp.size()..line.size()];
+        pn = function_name(without_storage(proto));
+        if pn != null {
+          definer += [IntMapEntry { key: pn!, val: u }];
+          if heads[pn!] == null {
+            tp = proto.trim_end();
+            if tp.ends_with(";") {
+              tp = tp[0..tp.size() - 1];
+            }
+            heads += [StrMapEntry { key: pn!, val: tp }];
+          }
+          continue;
+        }
+      }
+      bare = without_storage(line);
+      if is_definition(bare) {
+        fn_nm = function_name(bare);
+        if fn_nm != null {
+          definer += [IntMapEntry { key: fn_nm!, val: u }];
+          if heads[fn_nm!] == null {
+            heads += [StrMapEntry { key: fn_nm!, val: line }];
+          }
+        }
+      }
+    }
+  }
+
+  by_name: hash<IntMapEntry[key]> = [];
+  for ci in 0..len(copies) {
+    for dn in copies[ci]!.defines {
+      if by_name[dn] == null {
+        by_name += [IntMapEntry { key: dn, val: ci }];
+      }
+    }
+  }
+  with_copies: vector<text> = [for b in bodies { "{b}{copies_for(b, copies, by_name)}" }];
+
+  rt_pos = head.find(runtime_end);
+  rt_at = if rt_pos == null { 0 } else { rt_pos! + runtime_end.size() };
+  rt = split_runtime(head[0..rt_at]);
+
+  // `take_prototypes`
+  moved: vector<ProtoPair> = [];
+  kept_lines = "";
+  for line in split_lines_inclusive(head[rt_at..head.size()]) {
+    bare = without_storage(line);
+    fn_nm = function_name(bare);
+    is_p = !is_definition(bare) && bare.trim_end().ends_with(";") && fn_nm != null && definer[fn_nm!] != null;
+    if is_p {
+      moved += [ProtoPair { name: fn_nm!, line: line }];
+    } else {
+      kept_lines += line;
+    }
+  }
+
+  // `take_callbacks`
+  called_back = "";
+  rest_head = "";
+  klines = split_lines_inclusive(kept_lines);
+  ki = 0;
+  #decreases len(klines) - ki
+  while ki < len(klines) {
+    line = klines[ki]!;
+    bare = without_storage(line);
+    fn_nm = function_name(bare);
+    named_cb = fn_nm != null && has_id(rt.callbacks, fn_nm!);
+    if named_cb && !is_definition(bare) && !bare.trim_end().ends_with(";") {
+      end_p = bare.find(") {{");
+      if end_p != null {
+        rest_head += "{bare[0..end_p! + 1]};\n";
+      }
+      called_back += bare;
+      ki += 1;
+    } else if named_cb && is_definition(bare) {
+      tb = bare.trim_end();
+      if tb.ends_with("{{") {
+        tb = tb[0..tb.size() - 1].trim_end();
+      }
+      rest_head += "{tb};\n";
+      called_back += bare;
+      ki += 1;
+      #decreases len(klines) - ki
+      while ki < len(klines) {
+        bline = klines[ki]!;
+        called_back += bline;
+        ki += 1;
+        if bline.starts_with("}}") {
+          break;
+        }
+      }
+    } else {
+      rest_head += line;
+      ki += 1;
+    }
+  }
+
+  // `take_directives`
+  directives = "";
+  kept = "";
+  for line in split_lines_inclusive(rest_head) {
+    if line.starts_with("/* link: ") || line.starts_with("/* shim-archive: ") || line.starts_with("/* shim-source: ") || line.starts_with("/* bound: ") {
+      directives += line;
+    } else {
+      kept += line;
+    }
+  }
+
+  unshared = unshared_statics(rt.hot, kept);
+  if len(unshared) > 0 {
+    kept += "#error \"a split build cannot share the static variable `{unshared[0]!}`: declare it through LOFT_STATE\"\n";
+  }
+
+  head_names = identifiers(kept);
+  exported: hash<IdEntry[name]> = [];
+  for u in 0..len(with_copies) {
+    for id_e in identifiers(with_copies[u]!) {
+      home = definer[id_e.name];
+      if home != null && home.val != u {
+        add_id(exported, id_e.name);
+      }
+    }
+  }
+  for de in definer {
+    if has_id(head_names, de.key) || has_id(rt.callbacks, de.key) {
+      add_id(exported, de.key);
+    }
+  }
+  for ce in called_elsewhere {
+    if definer[ce] != null {
+      add_id(exported, ce);
+    }
+  }
+
+  declared: hash<IdEntry[name]> = [];
+  for mp in moved {
+    add_id(declared, mp.name);
+  }
+  synth: vector<ProtoPair> = [];
+  for ex_e in exported {
+    if !has_id(declared, ex_e.name) {
+      hd = heads[ex_e.name];
+      if hd != null {
+        th = hd.val.trim_end();
+        if th.ends_with("{{") {
+          th = th[0..th.size() - 1].trim_end();
+        }
+        synth += [ProtoPair { name: ex_e.name, line: "{th};\n" }];
+      }
+    }
+  }
+  synth.sort_by(fn(p: ProtoPair) -> text { p.name });
+  moved += synth;
+
+  stay = "";
+  rem_moved: vector<ProtoPair> = [];
+  for mp in moved {
+    if has_id(head_names, mp.name) {
+      stay += mp.line;
+    } else {
+      rem_moved += [ProtoPair { name: mp.name, line: give_linkage(mp.line, exported, true) }];
+    }
+  }
+  items = head_items("{give_linkage(stay, exported, true)}{kept}");
+
+  out = "";
+  for u in 0..len(with_copies) {
+    own = u == 0;
+    uname = if own { "shared" } else { "file {files_map[u - 1]!.file}" };
+    raw_body = if own { "{called_back}{with_copies[0]!}" } else { with_copies[u]! };
+    body = give_linkage(raw_body, exported, false);
+    names = identifiers(body);
+    called: vector<ProtoPair> = [for mp in rem_moved if has_id(names, mp.name) { mp }];
+    called.sort_by(fn(p: ProtoPair) -> text { p.name });
+    protos = [for cp in called { cp.line }].join("");
+    for pid in identifiers(protos) {
+      add_id(names, pid.name);
+    }
+    out += "{su}{uname}*/\n{rt.hot}";
+    if own {
+      out += directives;
+    }
+    out += unit_head(items, names, own);
+    out += protos;
+    out += body;
+  }
+  out += "{su}runtime*/\n{rt.cold}";
+  out
+}

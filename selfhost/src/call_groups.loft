@@ -8,6 +8,7 @@
 // `frame_calls::sccs_of_all` over `work_buffer::static_calls`.
 use ir;
 use el_ir;
+use per_file;
 
 // One strongly connected group of the call graph.
 pub struct Group {
@@ -31,10 +32,20 @@ struct Visit {
 // calls outside itself is in an earlier group.  Members keep definition order.  Tarjan's
 // algorithm, kept iterative.
 pub fn callee_first_groups(b: ir::Bundle) -> vector<Group> {
+  callee_first_groups_placed(b, per_file::empty_placed_state())
+}
+
+pub fn callee_first_groups_placed(b: ir::Bundle, st: per_file::PlacedState) -> vector<Group> {
   n = len(b.data.definitions);
   graph: vector<Callees> = [];
   for d in b.data.definitions {
-    graph += [Callees { cs: callees_of(d.code[0] ?? ir::NdNull) }];
+    cs = callees_of(d.code[0] ?? ir::NdNull);
+    for ec in per_file::callees_elsewhere(st, d#index) {
+      if !cs.contains(ec) {
+        cs += [ec];
+      }
+    }
+    graph += [Callees { cs: cs }];
   }
   index: vector<integer> = [for _ in 0..n { -1 }];
   low: vector<integer> = [for _ in 0..n { 0 }];

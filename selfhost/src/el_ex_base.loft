@@ -1102,8 +1102,8 @@ pub fn integer_spec_name(e: el::El, s: ir::IntegerSpec) -> text {
   if s.min == -128 && s.max == 127 { return "i8"; }
   if s.min == 0 && s.max == 65535 { return "u16"; }
   if s.min == -32768 && s.max == 32767 { return "i16"; }
-  if s.min == 0 && s.max == 4294967294 { return "u32"; }
-  if s.min == -2147483647 && s.max == 2147483647 { return "i32"; }
+  if s.min == 0 && s.max == 4294967295 { return "u32"; }
+  if s.min <= -2147483647 && s.max == 2147483647 { return "i32"; }
   a = integer_alias_any_source(e, s);
   if a != "" { a } else { "integer limit({s.min}, {s.max})" }
 }
@@ -1626,85 +1626,11 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
         return null;
       }
       base = field_position(e, d, def.attributes[a]!.name);
-      items: vector<ir::Node> = [];
-      for ta in el::def(e, td).attributes {
-        mpos = ir::NdInt { n: base + field_position(e, td, ta.name) };
-        if el_schema::out_of_line(e, td, ta#index) {
-          mfd = el_schema::out_of_line_content(e, ta.typedef[0] ?? ir::TyVoid);
-          mkt = if e.first_pass || mfd < 0 { 65535 } else { el::def(e, mfd).known_type };
-          items += [el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mkt }])])];
-          continue;
-        }
-        mt = el_types::base(ta.typedef[0]);
-        mop = match mt {
-          TyText { dep: _ } => "OpGetText",
-          TyBoolean => "OpGetBoolean",
-          TyFloat => "OpGetFloat",
-          TySingle => "OpGetSingle",
-          TyCharacter => "OpGetCharacter",
-          TyIterator { step: _ } => "OpGetDbRef",
-          TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpGetEnum" },
-          _ => ""
-        };
-        match mt {
-          TyInteger { spec: ms } => {
-            msl = int_slot(e, ms, ta.alias_d_nr, ta.nullable);
-            if slot_takes_min(msl.kind) {
-              items += [el::cl(e, "OpGet{msl.kind}", [r, mpos, ir::NdInt { n: msl.min }])];
-            } else {
-              items += [el::cl(e, "OpGet{msl.kind}", [r, mpos])];
-            }
-          },
-          TyReference { n: mrd } => {
-            if el_types::is_pointer(ta.typedef[0]) {
-              items += [el::cl(e, "OpGetDbRef", [r, mpos])];
-            } else if !(ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
-              items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, mrd).known_type }])];
-            } else if e.first_pass && (ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
-              items += [ir::NdNull];
-            } else {
-              el::refuse(e, "a tuple field with a member that is no plain scalar or text");
-              return null;
-            }
-          },
-          // A fn member is its 4-byte function id with no closure half (`get_val`'s fn arm,
-          // `@FR-L-Ref`): a tuple's member slot keeps no closure record.
-          TyFunction { args: _ } => {
-            items += [el_ir::v_block([el::cl(e, "OpGetInt4", [r, mpos]), el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(ta.typedef[0]), "fn_ref_field_read")];
-          },
-          TyVector { inner: mvin } => {
-            if !(ta.typedef[0] is TyOptional) {
-              mvkt = el_schema::vector_type(e, el_schema::content_type(e, mvin));
-              items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mvkt }])];
-            } else {
-              el::refuse(e, "a tuple field with a member that is no plain scalar or text");
-              return null;
-            }
-          },
-          TyTuple { elems: sub_e } => {
-            sub_td = el_types::tuple_def_of(e, [for sm in sub_e { el_types::without_deps(sm) }]);
-            sub_rd = if sub_td >= 0 { nested_tuple_read_at(e, r, base + field_position(e, td, ta.name), sub_td) } else { null };
-            if sub_rd == null {
-              el::refuse(e, "a tuple field with a member that is no plain scalar or text");
-              return null;
-            }
-            items += [sub_rd!];
-          },
-          _ => {
-            if keyed_kind(mt) && !(ta.typedef[0] is TyOptional) {
-              items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, mt) } }])];
-            } else if el_types::struct_enum_def(mt) >= 0 && !(ta.typedef[0] is TyOptional) {
-              items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }])];
-            } else if mop == "" {
-              el::refuse(e, "a tuple field with a member that is no plain scalar or text");
-              return null;
-            } else {
-              items += [el::cl(e, mop, [r, mpos])];
-            }
-          }
-        }
+      tup_opt = tuple_field_read_at(e, r, base, td);
+      if tup_opt == null {
+        return null;
       }
-      tup_val = ir::NdTuple { items: items };
+      tup_val = tup_opt!;
       ret_tup_place = e.context >= 0 && e.context < len(e.b.data.definitions) && env_variable("LOFT_NO_TUPLE_PLACE_RETURN") == null && el::def(e, e.context).returned_ref && match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyReference { n: rtn } => starts_with(el::def(e, rtn).name, "__tuple<"), _ => false };
       if ret_tup_place && ref_tuple_record_ok(elems) {
         return el_ir::v_block([ir::NdDrop { inner: el::cl(e, "OpGetField", [r, pos, ir::NdInt { n: el::def(e, td).known_type }]) }, tup_val], ir::TyTuple { elems: elems }, "tuple_field_place");
@@ -1754,29 +1680,77 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
   }
 }
 
-fn nested_tuple_read_at(e: el::El, r: ir::Node, base_off: integer, td: integer) -> ir::Node? {
+fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -> ir::Node? {
   items: vector<ir::Node> = [];
   for ta in el::def(e, td).attributes {
-    off = base_off + field_position(e, td, ta.name);
-    mpos = ir::NdInt { n: off };
+    mpos = ir::NdInt { n: base + field_position(e, td, ta.name) };
+    if el_schema::out_of_line(e, td, ta#index) {
+      mfd = el_schema::out_of_line_content(e, ta.typedef[0] ?? ir::TyVoid);
+      mkt = if e.first_pass || mfd < 0 { 65535 } else { el::def(e, mfd).known_type };
+      items += [el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mkt }])])];
+      continue;
+    }
     mt = el_types::base(ta.typedef[0]);
+    mop = match mt {
+      TyText { dep: _ } => "OpGetText",
+      TyBoolean => "OpGetBoolean",
+      TyFloat => "OpGetFloat",
+      TySingle => "OpGetSingle",
+      TyCharacter => "OpGetCharacter",
+      TyIterator { step: _ } => "OpGetDbRef",
+      TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpGetEnum" },
+      _ => ""
+    };
     match mt {
       TyInteger { spec: ms } => {
         msl = int_slot(e, ms, ta.alias_d_nr, ta.nullable);
         items += [if slot_takes_min(msl.kind) { el::cl(e, "OpGet{msl.kind}", [r, mpos, ir::NdInt { n: msl.min }]) } else { el::cl(e, "OpGet{msl.kind}", [r, mpos]) }];
       },
-      TyText { dep: _ } => { items += [el::cl(e, "OpGetText", [r, mpos])]; },
-      TyBoolean => { items += [el::cl(e, "OpGetBoolean", [r, mpos])]; },
-      TyFloat => { items += [el::cl(e, "OpGetFloat", [r, mpos])]; },
-      TySingle => { items += [el::cl(e, "OpGetSingle", [r, mpos])]; },
-      TyCharacter => { items += [el::cl(e, "OpGetCharacter", [r, mpos])]; },
+      TyReference { n: mrd } => {
+        if el_types::is_pointer(ta.typedef[0]) {
+          items += [el::cl(e, "OpGetDbRef", [r, mpos])];
+        } else if !(ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
+          items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, mrd).known_type }])];
+        } else if e.first_pass && (ta.typedef[0] is TyOptional) && mrd >= 0 && el::def(e, mrd).def_type == el::DT_STRUCT {
+          items += [ir::NdNull];
+        } else {
+          el::refuse(e, "a tuple field with a member that is no plain scalar or text");
+          return null;
+        }
+      },
+      // A fn member is its 4-byte function id with no closure half (`get_val`'s fn arm, `@FR-L-Ref`).
+      TyFunction { args: _ } => {
+        items += [el_ir::v_block([el::cl(e, "OpGetInt4", [r, mpos]), el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(ta.typedef[0]), "fn_ref_field_read")];
+      },
+      TyVector { inner: mvin } => {
+        if !(ta.typedef[0] is TyOptional) {
+          mvkt = el_schema::vector_type(e, el_schema::content_type(e, mvin));
+          items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: mvkt }])];
+        } else {
+          el::refuse(e, "a tuple field with a member that is no plain scalar or text");
+          return null;
+        }
+      },
       TyTuple { elems: sub_e } => {
         sub_td = el_types::tuple_def_of(e, [for sm in sub_e { el_types::without_deps(sm) }]);
-        sub_rd = if sub_td >= 0 { nested_tuple_read_at(e, r, off, sub_td) } else { null };
-        if sub_rd == null { return null; }
+        sub_rd = if sub_td >= 0 { tuple_field_read_at(e, r, base + field_position(e, td, ta.name), sub_td) } else { null };
+        if sub_rd == null {
+          return null;
+        }
         items += [sub_rd!];
       },
-      _ => { return null; }
+      _ => {
+        if keyed_kind(mt) && !(ta.typedef[0] is TyOptional) {
+          items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, mt) } }])];
+        } else if el_types::struct_enum_def(mt) >= 0 && !(ta.typedef[0] is TyOptional) {
+          items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }])];
+        } else if mop == "" {
+          el::refuse(e, "a tuple field with a member that is no plain scalar or text");
+          return null;
+        } else {
+          items += [el::cl(e, mop, [r, mpos])];
+        }
+      }
     }
   }
   ir::NdTuple { items: items }
@@ -3108,7 +3082,7 @@ pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
 // `el_def_types::is_hook_key` first.)
 pub fn is_value_param(e: el::El, t: ir::TypeT) -> boolean {
   match el_types::base(t) {
-    TyReference { n } => n >= 0 && e.b.data.definitions[n]!.value_struct && (env_variable("LOFT_NO_PARAM_VALUE_COPY") ?? "0") == "0",
+    TyReference { n } => n >= 0 && n < len(e.b.data.definitions) && e.b.data.definitions[n]!.value_struct && (env_variable("LOFT_NO_PARAM_VALUE_COPY") ?? "0") == "0",
     _ => false
   }
 }

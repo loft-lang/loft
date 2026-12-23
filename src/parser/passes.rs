@@ -682,6 +682,9 @@ impl Parser {
         Self::load_main_file(&mut self.lexer, filename, content);
         self.parse_file();
         self.resolve_deferred_unknowns();
+        // @PLN249 B18 — a lone member in a cross-file call cycle is built with its group; asked
+        // after each repeat too, which rewinds the diagnostics to pass 2's start.
+        self.refuse_lone_cycles();
     }
 
     /// Point the lexer at the parse's own entry — the file at `filename`, or

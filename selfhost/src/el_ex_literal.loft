@@ -60,7 +60,7 @@ fn item_literal_def(e: el::El, vars: el_vars::Vars, it: integer, item_want: ir::
   el_ex_place::unqualify_literal(e, it);
   match e.p.nodes[it] {
     SStructLit { name: ln, member: lm, fields: lfs, base: lb } => {
-      if lb != null || (lm != "" && !el::use_exists(e, ln)) {
+      if lb != null || (lm != "" && !el::use_exists(e, ln) && el_ex_place::qualified_enum(e, ln, lm) < 0) {
         return -1;
       }
       raw = el::qualified_def(e, ln, lm);
@@ -294,7 +294,7 @@ pub fn variant_literal(e: el::El, n: integer) -> boolean {
 fn literal_variant(e: el::El, n: integer) -> integer {
   el_ex_place::unqualify_literal(e, n);
   match e.p.nodes[n] {
-    SStructLit { name, member, base } => if member == "" && base == null { el::def_nr(e, name) } else { -1 },
+    SStructLit { name, member, base } => if base != null { -1 } else if member == "" { el::def_nr(e, name) } else if el_ex_place::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place::qualified_enum(e, name, member), member) } else { -1 },
     _ => -1
   }
 }
@@ -433,7 +433,7 @@ pub fn variant_literal_def(e: el::El, n: integer) -> integer {
 // The first pass of a struct literal: its field values read, for the locals they make.
 pub fn literal_field_exprs(e: el::El, vars: el_vars::Vars, n: integer, holder: integer = -1) {
   match e.p.nodes[n] {
-    SStructLit { name, fields } => { first_pass_fields(e, vars, el::def_nr(e, name), fields, holder: holder); },
+    SStructLit { name, member, fields } => { first_pass_fields(e, vars, el::qualified_def(e, name, member), fields, holder: holder); },
     _ => {}
   }
 }
@@ -2506,10 +2506,22 @@ pub fn fit_read_of(e: el::El, se: integer, code: ir::Node) -> ir::Node? {
 }
 
 // The `OpRangeDefault(v, lo, hi, d)` call inside `n`, or null.
-fn range_guard_call(e: el::El, n: ir::Node) -> ir::Node? {
+pub fn range_guard_call(e: el::El, n: ir::Node) -> ir::Node? {
   match el_ir::unspan(n) {
     NdSet { inner } => range_guard_call(e, inner),
-    NdInsert { items } => if len(items) == 1 { range_guard_call(e, items[0]!) } else { null },
+    NdTuplePut { inner } => range_guard_call(e, inner),
+    NdBlock { block } => if len(block[0].operators) > 0 { range_guard_call(e, block[0].operators[-1]!) } else { null },
+    NdInsert { items } => {
+      ri = len(items) - 1;
+      while ri >= 0 {
+        rg = range_guard_call(e, items[ri]!);
+        if rg != null {
+          return rg;
+        }
+        ri -= 1;
+      }
+      null
+    },
     NdCall { def_nr, args } => {
       if el::def(e, def_nr).name == "OpRangeDefault" && len(args) == 4 {
         return el_ir::unspan(n);
@@ -2524,6 +2536,82 @@ fn range_guard_call(e: el::El, n: ir::Node) -> ir::Node? {
     },
     _ => null
   }
+}
+
+// `[lo, hi, dflt]` of a compound step (`+=`, `-=`, …) with a dense `OpRangeDefault`, else `[]`.
+pub fn compound_fallback_bounds(e: el::El, se: integer, code: ir::Node) -> vector<integer> {
+  is_comp = match e.p.nodes[se] { SAssign { op } => op != "=", _ => false };
+  if !is_comp {
+    return [];
+  }
+  rg = range_guard_call(e, code);
+  if rg == null {
+    return [];
+  }
+  match rg! {
+    NdCall { args } => {
+      if len(args) != 4 {
+        return [];
+      }
+      // A nullable narrow slot defaults to integer null (`NdLong { n: null }`), which warns via `@FR-N-Store`, not `narrow-fallback`.
+      if match el_ir::unspan(args[3]!) { NdLong { n: dn } => dn == null, _ => false } {
+        return [];
+      }
+      lo = match el_ir::unspan(args[1]!) { NdInt { n } => n, NdLong { n } => n ?? 0, _ => return [] };
+      hi = match el_ir::unspan(args[2]!) { NdInt { n } => n, NdLong { n } => n ?? 0, _ => return [] };
+      df = match el_ir::unspan(args[3]!) { NdInt { n } => n, NdLong { n } => n ?? 0, _ => return [] };
+      [lo, hi, df]
+    },
+    _ => []
+  }
+}
+
+// `try { … } [catch [err] { … }]` and `unsafe { … }` inside a block (`c67`, `c135`): returns the
+// next statement index to skip to (`> idx`) when handled, else `-1`.
+pub fn special_kw_stmt(e: el::El, stmts: vector<integer>, idx: integer, semi: boolean, se: integer, at: integer) -> integer {
+  if semi || idx + 1 >= len(stmts) {
+    return -1;
+  }
+  kw_nm = match e.p.nodes[se] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
+  if kw_nm != "try" && kw_nm != "unsafe" {
+    return -1;
+  }
+  next_blk = match e.p.nodes[stmts[idx + 1]!] { SStmt { e: ne } => ne != null && (e.p.nodes[ne!] is SBlock), _ => false };
+  if !next_blk {
+    return -1;
+  }
+  if kw_nm == "unsafe" {
+    blk_at = match e.p.nodes[stmts[idx + 1]!] { SStmt { at: ba } => ba, _ => at };
+    if !e.first_pass {
+      el::diag_error(e, blk_at, "Expect token ;");
+    }
+    return idx + 1;
+  }
+  adv = idx + 2;
+  if adv < len(stmts) {
+    is_catch = match e.p.nodes[stmts[adv]!] {
+      SStmt { semi: cs, e: ce } => !cs && ce != null && match e.p.nodes[ce!] { SName { name: cn, member: cm } => cm == "" && cn == "catch", _ => false },
+      _ => false
+    };
+    if is_catch {
+      adv += 1;
+      if adv + 1 < len(stmts) {
+        has_err_nm = match e.p.nodes[stmts[adv]!] { SStmt { semi: es, e: ee } => !es && ee != null && match e.p.nodes[ee!] { SName { member: em } => em == "", _ => false }, _ => false };
+        after_blk = match e.p.nodes[stmts[adv + 1]!] { SStmt { e: abe } => abe != null && (e.p.nodes[abe!] is SBlock), _ => false };
+        if has_err_nm && after_blk {
+          adv += 2;
+        } else if match e.p.nodes[stmts[adv]!] { SStmt { e: cbe } => cbe != null && (e.p.nodes[cbe!] is SBlock), _ => false } {
+          adv += 1;
+        }
+      } else if adv < len(stmts) && match e.p.nodes[stmts[adv]!] { SStmt { e: cbe2 } => cbe2 != null && (e.p.nodes[cbe2!] is SBlock), _ => false } {
+        adv += 1;
+      }
+    }
+  }
+  if !e.first_pass {
+    el::diag_error(e, at, "loft has no `try`/`catch` — an operation that can fail answers a value you test: `r = f(); if r == null {{ … }}`, or `f() ?? <default>`.  An internal fault is not caught; it stops the program so its supervisor sees it");
+  }
+  adv
 }
 
 // Whether statement `st` is an `if` whose condition is `!name`.

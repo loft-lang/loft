@@ -1372,7 +1372,7 @@ fn chain_guard(x: Cx, w: W, lp: ir::Block, ind: integer) -> Guard? {
       NdLoop { block: _ } => { once[0] = true; },
       NdCall { def_nr, args: _ } => {
         callee = x.b.data.definitions[def_nr]!;
-        if binds::has_code(callee) {
+        if binds::has_code(callee) || x.placed.bodied_elsewhere.contains(def_nr) {
           once[0] = true;
         }
       },

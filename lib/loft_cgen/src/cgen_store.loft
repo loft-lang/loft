@@ -11,6 +11,7 @@
 // formats them.
 
 use ir;
+use cgen;
 use cgen::(Cx);
 use cgen_w::*;
 use cgen_fn;
@@ -74,7 +75,7 @@ fn sidecar_of(x: Cx, w: W, tp: integer) -> text {
   if row!.rekey {
     cgen_tables::copy_type(x, tp);
   }
-  "&loft_sidecar{tp}"
+  "&loft_sidecar{cgen::table_suffix(x, tp)}"
 }
 
 // `Cx::upgrade_of`: a whole-image load of a store minted as `tp` converts an image of another
@@ -130,6 +131,10 @@ fn open_root(x: Cx, w: W, v: ir::Node) -> boolean {
 // picks among them at run time.  A root whose layout cannot be copied is left out, and
 // `loft_sidecar_open` refuses a store of it aloud.
 fn open_roots(x: Cx, w: W) {
+  if x.per_file {
+    refuse(w, "a store whose type only the whole program knows");
+    return;
+  }
   if x.open_named {
     return;
   }
@@ -429,14 +434,14 @@ fn table_rows(x: Cx) -> integer {
 }
 
 // `upgrade_table`: root `tp`'s description for a converting load (`loft_upgrade`).
-fn upgrade_table(x: Cx, tp: integer) -> text {
+fn upgrade_table(x: Cx, tp: integer, sx: text) -> text {
   for u in x.b.upgrades {
     if u.tp != tp {
       continue;
     }
     names = [for n in u.names { c_string(n) }].join(", ");
     ids = [for i in u.ids { "{i}" }].join(", ");
-    return "static const char loft_upd{tp}[] = {bytes(u.desc)};\nstatic const char *const loft_upn{tp}[] = {{ {names} }};\nstatic const uint16_t loft_upt{tp}[] = {{ {ids} }};\nstatic const loft_upgrade loft_up{tp} = {{ loft_upd{tp}, loft_upn{tp}, loft_upt{tp}, {len(u.names)}, {c_string(x.b.version)} }};\n";
+    return "static const char loft_upd{sx}[] = {bytes(u.desc)};\nstatic const char *const loft_upn{sx}[] = {{ {names} }};\nstatic const uint16_t loft_upt{sx}[] = {{ {ids} }};\nstatic const loft_upgrade loft_up{sx} = {{ loft_upd{sx}, loft_upn{sx}, loft_upt{sx}, {len(u.names)}, {c_string(x.b.version)} }};\n";
   }
   ""
 }
@@ -445,32 +450,27 @@ fn upgrade_table(x: Cx, tp: integer) -> text {
 // the loader gates on.
 pub fn sidecar_table(x: Cx) -> text {
   out = "";
-  for on in x.sidecars {
-    if !on {
-      continue;
-    }
-    tp = on#index;
+  for tp in cgen::table_order(x, x.sidecars) {
     row = row_of(x, tp) ?? continue;
-    out += "static const char loft_scb{tp}[] = {bytes(row.before)};\n";
-    out += "static const char loft_sca{tp}[] = {bytes(row.after)};\n";
-    out += "static const char loft_scd{tp}[] = {bytes(row.dump)};\n";
+    sx = cgen::table_suffix(x, tp);
+    out += "static const char loft_scb{sx}[] = {bytes(row.before)};\n";
+    out += "static const char loft_sca{sx}[] = {bytes(row.after)};\n";
+    out += "static const char loft_scd{sx}[] = {bytes(row.dump)};\n";
     up = "0";
     if x.upgrades[tp]! {
-      out += upgrade_table(x, tp);
-      up = "&loft_up{tp}";
+      out += upgrade_table(x, tp, sx);
+      up = "&loft_up{sx}";
     }
     walks = if row.walks { "loft_types" } else { "0" };
     rekey = if row.dump.find(KEY_ORDER) != null { "loft_types, {table_rows(x)}" } else { "0, 0" };
-    out += "static const loft_sidecar loft_sidecar{tp} = {{ {tp}, loft_scb{tp}, loft_sca{tp}, UINT64_C({u64_dec(row.hash)}), loft_scd{tp}, {c_string(x.b.oldest)}, {c_string(x.b.bridge)}, {walks}, {rekey}, {up} }};\n";
+    out += "static const loft_sidecar loft_sidecar{sx} = {{ {tp}, loft_scb{sx}, loft_sca{sx}, UINT64_C({u64_dec(row.hash)}), loft_scd{sx}, {c_string(x.b.oldest)}, {c_string(x.b.bridge)}, {walks}, {rekey}, {up} }};\n";
   }
   if !x.open_named {
     return out;
   }
   cases = "";
-  for on in x.open_sidecars {
-    if on {
-      cases += "    case {on#index}: return &loft_sidecar{on#index};\n";
-    }
+  for tp in cgen::table_order(x, x.open_sidecars) {
+    cases += "    case {tp}: return &loft_sidecar{cgen::table_suffix(x, tp)};\n";
   }
   "{out}static const loft_sidecar *loft_sidecar_open(loft_cx *cx, loft_ref r, const char *who) {{\n    if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores) return 0;\n    switch (LOFT_KNOWN(cx->stores[r.store_nr])) {{\n{cases}    default: break;\n    }}\n    fprintf(stderr, \"%s: refusing a value whose type this program has no layout for.\\n\", who);\n    return 0;\n}}\n"
 }

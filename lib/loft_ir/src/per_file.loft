@@ -1,0 +1,504 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native C99 generator: the per-file build's settings (SPLIT_BUILD.md § The per-file build)
+// @PLN249 — settings, environment readers, and `.placed` stage-handoff sidecar for per-file compilation
+
+use ir;
+use lib_ids;
+
+// Prefix of the diagnostic a lone-member build emits when a cross-file call cycle requires
+// building its `use` cycle group together (@PLN249 B18).
+pub const LONE_REFUSED = "a member built alone needs its group:";
+
+// Sentinel returned by `placed_fact` when `d` IS placed (`bodied_elsewhere`), so the caller does
+// not walk its empty body, and its header recorded NO answer for that fact.
+pub const PLACED_FACT_ABSENT = "\x01absent";
+
+// One `<id>=<label>=<file>` binding parsed from `LOFT_UNIT_USE`.
+pub struct UnitBind {
+  pub id: text,
+  pub label: text,
+  pub path: text,
+}
+
+// One placed definition's direct callees from `@calls` (@PLN249 B18).
+pub struct PlacedCalls {
+  pub d: integer,
+  pub callees: vector<integer>,
+}
+
+// One `@fact <i> <name> <answer>` (or `@p` parse-time answer) on a placed function.
+pub struct PlacedFact {
+  pub d: integer,
+  pub name: text,
+  pub answer: text,
+  pub has_answer: boolean,
+}
+
+// One bare `use` recorded for `@use` header emission (`into_source` uses `lib_source` under `qual`).
+pub struct PlacedUse {
+  pub into_source: integer,
+  pub qual: text,
+  pub lib_source: integer,
+}
+
+// One applied import recorded for `@import` header emission.
+pub struct PlacedImport {
+  pub into_source: integer,
+  pub lib_source: integer,
+  pub name: text,
+  pub bind: text,
+  pub public: boolean,
+}
+
+// Transient per-file / placed metadata carried beside a `.store` bundle (`<path>.placed`)
+// between `lil_elab`, `lil_middle`, and `cgen` so `ir.loft`'s store schema stays unchanged.
+pub struct PlacedState {
+  pub per_file: boolean,
+  pub scoped: boolean,
+  pub loads_elsewhere: boolean,
+  pub source_labels: vector<lib_ids::SourceKeyLabel>,
+  pub source_paths: vector<lib_ids::SourceKeyLabel>,
+  pub package_sources: vector<integer>,
+  pub width32_sources: vector<integer>,
+  pub placed_sources: vector<integer>,
+  pub lone_sources: vector<integer>,
+  pub bodied_elsewhere: vector<integer>,
+  pub written_elsewhere: vector<text>,
+  pub calls_elsewhere: vector<PlacedCalls>,
+  pub facts_elsewhere: vector<PlacedFact>,
+  pub parsed_facts_elsewhere: vector<PlacedFact>,
+  pub bare_uses: vector<PlacedUse>,
+  pub applied_imports: vector<PlacedImport>,
+}
+
+pub fn empty_placed_state() -> PlacedState {
+  PlacedState {
+    per_file: per_file_env(),
+    scoped: false,
+    loads_elsewhere: false,
+    source_labels: [],
+    source_paths: [],
+    package_sources: [],
+    width32_sources: [],
+    placed_sources: [],
+    lone_sources: [],
+    bodied_elsewhere: [],
+    written_elsewhere: [],
+    calls_elsewhere: [],
+    facts_elsewhere: [],
+    parsed_facts_elsewhere: [],
+    bare_uses: [],
+    applied_imports: [],
+  }
+}
+
+// `per_file::active`: true unless `LOFT_PER_FILE` is `"0"` or `""`.
+pub fn active() -> boolean {
+  v = env_variable("LOFT_PER_FILE");
+  if v == null {
+    return true;
+  }
+  s = v!.trim();
+  s != "0" && s != ""
+}
+
+pub fn headers_dir() -> text {
+  (env_variable("LOFT_HEADERS") ?? "").trim()
+}
+
+pub fn write_dir() -> text {
+  (env_variable("LOFT_WRITE_HEADERS") ?? "").trim()
+}
+
+pub fn check_dir() -> text {
+  (env_variable("LOFT_CHECK_HEADERS") ?? "").trim()
+}
+
+pub fn link_seed_path() -> text {
+  (env_variable("LOFT_C_LINK_SEED") ?? "").trim()
+}
+
+pub fn lone_member() -> boolean {
+  v = (env_variable("LOFT_LONE_MEMBER") ?? "").trim();
+  v != "" && v != "0"
+}
+
+pub fn c_units_asked() -> boolean {
+  v = (env_variable("LOFT_C_UNITS") ?? "").trim();
+  v != "" && v != "0"
+}
+
+// Mirrors `main` setting `p.data.per_file`: active when headers are read, written, or checked,
+// when a link seed is handed in, or when `LOFT_PER_FILE=1` explicitly requests per-file mode.
+pub fn per_file_env() -> boolean {
+  headers_dir() != "" || write_dir() != "" || check_dir() != "" || link_seed_path() != "" || (env_variable("LOFT_PER_FILE") ?? "").trim() == "1"
+}
+
+// `per_file::unit_use`: `<id>=<label>=<file>;...` from `LOFT_UNIT_USE`.
+pub fn unit_use_binds() -> vector<UnitBind> {
+  raw = (env_variable("LOFT_UNIT_USE") ?? "").trim();
+  out: vector<UnitBind> = [];
+  if raw == "" {
+    return out;
+  }
+  for entry in raw.split(';') {
+    e = entry.trim();
+    if e == "" {
+      continue;
+    }
+    eq1 = e.find("=") ?? -1;
+    if eq1 <= 0 {
+      continue;
+    }
+    rest = e[eq1 + 1..e.size()];
+    eq2 = rest.find("=") ?? -1;
+    if eq2 <= 0 {
+      continue;
+    }
+    out += [UnitBind {
+      id: e[0..eq1],
+      label: rest[0..eq2],
+      path: rest[eq2 + 1..rest.size()],
+    }];
+  }
+  out
+}
+
+pub fn find_unit_bind(id: text) -> UnitBind? {
+  for b in unit_use_binds() {
+    if b.id == id {
+      return b;
+    }
+  }
+  null
+}
+
+pub fn set_source_label(st: &PlacedState, source: integer, label: text) {
+  if label == "" {
+    return;
+  }
+  for i in 0..len(st.source_labels) {
+    if st.source_labels[i]!.source == source {
+      st.source_labels[i].label = label;
+      return;
+    }
+  }
+  st.source_labels += [lib_ids::SourceKeyLabel { source: source, label: label }];
+}
+
+pub fn get_source_label(st: PlacedState, b: ir::Bundle, source: integer) -> text {
+  for e in st.source_labels {
+    if e.source == source && e.label != "" {
+      return e.label;
+    }
+  }
+  lib_ids::bundle_source_label(b, source)
+}
+
+pub fn set_source_path(st: &PlacedState, source: integer, path: text) {
+  if path == "" {
+    return;
+  }
+  for i in 0..len(st.source_paths) {
+    if st.source_paths[i]!.source == source {
+      st.source_paths[i].label = path;
+      return;
+    }
+  }
+  st.source_paths += [lib_ids::SourceKeyLabel { source: source, label: path }];
+}
+
+pub fn get_source_path(st: PlacedState, source: integer) -> text {
+  for e in st.source_paths {
+    if e.source == source {
+      return e.label;
+    }
+  }
+  ""
+}
+
+pub fn is_placed_bodied(st: PlacedState, d: integer) -> boolean {
+  st.bodied_elsewhere.contains(d)
+}
+
+pub fn has_loft_body(b: ir::Bundle, st: PlacedState, d: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  if def.def_type != 1 || def.rust != "" {
+    return false;
+  }
+  if len(def.code) > 0 && !(def.code[0]! is NdNull) {
+    return true;
+  }
+  st.bodied_elsewhere.contains(d)
+}
+
+pub fn callable_elsewhere(b: ir::Bundle, st: PlacedState, d: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  def.pub_visible || def.name.starts_with("Op") || st.package_sources.contains(def.source)
+}
+
+pub fn is_written_elsewhere(st: PlacedState, d: integer, p: integer) -> boolean {
+  st.written_elsewhere.contains("{d}:{p}")
+}
+
+pub fn note_written_elsewhere(st: &PlacedState, d: integer, p: integer) {
+  k = "{d}:{p}";
+  if !st.written_elsewhere.contains(k) {
+    st.written_elsewhere += [k];
+  }
+}
+
+pub fn callees_elsewhere(st: PlacedState, d: integer) -> vector<integer> {
+  for c in st.calls_elsewhere {
+    if c.d == d {
+      return c.callees;
+    }
+  }
+  []
+}
+
+pub fn set_callees_elsewhere(st: &PlacedState, d: integer, cs: vector<integer>) {
+  for i in 0..len(st.calls_elsewhere) {
+    if st.calls_elsewhere[i]!.d == d {
+      st.calls_elsewhere[i].callees = cs;
+      return;
+    }
+  }
+  st.calls_elsewhere += [PlacedCalls { d: d, callees: cs }];
+}
+
+// Query a placed fact on `d`:
+// - `null` when `d` is NOT placed (`!bodied_elsewhere`, so the caller walks `d`'s body);
+// - `PLACED_FACT_ABSENT` when `d` IS placed and the header has no answer for `name`;
+// - the answer string otherwise.
+pub fn placed_fact(st: PlacedState, d: integer, name: text) -> text? {
+  if !st.bodied_elsewhere.contains(d) {
+    return null;
+  }
+  if !st.scoped {
+    for pf in st.parsed_facts_elsewhere {
+      if pf.d == d && pf.name == name {
+        return if pf.has_answer { pf.answer } else { PLACED_FACT_ABSENT };
+      }
+    }
+  }
+  for f in st.facts_elsewhere {
+    if f.d == d && f.name == name {
+      return if f.has_answer { f.answer } else { PLACED_FACT_ABSENT };
+    }
+  }
+  PLACED_FACT_ABSENT
+}
+
+fn esc_field(s: text) -> text {
+  s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
+}
+
+fn unesc_field(s: text) -> text {
+  out = "";
+  i = 0;
+  n = s.size();
+  #decreases n - i
+  while i < n {
+    c = s.byte_at(i);
+    if c == 92 && i + 1 < n {
+      nx = s.byte_at(i + 1);
+      if nx == 116 {
+        out += "\t";
+      } else if nx == 110 {
+        out += "\n";
+      } else {
+        out += "\\";
+      }
+      i += 2;
+    } else {
+      out += s[i..i + 1];
+      i += 1;
+    }
+  }
+  out
+}
+
+fn join_ints(xs: vector<integer>) -> text {
+  [for x in xs { "{x}" }].join(" ")
+}
+
+fn parse_ints(s: text) -> vector<integer> {
+  out: vector<integer> = [];
+  t = s.trim();
+  if t == "" {
+    return out;
+  }
+  for w in t.split(' ') {
+    v = (w.trim() as integer?) ?? -1;
+    if v >= 0 {
+      out += [v];
+    }
+  }
+  out
+}
+
+pub fn sidecar_path(store_path: text) -> text {
+  "{store_path}.placed"
+}
+
+pub fn format_placed(st: PlacedState) -> text {
+  lines: vector<text> = [];
+  lines += ["per_file\t{if st.per_file { 1 } else { 0 }}"];
+  lines += ["scoped\t{if st.scoped { 1 } else { 0 }}"];
+  lines += ["loads_elsewhere\t{if st.loads_elsewhere { 1 } else { 0 }}"];
+  if len(st.package_sources) > 0 {
+    lines += ["package_sources\t{join_ints(st.package_sources)}"];
+  }
+  if len(st.width32_sources) > 0 {
+    lines += ["width32_sources\t{join_ints(st.width32_sources)}"];
+  }
+  if len(st.placed_sources) > 0 {
+    lines += ["placed_sources\t{join_ints(st.placed_sources)}"];
+  }
+  if len(st.lone_sources) > 0 {
+    lines += ["lone_sources\t{join_ints(st.lone_sources)}"];
+  }
+  if len(st.bodied_elsewhere) > 0 {
+    lines += ["bodied_elsewhere\t{join_ints(st.bodied_elsewhere)}"];
+  }
+  if len(st.written_elsewhere) > 0 {
+    lines += ["written_elsewhere\t{st.written_elsewhere.join(" ")}"];
+  }
+  for sl in st.source_labels {
+    lines += ["label\t{sl.source}\t{esc_field(sl.label)}"];
+  }
+  for sp in st.source_paths {
+    lines += ["path\t{sp.source}\t{esc_field(sp.label)}"];
+  }
+  for ce in st.calls_elsewhere {
+    lines += ["calls\t{ce.d}\t{join_ints(ce.callees)}"];
+  }
+  for fe in st.facts_elsewhere {
+    lines += ["fact\t{fe.d}\t{fe.name}\t{if fe.has_answer { 1 } else { 0 }}\t{esc_field(fe.answer)}"];
+  }
+  for pfe in st.parsed_facts_elsewhere {
+    lines += ["pfact\t{pfe.d}\t{pfe.name}\t{if pfe.has_answer { 1 } else { 0 }}\t{esc_field(pfe.answer)}"];
+  }
+  for bu in st.bare_uses {
+    lines += ["buse\t{bu.into_source}\t{esc_field(bu.qual)}\t{bu.lib_source}"];
+  }
+  for ai in st.applied_imports {
+    lines += ["imp\t{ai.into_source}\t{ai.lib_source}\t{esc_field(ai.name)}\t{esc_field(ai.bind)}\t{if ai.public { 1 } else { 0 }}"];
+  }
+  "{lines.join("\n")}\n"
+}
+
+pub fn save_placed(st: PlacedState, path: text) -> boolean {
+  f = file(path);
+  f.write(format_placed(st)).ok()
+}
+
+pub fn parse_placed_text(raw: text) -> PlacedState {
+  st = empty_placed_state();
+  for line in raw.split('\n') {
+    if line == "" {
+      continue;
+    }
+    cols = line.split('\t');
+    tag = cols[0] ?? "";
+    if tag == "per_file" {
+      st.per_file = (cols[1] ?? "0") == "1";
+    } else if tag == "scoped" {
+      st.scoped = (cols[1] ?? "0") == "1";
+    } else if tag == "loads_elsewhere" {
+      st.loads_elsewhere = (cols[1] ?? "0") == "1";
+    } else if tag == "package_sources" {
+      st.package_sources = parse_ints(cols[1] ?? "");
+    } else if tag == "width32_sources" {
+      st.width32_sources = parse_ints(cols[1] ?? "");
+    } else if tag == "placed_sources" {
+      st.placed_sources = parse_ints(cols[1] ?? "");
+    } else if tag == "lone_sources" {
+      st.lone_sources = parse_ints(cols[1] ?? "");
+    } else if tag == "bodied_elsewhere" {
+      st.bodied_elsewhere = parse_ints(cols[1] ?? "");
+    } else if tag == "written_elsewhere" {
+      t = (cols[1] ?? "").trim();
+      if t != "" {
+        st.written_elsewhere = [for w in t.split(' ') if w != "" { w }];
+      }
+    } else if tag == "label" {
+      s = ((cols[1] ?? "-1") as integer?) ?? -1;
+      if s >= 0 {
+        st.source_labels += [lib_ids::SourceKeyLabel { source: s, label: unesc_field(cols[2] ?? "") }];
+      }
+    } else if tag == "path" {
+      s = ((cols[1] ?? "-1") as integer?) ?? -1;
+      if s >= 0 {
+        st.source_paths += [lib_ids::SourceKeyLabel { source: s, label: unesc_field(cols[2] ?? "") }];
+      }
+    } else if tag == "calls" {
+      d = ((cols[1] ?? "-1") as integer?) ?? -1;
+      if d >= 0 {
+        st.calls_elsewhere += [PlacedCalls { d: d, callees: parse_ints(cols[2] ?? "") }];
+      }
+    } else if tag == "fact" {
+      d = ((cols[1] ?? "-1") as integer?) ?? -1;
+      if d >= 0 {
+        st.facts_elsewhere += [PlacedFact {
+          d: d,
+          name: cols[2] ?? "",
+          has_answer: (cols[3] ?? "0") == "1",
+          answer: unesc_field(cols[4] ?? ""),
+        }];
+      }
+    } else if tag == "pfact" {
+      d = ((cols[1] ?? "-1") as integer?) ?? -1;
+      if d >= 0 {
+        st.parsed_facts_elsewhere += [PlacedFact {
+          d: d,
+          name: cols[2] ?? "",
+          has_answer: (cols[3] ?? "0") == "1",
+          answer: unesc_field(cols[4] ?? ""),
+        }];
+      }
+    } else if tag == "buse" {
+      into_s = ((cols[1] ?? "-1") as integer?) ?? -1;
+      lib_s = ((cols[3] ?? "-1") as integer?) ?? -1;
+      if into_s >= 0 && lib_s >= 0 {
+        st.bare_uses += [PlacedUse { into_source: into_s, qual: unesc_field(cols[2] ?? ""), lib_source: lib_s }];
+      }
+    } else if tag == "imp" {
+      into_s = ((cols[1] ?? "-1") as integer?) ?? -1;
+      lib_s = ((cols[2] ?? "-1") as integer?) ?? -1;
+      if into_s >= 0 && lib_s >= 0 {
+        st.applied_imports += [PlacedImport {
+          into_source: into_s,
+          lib_source: lib_s,
+          name: unesc_field(cols[3] ?? ""),
+          bind: unesc_field(cols[4] ?? ""),
+          public: (cols[5] ?? "0") == "1",
+        }];
+      }
+    }
+  }
+  st
+}
+
+pub fn load_placed(path: text) -> PlacedState {
+  raw = file(path).content();
+  if raw == null {
+    return empty_placed_state();
+  }
+  parse_placed_text(raw!)
+}
+
+pub fn clone_placed(st: PlacedState) -> PlacedState {
+  if !st.per_file {
+    return empty_placed_state();
+  }
+  parse_placed_text(format_placed(st))
+}

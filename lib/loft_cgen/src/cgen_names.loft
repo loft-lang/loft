@@ -10,6 +10,8 @@ use ir;
 use binds;
 use own;
 use opt_names;
+use lib_ids;
+use per_file;
 
 const FUNCTION = 1;
 const DYNAMIC = 2;
@@ -121,14 +123,15 @@ pub fn rust_fn_ident(name: text) -> text {
 // a body is the runtime's and keeps its bare name: a library may define a free function of the
 // same name (@C97), and only the functions a unit writes share its one namespace.  The pair
 // (name, defining file) is unique only while one file is read into one source (loft#1080).
-pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
+pub fn c_name_mode(b: ir::Bundle, dups: vector<boolean>, d: integer, per_f: boolean) -> text {
   def = b.data.definitions[d]!;
   runtime_provided = !binds::has_code(def) && opt_names::is_stdlib(def);
-  if !(dups[d] ?? false) || runtime_provided {
+  by_file = (per_f || per_file::per_file_env()) && !opt_names::is_stdlib(def);
+  if (!(dups[d] ?? false) && !by_file) || runtime_provided {
     return rust_fn_ident(def.name);
   }
   // FNV-1a over the defining file's NAME (`source_name::name`, REPRODUCIBLE_OUTPUT.md): the
-  // same in every checkout and run.
+  // same in every checkout and run, and in a placed worker handed `LOFT_SOURCE_ROOTS`.
   h = 2166136261;
   file = name_from(def.position.file, program_dir(main_file(b)), std_dir(b));
   for i in 0..file.size() {
@@ -137,15 +140,19 @@ pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
   }
   // C23-R7 — a function the compiler made beside a program's function of the same name is told
   // apart by its kind, not its file.
-  if def.made && own::def_nr(b, def.name) != own::UMAX {
+  if def.made && (by_file || own::def_nr(b, def.name) != own::UMAX) {
     return rust_fn_ident("{def.name}_made_m{h:08x}");
   }
   rust_fn_ident("{def.name}_m{h:08x}")
 }
 
+pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
+  c_name_mode(b, dups, d, per_file::per_file_env())
+}
+
 // The C name of twin `t` (`twin_name`).
-pub fn twin_name(b: ir::Bundle, dups: vector<boolean>, t: Twin) -> text {
-  out = c_name(b, dups, t.d);
+pub fn twin_name_mode(b: ir::Bundle, dups: vector<boolean>, t: Twin, per_f: boolean) -> text {
+  out = c_name_mode(b, dups, t.d, per_f);
   if t.dv { out += "__dv"; }
   if t.places != 0 {
     out += "_pl{t.places}";
@@ -161,6 +168,10 @@ pub fn twin_name(b: ir::Bundle, dups: vector<boolean>, t: Twin) -> text {
   if t.vf { out += "__vf"; }
   if t.rg { out += "__rg"; }
   out
+}
+
+pub fn twin_name(b: ir::Bundle, dups: vector<boolean>, t: Twin) -> text {
+  twin_name_mode(b, dups, t, per_file::per_file_env())
 }
 
 // The name a function's author wrote (`Definition::original_name`), decoded in `binds`.
@@ -218,7 +229,11 @@ pub fn c_ident(name: text) -> text {
 // `loft_fields_<ident>`, `loft_dflt_<ident>`, `lt_<ident>`): the type's own name made an
 // identifier, never its number, which moves whenever a type is added before it.  Two types that
 // share a name keep their number beside it, so no two C names collide.
-pub fn type_idents(b: ir::Bundle) -> vector<text> {
+pub fn type_idents_for(b: ir::Bundle, st: per_file::PlacedState) -> vector<text> {
+  if st.per_file || per_file::c_units_asked() {
+    tn = lib_ids::type_names_with_labels(b, st.source_labels, len(st.source_labels) > 0);
+    return [for t in b.types { c_ident(lib_ids::ident(tn, b, t#index)) }];
+  }
   names: vector<text> = [for t in b.types { c_ident(t.name) }];
   out: vector<text> = [];
   for n in names {
@@ -231,6 +246,10 @@ pub fn type_idents(b: ir::Bundle) -> vector<text> {
     out += [if shared > 1 { "{n}_{n#index}" } else { n }];
   }
   out
+}
+
+pub fn type_idents(b: ir::Bundle) -> vector<text> {
+  type_idents_for(b, per_file::empty_placed_state())
 }
 
 // The part of a C name that stands for each constant (`Cx::const_ident`: `loft_const_<ident>`,

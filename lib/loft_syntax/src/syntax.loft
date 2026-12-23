@@ -40,7 +40,7 @@ pub enum Syn {
   SFieldMod { pub at: integer, pub kind: text, pub a: integer?, pub b: integer? },
   SFieldType { pub at: integer, pub tp: integer?, pub init: integer?, pub caps: vector<integer> },
   SEnum { pub at: integer, pub public: boolean, pub name: text, pub tvars: vector<integer>, pub variants: vector<integer> },
-  SVariant { pub at: integer, pub name: text, pub fields: vector<integer> },
+  SVariant { pub at: integer, pub name: text, pub fields: vector<integer>, pub positional: boolean = false },
   SAlias { pub at: integer, pub public: boolean, pub name: text, pub tp: integer?, pub size: integer? },
   // `end` is the token after the closing `}`, before an optional `;`.
   SInterface { pub at: integer, pub public: boolean, pub name: text, pub supers: vector<text> = [], pub members: vector<integer>, pub end: integer },
@@ -54,7 +54,7 @@ pub enum Syn {
   // collection's key fields, a descending one written `-name`.
   STy { pub at: integer, pub name: text, pub member: text, pub args: vector<integer>, pub elem_null: boolean, pub keys: vector<text>, pub deps: vector<text>, pub limit: integer?, pub inline_size: integer? = null, pub not_null: boolean, pub assoc: text, pub nullable: boolean, pub keyed: boolean = false },
   SLimit { pub at: integer, pub lo: integer?, pub hi: integer? },
-  STyTuple { pub at: integer, pub elems: vector<integer> },
+  STyTuple { pub at: integer, pub elems: vector<integer>, pub nullable: boolean = false },
   STyFn { pub at: integer, pub args: vector<integer>, pub ret: integer?, pub ret_amp: boolean = false, pub ret_const: boolean = false },
   STyArg { pub at: integer, pub amp: boolean, pub fixed: boolean, pub tp: integer? },
   // ── statements ──
@@ -87,7 +87,7 @@ pub enum Syn {
   SMember { pub at: integer, pub e: integer?, pub name: text, pub args: vector<integer>, pub call: boolean },
   STupleGet { pub at: integer, pub e: integer?, pub index: integer },
   SIndex { pub at: integer, pub e: integer?, pub keys: vector<integer>, pub range: boolean, pub inclusive: boolean, pub hi: vector<integer>, pub limit: integer?, pub spatial: boolean },
-  SCall { pub at: integer, pub f: integer?, pub args: vector<integer> },
+  SCall { pub at: integer, pub f: integer?, pub args: vector<integer>, pub targs: vector<integer> = [] },
   SArg { pub at: integer, pub name: text, pub e: integer? },
   SPostfix { pub at: integer, pub op: text, pub e: integer? },
   SParen { pub at: integer, pub e: integer? },
@@ -269,10 +269,10 @@ fn name_of(p: Syntax, n: integer) -> text {
 fn ty(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [LParen, first: ty, (rest: more_ty)+, (_c: trailing_comma)?, RParen] => {
+    [LParen, first: ty, (rest: more_ty)+, (_c: trailing_comma)?, RParen, (q: quest)?] => {
       elems = [first];
       elems += rest;
-      add(p, STyTuple { at: at, elems: elems })
+      add(p, STyTuple { at: at, elems: elems, nullable: q != null })
     },
     [KwFn, LParen, (args: ty_arg)*(Comma), RParen, (r: ret_type)?] => {
       rt: integer? = null;
@@ -699,13 +699,40 @@ fn fn_keyword(p: Syntax) -> integer? {
   }
 }
 
-// FnName <- Ident / 'assert' / 'panic'
+// FnName <- Ident / 'assert' / 'panic' / keyword (caught and diagnosed by elaborator)
 fn fn_name(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [n: ident] => n,
     [KwAssert] => add(p, SName { at: at, name: "assert", member: "" }),
     [KwPanic] => add(p, SName { at: at, name: "panic", member: "" }),
+    [KwSizeof] => add(p, SName { at: at, name: "sizeof", member: "" }),
+    [KwDebugAssert] => add(p, SName { at: at, name: "debug_assert", member: "" }),
+    [KwAs] => add(p, SName { at: at, name: "#kw#as", member: "" }),
+    [KwIf] => add(p, SName { at: at, name: "#kw#if", member: "" }),
+    [KwIn] => add(p, SName { at: at, name: "#kw#in", member: "" }),
+    [KwElse] => add(p, SName { at: at, name: "#kw#else", member: "" }),
+    [KwFor] => add(p, SName { at: at, name: "#kw#for", member: "" }),
+    [KwWhile] => add(p, SName { at: at, name: "#kw#while", member: "" }),
+    [KwContinue] => add(p, SName { at: at, name: "#kw#continue", member: "" }),
+    [KwBreak] => add(p, SName { at: at, name: "#kw#break", member: "" }),
+    [KwReturn] => add(p, SName { at: at, name: "#kw#return", member: "" }),
+    [KwYield] => add(p, SName { at: at, name: "#kw#yield", member: "" }),
+    [KwTrue] => add(p, SName { at: at, name: "#kw#true", member: "" }),
+    [KwFalse] => add(p, SName { at: at, name: "#kw#false", member: "" }),
+    [KwNull] => add(p, SName { at: at, name: "#kw#null", member: "" }),
+    [KwStruct] => add(p, SName { at: at, name: "#kw#struct", member: "" }),
+    [KwFn] => add(p, SName { at: at, name: "#kw#fn", member: "" }),
+    [KwType] => add(p, SName { at: at, name: "#kw#type", member: "" }),
+    [KwEnum] => add(p, SName { at: at, name: "#kw#enum", member: "" }),
+    [KwInterface] => add(p, SName { at: at, name: "#kw#interface", member: "" }),
+    [KwPub] => add(p, SName { at: at, name: "#kw#pub", member: "" }),
+    [KwAnd] => add(p, SName { at: at, name: "#kw#and", member: "" }),
+    [KwOr] => add(p, SName { at: at, name: "#kw#or", member: "" }),
+    [KwUse] => add(p, SName { at: at, name: "#kw#use", member: "" }),
+    [KwMatch] => add(p, SName { at: at, name: "#kw#match", member: "" }),
+    [KwIs] => add(p, SName { at: at, name: "#kw#is", member: "" }),
+    [KwOperator] => add(p, SName { at: at, name: "#kw#operator", member: "" }),
     _ => null
   }
 }
@@ -936,6 +963,8 @@ fn variant(p: Syntax) -> integer? {
   match p {
     [Ident { name }, LBrace, (fs: field_decl)+(Comma), (_t: trailing_comma)?, RBrace] =>
       add(p, SVariant { at: at, name: name, fields: fs }),
+    [Ident { name }, LParen, (_ts: ty)*(Comma), (_t: trailing_comma)?, RParen] =>
+      add(p, SVariant { at: at, name: name, fields: [], positional: true }),
     [Ident { name }] => add(p, SVariant { at: at, name: name, fields: [] }),
     _ => null
   }
@@ -1673,7 +1702,7 @@ fn with_lo(p: Syntax, at: integer, lo: integer?, r: integer) -> integer {
 fn par_clause(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    ["par", LParen, Ident { name }, Assign, w: postfix_expr, Comma, n: expr, RParen] =>
+    ["par", LParen, Ident { name }, Assign, w: expr, Comma, n: expr, RParen] =>
       add(p, SPar { at: at, var: name, worker: w, threads: n }),
     _ => null
   }
@@ -1902,6 +1931,7 @@ fn add_expr(p: Syntax) -> integer? {
 fn add_tail(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    [Plus, Plus, r: mul_expr] => add(p, SOpTail { at: at, op: "++", r: r }),
     [Plus, r: mul_expr] => add(p, SOpTail { at: at, op: "+", r: r }),
     [Minus, r: mul_expr] => add(p, SOpTail { at: at, op: "-", r: r }),
     _ => null
@@ -2200,6 +2230,7 @@ fn primary(p: Syntax) -> integer? {
     [Ident { name }, Hash, Ident { name: attr }] =>
       add(p, SVarAttr { at: at, var: name, attr: attr, arg: null, tp: null }),
     [n: path, a: call_args] => add(p, SCall { at: at, f: n, args: items(p, a) }),
+    [n: ident, ta: ty_args, a: call_args] => add(p, SCall { at: at, f: n, args: items(p, a), targs: items(p, ta) }),
     [n: path] => n,
     [Dollar] => add(p, SDollar { at: at }),
     [l: literal] => l,
@@ -2348,6 +2379,8 @@ fn lambda(p: Syntax) -> integer? {
     // A short lambda's parameters are bare names: no type annotation between the bars (@C62).
     [Pipe, (ns: ident)*(Comma), Pipe, b: block] =>
       add(p, SLambda { at: at, params: [], ret: null, body: b, short: true, names: texts(p, ns) }),
+    [KwFn, Ident { name }] =>
+      if p.pos < len(p.src) && (p.src[p.pos] is LParen || p.src[p.pos] is Lt) { p.pos = at; null } else { add(p, SLambda { at: at, params: [], ret: null, body: null, short: false, names: [name] }) },
     _ => null
   }
 }
@@ -2647,11 +2680,17 @@ fn field_pat(p: Syntax) -> integer? {
   }
 }
 
-// Tuple <- '(' Cap (',' Cap)+ ')'
+// Tuple <- '(' Cap (',' Cap)+ ')'  (plus `..` / `...` rest patterns so the elaborator diagnoses them)
 fn tuple_pat(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [LParen, c: alt_pat, (cs: more_tuple_pat)+, RParen] => {
+    [LParen, DotDot, Ident { name }, (_c: trailing_comma)?, RParen] =>
+      add(p, PTuple { at: at, elems: [add(p, PRest { at: at + 1, name: name })] }),
+    [LParen, DotDot, Dot, (_c: trailing_comma)?, RParen] =>
+      add(p, PTuple { at: at, elems: [add(p, PRest { at: at + 1, name: "" })] }),
+    [LParen, DotDot, (_c: trailing_comma)?, RParen] =>
+      add(p, PTuple { at: at, elems: [add(p, PRest { at: at + 1, name: "" })] }),
+    [LParen, c: tuple_pat_elem, (cs: more_tuple_pat)+, (_c: trailing_comma)?, RParen] => {
       elems = [c];
       elems += cs;
       add(p, PTuple { at: at, elems: elems })
@@ -2660,9 +2699,20 @@ fn tuple_pat(p: Syntax) -> integer? {
   }
 }
 
+fn tuple_pat_elem(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [DotDot, Ident { name }] => add(p, PRest { at: at, name: name }),
+    [DotDot, Dot] => add(p, PRest { at: at, name: "" }),
+    [DotDot] => add(p, PRest { at: at, name: "" }),
+    [c: alt_pat] => c,
+    _ => null
+  }
+}
+
 fn more_tuple_pat(p: Syntax) -> integer? {
   match p {
-    [Comma, c: alt_pat] => c,
+    [Comma, c: tuple_pat_elem] => c,
     _ => null
   }
 }

@@ -788,6 +788,10 @@ pub fn loop_filter(e: el::El, vars: el_vars::Vars, filter: integer?) -> ir::Node
     return null;
   }
   c = el_ex_assign::expression(e, vars, filter!);
+  if c.tp is TyVoid {
+    _ = el_ex_pattern::condition(e, c, at: el_ex_null::node_start(e, filter!));
+    return el_ir::v_if(ir::NdBoolean { b: false }, ir::NdNull, ir::NdContinue { n: 0 });
+  }
   if !el_types::is_unknown(c.tp) && !(c.tp is TyBoolean) {
     el::refuse(e, "a `for` filter that is not a boolean: {type_kind(c.tp)}");
     return null;
@@ -816,4 +820,92 @@ pub fn statement_end(e: el::El, from: integer) -> integer {
     at += 1;
   }
   at
+}
+
+fn loop_source_root(e: el::El, n: ir::Node) -> integer {
+  cur = n;
+  for _ in 0..32 {
+    u = el_ir::unspan(cur);
+    match u {
+      NdVar { n: v } => { return v; },
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        if (nm.starts_with("OpGet") || nm == "OpVarRef") && len(args) > 0 {
+          cur = args[0]!;
+        } else {
+          return place_root(e, cur);
+        }
+      },
+      NdBlock { block } => {
+        if len(block) > 0 && block[0]!.name == "tvfield" && len(block[0]!.operators) >= 3 {
+          cur = block[0]!.operators[2]!;
+        } else {
+          return place_root(e, cur);
+        }
+      },
+      _ => { return place_root(e, cur); }
+    }
+  }
+  place_root(e, cur)
+}
+
+// `@FR-I-For`: hold a `loop-source-written` notice when a loop body writes a place its loop's source read.
+pub fn check_loop_source_write(e: el::El, vars: el_vars::Vars, at: integer, to: ir::Node, op: text, f_type: ir::TypeT) {
+  if e.first_pass || len(vars.loop_source_places) == 0 {
+    return;
+  }
+  ft_base = el_types::base(el_types::peel_link(f_type));
+  if op != "=" && (ft_base is TyVector || keyed_kind(ft_base)) {
+    return;
+  }
+  tgt = el_ir::unspan(to);
+  k = len(vars.active_loops) - 1;
+  #decreases k
+  while k >= 0 {
+    lv = vars.active_loops[k]!;
+    is_inner = k == len(vars.active_loops) - 1 && (vars.whiles == 0 || (vars.while_marks[-1] ?? 0) < len(vars.active_loops));
+    for lsp in vars.loop_source_places {
+      if lsp.lv != lv {
+        continue;
+      }
+      cur = lsp.place;
+      matched = false;
+      for _ in 0..32 {
+        cu = el_ir::unspan(cur);
+        if same_expression(cu, tgt) {
+          matched = true;
+          break;
+        }
+        match cu {
+          NdCall { args } => {
+            if len(args) > 0 {
+              cur = args[0]!;
+            } else {
+              break;
+            }
+          },
+          NdBlock { block } => {
+            if len(block) > 0 && block[0]!.name == "tvfield" && len(block[0]!.operators) >= 3 {
+              cur = block[0]!.operators[2]!;
+            } else {
+              break;
+            }
+          },
+          _ => { break; }
+        }
+      }
+      if matched {
+        root = loop_source_root(e, lsp.place);
+        if root < 0 || root >= len(vars.vars) {
+          return;
+        }
+        rname = el_vars::written_name_of(vars, root);
+        what = if (el_ir::unspan(lsp.place) is NdVar) || vars.store_links.contains(root) { "`{rname}`" } else { "a field of `{rname}`" };
+        settle_loop_write(e, vars, -1);
+        vars.pending_loop_write = [el_vars::PendingLoopWrite { at: at, what: what, innermost: is_inner, block_depth: len(vars.block_path) }];
+        return;
+      }
+    }
+    k -= 1;
+  }
 }

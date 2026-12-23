@@ -1,0 +1,259 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I68 — Native generator: the keys a library artifact names its types and functions by
+// @PLN199 — canonical library type and function keys across separate builds
+// @PLN249 — per-file compile type keys and C type identifiers
+
+use ir;
+
+pub const BASE_TYPES = 7;
+
+// One `(tp, def_nr)` mapping for a declared struct, enum or data-enum variant.
+pub struct DeclaredType {
+  pub tp: integer,
+  pub def_nr: integer,
+}
+
+// One `(source, label)` override for `TypeNames::with_labels`.
+pub struct SourceKeyLabel {
+  pub source: integer,
+  pub label: text,
+}
+
+// The keys of one bundle's types (`TypeNames`).
+pub struct TypeNames {
+  pub declared: hash<DeclaredType[tp]>,
+  pub labels: vector<SourceKeyLabel>,
+  pub has_labels: boolean,
+}
+
+// One `(key, id)` entry in `HostIds`.
+pub struct HostIdEntry {
+  pub key: text,
+  pub id: integer,
+}
+
+// The host lookup tables (`HostIds`): canonical key -> bundle type or definition number.
+pub struct HostIds {
+  pub types: hash<HostIdEntry[key]>,
+  pub fns: hash<HostIdEntry[key]>,
+}
+
+fn stem_of_file(path: text) -> text {
+  if path == "" {
+    return "unknown";
+  }
+  slash = path.rfind("/") ?? -1;
+  base = if slash >= 0 { path[slash + 1..path.size()] } else { path };
+  if base.ends_with(".loft") {
+    return base[0..base.size() - 5];
+  }
+  dot = base.rfind(".") ?? -1;
+  if dot > 0 { base[0..dot] } else { base }
+}
+
+// Fallback source label from the bundle's definitions when no explicit label table is handed in.
+pub fn bundle_source_label(b: ir::Bundle, source: integer) -> text {
+  if source == 0 {
+    return "std";
+  }
+  if source == 1 {
+    return "main";
+  }
+  for d in b.data.definitions {
+    if d.source == source && d.position.file != "" {
+      return stem_of_file(d.position.file);
+    }
+  }
+  "src_{source}"
+}
+
+pub fn label_of_source(tn: TypeNames, b: ir::Bundle, source: integer) -> text {
+  if tn.has_labels {
+    for e in tn.labels {
+      if e.source == source && e.label != "" {
+        return e.label;
+      }
+    }
+  }
+  bundle_source_label(b, source)
+}
+
+fn is_better_decl(b: ir::Bundle, tn: TypeNames, cand: integer, cur: integer) -> boolean {
+  cd = b.data.definitions[cand]!;
+  ed = b.data.definitions[cur]!;
+  c_ev = cd.def_type == 4;
+  e_ev = ed.def_type == 4;
+  if c_ev != e_ev {
+    return !c_ev;
+  }
+  cl = label_of_source(tn, b, cd.source);
+  el = label_of_source(tn, b, ed.source);
+  if cl != el {
+    return cl < el;
+  }
+  cd.name < ed.name
+}
+
+// Build `TypeNames` with optional explicit `(source, label)` overrides.
+pub fn type_names_with_labels(b: ir::Bundle, labels: vector<SourceKeyLabel>, has_labels: boolean) -> TypeNames {
+  tn = TypeNames { declared: [], labels: labels, has_labels: has_labels };
+  for d in b.data.definitions {
+    tp = d.known_type;
+    // DefType: Struct = 5, Enum = 3, EnumValue = 4.
+    if tp < 0 || tp == 65535 || !(d.def_type == 5 || d.def_type == 3 || d.def_type == 4) {
+      continue;
+    }
+    if d.name.find("<") != null || d.name.find("#") != null {
+      continue;
+    }
+    cur = tn.declared[tp];
+    if cur == null {
+      tn.declared += [DeclaredType { tp: tp, def_nr: d#index }];
+    } else if is_better_decl(b, tn, d#index, cur.def_nr) {
+      tn.declared += [DeclaredType { tp: tp, def_nr: d#index }];
+    }
+  }
+  tn
+}
+
+pub fn new_type_names(b: ir::Bundle) -> TypeNames {
+  type_names_with_labels(b, [], false)
+}
+
+pub fn is_declared(tn: TypeNames, tp: integer) -> boolean {
+  tn.declared[tp] != null
+}
+
+fn fmt_u16_list(xs: vector<integer>) -> text {
+  parts: vector<text> = [for x in xs { "{x}" }];
+  "[{parts.join(", ")}]"
+}
+
+fn fmt_key_fields(ks: vector<ir::KeyField>) -> text {
+  parts: vector<text> = [for k in ks { "({k.nr}, {if k.asc { "true" } else { "false" }})" }];
+  "[{parts.join(", ")}]"
+}
+
+fn write_type_key(tn: TypeNames, b: ir::Bundle, tp: integer, path: vector<integer>, ident: boolean) -> text {
+  if tp >= 0 && tp < BASE_TYPES {
+    return "{tp}";
+  }
+  // Recursive back-edge (`^up`), counting from the most recently pushed ancestor.
+  n_path = len(path);
+  for idx in 0..n_path {
+    back = n_path - 1 - idx;
+    if path[back]! == tp {
+      return "^{idx}";
+    }
+  }
+  decl = tn.declared[tp];
+  if decl != null {
+    def = b.data.definitions[decl.def_nr]!;
+    out = "{label_of_source(tn, b, def.source)}::";
+    if def.def_type == 4 && def.parent >= 0 && def.parent < len(b.data.definitions) {
+      out += "{b.data.definitions[def.parent]!.name}::";
+    }
+    return "{out}{def.name}";
+  }
+  if tp < 0 || tp >= len(b.types) {
+    return "?{tp}";
+  }
+  row = b.types[tp]!;
+  next_path = path + [tp];
+  match row.parts[0]! {
+    PtVector { content } => "vector<{write_type_key(tn, b, content, next_path, ident)}>",
+    PtArray { content } => "array<{write_type_key(tn, b, content, next_path, ident)}>",
+    PtChildRec { content } => "child<{write_type_key(tn, b, content, next_path, ident)}>",
+    PtSorted { content, keys } => "sorted<{write_type_key(tn, b, content, next_path, ident)}>{fmt_key_fields(keys)}",
+    PtOrdered { content, keys } => "ordered<{write_type_key(tn, b, content, next_path, ident)}>{fmt_key_fields(keys)}",
+    PtIndex { content, keys } => "index<{write_type_key(tn, b, content, next_path, ident)}>{fmt_key_fields(keys)}",
+    PtHash { content, fields } => "hash<{write_type_key(tn, b, content, next_path, ident)}>{fmt_u16_list(fields)}",
+    PtRadix { content, fields } => "radix<{write_type_key(tn, b, content, next_path, ident)}>{fmt_u16_list(fields)}",
+    PtTrie { content, key } => "trie<{write_type_key(tn, b, content, next_path, ident)}>[{key}]",
+    PtStruct { fields } => {
+      if row.name.starts_with("__typevar_") {
+        return "typevar";
+      }
+      lt = row.name.find("<") ?? row.name.size();
+      stem = row.name[0..lt];
+      pre = if ident && row.name.ends_with("?>") { "opt_" } else { "" };
+      fparts: vector<text> = [for f in fields { "{f.name}:{write_type_key(tn, b, f.content, next_path, ident)}" }];
+      fs = fparts.join(",");
+      "{pre}{stem}{{{fs}}}"
+    },
+    PtEnumValue { value, fields } => {
+      lt = row.name.find("<") ?? row.name.size();
+      stem = row.name[0..lt];
+      pre = if ident && row.name.ends_with("?>") { "opt_" } else { "" };
+      fparts: vector<text> = [for f in fields { "{f.name}:{write_type_key(tn, b, f.content, next_path, ident)}" }];
+      fs = fparts.join(",");
+      "{pre}{stem}#{value}{{{fs}}}"
+    },
+    PtEnum { values } => {
+      vparts: vector<text> = [for v in values {
+        rhs = if v.nr == 65535 || v.nr < 0 { "-" } else { write_type_key(tn, b, v.nr, next_path, ident) };
+        "{v.name}:{rhs}"
+      }];
+      vs = vparts.join(",");
+      "enum{{{vs}}}"
+    },
+    PtDbRef => if ident { "DbRef_{row.name}" } else { "DbRef" },
+    PtBase => "Base",
+    PtByte { start, nullable } => "Byte({start}, {if nullable { "true" } else { "false" }})",
+    PtShort { start, nullable } => "Short({start}, {if nullable { "true" } else { "false" }})",
+    PtInt { start, nullable } => "Int({start}, {if nullable { "true" } else { "false" }})",
+    PtShortRaw { start, nullable } => "ShortRaw({start}, {if nullable { "true" } else { "false" }})",
+    PtIntRaw { start, nullable } => "IntRaw({start}, {if nullable { "true" } else { "false" }})",
+  }
+}
+
+// Canonical layout key for `tp` (`TypeNames::key`).
+pub fn key(tn: TypeNames, b: ir::Bundle, tp: integer) -> text {
+  write_type_key(tn, b, tp, [], false)
+}
+
+// Unique per-program C identifier key for `tp` (`TypeNames::ident`, @PLN249 B10b).
+pub fn ident(tn: TypeNames, b: ir::Bundle, tp: integer) -> text {
+  write_type_key(tn, b, tp, [], true)
+}
+
+// Canonical function key `"{label}::{def.name}"` (`fn_key`).
+pub fn fn_key(tn: TypeNames, b: ir::Bundle, d_nr: integer) -> text {
+  if d_nr < 0 || d_nr >= len(b.data.definitions) {
+    return "";
+  }
+  def = b.data.definitions[d_nr]!;
+  "{label_of_source(tn, b, def.source)}::{def.name}"
+}
+
+// Build `HostIds` for looking up canonical type and function keys.
+pub fn build_host_ids(b: ir::Bundle, labels: vector<SourceKeyLabel>, has_labels: boolean) -> HostIds {
+  tn = type_names_with_labels(b, labels, has_labels);
+  out = HostIds { types: [], fns: [] };
+  for t in b.types {
+    k = key(tn, b, t#index);
+    if out.types[k] == null {
+      out.types += [HostIdEntry { key: k, id: t#index }];
+    }
+  }
+  for d in b.data.definitions {
+    if d.def_type == 1 {
+      fk = fn_key(tn, b, d#index);
+      if out.fns[fk] == null {
+        out.fns += [HostIdEntry { key: fk, id: d#index }];
+      }
+    }
+  }
+  out
+}
+
+pub fn host_type_id(h: HostIds, k: text) -> integer {
+  e = h.types[k];
+  if e == null { -1 } else { e.id }
+}
+
+pub fn host_fn_id(h: HostIds, k: text) -> integer {
+  e = h.fns[k];
+  if e == null { -1 } else { e.id }
+}

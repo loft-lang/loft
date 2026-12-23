@@ -12,6 +12,7 @@ use el_vars;
 use el_types;
 use el_ex_null;
 use el_ex_operator;
+use el_ex_tuple;
 use el_ex_base::*;
 
 // `Parser::tuple_compare` — two tuples compared element by element (`==`, `!=`, `<`, `<=`, `>`,
@@ -21,33 +22,21 @@ pub fn tuple_compare(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::
   if !(op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") || len(types) != 2 {
     return null;
   }
-  // A stored `__tuple<…>` operand reads its members through an unbox (`unbox_tuple_from_dbref`),
-  // not carried yet.
-  if (stored_tuple(e, types[0]!) && (stored_tuple(e, types[1]!) || el_types::base(types[1]!) is TyTuple))
-      || (stored_tuple(e, types[1]!) && el_types::base(types[0]!) is TyTuple) {
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyBoolean);
-    }
-    el::refuse(e, "a comparison of a stored tuple");
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  le = tuple_elements(e, types[0]!);
+  re = tuple_elements(e, types[1]!);
+  if le == null || re == null {
+    return null;
   }
   // A record member compares by content (`OpEqContent` / `OpNeContent`, `@FR-E-Eq`), held as a
   // view in its operand (`___cmp_l_N`, a comparison only reads) and a literal built apart.  The
   // ordering operators over one are not carried: refused by name.
-  for ot in types {
-    rec_member = match el_types::base(ot) { TyTuple { elems: oe } => len([for m in oe if (el_types::base(m) is TyReference) { m }]) > 0, _ => false };
-    if rec_member && op != "==" && op != "!=" {
-      if e.first_pass {
-        return ex(ir::NdNull, ir::TyBoolean);
-      }
-      el::refuse(e, "a tuple comparison with a record member");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  rec_member = len([for m in le! if (el_types::base(m) is TyReference) { m }]) > 0 || len([for m in re! if (el_types::base(m) is TyReference) { m }]) > 0;
+  if rec_member && op != "==" && op != "!=" {
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyBoolean);
     }
-  }
-  le = tuple_elements(types[0]!);
-  re = tuple_elements(types[1]!);
-  if le == null || re == null {
-    return null;
+    el::refuse(e, "a tuple comparison with a record member");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // Different arities are not a tuple comparison: the refusal names both types.
   if len(le!) != len(re!) || len(le!) == 0 {
@@ -65,8 +54,8 @@ pub fn tuple_compare(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::
   // Each element read names its side again, so a side that does work is bound to a local
   // first; a side that is already a tuple local is used as it stands.
   prelude: vector<ir::Node> = [];
-  left = bind_tuple_operand(e, vars, list[0]!, le!, "__cmp_l", prelude);
-  right = bind_tuple_operand(e, vars, list[1]!, re!, "__cmp_r", prelude);
+  left = bind_tuple_operand(e, vars, list[0]!, types[0]!, le!, "__cmp_l", prelude);
+  right = bind_tuple_operand(e, vars, list[1]!, types[1]!, re!, "__cmp_r", prelude);
   cmp = lex_compare(e, vars, op, 0, left, right, le!, re!);
   if len(prelude) == 0 {
     return ex(cmp, ir::TyBoolean);
@@ -75,11 +64,11 @@ pub fn tuple_compare(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::
   ex(el_ir::v_block(prelude, ir::TyBoolean, "tuple_compare"), ir::TyBoolean)
 }
 
-// `Parser::tuple_elements` for a stack tuple: its elements, or null for anything else
-// (`tuple_compare` handles the stored `__tuple<…>` form ahead of calling this).
-fn tuple_elements(t: ir::TypeT) -> vector<ir::TypeT>? {
+// `Parser::tuple_elements`: stack tuple or stored `__tuple<…>` elements, or null for anything else.
+fn tuple_elements(e: el::El, t: ir::TypeT) -> vector<ir::TypeT>? {
   match el_types::base(t) {
     TyTuple { elems } => elems,
+    TyReference { n } => if n >= 0 && el::def(e, n).name.starts_with("__tuple<") { [for a in el::def(e, n).attributes { a.typedef[0] ?? ir::TyVoid }] } else { null },
     _ => null
   }
 }
@@ -100,14 +89,14 @@ fn operand_absent(e: el::El, vars: el_vars::Vars, v: ir::Node, t: ir::TypeT) -> 
     _ => t
   };
   match tp {
-    TyOptional { inner } => tuple_elements(inner) != null || stored_tuple(e, inner),
+    TyOptional { inner } => tuple_elements(e, inner) != null || stored_tuple(e, inner),
     _ => false
   }
 }
 
 // `Parser::bind_tuple_operand` — a name the operand's elements can be read from repeatedly;
 // the binding statement is appended to `prelude`.
-fn bind_tuple_operand(e: el::El, vars: el_vars::Vars, value: ir::Node, elems: vector<ir::TypeT>, name: text, prelude: vector<ir::Node>) -> integer {
+fn bind_tuple_operand(e: el::El, vars: el_vars::Vars, value: ir::Node, tp: ir::TypeT, elems: vector<ir::TypeT>, name: text, prelude: vector<ir::Node>) -> integer {
   match el_ir::unspan(value) {
     NdVar { n } => {
       if el_vars::tp(vars, n) is TyTuple {
@@ -115,6 +104,23 @@ fn bind_tuple_operand(e: el::El, vars: el_vars::Vars, value: ir::Node, elems: ve
       }
     },
     _ => {}
+  }
+  if stored_tuple(e, tp) {
+    clean = [for m in elems { el_types::without_deps(m) }];
+    tuple_tp = ir::TyTuple { elems: clean };
+    tmp = el_vars::create_unique(vars, name, tuple_tp);
+    el_vars::set_defined(vars, tmp);
+    td = match el_types::base(tp) { TyReference { n } => n, _ => -1 };
+    ub = el_ex_tuple::unbox_tuple_dbref(e, vars, value, td, clean);
+    rhs_val = value;
+    if ub != null {
+      rhs_val = ub!.code;
+      _ = el_vars::change_var_type(e, vars, tmp, ub!.tp);
+    } else {
+      _ = el_vars::change_var_type(e, vars, tmp, tuple_tp);
+    }
+    prelude += [el_ir::v_set(tmp, rhs_val)];
+    return tmp;
   }
   tuple_tp = ir::TyTuple { elems: elems };
   tmp = el_vars::create_unique(vars, name, tuple_tp);
