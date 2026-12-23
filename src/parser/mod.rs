@@ -430,6 +430,9 @@ pub struct Parser {
     /// answered `Expect token {` where the useful message is `Unknown variable 'b'`.
     /// Saved and restored around the head, like `in_loop`.
     in_control_head: bool,
+    /// The loop whose SOURCE is being parsed (`for x in <source>`), or `u16::MAX`: the source
+    /// is evaluated once, before the loop's first turn (`@FR-I-For`).
+    for_source_loop: u16,
     /// Cognitive complexity per definition — `context` → score, accumulated AS THE SOURCE IS
     /// PARSED.
     ///
@@ -2712,6 +2715,7 @@ impl Parser {
             lexer: Lexer::default(),
             in_loop: false,
             in_control_head: false,
+            for_source_loop: u16::MAX,
             complexity: HashMap::new(),
             cc_deepest: HashMap::new(),
             fn_name_at: HashMap::new(),

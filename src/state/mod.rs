@@ -475,8 +475,12 @@ pub struct CoroutineFrame {
     pub stack_base: u32,
     /// Return address in the consumer.
     pub caller_return_pos: u32,
-    /// Serialised stack locals (copied on suspend, restored on resume).
+    /// Serialised stack locals (copied on suspend, restored on resume).  One buffer for the
+    /// frame's life: a yield writes into it and a resume reads from it.
     pub stack_bytes: Vec<u8>,
+    /// Bytes of the function's local zone above its arguments (`gen_facts::zone2_size`), a
+    /// fact of the function: worked out once, when the frame is made.
+    pub zone2: u32,
     /// Owned text slot copies (offset, content) taken on suspend.
     pub text_owned: Vec<(u32, String)>,
     /// Saved call stack entries from the generator's call frames.
@@ -2335,6 +2339,7 @@ impl State {
             stack_base: 0,
             caller_return_pos: 0,
             stack_bytes,
+            zone2: Self::generator_zone2_size(d_nr, &self.data_ptr) as u32,
             text_owned, // S25.1: populated by serialise_text_args above
             call_frames: Vec::new(),
             call_depth: 0,
@@ -2368,9 +2373,10 @@ impl State {
         // generator answers reads it; a live advance moves what the generator yields.
         let gen_ref = self.get_stack::<DbRef>();
         // `@FR-I-Peek` — a peeked item is taken without resuming the generator.
-        if let Some(stash) = self
-            .cursor_stash
-            .remove(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
+        if !self.cursor_stash.is_empty()
+            && let Some(stash) =
+                self.cursor_stash
+                    .remove(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))
         {
             if stash.is_some() {
                 self.count_cursor_step(gen_ref.store_nr, gen_ref.rec, gen_ref.pos);
@@ -2502,7 +2508,6 @@ impl State {
                 {
                     *slot = true;
                 }
-                let mut bytes = self.coroutine_frame_mut(idx).stack_bytes.clone();
                 let code_pos = self.coroutine_frame_mut(idx).code_pos;
                 let saved_frames: Vec<_> =
                     std::mem::take(&mut self.coroutine_frame_mut(idx).call_frames);
@@ -2556,40 +2561,39 @@ impl State {
                     }
                 }
 
-                // S25.1 (CO1.3d / M6-b): patch Str pointers in the cloned bytes to
-                // reflect the current buffer addresses of the owned Strings.  Collect
-                // (offset, Str) pairs while the frame borrow is live, then apply them
-                // to the local `bytes` clone.  String heap buffers are stable: they are
+                // S25.1 (CO1.3d / M6-b): patch the Str pointers in the frame's bytes to the
+                // current buffer addresses of the owned Strings, in place: the next yield
+                // writes the whole buffer again.  String heap buffers are stable: they are
                 // not pushed, reallocated, or dropped between here and the copy below.
-                let text_patches: Vec<(u32, Str)> = self
-                    .coroutine_frame_mut(idx)
-                    .text_owned
-                    .iter()
-                    .map(|(off, s)| (*off, Str::new(s.as_str())))
-                    .collect();
-                #[allow(clippy::cast_ptr_alignment)]
-                for (offset, new_str) in &text_patches {
-                    unsafe {
-                        let dst = bytes.as_mut_ptr().add(*offset as usize).cast::<Str>();
-                        std::ptr::write_unaligned(dst, *new_str);
+                let (frame_bytes, frame_len, zone_size) = {
+                    let f = self.coroutine_frame_mut(idx);
+                    let first = f.stack_bytes.as_mut_ptr();
+                    #[allow(clippy::cast_ptr_alignment)]
+                    for (offset, owned) in &f.text_owned {
+                        // SAFETY: `offset` is a text argument's slot inside the buffer.
+                        unsafe {
+                            let dst = first.add(*offset as usize).cast::<Str>();
+                            std::ptr::write_unaligned(dst, Str::new(owned.as_str()));
+                        }
                     }
-                }
+                    (first.cast_const(), f.stack_bytes.len(), f.zone2 as usize)
+                };
 
                 // @P294: the frame-snapshot copy + the Created-status zone
                 // zeroing below both write above the current stack top; grow
                 // the stack store to fit before any direct write.
-                self.ensure_stack(
-                    bytes.len() as u32 + Self::generator_zone2_size(d_nr, &self.data_ptr) as u32,
-                );
+                self.ensure_stack(frame_len as u32 + zone_size as u32);
                 let dest = self.database.store_mut(&self.stack_cur).addr_span_mut(
                     self.stack_cur.rec,
                     self.stack_cur.pos + self.stack_pos,
-                    bytes.len(),
+                    frame_len,
                 );
+                // SAFETY: `frame_bytes` is the frame's own buffer, which nothing has touched
+                // since it was read above; the stack store is another allocation.
                 unsafe {
-                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), dest, bytes.len());
+                    std::ptr::copy_nonoverlapping(frame_bytes, dest, frame_len);
                 }
-                self.stack_pos += bytes.len() as u32;
+                self.stack_pos += frame_len as u32;
 
                 // S25.3 (C24 / Step 1): on first resume, zero the local-variable
                 // region so that uninitialised text-local slots carry a null ptr.
@@ -2598,17 +2602,14 @@ impl State {
                 // skip drop".  Only needed for `Created` — `Suspended` frames have
                 // already been through this path and their locals were live-assigned
                 // before the preceding yield.
-                if status == CoroutineStatus::Created {
-                    let zone_size = Self::generator_zone2_size(d_nr, &self.data_ptr);
-                    if zone_size > 0 {
-                        let zone_abs = self.stack_cur.pos + stack_base + bytes.len() as u32;
-                        let store = self.database.store_mut(&self.stack_cur);
-                        let ptr = store.addr_span_mut(self.stack_cur.rec, zone_abs, zone_size);
-                        // SAFETY: zone_abs points inside the stack store; zone_size
-                        // bytes there are within the pre-reserved frame region.
-                        unsafe {
-                            std::ptr::write_bytes(ptr, 0, zone_size);
-                        }
+                if status == CoroutineStatus::Created && zone_size > 0 {
+                    let zone_abs = self.stack_cur.pos + stack_base + frame_len as u32;
+                    let store = self.database.store_mut(&self.stack_cur);
+                    let ptr = store.addr_span_mut(self.stack_cur.rec, zone_abs, zone_size);
+                    // SAFETY: zone_abs points inside the stack store; zone_size
+                    // bytes there are within the pre-reserved frame region.
+                    unsafe {
+                        std::ptr::write_bytes(ptr, 0, zone_size);
                     }
                 }
 
@@ -2872,7 +2873,9 @@ impl State {
 
     fn promote_cursor_step(&mut self, store_nr: u16, rec: u32, generation: u32) {
         let key = (store_nr, rec, generation);
-        if let Some(pos_slot) = self.cursor_positions.get_mut(&key) {
+        if !self.cursor_positions.is_empty()
+            && let Some(pos_slot) = self.cursor_positions.get_mut(&key)
+        {
             pos_slot.taken = pos_slot.pending.take();
         }
         if self.cursor_removes.is_empty() {
@@ -2889,7 +2892,9 @@ impl State {
 
     fn clear_cursor_taken_remove(&mut self, store_nr: u16, rec: u32, generation: u32) {
         let key = (store_nr, rec, generation);
-        if let Some(pos_slot) = self.cursor_positions.get_mut(&key) {
+        if !self.cursor_positions.is_empty()
+            && let Some(pos_slot) = self.cursor_positions.get_mut(&key)
+        {
             pos_slot.taken = None;
         }
         if self.cursor_removes.is_empty() {
@@ -3209,18 +3214,15 @@ impl State {
 
         // Serialise locals (CO1.3d: text locals are String objects — bitwise copy is safe
         // because String owns its heap buffer and no external code frees it while suspended).
-        let mut locals_bytes = vec![0u8; locals_len];
+        // The frame's buffer is written again: after the first yield it has its size.
+        let mut locals_bytes = std::mem::take(&mut self.coroutine_frame_mut(idx).stack_bytes);
+        locals_bytes.resize(locals_len, 0);
         let vs = value_size as usize;
-        let mut value_bytes = vec![0u8; vs];
         {
             let store = self.database.store(&self.stack_cur);
             let src = store.addr::<u8>(self.stack_cur.rec, self.stack_cur.pos + base);
             unsafe {
                 std::ptr::copy_nonoverlapping(src, locals_bytes.as_mut_ptr(), locals_len);
-            }
-            let val_src = store.addr::<u8>(self.stack_cur.rec, self.stack_cur.pos + value_start);
-            unsafe {
-                std::ptr::copy_nonoverlapping(val_src, value_bytes.as_mut_ptr(), vs);
             }
         }
 
@@ -3297,17 +3299,23 @@ impl State {
 
         // `@FR-I-Peek` — a peek keeps what it saw for the step that takes it.
         if peeked {
+            let first: *const u8 = self
+                .database
+                .store(&self.stack_cur)
+                .addr::<u8>(self.stack_cur.rec, self.stack_cur.pos + value_start);
+            // SAFETY: the `vs` bytes of the yielded value, at the top of the stack store.
+            let value_bytes = unsafe { std::slice::from_raw_parts(first, vs) }.to_vec();
             self.cursor_stash
-                .insert(key, Some((value_bytes.clone(), value_size)));
+                .insert(key, Some((value_bytes, value_size)));
         }
-        // Slide the yielded value to stack_base.
-        let dest = self.database.store_mut(&self.stack_cur).addr_span_mut(
-            self.stack_cur.rec,
-            self.stack_cur.pos + base,
-            vs,
-        );
+        // Slide the yielded value to stack_base: both spans lie in the stack store and may
+        // overlap, so this is a move, not a copy.
+        let store = self.database.store_mut(&self.stack_cur);
+        let val_src: *const u8 =
+            store.addr::<u8>(self.stack_cur.rec, self.stack_cur.pos + value_start);
+        let dest = store.addr_span_mut(self.stack_cur.rec, self.stack_cur.pos + base, vs);
         unsafe {
-            std::ptr::copy_nonoverlapping(value_bytes.as_ptr(), dest, vs);
+            std::ptr::copy(val_src, dest, vs);
         }
         // @PLAN53 cluster 2 / S4: the value slid to `base` occupies a stepped slot.
         self.stack_pos = base + self.stack_step(value_size);

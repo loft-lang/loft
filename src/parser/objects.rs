@@ -5193,7 +5193,9 @@ impl Parser {
             self.lexer.token("in");
             let loop_nr = self.vars.start_loop();
             let mut expr = Value::Null;
+            let outer_source = std::mem::replace(&mut self.for_source_loop, loop_nr);
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            self.for_source_loop = outer_source;
             // A `&vector` ends on its length, as the vector does (`walk_link_as_vector`).
             Self::walk_link_as_vector(&mut in_type);
             let orig_coll_expr = expr.clone();

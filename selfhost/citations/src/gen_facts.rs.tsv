@@ -1,4 +1,4 @@
-uncarried	0
+uncarried	1
 port	lib/loft_bgen/src/bgen_image.loft
 port	lib/loft_cgen/src/cgen_gen.loft
 port	lib/loft_ir/src/gen_facts.loft

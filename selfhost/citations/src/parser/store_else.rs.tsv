@@ -1,4 +1,4 @@
-uncarried	0
+uncarried	1
 port	lib/loft_syntax/src/syntax.loft
 registered	@C130	the port lowers a store's failure arm in the elaborator's `el_ex_store` (`store_else`), the decision's site	selfhost/src/el_ex_store.loft
 registered	@F126	the port implements a store's failure arm in the elaborator's `el_ex_store` (`store_else`)	selfhost/src/el_ex_store.loft

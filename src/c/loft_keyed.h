@@ -1927,6 +1927,7 @@ static void loft_cursor_stage_vec_rem(loft_cx *cx, const loft_tdesc *T, uint16_t
                                       uint8_t vec_kind, loft_ref v, loft_int walk) {
     loft_gen_slot *g = loft_active_gen(cx);
     if (!g) return;
+    cx->gen_noted = 1;
     loft_gen_clear_rem(cx, &g->pending_rem);
     loft_int at = loft_walk_item_at(cx, walk);
     loft_int item_w = loft_walk_begin_item(cx, v, loft_int_wide(at), g->uid);
@@ -1943,6 +1944,7 @@ static void loft_cursor_stage_keyed_rem(loft_cx *cx, const loft_tdesc *T, uint16
                                         loft_ref coll, loft_ref elem) {
     loft_gen_slot *g = loft_active_gen(cx);
     if (!g || elem.store_nr == 0xFFFF || elem.rec == 0) return;
+    cx->gen_noted = 1;
     loft_gen_clear_rem(cx, &g->pending_rem);
     loft_rem_kv_pack *pk = (loft_rem_kv_pack *) calloc(1, sizeof *pk);
     if (!pk) { fputs("loft: out of memory\n", stderr); abort(); }

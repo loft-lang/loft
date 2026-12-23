@@ -8,8 +8,8 @@
 //! definitions (@PLN91, `ir_store::save_run_image`).
 //!
 //! Every offset is a byte offset into the frame: the argument region first (each argument at
-//! its `Context::Argument` size, unstepped, as the arguments are copied), then the locals at
-//! their stack slots.
+//! its `Context::Argument` size stepped to the stack's unit, as the call pushed it), then the
+//! locals at their stack slots.
 
 use crate::data::{Context, Definition, Type};
 use crate::variables::size as var_size;
@@ -21,7 +21,12 @@ fn arg_offsets(def: &Definition) -> Vec<(u32, &Type)> {
     let mut byte_offset: u32 = 0;
     for attr in def.attributes() {
         out.push((byte_offset, &attr.typedef));
-        byte_offset += u32::from(var_size(&attr.typedef, &Context::Argument));
+        // @FR-G-Arg-Share — the stepped width: a 12-byte reference takes 16 on the stack, so
+        // what follows it starts 4 bytes later than its size says.
+        byte_offset += crate::variables::aligned_stack_step(u32::from(var_size(
+            &attr.typedef,
+            &Context::Argument,
+        )));
     }
     out
 }

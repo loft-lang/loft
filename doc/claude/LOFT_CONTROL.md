@@ -252,6 +252,22 @@ iterations and any code between the inner loop's closing `}` and the end
 of the outer body.  A bare `continue` still targets only the innermost
 loop.
 
+**A loop has no `else` arm (@C213).**  `else` after a `for` or a `while` is refused: after a
+statement `else` belongs to a store ([LOFT.md](LOFT.md) § A store that did not take).  A
+search that can miss is a function answering `T?`, and the caller reads it through `??`:
+
+```
+fn first_adult(v: vector<User>) -> User? {
+    for u in v { if u.age >= 18 { return u; } }
+    null
+}
+
+name = (first_adult(users) ?? nobody).name;
+```
+
+A test for "nothing matched" is the same shape with a `boolean` answer, and a retry that
+gives up is a flag the loop sets before its `break`.
+
 ### Return
 
 ```
@@ -331,8 +347,10 @@ parameter typed `&iterator<T>` may also rebind the caller's cursor slot).
 `c#next` takes one item — `x = c#next ?? break` in a `while` — on a type with `operator next` and
 on a generator alike, and `#next` after a field or an element steps the cursor kept there
 (`h.g#next`, `tasks[i]#next`).  `next(c)` and `c.next()` are refused, naming `c#next`: the step
-has one spelling.  To walk without moving `c`, walk a copy:
-`d = c; for x in d { }`.  A `const` cursor cannot be stepped
+has one spelling.  To walk a type with `operator next` without moving `c`, walk a copy:
+`d = c; for x in d { }`.  A generator and a cursor made with `as` have no copy: `d = c` is a
+second name for the one cursor, and a step through either moves both
+([formal/coroutines.md](formal/coroutines.md) `(G-Hold)`).  A `const` cursor cannot be stepped
 ([formal/iteration.md](formal/iteration.md) `(I-Cursor)`).
 
 Any source a `for` walks becomes a cursor with `as`: `args as iterator<text>`, `v[2..6] as

@@ -263,3 +263,116 @@ but done by loft's own codegen.  The trade-off is deliberate:
   today — not wait for upstream.  The pattern is well understood.
 
 ---
+
+## What a generator step costs, measured
+
+Measured 2026-12-23 on the build with @C212.
+
+One pipeline, three spellings, the same answer: the multiples of three below `n`, doubled and
+summed.  *Inline* is the loop written by hand; *eager* is `map(filter(v, p), f)` over a vector
+of the numbers; *lazy* is two generators over a generator of the numbers.
+
+| build | inline | eager | lazy |
+|---|---|---|---|
+| C backend, the emitted C compiled `-O3`, 20 million numbers | 0.02 s | 0.13 s | 0.52 s |
+| the same, instructions per number (callgrind, 300,000 numbers) | 11 | 39 | 260 |
+| interpreter, release build, 2 million numbers | 0.09 s | 0.20 s | 1.23 s |
+
+**C backend.**  Every step goes through `loft_gen_next`, and 500,000 steps serve 300,000
+numbers.  Of the 260 instructions: the generator table is looked up three times a step
+(`loft_gen_of`: on entry, after the resume, and in `loft_gen_exhausted`), 46; the walk
+remainder a step hands on is cleared, copied and zeroed although no generator here sets one
+(`pending_rem`, `taken_rem`, `loft_gen_clear_rem`), about 75; the peek stash, the end test and
+the active-generator id, about 30; saving and loading each frame, about 45; the work itself,
+about 45.  Two hand edits of the emitted C, measured: skipping the remainder work while both
+remainders are empty, 0.52 s to 0.31 s; one lookup that also answers the end test, to 0.26 s.
+
+**Interpreter.**  One step is about 2,800 instructions (callgrind, 200,000 steps against a
+10-step run).  A yield copies the frame into two new heap blocks and the saved call frames
+into a third, and the resume copies it back into another: the allocator is 34 %.
+`coroutine_step` works out the frame's local size from the variable table on every resume
+(`gen_facts::zone2_size`, 11 %).  `coroutine_next` hashes the cursor's key for the peek stash
+on every step (10 %).  The step, yield and next routines themselves are 18 %, the bytecode
+loop 17 %.
+
+**What neither backend does.**  The eager chain is fused where the rule allows
+(`@FR-R-Stream`); a generator is never inlined into the loop that consumes it, so each stage
+stays a call through the table.  The inline column is what that inlining would give: a fifth
+of the eager time on the C backend.
+
+Reproduce: `loft --native-emit out.c prog.loft`, `cc -std=c11 -O3 -w out.c -lm -lpthread -ldl`,
+`valgrind --tool=callgrind`.
+
+### After the inlining and the step trims
+
+Measured 2026-12-23, same programs, same machine, on the build with `@FR-R-GenInline`,
+`@FR-R-GenFrame`, `@FR-R-GenStep` and the interpreter's step without allocation.  *Lazy, one
+loop* is the chain as one `for` walks it, which the inlining turns into that loop; *lazy,
+stepped* is the same chain with `LOFT_NO_GEN_INLINE=1`, what a cursor a program names pays.
+
+| build | inline | eager | lazy, one loop | lazy, stepped | stepped before |
+|---|---|---|---|---|---|
+| C backend, `-O3`, 20 million numbers | 0.020 s | 0.078–0.105 s | 0.017 s | 0.200 s | 0.505 s |
+| the same, instructions per number | 11 | 39 | — | 138 | 260 |
+| interpreter, release build, 2 million numbers | 0.078 s | 0.182 s | 0.086 s | 0.51 s | 1.40 s |
+
+**Where the stepped 138 go** (500,000 steps for 300,000 numbers): finding the cursor's slot
+and its three flags 18 a step, the end test 3, the active-generator id and the note count 9,
+the indirect call and its return 6, the test after it 9; the resume's own entry and exit about
+8; the rest is the work.  A hand edit of the emitted C in which the consumer keeps the
+generator's frame and calls its resume directly measures 0.125 s: the floor of a stepped
+chain of three generators, each item crossing three indirect calls, where the eager chain runs
+three tight loops.
+
+**What the trims were worth in C**, each measured on the emitted C: remainder bookkeeping only
+where a remainder exists, 0.505 s to 0.334 s; the frame writes cut to what a later step reads
+and the one-call step, to 0.200 s.
+
+**Interpreter.**  A yield writes into the frame's one buffer and moves the value on the stack;
+a resume reads that buffer in place; the local zone's size is kept in the frame; an empty
+stash or position table is not hashed.  2.7 times faster stepped; inlined, the chain runs at
+the hand-written loop's speed, twice as fast as the eager chain.
+
+### Over a vector
+
+Measured 2026-12-23 on the same build.  The same pipeline with a vector of the numbers as
+its source, the vector's build included (0.054 s of each C figure, 0.082 s of each
+interpreter one):
+
+| build | hand loop | eager `map(filter(v))` | lazy `map(filter(v as iterator))` |
+|---|---|---|---|
+| C backend, `-O3`, 20 million numbers, summed | 0.086 s | 0.084 s | 0.94 s |
+| the same, collected into a vector | 0.104 s | 0.095 s | 0.98 s |
+| interpreter, release build, 2 million, summed | 0.164 s | 0.174 s | 1.02 s |
+| the same, collected | 0.176 s | 0.178 s | 1.04 s |
+
+The eager chain over a vector IS the hand loop: `@FR-R-Stream` fuses it.  The lazy chain is
+eleven times slower, and none of it is the stepping of `map` and `filter`: `map` is inlined,
+and the vector cursor is not, because its parameter is a vector.  Per number the lazy chain
+runs 566 instructions (callgrind, 300,000 numbers); 326 are the vector cursor's own resume,
+which on every item steps a registered walk, notes its position for `#index`
+(`OpCursorSetPos`) and stages a remainder for `#remove` (`OpCursorStageVecRemove`, which
+opens an item walk), and about 100 more are the step taking those notes over
+(`loft_gen_took`, `loft_gen_clear_rem`, `loft_gen_stepped`).  The cursor here is handed
+straight to a parameter typed `iterator<T>`, through which nobody can ask for a position or
+a removal.  It also walks a copy of the vector, made where the cursor is made.
+
+**After the vector clause** (the same day, the same programs).  The cursor over a vector is
+inlined where one loop owns the chain and its body does not name the vector, and a cursor
+made in a loop's header no longer copies a source that only a write BEFORE the loop
+assigned (every `for x in v as iterator<T>` after `v = …` made the copy):
+
+| build | hand loop | eager chain | lazy chain |
+|---|---|---|---|
+| C backend, `-O3`, 20 million numbers, summed | 0.085 s | 0.082 s | 0.085 s (was 0.94 s) |
+| the same, collected into a vector | 0.109 s | 0.096 s | 0.094 s (was 0.98 s) |
+
+On the interpreter (the dev-profile binary, 2 million numbers, the three forms run by one
+binary): hand loop 0.224 s, eager chain 0.237 s, lazy chain 0.229 s summed; 0.217 s,
+0.238 s and 0.243 s collected.  The lazy chain was six times the hand loop there.
+
+The emitted loop is the hand loop's: the vector's header held before the loop, a counted
+index, the `filter` test and the `map` expression in the body.  A cursor that stays a value
+(named again, or over a vector its loop's body names) is as slow as the table above says.
+
+

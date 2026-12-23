@@ -17279,6 +17279,19 @@ impl Parser {
         } else {
             (list, types)
         };
+        // `@FR-I-Map`, `@FR-I-Filter` (@C212) — over a CURSOR the two answer a cursor: the call
+        // reaches the standard library's generator (`05_coroutine.loft`) as any call does, and
+        // the lowering below, which builds a vector, is for a vector or a keyed collection.  A
+        // slice was made a vector above, so what is left as `iterator<T>` here is a cursor.
+        let special = if matches!(special, "map" | "filter")
+            && types
+                .first()
+                .is_some_and(|t| matches!(t.peel_link(), Type::Iterator(..)))
+        {
+            ""
+        } else {
+            special
+        };
         self.check_persist_copy_root(name, list, arg_pos);
         self.note_store_handoff(name, types);
         match special {

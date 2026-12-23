@@ -64,7 +64,9 @@ impl Triggers {
 
 /// Derive the trigger surface from a library's loft source text.  Pass the
 /// concatenation of the library's `src/**/*.loft` (or one file); scanning is
-/// line-oriented and only reads `pub` declarations.  `builders` is the manifest's
+/// line-oriented and only reads `pub` declarations.  A function's name and
+/// receiver are read from the line of its `pub fn`, and from the next line when
+/// that one ends in the `(` of its parameters.  `builders` is the manifest's
 /// `[triggers] builders` list: a name it carries is kept only when the source
 /// declares it as a free `pub fn` (no `self` / `both` receiver) — a method, a
 /// private function or a name that is not there is dropped, so the registry
@@ -73,9 +75,18 @@ impl Triggers {
 pub fn derive_triggers(source: &str, builders: &[String]) -> Triggers {
     let mut triggers = Triggers::default();
     let mut free: Vec<String> = Vec::new();
-    for raw in source.lines() {
+    let lines: Vec<&str> = source.lines().collect();
+    for (nr, raw) in lines.iter().enumerate() {
         let line = raw.trim();
         if let Some(rest) = line.strip_prefix("pub fn ") {
+            // A head broken after its `(` has its first parameter on the next line.
+            let joined;
+            let rest = if rest.ends_with('(') {
+                joined = format!("{rest}{}", lines.get(nr + 1).map_or("", |l| l.trim()));
+                joined.as_str()
+            } else {
+                rest
+            };
             if let Some((name, recv_name, recv_type)) = parse_fn_head(rest) {
                 if recv_name == "self" || recv_name == "both" {
                     triggers.methods.push(MethodTrigger {
@@ -85,12 +96,9 @@ pub fn derive_triggers(source: &str, builders: &[String]) -> Triggers {
                 } else {
                     free.push(name);
                 }
-            } else if let Some(open) = rest.find('(') {
+            } else if let Some(name) = fn_name(rest) {
                 // A parameterless `pub fn name()` is free too.
-                let name = rest[..open].trim();
-                if !name.is_empty() {
-                    free.push(name.to_string());
-                }
+                free.push(name.to_string());
             }
         } else if let Some(rest) = line.strip_prefix("pub struct ") {
             triggers.types.push(leading_ident(rest));
@@ -109,22 +117,45 @@ pub fn derive_triggers(source: &str, builders: &[String]) -> Triggers {
 /// Parse `matches(both: text, pattern: text) -> boolean {` into
 /// (`matches`, `both`, `text`) — the fn name and its FIRST parameter's name +
 /// type.  Returns `None` for a parameterless fn or a malformed head.
+///
+/// A generic head gives the same: `take<T>(self: iterator<T>, n: integer)` is
+/// (`take`, `self`, `iterator<T>`).  The name ends where the type parameters
+/// start, and a `,` inside the receiver's own brackets — `iterator<(integer, T)>`
+/// — does not end it.
 fn parse_fn_head(rest: &str) -> Option<(String, String, String)> {
-    let open = rest.find('(')?;
-    let name = rest[..open].trim();
-    if name.is_empty() {
-        return None;
+    let name = fn_name(rest)?;
+    let after = &rest[rest.find('(')? + 1..];
+    // The first parameter ends at the first `,` (more follow) or `)` (the only one)
+    // that no bracket of its type holds.
+    let mut depth = 0usize;
+    let mut end = None;
+    for (at, ch) in after.char_indices() {
+        match ch {
+            '<' | '(' | '[' => depth += 1,
+            '>' | ']' => depth = depth.saturating_sub(1),
+            ')' if depth > 0 => depth -= 1,
+            ',' | ')' if depth == 0 => {
+                end = Some(at);
+                break;
+            }
+            _ => {}
+        }
     }
-    let after = &rest[open + 1..];
-    // First parameter ends at the first ',' (more params) or ')' (only param).
-    let end = after.find([',', ')'])?;
-    let first = after[..end].trim();
+    let first = after[..end?].trim();
     let (pname, ptype) = first.split_once(':')?;
     Some((
         name.to_string(),
         pname.trim().to_string(),
         ptype.trim().to_string(),
     ))
+}
+
+/// The name of the function whose head follows `pub fn `: what stands before its type
+/// parameters (`take<T>(…`, `sum < T: Addable > (…`) or, with none, before its `(`.
+fn fn_name(rest: &str) -> Option<&str> {
+    let open = rest.find('(')?;
+    let name = rest[..rest[..open].find('<').unwrap_or(open)].trim();
+    (!name.is_empty()).then_some(name)
 }
 
 /// Take the leading identifier of a type declaration body, dropping any
@@ -233,6 +264,50 @@ pub fn regex_split(self: text, pattern: text) -> iterator<text> {
         let src = "pub struct Match {\n  text: text,\n}\npub enum Mode { Greedy, Lazy }\n";
         let t = derive_triggers(src, &[]);
         assert_eq!(t.types, vec!["Match".to_string(), "Mode".to_string()]);
+    }
+
+    /// A generic method is a trigger under its bare name: the type parameters are not
+    /// part of it, a `,` inside the receiver's type does not end the receiver, and a
+    /// head broken after its `(` is read with the line that follows.
+    #[test]
+    fn a_generic_method_is_a_trigger_under_its_bare_name() {
+        let src = "\
+pub fn take<T>(self: iterator<T>, n: integer) -> iterator<T> {
+pub fn lazy_map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U> {
+pub fn unzip<T>(self: iterator<(integer, T)>, n: integer) -> vector<T> {
+pub fn smallest < T: Ordered > (self: iterator<T>) -> T? {
+pub fn zip_longest<T, U>(
+  self: iterator<T>,
+  other: iterator<U>
+) -> iterator<(T, U)> {
+pub fn repeat<T>(item: T, times: integer) -> iterator<T> {
+pub fn nothing<T>() -> iterator<T> {
+";
+        let declared: Vec<String> = ["repeat", "nothing", "take"]
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let t = derive_triggers(src, &declared);
+        let got: Vec<String> = t
+            .methods
+            .iter()
+            .map(|m| format!("{}:{}", m.name, m.receiver))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                "take:iterator<T>",
+                "lazy_map:iterator<T>",
+                "unzip:iterator<(integer, T)>",
+                "smallest:iterator<T>",
+                "zip_longest:iterator<T>",
+            ]
+        );
+        assert_eq!(
+            t.builders,
+            vec!["repeat".to_string(), "nothing".to_string()],
+            "a generic free fn is a builder under its bare name, and a method is not one"
+        );
     }
 
     #[test]

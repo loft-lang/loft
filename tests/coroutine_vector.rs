@@ -1,0 +1,375 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//! `@FR-R-GenInline`, the vector clause — a generator that walks a vector it is handed, made
+//! and walked by one `for` whose body does not name that vector, runs as the loop over the
+//! vector: `for x in map(filter(v as iterator<T>, p), f)` is the loop a programmer would
+//! write by hand.  And `@FR-I-Replace` for a cursor made in a loop's header: its source is
+//! copied only where a write can replace it while the cursor lives.
+//!
+//! The cases run on the interpreter and `--native`, with the rule on and off: every run
+//! answers the hand-computed staged answers and frees every store; the trace names exactly
+//! the sites inlined and kept; and the emitted C holds the copies the cases call for and no
+//! other.
+
+use loft::file_access as fa;
+
+const PROGRAM: &str = r#"
+fn keep(x: integer) -> boolean { x % 3 == 0 }
+fn dbl(x: integer) -> integer { x * 2 }
+
+fn v_chain() -> integer {
+  v = [for i in 0..10 { i }];
+  total = 0;
+  for x in map(filter(v as iterator<integer>, |x| { x % 3 == 0 }), |x| { x * 2 }) { total += x; }
+  total
+}
+fn v_direct() -> integer {
+  v = [1, 2, 3, 4];
+  total = 0;
+  for x in v as iterator<integer> { total = total * 10 + x; }
+  total
+}
+fn v_named_fns() -> integer {
+  v = [for i in 0..10 { i }];
+  total = 0;
+  for x in map(filter(v as iterator<integer>, keep), dbl) { total += x; }
+  total
+}
+fn v_param(v: vector<integer>) -> integer {
+  total = 0;
+  for x in filter(v as iterator<integer>, |x| { x > 2 }) { total += x; }
+  total
+}
+fn v_empty() -> integer {
+  v: vector<integer> = [];
+  total = 7;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) { total += x; }
+  total
+}
+fn v_leaves_early() -> integer {
+  v = [5, 6, 7, 8, 9];
+  got = 0;
+  for x in filter(v as iterator<integer>, |x| { x % 2 == 0 }) { if x > 6 { got = x; break; } }
+  got
+}
+fn v_skips() -> integer {
+  v = [1, 2, 3, 4, 5, 6];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * x }) { if x % 2 == 0 { continue; } total += x; }
+  total
+}
+fn v_floats() -> float {
+  v = [1.5, 2.5, 4.0];
+  total = 0.0;
+  for x in map(v as iterator<float>, |x| { x * 2.0 }) { total += x; }
+  total
+}
+fn v_rev_walk() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(rev(v) as iterator<integer>, |x| { x + 0 }) { total = total * 10 + x; }
+  total
+}
+fn v_twice() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) { total += x; }
+  for x in filter(v as iterator<integer>, |x| { x != 2 }) { total = total * 10 + x; }
+  total
+}
+fn v_nested() -> integer {
+  v = [1, 2];
+  w = [10, 20, 30];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) {
+    for y in filter(w as iterator<integer>, |y| { y > 10 }) { total += x * y; }
+  }
+  total
+}
+fn v_into_vector() -> vector<integer> {
+  v = [1, 2, 3, 4, 5];
+  [for x in map(filter(v as iterator<integer>, |x| { x % 2 == 1 }), |x| { x * 10 }) { x }]
+}
+// Kept as a cursor: the body names the walked vector.
+fn v_body_appends() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) { if len(v) < 5 { v += [x]; } total += x; }
+  total
+}
+fn v_body_reads_len() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) { total += x * len(v); }
+  total
+}
+// Replaced under the walk: the walk keeps the vector it started with (I-Replace).
+fn v_body_replaces() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) { v = [100]; total += x; }
+  total * 1000 + v[0]
+}
+// A cursor somebody holds stays a cursor.
+fn v_held() -> integer {
+  v = [4, 5, 6];
+  c = map(v as iterator<integer>, |x| { x * 2 });
+  a = c#next;
+  total = a!;
+  for x in c { total = total * 100 + x; }
+  total
+}
+fn v_keeps_index() -> integer {
+  v = [7, 8, 9];
+  total = 0;
+  for x in v as iterator<integer[#index]> { total = total * 10 + x#index; }
+  total
+}
+
+// A program's own generator over a vector parameter.
+fn twos(v: vector<integer>) -> iterator<integer> { for e in v { yield e * 2; } }
+fn v_own_gen() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  #ends "v is not appended to"
+  for x in twos(v) { total += x; }
+  total
+}
+// I-Replace under a cursor made in a loop's header.
+fn swap_in(v: &vector<integer>) { v = [7]; }
+fn v_r_direct() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in v as iterator<integer> { v = [100]; total += x; }
+  total * 1000 + v[0]
+}
+fn v_r_outer() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for k in 0..2 {
+    for x in filter(v as iterator<integer>, |x| { x > 0 }) { total += x; }
+    v = [k + 10];
+  }
+  total * 100 + v[0]
+}
+fn v_r_comprehension() -> integer {
+  v = [1, 2, 3];
+  w = [for x in v as iterator<integer> { v = [9]; x }];
+  (w[0] * 100 + w[1] * 10 + w[2]) * 100 + len(w) * 10 + v[0]
+}
+fn v_r_callee() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x + 0 }) { swap_in(v); total += x; }
+  total * 10 + v[0]
+}
+fn v_r_after() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in filter(v as iterator<integer>, |x| { x != 2 }) { total += x; }
+  v = [5];
+  total * 10 + v[0]
+}
+
+fn main() {
+  println("v_chain {v_chain()}");
+  println("v_direct {v_direct()}");
+  println("v_named_fns {v_named_fns()}");
+  println("v_param {v_param([1, 2, 3, 4, 5])}");
+  println("v_empty {v_empty()}");
+  println("v_leaves_early {v_leaves_early()}");
+  println("v_skips {v_skips()}");
+  println("v_floats {v_floats()}");
+  println("v_rev_walk {v_rev_walk()}");
+  println("v_twice {v_twice()}");
+  println("v_nested {v_nested()}");
+  println("v_into_vector {v_into_vector()}");
+  println("v_body_appends {v_body_appends()}");
+  println("v_body_reads_len {v_body_reads_len()}");
+  println("v_body_replaces {v_body_replaces()}");
+  println("v_held {v_held()}");
+  println("v_keeps_index {v_keeps_index()}");
+  println("v_own_gen {v_own_gen()}");
+  println("v_r_direct {v_r_direct()}");
+  println("v_r_outer {v_r_outer()}");
+  println("v_r_comprehension {v_r_comprehension()}");
+  println("v_r_callee {v_r_callee()}");
+  println("v_r_after {v_r_after()}");
+}
+"#;
+
+/// Each answer computed by hand from the program text.
+const STAGED: &str = "v_chain 36\n\
+v_direct 1234\n\
+v_named_fns 36\n\
+v_param 12\n\
+v_empty 7\n\
+v_leaves_early 8\n\
+v_skips 35\n\
+v_floats 16\n\
+v_rev_walk 321\n\
+v_twice 1213\n\
+v_nested 300\n\
+v_into_vector [10,30,50]\n\
+v_body_appends 24\n\
+v_body_reads_len 36\n\
+v_body_replaces 12100\n\
+v_held 81012\n\
+v_keeps_index 12\n\
+v_own_gen 12\n\
+v_r_direct 6100\n\
+v_r_outer 1611\n\
+v_r_comprehension 12339\n\
+v_r_callee 67\n\
+v_r_after 45\n";
+
+/// The rule's verdict per site, sorted.  A chain whose loop names the walked vector keeps
+/// the vector's cursor (`@FR-I-Position`: the cursor follows what the body does to the
+/// vector) and has two lines: its `map` or `filter` still runs as the loop.
+const VERDICTS: &[&str] = &[
+    "n_v_body_appends i_15integer#integer_t_8iterator_map inlined",
+    "n_v_body_appends i_15integer#integer_t_8iterator_map walks its vector as a cursor: the loop's body names the vector",
+    "n_v_body_reads_len i_15integer#integer_t_8iterator_map inlined",
+    "n_v_body_reads_len i_15integer#integer_t_8iterator_map walks its vector as a cursor: the loop's body names the vector",
+    "n_v_body_replaces i_15integer#integer_t_8iterator_map inlined",
+    "n_v_chain i_15integer#integer_t_8iterator_map inlined",
+    "n_v_direct i_7integer_n___cursor_vector inlined",
+    "n_v_empty i_15integer#integer_t_8iterator_map inlined",
+    "n_v_floats i_11float#float_t_8iterator_map inlined",
+    "n_v_into_vector i_15integer#integer_t_8iterator_map inlined",
+    "n_v_keeps_index i_7integer_n___cursor_vector kept: the generator is named beyond its one loop",
+    "n_v_leaves_early i_7integer_t_8iterator_filter inlined",
+    "n_v_named_fns i_15integer#integer_t_8iterator_map inlined",
+    "n_v_nested i_15integer#integer_t_8iterator_map inlined",
+    "n_v_nested i_7integer_t_8iterator_filter inlined",
+    "n_v_own_gen n_twos inlined",
+    "n_v_param i_7integer_t_8iterator_filter inlined",
+    "n_v_r_after i_7integer_t_8iterator_filter inlined",
+    "n_v_r_callee i_15integer#integer_t_8iterator_map inlined",
+    "n_v_r_comprehension i_7integer_n___cursor_vector inlined",
+    "n_v_r_direct i_7integer_n___cursor_vector inlined",
+    "n_v_r_outer i_7integer_t_8iterator_filter inlined",
+    "n_v_rev_walk i_15integer#integer_t_8iterator_map inlined",
+    "n_v_skips i_15integer#integer_t_8iterator_map inlined",
+    "n_v_twice i_15integer#integer_t_8iterator_map inlined",
+    "n_v_twice i_7integer_t_8iterator_filter inlined",
+];
+
+/// The cells whose source a write can replace while the cursor lives: a write in the body
+/// (`v_body_replaces`, `v_r_direct`, `v_r_comprehension`), through a callee (`v_r_callee`),
+/// after the loop (`v_r_after`), and a cursor made inside another loop (`v_nested`,
+/// `v_r_outer`).  Every other cell reads its vector where it lies.
+const COPIES: usize = 7;
+
+fn file(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("loft_gen_vector_{}", std::process::id()));
+    fa::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join(format!("gen_vector_{tag}.loft"));
+    fa::write(&file, PROGRAM).expect("write the program");
+    file
+}
+
+fn run(mode: &str, rule_off: bool, trace: bool) -> (String, String) {
+    let file = file(&format!(
+        "{}_{rule_off}_{trace}",
+        mode.trim_start_matches('-')
+    ));
+    let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+    // A cached image skips the passes: the rule's switch and its trace would read nothing.
+    cmd.arg(mode)
+        .arg(&file)
+        .env("LOFT_TIMEOUT", "300")
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_STORES", "warn")
+        .env("LOFT_NATIVE_LEAK_CHECK", "1");
+    if rule_off {
+        cmd.env("LOFT_NO_GEN_INLINE", "1");
+    }
+    if trace {
+        cmd.env("LOFT_TRACE_GEN_INLINE", "1");
+    }
+    let out = cmd.output().expect("run loft");
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn every_case_answers_the_staged_answer_on_every_backend() {
+    let mut modes = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        modes.push("--native");
+    }
+    for mode in modes {
+        for off in [false, true] {
+            let (out, err) = run(mode, off, false);
+            assert_eq!(out, STAGED, "{mode} (rule off: {off})\n{err}");
+            assert!(
+                !err.contains("not freed") && !err.contains("leak"),
+                "{mode} (rule off: {off}) leaks\n{err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_rule_inlines_exactly_the_walks_it_admits() {
+    let (_, err) = run("--interpret", false, true);
+    let mut seen: Vec<&str> = err
+        .lines()
+        .filter_map(|l| l.strip_prefix("gen-inline: "))
+        .collect();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen, VERDICTS.to_vec(), "the trace:\n{err}");
+}
+
+/// The copies of a walked vector, and the registered walks, in the C emitted for the program.
+fn emitted(tag: &str, header_cursor_off: bool) -> (usize, usize) {
+    let src = file(tag);
+    let c = fa::with_extension(&src, "c");
+    let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+    cmd.arg("--native-emit")
+        .arg(&c)
+        .arg(&src)
+        .env("LOFT_TIMEOUT", "300")
+        .env("LOFT_NO_CACHE", "1");
+    if header_cursor_off {
+        cmd.env("LOFT_NO_WALK_HEADER_CURSOR", "1");
+    }
+    let out = cmd.output().expect("run loft");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = fa::read_to_string(&c).expect("the emitted C");
+    let copies = text
+        .lines()
+        .filter(|l| l.contains("__walk_cp_") && l.contains("= loft_field(cx"))
+        .count();
+    let registered = text
+        .lines()
+        .filter(|l| l.contains("loft_walk_begin(cx"))
+        .count();
+    (copies, registered)
+}
+
+#[test]
+fn a_vector_is_copied_only_where_a_write_can_replace_it() {
+    if !loft::platform::c_runtime_posix_host() {
+        return;
+    }
+    let (copies, registered) = emitted("emit", false);
+    assert_eq!(copies, COPIES, "copies of a walked vector in the emitted C");
+    // The one registered walk left is the vector cursor's own, for the cells that keep it.
+    assert_eq!(registered, 1, "registered walks in the emitted C");
+    // With the header cursor counted as made inside its loop, every cell whose vector was
+    // assigned before the loop copies it.
+    let (copies, _) = emitted("emit_off", true);
+    assert!(
+        copies > COPIES + 10,
+        "the switch brings the copies back: {copies}"
+    );
+}

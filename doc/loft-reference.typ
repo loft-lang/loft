@@ -1048,6 +1048,55 @@ Upside Loft's \*\* exponentiation operator matches Python's — 2 \*\* 10 == 102
 
 Downside Python's \*\* additionally handles complex numbers, and its three-argument pow(base, exp, mod) form computes modular exponentiation efficiently; loft has neither.
 
+=== Iterators and generators — typed cursors, eager map
+
+```rust
+fn squares(n: integer) -> iterator<integer> {
+    for i in 1..=n { yield i * i; }
+}
+g = squares(4);
+first = g#next ?? 0;             // 1 — one step; `?? 0` is the default of next(g, 0)
+rest = [for x in g { x }];       // [4, 9, 16] — the loop goes on where the step stopped
+
+it = [10, 20, 30] as iterator<integer>;    // iter(a_list)
+ahead = peek(it) ?? 0;           // 10 — and it stays in the cursor
+taken = it#next ?? 0;            // 10
+
+doubled = [1, 2, 3].map(|x| { x * 2 });    // [2, 4, 6] — a vector, built at once
+
+// The lazy form is a generator: nothing runs until an item is asked for.
+fn lazy_map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U> {
+    #ends "self ends"
+    for x in self { yield f(x); }
+}
+big = squares(1000000).lazy_map(|x| { x + 1 });
+only = big#next ?? 0;            // 2 — one square was made, not a million
+```
+
+```python
+<span class="kw">def</span> squares(n):
+    <span class="kw">for</span> i <span class="kw">in</span> range(<span class="nm">1</span>, n + <span class="nm">1</span>):
+        <span class="kw">yield</span> i * i
+g = squares(<span class="nm">4</span>)
+first = next(g, <span class="nm">0</span>)               <span class="cm"># 1</span>
+rest = list(g)                   <span class="cm"># [4, 9, 16]</span>
+
+it = iter([<span class="nm">10</span>, <span class="nm">20</span>, <span class="nm">30</span>])
+<span class="cm"># no peek: itertools.tee, or more_itertools.peekable</span>
+taken = next(it, <span class="nm">0</span>)              <span class="cm"># 10</span>
+
+doubled = map(<span class="kw">lambda</span> x: x * <span class="nm">2</span>, [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>])   <span class="cm"># lazy: nothing has run yet</span>
+
+<span class="cm"># map is lazy already, and itertools holds the rest:</span>
+big = map(<span class="kw">lambda</span> x: x + <span class="nm">1</span>, squares(<span class="nm">1000000</span>))
+only = next(big, <span class="nm">0</span>)              <span class="cm"># 2</span>
+pairs = zip(names, ages)         <span class="cm"># also chain, islice, takewhile, ...</span>
+```
+
+Upside A generator is written as in Python: yield hands out one value and yield from forwards another generator's values. g\#next takes one item, and a for over the same generator goes on where that step stopped. Any source a for walks becomes a cursor with as iterator\<T\>, and the item type is checked at compile time. Three things Python needs a library for are built in: peek(it) looks one item ahead, it\#count says how many items were taken, and x\#remove removes the current element while the loop runs. Adding to a vector inside the loop that walks it is a compile error, where Python goes on and visits the new elements.
+
+Downside map and filter build a whole vector, also when the source is a generator. A lazy pipeline is a generator you write, as lazy\_map above. The standard library has no zip, chain, islice or takewhile; each is a generator of a few lines. A generator has no return value and no send(): a value goes in through a record the generator and its consumer share. There is no for … else, and a generator cannot be copied for a second pass, as itertools.tee does. next(g) is refused: the step is written g\#next.
+
 
 = Keywords
 
@@ -10054,6 +10103,20 @@ A type a `for` steps and `next(x)` takes one item from: it declares `operator ne
 ```loft fn firsts\<C: Steps\>(c: C) -\> iterator\<C.Item\> { for x in c { yield x; } } ```
 \*\*Any source a `for` walks becomes a cursor with `as iterator\<T\>`\*\* — a vector, a slice, a range, a plain enum, a text (`iterator\<character\>`), a `sorted`, `index`, `hash`, `spatial` or `trie` — and gives the same items in the same order.  A cursor is one place every holder shares: `next(it)` takes one item, `peek(it)` answers the next item and leaves it there, and a `for x in it` goes on from where `next` left it.  What else a cursor answers is written in its type: `iterator\<T\[\#index\]\>` (`it\#index`, the position of the item last taken), `\[\#count\]` (`it\#count`, items taken so far), `\[\#remove\]` (`it\#remove` removes the item last taken from the collection), `\[\#last\]` (`it\#last` in a loop over it), and a parameter `c: iterator\<T\[\#break\]\>` may end its caller's loop over `c` with `c\#break`.
 ```loft v = \[10, 20, 30\]; it = v as iterator\<integer\[\#index\]\>; first = next(it);        // 10, it\#index is 0 ahead = peek(it);        // 20, still in the cursor for x in it { … }        // 20, then 30 ```
+
+== Lazy map and filter
+
+```rust
+pub fn map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U>
+```
+
+What `f` answers for each item of a cursor, one per step: `map(g, f)` or `g.map(f)`.
+
+```rust
+pub fn filter<T>(self: iterator<T>, f: fn(T) -> boolean) -> iterator<T>
+```
+
+The items of a cursor `f` answers true for, one per step: `filter(g, f)` or `g.filter(f)`.
 
 == JSON
 

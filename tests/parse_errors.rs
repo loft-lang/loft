@@ -6838,6 +6838,65 @@ fn c174_macro_and_derive_syntax_are_not_part_of_loft() {
     .error("Syntax error: unexpected '[' at c174_macro_and_derive_syntax_are_not_part_of_loft:1:3");
 }
 
+/// `@C213` — a loop has no `else` arm: `else` after a `for` or a `while` is refused by the rule
+/// for a statement that writes no place (`@FR-H-Write-Else`), and each thing the arm is used for
+/// has a spelling — a search is a function answering `T?` read through `??`, a test for "nothing
+/// matched" is a function whose last value is the answer, and a retry that gives up is a flag.
+#[test]
+fn c211_a_loop_takes_no_else_arm() {
+    code!(
+        "fn test() {\n  \
+           s = 0;\n  \
+           for x in [1, 2, 3] { s += x; } else { s = -1; };\n  \
+           assert(s == 6, \"s {s}\");\n\
+         }"
+    )
+    .error(
+        "`else` after a statement belongs to a store — `place = value else { … }` runs when the \
+         write did not take; this statement writes no place at \
+         c211_a_loop_takes_no_else_arm:3:38",
+    );
+    code!(
+        "fn test() {\n  \
+           i = 0;\n  \
+           while i < 3 { i += 1; } else { i = -1; };\n  \
+           assert(i == 3, \"i {i}\");\n\
+         }"
+    )
+    .error(
+        "`else` after a statement belongs to a store — `place = value else { … }` runs when the \
+         write did not take; this statement writes no place at \
+         c211_a_loop_takes_no_else_arm:3:31",
+    );
+    // The three uses of the arm, in the spellings loft has.
+    code!(
+        "struct User { name: text, age: integer }\n\
+         fn first_adult(v: vector<User>) -> User? {\n  \
+           for u in v { if u.age >= 18 { return u; } }\n  \
+           null\n\
+         }\n\
+         fn is_prime(n: integer) -> boolean {\n  \
+           if n < 2 { return false; }\n  \
+           for d in 2..n { if d * d > n { break; } if n % d == 0 { return false; } }\n  \
+           true\n\
+         }\n\
+         fn attempt(i: integer) -> boolean { i == 2 }\n\
+         fn test() {\n  \
+           kids = [User { name: \"ann\", age: 9 }, User { name: \"bob\", age: 12 }];\n  \
+           mixed = [User { name: \"ann\", age: 9 }, User { name: \"cy\", age: 30 }];\n  \
+           nobody = User { name: \"nobody\", age: 0 };\n  \
+           a = (first_adult(kids) ?? nobody).name;\n  \
+           b = (first_adult(mixed) ?? nobody).name;\n  \
+           assert(a == \"nobody\" and b == \"cy\", \"a search that can miss: {a} {b}\");\n  \
+           assert(is_prime(97) and !is_prime(91) and !is_prime(1), \"nothing divided it\");\n  \
+           ok = false;\n  \
+           tries = 0;\n  \
+           for i in 0..5 { tries += 1; if attempt(i) { ok = true; break; } }\n  \
+           assert(ok and tries == 3, \"a retry that can give up: {ok} {tries}\");\n\
+         }"
+    );
+}
+
 /// `@FR-C-Var`, loft#2441 — a field the variants lay out at different offsets reads through the
 /// tag-switching getter, which names no single place: a `&` link to it is refused as a write
 /// is, for that reason, never as "a temporary".  A field one variant declares IS a place and
