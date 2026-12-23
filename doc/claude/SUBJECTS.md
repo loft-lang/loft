@@ -304,6 +304,7 @@ has built on the behaviour.
 | `structs` | vs Python §3 | structs instead of classes AND dicts — two refusals presented as one |
 | `signatures` | vs Python §12 | defaults and named arguments, but no `*args` |
 | `xor` / `exponentiation` | vs Rust §4, vs Python §14 | `^` is XOR and `**`/`pow()` exponentiates — a spelling choice against two languages' habits |
+| `iterators` | vs Python §15 (`tests/comparisons/iterators.loft`); measured in [bars/PYTHON_BAR.md](bars/PYTHON_BAR.md) | the rules state each behaviour and nothing says why: `map` and `filter` build a vector from every source, a generator included (`(I-Map)`, `(I-Filter)`); a generator has no `return` value (`(G-Return)`); a second name for a generator shares it and nothing copies one (`(G-Hold)`); the step has one spelling, `g#next` (`(I-Cursor)`); an item type cannot be nullable |
 
 ---
 

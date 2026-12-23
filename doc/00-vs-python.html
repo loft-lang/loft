@@ -486,6 +486,57 @@ cube  = x ** (<span class="nm">1</span>/<span class="nm">3</span>)         <span
 <p class="down"><strong>Downside</strong> Python's <code>**</code> additionally handles complex numbers, and its three-argument <code>pow(base, exp, mod)</code> form computes modular exponentiation efficiently; loft has neither.</p>
 </div>
 
+<h2 id="iterators">15. Iterators and generators — typed cursors, eager <code>map</code></h2>
+<div class="compare">
+<div>
+  <p class="lang-label loft-label">Loft</p>
+  <pre><code><span class="kw">fn</span> squares(n: integer) -&gt; iterator&lt;integer&gt; {
+    <span class="kw">for</span> i <span class="kw">in</span> <span class="nm">1</span>..=n { <span class="kw">yield</span> i * i; }
+}
+g = squares(<span class="nm">4</span>);
+first = g#next ?? <span class="nm">0</span>;             <span class="cm">// 1 — one step; `?? 0` is the default of next(g, 0)</span>
+rest = [<span class="kw">for</span> x <span class="kw">in</span> g { x }];       <span class="cm">// [4, 9, 16] — the loop goes on where the step stopped</span>
+
+it = [<span class="nm">10</span>, <span class="nm">20</span>, <span class="nm">30</span>] <span class="kw">as</span> iterator&lt;integer&gt;;    <span class="cm">// iter(a_list)</span>
+ahead = peek(it) ?? <span class="nm">0</span>;           <span class="cm">// 10 — and it stays in the cursor</span>
+taken = it#next ?? <span class="nm">0</span>;            <span class="cm">// 10</span>
+
+doubled = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>].map(|x| { x * <span class="nm">2</span> });    <span class="cm">// [2, 4, 6] — a vector, built at once</span>
+
+<span class="cm">// The lazy form is a generator: nothing runs until an item is asked for.</span>
+<span class="kw">fn</span> lazy_map&lt;T, U&gt;(self: iterator&lt;T&gt;, f: <span class="kw">fn</span>(T) -&gt; U) -&gt; iterator&lt;U&gt; {
+    #ends <span class="st">"self ends"</span>
+    <span class="kw">for</span> x <span class="kw">in</span> self { <span class="kw">yield</span> f(x); }
+}
+big = squares(<span class="nm">1000000</span>).lazy_map(|x| { x + <span class="nm">1</span> });
+only = big#next ?? <span class="nm">0</span>;            <span class="cm">// 2 — one square was made, not a million</span></code></pre>
+</div>
+<div>
+  <p class="lang-label python-label">Python</p>
+  <pre class="python-pre"><code><span class="kw">def</span> squares(n):
+    <span class="kw">for</span> i <span class="kw">in</span> range(<span class="nm">1</span>, n + <span class="nm">1</span>):
+        <span class="kw">yield</span> i * i
+g = squares(<span class="nm">4</span>)
+first = next(g, <span class="nm">0</span>)               <span class="cm"># 1</span>
+rest = list(g)                   <span class="cm"># [4, 9, 16]</span>
+
+it = iter([<span class="nm">10</span>, <span class="nm">20</span>, <span class="nm">30</span>])
+<span class="cm"># no peek: itertools.tee, or more_itertools.peekable</span>
+taken = next(it, <span class="nm">0</span>)              <span class="cm"># 10</span>
+
+doubled = map(<span class="kw">lambda</span> x: x * <span class="nm">2</span>, [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>])   <span class="cm"># lazy: nothing has run yet</span>
+
+<span class="cm"># map is lazy already, and itertools holds the rest:</span>
+big = map(<span class="kw">lambda</span> x: x + <span class="nm">1</span>, squares(<span class="nm">1000000</span>))
+only = next(big, <span class="nm">0</span>)              <span class="cm"># 2</span>
+pairs = zip(names, ages)         <span class="cm"># also chain, islice, takewhile, ...</span></code></pre>
+</div>
+</div>
+<div class="verdict">
+<p class="up"><strong>Upside</strong> A generator is written as in Python: <code>yield</code> hands out one value and <code>yield from</code> forwards another generator's values. <code>g#next</code> takes one item, and a <code>for</code> over the same generator goes on where that step stopped. Any source a <code>for</code> walks becomes a cursor with <code>as iterator&lt;T&gt;</code>, and the item type is checked at compile time. Three things Python needs a library for are built in: <code>peek(it)</code> looks one item ahead, <code>it#count</code> says how many items were taken, and <code>x#remove</code> removes the current element while the loop runs. Adding to a vector inside the loop that walks it is a compile error, where Python goes on and visits the new elements.</p>
+<p class="down"><strong>Downside</strong> <code>map</code> and <code>filter</code> build a whole vector, also when the source is a generator. A lazy pipeline is a generator you write, as <code>lazy_map</code> above. The standard library has no <code>zip</code>, <code>chain</code>, <code>islice</code> or <code>takewhile</code>; each is a generator of a few lines. A generator has no <code>return</code> value and no <code>send()</code>, there is no <code>for … else</code>, and a generator cannot be copied for a second pass, as <code>itertools.tee</code> does. <code>next(g)</code> is refused: the step is written <code>g#next</code>.</p>
+</div>
+
 </article>
 <script src="search-index.js"></script>
 <script src="search.js"></script>

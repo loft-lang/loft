@@ -1,0 +1,38 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @SUBJECT: iterators
+// @CLAIM: a generator and a cursor made with `as` step with `#next`, and a loop goes on where the step stopped; `peek` looks one item ahead; `map` builds a vector at once, and the lazy form is a generator the program writes.
+// @SEEN-FROM: 00-vs-python.html#iterators
+// @FR-I-Cursor: a cursor is a place — a `for` goes on where a `#next` left it.
+// @FR-I-Peek: `peek` answers the item the next step gives and leaves it in the cursor.
+// @FR-I-Map: `map` is the comprehension over the same loop, a fresh vector.
+// @FR-G-Next: a step runs the generator up to its next `yield`.
+// @SCRIPT — the page's block is a top-level window.
+
+// --- as shown on 00-vs-python.html#iterators (a verbatim window: `rule_tags.py fences`) ---
+fn squares(n: integer) -> iterator<integer> {
+    for i in 1..=n { yield i * i; }
+}
+g = squares(4);
+first = g#next ?? 0;             // 1 — one step; `?? 0` is the default of next(g, 0)
+rest = [for x in g { x }];       // [4, 9, 16] — the loop goes on where the step stopped
+
+it = [10, 20, 30] as iterator<integer>;    // iter(a_list)
+ahead = peek(it) ?? 0;           // 10 — and it stays in the cursor
+taken = it#next ?? 0;            // 10
+
+doubled = [1, 2, 3].map(|x| { x * 2 });    // [2, 4, 6] — a vector, built at once
+
+// The lazy form is a generator: nothing runs until an item is asked for.
+fn lazy_map<T, U>(self: iterator<T>, f: fn(T) -> U) -> iterator<U> {
+    #ends "self ends"
+    for x in self { yield f(x); }
+}
+big = squares(1000000).lazy_map(|x| { x + 1 });
+only = big#next ?? 0;            // 2 — one square was made, not a million
+
+assert(first == 1 and "{rest}" == "[4,9,16]", "a step, then the loop takes the rest: {first} {rest}");
+assert(ahead == 10 and taken == 10, "peek leaves the item for the step: {ahead} {taken}");
+assert("{doubled}" == "[2,4,6]", "map answers a vector: {doubled}");
+assert(only == 2, "the lazy map made one item: {only}");
