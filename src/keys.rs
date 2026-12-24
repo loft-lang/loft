@@ -5974,3 +5974,12 @@ pub fn yield_fn_refuse_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_YIELD_FN_REFUSE"))
 }
+
+/// `LOFT_NO_DISPLACED_CLOSURE_RELEASE=1` — an assignment of a fn local that is captured or
+/// returned later leaks the call's closure it displaces (`f = made(1); f = made(2); f`).  The
+/// cure's switch, so the store checker can be shown to report the leak (`@FR-L-CapOwn`).
+#[must_use]
+pub fn displaced_closure_release_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_DISPLACED_CLOSURE_RELEASE"))
+}

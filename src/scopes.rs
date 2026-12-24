@@ -95,6 +95,8 @@ mod closure_keep;
 mod confinement;
 mod construct_elide;
 mod convert;
+mod displaced_closure;
+pub(crate) use displaced_closure::answers_own_closure;
 mod disturbance;
 mod drops;
 mod fn_param_targets;
@@ -1115,6 +1117,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
                 relocate_null_init(&mut data.definitions[d_nr as usize].code, vdb, b);
             }
         }
+        // `@FR-L-CapOwn` — a closure an assignment displaces, released there where the text
+        // shows no other name for it: on the scan's output, before anything reads its frees.
+        displaced_closure::release_displaced(data, d_nr);
         // Plan-57 last-use freeing, Phase 3 (DEFAULT since Phase 5): null-init
         // relocation + early free — the combination that lowers the body-0-locked
         // watermark.  Runs before compute_intervals so the moved first_def is

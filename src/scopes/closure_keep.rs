@@ -2175,7 +2175,7 @@ pub fn closure_param_facts(data: &Data, d: u32) -> Vec<(u16, u8)> {
 /// Can `val` hold a fn-ref somewhere inside it?  Read from its TYPE, and from the variables it
 /// reads: a value of a type that cannot carry a fn-ref may still be read out of one that can,
 /// which this does not care about — only the argument value itself reaches the callee.
-fn value_may_carry_fnref(val: &Value, function: &Function, data: &Data) -> bool {
+pub(super) fn value_may_carry_fnref(val: &Value, function: &Function, data: &Data) -> bool {
     let mut may = false;
     val.walk(&mut |n| match n {
         Value::Var(x) if *x < function.count() => {

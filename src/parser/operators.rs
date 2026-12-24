@@ -3921,9 +3921,15 @@ impl Parser {
                     // (the lambda propagation runs later), so this reads FALSE there —
                     // fine, because pass-1 IR is discarded and the stamp below is
                     // pass-2-only.
+                    // A FORWARDER (`fn fwd(j) { made(j) }`) returns EMPTY deps too, and what
+                    // it answers is the caller's (`@FR-L-CapOwn`): where no argument can
+                    // carry a function, the closure is none the caller handed in.
                     let owns_closure = fn_deps
                         .entries()
-                        .any(|e| matches!(e, crate::data::DepEntry::CalleeFrame(_)));
+                        .any(|e| matches!(e, crate::data::DepEntry::CalleeFrame(_)))
+                        || (!self.first_pass
+                            && !crate::keys::displaced_closure_release_off()
+                            && crate::scopes::answers_own_closure(code, &self.vars, &self.data));
                     let fn_type = Type::Function(
                         param_types.clone(),
                         ret_type.clone(),
