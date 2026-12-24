@@ -1,0 +1,40 @@
+diff --git a/src/scopes/held_answer.rs b/src/scopes/held_answer.rs
+index d74c17157c..252eef9c17 100644
+--- a/src/scopes/held_answer.rs
++++ b/src/scopes/held_answer.rs
+@@ -72,6 +72,7 @@ fn name_handed_back(data: &mut Data, d_nr: u32) {
+         return;
+     }
+     name_made_for_locals(data, d_nr);
++    own_called_answers(data, d_nr);
+     let def = data.def(d_nr);
+     if !matches!(def.returned().base(), Type::Function(..))
+         || !any_exit(&def.code, &mut |e| to_name(e, def.variables(), data))
+@@ -138,6 +139,27 @@ fn name_made_for_locals(data: &mut Data, d_nr: u32) {
+     def.variables = vars;
+ }
+ 
++/// `either(c, n)()`: the answer called where it stands is `n`'s closure or one the callee made, so the
++/// temporary that holds it is a name like any other: its release stands down for `n`.
++fn own_called_answers(data: &mut Data, d_nr: u32) {
++    let def = data.def(d_nr);
++    let vars = def.variables();
++    let mut held = Vec::new();
++    def.code.any_node(&mut |n| {
++        if let Value::Set(r, value) = n
++            && vars.is_skip_free(*r)
++            && vars.label(*r).starts_with("___fn_ref_tmp_")
++            && to_name(value, vars, data)
++        {
++            held.push(*r);
++        }
++        false
++    });
++    for r in held {
++        data.definitions[d_nr as usize].variables.clear_skip_free(r);
++    }
++}
++
+ /// Which arguments of `call` are themselves calls that answer a function value.
+ fn made_args(call: &Value, vars: &Function, data: &Data) -> Vec<bool> {
+     let made = |a: &Value| match a.unspan() {
