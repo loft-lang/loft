@@ -27,7 +27,7 @@ A goal is met when its check reads as stated, never when it is declared.
 | G2 | **loft builds itself.** | The seed-built toolchain compiles its own sources and the C it writes equals the C it was built from, per unit ([toolchain-seed.md](../91-self-host/toolchain-seed.md) P5). |
 | G3 | **One executable.** | `loft` is the binary built from `selfhost/front/loft.loft`; the seed holds no Python and no shell wrapper between the command line and the stages. |
 | G4 | **The oracle stays in the tree.** | The interpreter written in loft is what the C backend's answers are compared with, on every program of the corpus and the suite. |
-| G5 | **Every check that guards the tree still runs.** | The ledger of P3 has a row for each of the 483 `tests/*.rs` files and none reads `undecided`. |
+| G5 | **Every check that guards the tree still runs.** | The ledger of P3 has a row for each of the 480 `tests/*.rs` files and none reads `undecided`. |
 | G6 | **The Rust project stands on its own.** | In the new repository, at the cut: `cargo build --release` and its test suite are green, and a tree comparison shows every Rust file of this repository there and none left here. |
 | G7 | **The performance reference is C.** | Each `bench/*/bench.c` prints the hash its `bench.rs` printed; `bench/stats.py` has a `cref` lane and no `rust` lane. |
 | G8 | **No port comment names a Rust file.** | [@PLN246](../246-port-rule-citations/README.md)'s `selfhost/citations/rs_names.pin` reads 0 and its `owed.pin` reads 0 or each remaining line names its issue. |
@@ -40,24 +40,26 @@ A goal is met when its check reads as stated, never when it is declared.
 
 ## Measured
 
-On `cloud-no-rust` @ `ab954c5` (the head of loft-lang/loft#2980), 2026-12-24.
+On `cloud-no-rust`, cut from `tuxedo-porter` @ `d087a69`, 2026-12-24.  The Rust counts are
+those of `main` @ `f136ab1`: the porter branch changes the loft side only, so the Rust that
+loft-lang/loft#2980 adds is not in them.
 
 | What | Count |
 |---|---|
-| Rust in `src/` | 700,916 lines — the parser 177 k, the scope pass 60 k, the C writer 46 k, the stores 40 k, the decisions 37 k |
-| Rust in `tests/` | 225,073 lines in 483 files; about 4,970 `#[test]` there and 1,476 in `src/` |
+| Rust in `src/` | 700,916 lines — the parser 176 k, the scope pass 60 k, the C writer 46 k, the stores 40 k, the decisions 37 k |
+| Rust in `tests/` | 225,073 lines in 480 files; 4,947 `#[test]` there and 1,475 in `src/` |
 | Other Rust | `loft-ffi`, `loft-ffi-build`, `loft-ffi-macros`, `plugin-api`, `fuzz`, `wasm-sync` (3,293 lines); 23 `bench/*/bench.rs` (5,436 lines, `std` only) |
-| loft | `selfhost/` 291,777 lines, `lib/` 124,939, `tools/` 18,488 |
-| The C runtime | `src/c/` 95,535 lines of `.h` and `.c`: C already, it stays |
-| loft-in-loft holdouts | 0 (`MAX_LIL_FAILS`); the attic list 53 |
+| loft | `selfhost/` 294,504 lines, `lib/` 125,046, `tools/` 18,488 |
+| The C runtime | `src/c/` 95,318 lines of `.h` and `.c`: C already, it stays |
+| loft-in-loft holdouts | 0 (`MAX_LIL_FAILS`); the attic list 11 |
 | The toolchain seed | P0–P7 all open |
 | The gate's `cli` tool | a shell script over `selfhost/bench/lil_loft.py` and four stage binaries |
-| The driver in loft | twelve `lil_*.loft` modules, 8,180 lines, against `src/main.rs` (12.8 k), the REPL (5.8 k) and the registry (about 10 k) |
+| The driver in loft | twelve `lil_*.loft` modules, 8,175 lines, against `src/main.rs` (12.8 k), the REPL (5.8 k) and the registry (about 10 k) |
 | `#rust` bodies | 388 in `default/*.loft`, 4 in `lib/` |
-| cargo in the build | 24 of 36 workflows; 130 Makefile lines; 141 scripts name `cargo` or `target/release` |
-| @PLN246 | 507 port comment lines name a `.rs` file; 241 register lines read "the port owes it"; 10 citations left to judge |
+| cargo in the build | 25 of 37 workflows; 130 Makefile lines; 111 scripts under `scripts`, `tools`, `selfhost` and `bench` name `cargo` or `target/release` |
+| @PLN246 | 514 port comment lines name a `.rs` file; 231 register lines read "the port owes it"; 15 citations left to judge |
 
-Two timings, 4 cores, cold: the stage tools build from the Rust `loft` in 41 minutes; the
+Two timings, 4 cores, cold, taken on `ab954c5`: the stage tools build from the Rust `loft` in 41 minutes; the
 loft-written front end, built at the checked tier, was 16 minutes and 2.1 GB into its own C
 generator's source when the run was stopped — not a refusal and not a pass.
 
@@ -71,7 +73,7 @@ shipping while the Rust stays live beside it, and its stage 6 takes the Rust out
 ledger says so, not at a date".  For the goal above it lacks:
 
 1. **The ruling.**  R1 below replaces the ledger as what decides stage 6.
-2. **The Rust tests.**  Strand 11 names `tests/selfhost.rs` and `compare.py`; the other 482
+2. **The Rust tests.**  Strand 11 names `tests/selfhost.rs` and `compare.py`; the other 479
    files have no plan, and `tests/doc_hygiene.rs` holds the ratchets every plan rests on.
 3. **The host tools with no counterpart in loft:** the language server and the debug adapter
    (`src/bin/loft-lsp.rs`, `loft-dap.rs`), `gendoc`, `loft-keygen`, `loft-components`, and the
