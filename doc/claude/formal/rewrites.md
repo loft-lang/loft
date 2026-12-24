@@ -7558,9 +7558,10 @@ Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-len
                  kept, and why.
 ```
 
-**In words.**  Each stage of a chain is its own loop over a fresh vector (`@FR-I-Map`,
-`@FR-I-Filter`, `@FR-I-Reduce`, `@FR-I-Comp`); the vector between two stages exists only to
-hand elements from one loop to the next.  The rule removes that hand-over and nothing else:
+**In words.**  A comprehension walked at once by a `for`, a fold or a called walker is its
+own loop over a fresh vector (`@FR-I-Comp`, `@FR-I-Reduce`); that vector exists only to hand
+elements from one loop to the next.  A chain of `map` and `filter` is one walk by its own
+rule (`@FR-I-Map`, `@FR-I-Filter`) and leaves no vector here to remove.  The rule removes that hand-over and nothing else:
 the producer's turns, the walk's body and their effects stay what they were, in an order no
 local walk can tell apart.  Site: `opt::stream::rewrite_program`, after the constructor
 literals and before `(R-ForwardWalk)`, bottom-up so a chain fuses stage by stage; it lays out
@@ -7658,7 +7659,8 @@ fused and kept.
 loaded, run to the next `yield` and saved (`@FR-G-Next`).  Where one loop is the generator's
 whole life, none of that can be observed, and the generator is the loop it describes.  The
 standard library's `map` and `filter` over a cursor (`@FR-I-Map`, `@FR-I-Filter`) are such
-generators, so a lazy chain over a generator of numbers is one loop that builds nothing.
+generators, so a chain — over a generator, or over a vector, whose `map` and `filter` are
+those generators over its cursor — is one loop that builds nothing between its stages.
 Site: `gen_inline::rewrite_program`, after `(R-Stream)`; it lays out the frame of each
 function it changes again.  The vector clause is `rewrite_program_early`, in the parser's
 `after_pass2` between the isolation of replaced sources and the walk decision: the standard
@@ -7719,7 +7721,10 @@ and removes, and the trace names exactly the cursors that note nothing.
                    there before it is set.  A set kills, any other mention reads, an `if`
                    joins its arms, a loop runs to a fixed point, a jump takes the set of its
                    target; a node the walk cannot order reads every variable it names, and a
-                   `yield` inside one keeps every write;
+                   `yield` inside one keeps every write.  An operand that suspends is
+                   written ahead of its call, so the operands BEFORE it are read after its
+                   `yield` and are live across it (`x += { yield i; 5 }` reads `x` on the
+                   resume; `f(i, { yield i; 7 })` reads `i` there);
                  - a CURSOR or FUNCTION parameter the body only steps, tests, calls and
                    releases keeps the value the frame was made with, so it is not written —
                    unless a `yield` can follow its release, which would leave the field
@@ -7735,7 +7740,8 @@ and removes, and the trace names exactly the cursors that note nothing.
 usually one or two numbers.  The standard library's `map` and `filter` over a cursor change
 nothing a later step reads, and write nothing at their `yield`.  Site: `c::body::gen_live`
 decides, `FnWriter::write_gen` writes.  The interpreter keeps a frame as the bytes of its
-stack span and moves them whole.  Guard `tests/coroutine_step.rs`.
+stack span and moves them whole.  Guards `tests/coroutine_step.rs` and
+`g_next_an_operand_before_a_suspending_operand_is_kept` in `tests/coroutine_matrix.rs`.
 
 ### A for over a cursor steps and tests it in one call
 

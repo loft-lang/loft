@@ -1,4 +1,4 @@
-uncarried	0
+uncarried	1
 port	selfhost/src/sandbox.loft
 registered	@C203	the port proves a counted `while` for the coding standard only; it has no sandbox	selfhost/src/el_loop_walk.loft
 registered	@FR-F-Counted	the port proves a counted `while` for the coding standard only; it has no sandbox	selfhost/src/el_loop_walk.loft

@@ -436,3 +436,34 @@ fn a_shared_call_variant_takes_its_designation_on_native() {
     let (ok, err) = run("sharedfnnat", SHARED_CALL_PROG, &policy, true);
     assert!(ok, "admission is backend-agnostic; stderr: {err}");
 }
+
+/// `@FR-Cap-Safe`, `@FR-G-Mono` — an instance of an ungated standard-library generic is
+/// standard library: `map` and `filter` over a vector and over its cursor, and a fold, need
+/// no library allowed beyond `code`.
+#[test]
+fn a_sandboxed_def_reaches_an_ungated_stdlib_generic() {
+    let prog = "fn scripted() -> integer {\n\
+                  v = [1, 2, 3].filter(|y| { y != 2 }).map(|y| { y + 100 });\n\
+                  t = 0;\n\
+                  for x in map(v as iterator<integer>, |y| { y * 2 }) { t += x; }\n\
+                  t + v.reduce(0, |a, y| { a + y })\n\
+                }\n\
+                fn main() -> integer { scripted() }\n";
+    let (ok, err) = run("stdgeneric", prog, POLICY, false);
+    assert!(ok, "an ungated stdlib generic is safe; stderr: {err}");
+}
+
+/// `@FR-Cap-Call`, `@FR-G-Mono` — an instance of a gated generic is behind its template's
+/// gate: the refusal names the capability, as for a plain function with that gate.
+#[test]
+fn a_gated_generic_instance_is_held_to_its_gate() {
+    let prog = "fn peek<T>(v: vector<T>) -> integer fs#read { len(v) }\n\
+                fn scripted() -> integer { peek([1, 2]) }\n\
+                fn main() -> integer { scripted() }\n";
+    let (ok, err) = run("gatedgeneric", prog, POLICY, false);
+    assert!(!ok, "a gated instance without its grant must be rejected");
+    assert!(
+        err.contains("needs capability `fs#read`") && err.contains("fix: add `fs#read`"),
+        "stderr: {err}"
+    );
+}

@@ -22,6 +22,26 @@ already.  A library with such a method on the path changed what `g.filter(p)` di
 that never named it.  The same holds for `len` on an `index`.  Give yours another name, such as
 `lazy_filter`.  No library or game we checked declares one.
 
+**A chain of `map` and `filter` over a vector is one walk, and never changes its source.**
+`for x in v.filter(p).map(f)`, `v.filter(p).map(f).reduce(a, g)` and `w = map(filter(v, p), f)`
+now run item by item — `p` of the first element, `f` of it, then the second — as the same
+chain over a cursor already did, build no vector between the stages, and stop where a `for`
+is left.  Four things can need a change.  A program whose `p` and `f` both print or count sees
+their calls in the new order.  A callback that writes through its record parameter
+(`map(rows, bump)` with `fn bump(r: Row) -> Row { r.n = 99; r }`) is refused: it used to change
+`rows`; build the changed record from a copy (`c = r; c.n = 99; c`) or change the elements in
+a `for` loop.  In a `for` directly over a `map` or `filter` call, `x#index`, `x#last` and
+`x#remove` are refused; `x#count` numbers the items, or bind the result first
+(`w = map(v, f); for x in w { … }`).  And such a loop follows an append to the collection it
+walks.  A result that is stored, passed to a function or walked with `rev` is built whole, as
+before.
+
+**`map` and `filter` over a generator answer a cursor.**  `map(g, f)` and `filter(g, p)` with
+`g` a generator or any other cursor (`v as iterator<T>`) used to walk it to the end and answer
+a vector; they now answer a cursor that takes one item from `g` for each item asked of it,
+so a `for` that is left stops the generator.  Where a vector is wanted — to index it, take
+its length, or print it (a cursor in a format hole prints as `iterator`) — collect it:
+`[for y in map(g, f) { y }]`.  `reduce` over a generator is unchanged.
 **A plain bind of a field reached through a reference is a copy.**  `dev = self.win.dev`,
 where `win` is a `reference<Window>`, gives `dev` its own copy of the field, as a plain bind of
 any field does: a write through `dev` no longer reaches `self.win.dev`.  Where the field owns a
@@ -580,6 +600,18 @@ now loads, and converts when its type has changed.
 **Stopping a generator early no longer crashes a compiled program.**  This happened when an item
 was read with `?? break` inside an `if` and the loop over the generator stopped at a later
 `yield`.
+**Cursor fixes.**  A walk over a cursor keeps the collection it started with when the write
+that replaces it stands in a callback the walk is handed
+(`map(h as iterator<P>, |p| { h = other(); … })` read the released collection).
+`v = [for y in v as iterator<integer> { y + 1 }]` inside a loop no longer answers `[]` from
+its second turn.  `v[1..3].map(f)` and `v[1..3].filter(p)` answer a vector, as `map(v[1..3], f)`
+does.  A cursor over a vector of functions (`fs as iterator<fn(integer) -> integer>`)
+and any generic function over one read the function; the interpreter crashed and `--native`
+refused the program.  A cursor over a keyed collection inside an interface's default method
+compiles.  In a sandbox, a function that reaches an ungated standard-library generic
+(`map` over a generator) is admitted without `allow_libs = ["coroutine"]`, and an instance of
+a gated generic function is held to the gate.
+
 **A match capture keeps what it bound when the subject is written another way.**  In
 `match e { Wrap { inner } => { … } }`, writing `e` through a link (`l = &e; l = Empty`), handing
 it to a function that replaces it, replacing the vector element a loop is on, or the consumer

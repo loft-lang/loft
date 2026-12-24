@@ -1261,6 +1261,9 @@ impl Parser {
         }
         // Register the new definition.
         let d_nr = self.data.add_def(&mangled, &tmpl_pos, DefType::Function);
+        // `@FR-Cap-Call` — the instance is the template at these types, behind the same gate.
+        let gate = self.data.def(g_nr).cap.clone();
+        self.data.definitions[d_nr as usize].cap = gate;
         // The body is the template's: 64-bit when the template's file is.
         if !self.data.width32_source(self.data.def(g_nr).source) {
             self.data.mark_wide_instance(d_nr);

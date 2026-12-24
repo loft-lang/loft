@@ -5454,6 +5454,37 @@ fn a_builtin_methods_callback_over_a_const_collection_is_const() {
         .error("Cannot modify const parameter 'p'; remove 'const' or use a local copy at a_builtin_methods_callback_over_a_const_collection_is_const:2:67");
 }
 
+/// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a combinator never changes its source, so a callback
+/// that writes its record parameter is refused where it is handed over: a function, declared
+/// above or below, in the call spelling.
+#[test]
+fn a_map_callback_that_writes_its_parameter_is_refused() {
+    code!("struct R { n: integer }\nfn test() { rows = [R { n: 1 }]; b = map(rows, bump); assert(len(b) == 1, \"\"); }\nfn bump(r: R) -> R { r.n = 99; r }")
+        .error("map: `bump` writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_map_callback_that_writes_its_parameter_is_refused:2:48");
+}
+
+/// The same for a lambda in the method spelling, and for a write a callee makes.
+#[test]
+fn a_filter_lambda_that_writes_its_parameter_is_refused() {
+    code!("struct R { n: integer }\nfn zero(r: R) { r.n = 0; }\nfn test() { rows = [R { n: 1 }]; b = rows.filter(|r| { zero(r); true }); assert(len(b) == 1, \"\"); }")
+        .error("filter: the callback writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_filter_lambda_that_writes_its_parameter_is_refused:3:50");
+}
+
+/// And over a cursor: the write would land in the item the cursor yielded.
+#[test]
+fn a_map_callback_over_a_cursor_that_writes_its_parameter_is_refused() {
+    code!("struct R { n: integer }\nfn test() { rows = [R { n: 1 }]; t = 0; for x in map(rows as iterator<R>, |r| { r.n += 1; r.n }) { t += x; } assert(t == 2, \"\"); }")
+        .error("map: the callback writes its parameter `r` — `map` and `filter` never change their source, so the write would be lost; change the elements in a `for` loop, or build the changed value from a copy (`c = r;`) at a_map_callback_over_a_cursor_that_writes_its_parameter_is_refused:2:75");
+}
+
+/// `@FR-I-Map`, `@FR-I-Filter` (@C212) — a `for` over a chain walks its cursor, which has no
+/// positions: `#index` is refused there as over any generator, naming `#count`.
+#[test]
+fn a_for_over_a_chain_has_no_index() {
+    code!("fn test() { v = [1, 2, 3]; t = 0; for x in map(v, |x| { x + 1 }) { t += x#index; } assert(t == 3, \"\"); }")
+        .error("'x#index' is the position to use with v[i], and this loop walks values without positions (a generator, or a type's next()); use 'x#count' to number them at a_for_over_a_chain_has_no_index:1:81");
+}
+
 /// @PLN165 arc E — `#builtin` sends a call to the compiler's special form of the name; it marks
 /// a standard-library declaration, and a program's function is its own body.
 #[test]

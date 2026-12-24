@@ -41,7 +41,7 @@ fn r06_keep() -> text { ps = mk(); keep: vector<P> = []; for r in ps as iterator
 fn r07_bind() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { q = r; q.b += 1; t += q.b + r.b; } "{t}/{sum_b(ps)}" }
 fn r08_fn_writes() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { bump(r); t += r.b; } "{t}/{sum_b(ps)}" }
 fn r09_fn_reads() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { t += val(r); } "{t}" }
-fn r10_pred_writes() -> text { ps = mk(); t = 0; for r in filter(ps as iterator<P>, odd_mark) { t += r.b; } "{t}/{sum_b(ps)}" }
+fn r10_pred_writes() -> text { ps = mk(); t = 0; g = odd_mark; for r in filter(ps as iterator<P>, g) { t += r.b; } "{t}/{sum_b(ps)}" }
 fn r11_break() -> text { ps = mk(); t = 0; for r in filter(ps as iterator<P>, |p| { p.a % 2 == 1 }) { if r.a >= 3 { break; } t += r.b; } "{t}" }
 fn r12_empty() -> text { ps: vector<P> = []; t = 0; for r in filter(ps as iterator<P>, |p| { p.a % 2 == 1 }) { t += r.b; } "{t}" }
 fn r13_field() -> text { d = D { items: mk() }; t = 0; for r in d.items as iterator<P> { t += r.b; } "{t}" }
@@ -226,7 +226,7 @@ const VERDICTS: &[&str] = &[
     "n_r07_bind i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
     "n_r08_fn_writes i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type",
     "n_r09_fn_reads i_1P_n___cursor_vector inlined",
-    "n_r10_pred_writes i_1P_t_8iterator_filter copies its item: the turn can write a record of the item's type",
+    "n_r10_pred_writes i_1P_t_8iterator_filter copies its item: the turn calls a function value while the item is held",
     "n_r11_break i_1P_t_8iterator_filter inlined",
     "n_r12_empty i_1P_t_8iterator_filter inlined",
     "n_r13_field i_1P_n___cursor_vector inlined",
