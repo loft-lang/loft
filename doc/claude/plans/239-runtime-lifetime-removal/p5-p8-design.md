@@ -310,8 +310,9 @@ number, so the copy needs a lambda of its own.  Written by hand as a factory it 
 build names the captured local, whose type tells them apart: no new stored fact.  An owner slot
 `p__own` beside `p` is the same store, copied once and written to both.
 
-*Build order.*  (a) an argument that is a closure nobody else names goes to the moved variant (no
-copy: `copy-g*`); (b) the caller's copy of a named closure from a factory (`copy-a1`, `copy-a2`);
+*Build order.*  (a) built: an argument that is a closure nobody else names goes to the moved variant
+(no copy: `copy-g*`), where a call or every arm of a branch makes it; a lambda written in the
+argument still takes the shared body; (b) the caller's copy of a named closure from a factory (`copy-a1`, `copy-a2`);
 (c) the chooser, for a lambda known by number; (d) the lambda's answer and the link.
 
 *A write through a link waits for the third placement.*  The callee can release what `f = v`

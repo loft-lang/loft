@@ -369,6 +369,18 @@ fn fn_calls(b: ir::Bundle, ops: own::Ops, x: Exits, f: ir::Function, n: ir::Node
   }
 }
 
+// Is `a`, an argument of a call, a closure nothing else names: one a call made for it, a local's the
+// call may be handed (`given`), or either of these in every arm of a branch?
+fn unnamed(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, f: ir::Function, a: ir::Node, given: vector<integer>, open: vector<Built>) -> boolean {
+  match scope_fn::unspan(a) {
+    NdVar { n: v } => contains(given, v),
+    NdIf { t, f: e } => env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && unnamed(b, ops, from, caller, f, t, given, open) && unnamed(b, ops, from, caller, f, e, given, open),
+    NdBlock { block } => env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && len(block[0]!.operators) > 0 && unnamed(b, ops, from, caller, f, block[0]!.operators[-1]!, given, open),
+    NdCall => scope_displaced_closure::released_here(b, a, f) || moved_closures(b, ops, from, caller, f, a, given, open) >= 0,
+    _ => false
+  }
+}
+
 // The parameters `call` hands a closure nothing else names, as a mask, where every argument that can
 // carry a function is one and the callee may own each: the answer is then one of these closures or the
 // callee's own.  -1 for none.  `given` are the locals the call may be handed the closure of
@@ -392,8 +404,7 @@ fn moved_closures(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, 
     if !scope_displaced_closure::value_may_carry(b, a, f) {
       continue;
     }
-    own_value = scope_displaced_closure::answers_own_closure(b, a, f) || (var_of(a) >= 0 && contains(given, var_of(a))) || moved_closures(b, ops, from, caller, f, a, given, open) >= 0;
-    if !own_value || i >= len(attrs) || i > MAX_BIT || attrs[i]!.hidden || !is_fn_ref(attrs[i]!.typedef[0] ?? ir::TyVoid) {
+    if !unnamed(b, ops, from, caller, f, a, given, open) || i >= len(attrs) || i > MAX_BIT || attrs[i]!.hidden || !is_fn_ref(attrs[i]!.typedef[0] ?? ir::TyVoid) {
       return -1;
     }
     mask += bit(i);
@@ -1067,12 +1078,14 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
   if fn_ref && !captured_once(b, def, body, p) {
     return "a closure of the callee holds the parameter, and not as its one owner";
   }
+  // The moved body owns these: an exit may hand one on (`given_at_exit`).
+  given = [for q in 0..len(attrs) if fn_ref && has_bit(mask, q) && env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") == null && !scope_fn::is_captured(def.variables, scope_fn::var(def.variables, attrs[q]!.name)) { scope_fn::var(def.variables, attrs[q]!.name) }];
   ok = true;
   answered = false;
   rets: vector<ir::Node> = [];
   returns_in(body, rets);
   for x in rets {
-    ok = ok && leaf_answers(b, ops, g, def.variables, p, x, true, from, open);
+    ok = ok && leaf_answers(b, ops, g, def.variables, p, x, true, given, from, open);
     answered = answered || var_of(last_value(x)) == p;
   }
   tail = true;
@@ -1083,7 +1096,7 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
       if valued && k > 0 {
         l = block[0]!.operators[k - 1]!;
         answered = answered || var_of(last_value(l)) == p;
-        tail = leaf_answers(b, ops, g, def.variables, p, l, true, from, open);
+        tail = leaf_answers(b, ops, g, def.variables, p, l, true, given, from, open);
       }
     },
     _ => {}
@@ -1099,7 +1112,7 @@ fn answers_param_whole_in(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, 
 // Does exit value `val` answer parameter `p`?  `whole`: `val` is an exit's value as it is, not
 // an arm of
 // a value `if`, which the scope pass delivers through a join temporary that COPIES.
-fn leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, vars: ir::Function, p: integer, val: ir::Node, whole: boolean, from: integer, open: vector<Built>) -> boolean {
+fn leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, vars: ir::Function, p: integer, val: ir::Node, whole: boolean, given: vector<integer>, from: integer, open: vector<Built>) -> boolean {
   u = scope_fn::unspan(val);
   match u {
     NdVar { n: x } => if x == p { return whole; },
@@ -1107,21 +1120,21 @@ fn leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, vars: ir::Function, p:
     NdReturn => return true,
     NdBreak => return true,
     NdContinue => return true,
-    NdIf { t, f: e } => return leaf_answers(b, ops, g, vars, p, t, whole, from, open) && leaf_answers(b, ops, g, vars, p, e, whole, from, open),
+    NdIf { t, f: e } => return leaf_answers(b, ops, g, vars, p, t, whole, given, from, open) && leaf_answers(b, ops, g, vars, p, e, whole, given, from, open),
     NdBlock { block } => {
       k = len(block[0]!.operators);
-      return k == 0 || leaf_answers(b, ops, g, vars, p, block[0]!.operators[k - 1]!, whole, from, open);
+      return k == 0 || leaf_answers(b, ops, g, vars, p, block[0]!.operators[k - 1]!, whole, given, from, open);
     },
     NdInsert { items } => {
       k = len(items);
-      return k == 0 || leaf_answers(b, ops, g, vars, p, items[k - 1]!, whole, from, open);
+      return k == 0 || leaf_answers(b, ops, g, vars, p, items[k - 1]!, whole, given, from, open);
     },
     // `@FR-L-CapOwn` — a lambda's record holds what it captured, the parameter included, and leaves
     // with it.
     NdFnRef => if is_fn_ref(tp(vars, p)) { return true; },
     // A call handed the parameter answers the callee's view of it, or its own; one handed only
     // closures nothing names is moved in its turn.
-    NdCall => if is_fn_ref(tp(vars, p)) && answers_fn(b, u) && (scope_displaced_closure::answers_own_closure(b, u, vars) || moved_closures(b, ops, from, g, vars, u, [], open) >= 0) {
+    NdCall => if is_fn_ref(tp(vars, p)) && answers_fn(b, u) && (scope_displaced_closure::released_here(b, u, vars) || moved_closures(b, ops, from, g, vars, u, if whole { read_once(u, given) } else { [] }, open) >= 0) {
       return true;
     },
     _ => {}
@@ -1132,6 +1145,13 @@ fn leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, vars: ir::Function, p:
     Join { base } => base != own::MAX && base != p && !contains(scope_fn::deps(vars, base), p),
     _ => false
   }
+}
+
+// The locals of `given` that `call` reads exactly once.
+fn read_once(call: ir::Node, given: vector<integer>) -> vector<integer> {
+  read: vector<integer> = [];
+  vars_read(call, read);
+  [for v in given if len([for w in read if w == v { 1 }]) == 1 { v }]
 }
 
 // ---- S5: a local bound from a call ---------------------------------------------------------

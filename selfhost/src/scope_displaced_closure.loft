@@ -481,7 +481,7 @@ pub fn answer_is_the_callers(b: ir::Bundle, call: ir::Node, f: ir::Function) -> 
 
 // Does this frame release the closure `call` answers?  `LOFT_NO_CALLED_ARGUMENT_ANSWER=1` reads no
 // callee's body for it.
-fn released_here(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
+pub fn released_here(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
   if env_variable("LOFT_NO_CALLED_ARGUMENT_ANSWER") != null { answers_own_closure(b, call, f) } else { answer_is_the_callers(b, call, f) }
 }
 

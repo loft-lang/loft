@@ -1,4 +1,4 @@
-// @PLN239 P5 S8, @FR-L-CapHeap — the same in a loop; leaks today.
+// @PLN239 P5 S8, @FR-L-CapHeap — the same in a loop.
 // Prints `14`.
 struct P { a: integer }
 fn made(j: integer) -> fn() -> integer { p = P { a: j }; fn() -> integer { p.a } }

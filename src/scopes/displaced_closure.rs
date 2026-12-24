@@ -147,7 +147,7 @@ pub(crate) fn answer_is_the_callers(call: &Value, vars: &Function, data: &Data) 
 
 /// Does this frame release the closure `call` answers?  `LOFT_NO_CALLED_ARGUMENT_ANSWER=1` reads no
 /// callee's body for it.
-fn released_here(call: &Value, vars: &Function, data: &Data) -> bool {
+pub(crate) fn released_here(call: &Value, vars: &Function, data: &Data) -> bool {
     if crate::env_once!(std::env::var_os("LOFT_NO_CALLED_ARGUMENT_ANSWER").is_some()) {
         return answers_own_closure(call, vars, data);
     }
