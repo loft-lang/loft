@@ -852,14 +852,23 @@ the speed of the loop written by hand.  A cursor over a vector is such a generat
 chain over a field of a record (`d.items as iterator<T>`).  The loop's body may append to the
 vector, remove from it or replace it: the loop follows that as any `for` over the vector
 does.  A cursor bound to a name that one loop walks (`c = map(...); for x in c`) is the same
-loop, as long as nothing else names `c`.  `LOFT_TRACE_GEN_INLINE=1` names each site inlined or kept,
-and why.
+loop, as long as nothing else names `c`.
+
+**A vector of records or of texts is read in place.**  A step hands its consumer a copy of a
+record (`@FR-G-Own`).  Where the loop only reads its item and nothing a turn runs can write a
+record of that type, no program can tell the copy from the record in the vector, so none is
+made: `for r in filter(ps as iterator<P>, keep) { total += r.b }` runs as
+`for r in ps { if keep(r) { total += r.b } }` does.  A loop that writes its item, keeps it,
+hands it to a function that writes it, or writes the vector while it holds the item gets its
+copy, and stays a generator.  A text item is the value the walk read at its step, as in a
+`for` over the vector.  `LOFT_TRACE_GEN_INLINE=1` names each site inlined or kept, and why;
+of a site that keeps its copy it says which of these the loop does.
 
 **A suspend and a resume, where the cursor is a value.**  A cursor a program names again
 (stepped by hand, peeked, walked by two loops, handed on) stays a generator, and so does one
 the rule does not reach: a generator that holds a store of its own (a text or a vector
 local), a cursor over a call's result (`f(v) as iterator<T>`), one that yields at two
-statements, one whose item is not a number.  Each step
+statements, one whose item the generator builds (`map` to a record or a text).  Each step
 is then a call through the generator table:
 
 - **C backend:** the cursor's slot is found once a turn (`loft_gen_step`, `@FR-R-GenStep`),

@@ -414,3 +414,32 @@ source on every write to it in the function, the first assignment before the loo
 A write now reaches a cursor only where it follows the cursor in the text or stands with it
 in one loop (`LOFT_NO_WALK_LOOP_REACH=1` brings the old answer back); the guard's program
 emits 15 copies with it and 49 without.
+
+### Records and texts read in place (2026-12-24)
+
+The view clause of `(R-GenInline)`.  What the early pass saw of a chain over records: each
+generator's `yield` placed the copy `(G-Own)` asks for — a store minted, the record copied
+into it, the store freed at the end of the turn — so `filter` over a cursor made two copies
+of every record it passed and one of every record it dropped.  C at `-O3`, best of three,
+one machine, one run:
+
+| shape | hand loop | lazy, rule on | lazy, rule off |
+|---|---|---|---|
+| `filter` over 5 million records | 0.073 s | 0.080 s | 0.60 s |
+| `filter(filter(…))` over 5 million records | 0.082 s | 0.090 s | 0.67 s |
+| `filter` over 2 million texts | 0.096 s | 0.093 s | 0.23 s |
+
+A chain that names one generator twice was kept before that day, numbers included: the plan
+refused a generator already on the chain, which an argument chain cannot make endless.
+
+Measured beside it, and not changed: a loop that binds its element by hand,
+`for e in ps { x = e; if keep(x) { r = x; total += r.b } }`, ran in 0.33 s where the loop
+without the binds ran in 0.073 s.  `(R-CopyView)` keeps both copies — "a source that is not a
+view of the caller's records" — because `ps` is a local of the frame and the rule admits a
+source that views PARAMETERS only.
+
+The guard's two conditions were switched off in turn on a build made for it.  Without the
+turn's disturbance test, four cells answered what a view answers (`r04_write_elem 35/35`,
+`r21_yield_between 5015`, `r34_field_write 145/145`, `r35_fn_on_vec 140/140`).  Without the
+read-only test no cell changed: every cell it declines also writes a record of the item's
+type, and a bind of the item (`q = r`) is a copy by `(B-Copy)` whatever `r` is.

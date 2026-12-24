@@ -7589,8 +7589,9 @@ fused and kept.
                  one frame.  The arguments are bound to fresh locals where `G` was made, in
                  their order.
                  The CALLEE is admitted when what it holds needs no release: it is a loft
-                 function that is not on the chain being inlined; its parameters are
-                 numbers, functions and cursors; it yields a number, at ONE statement
+                 function (the chain may name one twice, `filter(filter(c, f), g)`); its
+                 parameters are numbers, functions and cursors; it yields a number, at ONE
+                 statement
                  (a statement of a block, a loop or an arm of an `if`); it frees nothing
                  but a cursor parameter; and it neither sets its cursor position nor holds
                  a parallel or raw statement.  Its `return` is the end of the walk.
@@ -7603,8 +7604,8 @@ fused and kept.
                  variable another holder shares) and stays a cursor; the callee's own
                  release then has to run, so the site is admitted only when the consuming
                  body cannot leave the loop early and the callee has no early `return`.
-                 VECTOR CLAUSE.  A parameter that is a vector of numbers, which the callee
-                 never assigns and whose argument is a variable of the caller or a field
+                 VECTOR CLAUSE.  A parameter that is a vector of numbers, of texts or of
+                 plain records, which the callee never assigns and whose argument is a variable of the caller or a field
                  of one (`d.items`, `r.shelf.items`), is that place, read where the
                  generator read its parameter: the generator's walk over it becomes a walk
                  of the caller, judged with the loop's body like a `for` the program wrote
@@ -7616,6 +7617,27 @@ fused and kept.
                  (`(I-Position)`).  At such a site every function argument is a function
                  by number and every cursor of the chain is inlined; a source a write can
                  replace under the walk is already its copy there (`(I-Replace)`).
+                 VIEW CLAUSE.  Under the vector clause the item may be a text or a plain
+                 record (never a nullable one).  `(G-Own)` has a `yield` of an existing
+                 value place a COPY; the copy is not made where no program can tell it
+                 from the element the walk reads (`(B-View)`, `(R-CopyView)`): the
+                 generator yields, as it is, the element of its walk of the vector or the
+                 item of a cursor it walks in place, and the variable that receives it —
+                 the loop's own, and at each generator of the chain the one its walk of
+                 the cursor binds — IS that variable.  A TEXT item is then the value the
+                 walk read at its step, as in a `for` the program wrote, where the
+                 receiver reads it only as a text value (`(R-TextBorrow)`'s question).  A
+                 RECORD item is then a view, where (1) the receiver only reads it — a
+                 field read, through inline sub-records, or an argument to a loft
+                 function that writes nothing through that parameter and answers a number
+                 or nothing — and (2) nothing a turn runs, in that receiver or in any
+                 receiver around it, can change, move or free a record of the item's
+                 type: every operation there whose heap operand's TYPE can reach it only
+                 reads, and every loft function handed such an operand writes nothing
+                 through it; a call through a function value and a `yield` count as
+                 writing.  (2) is asked for a vector of records whatever the generator
+                 yields: its own walk views each element.  A site that fails keeps its
+                 copy, and with it the generator.
                  JUMPS.  A `break` of the consuming loop leaves the generator's loops and
                  the rest of its body; a `continue` ends the turn at the `yield`; a jump to
                  a loop around the site, and a `return`, leave as they did.  Nothing the
@@ -7635,12 +7657,17 @@ function it changes again.  The vector clause is `rewrite_program_early`, in the
 `after_pass2` between the isolation of replaced sources and the walk decision: the standard
 library's cursor over a vector (`v as iterator<T>`, `@FR-I-Cursor`) is such a generator, so a
 chain over a vector one loop owns is the counted loop over that vector, with no cursor, no
-registered walk and no copy.  Not reached yet: a generator that holds a store of its own (a
-text or a vector local), a vector argument that is a call's result or an element read, or
-that holds no numbers, a generator that yields at two statements, and an item that is not a
-number.  Guards `tests/coroutine_inline.rs` and `tests/coroutine_vector.rs`: every case
-answers the staged answer on both backends with the rule on and off, and the trace names
-exactly the generators inlined and kept.
+registered walk and no copy.  Under the view clause the same holds for a vector of records or
+of texts: `for r in filter(ps as iterator<P>, keep) { total += r.b }` reads each record where
+`ps` holds it, as `for r in ps { if keep(r) { total += r.b } }` does, and the trace says of a
+site that keeps its copy which condition it failed (`copies its item: …`).  Not reached yet:
+a generator that holds a store of its own (a text or a vector local), a vector argument that
+is a call's result or an element read, a generator that yields at two statements, an item
+the generator builds (`map` to a record or a text), and a record site that fails the view
+clause, which stays a generator where it could be the loop with its copy.  Guards
+`tests/coroutine_inline.rs`, `tests/coroutine_vector.rs` and `tests/coroutine_view.rs`: every
+case answers the staged answer on both backends with the rule on and off, and the trace
+names exactly the generators inlined and kept.
 
 ### A yield writes to the frame what a later step reads
 
