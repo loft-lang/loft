@@ -1,0 +1,104 @@
+// @PLN239 P5 S5, `@FR-L-CapKeep` — `for i in 0..3 { g = build(5, i); if i == 1 { f = g; } }`: nothing reads `g`
+// after `f = g`, so the bind moves the closure and `g` holds none.  Each closure then has one name,
+// and each release is a plain one.  Where `g` is read after the bind, both names go on answering.
+//
+// Axes it MOVES: where the bind stands (every pass, one arm, both arms, before a `break`); what `g` is
+//   used for before it and after it; how many names take the closure; whether `f` is bound again.
+// Axes it HOLDS FIXED: every closure is a call's answer, so the function builds no closure itself; one
+//   captured vector of two integers; no name is captured or handed to a call.
+// Values are worked out by hand: `build(5, i)(1)` is 6 + i.
+//
+// @falsified-by: tests/falsified/239-a-closure-kept-by-a-bind-nothing-reads-after-has-one-name.patch
+//   CHANNEL: an assertion.  The patch moves the closure where `g` is read later too, and `g` answers null.
+//   ARMED: LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1.
+//   HOLDS: every assertion passes on both backends, nothing leaks, nothing is freed twice.
+//   The tests a release no longer makes are pinned in loft's `tests/closure_bind_move.rs`.
+fn build(k: integer, i: integer) -> fn(integer) -> integer { x = [k, i]; fn(q: integer) -> integer { q + x[0]! + x[1]! } }
+
+fn kept_every_pass(k: integer) -> fn(integer) -> integer {
+  f = build(0, 0);
+  for i in 0..3 { g = build(k, i); f = g; }
+  f
+}
+fn kept_on_one_pass(k: integer) -> fn(integer) -> integer {
+  f = build(0, 0);
+  for i in 0..3 { g = build(k, i); if i == 1 { f = g; } }
+  f
+}
+fn kept_at_a_break(k: integer) -> fn(integer) -> integer {
+  f = build(0, 0);
+  for i in 0..3 { g = build(k, i); if i == 1 { f = g; break; } }
+  f
+}
+fn called_before_the_bind(k: integer) -> fn(integer) -> integer {
+  f = build(0, 0);
+  s = 0;
+  for i in 0..3 { g = build(k, i); s += g(0); if i == 1 { f = g; } }
+  assert_eq(s, 18, "each pass called its own");
+  f
+}
+fn one_name_per_arm(k: integer) -> fn(integer) -> integer {
+  f = build(0, 0);
+  h = build(0, 0);
+  for i in 0..3 { g = build(k, i); if i == 1 { f = g; } else { h = g; } }
+  assert_eq(h(1), 8, "the last pass of the other arm");
+  f
+}
+fn called_after_the_bind(k: integer) -> fn(integer) -> integer {
+  f = build(0, 0);
+  s = 0;
+  for i in 0..3 { g = build(k, i); if i == 1 { f = g; } s += g(0); }
+  assert_eq(s, 18, "each pass called its own");
+  f
+}
+fn two_names_on_one_path(k: integer) -> fn(integer) -> integer {
+  f = build(0, 0);
+  h = build(0, 0);
+  for i in 0..3 { g = build(k, i); if i == 1 { f = g; h = g; } }
+  assert_eq(h(1), 7, "the second name");
+  f
+}
+fn two_names_on_some_passes(k: integer) -> fn(integer) -> integer {
+  f = build(0, 0);
+  h = build(0, 0);
+  for i in 0..3 { g = build(k, i); if i > 0 { f = g; } if i < 2 { h = g; } }
+  assert_eq(h(1), 7, "the pass both took");
+  f
+}
+// Another store takes the place of one freed too early before the closure is called again.
+fn twice(f: fn(integer) -> integer, z: integer) -> integer {
+  noise = [z, z, z, z];
+  a = f(1);
+  b = f(1);
+  assert_eq(len(noise), 4, "the other store");
+  assert_eq(a, b, "a second call answers the same");
+  a
+}
+
+#test
+fn nothing_reads_the_first_name_after_the_bind() {
+  for z in 0..3 {
+    f = kept_every_pass(5);
+    assert_eq(twice(f, z), 8, "every pass");
+    f = kept_on_one_pass(5);
+    assert_eq(twice(f, z), 7, "one pass");
+    f = kept_at_a_break(5);
+    assert_eq(twice(f, z), 7, "at a break");
+    f = called_before_the_bind(5);
+    assert_eq(twice(f, z), 7, "called before");
+    f = one_name_per_arm(5);
+    assert_eq(twice(f, z), 7, "one name per arm");
+  }
+}
+
+#test
+fn the_first_name_is_read_after_the_bind() {
+  for z in 0..3 {
+    f = called_after_the_bind(5);
+    assert_eq(twice(f, z), 7, "called after");
+    f = two_names_on_one_path(5);
+    assert_eq(twice(f, z), 7, "two names");
+    f = two_names_on_some_passes(5);
+    assert_eq(twice(f, z), 8, "two names on some passes");
+  }
+}
