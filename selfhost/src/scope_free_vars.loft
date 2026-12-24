@@ -1139,7 +1139,7 @@ fn inject_before_arm_value(arm: ir::Node, ops: vector<ir::Node>) -> ir::Node {
   }
 }
 
-// Loft#1515 shape 2: the locals whose hook moved
+// loft#1515 shape 2: the locals whose hook moved
 // into the arms of a join-return, into `done`; the rewritten return (`expr` itself where
 // `done` stays empty).
 fn move_join_hooks_into_arms(s: scope_scan::Scopes, b: ir::Bundle, expr: ir::Node, f: ir::Function, done: vector<integer>) -> ir::Node {

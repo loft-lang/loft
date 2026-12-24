@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // loft source text as tokens (@PLN91 stage 1): the token vector the parser's PEG matches walk.
-// The C runtime lexes (`src/c/loft_lex.h`, a port of `src/lexer.rs`'s loft mode, reached through
+// The C runtime lexes (`src/c/loft_lex.h`, reached through
 // `crt::lex`), and this reads its records (the format: `selfhost/crt/shim/crt.c`, `loft_crt_lex`)
 // into `Toks`: one `Tok` per token with its line and column, `End` last.  `oracle_line` writes a
 // token as `LOFT_TRACE_TOKENS` writes Rust's, so the two streams diff (`front/tokens_gate.py`).
@@ -12,7 +12,7 @@ use crt;
 
 // Every enum variant name is a GLOBAL type name in loft, hence the `Kw` prefix on the keywords.
 pub enum Tok {
-  // punctuation, one per src/lexer.rs TOKENS entry (`//` is the comment marker, never a token)
+  // punctuation, one per entry of the token table (`//` is the comment marker, never a token)
   Colon, Scope, Dot, DotDot, Comma, LBrace, RBrace, LParen, RParen, LBracket, RBracket, Semi,
   Bang, Ne, Plus, PlusEq, Minus, MinusEq, Star, StarStar, StarEq, Slash, SlashEq, Percent, PercentEq,
   Assign, EqEq, Lt, Le, Gt, Ge, Spaceship, Amp, AndAnd, Pipe, OrOr, Arrow, FatArrow,
@@ -375,7 +375,7 @@ fn esc(s: text) -> text {
   o
 }
 
-// The token as the trace writes it after its place (`trace_token`, src/lexer.rs).
+// The token as the trace writes it after its place (`trace_token`).
 fn item(t: Tok) -> text {
   match t {
     Ident { name } => "id {esc(name)}",

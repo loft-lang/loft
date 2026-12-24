@@ -2889,7 +2889,7 @@ fn collect_view_sets(n: ir::Node, out: vector<VarSet>) {
   }
 }
 
-// Template_call_views (loft#1872) — co-inductive check over a call to
+// `template_call_views` (loft#1872) — co-inductive check over a call to
 // a generic template in a mutual recursion (`pick` -> `pick_again` -> `pick`).
 fn template_call_views(e: el::El, w: ViewCtx, d: integer, args: vector<ir::Node>, seen: vector<integer>) -> boolean {
   callee = el::def(e, d);

@@ -10,4 +10,4 @@ workflows_calling_rust	25
 makefile_lines_calling_rust	151
 scripts_calling_rust	88
 rust_bodies	392
-port_lines_naming_rs	89
+port_lines_naming_rs	0

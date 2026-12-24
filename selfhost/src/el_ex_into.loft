@@ -1180,7 +1180,7 @@ fn vector_of(e: el::El, t: ir::TypeT, elem: integer) -> boolean {
   }
 }
 
-// Referenced_record_local — record `(context, v)`
+// `referenced_record_local` — record `(context, v)`
 // when a stored reference is set to an element of a local collection or to a named record local.
 pub fn note_referenced_local(e: el::El, vars: el_vars::Vars, val: ir::Node) {
   u = el_ir::unspan(val);

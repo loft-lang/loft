@@ -19,7 +19,7 @@ are held from the fixpoint on, since until then the Rust still follows every cha
 | `makefile_lines_calling_rust` | 151 | reported | Makefile lines that name one |
 | `scripts_calling_rust` | 88 | held | Python and shell scripts that name one |
 | `rust_bodies` | 392 | reported | `#rust` bodies in `default/` and `lib/` |
-| `port_lines_naming_rs` | 89 | held | port comment lines naming a `.rs` file (@PLN246's pin) |
+| `port_lines_naming_rs` | 0 | held | port comment lines naming a `.rs` file (@PLN246's pin) |
 
 ## The loft-in-loft surveys
 
