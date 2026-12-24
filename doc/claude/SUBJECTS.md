@@ -147,8 +147,8 @@ write through a captured `&` scalar parameter or rebind a captured by-value heap
 [@C75](DESIGN_DECISIONS.md) (a closure-carrying struct owns what its closures adopted) ·
 [@C115](DESIGN_DECISIONS.md) (no write through a captured `&` scalar or rebind of a by-value heap parameter) ·
 [@C116](DESIGN_DECISIONS.md) (a collection element holds a plain fn-ref, never a capturing
-closure) · [@C62](DESIGN_DECISIONS.md) / [@C63](DESIGN_DECISIONS.md) (no `|x|` annotations, no
-nested `fn`)
+closure) · [@C62](DESIGN_DECISIONS.md) / [@C63](DESIGN_DECISIONS.md) (no `|x|` annotations; a
+nested `fn` is a named lambda)
 
 **Verified by.** `formal/closures.md` · `tests/docs/26-closures.loft` ·
 `tests/closure_matrix.rs` · **`tests/comparisons/closures.loft`**

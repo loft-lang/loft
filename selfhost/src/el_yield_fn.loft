@@ -17,6 +17,8 @@ use el_ex_base;
 use el_ex_literal;
 use el_ex_vector;
 use el_ex_object;
+use el_ex_loop;
+use ir_pass_tree;
 
 // A bare function number yielded into a fn element is the whole fn value — its definition and
 // the null closure half — so the channel carries what `OpCoroutineNext` reads for the element
@@ -241,4 +243,111 @@ fn capture_copy(e: el::El, vars: el_vars::Vars, c: integer, tp: ir::TypeT) -> Ca
     el::cl(e, "OpDatabase", [ir::NdVar { n: o }, ir::NdInt { n: kt }]),
     el::cl(e, "OpCopyRecord", [ir::NdVar { n: c }, ir::NdVar { n: o }, ir::NdInt { n: kt }])
   ] }
+}
+
+// `Parser::settle_returned_looks` (`@FR-F-Ret`, `@FR-I-Peek`): an instance that returns an item a
+// cursor keeps (`peek(c)`, or a local bound to one) returns a copy of it.  The item lies in a store
+// of the cursor's, which the caller cannot tell from one it was given.  A concrete function copies
+// it into its return buffer; an instance has none, and what the copy is turns on the bound type.
+pub fn settle_returned_looks(e: el::El, vars: el_vars::Vars, d: ir::Definition, code: ir::Node) -> ir::Node {
+  ret = d.returned[0] ?? ir::TyVoid;
+  peek = el::def_nr(e, "OpCursorPeek");
+  if d.returned_ref || !el_ex_loop::handed_over(ret) || !mentions_call(code, peek) {
+    return code;
+  }
+  looks: vector<integer> = [];
+  before = -1;
+  #ends "a fixpoint: each round that goes on adds a variable to looks, and the variables are finite"
+  while before != len(looks) {
+    before = len(looks);
+    bound_looks(code, peek, looks);
+  }
+  copy_looks(e, vars, in_returns(e, vars, code, ret, peek, looks), ret, peek, looks)
+}
+
+fn mentions_call(n: ir::Node, op: integer) -> boolean {
+  if ir_pass_tree::is_call(n, op) {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if mentions_call(c, op) {
+      return true;
+    }
+  }
+  false
+}
+
+fn is_look(n: ir::Node, peek: integer, looks: vector<integer>) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => def_nr == peek,
+    NdVar { n: v } => looks.contains(v),
+    _ => false
+  }
+}
+
+// Can `n` result in a look, through its blocks and arms?
+fn results_in_look(n: ir::Node, peek: integer, looks: vector<integer>) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => len(block[0]!.operators) > 0 && results_in_look(block[0]!.operators[-1]!, peek, looks),
+    NdInsert { items } => len(items) > 0 && results_in_look(items[-1]!, peek, looks),
+    NdIf { t, f } => results_in_look(t, peek, looks) || results_in_look(f, peek, looks),
+    _ => is_look(n, peek, looks)
+  }
+}
+
+fn bound_looks(n: ir::Node, peek: integer, looks: vector<integer>) {
+  match n {
+    NdSet { var, inner } => if !looks.contains(var) && results_in_look(inner, peek, looks) { looks += [var]; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    bound_looks(c, peek, looks);
+  }
+}
+
+fn in_returns(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, peek: integer, looks: vector<integer>) -> ir::Node {
+  match n {
+    NdReturn { inner } => return ir::NdReturn { inner: copy_looks(e, vars, inner, ret, peek, looks) },
+    _ => {}
+  }
+  kids = el_ir::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  ir_pass_tree::with_children(n, [for c in kids { in_returns(e, vars, c, ret, peek, looks) }])
+}
+
+// `n` with each result that is a look replaced by the copy its type needs.
+fn copy_looks(e: el::El, vars: el_vars::Vars, n: ir::Node, ret: ir::TypeT, peek: integer, looks: vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_looks(e, vars, inner, ret, peek, looks) },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if block[0]!.name == "yield_copy" || len(ops) == 0 {
+        return n;
+      }
+      ops[-1] = copy_looks(e, vars, ops[-1]!, ret, peek, looks);
+      ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, ops)] }
+    },
+    NdInsert { items } => {
+      if len(items) == 0 {
+        return n;
+      }
+      kept = [for i in items { i }];
+      kept[-1] = copy_looks(e, vars, kept[-1]!, ret, peek, looks);
+      ir::NdInsert { items: kept }
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_looks(e, vars, t, ret, peek, looks), f: copy_looks(e, vars, f, ret, peek, looks) },
+    _ => {
+      if !is_look(n, peek, looks) {
+        return n;
+      }
+      copy = el_ex_loop::yield_owned_item(e, vars, n, ret, el_types::without_deps(el_types::base(ret)), true) ?? return n;
+      // An absent vector stays absent: appended, it would become the empty one.
+      if ret is TyOptional && el_types::base(ret) is TyVector {
+        return el_ir::v_if(el::cl(e, "OpVectorIsNull", [n]), el::cl(e, "OpNullRefSentinel", []), copy);
+      }
+      copy
+    }
+  }
 }

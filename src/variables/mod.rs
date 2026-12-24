@@ -1086,6 +1086,9 @@ pub struct Function {
     work_texts: BTreeSet<u16>,
     // Work variables for stores
     work_refs: BTreeSet<u16>,
+    /// The work refs in the order this pass claimed them — the source order of their sites,
+    /// which the number pass 1 gave can disagree with (@PLN253 B7, [`Self::work_claim`]).
+    work_claims: Vec<u16>,
     /// `@FR-R-WorkBuffer` — the subset of `work_refs` a caller mints for a callee's WORK
     /// BUFFER parameter rather than its result.  Parse-time only, read by the scope pass's
     /// null control; nothing at codegen tells the two apart, because nothing needs to.
@@ -1144,6 +1147,9 @@ pub struct Function {
     /// fn-ref local → what its assignments so far may have given it
     /// ([`Function::note_fn_sources`], loft#2929).
     fn_sources: HashMap<u16, FnSources>,
+    /// `(x, name)`: a second name for the closure fn-ref local `x` was given first, before another
+    /// local's closure took its place ([`Function::name_first_closure`], loft#2929).
+    first_closures: Vec<(u16, u16)>,
     /// @PLN87 P2.1 — reassignment-locality.  Maps a user-visible heap PARAMETER
     /// (whole-binding-reassigned in the body) → its `__orig` witness var, a
     /// skip-free work-ref holding the param's caller-supplied DbRef captured at
@@ -1300,6 +1306,7 @@ impl Function {
             annotated: HashSet::new(),
             work_texts: BTreeSet::new(),
             work_refs: BTreeSet::new(),
+            work_claims: Vec::new(),
             work_buffer_refs: BTreeSet::new(),
             arm_consumed: BTreeSet::new(),
             inline_ref_vars: BTreeSet::new(),
@@ -1317,6 +1324,7 @@ impl Function {
             closure_var_map: HashMap::new(),
             fn_lambda_map: HashMap::new(),
             fn_sources: HashMap::new(),
+            first_closures: Vec::new(),
             rebind_orig: BTreeMap::new(),
             owner_witness: HashMap::new(),
         }
@@ -1635,6 +1643,7 @@ impl Function {
         self.work_fmt = 0;
         self.work_texts.clear();
         self.work_refs.clear();
+        self.work_claims.clear();
         self.arm_consumed.clear();
         self.arm_consumed.clone_from(&other.arm_consumed);
         self.inline_ref_vars.clear();
@@ -1657,7 +1666,11 @@ impl Function {
         self.fn_lambda_map.clear();
         self.fn_lambda_map.clone_from(&other.fn_lambda_map);
         other.fn_lambda_map.clear();
-        self.fn_sources = std::mem::take(&mut other.fn_sources);
+        // What an assignment gave a local is what the text above a lambda says: each pass collects it
+        // anew, or the second would capture a closure assigned further down.
+        self.fn_sources.clear();
+        other.fn_sources.clear();
+        self.first_closures = std::mem::take(&mut other.first_closures);
         // @PLN87 P2.1 — carry the parsed pass's rebind-witness map into the
         // stored function so `scopes::check` can emit the function-exit
         // `OpFreeRefIfDistinct`.  Cleared first so a re-parse can't leave a
@@ -1766,6 +1779,7 @@ impl Function {
             work_fmt: Self::highest_minted(other, "__fmt_"),
             work_texts: BTreeSet::new(),
             work_refs: BTreeSet::new(),
+            work_claims: Vec::new(),
             work_buffer_refs: other.work_buffer_refs.clone(),
             inline_ref_vars: other.inline_ref_vars.clone(),
             borrow_arm_vars: other.borrow_arm_vars.clone(),
@@ -1782,6 +1796,7 @@ impl Function {
             closure_var_map: other.closure_var_map.clone(),
             fn_lambda_map: other.fn_lambda_map.clone(),
             fn_sources: other.fn_sources.clone(),
+            first_closures: other.first_closures.clone(),
             rebind_orig: other.rebind_orig.clone(),
             owner_witness: other.owner_witness.clone(),
         }
@@ -2075,9 +2090,21 @@ impl Function {
         depth
     }
 
-    /// The loop around loop `loop_nr`, or `u16::MAX` when it stands in no loop.
-    pub(crate) fn loop_around(&self, loop_nr: u16) -> u16 {
-        self.loops[loop_nr as usize].inside
+    /// Whether a statement in loop `a` and one in loop `b` stand in one loop together: some
+    /// loop is `a` or around it, and `b` or around it.  `u16::MAX` stands in no loop.
+    pub(crate) fn loops_meet(&self, a: u16, b: u16) -> bool {
+        let mut x = a;
+        while x != u16::MAX {
+            let mut y = b;
+            while y != u16::MAX {
+                if x == y {
+                    return true;
+                }
+                y = self.loops[y as usize].inside;
+            }
+            x = self.loops[x as usize].inside;
+        }
+        false
     }
 
     /**
@@ -5825,7 +5852,7 @@ impl Function {
     /// hoisted `Set(v, Null)` the slot allocator skips them ("no first_def")
     /// and codegen panics with "Incorrect var __ncc_N[65535]".
     pub fn register_work_ref(&mut self, var_nr: u16) {
-        self.work_refs.insert(var_nr);
+        self.note_work_ref(var_nr);
     }
 
     /// Whether `var_nr` is a registered work-ref temporary (a generated
@@ -6106,7 +6133,9 @@ impl Function {
             }
             // C23-R12 — a leading `_` is the one meaning that spelling has to a program: "unused
             // on purpose", on any name it writes.  The compiler's names are spelled so too.
-            if var.name.starts_with('_') || spelled.contains('#') {
+            // A name with a space is one no program can write (`arm closure …`): nothing the
+            // author could read or delete.
+            if var.name.starts_with('_') || spelled.contains(['#', ' ']) {
                 continue;
             }
             // A parameter that another parameter's DEFAULT reads is read — the body is
@@ -6173,8 +6202,10 @@ impl Function {
             // method, so the lint's cures (drop it, name it `_self`) both turn the method into
             // a free function and break every `x.m()` call.  A dispatch default or an
             // interface implementation that answers without its receiver is correct as written.
+            // The name of an arm's closure is not one the program wrote.
             if var.reads() == 0
                 && !var.captured
+                && !spelled.starts_with("arm closure ")
                 && (!var.argument || spelled != "self")
                 && data.def_nr(spelled) == u32::MAX
             {
@@ -6553,7 +6584,7 @@ impl Function {
         self.variables[v as usize].caller_hidden_buf = false;
         self.inline_ref_vars.remove(&v);
         self.trace_work_ref(v, tp);
-        self.work_refs.insert(v);
+        self.note_work_ref(v);
         v
     }
 
@@ -6620,7 +6651,7 @@ impl Function {
             self.variables[v as usize].skip_free = false;
         }
         self.trace_work_ref(v, tp);
-        self.work_refs.insert(v);
+        self.note_work_ref(v);
         v
     }
 
@@ -6693,7 +6724,7 @@ impl Function {
         } else {
             self.add_variable(VarName::made(&n), tp, lexer)
         };
-        self.work_refs.insert(v);
+        self.note_work_ref(v);
         v
     }
 
@@ -6714,7 +6745,7 @@ impl Function {
         } else {
             self.add_variable(VarName::made(&n), tp, lexer)
         };
-        self.work_refs.insert(v);
+        self.note_work_ref(v);
         v
     }
 
@@ -6723,7 +6754,7 @@ impl Function {
         let n = format!("__vdb_{}", self.work_vdb + 1);
         self.work_vdb += 1;
         let v = self.add_variable(VarName::made(&n), tp, lexer);
-        self.work_refs.insert(v);
+        self.note_work_ref(v);
         v
     }
 
@@ -6877,6 +6908,29 @@ impl Function {
         self.is_buffer_witnessed(v) && crate::keys::buffer_veto_enabled()
     }
 
+    /// The node whose answer `value` delivers: an insert's or a block's last operator, and,
+    /// where that reads a local the same block binds, the value it is bound to (`f()!` checks
+    /// the call's answer in a temp and hands the temp on).
+    fn delivering_node(value: &Value) -> &Value {
+        let steps = match value.unspan() {
+            Value::Insert(steps) => steps,
+            Value::Block(b) => &b.operators,
+            other => return other,
+        };
+        let Some(last) = steps.last() else {
+            return value.unspan();
+        };
+        if let Value::Var(t) = last.unspan()
+            && let Some(bound) = steps.iter().rev().find_map(|s| match s.unspan() {
+                Value::Set(x, rhs) if x == t => Some(&**rhs),
+                _ => None,
+            })
+        {
+            return Self::delivering_node(bound);
+        }
+        Self::delivering_node(last)
+    }
+
     /// `@FR-O-Buffer` — the compiler-built buffer the CALL in `value` is handed for its result,
     /// when `v = value` reassigns `v`: the one store the displaced free must never release.
     ///
@@ -6889,11 +6943,7 @@ impl Function {
     /// such a call, where its buffer is not a compiler local, or where the buffer is `v` itself.
     #[must_use]
     pub fn displaced_buffer_witness(&self, v: u16, value: &Value, data: &Data) -> Option<u16> {
-        let call = match value.unspan() {
-            Value::Insert(steps) => steps.last().map(Value::unspan),
-            other => Some(other),
-        };
-        let Some(Value::Call(f, args)) = call else {
+        let Value::Call(f, args) = Self::delivering_node(value) else {
             return None;
         };
         if (*f as usize) >= data.definitions.len() || data.is_native_callee(*f) {
@@ -7315,8 +7365,36 @@ impl Function {
     /// Register an existing variable as a work-reference so that `parse_code`
     /// inserts `Set(v, Null)` at the function body start.  This pre-reserves v
     /// in the outer scope, ensuring its frame slot survives inner-block FreeStack.
-    pub fn add_to_work_refs(&mut self, v: u16) {
+    /// `v` joins the work refs; its first claim this pass is its place in [`Self::work_claim`].
+    fn note_work_ref(&mut self, v: u16) {
         self.work_refs.insert(v);
+        if !self.work_claims.contains(&v) {
+            self.work_claims.push(v);
+        }
+    }
+
+    /// Move work ref `v`'s claim to just after `after`'s (to the front for `None`): a buffer a
+    /// later step adds takes the place its site has among the claims the parse made
+    /// (@PLN253 B7, `patch_callers_in`).
+    pub fn reclaim_after(&mut self, v: u16, after: Option<u16>) {
+        self.work_claims.retain(|&u| u != v);
+        let at = after
+            .and_then(|a| self.work_claims.iter().position(|&u| u == a))
+            .map_or(0, |i| i + 1);
+        self.work_claims.insert(at, v);
+    }
+
+    /// Where this pass claimed work ref `v` among the others: the source order of the sites,
+    /// the same whichever callees pass 1 had declared, so a buffer's place follows its site
+    /// in a build of the whole program and in a build of its file alone (@PLN253 B7).  `None`
+    /// for a ref this pass never claimed.
+    #[must_use]
+    pub fn work_claim(&self, v: u16) -> Option<usize> {
+        self.work_claims.iter().position(|&u| u == v)
+    }
+
+    pub fn add_to_work_refs(&mut self, v: u16) {
+        self.note_work_ref(v);
     }
 
     /// Return true if `v` is a compiler-generated temporary — its
@@ -7624,6 +7702,28 @@ impl Function {
     /// What the assignments of `fn_ref` so far may have given it.
     pub fn fn_sources(&self, fn_ref: u16) -> Option<&FnSources> {
         self.fn_sources.get(&fn_ref)
+    }
+
+    /// loft#2929 — `name` holds the closure `fn_ref` was given first.  `fn_ref` was chosen from it
+    /// then, as from any other local's.
+    pub fn name_first_closure(&mut self, fn_ref: u16, name: u16) {
+        let first = self.fn_sources.insert(
+            fn_ref,
+            FnSources {
+                named: vec![name],
+                binds: 1,
+                ..Default::default()
+            },
+        );
+        self.fn_sources.insert(name, first.unwrap_or_default());
+        if !self.first_closures.contains(&(fn_ref, name)) {
+            self.first_closures.push((fn_ref, name));
+        }
+    }
+
+    /// The pairs [`Function::name_first_closure`] made.
+    pub fn first_closures(&self) -> &[(u16, u16)] {
+        &self.first_closures
     }
 
     /// An instance's copy of the variable table names the instance's lambda where the template

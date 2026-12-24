@@ -64,6 +64,17 @@ pub(crate) fn var_name(cx: &Cx, d: u32, v: u16) -> String {
             .collect()
     };
     match cx.c_rank(d, v) {
+        // A name the compiler made carries the count of its kind its pass had minted, which
+        // the pass's history decides; the rank tells such variables apart (@PLN253 B7).
+        Some(r) if crate::keys::renumber_vars_enabled() && name.starts_with('_') => {
+            let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+            let base = if base.len() < name.len() {
+                base.strip_suffix('_').unwrap_or(base)
+            } else {
+                name
+            };
+            format!("v{r}_{}", clean(base))
+        }
         Some(r) if r == v => format!("v{v}_{}", clean(name)),
         Some(r) => {
             let own = name
@@ -141,6 +152,12 @@ impl E {
             kind,
         }
     }
+}
+
+/// Is `v` the block that settles who releases what a returned closure captured
+/// (`capture_takeover`)?
+fn is_takeover(v: &Value) -> bool {
+    matches!(v.unspan(), Value::Block(b) if b.name == "capture takeover")
 }
 
 /// `@FR-R-RecPtr` — is `n` a record copy into an inline sub-record of view `r`
@@ -1553,20 +1570,22 @@ impl FnWriter<'_> {
             .count()
     }
 
+    /// The rewrite census (`LOFT_REWRITE_CENSUS`), per function as the native writer counts: the
+    /// analyses this body reads were settled when it was set up.
+    fn count_rewrites(&self) {
+        use crate::rewrite_census::fired;
+        fired("R-TextBorrow", self.borrowed.iter().filter(|b| **b).count());
+        fired("R-SliceBorrow", self.slice_borrows);
+        fired("R-LazySplit", self.lazy.len());
+        fired("R-CharWalk", self.char_walks.len());
+        fired("R-RetAdopt", usize::from(self.adopt.is_some()));
+    }
+
     /// The body: the locals, the temporaries and the statements.
     /// The function's C body, and how many statements it holds — its own lines, without the
     /// declarations, the blank lines and the frame-site bookkeeping (`small_function`).
     pub(crate) fn write(mut self) -> Result<(String, usize), String> {
-        // The rewrite census (`LOFT_REWRITE_CENSUS`), per function as the native writer counts:
-        // the analyses this body reads were settled when it was set up.
-        {
-            use crate::rewrite_census::fired;
-            fired("R-TextBorrow", self.borrowed.iter().filter(|b| **b).count());
-            fired("R-SliceBorrow", self.slice_borrows);
-            fired("R-LazySplit", self.lazy.len());
-            fired("R-CharWalk", self.char_walks.len());
-            fired("R-RetAdopt", usize::from(self.adopt.is_some()));
-        }
+        self.count_rewrites();
         let code = self.code;
         self.cold_plan();
         self.dc = self.deferred_plan();
@@ -1607,11 +1626,16 @@ impl FnWriter<'_> {
         }
         let mut out = String::new();
         // An apart record and a push group's element are no records (`apart.rs`).
-        for v in (0..self.shapes.len()).filter(|v| {
-            !self.params[*v]
-                && !self.apr_holds(*v as u16)
-                && !self.undeclared.contains(&(*v as u16))
-        }) {
+        for v in self
+            .cx
+            .c_order(self.d, self.shapes.len())
+            .into_iter()
+            .filter(|v| {
+                !self.params[*v]
+                    && !self.apr_holds(*v as u16)
+                    && !self.undeclared.contains(&(*v as u16))
+            })
+        {
             let c = self.shapes[v];
             if self.store_links[v] {
                 let name = var_name(self.cx, self.d, v as u16);
@@ -1660,6 +1684,7 @@ impl FnWriter<'_> {
             self.cx.gen_decls.borrow_mut().push_str(&decls);
             self.cx.gen_bodies.borrow_mut().push_str(&bodies);
         }
+        let out = self.rank_tokens(out);
         Ok((self.park_work_texts(out), statements))
     }
 
@@ -1668,6 +1693,70 @@ impl FnWriter<'_> {
     /// (per function, a static the main thread owns: a `par` worker takes and parks nothing) at
     /// entry, empty, and parked there at each release instead of freed.  Taking empties the slot, so a recursive frame takes nothing and frees its own;
     /// a taken text is an empty text, as a fresh one is.  `LOFT_NO_WORK_PARK=1` frees them.
+    /// Under `LOFT_RENUMBER_VARS`, the variable number in each name the writer builds from one
+    /// (`loft_own<v>`, `loft_pa<v>_<k>`, …) becomes the variable's C rank (`Cx::c_rank`), as
+    /// its own name's does (@PLN253 B7).
+    fn rank_tokens(&self, out: String) -> String {
+        const KINDS: &[&str] = &[
+            "loft_apv", "loft_apr", "loft_apo", "loft_avp", "loft_av", "loft_own", "loft_dcv",
+            "loft_dvs", "loft_pa", "loft_pl",
+        ];
+        if !crate::keys::renumber_vars_enabled() {
+            return out;
+        }
+        let b = out.as_bytes();
+        let mut res = String::with_capacity(out.len());
+        let mut i = 0;
+        while i < b.len() {
+            // A literal or a comment is copied whole: a program's text is never a name.
+            let skip = match b[i] {
+                q @ (b'"' | b'\'') => {
+                    let mut e = i + 1;
+                    while e < b.len() && b[e] != q {
+                        e += if b[e] == b'\\' { 2 } else { 1 };
+                    }
+                    Some((e + 1).min(b.len()))
+                }
+                b'/' if out[i..].starts_with("/*") => {
+                    Some(out[i + 2..].find("*/").map_or(b.len(), |e| i + 2 + e + 2))
+                }
+                b'/' if out[i..].starts_with("//") => {
+                    Some(out[i..].find('\n').map_or(b.len(), |e| i + e))
+                }
+                _ => None,
+            };
+            if let Some(e) = skip {
+                res.push_str(&out[i..e]);
+                i = e;
+                continue;
+            }
+            let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+            if b[i] == b'l'
+                && (i == 0 || !ident(b[i - 1]))
+                && let Some(k) = KINDS.iter().find(|k| out[i..].starts_with(**k))
+            {
+                let start = i + k.len();
+                let mut end = start;
+                while end < b.len() && b[end].is_ascii_digit() {
+                    end += 1;
+                }
+                if end > start
+                    && (end == b.len() || !b[end].is_ascii_alphabetic())
+                    && let Ok(v) = out[start..end].parse::<u16>()
+                {
+                    res.push_str(k);
+                    res.push_str(&self.cx.c_rank(self.d, v).unwrap_or(v).to_string());
+                    i = end;
+                    continue;
+                }
+            }
+            let ch = out[i..].chars().next().unwrap_or(' ');
+            res.push(ch);
+            i += ch.len_utf8();
+        }
+        res
+    }
+
     fn park_work_texts(&self, mut out: String) -> String {
         if crate::env_once!(std::env::var("LOFT_NO_WORK_PARK").is_ok_and(|v| v != "0"))
             || self.gen_elem.is_some()
@@ -3747,6 +3836,12 @@ impl FnWriter<'_> {
                         self.cx.data.def(*d).returned.base(),
                         crate::data::Type::Void
                     )
+                    // A generator's step and look are declared with no result, since what they
+                    // answer is the item's type: both are values.
+                    && !matches!(
+                        self.cx.data.def(*d).name(),
+                        "OpCoroutineNext" | "OpCursorPeek"
+                    )
             }
             Value::If(_, t, e) => {
                 matches!(e.unspan(), Value::Null)
@@ -3755,6 +3850,8 @@ impl FnWriter<'_> {
             Value::Insert(items) => items.iter().all(|i| {
                 matches!(i.unspan(), Value::Set(..) | Value::Line(_)) || self.yields_nothing(i)
             }),
+            // Who releases what a returned closure captured, settled after the value is taken.
+            Value::Block(_) => is_takeover(v),
             _ => false,
         }
     }
@@ -8699,10 +8796,15 @@ impl FnWriter<'_> {
         // so the reset that follows a free (`__disp = OpNullRefSentinel()`) is one of them.
         let at = ops
             .iter()
-            .rposition(|o| {
+            .enumerate()
+            .rposition(|(i, o)| {
+                // The place of a release the take-over after it decides.
+                let released_after =
+                    matches!(o.unspan(), Value::Null) && ops.get(i + 1).is_some_and(is_takeover);
                 !matches!(o.unspan(), Value::Line(_) | Value::Set(..))
                     && !self.is_free(o)
                     && !self.yields_nothing(o)
+                    && !released_after
             })
             .ok_or("a value block with no value")?;
         // The statements before the value are a statement list like any other, walked by the

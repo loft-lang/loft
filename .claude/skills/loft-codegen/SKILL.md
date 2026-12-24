@@ -163,7 +163,7 @@ Interp (`src/state/codegen.rs` → bytecode) and the C backend (`src/c/`, `--nat
 **separate generators reading the same IR**.  A
 new operator lands in both: its `#rust` template in `default/*.loft` gives the
 interpreter (`make fill` regenerates `src/fill.rs`), its `#loft` template beside
-it gives the loft runner (regenerate `selfhost/src/fill.loft`,
+it gives the loft runner (regenerate `lib/loft_vm/src/fill.loft`,
 `doc/claude/plans/91-self-host/1b-fill-port.md`), and `make surface-gen` re-derives
 `index/target_surface.json`, while the C backend
 implements it by hand (`src/c/body.rs` or a file under `src/c/body/`, plus its runtime

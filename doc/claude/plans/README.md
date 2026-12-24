@@ -87,7 +87,7 @@ nothing, and either the file is restored or the tag is removed.
 
 | Flow | Where the TODO lives | When to use |
 |---|---|---|
-| **Bug fix** | A focused fix + regression test + commit.  A [**GitHub Issue**](../ISSUE_TRACKING.md) only if you're **not** fixing it now (it blocks you, or it's M+ — see [CLAUDE.md § Bug-filing policy](../../../CLAUDE.md#bug-filing-policy--mandatory)) | Single root cause, fits in one commit, no design choices, no multi-phase sequencing.  **The default** — most bugs are neither a plan nor even an Issue; they're just fixed. |
+| **Bug fix** | A focused fix + regression test + commit.  A [**GitHub Issue**](../ISSUE_TRACKING.md) only if you're **not** fixing it now (it blocks you, or it's M+ — see [CLAUDE.md § Bug-filing policy](../../../CLAUDE.md#bug-filing-policy)) | Single root cause, fits in one commit, no design choices, no multi-phase sequencing.  **The default** — most bugs are neither a plan nor even an Issue; they're just fixed. |
 | **Light — `## Open work` section** | A `## Open work` section in the relevant `doc/claude/<NAME>.md` reference doc | The normal flow.  TODO is co-located with the architecture it touches; one row per item; closure is "remove the row + update the reference content."  Used by NATIVE.md, PERFORMANCE.md, PACKAGES.md, QUALITY.md today. |
 | **Plan — a [`loft-lang/plans`](https://github.com/loft-lang/plans) issue (`@PLN<n>`)** | The issue gives the plan its number, its status and its discussion.  **The plan itself is in the repository, always**: `plans/<n>-<slug>.md`, or `plans/<n>-<slug>/README.md` when it has companions (probes, phase files).  A plan with no file here is not opened yet. | Multi-session initiative with explicit phasing, design-before-implementation discipline, cross-arc dependencies, or a long arc that needs its own document space. |
 | **Investigation plan — a `loft-lang/plans` issue + (for big ones) a local `<n>-<slug>/` dir with `probes/` + per-cluster docs** | Probes + cluster docs + verified-vs-hypothesized accountability.  Canonical example: PLAN51 (62 probes, 5 clusters, 12-commit fix arc). | Failure CLASS with multiple sub-mechanisms; needs probe-driven mechanism investigation BEFORE the fix design is clear.  See § When a problem should escalate to an investigation plan below. |
@@ -118,7 +118,7 @@ corruption, **not** reads — which P245 already fixed and `tests/scripts/81` gu
 and which edges a naive fix would corrupt.  **Keep the probes** — they become
 permanent regression landmarks
 (`plans/2-vector-store-watermark/probes/`).  The *fix* still happens (don't
-file — see [CLAUDE.md § Bug-filing policy](../../../CLAUDE.md#bug-filing-policy--mandatory));
+file — see [CLAUDE.md § Bug-filing policy](../../../CLAUDE.md#bug-filing-policy));
 you just characterise the region first.  This lowers the bar to probe-first vs
 fix-from-one-repro.
 
@@ -708,7 +708,7 @@ comments, symptoms unrelated to the active fix.  Each one is fixed: on the spot 
 in the way (always, inside an investigation plan), otherwise as its own commit beside the
 phase, never folded into the phase's fix.  One is filed only when it blocks the phase or needs
 a design, and could have reached users — on `main` and old enough to be in a release
-([CLAUDE.md § Bug-filing policy](../../../CLAUDE.md#bug-filing-policy--mandatory),
+([CLAUDE.md § Bug-filing policy](../../../CLAUDE.md#bug-filing-policy),
 [ISSUE_TRACKING.md § File only what the latest main has](../ISSUE_TRACKING.md#file-only-what-the-latest-main-has)).
 The phase's commit message names every defect it fixed on the way and every issue it filed.
 

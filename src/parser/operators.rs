@@ -972,17 +972,21 @@ impl Parser {
             return None;
         };
         let def = self.data.def(*d_nr);
+        // `@FR-G-Own` — a generator step hands its consumer a store of its own, as an owning
+        // call does, so in a join that views another arm it needs the same home.
+        let step = def.name() == "OpCoroutineNext";
         // `is_loft_defined`, not `is_struct_returning_call`'s `n_` test: a METHOD is
         // stored as `t_<LEN><Type>_<method>` and allocates exactly as a free function
         // does, so a name-shaped gate would leave `bx.make()` leaking while `mk()` was
         // cured — a NAME-vs-SHAPE mistake.
-        if !self.data.loft_defined(*d_nr)
+        if !step
+            && (!self.data.loft_defined(*d_nr)
             // A callee answering a borrowed VIEW of its arguments allocated nothing,
             // and this frame may free none of what it points at.
             || def.returns_borrowed_view()
             // A callee that DELIVERS through the buffer has already claimed it; binding
             // it again here would free the one store twice.
-            || self.answers_caller_buffer(*d_nr, args)
+            || self.answers_caller_buffer(*d_nr, args))
         {
             return None;
         }
@@ -1146,6 +1150,23 @@ impl Parser {
         self.cl("OpVectorIsNull", std::slice::from_ref(operand))
     }
 
+    /// Is `operand` a collection its holder keeps, whatever its declared deps say?  A null test
+    /// of one must not release it (`@FR-H-FreeTwice`):
+    /// - a FIELD read of a temp (`Holder.parse(t).rows == null`) is a view into the temp's store,
+    ///   which the temp's own lift releases (`LOFT_NO_NULL_TEST_PROJECTION_VIEW=1` asks no more);
+    /// - an item a cursor keeps (`peek(c)`) is the cursor's (`@FR-I-Peek`), also once an instance
+    ///   has substituted the deps.
+    fn views_a_holder(&self, operand: &Value) -> bool {
+        let Value::Call(op, _) = operand.unspan() else {
+            return false;
+        };
+        *op == self.data.def_nr("OpCursorPeek")
+            || (crate::use_analysis::is_projection_op(&self.data, *op)
+                && !crate::env_once!(
+                    std::env::var_os("LOFT_NO_NULL_TEST_PROJECTION_VIEW").is_some()
+                ))
+    }
+
     pub(crate) fn null_test(&mut self, operand: Value, tp: &Type, negate: bool) -> Option<Value> {
         // @FR-B-Ref-Uniform — a `&τ?` asks the null question its `τ?` asks: the link is the
         // route, never the shape, and every arm below reads the shape.  Unpeeled, a `&S?`
@@ -1165,15 +1186,10 @@ impl Parser {
             // freeing it took the holder's storage with it and the next read of the same
             // field dereferenced poison (loft#920).
             let borrows = !tp.depend().is_empty();
-            // …and so is a FIELD read of a temp (`Holder.parse(t).rows == null`): it is a view
-            // into the temp's store, which the temp's own lift releases, so a work-ref free
-            // released it a second time (`@FR-H-FreeTwice`).  `LOFT_NO_NULL_TEST_PROJECTION_VIEW=1`.
-            let projection = matches!(operand.unspan(), Value::Call(op, _)
-                if crate::use_analysis::is_projection_op(&self.data, *op))
-                && !crate::env_once!(
-                    std::env::var_os("LOFT_NO_NULL_TEST_PROJECTION_VIEW").is_some()
-                );
-            let w = if matches!(operand.unspan(), Value::Var(_)) || borrows || projection {
+            let w = if matches!(operand.unspan(), Value::Var(_))
+                || borrows
+                || self.views_a_holder(&operand)
+            {
                 u16::MAX
             } else {
                 self.vars.work_refs(tp, &mut self.lexer)
@@ -3905,9 +3921,15 @@ impl Parser {
                     // (the lambda propagation runs later), so this reads FALSE there —
                     // fine, because pass-1 IR is discarded and the stamp below is
                     // pass-2-only.
+                    // A FORWARDER (`fn fwd(j) { made(j) }`) returns EMPTY deps too, and what
+                    // it answers is the caller's (`@FR-L-CapOwn`): where no argument can
+                    // carry a function, the closure is none the caller handed in.
                     let owns_closure = fn_deps
                         .entries()
-                        .any(|e| matches!(e, crate::data::DepEntry::CalleeFrame(_)));
+                        .any(|e| matches!(e, crate::data::DepEntry::CalleeFrame(_)))
+                        || (!self.first_pass
+                            && !crate::keys::displaced_closure_release_off()
+                            && crate::scopes::answers_own_closure(code, &self.vars, &self.data));
                     let fn_type = Type::Function(
                         param_types.clone(),
                         ret_type.clone(),

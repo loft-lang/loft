@@ -218,7 +218,7 @@ fn collect_parallel_violations(e: el::El, vars: el_vars::Vars, n: ir::Node, encl
 // non-parameter local is legal; capturing a parameter or mutating an enclosing variable (directly
 // or via a writing callee) is a compile error.
 pub fn parallel_expr(e: el::El, vars: el_vars::Vars, items: vector<integer>) -> el_ex_base::Ex {
-  encl: vector<boolean> = [for vi in 0..len(vars.vars) { vars.defined[vi] ?? false }];
+  encl: vector<boolean> = [for vi in 0..len(vars.vars) { (vars.defined[vi] ?? false) || vars.vars[vi].argument }];
   arms: vector<ir::Node> = [];
   for it in items {
     a = el_ex_assign::expression(e, vars, it).code;

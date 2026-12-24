@@ -1,8 +1,7 @@
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index ccfdf4f3be..1d54523080 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -10544,10 +10544,11 @@ impl Parser {
+diff --git a/src/parser/return_copy.rs b/src/parser/return_copy.rs
+--- a/src/parser/return_copy.rs
++++ b/src/parser/return_copy.rs
+@@ -1013,10 +1013,11 @@ impl Parser {
      }
  
      /// The source of [`Self::unless_source_is_buffer`]'s guard, where there is one.
@@ -16,7 +15,7 @@ index ccfdf4f3be..1d54523080 100644
                      && crate::keys::self_copy_guard() =>
              {
                  Some(*src)
-@@ -10556,41 +10557,14 @@ impl Parser {
+@@ -1025,41 +1026,14 @@ impl Parser {
          }
      }
  
@@ -46,7 +45,7 @@ index ccfdf4f3be..1d54523080 100644
 -        }
 -    }
 -
-     fn materialize_return_into(&mut self, td: u32, tail: &mut Value, w: u16) {
+     pub(super) fn materialize_return_into(&mut self, td: u32, tail: &mut Value, w: u16) {
          let td = self.return_copy_type(td);
          if let Value::Return(inner) = tail {
              return self.materialize_return_into(td, inner, w);
@@ -61,7 +60,7 @@ index ccfdf4f3be..1d54523080 100644
              return;
          }
          // A branch that can yield null is copied ARM BY ARM, and a null arm is left as it
-@@ -10703,7 +10677,7 @@ impl Parser {
+@@ -1173,7 +1147,7 @@ impl Parser {
              }
              _ => None,
          };
@@ -70,9 +69,12 @@ index ccfdf4f3be..1d54523080 100644
          let copy = crate::data::v_block(
              vec![
                  crate::data::v_set(w, Value::Null),
-@@ -14264,9 +14238,7 @@ impl Parser {
-                             // one-store-per-call leak that leaves on a `return <call>`
-                             // forward); a conditional delivery is what would close it.
+diff --git a/src/parser/return_promotion.rs b/src/parser/return_promotion.rs
+--- a/src/parser/return_promotion.rs
++++ b/src/parser/return_promotion.rs
+@@ -1388,9 +1388,7 @@ impl Parser {
+                             // into an empty collection.  A nullable return that reaches
+                             // this leg keeps its own store instead.
                              match ret.clone() {
 -                                Type::Reference(td, _) | Type::Enum(td, true, _)
 -                                    if !tail_copied =>
@@ -81,7 +83,7 @@ index ccfdf4f3be..1d54523080 100644
                                      let outer =
                                          std::mem::replace(&mut self.ret_copy_may_alias, assigned);
                                      self.materialize_return_into(td, tail, buf_var);
-@@ -14408,7 +14380,6 @@ impl Parser {
+@@ -1532,7 +1530,6 @@ impl Parser {
                                      } else if let Type::Reference(td, _) | Type::Enum(td, true, _) =
                                          inner.base()
                                          && inner.takes_ret_buffer()

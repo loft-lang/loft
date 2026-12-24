@@ -8,10 +8,8 @@
 //! tagged-slot reads an arm's leaves need.  A part of control flow split out of `control.rs`;
 //! the others are listed there.
 
-use super::control::{
-    EnumArm, FORWARD_CALL, arm_body_is_null, behind_a_halt, is_block_divergent,
-    match_arm_types_unify,
-};
+use super::control::{FORWARD_CALL, arm_body_is_null, behind_a_halt, is_block_divergent};
+use super::match_arms::{EnumArm, match_arm_types_unify};
 use super::{DefType, Level, Parser, Type, Value, diagnostic_format};
 use crate::data::Deps;
 

@@ -234,7 +234,9 @@ it may place blocks differently, but it must write each kind of block the same w
                   long chain end the walk.  An image not yet adopted still carries the slot it
                   was written from, which the walk reads as "this store"; a reference into any
                   other store is not part of the file;
-                - a nest deeper than 4096 is records that name each other.
+                - a path from the root enters no more records than the store has words: one that
+                  does enters a record twice, and is records that name each other.  No nest is
+                  refused for its depth.
               It reads struct fields, enum values, texts, vectors, sorted vectors, child
               records, a hash's table and entries, an array's and an ordered's elements, an
               index's nodes and records, a spatial's and a trie's nodes and records, and a

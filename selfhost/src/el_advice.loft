@@ -1,0 +1,197 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @F16 — Functions: the advice about a signature's shape, and about a literal's omitted fields
+//
+// The advice about the shape of a routine's signature and of a struct literal: nothing here stops a program or changes it.
+
+use ir;
+use syntax;
+use syntax::*;
+use el;
+use el_types;
+use el_convert;
+use el_dispatch;
+use el_length;
+use diagnostics;
+
+// `PARAM_ADVICE_AT`: the required parameters at which a routine is asked to group them.
+PARAM_ADVICE_AT = 8;
+
+// `BOOL_FLAG_ADVICE_AT`: the booleans a signature ends with at which it is asked for defaults.
+BOOL_FLAG_ADVICE_AT = 2;
+
+fn required(a: ir::Attribute) -> boolean {
+  !a.hidden && (a.value[0] ?? ir::NdNull) is NdNull
+}
+
+// `Parser::warn_parameter_count` and `warn_boolean_flag_cluster` for routine `d`, its name
+// written at token `at`.  A default costs a caller nothing, and a hidden parameter is the
+// compiler's, so neither counts.
+pub fn check_signature(e: el::El, d: integer, at: integer) {
+  name = el_dispatch::original_name(el::def(e, d).name);
+  if (env_variable("LOFT_NO_PARAM_COUNT") ?? "") == "" {
+    n = len([for a in el::def(e, d).attributes if required(a) { 1 }]);
+    if n >= PARAM_ADVICE_AT {
+      el::diag_advice(e, "too-many-parameters", at, "`{name}` takes {n} required parameters (nudge at {PARAM_ADVICE_AT}) — every caller has to get all {n} right, in order");
+    }
+  }
+  if (env_variable("LOFT_NO_DEFAULT_HINT") ?? "") == "" {
+    trailing = 0;
+    for a in el::def(e, d).attributes {
+      if a.hidden {
+        continue;
+      }
+      trailing = if required(a) && el_types::base(a.typedef[0] ?? ir::TyVoid) is TyBoolean { trailing + 1 } else { 0 };
+    }
+    if trailing >= BOOL_FLAG_ADVICE_AT {
+      el::diag_advice(e, "trailing-boolean-parameters", at, "`{name}` ends with {trailing} boolean parameters — a call reading `{name}(…, true, false)` says nothing about which flag is which");
+    }
+  }
+}
+
+// Is a field of type `t` one whose omission the declaration already answers for: a nullable, a
+// pointer or a function (absent), a collection or a text (empty), or a plain enum, which is
+// refused instead?
+fn answers_for_itself(e: el::El, t: ir::TypeT) -> boolean {
+  if t is TyOptional || t is TyFunction || t is TyRoutine {
+    return true;
+  }
+  if t is TyReference && el_types::deps(t).contains(el_types::MARKER) {
+    return true;
+  }
+  match el_types::base(t) {
+    TyEnum { n } => !el::def(e, n).name.starts_with("__") || el::def(e, n).name.starts_with("__nullable<"),
+    TyText => true,
+    _ => el_types::is_collection(el_types::base(t))
+  }
+}
+
+// `Parser::warn_omitted_fields`: a literal of struct `d` that leaves out a field nothing chose a
+// value for.  `at` is the token the literal's `{` follows.
+pub fn check_omitted_fields(e: el::El, d: integer, fields: vector<integer>, at: integer) {
+  if d < 0 || len(fields) == 0 || (env_variable("LOFT_NO_OMITTED_FIELD") ?? "") != "" {
+    return;
+  }
+  written: vector<text> = [];
+  for f in fields {
+    match e.p.nodes[f] {
+      SFieldInit { name } => { written += [name]; },
+      _ => {}
+    }
+  }
+  omitted = [for a in el::def(e, d).attributes if !written.contains(a.name) && !a.constant && required(a) && !answers_for_itself(e, a.typedef[0] ?? ir::TyVoid) { a.name }];
+  if len(omitted) == 0 {
+    return;
+  }
+  el::diag_past(e, diagnostics::DG_ADVICE, "omitted-field-zero", at + 1, "`{el::def(e, d).name}` literal omits the field{if len(omitted) == 1 { "" } else { "s" }} `{omitted.join("`, `")}`, which {if len(omitted) == 1 { "takes" } else { "take" }} the type's zero — nothing in the declaration chose that value");
+}
+
+// `COMPLEXITY_ADVICE_AT`: the control-flow score at which a routine is asked to be split.
+COMPLEXITY_ADVICE_AT = 40;
+
+struct Score {
+  sum: integer,
+  deepest: integer,
+  line: integer
+}
+
+// `Parser::warn_function_complexity`: each branch, loop and `match` costs one more than the
+// blocks around it, a plain `else` one; a `match` costs once, however many arms it has.  A
+// lambda's body is a routine of its own.
+pub fn check_complexity(e: el::El, d: integer, body: integer, at: integer) {
+  if (env_variable("LOFT_NO_COMPLEXITY") ?? "") != "" {
+    return;
+  }
+  st = Score { sum: 0, deepest: 0, line: 0 };
+  score_children(e, body, 0, st);
+  if st.sum >= COMPLEXITY_ADVICE_AT {
+    el::diag_advice(e, "function-complexity", at, "`{el_dispatch::original_name(el::def(e, d).name)}` scores {st.sum} for control-flow complexity (nudge at {COMPLEXITY_ADVICE_AT}) — its deepest nesting is {st.deepest} levels, at line {st.line}");
+  }
+}
+
+fn score_children(e: el::El, n: integer, nest: integer, st: Score) {
+  for c in el_length::children(e, n) {
+    score(e, c, nest, st);
+  }
+}
+
+// A block at `nest + 1` that costs `cost`.
+fn score_block(e: el::El, n: integer?, cost: integer, nest: integer, st: Score) {
+  if n == null {
+    return;
+  }
+  st.sum += cost;
+  if nest + 1 > st.deepest {
+    st.deepest = nest + 1;
+    st.line = el::start_pos_at(e, e.p.nodes[n!].at).line;
+  }
+  score_children(e, n!, nest + 1, st);
+}
+
+fn score(e: el::El, n: integer, nest: integer, st: Score) {
+  match e.p.nodes[n] {
+    SLambda { at: _ } => {},
+    SIf { cond, then, other } => {
+      score(e, cond, nest, st);
+      score_block(e, then, 1 + nest, nest, st);
+      if other != null {
+        if e.p.nodes[other!] is SBlock {
+          score_block(e, other, 1, nest, st);
+        } else {
+          score(e, other!, nest, st);
+        }
+      }
+    },
+    SWhile { cond, body } => {
+      score(e, cond, nest, st);
+      score_block(e, body, 1 + nest, nest, st);
+    },
+    SFor { source, par, filter, body } => {
+      score(e, source, nest, st);
+      if filter != null {
+        score(e, filter!, nest, st);
+      }
+      if par != null {
+        // (A `par(…)` body is no `for` block to `parse_block`.)
+        if body != null {
+          score(e, body!, nest, st);
+        }
+      } else {
+        score_block(e, body, 1 + nest, nest, st);
+      }
+    },
+    SComprehension { source, filter, body } => {
+      score(e, source, nest, st);
+      if filter != null {
+        score(e, filter!, nest, st);
+      }
+      score_block(e, body, 1 + nest, nest, st);
+    },
+    SStmt { e: se, orelse } => {
+      if se != null {
+        score(e, se!, nest, st);
+      }
+      score_block(e, orelse, 1, nest, st);
+    },
+    SMatch { subject, arms } => {
+      st.sum += 1 + nest;
+      score(e, subject, nest, st);
+      for a in arms {
+        match e.p.nodes[a] {
+          SArm { guard, body } => {
+            if guard != null {
+              score(e, guard!, nest, st);
+            }
+            if body != null && (e.p.nodes[body!] is SBlock) {
+              score_block(e, body, 0, nest, st);
+            } else if body != null {
+              score(e, body!, nest, st);
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => score_children(e, n, nest, st)
+  }
+}

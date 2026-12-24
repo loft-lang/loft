@@ -98,6 +98,11 @@ pub fn text_local_slots(def: &Definition) -> Vec<u16> {
 /// frame's whatever its flags say: a captured one a closure built in a loop only borrows, a
 /// `__lift_N` holding the store a call minted when its buffer was null.  A stopped frame that
 /// left them out left them allocated (P17-D8).
+///
+/// `@FR-H-FreeTwice` — a local whose block holds no `yield` has ended wherever the frame can
+/// stop: its scope's end released it, or handed its store on (`x = g#next ?? break` reads the
+/// step into a `_ncr_N` and hands it to `x`), and what its slot still names is another's or
+/// gone.  `LOFT_NO_STOP_ENDED_LOCALS=1` releases such a local too.
 #[must_use]
 pub fn owned_store_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16> {
     use crate::data::Value;
@@ -117,8 +122,16 @@ pub fn owned_store_locals(data: &crate::data::Data, def: &Definition) -> Vec<u16
             *e = *e || plain;
         }
     });
+    let by_scope = !crate::env_once!(std::env::var_os("LOFT_NO_STOP_ENDED_LOCALS").is_some());
+    let mut stops: std::collections::HashMap<u16, bool> = std::collections::HashMap::new();
+    if by_scope {
+        yields_by_scope(def.code(), &mut stops);
+    }
     (0..vars.count())
         .filter(|&v| {
+            if !vars.is_argument(v) && stops.get(&vars.scope(v)) == Some(&false) {
+                return false;
+            }
             let tp = vars.tp(v);
             let heap = crate::data::is_dbref(tp) || matches!(tp.base(), Type::Iterator(..));
             let flagged = vars.owns_store(v) && !vars.is_captured(v);
@@ -176,6 +189,27 @@ pub fn stopped_cascade(data: &crate::data::Data, def: &Definition, v: u16) -> Op
         }
     });
     found
+}
+
+/// Per block scope under `code`, whether a `yield` lies inside it; answers the same for `code`.
+/// A scope no block carries (one flattened into its parent) is not in the map.
+fn yields_by_scope(
+    code: &crate::data::Value,
+    out: &mut std::collections::HashMap<u16, bool>,
+) -> bool {
+    use crate::data::Value;
+    let code = code.unspan();
+    let mut any = matches!(code, Value::Yield(_));
+    match code {
+        Value::Block(bl) | Value::Loop(bl) => {
+            for op in &bl.operators {
+                any |= yields_by_scope(op, out);
+            }
+            *out.entry(bl.scope).or_insert(false) |= any;
+        }
+        _ => code.for_each_child(&mut |c| any |= yields_by_scope(c, out)),
+    }
+    any
 }
 
 /// Does every `yield` under `code` lie inside a block of scope `scope` (`inside`: already

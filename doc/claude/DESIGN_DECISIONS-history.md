@@ -203,6 +203,11 @@ altogether (i.e. a fundamental rewrite of the lambda story).
 
 ## C63 — No nested `fn` definitions inside fn bodies
 
+**Reopened and narrowed 2026-12-23** (owner; loft#2956).  The refusal below held that a nested
+`fn` adds nothing a lambda lacks.  A lambda cannot call itself (`@FR-L-CapSelf`), so a local
+recursive helper had to move to file scope with every captured value as a parameter.  Now a
+nested `fn` is the named lambda, choice 1 below, with its own name usable in its body.
+
 **Catalogue:** @F16 (functions & declarations).
 
 **Question.** Should loft accept `fn` declarations inside another

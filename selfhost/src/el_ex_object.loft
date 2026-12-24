@@ -48,6 +48,7 @@ use el_ex_copy;
 use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_vector;
+use el_ex_substitute;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -403,10 +404,6 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       el::refuse(e, "a repeat count of this type: {type_kind(rcx.tp)}");
       return null;
     }
-    if inner is TyVector {
-      el::refuse(e, "a repeated vector item of vectors");
-      return null;
-    }
     rep_code = rcx.code;
   }
   // `build_vector_list`: each element made once every item is read — a record item's copy minted
@@ -469,7 +466,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     }
     if push != "" {
       out += [el::cl(e, push, el_ex_literal::push_args(e, vars, inner, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: vk }]), x.code))];
-    } else if el_types::base(inner) is TyText || elem_size(inner) == 2 || ((inner is TyOptional) && el_types::base(inner) is TyInteger) {
+    } else if el_types::base(inner) is TyText || el_types::base(inner) is TyInteger {
       // (A nullable integer element with no one-op push — `vector<u8?>` — is written through
       // the element write a vector literal's item takes: its null code and its range start.)
       at = ir::NdVar { n: elm };
@@ -545,6 +542,14 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
         _ => { out += [tf!]; }
       }
       out += [el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])];
+    } else if el_types::base(inner) is TyIterator {
+      at = ir::NdVar { n: elm };
+      el_ex_into::note_stored_ref_value(e, vars, x.code);
+      out += [
+        el_ir::v_set(elm, el::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])),
+        el::cl(e, "OpSetDbRef", [at, ir::NdInt { n: 0 }, x.code]),
+        el::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])
+      ];
     } else {
       el::refuse(e, "a vector field of records written from a literal: an item that is no literal");
       return null;
@@ -911,6 +916,8 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
     }
     if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
+    } else if e.first_pass && d >= 0 && (el::def(e, d).def_type == el::DT_TYPE_TEMPLATE || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE)) {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     } else if li < 0 && unbound_literal_note(e, d) != "" && lit_node >= 0 && vars.read_into == lit_node && vars.bind_rhs {
       // (Only a bind's own value: a field's or an element's literal takes its instance from
       // the place it is written into, `@FR-G-Type` — which the port does not bind yet, so it
@@ -1848,15 +1855,17 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
   if rhs == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
-  all_plain_names = len(places) > 0 && len([for pl in places if !(match e.p.nodes[pl] { SName { name: pn, member: pm } => pm == "" && pn != "_", _ => false }) { 1 }]) == 0;
+  all_plain_names = len(places) > 0 && len([for pl in places if !(match e.p.nodes[pl] { SName { member: pm } => pm == "", _ => false }) { 1 }]) == 0;
   pre_vars: vector<integer> = [];
   if all_plain_names {
     for pl in places {
       pnm = match e.p.nodes[pl] { SName { name: pn } => pn, _ => "" };
       pre_vars += [binding_var(e, vars, pnm)];
       // `@FR-F-ParamNoAssign` — a member that names a parameter is a target of `=` too.
-      el_ex_assign::refuse_binder_assign(e, vars, e.at, pl);
-      el_vp_census::member_assignment(e, vars, e.at, pl);
+      if pnm != "_" {
+        el_ex_assign::refuse_binder_assign(e, vars, e.at, pl);
+        el_vp_census::member_assignment(e, vars, e.at, pl);
+      }
     }
   }
   outer_boxed = vars.boxed_tuple_at;
@@ -1989,7 +1998,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         bsteps += [bpw!];
         continue;
       }
-      if bnm == "_" || !(plain || bvec || biter || bol || btup || (btag && btag_sd >= 0) || bdecl_opt || bsen >= 0 || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
+      if !(plain || bvec || biter || bol || btup || (btag && btag_sd >= 0) || bdecl_opt || bsen >= 0 || (bsd >= 0 && literal_def(e, bsd) && !(bt is TyOptional))) {
         el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -2375,7 +2384,7 @@ pub fn vector_element_type(e: el::El, vars: el_vars::Vars, vec: ir::Node) -> int
   match el_walk_places::through_null_arm(e, vec) {
     NdVar { n } => match el_types::base(el_vars::tp(vars, n)) {
       TyVector { inner } => {
-        vd = type_def_nr(e, el_types::base(inner));
+        vd = el_ex_substitute::type_def_nr(e, el_types::base(inner));
         if vd < 0 || el::def(e, vd).known_type == el::NO_TYPE { -1 } else { el::def(e, vd).known_type }
       },
       _ => -1

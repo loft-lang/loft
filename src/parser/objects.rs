@@ -5193,9 +5193,7 @@ impl Parser {
             self.lexer.token("in");
             let loop_nr = self.vars.start_loop();
             let mut expr = Value::Null;
-            let outer_source = std::mem::replace(&mut self.for_source_loop, loop_nr);
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
-            self.for_source_loop = outer_source;
             // A `&vector` ends on its length, as the vector does (`walk_link_as_vector`).
             Self::walk_link_as_vector(&mut in_type);
             let orig_coll_expr = expr.clone();
@@ -10233,12 +10231,17 @@ impl Parser {
             // OpDatabase/set_default_value.  The Reference-recursion / to_default paths
             // below would write inner-struct field defaults over the inline enum bytes
             // and corrupt the record; "absent" is exactly discriminant 0, so skip it.
-            if matches!(&tp, Type::Enum(e, true, _) if self.data.def(*e).name.starts_with("__nullable<"))
-            {
-                continue;
-            }
             let default = self.data.attr_value(td_nr, aid);
             let mut default = self.bind_instance_code(default, td_nr);
+            let tagged = match tp.base() {
+                Type::Enum(e, true, _) if self.data.def(*e).name.starts_with("__nullable<") => {
+                    Some(*e)
+                }
+                _ => None,
+            };
+            if tagged.is_some() && (self.first_pass || matches!(default.unspan(), Value::Null)) {
+                continue;
+            }
             // #697 — a COLLECTION field MENTIONED in the literal is primed first: the
             // mentioned-field path emits `OpSetInt4(pos, 0)` to zero the 4-byte header
             // before anything writes through it (see `sinks.vector_headers`).  A field
@@ -10432,6 +10435,22 @@ impl Parser {
                 let mut types = vec![Type::Unknown(0); actual.len()];
                 self.add_defaults(d, &mut actual, &mut types);
                 default = Value::Call(d, actual);
+            }
+            // `@FR-L-Null-Tag` — a default in a nullable record field is the dense record, and is
+            // written with its tag, as the value of a field the literal names is (`handle_field`).
+            if let Some(syn) = tagged {
+                let enum_kt = i32::from(self.data.def(syn).known_type());
+                let slot = self.cl(
+                    "OpGetField",
+                    &[
+                        code.clone(),
+                        Value::Int(i32::from(pos + fld)),
+                        Value::Int(enum_kt),
+                    ],
+                );
+                let write = self.emit_nullable_slot_write(syn, &slot, default, false);
+                list.extend(write);
+                continue;
             }
             list.push(self.set_field_no_check(td_nr, aid, pos, code.clone(), default));
         }

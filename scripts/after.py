@@ -286,11 +286,6 @@ def plan(mode, paths, base, want_tests, pr=False, fresh=False):
         steps.append(Step("o_proxy", "python3 scripts/o_proxy_check.py", src, "A"))
     if receipts:
         steps.append(Step("receipts review", "python3 scripts/falsify-review.py --check", receipts, "A"))
-    code = first_match(paths, r"^src/|^default/")
-    if code:
-        # A receipt whose patch the code moved under is refreshed by the nightly receipts run,
-        # and one that no longer merges fails it; that merge is seconds here.
-        steps.append(Step("receipts reach", f"python3 scripts/receipts_ci.py --check --base {base}", code, "A"))
     if added:
         steps.append(Step("feature coverage", "scripts/feature_coverage.sh --check",
                           ", ".join(added[:2]) + (f" +{len(added) - 2}" if len(added) > 2 else ""), "A"))

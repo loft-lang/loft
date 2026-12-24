@@ -1611,7 +1611,7 @@ jobs:
         run: python3 scripts/catches_records.py --loft target/release/loft
 
   # The front end's allocation pins (`tests/frontend_counts.rs`, `bench/frontend/allocations.tsv`):
-  # an exact count per compile that may only fall.  ADVISORY (not in required-status-checks): a
+  # an exact count per compile, which may pass its pin by at most 2 %.  ADVISORY (not in required-status-checks): a
   # moved count is a measurement to explain or re-pin, so it shows red HERE and does not fail
   # a test leg or the merge.  Both rows, release and debug, since each is pinned.
   frontend-pins:

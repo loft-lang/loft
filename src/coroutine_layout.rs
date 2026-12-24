@@ -268,6 +268,95 @@ pub fn slot_count(kinds: &[YieldSlot]) -> usize {
     kinds.iter().map(|k| k.width()).sum()
 }
 
+/// The static type of `v` where a handle is held: a variable, a field of a record (an
+/// `OpGetDbRef` at a field's position) or an element of a vector (`OpGetVector`, whose
+/// type is the element's) — `(G-Hold)`: a handle is a value in any of them.
+#[must_use]
+pub fn held_type(
+    data: &Data,
+    vars: &crate::variables::Function,
+    stores: &crate::database::Stores,
+    v: &Value,
+) -> Option<Type> {
+    let peel = |t: Type| match t {
+        Type::RefVar(inner) | Type::Optional(inner) => *inner,
+        t => t,
+    };
+    match v.unspan() {
+        Value::Var(x) => Some(peel(vars.tp(*x).clone())),
+        Value::TupleGet(x, i) => match vars.tp(*x).base() {
+            Type::Tuple(elems) => elems.get(*i as usize).cloned(),
+            _ => None,
+        },
+        Value::Call(d, args) => match (data.def(*d).name(), &args[..]) {
+            ("OpGetVector", [vec, ..]) => match held_type(data, vars, stores, vec)?.base() {
+                Type::Vector(elem, _) => Some((**elem).clone()),
+                _ => None,
+            },
+            // A keyed lookup: the collection's record.
+            ("OpGetRecord", [coll, ..]) => match held_type(data, vars, stores, coll)?.base() {
+                Type::Hash(r, ..)
+                | Type::Sorted(r, ..)
+                | Type::Index(r, ..)
+                | Type::Radix(r, ..)
+                | Type::Trie(r, ..) => Some(Type::Reference(*r, crate::data::Deps::default())),
+                _ => None,
+            },
+            ("OpGetDbRef" | "OpGetField", [rec, pos, ..]) => {
+                let Value::Int(pos) = pos.unspan() else {
+                    return None;
+                };
+                let tp = held_type(data, vars, stores, rec)?;
+                match tp.base() {
+                    Type::Reference(r, _) => {
+                        let def = data.def(*r);
+                        let known = def.known_type();
+                        def.attributes()
+                            .iter()
+                            .find(|a| i32::from(stores.position(known, &a.name)) == *pos)
+                            .map(|a| peel(a.typedef.clone()))
+                    }
+                    // A stored tuple: the member at that offset of its `__tuple<…>` record.
+                    Type::Tuple(elems) => {
+                        let at = crate::data::stored_tuple_offsets(data, stores, elems)?;
+                        at.iter()
+                            .position(|o| i32::from(*o) == *pos)
+                            .map(|i| elems[i].clone())
+                    }
+                    // An element that is no record is the value at its start.
+                    _ if *pos == 0 => Some(tp),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The item type a generator step (`g#next`, `OpCoroutineNext`) hands its consumer when that
+/// is one store the consumer owns (`@FR-G-Own`): a record, a struct-enum or a vector.  The
+/// step carries no type, so the item's is read from the place its cursor is held in.
+#[must_use]
+pub fn step_hands_over(
+    data: &Data,
+    vars: &crate::variables::Function,
+    stores: &crate::database::Stores,
+    v: &Value,
+) -> Option<Type> {
+    let Value::Call(d, args) = v.unspan() else {
+        return None;
+    };
+    if (*d as usize) >= data.definitions.len() || data.def(*d).name() != "OpCoroutineNext" {
+        return None;
+    }
+    let cursor = held_type(data, vars, stores, args.first()?)?;
+    let Type::Iterator(item, ..) = cursor.base() else {
+        return None;
+    };
+    (yield_handed_over(item) && !matches!(item.base(), Type::Tuple(_))).then(|| (**item).clone())
+}
+
 /// Is a yield of `tp` HANDED to the consumer (`@FR-G-Own`) —
 /// a record, a struct-enum or a vector, which the generator yields in a store of its own, or a
 /// tuple whose reference members are all such values?  A consumer that binds such a value OWNS

@@ -18,3 +18,4 @@ registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the
 registered	@PLN206	the port writes program units only, never a hosted one (cgen_clibs.loft), so it has no loop-head hand-over to the debugging interpreter
 registered	STORE_RECORDS.md	it documents the LOFT_TRACE_BIND_C row the Rust writer prints for the census gate; the port has no such switch, and a switch is not carried
 registered	@C129	it marks the LOFT_RELEASE_PASS_PROBE operator form, a measurement instrument the port writer does not have; a switch is not carried
+registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone

@@ -52,6 +52,9 @@ use el_ex_closure;
 use el_ex_null;
 use el_def_package;
 use el_ex_proof;
+use ir_pass_tree;
+use scope_displaced_closure;
+use el_ex_substitute;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -1308,7 +1311,13 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
   }
   if source < 0 && name != "" && el_vars::var(vars, name) >= 0 && el_types::base(el_vars::tp(vars, el_vars::var(vars, name))) is TyFunction {
-    rf = call_ref(e, vars, el_vars::var(vars, name), args);
+    // A local called ahead of its binding holds nothing (`@FR-B-Scope`), as one read there does.
+    crv = el_vars::var(vars, name);
+    if !e.first_pass && !vars.vars[crv].argument && !el_vars::was_defined(vars, crv) && len([for cc in e.captures if cc.name == name { 1 }]) == 0 {
+      el_diag::unknown_variable(e, vars, name, "`{name}` is not declared");
+      return ex(ir::NdNull, ir::TyNever);
+    }
+    rf = call_ref(e, vars, crv, args);
     // `parse_call`'s position wrap takes a call through a function value as it takes a call
     // (`Value::with_span` of a `CallRef`); a call with no arguments returns before it.
     if !e.first_pass && len(args) > 0 && rf.code is NdCallRef {
@@ -1373,7 +1382,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     ix = el_ex_assign::expression(e, vars, f!);
     if el_types::base(ix.tp) is TyFunction {
       ideps = el_types::deps(ix.tp);
-      owns = len([for idp in ideps if idp >= el_ex_assign::CALLEE_FRAME && idp != el_types::MARKER { idp }]) > 0;
+      // (A forwarder, `fn fwd(j) { made(j) }`, answers no deps, and its closure is the caller's too.)
+      owns = len([for idp in ideps if idp >= el_ex_assign::CALLEE_FRAME && idp != el_types::MARKER { idp }]) > 0 || (!e.first_pass && answers_own_closure(e, vars, ix.code));
       it = el_types::with_deps(el_types::base(ix.tp), if owns { ideps } else { [] });
       iw = el_vars::create_unique(vars, "__fn_ref_tmp", it);
       if !e.first_pass {
@@ -1416,7 +1426,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         // `fn(…)` types a short lambda argument.  A qualified call asks the library alone.
         hd = if source >= 0 { look(e, source, "n_{name}") } else { el_dispatch::free_call_hint(e, name, types) };
         if hd < 0 && source < 0 && el_dispatch::own_set(e, name) < 0 {
-          vis_dflts = el_ex_base::visible_iface_defaults(e, -1, name);
+          vis_dflts = el_ex_substitute::visible_iface_defaults(e, -1, name);
           if len(vis_dflts) == 1 {
             hd = vis_dflts[0]!;
           }
@@ -1435,7 +1445,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         el_ex_generic::hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
-        if ((hd >= 0 && starts_with(el::def(e, hd).name, "t_6vector_")) || vars.lambda_node < 0) && source < 0 && len(list) >= 1 {
+        if ((hd >= 0 && starts_with(el::def(e, hd).name, "t_6vector_")) || vars.lambda_node < 0 || ((name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") && !el_dispatch::program_declares_fn(e, name))) && source < 0 && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = el_ex_generic::argument_element_hint(e, hd, len(list), ae!);
@@ -1582,7 +1592,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   first_tv = if len(types) > 0 { el_types::type_var(e, el_types::base(el_types::peel_link(first))) } else { -1 };
-  has_dflt = len(types) > 0 && !(first_tv >= 0 && len(el::def(e, first_tv).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, source, name)) > 0;
+  has_dflt = len(types) > 0 && !(first_tv >= 0 && len(el::def(e, first_tv).bounds) > 0) && len(el_ex_substitute::visible_iface_defaults(e, source, name)) > 0;
   // A dispatcher a run-time decided call makes is placed where Rust's lexer then stands: past the
   // token after the call's `)`.
   // On the first pass a struct literal's type is still marked as built in place (`Rewritten`),
@@ -1665,14 +1675,14 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       }
     }
     // A receiver already refused (untyped on the second pass) chose no method: not refused again.
-    if e.first_pass || (el_types::is_unknown(first) && len(types) > 0) {
+    if e.first_pass || ((el_types::is_unknown(first) || (el_types::base(first) is TyNever)) && len(types) > 0) {
       if e.first_pass && !(source < 0 && len(types) == 1 && !el_types::is_unknown(first) && by_receiver_type(e, name, list, first) != null) {
         note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
         if source < 0 {
           e.last_forward_call = "n_{name}";
         }
       }
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      return ex(ir::NdNull, if !e.first_pass && (el_types::base(first) is TyNever) { ir::TyNever } else { ir::TyUnknown { n: 0 } });
     }
     if source < 0 && len(types) == 1 {
       b = by_receiver_type(e, name, list, first);
@@ -1702,7 +1712,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return ex(ir::NdNull, ir::TyNever);
     }
     el_diag::unknown_function(e, at, name, el_vars::var(vars, name) >= 0);
-    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
   }
   _ = el_diag::refuse_unpublished_method(e, d, source >= 0, qual_lib, at);
   if (set >= 0 || has_dflt) {
@@ -2076,7 +2086,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   hint_nr = -1;
   built: vector<ir::TypeT> = [];
   if !el_types::is_unknown(x.tp) {
-    tn = type_def_nr(e, match x.tp { TyRefVar { inner } => inner, _ => x.tp });
+    tn = el_ex_substitute::type_def_nr(e, match x.tp { TyRefVar { inner } => inner, _ => x.tp });
     slot = -1;
     if tn >= 0 {
       for at2 in el::def(e, tn).attributes {
@@ -2096,7 +2106,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       }
     }
     if hint_nr < 0 && el_dispatch::own_set(e, name) < 0 {
-      vis_dflts = el_ex_base::visible_iface_defaults(e, -1, name);
+      vis_dflts = el_ex_substitute::visible_iface_defaults(e, -1, name);
       if len(vis_dflts) == 1 {
         hint_nr = vis_dflts[0]!;
       }
@@ -2123,7 +2133,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
           el_trace::state(e, vars, "arg", aat, ae!);
         }
         el_ex_generic::hint_lambda(e, vars, hint_nr, len(list), ae!, sofar: types);
-        if ((hint_nr >= 0 && starts_with(el::def(e, hint_nr).name, "t_6vector_")) || (vars.lambda_node < 0 && hint_nr < 0 && el::written_nr(e, "n_{name}") < 0)) && len(list) >= 1 {
+        if ((hint_nr >= 0 && starts_with(el::def(e, hint_nr).name, "t_6vector_")) || (vars.lambda_node < 0 && hint_nr < 0 && el::written_nr(e, "n_{name}") < 0) || ((name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if") && !el_dispatch::program_declares_fn(e, name))) && len(list) >= 1 {
           el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = el_ex_generic::argument_element_hint(e, hint_nr, len(list), ae!);
@@ -2235,13 +2245,19 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       mset = el_dispatch::source_set(e, el::def(e, el::method_family(e, mrdef)).source, name);
     }
   }
+  peeled_recv = match x.tp { TyRefVar { inner: pri } => pri, _ => x.tp };
+  if (peeled_recv is TyOptional) && name != "len" && name != "size" && find_fn(e, name, mrecv) < 0 {
+    if el_ex_loop::nullable_collection_refusal(e, peeled_recv, "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
+      return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
+    }
+  }
   if e.unhinted_set_refused {
     e.unhinted_set_refused = false;
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // (`@FR-G-Default`: a visible interface's default body answers a receiver declaring no `m`.)
   mrecv_tv = el_types::type_var(e, el_types::base(el_types::peel_link(mrecv)));
-  mhas_dflt = !(mrecv_tv >= 0 && len(el::def(e, mrecv_tv).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, -1, name)) > 0;
+  mhas_dflt = !(mrecv_tv >= 0 && len(el::def(e, mrecv_tv).bounds) > 0) && len(el_ex_substitute::visible_iface_defaults(e, -1, name)) > 0;
   diag_before = len(e.diags.entries);
   d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), arg_vals: list) } else { find_fn(e, name, mrecv) };
   if d >= 0 && !(mset >= 0 || mhas_dflt) && !mslot_ok && starts_with(el::def(e, d).name, "n_") {
@@ -2298,7 +2314,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       tvd = el_types::type_var(e, el_types::base(el_types::peel_link(x.tp)));
       if hook_msg != "" {
         el::diag_error(e, at, hook_msg);
-      } else if el_ex_loop::nullable_collection_refusal(e, el_types::peel_link(x.tp), "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
+      } else if el_ex_loop::nullable_collection_refusal(e, match x.tp { TyRefVar { inner: pri2 } => pri2, _ => x.tp }, "call `.{name}` on", "has that method", "the method's own answer for an empty one", at: at) {
         return ex(ir::NdNull, ir::TyNever);
       } else if fcure != "" {
         el::diag_error(e, at, "Unknown field {display_type_name(e, el_types::base(x.tp))}.{name} — {fcure}");
@@ -2421,13 +2437,13 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
   if el_types::is_unknown(first) || first is TyNull {
     return -1;
   }
-  tn = type_def_nr(e, first);
+  tn = el_ex_substitute::type_def_nr(e, first);
   #ends "at most two rounds: an enum value steps to its parent enum, and that, being no enum value, steps to -1"
   while tn >= 0 {
     for a in el::def(e, tn).attributes {
       if a.name == name {
         r = match a.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 };
-        return if r >= 0 && r < len(e.b.data.definitions) && receives(e, r, tn) { r } else { -1 };
+        return if r >= 0 && r < len(e.b.data.definitions) && el_ex_substitute::receives(e, r, tn) { r } else { -1 };
       }
     }
     tn = if el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent >= 0 { el::def(e, tn).parent } else { -1 };
@@ -2443,11 +2459,11 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   // `t_1D_OpNot`, which `OpNot(a)` and `a.OpNot()` both reach — `Data::candidates`.)
   if len(name) >= 3 && starts_with(name, "Op") && "{name[2]}" >= "A" && "{name[2]}" <= "Z" {
     ofirst = match receiver { TyRefVar { inner } => inner, _ => receiver };
-    otn = if el_types::is_unknown(ofirst) || ofirst is TyNull { -1 } else { type_def_nr(e, ofirst) };
+    otn = if el_types::is_unknown(ofirst) || ofirst is TyNull { -1 } else { el_ex_substitute::type_def_nr(e, ofirst) };
     if otn >= 0 {
       otd = el::def(e, otn).name;
       om = look(e, source, "t_{len(otd)}{otd}_{name}");
-      if om >= 0 && receives(e, om, otn) {
+      if om >= 0 && el_ex_substitute::receives(e, om, otn) {
         return om;
       }
     }
@@ -2469,7 +2485,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   if el_types::base(first) is TyIterator {
     return free;
   }
-  tn = type_def_nr(e, first);
+  tn = el_ex_substitute::type_def_nr(e, first);
   if tn < 0 {
     return free;
   }
@@ -2505,7 +2521,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   if len(td.bounds) > 0 && el_types::type_var(e, ir::TyReference { n: tn, dep: [] }) >= 0 {
     stubs: vector<integer> = [];
     for a in 1..10 {
-      st = look(e, source, bound_stub_name(td.name, name, a));
+      st = look(e, source, el_ex_substitute::bound_stub_name(td.name, name, a));
       if st >= 0 {
         stubs += [st];
       }
@@ -2527,11 +2543,11 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   for sp in spellings {
     m = look(e, source, "t_{len(sp)}{sp}_{name}");
     if m >= 0 {
-      if receives(e, m, tn) {
+      if el_ex_substitute::receives(e, m, tn) {
         return m;
       }
       own = el::source_nr(e, td.source, "t_{len(sp)}{sp}_{name}");
-      if own >= 0 && receives(e, own, tn) {
+      if own >= 0 && el_ex_substitute::receives(e, own, tn) {
         return own;
       }
     }
@@ -2551,10 +2567,11 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
 // call.
 pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::TypeT) -> Ex? {
   wide = ir::TyInteger { spec: wide_spec() };
+  pt = match t { TyRefVar { inner: bri } => bri, _ => t };
   // (A nullable index counts as its dense twin: an absent one has no entries.)
-  if name == "len" && el_types::base(t) is TyIndex {
+  if name == "len" && el_types::base(pt) is TyIndex {
     // (…but it is still a `τ?` handed to a `τ` parameter, `@FR-N-Store`.)
-    match t {
+    match pt {
       TyOptional { inner: lin } => { _ = el_convert::nstore_unwrap_report(e, lin, lin, "parameter 1 of `len`", e.at); },
       _ => {}
     }
@@ -2565,7 +2582,7 @@ pub fn by_receiver_type(e: el::El, name: text, list: vector<ir::Node>, t: ir::Ty
   if name != "size" {
     return null;
   }
-  match t {
+  match pt {
     TyReference { n: d } => {
       df = el::def(e, d);
       if df.def_type != el::DT_STRUCT || df.known_type == el_schema::NO_TYPE || el_types::is_type_var_placeholder(e, d) {
@@ -2650,6 +2667,16 @@ pub fn scalar_stored_size(e: el::El, t: ir::TypeT) -> integer {
 
 // The instance of generic `d` the argument types bind (`Data::mangle_instance`:
 // `i_<LEN><spelling>_<template>`, the bound types joined by `#`), or -1.
+// The variable whose store holds the cursor `n` reads, or -1: the cursor's own, or the owner of
+// the field or the element it is stored in (`t.src`, `OpGetDbRef`).
+fn cursor_root(e: el::El, n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => cursor_root(e, inner),
+    NdCall { def_nr, args } => if el_ex_base::views_its_container(el::def(e, def_nr).name) && len(args) > 0 { cursor_root(e, args[0]!) } else { el_ex_base::place_root(e, n) },
+    _ => el_ex_base::place_root(e, n)
+  }
+}
+
 pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_node: ir::Node, recv_tp: ir::TypeT, at: integer = -1) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "call:{name}");
@@ -2659,7 +2686,7 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
     return ex(el::cl(e, "OpCoroutineExhausted", [recv_node]), ir::TyBoolean);
   }
   // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A record it
-  // answers is a view of the one the cursor keeps (the step that takes it hands it over); a text
+  // or vector it answers is a view of the one the cursor keeps (the step that takes it hands it over); a text
   // is a copy.
   if name == "peek" {
     if el_types::base(step) is TyTuple {
@@ -2668,22 +2695,21 @@ pub fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_no
       }
       return ex(ir::NdNull, step);
     }
-    pops = el_ex_loop::next_operands(step);
+    pops = el_ex_loop::step_operands(e, step);
     if len(pops) == 0 {
       el::refuse(e, "a `peek` of a cursor of this element type: {type_kind(step)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     ptp = step;
-    match el_ir::unspan(recv_node) {
-      NdVar { n: pv } => {
-        held_rec = match el_types::base(step) { TyReference { n: _ } => true, TyEnum { is_ref } => is_ref, _ => false };
-        if held_rec { ptp = el_types::with_deps(step, [pv]); }
-      },
-      _ => {}
+    // Whatever place holds the cursor — a variable, a field, an element — the item is its, and is
+    // released with it.
+    root = cursor_root(e, recv_node);
+    if root >= 0 && el_ex_loop::handed_over(step) {
+      ptp = el_types::with_deps(step, [root]);
     }
-    return ex(el::cl(e, "OpCursorPeek", [recv_node] + [pops[0]!]), ptp);
+    return ex(el::cl(e, "OpCursorPeek", [recv_node] + pops), ptp);
   }
-  ops = el_ex_loop::next_operands(step);
+  ops = el_ex_loop::step_operands(e, step);
   if len(ops) == 0 {
     el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -2826,4 +2852,28 @@ pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
   } else if txt && (name == "length" || name == "size" || name == "count") {
     "the length is `len(s)`"
   } else { "" }
+}
+
+// `@FR-L-CapOwn` — is `call` a call answering a function value, handed no argument that can carry
+// one?  Then the closure it answers, if any, is the caller's (`scope_displaced_closure`).
+pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
+  match el_ir::unspan(call) {
+    NdCall { def_nr, args } => {
+      d = el::def(e, def_nr);
+      if d.def_type != el::DT_FUNCTION || ir_pass_tree::is_operator(d) || !(el_types::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
+        return false;
+      }
+      len([for a in args if may_carry_fn(e, vars, a) { 1 }]) == 0
+    },
+    _ => false
+  }
+}
+
+fn may_carry_fn(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  here = match n {
+    NdVar { n: x } => scope_displaced_closure::may_carry(e.b, el_vars::tp(vars, x), []),
+    NdCall { def_nr } => scope_displaced_closure::may_carry(e.b, el::def(e, def_nr).returned[0] ?? ir::TyVoid, []),
+    _ => false
+  };
+  here || len([for c in scope_fn::children(n) if may_carry_fn(e, vars, c) { 1 }]) > 0
 }

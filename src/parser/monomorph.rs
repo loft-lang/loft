@@ -216,60 +216,58 @@ impl Parser {
     /// Both op spellings appear because they are one op with two delivery targets
     /// (`__work_N` on the stack vs a heap text); `append_data` chooses between them by the
     /// accumulator's storage, long before any of this.
-    /// `@FR-G-Mono` — re-decide every `OpCoroutineNext` in a monomorph from the
-    /// generator variable's now-concrete `iterator<τ>`.
+    /// The operands of a step of a generator that gives `item` (`OpCoroutineNext`,
+    /// `OpCursorPeek`), after the handle: the packed size and channel, then a tuple's member
+    /// kinds — `coroutine_layout::next_operands`, the one decision every consumer shares.
     ///
-    /// The operands pair a SIZE with a CHANNEL, and both are a function of the
-    /// yielded type, so a template that lowered `for y in inner(v)` while `T` was
-    /// still the type variable baked the DbRef channel and 12 bytes.  Substitution
-    /// then retyped the loop variable to the concrete `T` and left that pairing
-    /// behind — the same shape as `x?`'s default, `x == null` and a `null`
-    /// literal: an operation whose choice
-    /// depends on `τ` decided before `τ` was known.  At `T = integer` the loop read
-    /// a 12-byte DbRef out of an 8-byte slot and indexed the store off its end
-    /// ("Store access out of bounds … the reference is corrupt"); at `T = text` or a
-    /// struct the DbRef channel is the right answer anyway, which is why the
-    /// existing generic corpus never saw it.
+    /// Inside a template an item of a type variable has no size yet, so the step also carries
+    /// that type (`TV_STEP_ITEM`) and the instance decides its operands again.
+    pub(crate) fn step_operands(&self, item: &Type) -> Vec<Value> {
+        let (value_size, kinds) = crate::coroutine_layout::next_operands(item);
+        let mut ops = vec![Value::Int(value_size)];
+        ops.extend(kinds.into_iter().map(Value::Int));
+        if !self.first_pass && self.data.mentions_type_var(item) {
+            ops.push(crate::data::v_block(
+                Vec::new(),
+                item.clone(),
+                Self::TV_STEP_ITEM,
+            ));
+        }
+        ops
+    }
+
+    /// `@FR-G-Mono` — decide the operands of every generator step in a monomorph again, now
+    /// that the item it gives has a type.
     ///
-    /// Reads the generator VARIABLE's type rather than pattern-matching the baked
-    /// constant, so a genuinely non-parametric nested iterator in a generic body
-    /// re-derives to what it already had, and only a stale pairing moves.
-    pub(super) fn retarget_parametric_coroutine_next(&mut self, d_nr: u32) {
-        let op = self.data.def_nr("OpCoroutineNext");
-        if op == u32::MAX {
+    /// The operands pair a SIZE with a CHANNEL, and both are a function of the item's type: a
+    /// template's are those of the type variable (12 bytes on the `DbRef` channel), which at
+    /// `T = integer` read a 12-byte reference out of an 8-byte slot.
+    ///
+    /// The type is read off the step itself (`TV_STEP_ITEM`), never off the handle: a handle
+    /// is any place that holds a generator (`g`, `t.src`, `v[i]`), and a rule that knew only a
+    /// variable left the others at the template's operands.  A step inside an instance that
+    /// is still open keeps its type for the instance made from it.
+    pub(super) fn retarget_parametric_steps(&mut self, d_nr: u32) {
+        let next = self.data.def_nr("OpCoroutineNext");
+        let peek = self.data.def_nr("OpCursorPeek");
+        let is_step = |v: &Value| {
+            matches!(v, Value::Call(d, args) if (*d == next || *d == peek)
+                && matches!(args.last().map(Value::unspan), Some(Value::Block(bl))
+                    if bl.name == Self::TV_STEP_ITEM))
+        };
+        if !self.data.def(d_nr).code.any_node(&mut |v| is_step(v)) {
             return;
         }
-        // Collect first — the walk borrows the IR while re-deriving needs the table.
-        let mut fixes: Vec<(u16, i32, Vec<i32>)> = Vec::new();
-        self.data.def(d_nr).code.walk(&mut |v| {
-            if let Value::Call(d, args) = v
-                && *d == op
-                && args.len() >= 2
-                && let Value::Var(g) = args[0].unspan()
-                && let Type::Iterator(inner, ..) = self.data.def(d_nr).variables.tp(*g).base()
-            {
-                let (value_size, kinds) = crate::coroutine_layout::next_operands(inner);
-                let stale = matches!(&args[1], Value::Int(n) if *n != value_size)
-                    || args.len() - 2 != kinds.len();
-                if stale && !fixes.iter().any(|(v_nr, _, _)| *v_nr == *g) {
-                    fixes.push((*g, value_size, kinds));
-                }
-            }
-        });
-        if fixes.is_empty() {
-            return;
-        }
-        let mut code = self.data.definitions[d_nr as usize].code.clone();
+        let mut code =
+            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
         code.map_nodes(&mut |v| {
-            if let Value::Call(d, args) = v
-                && *d == op
-                && args.len() >= 2
-                && let Value::Var(g) = args[0].unspan()
-                && let Some((_, value_size, kinds)) = fixes.iter().find(|(v_nr, _, _)| *v_nr == *g)
+            if is_step(v)
+                && let Value::Call(_, args) = v
+                && let Some(Value::Block(bl)) = args.last().map(Value::unspan)
             {
-                let gen_arg = args[0].clone();
-                *args = vec![gen_arg, Value::Int(*value_size)];
-                args.extend(kinds.iter().copied().map(Value::Int));
+                let ops = self.step_operands(&bl.result);
+                args.truncate(1);
+                args.extend(ops);
             }
         });
         self.data.definitions[d_nr as usize].code = code;
@@ -2076,6 +2074,12 @@ impl Parser {
                 self.lower_instance_param_write(*bl)
             }
             Value::Block(bl) if bl.name == Self::TV_OBJECT => self.lower_open_object(&bl),
+            // `@FR-L-FnNested` — a nested `fn`'s own name inside its body: this instance of it.
+            Value::FnRef(d, w, tp) if d >= 0 && self.is_instance_of_lambda(d as u32) => {
+                let bindings = self.instance_bindings.clone();
+                let tp = Self::substitute_all(*tp, &bindings);
+                Value::FnRef(self.context as i32, w, Box::new(tp))
+            }
             // A template lambda, non-capturing: the instance calls its own instance of it.
             Value::FnRef(d, w, _)
                 if w == u16::MAX && d >= 0 && self.is_template_lambda(d as u32) =>

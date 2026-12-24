@@ -2059,7 +2059,7 @@ impl Run<'_> {
                 self.check_unlifted_inline_generator_arg(a);
             }
         }
-        // `@FR-G-Own` — an advance answers a record the consumer owns, fresh, or null once the
+        // `@FR-G-Own` — an advance answers a record or vector the consumer owns, fresh, or null once the
         // cursor is exhausted: whatever takes it releases it, and an inline read nothing takes
         // leaks it.  The op declares no answer, so it read as no store at all and
         // an unowned advance was invisible.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it so.
@@ -2090,7 +2090,7 @@ impl Run<'_> {
             }
         }
         if def.name() == "OpCoroutineNext"
-            && self.advances_a_record(args)
+            && self.steps_a_store(args)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ADVANCE_MINT").is_some())
         {
             let site = self.site(node, Origin::Call(d));
@@ -2101,6 +2101,24 @@ impl Run<'_> {
                 Val {
                     pts: [Pt::Store(k), Pt::Null].into(),
                     corr: [k].into(),
+                },
+            ));
+        }
+        // `@FR-I-Peek` — a look answers the item the cursor keeps, or null: whatever takes it holds
+        // a view of the cursor's store, and a release through that name ends it under the cursor.
+        // `LOFT_RECORDS_NO_PEEK_VIEW=1` reads it as no store.
+        if def.name() == "OpCursorPeek"
+            && self.steps_a_store(args)
+            && let Some(cursor) = vals.first()
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PEEK_VIEW").is_some())
+        {
+            let mut pts = cursor.pts.clone();
+            pts.insert(Pt::Null);
+            return Some((
+                s,
+                Val {
+                    pts,
+                    corr: BTreeSet::new(),
                 },
             ));
         }
@@ -2808,16 +2826,71 @@ impl Run<'_> {
         }
     }
 
-    /// Does the advance with these operands answer a RECORD (a struct or a struct enum)?  The
-    /// op carries no type: the cursor it advances does (`iterator<R>`).
-    fn advances_a_record(&self, args: &[Value]) -> bool {
+    /// Does a step or a look with these operands answer one STORE (a record, a struct enum or a
+    /// vector)?  The op carries no type: the place that holds its cursor does (`iterator<R>`).
+    fn steps_a_store(&self, args: &[Value]) -> bool {
+        let items: Vec<crate::data::Type> = args
+            .first()
+            .map(|place| self.place_types(place))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|t| match t.base() {
+                crate::data::Type::Iterator(step, _, _) => Some((**step).clone()),
+                _ => None,
+            })
+            .collect();
+        !items.is_empty()
+            && items.iter().all(|t| {
+                matches!(
+                    t.base(),
+                    crate::data::Type::Reference(..)
+                        | crate::data::Type::Enum(_, true, _)
+                        | crate::data::Type::Vector(..)
+                )
+            })
+    }
+
+    /// The types the value at `place` may have.  A field is read by its position, which only the
+    /// layout names, so a field read answers every field's type: a caller acts where they agree.
+    fn place_types(&self, place: &Value) -> Vec<crate::data::Type> {
+        use crate::data::Type;
         let frame = &self.data.def(self.d_nr).variables;
-        Self::first_var(args, 0).is_some_and(|c| {
-            c < frame.count()
-                && matches!(frame.tp(c).base(), crate::data::Type::Iterator(step, _, _)
-                    if matches!(step.peel_optional().0,
-                        crate::data::Type::Reference(..) | crate::data::Type::Enum(_, true, _)))
-        })
+        let peel = |t: &Type| match t.base() {
+            Type::RefVar(inner) => inner.base().clone(),
+            t => t.clone(),
+        };
+        match place.unspan() {
+            Value::Var(v) if *v < frame.count() => vec![peel(frame.tp(*v))],
+            Value::TupleGet(v, i) if *v < frame.count() => match frame.tp(*v).base() {
+                Type::Tuple(m) => m.get(*i as usize).map(&peel).into_iter().collect(),
+                _ => Vec::new(),
+            },
+            Value::Call(d, args) if !args.is_empty() => {
+                let held = |of: &Value| self.place_types(of).into_iter();
+                match self.data.def(*d).name() {
+                    "OpGetVector" => held(&args[0])
+                        .filter_map(|t| match t.base() {
+                            Type::Vector(elem, _) => Some(peel(elem)),
+                            _ => None,
+                        })
+                        .collect(),
+                    "OpGetField" | "OpGetDbRef" => held(&args[0])
+                        .flat_map(|t| match t.base() {
+                            Type::Reference(r, _) => self
+                                .data
+                                .def(*r)
+                                .attributes()
+                                .iter()
+                                .map(|a| peel(&a.typedef))
+                                .collect(),
+                            _ => vec![t],
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn check_unlifted_inline_generator_arg(&mut self, arg: &Value) {

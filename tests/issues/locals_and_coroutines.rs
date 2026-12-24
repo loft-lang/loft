@@ -1154,7 +1154,7 @@ fn p217_text_accumulator_chain() {
 /// inside the guard, so `x if x < 0` failed for every input on both
 /// backends, and `x if x == 0` matched everything (interp shifted
 /// arms by one; native always returned arm 2).  Fix in
-/// `src/parser/control.rs::parse_scalar_match` wraps the guard in a
+/// `src/parser/match_fields.rs::parse_scalar_match` wraps the guard in a
 /// `binding_guard` block whose statements run the bindings first
 /// then evaluate the guard.  The enum-variant struct-field path at
 /// `build_scalar_chain`'s call site already did this correctly; the
@@ -1456,7 +1456,7 @@ fn p214_vector_of_noncapturing_closures() {
 /// body that called it (`Unknown function 'inner'`).  Two coordinated
 /// changes:
 ///
-/// 1. **Parser** (`src/parser/control.rs::try_fn_ref_call`): when
+/// 1. **Parser** (`src/parser/call_forms.rs::try_fn_ref_call`): when
 ///    `name` is in `capture_context` with a `Type::Function` type and
 ///    not in the current function's vars, mirror the standard
 ///    capture mechanism — push to `captured_names`, create a

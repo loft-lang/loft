@@ -2,3 +2,4 @@ uncarried	0
 port	selfhost/src/scope_buffers.loft
 registered	@FR-R-ElemFirst	the decline guards the lazy vector-buffer mint, which the port does not have; the loop source is placed by the port's front end	selfhost/src/el_buffers.loft
 registered	@FR-R-WorkBuffer	the rule's positive control sits in the lazy vector-buffer mint, which the port does not have; the port keeps the rule in its front end	selfhost/src/el_buffers.loft
+registered	@PLN253	the port owes it: it builds a call cycle's files together, not a member alone

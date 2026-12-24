@@ -828,6 +828,50 @@ impl Parser {
         }
     }
 
+    /// The null inits of the work refs at the head of a body: the slot allocator wants a
+    /// `first_def` for each (`work_ref_takes_preamble` says which).
+    fn work_ref_preamble(&mut self, ls: &mut Vec<Value>) {
+        for r in self.vars.work_references() {
+            if crate::env_once!(std::env::var("LOFT_TRACE_PREAMBLE").is_ok()) {
+                eprintln!(
+                    "[preamble] fn={} pass1={} r={r} name={} arg={} inline={} deps={:?} chb={}",
+                    self.data.def(self.context).name(),
+                    self.first_pass,
+                    self.vars.name(r),
+                    self.vars.is_argument(r),
+                    self.vars.is_inline_ref(r),
+                    self.vars.tp(r).depend(),
+                    self.vars.is_caller_hidden_buf(r),
+                );
+            }
+            if self.work_ref_takes_preamble(r) {
+                // A TEXT work ref takes the EMPTY text, not `null`.  The preamble exists so
+                // the slot allocator sees a `first_def` and codegen does not panic, and for
+                // a reference `= null` costs nothing.  For a `text` it is not free: it
+                // lowers to `OpConvTextFromNull` plus an `OpAppendText` that ALLOCATES, and
+                // a work ref the parser later substitutes out is retired by
+                // `Vars::unregister_work_ref` as never-free — on the stated premise that
+                // *"a variable with no uses holds no store"*, which is true of a reference
+                // and false of a text.  The allocation is then orphaned, and the frame slot
+                // it shares with the next text variable is re-initialised over it: 8 bytes
+                // definitely lost, visible to valgrind alone, since the corpus leak gate
+                // counts STORES (loft#1671).  `Scopes::pre_inits` already makes exactly
+                // this choice for the same question, so the two decoders now agree.
+                let init = if matches!(self.vars.tp(r).base(), Type::Text(_)) {
+                    Value::Text(String::new())
+                } else {
+                    Value::Null
+                };
+                ls.insert(0, v_set(r, init));
+            }
+        }
+        crate::parser::work_buffer::order_head_work_inits(
+            &self.vars,
+            ls,
+            self.data.def(self.context).name(),
+        );
+    }
+
     /// Finish a function body: everything a parsed `{ … }` needs before it can be
     /// stored as the current definition's code — the entry preamble (work-text and
     /// work-ref null-inits, promoted-argument seeds, rebind witnesses), the
@@ -894,39 +938,7 @@ impl Parser {
             // file (its buffer is numbered on pass 2 when it is declared below).  Allowed: the
             // order of these hidden stores is nothing a program observes.  Guard:
             // `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`.
-            for r in self.vars.work_references() {
-                if crate::env_once!(std::env::var("LOFT_TRACE_PREAMBLE").is_ok()) {
-                    eprintln!(
-                        "[preamble] pass1={} r={r} name={} arg={} inline={} deps={:?} chb={}",
-                        self.first_pass,
-                        self.vars.name(r),
-                        self.vars.is_argument(r),
-                        self.vars.is_inline_ref(r),
-                        self.vars.tp(r).depend(),
-                        self.vars.is_caller_hidden_buf(r),
-                    );
-                }
-                if self.work_ref_takes_preamble(r) {
-                    // A TEXT work ref takes the EMPTY text, not `null`.  The preamble exists so
-                    // the slot allocator sees a `first_def` and codegen does not panic, and for
-                    // a reference `= null` costs nothing.  For a `text` it is not free: it
-                    // lowers to `OpConvTextFromNull` plus an `OpAppendText` that ALLOCATES, and
-                    // a work ref the parser later substitutes out is retired by
-                    // `Vars::unregister_work_ref` as never-free — on the stated premise that
-                    // *"a variable with no uses holds no store"*, which is true of a reference
-                    // and false of a text.  The allocation is then orphaned, and the frame slot
-                    // it shares with the next text variable is re-initialised over it: 8 bytes
-                    // definitely lost, visible to valgrind alone, since the corpus leak gate
-                    // counts STORES (loft#1671).  `Scopes::pre_inits` already makes exactly
-                    // this choice for the same question, so the two decoders now agree.
-                    let init = if matches!(self.vars.tp(r).base(), Type::Text(_)) {
-                        Value::Text(String::new())
-                    } else {
-                        Value::Null
-                    };
-                    ls.insert(0, v_set(r, init));
-                }
-            }
+            self.work_ref_preamble(ls);
             // Inline-ref temporaries (parse_part work-refs for chained ref calls):
             // Insert null-init for each temp immediately BEFORE the statement that
             // first assigns it (the statement containing {Set(r, call_result)}).
@@ -1690,9 +1702,8 @@ impl Parser {
                     // read down the scalar path on `--native` (`coroutine_next_i64(…) as i32`
                     // for a `(u32, DbRef)`, a compile error), and the interpreter's
                     // exhausted advance pushed zero bytes for it rather than the fn-ref null.
-                    let (value_size, kinds) = crate::coroutine_layout::next_operands(&elem_tp);
-                    let mut next_args = vec![Value::Var(sub_var), Value::Int(value_size)];
-                    next_args.extend(kinds.into_iter().map(Value::Int));
+                    let mut next_args = vec![Value::Var(sub_var)];
+                    next_args.extend(self.step_operands(&elem_tp));
                     let next_call = Value::Call(op, next_args);
                     let test = self.cl("OpCoroutineExhausted", &[Value::Var(sub_var)]);
                     let lp = vec![
@@ -8595,11 +8606,18 @@ use a separate collection or add after the loop"
             // the two types differ, which is what routes it here, which is what loses the
             // backing.  A copy of the tuple then had no work-ref to hand its release to and
             // released the member's resource TWICE (`formal/heap-history.md` D-heap-1).
-            if s_type.depend().is_empty() {
-                f_type.clone()
-            } else {
-                f_type.with_member_deps_of(&s_type)
-            }
+            //
+            // The shape is the local's OWN type where it has one: `f_type` is the type of a READ
+            // of the local, whose members name the local as the place they read.  Carried into
+            // the local's type that dep made the tuple a borrower of itself, so a member write
+            // released nothing first and disarmed no work-ref, and the store went twice.
+            let shape = match to.unspan() {
+                Value::Var(v) if matches!(self.vars.tp(*v).base(), Type::Tuple(_)) => {
+                    self.vars.tp(*v).clone()
+                }
+                _ => f_type.clone(),
+            };
+            shape.with_member_deps_of(&s_type)
         } else {
             s_type
         };
@@ -10684,7 +10702,10 @@ use a separate collection or add after the loop"
         match v {
             Value::Set(_, _) => true,
             Value::Call(d, args) => {
+                // A generator step runs the generator's code and moves it on (`@FR-G-Next`): read
+                // twice, it takes two items.
                 !self.data.def(*d).name.starts_with("Op")
+                    || self.data.def(*d).name == "OpCoroutineNext"
                     || args.iter().any(|a| self.ir_has_user_call(a))
             }
             // A dynamic call through a fn-ref is always a user call (non-idempotent).
@@ -11236,6 +11257,74 @@ use a separate collection or add after the loop"
             shadow,
         );
         shadow
+    }
+
+    /// `@FR-C-Var` — the type a tuple member of type `member` takes once a value of type `value`
+    /// is written into it: the enum, where the member is typed by the VARIANT its literal built
+    /// (`(Leaf { … }, 1)`) and the value is another variant or the enum itself.  `None` where the
+    /// member's type stands.  A plain local rebound to another variant widens the same way.
+    fn member_widened_by(&self, member: &Type, value: &Type) -> Option<Type> {
+        let wide = self.variant_parent_enum(member)?;
+        let same = matches!(
+            (member.base(), value.unrewritten().base()),
+            (Type::Reference(m, _), Type::Reference(v, _)) if m == v
+        );
+        if same || matches!(value.base(), Type::Null) || !self.slot_takes_base(&wide, value.base())
+        {
+            return None;
+        }
+        Some(if matches!(member, Type::Optional(_)) {
+            Type::optional(wide)
+        } else {
+            wide
+        })
+    }
+
+    /// Give the member `lhs` names the type `wide`, in the root tuple's type and in each work
+    /// variable the chain reads it through.  In both passes, so a read, a copy or a return of the
+    /// member above the write sees the type it can hold too: left typed as the variant, each of
+    /// them was laid out as that variant and lost the other's fields.
+    fn widen_written_member(&mut self, lhs: &NestedTupleLhs, wide: &Type) {
+        fn at_path(tp: &Type, path: &[u16], wide: &Type) -> Type {
+            let Some((i, rest)) = path.split_first() else {
+                // The deps are the ones the variable's own type holds: the type a READ of the
+                // member answers names the tuple as its owner, and stored back it made the
+                // tuple a borrower of itself, whose member nothing disarmed.
+                let deps = match tp.base() {
+                    Type::Reference(_, deps) | Type::Enum(_, _, deps) => deps.clone(),
+                    _ => return tp.clone(),
+                };
+                let Type::Enum(e, heap, _) = wide.base() else {
+                    return tp.clone();
+                };
+                let out = Type::Enum(*e, *heap, deps);
+                return if matches!(tp, Type::Optional(_)) {
+                    Type::optional(out)
+                } else {
+                    out
+                };
+            };
+            let Type::Tuple(members) = tp.base() else {
+                return tp.clone();
+            };
+            let mut members = members.clone();
+            if let Some(m) = members.get_mut(usize::from(*i)) {
+                *m = at_path(m, rest, wide);
+            }
+            let out = Type::Tuple(members);
+            if matches!(tp, Type::Optional(_)) {
+                Type::optional(out)
+            } else {
+                out
+            }
+        }
+        let mut path: Vec<u16> = lhs.chain.iter().map(|(_, i)| *i).collect();
+        path.push(lhs.leaf_idx);
+        let holders = std::iter::once(lhs.root).chain(lhs.chain.iter().map(|(w, _)| *w));
+        for (depth, v) in holders.enumerate() {
+            let tp = at_path(self.vars.tp(v), &path[depth..], wide);
+            self.vars.set_type(v, tp);
+        }
     }
 
     /// `@FR-F-ParamTuple` — a by-value tuple PARAMETER carrying text whose member is written takes an
@@ -12358,7 +12447,7 @@ use a separate collection or add after the loop"
                 Type::Tuple(ms) => ms.get(lhs.leaf_idx as usize).cloned(),
                 _ => None,
             };
-            let member_for_null = member_tp.clone();
+            let mut member_for_null = member_tp.clone();
             let seeding = member_tp.as_ref().is_some_and(Self::seeds_lambda_hint);
             let saved_expected = if seeding {
                 let m = member_tp
@@ -12373,6 +12462,13 @@ use a separate collection or add after the loop"
             let rhs_tp = self.expression(&mut rhs);
             if let Some(prev) = saved_expected {
                 self.expected = prev;
+            }
+            if let Some(wide) = member_for_null
+                .as_ref()
+                .and_then(|m| self.member_widened_by(m, &rhs_tp))
+            {
+                self.widen_written_member(&lhs, &wide);
+                member_for_null = Some(wide);
             }
             // loft#1282 — `t.1 = null` has to become the ELEMENT TYPE's null sentinel, the
             // same `OpConv<T>FromNull()` a struct field write emits.  Left as a bare
@@ -12425,8 +12521,8 @@ use a separate collection or add after the loop"
             // copies a member (`@FR-T-Cons`) and a struct field write copies its value, and
             // `layout.md (L-Tuple)` makes the member a field.  The write stored the source's
             // handle instead, so `w.1 = s; s.n = 1` answered `1` through `w.1`, on both
-            // backends.  The literal's own helper decides what is a place to copy and what is a
-            // fresh value or a parameter that keeps its documented alias.
+            // backends.  A parameter is copied too: its alias is a literal's, not a write's
+            // (loft#2975).
             // `@FR-O-Detach` — a member write whose value reads the tuple it writes
             // (`t.0 = [for q in t.0 { q + 1 }]`) reads a snapshot taken first, for the reason a
             // literal rebinding its own tuple does (loft#2261).
@@ -12434,7 +12530,7 @@ use a separate collection or add after the loop"
             self.snapshot_tuple_self_read(lhs.root, &mut rhs);
             let member_snapshot = std::mem::replace(&mut self.tuple_self_snapshot, outer_snapshot);
             if let Some(member) = member_for_null.as_ref() {
-                self.tuple_member_owned_copy(&mut rhs, member);
+                self.tuple_member_write_copy(&mut rhs, member);
             }
             // A tuple MEMBER is a slot, so it owes the same two checks every
             // other narrow slot does, and this branch returns before the general assign path
@@ -13133,6 +13229,9 @@ use a separate collection or add after the loop"
                     }
                     let mut given = crate::variables::FnSources::default();
                     assigned_fn_sources(code, var_nr, &self.data, &mut given);
+                    if op == "=" {
+                        self.name_displaced_closure(var_nr, &given);
+                    }
                     self.vars.note_fn_sources(var_nr, given);
                 }
                 self.last_closure_lambda = u32::MAX;
@@ -15822,19 +15921,35 @@ use a separate collection or add after the loop"
             },
             _ => return,
         };
+        // Which assignment of `var` this is, the same on both passes: a call has no name to spell
+        // its answer's from.
+        let at = format!(
+            "{}:{}",
+            self.vars.name(var),
+            self.vars.fn_sources(var).map_or(0, |s| s.binds)
+        );
+        self.rename_arm_locals(value, false, &at, &mut 0);
+        let named = answers_a_name(value);
         let mut arms = Vec::new();
-        if !unnamed_arm_closures(value, &self.data, false, &mut arms) {
+        if !unnamed_arm_closures(value, &self.vars, &self.data, false, &mut arms) {
+            return;
+        }
+        // Where every arm is a call, `var` is the one name of each answer.
+        if !named && arms.iter().all(|(_, lambda)| lambda.is_none()) {
             return;
         }
         let mut unset = Vec::new();
-        for (arm, d) in arms {
+        for (nr, (arm, lambda)) in arms.into_iter().enumerate() {
             let tp = match arm.unspan() {
                 Value::Block(bl) => bl.result.clone(),
                 _ => self.vars.tp(var).clone(),
             };
             // One of the program's names to every pass, for it holds a closure the program wrote,
             // with a spelling no program can write: the lambda's own, the same on both passes.
-            let spelling = format!("arm closure {}", self.data.def(d).name);
+            let spelling = match lambda {
+                Some(d) => format!("arm closure {}", self.data.def(d).name),
+                None => format!("arm closure {at}:{nr}"),
+            };
             let name = self.vars.add_variable(
                 crate::variables::VarName::written(&spelling),
                 &tp,
@@ -15842,7 +15957,7 @@ use a separate collection or add after the loop"
             );
             self.vars.defined(name);
             unset.push(v_set(name, Value::Null));
-            self.vars.note_fn_lambda(name, Some(d));
+            self.vars.note_fn_lambda(name, lambda);
             self.vars.note_fn_sources(
                 name,
                 crate::variables::FnSources {
@@ -15850,9 +15965,9 @@ use a separate collection or add after the loop"
                     ..Default::default()
                 },
             );
-            let lambda = std::mem::replace(arm, Value::Null);
+            let closure = std::mem::replace(arm, Value::Null);
             *arm = v_block(
-                vec![v_set(name, lambda), Value::Var(name)],
+                vec![v_set(name, closure), Value::Var(name)],
                 tp,
                 "arm closure",
             );
@@ -15862,6 +15977,108 @@ use a separate collection or add after the loop"
             unset.push(std::mem::replace(code, Value::Null));
             *code = Value::Insert(unset);
         }
+    }
+
+    /// `@FR-L-CapOne` — `a = if c { fwd } else { oth = made(3); oth }`: `oth` ends with its arm, so
+    /// no lambda after the branch can name it.  In the arm it takes the name
+    /// [`Self::name_arm_closures`] gives a call's closure there.
+    fn rename_arm_locals(&mut self, value: &mut Value, in_arm: bool, at: &str, nr: &mut u32) {
+        match value.unspan_mut() {
+            Value::If(_, t, f) => {
+                self.rename_arm_locals(t, true, at, nr);
+                self.rename_arm_locals(f, true, at, nr);
+                return;
+            }
+            Value::Block(bl) if bl.operators.len() > 1 && in_arm => {}
+            Value::Block(bl) => {
+                if let Some(last) = bl.operators.last_mut() {
+                    self.rename_arm_locals(last, in_arm, at, nr);
+                }
+                return;
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.rename_arm_locals(last, in_arm, at, nr);
+                }
+                return;
+            }
+            _ => return,
+        }
+        let Value::Block(bl) = value.unspan_mut() else {
+            return;
+        };
+        let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan) else {
+            return;
+        };
+        let w = *w;
+        let mut binds = 0;
+        let mut own = true;
+        value.walk(&mut |n| {
+            if let Value::Set(v, given) = n
+                && *v == w
+            {
+                binds += 1;
+                own = own
+                    && (assigned_fn_ref(n, w).is_some()
+                        || crate::scopes::answers_own_closure(given, &self.vars, &self.data));
+            }
+        });
+        if binds != 1
+            || !own
+            || self.vars.is_captured(w)
+            || !self.binding_ended_in(&self.vars, self.context, w)
+        {
+            return;
+        }
+        let spelling = format!("arm closure of {at}:{nr}");
+        *nr += 1;
+        let tp = self.vars.tp(w).clone();
+        let name = self.vars.add_variable(
+            crate::variables::VarName::written(&spelling),
+            &tp,
+            &mut self.lexer,
+        );
+        self.vars.defined(name);
+        self.vars.restore_mentions(name, self.vars.save_mentions(w));
+        self.vars
+            .note_fn_lambda(name, self.vars.fn_lambda_of(w).filter(|&d| d != u32::MAX));
+        self.vars.note_fn_sources(
+            name,
+            crate::variables::FnSources {
+                unnamed: true,
+                ..Default::default()
+            },
+        );
+        value.renumber_frame_var(w, name);
+    }
+
+    /// `@FR-L-CapOne` — `fwd = made(1); if c { fwd = oth; }`: from here on `fwd` may hold either
+    /// closure, and a lambda that captures it captures both, each under a name that holds it on
+    /// every run.  The first one gets such a name here; where a lambda takes it, it is bound ahead
+    /// of `fwd` (`scopes::held_answer`).
+    fn name_displaced_closure(&mut self, var: u16, given: &crate::variables::FnSources) {
+        if !crate::keys::chosen_closure_capture()
+            || given.unnamed
+            || given.named.iter().all(|&n| n == var)
+            || self.vars.is_argument(var)
+            || !self
+                .vars
+                .fn_sources(var)
+                .is_some_and(|s| s.unnamed && s.binds == 1 && s.named.is_empty())
+        {
+            return;
+        }
+        let spelling = format!("arm closure first {}", self.vars.name(var));
+        let tp = self.vars.tp(var).clone();
+        let name = self.vars.add_variable(
+            crate::variables::VarName::written(&spelling),
+            &tp,
+            &mut self.lexer,
+        );
+        self.vars.defined(name);
+        self.vars
+            .note_fn_lambda(name, self.vars.fn_lambda_of(var).filter(|&d| d != u32::MAX));
+        self.vars.name_first_closure(var, name);
     }
 
     pub(crate) fn materialize_iterator(
@@ -16287,13 +16504,15 @@ fn assigned_fn_ref(code: &Value, var: u16) -> Option<u32> {
     }
 }
 
-/// The capturing lambda literals `v` answers in an arm of a branch, each with its definition.
-/// Answers whether every arm has a name then: a call's answer has none.
+/// The closures with no name that `v` answers in an arm of a branch: a capturing lambda literal,
+/// with its definition, and a call whose closure is the caller's.  Answers whether every arm has a
+/// name then: a call that may answer a closure it was handed has none.
 fn unnamed_arm_closures<'a>(
     v: &'a mut Value,
+    vars: &crate::variables::Function,
     data: &crate::data::Data,
     in_arm: bool,
-    out: &mut Vec<(&'a mut Value, u32)>,
+    out: &mut Vec<(&'a mut Value, Option<u32>)>,
 ) -> bool {
     // The first pass has the definition's number alone where the second builds the record.
     let made = |v: &Value| {
@@ -16313,23 +16532,41 @@ fn unnamed_arm_closures<'a>(
     };
     if let Some(d) = literal {
         if in_arm && data.def(d).closure_record() != u32::MAX {
-            out.push((v, d));
+            out.push((v, Some(d)));
         }
+        return true;
+    }
+    if in_arm
+        && !crate::keys::displaced_closure_release_off()
+        && crate::scopes::answers_own_closure(v, vars, data)
+    {
+        out.push((v, None));
         return true;
     }
     match v.unspan_mut() {
         Value::If(_, t, f) => {
-            let then = unnamed_arm_closures(t, data, true, out);
-            unnamed_arm_closures(f, data, true, out) && then
+            let then = unnamed_arm_closures(t, vars, data, true, out);
+            unnamed_arm_closures(f, vars, data, true, out) && then
         }
         Value::Block(bl) => bl
             .operators
             .last_mut()
-            .is_none_or(|last| unnamed_arm_closures(last, data, in_arm, out)),
+            .is_none_or(|last| unnamed_arm_closures(last, vars, data, in_arm, out)),
         Value::Insert(ops) => ops
             .last_mut()
-            .is_none_or(|last| unnamed_arm_closures(last, data, in_arm, out)),
+            .is_none_or(|last| unnamed_arm_closures(last, vars, data, in_arm, out)),
         Value::Var(_) | Value::Null => true,
+        _ => false,
+    }
+}
+
+/// Is a variable one of the values `v` answers?
+fn answers_a_name(v: &Value) -> bool {
+    match v.unspan() {
+        Value::Var(_) => true,
+        Value::If(_, t, f) => answers_a_name(t) || answers_a_name(f),
+        Value::Block(bl) => bl.operators.last().is_some_and(answers_a_name),
+        Value::Insert(ops) => ops.last().is_some_and(answers_a_name),
         _ => false,
     }
 }

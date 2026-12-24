@@ -122,7 +122,7 @@ library change stays additive so no consumer needs migrating —
 Same rule as `plans/`: a library phase fixing one feature
 routinely surfaces *other* bugs while probing variants — file
 those P-issues before the phase closes, not later.  See
-[CLAUDE.md § Bug-filing policy](../../../CLAUDE.md#bug-filing-policy--mandatory).
+[CLAUDE.md § Bug-filing policy](../../../CLAUDE.md#bug-filing-policy).
 
 Library-specific notes:
 - Bugs in the library code itself stay in PROBLEMS.md (single

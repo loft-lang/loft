@@ -777,19 +777,15 @@ impl Scopes<'_> {
         }
         // `@FR-G-Own` — an ADVANCE's record is the consumer's, fresh (a bound `x = next(g)`
         // frees it), and read inline (`next(g).k`) it was owned by nothing: one leaked record
-        // per evaluation, on every cursor kind (loft#2740).  The op carries no type, so the
-        // record's comes from the cursor it advances (`iterator<R>`).  An exhausted advance
+        // per evaluation, on every cursor kind (loft#2740).  An exhausted advance
         // answers null, which the lift's free skips.  `LOFT_NO_ADVANCE_LIFT=1` leaves it.
-        if let Value::Call(fn_nr, args) = val.unspan()
-            && (*fn_nr as usize) < data.definitions.len()
-            && data.def(*fn_nr).name() == "OpCoroutineNext"
-            && !crate::env_once!(std::env::var_os("LOFT_NO_ADVANCE_LIFT").is_some())
-            && let Some(Value::Var(c)) = args.first().map(Value::unspan)
-            && *c < function.count()
-            && let Type::Iterator(step, _, _) = function.tp(*c).base()
-            && let (elem @ (Type::Reference(..) | Type::Enum(_, true, _)), opt) =
-                step.peel_optional()
+        // A cursor held in a field or an element is a cursor all the same, and a vector is
+        // handed over as a record is.
+        if !crate::env_once!(std::env::var_os("LOFT_NO_ADVANCE_LIFT").is_some())
+            && let Some(item) =
+                crate::coroutine_layout::step_hands_over(data, function, self.database, val)
         {
+            let (elem, opt) = item.peel_optional();
             return Some(Self::reopt(opt, elem.with_deps(&Deps::none())));
         }
         // loft#721 — a closure call is lifted only when its target definition is

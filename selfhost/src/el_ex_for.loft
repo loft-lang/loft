@@ -37,6 +37,7 @@ use el_ex_into;
 use el_ex_proof;
 use el_ex_iter_attr;
 use el_ex_literal;
+use el_ex_substitute;
 
 // `Parser::literal_walk` (`@FR-R-LiteralWalk`): a `for` over a literal of 1 to 16 scalar items
 // walks them without the vector — each item into its own `_lit_N` before the loop, the index
@@ -54,7 +55,7 @@ pub fn literal_walk(e: el::El, vars: el_vars::Vars, h: ForHead, lit: Built) -> E
   idx = loop_index(e, vars, h.id);
   prelude += [el_ir::v_set(idx, ir::NdInt { n: -1 })];
   lv = loop_var(vars, h.src_id, h.id, lit.elem);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
   el_ex_iter_attr::push_last_expr(vars, lv, h.filter != null, el::cl(e, "OpLeInt", [ir::NdInt { n: len(temps) }, el::cl(e, "OpAddInt", [ir::NdVar { n: idx }, ir::NdInt { n: 1 }])]));
   fc = loop_filter(e, vars, h.filter);
@@ -517,7 +518,7 @@ pub fn range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer, re
   rw = rwo!;
   int_t = rw.elem;
   lv = loop_var(vars, h.src_id, h.id, int_t);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
   record_loop_source_places(e, vars, rw.lo_raw);
   record_loop_source_places(e, vars, rw.hi_raw);
@@ -675,7 +676,7 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, h: in
                   concrete_f = if sv_f >= 0 && sv_f < len(vars.vars) {
                     el_types::peel_link(el_vars::tp(vars, sv_f))
                   } else {
-                    el_types::peel_link(el_types::close_open(e, substitute(ir::TyReference { n: holder, dep: [] }, h, bound), [el_types::TypeBinding { holder: h, bound: bound }]))
+                    el_types::peel_link(el_types::close_open(e, el_ex_substitute::substitute(ir::TyReference { n: holder, dep: [] }, h, bound), [el_types::TypeBinding { holder: h, bound: bound }]))
                   };
                   el::diag_error(e, -1, "#fields requires a struct variable, got {el_convert::source_type_name(e, concrete_f)}");
                 }
@@ -745,7 +746,7 @@ pub fn rev_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, source: integer
   rw = rwo!;
   int_t = rw.elem;
   lv = loop_var(vars, h.src_id, h.id, int_t);
-  vars.active_loops += [lv];
+  el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
   vars.reversed += [lv];
   record_loop_source_places(e, vars, rw.lo_raw);

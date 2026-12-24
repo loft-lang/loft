@@ -637,6 +637,9 @@ impl Scopes<'_> {
             } else {
                 a
             };
+            // `@FR-L-CapOwn` — a closure handed to a parameter that owns it stays inline: a
+            // temporary would be a second name, released beside the callee's.
+            let handed_over = super::displaced_closure::takes_closure(data, outer_call, arg_idx);
             self.place_operand = place_operand(outer_call, arg_idx, is_place, a, data);
             let scanned = self.scan(a, function, data);
             self.place_operand = false;
@@ -780,8 +783,9 @@ impl Scopes<'_> {
                     // the remaining Call may also be struct-returning or generator-returning
                     // (e.g. normalize3(__lift_1) inside add_dir, or __cursor_vector(held(c, h).v)
                     // inside step2).  Lift it too.
-                    if let Some(tp) =
-                        self.inline_struct_return(&final_val, data, outer_call, function)
+                    if let Some(tp) = self
+                        .inline_struct_return(&final_val, data, outer_call, function)
+                        .filter(|_| !handed_over)
                     {
                         let tmp = self.new_lift_var(function, &tp);
                         self.mark_lift_handoff(tmp, arg_idx, transfer_copy, moved_arg);
@@ -799,6 +803,7 @@ impl Scopes<'_> {
                 } else if let Some(tp) = ops
                     .last()
                     .and_then(|last| self.inline_struct_return(last, data, outer_call, function))
+                    .filter(|_| !handed_over)
                 {
                     // loft#1029 — an `Insert` whose TAIL is a heap-returning call, which is
                     // what the argument hoist below produces one level down: the ops that
@@ -834,7 +839,9 @@ impl Scopes<'_> {
                 } else {
                     ls.push(Value::Insert(ops));
                 }
-            } else if let Some(tp) = self.inline_struct_return(&scanned, data, outer_call, function)
+            } else if let Some(tp) = self
+                .inline_struct_return(&scanned, data, outer_call, function)
+                .filter(|_| !handed_over)
             {
                 // inline struct-returning or vector-returning call as argument
                 // — lift to a temporary variable so get_free_vars emits

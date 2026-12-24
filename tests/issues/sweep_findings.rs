@@ -765,7 +765,7 @@ fn main() {
 // from pass 1's), and a caller parsed earlier in pass 2 holds a short arg
 // list — codegen halts with "Too few parameters on n_pick (got 2, need 4)"
 // on BOTH backends.  The armed assert "@PLAN59: arity grew in PASS 2 on
-// plain fn" (parser/control.rs ref_return) flags exactly this.  Repro:
+// plain fn" (parser/return_promotion.rs ref_return) flags exactly this.  Repro:
 // /tmp/p_followups/p14_forward_caller.loft.  The fix is pass-stable
 // ref_return promotion for the forward-callee shape (F1 family).
 #[test]

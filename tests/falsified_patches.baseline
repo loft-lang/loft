@@ -1,4 +1,4 @@
-# Patch receipts that no longer apply to the tree (doc_hygiene::every_patch_receipt_still_applies).
+# Patch receipts known not to apply to the tree; `scripts/receipts_ci.py` skips them.
 # Shrink-only: re-derive one at the current tree, re-score it, and delete its line.
 tests/falsified/102b-pass1-expected-errors.patch
 tests/falsified/102-expected-errors.patch

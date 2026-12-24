@@ -38,6 +38,7 @@ use el_ex_match;
 use el_ex_tuple;
 use el_expressions;
 use diagnostics;
+use el_ex_substitute;
 
 // `Parser::chain_return_buffer_var` (@PLN164 B2): the buffer only chain exits renamed — a hidden
 // `__ref_N` the body names nowhere but inside a `one_buffer_chain` — is the caller's too, so a
@@ -1062,7 +1063,7 @@ pub fn settle_parametric_amp_links(e: el::El, d: integer, tmpl_vars: ir::Functio
     if vi < len(f.variables) {
       match el_types::base(v.type_def[0] ?? ir::TyVoid) {
         TyRefVar { inner } => {
-          if type_mentions(inner, h) {
+          if el_ex_substitute::type_mentions(inner, h) {
             amp_vars += [vi];
           }
         },

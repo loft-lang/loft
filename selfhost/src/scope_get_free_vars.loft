@@ -1446,9 +1446,6 @@ fn captured_record_stand_down(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Funct
       }
     }
   }
-  if len(adopted) == 0 {
-    return;
-  }
   confined = scope_closure_keep::pass_confined_records(b, f, s.def_code);
   store_live_nr = scope_fn::def_nr(b, "OpStoreLive");
   valid: vector<AdoptedRec> = [];

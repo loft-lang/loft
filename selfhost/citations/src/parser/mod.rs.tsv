@@ -5,6 +5,7 @@ port	selfhost/src/el_def_fields.loft
 port	selfhost/src/el_def_types.loft
 port	selfhost/src/el_def_place_return.loft
 port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_substitute.loft
 port	selfhost/src/el_ex_binary.loft
 port	selfhost/src/el_ex_call.loft
 port	selfhost/src/el_ex_instance.loft

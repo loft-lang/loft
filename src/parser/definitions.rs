@@ -9670,7 +9670,8 @@ impl Parser {
         self.expected = Type::Unknown(0);
         self.init_field_tracking = false;
         self.record_default_sources(d_nr, a_name);
-        if a_type.is_unknown() {
+        // (A named type declared below is unknown yet, and stays the field's.)
+        if matches!(a_type, Type::Unknown(0)) {
             *a_type = tp.clone();
         }
         // A field default is a store into the field, so it meets the field's conversion
@@ -9738,6 +9739,11 @@ impl Parser {
         let checked_narrow = self.first_pass
             && (Self::takes_checked_narrow(&tp, a_type)
                 || (forward_reference && Self::takes_checked_narrow(&crate::data::I32, a_type)));
+        // `@FR-F-Order` — what a function declared below needs from its caller, such as a buffer
+        // for the value it answers, is known on pass 2 alone, and pass 2 would then hold it in a
+        // variable of the STRUCT's table: the construction's local of that number was written
+        // over.  Lowered, it is a variable of the default's own function.
+        let calls_below = forward_reference && !matches!(a_type.base(), Type::Unknown(0));
         // `@FR-F-Default-Field` — a default that reads `$` AND builds a value becomes a function
         // OF THE RECORD: its one parameter `self` is what `$` names inside it.
         let record = Argument {
@@ -9764,6 +9770,7 @@ impl Parser {
         // minted, which left the struct unread from the call on (`@FR-F-Order`).
         let mint = if self.declares() {
             checked_narrow
+                || calls_below
                 || !default_replayable_in_place(value, site)
                 || self.calls_an_unread_text_body(value)
         } else {

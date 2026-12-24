@@ -1,9 +1,8 @@
-diff --git b/src/keys.rs a/src/keys.rs
-index a1c08c06dd..f208378421 100644
---- b/src/keys.rs
-+++ a/src/keys.rs
-@@ -3980,15 +3980,6 @@ pub fn release_after_cascade_off() -> bool {
-     *ON.get_or_init(|| env_set("LOFT_NO_RELEASE_AFTER_CASCADE"))
+diff --git a/src/keys.rs b/src/keys.rs
+--- a/src/keys.rs
++++ b/src/keys.rs
+@@ -4323,15 +4323,6 @@ pub fn conversion_narrow_off() -> bool {
+     *ON.get_or_init(|| env_set("LOFT_NO_CONVERSION_NARROW"))
  }
  
 -/// `LOFT_NO_CAPTURED_RETURN_COPY=1` — a returned record local a closure captures is still
@@ -15,15 +14,14 @@ index a1c08c06dd..f208378421 100644
 -    *ON.get_or_init(|| env_set("LOFT_NO_CAPTURED_RETURN_COPY"))
 -}
 -
- /// `LOFT_NO_CAPTURED_PARAM_HANDOVER=1` — a closure build hands a rebound heap parameter's
- /// store to no owner slot, and the parameter's guards keep releasing it
- /// (`Scopes::owner_slot_handoff`, `@FR-F-ParamRebind`).
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index e4cf4aa4e9..22f1f8fa4a 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -13815,21 +13815,6 @@ impl Parser {
-         verdict
+ /// `LOFT_NO_VALUE_CAPTURE_SHARE=1` — every value-struct capture no closure writes keeps the
+ /// copy the build takes, even where nothing can change the variable after it
+ /// (`Parser::share_unchanged_value_captures`).
+diff --git a/src/parser/return_promotion.rs b/src/parser/return_promotion.rs
+--- a/src/parser/return_promotion.rs
++++ b/src/parser/return_promotion.rs
+@@ -351,21 +351,6 @@ impl Parser {
+         }
      }
  
 -    /// Does a closure built in the function being parsed capture the local named `n`?  Read
@@ -41,10 +39,10 @@ index e4cf4aa4e9..22f1f8fa4a 100644
 -        })
 -    }
 -
-     #[expect(clippy::too_many_lines, reason = "inherited")]
-     fn classify_ret_promotion_inner(
-         &self,
-@@ -13921,24 +13906,6 @@ impl Parser {
+     #[expect(
+         clippy::too_many_lines,
+         reason = "an ordered ladder of rungs; the first that holds decides the promotion"
+@@ -460,24 +445,6 @@ impl Parser {
          if self.captured_names.iter().any(|(name, _)| name == n) {
              return RetPromotion::SkipCaptured;
          }
@@ -66,6 +64,6 @@ index e4cf4aa4e9..22f1f8fa4a 100644
 -                substitute: false,
 -            };
 -        }
-         // A reassigned returned LOCAL must NOT be NRVO-promoted — but a NAMED
-         // local at a vector fn's body tail still DELIVERS: it falls through to
-         // the `Bind` copy leg (reassignment is irrelevant to a single
+         // `@FR-O-Move` with `@FR-R-CopyView`'s walk clause — a tail local that WALKS one
+         // parameter (`at = n; while at is Span { … at = inner } at`) answers a view rooted at
+         // it, so the return borrows that parameter: no buffer, no copy, the caller's bind

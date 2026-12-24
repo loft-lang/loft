@@ -259,9 +259,9 @@ fn test_p85c_enum_inside_fn() {
 
 // @EXPECT_ERROR: 'fn' definitions must be at file scope
 #test
-fn test_p85c_named_fn_inside_fn() {
-  fn pe_inner() -> integer {
-    5
+fn test_p85c_generic_fn_inside_fn() {
+  fn pe_inner<T>(pe_v: T) -> T {
+    pe_v
   }
   pe_x = 5;
 }

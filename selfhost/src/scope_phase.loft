@@ -31,6 +31,7 @@ use scope_const_fn;
 use scope_store_flow;
 use opt_names;
 use ir_pass_tree;
+use scope_steps;
 
 pub struct Phase {
   pub code: ir::Node,
@@ -256,10 +257,23 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       }
     }
   }
+  // The holders of the step vectors a borrowing binding takes, for the same reason.
+  held_code = scope_steps::hold_borrowed_steps(s, b, orig_code, function);
+  if scope_fn::count(function) > scope_fn::count(orig_vars) {
+    // Each holder is a name of the store it holds, so the names are followed through the body
+    // that has them.
+    flow = scope_store_flow::of(held_code, scope_fn::count(function), d_nr);
+    s.store_flow = scope_store_flow::sources(flow);
+    s.flow_edges = flow.edges;
+    s.flow_ats = flow.ats;
+    s.flow_rets = flow.rets;
+    s.flow_ret_values = flow.ret_values;
+    s.flow_count = flow.count;
+  }
   // loft#1128 — the return buffer's runtime ownership witness, minted before the scan for a
   // body that reaches a displacing site.
   buf = hidden_return_buffer_var(b, d_nr, function);
-  if buf >= 0 && displaces_return_buffer(b, orig_code, buf) {
+  if buf >= 0 && displaces_return_buffer(b, held_code, buf) {
     flag = scope_fn::add_temp_var(function, "__rbo_{scope_fn::name(function, buf)}", ir::TyBoolean);
     scope_scan::set_scope_of(s, flag, 0);
     s.var_order += [flag];
@@ -288,7 +302,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   // `@FR-O-Owner` — producer-owned vector locals (`producer_owned_vectors`), whose call
   // buffers release through themselves from here on.
-  s.producer_owned = scope_drops::producer_owned_vectors(s, b, orig_code, orig_vars, s.vector_call_buffers, s.vector_backings);
+  s.producer_owned = scope_drops::producer_owned_vectors(s, b, held_code, orig_vars, s.vector_call_buffers, s.vector_backings);
   for po in s.producer_owned {
     for bf in po.items {
       scope_scan::set_add(s.self_dropping_buffers, bf);
@@ -298,7 +312,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // minted before the scan: the local is marked never-free (@FR-O-Override), so the witness is
   // the one thing that releases its stores.  The witness carries a self-dep: not a borrow, and
   // not the empty list @FR-O-Proxy reads as "owner".  `LOFT_NO_OWNER_WITNESS` mints none.
-  witness_locals = scope_witness::owner_witness_locals(s, b, orig_code, function);
+  witness_locals = scope_witness::owner_witness_locals(s, b, held_code, function);
   if env_variable("LOFT_NO_OWNER_WITNESS") == null {
     for v in witness_locals {
       rec = own::heap_def_nr(scope_fn::tp(function, v));
@@ -314,7 +328,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       scope_scan::put(s.owner_witness, v, w);
       // loft#2443, loft#2628 — every named local a view bind into `v` is rooted at JOINS its
       // dep list, so its lifetime covers `v`'s.
-      bases = scope_witness::view_bind_bases(b, orig_code, v, function);
+      bases = scope_witness::view_bind_bases(b, held_code, v, function);
       if len(bases) > 0 {
         joined = scope_fn::deps(function, v);
         for x in bases {
@@ -334,10 +348,10 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // locals take above is taken by every such local, less the bases that name no store of
   // their own (`covered_by_deps`): joined, such a view temp only narrows the local's scope.
   if env_variable("LOFT_NO_REBIND_VIEW_BASE") == null {
-    for v in rebound_view_locals(s, orig_code, function) {
+    for v in rebound_view_locals(s, held_code, function) {
       joined = scope_fn::deps(function, v);
       before = len(joined);
-      for x in scope_witness::view_bind_bases(b, orig_code, v, function) {
+      for x in scope_witness::view_bind_bases(b, held_code, v, function) {
         if !scope_fn::has(joined, x) && !covered_by_deps(function, x, joined) {
           joined += [x];
         }
@@ -352,7 +366,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // never-free (@FR-O-Override).  The displacing locals it excludes are empty here
   // (`nullable_locals_that_displace` answers none while `τ?` has a buffer); a witnessed local
   // keeps its witness and a materialised view owns its copy.
-  for v in scope_witness::nullable_view_locals(b, orig_code, function, own::projection_ops(b)) {
+  for v in scope_witness::nullable_view_locals(b, held_code, function, own::projection_ops(b)) {
     if !scope_fn::has(witness_locals, v) && scope_scan::get(s.views_to_materialise, v) < 0 {
       function.variables[v].skip_free = true;
     }
@@ -360,20 +374,20 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   // @PLN219 `@FR-B-Ref-Repoint` — the cell a `&` parameter is re-pointed to lives for the whole
   // function.
   slot_cells: vector<integer> = [];
-  collect_slot_cells(s, b, orig_code, function, slot_cells);
+  collect_slot_cells(s, b, held_code, function, slot_cells);
   for c in slot_cells {
     scope_scan::set_scope_of(s, c, 0);
     s.var_order += [c];
   }
   // `@FR-H-Drop` — the locals that hold the caller's record on every path, marked before any
   // reader of `copy_moves_drop_from` runs.
-  s.caller_records = scope_handoff::caller_record_locals(b, orig_code, function);
+  s.caller_records = scope_handoff::caller_record_locals(b, held_code, function);
   // loft#1515 — the per-path hand-offs an author wrote, and a copy written in a LOOP body that
   // stops its destination (per iteration): one flag per STOPPED variable, minted before the scan
   // so its `false` initialiser can head the body.  The stopped side is the source for a copy
   // that takes its release and the destination for a copy off a parameter (`per_path_stops`).
-  pairs = scope_handoff::per_path_handoffs(orig_code);
-  for p in scope_handoff::loop_self_stopping_copies(s, b, orig_code, function) {
+  pairs = scope_handoff::per_path_handoffs(held_code);
+  for p in scope_handoff::loop_self_stopping_copies(s, b, held_code, function) {
     scope_scan::set_add(pairs, p);
   }
   stopped: vector<integer> = [];
@@ -389,14 +403,14 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   // D-heap-14 — the same per-path fact for a copy that hands a droppable to a CONTAINER inside a
   // branch arm, recorded as the pair `(u16::MAX, source)`.
-  for src in scope_handoff::arm_container_handoffs(s, b, orig_code, function) {
+  for src in scope_handoff::arm_container_handoffs(s, b, held_code, function) {
     scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, src));
     _ = scope_handoff::mint_handoff_flag(s, function, src);
   }
   // A generator local given a member's handle on one path and a frame of its own on another
   // (`@FR-G-Hold`, `handle_views`): no longer a view the scope never frees, but a local whose
   // per-path flag says whether what it holds now is its own.
-  for hv in scope_handles::mixed_handle_views(b, orig_code, function) {
+  for hv in scope_handles::mixed_handle_views(b, held_code, function) {
     function.variables[hv].skip_free = false;
     _ = scope_handoff::mint_handoff_flag(s, function, hv);
     if !scope_fn::has(s.handle_views, hv) {
@@ -405,7 +419,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
   }
   // D-heap-23 — the store behind a collection the function owns, whose elements a
   // whole-collection copy moved elsewhere, stops releasing them on the path the copy ran.
-  for backing in scope_handoff::collection_handoffs(s, b, orig_code, function) {
+  for backing in scope_handoff::collection_handoffs(s, b, held_code, function) {
     scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, backing));
     _ = scope_handoff::mint_handoff_flag(s, function, backing);
   }
@@ -418,13 +432,13 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
     }
   }
   for v in witnessed {
-    if scope_handoff::assigns_a_self_stopping_copy(s, b, orig_code, function, v) {
+    if scope_handoff::assigns_a_self_stopping_copy(s, b, held_code, function, v) {
       _ = scope_handoff::mint_handoff_flag(s, function, v);
     }
   }
   // `@FR-H-Drop` — a local assigned a copy off a FLAGGED local inherits that flag at the copy, so
   // it needs a flag of its own.  A fixpoint, in the order of the pairs.
-  copy_pairs = scope_handoff::local_copy_pairs(b, orig_code, function);
+  copy_pairs = scope_handoff::local_copy_pairs(b, held_code, function);
   minted = true;
   #ends "a fixpoint: each round that goes on mints a flag for a dst that had none, which mint_handoff_flag records in s.handed_off; copy_pairs is finite"
   while minted {
@@ -438,7 +452,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_c
       }
     }
   }
-  code = scope_scan::scan(s, b, orig_code, function);
+  code = scope_scan::scan(s, b, held_code, function);
 
   // Each insert below goes at the head of the body block, the last one inserted first: in
   // Rust's order, the ownership witness (starts FALSE: the buffer holds the CALLER's store on

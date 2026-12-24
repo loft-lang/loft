@@ -1595,6 +1595,8 @@ static int loft_vc_here(loft_cx *cx, uint32_t sn, uint16_t walked) {
 }
 
 typedef struct loft_vc_target_s { loft_ref at; uint16_t tp; } loft_vc_target;
+/* A value the walk left for later, and the records entered on the way to it. */
+typedef struct loft_vc_deeper_s { loft_ref at; uint16_t tp; uint32_t records; } loft_vc_deeper;
 
 static uint32_t loft_vc_target_hash(loft_ref at, uint16_t tp, uint32_t cap) {
     uint64_t k = ((uint64_t) at.rec << 32 ^ (uint64_t) at.pos << 16 ^ tp ^ (uint64_t) at.store_nr << 48) * 0x9E3779B97F4A7C15ull;
@@ -2113,12 +2115,46 @@ static uint32_t *loft_vc_index(loft_cx *cx, loft_store_t *s, uint32_t a, uint32_
 static void loft_validate_claims(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
     if (*problems > 8) return;
     if (cx->vc_depth > LOFT_VC_MAX_DEPTH) {
-        LOFT_VC_BAD("nested more than %d deep \xe2\x80\x94 records that name each other", LOFT_VC_MAX_DEPTH);
+        if (cx->vc_deep_n == cx->vc_deep_cap) {
+            uint32_t cap = cx->vc_deep_cap ? cx->vc_deep_cap * 2 : 32;
+            loft_vc_deeper *q = (loft_vc_deeper *) realloc(cx->vc_deep, (size_t) cap * sizeof *q);
+            if (!q) { fputs("loft: out of memory\n", stderr); abort(); }
+            cx->vc_deep = q;
+            cx->vc_deep_cap = cap;
+        }
+        cx->vc_deep[cx->vc_deep_n++] = (loft_vc_deeper) { r, tp, cx->vc_records };
         return;
     }
     cx->vc_depth++;
     loft_validate_claims_at(cx, T, nt, tp, r, problems);
     cx->vc_depth--;
+}
+
+/* `loft_validate_claims` of a value in a record the walk enters.  A path that enters more
+ * records than the store has words enters one twice: a ring of records naming each other. */
+static void loft_vc_enter(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
+    if (cx->vc_records >= cx->stores[r.store_nr].size) {
+        LOFT_VC_BAD("records that name each other%s", "");
+        return;
+    }
+    cx->vc_records++;
+    loft_validate_claims(cx, T, nt, tp, r, problems);
+    cx->vc_records--;
+}
+
+/* The walk over `r` and everything below it: what lies `LOFT_VC_MAX_DEPTH` levels down is walked
+ * from `cx->vc_deep`, the last one first, so a list of any length is followed without a stack
+ * as deep as it (`Stores::claims_walk_deeper`). */
+static void loft_vc_walk(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
+    cx->vc_depth = 0;
+    cx->vc_records = 0;
+    loft_validate_claims(cx, T, nt, tp, r, problems);
+    while (*problems <= 8 && cx->vc_deep_n > 0) {
+        loft_vc_deeper d = cx->vc_deep[--cx->vc_deep_n];
+        cx->vc_depth = 0;
+        cx->vc_records = d.records;
+        loft_validate_claims(cx, T, nt, d.tp, d.at, problems);
+    }
 }
 
 static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
@@ -2173,15 +2209,17 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
         /* An element type outside the table (a vector typed before its element, 0xFFFF) has
          * no fields to read, as its size above is 0. */
         if (d->elem < nt && T[d->elem].kind == LOFT_T_STRUCT) {
+            cx->vc_records++;
             for (uint32_t i = 0; i < len && *problems <= 8; i++) {
                 loft_ref e = { r.store_nr, cur, 8 + size * i, 0 };
                 loft_vc_fields(cx, T, nt, d->elem, e, problems);
             }
+            cx->vc_records--;
             return;
         }
         for (uint32_t i = 0; i < len && *problems <= 8; i++) {
             loft_ref e = { r.store_nr, cur, 8 + size * i, 0 };
-            loft_validate_claims(cx, T, nt, d->elem, e, problems);
+            loft_vc_enter(cx, T, nt, d->elem, e, problems);
         }
         return;
     }
@@ -2198,7 +2236,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             return;
         }
         loft_ref e = { r.store_nr, c, 8, 0 };
-        loft_validate_claims(cx, T, nt, d->elem, e, problems);
+        loft_vc_enter(cx, T, nt, d->elem, e, problems);
         return;
     }
     case LOFT_T_ENUM: {
@@ -2229,7 +2267,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
         uint32_t n, *ents = loft_vc_hash_entries(cx, s, cur, room, d->elem < nt ? T[d->elem].size : 0, &n, problems);
         for (uint32_t i = 0; i < n && *problems <= 8; i++) {
             loft_ref e = { r.store_nr, ents[2 * i], ents[2 * i + 1], 0 };
-            loft_validate_claims(cx, T, nt, d->elem, e, problems);
+            loft_vc_enter(cx, T, nt, d->elem, e, problems);
         }
         /* `(S-Inline)` — a table written with its entries at their buckets, sound as written, is
          * made dense before anything reads it through this build's placement. */
@@ -2260,7 +2298,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
                 return;
             }
             loft_ref e = { r.store_nr, elm, 8, 0 };
-            loft_validate_claims(cx, T, nt, d->elem, e, problems);
+            loft_vc_enter(cx, T, nt, d->elem, e, problems);
         }
         return;
     }
@@ -2285,7 +2323,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             else if (need > (uint64_t) w * 8) LOFT_VC_BAD("tree leaf record %u holds %u words, less than its element", rows[i], w);
             else {
                 loft_ref e = { r.store_nr, rows[i], 8, 0 };
-                loft_validate_claims(cx, T, nt, d->elem, e, problems);
+                loft_vc_enter(cx, T, nt, d->elem, e, problems);
             }
         }
         free(rows);
@@ -2333,7 +2371,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             else if (need > (uint64_t) w * 8) LOFT_VC_BAD("index record %u holds %u words, less than its element", rows[i], w);
             else {
                 loft_ref e = { r.store_nr, rows[i], 8, 0 };
-                loft_validate_claims(cx, T, nt, d->elem, e, problems);
+                loft_vc_enter(cx, T, nt, d->elem, e, problems);
             }
         }
         free(rows);
@@ -2391,20 +2429,21 @@ static uint8_t loft_store_verify_begun_as(loft_cx *cx, const loft_tdesc *T, uint
     uint32_t problems = 1;
     if (tp != 0xFFFF && tp < nt) {
         problems = 0;
-        cx->vc_depth = 0;
         loft_vc_prepare(cx, T, nt);
-        loft_validate_claims(cx, T, nt, tp, r, &problems);
+        loft_vc_walk(cx, T, nt, tp, r, &problems);
         /* What a stored reference names is walked as the type the reference reads it as: the
          * bytes there may also be another value's (a vector's numbers), and only this walk
          * makes a read through the reference safe. */
         while (problems <= 8 && cx->vc_tq_next < cx->vc_tq_n) {
             loft_vc_target t = cx->vc_tq[cx->vc_tq_next++];
-            cx->vc_depth = 0;
-            loft_validate_claims(cx, T, nt, t.tp, t.at, &problems);
+            loft_vc_walk(cx, T, nt, t.tp, t.at, &problems);
         }
     }
     free(cx->vc_starts);
     cx->vc_starts = 0;
+    free(cx->vc_deep);
+    cx->vc_deep = 0;
+    cx->vc_deep_n = cx->vc_deep_cap = 0;
     free(cx->vc_tq);
     free(cx->vc_th);
     cx->vc_tq = 0;

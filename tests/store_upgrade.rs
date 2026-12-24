@@ -162,19 +162,31 @@ fn a_nullable_number_cannot_become_non_null() {
     );
 }
 
-/// loft#2964 — a node of one kind that no plan pairs, such as an out-of-line record (an enum's
-/// variant holding the enum itself), is refused by naming its kind once, not as a change from
-/// that kind to itself.  A variant of the recursive enum gained a field, so the enum is not
-/// copied whole and the walk reaches `Wrap.inner`.
-/// @falsified-at 3586ec5551 the same-kind arm of `change_why` switched off: "changes from an
+/// loft#2964 — two out-of-line records of different types are refused by naming their kind once,
+/// not as a change from that kind to itself (`@FR-L-OutOfLine`).
+/// @falsified-at d0bc599f12 the same-kind arm of `change_why` switched off: "changes from an
 /// out-of-line record to an out-of-line record".
 #[test]
-fn an_out_of_line_record_is_refused_by_its_kind_not_as_a_change() {
+fn an_out_of_line_record_of_another_type_is_refused_by_its_kind() {
     refuses(
+        "struct A { v: integer, next: A? }\nstruct W { t: A? }\n",
+        "struct B { v: integer, next: B? }\nstruct W { t: B? }\n",
+        "W",
+        "W.t — holds an out-of-line record, which an upgrade does not convert",
+    );
+}
+
+/// A variant of an enum that holds itself gains a field: the enum's value in a record of its own
+/// (`Wrap.inner`) is converted with the rest (`@FR-L-OutOfLine`, loft#2971).
+/// @falsified-at 3586ec5551 (refused: holds an out-of-line record, which an upgrade does not
+/// convert)
+#[test]
+fn a_changed_enum_that_holds_itself_is_converted() {
+    admits(
         "enum Ty { Wrap { inner: Ty }, Leaf { v: integer } }\nstruct W { t: Ty }\n",
         "enum Ty { Wrap { inner: Ty }, Leaf { v: integer, w: integer } }\nstruct W { t: Ty }\n",
         "W",
-        "W.t.Wrap.inner — holds an out-of-line record, which an upgrade does not convert",
+        &["w added"],
     );
 }
 
@@ -195,6 +207,41 @@ fn a_field_holding_another_struct_is_refused() {
         "struct A { x: integer }\nstruct B { x: integer }\nstruct W { f: B }\n",
         "W",
         "now holds a `B` where the store holds a `A`",
+    );
+}
+
+/// A type that holds itself keeps its value in a record of its own (`@FR-L-OutOfLine`); a
+/// change of that type, or one that starts or ends the holding, is carried through it.
+/// @falsified-at 4f8ea80fb8 (refused as a changed kind)
+#[test]
+fn a_value_held_out_of_line_is_carried() {
+    admits(
+        "struct N { v: integer, next: N? }\nstruct W { t: N }\n",
+        "struct N { v: integer, next: N?, tag: text }\nstruct W { t: N }\n",
+        "W",
+        &["N.tag added"],
+    );
+    let leaf = "enum Ty { Leaf { v: integer } }\nstruct A { t: Ty }\nstruct W { a: A }\n";
+    let up =
+        "enum Ty { Leaf { v: integer }, Up { a: A } }\nstruct A { t: Ty }\nstruct W { a: A }\n";
+    admits(leaf, up, "W", &["moves into a record of its own"]);
+    admits(up, leaf, "W", &["moves back inline"]);
+}
+
+/// A closure whose captures changed is no value to convert: its record belongs to a function named
+/// by number, which only the program that wrote the store can read.
+#[test]
+fn a_closure_with_other_captures_is_still_refused() {
+    let w = "struct W { f: fn(integer) -> integer, n: integer }\n";
+    refuses(
+        &format!(
+            "{w}fn mk(k: integer) -> W {{ W {{ f: fn(x: integer) -> integer {{ x + k }}, n: 1 }} }}\n"
+        ),
+        &format!(
+            "{w}fn mk(k: integer, j: integer) -> W {{ W {{ f: fn(x: integer) -> integer {{ x + k + j }}, n: 1 }} }}\n"
+        ),
+        "W",
+        "W.f__closure_rec — the variables this function captures changed",
     );
 }
 
@@ -956,6 +1003,70 @@ fn cell_a_reference_is_repointed() {
             "  println(\"{w.n} {w.m} {w.r.k ?? -1} {w.r.tag ?? \\\"-\\\"}\");\n  w.items[1].k = 77;\n  println(\"{w.r.k ?? -1} {store_verify(w)}\");\n",
         ),
         "1 4 20 t\n77 true\n",
+    );
+}
+
+// ── Values held out of line (`@FR-L-OutOfLine`) ──────────────────────────────────────────────
+
+/// A list and an enum tree, each three deep, whose types gain a field: every record along the
+/// chain is converted, and the reference into the middle of the list still names it.
+/// @falsified-at 4f8ea80fb8 (`not loaded`)
+#[test]
+fn cell_a_self_holding_type_changes() {
+    upgrades(
+        "a_self_holding_type_changes",
+        "enum Ty { Wrap { inner: Ty }, Leaf { v: integer } }\nstruct N { v: integer, next: N? }\nstruct W { e: Ty, t: N, at: reference<N>? }\nfn main() {\n  w = W { e: Wrap { inner: Wrap { inner: Leaf { v: 7 } } }, t: N { v: 1, next: N { v: 2, next: N { v: 3, next: null } } } };\n  w.at = w.t.next!;\n  println(\"saved {store_persist_copy(w, \"a.store\")}\");\n}\n",
+        "enum Ty { Wrap { inner: Ty }, Leaf { v: integer, w: integer = 5 } }\nstruct N { v: integer, next: N?, tag: text = \"a\" }\nstruct W { e: Ty, t: N, at: reference<N>? }\nfn show(t: Ty) -> text { match t { Wrap { inner } => \"W({show(inner)})\", Leaf { v, w } => \"L{v}/{w}\" } }\nfn list(n: N?) -> text { if n == null { return \".\"; } \"{n!.v}{n!.tag}{list(n!.next)}\" }\nfn main() {\n  w = W { e: Leaf { v: 0 }, t: N { v: 0, next: null } };\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  println(\"{show(w.e)} {list(w.t)} {w.at!.v}{w.at!.tag}\");\n}\n",
+        "W(W(L7/5)) 1a2a3a. 2a\n",
+    );
+}
+
+/// The value moves from the field into a record of its own.
+/// @falsified-at 4f8ea80fb8 (`not loaded`)
+#[test]
+fn cell_an_enum_starts_to_hold_itself() {
+    upgrades(
+        "an_enum_starts_to_hold_itself",
+        "enum Ty { Leaf { v: integer } }\nstruct A { t: Ty?, z: integer }\nstruct W { a: A }\nfn main() {\n  w = W { a: A { t: Leaf { v: 7 }, z: 4 } };\n  println(\"saved {store_persist_copy(w, \"a.store\")}\");\n}\n",
+        "enum Ty { Leaf { v: integer }, Up { a: A } }\nstruct A { t: Ty?, z: integer }\nstruct W { a: A }\nfn main() {\n  w = W { a: A { t: null, z: 0 } };\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  println(\"{match w.a.t! { Leaf { v } => v, Up { a } => -a.z }} {w.a.z}\");\n}\n",
+        "7 4\n",
+    );
+}
+
+/// The value moves back into the field; a value of the variant that went is null.
+/// @falsified-at 4f8ea80fb8 (`not loaded`)
+#[test]
+fn cell_an_enum_stops_holding_itself() {
+    upgrades(
+        "an_enum_stops_holding_itself",
+        "enum Ty { Leaf { v: integer }, Up { a: A } }\nstruct A { t: Ty?, z: integer }\nstruct W { a: A, b: A }\nfn main() {\n  w = W { a: A { t: Leaf { v: 7 }, z: 4 }, b: A { t: Up { a: A { t: null, z: 1 } }, z: 5 } };\n  println(\"saved {store_persist_copy(w, \"a.store\")}\");\n}\n",
+        "enum Ty { Leaf { v: integer } }\nstruct A { t: Ty?, z: integer }\nstruct W { a: A, b: A }\nfn main() {\n  w = W { a: A { t: null, z: 0 }, b: A { t: null, z: 0 } };\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  println(\"{match w.a.t! { Leaf { v } => v }} {w.a.z} {w.b.t == null} {w.b.z}\");\n}\n",
+        "7 4 true 5\n",
+    );
+}
+
+/// The payload of a nullable struct field moves out, its own vector with it; an absent one stays
+/// absent.
+/// @falsified-at 4f8ea80fb8 (`not loaded`)
+#[test]
+fn cell_a_nullable_struct_starts_to_hold_itself() {
+    upgrades(
+        "a_nullable_struct_starts_to_hold_itself",
+        "struct A { n: integer, b: B? }\nstruct B { m: vector<text> }\nstruct W { t: A, u: A }\nfn main() {\n  w = W { t: A { n: 1, b: B { m: [\"x\", \"y\"] } }, u: A { n: 2, b: null } };\n  println(\"saved {store_persist_copy(w, \"a.store\")}\");\n}\n",
+        "struct A { n: integer, b: B? }\nstruct B { m: vector<text>, a: A? }\nstruct W { t: A, u: A }\nfn main() {\n  w = W { t: A { n: 0, b: null }, u: A { n: 0, b: null } };\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  println(\"{w.t.b!.m} {w.t.b!.a == null} {w.u.b == null}{w.u.n}\");\n}\n",
+        "[\"x\",\"y\"] true true2\n",
+    );
+}
+
+/// The way back: the payload returns to the field, and what it held is gone.
+/// @falsified-at 4f8ea80fb8 (`not loaded`)
+#[test]
+fn cell_a_nullable_struct_stops_holding_itself() {
+    upgrades(
+        "a_nullable_struct_stops_holding_itself",
+        "struct A { n: integer, b: B? }\nstruct B { m: vector<text>, a: A? }\nstruct W { t: A, u: A }\nfn main() {\n  w = W { t: A { n: 1, b: B { m: [\"x\", \"y\"], a: A { n: 9, b: null } } }, u: A { n: 2, b: null } };\n  println(\"saved {store_persist_copy(w, \"a.store\")}\");\n}\n",
+        "struct A { n: integer, b: B? }\nstruct B { m: vector<text> }\nstruct W { t: A, u: A }\nfn main() {\n  w = W { t: A { n: 0, b: null }, u: A { n: 0, b: null } };\n  if !store_load(w, \"a.store\") { println(\"not loaded\"); return; }\n  println(\"{w.t.b!.m} {w.u.b == null}{w.u.n}\");\n}\n",
+        "[\"x\",\"y\"] true2\n",
     );
 }
 

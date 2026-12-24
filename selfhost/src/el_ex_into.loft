@@ -292,6 +292,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
         }
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
+      if e.first_pass && d >= 0 && (el::def(e, d).def_type == el::DT_TYPE_TEMPLATE || (el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE)) {
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
       el::refuse(e, "a literal of something other than a declared struct");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -925,7 +928,9 @@ pub fn any_user_call(e: el::El, ops: vector<ir::Node>) -> boolean {
       NdSet { var: _ } => { return true; },
       NdCallRef { var: _ } => { return true; },
       NdCall { def_nr } => {
-        if !starts_with(el::def(e, def_nr).name, "Op") {
+        // (A generator step runs the generator's code and moves it on: read twice, it takes two
+        // items, `@FR-G-Next`.)
+        if !starts_with(el::def(e, def_nr).name, "Op") || el::def(e, def_nr).name == "OpCoroutineNext" {
           return true;
         }
       },
@@ -1919,6 +1924,12 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             found += [fname];
             continue;
           }
+          if x.tp is TyNull {
+            if !e.first_pass {
+              el::diag_error(e, -1, "Cannot assign null to a slot of type {display_type_name(e, el_types::base(at))} — a fn-ref holds a function's identity and has no encoding for absence, so the slot cannot be cleared; assign another function, or keep the absent case in a separate field");
+            }
+            return null;
+          }
           // `@FR-L-Escape`: a fn local that ever held a closure has no record of the field's
           // own to give it (closures.rs `fn_ref_field_set`, the `Var` arm).
           held = match el_ir::unspan(x.code) { NdVar { n: hv } => el_ex_object::fn_local_captures(vars, hv, 0), _ => false };
@@ -1928,6 +1939,17 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           }
           fw = el_ex_object::fn_number_write(e, vars, r, ir::NdInt { n: field_position(e, d, fname) }, x.code, at);
           if fw == null {
+            if !e.first_pass {
+              is_branch_lit = e.p.nodes[fe!] is SIf || e.p.nodes[fe!] is SMatch || (e.p.nodes[fe!] is SBin && match e.p.nodes[fe!] { SBin { op: fbop2 } => fbop2 == "??", _ => false }) || el_ir::unspan(x.code) is NdIf;
+              if is_branch_lit {
+                el::diag_error(e, -1, "a closure chosen by an `if`, `match` or `??` cannot be stored in a struct field: {el_ex_object::FN_FIELD_CURE}");
+                return null;
+              }
+              if el_ir::unspan(x.code) is NdCall || el_ir::unspan(x.code) is NdCallRef {
+                el::diag_error(e, -1, "a closure answered by a call cannot be stored in a struct field: {el_ex_object::FN_FIELD_CURE}");
+                return null;
+              }
+            }
             el::refuse(e, "a function-valued field given something other than a named function");
             return null;
           }
@@ -1969,7 +1991,13 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           fc = el::cl(e, "OpNullRefSentinel", []);
         } else {
           x = dense_read(e, vars, x, at);
+          prev_fw2 = e.nstore_what;
+          prev_fat2 = e.at;
+          e.nstore_what = "the field";
+          e.at = e.p.nodes[fe!].at;
           fc = stored(e, vars, x, at);
+          e.nstore_what = prev_fw2;
+          e.at = prev_fat2;
         }
         if fc == null && !e.first_pass && !(x.tp is TyOptional) && el_convert::plain_enum(el_types::peel_link(x.tp)) && el_types::base(at) is TyInteger {
           // `@FR-Op-EnumNum` (`field_store_refusal`): a plain enum is no number; the cast is
@@ -3666,6 +3694,21 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           return null;
         }
         return [el_ex_object::set_field(e, d, a, r, tc!.code)];
+      }
+      // `@FR-L-Null-Tag`: a nullable record field's default is the dense record, written with its
+      // tag as the value of a field the literal names is.
+      if is_dflt && is_nullable_wrapper(e, ft) {
+        if e.first_pass {
+          return [];
+        }
+        nc = el_ex_call::call_args(e, vars, hd, pre_c, pre_t);
+        if nc == null {
+          el::refuse(e, "a hoisted field default of this type: {type_kind(ft)}");
+          return null;
+        }
+        nsyn = el_types::struct_enum_def(el_types::base(ft));
+        nslot = el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: el::def(e, nsyn).known_type }]);
+        return nullable_slot_write(e, vars, nsyn, nslot, nc!.code);
       }
       // A plain struct: the function's answer copied into the field, the function handed a
       // `__ref_N` of the struct's type.

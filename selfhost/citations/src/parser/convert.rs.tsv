@@ -38,3 +38,4 @@ registered	@FR-I-Break	the port owes it: the loft-in-loft holdout loft-suite/rul
 registered	loft#2435	the port owes it: the loft-in-loft holdout loft-suite/rules/interfaces/G-Key/2435-another-modules-type-of-one-name-is-refused-naming-both.loft shows it
 registered	@C101	the port owes it: a missing error cure (`write std::X` where a program type shadows the standard library's); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1094	the port owes it: a missing error wording (`expected X, got Y` does not tell same-named definitions apart); the program's answer is the same — loft-in-loft parity, @PLN91
+registered	@FR-R-CursorPlain	the rewrite is not in the port: src/cursor_plain.rs is `not ported` in NONE.tsv, and the port keeps every note

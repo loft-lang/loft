@@ -1,6 +1,7 @@
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -5462,6 +5462,7 @@
+diff --git a/src/parser/return_delivery.rs b/src/parser/return_delivery.rs
+--- a/src/parser/return_delivery.rs
++++ b/src/parser/return_delivery.rs
+@@ -1151,6 +1151,7 @@ impl Parser {
                  let mut a = a.clone();
                  a[0] = dest.clone();
                  out.push(Value::Call(*d, a));

@@ -1,0 +1,20 @@
+uncarried	0
+port	selfhost/src/el_definitions.loft
+port	selfhost/src/el_dispatch.loft
+port	selfhost/src/el_ex_assign.loft
+port	selfhost/src/el_ex_binary.loft
+port	selfhost/src/el_ex_call.loft
+port	selfhost/src/el_ex_cast.loft
+port	selfhost/src/el_ex_if.loft
+port	selfhost/src/el_ex_instance.loft
+port	selfhost/src/el_ex_loop.loft
+port	selfhost/src/el_ex_member.loft
+port	selfhost/src/el_ex_name.loft
+port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_frame_release.loft
+registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
+registered	@FR-E-Assert	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
+registered	loft#2090	assert is ported in el_ex_builtin.loft (intrinsic), which builds the message on the failing branch only	selfhost/src/el_ex_builtin.loft
+registered	@C182	a call through a function value steps a link-slot return to its record in el_ex_link.loft's wrap_place_call_ref, which cites it	selfhost/src/el_ex_link.loft
+registered	@PLN196	the types a store call hands over are recorded only for the layout baseline (`Data::surviving`, `loft layout`), host tooling the port does not replace
+registered	loft#757	the port owes it: a missing advice (`persist-through-field`); the program's answer is the same — loft-in-loft parity, @PLN91

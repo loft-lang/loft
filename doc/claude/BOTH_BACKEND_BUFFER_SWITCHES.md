@@ -228,6 +228,9 @@ bisect step for a wrong value or cursor out of a small function that reads a fil
 of the jump `(R-TailSelf)` makes of it — the first bisect step for a wrong answer out of a
 recursion written as a loop, and the way to see the `MAX_CALL_DEPTH` cliff it removes;
 `LOFT_TRACE_TAIL_SELF=1` names each rewrite and each decline;
+**`LOFT_TAIL_JUMP_SKIPS_BLOCK=1`** leaves off that jump what the block around the call releases
+after it writes the result, so each pass leaks it (the bisect step for a recursion that answers a
+text and grows);
 **`LOFT_TRACE_INLINE_LEAF=1`** names every inlined call, every declined leaf
 and every reduction, per function.
 
@@ -237,6 +240,12 @@ bisect step for a wrong answer, a wrong order of output or a store left unfreed 
 over a generator call or over `map`/`filter` of a cursor, a cursor over a vector included
 (the rule's vector clause runs in the parser, before the walks are decided);
 **`LOFT_TRACE_GEN_INLINE=1`** names each site inlined or kept, and why.
+
+**`LOFT_NO_CURSOR_PLAIN=1`** (`@FR-R-CursorPlain`) has every cursor over a vector or a text
+note its position and its removal at each item, whatever the type of its receiver keeps.  The
+first bisect step for a wrong `#index`, a `#remove` that removes nothing or a wrong item out
+of a cursor handed to a function; **`LOFT_TRACE_CURSOR_PLAIN=1`** names each fresh cursor a
+receiver takes, and whether it notes.
 
 **A constructor's call is its literal (`@FR-R-CtorLiteral`, default-ON, both backends, after
 the leaf inliner):** `x = ctor(args)`, where `ctor`'s body is one record literal over its
@@ -356,7 +365,12 @@ the buffers climb one per call: a function of 150 calls takes 150 hidden paramet
 caller 150 more per call, which the scope pass pays for.  The pool is disjoint from the frame's OWN promoted locals, the only buffers
 that hold data across a call.  The bisect step between the rewrite and the pool: a wrong
 value that goes away here and not under `LOFT_NO_WORK_BUFFER` is two buffers of one frame
-sharing a store they must not.
+sharing a store they must not.  A callee on the caller's cycle of calls, other than the caller
+itself, pools apart (its own `(τ, k)`): a buffer shared with it would be declined whole, and its buffers can arrive a
+round after the rest, so one pool made the caller's hidden parameters depend on the rounds,
+and a file of a `use` cycle built alone differed from its cut.
+`LOFT_NO_WORK_BUFFER_POOL_CYCLE=1` shares the one pool again (guard:
+`a_callee_on_the_cycle_pools_its_work_buffers_apart_so_a_member_alone_equals_its_cut`).
 
 **`LOFT_NO_PARAM_COPY_BUFFER=1`** (`@FR-R-Rebind`, `@FR-B-Copy`, default-ON, parse time, BOTH
 backends) gives a returned local whose one bind copies a by-value parameter

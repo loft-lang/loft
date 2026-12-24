@@ -1,7 +1,7 @@
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -16013,7 +16013,7 @@
+diff --git a/src/parser/return_promotion.rs b/src/parser/return_promotion.rs
+--- a/src/parser/return_promotion.rs
++++ b/src/parser/return_promotion.rs
+@@ -2035,7 +2035,7 @@ impl Parser {
                          || self.return_copies_a_leasing_value(&v)
                          || self.return_views_a_capture(ls, std::slice::from_ref(&v))
                          || self.return_reads_a_stored_reference(&v)

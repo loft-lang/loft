@@ -207,6 +207,8 @@ computed lazily, on demand, rather than read from a store.
                  places a COPY (H-Move lists no yield among the positions that move), so a
                  later change the generator makes does not reach the value the consumer holds;
                  for a type that owns a droppable that copy is refused (H-Copy-Refuse).
+                 The compiler reads the item in place where the copy cannot be observed
+                 (rewrites.md R-GenInline, the view clause); that changes no answer.
              Scope: a record, a struct-enum, a vector, and a tuple whose reference members
              are those (each member is handed over or copied on its own).
                - `yield` of a LAMBDA (@C128) hands over its closure record, and every HEAP value the

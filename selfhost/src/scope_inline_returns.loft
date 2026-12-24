@@ -12,6 +12,7 @@
 use ir;
 use own;
 use binds;
+use held;
 use scope_fn;
 use scope_scan;
 use scope_variants;
@@ -869,25 +870,11 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
     return null;
   }
   // `@FR-G-Own` — an ADVANCE's record is the consumer's, fresh (loft#2740).
-  match scope_fn::unspan(val) {
-    NdCall { def_nr: fn_nr0, args: cargs0 } => {
-      if fn_nr0 >= 0 && fn_nr0 < len(b.data.definitions) && b.data.definitions[fn_nr0]!.name == "OpCoroutineNext" && !env_set("LOFT_NO_ADVANCE_LIFT") && len(cargs0) > 0 {
-        cv = match scope_fn::unspan(cargs0[0]!) { NdVar { n } => n, _ => -1 };
-        if cv >= 0 && cv < scope_fn::count(f) {
-          match scope_fn::base(scope_fn::tp(f, cv)) {
-            TyIterator { step } => {
-              sopt = step is TyOptional;
-              speel = peeled(step);
-              if is_record_type(speel) {
-                return reopt(sopt, with_deps(speel, []));
-              }
-            },
-            _ => {}
-          }
-        }
-      }
-    },
-    _ => {}
+  // A cursor held in a field or an element is a cursor all the same, and a vector is handed
+  // over as a record is.
+  given = held::step_hands_over(b, f, val);
+  if given != null && !env_set("LOFT_NO_ADVANCE_LIFT") {
+    return reopt(given! is TyOptional, with_deps(peeled(given!), []));
   }
   // loft#721 — a closure call is lifted only when its target is known and returns no borrowed view.
   cr = callref_owned_return(s, b, val, f, outer_call);

@@ -109,6 +109,7 @@ ca-recv-rec	call	F-Recv	once	1	rec	s = <S>.total();
 ca-callee	call	L-Apply	once	1	fn	s = <S>(j);
 ca-fnval-arg	call	L-Apply	once	1	int	s = fnv(<S>);
 ca-lambda-body	call	L-Fn	once	1	int	g = fn(a: integer) -> integer { a + <S> }; s = g(j);
+ca-nested-fn-body	call	L-FnNested	once	1	int	fn nf(a: integer, d: integer) -> integer { if d > 0 { nf(a, d - 1) } else { a + <S> } } s = nf(j, 2);
 op-add-left	operator	E-Left	once	1	int	s = <S> + j;
 op-add-right	operator	E-Left	once	1	int	s = j + <S>;
 op-sub	operator	E-Left	once	1	int	s = j - <S>;

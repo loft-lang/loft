@@ -517,18 +517,35 @@ pub fn owns_its_binding(b: ir::Bundle, f: ir::Function, v: integer, value: ir::N
 // src/variables/mod.rs:5429 fn displaced_buffer_witness — the compiler-built buffer the CALL in
 // `value` is handed for its result; null for `None`.
 pub fn displaced_buffer_witness(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> integer? {
-  match value {
-    NdSpan { pos: _, inner } => displaced_buffer_witness(b, f, v, inner),
-    // `Value::Insert(steps) => steps.last().map(Value::unspan)`.
-    NdInsert { items } => {
-      if len(items) == 0 {
-        return null;
-      }
-      r = buffer_witness_of_call(b, f, v, items[len(items) - 1]!);
-      r
-    }
-    _ => buffer_witness_of_call(b, f, v, value),
+  buffer_witness_of_call(b, f, v, delivering_node(value))
+}
+
+// The node whose answer `value` delivers: an insert's
+// or a block's last operator, and, where that reads a local the same block binds, the value it
+// is bound to (`f()!` checks the call's answer in a temp and hands the temp on).
+fn delivering_node(value: ir::Node) -> ir::Node {
+  u = unspan_node(value);
+  steps = match u {
+    NdInsert { items } => items,
+    NdBlock { block } => block[0].operators,
+    _ => { return u; }
+  };
+  if len(steps) == 0 {
+    return u;
   }
+  last = unspan_node(steps[len(steps) - 1]!);
+  t = match last { NdVar { n } => n, _ => -1 };
+  if t >= 0 {
+    for s in rev(steps) {
+      match unspan_node(s) {
+        NdSet { var: x, inner: rhs } => if x == t {
+          return delivering_node(rhs);
+        },
+        _ => {}
+      }
+    }
+  }
+  delivering_node(last)
 }
 
 fn buffer_witness_of_call(b: ir::Bundle, f: ir::Function, v: integer, call: ir::Node) -> integer? {

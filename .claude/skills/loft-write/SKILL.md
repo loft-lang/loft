@@ -34,7 +34,9 @@ compile in a way that sends you looking in the wrong place.
    before the block, or make the block's value the binding (§ Variable scoping).
 8. **Match arms use `=>` and are comma-separated** — `->` is the return arrow; a missing comma
    reads as `Expect token ,`.
-9. **`fn` only at file scope** — inside a body write a lambda (`|x| { … }`, `fn(x: T) { … }`).
+9. **A `fn` inside a body is a local** — `fn go(n: integer) -> R { … go(n - 1) … }` captures as a
+   lambda does and may call itself; it is reached only below its definition, so two that call each
+   other, a generic one and an `operator` go to file scope.
 10. **`text`, not `string`; `integer` (64-bit), not `long`** — a literal needs no suffix (`l` and
     `d` matter only in a `#width 32` file).
 11. **A bare variant (`c = Red`) needs one owning enum** — when two enums share `Red`, write
@@ -738,7 +740,7 @@ width (`f += (n as i32)`).
 | `Cannot pass a literal or expression to a '&' parameter` | Assign to a named variable first, then pass it. `v[i]` and `s.field` work directly. |
 | `match arm separator is \`=>\`, not \`->\`` | Replace `->` with `=>` in the arm. |
 | `Expect token ,` in a `match` | Separate the arms with commas — newline-separated arms are refused. |
-| `'fn' definitions must be at file scope, not inside a function or block` | Move the helper fn out of the enclosing fn body.  Lambdas (`|x| { … }` or `fn(x: T) { … }`) are the only function-shaped values allowed inside a fn body. |
+| `'fn' definitions must be at file scope, not inside a function or block` | A generic `fn name<T>` or a `pub fn` inside a body: move it to file scope.  A plain `fn name(…) { … }` is allowed there. |
 | `ambiguous variant 'Red' (a variant of Color, Berry)` | Qualify it (`Color.Red`), or give it a typed context |
 | `error[local-out-of-scope]` | The local was bound inside a block that has ended — bind it before the block, or make the block's value the binding |
 | `` `&` has nothing to bind here: this place holds the record itself `` | A `&` into a plain record field or element — assign the record (`d.o = p`, a copy) or declare the field `reference<T>`; `d.r = &p` on a `reference<T>` field stores the pointer |

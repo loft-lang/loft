@@ -388,7 +388,7 @@ fn n_log_error(stores: &mut Stores, stack: &mut DbRef) { … }
 fn n_log_fatal(stores: &mut Stores, stack: &mut DbRef) { … }
 ```
 
-### Changes to `src/parser/control.rs` → `parse_call`
+### Changes to `src/parser/call_forms.rs` → `parse_call`
 
 Extend the `if name == "assert"` block to emit a native `n_assert` call with injected location.  Add parallel handling for `panic`, `log_info`, `log_warn`, `log_error`, `log_fatal`.
 
@@ -474,7 +474,7 @@ After parsing:
 | `src/logger.rs` | **New** — `Logger`, `RuntimeLogConfig`, `Severity`, rotation, rate-limiting, config parsing |
 | `src/database/mod.rs` | Add `logger: Option<Arc<Mutex<Logger>>>` to `Stores`; update `clone_for_worker` in `allocation.rs` |
 | `src/native.rs` | Rewrite `n_panic`/`n_assert`; add `n_log_info/warn/error/fatal` |
-| `src/parser/control.rs` | `parse_call`: special-case `panic`, `assert`, `log_*` to inject file+line |
+| `src/parser/call_forms.rs` | `parse_call`: special-case `panic`, `assert`, `log_*` to inject file+line |
 | `default/01_code.loft` | Remove `#rust` from `panic`/`assert`; add `log_info/warn/error/fatal` declarations |
 | `src/main.rs` | New CLI flags: `--generate-log-config`, `--log-conf`, `--production` |
 | `src/lib.rs` | Added `pub mod logger;` |
@@ -626,7 +626,7 @@ Changes:
 | File | Change |
 |---|---|
 | `src/parser/mod.rs` | Add `pub release_mode: bool` to `Parser` |
-| `src/parser/control.rs` | `parse_call_diagnostic`: early `Value::Null` when `release_mode`; handle `debug_assert` |
+| `src/parser/call_forms.rs` | `parse_call_diagnostic`: early `Value::Null` when `release_mode`; handle `debug_assert` |
 | `src/main.rs` | Parse `--release`; set `run_mode = Release`, `p.release_mode = true`, `production = true`; update help text |
 | `default/01_code.loft` | Add `debug_assert(test: boolean, message: text)` declaration |
 

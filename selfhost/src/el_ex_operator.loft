@@ -40,6 +40,7 @@ use el_ex_proof;
 use el_ex_link;
 use el_ex_null;
 use el_ex_tuple;
+use el_ex_substitute;
 
 // `handle_operator` (Plan-07 1.B.1): on the second pass the fault-prone arithmetic — `+ - * / %`
 // and the shifts — is wrapped in the operator's position, where the lexer stood with the operator
@@ -107,7 +108,7 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
   }
   opk = el::op_key(form);
   key = if form == "" || el_types::is_unknown(lt) || !lrec { -1 } else { find_op_method(e, form, el_types::unlink(lt)) };
-  lt_def = if key >= 0 { type_def_nr(e, el_types::unlink(lt)) } else { -1 };
+  lt_def = if key >= 0 { el_ex_substitute::type_def_nr(e, el_types::unlink(lt)) } else { -1 };
   set_src = if lt_def >= 0 { el::def(e, el::method_family(e, lt_def)).source } else { -1 };
   set_own = if set_src >= 0 { el::source_nr(e, set_src, opk) } else { -1 };
   set = if key >= 0 { if set_own >= 0 && el::def(e, set_own).def_type == el::DT_DYNAMIC { set_own } else { el::def_nr(e, opk) } } else { -1 };
@@ -139,7 +140,7 @@ pub fn operator_member(e: el::El, form: text, lt0: ir::TypeT, rt: ir::TypeT) -> 
 // key name is `key_type_name`'s — a bound holder's is `<name>#g`, under which no member is keyed (its stubs carry their arity),
 // so a type variable reaches no operator member and its order forms take the bound's `<`.
 pub fn find_op_method(e: el::El, form: text, tp: ir::TypeT) -> integer {
-  tn = type_def_nr(e, tp);
+  tn = el_ex_substitute::type_def_nr(e, tp);
   if tn < 0 {
     return -1;
   }
@@ -406,6 +407,12 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       v = ex(v.code, match v.tp { TyRefVar { inner } => inner, _ => v.tp });
     }
     vb = el_types::base(v.tp);
+    // `@FR-G-Mono` — the operand is still a type variable, so which null test it wants is not
+    // known here: the site is marked, on both passes, and the instance asks at the bound type
+    // (`lower_tv_blocks`).  The block's type is the operand's.
+    if el_types::type_var(e, vb) >= 0 {
+      return ex(el_ir::v_block([v.code], v.tp, if op == "==" { "tvnulleq" } else { "tvnullne" }), ir::TyBoolean);
+    }
     // `@FR-T-Absent` — a tuple a program writes down EXISTS, whatever its members hold: its
     // null test is constantly false.  An in-flight `(τ…)?` is absent iff every member is null
     // (`coalesce_not_null`, negated).
@@ -475,7 +482,8 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       // this frame's to free (loft#920), and a projection is a view into its temp's store,
       // which the temp's own lift releases: a work ref would free it a second time
       // (`@FR-H-FreeTwice`).
-      proj = match el_ir::unspan(v.code) { NdCall { def_nr: pd } => el_ex_base::projection_op(el::def(e, pd).name), _ => false };
+      // An item a cursor keeps (`peek(c)`) is the cursor's in the same way.
+      proj = match el_ir::unspan(v.code) { NdCall { def_nr: pd } => el_ex_base::projection_op(el::def(e, pd).name) || el::def(e, pd).name == "OpCursorPeek", _ => false };
       if !(el_ir::unspan(v.code) is NdVar) && !proj && len(el_types::deps(v.tp)) == 0 && !e.first_pass {
         w = el_vars::work_ref(vars, el_types::with_deps(v.tp, []));
         if !vars.inline_refs.contains(w) {
@@ -770,7 +778,7 @@ pub fn three_way_compare(e: el::El, vars: el_vars::Vars, a: Ex, b: Ex) -> Ex {
   }
   tv = el_types::type_var(e, el_types::base(a.tp));
   if tv >= 0 {
-    stub = el::def_nr(e, el_ex_base::bound_stub_name(el::def(e, tv).name, el::op_key("compare"), 2));
+    stub = el::def_nr(e, el_ex_substitute::bound_stub_name(el::def(e, tv).name, el::op_key("compare"), 2));
     if stub >= 0 {
       r = el_ex_call::call_args(e, vars, stub, [a.code, b.code], [a.tp, b.tp]);
       if r != null {

@@ -1080,6 +1080,9 @@ impl Parser {
         // before the walks are decided, so the generator's walk is judged with the body of
         // the loop it now stands in.
         crate::gen_inline::rewrite_program_early(&mut self.data);
+        // `@FR-R-CursorPlain` — a cursor that stays one notes its position and its removal
+        // only for a receiver whose type keeps them.
+        crate::cursor_plain::rewrite_program(&mut self.data);
         // `@FR-I-Position`, `@FR-R-WalkPlain` — refuse visible vector reorders under an active
         // walk and register only vector/slice walks that an element move, `CallRef`, or `yield`
         // can reach.

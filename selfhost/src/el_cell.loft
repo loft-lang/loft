@@ -180,6 +180,9 @@ pub fn flip(e: el::El, vars: el_vars::Vars) -> vector<ir::Node> {
     if cd < 0 {
       continue;
     }
+    if vars.vars[v].value_const {
+      continue;
+    }
     if vars.vars[v].argument {
       sh = el_vars::add_variable(vars, "__bx_{n.name}", el_vars::tp(vars, v), el_vars::Made);
       el_vars::set_var_type(vars, sh, ir::TyReference { n: cd, dep: [] });
@@ -281,7 +284,8 @@ pub struct Place {
 }
 
 fn target_cell(e: el::El, vars: el_vars::Vars, target: integer) -> Place? {
-  name = match e.p.nodes[target] { SName { name: n, member } => if member == "" { n } else { "" }, _ => "" };
+  peeled = match e.p.nodes[target] { SPostfix { op: dop, e: dpe } => if dop == "?" && dpe != null { dpe! } else { target }, _ => target };
+  name = match e.p.nodes[peeled] { SName { name: n, member } => if member == "" { n } else { "" }, _ => "" };
   if name == "" {
     return null;
   }
@@ -395,6 +399,17 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
   // In the lambda the field is written with the read's own setter (a text: `OpSetTextReplace`).
   setter = if c.v < 0 && el_types::base(vt) is TyText { "OpSetTextReplace" } else { "OpSet{op_suffix(vt)}" };
   val = x.code;
+  discharged = op != "=" && match e.p.nodes[target] { SPostfix { op: dop2 } => dop2 == "?", _ => false };
+  seed_ops: vector<ir::Node> = [];
+  if discharged && !e.first_pass {
+    if el_types::base(vt) is TyInteger {
+      seed_ops = [el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromInt", [el::cl(e, "OpGetInt", [c.place, ir::NdInt { n: 0 }])])]), el::cl(e, "OpSetInt", [c.place, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), ir::NdInsert { items: [] })];
+    } else if el_types::base(vt) is TyFloat {
+      seed_ops = [el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromFloat", [el::cl(e, "OpGetFloat", [c.place, ir::NdInt { n: 0 }])])]), el::cl(e, "OpSetFloat", [c.place, ir::NdInt { n: 0 }, ir::NdFloat { f: 0.0 }]), ir::NdInsert { items: [] })];
+    } else if el_types::base(vt) is TyText {
+      seed_ops = [el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [el::cl(e, "OpGetText", [c.place, ir::NdInt { n: 0 }])])]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdText { s: "" }]), ir::NdInsert { items: [] })];
+    }
+  }
   if op != "=" {
     bin = op[..-1];
     if el_types::base(vt) is TyText {
@@ -408,11 +423,11 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
         _ = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
         el_vars::mark_user_appended(vars, c.v, "parse_assign_inner");
         w = el_vars::work_text(vars);
-        return ex(ir::NdInsert { items: [el::cl(e, "OpClearText", [ir::NdVar { n: w }]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, cur.code]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdVar { n: w }])] }, ir::TyVoid);
+        return ex(ir::NdInsert { items: seed_ops + [el::cl(e, "OpClearText", [ir::NdVar { n: w }]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, cur.code]), el::cl(e, "OpAppendText", [ir::NdVar { n: w }, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, ir::NdVar { n: w }])] }, ir::TyVoid);
       }
       f = el_vars::create_unique(vars, "field", ir::TyText { dep: [] });
       fv = ir::NdVar { n: f };
-      return ex(ir::NdInsert { items: [el_ir::v_set(f, cur.code), el::cl(e, "OpAppendText", [fv, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
+      return ex(ir::NdInsert { items: seed_ops + [el_ir::v_set(f, cur.code), el::cl(e, "OpAppendText", [fv, x.code]), el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, fv])] }, ir::TyVoid);
     }
     r = call_op(e, vars, bin, [cur.code, x.code], [vt, x.tp], spelled: op);
     if el_types::is_unknown(r.tp) {
@@ -454,7 +469,10 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
   write = el::cl(e, setter, [c.place, ir::NdInt { n: 0 }, conv!]);
   if c.v >= 0 && (first || !el_vars::was_defined(vars, c.v)) {
     el_vars::set_defined(vars, c.v);
-    return ex(ir::NdInsert { items: [el_ir::v_set(c.v, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: c.v }, ir::NdInt { n: el::def(e, c.cd).known_type }]), write] }, ir::TyVoid);
+    return ex(ir::NdInsert { items: [el_ir::v_set(c.v, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: c.v }, ir::NdInt { n: el::def(e, c.cd).known_type }])] + seed_ops + [write] }, ir::TyVoid);
+  }
+  if len(seed_ops) > 0 {
+    return ex(ir::NdInsert { items: seed_ops + [write] }, ir::TyVoid);
   }
   ex(write, ir::TyVoid)
 }

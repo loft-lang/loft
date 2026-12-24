@@ -1,22 +1,7 @@
-diff --git a/src/parser/collections.rs b/src/parser/collections.rs
---- a/src/parser/collections.rs
-+++ b/src/parser/collections.rs
-@@ -8512,9 +8512,8 @@ use #count instead"
-             return true;
-         };
-         // The special form calls a function it names at compile time (`Value::Int(d)`); a
--        // function VALUE — a variable, a parameter, a field, a capturing lambda — is the
--        // declaration's to call, through its body.  One the declaration does not take comes
--        // here so `parse_reduce` can name what does not fit (loft#1959).
-+        // fn-ref VARIABLE or a capturing lambda is the declaration's to call, through its body —
-+        // the special form refused them ("function must be a compile-time constant").
-         let constant_fn = matches!(list.get(2).map(Value::unspan), Some(Value::Int(_)));
-         if !constant_fn && self.builtin_selected(source, "reduce", types).is_some() {
-             return false;
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -16389,62 +16389,6 @@ impl Parser {
+diff --git a/src/parser/call_forms.rs b/src/parser/call_forms.rs
+--- a/src/parser/call_forms.rs
++++ b/src/parser/call_forms.rs
+@@ -1768,62 +1768,6 @@ impl Parser {
      // - Worker's first parameter must be a reference to T (type checked by name).
      // - Return type must be a primitive: integer, long, float, or boolean.
      // - Extra arg count must match the worker's extra parameters (args[1..]).
@@ -79,7 +64,7 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
      /// Compiler special-case for `reduce(v: vector<T>, init: U, f: fn(U, T) -> U) -> U`.
      /// Generates inline bytecode equivalent to a left-fold over the vector.
      /// Does a value of this type live in a STORE (or a text buffer) rather than in the
-@@ -16472,14 +16416,7 @@ impl Parser {
+@@ -1854,14 +1798,7 @@ impl Parser {
      pub(crate) fn parse_reduce(&mut self, val: &mut Value, list: &[Value], types: &[Type]) -> Type {
          self.state_route("parse_reduce");
          if self.first_pass {
@@ -95,7 +80,7 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
                  types[1].clone()
              } else {
                  Type::Unknown(0)
-@@ -16581,19 +16518,8 @@ impl Parser {
+@@ -1956,19 +1893,8 @@ impl Parser {
          // answers what it accumulates.  The accumulator IS the fold's first parameter, so the
          // initial value is converted into it rather than the other way round; unchecked, a
          // float init folded through an integer function read the float's bits as an integer.
@@ -117,7 +102,7 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
          // Still unresolved: neither the init nor the signature said what this folds into.
          // Refuse and name the hole — a variable with no type reaches codegen as `Never`,
          // which is an internal compiler error on `--native` and an empty read on the
-@@ -16636,11 +16562,7 @@ impl Parser {
+@@ -2011,11 +1937,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -130,3 +115,18 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
              );
              return Type::Unknown(0);
          };
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -9630,9 +9630,8 @@ use #count instead"
+             return true;
+         };
+         // The special form calls a function it names at compile time (`Value::Int(d)`); a
+-        // function VALUE — a variable, a parameter, a field, a capturing lambda — is the
+-        // declaration's to call, through its body.  One the declaration does not take comes
+-        // here so `parse_reduce` can name what does not fit (loft#1959).
++        // fn-ref VARIABLE or a capturing lambda is the declaration's to call, through its body —
++        // the special form refused them ("function must be a compile-time constant").
+         let constant_fn = matches!(list.get(2).map(Value::unspan), Some(Value::Int(_)));
+         if !constant_fn && self.builtin_selected(source, "reduce", types).is_some() {
+             return false;

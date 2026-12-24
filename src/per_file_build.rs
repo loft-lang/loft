@@ -210,6 +210,14 @@ fn fresh(hdr: &Path, lib: &Lib) -> bool {
         && keys.components == Some(loft::headers::components_of_file(&lib.path))
 }
 
+/// Does the store hold the code of `lib`: its unit, which is empty only where the file declares
+/// no function (`@bodied`)?  An empty unit of any other file is one an earlier loft stored over
+/// the good one ([`store_absent_unit`]), and every link against it fails.
+fn has_unit(units: &Path, lib: &Lib) -> bool {
+    let bodied = lib.keys.as_ref().is_some_and(|k| k.bodied);
+    fa::metadata(unit_file(units, &lib.path)).is_ok_and(|m| m.len() > 0 || !bodied)
+}
+
 /// The state directory of program `abs_file`.
 fn state_dir(abs_file: &str) -> PathBuf {
     let p = Path::new(abs_file);
@@ -301,9 +309,7 @@ pub(crate) fn prepare(
     // A file with no stored unit is built again too: a build that failed may have written its
     // header and nothing else.
     let mut dirty: HashSet<usize> = (0..libs.len())
-        .filter(|&i| {
-            !fresh(&hdr, &libs[i]) || !fa::exists(unit_file(&prepared.units, &libs[i].path))
-        })
+        .filter(|&i| !fresh(&hdr, &libs[i]) || !has_unit(&prepared.units, &libs[i]))
         .collect();
     // Each level's groups use only groups of earlier levels: a level's jobs run at once.
     let level_of = levels_of(&libs, &groups);
@@ -917,7 +923,7 @@ fn run_job(
     let mut rows = Vec::new();
     for m in members {
         if !stored.contains(&m.path) {
-            store_unit(&prepared.units, &m.path, "")?;
+            store_absent_unit(&prepared.hdr, &prepared.units, &m.path, &m.label)?;
         }
         rows.push((
             m.path.clone(),
@@ -984,6 +990,29 @@ fn stored_unit(prepared: &Prepared, path: &str, body: &str) -> String {
         loft::c::SPLIT_UNIT,
         loft::source_name::name(path, &roots)
     )
+}
+
+/// The C a job wrote holds no unit of its own member `path`.  The file declares only interfaces
+/// or types, and its unit is stored empty — or a job beside this one parsed the file from
+/// source first and left its header, which this job then placed instead of building the file.
+/// Its header says which (`@bodied`), and that job stored the unit beside it: storing an empty
+/// one over it lost every function of the file at the link.  A level removes its files' headers
+/// before its first job, so in a level of more files than jobs at once a file queued late meets
+/// this whenever an earlier job uses it.
+fn store_absent_unit(hdr: &Path, units: &Path, path: &str, label: &str) -> Result<(), String> {
+    let missing =
+        || format!("loft: the build of {path} wrote no code for the functions it declares");
+    // No header at all: neither this job nor another built the file.
+    let keys = read_keys(&with_ext(&header_file(hdr, label), "keys")).ok_or_else(missing)?;
+    if !keys.bodied {
+        return store_unit(units, path, "");
+    }
+    // The header was removed before this level's jobs ran and moves after its unit is stored, so
+    // a unit found here is of the current source.
+    if fa::read_to_string(unit_file(units, path)).is_ok_and(|u| !u.is_empty()) {
+        return Ok(());
+    }
+    Err(missing())
 }
 
 fn store_unit(units: &Path, path: &str, text: &str) -> Result<(), String> {
@@ -1175,4 +1204,45 @@ fn record_program_uses(data: &Data, prepared: &Prepared) {
     }
     let f = prepared.state.join("main.uses");
     let _ = fa::write(&f, text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A member another job of the level built first keeps that job's unit, a file of types
+    /// alone is stored empty, and a file whose functions nobody wrote stops the build — where
+    /// each was stored empty, and the link named hundreds of undefined functions.
+    #[test]
+    fn a_member_without_code_never_empties_the_unit_another_job_stored() {
+        let dir = std::env::temp_dir().join(format!("loft_absent_unit_{}", std::process::id()));
+        let (hdr, units) = (dir.join("hdr"), dir.join("units"));
+        fa::create_dir_all(&hdr).unwrap();
+        fa::create_dir_all(&units).unwrap();
+        let keys = |label: &str, text: &str| {
+            fa::write(with_ext(&header_file(&hdr, label), "keys"), text).unwrap();
+        };
+        let read = |path: &str| fa::read_to_string(unit_file(&units, path)).unwrap();
+
+        keys("built", "@source 1\n@bodied 1\n");
+        store_unit(&units, "/p/built.loft", "int f(void);").unwrap();
+        assert_eq!(
+            store_absent_unit(&hdr, &units, "/p/built.loft", "built"),
+            Ok(())
+        );
+        assert_eq!(read("/p/built.loft"), "int f(void);");
+
+        keys("types", "@source 1\n");
+        store_unit(&units, "/p/types.loft", "stale").unwrap();
+        assert_eq!(
+            store_absent_unit(&hdr, &units, "/p/types.loft", "types"),
+            Ok(())
+        );
+        assert_eq!(read("/p/types.loft"), "");
+
+        keys("lost", "@source 1\n@bodied 1\n");
+        assert!(store_absent_unit(&hdr, &units, "/p/lost.loft", "lost").is_err());
+        assert!(store_absent_unit(&hdr, &units, "/p/none.loft", "none").is_err());
+        let _ = fa::remove_dir_all(&dir);
+    }
 }

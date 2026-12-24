@@ -11,20 +11,26 @@
 //
 // A lambda in an arm got a name for the lambdas that capture the choice to hold it under
 // (`el_fn_sources::name_arm_closures`).  Where none did, the name goes, and the arm is its lambda.
+// A call's closure keeps its name in a loop: the next pass releases it under that name.
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use scope_fn;
 use ir_pass_tree;
+use scope_capture_copy;
+use scope_displaced_closure;
 
 // Write every held answer of the bodies from `from` on where it is given.
 pub fn answer_in_place(b: ir::Bundle, from: integer) {
   for d_nr in from..len(b.data.definitions) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
       if d.def_type == 1 && len(d.code) > 0 {
+        bind_first_closures(d);
         found: vector<integer> = [];
         arm_names(d.code[0]!, d.variables, found);
-        names = [for v in found if null_sets(d.code[0]!, v) == 1 && mentions(d.code[0]!, v) == 3 { v }];
+        kept: vector<integer> = [];
+        called_in_loop(d.code[0]!, false, kept);
+        names = [for v in found if !kept.contains(v) && null_sets(d.code[0]!, v) == 1 && mentions(d.code[0]!, v) == 3 { v }];
         if len(names) > 0 {
           d.code = [unname(d.code[0]!, names)];
         }
@@ -44,11 +50,133 @@ pub fn answer_in_place(b: ir::Bundle, from: integer) {
       }
       found: vector<integer> = [];
       find(d.code[0]!, true, d.variables, found);
-      held = [for r in found if mentions(d.code[0]!, r) == 2 { r }];
+      held = [for r in found if mentions(d.code[0]!, r) == 2 && !gives_a_locals_closure(b, d.variables, d.code[0]!, r) { r }];
       if len(held) > 0 {
         d.code = [write(d.code[0]!, held)];
       }
     }
+  }
+}
+
+// `@FR-L-CapOwn` — `f = made(1); r = same(f); r`: may what `r` is given be the closure a local of this
+// frame still names, handed back by a call?  Then `r` stays: it is the name the release of `f` stands
+// down for, and the call alone at the exit has none.
+fn gives_a_locals_closure(b: ir::Bundle, f: ir::Function, n: ir::Node, r: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => if var == r && hands_back(b, f, inner) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if gives_a_locals_closure(b, f, c, r) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does a call in `n` answer a function value and take one a local of the frame may name?
+fn hands_back(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      g = b.data.definitions[def_nr]!;
+      if g.def_type == 1 && !ir_pass_tree::is_operator(g) && scope_fn::base(g.returned[0] ?? ir::TyVoid) is TyFunction
+        && len([for a in args if !scope_displaced_closure::takes_closure(b, def_nr, a#index) && lends(b, f, a) { 1 }]) > 0 {
+        return true;
+      }
+    },
+    NdCallRef { args } => if len([for a in args if lends(b, f, a) { 1 }]) > 0 { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if hands_back(b, f, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn lends(b: ir::Bundle, f: ir::Function, a: ir::Node) -> boolean {
+  scope_displaced_closure::value_may_carry(b, a, f) && reads_a_local(f, a)
+}
+
+fn reads_a_local(f: ir::Function, n: ir::Node) -> boolean {
+  match n {
+    NdVar { n: x } => if !scope_fn::is_argument(f, x) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if reads_a_local(f, c) {
+      return true;
+    }
+  }
+  false
+}
+
+FIRST = "arm closure first ";
+
+// `fwd = made(1); if c { fwd = oth; }`: where a lambda captures the first closure under the name the
+// parser gave it (`el_fn_sources::name_displaced_closure`), `fwd = made(1)` binds that name, and `fwd`
+// from it.
+fn bind_first_closures(d: ir::Definition) {
+  for x in d.variables.variables {
+    name = x#index;
+    if !starts_with(x.name, FIRST) || mentions(d.code[0]!, name) == 0 {
+      continue;
+    }
+    v = scope_fn::var(d.variables, x.name[size(FIRST)..]);
+    if v < 0 {
+      continue;
+    }
+    at = Binding { v: v, name: name, tp: scope_fn::tp(d.variables, v), done: false };
+    code = bind_first(d.code[0]!, at);
+    match code {
+      NdBlock { block } => if at.done {
+        bl = ir_pass_tree::with_operators(block[0]!, [scope_fn::v_set(name, ir::NdNull)] + [for o in block[0]!.operators { o }]);
+        code = ir::NdBlock { block: [bl] };
+      },
+      _ => {}
+    }
+    d.code = [code];
+  }
+}
+
+struct Binding {
+  v: integer,
+  name: integer,
+  tp: ir::TypeT,
+  done: boolean
+}
+
+// `n` with the first value it gives `at.v` held by `at.name` first.
+fn bind_first(n: ir::Node, at: Binding) -> ir::Node {
+  if at.done {
+    return n;
+  }
+  match n {
+    NdSet { var, inner } => if var == at.v && !(scope_fn::unspan(inner) is NdNull) {
+      at.done = true;
+      named = [scope_fn::v_set(at.name, inner), ir::NdVar { n: at.name }];
+      return scope_fn::v_set(var, ir::NdBlock { block: [ir_pass_tree::block("arm closure", named, at.tp, scope_fn::NONE)] });
+    },
+    _ => {}
+  }
+  all = scope_fn::children(n);
+  if len(all) == 0 { n } else { ir_pass_tree::with_children(n, [for c in all { bind_first(c, at) }]) }
+}
+
+// Adds the names given to a call's closure in a loop.
+fn called_in_loop(n: ir::Node, in_loop: boolean, out: vector<integer>) {
+  if in_loop {
+    v = named_value(n);
+    if v >= 0 {
+      given = match scope_fn::children(n)[0]! { NdSet { inner } => inner, _ => ir::NdNull };
+      if scope_capture_copy::built(given) is NdNull {
+        out += [v];
+      }
+    }
+  }
+  for c in scope_fn::children(n) {
+    called_in_loop(c, in_loop || n is NdLoop, out);
   }
 }
 

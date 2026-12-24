@@ -1803,7 +1803,7 @@ pub fn coalesce_left_assoc() -> bool {
 }
 
 /// `@FR-M-Once`: a guarded `match` arm folds its guard into its own condition, so the rest of
-/// the match is lowered once (`parser::control::guarded_arm`).  `LOFT_NO_GUARD_ARM=1` places
+/// the match is lowered once (`parser::match_arms::guarded_arm`).  `LOFT_NO_GUARD_ARM=1` places
 /// the rest twice instead — once in the guard's else-branch, once in the pattern test's — the
 /// lowering that grows the match exponentially in its guards; values are the same either way,
 /// so it is the first bisect step for a guarded arm that answers differently.
@@ -2177,6 +2177,23 @@ pub fn trace_vec_copy() -> bool {
 pub fn work_buffer_pool_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL"))
+}
+
+/// `LOFT_NO_WORK_BUFFER_POOL_CYCLE=1` — a callee on its caller's cycle of calls takes its work
+/// buffers from the caller's one pool again, instead of a pool of its own
+/// (`Parser::pooled_work_buffer`, `@FR-R-WorkBuffer`).  The bisect step for a frame whose
+/// buffers moved with the split.
+/// `LOFT_RENUMBER_VARS=1` — the C names and orders a function's variables by its code
+/// (`Cx::c_rank`): the arguments, then each local where the body first names it.  Off, they go
+/// by variable number, which pass 1 decides (@PLN253 B7).
+pub fn renumber_vars_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_RENUMBER_VARS"))
+}
+
+pub fn work_buffer_pool_by_cycle_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL_CYCLE"))
 }
 
 /// `LOFT_NO_WORK_BUFFER=1` — a vector local that never leaves its frame keeps its store
@@ -4332,6 +4349,14 @@ pub fn tail_jump_frees_buffer() -> bool {
     *ON.get_or_init(|| env_set("LOFT_TAIL_JUMP_FREES_BUFFER"))
 }
 
+/// `LOFT_TAIL_JUMP_SKIPS_BLOCK=1` — a self tail call's jump out of a block that writes the
+/// result skips what that block releases after the write again (`opt::tail_self::deliver_in`).
+#[must_use]
+pub fn tail_jump_skips_block() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_TAIL_JUMP_SKIPS_BLOCK"))
+}
+
 /// `LOFT_NO_ENUM_CAPTURE_SHARE=1` — `@FR-L-CapHeap`: a struct-enum capture is copied into the
 /// closure record at its creation again, instead of shared as a struct capture is
 /// (`Parser::closure_attr_type`).  The bisect step for a closure over an enum with fields that
@@ -6044,4 +6069,13 @@ pub fn buffer_member_view_off() -> bool {
 pub fn yield_fn_refuse_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_YIELD_FN_REFUSE"))
+}
+
+/// `LOFT_NO_DISPLACED_CLOSURE_RELEASE=1` — an assignment of a fn local that is captured or
+/// returned later leaks the call's closure it displaces (`f = made(1); f = made(2); f`).  The
+/// cure's switch, so the store checker can be shown to report the leak (`@FR-L-CapOwn`).
+#[must_use]
+pub fn displaced_closure_release_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_DISPLACED_CLOSURE_RELEASE"))
 }

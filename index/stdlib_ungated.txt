@@ -385,6 +385,7 @@ __iface_825#1_#next
 i_3K#1_n_null_first_less
 i_7integer_n_sum
 n___cursor_text
+n___cursor_text_plain
 n___cursor_text_slice
 n___ledger
 n___ledger_div

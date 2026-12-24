@@ -32,6 +32,7 @@ use el_ex_deliver;
 use el_ex_into;
 use ir_same_read;
 use ir_vr_shape;
+use el_ex_tail_view;
 
 // A returned call copied into the return buffer `rb` builds its answer in a buffer of this
 // frame's own, never in `rb`: handed `rb`, the copy
@@ -213,7 +214,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
         }
       }
     } else if record_read(e, x) {
-      root = el_expressions::read_root(e, x);
+      root = el_ex_tail_view::read_root(e, x);
       root_deps = match root { NdBlock { block: rb2 } => el_types::deps(rb2[0].result[0] ?? ir::TyVoid), _ => [] };
       rt = match root {
         NdCall { def_nr } => if !starts_with(el::def(e, def_nr).name, "Op") && heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0 { el::def(e, def_nr).returned[0] ?? ir::TyVoid } else { ir::TyVoid },
@@ -377,7 +378,8 @@ pub fn copy_source_may_be_absent(e: el::El, vars: el_vars::Vars, n: ir::Node) ->
       if nm == "OpGetField" && len(args) == 3 {
         return copy_source_may_be_absent(e, vars, args[0]!);
       }
-      starts_with(nm, "OpGet") || !starts_with(nm, "Op") && heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0
+      // (A generator's look or step answers null once it has ended, `@FR-G-Next`.)
+      starts_with(nm, "OpGet") || nm == "OpCursorPeek" || nm == "OpCoroutineNext" || !starts_with(nm, "Op") && heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0
     },
     _ => false
   }
@@ -853,7 +855,9 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
   // constant index non-null, and an overrun is still null — nothing stops a running calculation,
   // `@C80` — so `r = v[0]; r` answers null for an empty `v`, `@FR-N-Road`) — except a loop's own
   // element, which the loop binds only to one that exists (`LOFT_NO_ELEMENT_VIEW_ABSENT` unset).
-  if len(seen) > 0 && el_types::is_collection(el_types::base(t)) && !el_vars::was_loop_var(vars, seen[0]!) {
+  // So may the item a generator's look answered (`x = peek(g)`, `@FR-I-Peek`): it is null once the
+  // generator has ended.
+  if len(seen) > 0 && (el_types::is_collection(el_types::base(t)) || el_types::base(t) is TyIterator) && !el_vars::was_loop_var(vars, seen[0]!) {
     return true;
   }
   rd = heap_def(el_types::base(t));
@@ -1228,7 +1232,13 @@ pub fn stray_returns(ops: vector<ir::Node>, buf: integer) -> integer {
 // A literal `mid_deliver` delivered into `buf`: its block ends copying itself in and answering
 // `buf` (`materialize_vector_arms_into`).
 pub fn delivered_into(n: ir::Node, buf: integer) -> boolean {
-  !(el_ir::unspan(n) is NdVar) && arms_all_var(n, buf)
+  match el_ir::unspan(n) {
+    NdVar { n: bv } => bv == buf,
+    NdIf { t, f } => delivered_into(t, buf) && delivered_into(f, buf),
+    NdInsert { items } => len(items) > 0 && delivered_into(items[-1] ?? ir::NdNull, buf),
+    NdBlock { block } => len(block[0].operators) > 0 && delivered_into(el_ir::last(block[0].operators), buf),
+    _ => false
+  }
 }
 
 // The `return`s among `ops` that answer a fresh literal, at any depth.
@@ -1303,7 +1313,7 @@ pub fn buffer_returns(ops: vector<ir::Node>, buf: integer) -> integer {
   for op in ops {
     match el_ir::unspan(op) {
       NdReturn { inner } => {
-        if arms_all_var(inner, buf) {
+        if el_ir::unspan(inner) == ir::NdVar { n: buf } || delivered_into(inner, buf) || (el_ir::unspan(inner) is NdIf && arms_all_var(inner, buf)) {
           r += 1;
         }
       },

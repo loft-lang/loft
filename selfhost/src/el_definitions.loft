@@ -55,6 +55,7 @@ use el_keys;
 use el_head_cells;
 use el_convert;
 use el_diag;
+use el_advice;
 use el_ex_instance;
 use el_ex_literal;
 use el_ex_null;
@@ -64,6 +65,8 @@ use el_def_types;
 use el_def_place_return;
 use per_file;
 use el_headers;
+use el_ex_text_return;
+use el_ex_substitute;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
@@ -474,6 +477,7 @@ pub fn resolve_adopted_stubs(e: el::El) {
   e.forward_generic_sites = [];
   rewrite_adopted_stubs(e);
   e.adopted = [];
+  refresh_bound_method_stubs(e);
   record_deferred_lambda_fields(e);
   lay_out_deferred(e);
 }
@@ -820,6 +824,19 @@ pub struct Argument {
   pub name_made: boolean = false
 }
 
+// `Parser::bind_own_name`: the bind of a nested `fn`'s own name, ahead of the body that reads it.
+fn with_own_name(code: ir::Node, bind: ir::Node) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: with_own_name(inner, bind) },
+    NdBlock { block } => {
+      b = block[0]!;
+      b.operators = [bind] + b.operators;
+      ir::NdBlock { block: [b] }
+    },
+    _ => code
+  }
+}
+
 pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = [], made: boolean = false) -> text {
   reserved_fn = !e.default && !is_op && !made && (name_in == "assert" || name_in == "panic" || name_in == "sizeof" || name_in == "debug_assert");
   kw_fn = !e.default && !is_op && !made && starts_with(name_in, "#kw#");
@@ -829,6 +846,8 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if kw_fn && el::declares(e) {
     el::diag_error(e, at, "`{name_in[4..]}` is a keyword and cannot name a function; choose another name");
   }
+  own_fn = e.own_fn_name;
+  e.own_fn_name = "";
   // `@FR-Op-Def` — an `operator` whose name backs no form is refused on the second pass by the
   // name as written; its definition takes a private name so that it collides with nothing first
   // (`operator index(…)` met the stdlib's `index`).
@@ -972,7 +991,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           // (`minted_default_nr`: a later pass follows the first pass's decision, and a default
           // inside a method may be a method too, made under the key `fn_key` gives it.)
           dflt_key = if len(arguments) > 0 { fn_key(e, dflt_nm, [arguments[0]]) } else { "" };
-          minted = !e.first_pass && (el::made_nr(e, "n_{dflt_nm}") >= 0 || (dflt_key != "" && el::made_nr(e, dflt_key) >= 0));
+          minted = !el::declares(e) && (el::made_nr(e, "n_{dflt_nm}") >= 0 || (dflt_key != "" && el::made_nr(e, dflt_key) >= 0));
           param_hoist = !el_def_fields::reads_dollar(e, init!) && !(e.p.nodes[init!] is SNull) && (forward_call || el_def_fields::hoists_default(e, init!, t!) || el_def_fields::reads_field(e, init!) || heap_default || e.p.nodes[init!] is SMatch || (e.p.nodes[init!] is SIf && el_def_fields::builds_value(e, init!)) || minted);
           d = if empty_amp { ir::NdVar { n: len(arguments) } } else if tp != null && !amp && len(tvars) == 0 && len(e.type_vars) == 0 && !starts_with(name, "__") && param_hoist && can_hoist {
             if tuple_hoist && !el_ex_closure::holds_lambda(e, init!) {
@@ -1522,7 +1541,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
               _ = el_vars::promote_tuple_param(vars, hv);
             }
           },
-          _ => if el_ex_base::is_value_param(e, ha.typedef) {
+          _ => if el_ex_substitute::is_value_param(e, ha.typedef) {
             _ = el_vars::promote_tuple_param(vars, hv);
           }
         }
@@ -1558,7 +1577,26 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     reading = el_rows::open(e);
     body_diag0 = len(e.diags.entries);
     body_ref0 = len(e.refused);
+    // `Parser::name_in_own_body` (`@FR-L-FnNested`): the local a nested `fn` reads its own name as,
+    // the function itself over the captures this call was handed, borrowed for the call.
+    own_v = -1;
+    if own_fn != "" {
+      own_t = match el_ex_closure::closure_fn_type(e, e.context) {
+        TyFunction { args: owa, result: owr, consts: owc } => ir::TyFunction { args: owa, result: owr, dep: if e.closure_var >= 0 { [e.closure_var] } else { [] }, consts: owc },
+        _ => ir::TyVoid
+      };
+      own_v = el_vars::var(vars, own_fn);
+      if own_v < 0 {
+        own_v = el_vars::add_variable(vars, own_fn, own_t, el_vars::Written);
+      }
+      el_vars::set_var_type(vars, own_v, own_t);
+      el_vars::set_defined(vars, own_v);
+      el_vars::in_use(vars, own_v, true);
+    }
     code = el_cell::seed_cells(el_expressions::parse_code(e, vars, body ?? 0), seeds);
+    if own_v >= 0 && el_ir::reads_var(code, own_v) {
+      code = with_own_name(code, el_ir::v_set(own_v, ir::NdFnRef { def_nr: e.context, var: if e.closure_var >= 0 { e.closure_var } else { 65535 }, t: [el_vars::tp(vars, own_v)] }));
+    }
     if e.first_pass && match code { NdBlock { block: ptb } => (ptb[0].result[0] ?? ir::TyVoid) is TyUnknown && len(ptb[0].operators) > 0 && match el_ir::unspan(ptb[0].operators[-1]!) { NdBlock { block: _ } => false, _ => true }, _ => false } && !e.p1_untyped_tail.contains(e.context) {
       e.p1_untyped_tail += [e.context];
     }
@@ -1597,7 +1635,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       // (A text answer: the lambda takes its hidden `&text` buffer now, as a declared text
       // result takes it at its block's end, @P227.)
       if el_types::base(it) is TyText {
-        el_expressions::text_return(e, vars, vars.tail_tp[0] ?? ir::TyVoid);
+        el_ex_text_return::text_return(e, vars, vars.tail_tp[0] ?? ir::TyVoid);
       }
     }
     // A body answering a function value is typed as the declared function type: the closure
@@ -1714,6 +1752,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made {
     bclean = len(e.refused) == body_ref0 && len([for de in e.diags.entries[body_diag0..] if de.level >= diagnostics::DG_ERROR { 1 }]) == 0;
     el_diag::check_fn_used_and_const(e, vars, e.context, body!, params, body_clean: bclean);
+    name_at = el::name_tok(e, at, name);
+    el_advice::check_complexity(e, e.context, body!, name_at);
+    el_advice::check_signature(e, e.context, name_at);
   }
   // `@FR-M-Fixed` — carry `&` link edges past function body storage so `check_match_guards`
   // sees every name of a matched place (`@FR-M-Absent` tracks absent-subject matches on `El`).
@@ -2020,7 +2061,7 @@ fn type_mentions_assoc(e: el::El, t: ir::TypeT) -> boolean {
 // Does `t` name a header variable of the function being read?
 pub fn mentions_type_var(e: el::El, t: ir::TypeT) -> boolean {
   for tv in e.type_vars {
-    if el_ex_base::type_mentions(t, tv.holder) {
+    if el_ex_substitute::type_mentions(t, tv.holder) {
       return true;
     }
   }
@@ -2144,17 +2185,17 @@ pub fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
         continue;
       }
       method = interface_method_name(c.name);
-      stub = el_ex_base::bound_stub_name(hname, method, len(c.attributes));
+      stub = el_ex_substitute::bound_stub_name(hname, method, len(c.attributes));
       if el::def_nr(e, stub) >= 0 {
         continue;
       }
       for a in 1..10 {
-        if !method.starts_with("Op") && a != len(c.attributes) && el::def_nr(e, el_ex_base::bound_stub_name(hname, method, a)) >= 0 {
+        if !method.starts_with("Op") && a != len(c.attributes) && el::def_nr(e, el_ex_substitute::bound_stub_name(hname, method, a)) >= 0 {
           el::refuse(e, "two bounds requiring one method at two arities");
           return false;
         }
       }
-      rt = el_ex_base::substitute(c.returned[0] ?? ir::TyVoid, self_nr, href);
+      rt = el_ex_substitute::substitute(c.returned[0] ?? ir::TyVoid, self_nr, href);
       rb = el_types::base(rt);
       heap = rb is TyReference || rb is TyVector || match rb { TyEnum { is_ref } => is_ref, _ => false };
       if rb is TyTuple {
@@ -2162,49 +2203,74 @@ pub fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
         return false;
       }
       sd = el::add_def(e, stub, pos, el::DT_FUNCTION);
-      for a in c.attributes {
-        na = el::attribute(a.name, el_ex_base::substitute(a.typedef[0] ?? ir::TyVoid, self_nr, href));
-        na.value_const = a.value_const;
-        na.name_made = a.name_made;
-        na.value = a.value;
-        e.b.data.definitions[sd].attributes += [na];
-      }
-      // A stub's ABI is its implementation's (I9-text, @PLAN59): a text answer takes the hidden
-      // `__work_1: &text` a concrete method's text return adds, a heap answer the hidden
-      // `__retbuf` of its base, which the stub's result borrows.  A builtin implementation
-      // takes neither, and the instance drops the trailing argument.
-      if !c.returned_ref && rb is TyText {
-        wb = el::attribute("__work_1", ir::TyRefVar { inner: ir::TyText { dep: [] } });
-        wb.hidden = true;
-        wb.name_made = true;
-        e.b.data.definitions[sd].attributes += [wb];
-      }
-      if !c.returned_ref && heap {
-        rbuf = el::attribute("__retbuf", el_types::without_deps(rb));
-        rbuf.name_made = true;
-        rbuf.hidden = true;
-        e.b.data.definitions[sd].attributes += [rbuf];
-        // (A `-> Self?` answer borrows the buffer the same way, behind its `?`.)
-        rbd = el_types::with_deps(el_types::without_deps(rb), [len(el::def(e, sd).attributes) - 1]);
-        rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
-      } else if c.returned_ref && (heap || keyed(rb)) && len(c.attributes) > 0 {
-        rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
-        rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
-      }
-      e.b.data.definitions[sd].returned = [rt];
-      e.b.data.definitions[sd].operator_form = c.operator_form;
-      e.b.data.definitions[sd].returned_ref = c.returned_ref;
-      e.b.data.definitions[sd].returned_const = c.returned_const;
+      e.bound_method_stubs += [sd, c#index, holder];
+      fill_bound_stub_sig(e, sd, c#index, holder);
       // (A `-> Self?` vector answer is not carried past its stub: registered as Rust registers it,
       // then refused by name.  Record and struct-enum `-> Self?` answers share their dense twin's
       // `__retbuf` ABI, `@FR-N-Road`, loft#1934.)
-      if rb is TyVector && rt is TyOptional {
+      rt_chk = el::def(e, sd).returned[0] ?? ir::TyVoid;
+      if (el_types::base(rt_chk) is TyVector) && (rt_chk is TyOptional) {
         el::refuse(e, "a bound method answering a tuple, a keyed collection or a nullable heap value");
         return false;
       }
     }
   }
   true
+}
+
+fn fill_bound_stub_sig(e: el::El, sd: integer, child_nr: integer, holder: integer) {
+  self_nr = el::def_nr(e, "Self");
+  href = ir::TyReference { n: holder, dep: [] };
+  c = el::def(e, child_nr);
+  rt = el_ex_substitute::substitute(c.returned[0] ?? ir::TyVoid, self_nr, href);
+  rb = el_types::base(rt);
+  heap = rb is TyReference || rb is TyVector || match rb { TyEnum { is_ref } => is_ref, _ => false };
+  e.b.data.definitions[sd].attributes = [];
+  for a in c.attributes {
+    na = el::attribute(a.name, el_ex_substitute::substitute(a.typedef[0] ?? ir::TyVoid, self_nr, href));
+    na.value_const = a.value_const;
+    na.name_made = a.name_made;
+    na.value = a.value;
+    e.b.data.definitions[sd].attributes += [na];
+  }
+  // A stub's ABI is its implementation's (I9-text, @PLAN59): a text answer takes the hidden
+  // `__work_1: &text` a concrete method's text return adds, a heap answer the hidden
+  // `__retbuf` of its base, which the stub's result borrows.
+  if !c.returned_ref && rb is TyText {
+    wb = el::attribute("__work_1", ir::TyRefVar { inner: ir::TyText { dep: [] } });
+    wb.hidden = true;
+    wb.name_made = true;
+    e.b.data.definitions[sd].attributes += [wb];
+  }
+  if !c.returned_ref && heap {
+    rbuf = el::attribute("__retbuf", el_types::without_deps(rb));
+    rbuf.name_made = true;
+    rbuf.hidden = true;
+    e.b.data.definitions[sd].attributes += [rbuf];
+    rbd = el_types::with_deps(el_types::without_deps(rb), [len(el::def(e, sd).attributes) - 1]);
+    rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
+  } else if c.returned_ref && (heap || keyed(rb)) && len(c.attributes) > 0 {
+    rbd = el_types::with_deps(el_types::without_deps(rb), [0]);
+    rt = if rt is TyOptional { ir::TyOptional { inner: rbd } } else { rbd };
+  }
+  e.b.data.definitions[sd].returned = [rt];
+  e.b.data.definitions[sd].operator_form = c.operator_form;
+  e.b.data.definitions[sd].returned_ref = c.returned_ref;
+  e.b.data.definitions[sd].returned_const = c.returned_const;
+}
+
+fn refresh_bound_method_stubs(e: el::El) {
+  bi = 0;
+  #decreases len(e.bound_method_stubs) - bi
+  while bi + 2 < len(e.bound_method_stubs) {
+    sd = e.bound_method_stubs[bi]!;
+    cnr = e.bound_method_stubs[bi + 1]!;
+    hnr = e.bound_method_stubs[bi + 2]!;
+    if sd >= 0 && sd < len(e.b.data.definitions) && cnr >= 0 && cnr < len(e.b.data.definitions) && hnr >= 0 && hnr < len(e.b.data.definitions) {
+      fill_bound_stub_sig(e, sd, cnr, hnr);
+    }
+    bi += 3;
+  }
 }
 
 pub fn keyed(t: ir::TypeT) -> boolean {
@@ -2370,7 +2436,7 @@ fn promote_forward_value_params(e: el::El) {
       if p < 0 || !vars.vars[p]!.argument || starts_with(el_vars::label(vars, p), "__") || el_vars::tp(vars, p) is TyRefVar {
         continue;
       }
-      if !el_ex_base::is_value_param(e, el_def_types::stub_type(e, el_vars::tp(vars, p))) || el_vars::var(vars, "__tp_{el_vars::name_of(vars, p)}", el_vars::Made) >= 0 || (da.name == "self" && el_def_types::is_hook_key(el::def(e, d).name)) {
+      if !el_ex_substitute::is_value_param(e, el_def_types::stub_type(e, el_vars::tp(vars, p))) || el_vars::var(vars, "__tp_{el_vars::name_of(vars, p)}", el_vars::Made) >= 0 || (da.name == "self" && el_def_types::is_hook_key(el::def(e, d).name)) {
         continue;
       }
       _ = el_vars::promote_tuple_param(vars, p);
@@ -2478,7 +2544,7 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
   // are methods as any other; the cascades a type holding a droppable takes are refused after
   // the passes, `refuse_drop_cascades`.)
   t = arguments[0].typedef;
-  tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
+  tn = el_ex_substitute::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
   if tn < 0 {
     return "";
   }
@@ -2591,6 +2657,22 @@ pub fn add_made_fn(e: el::El, key: text, name: text, arguments: vector<Argument>
   d
 }
 
+// `Data::answered_by_form`: is `x.name(…)` on this receiver a standard method the parser answers
+// by its form — `map`, `filter` and `reduce` on a generator or a keyed collection, whose stdlib
+// declarations are over `vector<T>`, and `len` on an `index`?
+fn answered_by_form(name: text, receiver: ir::TypeT) -> boolean {
+  t = el_types::base(el_types::peel_link(receiver));
+  if name == "map" || name == "filter" || name == "reduce" {
+    return t is TyIterator || el_ex_base::keyed_kind(t);
+  }
+  name == "len" && t is TyIndex
+}
+
+// The redefinition of a standard method, reported; the definition takes no slot on the type.
+fn stdlib_method_error(e: el::El, name: text, tn: integer) {
+  el::diag_error(e, -1, "`{name}` is a stdlib method on `{el::def(e, tn).name}` — a type's methods are global, so `x.{name}(…)` can't be two things; rename yours, or drop it (the stdlib already provides it)");
+}
+
 pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos: ir::Position) -> integer {
   tn = -1;
   // The receiver's slot this definition takes over, as the nullability twin's dense half.
@@ -2599,7 +2681,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
   builtin_left = name.starts_with("#") && el_dispatch::builtin_left_operand(e, name[1..], [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) >= 0;
   if len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both") && !builtin_left {
     t = arguments[0].typedef;
-    tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
+    tn = el_ex_substitute::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
     // (`method_family`: a method on a generic instance takes its member on the TEMPLATE —
     // `at: fn t_4Grid_at` on `Grid`, not on `Grid<T>`.)
     if tn >= 0 && el::def(e, tn).instance_of >= 0 {
@@ -2642,12 +2724,22 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
             tn = -1;
             break;
           }
+          if slot >= 0 && el::def(e, slot).source == el::STD_SOURCE && !new_nullable {
+            stdlib_method_error(e, name, tn);
+            tn = -1;
+            break;
+          }
           el::refuse(e, "a method whose name its receiver already carries: {name}");
           return -1;
         }
       }
+      // A standard method no declaration carries, so it left no member to collide with (loft#2972).
+      if tn >= 0 && e.source != el::STD_SOURCE && answered_by_form(name, t) {
+        stdlib_method_error(e, name, tn);
+        tn = -1;
+      }
       if take_slot >= 0 {
-        tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
+        tn = el_ex_substitute::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
       }
     }
   }

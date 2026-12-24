@@ -1,0 +1,146 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// Part of the coroutine runtime (`@I84`): the places a generator handle is held in, and what a
+// step of it gives.
+
+use ir;
+use binds;
+use lower;
+use loop_shape;
+
+// The static type of `v` where a handle is held — a variable, a tuple member, a
+// field of a record or an element of a vector (`@FR-G-Hold`); null for any other value.
+pub fn held_type(b: ir::Bundle, f: ir::Function, v: ir::Node) -> ir::TypeT? {
+  match loop_shape::unspan(v) {
+    NdVar { n } => peel(f.variables[n]!.type_def[0] ?? ir::TyVoid),
+    NdTupleGet { var, idx } => match binds::base(f.variables[var]!.type_def[0] ?? ir::TyVoid) {
+      TyTuple { elems } => elems[idx],
+      _ => null,
+    },
+    NdCall { def_nr, args } => {
+      name = b.data.definitions[def_nr]!.name;
+      if name == "OpGetVector" && len(args) > 0 {
+        vt = held_type(b, f, args[0]!) ?? return null;
+        return match binds::base(vt) {
+          TyVector { inner, dep: _ } => inner,
+          _ => null,
+        };
+      }
+      if name == "OpGetRecord" && len(args) > 0 {
+        ct = held_type(b, f, args[0]!) ?? return null;
+        r = match binds::base(ct) {
+          TyHash { n, names: _, dep: _ } => n,
+          TySorted { n, keys: _, dep: _ } => n,
+          TyIndex { n, keys: _, dep: _ } => n,
+          TyRadix { n, names: _, dep: _ } => n,
+          TyTrie { n, key: _, dep: _ } => n,
+          _ => -1,
+        };
+        return if r < 0 { null } else { ir::TyReference { n: r, dep: [] } };
+      }
+      if (name == "OpGetDbRef" || name == "OpGetField") && len(args) > 1 {
+        pos = match loop_shape::unspan(args[1]!) {
+          NdInt { n } => n,
+          _ => return null,
+        };
+        tp = held_type(b, f, args[0]!) ?? return null;
+        match binds::base(tp) {
+          TyReference { n, dep: _ } => {
+            def = b.data.definitions[n]!;
+            known = def.known_type;
+            for a in def.attributes {
+              for fl in types_fields(b, known) {
+                if fl.name == a.name && fl.position == pos {
+                  return peel(a.typedef[0] ?? ir::TyVoid);
+                }
+              }
+            }
+            return null;
+          },
+          // A stored tuple's member (`stored_tuple_offsets`), read off its definition.
+          TyTuple { elems } => return tuple_member_type(b, elems, pos),
+          _ => return if pos == 0 { tp } else { null },
+        }
+      }
+      null
+    },
+    _ => null,
+  }
+}
+
+// The type of the member of a stored tuple of `elems` whose field sits at byte `pos`, read off
+// the `__tuple<…>` definition it is stored as (its name each member's `Type::name`), or null.
+fn tuple_member_type(b: ir::Bundle, elems: vector<ir::TypeT>, pos: integer) -> ir::TypeT? {
+  key = lower::tuple_key(b, elems);
+  if key == null {
+    return null;
+  }
+  name = key!;
+  dn = -1;
+  for def in b.data.definitions {
+    if dn < 0 && def.name == name {
+      dn = def#index;
+    }
+  }
+  if dn < 0 {
+    return null;
+  }
+  fs = types_fields(b, b.data.definitions[dn]!.known_type);
+  if len(fs) != len(elems) {
+    return null;
+  }
+  at = -1;
+  absent = false;
+  for fl in fs {
+    if fl.position == 65535 {
+      absent = true;
+    } else if fl.position == pos {
+      at = fl#index;
+    }
+  }
+  if absent || at < 0 || at >= len(b.data.definitions[dn]!.attributes) { null } else { peel(b.data.definitions[dn]!.attributes[at]!.typedef[0] ?? ir::TyVoid) }
+}
+
+pub fn types_fields(b: ir::Bundle, tp: integer) -> vector<ir::DbField> {
+  if tp < 0 || tp >= len(b.types) {
+    return [];
+  }
+  match b.types[tp].parts[0] {
+    PtStruct { fields } => fields,
+    PtEnumValue { value: _, fields } => fields,
+    _ => [],
+  }
+}
+
+fn peel(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyRefVar { inner } => inner,
+    TyOptional { inner } => inner,
+    _ => t,
+  }
+}
+
+// The item type a generator step (`g#next`, `OpCoroutineNext`) hands its consumer when that is
+// one store the consumer owns (`@FR-G-Own`): a record, a struct-enum or a vector.  The step
+// carries no type, so the item's is read from the place its cursor is held in.
+pub fn step_hands_over(b: ir::Bundle, f: ir::Function, v: ir::Node) -> ir::TypeT? {
+  match loop_shape::unspan(v) {
+    NdCall { def_nr, args } => {
+      if (b.data.definitions[def_nr]?.name ?? "") != "OpCoroutineNext" || len(args) == 0 {
+        return null;
+      }
+      store_item(b, f, args[0]!)
+    },
+    _ => null,
+  }
+}
+
+// The item type of the generator held at `place` when an item is one store (a record, a
+// struct-enum or a vector): what a step hands over (`@FR-G-Own`) and a look shows (`@FR-I-Peek`).
+pub fn store_item(b: ir::Bundle, f: ir::Function, place: ir::Node) -> ir::TypeT? {
+  cursor = held_type(b, f, place) ?? return null;
+  match binds::base(cursor) {
+    TyIterator { step, inner: _ } => if match binds::base(step) { TyReference { n: _, dep: _ } => true, TyEnum { n: _, is_ref, dep: _ } => is_ref, TyVector { inner: _, dep: _ } => true, _ => false } { step } else { null },
+    _ => null,
+  }
+}

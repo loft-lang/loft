@@ -20,7 +20,7 @@
 //! discards the new store and leaves the old one as it was.
 
 use crate::database::{
-    BaseKind, Field, FieldFrom, How, Iterated, LayoutDesc, LayoutNode, Parts, Stores, Type,
+    BaseKind, Field, FieldFrom, Held, How, Iterated, LayoutDesc, LayoutNode, Parts, Stores, Type,
     UpgradeMap,
 };
 use crate::keys::DbRef;
@@ -70,6 +70,25 @@ struct Run<'m> {
     scratch: Option<u16>,
     /// Filling a routine's `old` record: its elements are copies, never the record a stored
     /// reference names.
+    projecting: bool,
+    /// How many values deep the conversion is on this stack.
+    depth: u32,
+    /// The collections and children [`MAX_DEPTH`] values down, converted from here once the
+    /// rest is ([`Stores::convert_later`]): a list of any length needs no stack as deep as it.
+    later: Vec<Later>,
+}
+
+/// How many nested values the conversion follows on its own stack.
+const MAX_DEPTH: u32 = 1000;
+
+/// A conversion put off: [`Stores::convert`]'s arguments, and whether it fills a routine's
+/// `old` record.
+#[derive(Clone, Copy)]
+struct Later {
+    pair: usize,
+    from: DbRef,
+    to: DbRef,
+    into: Container,
     projecting: bool,
 }
 
@@ -247,6 +266,8 @@ impl Stores {
                 from,
                 scratch: None,
                 projecting: false,
+                depth: 0,
+                later: Vec::new(),
             };
             let built = self.upgrade_into_new_store(&mut run, slot, new_root);
             match built {
@@ -380,8 +401,10 @@ impl Stores {
         let back = self.allocations[slot as usize].get_u32_raw(PRIMARY, 4);
         self.allocations[dst_slot as usize].set_u32_raw(PRIMARY, 4, back);
         run.rec_map.insert(PRIMARY, to);
+        let owed_from = self.owed.fills.len();
         let converted = self
             .convert(run, 0, &from, &to, Container::At(to, new_root))
+            .and_then(|()| self.convert_later(run, owed_from))
             .and_then(|()| self.repoint_references(run, slot, dst_slot));
         match converted {
             Ok(()) => {
@@ -452,10 +475,63 @@ impl Stores {
         }
     }
 
-    /// Convert the value at `from` (old layout) through pair `pair` into `to` (new layout).
+    /// Convert everything [`Self::convert`] put off, and what that puts off in turn.  What a
+    /// value put off owes — its fills, its routines — goes BEFORE what is owed already: a
+    /// record's routine runs after everything below it is filled (`@FR-L-Upgrade-Old`).
+    fn convert_later(&mut self, run: &mut Run, owed_from: usize) -> Result<(), String> {
+        if run.later.is_empty() {
+            return Ok(());
+        }
+        let mut pending = vec![std::mem::take(&mut run.pending)];
+        let mut owed = vec![self.owed.fills.split_off(owed_from)];
+        while let Some(l) = run.later.pop() {
+            run.projecting = l.projecting;
+            self.convert(run, l.pair, &l.from, &l.to, l.into)?;
+            pending.push(std::mem::take(&mut run.pending));
+            owed.push(self.owed.fills.split_off(owed_from));
+        }
+        run.projecting = false;
+        run.pending = pending.into_iter().rev().flatten().collect();
+        self.owed.fills.extend(owed.into_iter().rev().flatten());
+        Ok(())
+    }
+
+    /// Convert the value at `from` (old layout) through pair `pair` into `to` (new layout), or
+    /// put it off ([`Run::later`]) where it lies deep and is a collection or a child: no key is
+    /// either, so the record that holds it is filed the same without it.
     /// `into` says where a collection's elements are filed: the record and field that hold
     /// it, or the store root.
     fn convert(
+        &mut self,
+        run: &mut Run,
+        pair: usize,
+        from: &DbRef,
+        to: &DbRef,
+        into: Container,
+    ) -> Result<(), String> {
+        if run.depth >= MAX_DEPTH
+            && matches!(
+                run.map.pairs[pair].how,
+                How::Elements { .. } | How::Child { .. }
+            )
+        {
+            run.later.push(Later {
+                pair,
+                from: *from,
+                to: *to,
+                into,
+                projecting: run.projecting,
+            });
+            return Ok(());
+        }
+        run.depth += 1;
+        let done = self.convert_at(run, pair, from, to, into);
+        run.depth -= 1;
+        done
+    }
+
+    /// [`Self::convert`] of a value that is converted now.
+    fn convert_at(
         &mut self,
         run: &mut Run,
         pair: usize,
@@ -550,6 +626,7 @@ impl Stores {
                 Ok(())
             }
             How::Elements { elem } => self.convert_elements(run, *elem, from, old_tp, into),
+            How::Child { .. } => self.convert_child(run, &p.how, from, to, into),
         }
     }
 
@@ -576,6 +653,84 @@ impl Stores {
             self.allocations[to.store_nr as usize].set_byte(to.rec, to.pos, 0, 0);
         }
         Ok(())
+    }
+
+    /// `@FR-L-OutOfLine` — the value the field at `from` holds, out of line or inline, converted
+    /// to where the new layout holds it: a fresh record of the new store that the field at `to`
+    /// names, or the field itself.  An absent child, and one whose variant is gone, is absent in
+    /// the new store.
+    fn convert_child(
+        &mut self,
+        run: &mut Run,
+        how: &How,
+        from: &DbRef,
+        to: &DbRef,
+        into: Container,
+    ) -> Result<(), String> {
+        let How::Child { elem, was, now } = *how else {
+            return Err("not the plan of an out-of-line value".to_string());
+        };
+        let st = &self.allocations[from.store_nr as usize];
+        let tag = |r: &DbRef| st.get_byte(r.rec, r.pos, 0);
+        let src = match was {
+            Held::Out => DbRef {
+                store_nr: from.store_nr,
+                rec: st.get_u32_raw(from.rec, from.pos),
+                pos: 8,
+            },
+            Held::Inline => *from,
+            Held::Tagged { at, some } if tag(from) == i32::from(some) => DbRef {
+                pos: from.pos + u32::from(at),
+                ..*from
+            },
+            Held::Tagged { .. } => DbRef::NULL,
+        };
+        let absent = src.rec == 0
+            || src.rec == DbRef::ABSENT_REC
+            || match &run.map.pairs[elem].how {
+                How::Variants { to: map, .. } => usize::try_from(tag(&src) - 1)
+                    .ok()
+                    .and_then(|i| map.get(i).copied().flatten())
+                    .is_none(),
+                _ => false,
+            };
+        let tp = run.map.pairs[elem].new;
+        let words = self.child_rec_words(tp);
+        let st = &mut self.allocations[to.store_nr as usize];
+        let (dst, into) = match now {
+            Held::Out if absent => {
+                st.set_u32_raw(to.rec, to.pos, 0);
+                return Ok(());
+            }
+            Held::Inline | Held::Tagged { .. } if absent => {
+                st.set_byte(to.rec, to.pos, 0, 0);
+                return Ok(());
+            }
+            Held::Out => {
+                let rec = st.claim(words);
+                st.zero_fill(rec);
+                st.set_u32_raw(to.rec, to.pos, rec);
+                let child = DbRef {
+                    store_nr: to.store_nr,
+                    rec,
+                    pos: 8,
+                };
+                (child, Container::At(child, tp))
+            }
+            Held::Inline => (*to, into),
+            Held::Tagged { at, some } => {
+                st.set_byte(to.rec, to.pos, 0, i32::from(some));
+                let payload = DbRef {
+                    pos: to.pos + u32::from(at),
+                    ..*to
+                };
+                (payload, Container::At(payload, tp))
+            }
+        };
+        if was == Held::Out && !run.projecting {
+            run.rec_map.insert(src.rec, dst);
+        }
+        self.convert(run, elem, &src, &dst, into)
     }
 
     /// A stored reference: null stays null; any other is set aside until every record it can
@@ -871,6 +1026,8 @@ impl Stores {
             let elem_tp = run.map.pairs[elem].new;
             let pending_from = run.pending.len();
             let owed_from = self.owed.fills.len();
+            let later_from = run.later.len();
+            let fixups_from = run.fixups.len();
             self.convert(run, elem, &src, &rec, Container::At(rec, elem_tp))?;
             self.record_finish(&parent, &rec, parent_tp, field);
             let stage = rec;
@@ -904,6 +1061,16 @@ impl Stores {
                     moved(d);
                     moved(old);
                 }
+                // So do what was put off, and the references still to be written.
+                for l in &mut run.later[later_from..] {
+                    moved(&mut l.to);
+                    match &mut l.into {
+                        Container::At(d, _) | Container::Field(d, _, _) => moved(d),
+                    }
+                }
+                for (d, _) in &mut run.fixups[fixups_from..] {
+                    moved(d);
+                }
                 if src.pos == 8
                     && let Some(d) = run.rec_map.get_mut(&src.rec)
                 {
@@ -925,15 +1092,7 @@ impl Stores {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-                let place = match into {
-                    Container::Field(_, tp, f) => match &self.types[tp as usize].parts {
-                        Parts::Struct(fs) | Parts::EnumValue(_, fs) => {
-                            format!("{}.{}", self.types[tp as usize].name, fs[f as usize].name)
-                        }
-                        _ => self.types[coll_tp as usize].name.clone(),
-                    },
-                    Container::At(..) => self.types[coll_tp as usize].name.clone(),
-                };
+                let place = self.container_name(&into, coll_tp);
                 return Err(format!(
                     "{place}: two stored records share the key [{key}] under the new \
                      definition, so one of them would be lost"
@@ -941,6 +1100,16 @@ impl Stores {
             }
         }
         Ok(())
+    }
+
+    /// The collection `into`, of type `coll_tp`, as a refusal names it.
+    fn container_name(&self, into: &Container, coll_tp: u16) -> String {
+        if let Container::Field(_, tp, f) = into
+            && let Parts::Struct(fs) | Parts::EnumValue(_, fs) = &self.types[*tp as usize].parts
+        {
+            return format!("{}.{}", self.types[*tp as usize].name, fs[*f as usize].name);
+        }
+        self.types[coll_tp as usize].name.clone()
     }
 
     /// `@FR-L-Upgrade-Old` — fill the `old` record of `item`'s routine from the stored record

@@ -47,6 +47,7 @@ use el_ex_closure;
 use el_drop;
 use el_ex_vector;
 use el_tret;
+use el_ex_substitute;
 
 // `argument_hint` of `callee_param_hint(d, i)`, for a short lambda: the `fn(…)` parameter `i` of
 // `d` declares types a `|…|` argument there.  A template's parameter (closed over its bindings,
@@ -66,7 +67,7 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
       el_types::open_instance_bindings(e, d, fb.vars, fb.types);
       tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
       for bt in fb.types {
-        gt = substitute(gt, fb.vars[bt#index] ?? -1, bt);
+        gt = el_ex_substitute::substitute(gt, fb.vars[bt#index] ?? -1, bt);
       }
       gt = el_types::close_open(e, gt, tbinds);
     }
@@ -74,13 +75,13 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
       TyFunction { args: ga, result: gr, dep: gd, consts: gc } => {
         open_arg = false;
         for x in ga {
-          if over_type_var(e, x) {
+          if over_foreign_type_var(e, x) {
             open_arg = true;
           }
         }
         if !open_arg {
           vars.lambda_node = node;
-          vars.lambda_hint = ir::TyFunction { args: ga, result: if over_type_var(e, gr) { ir::TyUnknown { n: 0 } } else { gr }, dep: gd, consts: gc };
+          vars.lambda_hint = ir::TyFunction { args: ga, result: if over_foreign_type_var(e, gr) { ir::TyUnknown { n: 0 } } else { gr }, dep: gd, consts: gc };
         }
       },
       _ => {}
@@ -128,6 +129,17 @@ fn over_type_var(e: el::El, t: ir::TypeT) -> boolean {
   }
 }
 
+fn over_foreign_type_var(e: el::El, t: ir::TypeT) -> boolean {
+  tvs: vector<integer> = [];
+  el_dispatch::collect_type_vars(e, t, tvs);
+  for tv in tvs {
+    if len([for ctv in e.type_vars if ctv.holder == tv { 1 }]) == 0 {
+      return true;
+    }
+  }
+  false
+}
+
 // An argument read under its hint: a seeded literal built at its element type, any other
 // expression as it reads.
 pub fn hinted_argument(e: el::El, vars: el_vars::Vars, node: integer, elem: ir::TypeT, d: integer = -1, i: integer = -1, sofar: vector<ir::TypeT> = []) -> Ex {
@@ -156,7 +168,7 @@ fn param_enum(e: el::El, d: integer, i: integer, sofar: vector<ir::TypeT>) -> in
     sb = template_binding(e, d, sofar);
     if sb != null {
       for bt in sb!.types {
-        pt = substitute(pt, sb!.vars[bt#index] ?? -1, bt);
+        pt = el_ex_substitute::substitute(pt, sb!.vars[bt#index] ?? -1, bt);
       }
     }
   }
@@ -175,7 +187,7 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
       sb = template_binding(e, d, sofar);
       if sb != null {
         for bt in sb!.types {
-          pt = substitute(pt, sb!.vars[bt#index] ?? -1, bt);
+          pt = el_ex_substitute::substitute(pt, sb!.vars[bt#index] ?? -1, bt);
         }
       }
       match el_types::base(pt) {
@@ -279,10 +291,10 @@ pub fn hinted_literal(e: el::El, d: integer, args: vector<integer>, first: integ
 pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> boolean {
   match n {
     NdCall { def_nr } => {
-      kr_stub = key_rest(el::def(e, def_nr).name);
-      is_to_text = stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && kr_stub == "#to_text" && (visible_count(el::def(e, def_nr)) == 1 || visible_count(el::def(e, def_nr)) == 2);
-      is_content_eq = stub_call(e, def_nr, h) && (kr_stub == "OpEq" || kr_stub == "#eq") && (el_types::base(bound) is TyTuple || (type_def_nr(e, el_types::base(bound)) >= 0 && el_dispatch::content_comparable(e, type_def_nr(e, el_types::base(bound)))));
-      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::enum_order_stub(e, def_nr, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_instance::order_form(el::def(e, def_nr).name) != "" && el_ex_operator::operator_member(e, "compare", bound, bound) >= 0) {
+      kr_stub = el_ex_substitute::key_rest(el::def(e, def_nr).name);
+      is_to_text = el_ex_substitute::stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && kr_stub == "#to_text" && (el_ex_substitute::visible_count(el::def(e, def_nr)) == 1 || el_ex_substitute::visible_count(el::def(e, def_nr)) == 2);
+      is_content_eq = el_ex_substitute::stub_call(e, def_nr, h) && (kr_stub == "OpEq" || kr_stub == "#eq") && (el_types::base(bound) is TyTuple || (el_ex_substitute::type_def_nr(e, el_types::base(bound)) >= 0 && el_dispatch::content_comparable(e, el_ex_substitute::type_def_nr(e, el_types::base(bound)))));
+      if el_ex_substitute::stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_substitute::bound_op_member(e, def_nr, h, bound) < 0 && el_ex_substitute::re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_substitute::enum_order_stub(e, def_nr, bound) < 0 && el_ex_substitute::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_instance::order_form(el::def(e, def_nr).name) != "" && el_ex_operator::operator_member(e, "compare", bound, bound) >= 0) {
         return false;
       }
     },
@@ -389,6 +401,18 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
       match a {
         TyVector { inner: ai } => bind_type_vars(e, pi, ai, b, false),
         _ => { b.ok = false; }
+      }
+    },
+    // `@FR-G-Mono` — a cursor parameter binds through what it steps and what it walks
+    // (`iterator<T>` against `iterator<integer>`), as `zip_children` pairs them; a cursor
+    // against anything else relates to nothing and binds nothing.
+    TyIterator { step: ps, inner: pin } => {
+      match a {
+        TyIterator { step: ast, inner: ain } => {
+          bind_type_vars(e, ps, ast, b, false);
+          bind_type_vars(e, pin, ain, b, false);
+        },
+        _ => {}
       }
     },
     // A tuple parameter binds through its members, pairwise (`vector<(T, U)>` against
@@ -522,7 +546,7 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
   el_types::open_instance_bindings(e, d, fb_vars, fb_types, at: at);
   r0 = el::def(e, d).returned[0] ?? ir::TyVoid;
   from_tv = len([for tv in fb_vars if match el_types::base(r0) { TyReference { n: rn } => rn == tv, _ => false } { 1 }]) > 0;
-  r = el_ex_base::bind_holders(e, r0, fb_vars, fb_types);
+  r = el_ex_substitute::bind_holders(e, r0, fb_vars, fb_types);
   pos = if at >= 0 { el::pos_at(e, el::past_call(e, at)) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } };
   if el::def(e, d).returned_ref {
     rb = el_types::base(r);
@@ -557,7 +581,7 @@ pub fn substitute_var(t: ir::TypeT, h: integer, bound: ir::TypeT) -> ir::TypeT {
       if (so is TyOptional) { so } else { ir::TyOptional { inner: so } }
     },
     TyRefVar { inner } => ir::TyRefVar { inner: substitute_var(inner, h, bound) },
-    _ => substitute(t, h, bound)
+    _ => el_ex_substitute::substitute(t, h, bound)
   }
 }
 
@@ -646,14 +670,18 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
           _ => {}
         }
       }
+      // (A step's marker names the item's type for the instance, `retarget_steps`.)
+      if bl.name == "tvstepitem" {
+        return "";
+      }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
-      lowered = bl.name == "tvnull" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvtupleelem" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
+      lowered = bl.name == "tvnull" || bl.name == "tvnullvalue" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvtupleelem" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
       if (!lowered && bl.name.starts_with("tv")) || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }
       // (A tuple over the variable — the body a `-> (T, integer)` builds, loft#1365 — is
       // substituted with the block's result, `substitute_code`.)
-      if bl.name != "tvreduce" && bl.name != "tvselect" && bl.name != "tvselectarg" && !bare_over(bl.result[0] ?? ir::TyVoid, h, tuples: true) {
+      if bl.name != "tvreduce" && bl.name != "tvselect" && bl.name != "tvselectarg" && !el_ex_substitute::bare_over(bl.result[0] ?? ir::TyVoid, h, tuples: true) {
         return "a block over the variable";
       }
     },
@@ -693,9 +721,9 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         return "a `{w}` over the variable";
       }
       // (`@FR-G-Assoc`: an associated-type holder sits in a later parameter — `__retbuf`, `extra`.)
-      stub = stub_call(e, def_nr, h) || key_spelling(cd.name).contains("#g");
+      stub = el_ex_substitute::stub_call(e, def_nr, h) || el_ex_substitute::key_spelling(cd.name).contains("#g");
       for a in cd.attributes {
-        if type_mentions(a.typedef[0] ?? ir::TyVoid, h) && !stub && cd.def_type != el::DT_GENERIC && el_ex_base::placeholder_instance_template(e, def_nr) < 0 {
+        if el_ex_substitute::type_mentions(a.typedef[0] ?? ir::TyVoid, h) && !stub && cd.def_type != el::DT_GENERIC && el_ex_substitute::placeholder_instance_template(e, def_nr) < 0 {
           return "a call over the variable";
         }
         if (a.name == "tp" || a.name.ends_with("_tp")) && row != el::NO_TYPE {
@@ -1220,7 +1248,7 @@ pub fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn:
       first = !declared.contains(v);
       declared += [v];
       u = match el_ir::unspan(inner) { NdVar { n: un } => un, _ => -1 };
-      tv_typed = v >= 0 && v < len(tmpl_fn.variables) && type_mentions(tmpl_fn.variables[v]!.type_def[0] ?? ir::TyVoid, h);
+      tv_typed = v >= 0 && v < len(tmpl_fn.variables) && el_ex_substitute::type_mentions(tmpl_fn.variables[v]!.type_def[0] ?? ir::TyVoid, h);
       if u >= 0 && u != v && tv_typed && u < len(vars.vars) && !vars.vars[v]!.argument && !el_types::deps(el_vars::tp(vars, v)).contains(u) {
         src = el_types::base(el_types::peel_link(el_vars::tp(vars, u)));
         rep = match src {
@@ -1376,10 +1404,6 @@ pub fn copy_returned_views_into(e: el::El, node: ir::Node, copy: integer, owned:
 }
 
 pub fn overfilled_call(e: el::El, vars: el_vars::Vars, def: ir::Definition, given: vector<ir::Node>) -> boolean {
-  if def.def_type == el::DT_GENERIC {
-    vis = len([for ga in def.attributes if !ga.hidden { 1 }]);
-    return len(given) > vis;
-  }
   attrs = def.attributes;
   if len(given) > len(attrs) {
     return true;

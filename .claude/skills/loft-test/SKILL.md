@@ -115,8 +115,8 @@ Chain methods:
 | `.fatal(msg)` | Expect a fatal panic with this message. |
 
 The loft source must declare `fn test() { ... }` — the framework
-runs `test` after parsing.  Helper fns at file scope are fine.  **No
-nested fns.**
+runs `test` after parsing.  Helper fns at file scope are fine; one
+inside a body is a local helper, never a test.
 
 `expr!` is shorthand for "wrap a single expression in `fn test() { … }`":
 
@@ -251,7 +251,7 @@ specific `fn`.
 | `// @EXPECT_WARNING: <substring>` | Anywhere | Like `@EXPECT_ERROR` but for warnings — execution proceeds. |
 | `// @EXPECT_FAIL` | File-level (header) **or** fn-level (the comment block immediately above a `fn`) | Tolerate a panic.  File-level: parse / scope-check / runtime failures are accepted anywhere.  Fn-level: only the named fn's panic is tolerated; sibling fns still must pass.  Add a colon-trailing reason when known: `// @EXPECT_FAIL: native function not loaded`.  Native runs skip the file only for a FILE-LEVEL `@EXPECT_FAIL`; a fn-level one skips just that fn and the siblings still run natively (loft#1311). |
 | `// #warn <text>` | Anywhere | Older-style expected warning.  Still supported; `@EXPECT_WARNING:` is preferred for new tests. |
-| `// @falsified-at: <ref>` | Header — **GATED** for every `tests/scripts/*.loft`, and written into every new suite cell | The falsification receipt: `make falsify GUARD=<file> [REF=<commit>]` proves the guard FAILS on the build it was written to catch (without `REF`, against the installed main — `make install-main`), and this records the answer (`@falsified-at: none — <reason>` when no such build exists).  `tests/doc_hygiene.rs` fails any scripts file without it (pre-existing files ride `tests/falsified.baseline`, a shrink-only ratchet).  The receipt also says how to score the guard again — CHANNEL, WITNESS and HOLDS, plus ARMED for a leak guard — checked by `scripts/falsify-review.py --check` with its own shrink-only `tests/falsified_docs.baseline`.  A ref run also WRITES the `@falsified-by:` patch `tests/falsified/<guard>.patch` (it replaces an older guard's receipt); a stale patch is refreshed on a runner (`scripts/derive-ci.sh --workflow receipts.yml`), by hand only where the runner reports a wild swing — GUARDS.md § The patch receipt.  GUARDS.md § A guard that never failed is not a guard. |
+| `// @falsified-at: <ref>` | Header — **GATED** for every `tests/scripts/*.loft`, and written into every new suite cell | The falsification receipt: `make falsify GUARD=<file> [REF=<commit>]` proves the guard FAILS on the build it was written to catch (without `REF`, against the installed main — `make install-main`), and this records the answer (`@falsified-at: none — <reason>` when no such build exists).  `tests/doc_hygiene.rs` fails any scripts file without it (pre-existing files ride `tests/falsified.baseline`, a shrink-only ratchet).  The receipt also says how to score the guard again — CHANNEL, WITNESS and HOLDS, plus ARMED for a leak guard — checked by `scripts/falsify-review.py --check` with its own shrink-only `tests/falsified_docs.baseline`.  A ref run also WRITES the `@falsified-by:` patch `tests/falsified/<guard>.patch` (it replaces an older guard's receipt); a stale patch is refreshed with `scripts/receipts_ci.py --only "<guard>.patch"` — GUARDS.md § The patch receipt.  GUARDS.md § A guard that never failed is not a guard. |
 
 **Diagnostic-format rule:** the `<substring>` for `@EXPECT_ERROR` and
 `@EXPECT_WARNING` is a substring match against the rendered diagnostic.
@@ -373,12 +373,11 @@ after-fix` / `make after-join` for exactly what a change needs.  What that list 
   the safety mechanism.  Current counts and timings live in that script — don't trust a copy.
 - **CI runs the whole suite on every PR** (all shards required), so nothing the default skips
   can be skipped on the way to main.
-- **After the targeted set:** `cargo fmt --all`, then both clippy variants —
-  `cargo clippy --all-targets --all-features -- -D warnings` and
-  `cargo clippy --no-default-features --all-targets -- -D warnings`.  The second catches lint
-  debt in conditionally compiled paths and is the one most often skipped (`make ship` runs
-  the pair).  `make gate` runs
-  fmt-check, the first variant, doc drift and `doc_hygiene` in a few minutes.
+- **After the targeted set:** `cargo fmt --all`.  Every PR run has both clippy legs, so neither
+  is run here just to prove what that run proves (owner).  Run one while a fix is aimed at it, and
+  `cargo clippy -- -D warnings` before a parser or lowering commit is handed to a PR session; the
+  leg that finds lint debt in conditionally compiled paths is
+  `cargo clippy --no-default-features --all-targets -- -D warnings`.
 
 ---
 
@@ -388,7 +387,7 @@ For multi-subsystem changes (compiler refactors, ABI changes, big
 plans crossing parser+codegen+runtime), use the background full-run:
 
 ```bash
-./scripts/find_problems.sh --bg     # detached cargo test --release --no-fail-fast
+./scripts/find_problems.sh --bg     # detached curated run; add --full for every test
 ./scripts/find_problems.sh --peek   # mid-run stats
 ./scripts/find_problems.sh --wait   # block until done
 ```
@@ -425,8 +424,7 @@ for runtime panics that have no diagnostic-printing path.
 - [ ] If pinning a P-id fix, the test name starts with `p<NNN>_`.
 - [ ] If un-ignoring, the commit message names the reason being retired.
 - [ ] Ran the targeted-suite list, not the full suite, unless the change is multi-subsystem.
-- [ ] `cargo fmt --all` applied and both clippy variants are green.
-- [ ] No nested `fn` definitions in any loft body string.
+- [ ] `cargo fmt --all` applied.
 - [ ] No `->` arm separators in any `match` (use `=>`).
 - [ ] No `cross_mode!` body shorter than `fn test() { … }` (the harness appends `fn main`, nothing else).
 - [ ] If introducing a new `tests/*.rs` binary, its name matches a subject pattern in `scripts/test_subjects.sh` (or extend one).

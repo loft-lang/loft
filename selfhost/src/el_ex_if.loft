@@ -42,6 +42,8 @@ use el_ex_null;
 use el_ex_return;
 use el_ex_tuple;
 use el_ex_format;
+use el_ex_text_return;
+use el_ex_substitute;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
@@ -195,7 +197,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   vars.is_neg_captures = [];
   // A template's first pass types an operator over its variable as the variable (`call_op`);
   // the second resolves it to the bound's stub.
-  if !(e.first_pass && generic_holder(e, c.tp) >= 0) {
+  if !(e.first_pass && el_ex_substitute::generic_holder(e, c.tp) >= 0) {
     if !e.first_pass {
       eff_tp = if untyped_empty(c) {
         ir::TyVector { inner: ir::TyUnknown { n: 0 }, dep: [] }
@@ -238,7 +240,9 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     vars.enum_hint = eh;
   }
   arm_expect(e, vars, then, expected);
+  writes = el_vars::set_writes_aside(vars);
   t = el_ex_assign::parse_block(e, vars, then, "if", chain_expected);
+  el_vars::put_writes_back(vars, writes);
   vars.enum_hint = then_prev_eh;
   vars.expect_node = kn;
   vars.expect = kt;
@@ -318,6 +322,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   if else_eh >= 0 {
     vars.enum_hint = else_eh;
   }
+  else_writes = el_vars::set_writes_aside(vars);
   // (An `else if` is read as the `if` it is — under a keyed expectation, handed it: its own arms
   // build the collection.)
   f = if e.p.nodes[other!] is SIf {
@@ -347,6 +352,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     vars.expect = kt;
     fb
   };
+  el_vars::put_writes_back(vars, else_writes);
   vars.enum_hint = else_prev_eh;
   if len(neg_bindings) > 0 {
     match f.code {
@@ -833,16 +839,21 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
       return ex(el_ir::v_if(c.code, t.code, f.code), ir::TyOptional { inner: ir::TyText { dep: [] } });
     }
   }
-  // A join of function values borrows what either arm's closure does (`merge_dependencies`); each
-  // arm keeps its own type.
-  if !e.first_pass && el_types::base(t.tp) is TyFunction && el_types::base(f.tp) is TyFunction {
+  // A join of function values borrows what either arm's closure does (`merge_dependencies`) and
+  // keeps only parameter `const` promises both arms honour (loft#1540).
+  if el_types::base(t.tp) is TyFunction && el_types::base(f.tp) is TyFunction {
     deps = el_types::deps(t.tp);
     for x in el_types::deps(f.tp) {
       if !deps.contains(x) {
         deps += [x];
       }
     }
-    return ex(el_ir::v_if(c.code, t.code, f.code), el_types::with_deps(t.tp, deps));
+    fc_if = match el_types::base(f.tp) { TyFunction { consts: fc0 } => fc0, _ => 0 };
+    joined_fn = match el_types::base(t.tp) {
+      TyFunction { args: fa0, result: fr0, consts: tc0 } => ir::TyFunction { args: fa0, result: fr0, dep: deps, consts: tc0 & fc_if },
+      _ => el_types::with_deps(t.tp, deps)
+    };
+    return ex(el_ir::v_if(c.code, t.code, f.code), if (t.tp is TyOptional) || (f.tp is TyOptional) { ir::TyOptional { inner: joined_fn } } else { joined_fn });
   }
   // `arm_join_type` with `joined_deps` (loft#978): a record arm's dep on a store the arm itself
   // mints (a literal's `__ref_p2_N`) is its ownership marker, not a borrow — the arm block is
@@ -971,7 +982,8 @@ pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT
     },
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
-      if !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || returns_argument_view(d) {
+      // `@FR-G-Own` — a generator step hands over a store of its own, as an owning call does.
+      if d.name != "OpCoroutineNext" && (!(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
         return arm;
       }
       buf = hidden_ref_arg(vars, args);
@@ -1296,6 +1308,8 @@ pub fn arm_expectation(t: ir::TypeT) -> ir::TypeT {
   match t {
     TyOptional { inner: TyInteger { spec: _ } } => ir::TyOptional { inner: ir::TyInteger { spec: i32_spec() } },
     TyInteger { spec } => if spec.forced_size == 0 { ir::TyInteger { spec: i32_spec() } } else { ir::TyUnknown { n: 0 } },
+    TyFunction { args, result, dep, consts } => ir::TyFunction { args: args, result: result, dep: dep, consts: consts & (1 << 32) },
+    TyOptional { inner: TyFunction { args, result, dep, consts } } => ir::TyOptional { inner: ir::TyFunction { args: args, result: result, dep: dep, consts: consts & (1 << 32) } },
     _ => t
   }
 }
@@ -1354,7 +1368,7 @@ pub fn text_branch_into(c: integer, code: ir::Node) -> ir::Node? {
     NdIf { cond: _ } => text_arms_into(c, code),
     NdBlock { block } => {
       bl = block[0];
-      if (bl.name != "ncc" && bl.name != "ncr" && !el_expressions::is_match_wrapper(bl.name)) || len(bl.operators) == 0 {
+      if (bl.name != "ncc" && bl.name != "ncr" && !el_ex_text_return::is_match_wrapper(bl.name)) || len(bl.operators) == 0 {
         return null;
       }
       tail = text_branch_into(c, el_ir::unspan(bl.operators[-1] ?? ir::NdNull));

@@ -576,6 +576,24 @@ impl Parser {
         let arg_for_replace = arg.clone();
         let can_remove = matches!(name, "__cursor_vector" | "__cursor_vector_rev")
             && self.const_view_place(&arg_for_replace, true).is_none();
+        // `@FR-R-CursorPlain` — the twin that notes nothing is instantiated beside it, for the
+        // pass that picks it where the receiver's type keeps no position.
+        if matches!(
+            name,
+            "__cursor_vector" | "__cursor_vector_rev" | "__cursor_text"
+        ) {
+            let mut unused = Value::Null;
+            self.call(
+                &mut unused,
+                u16::MAX,
+                &format!("{name}_plain"),
+                std::slice::from_ref(&arg),
+                std::slice::from_ref(&from_val),
+                &[],
+                &[pos],
+                &pos,
+            );
+        }
         let mut made = self.call(code, u16::MAX, name, &[arg], &[from_val], &[], &[pos], &pos);
         if can_remove {
             made = with_cursor_keep(&made, crate::data::CursorKeeps::REMOVE);

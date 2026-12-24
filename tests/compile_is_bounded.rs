@@ -20,7 +20,6 @@
 //!   CHANNEL: the exit status and the answer.
 
 use loft::file_access as fa;
-use std::path::PathBuf;
 
 /// Far above what the program needs (60 MB), far below the runaway.
 const ADDRESS_SPACE_KIB: &str = "2000000"; // 2 GiB
@@ -34,14 +33,15 @@ fn run_capped(name: &str, source: &str) -> (bool, String, String) {
     fa::create_dir_all(&dir).expect("scratch dir");
     let file = dir.join(format!("{name}.loft"));
     fa::write(&file, source).expect("write probe");
-    let script = format!(
-        "ulimit -v {ADDRESS_SPACE_KIB}; exec {} --interpret {}",
-        PathBuf::from(env!("CARGO_BIN_EXE_loft")).display(),
-        file.display()
-    );
-    let out = loft::platform::process::harness_command("bash")
+    // The paths are arguments, not script text: a shell drops the backslashes of a Windows path
+    // it reads as text.  `bash_program`, because a bare `bash` on Windows is the WSL launcher.
+    let script = format!("ulimit -v {ADDRESS_SPACE_KIB}; exec \"$1\" --interpret \"$2\"");
+    let out = loft::platform::process::harness_command(loft::platform::bash_program())
         .arg("-c")
         .arg(&script)
+        .arg("bash")
+        .arg(env!("CARGO_BIN_EXE_loft"))
+        .arg(&file)
         .env("LOFT_TIMEOUT", "60")
         .env("LOFT_NO_CACHE", "1")
         .output()

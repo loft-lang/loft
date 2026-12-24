@@ -97,7 +97,7 @@ pub enum Syn {
   SVecLit { pub at: integer, pub items: vector<integer> },
   SRepeat { pub at: integer, pub e: integer?, pub n: integer },
   SComprehension { pub at: integer, pub binds: vector<text>, pub source: integer, pub filter: integer?, pub body: integer? },
-  SLambda { pub at: integer, pub params: vector<integer>, pub ret: integer?, pub ret_amp: boolean = false, pub ret_const: boolean = false, pub body: integer?, pub short: boolean, pub names: vector<text> },
+  SLambda { pub at: integer, pub params: vector<integer>, pub ret: integer?, pub ret_amp: boolean = false, pub ret_const: boolean = false, pub body: integer?, pub short: boolean, pub names: vector<text>, pub own_name: text = "" },
   SSizeof { pub at: integer, pub kind: text, pub tp: integer?, pub e: integer? },
   SIntrinsic { pub at: integer, pub kind: text, pub args: vector<integer> },
   SVectorParse { pub at: integer, pub elem: text, pub args: vector<integer> },
@@ -151,6 +151,8 @@ pub struct Syntax {
   pub pos: integer,
   pub farthest: integer,
   pub nodes: vector<Syn>,
+  // The token after each node, where the parser stands once it has read it.
+  pub ends: vector<integer>,
   pub line: vector<integer>,
   pub col: vector<integer>,
   pub eline: vector<integer>,
@@ -164,7 +166,7 @@ pub struct Syntax {
 // `AssignGlued`, each half at its own column (the Rust parser splits them where a type's angle
 // closes, `has_closing_angle`).
 pub fn prepare(t: Toks) -> Syntax {
-  p = Syntax { src: [], pos: 0, farthest: 0, nodes: [], line: [], col: [], eline: [], ecol: [], head: false };
+  p = Syntax { src: [], pos: 0, farthest: 0, nodes: [], ends: [], line: [], col: [], eline: [], ecol: [], head: false };
   for i in 0..len(t.src) {
     k = t.src[i];
     ln = t.line[i];
@@ -197,6 +199,7 @@ pub fn prepare(t: Toks) -> Syntax {
 // `s` in the arena; its index.
 fn add(p: Syntax, s: Syn) -> integer {
   p.nodes += [s];
+  p.ends += [p.pos];
   len(p.nodes) - 1
 }
 
@@ -332,11 +335,15 @@ fn ty_arg(p: Syntax) -> integer? {
   }
 }
 
-// NamedType <- Path TypeArgs? IntSuffix? ('.' Ident)? '?'?     parse_type, parse_type_inner
+// NamedType <- Path (TypeArgs ('::' Ident)?)? IntSuffix? ('.' Ident)? '?'?     parse_type, parse_type_inner
 fn named_ty(p: Syntax) -> integer? {
   at = p.pos;
   match p {
-    [n: path, (a: ty_args)?, (l: limit)?, (sz: alias_size)?, (nn: not_null)?, (s: assoc)?, (q: quest)?] => {
+    [n: path, (a: ty_args)?, (sv: scope_variant)?, (l: limit)?, (sz: alias_size)?, (nn: not_null)?, (s: assoc)?, (q: quest)?] => {
+      if sv != null && a == null {
+        p.pos = at;
+        return null;
+      }
       name = name_of(p, n);
       member = member_of(p, n);
       args: vector<integer> = [];
@@ -351,6 +358,10 @@ fn named_ty(p: Syntax) -> integer? {
           },
           _ => {}
         }
+      }
+      if sv != null {
+        vnm = name_of(p, sv);
+        member = if member != "" { "{member}::{vnm}" } else { "::{vnm}" };
       }
       assoc = "";
       if s != null {
@@ -441,6 +452,7 @@ fn items(p: Syntax, n: integer?) -> vector<integer> {
   }
   match p.nodes[n ?? 0] {
     SList { items } => items,
+    STy { args } => args,
     _ => []
   }
 }
@@ -477,6 +489,14 @@ fn not_null(p: Syntax) -> integer? {
 fn assoc(p: Syntax) -> integer? {
   match p {
     [Dot, n: ident] => n,
+    _ => null
+  }
+}
+
+// `::Variant` — a variant of a generic enum instance (`Shape<integer>::Dot`).
+fn scope_variant(p: Syntax) -> integer? {
+  match p {
+    [Scope, n: ident] => n,
     _ => null
   }
 }
@@ -1187,7 +1207,7 @@ fn nested_decl(p: Syntax) -> integer? {
   t = p.src[p.pos];
   if t is KwStruct { return struct_decl(p); }
   if t is KwEnum { return enum_decl(p); }
-  if t is KwFn { return fn_decl(p); }
+  if t is KwFn || t is KwOperator { return nested_fn(p); }
   if t is KwPub {
     d = struct_decl(p);
     if d != null { return d; }
@@ -1196,6 +1216,24 @@ fn nested_decl(p: Syntax) -> integer? {
     return fn_decl(p);
   }
   null
+}
+
+// `@FR-L-FnNested` — `fn name(…) -> R { … }` inside a body is `name = fn(…) -> R { … }`, whose
+// body reads `name` as the function itself (`Lexer::nested_fn_as_bind`).  A generic one or one
+// with no body stays the misplaced definition the elaborator refuses.
+fn nested_fn(p: Syntax) -> integer? {
+  d = fn_decl(p);
+  if d == null {
+    return null;
+  }
+  if p.nodes[d] is SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body } {
+    if !is_op && len(tvars) == 0 && body != null {
+      target = add(p, SName { at: at + 1, name: name, member: "" });
+      value = add(p, SLambda { at: at, params: params, ret: ret, ret_amp: ret_amp, ret_const: ret_const, body: body, short: false, names: [], own_name: name });
+      return add(p, SAssign { at: at + 1, fixed: false, op: "=", target: target, e: value });
+    }
+  }
+  d
 }
 
 // LoopMark <- '#' (('bound' / 'decreases') Expr / Ident Str?)  @FR-F-Mark (@C199), mod.rs has_loop_mark
@@ -2229,9 +2267,25 @@ fn primary(p: Syntax) -> integer? {
       add(p, SVarAttr { at: at, var: name, attr: attr, arg: a, tp: null }),
     [Ident { name }, Hash, Ident { name: attr }] =>
       add(p, SVarAttr { at: at, var: name, attr: attr, arg: null, tp: null }),
-    [n: path, a: call_args] => add(p, SCall { at: at, f: n, args: items(p, a) }),
-    [n: ident, ta: ty_args, a: call_args] => add(p, SCall { at: at, f: n, args: items(p, a), targs: items(p, ta) }),
-    [n: path] => n,
+    [n: path] => {
+      if p.pos < len(p.src) && p.src[p.pos] is LParen {
+        ca = call_args(p);
+        if ca != null {
+          return add(p, SCall { at: at, f: n, args: items(p, ca) });
+        }
+      } else if p.pos < len(p.src) && p.src[p.pos] is Lt {
+        saved_p = p.pos;
+        ta = ty_args(p);
+        if ta != null && p.pos < len(p.src) && p.src[p.pos] is LParen {
+          ca2 = call_args(p);
+          if ca2 != null {
+            return add(p, SCall { at: at, f: n, args: items(p, ca2), targs: items(p, ta) });
+          }
+        }
+        p.pos = saved_p;
+      }
+      n
+    },
     [Dollar] => add(p, SDollar { at: at }),
     [l: literal] => l,
     _ => null

@@ -232,6 +232,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-CopyView)` | `R-CopyView` ir · `/walk` ir |
 | `(R-Counter)` | `R-Counter` ir, c |
 | `(R-CtorLiteral)` | `R-CtorLiteral` parse |
+| `(R-CursorPlain)` | counted; admitted on no bench program |
 | `(R-DeadResult)` | not counted — unbuilt: designed; its switch is planned |
 | `(R-DecodeView)` | `R-DecodeView` c · `/structure` c |
 | `(R-DeferredCopy)` | counted; admitted on no bench program |
@@ -4337,7 +4338,11 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  named as the local and marked a work buffer, that every call site
                  supplies from its frame's POOL — the k-th work buffer of element type τ
                  in ONE call is the frame's buffer (τ, k), shared by every site, because
-                 calls in a frame never overlap and the callee clears it on entry; the
+                 calls in a frame never overlap and the callee clears it on entry — a
+                 callee on the caller's own cycle of calls, other than the caller itself,
+                 takes (τ, k) from a pool of its own, so which of the frame's buffers the caller hands on is decided
+                 by the program's call graph and its callees' final buffers, never by the
+                 order a cycle's buffers arrive in; the
                  pool is disjoint from the frame's own promoted locals, the only buffers
                  that hold data across a call — as the work-ref a hidden return buffer
                  takes (O-LazyBuffer: minted once per activation, on a path that makes
@@ -7576,16 +7581,18 @@ fused and kept.
                  is not made: its body runs where the loop stood, and the loop's body runs
                  at the `yield`, its element bound to the yielded value.  The shape, in one
                  statement list: `G = gen(args)`; later the loop whose first statements are
-                 `x = OpCoroutineNext(G)` and the exhausted test; and `OpFreeRef(G)` where
-                 the scope pass released it.  `G` is named nowhere else, so no program can
-                 step, peek, count or hand on the cursor.
+                 `x = OpCoroutineNext(G)` and the exhausted test, standing in that list or
+                 in the block a `for` over a named cursor makes (`c = gen(args); for x in
+                 c`); and `OpFreeRef(G)` where the scope pass released it.  `G` is named
+                 nowhere else, so no program can step, peek, count or hand on the cursor.
                  ORDER.  A generator runs from one `yield` to the next between two turns of
                  the loop that walks it; here the same statements run in the same order, in
                  one frame.  The arguments are bound to fresh locals where `G` was made, in
                  their order.
                  The CALLEE is admitted when what it holds needs no release: it is a loft
-                 function that is not on the chain being inlined; its parameters are
-                 numbers, functions and cursors; it yields a number, at ONE statement
+                 function (the chain may name one twice, `filter(filter(c, f), g)`); its
+                 parameters are numbers, functions and cursors; it yields a number, at ONE
+                 statement
                  (a statement of a block, a loop or an arm of an `if`); it frees nothing
                  but a cursor parameter; and it neither sets its cursor position nor holds
                  a parallel or raw statement.  Its `return` is the end of the walk.
@@ -7598,18 +7605,46 @@ fused and kept.
                  variable another holder shares) and stays a cursor; the callee's own
                  release then has to run, so the site is admitted only when the consuming
                  body cannot leave the loop early and the callee has no early `return`.
-                 VECTOR CLAUSE.  A parameter that is a vector of numbers, which the callee
-                 never assigns and whose argument is a variable of the caller, is that
-                 variable, read where it lies: the generator's walk over it becomes a walk
+                 VECTOR CLAUSE.  A parameter that is a vector of numbers, of texts or of
+                 plain records, which the callee never assigns and whose argument is a
+                 variable of the caller or a field of one (`d.items`, `r.shelf.items`), is
+                 that place, read where the
+                 generator read its parameter: the generator's walk over it becomes a walk
                  of the caller, judged with the loop's body like a `for` the program wrote
                  (`(R-WalkPlain)`, `(R-ForwardWalk)`), and the position the generator
                  noted for its cursor is not noted, since no cursor is made.  The clause
                  is taken before the walks are decided and the scope pass places the
-                 releases, and only where the loop's body does not name the vector: what a
-                 body does to a vector it walks through a cursor is the cursor's to follow
+                 releases, so the loop's body may name the vector: an append, a removal or
+                 a write the body makes is followed as in any walk of the caller
                  (`(I-Position)`).  At such a site every function argument is a function
                  by number and every cursor of the chain is inlined; a source a write can
                  replace under the walk is already its copy there (`(I-Replace)`).
+                 An argument that is a CALL (`f(x) as iterator<T>`) is bound, where the
+                 generator was made and in the arguments' order, to a fresh local, and
+                 that local is the place: it views the buffer of the caller the call
+                 delivers its answer into, as `t = f(x)` binds `t`.  A call whose answer
+                 may be null, or views anything but such a buffer, keeps its cursor.
+                 VIEW CLAUSE.  Under the vector clause the item may be a text or a plain
+                 record (never a nullable one).  `(G-Own)` has a `yield` of an existing
+                 value place a COPY; the copy is not made where no program can tell it
+                 from the element the walk reads (`(B-View)`, `(R-CopyView)`): the
+                 generator yields, as it is, the element of its walk of the vector or the
+                 item of a cursor it walks in place, and the variable that receives it —
+                 the loop's own, and at each generator of the chain the one its walk of
+                 the cursor binds — IS that variable.  A TEXT item is then the value the
+                 walk read at its step, as in a `for` the program wrote, where the
+                 receiver reads it only as a text value (`(R-TextBorrow)`'s question).  A
+                 RECORD item is then a view, where (1) the receiver only reads it — a
+                 field read, through inline sub-records, or an argument to a loft
+                 function that writes nothing through that parameter and answers a number
+                 or nothing — and (2) nothing a turn runs, in that receiver or in any
+                 receiver around it, can change, move or free a record of the item's
+                 type: every operation there whose heap operand's TYPE can reach it only
+                 reads, and every loft function handed such an operand writes nothing
+                 through it; a call through a function value and a `yield` count as
+                 writing.  (2) is asked for a vector of records whatever the generator
+                 yields: its own walk views each element.  A site that fails keeps its
+                 copy, and with it the generator.
                  JUMPS.  A `break` of the consuming loop leaves the generator's loops and
                  the rest of its body; a `continue` ends the turn at the `yield`; a jump to
                  a loop around the site, and a `return`, leave as they did.  Nothing the
@@ -7629,12 +7664,49 @@ function it changes again.  The vector clause is `rewrite_program_early`, in the
 `after_pass2` between the isolation of replaced sources and the walk decision: the standard
 library's cursor over a vector (`v as iterator<T>`, `@FR-I-Cursor`) is such a generator, so a
 chain over a vector one loop owns is the counted loop over that vector, with no cursor, no
-registered walk and no copy.  Not reached yet: a generator that holds a store of its own (a
-text or a vector local), a vector argument that is no variable (a field, a call's result) or
-holds no numbers, a generator that yields at two statements, and an item that is not a
-number.  Guards `tests/coroutine_inline.rs` and `tests/coroutine_vector.rs`: every case
-answers the staged answer on both backends with the rule on and off, and the trace names
-exactly the generators inlined and kept.
+registered walk and no copy.  Under the view clause the same holds for a vector of records or
+of texts: `for r in filter(ps as iterator<P>, keep) { total += r.b }` reads each record where
+`ps` holds it, as `for r in ps { if keep(r) { total += r.b } }` does, and the trace says of a
+site that keeps its copy which condition it failed (`copies its item: …`).  Not reached yet:
+a generator that holds a store of its own (a text or a vector local), a vector argument that
+is a literal or an element read, a generator that yields at two statements, an item
+the generator builds (`map` to a record or a text), and a record site that fails the view
+clause, which stays a generator where it could be the loop with its copy.  Guards
+`tests/coroutine_inline.rs`, `tests/coroutine_vector.rs`, `tests/coroutine_view.rs` and
+`tests/coroutine_call.rs`: every
+case answers the staged answer on both backends with the rule on and off, and the trace
+names exactly the generators inlined and kept.
+
+### A cursor notes its position only for a holder that can read it
+
+```
+  (R-CursorPlain)  A cursor made by `as` over a vector or a text notes, at every item, the
+                 position `#index` answers and the item `#remove` takes.  `(I-Keep)` has a
+                 holder read either only through a type that keeps it, and has no cursor
+                 gain what its type does not keep.  So a fresh cursor (`v as
+                 iterator<T>`, `rev(v) as iterator<T>`, `t as iterator<character>`) whose
+                 RECEIVER is typed without `#index` and `#remove` is made by a generator
+                 that notes neither: the same walk, the same items, the same order.  The
+                 receiver is the parameter of the loft function the cast is an argument
+                 of, or the variable of the program it is bound to.  A cast received
+                 anywhere else — a generic parameter, a function value's argument, a
+                 variable the compiler made, the header of a `for` — keeps its notes, and
+                 so does a cursor over a slice.
+                 Switch `LOFT_NO_CURSOR_PLAIN=1`; `LOFT_TRACE_CURSOR_PLAIN=1` names each
+                 fresh cursor a receiver takes, and whether it notes.
+```
+
+**In words.**  `sum_all(filter(v as iterator<T>, p))` hands its cursor to `filter`, whose
+parameter is `iterator<T>`: nothing in `filter`, or in anything it hands the cursor to, can ask
+where the cursor stands or remove through it, so the cursor writes neither note.  A cursor
+that one `for` owns is not made at all (`(R-GenInline)`); this rule is for the cursor that
+stays a value.  Site: `opt::cursor_plain::rewrite_program`, in the parser's `after_pass2`
+after the vector clause of `(R-GenInline)` and before the scope pass lifts a cursor argument
+out of its call; the generators are `__cursor_vector_plain`, `__cursor_vector_rev_plain` and
+`__cursor_text_plain` in `default/05_coroutine.loft`, instantiated by the cast beside the
+noting ones.  Guard `tests/coroutine_plain.rs`: every case answers the staged answer on both
+backends with the rule on and off, a receiver that keeps `#index` or `#remove` still reads
+and removes, and the trace names exactly the cursors that note nothing.
 
 ### A yield writes to the frame what a later step reads
 

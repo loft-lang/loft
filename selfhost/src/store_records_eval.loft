@@ -172,10 +172,13 @@ pub fn carry_points(s: State, src: integer, dst: integer) {
   }
 }
 
+// A call that answers nothing.  A step and a look declare no result, as the item's type is the
+// generator's, and answer one all the same (`@FR-G-Next`, `@FR-I-Peek`).
 pub fn is_void_call(r: Run, op: ir::Node) -> boolean {
   match binds::unspan_node(op) {
     NdCall { def_nr, args: _ } => {
       def_nr >= 0 && def_nr < len(r.b.data.definitions)
+        && !(match r.b.data.definitions[def_nr]!.name { "OpCoroutineNext" => true, "OpCursorPeek" => true, _ => false })
         && (binds::base(r.b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid) is TyVoid)
     }
     _ => false,
@@ -2505,7 +2508,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       }
       s = ev!.st;
       value = ev!.val;
-      store_records_shapes::shapes_return(r, s);
+      store_records_shapes::shapes_return(r, s, match binds::unspan_node(val) { NdVar { n: x } => x, _ => -1 });
       xv: integer? = match binds::unspan_node(val) {
         NdVar { n: x } => {
           use_var(r, s, x, "the return");
@@ -2614,14 +2617,27 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       StepOut { st: st, val: val_null() }
     }
     NdTuplePut { var: t, idx: i, inner: x } => {
-      ev = eval_expr(r, x, nid + 1, st_in);
-      if ev == null {
-        return null;
-      }
-      s = ev!.st;
-      value = ev!.val;
       f = r.b.data.definitions[r.d_nr]!.variables;
       local = !iset_has(r.params, t) && t >= 0 && t < len(f.variables);
+      // A whole inner tuple put there (`t.0 = (x, 4)`) stays the local's: its members are joined
+      // as a nested literal's are, not handed on.
+      s = st_in;
+      value = val_null();
+      if local && (binds::unspan_node(x) is NdTuple || tail_is_tuple(x)) {
+        te = tuple_elems(r, [x], [nid + 1], st_in);
+        if te == null {
+          return null;
+        }
+        s = te!.st;
+        value = te!.vals[0]!;
+      } else {
+        ev = eval_expr(r, x, nid + 1, st_in);
+        if ev == null {
+          return null;
+        }
+        s = ev!.st;
+        value = ev!.val;
+      }
       mk = member_key(t, i);
       if mk != null && (local || vpts_has(s.vars, mk!)) {
         bind_var(r, s, mk!, value);

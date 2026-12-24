@@ -443,7 +443,8 @@ fn cross_type_eq_enum_int() {
 #[test]
 fn cross_type_ne_int_enum() {
     code!("enum Color { Red, Green, Blue }\nfn test() { c = Color.Green; b = 0 != c; }")
-        .error("No matching operator '!=' on 'integer' and 'Color' — a `Color` is an enum, not a number: write `as integer` for its variant number (the first variant is 1) at cross_type_ne_int_enum:2:40");
+        .error("No matching operator '!=' on 'integer' and 'Color' — a `Color` is an enum, not a number: write `as integer` for its variant number (the first variant is 1) at cross_type_ne_int_enum:2:40")
+        .warning("Variable b is never read at cross_type_ne_int_enum:2:33");
 }
 
 // @PLN102 — a value-enum vector has no wired per-element null slot, so a `null`
@@ -2500,12 +2501,13 @@ fn p85c_enum_inside_fn_emits_diagnostic() {
     );
 }
 
-/// @C63 — no nested `fn` inside a fn body.
+/// @C63 — a plain nested `fn` is a local (`@FR-L-FnNested`); a generic one stays a definition of
+/// the file scope.
 #[test]
-fn p85c_named_fn_inside_fn_emits_diagnostic() {
-    code!("fn test() {\n  fn inner() -> integer { 5 }\n  x = 5;\n}").error(
+fn p85c_generic_fn_inside_fn_emits_diagnostic() {
+    code!("fn test() {\n  fn inner<T>(x: T) -> T { x }\n  x = 5;\n}").error(
         "'fn' definitions must be at file scope, not inside a function or block \
-         at p85c_named_fn_inside_fn_emits_diagnostic:2:3",
+         at p85c_generic_fn_inside_fn_emits_diagnostic:2:3",
     );
 }
 

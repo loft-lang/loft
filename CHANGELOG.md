@@ -16,6 +16,12 @@ invariants, internal phase numbers)?  See
 
 ### May need a change in your code
 
+**A method named `map`, `filter` or `reduce` on a generator or a keyed collection is refused.**
+The standard library answers those calls, as it does `filter` on a vector, which was refused
+already.  A library with such a method on the path changed what `g.filter(p)` did in a program
+that never named it.  The same holds for `len` on an `index`.  Give yours another name, such as
+`lazy_filter`.  No library or game we checked declares one.
+
 **A plain bind of a field reached through a reference is a copy.**  `dev = self.win.dev`,
 where `win` is a `reference<Window>`, gives `dev` its own copy of the field, as a plain bind of
 any field does: a write through `dev` no longer reaches `self.win.dev`.  Where the field owns a
@@ -387,6 +393,12 @@ no longer told to drop its `&`.
 
 ### New
 
+**A function can be defined inside a function, and may call itself.**  `fn go(n: integer) ->
+integer { … go(n - 1) … }` inside a body is a local function.  It uses the variables around it as
+a lambda does, and can be passed on or returned.  Before, a helper that calls itself had to move
+to the top of the file and take everything it used as a parameter.  It is known from its
+definition to the end of its block.
+
 **`==` works on a generic value that can be ordered.**  Inside `fn same<T: Ordered>(a: T, b: T)`,
 `a == b` and `a != b` now compile, without writing `T: Ordered + Equatable`.  They compare
 content, as they do everywhere: two values that your `operator compare` ranks alike can still be
@@ -478,6 +490,23 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A value written into a tuple member is the tuple's own.**  `t.0 = x`, where `x` is a parameter,
+a field of one, or what a call answers of its argument, stored the caller's value itself: a later
+write through `t.0` changed `x`, and the program could stop when both were released.  The value is
+copied in, as a write to a struct's field copies it.  Where it owns a resource, such as a file or
+a GPU device, a second copy is refused at the write, as it already was in `(x, 5)`.
+
+**A closure a function hands back keeps living in the variable that takes it.**  `f = made(1);
+r = same(f); r`, where `same` returns the function it is given, freed the closure as the function
+ended, and calling the result crashed.
+
+**A closure a call answers is released once, wherever it goes.**  Handed straight to another call
+(`same(made(6))()`), chosen by a branch (`a = if c { f } else { made(2) }`) or replaced under a
+condition (`if c { f = made(2); }`) and then captured by a closure you return, it was freed twice,
+read after it was freed, or never freed.  Some shapes still are: a variable that a closure
+captured, given another closure and captured again; and a call handed a named closure beside an
+unnamed one that may answer either.  Give each closure a name of its own there.
+
 **A call handed an element is no longer refused for a growth that cannot move it.**  In
 `f(h, x)` with `x = &h.items[0]`, a callee that appends to another field of `h` — one that holds
 no such element, as `h.tags: vector<integer>` — while still using its element parameter was
@@ -487,7 +516,30 @@ refused as though it moved the element.  Only a field that can hold the element 
 `h.f = fn(n) { n + h.x }`, `h` was never freed, nor were two structs whose fields each held a
 lambda over the other, so a loop that built one each pass kept every one.  Each is now freed
 once, at the end of its scope, as any struct is.
+**A library's generic methods are found by every build.**  A program that called one on a
+generator, a vector or another library's type, such as `count_from(1).take(2)`, built the first
+time and then failed with "Unknown field" until the library was changed.
 
+**Generic functions over generators work with every item type.**  `peek(g)` and
+`t.src#next` inside a generic function, a vector rebuilt from itself in a generic generator, and
+a generic generator that yields an item its argument keeps, crashed, were refused or gave a
+missing item.  They now give the item, and a yielded or returned item is a copy of its own.
+**A generator that has ended answers null for `float`, `single` and `boolean` too.**  The
+interpreter answered `-0` or `false`, so `g#next ?? break` never left its loop.
+**A vector taken from a generator is always released.**  Used directly in a text, as an
+argument or in an `if` arm, it stayed in memory until the program ended.
+**A generator's step in one arm of a branch is taken once.**  `if b { g#next } else { peek(g) }`
+as a function's answer stepped twice and skipped an item; bound to a variable, in a `match` or
+before `??`, it kept the item in memory until the program ended.
+**A saved store converts when a type that holds itself changes.**  A list (`next: N?`) or a tree
+whose struct or enum gained, lost or widened a field was refused as a changed kind.  It now
+converts, also when the change makes a type start or stop holding itself.
+**A saved store loads however deep its values nest.**  A list (`next: N?`) of more than about
+4000 nodes, or as deep a nest of vectors, was saved and then refused when loaded.  Any length
+now loads, and converts when its type has changed.
+**Stopping a generator early no longer crashes a compiled program.**  This happened when an item
+was read with `?? break` inside an `if` and the loop over the generator stopped at a later
+`yield`.
 **A match capture keeps what it bound when the subject is written another way.**  In
 `match e { Wrap { inner } => { … } }`, writing `e` through a link (`l = &e; l = Empty`), handing
 it to a function that replaces it, replacing the vector element a loop is on, or the consumer
@@ -561,9 +613,6 @@ vector on only some paths, the call is refused with a message that says what to 
 and then stopped the program with "a store was freed twice": the write released the record
 the field lives in.  The field now holds what was written, and the record is untouched
 (loft#2857).
-**`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
-`a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
-
 **`loft fmt` keeps `<=>` whole and a function's type variables tight.**  It wrote `a <=> b` as
 `a <= > b`, which does not compile, and `fn first<T>(v: vector<T>)` as `fn first < T > (…)`.
 
@@ -755,6 +804,20 @@ It now leaves none, in either order, on both backends.
 
 **`loft test --native` names an `exit(n)`.**  A test that called `exit(2)` was reported as
 `native run failed (exit 1)`; it now reads `exit(2)`, as on the interpreter.
+
+**A field's default may call a function declared below its struct.**  `struct S { ids:
+vector<integer> = mk() }` above `fn mk()` gave an empty vector, a wrong text or a crash where the
+same program with `mk` first was right.  The order no longer matters.
+
+**A default on a nullable record field is used.**  `b: B? = B { x: 3 }` left the field null when a
+literal did not name it.
+
+**A function that calls itself last and answers a text releases what the block it leaves owns.**
+Each round of such a recursion kept one record, vector or text that the block around the call had
+made, so a deep recursion grew in memory.
+
+**A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
+a slice inside another match kept one small buffer per call on the interpreter.
 
 ## 2026-12
 

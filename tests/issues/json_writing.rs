@@ -455,7 +455,7 @@ fn run() -> integer {
 /// sentinel instead of the if/else's value).  Pre-fix native:
 /// `make_p(true) → P { x: null, y: null }`.  Interpreter accidentally
 /// worked because OpReturn read from eval-stack top.  Closed by
-/// (a) `parser/control.rs::unify_if_branches_work_refs` — pick the
+/// (a) `parser/return_collapse.rs::unify_if_branches_work_refs` — pick the
 /// first branch's terminal work-ref as the shared one and rewrite the
 /// other branch's work-ref references via `substitute_work_ref` so
 /// both branches produce the same DbRef; (b) `scopes.rs::returned_var`
@@ -703,7 +703,7 @@ fn p329_show_triple<T: Shown>(p329x: T) -> (text, text, text) {
 /// @P330 — generic fn returning `(text, text)` assigned to a local then
 /// element-accessed for the function's text return.  Pre-existing parser
 /// bug surfaced while writing @P329 regression coverage.  Root cause:
-/// `parser/control.rs::text_return` auto-hoisted a tuple-typed local to a
+/// `parser/text_return.rs::text_return` auto-hoisted a tuple-typed local to a
 /// tuple-typed *parameter* when the function's return text depended on
 /// that local (e.g. `r = pair(); r.0`).  The caller can only push a
 /// 12-byte null `DbRef` placeholder for the hoisted arg, but the

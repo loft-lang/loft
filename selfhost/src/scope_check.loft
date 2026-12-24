@@ -12,6 +12,7 @@
 // `scope_wrapper`, the intervals and slots are `scope.loft`'s.
 
 use ir;
+use scope_displaced_closure;
 use scope_fn;
 use ir_pass_tree;
 use scope_scan;
@@ -275,6 +276,11 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
             ph.code = scope_confinement::relocate_null_init(ph.code, c.vdb, c.block);
           }
         }
+      }
+      // `@FR-L-CapOwn` — a closure an assignment displaces, released there where the text shows no
+      // other name for it: on the scan's output, before anything reads its frees.
+      if why == "" {
+        ph.code = scope_displaced_closure::release_displaced(b, ops, ph.code, ph.function);
       }
       // Plan-57 last-use freeing — null-init relocation and early free.
       if why == "" {

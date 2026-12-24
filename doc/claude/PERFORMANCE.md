@@ -729,8 +729,9 @@ and guarded by a COUNT, never by a time (@PLN166).
   `tests/frontend_counts.rs` counts the front end's heap allocations in-process against
   `bench/frontend/allocations.tsv`, keyed by OS and cargo profile.  It is ADVISORY: ci.yml's
   `front-end allocation pins (ubuntu, advisory)` job runs it (`-- --ignored`), red there and
-  never failing a test leg or the merge.  A count that GROWS fails it; one that falls passes and
-  names the re-pin (`LOFT_FRONTEND_REPIN=1 cargo test [--release] --test frontend_counts --
+  never failing a test leg or the merge.  A count over 2 % above its pin fails it (the pin
+  stays put, so small growths add up against it); one over 2 % below passes and names the
+  re-pin (`LOFT_FRONTEND_REPIN=1 cargo test [--release] --test frontend_counts --
   --ignored`).  One uncounted run goes first — the first compile
   in a process pays one-time setup that differs by platform — and the counted runs must
   agree wherever a pin is read or written; a build with no pin reports and passes.

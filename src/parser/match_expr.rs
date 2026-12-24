@@ -6,9 +6,10 @@
 //! A part of the match subject split out of `control.rs`; the others are listed there.
 
 use super::control::{
-    EnumArm, arm_body_is_null, ends_in_halt, give_halt_a_value, guarded_arm, is_place,
-    mark_forward_call, set_arm_null_typed, yields_only_null,
+    arm_body_is_null, ends_in_halt, give_halt_a_value, is_place, mark_forward_call,
+    yields_only_null,
 };
+use super::match_arms::{EnumArm, guarded_arm, set_arm_null_typed};
 use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set,
 };
