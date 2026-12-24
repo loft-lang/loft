@@ -2056,7 +2056,7 @@ pub fn left_behind_records(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function
   if env_variable("LOFT_NO_HOSTED_CAPTURE_RELEASE") != null {
     return out;
   }
-  hosts = handed_host_builds(s, b, f, s.def_code);
+  hosts = handed_host_builds(s.ops, b, f, s.def_code);
   if len(hosts) == 0 {
     return out;
   }

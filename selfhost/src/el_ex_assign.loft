@@ -2136,6 +2136,27 @@ fn block_mints_its_value(e: el::El, n: ir::Node) -> boolean {
   true
 }
 
+// `c? op= …` where `c` is a plain local holding a collection: the `?` discharges to the
+// collection itself, which the compound writes whole.
+fn discharged_local_is_collection(e: el::El, vars: el_vars::Vars, din: integer) -> boolean {
+  dnv = match e.p.nodes[din] { SName { name: dnn, member: dnm } => if dnm == "" { el_vars::var(vars, dnn) } else { -1 }, _ => -1 };
+  dnv >= 0 && el_types::is_collection(el_types::base(el_types::peel_link(el_vars::tp(vars, dnv))))
+}
+
+// `r.f? op= …` where field `f` of the record local `r` holds a collection: the `?` discharges
+// to the field, which the compound writes whole.
+fn discharged_field_is_collection(e: el::El, vars: el_vars::Vars, din: integer) -> boolean {
+  match e.p.nodes[din] {
+    SMember { e: dme, name: dmn, call: dmc } => if !dmc && dme != null {
+      dmv = match e.p.nodes[dme!] { SName { name: dmbn, member: dmbm } => if dmbm == "" { el_vars::var(vars, dmbn) } else { -1 }, _ => -1 };
+      dmd = if dmv >= 0 { struct_ref(e, el_types::base(el_types::peel_link(el_vars::tp(vars, dmv)))) } else { -1 };
+      dma = if dmd >= 0 { attr_nr(el::def(e, dmd), dmn) } else { -1 };
+      dma >= 0 && el_types::is_collection(el_types::base(el::def(e, dmd).attributes[dma]!.typedef[0] ?? ir::TyVoid))
+    } else { false },
+    _ => false
+  }
+}
+
 fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target_in: integer, rhs: integer?, var_override: integer = -1) -> Ex {
   target = target_in;
   via_link = -1;
@@ -2241,25 +2262,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     match e.p.nodes[target] {
       SPostfix { op: dop, e: din } => {
         if dop == "?" && din != null && (e.p.nodes[din!] is SName) {
-          dnv = match e.p.nodes[din!] { SName { name: dnn, member: dnm } => if dnm == "" { el_vars::var(vars, dnn) } else { -1 }, _ => -1 };
-          if op == "=" || (dnv >= 0 && el_types::is_collection(el_types::base(el_types::peel_link(el_vars::tp(vars, dnv))))) {
+          if op == "=" || discharged_local_is_collection(e, vars, din!) {
             target = din!;
           }
         } else if dop == "?" && din != null && (e.p.nodes[din!] is SIndex || e.p.nodes[din!] is SMember) {
-          din_col = if op == "=" {
-            true
-          } else {
-            match e.p.nodes[din!] {
-              SMember { e: dme, name: dmn, call: dmc } => if !dmc && dme != null {
-                dmv = match e.p.nodes[dme!] { SName { name: dmbn, member: dmbm } => if dmbm == "" { el_vars::var(vars, dmbn) } else { -1 }, _ => -1 };
-                dmd = if dmv >= 0 { struct_ref(e, el_types::base(el_types::peel_link(el_vars::tp(vars, dmv)))) } else { -1 };
-                dma = if dmd >= 0 { attr_nr(el::def(e, dmd), dmn) } else { -1 };
-                dma >= 0 && el_types::is_collection(el_types::base(el::def(e, dmd).attributes[dma]!.typedef[0] ?? ir::TyVoid))
-              } else { false },
-              _ => false
-            }
-          };
-          if din_col {
+          if op == "=" || discharged_field_is_collection(e, vars, din!) {
             target = din!;
           } else {
             _ = el_vars::create_unique(vars, "_ncc", count_type(e));
