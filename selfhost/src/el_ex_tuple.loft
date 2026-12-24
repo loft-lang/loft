@@ -291,6 +291,18 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     is_call_syn = (e.p.nodes[n] is SCall) || (e.p.nodes[n] is SAs) || match e.p.nodes[n] { SMember { call: mc } => mc, _ => false };
     is_user_call = if e.first_pass { is_call_syn } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_") || el::def(e, cd).name.starts_with("t_") || el::def(e, cd).name == "OpCastVectorFromText" || el::def(e, cd).name == "OpCastVectorFromTextStrict", _ => false } };
     call_rec = (ux_tp is TyReference || el_convert::struct_enum(ux_tp) || keyed_kind(ux_tp) || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference || el_convert::struct_enum(el_types::unrewritten(inner)) || keyed_kind(el_types::unrewritten(inner)), _ => false }) && is_user_call;
+    // `@FR-O-Borrow` — a call whose result is a view of a visible parameter (`id(x)`, a walk
+    // down `x`) answers that view: the member keeps the call's borrow (`ref(Node)["x"]`), as
+    // Rust types it, so nothing frees the argument's record through the tuple.
+    view_call = match el_ir::unspan(x.code) {
+      NdCall { def_nr: vcd } => vcd >= 0 && len([for vrd in el_types::deps(el::def(e, vcd).returned[0] ?? ir::TyVoid) if vrd >= 0 && vrd < len(el::def(e, vcd).attributes) && !el::def(e, vcd).attributes[vrd]!.hidden { 1 }]) > 0,
+      _ => false
+    };
+    if call_rec && view_call && len(el_types::deps(el_types::base(ux_tp))) > 0 {
+      items += [x.code];
+      tps += [ux_tp];
+      continue;
+    }
     if call_rec {
       items += [x.code];
       tps += [match ux_tp { TyOptional { inner } => ir::TyOptional { inner: el_types::without_deps(el_types::unrewritten(inner)) }, _ => el_types::without_deps(ux_tp) }];
