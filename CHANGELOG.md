@@ -490,6 +490,11 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A closure name given another closure after a lambda captured it.**  `f = made(1); g = fn() { f() };
+f = made(2); h = fn() { f() }` followed by returning `g` or `h` stopped the program: one of the two
+closures was released twice.  In a loop, `g = fn() { f() }; g(); f = made(i)` leaked one closure per
+pass.  Both now release each closure once.
+
 **A generator made by calling a closure keeps that closure.**  `f = mk(1); h = f(5); f = mk(9)`
 followed by a step of `h` read what the first closure captured after it was released, and gave a
 wrong number or stopped the program.  The closure now lives as long as the generator it answered,
