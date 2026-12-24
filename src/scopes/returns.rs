@@ -253,6 +253,15 @@ pub(super) fn collect_return_sources(expr: &Value, data: &Data, out: &mut Vec<u1
             collect_return_sources(f, data, out);
         }
         Value::Span(b) => collect_return_sources(&b.1, data, out),
+        // `@FR-L-CapOwn` — a closure handed to a moved variant is the callee's from the call on:
+        // it leaves with this value or was released there, and the frame releases neither.
+        Value::Call(f, args) => {
+            for (i, a) in args.iter().enumerate() {
+                if super::displaced_closure::takes_closure(data, *f, i) {
+                    collect_return_sources(a, data, out);
+                }
+            }
+        }
         _ => {}
     }
 }

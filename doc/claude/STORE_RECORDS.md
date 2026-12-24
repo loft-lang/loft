@@ -444,7 +444,7 @@ fn-ref releases nothing (`LOFT_RECORDS_NO_DETACH_NULL=1` asks for the store alon
 Where the other name holds exactly one store the standing-down fn-ref MAY hold among others (a
 branch's binding, `pick = if c { fwd } else { fwd2 }`), the fn-ref names that store on no path
 after it and keeps the rest (`LOFT_RECORDS_NO_DETACH_PART=1` reads it as keeping every store).
-Where the other name holds that one store or null (`inner` capturing nothing) while the fn-ref
+Where the other name holds that one store or one the fn-ref does not (null, a caller's) while it
 holds it on every path, the two are its alternative holders: a release of the fn-ref ends it only
 where the fn-ref still names it (`LOFT_RECORDS_NO_DETACH_MAYBE=1` keeps the fn-ref a certain
 holder).  A guarded free whose witness is a fn-ref's closure record (`OpFnRefClosure(c)`, a join

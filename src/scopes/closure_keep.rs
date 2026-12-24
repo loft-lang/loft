@@ -1248,18 +1248,15 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                 // argument itself (`g = pass(fn(x) {…})`) — the two spellings of one
                 // sharing, whose release is then decided by store identity (`@FR-L-CapKeep`).
                 Value::Call(d, args) if !data.def(*d).name().starts_with("Op") => {
-                    if args.iter().any(|a| match a.unspan() {
-                        Value::Var(x) => keep.holders.contains(x),
-                        Value::Block(b) => {
-                            b.name == "fn_ref_with_closure"
-                                && !crate::env_once!(
-                                    std::env::var_os("LOFT_NO_ARGUMENT_BUILD_SHARE").is_some()
-                                )
-                        }
-                        _ => false,
-                    }) {
+                    if args.iter().any(|a| lends_closure(a, keep, data)) {
                         *shared = true;
                     }
+                }
+                Value::CallRef(_, args)
+                    if !crate::keys::hand_back_name_off()
+                        && args.iter().any(|a| lends_closure(a, keep, data)) =>
+                {
+                    *shared = true;
                 }
                 Value::Block(b) if b.name == "fn_ref_with_closure" => {}
                 Value::Null | Value::Int(_) => {}
@@ -2303,6 +2300,31 @@ pub fn closure_param_facts(data: &Data, d: u32) -> Vec<(u16, u8)> {
         }
     }
     out
+}
+
+/// Does argument `a` lend a callee a closure one of the frame's holders names, or one built in the
+/// argument itself: as it stands, in an arm of a branch, or through a call that may hand it back?
+fn lends_closure(a: &Value, keep: &ClosureKeep, data: &Data) -> bool {
+    let wide = !crate::keys::hand_back_name_off();
+    match a.unspan() {
+        Value::Var(x) => keep.holders.contains(x),
+        Value::Block(b) if b.name == "fn_ref_with_closure" => {
+            !crate::env_once!(std::env::var_os("LOFT_NO_ARGUMENT_BUILD_SHARE").is_some())
+        }
+        Value::If(..) | Value::Block(_) | Value::Insert(_) if wide => {
+            let mut tails = Vec::new();
+            branch_results(a, &mut tails);
+            tails
+                .iter()
+                .any(|t| !std::ptr::eq(t.unspan(), a.unspan()) && lends_closure(t, keep, data))
+        }
+        Value::Call(d, args) if wide && !data.def(*d).is_operator() => {
+            matches!(data.def(*d).returned().base(), Type::Function(..))
+                && args.iter().any(|a| lends_closure(a, keep, data))
+        }
+        Value::CallRef(_, args) if wide => args.iter().any(|a| lends_closure(a, keep, data)),
+        _ => false,
+    }
 }
 
 /// Can `val` hold a fn-ref somewhere inside it?  Read from its TYPE, and from the variables it

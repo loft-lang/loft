@@ -61,6 +61,7 @@ pub fn rewrite_program(
     while at < queue.len() {
         let caller = queue[at];
         at += 1;
+        settle_exits(data, caller);
         for v in hand_over_closures(data, database, caller, &mut built) {
             queue.push(v);
             made.push(v);
@@ -129,8 +130,66 @@ pub fn rewrite_program(
     made
 }
 
+/// Give each call that hands back a closure at an exit of `caller` that exit to itself: an answer
+/// held in a local is written where it is given, and a branch is one exit per arm.
+fn settle_exits(data: &mut Data, caller: u32) {
+    if !is_fn_ref(data.def(caller).returned()) {
+        return;
+    }
+    crate::scopes::fold_held_answer(data, caller);
+    let def = data.def(caller);
+    if crate::scopes::any_exit(&def.code, &mut |e| {
+        crate::scopes::hands_back(e, &def.variables, data)
+    }) {
+        exit_by_arm(&mut data.definitions[caller as usize].code);
+    }
+}
+
+/// `@FR-L-CapOwn` — the locals each call at an exit of `caller` may hand over with the closures
+/// they hold, by the call's address: the call is the exit's whole value, so nothing reads the
+/// local after it, and the local is the closure's one name.
+fn given_at_exits(data: &Data, caller: u32) -> HashMap<usize, Vec<u16>> {
+    let mut given = HashMap::default();
+    let def = data.def(caller);
+    let vars = &def.variables;
+    if !is_fn_ref(def.returned()) {
+        return given;
+    }
+    let mut mixed: Option<HashSet<u16>> = None;
+    crate::scopes::any_exit(&def.code, &mut |e| {
+        let mut read: Vec<u16> = Vec::new();
+        e.walk(&mut |n| match n {
+            Value::Var(v) | Value::CallRef(v, _) | Value::FnRef(_, v, _) => read.push(*v),
+            _ => {}
+        });
+        let sole = |v: u16| {
+            is_fn_ref(vars.tp(v))
+                && !vars.is_argument(v)
+                && read.iter().filter(|&&x| x == v).count() == 1
+                && !fnref_shared(vars, v)
+                && owns_store(vars, v, true)
+        };
+        let mut may: Vec<u16> = read.iter().copied().filter(|&v| sole(v)).collect();
+        if !may.is_empty() && !crate::keys::witness_move_decline_off() {
+            let mixed = mixed.get_or_insert_with(|| {
+                crate::scopes::witnessed_mix_locals(&def.code, vars, data, caller)
+            });
+            may.retain(|v| !mixed.contains(v));
+        }
+        if !may.is_empty() && moved_closures(data, caller, vars, e, &may, &[]).is_some() {
+            e.walk(&mut |n| {
+                if answers_fn(data, n) {
+                    given.insert(std::ptr::from_ref(n) as usize, may.clone());
+                }
+            });
+        }
+        false
+    });
+    given
+}
+
 /// `@FR-L-CapOwn` — give every call of `caller` that answers a function value, and is handed a
-/// closure nothing else names (`same(made(6))`), the moved variant of its callee: the closure is
+/// closure nothing else names (`same(made(6))`, `f = made(6); same(f)` at an exit), the moved variant of its callee: the closure is
 /// the callee's, which answers it or releases it, and the answer is the caller's own.  On the
 /// shared body the answer and the argument's temporary are two names for one closure, and each
 /// released it.  Answers the variants built.
@@ -140,13 +199,17 @@ fn hand_over_closures(
     caller: u32,
     built: &mut HashMap<(u32, u64, bool), u32>,
 ) -> Vec<u32> {
+    let given = given_at_exits(data, caller);
     let def = data.def(caller);
     let mut sites: Vec<(u32, u64)> = Vec::new();
     def.code.walk(&mut |n| {
         if answers_fn(data, n)
             && let Value::Call(f, _) = n
         {
-            let mask = moved_closures(data, caller, &def.variables, n, &[]).unwrap_or(0);
+            let may = given
+                .get(&(std::ptr::from_ref(n) as usize))
+                .map_or(&[][..], Vec::as_slice);
+            let mask = moved_closures(data, caller, &def.variables, n, may, &[]).unwrap_or(0);
             sites.push((*f, mask));
         }
     });
@@ -188,13 +251,15 @@ fn answers_fn(data: &Data, n: &Value) -> bool {
 
 /// The parameters at which `call` hands its callee a closure nothing else names, where the moved
 /// body can take them: every other argument carries no function value, so the answer is one of
-/// these closures or the callee's own.  `open` are the callees being asked about above this one: a
+/// these closures or the callee's own.  `given` are the locals the call may be handed the closure
+/// of (`given_at_exits`).  `open` are the callees being asked about above this one: a
 /// recursive call is moved exactly if the function it calls can be, which is the question open.
 fn moved_closures(
     data: &Data,
     caller: u32,
     vars: &Function,
     call: &Value,
+    given: &[u16],
     open: &[(u32, u64)],
 ) -> Option<u64> {
     let Value::Call(f, args) = call.unspan() else {
@@ -210,7 +275,8 @@ fn moved_closures(
             continue;
         }
         let own = crate::scopes::answers_own_closure(a, vars, data)
-            || moved_closures(data, caller, vars, a, open).is_some();
+            || matches!(a.unspan(), Value::Var(v) if given.contains(v))
+            || moved_closures(data, caller, vars, a, given, open).is_some();
         let by_value = attrs
             .get(i)
             .is_some_and(|at| !at.hidden && is_fn_ref(&at.typedef));
@@ -2248,7 +2314,7 @@ fn leaf_answers(
             if is_fn_ref(vars.tp(p))
                 && answers_fn(data, val.unspan())
                 && (crate::scopes::answers_own_closure(val, vars, data)
-                    || moved_closures(data, f, vars, val, open).is_some()) =>
+                    || moved_closures(data, f, vars, val, &[], open).is_some()) =>
         {
             true
         }
@@ -2350,7 +2416,7 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
 /// (`if c { made(9) } else { f }` as `if c { return made(9); } else { return f; }`).  Which arm
 /// runs says whether the moved closure is answered or released, and a release stands before an
 /// exit, not inside a value.
-fn exit_by_arm(body: &mut Value) {
+pub(crate) fn exit_by_arm(body: &mut Value) {
     fn branches(val: &Value) -> bool {
         match val.unspan() {
             Value::If(..) => true,

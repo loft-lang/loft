@@ -496,9 +496,10 @@ write through `t.0` changed `x`, and the program could stop when both were relea
 copied in, as a write to a struct's field copies it.  Where it owns a resource, such as a file or
 a GPU device, a second copy is refused at the write, as it already was in `(x, 5)`.
 
-**A closure a function hands back keeps living in the variable that takes it.**  `f = made(1);
-r = same(f); r`, where `same` returns the function it is given, freed the closure as the function
-ended, and calling the result crashed.
+**A function may return a closure through another call.**  `f = made(1); same(f)`, where `same`
+returns the function it is given, freed the closure as the function ended, and calling the result
+crashed.  So did `r = same(f); r`, a call in an arm of an `if`, and a call given one closure with a
+name and one without (`larger(f, made(2))`).
 
 **A closure a call answers is released once, wherever it goes.**  Handed straight to another call
 (`same(made(6))()`), chosen by a branch (`a = if c { f } else { made(2) }`) or replaced under a

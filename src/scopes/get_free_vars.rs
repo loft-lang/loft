@@ -1402,7 +1402,24 @@ impl Scopes<'_> {
                     .copied()
                     .filter(|&r| r < function.count() && function.label(r).starts_with("___clos_"))
                     .collect();
-                let arm_released = !local_records.is_empty()
+                // An arm that answers another name which may hold the record leaves it alone
+                // (`r = pick(f); r`): then this name's release, which stands down for that one, is
+                // the record's.
+                let left_alone = keep_holder
+                    && ret_var != u16::MAX
+                    && ret_var != v
+                    && self.closure_keep.holders.contains(&ret_var)
+                    && !crate::keys::hand_back_name_off()
+                    && local_records.iter().any(|&r| {
+                        super::capture_adoption::arm_value_delivers_record(
+                            &Value::Var(ret_var),
+                            r,
+                            function,
+                            data.def(self.d_nr).code(),
+                        )
+                    });
+                let arm_released = !left_alone
+                    && !local_records.is_empty()
                     && local_records
                         .iter()
                         .all(|r| self.arm_released_records.contains(r))

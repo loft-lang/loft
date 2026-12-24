@@ -745,8 +745,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     // (So is a named function, a value of its definition number: `return add5;`.)
     // (So is a closure built in the `return`, `fn_ref_with_closure`, unless it answers a text.)
     // (So is a branch between such locals: `return if d { g } else { h };`.)
+    // (So is the answer of a call: `return build(k);`.)
     built_closure = (match el_ir::unspan(v.code) { NdBlock { block: rb } => rb[0].name == "fn_ref_with_closure", _ => false } || (e.first_pass && el_ir::unspan(v.code) is NdNull)) && !(match el_types::base(v.tp) { TyFunction { result: vr } => el_types::base(vr) is TyText, _ => true });
-    if result is TyFunction && v.tp is TyFunction && (el_ir::unspan(v.code) is NdVar || el_ir::unspan(v.code) is NdFnRef || el_ir::unspan(v.code) is NdInt || built_closure || chooses_fn_locals(v.code)) {
+    if result is TyFunction && v.tp is TyFunction && (el_ir::unspan(v.code) is NdVar || el_ir::unspan(v.code) is NdFnRef || el_ir::unspan(v.code) is NdInt || built_closure || chooses_fn_locals(v.code) || el_ir::unspan(v.code) is NdCall || el_ir::unspan(v.code) is NdCallRef) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // A keyed literal returned (`return [R {…}]` under `-> hash<R[k]>`) is the collection it built,

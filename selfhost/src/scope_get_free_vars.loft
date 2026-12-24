@@ -580,6 +580,15 @@ fn fnref_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   // arms (`free_record_in_omitting_arms`).  `LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1`.
   local_records = [for r in carried if r < scope_fn::count(f) && scope_fn::fn_label(f, r).starts_with("___clos_") { r }];
   arm_released = len(local_records) > 0 && env_variable("LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN") == null;
+  // An arm that answers another name which may hold the record leaves it alone (`r = pick(f); r`):
+  // then this name's release, which stands down for that one, is the record's.
+  if keep_holder && ret_var >= 0 && ret_var != v && scope_fn::has(s.closure_keep.holders, ret_var) && env_variable("LOFT_NO_HAND_BACK_NAME") == null {
+    for r in local_records {
+      if scope_capture_adoption::arm_value_delivers_record(ir::NdVar { n: ret_var }, r, f, s.def_code) {
+        arm_released = false;
+      }
+    }
+  }
   for r in local_records {
     if !scope_fn::has(s.arm_released_records, r) {
       arm_released = false;

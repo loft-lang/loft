@@ -98,6 +98,7 @@ mod convert;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
 pub(crate) use displaced_closure::answers_own_closure;
+pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
 mod disturbance;
 mod drops;
 mod fn_param_targets;

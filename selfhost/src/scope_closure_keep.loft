@@ -1103,6 +1103,33 @@ fn branch_share(k: ClosureKeep, kw: KeepWalk, p: integer, rhs: ir::Node) {
   }
 }
 
+// Does argument `a` lend a callee a closure one of the frame's holders names, or one built in the
+// argument itself: as it stands, in an arm of a branch, or through a call that may hand it back?
+fn lends_closure(b: ir::Bundle, k: ClosureKeep, a: ir::Node) -> boolean {
+  u = scope_fn::unspan(a);
+  wide = env_variable("LOFT_NO_HAND_BACK_NAME") == null;
+  match u {
+    NdVar { n: x } => { return scope_fn::has(k.holders, x); },
+    NdBlock { block } => if block[0].name == "fn_ref_with_closure" {
+      return env_variable("LOFT_NO_ARGUMENT_BUILD_SHARE") == null;
+    } else if len(block[0].operators) == 0 {
+      return false;
+    },
+    NdInsert { items } => if len(items) == 0 { return false; },
+    NdIf => {},
+    NdCall { def_nr, args } => {
+      d = b.data.definitions[def_nr]!;
+      return wide && !ir_pass_tree::is_operator(d) && scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction
+        && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0;
+    },
+    NdCallRef { args } => { return wide && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0; },
+    _ => { return false; }
+  }
+  tails: vector<ir::Node> = [];
+  branch_results(u, tails);
+  wide && len([for t in tails if lends_closure(b, k, t) { 1 }]) > 0
+}
+
 fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, database: integer, kw: KeepWalk) {
   u = scope_fn::unspan(n);
   inner = in_loop || u is NdLoop;
@@ -1123,14 +1150,15 @@ fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, datab
           },
           NdCall { def_nr: d, args } => if !b.data.definitions[d]!.name.starts_with("Op") {
             for a in args {
-              match scope_fn::unspan(a) {
-                NdVar { n: x } => if scope_fn::has(k.holders, x) { kw.shared = true; },
-                NdBlock { block } => if block[0].name == "fn_ref_with_closure" && env_variable("LOFT_NO_ARGUMENT_BUILD_SHARE") == null {
-                  kw.shared = true;
-                },
-                _ => {}
+              if lends_closure(b, k, a) {
+                kw.shared = true;
               }
             }
+          } else {
+            scope_scan::set_add(kw.foreign, p);
+          },
+          NdCallRef { args } => if env_variable("LOFT_NO_HAND_BACK_NAME") == null && len([for a in args if lends_closure(b, k, a) { 1 }]) > 0 {
+            kw.shared = true;
           } else {
             scope_scan::set_add(kw.foreign, p);
           },
