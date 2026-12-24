@@ -1012,6 +1012,82 @@ fn a_callee_on_the_cycle_pools_its_work_buffers_apart_so_a_member_alone_equals_i
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-F-Order` (@PLN253 B8) — a member of a call cycle across files built as a lone job
+/// walks its bodies as the whole build does.  `p::pu` tail-calls `pin`, declared below it,
+/// and `pin` calls `q::qu`, which calls `p::pu`: the whole build reads `pu` and `pin` in one
+/// group of the cycle, in source order, so `pin`'s row is late when `pu` is read and `pu`'s
+/// text return takes no buffer.  The lone job takes `q`'s mentions into its walk from `q`'s
+/// header (@PLN249 B18) and is not refused (`LOFT_PLACE_OVER_PARSED`), so it reads them in
+/// the same order.  Built alone without the partners' mentions, `pin` is walked first and
+/// `pu` gains a `loft_text *` buffer its cut does not have.
+#[test]
+fn a_lone_member_of_a_call_cycle_walks_its_bodies_as_the_whole_build_does() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("cycle_walk");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/p.loft",
+            "use q;\npub fn pu(n: integer) -> text {\n  seen: vector<integer> = [];\n  \
+             pin(n, seen)\n}\nfn pin(n: integer, seen: &vector<integer>) -> text {\n  \
+             if n <= 0 {\n    return \"\";\n  }\n  if seen.contains(n) {\n    return \"\";\n  \
+             }\n  seen += [n];\n  why = pin(n - 1, seen);\n  if why != \"\" {\n    return \
+             why;\n  }\n  if n == 2 {\n    return \"p{n}{q::qu(n - 1)}\";\n  }\n  \"\"\n}\n",
+        ),
+        (
+            "lib/q.loft",
+            "use p;\nfn qpin(n: integer, seen: &vector<integer>) -> text {\n  seen += [n];\n  \
+             \"q{n}\"\n}\npub fn qu(n: integer) -> text {\n  s: vector<integer> = [];\n  \
+             t = qpin(n, s);\n  if n > 3 {\n    return p::pu(n - 1);\n  }\n  t\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use p;\nfn main() {\n  println(\"{p::pu(4)}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .env("LOFT_NO_CACHE", "1")
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    // pu(4) reaches pin(2), which answers "p2" and q::qu(1)'s "q1".
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "p2q1",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["p", "q"] {
+        let bind = format!(
+            "{file}={file}={}",
+            fa::plain_canonical_str(&dir.join(format!("lib/{file}.loft")).to_string_lossy())
+        );
+        let (cut, alone) = unit_alone(
+            loft,
+            &dir,
+            "whole.loft",
+            file,
+            &[
+                ("LOFT_PLACE_OVER_PARSED", "1"),
+                ("LOFT_LONE_MEMBER", "1"),
+                ("LOFT_UNIT_USE", &bind),
+            ],
+        );
+        assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built as a lone job differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-F-Order`, `@FR-F-Reach` (@PLN249's gate) — a body's mention of a name reaches the
 /// functions of its own file and of the files it reaches, never one of a file that only uses
 /// it: `kv` mentions `tp`, and `y`, which uses `x`, declares a `tp` of its own that calls

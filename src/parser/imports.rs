@@ -975,7 +975,10 @@ impl Parser {
     /// builds the group.  Asked once the second pass has read the member's bodies; a placed
     /// function's edges are its header's calls (`headers::placed_calls`).
     pub(super) fn refuse_lone_cycles(&mut self) {
-        if !crate::per_file::lone_member() {
+        // @PLN253 — `LOFT_PLACE_OVER_PARSED` builds such a member alone: its placed partners'
+        // calls close the cycle (`headers::placed_calls`), so the job is not refused.
+        if !crate::per_file::lone_member() || std::env::var_os("LOFT_PLACE_OVER_PARSED").is_some()
+        {
             return;
         }
         let members: std::collections::HashSet<u16> = crate::per_file::unit_ids()
