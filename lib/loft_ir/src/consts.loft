@@ -285,7 +285,7 @@ pub fn literal(b: ir::Bundle, d: integer) -> Literal? {
       }
       last = elements[len(elements) - 1]!;
       if count < 1 {
-        elements#remove(len(elements) - 1);
+        elements.remove(len(elements) - 1);
       }
       for _ in 1..count {
         elements += [last];

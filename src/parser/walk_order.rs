@@ -355,6 +355,22 @@ impl Parser {
         for (i, name) in names.iter().enumerate() {
             by_short.entry(short(name)).or_default().push(i);
         }
+        // The names by prefix, and an owner's `#` names: a mention looks its functions up, so
+        // the edges cost what the mentions cost and not every name for each of them.
+        let mut by_prefix: Vec<(&str, usize)> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (short(name), i))
+            .collect();
+        by_prefix.sort_unstable();
+        let mut hashed_of: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, name) in names.iter().enumerate() {
+            if short(name).starts_with('#')
+                && let Some(o) = owner(name)
+            {
+                hashed_of.entry(o).or_default().push(i);
+            }
+        }
         // A body calls a function of its own file or of a library its file reaches
         // (`@FR-F-Reach`): a name reaches no function of a file that only uses this one.  So a
         // group is the same in every build its files are in, whatever other files use them —
@@ -378,13 +394,15 @@ impl Parser {
                 for m in &node_of[d].2 {
                     out.extend(by_short.get(m.as_str()).into_iter().flatten());
                     for form in forms(m) {
+                        let from = by_prefix.partition_point(|(name, _)| name < form);
                         out.extend(
-                            (0..nodes.len()).filter(|&j| short(&names[j]).starts_with(form)),
+                            by_prefix[from..]
+                                .iter()
+                                .take_while(|(name, _)| name.starts_with(form))
+                                .map(|(_, j)| *j),
                         );
                     }
-                    out.extend((0..nodes.len()).filter(|&j| {
-                        owner(&names[j]) == Some(m.as_str()) && short(&names[j]).starts_with('#')
-                    }));
+                    out.extend(hashed_of.get(m.as_str()).into_iter().flatten());
                 }
                 out.retain(|&j| reaches.contains(&source_of[j]));
                 out.sort_unstable();
