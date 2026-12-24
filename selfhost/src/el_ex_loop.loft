@@ -637,6 +637,13 @@ pub fn yield_slot(t: ir::TypeT) -> integer {
     TySingle => 4,
     TyText { dep: _ } => 7,
     TyReference { n: _ } => 6,
+    TyVector { inner: _ } => 6,
+    TyHash { n: _ } => 6,
+    TySorted { n: _ } => 6,
+    TyIndex { n: _ } => 6,
+    TyRadix { n: _ } => 6,
+    TyTrie { n: _ } => 6,
+    TyIterator { step: _ } => 6,
     TyEnum { is_ref } => if is_ref { 6 } else { 0 },
     _ => 0
   }
@@ -684,6 +691,29 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   }
   if !e.first_pass && g >= 0 && lv >= 0 && keyed_kind(el_types::base(step)) {
     el_vars::set_var_type(vars, lv, el_types::with_deps(step, [g]));
+  } else if !e.first_pass && g >= 0 && lv >= 0 && (el_types::base(step) is TyTuple) {
+    match step {
+      TyTuple { elems: gte } => {
+        has_k = false;
+        gout: vector<ir::TypeT> = [];
+        for gm in gte {
+          if keyed_kind(el_types::base(gm)) {
+            has_k = true;
+            gm_dep = el_types::with_deps(gm, [g]);
+            gout += [gm_dep];
+            if gm#index < len(bound) && bound[gm#index]! >= 0 {
+              el_vars::set_var_type(vars, bound[gm#index]!, gm_dep);
+            }
+          } else {
+            gout += [gm];
+          }
+        }
+        if has_k {
+          el_vars::set_var_type(vars, lv, ir::TyTuple { elems: gout });
+        }
+      },
+      _ => {}
+    }
   }
   saved_clv = len(vars.cursor_loop_vars);
   vars.cursor_loop_vars += [lv];
@@ -874,6 +904,18 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   op = read_op(elem);
   record = false;
   marked = false;
+  if !(elem is TyOptional) && (el_types::base(elem) is TyFunction) {
+    fnt = el_types::without_deps(el_types::base(elem));
+    i_fn = ir::NdVar { n: idx };
+    step_fn: ir::Node = ir::NdNull;
+    if rev {
+      step_fn = el_ir::v_block([el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdInt { n: 1 }, i_fn]), el::cl(e, "OpMinInt", [i_fn, ir::NdInt { n: 1 }]), ir::NdInt { n: -2147483648 })], ir::TyInteger { spec: i32_spec() }, "rev step");
+    } else {
+      step_fn = el::cl(e, "OpAddInt", [i_fn, ir::NdInt { n: 1 }]);
+    }
+    get_fn = el_ir::v_block([el::cl(e, "OpGetInt4", [el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: 4 }, i_fn]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", [])], fnt, "fn_ref_field_read");
+    return el_ir::v_block([el_ir::v_set(idx, step_fn), get_fn], fnt, "iter next");
+  }
   // A vector element is its four-byte handle.
   if el_types::base(elem) is TyVector {
     size = 4;
@@ -2345,7 +2387,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
     hi_fc = if rw != null && !(rw!.hi_raw is NdNull) { rw!.hi_raw } else { el_ex_assign::expression(e, vars, fill_count).code };
     lo_fc = if fill_zero { ir::NdInt { n: 0 } } else if rw != null && !(rw!.lo_raw is NdNull) { rw!.lo_raw } else { el_ex_assign::expression(e, vars, fill_lo).code };
-    diff_fc = if fill_zero { hi_fc } else { el::cl(e, "OpSubInt", [hi_fc, lo_fc]) };
+    diff_fc = if fill_zero { hi_fc } else { el::cl(e, "OpMinInt", [hi_fc, lo_fc]) };
     count_code = if fill_incl { el::cl(e, "OpAddInt", [diff_fc, ir::NdInt { n: 1 }]) } else { diff_fc };
     // (A field's fill makes no room first.)
     if v >= 0 {
@@ -2841,8 +2883,9 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   }
   in_tup_def = if len(in_tup_elems) > 0 { el_types::tuple_def_of(e, in_tup_elems) } else { -1 };
   in_tup = !(in_elem is TyOptional) && in_tup_def >= 0;
+  in_fn = !(in_elem is TyOptional) && (el_types::base(in_elem) is TyFunction);
   opt_scalar_in = in_elem is TyOptional && el_convert::plain_scalar(el_types::base(in_elem));
-  in_ok = el_convert::plain_scalar(in_elem) || el_convert::plain_enum(in_elem) || opt_scalar_in || in_text || in_rec || in_enum || in_vec || in_tup;
+  in_ok = el_convert::plain_scalar(in_elem) || el_convert::plain_enum(in_elem) || opt_scalar_in || in_text || in_rec || in_enum || in_vec || in_tup || in_fn;
   // A function VALUE (a local, a lambda with captures) is held in `_map_fn_N` first, minted
   // before the walk's own temporaries, and called through it (`callback_call_ref`).
   by_value = d < 0;
@@ -3496,7 +3539,7 @@ pub fn combinator_source_elem(e: el::El, src: ir::TypeT) -> ir::TypeT? {
 // `Parser::special_form_callback_hint`: expected `fn(…)` signature for a short lambda (`|…|`)
 // passed to `map`, `filter`, `reduce`, `any`, `all` or `count_if`.
 pub fn special_form_hint(e: el::El, vars: el_vars::Vars, name: text, arg_idx: integer, types: vector<ir::TypeT>, recv: ir::Node, node: integer) {
-  if !match e.p.nodes[node] { SLambda { short } => short, _ => false } || len(types) == 0 {
+  if !match e.p.nodes[node] { SLambda { short } => short, SName { member } => member == "", _ => false } || len(types) == 0 {
     return;
   }
   src = types[0]!;
@@ -4407,8 +4450,9 @@ pub fn predicate_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, l
   in_rec = !(in_elem is TyOptional) && struct_ref(e, el_types::base(in_elem)) >= 0 && el::def(e, struct_ref(e, el_types::base(in_elem))).def_type == el::DT_STRUCT;
   in_enum = !(in_elem is TyOptional) && el_convert::struct_enum(el_types::base(in_elem));
   in_vec = !(in_elem is TyOptional) && el_types::base(in_elem) is TyVector && element_vector_known(e, in_elem) >= 0;
+  in_fn = !(in_elem is TyOptional) && (el_types::base(in_elem) is TyFunction);
   opt_scalar_in = in_elem is TyOptional && el_convert::plain_scalar(el_types::base(in_elem));
-  in_ok = el_convert::plain_scalar(in_elem) || el_convert::plain_enum(in_elem) || opt_scalar_in || in_text || in_rec || in_enum || in_vec || in_tup;
+  in_ok = el_convert::plain_scalar(in_elem) || el_convert::plain_enum(in_elem) || opt_scalar_in || in_text || in_rec || in_enum || in_vec || in_tup || in_fn;
   if !answers_bool || !in_ok {
     el::refuse(e, "an `{name}` of an element of this kind: {type_kind(in_elem)}");
     return ex(ir::NdNull, rt);

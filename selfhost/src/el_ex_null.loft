@@ -1189,6 +1189,14 @@ pub fn compound_discharge(e: el::El, vars: el_vars::Vars, qat: integer, op: text
   if !el_convert::plain_scalar(sv) && !(sv is TyText) {
     return null;
   }
+  if sv is TyText {
+    cw = el_ex_place::compound(e, vars, op, inner, rhs);
+    if e.first_pass || op != "+=" {
+      return cw;
+    }
+    tseed = el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: v }])]), el_ir::v_set(v, ir::NdText { s: "" }), ir::NdNull);
+    return ex(ir::NdInsert { items: [tseed, cw.code] }, ir::TyVoid);
+  }
   if e.first_pass {
     el_ex_place::note_compound_param(e, vars, v, op);
   }
@@ -1663,7 +1671,7 @@ pub fn views_nullable_element_slot(vars: el_vars::Vars, t: ir::TypeT) -> boolean
       dt = el_vars::tp(vars, d);
       db = el_types::base(dt);
       if el_types::is_collection(db) {
-        return match db { TyVector { inner } => inner is TyOptional, _ => false };
+        return match db { TyVector { inner } => inner is TyOptional || el_convert::struct_enum(el_types::base(inner)), _ => false };
       }
       next += el_types::deps(dt);
     }

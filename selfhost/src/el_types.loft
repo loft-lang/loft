@@ -1233,6 +1233,8 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
               e.forward_generic_sites += [el::ForwardGenericSite { fn_nr: e.context, attr_nr: -1, stub: tpl, args: ats_f }];
             } else if e.in_param_attr >= 0 {
               e.pending_param_stubs += [el::ForwardGenericSite { fn_nr: -1, attr_nr: e.in_param_attr, stub: tpl, args: ats_f }];
+            } else if e.in_field_attr >= 0 && e.context >= 0 {
+              e.forward_generic_sites += [el::ForwardGenericSite { fn_nr: e.context, attr_nr: e.in_field_attr, stub: tpl, args: ats_f }];
             }
             ut = ir::TyUnknown { n: tpl };
             return if nullable { ir::TyOptional { inner: ut } } else { ut };
@@ -1983,7 +1985,7 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
   match t {
     TyTuple { elems } => {
       for m in elems {
-        if tuple_member(m) == "" && !(m is TyReference) && !(match m { TyEnum { is_ref } => is_ref, _ => false }) && !(m is TyVector) {
+        if tuple_member(m) == "" && !(m is TyReference) && !(match m { TyEnum { is_ref } => is_ref, _ => false }) && !(m is TyVector) && !(m is TyHash) && !(m is TySorted) && !(m is TyIndex) && !(m is TyRadix) && !(m is TyTrie) {
           return false;
         }
       }
@@ -2266,6 +2268,28 @@ pub fn identity_spelling(e: el::El, t: ir::TypeT) -> text {
     TyFloat => "float",
     TySingle => "single",
     TyCharacter => "character",
+    TyVoid => "void",
+    TyFunction { args, result, consts } => {
+      fps: vector<text> = [];
+      for fa in args {
+        fs = identity_spelling(e, fa);
+        if fs == "" {
+          return "";
+        }
+        fps += [if ((consts >> fa#index) & 1l) != 0l { "const {fs}" } else { fs }];
+      }
+      famp = if ((consts >> 32) & 1l) != 0l { "&" } else { "" };
+      fcpre = if ((consts >> 33) & 1l) != 0l { "const " } else { "" };
+      frin = if famp != "" {
+        match base(result) {
+          TyRefVar { inner: fri } => identity_spelling(e, fri),
+          _ => identity_spelling(e, result)
+        }
+      } else {
+        identity_spelling(e, result)
+      };
+      if frin == "" { "" } else { "fn({join(fps, \", \")}) -> {fcpre}{famp}{frin}" }
+    },
     _ => ""
   }
 }
