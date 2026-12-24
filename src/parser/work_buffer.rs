@@ -627,6 +627,23 @@ impl Parser {
             if let Some(p) = self.work_buffer_pool.take() {
                 pool = p;
             }
+            if crate::keys::renumber_vars_enabled() {
+                // @PLN253 B7: each buffer this patch added is claimed where its site stands,
+                // after the parse's claims of the refs the body names before it.
+                let (mut seen, mut first) = (Vec::new(), Vec::new());
+                code.frame_vars_by_use(&mut seen, &mut first);
+                let mut last: Option<u16> = None;
+                for &u in &first {
+                    if before.contains(&u) {
+                        if last.is_none_or(|l| self.vars.work_claim(u) > self.vars.work_claim(l)) {
+                            last = Some(u);
+                        }
+                    } else if self.vars.work_ref_vars().contains(&u) {
+                        self.vars.reclaim_after(u, last);
+                        last = Some(u);
+                    }
+                }
+            }
             if let Value::Block(bl) = code.unspan_mut() {
                 for vr in self.vars.work_ref_vars() {
                     if !before.contains(&vr) {

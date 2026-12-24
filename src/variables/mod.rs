@@ -7329,6 +7329,17 @@ impl Function {
         }
     }
 
+    /// Move work ref `v`'s claim to just after `after`'s (to the front for `None`): a buffer a
+    /// later step adds takes the place its site has among the claims the parse made
+    /// (@PLN253 B7, `patch_callers_in`).
+    pub fn reclaim_after(&mut self, v: u16, after: Option<u16>) {
+        self.work_claims.retain(|&u| u != v);
+        let at = after
+            .and_then(|a| self.work_claims.iter().position(|&u| u == a))
+            .map_or(0, |i| i + 1);
+        self.work_claims.insert(at, v);
+    }
+
     /// Where this pass claimed work ref `v` among the others: the source order of the sites,
     /// the same whichever callees pass 1 had declared, so a buffer's place follows its site
     /// in a build of the whole program and in a build of its file alone (@PLN253 B7).  `None`
