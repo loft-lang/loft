@@ -22,7 +22,7 @@ writes carries few of the facts the passes ask of a callee without a body.  The 
 two-file programs (`owed-per-file-probes.tsv`, `probes/per-file/`, built by `build.py` there with
 `LOFT_PORT_CLI` naming the port's `loft`): 9 answer wrong, crash or accept a refused program
 once the library is placed from its header.  The library unit is linked by hand, on the
-builds of ab954c5, so each is run again through the per-file driver before it is fixed.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
+builds of ab954c5, so each is run again through the per-file driver before it is fixed.  [per-file-handoff.md](per-file-handoff.md) hands the nine to the agent that builds the port.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
 
 ## Goal
 
