@@ -1,0 +1,14 @@
+diff --git a/src/scopes/closure_keep.rs b/src/scopes/closure_keep.rs
+index 7e1278c080..9b8ce4d180 100644
+--- a/src/scopes/closure_keep.rs
++++ b/src/scopes/closure_keep.rs
+@@ -1515,7 +1515,8 @@ fn binds_all_move(keep: &ClosureKeep, data: &Data, function: &Function, code: &V
+     }
+     sources.sort_unstable();
+     sources.dedup();
+-    known && reads == placed && sources.iter().all(|&g| dead_after_each_bind(code, g))
++    let _ = dead_after_each_bind;
++    known && reads == placed && !sources.is_empty()
+ }
+ 
+ /// Is holder `g` read by nothing after any bind `f = g`?  Yes where one statement list holds every

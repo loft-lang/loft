@@ -1532,7 +1532,7 @@ fn dead_after_each_bind(code: &Value, g: u16) -> bool {
         match n.unspan() {
             Value::Block(b) | Value::Loop(b) => list_home(&b.operators, g),
             Value::Insert(ops) => list_home(ops, g),
-            Value::If(c, t, e) if inner(&[c, t, e]) => [c, t, e]
+            Value::If(c, t, other) if inner(&[c, t, other]) => [c, t, other]
                 .into_iter()
                 .find(|p| mentions(p, g))
                 .and_then(|p| home(p, g)),
@@ -1562,9 +1562,9 @@ fn dead_after_each_bind(code: &Value, g: u16) -> bool {
             Value::Set(_, v) => matches!(v.unspan(), Value::Var(x) if *x == g),
             Value::Block(b) => unread(&b.operators, g),
             Value::Insert(ops) => unread(ops, g),
-            Value::If(c, t, e) => {
+            Value::If(c, t, other) => {
                 !binds(c, g)
-                    && [t, e]
+                    && [t, other]
                         .into_iter()
                         .all(|arm| !binds(arm, g) || within(arm, g))
             }
