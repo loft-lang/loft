@@ -1172,6 +1172,8 @@ fn a_lone_member_reads_a_partner_the_whole_walk_reads_later_as_unread() {
 /// Built alone, `mk` placed, the callee clause asked for a body read here, declined, and the
 /// buffer took a store of its own: the unit differed from its cut.  By hand: `acc` holds 4
 /// records, `t` is `5 + 2`, `ys` 4 items, `zs` is `[7, 10]`: `g(3)` is 32 and `f(3)` 33.
+/// @falsified-at 8c1308d4b2 with `placeable_bind` asking `is_loft_defined` — `q`'s unit built
+/// alone differs from its cut, first at `loft_ref t5;` against `int64_t t5;`.
 #[test]
 fn a_member_built_alone_places_a_calls_record_in_its_host_vector() {
     let loft = env!("CARGO_BIN_EXE_loft");
