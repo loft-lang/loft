@@ -631,7 +631,7 @@ impl Parser {
                 // @PLN253 B7: each buffer this patch added is claimed where its site stands,
                 // after the parse's claims of the refs the body names before it.
                 let (mut seen, mut first) = (Vec::new(), Vec::new());
-                code.frame_vars_by_use(&mut seen, &mut first);
+                code.frame_vars_by_use(&mut seen, &mut first, &[]);
                 let mut last: Option<u16> = None;
                 for &u in &first {
                     if before.contains(&u) {

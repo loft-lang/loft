@@ -2084,7 +2084,10 @@ impl Cx<'_> {
             for &u in &order {
                 seen[u as usize] = true;
             }
-            def.code.frame_vars_by_use(&mut seen, &mut order);
+            // Ranked by real uses first; a release list stands in an order of its own (the
+            // claim order), so a variable only a release names comes after.
+            def.code.frame_vars_by_use(&mut seen, &mut order, &crate::scopes::free_ops(self.data));
+            def.code.frame_vars_by_use(&mut seen, &mut order, &[]);
             order.retain(|&u| u < count);
             let by_use = order.len();
             def.code.frame_vars_in_order(&mut seen, &mut order);

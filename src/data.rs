@@ -580,25 +580,26 @@ impl Value {
     /// the nodes [`Self::renumber_frame_var`] renumbers.  A function's variables in this order are
     /// numbered by its code alone, whatever order its passes created them in (@PLN253 B7).
     pub fn frame_vars_in_order(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>) {
-        self.frame_vars_walk(seen, out, false);
+        self.frame_vars_walk(seen, out, false, &[]);
     }
 
     /// [`Self::frame_vars_in_order`] passing over a `Set` of a value that names no variable —
     /// the null inits the scope pass puts at a body's head in variable-number order, which would
     /// number every variable by that order again: such a variable is met where the body first
-    /// uses it.
-    pub fn frame_vars_by_use(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>) {
-        self.frame_vars_walk(seen, out, true);
+    /// uses it.  A call of one of `frees` (the releases, `scopes::buffers::free_ops`) names no
+    /// use either: the releases stand in an order of their own.
+    pub fn frame_vars_by_use(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>, frees: &[u32]) {
+        self.frame_vars_walk(seen, out, true, frees);
     }
 
     fn names_no_var(&self) -> bool {
         let mut seen = Vec::new();
         let mut out = Vec::new();
-        self.frame_vars_walk(&mut seen, &mut out, false);
+        self.frame_vars_walk(&mut seen, &mut out, false, &[]);
         out.is_empty()
     }
 
-    fn frame_vars_walk(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>, skip_inits: bool) {
+    fn frame_vars_walk(&self, seen: &mut Vec<bool>, out: &mut Vec<u16>, skip_inits: bool, frees: &[u32]) {
         let mut note = |v: u16| {
             let i = v as usize;
             if i >= seen.len() {
@@ -612,45 +613,46 @@ impl Value {
         match self {
             Value::Var(n) => note(*n),
             Value::Set(_, inner) if skip_inits && inner.names_no_var() => {}
+            Value::Call(d, _) if frees.contains(d) => {}
             Value::Set(v, inner) => {
                 note(*v);
-                inner.frame_vars_walk(seen, out, skip_inits);
+                inner.frame_vars_walk(seen, out, skip_inits, frees);
             }
             Value::CallRef(v, xs) => {
                 note(*v);
                 for x in xs {
-                    x.frame_vars_walk(seen, out, skip_inits);
+                    x.frame_vars_walk(seen, out, skip_inits, frees);
                 }
             }
             Value::Call(_, xs) | Value::Insert(xs) | Value::Tuple(xs) | Value::Parallel(xs) => {
                 for x in xs {
-                    x.frame_vars_walk(seen, out, skip_inits);
+                    x.frame_vars_walk(seen, out, skip_inits, frees);
                 }
             }
             Value::Block(bl) | Value::Loop(bl) => {
                 for op in &bl.operators {
-                    op.frame_vars_walk(seen, out, skip_inits);
+                    op.frame_vars_walk(seen, out, skip_inits, frees);
                 }
             }
             Value::If(c, t, e) => {
-                c.frame_vars_walk(seen, out, skip_inits);
-                t.frame_vars_walk(seen, out, skip_inits);
-                e.frame_vars_walk(seen, out, skip_inits);
+                c.frame_vars_walk(seen, out, skip_inits, frees);
+                t.frame_vars_walk(seen, out, skip_inits, frees);
+                e.frame_vars_walk(seen, out, skip_inits, frees);
             }
             Value::Return(inner) | Value::Drop(inner) | Value::Yield(inner) => {
-                inner.frame_vars_walk(seen, out, skip_inits);
+                inner.frame_vars_walk(seen, out, skip_inits, frees);
             }
-            Value::Span(b) => b.1.frame_vars_walk(seen, out, skip_inits),
+            Value::Span(b) => b.1.frame_vars_walk(seen, out, skip_inits, frees),
             Value::Iter(v, a, b, c) => {
                 note(*v);
-                a.frame_vars_walk(seen, out, skip_inits);
-                b.frame_vars_walk(seen, out, skip_inits);
-                c.frame_vars_walk(seen, out, skip_inits);
+                a.frame_vars_walk(seen, out, skip_inits, frees);
+                b.frame_vars_walk(seen, out, skip_inits, frees);
+                c.frame_vars_walk(seen, out, skip_inits, frees);
             }
             Value::TupleGet(v, _) | Value::FnRef(_, v, _) => note(*v),
             Value::TuplePut(v, _, inner) => {
                 note(*v);
-                inner.frame_vars_walk(seen, out, skip_inits);
+                inner.frame_vars_walk(seen, out, skip_inits, frees);
             }
             _ => {}
         }
