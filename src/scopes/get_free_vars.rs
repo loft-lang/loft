@@ -334,6 +334,8 @@ impl Scopes<'_> {
             if v == ret_var
                 || (suppress_source(function, v) && !gated_record)
                 || self.moved_join_vars.contains(&v)
+                // `@FR-L-CapKeep` — its record moved to the fn-ref it was built for.
+                || (self.closure_keep.one_name && self.closure_keep.records.contains(&v))
             {
                 continue;
             }
@@ -1383,11 +1385,14 @@ impl Scopes<'_> {
                 // right time.  So when the record sits in a different scope, leave the
                 // cascade to it.  A fn-ref with no local record — a parameter, a call
                 // result — keeps its free: nothing else would ever release it.
-                let record_outlives = function.tp(v).depend().iter().any(|&r| {
-                    r != v
-                        && (r as usize) < function.count() as usize
-                        && self.var_scope.get(&r) != self.var_scope.get(&v)
-                });
+                // Where the record moved to the fn-ref it was built for, the local holds none.
+                let one_name = self.closure_keep.one_name;
+                let record_outlives = !one_name
+                    && function.tp(v).depend().iter().any(|&r| {
+                        r != v
+                            && (r as usize) < function.count() as usize
+                            && self.var_scope.get(&r) != self.var_scope.get(&v)
+                    });
                 // loft#1869, `@FR-L-CapOwn` — a closure record that captured this fn-ref adopts
                 // the record it holds, and its cascade is the release.
                 let adopted =
@@ -1419,6 +1424,7 @@ impl Scopes<'_> {
                         )
                     });
                 let arm_released = !left_alone
+                    && !one_name
                     && !local_records.is_empty()
                     && local_records
                         .iter()

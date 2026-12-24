@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! @PLN239 P5 S5, `@FR-L-CapKeep` — a bind `f = g` of closures after which nothing reads `g` is a
-//! move, so each closure has one name and no release compares stores at run time.
+//! move, and so is a build `g = fn() {…}` whose captures nothing reads after it: the frame's record
+//! local gives the record to `g`.  Each closure then has one name and no release compares stores at run time.
 //!
 //! The programs answer the same with and without the move, so the suite cell
 //! (`L-CapKeep/239-a-closure-kept-by-a-bind-nothing-reads-after-has-one-name.loft`) cannot see it.
@@ -11,9 +12,26 @@ use std::path::{Path, PathBuf};
 
 const TESTS: &[&str] = &["OpDistinctStore", "OpStoreLive", "OpFnRefDetachShared"];
 /// Nothing reads the first name after the bind.
-const MOVED: &[&str] = &["n_every_pass", "n_one_pass", "n_called_before", "n_per_arm"];
-/// Something may: the frame still compares stores.
-const KEPT: &[&str] = &["n_called_after", "n_two_names", "n_handed_on"];
+const MOVED: &[&str] = &[
+    "n_every_pass",
+    "n_one_pass",
+    "n_called_before",
+    "n_per_arm",
+    "n_built_scalar",
+    "n_built_vector",
+    "n_built_on_some",
+    "n_built_per_arm",
+];
+/// Something may, or may read what the closure captured: the frame still compares stores.
+const KEPT: &[&str] = &[
+    "n_called_after",
+    "n_two_names",
+    "n_handed_on",
+    "n_built_capture_read",
+    "n_built_view_read",
+    "n_built_outer",
+    "n_built_generator",
+];
 
 /// The run-time store tests in the IR of each function of the fixture.
 fn store_tests(env: &[(&str, &str)]) -> impl Fn(&str) -> usize {

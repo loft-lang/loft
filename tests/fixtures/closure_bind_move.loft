@@ -8,4 +8,18 @@ fn per_arm(k: integer) -> fn(integer) -> integer { f = build(0, 0); h = build(0,
 fn called_after(k: integer) -> fn(integer) -> integer { f = build(0, 0); s = 0; for i in 0..3 { g = build(k, i); f = g; s += g(0); } assert(s > 0, "s"); f }
 fn two_names(k: integer) -> fn(integer) -> integer { f = build(0, 0); h = build(0, 0); for i in 0..3 { g = build(k, i); f = g; h = g; } assert(h(1) > 0, "h"); f }
 fn handed_on(k: integer) -> fn(integer) -> integer { f = build(0, 0); for i in 0..3 { g = build(k, i); f = g; } same(f) }
-fn main() { println("{every_pass(5)(1)} {one_pass(5)(1)} {called_before(5)(1)} {per_arm(5)(1)} {called_after(5)(1)} {two_names(5)(1)} {handed_on(5)(1)}"); }
+fn plain() -> fn(integer) -> integer { fn(q: integer) -> integer { q } }
+fn built_scalar(k: integer) -> integer { f = plain(); for i in 0..3 { n = k + i; g = fn(q: integer) -> integer { q + n }; if i == 1 { f = g; } } f(1) }
+fn built_vector(k: integer) -> fn(integer) -> integer { f = plain(); for i in 0..3 { x = [k, i]; g = fn(q: integer) -> integer { q + x[0]! + x[1]! }; if i == 1 { f = g; } } f }
+fn built_on_some(k: integer) -> integer { f = plain(); for i in 0..5 { x = [k, i]; if i % 2 == 1 { g = fn(q: integer) -> integer { q + x[0]! + x[1]! }; f = g; } } f(1) }
+fn built_per_arm(c: boolean, k: integer) -> integer { a = [k]; b = [k * 10]; h = plain(); if c { h = fn(q: integer) -> integer { q + a[0]! }; } else { h = fn(q: integer) -> integer { q + b[0]! }; } h(1) }
+fn built_capture_read(k: integer) -> integer { f = plain(); s = 0; for i in 0..3 { x = [k, i]; g = fn(q: integer) -> integer { q + x[0]! + x[1]! }; f = g; s += len(x); } f(1) + s }
+struct P { n: integer }
+fn built_view_read(k: integer) -> integer { f = plain(); s = 0; for i in 0..3 { x = [P { n: k + i }]; y = x[0]!; g = fn(q: integer) -> integer { q + x[0]!.n }; f = g; s += f(0); f = plain(); s += y.n; } f(1) + s }
+fn built_outer(k: integer) -> integer { f = plain(); x = [k]; for i in 0..3 { g = fn(q: integer) -> integer { q + x[0]! }; if i == 1 { f = g; } } f(1) + len(x) }
+fn built_generator() -> integer { big = [1, 2, 3]; f = fn(m: integer) -> iterator<integer> { for b in big { yield b * m; } }; h = f(5); f = fn(m: integer) -> iterator<integer> { yield m; }; h#next ?? 0 }
+fn main() {
+  println("{every_pass(5)(1)} {one_pass(5)(1)} {called_before(5)(1)} {per_arm(5)(1)} {called_after(5)(1)} {two_names(5)(1)} {handed_on(5)(1)}");
+  println("{built_scalar(5)} {built_vector(5)(1)} {built_on_some(5)} {built_per_arm(true, 5)} {built_per_arm(false, 5)}");
+  println("{built_capture_read(5)} {built_view_read(5)} {built_outer(5)} {built_generator()}");
+}
