@@ -31,7 +31,7 @@ A goal is met when its check reads as stated, never when it is declared.
 | G4 | **The oracle stays in the tree.** | The interpreter written in loft is what the C backend's answers are compared with, on every program of the corpus and the suite. |
 | G5 | **Every check that guards the tree still runs.** | The ledger of P3 has a row for each of the 480 `tests/*.rs` files and none reads `undecided`. |
 | G6 | **The Rust project stands on its own.** | The new repository is this one whole at the cut tag (R4): `cargo build --release` and its test suite are green there, and every path the cut deletes here exists there. |
-| G7 | **The performance reference is C.** | Each `bench/*/bench.c` prints the hash its `bench.rs` printed; `bench/stats.py` has a `cref` lane and no `rust` lane. |
+| G7 | **The performance reference is C, built by the loft lane's compiler.** | Each `bench/*/bench.c` prints the hash its `bench.rs` printed; `bench/stats.py` has a `cref` lane built with the compiler and flags of the `cship` lane, and no `rust` lane (R5). |
 | G8 | **No port comment names a Rust file.** | [@PLN246](../246-port-rule-citations/README.md)'s `selfhost/citations/rs_names.pin` reads 0 and its `owed.pin` reads 0 or each remaining line names its issue. |
 
 ## Effort + design
@@ -96,7 +96,7 @@ ledger says so, not at a date".  For the goal above it lacks:
 | **P2 — one executable** | [cli-driver.md](../91-self-host/cli-driver.md) steps 1–14, each subcommand diffed against the Rust tool on the same input; the seed's `loft` is `selfhost/front/loft.loft`. | Per subcommand, the output and the exit code equal the Rust tool's over its test inputs; `lil_loft.py` and `lil_front_driver.py` are deleted and the loft-in-loft gate still reads 0. | Open |
 | **P3 — the Rust tests** | A ledger, one row per `tests/*.rs` file and per `src/` test module, classed: **program** (runs loft source and compares an answer — becomes a `.loft` test or a suite cell), **tree** (reads the repository: hygiene, pins, censuses — becomes a script or loft check), **internal** (tests a Rust type or function — leaves with it, its formal rule named or `none`).  Then the two convertible classes converted, largest first. | Each converted test is first run red on a planted defect, as `port_citations.py selftest` does.  The count of `undecided` rows is pinned and only falls. | Open |
 | **P4 — the host tools** | The language server and debug adapter as loft programs over `lil_intel` and the `--rpc` engine; `gendoc` in loft; the playground from the loft interpreter's C through clang's wasm target, as `--html` pages are built; `loft-keygen` and the registry's signature check; Android through the NDK's clang (@PLN203 C6).  `loft-ffi`, `plugin-api` and the cdylib loader are not ported: they leave. | Each tool diffed against the Rust tool's output on recorded sessions; the playground runs `tests/docs/*.loft` with the answers the page shows today. | Open |
-| **P5 — the reference in C** | `bench.c` beside each `bench.rs`: the same op, the same row format, the same hash.  A small open-addressing table and `pthread` stand where `HashMap` and `std::thread` do.  `run_bench.sh`, `stats.py` and the portal read the `cref` lane; @C136's bar is restated against it and the baselines re-blessed in one commit. | `stats.py` fails a row whose hash differs from the Rust twin's while both exist; the median `cref`/`rust` ratio is recorded so the restated bar is the same bar. | Open |
+| **P5 — the reference in C** | `bench.c` beside each `bench.rs`: the same op, the same row format, the same hash, written as a C programmer would write it (an open-addressing table where `HashMap` stood, `pthread` where `std::thread` did) and built with the compiler and flags of the loft lane (R5).  `run_bench.sh`, `stats.py` and the portal read the `cref` lane.  While both twins exist every routine's ratio is recorded against both, and @C136's bar is restated from that table in one commit with the baselines. | `stats.py` fails a row whose hash differs from the Rust twin's while both exist; the table of both ratios per routine names every routine that changes side of the bar. | Open |
 | **P6 — the build without cargo** | The PR gate, the nightlies and the release build from the seed; `make` targets and scripts call the loft binary; the 388 `#rust` bodies and their parser line go. | One full release cycle in which no job installed a Rust toolchain. | Open |
 | **P7 — the cut** | The Rust project is this repository mirrored whole at the cut tag, history included, nothing filtered (R4).  Then one commit here deletes the Rust paths (`src/**/*.rs`, `tests/**/*.rs`, the crates, `fuzz`, the Cargo files) and moves `src/c/` to a path that no longer says `src`. | G1 and G6 together: every path the deleting commit removes exists in the mirror at the tag, and both builds are green at their tags. | Open |
 
@@ -119,6 +119,11 @@ ledger says so, not at a date".  For the goal above it lacks:
   of the C backend goes on unchanged with it.  What two implementations of the front end
   caught is caught by the suite's hand-computed cells, cell first, as CLAUDE.md already asks.
 - **R3 — the performance twins are C (owner, 2026-12-24).**
+- **R5 — the C reference is built by the loft lane's compiler (owner, 2026-12-24).**  The ratio
+  then measures loft's C against a programmer's C and nothing else.  Two twins written as a
+  probe (gcc 13 `-O3`, the Rust twin `rustc -O` = 1): `fib` 0.62, `word_count` 0.40 with an
+  FNV-1a table; under clang 0.90 and 0.43; a table that copies Rust's SipHash 1.58.  The
+  reference moves by a different factor per routine, so no single factor restates the bar.
 - **R4 — the Rust project is the whole repository at the cut tag (owner, 2026-12-24).**  Not
   the Rust paths alone: the build reads little outside them, but of the 480 `tests/*.rs`
   files 149 name `scripts/`, 130 `tests/scripts/`, 85 `lib/`, 74 `default/`, 43 `doc/` and 37
@@ -139,6 +144,8 @@ ledger says so, not at a date".  For the goal above it lacks:
 3. **The library repositories:** 38 packages carry a `bench/bench.rs`, and the library CI
    builds loft with cargo and runs a rustc leg ([@PLN91 strand 10](../91-self-host/README.md#sub-arcs)).
    In this plan as P5 and P6's second half, or a plan of their own?
+5. **@C136's number against the C reference:** keep 3x, which is stricter by R5's factors, or
+   the number that leaves today's list of defects as it is.  Ruled once P5's table exists.
 4. **The Python tooling** (316 files, 73 k lines) is not Rust and stays; @PLN179 ports it.
    Confirm it is outside this plan.
 
