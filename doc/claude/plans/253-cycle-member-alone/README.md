@@ -117,9 +117,9 @@ sources.  Earlier rows above ran on `81d204feb3`'s copy of the elaborator.
 |---|---|---|
 | `el_types` | 10 s | identical |
 | `el_walk` | 9 s | identical (B5 cured by the join) |
-| `el_ex_call` | 11 s | same size; parameter counts equal; 25802 lines differ in variable names (B7) |
-| `el_ex_member` | 18 s | the `__wr` twin gone (B8); 6492 lines differ, names only (B7) |
-| `el_ex_place` | 52 s | 35087 lines differ (276005 built as a plain file alone), names (B7) |
+| `el_ex_call` | 11 s | same size; parameter counts equal; 25802 lines differ in variable names (B7); identical under `LOFT_RENUMBER_VARS` |
+| `el_ex_member` | 18 s | the `__wr` twin gone (B8); 6492 lines differ, names only (B7); identical under `LOFT_RENUMBER_VARS` |
+| `el_ex_place` | 52 s | 35087 lines differ (276005 built as a plain file alone), names (B7); 1379 under `LOFT_RENUMBER_VARS` |
 
 The whole build on the same tree took 466 s and 2.8 GB.
 
@@ -161,6 +161,16 @@ What the 57 units and the 2 refusals hold, by blocker:
   site.  The cure is a numbering pass 1 does not decide: renumber a function's variables by
   their pass-2 claims once pass 2 ends, or keep pass 1 from minting a variable pass 2 numbers.
   The first goes for the whole build as well, so every program's C moves (census-diffed).
+  Built, off by default, as `LOFT_RENUMBER_VARS` (d45091b4b1).  The C writer ranks variables
+  by the code (`Cx::c_rank`), and the work refs' head inits and lazy mints stand in pass 2's
+  claim order (`Function::work_claim`).  Ranking those by first use in the final body
+  instead moved drop hooks in three suite cells that are no cycle members (`@FR-H-Drop`).  With
+  the switch on, `el_ex_call` and `el_ex_member` built alone are byte-identical to their cuts.
+  The whole suite answers as with it off.  Left: 1379 lines of `el_ex_place`.  There the whole
+  build learns a callee's work buffers only after the caller's pass 2 (`patch_callers_in`
+  adds them, claimed last).  Built alone, it reads them from the header and claims them at
+  parse time.  No two-file toy cycle has reproduced B7 yet, so the switch has no guard of
+  its own.
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
   `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced
