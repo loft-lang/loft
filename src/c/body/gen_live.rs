@@ -152,7 +152,16 @@ impl Walk {
             Value::Call(op, args) => {
                 let quiet = *op == self.next || *op == self.exhausted || *op == self.free_ref;
                 let mut l = after;
-                for (i, a) in args.iter().enumerate().rev() {
+                // An operand that holds a `yield` is computed before the call reads the others
+                // (`x = x + { yield i; 5 }` reads `x` after the resume), so those are walked
+                // first, nearest the call, and the yielding operands after them.
+                let order: Vec<usize> = (0..args.len())
+                    .rev()
+                    .filter(|&i| !holds_yield(&args[i]))
+                    .chain((0..args.len()).rev().filter(|&i| holds_yield(&args[i])))
+                    .collect();
+                for i in order {
+                    let a = &args[i];
                     if quiet
                         && i == 0
                         && let Value::Var(x) = a.unspan()
@@ -169,9 +178,11 @@ impl Walk {
                 l
             }
             Value::CallRef(x, args) => {
-                let mut l = self.list(args, after);
+                let (yielding, plain): (Vec<Value>, Vec<Value>) =
+                    args.iter().cloned().partition(holds_yield);
+                let mut l = self.list(&plain, after);
                 l.insert(*x);
-                l
+                self.list(&yielding, l)
             }
             Value::TupleGet(x, _) | Value::FnRefDnr(x) | Value::FnRef(_, x, _) => {
                 self.read(*x, after)
@@ -190,4 +201,16 @@ impl Walk {
             .checked_sub(1 + n as usize)
             .and_then(|i| self.loops.get(i))
     }
+}
+
+/// Does `v` hold a `yield` anywhere: an operand the C writer computes before the call that
+/// takes it reads its other operands.
+fn holds_yield(v: &Value) -> bool {
+    let mut found = false;
+    v.walk(&mut |n| {
+        if matches!(n, Value::Yield(_)) {
+            found = true;
+        }
+    });
+    found
 }

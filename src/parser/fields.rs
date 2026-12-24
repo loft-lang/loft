@@ -412,6 +412,19 @@ impl Parser {
         // `fn(integer, integer) -> integer` whose type-change diagnostic three lines away
         // spells it in full (loft#1500, loft#1498's class).  Use it to LOOK THINGS UP; render
         // `t` for anything a person reads.
+        // `@FR-Slice-Value`, `@FR-I-Map`, `@FR-I-Filter` (@C212) — a vector slice is a vector
+        // here: `v[1..3].map(f)` answers the vector the free spelling `map(v[1..3], f)` answers
+        // (`dispatch_call`), not the generator a cursor's own `map` makes.
+        if matches!(field.as_str(), "map" | "filter")
+            && self.lexer.peek_token("(")
+            && let Type::Iterator(elm, ..) = t.base()
+        {
+            let want = Type::Vector(elm.clone(), crate::data::Deps::none());
+            let is = t.clone();
+            if let Some(vec_tp) = self.iterator_as_vector(code, &is, &want) {
+                t = vec_tp;
+            }
+        }
         let mut dnr = self.data.type_def_nr(&t);
         if matches!(t, Type::Vector(_, _))
             && field == "clear"
