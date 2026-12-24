@@ -17,3 +17,4 @@ registered	tests/greet.loft	An example path in a comment, not a citation.
 registered	@FR-R-InlineLeaf	the port owes it: a missing coverage count (a leaf the inliner replaced reads as never entered); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	RUN_BOUNDS.md	the port owes it: the test runner's hang guard restarted per file; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	NATIVE.md	not owed: the section names the C backend's answer to a refused per-file build (a whole build); the loft runner builds no C per file, so it has no refusal to answer
+registered	@FR-R-GenInline	Coverage keeps a generator a generator under `observes_entries`; the port has no generator inliner (src/gen_inline.rs is not ported), so its runner has nothing to stand down.
