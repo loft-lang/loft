@@ -279,7 +279,8 @@ that summary, so the holder and the record's own local are two names for one sto
 A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { … } }`, summary
 `Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
 releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
-leaves every factory-shared store unowned by any fn-ref).
+leaves every factory-shared store unowned by any fn-ref).  A call handed no function value is
+followed wherever it stands, called through or handed on too (`LOFT_RECORDS_NO_DISPLACED_FN=1`).
 A callee's answer may hold a store the callee made: a closure in a field or a payload of the
 record it answers captured it (`fn mk() -> E { v = […]; F { f: fn() -> integer { len(v) } } }`).
 Its records say so (`LOFT_STORE_TABLE` prints `holding a store it made`), and each caller mints
@@ -726,7 +727,7 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_EVERY_BUILD_BACKING` — only the last build's backing is handed to a record.
 - `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS` — a staying record owns a join-bound capture rebound later.
 - `LOFT_NO_PASS_END_BACKING_DETACH` — a pass-end record release leaves the frame backing in place.
-- `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING`, `LOFT_NO_CAPTURED_CLOSURE_COPY`, `LOFT_NO_LOOP_FN_NAMES`, `LOFT_NO_FRAME_HOST_BORROW`, `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one; a closure kept from a loop shares the plain closure it captures, and both release it; a closure name bound in two loops is one local, and each loop's closures release what they captured; a closure in a struct that stays in the frame releases its captures with the struct, and the frame releases them again (seen where the struct's cascade runs, `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads that cascade as ending nothing); a closure captured by one that is built on some paths only is released nowhere on the others (seen where the frame built it, not where a call answered it).
+- `LOFT_NO_PASS_END_CAPTURE_LET_GO`, `LOFT_NO_LOOP_RETURN_KEEPS_CAPTURES`, `LOFT_NO_ONE_CAPTURED_BACKING`, `LOFT_NO_CAPTURED_CLOSURE_COPY`, `LOFT_NO_LOOP_FN_NAMES`, `LOFT_NO_FRAME_HOST_BORROW`, `LOFT_NO_CAPTURED_FN_CONDITIONAL_RELEASE`, `LOFT_NO_DISPLACED_CLOSURE_RELEASE` — a dropped pass's record frees what the frame holds; a `return` in a loop frees what its closure captured; a captured vector bound again on some passes keeps two backings, and the exit frees the captured one; a closure kept from a loop shares the plain closure it captures, and both release it; a closure name bound in two loops is one local, and each loop's closures release what they captured; a closure in a struct that stays in the frame releases its captures with the struct, and the frame releases them again (seen where the struct's cascade runs, `LOFT_RECORDS_NO_HOST_CASCADE_END=1` reads that cascade as ending nothing); a closure captured by one that is built on some paths only is released nowhere on the others (seen where the frame built it, not where a call answered it); a closure an assignment displaces is released by nobody (a leak, seen where the call's closure is followed, `LOFT_RECORDS_NO_DISPLACED_FN`).
 - `LOFT_NO_ARM_WRITTEN_JOIN` — a written-out branch is not read as a join of its arms' stores.
 - `LOFT_NO_RECORD_SNAPSHOT_RELEASES` — a build releases a displaced slot the snapshot also releases.
 - `LOFT_NO_SNAPSHOT_KEEPS_REFILL` — a snapshot rebuild releases a capture the record takes again.
@@ -926,7 +927,7 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 ## Open work
 
 - **The loft-in-loft checker** (`selfhost/src/store_records_*.loft`) does not follow a callee's
-  fresh fn answer (`LOFT_RECORDS_NO_FN_FRESH`) nor the closure records a tuple answer carries
+  fresh fn answer (`LOFT_RECORDS_NO_FN_FRESH`, `LOFT_RECORDS_NO_DISPLACED_FN`) nor the closure records a tuple answer carries
   (`LOFT_RECORDS_NO_TUPLE_FN_FRESH`); no gate compares the two checkers yet.
 - **These defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):

@@ -2033,7 +2033,7 @@ fn run_fn<'a>(
             }
         }
     });
-    // loft#2929 — and every call whose closure is the caller's, bound, called through or handed
+    // And every call whose closure is the caller's, bound, called through or handed
     // on: the assignment that displaces it, or the frame, releases it
     // (`scopes::displaced_closure`).  `LOFT_RECORDS_NO_DISPLACED_FN=1` follows none of them.
     let follow_own = !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DISPLACED_FN").is_some());

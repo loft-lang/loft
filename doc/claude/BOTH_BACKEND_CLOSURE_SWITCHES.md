@@ -42,6 +42,13 @@ function captures onto the hidden return buffer.  With it off (`Parser::classify
 answers `Bind`), the local keeps its own store and the return copies it into the buffer, so a
 rebind after the capture, built apart, displaces no store the frame minted for the buffer.  The
 bisect step for a leak of one store per rebind in a function that returns a captured local.
+**`LOFT_NO_DISPLACED_CLOSURE_RELEASE=1`** (`@FR-L-CapOwn`, after the scope pass, BOTH backends)
+leaves the closure `f = made(1); f = made(2)` displaces to the scan, which declines where `f` is
+captured or returned anywhere, and does not end a closure called straight from a call that only
+passes it on (`fwd(3)()`).  With it off (`scopes/displaced_closure.rs`), each is released where, on
+every path to it, nothing else was given it.  The bisect step for a leaked closure record beside
+what it captured.  Guard
+`L-CapOwn/2929k-a-closure-an-assignment-displaces-is-released-there.loft`.
 
 ## A capture the closure writes
 
