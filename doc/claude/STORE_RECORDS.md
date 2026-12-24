@@ -450,11 +450,11 @@ where the fn-ref still names it (`LOFT_RECORDS_NO_DETACH_MAYBE=1` keeps the fn-r
 holder).  A guarded free whose witness is a fn-ref's closure record (`OpFnRefClosure(c)`, a join
 capture's) declines where that record may be the store (`LOFT_RECORDS_NO_CLOSURE_WITNESS=1`
 reads the witness as naming nothing).
-A tuple member's free retires every work-ref an assignment made that member's claimant, where
-it still names the store (a loop drops the per-assignment claimant, `tuple_claimants`);
-`LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it.  A claimant is released after the tuple
-whose member it claims; `LOFT_NO_CLAIMANT_ORDER=1` keeps the scope's registration
-order, which released a literal member's `__kvb_N` ahead of its tuple and freed the store twice.
+A tuple member's free retires every work-ref an assignment made that member's claimant, where it
+still names the store (a loop drops the per-assignment claimant, `tuple_claimants`;
+`LOFT_NO_CLAIMANT_DISARM=1` leaves them naming it), and runs ahead of its claimants' releases
+(`LOFT_NO_CLAIMANT_ORDER=1` keeps registration order).  A call that may answer a view of its
+argument claims no member (`may_return_a_borrow`; `LOFT_NO_VIEW_MEMBER_UNCLAIMED=1` claims it).
 A keyed walk's snapshot release (`OpFreeScratch`) is a use of the store the snapshot names, and
 the scope sweep releases every snapshot before anything else it frees; `LOFT_NO_SCRATCH_FIRST=1`
 keeps the registration order, which freed a walked `__lift_N` ahead of its snapshot on a `return`
