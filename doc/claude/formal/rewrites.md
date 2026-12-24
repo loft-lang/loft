@@ -7605,8 +7605,9 @@ fused and kept.
                  release then has to run, so the site is admitted only when the consuming
                  body cannot leave the loop early and the callee has no early `return`.
                  VECTOR CLAUSE.  A parameter that is a vector of numbers, of texts or of
-                 plain records, which the callee never assigns and whose argument is a variable of the caller or a field
-                 of one (`d.items`, `r.shelf.items`), is that place, read where the
+                 plain records, which the callee never assigns and whose argument is a
+                 variable of the caller or a field of one (`d.items`, `r.shelf.items`), is
+                 that place, read where the
                  generator read its parameter: the generator's walk over it becomes a walk
                  of the caller, judged with the loop's body like a `for` the program wrote
                  (`(R-WalkPlain)`, `(R-ForwardWalk)`), and the position the generator
@@ -7617,6 +7618,11 @@ fused and kept.
                  (`(I-Position)`).  At such a site every function argument is a function
                  by number and every cursor of the chain is inlined; a source a write can
                  replace under the walk is already its copy there (`(I-Replace)`).
+                 An argument that is a CALL (`f(x) as iterator<T>`) is bound, where the
+                 generator was made and in the arguments' order, to a fresh local, and
+                 that local is the place: it views the buffer of the caller the call
+                 delivers its answer into, as `t = f(x)` binds `t`.  A call whose answer
+                 may be null, or views anything but such a buffer, keeps its cursor.
                  VIEW CLAUSE.  Under the vector clause the item may be a text or a plain
                  record (never a nullable one).  `(G-Own)` has a `yield` of an existing
                  value place a COPY; the copy is not made where no program can tell it
@@ -7662,10 +7668,11 @@ of texts: `for r in filter(ps as iterator<P>, keep) { total += r.b }` reads each
 `ps` holds it, as `for r in ps { if keep(r) { total += r.b } }` does, and the trace says of a
 site that keeps its copy which condition it failed (`copies its item: …`).  Not reached yet:
 a generator that holds a store of its own (a text or a vector local), a vector argument that
-is a call's result or an element read, a generator that yields at two statements, an item
+is a literal or an element read, a generator that yields at two statements, an item
 the generator builds (`map` to a record or a text), and a record site that fails the view
 clause, which stays a generator where it could be the loop with its copy.  Guards
-`tests/coroutine_inline.rs`, `tests/coroutine_vector.rs` and `tests/coroutine_view.rs`: every
+`tests/coroutine_inline.rs`, `tests/coroutine_vector.rs`, `tests/coroutine_view.rs` and
+`tests/coroutine_call.rs`: every
 case answers the staged answer on both backends with the rule on and off, and the trace
 names exactly the generators inlined and kept.
 

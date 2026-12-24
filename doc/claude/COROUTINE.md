@@ -849,7 +849,8 @@ loop stood and the loop's body runs at the `yield`.  A chain of such generators 
 library's `map` and `filter` over a cursor among them — is one loop that builds nothing, at
 the speed of the loop written by hand.  A cursor over a vector is such a generator too:
 `for x in map(filter(v as iterator<T>, p), f)` is the counted loop over `v`, and so is the
-chain over a field of a record (`d.items as iterator<T>`).  The loop's body may append to the
+chain over a field of a record (`d.items as iterator<T>`) or over the vector a call answers
+(`f(x) as iterator<T>`, the call made once).  The loop's body may append to the
 vector, remove from it or replace it: the loop follows that as any `for` over the vector
 does.  A cursor bound to a name that one loop walks (`c = map(...); for x in c`) is the same
 loop, as long as nothing else names `c`.
@@ -867,7 +868,7 @@ of a site that keeps its copy it says which of these the loop does.
 **A suspend and a resume, where the cursor is a value.**  A cursor a program names again
 (stepped by hand, peeked, walked by two loops, handed on) stays a generator, and so does one
 the rule does not reach: a generator that holds a store of its own (a text or a vector
-local), a cursor over a call's result (`f(v) as iterator<T>`), one that yields at two
+local), a cursor over a vector literal (`[..] as iterator<T>`), one that yields at two
 statements, one whose item the generator builds (`map` to a record or a text).  Each step
 is then a call through the generator table:
 

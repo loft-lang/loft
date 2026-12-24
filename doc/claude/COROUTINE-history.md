@@ -415,6 +415,19 @@ A write now reaches a cursor only where it follows the cursor in the text or sta
 in one loop (`LOFT_NO_WALK_LOOP_REACH=1` brings the old answer back); the guard's program
 emits 15 copies with it and 49 without.
 
+### A cursor over a call's answer (2026-12-24)
+
+The vector clause of `(R-GenInline)` over `f(x) as iterator<T>`.  C at `-O3`, best of three,
+20 million numbers, `for x in map(filter(same(v) as iterator<integer>, p), f)`: 0.99 s on
+2026-12-23, 0.42 s once its cursor noted nothing (`(R-CursorPlain)`), 0.215 s with the
+clause; the hand loop over `same(v)` runs in 0.214 s.
+
+What the clause had to learn of the compiler: a function that answers a vector has a hidden
+parameter, the buffer of the caller it delivers into, and its return type's dependencies
+are positions among its ATTRIBUTES, not variable numbers (`Parser::call_dependencies`).  The
+local the clause binds is typed as a view of that buffer.  Typed as the vector's owner on a
+build made for it, the guard's program freed a store twice on both backends.
+
 ### A cursor that notes nothing (2026-12-24)
 
 `(R-CursorPlain)`.  C at `-O3`, best of three, one machine, one run; the hand loop of the

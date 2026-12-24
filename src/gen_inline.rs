@@ -222,6 +222,33 @@ enum Param {
     /// A vector the generator reads at one place: the caller's field, read there.  The
     /// variable is the record the field is read from.
     Place(u16, Value),
+    /// A vector a call answers: bound to a fresh local of the caller where the generator was
+    /// made, as `t = f(..)` binds it, and read there.  The type is that local's.
+    Held(Type),
+}
+
+/// The type of a local bound to the vector the call `f(args)` answers, as in `t = f(..)`: a
+/// view of the buffer of the caller the answer is delivered into (`Parser::call_dependencies`
+/// reads a return's dependencies as the callee's attributes, and the buffer's argument as
+/// that variable).  Fallback `None`: an answer that may be null, one that views a parameter
+/// the program wrote, or one no buffer of the caller holds keeps its cursor.
+fn held_vector(data: &Data, f: u32, args: &[Value]) -> Option<Type> {
+    let def = data.def(f);
+    let (returned, nullable) = def.returned.peel_optional();
+    let Type::Vector(item, _) = returned else {
+        return None;
+    };
+    if def.def_type != DefType::Function || nullable {
+        return None;
+    }
+    let mut buffers = Vec::new();
+    for at in returned.depend() {
+        if !def.attributes.get(at as usize)?.hidden {
+            return None;
+        }
+        buffers.push(var(args.get(at as usize)?)?);
+    }
+    (!buffers.is_empty()).then(|| Type::Vector(item.clone(), crate::data::Deps::frame(buffers)))
 }
 
 /// The variable a chain of field reads starts at (`d.a.items`), when `v` is one.  Fallback
@@ -243,15 +270,13 @@ fn field_root(data: &Data, v: &Value) -> Option<u16> {
     }
 }
 
-/// The caller's vectors the plan reads in place, through every generator of its chain.
-fn in_place(pl: &Plan, out: &mut Vec<u16>) {
-    for p in &pl.params {
-        match p {
-            Param::InPlace(a) | Param::Place(a, _) => out.push(*a),
-            Param::Inline(inner) => in_place(inner, out),
-            Param::Bound | Param::Direct(_) => {}
-        }
-    }
+/// Does the plan read a vector in place, in any generator of its chain?
+fn in_place(pl: &Plan) -> bool {
+    pl.params.iter().any(|p| match p {
+        Param::InPlace(_) | Param::Place(..) | Param::Held(_) => true,
+        Param::Inline(inner) => in_place(inner),
+        Param::Bound | Param::Direct(_) => false,
+    })
 }
 
 struct Plan {
@@ -511,7 +536,10 @@ fn views_given_vector(callee: &Function, params: &[u16], kinds: &[Param], v: u16
         }
         seen.push(x);
         if let Some(i) = params.iter().position(|p| *p == x) {
-            if !matches!(kinds[i], Param::InPlace(_) | Param::Place(..)) {
+            if !matches!(
+                kinds[i],
+                Param::InPlace(_) | Param::Place(..) | Param::Held(_)
+            ) {
                 return false;
             }
             given = true;
@@ -851,7 +879,10 @@ fn param_kind(
             // Read where the generator read its parameter, which is where its walk starts:
             // the one read keeps the field read once.
             (_, Some(root)) if mentions(shape.body, p) == 1 => Ok(Param::Place(root, arg.clone())),
-            _ => Err("a vector argument is no variable and no field"),
+            (Value::Call(f, fa), _) => held_vector(pass.data, *f, fa)
+                .map(Param::Held)
+                .ok_or("a vector argument is a call whose answer no local can hold"),
+            _ => Err("a vector argument is no variable, no field and no call"),
         };
     }
     if matches!(tp, Type::Function(..)) {
@@ -1072,6 +1103,12 @@ fn import_vars(
         let tp = redep(vars.tp(to), &map);
         vars.set_type(to, tp);
     }
+    // A vector a call answers: its local is typed as `t = f(..)` types `t`.
+    for (i, &p) in params.iter().enumerate() {
+        if let Param::Held(tp) = &pl.params[i] {
+            vars.set_type(map[&p], tp.clone());
+        }
+    }
     // The element variable takes the type the generator's own has: a view of the vector the
     // walk reads, which the scope pass then releases nothing for.
     if let Some((v, x)) = item {
@@ -1200,7 +1237,9 @@ fn expand(
     for (i, &p) in params.iter().enumerate() {
         match &pl.params[i] {
             Param::Direct(_) | Param::InPlace(_) | Param::Place(..) => {}
-            Param::Bound => prologue.push(Value::Set(map[&p], Box::new(pl.args[i].clone()))),
+            Param::Bound | Param::Held(_) => {
+                prologue.push(Value::Set(map[&p], Box::new(pl.args[i].clone())));
+            }
             Param::Inline(inner) => {
                 let g = map[&p];
                 strip_frees(&pass.ops, &mut stmts, g);
@@ -1296,11 +1335,7 @@ fn site_plan(
             pass.data.def(callee).name
         );
     }
-    let mut read = Vec::new();
-    if let Ok(p) = &pl {
-        in_place(p, &mut read);
-    }
-    (!read.is_empty()).then_some(pl)
+    pl.as_ref().is_ok_and(in_place).then_some(pl)
 }
 
 /// Inline every admitted site whose two statements are in `list`, then the lists inside it.
