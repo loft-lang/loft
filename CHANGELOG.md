@@ -495,6 +495,10 @@ release refuses it and says so, rather than reading it wrong.
 nothing, or stopped the program where the answer was a struct or a vector; the native build
 refused it.  It now answers the call.
 
+**A closure called through a `&` stays with its owner.**  With `f: &fn() -> integer`, or
+`l = &f`, the first call released the closure: `l() + l()` stopped the program, and
+`h = f` followed by `f = made(f() + 1)` through the link changed what `h()` answers.
+
 **A closure made by a call that was given another closure is released.**  `either(c, f)()`,
 where `either` calls `f` and answers a closure of its own, left that closure and what it captured
 behind on every call.  A function that sometimes hands `f` itself back still does.

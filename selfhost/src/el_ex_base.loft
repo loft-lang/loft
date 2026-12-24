@@ -1677,7 +1677,11 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
         ld = def.attributes[a]!.assigned_lambda_d_nr;
         split = !e.first_pass && ld != el::NONE && ld >= 0 && el::def(e, ld).closure_record >= 0 && el::def(e, ld).closure_record != el::NONE;
         fpos = match pos { NdInt { n: fpn } => fpn, _ => 0 };
-        half = if split { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpNullRefSentinel", []) };
+        half = if split { el::cl(e, "OpRefFromChildRec", [el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos + 4 }, ir::NdInt { n: 0 }])]) } else if !e.first_pass && attr_nr(def, "{def.attributes[a]!.name}__clos") >= 0 {
+          // loft#1869 — a closure record's captured function reads its closure half from the
+          // `<name>__clos` capture beside it.
+          el::cl(e, "OpGetDbRef", [r, ir::NdInt { n: field_position(e, d, "{def.attributes[a]!.name}__clos") }])
+        } else { el::cl(e, "OpNullRefSentinel", []) };
         return el_ir::v_block([el::cl(e, "OpGetInt4", [r, pos]), half], el_types::without_deps(def.attributes[a]!.typedef[0]), "fn_ref_field_read");
       }
       if op == "" {
