@@ -21,7 +21,10 @@ void ns_fill(int64_t *out, int64_t n) {
 }
 
 /* Half of `x`, rounded down: a call into the C math library, which the shim must name itself
- * (`floor` resolves from `libm`, not from the C library). */
+ * (`floor` resolves from `libm`, not from the C library).  Called through a volatile pointer:
+ * a compiler that knows the instruction set computes a direct `floor` in place (`vroundsd`),
+ * and that shim calls nothing the guard could ask it to name. */
 int64_t ns_floor_half(int64_t x) {
-    return (int64_t) floor((double) x / 2.0);
+    double (*volatile through)(double) = floor;
+    return (int64_t) through((double) x / 2.0);
 }
