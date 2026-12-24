@@ -62,6 +62,10 @@ pub enum ConstField {
 /// and every second field read 0.  Keeping the offset is what tells the two apart.
 pub type ConstElement = Vec<(u32, ConstField)>;
 
+/// The longest repeat (`[0; n]`) the constant store pre-builds.  Its elements are written into
+/// the program itself, so a longer one is built where it runs.
+const MAX_REPEAT: usize = 65536;
+
 /// Walk the Block IR for a vector constant and extract its elements, each with the
 /// literal field writes that fill it.
 ///
@@ -234,6 +238,12 @@ pub(crate) fn extract_literal_values(
         } else {
             op
         };
+        if matches!(
+            op.kind(),
+            ValueType::Loop | ValueType::If | ValueType::Block | ValueType::Insert
+        ) {
+            return Err("elements a loop or a branch makes".to_string());
+        }
         if op.kind() != ValueType::Call {
             continue;
         }
@@ -274,8 +284,38 @@ pub(crate) fn extract_literal_values(
             in_element = false;
             continue;
         }
-        if !in_element {
+        // `[a, b; n]`: the last element stands `n` times (`OpAppendCopy(vector, n, type)`).
+        if name == "OpAppendCopy" {
+            let count = match crate::const_eval::const_eval(
+                op.call_args().get(1).to_owned_value().unspan(),
+                data,
+            ) {
+                Some(Value::Int(n)) => i64::from(n),
+                Some(Value::Long(n)) => n,
+                _ => return Err("a repeat count that is only known at run time".to_string()),
+            };
+            let Some(last) = elements.pop() else {
+                return Err("a repeat of no element".to_string());
+            };
+            let count = usize::try_from(count).unwrap_or(0);
+            if count > MAX_REPEAT {
+                return Err(format!("a repeat of more than {MAX_REPEAT} elements"));
+            }
+            elements.resize(elements.len() + count, last);
             continue;
+        }
+        if !in_element {
+            // What opens the vector writes no element.  Anything else would be an element
+            // this builder does not read, so it is refused rather than skipped.
+            if name.starts_with("OpSet")
+                || matches!(
+                    name.as_str(),
+                    "OpDatabase" | "OpGetField" | "OpPreAllocVector"
+                )
+            {
+                continue;
+            }
+            return Err("elements that are only known at run time".to_string());
         }
         // Every field write is an `OpSet…` of at least (record, offset, value).  Anything
         // else inside an element is bookkeeping and carries no field data; an `OpSet…`

@@ -392,7 +392,9 @@ mod tests {
         // Collect the panic messages ourselves; silence the per-file backtrace
         // flood for the duration, then restore.
         let hook = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
+        if std::env::var_os("LOFT_F1_ONLY").is_none() {
+            std::panic::set_hook(Box::new(|_| {}));
+        }
         let mut findings: Vec<(PathBuf, String)> = Vec::new();
         let mut ran = 0usize;
         let mut env_skipped = 0usize;
@@ -402,7 +404,15 @@ mod tests {
         // kills the whole in-process sweep, so it is for the isolated libfuzzer
         // target. Default off keeps the replay on F1's front-end-panic remit.
         let poison = std::env::var_os("LOFT_F1_POISON").is_some();
+        // `LOFT_F1_ONLY=<part of a path>` replays the files it names, for a finding under repair.
+        let only = std::env::var("LOFT_F1_ONLY").ok();
         for f in &files {
+            if only
+                .as_ref()
+                .is_some_and(|o| !f.to_string_lossy().contains(o.as_str()))
+            {
+                continue;
+            }
             let Ok(bytes) = crate::file_access::read(f) else {
                 continue;
             };
@@ -443,7 +453,7 @@ mod tests {
         // Non-vacuity at corpus scale: the pipeline genuinely ran real programs
         // — not an all-`Rejected` harness that would swallow every finding.
         assert!(
-            ran > 100,
+            ran > 100 || only.is_some(),
             "only {ran} files reached Ran — the harness is likely broken"
         );
 

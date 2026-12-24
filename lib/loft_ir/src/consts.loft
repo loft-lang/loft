@@ -55,6 +55,10 @@ pub struct Literal {
 
 pub NULL_STORE = 65535;
 
+// The longest repeat (`[0; n]`) the constant store pre-builds; a longer one is built where it
+// runs.
+MAX_REPEAT = 65536;
+
 // `fold_text_block`: an all-literal text expression's string — `"x" + "y"` builds its value in
 // a work buffer (`OpClearText(w); OpAppendText(w, "x"); …; w`) — or null.
 pub fn fold_text(b: ir::Bundle, n: ir::Node) -> text? {
@@ -217,6 +221,9 @@ pub fn literal(b: ir::Bundle, d: integer) -> Literal? {
       NdSet { var: _, inner } => { op = lower::unspan(inner); }
       _ => {}
     }
+    if op is NdLoop || op is NdIf || op is NdBlock || op is NdInsert {
+      return null;
+    }
     if !(op is NdCall) {
       continue;
     }
@@ -262,7 +269,37 @@ pub fn literal(b: ir::Bundle, d: integer) -> Literal? {
       in_element = false;
       continue;
     }
-    if !in_element || !name.starts_with("OpSet") || len(args) < 3 {
+    // `[a, b; n]`: the last element stands `n` times (`OpAppendCopy(vector, n, type)`).
+    if name == "OpAppendCopy" && len(args) == 3 {
+      folded = fold(b, args[1]!);
+      if folded == null || len(elements) == 0 {
+        return null;
+      }
+      count = match folded! {
+        VInt { n } => n,
+        VLong { n } => n,
+        _ => { return null; }
+      };
+      if count > MAX_REPEAT {
+        return null;
+      }
+      last = elements[len(elements) - 1]!;
+      if count < 1 {
+        elements#remove(len(elements) - 1);
+      }
+      for _ in 1..count {
+        elements += [last];
+      }
+      continue;
+    }
+    if !in_element {
+      // What opens the vector writes no element; anything else is one this does not read.
+      if name.starts_with("OpSet") || name == "OpGetField" || name == "OpPreAllocVector" {
+        continue;
+      }
+      return null;
+    }
+    if !name.starts_with("OpSet") || len(args) < 3 {
       continue;
     }
     at = match lower::unspan(args[1]!) {
