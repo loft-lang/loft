@@ -2451,9 +2451,13 @@ impl Parser {
         // interpreter.  The instance takes the twin's answer.  A payload binding is named
         // `_mv_<field>` and marked `skip_free` when it is a view — the pair
         // `Function::is_overwritten_view` reads — and the template's `mv_field_origin` is gone
-        // by now (it is per pass, cleared when the parse hands the table back).
+        // by now (it is per pass, cleared when the parse hands the table back).  A slice
+        // binding (`[.., z]`) keeps the name the program gave it, which has no label: the mark
+        // on it is the view's too, set while the template held the element as a record.
         for v in 0..vars.count() {
-            if vars.label(v).starts_with("_mv_")
+            let label = vars.label(v);
+            if (label.starts_with("_mv_")
+                || (label.is_empty() && !matches!(tmpl_vars.tp(v).base(), Type::Text(_))))
                 && matches!(vars.tp(v).base(), Type::Text(_))
                 && vars.is_skip_free(v)
             {

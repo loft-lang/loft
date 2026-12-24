@@ -824,9 +824,12 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   el_ex_generic::drop_scalar_deps(f);
   // A match payload binding a `T` field was decided a view of the subject; bound to `text` it
-  // is the owned copy its twin's is.
+  // is the owned copy its twin's is.  A slice binding keeps the program's name, which has no
+  // label: the template marked it while it held the element as a record.
   for v in f.variables {
-    if (own::label_of(v).starts_with("_mv_") || own::label_of(v).starts_with("mv_")) && el_types::base(v.type_def[0] ?? ir::TyVoid) is TyText && v.skip_free {
+    lbl = own::label_of(v);
+    was_text = el_types::base(tv.variables[v#index]!.type_def[0] ?? ir::TyVoid) is TyText;
+    if (lbl.starts_with("_mv_") || lbl.starts_with("mv_") || (lbl == "" && !was_text)) && el_types::base(v.type_def[0] ?? ir::TyVoid) is TyText && v.skip_free {
       f.variables[v#index].skip_free = false;
       f.variables[v#index].type_def = [el_types::without_deps(v.type_def[0] ?? ir::TyVoid)];
     }

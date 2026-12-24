@@ -4278,6 +4278,14 @@ pub fn tail_jump_frees_buffer() -> bool {
     *ON.get_or_init(|| env_set("LOFT_TAIL_JUMP_FREES_BUFFER"))
 }
 
+/// `LOFT_TAIL_JUMP_SKIPS_BLOCK=1` — a self tail call's jump out of a block that writes the
+/// result skips what that block releases after the write again (`opt::tail_self::deliver_in`).
+#[must_use]
+pub fn tail_jump_skips_block() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_TAIL_JUMP_SKIPS_BLOCK"))
+}
+
 /// `LOFT_NO_ENUM_CAPTURE_SHARE=1` — `@FR-L-CapHeap`: a struct-enum capture is copied into the
 /// closure record at its creation again, instead of shared as a struct capture is
 /// (`Parser::closure_attr_type`).  The bisect step for a closure over an enum with fields that

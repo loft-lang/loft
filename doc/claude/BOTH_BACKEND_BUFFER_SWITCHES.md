@@ -228,6 +228,9 @@ bisect step for a wrong value or cursor out of a small function that reads a fil
 of the jump `(R-TailSelf)` makes of it — the first bisect step for a wrong answer out of a
 recursion written as a loop, and the way to see the `MAX_CALL_DEPTH` cliff it removes;
 `LOFT_TRACE_TAIL_SELF=1` names each rewrite and each decline;
+**`LOFT_TAIL_JUMP_SKIPS_BLOCK=1`** leaves off that jump what the block around the call releases
+after it writes the result, so each pass leaks it (the bisect step for a recursion that answers a
+text and grows);
 **`LOFT_TRACE_INLINE_LEAF=1`** names every inlined call, every declined leaf
 and every reduction, per function.
 

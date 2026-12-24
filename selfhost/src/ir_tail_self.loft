@@ -117,6 +117,10 @@ fn frees_buffer() -> boolean {
   (env_variable("LOFT_TAIL_JUMP_FREES_BUFFER") ?? "") != ""
 }
 
+fn skips_block() -> boolean {
+  (env_variable("LOFT_TAIL_JUMP_SKIPS_BLOCK") ?? "") != ""
+}
+
 fn var_named(f: ir::Function, nm: text) -> integer {
   for e in f.names {
     if e.name == nm {
@@ -427,16 +431,24 @@ fn deliver_in(b: ir::Bundle, v: ir::Node, x: integer, epi: vector<ir::Node>, dep
       out: vector<ir::Node> = [];
       for op in ops {
         n = op;
+        // What this block releases after the write is skipped by a jump from inside it, so the
+        // write carries those releases ahead of the enclosing delivery's.
+        // `LOFT_TAIL_JUMP_SKIPS_BLOCK=1` leaves them out.
+        own_from = if skips_block() { len(ops) } else { op#index + 1 };
+        own_epi = releases(b, ops, own_from, len(ops), epi, x, cx);
         if steps[op#index]! {
           set = inner_of(op);
           n = match set {
-            NdSet { var: tmp, inner: e } => respan(span_of(op), keep_set(tmp, value(b, e, P_KEEP, epi, depth, cx))),
+            NdSet { var: tmp, inner: e } => {
+              step_epi = [for r in own_epi if !releases_var(r, tmp) { for_jump(b, r, tmp, cx) }];
+              respan(span_of(op), keep_set(tmp, value(b, e, P_KEEP, step_epi, depth, cx)))
+            },
             _ => op
           };
         } else if ir_tail_frame::writes_place(op, x) {
-          n = deliver_in(b, op, x, epi, depth, cx);
+          n = deliver_in(b, op, x, own_epi, depth, cx);
         } else {
-          n = statement(b, op, epi, depth, cx);
+          n = statement(b, op, own_epi, depth, cx);
         }
         out += [n];
         if is_jump(n) {

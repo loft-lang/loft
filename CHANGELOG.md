@@ -805,6 +805,20 @@ It now leaves none, in either order, on both backends.
 **`loft test --native` names an `exit(n)`.**  A test that called `exit(2)` was reported as
 `native run failed (exit 1)`; it now reads `exit(2)`, as on the interpreter.
 
+**A field's default may call a function declared below its struct.**  `struct S { ids:
+vector<integer> = mk() }` above `fn mk()` gave an empty vector, a wrong text or a crash where the
+same program with `mk` first was right.  The order no longer matters.
+
+**A default on a nullable record field is used.**  `b: B? = B { x: 3 }` left the field null when a
+literal did not name it.
+
+**A function that calls itself last and answers a text releases what the block it leaves owns.**
+Each round of such a recursion kept one record, vector or text that the block around the call had
+made, so a deep recursion grew in memory.
+
+**A generic function over `text` releases what a `[.., last]` pattern binds.**  Matching the rest of
+a slice inside another match kept one small buffer per call on the interpreter.
+
 ## 2026-12
 
 ### May need a change in your setup

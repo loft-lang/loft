@@ -612,8 +612,26 @@ fn deliver_in(v: Value, x: u16, epi: &[Value], depth: usize, cx: &mut Cx) -> Val
             let steps: Vec<bool> = (0..ops.len())
                 .map(|i| two_step(&ops, i, x, cx.vars).is_some())
                 .collect();
+            // What this block releases after the write is skipped by a jump from inside it, so
+            // each write carries those releases ahead of the enclosing delivery's.
+            // `LOFT_TAIL_JUMP_SKIPS_BLOCK=1` leaves them out.
+            let skips = crate::keys::tail_jump_skips_block();
+            let after: Vec<Vec<Value>> = (0..ops.len())
+                .map(|i| {
+                    let from = if skips { ops.len() } else { i + 1 };
+                    let own = releases(&ops, from, ops.len(), epi, Some(x), cx);
+                    match ops[i].unspan() {
+                        Value::Set(tmp, _) if steps[i] => own
+                            .into_iter()
+                            .map(|op| for_jump(op, *tmp, cx))
+                            .filter(|op| !releases_var(op, *tmp))
+                            .collect(),
+                        _ => own,
+                    }
+                })
+                .collect();
             let mut out = Vec::with_capacity(ops.len());
-            for (op, step) in ops.into_iter().zip(steps) {
+            for ((op, step), epi) in ops.into_iter().zip(steps).zip(&after) {
                 let op = if step {
                     let (span, set) = unspan_owned(op);
                     let Value::Set(tmp, e) = set else {
