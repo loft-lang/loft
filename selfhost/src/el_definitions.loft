@@ -220,6 +220,7 @@ pub fn elab_file(e: el::El, file: integer) {
   e.lambda_next = [];
   if !e.default && e.file != "" {
     el::note_source_file(e, e.source, e.file);
+    el_def_package::register_package_c_libraries(e, e.file);
     if e.source == el::MAIN_SOURCE && e.placed.per_file {
       per_file::set_source_path(e.placed, e.source, el::absolute(e.file));
       pk = el_def_package::package_key(e.file);
@@ -547,9 +548,10 @@ fn rewrite_adopted_stubs(e: el::El) {
   // nothing re-parses — so every signature's and field's tuple is minted now, before the layout.)
   if len(e.adopted) > 0 {
     for td0 in 0..len(e.b.data.definitions) {
-      el_ex_closure::ensure_tuple_defs(e, el::def(e, td0).returned[0] ?? ir::TyVoid, el::def(e, td0).position);
-      for ta0 in el::def(e, td0).attributes {
-        el_ex_closure::ensure_tuple_defs(e, ta0.typedef[0] ?? ir::TyVoid, el::def(e, td0).position);
+      td0_pos = ir::Position { ..el::def(e, td0).position };
+      el_ex_closure::ensure_tuple_defs(e, el::def(e, td0).returned[0] ?? ir::TyVoid, td0_pos);
+      for ta0_i in 0..len(el::def(e, td0).attributes) {
+        el_ex_closure::ensure_tuple_defs(e, el::def(e, td0).attributes[ta0_i]!.typedef[0] ?? ir::TyVoid, td0_pos);
       }
     }
   }
@@ -717,7 +719,14 @@ fn widen_late_call_joins(e: el::El) {
 fn rewrite_unknown(t: ir::TypeT, stub: integer, target: ir::TypeT) -> ir::TypeT? {
   match t {
     TyUnknown { n } => if n == stub { target } else { null },
-    TyReference { n, dep } => if n == stub { el_types::with_deps(target, dep) } else { null },
+    TyReference { n, dep } => if n == stub {
+      if dep.contains(el_types::MARKER) {
+        td = match target { TyReference { n: rn } => rn, TyEnum { n: en, is_ref } => if is_ref { en } else { -1 }, _ => -1 };
+        if td >= 0 && td != n { ir::TyReference { n: td, dep: dep } } else { null }
+      } else {
+        el_types::with_deps(target, dep)
+      }
+    } else { null },
     TyVector { inner, dep } => {
       r = rewrite_unknown(inner, stub, target);
       if r == null { null } else { ir::TyVector { inner: r!, dep: dep } }
@@ -1735,13 +1744,15 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     // refused by name, so no later definition is numbered one lower.
     if len(params) == 0 && len(tvars) == 0 && el_def_types::ends_in_repeat_literal(e, body!) {
       if e.first_pass && !(made && starts_with(name, "__dflt_")) && el::made_nr(e, "__const_{el::def(e, e.context).name}") < 0 {
-        rcd = el::add_made_def(e, "__const_{el::def(e, e.context).name}", el::def(e, e.context).position, el::DT_CONSTANT);
+        rcnm = "__const_{el::def(e, e.context).name}";
+        rcd = el::add_made_def(e, rcnm, ir::Position { ..el::def(e, e.context).position }, el::DT_CONSTANT);
         e.b.data.definitions[rcd].returned = el::def(e, e.context).returned;
       }
     }
     // (A hoisted default is an internal function, `Definition::is_internal`: it gets no twin.)
     if e.first_pass && len(params) == 0 && len(tvars) == 0 && !(made && starts_with(name, "__dflt_")) && el_def_types::sole_vector_literal(e, body!) && el_def_types::const_twin_ok(e, e.context, body!) {
-      cd = el::add_made_def(e, "__const_{el::def(e, e.context).name}", el::def(e, e.context).position, el::DT_CONSTANT);
+      cnm = "__const_{el::def(e, e.context).name}";
+      cd = el::add_made_def(e, cnm, ir::Position { ..el::def(e, e.context).position }, el::DT_CONSTANT);
       e.b.data.definitions[cd].returned = el::def(e, e.context).returned;
       e.b.data.definitions[cd].synthetic = "literal_const";
     }
@@ -1982,7 +1993,7 @@ pub fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) 
       if atp is TyFunction && v >= 0 && vars.vars[v]!.argument && el_ex_base::attr_nr(el::def(e, rec), "{a.name}__clos") >= 0 {
         fr = el::made_nr(e, "__fn_record");
         if fr < 0 {
-          fr = el::add_made_def(e, "__fn_record", el::def(e, rec).position, el::DT_STRUCT);
+          fr = el::add_made_def(e, "__fn_record", ir::Position { ..el::def(e, rec).position }, el::DT_STRUCT);
           e.b.data.definitions[fr].returned = [ir::TyReference { n: fr, dep: [] }];
         }
         slots += [el::Capture { name: a.name, tp: ir::TyReference { n: fr, dep: [el_types::MARKER] } }];
@@ -2423,7 +2434,7 @@ fn promote_forward_ref_tuple_params(e: el::El, adopted: vector<integer>) {
       if len(rel) == 0 || len([for rm in rel if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple || el_types::type_has_unresolved(rm) { 1 }]) > 0 {
         continue;
       }
-      rtd = el_types::tuple_def(e, rel, el::def(e, d).position);
+      rtd = el_types::tuple_def(e, rel, ir::Position { ..el::def(e, d).position });
       if rtd < 0 {
         continue;
       }

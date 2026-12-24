@@ -45,19 +45,18 @@ pub fn actual_types(e: el::El, start_def: integer = 0) {
     }
   }
   for d in 0..len(e.b.data.definitions) {
-    df = el::def(e, d);
-    if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
+    df_dt = el::def(e, d).def_type;
+    if el::def(e, d).source == e.source && df_dt == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
       if !el_diag::undefined_type(e, d) {
         el::refuse(e, "an undefined type, or one declared in another file of a cycle");
       }
     }
-    if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || df.def_type == el::DT_TYPE || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
+    if df_dt == el::DT_FUNCTION || df_dt == el::DT_STRUCT || df_dt == el::DT_TYPE || (df_dt == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0) {
       copy_unknown_fields(e, d);
     }
   }
   for d in start_def..len(e.b.data.definitions) {
-    df = el::def(e, d);
-    if df.def_type == el::DT_ENUM && df.known_type == NO_TYPE && !starts_with(df.name, "__nullable<") {
+    if el::def(e, d).def_type == el::DT_ENUM && el::def(e, d).known_type == NO_TYPE && !starts_with(el::def(e, d).name, "__nullable<") {
       register_enum(e, d);
     }
   }
@@ -71,13 +70,13 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   // module loaded earlier keeps its stub until here (loft#797) — and register any plain enum
   // not yet registered, a hand-written one the per-file registration missed too (loft#803).
   for d in 0..len(e.b.data.definitions) {
-    df = el::def(e, d);
-    if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
+    df_dt = el::def(e, d).def_type;
+    if el::def(e, d).source == e.source && df_dt == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
       if !el_diag::undefined_type(e, d) {
         el::refuse(e, "an undefined type, or one declared in another file of a cycle");
       }
     }
-    if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_TYPE || ((df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0)) && df.known_type == NO_TYPE) {
+    if df_dt == el::DT_FUNCTION || df_dt == el::DT_TYPE || ((df_dt == el::DT_STRUCT || (df_dt == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0)) && el::def(e, d).known_type == NO_TYPE) {
       copy_unknown_fields(e, d);
     }
   }
@@ -1044,7 +1043,7 @@ fn fill_database(e: el::El, d: integer) {
           vtn = "vector<{el::def(e, vtd).name}>";
         }
         if vtn != "" && el::def_nr(e, vtn) < 0 {
-          vtv = el::add_def(e, vtn, el::def(e, d).position, el::DT_VECTOR);
+          vtv = el::add_def(e, vtn, ir::Position { ..el::def(e, d).position }, el::DT_VECTOR);
           e.b.data.definitions[vtv].parent = vtd;
           e.b.data.definitions[vtv].known_type = c;
         } else if vtn != "" && vti is TyTuple {
@@ -1515,7 +1514,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
         tn = "vector<{el::def(e, own_tv).name}>";
         td = el::def_nr(e, tn);
         if td < 0 {
-          td = el::add_def(e, tn, el::def(e, vd).position, el::DT_VECTOR);
+          td = el::add_def(e, tn, ir::Position { ..el::def(e, vd).position }, el::DT_VECTOR);
           e.b.data.definitions[td].parent = own_tv;
         }
         e.b.data.definitions[td].known_type = vt;
@@ -1537,7 +1536,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
               cn = "vector<{el::def(e, en).name}>";
               cd = el::def_nr(e, cn);
               if cd < 0 {
-                cd = el::add_def(e, cn, el::def(e, vd).position, el::DT_VECTOR);
+                cd = el::add_def(e, cn, ir::Position { ..el::def(e, vd).position }, el::DT_VECTOR);
                 e.b.data.definitions[cd].parent = en;
               }
               e.b.data.definitions[cd].known_type = vt;

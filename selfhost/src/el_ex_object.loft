@@ -1493,7 +1493,8 @@ pub fn unite_closure_records(e: el::El, a: integer, b: integer) {
   }
   union = ra;
   if !starts_with(ir::def_label(el::def(e, ra)), "__closure_u_") {
-    union = el::add_made_def(e, "__closure_u_{el::def(e, ra).name}", el::def(e, ra).position, el::DT_STRUCT);
+    unm = "__closure_u_{el::def(e, ra).name}";
+    union = el::add_made_def(e, unm, ir::Position { ..el::def(e, ra).position }, el::DT_STRUCT);
     e.b.data.definitions[union].returned = [ir::TyReference { n: union, dep: [] }];
     merge_closure_attrs(e, union, ra, a);
   }
@@ -1640,8 +1641,15 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
       _ => {}
     }
     ta_tp = ta.typedef[0] ?? ir::TyVoid;
+    // @FR-L-OutOfLine, @C182 — an out-of-line tuple member is a 4-byte link word at the tuple's
+    // base plus the member's offset (`mpos`); writing without `base` overwrote earlier fields.
     if el_schema::out_of_line(e, td, m#index) {
-      ops += [set_field(e, td, m#index, r, items[m#index]!)];
+      ol_fd = el_schema::out_of_line_content(e, el_types::base(ta_tp));
+      ol_kt = if e.first_pass || ol_fd < 0 { 65535 } else { el::def(e, ol_fd).known_type };
+      ol_item = items[m#index]!;
+      ol_val = if el_ir::unspan(ol_item) is NdNull { el::cl(e, "OpNullRefSentinel", []) } else { ol_item };
+      ol_tp = if !e.first_pass && (el_ir::unspan(ol_val) is NdCall) && !calls(e, el_ir::unspan(ol_val), "OpRefFromChildRec") && el_ex_link::gives_away_its_store(e, ol_val) { ol_kt + 32768 } else { ol_kt };
+      ops += [el::cl(e, "OpSetChildRec", [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: ol_kt }]), ol_val, ir::NdInt { n: ol_tp }])];
       continue;
     }
     if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, m) {

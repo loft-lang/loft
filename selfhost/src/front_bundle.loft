@@ -11,7 +11,7 @@ use ir;
 // `image` untouched so a shared `std` bundle can be reused across any number of files in a batch.
 pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
   elaborated.data.source = 1;
-  elaborated.c_libraries = image.c_libraries;
+  elaborated.c_libraries = image.c_libraries + elaborated.c_libraries;
   elaborated.sidecars = image.sidecars;
   elaborated.upgrades = image.upgrades;
   elaborated.upgrade_types = image.upgrade_types;

@@ -49,19 +49,23 @@ pub fn reads_var(n: ir::Node, v: integer) -> boolean {
 // `inline_ref_set_in`: does the tree hold a `Set` of `v` anywhere?
 pub fn sets_var(n: ir::Node, v: integer) -> boolean {
   match n {
-    NdSet { var } => {
-      if var == v {
-        return true;
-      }
-    },
-    _ => {}
+    NdSpan { inner } => sets_var(inner, v),
+    NdSet { var, inner } => var == v || sets_var(inner, v),
+    NdReturn { inner } => sets_var(inner, v),
+    NdDrop { inner } => sets_var(inner, v),
+    NdYield { inner } => sets_var(inner, v),
+    NdTuplePut { inner } => sets_var(inner, v),
+    NdIf { cond, t, f } => sets_var(cond, v) || sets_var(t, v) || sets_var(f, v),
+    NdIter { create, next, init } => sets_var(create, v) || sets_var(next, v) || sets_var(init, v),
+    NdCall { args } => { for c in args { if sets_var(c, v) { return true; } } false },
+    NdCallRef { args } => { for c in args { if sets_var(c, v) { return true; } } false },
+    NdInsert { items } => { for c in items { if sets_var(c, v) { return true; } } false },
+    NdTuple { items } => { for c in items { if sets_var(c, v) { return true; } } false },
+    NdParallel { arms } => { for c in arms { if sets_var(c, v) { return true; } } false },
+    NdBlock { block } => { for c in block[0]!.operators { if sets_var(c, v) { return true; } } false },
+    NdLoop { block } => { for c in block[0]!.operators { if sets_var(c, v) { return true; } } false },
+    _ => false
   }
-  for c in children(n) {
-    if sets_var(c, v) {
-      return true;
-    }
-  }
-  false
 }
 
 // Is `n` an insert of nothing?
@@ -72,20 +76,32 @@ pub fn empty_insert(n: ir::Node) -> boolean {
   }
 }
 
+fn collect_vars_read(n: ir::Node, r: &vector<integer>) {
+  match n {
+    NdSpan { inner } => collect_vars_read(inner, r),
+    NdVar { n: x } => { if !r.contains(x) { r += [x]; } },
+    NdSet { inner } => collect_vars_read(inner, r),
+    NdReturn { inner } => collect_vars_read(inner, r),
+    NdDrop { inner } => collect_vars_read(inner, r),
+    NdYield { inner } => collect_vars_read(inner, r),
+    NdTuplePut { inner } => collect_vars_read(inner, r),
+    NdIf { cond, t, f } => { collect_vars_read(cond, r); collect_vars_read(t, r); collect_vars_read(f, r); },
+    NdIter { create, next, init } => { collect_vars_read(create, r); collect_vars_read(next, r); collect_vars_read(init, r); },
+    NdCall { args } => { for c in args { collect_vars_read(c, r); } },
+    NdCallRef { args } => { for c in args { collect_vars_read(c, r); } },
+    NdInsert { items } => { for c in items { collect_vars_read(c, r); } },
+    NdTuple { items } => { for c in items { collect_vars_read(c, r); } },
+    NdParallel { arms } => { for c in arms { collect_vars_read(c, r); } },
+    NdBlock { block } => { for c in block[0]!.operators { collect_vars_read(c, r); } },
+    NdLoop { block } => { for c in block[0]!.operators { collect_vars_read(c, r); } },
+    _ => {}
+  }
+}
+
 // The variables `n` reads, each once, in the order met (`fix_place_before_value`'s `read`).
 pub fn vars_read(n: ir::Node, out: vector<integer>) -> vector<integer> {
   r = out;
-  match n {
-    NdVar { n: x } => {
-      if !r.contains(x) {
-        r += [x];
-      }
-    },
-    _ => {}
-  }
-  for c in children(n) {
-    r = vars_read(c, r);
-  }
+  collect_vars_read(n, r);
   r
 }
 
@@ -148,8 +164,29 @@ fn count(n: ir::Node, v: integer, chains: boolean, limit: integer) -> integer {
     NdReturn { inner } => count(inner, v, chains, limit),
     NdDrop { inner } => count(inner, v, chains, limit),
     NdYield { inner } => count(inner, v, chains, limit),
-    NdIf { cond, t, f } => count_in([cond, t, f], v, chains, limit),
-    NdIter { var, create, next, init } => (if var == v && !all { 1 } else { 0 }) + count_in([create, next, init], v, chains, limit),
+    NdIf { cond, t, f } => {
+      c0 = count(cond, v, chains, limit);
+      if limit >= 0 && c0 >= limit {
+        c0
+      } else {
+        c1 = c0 + count(t, v, chains, limit);
+        if limit >= 0 && c1 >= limit { c1 } else { c1 + count(f, v, chains, limit) }
+      }
+    },
+    NdIter { var, create, next, init } => {
+      c0 = if var == v && !all { 1 } else { 0 };
+      if limit >= 0 && c0 >= limit {
+        c0
+      } else {
+        c1 = c0 + count(create, v, chains, limit);
+        if limit >= 0 && c1 >= limit {
+          c1
+        } else {
+          c2 = c1 + count(next, v, chains, limit);
+          if limit >= 0 && c2 >= limit { c2 } else { c2 + count(init, v, chains, limit) }
+        }
+      }
+    },
     NdTupleGet { var } => if var == v && !all { 1 } else { 0 },
     NdTuplePut { var, inner } => (if var == v && !all { 1 } else { 0 }) + count(inner, v, chains, limit),
     NdFnRef { var } => if var == v && !all { 1 } else { 0 },

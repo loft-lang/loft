@@ -908,7 +908,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     // loft#1071: a struct-enum FIELD handed to an `E` or `E?` parameter is an inline slot —
     // a record pointer that cannot hold the handle's null — so absence (pointer word 0)
     // arrives as the reference null.
-    if !e.first_pass && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && calls(e, el_ir::unspan(arg), "OpGetField") {
+    if !e.first_pass && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && calls(e, el_ir::unspan(arg), "OpGetField") {
       fa = match el_ir::unspan(arg) { NdCall { args: ga } => ga, _ => [] };
       if len(fa) == 3 {
         if !(at is TyOptional) && !(pt is TyOptional) {
@@ -923,7 +923,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     // (…and so is a variable viewing a `vector<E>` / `vector<E?>` element slot, a `for e in v` loop
     // variable: `enum_slot_view`'s variable branch, the slot's null test then the pointer.)
-    if !e.first_pass && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && (el_ir::unspan(arg) is NdVar || el_ex_link::call_returns_enum_slot(e, vars, arg)) {
+    if !e.first_pass && !(pt is TyRefVar) && el_types::struct_enum_def(el_types::base(at)) >= 0 && !is_nullable_wrapper(e, el_types::base(at)) && el_types::struct_enum_def(el_types::base(at)) == el_types::struct_enum_def(el_types::base(pt)) && (el_ir::unspan(arg) is NdVar || el_ex_link::call_returns_enum_slot(e, vars, arg)) {
       sr = el_ex_into::enum_slot_read(e, arg, at, vars);
       if sr != arg {
         if at is TyOptional && !(pt is TyOptional) {

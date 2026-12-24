@@ -20,6 +20,7 @@ use cgen_apart;
 use opt_hoist;
 use opt_non_sentinel;
 use cgen_fn;
+use cgen_hoist;
 use cgen_w::*;
 use cgen_decode_view;
 use cgen_decode_structure;
@@ -514,9 +515,13 @@ pub fn text_tail_view(x: Cx, w: W, node: ir::Node, ind: integer, done: &boolean)
     }
   }
   done = true;
+  frames = len(w.headers);
   for o in ops {
     if o#index < at {
       cgen_fn::stmt(x, w, o, ind);
+      if plain_rules() && w.why == "" {
+        cgen_hoist::bind_view_header(x, w, ops, o#index, ind);
+      }
     }
   }
   tail = cgen_fn::expr(x, w, ops[at]!, ind);
@@ -525,6 +530,9 @@ pub fn text_tail_view(x: Cx, w: W, node: ir::Node, ind: integer, done: &boolean)
     if o#index > at {
       cgen_fn::stmt(x, w, o, ind);
     }
+  }
+  if len(w.headers) > frames {
+    w.headers = w.headers[0..frames];
   }
   if tail.kind != K_VIEW {
     refuse(w, "a text block's tail read as no view");

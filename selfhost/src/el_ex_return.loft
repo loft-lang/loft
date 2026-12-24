@@ -198,7 +198,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       if !e.first_pass && el_ir::unspan(v.code) is NdIf {
         return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
       }
-    } else if (v.tp is TyOptional || result is TyOptional) && !is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(el_types::base(result)) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(el_types::base(result)) {
+    } else if (v.tp is TyOptional) && !(result is TyOptional) && !is_nullable_wrapper(e, v.tp) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(v.tp)) == el_types::struct_enum_def(result) {
       v = ex(el_ex_into::enum_slot_read(e, v.code, v.tp, vars), v.tp);
     }
     // `@FR-N-Store` — a returned record, collection or tuple is a store no conversion reports.
@@ -917,10 +917,16 @@ fn ncr_projection_root(e: el::El, x: ir::Node) -> integer {
           NdSet { var: sv, inner } => {
             if sv == t {
               src = el_ir::unspan(inner);
-              return if src is NdCall { place_root(e, src) } else { -1 };
+              return if (src is NdCall) || (src is NdIf) { place_root(e, src) } else { -1 };
             }
           },
           _ => {}
+        }
+      }
+      if len(ops) == 2 {
+        s0 = el_ir::unspan(ops[0]!);
+        if (s0 is NdCall) || (s0 is NdIf) {
+          return place_root(e, s0);
         }
       }
       -1

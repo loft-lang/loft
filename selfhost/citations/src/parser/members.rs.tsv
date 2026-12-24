@@ -28,7 +28,7 @@ registered	@C75	The refusal of a copy of a type that owns a release is the port'
 registered	@FR-H-Move	A stored reference's owned field taking the record is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
 registered	@FR-L-CapRebind	A closure's capture record sharing the local it captures is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
 registered	STORE_RECORDS.md	Names the use of a `LOFT_*` switch, which the port does not carry.
-registered	@C182	the port owes it: the loft-in-loft holdout loft-suite/rules/layout/L-OutOfLine/a-tuple-member-of-a-recursive-type-is-a-child-wherever-it-sits.loft shows it
+registered	@C182	An out-of-line tuple member is written at the tuple's base plus the member's offset in the port's `tuple_field_set`, which cites it.	selfhost/src/el_ex_object.loft
 registered	@FR-T-Ref-Src	the port owes it: the loft-in-loft holdout loft-suite/rules/binding/B-Ref-Lvalue/a-stored-tuple-is-a-place-a-link-names.loft shows it
 registered	loft#1278	the port owes it: the loft-in-loft holdout loft-suite/rules/heap/H-LongRef/a-stored-reference-into-a-tuple-element-of-a-vector-is-refused.loft shows it
 registered	@FR-H-CopySelf	the port replaces a tuple member's vector in `tuple_field_set`, which keeps it	selfhost/src/el_ex_object.loft

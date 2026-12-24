@@ -487,17 +487,75 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
 // counts, it signals the defensive intent — or a block null-testing a copy of it (a `match`),
 // takes the silent `…Nullable` op; and in every `if` condition an `==`/`!=` against a written
 // `null` makes the other operand's op the nullable one (`rewrite_direct_null_test`).
+struct NextVarReader {
+  v: integer,
+  at: integer
+}
+
+fn put_next_reader(map: &hash<NextVarReader[v]>, v: integer, at: integer) {
+  if v < 0 {
+    return;
+  }
+  cur = &map[v];
+  if cur == null {
+    map += [NextVarReader { v: v, at: at }];
+  } else {
+    cur.at = at;
+  }
+}
+
+fn note_stmt_readers(n: ir::Node, at: integer, map: &hash<NextVarReader[v]>) {
+  match n {
+    NdSpan { inner } => note_stmt_readers(inner, at, map),
+    NdVar { n: x } => put_next_reader(map, x, at),
+    NdSet { var, inner } => { put_next_reader(map, var, at); note_stmt_readers(inner, at, map); },
+    NdCallRef { var, args } => { put_next_reader(map, var, at); for c in args { note_stmt_readers(c, at, map); } },
+    NdIter { var, create, next, init } => {
+      put_next_reader(map, var, at);
+      note_stmt_readers(create, at, map);
+      note_stmt_readers(next, at, map);
+      note_stmt_readers(init, at, map);
+    },
+    NdTupleGet { var } => put_next_reader(map, var, at),
+    NdTuplePut { var, inner } => { put_next_reader(map, var, at); note_stmt_readers(inner, at, map); },
+    NdFnRef { var } => put_next_reader(map, var, at),
+    NdReturn { inner } => note_stmt_readers(inner, at, map),
+    NdDrop { inner } => note_stmt_readers(inner, at, map),
+    NdYield { inner } => note_stmt_readers(inner, at, map),
+    NdIf { cond, t, f } => { note_stmt_readers(cond, at, map); note_stmt_readers(t, at, map); note_stmt_readers(f, at, map); },
+    NdCall { args } => { for c in args { note_stmt_readers(c, at, map); } },
+    NdInsert { items } => { for c in items { note_stmt_readers(c, at, map); } },
+    NdTuple { items } => { for c in items { note_stmt_readers(c, at, map); } },
+    NdParallel { arms } => { for c in arms { note_stmt_readers(c, at, map); } },
+    NdBlock { block } => { for c in block[0]!.operators { note_stmt_readers(c, at, map); } },
+    NdLoop { block } => { for c in block[0]!.operators { note_stmt_readers(c, at, map); } },
+    _ => {}
+  }
+}
+
 pub fn defend_faults(e: el::El, ops: vector<ir::Node>) -> vector<ir::Node> {
   r = ops;
   n = len(ops);
+  next_j: vector<integer> = [for _ in 0..n { n }];
+  readers: hash<NextVarReader[v]> = [];
+  idx = n - 1;
+  while idx >= 0 {
+    op_i = ops[idx] ?? ir::NdNull;
+    match el_ir::unspan(op_i) {
+      NdSet { var } => {
+        next_j[idx] = readers[var].at ?? n;
+      },
+      _ => {}
+    }
+    if !el_ir::is_line(op_i) {
+      note_stmt_readers(op_i, idx, readers);
+    }
+    idx -= 1;
+  }
   for op in ops {
     match el_ir::unspan(op) {
       NdSet { var, inner } => {
-        j = op#index + 1;
-        #decreases n - j
-        while j < n && (el_ir::is_line(ops[j] ?? ir::NdNull) || !el_ir::reads_var(ops[j] ?? ir::NdNull, var)) {
-          j += 1;
-        }
+        j = next_j[op#index] ?? n;
         if j < n {
           guarded = false;
           match el_ir::unspan(ops[j] ?? ir::NdNull) {
@@ -1460,7 +1518,8 @@ pub fn postfix(e: el::El, vars: el_vars::Vars, at: integer, op: text, pe: intege
   if senum && x.tp is TyOptional {
     match el_ir::unspan(code) {
       NdCall { def_nr: sgd, args: sga } => {
-        if el::def(e, sgd).name == "OpGetField" && len(sga) == 3 {
+        is_vec_elem = len(sga) > 0 && match el_ir::unspan(sga[0]!) { NdCall { def_nr: vd } => el::def(e, vd).name == "OpGetVector" || el::def(e, vd).name == "OpGetVectorNullable", _ => false };
+        if el::def(e, sgd).name == "OpGetField" && len(sga) == 3 && !is_vec_elem {
           code = el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [sga[0]!, sga[1]!]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), code);
           tagged = true;
         }
@@ -1671,7 +1730,7 @@ pub fn views_nullable_element_slot(vars: el_vars::Vars, t: ir::TypeT) -> boolean
       dt = el_vars::tp(vars, d);
       db = el_types::base(dt);
       if el_types::is_collection(db) {
-        return match db { TyVector { inner } => inner is TyOptional || el_convert::struct_enum(el_types::base(inner)), _ => false };
+        return match db { TyVector { inner } => inner is TyOptional, _ => false };
       }
       next += el_types::deps(dt);
     }

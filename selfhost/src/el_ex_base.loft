@@ -1388,7 +1388,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
     NdSpan { inner } => place_root(e, inner),
     NdVar { n: v } => v,
     NdTupleGet { var } => var,
-    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_root(e, t) } else { -1 },
+    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_root(e, t) } else if calls(e, el_ir::unspan(t), "OpNullRefSentinel") { place_root(e, f) } else { -1 },
     NdBlock { block } => {
       bl = block[0]!;
       if (bl.name == "place_ref_call" || bl.name == "place_ref_ret") && len(bl.operators) >= 2 {
@@ -1418,7 +1418,7 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       if (bl.name == "nullable_slot_read" || bl.name == "ncr") && len(bl.operators) > 0 {
         return match el_ir::unspan(bl.operators[0]!) {
           NdSet { inner: rhs } => place_root(e, rhs),
-          _ => place_root(e, bl.operators[-1]!),
+          _ => place_root(e, bl.operators[0]!),
         };
       }
       if bl.name == "tvfield" && len(bl.operators) >= 3 {
@@ -1432,9 +1432,6 @@ pub fn place_root(e: el::El, n: ir::Node) -> integer {
       }
       if bl.name == "tvtupleread" && len(bl.operators) == 1 {
         return place_root(e, bl.operators[0]!);
-      }
-      if bl.name == "inline_container" && len(bl.operators) > 0 {
-        return place_root(e, bl.operators[-1]!);
       }
       -1
     },

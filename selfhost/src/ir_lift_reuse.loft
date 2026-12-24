@@ -32,37 +32,109 @@ fn var_named_here(n: ir::Node) -> integer {
 
 // How many nodes of `n` name variable `v`.
 fn count(n: ir::Node, v: integer) -> integer {
-  c = if var_named_here(n) == v { 1 } else { 0 };
-  for k in scope_fn::children(n) {
-    c += count(k, v);
+  match n {
+    NdSpan { inner } => count(inner, v),
+    NdVar { n: x } => if x == v { 1 } else { 0 },
+    NdTupleGet { var } => if var == v { 1 } else { 0 },
+    NdFnRefDnr { n: x } => if x == v { 1 } else { 0 },
+    NdFnRef { var } => if var == v { 1 } else { 0 },
+    NdSet { var, inner } => (if var == v { 1 } else { 0 }) + count(inner, v),
+    NdTuplePut { var, inner } => (if var == v { 1 } else { 0 }) + count(inner, v),
+    NdReturn { inner } => count(inner, v),
+    NdDrop { inner } => count(inner, v),
+    NdYield { inner } => count(inner, v),
+    NdIf { cond, t, f } => count(cond, v) + count(t, v) + count(f, v),
+    NdIter { var, create, next, init } => (if var == v { 1 } else { 0 }) + count(create, v) + count(next, v) + count(init, v),
+    NdCall { args } => { c = 0; for k in args { c += count(k, v); } c },
+    NdCallRef { var, args } => { c = if var == v { 1 } else { 0 }; for k in args { c += count(k, v); } c },
+    NdInsert { items } => { c = 0; for k in items { c += count(k, v); } c },
+    NdTuple { items } => { c = 0; for k in items { c += count(k, v); } c },
+    NdParallel { arms } => { c = 0; for k in arms { c += count(k, v); } c },
+    NdBlock { block } => { c = 0; for k in block[0]!.operators { c += count(k, v); } c },
+    NdLoop { block } => { c = 0; for k in block[0]!.operators { c += count(k, v); } c },
+    _ => 0
   }
-  c
 }
 
 // `Value::reads_var`: does any node of `n` name `v`?
 fn reads_var(n: ir::Node, v: integer) -> boolean {
-  if var_named_here(n) == v {
-    return true;
+  match n {
+    NdSpan { inner } => reads_var(inner, v),
+    NdVar { n: x } => x == v,
+    NdTupleGet { var } => var == v,
+    NdFnRefDnr { n: x } => x == v,
+    NdFnRef { var } => var == v,
+    NdSet { var, inner } => var == v || reads_var(inner, v),
+    NdTuplePut { var, inner } => var == v || reads_var(inner, v),
+    NdReturn { inner } => reads_var(inner, v),
+    NdDrop { inner } => reads_var(inner, v),
+    NdYield { inner } => reads_var(inner, v),
+    NdIf { cond, t, f } => reads_var(cond, v) || reads_var(t, v) || reads_var(f, v),
+    NdIter { var, create, next, init } => var == v || reads_var(create, v) || reads_var(next, v) || reads_var(init, v),
+    NdCall { args } => { for k in args { if reads_var(k, v) { return true; } } false },
+    NdCallRef { var, args } => if var == v { true } else { for k in args { if reads_var(k, v) { return true; } } false },
+    NdInsert { items } => { for k in items { if reads_var(k, v) { return true; } } false },
+    NdTuple { items } => { for k in items { if reads_var(k, v) { return true; } } false },
+    NdParallel { arms } => { for k in arms { if reads_var(k, v) { return true; } } false },
+    NdBlock { block } => { for k in block[0]!.operators { if reads_var(k, v) { return true; } } false },
+    NdLoop { block } => { for k in block[0]!.operators { if reads_var(k, v) { return true; } } false },
+    _ => false
   }
-  for k in scope_fn::children(n) {
-    if reads_var(k, v) {
-      return true;
-    }
-  }
-  false
 }
 
 // Does any node of `n` name a variable or call anything?
 fn names_or_calls(n: ir::Node) -> boolean {
-  if var_named_here(n) >= 0 || n is NdCall {
-    return true;
+  match n {
+    NdSpan { inner } => names_or_calls(inner),
+    NdCall => true,
+    NdCallRef => true,
+    NdVar => true,
+    NdSet => true,
+    NdTupleGet => true,
+    NdTuplePut => true,
+    NdFnRefDnr => true,
+    NdFnRef => true,
+    NdIter => true,
+    NdReturn { inner } => names_or_calls(inner),
+    NdDrop { inner } => names_or_calls(inner),
+    NdYield { inner } => names_or_calls(inner),
+    NdIf { cond, t, f } => names_or_calls(cond) || names_or_calls(t) || names_or_calls(f),
+    NdInsert { items } => { for k in items { if names_or_calls(k) { return true; } } false },
+    NdTuple { items } => { for k in items { if names_or_calls(k) { return true; } } false },
+    NdParallel { arms } => { for k in arms { if names_or_calls(k) { return true; } } false },
+    NdBlock { block } => { for k in block[0]!.operators { if names_or_calls(k) { return true; } } false },
+    NdLoop { block } => { for k in block[0]!.operators { if names_or_calls(k) { return true; } } false },
+    _ => false
   }
-  for k in scope_fn::children(n) {
-    if names_or_calls(k) {
-      return true;
-    }
+}
+
+fn mark_op_cands(n: ir::Node, op_idx: integer, is_cand: vector<boolean>, firsts: &vector<integer>, lasts: &vector<integer>) {
+  match n {
+    NdSpan { inner } => { mark_op_cands(inner, op_idx, is_cand, firsts, lasts); return; },
+    _ => {}
   }
-  false
+  vh = var_named_here(n);
+  if vh >= 0 && vh < len(is_cand) && is_cand[vh]! {
+    if firsts[vh]! < 0 { firsts[vh] = op_idx; }
+    lasts[vh] = op_idx;
+  }
+  match n {
+    NdSet { inner } => mark_op_cands(inner, op_idx, is_cand, firsts, lasts),
+    NdTuplePut { inner } => mark_op_cands(inner, op_idx, is_cand, firsts, lasts),
+    NdReturn { inner } => mark_op_cands(inner, op_idx, is_cand, firsts, lasts),
+    NdDrop { inner } => mark_op_cands(inner, op_idx, is_cand, firsts, lasts),
+    NdYield { inner } => mark_op_cands(inner, op_idx, is_cand, firsts, lasts),
+    NdIf { cond, t, f } => { mark_op_cands(cond, op_idx, is_cand, firsts, lasts); mark_op_cands(t, op_idx, is_cand, firsts, lasts); mark_op_cands(f, op_idx, is_cand, firsts, lasts); },
+    NdIter { create, next, init } => { mark_op_cands(create, op_idx, is_cand, firsts, lasts); mark_op_cands(next, op_idx, is_cand, firsts, lasts); mark_op_cands(init, op_idx, is_cand, firsts, lasts); },
+    NdCall { args } => { for k in args { mark_op_cands(k, op_idx, is_cand, firsts, lasts); } },
+    NdCallRef { args } => { for k in args { mark_op_cands(k, op_idx, is_cand, firsts, lasts); } },
+    NdInsert { items } => { for k in items { mark_op_cands(k, op_idx, is_cand, firsts, lasts); } },
+    NdTuple { items } => { for k in items { mark_op_cands(k, op_idx, is_cand, firsts, lasts); } },
+    NdParallel { arms } => { for k in arms { mark_op_cands(k, op_idx, is_cand, firsts, lasts); } },
+    NdBlock { block } => { for k in block[0]!.operators { mark_op_cands(k, op_idx, is_cand, firsts, lasts); } },
+    NdLoop { block } => { for k in block[0]!.operators { mark_op_cands(k, op_idx, is_cand, firsts, lasts); } },
+    _ => {}
+  }
 }
 
 // A tuple whose every element is a scalar.
@@ -86,55 +158,12 @@ fn scalar_tuple(t: ir::TypeT) -> boolean {
   }
 }
 
-// `v = <expression naming no variable and calling nothing>`.
-fn entry_init(op: ir::Node, v: integer) -> boolean {
-  match scope_fn::unspan(op) {
-    NdSet { var, inner } => var == v && !names_or_calls(inner),
-    _ => false,
-  }
-}
-
 // One lift's live range: its first and last top-level operator, its entry initialisations.
 struct Range {
   first: integer,
   last: integer,
   v: integer,
   inits: vector<integer>,
-}
-
-// The top-level operators `v` is live over; null where the
-// first mention does not write `v` before anything reads it, or `v` has no entry
-// initialisation.
-fn live_range(ops: vector<ir::Node>, v: integer) -> Range? {
-  first = -1;
-  mine: vector<integer> = [];
-  last = 0;
-  for op in ops {
-    i = op#index;
-    if !reads_var(op, v) {
-      continue;
-    }
-    if first < 0 && entry_init(op, v) {
-      mine += [i];
-      continue;
-    }
-    if first < 0 {
-      first = i;
-    }
-    last = i;
-  }
-  if first < 0 {
-    return null;
-  }
-  writes = match scope_fn::unspan(ops[first]!) {
-    NdSet { var, inner } => if var == v { !reads_var(inner, v) } else { last == first && dominated(ops[first]!, v, count(ops[first]!, v)) },
-    _ => last == first && dominated(ops[first]!, v, count(ops[first]!, v)),
-  };
-  // A lift with no entry initialisation has no top-level declaration to share.
-  if !writes || len(mine) == 0 {
-    return null;
-  }
-  Range { first: first, last: last, v: v, inits: mine }
 }
 
 // Is the first mention of `v` in `node` a `Set(v, rhs)` that
@@ -189,24 +218,64 @@ struct Shared {
   ends: vector<integer>,
 }
 
+struct VarInits {
+  list: vector<integer>
+}
+
 // The plan for definition `d`, null where no lift takes another's
 // variable.
 fn plan(b: ir::Bundle, d: integer) -> Plan? {
   def = b.data.definitions[d]!;
   f = def.variables;
+  nvars = len(f.variables);
+  is_cand: vector<boolean> = [];
+  cands: vector<integer> = [];
+  for x in f.variables {
+    ok = own::label_of(x).starts_with("__lift_") && !x.argument && scalar_tuple(x.type_def[0] ?? ir::TyVoid);
+    is_cand += [ok];
+    if ok {
+      cands += [x#index];
+    }
+  }
+  if len(cands) < 2 {
+    return null;
+  }
   ops = match scope_fn::unspan(def.code[0]!) {
     NdBlock { block } => block[0]!.operators,
     _ => return null,
   };
+  firsts: vector<integer> = [for _ in 0..nvars { -1 }];
+  lasts: vector<integer> = [for _ in 0..nvars { 0 }];
+  inits_by_var: vector<VarInits> = [for _ in 0..nvars { VarInits { list: [] } }];
+  for op in ops {
+    i = op#index;
+    is_einit = match scope_fn::unspan(op) {
+      NdSet { var: iv, inner: irhs } => if iv >= 0 && iv < nvars && is_cand[iv]! && firsts[iv]! < 0 && !names_or_calls(irhs) {
+        inits_by_var[iv].list += [i];
+        true
+      } else {
+        false
+      },
+      _ => false
+    };
+    if !is_einit {
+      mark_op_cands(op, i, is_cand, firsts, lasts);
+    }
+  }
   ranges: vector<Range> = [];
-  for x in f.variables {
-    v = x#index;
-    if !own::label_of(x).starts_with("__lift_") || x.argument || !scalar_tuple(x.type_def[0] ?? ir::TyVoid) {
+  for v in cands {
+    first = firsts[v]!;
+    last = lasts[v]!;
+    mine = inits_by_var[v]!.list;
+    if first < 0 || len(mine) == 0 {
       continue;
     }
-    r = live_range(ops, v);
-    if r != null {
-      ranges += [r!];
+    writes = match scope_fn::unspan(ops[first]!) {
+      NdSet { var, inner } => if var == v { !reads_var(inner, v) } else { last == first && dominated(ops[first]!, v, count(ops[first]!, v)) },
+      _ => last == first && dominated(ops[first]!, v, count(ops[first]!, v)),
+    };
+    if writes {
+      ranges += [Range { first: first, last: last, v: v, inits: mine }];
     }
   }
   if len(ranges) < 2 {
@@ -324,13 +393,19 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if f == null {
       continue;
     }
+    remap: vector<integer> = [for i in 0..len(f.variables) { i }];
     for fr in p!.from {
       t = p!.to[fr#index]!;
-      code = ir_pass_tree::renumber(code, fr, t);
-      for x in f.variables {
-        f.variables[x#index].type_def = [for y in x.type_def { ir_pass_tree::renumber_type(y, fr, t) }];
+      for mi in 0..len(remap) {
+        if remap[mi]! == fr {
+          remap[mi] = t;
+        }
       }
       f.variables[t].scope = body_scope;
+    }
+    code = ir_pass_tree::renumber_map(code, remap);
+    for x in f.variables {
+      f.variables[x#index].type_def = [for y in x.type_def { ir_pass_tree::renumber_type_map(y, remap) }];
     }
     b.data.definitions[d#index].code = [code];
     ir_pass_tree::relayout(b, d#index);

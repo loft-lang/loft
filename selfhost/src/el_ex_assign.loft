@@ -793,7 +793,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     }
     l = l[..-1] + [rx!.code];
     t = rx!.tp;
-  } else if context == "return from block" && len(l) > 0 && (t is TyOptional || result is TyOptional) && !is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(el_types::base(result)) >= 0 && el_types::struct_enum_def(el_types::base(t)) == el_types::struct_enum_def(el_types::base(result)) {
+  } else if context == "return from block" && len(l) > 0 && (t is TyOptional) && !(result is TyOptional) && !is_nullable_wrapper(e, t) && !is_nullable_wrapper(e, result) && el_types::struct_enum_def(result) >= 0 && el_types::struct_enum_def(el_types::base(t)) == el_types::struct_enum_def(result) {
     esnode = el_ex_into::enum_slot_read(e, l[-1] ?? ir::NdNull, t, vars);
     l = l[..-1] + [esnode];
   }

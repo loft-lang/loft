@@ -242,7 +242,8 @@ fn synth_upgrade_fill(e: el::El, d_nr: integer, a_nr: integer) {
 // `loop { k = owed_next(); if k < 0 { break }; if k == <key> { __fill(owed_record()) } ... }`
 // then `if owed_finish() { ok } else { false }`.
 fn drain_fn(e: el::El) -> integer {
-  f = el::add_made_def(e, "n___upgrade_drain", el::def(e, el::def_nr(e, "n_store_load")).position, el::DT_FUNCTION);
+  sl_pos = ir::Position { ..el::def(e, el::def_nr(e, "n_store_load")).position };
+  f = el::add_made_def(e, "n___upgrade_drain", sl_pos, el::DT_FUNCTION);
   el::set_returned(e, f, ir::TyBoolean);
   e.b.data.definitions[f].attributes += [el::attribute("ok", ir::TyBoolean)];
   vars = el_vars::new_vars("__upgrade_drain", el::def(e, f).position.file);

@@ -121,7 +121,7 @@ fn vector_of_vectors(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 #long "inherited"
-pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
+pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replacing: boolean = false) -> Ex {
   vars.keyed_stage_len = 0;
   // (An anonymous `{ f: … }` item is a literal of the field's element struct, `parse_object`'s
   // expected record.)
@@ -412,7 +412,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       el::refuse(e, "a field append of this element type: {type_kind(inner)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if writes_fld && el_ex_literal::hands_place_to_writer(e, built.code, p.code) {
+    if !replacing && writes_fld && el_ex_literal::hands_place_to_writer(e, built.code, p.code) {
       return ex(el::cl(e, "OpAppendVector", [p.code, built.code, ir::NdInt { n: arow }]), ir::TyVoid);
     }
     btmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });

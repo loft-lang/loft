@@ -23,32 +23,46 @@ fn is_var(arg: ir::Node, slot: integer) -> boolean {
 }
 
 pub fn writes_slot(b: ir::Bundle, code: ir::Node, slot: integer, fresh: boolean) -> boolean {
+  match code { NdSpan { inner } => return writes_slot(b, inner, slot, fresh), _ => {} }
   if binds::writes_slot_here(b, code, slot, fresh) {
     return true;
   }
-  for ch in scope_fn::children(code) {
-    if writes_slot(b, ch, slot, fresh) {
-      return true;
-    }
+  match code {
+    NdSet { inner } => writes_slot(b, inner, slot, fresh), NdReturn { inner } => writes_slot(b, inner, slot, fresh),
+    NdDrop { inner } => writes_slot(b, inner, slot, fresh), NdYield { inner } => writes_slot(b, inner, slot, fresh), NdTuplePut { inner } => writes_slot(b, inner, slot, fresh),
+    NdIf { cond, t, f } => writes_slot(b, cond, slot, fresh) || writes_slot(b, t, slot, fresh) || writes_slot(b, f, slot, fresh),
+    NdIter { create, next, init } => writes_slot(b, create, slot, fresh) || writes_slot(b, next, slot, fresh) || writes_slot(b, init, slot, fresh),
+    NdCall { args } => { for ch in args { if writes_slot(b, ch, slot, fresh) { return true; } } false },
+    NdCallRef { args } => { for ch in args { if writes_slot(b, ch, slot, fresh) { return true; } } false },
+    NdInsert { items } => { for ch in items { if writes_slot(b, ch, slot, fresh) { return true; } } false },
+    NdTuple { items } => { for ch in items { if writes_slot(b, ch, slot, fresh) { return true; } } false },
+    NdParallel { arms } => { for ch in arms { if writes_slot(b, ch, slot, fresh) { return true; } } false },
+    NdBlock { block } => { for ch in block[0]!.operators { if writes_slot(b, ch, slot, fresh) { return true; } } false },
+    NdLoop { block } => { for ch in block[0]!.operators { if writes_slot(b, ch, slot, fresh) { return true; } } false },
+    _ => false
   }
-  false
 }
 
 pub fn reads_var(n: ir::Node, v: integer) -> boolean {
   match n {
-    NdVar { n: x } => if x == v { return true; },
-    NdTupleGet { var: tx } => if tx == v { return true; },
-    NdFnRef { var: fx } => if fx == v { return true; },
-    NdFnRefDnr { n: dx } => if dx == v { return true; },
-    NdCallRef { var: cx } => if cx == v { return true; },
-    _ => {}
+    NdSpan { inner } => reads_var(inner, v),
+    NdVar { n: x } => x == v,
+    NdTupleGet { var: tx } => tx == v,
+    NdFnRef { var: fx } => fx == v,
+    NdFnRefDnr { n: dx } => dx == v,
+    NdCallRef { var: cx, args } => if cx == v { true } else { for ch in args { if reads_var(ch, v) { return true; } } false },
+    NdSet { inner } => reads_var(inner, v), NdReturn { inner } => reads_var(inner, v),
+    NdDrop { inner } => reads_var(inner, v), NdYield { inner } => reads_var(inner, v), NdTuplePut { inner } => reads_var(inner, v),
+    NdIf { cond, t, f } => reads_var(cond, v) || reads_var(t, v) || reads_var(f, v),
+    NdIter { create, next, init } => reads_var(create, v) || reads_var(next, v) || reads_var(init, v),
+    NdCall { args } => { for ch in args { if reads_var(ch, v) { return true; } } false },
+    NdInsert { items } => { for ch in items { if reads_var(ch, v) { return true; } } false },
+    NdTuple { items } => { for ch in items { if reads_var(ch, v) { return true; } } false },
+    NdParallel { arms } => { for ch in arms { if reads_var(ch, v) { return true; } } false },
+    NdBlock { block } => { for ch in block[0]!.operators { if reads_var(ch, v) { return true; } } false },
+    NdLoop { block } => { for ch in block[0]!.operators { if reads_var(ch, v) { return true; } } false },
+    _ => false
   }
-  for ch in scope_fn::children(n) {
-    if reads_var(ch, v) {
-      return true;
-    }
-  }
-  false
 }
 
 fn tail_node(v: ir::Node) -> ir::Node {

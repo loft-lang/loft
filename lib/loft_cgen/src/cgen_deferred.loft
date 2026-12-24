@@ -1303,7 +1303,8 @@ pub fn set(x: Cx, w: W, id: integer, var: integer, rhs: ir::Node, ind: integer) 
   if len(w.dc) == 0 {
     return false;
   }
-  f = x.b.data.definitions[w.index]!.variables;
+  def = &x.b.data.definitions[w.index]!;
+  f = &def.variables;
   for dv in w.dc {
     if dv.x == var && id > 0 && has_int(dv.binds, id) {
       tp = 0;
