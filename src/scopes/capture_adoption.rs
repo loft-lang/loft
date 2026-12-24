@@ -2544,7 +2544,7 @@ pub(super) fn left_behind_records(
     records
         .iter()
         .copied()
-        .filter(|&r| host_of(r).is_some_and(&reaches))
+        .filter(|&r| host_of(r).is_some_and(reaches))
         .collect()
 }
 

@@ -2851,7 +2851,7 @@ impl Run<'_> {
         match place.unspan() {
             Value::Var(v) if *v < frame.count() => vec![peel(frame.tp(*v))],
             Value::TupleGet(v, i) if *v < frame.count() => match frame.tp(*v).base() {
-                Type::Tuple(m) => m.get(*i as usize).map(&peel).into_iter().collect(),
+                Type::Tuple(m) => m.get(*i as usize).map(peel).into_iter().collect(),
                 _ => Vec::new(),
             },
             Value::Call(d, args) if !args.is_empty() => {

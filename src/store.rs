@@ -5746,8 +5746,9 @@ impl Store {
 
     #[inline]
     pub fn set_short(&mut self, rec: u32, fld: u32, min: i32, val: i32) -> bool {
-        if rec != 0 && self.valid(rec, fld) {
-            if val == i32::MIN {
+        rec != 0
+            && self.valid(rec, fld)
+            && if val == i32::MIN {
                 // The `u16` suffix is load-bearing: a bare `0` infers `i32`, so
                 // `addr_mut::<i32>` writes 4 bytes and zeroes the two packed bytes
                 // after this 2-byte field (silent sibling corruption on a null store).
@@ -5764,9 +5765,6 @@ impl Store {
                 self.write(rec, fld, 1u16);
                 false
             }
-        } else {
-            false
-        }
     }
 
     /// Read a `Parts::ShortRaw` narrow-vector element.  `ShortRaw` is always
@@ -5786,8 +5784,9 @@ impl Store {
     /// `val == i32::MIN` stores as `u16::MAX` (null sentinel).
     #[inline]
     pub fn set_i16_raw(&mut self, rec: u32, fld: u32, min: i32, val: i32) -> bool {
-        if rec != 0 && self.valid(rec, fld) {
-            if val == i32::MIN {
+        rec != 0
+            && self.valid(rec, fld)
+            && if val == i32::MIN {
                 self.write(rec, fld, u16::MAX);
                 true
             } else if Self::short_raw_fits(min, val) {
@@ -5801,9 +5800,6 @@ impl Store {
                 self.write(rec, fld, 0u16);
                 false
             }
-        } else {
-            false
-        }
     }
 
     /// Direct 2-byte read for a NOT-NULL `u16`/`i16` field (`Parts::ShortFull`):

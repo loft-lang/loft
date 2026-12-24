@@ -205,10 +205,8 @@ pub(crate) fn composed_bit(word: impl FnOnce(u32) -> u64, bits: u32, id: u32, b:
         (word(b / 64) >> (63 - b % 64)) & 1 == 1
     } else if b < bits + TERM_BITS {
         false
-    } else if b < bits + SUFFIX_BITS {
-        (id >> (ID_BITS - 1 - (b - bits - TERM_BITS))) & 1 == 1
     } else {
-        false
+        b < bits + SUFFIX_BITS && (id >> (ID_BITS - 1 - (b - bits - TERM_BITS))) & 1 == 1
     }
 }
 
@@ -3177,10 +3175,8 @@ mod tests {
             (code >> (63 - b)) & 1 == 1
         } else if b < 64 + TERM_BITS {
             false
-        } else if b < 64 + SUFFIX_BITS {
-            (rec >> (103 - b)) & 1 == 1
         } else {
-            false
+            b < 64 + SUFFIX_BITS && (rec >> (103 - b)) & 1 == 1
         }
     }
 

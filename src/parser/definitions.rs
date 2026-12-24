@@ -1075,8 +1075,8 @@ impl Parser {
                     // @PLN35 — `#lexeme` marks the field carrying this token variant's surface
                     // text, so a bare literal in a slice pattern (`[ "fn", … ]`) matches against
                     // it.  It precedes the field name: `Keyword { #lexeme name: text }`.
-                    let is_lexeme = if self.lexer.has_token("#") {
-                        match self.lexer.has_identifier().as_deref() {
+                    let is_lexeme = self.lexer.has_token("#")
+                        && match self.lexer.has_identifier().as_deref() {
                             Some("lexeme") => true,
                             other => {
                                 if !self.first_pass {
@@ -1089,10 +1089,7 @@ impl Parser {
                                 }
                                 false
                             }
-                        }
-                    } else {
-                        false
-                    };
+                        };
                     // @PLN187 (C140) — a variant field is private to its file, as a struct's is.
                     let is_pub = self.lexer.has_token("pub");
                     // @PLN40 — a variant field may also be `const` (write-once).
