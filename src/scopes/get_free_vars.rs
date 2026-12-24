@@ -2470,6 +2470,8 @@ fn records_only_named_by(code: &Value, function: &Function, v: u16) -> Option<Ve
 
 /// `release`, the frame's of a closure under a test, that ends the `records` holding it too: the
 /// closure is one store, and its record local releases nothing after it (`@FR-H-FreeTwice`).
+/// They let go BEFORE the release, so the closure's own name is the last one and its drop is the
+/// one that ends what the closure captured.
 fn also_forget(release: Value, records: &[u16], data: &Data) -> Value {
     let Value::If(test, then, other) = release else {
         return release;
@@ -2477,11 +2479,12 @@ fn also_forget(release: Value, records: &[u16], data: &Data) -> Value {
     if records.is_empty() {
         return Value::If(test, then, other);
     }
-    let mut ops = vec![*other];
+    let mut ops = Vec::new();
     for &w in records {
         let nothing = Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
         ops.push(v_set(w, nothing));
     }
+    ops.push(*other);
     Value::If(test, then, Box::new(Value::Insert(ops)))
 }
 

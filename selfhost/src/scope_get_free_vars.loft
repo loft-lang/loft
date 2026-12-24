@@ -487,10 +487,12 @@ fn closure_leaf(f: ir::Function, n: ir::Node, to: integer, v: integer, out: &Nam
 fn also_forget(s: scope_scan::Scopes, release: ir::Node, records: vector<integer>) -> ir::Node {
   match release {
     NdIf { cond, t, f: other } => if len(records) > 0 {
-      ops: vector<ir::Node> = [other];
+      // The records let go before the release: the closure's own name is the last one.
+      ops: vector<ir::Node> = [];
       for w in records {
         ops += [scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
       }
+      ops += [other];
       return ir::NdIf { cond: cond, t: t, f: ir::NdInsert { items: ops } };
     },
     _ => {}
