@@ -4,4 +4,4 @@ port	lib/loft_opt/src/opt_vr_fnvalue.loft
 port	selfhost/src/scope_view_walk.loft
 port	selfhost/src/el_loop_walk.loft
 registered	@FR-H-Materialise	the port owes it: a missing advice (`view-copied`, for a view the port does materialise); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
+registered	@PLN249	the port owes it: under the per-file build (wrong-answer risk, read) the `disturbs` and `removes` header facts: `opt_vr_disturb::params_map` skips every function without a body, so a function placed from a header disturbs no parameter place, and the header writer records neither fact — loft-in-loft parity, @PLN91

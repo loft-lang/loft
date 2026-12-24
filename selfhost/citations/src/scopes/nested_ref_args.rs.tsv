@@ -1,3 +1,3 @@
 uncarried	0
 port	selfhost/src/scope_nested_refs.loft
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
+registered	@PLN249	the port owes it: under the per-file build (weaker, read) `whole_written_ref_params` (selfhost/src/scope_nested_refs.loft) skips a function without a body and the header carries neither `swaps` nor `whole_ref`, so a `&` argument a placed callee swaps or installs is not refused — loft-in-loft parity, @PLN91

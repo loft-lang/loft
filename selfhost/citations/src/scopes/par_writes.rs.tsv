@@ -1,4 +1,4 @@
 uncarried	0
 port	selfhost/src/scope_args.loft
 port	selfhost/src/scope_par_writes.loft
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
+registered	@PLN249	the port owes it: under the per-file build (weaker, read) `worker_calls_parent_write_deep` and `walk_deep_parent_write` (selfhost/src/scope_par_writes.loft) find no write in a worker or callee without a body, and the header carries no `par_write` fact — loft-in-loft parity, @PLN91

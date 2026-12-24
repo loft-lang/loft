@@ -2,4 +2,4 @@ uncarried	0
 port	selfhost/src/scope_closure_keep.loft
 port	selfhost/src/scope_convert.loft
 registered	@FR-F-Ret	the port owes it: leaving `v` out of the holders asked when the right-hand side is another closure (one `OpDistinct` fewer); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-registered	@PLN249	per-file header placement is not ported yet; the port parses every used file in full
+registered	@PLN249	the port neither writes nor reads the closure-parameter header facts: its confinement walk counts only functions with a body as loft functions, so a closure handed to a function placed from a header escapes and keeps every run-time test (read)

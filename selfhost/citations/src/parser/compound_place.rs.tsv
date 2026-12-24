@@ -1,3 +1,3 @@
 uncarried	0
 port	selfhost/src/el_ex_place.loft
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
+registered	@PLN249	the port owes it: under the per-file build (wrong-answer risk, read) the `compound` header fact: `refuse_variant_for_compound_param` reads only `e.compound_params`, which the first pass fills from bodies it parses, so a callee placed from a header never refuses — loft-in-loft parity, @PLN91

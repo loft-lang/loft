@@ -1,4 +1,4 @@
 uncarried	0
 port	lib/loft_opt/src/opt_writes.loft
 registered	@FR-R-DeferredCopy	the port has no separate deferred-copy memo slot: its deferred copy asks the shared store-write memo, and the rule is kept in the C writer's port	lib/loft_cgen/src/cgen_deferred.loft
-registered	@PLN249	the per-file build has no port yet: its loft-in-loft side is @PLN249 B11
+registered	@PLN249	the port owes it: under the per-file build (wrong-answer risk, read) the out-of-sight rule of the cross-call facts: `opt_writes` answers a function placed from a header by the native rule and reads bodies of other files of the same per-file build — loft-in-loft parity, @PLN91

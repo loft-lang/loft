@@ -1,4 +1,4 @@
 uncarried	0
 port	selfhost/src/el_walk_position.loft
 port	selfhost/src/el_walk_replace.loft
-registered	@PLN249	the port places no callee from a header: every callee body is in hand, so it reads each callee's walk effects and function-value calls from the body	selfhost/src/el_walk_position.loft
+registered	@PLN249	the port owes it: under the per-file build (wrong-answer risk, read) the `walk_effects` header fact: `build_vector_effect_maps` skips every body-less function, so a callee placed from a header reorders, moves and grows nothing, and the header writer records no such fact — loft-in-loft parity, @PLN91

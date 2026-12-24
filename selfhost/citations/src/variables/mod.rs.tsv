@@ -16,6 +16,7 @@ port	selfhost/src/scope_move_elide.loft
 port	selfhost/src/scope_tuple_members.loft
 port	selfhost/src/el_diag.loft
 port	selfhost/src/el_definitions.loft
+port	selfhost/src/header_write.loft
 registered	@FR-I-Remove	The port answers `x#remove` in its loop-attribute module, not in its variable table.	selfhost/src/el_ex_iter_attr.loft
 registered	loft#998	The port finds the loop `x#break` names where it lowers the loop attribute, not in its variable table.	selfhost/src/el_ex_null.loft
 registered	loft#1078	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
@@ -54,4 +55,3 @@ registered	@FR-R-ElemFirst	The port asks which variables may view a store where 
 registered	loft#1333	the port asks whether a binding has a borrow arm in `has_borrow_arm`, which keeps it	selfhost/src/scope_scan_set.loft
 registered	loft#663	the port owes it: it refuses the shape first ("a `return` with a value of this type: TyVector"; from a borrowing tail, "a function returning a vector from this tail: a borrowing local")
 registered	loft#1543	The port's view walk asks only whether a view is used after its container is disturbed and keeps no link-versus-view fact; a `&` link to a whole container stays live as Rust keeps it on every shape of the attic script a-link-to-a-whole-container-survives-that-containers-growth (p3/settle/mc/p1543.loft), both halves.
-registered	@PLN249	no program the port builds reaches it: only the per-file build places a function from its file's header, and the port builds whole programs (plan 249 B11 ports that build)
