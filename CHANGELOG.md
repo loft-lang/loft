@@ -505,8 +505,9 @@ name and one without (`larger(f, made(2))`).
 (`same(made(6))()`), chosen by a branch (`a = if c { f } else { made(2) }`) or replaced under a
 condition (`if c { f = made(2); }`) and then captured by a closure you return, it was freed twice,
 read after it was freed, or never freed.  Some shapes still are: a variable that a closure
-captured, given another closure and captured again; and a call handed a named closure beside an
-unnamed one that may answer either.  Give each closure a name of its own there.
+captured, given another closure and captured again; and the answer of a call that hands back the
+closure it was given or makes one, called without a name (`either(c, f)()`).  Give each closure,
+and such an answer, a name of its own there.
 
 **A call handed an element is no longer refused for a growth that cannot move it.**  In
 `f(h, x)` with `x = &h.items[0]`, a callee that appends to another field of `h` — one that holds

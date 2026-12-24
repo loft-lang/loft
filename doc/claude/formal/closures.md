@@ -410,9 +410,8 @@ with the closure's environment in scope.
 - **D-clo-54** *(loft#2929, loft#2961)* — `(L-CapOwn)` / `(L-CapOne)` pick no owner where one name, or one call, <!-- doc-lint: ok -->
   stands for a closure the frame owns and one it does not:
   a local captured, bound again and captured again, one of the two lambdas returned (`g = fn() { f() };
-  f = made(2); h = fn() { f() }; if c { g } else { h }`: freed twice); a call handed a named closure
-  beside one nothing names, which may answer either (`pick(c, n, made(2))()`: freed twice; `either(c,
-  n)()`, whose other arm makes one: leaked); a lambda that answers a closure it captured (freed
+  f = made(2); h = fn() { f() }; if c { g } else { h }`: freed twice); the answer, called without
+  a name, of a call that hands back the closure it was given or makes one (`either(c, n)()`: leaked); a lambda that answers a closure it captured (freed
   twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a local bound again
   in a loop pass after a lambda over it was built in that pass, or in an arm of a choice a lambda of
   the pass captures (`a = if c { fwd } else { oth = made(i); oth }`), leaked.  In a loop pass (loft#2961, <!-- doc-lint: ok -->
