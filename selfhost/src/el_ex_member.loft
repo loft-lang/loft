@@ -1358,6 +1358,11 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
     lw = el_vars::create_unique(vars, "__fnlink", lft);
     el_vars::set_defined(vars, lw);
+    // `@FR-L-CapOwn` — the pair read out of the link is the closure the link's owner holds: the temp
+    // borrows it for the call and releases nothing.  `LOFT_NO_FN_LINK_BORROW=1` releases it after.
+    if env_variable("LOFT_NO_FN_LINK_BORROW") == null {
+      el_vars::set_skip_free(vars, lw, "call_through_fn_link");
+    }
     lcr = call_ref(e, vars, lw, args);
     if el_types::is_unknown(lcr.tp) {
       return lcr;

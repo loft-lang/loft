@@ -49,6 +49,10 @@ that no read confuses with an earlier one has a variable of its own, so each rec
 found by name.  Off, `if c { g } else { h }` releases one of the two closures twice.  Guard:
 `L-CapOne/2929p-two-captured-values-of-one-local-have-an-owner-each.loft`.
 
+**`LOFT_NO_FN_LINK_BORROW=1`** (`@FR-L-CapOwn`, the parser, BOTH backends) releases the closure a
+call through a `&fn(…)` link reads (`f()` with `f: &fn() -> integer`) after that call, though the
+link's owner still holds it.  The bisect step for a read after free of a closure called through a link.
+
 **`LOFT_NO_CALLED_ARGUMENT_ANSWER=1`** (`@FR-L-CapOwn`, before and after the scope pass, BOTH
 backends) takes the closure a call answers for one it was lent whenever an argument carries a
 closure.  With it off (`displaced_closure::answer_is_the_callers`), the callee's body is read: a
