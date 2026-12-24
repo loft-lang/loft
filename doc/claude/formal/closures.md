@@ -414,7 +414,8 @@ with the closure's environment in scope.
   beside one nothing names, which may answer either (`pick(c, n, made(2))()`: freed twice; `either(c,
   n)()`, whose other arm makes one: leaked); a lambda that answers a closure it captured (freed
   twice); the answer of a call through a fn-ref, handed over (`same(h())`: leaked); a local bound again
-  in a loop pass after a lambda over it was built in that pass (leaked).  The workaround: a name of its
+  in a loop pass after a lambda over it was built in that pass, or in an arm of a choice a lambda of
+  the pass captures (`a = if c { fwd } else { oth = made(i); oth }`), leaked.  The workaround: a name of its
   own, bound once, for each closure, and for the answer of such a call.
   Closes with closures as values (@PLN239 P5), whose copy owns its state.
 
