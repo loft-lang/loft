@@ -3828,7 +3828,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (`lower_vec_copy_bind`).  A `&` asks for the view.
   if el_types::base(el_types::peel_link(x.tp)) is TyVector && copies_whole_vector(e, vars, x.code) && !el_ex_bind::is_link(e, rhs!) {
     el_ex_bind::first_vector_bind(e, vars, v, el_types::base(el_types::peel_link(x.tp)), at);
-    return el_ex_bind::vec_copy_bind(e, vars, v, ex(x.code, el_types::peel_link(x.tp)));
+    return el_ex_bind::vec_copy_bind(e, vars, v, ex(x.code, el_types::unlink(x.tp)));
   }
   // `sink_vec_bind_into_arms`: a vector `if` one of whose arms copies a local is bound arm by arm.
   if el_types::base(x.tp) is TyVector && el_ir::unspan(x.code) is NdIf && !vars.vars[v].argument && el_ex_bind::sinkable_arms(e, vars, x.code, target: v) == 1 {
