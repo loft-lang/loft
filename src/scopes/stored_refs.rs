@@ -790,7 +790,7 @@ fn run(
 /// A record a holder's reference names: its home's variable and how long that lasts, or the
 /// parameter whose record it is (`param`), whose home is the caller's.  `root` when the
 /// record is the home's own (`h.r = p`) rather than one inside it (`h.r = items[0]`).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Hold {
     home: u16,
     home_path: Vec<u32>,
@@ -1700,13 +1700,18 @@ impl Walk<'_> {
         }
     }
 
+    /// The holds of a holder are a set: a copy whose source is the holder itself
+    /// (`s.vars = put(s.vars, …)`, a call answering its argument) carries back what is already
+    /// there, and appending it doubled the list on every such copy.
     fn remember(&mut self, h: u16, holds: &[Hold]) {
         if let Ok(vars) = self.chain(h) {
             for v in vars {
-                self.holds
-                    .entry(v)
-                    .or_default()
-                    .extend(holds.iter().cloned());
+                let known = self.holds.entry(v).or_default();
+                for hold in holds {
+                    if !known.contains(hold) {
+                        known.push(hold.clone());
+                    }
+                }
             }
         }
     }

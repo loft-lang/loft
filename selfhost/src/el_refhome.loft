@@ -1335,6 +1335,26 @@ fn holds_of(w: RefWalk, f: ir::Function, v: integer) -> vector<RefHold> {
   [for hv in w.holds_var if hv == v { w.holds_list[hv#index]! }]
 }
 
+fn ints_same(a: vector<integer>, b: vector<integer>) -> boolean {
+  if len(a) != len(b) {
+    return false;
+  }
+  for x in a {
+    if b[x#index]! != x {
+      return false;
+    }
+  }
+  true
+}
+
+fn hold_same(a: RefHold, b: RefHold) -> boolean {
+  a.home == b.home && a.param == b.param && a.field == b.field && a.root == b.root
+    && a.at_var == b.at_var && a.at_off == b.at_off && a.target == b.target
+    && ints_same(a.home_path, b.home_path) && ints_same(a.evacuated_from, b.evacuated_from)
+}
+
+// A holder's holds are a set: a copy whose source is the holder itself (`s.vars = put(s.vars, …)`)
+// carries back what is already there, and appending it doubled the list on every such copy.
 fn remember_holds(w: RefWalk, f: ir::Function, h: integer, kept: vector<RefHold>) {
   ch: vector<integer> = [];
   if ref_chain(f, h, ch) < 0 {
@@ -1342,8 +1362,16 @@ fn remember_holds(w: RefWalk, f: ir::Function, h: integer, kept: vector<RefHold>
   }
   for v in ch {
     for kh in kept {
-      w.holds_var += [v];
-      w.holds_list += [kh];
+      known = false;
+      for hv in w.holds_var {
+        if !known && hv == v && hold_same(w.holds_list[hv#index]!, kh) {
+          known = true;
+        }
+      }
+      if !known {
+        w.holds_var += [v];
+        w.holds_list += [kh];
+      }
     }
   }
 }
