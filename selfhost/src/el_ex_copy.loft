@@ -32,6 +32,7 @@ use el_ex_deliver;
 use el_ex_into;
 use ir_same_read;
 use ir_vr_shape;
+use el_ex_tail_view;
 
 // A returned call copied into the return buffer `rb` builds its answer in a buffer of this
 // frame's own, never in `rb`: handed `rb`, the copy
@@ -213,7 +214,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
         }
       }
     } else if record_read(e, x) {
-      root = el_expressions::read_root(e, x);
+      root = el_ex_tail_view::read_root(e, x);
       root_deps = match root { NdBlock { block: rb2 } => el_types::deps(rb2[0].result[0] ?? ir::TyVoid), _ => [] };
       rt = match root {
         NdCall { def_nr } => if !starts_with(el::def(e, def_nr).name, "Op") && heap_def(el::def(e, def_nr).returned[0] ?? ir::TyVoid) >= 0 { el::def(e, def_nr).returned[0] ?? ir::TyVoid } else { ir::TyVoid },

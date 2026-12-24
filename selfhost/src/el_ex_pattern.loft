@@ -43,6 +43,7 @@ use el_loop_walk;
 use el_diag;
 use el_ex_tuple;
 use el_def_package;
+use el_ex_substitute;
 
 pub fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
   a = el_types::without_deps(a0);
@@ -74,7 +75,7 @@ pub fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boole
 #long "inherited"
 pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> el_ex_match::SliceArm? {
   sed = el_types::struct_enum_def(elm);
-  es = type_var_elem_stride(e, elm) ?? element_stride(e, elm);
+  es = type_var_elem_stride(e, elm) ?? el_ex_substitute::element_stride(e, elm);
   gi = 0;
   #decreases len(elems) - gi
   while gi < len(elems) && el_ex_match::alt_group(e, elems[gi] ?? -1) < 0 {
@@ -425,7 +426,7 @@ pub fn single_alt(e: el::El, vars: el_vars::Vars, g: integer, sed: integer, elm:
     el::refuse(e, "a single-element alternation over this element");
     return null;
   }
-  es = type_var_elem_stride(e, elm) ?? element_stride(e, elm);
+  es = type_var_elem_stride(e, elm) ?? el_ex_substitute::element_stride(e, elm);
   at = slice_elem(e, elm, el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, pos]));
   items: vector<integer> = [for q in seqs { match e.p.nodes[q] { PSeq { items: sis } => sis[0] ?? -1, _ => -1 } }];
   va = value_alt(e, vars, items, sed, elm, at, src);
@@ -641,7 +642,7 @@ pub fn absent_capture(e: el::El, t: ir::TypeT) -> ir::Node? {
 
 // `elem_tag_int(read_slice_elem(…)) == d`: the element of `sv` at `pos` holds variant `d`.
 pub fn rep_tag(e: el::El, elm: ir::TypeT, sv: integer, pos: ir::Node, d: integer) -> ir::Node {
-  at = el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: type_var_elem_stride(e, elm) ?? element_stride(e, elm) }, pos]);
+  at = el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: type_var_elem_stride(e, elm) ?? el_ex_substitute::element_stride(e, elm) }, pos]);
   el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [slice_elem(e, elm, at), ir::NdInt { n: 0 }])]), ir::NdInt { n: d }])
 }
 
@@ -667,7 +668,7 @@ pub fn rep_group(e: el::El, n: integer) -> integer {
 #long "inherited"
 pub fn slice_rep(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> el_ex_match::SliceArm? {
   sed = el_types::struct_enum_def(elm);
-  es = type_var_elem_stride(e, elm) ?? element_stride(e, elm);
+  es = type_var_elem_stride(e, elm) ?? el_ex_substitute::element_stride(e, elm);
   int_t = count_type(e);
   // The fixed head before the run: its elements at their own positions, their tests ANDed
   // after the run's (`elem_conds`), their bindings ahead of the run's captures.
@@ -1028,7 +1029,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   // (A plain struct element is copied as a struct enum's is.)
   psd = struct_ref(e, el_types::base(elm));
   tvs = type_var_elem_stride(e, elm);
-  es = if tvs != null { tvs! } else if sed >= 0 || psd >= 0 { element_stride(e, elm) } else { elem_size(elm) };
+  es = if tvs != null { tvs! } else if sed >= 0 || psd >= 0 { el_ex_substitute::element_stride(e, elm) } else { elem_size(elm) };
   // `materialize_named_rest` over a TUPLE element (`[x, ..r]` of a `vector<(integer, integer)>`):
   // each element unboxed into `_slice_elm_N` (`tuple_unbox`), a fresh `__tuple<…>` record
   // made in the rest and written member by member (`tuple_elem_set`).

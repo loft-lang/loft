@@ -44,6 +44,7 @@ use el_ex_bind;
 use el_ex_into;
 use diagnostics;
 use opt_lease;
+use el_ex_text_return;
 
 // `tp.heap_def_nr().is_some_and(|r| leases_whole(&data, r))`: a record or a struct enum whose
 // copy takes a lease (its type, or a member's, declares `operator copy`).
@@ -500,7 +501,7 @@ pub fn text_member_owned_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
   }
   w = el_vars::work_text_p2(vars);
   owned = if x.tp is TyOptional { ir::TyOptional { inner: ir::TyText { dep: [w] } } } else { ir::TyText { dep: [w] } };
-  arms = el_expressions::if_tail_yields_text(ux) || match ux { NdBlock { block } => block[0].name == "block" && el_expressions::arm_yields_text(ux), _ => false };
+  arms = el_ex_text_return::if_tail_yields_text(ux) || match ux { NdBlock { block } => block[0].name == "block" && el_ex_text_return::arm_yields_text(ux), _ => false };
   if arms && !el_ir::reads_var(ux, w) {
     pushed = push_text_arms(e, ux, w);
     return ex(el_ir::respan(x.code, el_ir::v_block([pushed, ir::NdVar { n: w }], owned, "tuple_member_copy")), owned);
@@ -521,7 +522,7 @@ pub fn text_member_put_copy(e: el::El, vars: el_vars::Vars, rhs_val: ir::Node, m
     return rhs_val;
   }
   w = el_vars::work_text_p2(vars);
-  arms = el_expressions::if_tail_yields_text(ux) || match ux { NdBlock { block } => block[0].name == "block" && el_expressions::arm_yields_text(ux), _ => false };
+  arms = el_ex_text_return::if_tail_yields_text(ux) || match ux { NdBlock { block } => block[0].name == "block" && el_ex_text_return::arm_yields_text(ux), _ => false };
   if arms && !el_ir::reads_var(ux, w) {
     pre_ops += [push_text_arms(e, ux, w)];
   } else {

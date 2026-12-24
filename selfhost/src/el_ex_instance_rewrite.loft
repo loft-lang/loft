@@ -56,6 +56,8 @@ use el_ex_format;
 use el_walk_replace;
 use el_compare;
 use el_ex_tuple;
+use el_ex_text_return;
+use el_ex_substitute;
 
 // `is_rewritable_append_target`: the bound types a parametric vector write is rewritten for —
 // a plain scalar, a nullable one (its own instance, `i_8integer?_…`, written as the scalar, its
@@ -241,7 +243,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     el_vars::set_var_type(vars, elm, match cb {
       TyVector { inner: ci } => ir::TyVector { inner: ci, dep: lend },
       TyTuple { elems: te } => ir::TyReference { n: el_types::tuple_def_of(e, te), dep: lend },
-      _ => ir::TyReference { n: type_def_nr(e, cb), dep: lend }
+      _ => ir::TyReference { n: el_ex_substitute::type_def_nr(e, cb), dep: lend }
     });
     // (It REPLACES the template's own reservation of `out` directly in front, sized for the
     // parameter's placeholder: kept, the instance reserved twice, `@FR-H-Stride`.)
@@ -257,7 +259,7 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
       out += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: content }])];
     } else if cb is TyReference {
-      out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, type_def_nr(e, cb)).known_type }])];
+      out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: el::def(e, el_ex_substitute::type_def_nr(e, cb)).known_type }])];
     } else if cb is TyTuple { elems } {
       tw_el = el_ex_object::tuple_field_set(e, vars, elems, at, 0, src, concrete, "tuple_elem_set");
       if tw_el != null {
@@ -487,7 +489,7 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
   e.context = d;
   tail = l[n - 1]!;
   v = text_verdict(e, vars, tail, l);
-  tail_promotable = el_expressions::tret_bind_ok(e, vars, tail, l) || v == "BuiltLocal" || v == "ForwardArg";
+  tail_promotable = el_ex_text_return::tret_bind_ok(e, vars, tail, l) || v == "BuiltLocal" || v == "ForwardArg";
   early_promotable = false;
   for op in l[0..n - 1] {
     if early_text_return_orphans(e, vars, op, l) {
@@ -496,14 +498,14 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
   }
   if tail_promotable || early_promotable {
     tv = el_vars::create_unique(vars, "__tret", ir::TyText { dep: [] });
-    ops = [for o in l[0..n - 1] { into_buffer(o, tv) }];
+    ops = [for o in l[0..n - 1] { el_ex_substitute::into_buffer(o, tv) }];
     if el_ir::unspan(tail) is NdReturn {
       ops += [el_ir::v_set(tv, peel_return(tail)), ir::NdReturn { inner: ir::NdVar { n: tv } }];
     } else {
       ops += [el_ir::v_set(tv, tail), ir::NdVar { n: tv }];
     }
     bl.operators = ops;
-    el_expressions::text_return(e, vars, ir::TyText { dep: [tv] });
+    el_ex_text_return::text_return(e, vars, ir::TyText { dep: [tv] });
   } else if monomorph_if_acc_ok(ret, l, bl.result[0] ?? ir::TyVoid) {
     av = el_vars::create_unique(vars, "__acc", if ret is TyOptional { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } });
     is_ret = el_ir::unspan(tail) is NdReturn;
@@ -512,7 +514,7 @@ pub fn promote_monomorph_text_return(e: el::El, d: integer) {
     }
     tail = push_text_arms(e, tail, av);
     bl.operators = l[0..n - 1] + [el_ir::v_set(av, ir::NdText { s: "" }), tail, if is_ret { ir::NdReturn { inner: ir::NdVar { n: av } } } else { ir::NdVar { n: av } }];
-    el_expressions::text_return(e, vars, ir::TyText { dep: [av] });
+    el_ex_text_return::text_return(e, vars, ir::TyText { dep: [av] });
     bl.result = [ir::TyText { dep: [av] }];
   } else {
     e.context = ctx;
@@ -752,7 +754,7 @@ pub fn early_text_return_orphans(e: el::El, vars: el_vars::Vars, op: ir::Node, b
     NdSpan { inner } => early_text_return_orphans(e, vars, inner, block),
     NdReturn { inner } => {
       v = text_verdict(e, vars, inner, block);
-      (v != "Plain" && v != "Argument") || el_expressions::if_tail_yields_text(inner)
+      (v != "Plain" && v != "Argument") || el_ex_text_return::if_tail_yields_text(inner)
     },
     NdIf { cond: _, t, f } => early_text_return_orphans(e, vars, t, block) || early_text_return_orphans(e, vars, f, block),
     NdBlock { block: bb } => {
@@ -780,5 +782,5 @@ pub fn early_text_return_orphans(e: el::El, vars: el_vars::Vars, op: ir::Node, b
 // read off the DECLARED result: a nullable tail stored arm by arm into a non-null result is the
 // store `@FR-N-Store` reports, so it stays unpromoted.
 pub fn monomorph_if_acc_ok(ret: ir::TypeT, l: vector<ir::Node>, block_result: ir::TypeT) -> boolean {
-  el_types::base(ret) is TyText && (ret is TyOptional || !(block_result is TyOptional)) && len(l) > 0 && el_expressions::if_tail_yields_text(l[-1]!)
+  el_types::base(ret) is TyText && (ret is TyOptional || !(block_result is TyOptional)) && len(l) > 0 && el_ex_text_return::if_tail_yields_text(l[-1]!)
 }

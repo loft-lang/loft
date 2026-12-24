@@ -4,9 +4,12 @@ port	selfhost/src/el_buffer_exits.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_assign_link.loft
 port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_substitute.loft
 port	selfhost/src/el_ex_place.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_ex_tail_view.loft
+port	selfhost/src/el_ex_text_return.loft
 port	selfhost/src/el_fn_sources.loft
 port	selfhost/src/el_materialize.loft
 port	selfhost/src/el_keyed_assign.loft

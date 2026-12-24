@@ -21,6 +21,7 @@ use el_ex_call;
 use el_ex_base;
 use call_groups;
 use own;
+use el_ex_text_return;
 
 pub struct Pool {
   pub ctx: integer,
@@ -364,7 +365,7 @@ fn admit(e: el::El, code: ir::Node, vars: el_vars::Vars, v: integer, db: integer
   if el_ex_base::sets(code, v) != 1 || el_ex_base::sets(code, db) != 1 || el_ir::mentions(code, db) != 3 || top_null_inits(code, db) != 1 {
     return false;
   }
-  w = Walk { v: v, db: db, tracked: [v], aliases: [], copy_bound: el_expressions::copy_bound(e, code, v) };
+  w = Walk { v: v, db: db, tracked: [v], aliases: [], copy_bound: el_ex_text_return::copy_bound(e, code, v) };
   more = true;
   #ends "a fixpoint: a round that finds no new alias clears `more`; each other round adds a variable to w.tracked, and a function has finitely many"
   while more {

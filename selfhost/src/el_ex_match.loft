@@ -45,6 +45,7 @@ use el_diag;
 use el_ex_object;
 use el_ex_place;
 use scope_par_writes;
+use el_ex_substitute;
 
 fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
   match t {
@@ -2410,7 +2411,7 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   if match el_types::base(elem) { TyReference { n: _, dep: _ } => true, TyEnum { n: _, is_ref, dep: _ } => is_ref, TyVector { inner: _ } => true, _ => false } {
     el_vars::set_skip_free(vars, xv, "collect_iterator_subject");
   }
-  elm = el_vars::create_unique(vars, "stream_elm", ir::TyReference { n: el_ex_base::type_def_nr(e, elem), dep: [] });
+  elm = el_vars::create_unique(vars, "stream_elm", ir::TyReference { n: el_ex_substitute::type_def_nr(e, elem), dep: [] });
   el_vars::set_defined(vars, elm);
   el_vars::set_skip_free(vars, elm, "collect_iterator_subject");
   cnt = el_vars::create_unique(vars, "stream_n", int_t);
@@ -3423,7 +3424,7 @@ fn both(c: ir::Node?, x: ir::Node) -> ir::Node {
 pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm: ir::TypeT, elems: vector<integer>, names: vector<el_vars::VarName>) -> SliceArm? {
   cur = vars.cursor;
   sed = el_types::struct_enum_def(elm);
-  es = if sed >= 0 { element_stride(e, elm) } else { elem_size(elm) };
+  es = if sed >= 0 { el_ex_substitute::element_stride(e, elm) } else { elem_size(elm) };
   named_t = if sed >= 0 { el_types::with_deps(elm, [src]) } else { elm };
   ln = el::cl(e, "OpLengthVector", [ir::NdVar { n: sv }]);
   base = cur[3]!;
@@ -3509,7 +3510,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
     }
     for sn in seg_names {
       sidx = el::cl(e, "OpAddInt", [ir::NdVar { n: base }, ir::NdInt { n: sn#index }]);
-      at = if el_ex_base::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, sidx]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, sidx]) };
+      at = if el_ex_substitute::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, sidx]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, sidx]) };
       sp = seg_pats[sn#index] ?? -1;
       if sp >= 0 {
         va = el_ex_pattern::slice_variant(e, vars, sp, sed, rooted_elem(e, elm, at, sv), names);
@@ -3620,7 +3621,7 @@ pub fn cursor_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm
         if match el_types::base(rt) { TyReference { n: _, dep: _ } => true, TyEnum { n: _, is_ref, dep: _ } => is_ref, TyVector { inner: _ } => true, _ => false } {
           el_vars::set_skip_free(vars, rx, "subrule_run");
         }
-        relm = el_vars::create_unique(vars, "rule_elm", ir::TyReference { n: el_ex_base::type_def_nr(e, rt), dep: [] });
+        relm = el_vars::create_unique(vars, "rule_elm", ir::TyReference { n: el_ex_substitute::type_def_nr(e, rt), dep: [] });
         el_vars::set_defined(vars, relm);
         el_vars::set_skip_free(vars, relm, "subrule_run");
         pre += [
@@ -4018,7 +4019,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   }
   rec = sed >= 0 || elem_sd >= 0 || is_nullable_wrapper(e, elm);
   tvs_arm = type_var_elem_stride(e, elm);
-  es = if tvs_arm != null { tvs_arm! } else if rec || (elm is TyTuple) { element_stride(e, elm) } else { elem_size(elm) };
+  es = if tvs_arm != null { tvs_arm! } else if rec || (elm is TyTuple) { el_ex_substitute::element_stride(e, elm) } else { elem_size(elm) };
   // A record or vector element bound by name views the subject's element: it borrows what the subject does.
   named_t = if rec || (el_types::base(elm) is TyVector) { el_types::with_deps(elm, [src]) } else { elm };
   penum_def = match el_types::base(elm) { TyEnum { n: pen } => if sed < 0 && !is_nullable_wrapper(e, elm) { pen } else { -1 }, _ => -1 };
@@ -4029,7 +4030,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   elem_refutable = false;
   for h in head {
     hidx = if len(cur) > 0 { el::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: h#index }]) } else { ir::NdInt { n: h#index } };
-    at = if el_ex_base::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, hidx]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, hidx]) };
+    at = if el_ex_substitute::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, hidx]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, hidx]) };
     hvnode = head_vnode[h#index] ?? -1;
     if hvnode >= 0 && penum_def >= 0 {
       elem_refutable = true;
@@ -4117,7 +4118,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   }
   for t in tail {
     tidx = ir::NdInt { n: t#index - len(tail) };
-    at = if el_ex_base::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, tidx]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, tidx]) };
+    at = if el_ex_substitute::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, tidx]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, tidx]) };
     tvnode = tail_vnode[t#index] ?? -1;
     if tvnode >= 0 && penum_def >= 0 {
       elem_refutable = true;
@@ -4233,7 +4234,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       elem_refutable = true;
       si = hl#index;
       spos = if si < len(head_lit) { si } else { si - len(head_lit) - len(tail_lit) };
-      sat2 = if el_ex_base::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, ir::NdInt { n: spos }]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, ir::NdInt { n: spos }]) };
+      sat2 = if el_ex_substitute::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, ir::NdInt { n: spos }]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, ir::NdInt { n: spos }]) };
       sfp = el_vars::create_unique(vars, "fp_subj", elm);
       el_vars::set_defined(vars, sfp);
       sc: ir::Node? = null;
@@ -4265,7 +4266,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
       elem_refutable = true;
       li = hl#index;
       lpos = if li < len(head_lit) { li } else { li - len(head_lit) - len(tail_lit) };
-      lat = if el_ex_base::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, ir::NdInt { n: lpos }]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, ir::NdInt { n: lpos }]) };
+      lat = if el_ex_substitute::linked_record(e, elm) { el::cl(e, "OpVectorRef", [ir::NdVar { n: sv }, ir::NdInt { n: lpos }]) } else { el::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, ir::NdInt { n: lpos }]) };
       fp = el_vars::create_unique(vars, "fp_subj", elm);
       el_vars::set_defined(vars, fp);
       lx = el_ex_assign::expression(e, vars, hl);

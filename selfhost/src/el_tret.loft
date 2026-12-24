@@ -18,6 +18,8 @@ use el_expressions;
 use el_ex_base;
 use el_buffers;
 use own;
+use el_ex_text_return;
+use el_ex_substitute;
 
 // Runs once both passes are done, where every declaration exists: a local bound to a call of a
 // function declared further down is typed by then, so the signature it grows is the one every
@@ -83,20 +85,20 @@ fn promote_def(e: el::El, d: integer) {
   last = len(bl.operators) - 1;
   for op in bl.operators {
     if op#index < last {
-      ops += [el_ex_base::into_buffer(op, tv)];
+      ops += [el_ex_substitute::into_buffer(op, tv)];
     }
   }
   tail = bl.operators[last]!;
   if el_ir::unspan(tail) is NdReturn {
     ops += [el_ir::v_set(tv, el_ex_base::peel_return(tail)), ir::NdReturn { inner: ir::NdVar { n: tv } }];
   } else if diverges(tail) {
-    ops += [el_ex_base::into_buffer(tail, tv), ir::NdVar { n: tv }];
+    ops += [el_ex_substitute::into_buffer(tail, tv), ir::NdVar { n: tv }];
   } else {
     ops += [el_ir::v_set(tv, tail), ir::NdVar { n: tv }];
   }
   ctx = e.context;
   e.context = d;
-  el_expressions::text_return(e, vars, ir::TyText { dep: [tv] });
+  el_ex_text_return::text_return(e, vars, ir::TyText { dep: [tv] });
   e.context = ctx;
   f = el_vars::stored(vars);
   bl.operators = ops;
@@ -318,7 +320,7 @@ fn patch(e: el::El, vars: el_vars::Vars, n: ir::Node, promoted: vector<integer>)
       if promoted.contains(def_nr) {
         for at in el::def(e, def_nr).attributes {
           if at#index >= len(na) {
-            na += [el_expressions::default_text_ref(e, vars)];
+            na += [el_ex_text_return::default_text_ref(e, vars)];
           }
         }
       }

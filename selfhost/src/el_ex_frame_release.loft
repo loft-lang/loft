@@ -11,6 +11,7 @@ use el_ir;
 use el_vars;
 use el_types;
 use el_schema;
+use el_ex_substitute;
 
 // `@FR-G-Hold` (`Parser::element_frame_release`, loft#1585 / loft#1601): release of the generator
 // frames `elem` holds, guarded by `OpConvBoolFromRef(elem)`; null where it holds none we can walk.
@@ -94,7 +95,7 @@ fn record_frame_release(e: el::El, vars: el_vars::Vars, d_nr: integer, rec: ir::
 fn vector_frame_release(e: el::El, vars: el_vars::Vars, vec: ir::Node, elm: ir::TypeT, db_vec: integer, ops: vector<ir::Node>) -> boolean {
   part0 = e.b.types[db_vec]!.parts[0] ?? ir::PtBase;
   db_elm = match part0 { PtVector { content: ve } => ve, _ => -1 };
-  if db_elm < 0 || db_elm == el::NO_TYPE || linked_record(e, elm) {
+  if db_elm < 0 || db_elm == el::NO_TYPE || el_ex_substitute::linked_record(e, elm) {
     return false;
   }
   size = e.b.types[db_elm]!.size;

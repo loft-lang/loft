@@ -26,6 +26,7 @@ use el_ex_generic;
 use el_ex_base;
 use el_definitions;
 use diagnostics;
+use el_ex_substitute;
 
 // `Data::identity_spelling`: what tells one type from another in a definition key — the alias
 // or the range of an integer with its forced width, a struct or an enum by its name, a vector by
@@ -644,7 +645,7 @@ pub fn join(e: el::El, name: text, d: integer) {
     vp = visible_params(e, d);
     recv_id = if dn.starts_with("t_") && len(vp) > 0 { identity(e, vp[0]!) } else { "" };
     plain_recv_key = recv_id != "" && dn == "t_{len(recv_id)}{recv_id}_{name}";
-    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => e.b.data.definitions[rn] != null && (el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_") || (el::def(e, rn).name.starts_with("t_") && len(vp) > 0 && len(visible_params(e, rn)) > 0 && el_ex_base::type_def_nr(e, el_types::base(visible_params(e, rn)[0]!)) >= 0 && el::method_family(e, el_ex_base::type_def_nr(e, el_types::base(visible_params(e, rn)[0]!))) == el::method_family(e, el_ex_base::type_def_nr(e, el_types::base(vp[0]!))))), _ => false } { 1 }]) > 0;
+    has_free_or_same_recv = len([for a in el::def(e, set).attributes if a.name.starts_with("{recv_id}#") || match a.typedef[0] ?? ir::TyVoid { TyRoutine { n: rn } => e.b.data.definitions[rn] != null && (el::def(e, rn).name.starts_with("f_") || el::def(e, rn).name.starts_with("n_") || (el::def(e, rn).name.starts_with("t_") && len(vp) > 0 && len(visible_params(e, rn)) > 0 && el_ex_substitute::type_def_nr(e, el_types::base(visible_params(e, rn)[0]!)) >= 0 && el::method_family(e, el_ex_substitute::type_def_nr(e, el_types::base(visible_params(e, rn)[0]!))) == el::method_family(e, el_ex_substitute::type_def_nr(e, el_types::base(vp[0]!))))), _ => false } { 1 }]) > 0;
     if plain_recv_key && !has_free_or_same_recv {
       return;
     }
@@ -868,7 +869,7 @@ fn admit_overload_set(e: el::El, name: text, incumbent: integer, pos: ir::Positi
 // The key name of a type, `?` for a nullable one; "" for none.
 fn type_spelling(e: el::El, t: ir::TypeT) -> text {
   ut = el_types::unlink(t);
-  tn = el_ex_base::type_def_nr(e, el_types::peel_link(t));
+  tn = el_ex_substitute::type_def_nr(e, el_types::peel_link(t));
   if tn < 0 {
     return "";
   }
@@ -1150,7 +1151,7 @@ pub fn candidates(e: el::El, name: text, tp0: ir::TypeT) -> vector<integer> {
     return free;
   }
   tp = match tp0 { TyRefVar { inner } => inner, _ => tp0 };
-  tn = el_ex_base::type_def_nr(e, tp);
+  tn = el_ex_substitute::type_def_nr(e, tp);
   if tn < 0 {
     return free;
   }
@@ -1171,7 +1172,7 @@ pub fn candidates(e: el::El, name: text, tp0: ir::TypeT) -> vector<integer> {
   if len(td.bounds) > 0 && el_types::type_var(e, ir::TyReference { n: tn, dep: [] }) >= 0 {
     stubs: vector<integer> = [];
     for a in 1..10 {
-      st = el::def_nr(e, el_ex_base::bound_stub_name(td.name, name, a));
+      st = el::def_nr(e, el_ex_substitute::bound_stub_name(td.name, name, a));
       if st >= 0 {
         stubs += [st];
       }
@@ -1188,11 +1189,11 @@ pub fn candidates(e: el::El, name: text, tp0: ir::TypeT) -> vector<integer> {
     if d < 0 {
       continue;
     }
-    if el_ex_base::receives(e, d, tn) {
+    if el_ex_substitute::receives(e, d, tn) {
       return [d];
     }
     own = el::source_nr(e, td.source, key);
-    if own >= 0 && el_ex_base::receives(e, own, tn) {
+    if own >= 0 && el_ex_substitute::receives(e, own, tn) {
       return [own];
     }
   }
@@ -1214,7 +1215,7 @@ fn receiver_shared_in_set(e: el::El, name: text, receiver: ir::TypeT) -> boolean
   if main < 0 || el::def(e, main).def_type != el::DT_DYNAMIC {
     // `receiver_overload_source`: no set in scope — the receiver's own source's set, asked for a
     // receiver only: a type's source is never a second place to find a free function (loft#853).
-    tn = el_ex_base::type_def_nr(e, rt);
+    tn = el_ex_substitute::type_def_nr(e, rt);
     if tn < 0 || el::def(e, tn).source == el::STD_SOURCE {
       return false;
     }
@@ -1250,8 +1251,8 @@ fn param_fits(e: el::El, have: ir::TypeT, want: ir::TypeT) -> boolean {
   if el_types::is_unknown(want) || el_definitions::mentions_type_var(e, want) || el_definitions::mentions_type_var(e, have) {
     return true;
   }
-  h = el_ex_base::type_def_nr(e, have);
-  w = el_ex_base::type_def_nr(e, want);
+  h = el_ex_substitute::type_def_nr(e, have);
+  w = el_ex_substitute::type_def_nr(e, want);
   h == w || variant_of(e, h, w) || variant_of(e, w, h)
 }
 
@@ -1484,7 +1485,7 @@ fn template_ranks(e: el::El, d: integer, args: vector<ir::TypeT>) -> vector<inte
     // (A `&Self` / `&T` parameter ranks on the data it links, `rank` peeling the link on both
     // sides, not by a value conversion — `@FR-B-RefType`.)
     k = if len(tv) > 0 || el_types::names_type_var(e, p) {
-      kb = rank(e, arg, el_ex_base::bind_holders(e, p, fb.vars, fb.types));
+      kb = rank(e, arg, el_ex_substitute::bind_holders(e, p, fb.vars, fb.types));
       if kb < 0 || kb >= CONVERSION { -1 } else { GENERIC }
     } else {
       rank(e, arg, p)
@@ -1560,7 +1561,7 @@ fn satisfies(e: el::El, d: integer, b: el_ex_generic::Binding) -> boolean {
   ab = associated_bindings(e, d, b);
   for v in b.vars {
     bt = b.types[v#index] ?? ir::TyVoid;
-    concrete = el_ex_base::type_def_nr(e, bt);
+    concrete = el_ex_substitute::type_def_nr(e, bt);
     if concrete < 0 {
       continue;
     }
@@ -1596,7 +1597,7 @@ fn satisfies(e: el::El, d: integer, b: el_ex_generic::Binding) -> boolean {
   // binding because the companion is per implementor (@PLN125 A2c).
   for ph in ab.vars {
     atp = ab.types[ph#index] ?? ir::TyVoid;
-    ac = el_ex_base::type_def_nr(e, atp);
+    ac = el_ex_substitute::type_def_nr(e, atp);
     if ac < 0 {
       continue;
     }
@@ -1631,7 +1632,7 @@ pub fn check_satisfaction(e: el::El, d: integer, b: el_ex_generic::Binding, at: 
   first_concrete = -1;
   for v in b.vars {
     bt = b.types[v#index] ?? ir::TyVoid;
-    concrete = el_ex_base::type_def_nr(e, bt);
+    concrete = el_ex_substitute::type_def_nr(e, bt);
     if v#index == 0 {
       first_concrete = concrete;
     }
@@ -1665,7 +1666,7 @@ pub fn check_satisfaction(e: el::El, d: integer, b: el_ex_generic::Binding, at: 
   if first_concrete >= 0 {
     for ph in ab.vars {
       atp = ab.types[ph#index] ?? ir::TyVoid;
-      ac = el_ex_base::type_def_nr(e, atp);
+      ac = el_ex_substitute::type_def_nr(e, atp);
       if ac < 0 || el_types::is_type_var_placeholder(e, ac) {
         continue;
       }
@@ -1722,7 +1723,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     shown_method = method;
     if c.operator_form || method.starts_with("Op") {
       // `@FR-Op-Bound`: an operator member met by the type's `operator` method.
-      om = el_ex_base::bound_op_member(e, c#index, self_nr, concrete_type);
+      om = el_ex_substitute::bound_op_member(e, c#index, self_nr, concrete_type);
       if om >= 0 {
         continue;
       }
@@ -1799,7 +1800,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
         }
       }
       if found < 0 {
-        dflt = el_ex_base::interface_default_fn(e, c#index);
+        dflt = el_ex_substitute::interface_default_fn(e, c#index);
         if dflt >= 0 {
           unoverridden += [c#index];
           unoverridden_names += [method];
@@ -1822,7 +1823,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     param_bad = false;
     param_why = "";
     for p in visible_params(e, c#index) {
-      w0 = if self_nr >= 0 { el_ex_base::substitute(p, self_nr, concrete_type) } else { p };
+      w0 = if self_nr >= 0 { el_ex_substitute::substitute(p, self_nr, concrete_type) } else { p };
       w = substitute_all(w0, assoc);
       have_p = have[p#index] ?? ir::TyVoid;
       pw = el_types::peel_link(w);
@@ -1837,8 +1838,8 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
       }
     }
     if param_bad {
-      if el_ex_base::interface_default_fn(e, c#index) >= 0 && !el::def(e, found).name.starts_with("t_") {
-        dflt2 = el_ex_base::interface_default_fn(e, c#index);
+      if el_ex_substitute::interface_default_fn(e, c#index) >= 0 && !el::def(e, found).name.starts_with("t_") {
+        dflt2 = el_ex_substitute::interface_default_fn(e, c#index);
         unoverridden += [c#index];
         unoverridden_names += [method];
         unoverridden_tmpls += [dflt2];
@@ -1896,7 +1897,7 @@ fn satisfaction_failures(e: el::El, iface: integer, concrete: integer, concrete_
     }
     // The implementor's return is part of satisfaction (@PLN125 A2a).
     rw = c.returned[0] ?? ir::TyVoid;
-    want0 = if self_nr >= 0 { el_ex_base::substitute(rw, self_nr, concrete_type) } else { rw };
+    want0 = if self_nr >= 0 { el_ex_substitute::substitute(rw, self_nr, concrete_type) } else { rw };
     want = substitute_all(want0, assoc);
     got = el::def(e, found).returned[0] ?? ir::TyVoid;
     want_ref = c.returned_ref;
@@ -1937,7 +1938,7 @@ fn conflicting_bound_defaults(e: el::El, bounds: vector<integer>, concrete: inte
         continue;
       }
       method = el_definitions::interface_method_name(c.name);
-      if method == "" || el_ex_base::interface_default_fn(e, c#index) < 0 {
+      if method == "" || el_ex_substitute::interface_default_fn(e, c#index) < 0 {
         continue;
       }
       want = len(visible_params(e, c#index));
@@ -1953,7 +1954,7 @@ fn conflicting_bound_defaults(e: el::El, bounds: vector<integer>, concrete: inte
         have = visible_params(e, found);
         fits = true;
         for p in visible_params(e, c#index) {
-          w = if self_nr >= 0 { el_ex_base::substitute(p, self_nr, concrete_type) } else { p };
+          w = if self_nr >= 0 { el_ex_substitute::substitute(p, self_nr, concrete_type) } else { p };
           pw = el_types::peel_link(w);
           ph = el_types::peel_link(have[p#index] ?? ir::TyVoid);
           wi = identity(e, pw);
@@ -2000,7 +2001,7 @@ pub fn check_template_bounds(e: el::El, d: integer, b: el_ex_generic::Binding, a
   ab = associated_bindings(e, d, b);
   for v in b.vars {
     bt = b.types[v#index] ?? ir::TyVoid;
-    concrete = el_ex_base::type_def_nr(e, bt);
+    concrete = el_ex_substitute::type_def_nr(e, bt);
     if concrete < 0 {
       continue;
     }
@@ -2051,7 +2052,7 @@ pub fn report_failed_generic_bounds(e: el::El, source: integer, set: integer, na
       cands += [m_fn];
     }
   }
-  for df in el_ex_base::visible_iface_defaults(e, source, name) {
+  for df in el_ex_substitute::visible_iface_defaults(e, source, name) {
     if !cands.contains(df) {
       cands += [df];
     }
@@ -2188,7 +2189,7 @@ fn resolve_assoc_var(e: el::El, p: ir::TypeT, ph: integer, a: ir::TypeT) -> ir::
     TyTuple { elems: pte } => match el_types::base(a) {
       TyTuple { elems: ate } => {
         for pm in pte {
-          if el_ex_base::type_mentions(pm, ph) && pm#index < len(ate) {
+          if el_ex_substitute::type_mentions(pm, ph) && pm#index < len(ate) {
             return resolve_assoc_var(e, pm, ph, ate[pm#index]!);
           }
         }
@@ -2206,7 +2207,7 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> 
   types: vector<ir::TypeT> = [];
   for holder in b.vars {
     bt_assoc = el_types::without_deps(el_types::peel_link(b.types[holder#index] ?? ir::TyVoid));
-    concrete = el_ex_base::type_def_nr(e, bt_assoc);
+    concrete = el_ex_substitute::type_def_nr(e, bt_assoc);
     if concrete < 0 {
       continue;
     }
@@ -2233,7 +2234,7 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> 
             continue;
           }
           ret_iface = child_def.returned[0] ?? ir::TyVoid;
-          if el_ex_base::type_mentions(ret_iface, ph) {
+          if el_ex_substitute::type_mentions(ret_iface, ph) {
             cand = resolve_assoc_var(e, ret_iface, ph, el::def(e, imp).returned[0] ?? ir::TyVoid);
             if !el_types::is_unknown(cand) && el_types::is_unknown(found_tp) {
               found_tp = cand;
@@ -2241,7 +2242,7 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> 
           }
           for ca in child_def.attributes {
             p_iface = ca.typedef[0] ?? ir::TyVoid;
-            if el_ex_base::type_mentions(p_iface, ph) && ca#index < len(el::def(e, imp).attributes) {
+            if el_ex_substitute::type_mentions(p_iface, ph) && ca#index < len(el::def(e, imp).attributes) {
               cand2 = resolve_assoc_var(e, p_iface, ph, el::def(e, imp).attributes[ca#index]!.typedef[0] ?? ir::TyVoid);
               if !el_types::is_unknown(cand2) && el_types::is_unknown(found_tp) {
                 found_tp = cand2;
@@ -2263,7 +2264,7 @@ pub fn associated_bindings(e: el::El, g: integer, b: el_ex_generic::Binding) -> 
 fn substitute_all(t: ir::TypeT, b: el_ex_generic::Binding) -> ir::TypeT {
   r = t;
   for h in b.vars {
-    r = el_ex_base::substitute(r, h, b.types[h#index] ?? ir::TyUnknown { n: 0 });
+    r = el_ex_substitute::substitute(r, h, b.types[h#index] ?? ir::TyUnknown { n: 0 });
   }
   r
 }
@@ -2730,7 +2731,7 @@ fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT
       _ => {}
     }
   }
-  for d in el_ex_base::visible_iface_defaults(e, only, name) {
+  for d in el_ex_substitute::visible_iface_defaults(e, only, name) {
     if !routines.contains(d) {
       routines += [d];
     }
@@ -2850,7 +2851,7 @@ pub fn program_declares_fn(e: el::El, name: text) -> boolean {
 pub fn program_definition_applies(e: el::El, source: integer, name: text, types: vector<ir::TypeT>) -> boolean {
   r = routed(types);
   set = if source < 0 { own_set(e, name) } else { source_set(e, source, name) };
-  has_dflt = len(types) > 0 && len(el_ex_base::visible_iface_defaults(e, source, name)) > 0;
+  has_dflt = len(types) > 0 && len(el_ex_substitute::visible_iface_defaults(e, source, name)) > 0;
   d = -1;
   if set >= 0 || has_dflt {
     d = select_static(e, set, r, only: source, name: name);
@@ -2910,7 +2911,7 @@ fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: intege
   if name != "" {
     arg0_tv = if len(args) > 0 { el_types::type_var(e, el_types::base(el_types::peel_link(args[0]!))) } else { -1 };
     on_holder = arg0_tv >= 0 && len(el::def(e, arg0_tv).bounds) > 0;
-    defaults = if on_holder { [] } else { el_ex_base::visible_iface_defaults(e, only, name) };
+    defaults = if on_holder { [] } else { el_ex_substitute::visible_iface_defaults(e, only, name) };
     // `@FR-G-Default`: where visible interface defaults take part, the concrete method on the
     // receiver ranks beside them, so a concrete override always beats a `GENERIC` default.
     if len(defaults) > 0 {

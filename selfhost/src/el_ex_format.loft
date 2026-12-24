@@ -43,6 +43,7 @@ use el_ex_proof;
 use el_walk_replace;
 use el_ex_call;
 use el_ex_instance;
+use el_ex_substitute;
 // `Parser::interpolation_target` (`@FR-F-Target`): the struct a template checked against `t`
 // builds — one with a method `lit` — or -1, the template then text.
 pub fn interpolation_target(e: el::El, t: ir::TypeT) -> integer {
@@ -64,7 +65,7 @@ pub fn hook_called_by_name(e: el::El, name: text, tp: ir::TypeT) -> text {
     return "";
   }
   // (The stdlib's own operators are asked too: `n.compare(4)` on an integer.)
-  d = if el_types::is_unknown(tp) { -1 } else { type_def_nr(e, el_types::base(tp)) };
+  d = if el_types::is_unknown(tp) { -1 } else { el_ex_substitute::type_def_nr(e, el_types::base(tp)) };
   m = if d < 0 { -1 } else { type_method(e, d, el::op_key(form)) };
   if m >= 0 && !el::def(e, m).operator_form {
     m = -1;
@@ -834,7 +835,7 @@ pub fn vector_row_def(e: el::El, tp: ir::TypeT, at: integer) {
         return;
       }
       vd = el::add_def(e, "vector<{dn}>", el::pos_at(e, at), el::DT_VECTOR);
-      e.b.data.definitions[vd].parent = if pbn != "" { el::source_nr(e, 0, pbn) } else { type_def_nr(e, inner) };
+      e.b.data.definitions[vd].parent = if pbn != "" { el::source_nr(e, 0, pbn) } else { el_ex_substitute::type_def_nr(e, inner) };
       e.b.data.definitions[vd].known_type = vk;
     },
     _ => {}
@@ -1009,7 +1010,7 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
         if !(pin is TyVector) {
           e.b.data.definitions[pvd].returned = [ir::TyVector { inner: el_types::without_deps(pin), dep: [] }];
         }
-        e.b.data.definitions[pvd].parent = el_ex_base::type_def_nr(e, el_types::without_deps(pin));
+        e.b.data.definitions[pvd].parent = el_ex_substitute::type_def_nr(e, el_types::without_deps(pin));
         if fbn != "" {
           pvk = el_schema::schema_type(e, "vector<{pvn}>");
           if pvk >= 0 {

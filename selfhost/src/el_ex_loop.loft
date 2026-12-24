@@ -51,6 +51,8 @@ use el_diag;
 use el_ex_builtin;
 use el_ex_key_range;
 use ir_pass_tree;
+use el_ex_text_return;
+use el_ex_substitute;
 
 STEP_ITEM = "tvstepitem";
 
@@ -877,7 +879,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
     size = 4;
     record = true;
   }
-  hv0 = generic_holder(e, el_types::base(elem));
+  hv0 = el_ex_substitute::generic_holder(e, el_types::base(elem));
   if hv0 >= 0 && !(elem is TyOptional && !el_types::is_open_instance(e, hv0)) {
     size = -1 - hv0;
     record = true;
@@ -894,7 +896,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
     return null;
   }
   i = ir::NdVar { n: idx };
-  get = if record && !e.first_pass && linked_record(e, elem) { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: vec }, i]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: size }, i]) };
+  get = if record && !e.first_pass && el_ex_substitute::linked_record(e, elem) { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: vec }, i]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: size }, i]) };
   if !record {
     get = elem_read(e, elem, get);
   }
@@ -904,7 +906,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   // (A tagged `__nullable<S>` element is the slot itself: its tag is at the element's start.)
   // (A LINKED element is read through its id, `OpVectorRefNullable`: the record itself — a
   // struct-enum element a `reference<E>` field links among them, `@FR-H-LongRef`.)
-  if record && !marked && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !linked_record(e, elem) {
+  if record && !marked && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !el_ex_substitute::linked_record(e, elem) {
     get = el::cl(e, "OpGetField", [get, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
   }
   // A tuple element is read as its record.
@@ -1335,7 +1337,7 @@ fn par_text(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, loo
     }
     db = el_vars::work_vec_db(vars, ir::TyReference { n: r!.main_def, dep: [] });
     el_vars::set_var_type(vars, mat, ir::TyVector { inner: ct, dep: [db] });
-    el_vars::set_var_type(vars, celm, ir::TyReference { n: el_ex_base::type_def_nr(e, el_types::base(ct)), dep: [db] });
+    el_vars::set_var_type(vars, celm, ir::TyReference { n: el_ex_substitute::type_def_nr(e, el_types::base(ct)), dep: [db] });
     brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
     dest = ir::NdVar { n: mat };
     steps: vector<ir::Node> = [];
@@ -2877,7 +2879,7 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
     cb_arg0 = if in_tup { (el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: elm_v }, in_tup_def, in_tup_elems) ?? ex(ir::NdVar { n: elm_v }, elm_t)).code } else { ir::NdVar { n: elm_v } };
     cb_args: vector<ir::Node> = [cb_arg0];
     if text_out {
-      cb_args += [el_expressions::default_text_ref(e, vars)];
+      cb_args += [el_ex_text_return::default_text_ref(e, vars)];
     }
     call = ir::NdCallRef { var: fv, args: cb_args };
   } else if in_tup {
@@ -2900,7 +2902,7 @@ pub fn map_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir::No
   rt = ir::TyVector { inner: out, dep: [] };
   res = el_vars::create_unique(vars, "map_result", rt);
   el_vars::set_defined(vars, res);
-  out_d = el_ex_base::type_def_nr(e, el_types::base(out));
+  out_d = el_ex_substitute::type_def_nr(e, el_types::base(out));
   // (`unique_elm_var` over a vector element: the slot is that vector, borrowing the result, an
   // inline ref.)
   slot = el_vars::create_unique(vars, "elm", if vec_out { el_types::with_deps(el_types::without_deps(el_types::base(out)), [res]) } else { ir::TyReference { n: if out_d >= 0 { out_d } else { 0 }, dep: [res] } });
@@ -3120,7 +3122,7 @@ pub fn filter_call(e: el::El, vars: el_vars::Vars, at: integer, list: vector<ir:
   step_v = el_ex_walk::split_loop_item_view(e, vars, elm_v, elm_t, types[0]!, false, el_ex_walk::after_call_paren(e, at), [test, ir::NdVar { n: elm_v }]);
   res = el_vars::create_unique(vars, "filter_result", ir::TyVector { inner: plain, dep: [] });
   el_vars::set_defined(vars, res);
-  in_d = if in_tup { in_tup_def } else { el_ex_base::type_def_nr(e, el_types::base(in_elem)) };
+  in_d = if in_tup { in_tup_def } else { el_ex_substitute::type_def_nr(e, el_types::base(in_elem)) };
   slot = el_vars::create_unique(vars, "elm", if in_vec { el_types::with_deps(plain, [res]) } else { ir::TyReference { n: if in_d >= 0 { in_d } else { 0 }, dep: [res] } });
   if in_vec || opt_narrow_in {
     el_vars::mark_inline(vars, slot, "unique_elm_var");
@@ -3230,7 +3232,7 @@ fn non_vector_map_or_filter(e: el::El, vars: el_vars::Vars, at: integer, list: v
   enum_out = !(out is TyOptional) && el_convert::struct_enum(el_types::base(out));
   vec_out = !(out is TyOptional) && el_types::base(out) is TyVector && element_vector_known(e, out) >= 0;
   opt_narrow_out = match out { TyOptional { inner: onoi } => match onoi { TyInteger { spec: onos } => el_types::narrow_width(onos) > 0 || el_types::uint4(onos), _ => false }, _ => false };
-  out_d = el_ex_base::type_def_nr(e, el_types::base(out));
+  out_d = el_ex_substitute::type_def_nr(e, el_types::base(out));
   slot = el_vars::create_unique(vars, "elm", if vec_out { el_types::with_deps(el_types::without_deps(el_types::base(out)), [res]) } else { ir::TyReference { n: if out_d >= 0 { out_d } else { 0 }, dep: [res] } });
   if vec_out || opt_narrow_out {
     el_vars::mark_inline(vars, slot, "unique_elm_var");
@@ -3273,7 +3275,7 @@ fn non_vector_map_or_filter(e: el::El, vars: el_vars::Vars, at: integer, list: v
   if by_value {
     cb_args: vector<ir::Node> = [ir::NdVar { n: elm_v }];
     if is_map && text_out {
-      dref = el_expressions::default_text_ref(e, vars);
+      dref = el_ex_text_return::default_text_ref(e, vars);
       cb_args += [match dref { NdBlock { block } => el_ir::v_block(block[0]!.operators, block[0]!.result[0] ?? ir::TyVoid, "cref_work_buf"), _ => dref }];
     }
     call = ir::NdCallRef { var: fv, args: cb_args };

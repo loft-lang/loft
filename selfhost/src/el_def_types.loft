@@ -48,6 +48,7 @@ use el_ex_null;
 use el_length;
 use el_definitions;
 use el_def_fields;
+use el_ex_substitute;
 
 // `Parser::parse_constant`, `const NAME = value;`: a definition of its own (`DefType::Constant`),
 // positioned where the parser stands on the `;`, typed by its value and holding the value's code,
@@ -1024,7 +1025,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
       rt = t!;
     }
   }
-  key = el_ex_base::iface_default_fn_name(iface_name, len(arguments), method);
+  key = el_ex_substitute::iface_default_fn_name(iface_name, len(arguments), method);
   tmpl_nr = -1;
   if e.first_pass {
     tmpl_nr = el::add_made_def(e, key, bpos, el::DT_GENERIC);

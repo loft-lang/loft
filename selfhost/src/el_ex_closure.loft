@@ -50,6 +50,7 @@ use el_vp_census;
 use diagnostics;
 use el_ex_into;
 use el_walk_replace;
+use el_ex_substitute;
 
 // `Parser::parse_lambda` for `fn(params) -> R { body }`: a function of its own,
 // `__lambda_<fn>_<N>` (the enclosing function's name, the lambdas it made before), made where it
@@ -1585,13 +1586,13 @@ fn type_elm(e: el::El, t: ir::TypeT) -> integer {
     TyOptional { inner } => type_elm(e, inner),
     TyRewritten { inner } => type_elm(e, inner),
     TyRefVar { inner } => type_elm(e, inner),
-    TyVector { inner } => match inner { TyReference { n } => n, _ => type_def_nr(e, inner) },
+    TyVector { inner } => match inner { TyReference { n } => n, _ => el_ex_substitute::type_def_nr(e, inner) },
     TySorted { n: _ } => el::source_nr(e, 0, "reference"),
     TyIndex { n: _ } => el::source_nr(e, 0, "reference"),
     TyHash { n: _ } => el::source_nr(e, 0, "reference"),
     TyRadix { n: _ } => el::source_nr(e, 0, "reference"),
     TyTrie { n: _ } => el::source_nr(e, 0, "reference"),
-    _ => type_def_nr(e, t)
+    _ => el_ex_substitute::type_def_nr(e, t)
   }
 }
 

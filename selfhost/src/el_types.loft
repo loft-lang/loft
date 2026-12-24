@@ -7,6 +7,7 @@ use syntax::*;
 use el;
 use el_schema;
 use narrow;
+use el_ex_substitute;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
 // marker (`Deps::is_pointer_marker`).
@@ -1114,7 +1115,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         field = ctx == el::DT_STRUCT || ctx == el::DT_ENUM_VALUE || ctx == el::DT_TYPE_TEMPLATE;
         r = ir::TyReference { n: rd, dep: if field { [MARKER] } else { [] } };
         // (A reference to a struct enum links the enum's records: a vector of them is held by
-        // id and read through `OpVectorRef`, `el_ex_base::linked_record`.)
+        // id and read through `OpVectorRef`, `el_ex_substitute::linked_record`.)
         return if nullable { ir::TyOptional { inner: r } } else { r };
       }
       // `parse_type_inner`'s `integer` arm: `limit(lo, hi)` names the range, and `not null`

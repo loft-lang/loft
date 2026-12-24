@@ -54,6 +54,9 @@ use el_vp_census;
 use diagnostics;
 use el_cell;
 use el_ex_frame_release;
+use el_ex_tail_view;
+use el_ex_text_return;
+use el_ex_substitute;
 
 // `Parser::check_field_write`'s first arm (`validate_write`): a key field of a struct is not
 // written — a keyed collection of a struct FIELD made it immutable (`set_mutable`), so the record
@@ -1380,7 +1383,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     }
     // A plain enum into its `τ?` field or element is written as its byte, a `null` as the
     // enum's own null byte (`OpConvEnumFromNull`, `@FR-L-Null`).
-    if op == "=" && el_convert::plain_enum(pb) && (x.tp is TyNull || (el_convert::plain_enum(el_types::base(x.tp)) && type_def_nr(e, el_types::base(x.tp)) == type_def_nr(e, pb))) && (field_place || elem_nullable) {
+    if op == "=" && el_convert::plain_enum(pb) && (x.tp is TyNull || (el_convert::plain_enum(el_types::base(x.tp)) && el_ex_substitute::type_def_nr(e, el_types::base(x.tp)) == el_ex_substitute::type_def_nr(e, pb))) && (field_place || elem_nullable) {
       enl = if x.tp is TyNull { el_convert::null_of(e, pb) } else { x.code };
       we = if enl == null { null } else { place_write(e, rd_place, enl!) };
       if we != null {
@@ -3401,7 +3404,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     // (Carried where the function answers no text: its tail cannot hand the borrowing local up;
     // and onto a promoted `&text` buffer, which an append COPIES into — the target keeps its
     // type, only the arm blocks name what they view.)
-    if !e.first_pass && !stack && (el_ir::unspan(x.code) is NdIf) && len([for tdv in el_ex_if::text_arm_deps(e, vars, x.code) if !starts_with(el_vars::label(vars, tdv), "__work_") { tdv }]) > 0 && (el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyText) && !el_expressions::def_has_attr_prefix(el::def(e, e.context), "___acc") {
+    if !e.first_pass && !stack && (el_ir::unspan(x.code) is NdIf) && len([for tdv in el_ex_if::text_arm_deps(e, vars, x.code) if !starts_with(el_vars::label(vars, tdv), "__work_") { tdv }]) > 0 && (el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyText) && !el_ex_text_return::def_has_attr_prefix(el::def(e, e.context), "___acc") {
       el::refuse(e, "an append of a text `if` whose arm answers a variable");
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -3411,7 +3414,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
       if !stack && !ref_text {
         _ = el_vars::change_var_type(e, vars, v, x.tp);
       }
-      fa = el_expressions::format_append(e, v, x.code, stack);
+      fa = el_ex_text_return::format_append(e, v, x.code, stack);
       if fa != null {
         tapp = text_payload_mirror(e, vars, v, fa!);
         return ex(if !e.first_pass && stack_opt { el_ir::v_if(el::cl(e, "OpConvBoolFromText", [ir::NdVar { n: v }]), tapp, ir::NdNull) } else { tapp }, ir::TyVoid);
@@ -3705,7 +3708,7 @@ fn leaf_field_owner_def(e: el::El, vars: el_vars::Vars, place_host: integer, p_c
         base_n = el_ir::unspan(args[0]!);
         match base_n {
           NdVar { n: bv } => if bv >= 0 && bv < len(vars.vars) {
-            return type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, bv))));
+            return el_ex_substitute::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, bv))));
           },
           NdCall { def_nr: bd, args: ba } => if el::def(e, bd).name == "OpGetField" && len(ba) == 3 {
             kt = match el_ir::unspan(ba[2]!) { NdInt { n: k } => k, _ => -1 };
@@ -3731,7 +3734,7 @@ fn leaf_field_owner_def(e: el::El, vars: el_vars::Vars, place_host: integer, p_c
         SName { name: rnm, member: rmm } => if rmm == "" {
           rv = el_vars::var(vars, rnm);
           if rv >= 0 {
-            return type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, rv))));
+            return el_ex_substitute::type_def_nr(e, el_types::base(el_types::peel_link(el_vars::tp(vars, rv))));
           }
         },
         _ => {}
@@ -4656,7 +4659,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // A declared keyed local bound from a JOIN of keyed literals or owned locals copies it into a
   // store of its own (`assign_keyed_rebind`: `v = null; OpReplaceKeyed(join, v, type)`), borrowing
   // nothing.
-  if !e.first_pass && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && el_ir::unspan(c!) is NdIf && el_expressions::keyed_owned_leaves(e, vars, el_ir::unspan(c!)) {
+  if !e.first_pass && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && el_ir::unspan(c!) is NdIf && el_ex_tail_view::keyed_owned_leaves(e, vars, el_ir::unspan(c!)) {
     el_vars::set_var_type(vars, v, el_types::without_deps(declared!));
     return ex(ir::NdInsert { items: [el_ir::v_set(v, ir::NdNull), el::cl(e, "OpReplaceKeyed", [c!, ir::NdVar { n: v }, ir::NdInt { n: el_schema::keyed_type(e, el_types::without_deps(el_types::base(declared!))) }])] }, ir::TyVoid);
   }

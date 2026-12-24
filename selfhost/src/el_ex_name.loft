@@ -46,6 +46,8 @@ use el_ex_deliver;
 use el_diag;
 use el_def_package;
 use el_ex_proof;
+use el_ex_deliver_exit;
+use el_ex_substitute;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -440,7 +442,7 @@ pub fn packed_size(e: el::El, t: ir::TypeT, alias: integer) -> integer {
 }
 
 pub fn collection_size(e: el::El, t: ir::TypeT) -> integer {
-  own = type_def_nr(e, t);
+  own = el_ex_substitute::type_def_nr(e, t);
   if own >= 0 && el::def(e, own).forced_size > 0 {
     return el::def(e, own).forced_size;
   }
@@ -460,7 +462,7 @@ pub fn elm_def(e: el::El, t: ir::TypeT) -> integer {
     TyEnum { n } => n,
     TyReference { n } => if el_types::type_var(e, el_types::base(t)) >= 0 { -1 } else { n },
     TyRoutine { n } => n,
-    TyVector { inner } => match inner { TyReference { n } => n, _ => type_def_nr(e, inner) },
+    TyVector { inner } => match inner { TyReference { n } => n, _ => el_ex_substitute::type_def_nr(e, inner) },
     TySorted { n } => n,
     TyIndex { n } => n,
     TyHash { n } => n,
@@ -1097,7 +1099,7 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
       vars.const_views += [canchor];
     }
     cat = el::cl(e, "OpConstRef", [ir::NdInt { n: d }]);
-    cread = if el_ex_base::linked_record(e, cst) { el::cl(e, "OpVectorRef", [cat, ir::NdInt { n: 0 }]) } else { el::cl(e, "OpGetVector", [cat, ir::NdInt { n: max(el_ex_base::record_size(e, cst), 0) }, ir::NdInt { n: 0 }]) };
+    cread = if el_ex_substitute::linked_record(e, cst) { el::cl(e, "OpVectorRef", [cat, ir::NdInt { n: 0 }]) } else { el::cl(e, "OpGetVector", [cat, ir::NdInt { n: max(el_ex_base::record_size(e, cst), 0) }, ir::NdInt { n: 0 }]) };
     return ex(cread, el_types::with_deps(cst, [canchor]));
   }
   // A vector constant (`parse_var_inner`'s constant arm, loft#1686): a view of the constant
@@ -1609,7 +1611,7 @@ fn unwrap_sarg(e: el::El, n: integer) -> integer {
 // `field_value(x, position)`, the value at a position (@PLN23 S5) — a vector of positions
 // reading through inline records to a greater depth (@PLN23 S7b).
 pub fn typedef_value(e: el::El, t: ir::TypeT) -> Ex {
-  tdn = type_def_nr(e, t);
+  tdn = el_ex_substitute::type_def_nr(e, t);
   kt = if tdn < 0 || tdn >= len(e.b.data.definitions) { 0 } else { el::def(e, tdn).known_type };
   if kt == el::NO_TYPE {
     kt = 0;
@@ -1763,7 +1765,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
       if def_nr == 0 && len(ra) == 2 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483642 } {
         idx = match el_ir::unspan(ra[1]!) { NdInt { n: iv } => iv, _ => -1 };
         if idx >= 0 && idx < len(e.pending_reflect_types) {
-          tp = el_types::close_open(e, substitute(e.pending_reflect_types[idx]!, h, bound), tbinds);
+          tp = el_types::close_open(e, el_ex_substitute::substitute(e.pending_reflect_types[idx]!, h, bound), tbinds);
           if el_types::names_type_var(e, tp) {
             nidx = len(e.pending_reflect_types);
             e.pending_reflect_types += [tp];
@@ -1775,7 +1777,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
       if def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).name == "n_reflect_type" && len(ra) == 3 && el_ir::unspan(ra[0]!) == ir::NdInt { n: -2147483644 } {
         idx2 = match el_ir::unspan(ra[2]!) { NdInt { n: iv2 } => iv2, _ => -1 };
         if idx2 >= 0 && idx2 < len(e.pending_reflect_types) {
-          tp2 = el_types::close_open(e, substitute(e.pending_reflect_types[idx2]!, h, bound), tbinds);
+          tp2 = el_types::close_open(e, el_ex_substitute::substitute(e.pending_reflect_types[idx2]!, h, bound), tbinds);
           if el_types::names_type_var(e, tp2) {
             nidx2 = len(e.pending_reflect_types);
             e.pending_reflect_types += [tp2];
@@ -1791,7 +1793,7 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
           stride3 = packed3 / 16777216;
           idx3 = packed3 % 16777216;
           if idx3 >= 0 && idx3 < len(e.pending_reflect_types) {
-            tp3 = el_types::close_open(e, substitute(e.pending_reflect_types[idx3]!, h, bound), tbinds);
+            tp3 = el_types::close_open(e, el_ex_substitute::substitute(e.pending_reflect_types[idx3]!, h, bound), tbinds);
             if el_types::names_type_var(e, tp3) {
               nidx3 = len(e.pending_reflect_types);
               e.pending_reflect_types += [tp3];
@@ -2253,14 +2255,14 @@ pub fn promote_monomorph_record_return(e: el::El, d: integer) {
   code = el::def(e, d).code[0] ?? ir::NdNull;
   saved_ctx = e.context;
   e.context = d;
-  built = el_ex_deliver::build_into_buffer(e, pv, code, rb, ret);
+  built = el_ex_deliver_exit::build_into_buffer(e, pv, code, rb, ret);
   if built == null {
     built = el_ex_return::bind_tail_call(e, pv, code, rb);
   }
   if built != null {
-    code = el_ex_deliver::literal_exits_into_buffer(e, pv, built!, rb, ret);
+    code = el_ex_deliver_exit::literal_exits_into_buffer(e, pv, built!, rb, ret);
     if el_types::base(ret) is TyReference {
-      code = el_ex_deliver::stage_exits(e, pv, code, rb);
+      code = el_ex_deliver_exit::stage_exits(e, pv, code, rb);
     }
     e.b.data.definitions[d].variables = el_vars::stored(pv);
     e.b.data.definitions[d].code = [code];

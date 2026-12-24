@@ -65,6 +65,8 @@ use el_def_types;
 use el_def_place_return;
 use per_file;
 use el_headers;
+use el_ex_text_return;
+use el_ex_substitute;
 
 // `Parser::boxed_tuple_return` (@FR-F-Ret, loft#1349): a declared `-> (a, b)` whose members carry
 // a lifetime — a text, a record, a collection, through a `?` — answers the synthetic
@@ -1539,7 +1541,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
               _ = el_vars::promote_tuple_param(vars, hv);
             }
           },
-          _ => if el_ex_base::is_value_param(e, ha.typedef) {
+          _ => if el_ex_substitute::is_value_param(e, ha.typedef) {
             _ = el_vars::promote_tuple_param(vars, hv);
           }
         }
@@ -1633,7 +1635,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       // (A text answer: the lambda takes its hidden `&text` buffer now, as a declared text
       // result takes it at its block's end, @P227.)
       if el_types::base(it) is TyText {
-        el_expressions::text_return(e, vars, vars.tail_tp[0] ?? ir::TyVoid);
+        el_ex_text_return::text_return(e, vars, vars.tail_tp[0] ?? ir::TyVoid);
       }
     }
     // A body answering a function value is typed as the declared function type: the closure
@@ -2059,7 +2061,7 @@ fn type_mentions_assoc(e: el::El, t: ir::TypeT) -> boolean {
 // Does `t` name a header variable of the function being read?
 pub fn mentions_type_var(e: el::El, t: ir::TypeT) -> boolean {
   for tv in e.type_vars {
-    if el_ex_base::type_mentions(t, tv.holder) {
+    if el_ex_substitute::type_mentions(t, tv.holder) {
       return true;
     }
   }
@@ -2183,17 +2185,17 @@ pub fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
         continue;
       }
       method = interface_method_name(c.name);
-      stub = el_ex_base::bound_stub_name(hname, method, len(c.attributes));
+      stub = el_ex_substitute::bound_stub_name(hname, method, len(c.attributes));
       if el::def_nr(e, stub) >= 0 {
         continue;
       }
       for a in 1..10 {
-        if !method.starts_with("Op") && a != len(c.attributes) && el::def_nr(e, el_ex_base::bound_stub_name(hname, method, a)) >= 0 {
+        if !method.starts_with("Op") && a != len(c.attributes) && el::def_nr(e, el_ex_substitute::bound_stub_name(hname, method, a)) >= 0 {
           el::refuse(e, "two bounds requiring one method at two arities");
           return false;
         }
       }
-      rt = el_ex_base::substitute(c.returned[0] ?? ir::TyVoid, self_nr, href);
+      rt = el_ex_substitute::substitute(c.returned[0] ?? ir::TyVoid, self_nr, href);
       rb = el_types::base(rt);
       heap = rb is TyReference || rb is TyVector || match rb { TyEnum { is_ref } => is_ref, _ => false };
       if rb is TyTuple {
@@ -2220,12 +2222,12 @@ fn fill_bound_stub_sig(e: el::El, sd: integer, child_nr: integer, holder: intege
   self_nr = el::def_nr(e, "Self");
   href = ir::TyReference { n: holder, dep: [] };
   c = el::def(e, child_nr);
-  rt = el_ex_base::substitute(c.returned[0] ?? ir::TyVoid, self_nr, href);
+  rt = el_ex_substitute::substitute(c.returned[0] ?? ir::TyVoid, self_nr, href);
   rb = el_types::base(rt);
   heap = rb is TyReference || rb is TyVector || match rb { TyEnum { is_ref } => is_ref, _ => false };
   e.b.data.definitions[sd].attributes = [];
   for a in c.attributes {
-    na = el::attribute(a.name, el_ex_base::substitute(a.typedef[0] ?? ir::TyVoid, self_nr, href));
+    na = el::attribute(a.name, el_ex_substitute::substitute(a.typedef[0] ?? ir::TyVoid, self_nr, href));
     na.value_const = a.value_const;
     na.name_made = a.name_made;
     na.value = a.value;
@@ -2433,7 +2435,7 @@ fn promote_forward_value_params(e: el::El) {
       if p < 0 || !vars.vars[p]!.argument || starts_with(el_vars::label(vars, p), "__") || el_vars::tp(vars, p) is TyRefVar {
         continue;
       }
-      if !el_ex_base::is_value_param(e, el_def_types::stub_type(e, el_vars::tp(vars, p))) || el_vars::var(vars, "__tp_{el_vars::name_of(vars, p)}", el_vars::Made) >= 0 || (da.name == "self" && el_def_types::is_hook_key(el::def(e, d).name)) {
+      if !el_ex_substitute::is_value_param(e, el_def_types::stub_type(e, el_vars::tp(vars, p))) || el_vars::var(vars, "__tp_{el_vars::name_of(vars, p)}", el_vars::Made) >= 0 || (da.name == "self" && el_def_types::is_hook_key(el::def(e, d).name)) {
         continue;
       }
       _ = el_vars::promote_tuple_param(vars, p);
@@ -2541,7 +2543,7 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
   // are methods as any other; the cascades a type holding a droppable takes are refused after
   // the passes, `refuse_drop_cascades`.)
   t = arguments[0].typedef;
-  tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
+  tn = el_ex_substitute::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
   if tn < 0 {
     return "";
   }
@@ -2678,7 +2680,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
   builtin_left = name.starts_with("#") && el_dispatch::builtin_left_operand(e, name[1..], [for a in arguments if !starts_with(a.name, "__") { a.typedef }]) >= 0;
   if len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both") && !builtin_left {
     t = arguments[0].typedef;
-    tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
+    tn = el_ex_substitute::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
     // (`method_family`: a method on a generic instance takes its member on the TEMPLATE —
     // `at: fn t_4Grid_at` on `Grid`, not on `Grid<T>`.)
     if tn >= 0 && el::def(e, tn).instance_of >= 0 {
@@ -2736,7 +2738,7 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
         tn = -1;
       }
       if take_slot >= 0 {
-        tn = el_ex_base::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
+        tn = el_ex_substitute::type_def_nr(e, match t { TyRefVar { inner } => inner, _ => t });
       }
     }
   }

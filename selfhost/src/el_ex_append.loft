@@ -38,6 +38,7 @@ use el_ex_closure;
 use el_ex_into;
 use el_ex_place;
 use el_ex_into;
+use el_ex_substitute;
 
 // `field += [items]` on a collection field of a record local (`parse_vector_inner` with
 // `is_field`): no room made first; a scalar item pushed onto the field's place; a text or a
@@ -84,7 +85,7 @@ fn own_buffer_item(e: el::El, vars: el_vars::Vars, inner: ir::TypeT, elm: intege
   vec = el_vars::create_unique(vars, "vec", ir::TyVector { inner: inner, dep: [] });
   el_vars::set_defined(vars, vec);
   ls = el_ex_literal::literal_store(e, vars, vec, rows!);
-  size = if linked || el_ex_base::linked_record(e, inner) { 4 } else { el_ex_base::record_size(e, inner) };
+  size = if linked || el_ex_substitute::linked_record(e, inner) { 4 } else { el_ex_base::record_size(e, inner) };
   ls += [el::cl(e, "OpPreAllocVector", [ir::NdVar { n: vec }, ir::NdInt { n: 1 }, ir::NdInt { n: size }])];
   el_vars::set_var_type(vars, elm, ir::TyReference { n: rd, dep: [vec] });
   ls += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [ir::NdVar { n: vec }, ir::NdInt { n: rows!.vec_known }, ir::NdInt { n: 65535 }]))];
@@ -153,7 +154,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       }
       if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 && el_types::base(ev_inner) is TyVector && len(ev_items) > 0 && len([for evv0 in ev_items if (e.p.nodes[evv0] is SRepeat) { 1 }]) == 0 {
         evr_v = place_root(e, el_ir::unspan(eva[0]!));
-        evwas_v = el_ex_base::type_def_nr(e, el_types::without_deps(p.tp));
+        evwas_v = el_ex_substitute::type_def_nr(e, el_types::without_deps(p.tp));
         evelm_v = el_vars::create_unique(vars, "elm", ir::TyReference { n: if evwas_v > 0 { evwas_v } else { 0 }, dep: if evr_v >= 0 { [evr_v] } else { [] } });
         el_vars::set_skip_free(vars, evelm_v, "parse_vector_inner");
         evals_v: vector<Ex> = [for evv1 in ev_items { el_ex_assign::expression(e, vars, evv1) }];
@@ -212,7 +213,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         evr = place_root(e, el_ir::unspan(eva[0]!));
         // (Typed by `unique_elm_var`'s `was`: the def of the outer vector's content, the element
         // itself — `ref(vector)`.)
-        evwas = el_ex_base::type_def_nr(e, el_types::without_deps(p.tp));
+        evwas = el_ex_substitute::type_def_nr(e, el_types::without_deps(p.tp));
         evelm = el_vars::create_unique(vars, "elm", ir::TyReference { n: if evwas > 0 { evwas } else { 0 }, dep: if evr >= 0 { [evr] } else { [] } });
         el_vars::set_skip_free(vars, evelm, "parse_vector_inner");
         evals: vector<Ex> = [for evx2 in ev_items { el_ex_assign::expression(e, vars, evx2) }];
@@ -250,7 +251,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       }
       if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 && el_ex_literal::push_op(ev_inner) == "" && (ev_inner is TyText || el_convert::plain_scalar(ev_inner)) && len(ev_items) > 0 && len([for evxt in ev_items if (e.p.nodes[evxt] is SRepeat) { 1 }]) == 0 {
         evrt = place_root(e, el_ir::unspan(eva[0]!));
-        evwast = el_ex_base::type_def_nr(e, el_types::without_deps(p.tp));
+        evwast = el_ex_substitute::type_def_nr(e, el_types::without_deps(p.tp));
         evelmt = el_vars::create_unique(vars, "elm", ir::TyReference { n: if evwast > 0 { evwast } else { 0 }, dep: if evrt >= 0 { [evrt] } else { [] } });
         el_vars::set_skip_free(vars, evelmt, "parse_vector_inner");
         evalst: vector<Ex> = [for evxt2 in ev_items { el_ex_assign::expression(e, vars, evxt2) }];

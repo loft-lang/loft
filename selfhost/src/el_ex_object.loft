@@ -48,6 +48,7 @@ use el_ex_copy;
 use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_vector;
+use el_ex_substitute;
 
 // `unique_elm_var`'s type for a vector literal's element temp, from the literal's element type
 // `assign`: a record element is typed as its record (a nullable one as its present variant), a
@@ -2383,7 +2384,7 @@ pub fn vector_element_type(e: el::El, vars: el_vars::Vars, vec: ir::Node) -> int
   match el_walk_places::through_null_arm(e, vec) {
     NdVar { n } => match el_types::base(el_vars::tp(vars, n)) {
       TyVector { inner } => {
-        vd = type_def_nr(e, el_types::base(inner));
+        vd = el_ex_substitute::type_def_nr(e, el_types::base(inner));
         if vd < 0 || el::def(e, vd).known_type == el::NO_TYPE { -1 } else { el::def(e, vd).known_type }
       },
       _ => -1

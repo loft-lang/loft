@@ -54,6 +54,7 @@ use el_def_package;
 use el_ex_proof;
 use ir_pass_tree;
 use scope_displaced_closure;
+use el_ex_substitute;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -1425,7 +1426,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         // `fn(…)` types a short lambda argument.  A qualified call asks the library alone.
         hd = if source >= 0 { look(e, source, "n_{name}") } else { el_dispatch::free_call_hint(e, name, types) };
         if hd < 0 && source < 0 && el_dispatch::own_set(e, name) < 0 {
-          vis_dflts = el_ex_base::visible_iface_defaults(e, -1, name);
+          vis_dflts = el_ex_substitute::visible_iface_defaults(e, -1, name);
           if len(vis_dflts) == 1 {
             hd = vis_dflts[0]!;
           }
@@ -1591,7 +1592,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   first_tv = if len(types) > 0 { el_types::type_var(e, el_types::base(el_types::peel_link(first))) } else { -1 };
-  has_dflt = len(types) > 0 && !(first_tv >= 0 && len(el::def(e, first_tv).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, source, name)) > 0;
+  has_dflt = len(types) > 0 && !(first_tv >= 0 && len(el::def(e, first_tv).bounds) > 0) && len(el_ex_substitute::visible_iface_defaults(e, source, name)) > 0;
   // A dispatcher a run-time decided call makes is placed where Rust's lexer then stands: past the
   // token after the call's `)`.
   // On the first pass a struct literal's type is still marked as built in place (`Rewritten`),
@@ -2085,7 +2086,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   hint_nr = -1;
   built: vector<ir::TypeT> = [];
   if !el_types::is_unknown(x.tp) {
-    tn = type_def_nr(e, match x.tp { TyRefVar { inner } => inner, _ => x.tp });
+    tn = el_ex_substitute::type_def_nr(e, match x.tp { TyRefVar { inner } => inner, _ => x.tp });
     slot = -1;
     if tn >= 0 {
       for at2 in el::def(e, tn).attributes {
@@ -2105,7 +2106,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       }
     }
     if hint_nr < 0 && el_dispatch::own_set(e, name) < 0 {
-      vis_dflts = el_ex_base::visible_iface_defaults(e, -1, name);
+      vis_dflts = el_ex_substitute::visible_iface_defaults(e, -1, name);
       if len(vis_dflts) == 1 {
         hint_nr = vis_dflts[0]!;
       }
@@ -2256,7 +2257,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   // (`@FR-G-Default`: a visible interface's default body answers a receiver declaring no `m`.)
   mrecv_tv = el_types::type_var(e, el_types::base(el_types::peel_link(mrecv)));
-  mhas_dflt = !(mrecv_tv >= 0 && len(el::def(e, mrecv_tv).bounds) > 0) && len(el_ex_base::visible_iface_defaults(e, -1, name)) > 0;
+  mhas_dflt = !(mrecv_tv >= 0 && len(el::def(e, mrecv_tv).bounds) > 0) && len(el_ex_substitute::visible_iface_defaults(e, -1, name)) > 0;
   diag_before = len(e.diags.entries);
   d = if mset >= 0 || mhas_dflt { el_dispatch::select(e, mset, name, types, el::pos_at(e, el_types::closing_paren(e, after_paren(e, at) - 1) + 1), arg_vals: list) } else { find_fn(e, name, mrecv) };
   if d >= 0 && !(mset >= 0 || mhas_dflt) && !mslot_ok && starts_with(el::def(e, d).name, "n_") {
@@ -2436,13 +2437,13 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
   if el_types::is_unknown(first) || first is TyNull {
     return -1;
   }
-  tn = type_def_nr(e, first);
+  tn = el_ex_substitute::type_def_nr(e, first);
   #ends "at most two rounds: an enum value steps to its parent enum, and that, being no enum value, steps to -1"
   while tn >= 0 {
     for a in el::def(e, tn).attributes {
       if a.name == name {
         r = match a.typedef[0] ?? ir::TyVoid { TyRoutine { n } => n, _ => -1 };
-        return if r >= 0 && r < len(e.b.data.definitions) && receives(e, r, tn) { r } else { -1 };
+        return if r >= 0 && r < len(e.b.data.definitions) && el_ex_substitute::receives(e, r, tn) { r } else { -1 };
       }
     }
     tn = if el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent >= 0 { el::def(e, tn).parent } else { -1 };
@@ -2458,11 +2459,11 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   // `t_1D_OpNot`, which `OpNot(a)` and `a.OpNot()` both reach — `Data::candidates`.)
   if len(name) >= 3 && starts_with(name, "Op") && "{name[2]}" >= "A" && "{name[2]}" <= "Z" {
     ofirst = match receiver { TyRefVar { inner } => inner, _ => receiver };
-    otn = if el_types::is_unknown(ofirst) || ofirst is TyNull { -1 } else { type_def_nr(e, ofirst) };
+    otn = if el_types::is_unknown(ofirst) || ofirst is TyNull { -1 } else { el_ex_substitute::type_def_nr(e, ofirst) };
     if otn >= 0 {
       otd = el::def(e, otn).name;
       om = look(e, source, "t_{len(otd)}{otd}_{name}");
-      if om >= 0 && receives(e, om, otn) {
+      if om >= 0 && el_ex_substitute::receives(e, om, otn) {
         return om;
       }
     }
@@ -2484,7 +2485,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   if el_types::base(first) is TyIterator {
     return free;
   }
-  tn = type_def_nr(e, first);
+  tn = el_ex_substitute::type_def_nr(e, first);
   if tn < 0 {
     return free;
   }
@@ -2520,7 +2521,7 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   if len(td.bounds) > 0 && el_types::type_var(e, ir::TyReference { n: tn, dep: [] }) >= 0 {
     stubs: vector<integer> = [];
     for a in 1..10 {
-      st = look(e, source, bound_stub_name(td.name, name, a));
+      st = look(e, source, el_ex_substitute::bound_stub_name(td.name, name, a));
       if st >= 0 {
         stubs += [st];
       }
@@ -2542,11 +2543,11 @@ pub fn find_fn(e: el::El, name: text, receiver: ir::TypeT, source: integer = -1)
   for sp in spellings {
     m = look(e, source, "t_{len(sp)}{sp}_{name}");
     if m >= 0 {
-      if receives(e, m, tn) {
+      if el_ex_substitute::receives(e, m, tn) {
         return m;
       }
       own = el::source_nr(e, td.source, "t_{len(sp)}{sp}_{name}");
-      if own >= 0 && receives(e, own, tn) {
+      if own >= 0 && el_ex_substitute::receives(e, own, tn) {
         return own;
       }
     }

@@ -61,6 +61,8 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_instance;
 use param_walk;
+use el_ex_text_return;
+use el_ex_substitute;
 
 // A plain scalar or a text, the kinds `validate_convert` is reported for here.
 // A value of an enum whose variants carry fields (not the tagged `__nullable<S>` of a slot).
@@ -114,8 +116,8 @@ pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT,
     want_nr = snp[0]!;
     have_nr = snp[1]!;
     want_s = display_type_name(e, want_tp);
-    named_s = if want_nr == type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
-    former_s = if want_nr == type_def_nr(e, want_tp) { "" } else { "`{want_s}` with " };
+    named_s = if want_nr == el_ex_substitute::type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
+    former_s = if want_nr == el_ex_substitute::type_def_nr(e, want_tp) { "" } else { "`{want_s}` with " };
     std_cure = if el::def(e, have_nr).source == el::STD_SOURCE || el::def(e, want_nr).source == el::STD_SOURCE {
       "; the program's `{named_s}` shadows the standard library's — write `std::{named_s}` where the standard library's is meant"
     } else {
@@ -624,7 +626,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           t2 += [el_types::with_deps(el_types::without_deps(a.typedef[0] ?? ir::TyVoid), [wb_vr])];
         } else {
           // Minted on both passes, as `add_defaults` mints it, so the buffers number alike.
-          g2 += [el_expressions::default_text_ref(e, vars)];
+          g2 += [el_ex_text_return::default_text_ref(e, vars)];
           t2 += [a.typedef[0]];
         }
       }
@@ -652,7 +654,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         // fresh "default ref" of the caller's, as a hidden one does.
         if pt == ir::TyRefVar { inner: ir::TyText { dep: [] } } {
           if el_ir::is_null(dv) {
-            g2 += [el_expressions::default_text_ref(e, vars)];
+            g2 += [el_ex_text_return::default_text_ref(e, vars)];
           } else {
             wv_d = el_vars::caller_text_buf(vars);
             g2 += [el_ir::v_block([el_ir::v_set(wv_d, ir::NdText { s: "" }), el::cl(e, "OpAppendText", [ir::NdVar { n: wv_d }, dv]), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv_d }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv_d] }, "default ref")];
@@ -991,8 +993,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         want_nr = snp[0]!;
         have_nr = snp[1]!;
         want_s = display_type_name(e, pt);
-        named_s = if want_nr == type_def_nr(e, pt) { want_s } else { el::def(e, want_nr).name };
-        former_s = if want_nr == type_def_nr(e, pt) { "" } else { "`{want_s}` with " };
+        named_s = if want_nr == el_ex_substitute::type_def_nr(e, pt) { want_s } else { el::def(e, want_nr).name };
+        former_s = if want_nr == el_ex_substitute::type_def_nr(e, pt) { "" } else { "`{want_s}` with " };
         std_cure = if el::def(e, have_nr).source == el::STD_SOURCE || el::def(e, want_nr).source == el::STD_SOURCE {
           "; the program's `{named_s}` shadows the standard library's — write `std::{named_s}` where the standard library's is meant"
         } else {

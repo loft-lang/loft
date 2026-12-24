@@ -7,6 +7,7 @@ port	selfhost/src/el_ex_deliver.loft
 port	selfhost/src/el_ex_if.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_ex_tail_view.loft
 port	selfhost/src/el_retpromo.loft
 port	selfhost/src/el_tret.loft
 port	selfhost/src/scope_free_vars.loft

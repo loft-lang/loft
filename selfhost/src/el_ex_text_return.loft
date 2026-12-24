@@ -1,0 +1,554 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Expression elaboration, part: returning a text: the work buffer that may be the caller's own,
+// the hidden parameter a function takes for it, and the local renamed into it.
+use el_rows;
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use own;
+use binds;
+use el_ex_if;
+use el_ex_copy;
+use el_ex_deliver;
+use el_ex_into;
+use el_ex_instance;
+use el_expressions;
+use el_ex_substitute;
+
+// `admit`'s first declines, read off the body before `finish_body` adds the backing's `= null`:
+// the local declared once as a vector (`trio_sites`, the backing's mint, the bind, the length
+// zeroed) and not inside a loop, assigned once, and its backing named by that declaration alone.
+// A candidate past them may still be declined by the use walk — refused, conservatively.
+pub fn work_buffer_admits(e: el::El, code: ir::Node, v: integer, db: integer) -> boolean {
+  if trios(e, code, v, db, false) != 1 || trios(e, code, v, db, true) > 0 {
+    return false;
+  }
+  sets(code, v) == 1 && sets(code, db) == 0 && el_ir::mentions(code, db) == 3 && !bare_mention(code, v) && !copied_whole(e, code, v) && !copy_bound(e, code, v)
+}
+
+// The walk's "bound as a copy of another vector" (`copy_bound`): the local filled by exactly one
+// `OpAppendVector` / `OpReplaceVector` outside a loop, and never pushed or inserted into — the
+// whole-vector copy bind.
+pub fn copy_bound(e: el::El, code: ir::Node, v: integer) -> boolean {
+  counts: vector<integer> = [0, 0];
+  fills(e, code, v, false, counts);
+  counts[0] == 1 && counts[1] == 0
+}
+
+// `Parser::format_append_in_place` (`@FR-R-FormatAppend`): `t += "…{x}…"` writes the format's
+// parts into `t` — its leading text appended, each write retargeted — where every part is a write
+// of the format family into the work text that reads neither `t` nor the work text.  Null where
+// the format keeps its buffer.
+pub fn format_append(e: el::El, v: integer, code: ir::Node, stack: boolean) -> ir::Node? {
+  ops: vector<ir::Node> = [];
+  match el_ir::unspan(code) {
+    NdBlock { block } => {
+      if block[0].name != "Formatted string" {
+        return null;
+      }
+      ops = block[0].operators;
+    },
+    _ => { return null; }
+  }
+  n = len(ops);
+  work = -1;
+  prefix = "";
+  match el_ir::unspan(ops[0]) {
+    NdSet { var, inner } => {
+      match inner {
+        NdText { s: p } => { work = var; prefix = p; },
+        _ => { return null; }
+      }
+    },
+    _ => { return null; }
+  }
+  if n < 2 {
+    return null;
+  }
+  match el_ir::unspan(el_ir::last(ops)) {
+    NdVar { n: w } => { if w != work { return null; } },
+    _ => { return null; }
+  }
+  parts: vector<ir::Node> = [];
+  if prefix != "" {
+    parts += [el::cl(e, if stack { "OpAppendStackText" } else { "OpAppendText" }, [ir::NdVar { n: v }, ir::NdText { s: prefix }])];
+  }
+  for o in ops {
+    if o#index == 0 || o#index == n - 1 {
+      continue;
+    }
+    match el_ir::unspan(o) {
+      NdCall { def_nr, args } => {
+        nm = el::def(e, def_nr).name;
+        if !(nm == "OpAppendText" || nm == "OpAppendCharacter" || nm == "OpFormatText" || nm == "OpFormatInt" || nm == "OpFormatFloat" || nm == "OpFormatSingle" || nm == "OpFormatDatabase") {
+          return null;
+        }
+        match el_ir::unspan(args[0]) {
+          NdVar { n: w } => { if w != work { return null; } },
+          _ => { return null; }
+        }
+        a2 = args;
+        for a in args {
+          if a#index > 0 && (el_ir::reads_var(a, v) || el_ir::reads_var(a, work)) {
+            return null;
+          }
+        }
+        a2[0] = ir::NdVar { n: v };
+        // `refvar_text_stack_variant`: the write's twin for a `&text` destination.
+        dn = def_nr;
+        if stack {
+          tw = if nm == "OpAppendText" { "OpAppendStackText" } else if nm == "OpAppendCharacter" { "OpAppendStackCharacter" } else { "OpFormatStack{nm[8..]}" };
+          dn = el::def_nr(e, tw);
+          if dn < 0 {
+            return null;
+          }
+        }
+        parts += [ir::NdCall { def_nr: dn, args: a2 }];
+      },
+      _ => { return null; }
+    }
+  }
+  ir::NdInsert { items: parts }
+}
+
+// `Parser::text_return` for a body whose tail is a text: each variable the tail borrows becomes
+// part of the result's deps — a parameter by its number; a text local (on the first pass, or a
+// compiler buffer on either) promoted to a hidden `&text` parameter (`PromoteHidden`), the caller's
+// buffer, which the body then writes through.  The declared result takes those deps.  Any other
+// local the tail borrows — a record the body made, read through a field — is never promoted: it
+// stays a local the frame frees, where as a parameter the caller would never have been handed it
+// and it leaked once per call (loft#771).
+#long "inherited"
+pub fn text_return(e: el::El, vars: el_vars::Vars, t: ir::TypeT, mid: boolean = false) {
+  d = e.context;
+  // A generic template takes none of the TAIL's return promotion (`generic_promote_ok`): each
+  // instance decides its own delivery once its types are known.  A `return` statement's is asked
+  // all the same (`parse_return` has no such gate): `got = t.take(i); return got ?? "-"`.
+  if el::def(e, d).def_type == el::DT_GENERIC && !mid {
+    return;
+  }
+  ret = el::def(e, d).returned[0];
+  opt = ret is TyOptional;
+  rt = el_types::base(ret);
+  ls: vector<integer> = [];
+  match rt {
+    TyText { dep: _ } => {},
+    _ => { return; }
+  }
+  match el_types::base(t) {
+    TyText { dep } => { ls = dep; },
+    _ => { return; }
+  }
+  dep = el_types::deps(rt);
+  stack = ir::TyRefVar { inner: ir::TyText { dep: [] } };
+  for v in ls {
+    nm = el_vars::name_of(vars, v);
+    a = attr_nr(el::def(e, d), nm);
+    if a >= 0 {
+      if !dep.contains(a) {
+        dep += [a];
+      }
+      at = el::def(e, d).attributes[a];
+      if at.hidden && (at.typedef[0]) is TyRefVar {
+        el_vars::become_argument(vars, v);
+        el_vars::set_var_type(vars, v, stack);
+      }
+    } else if el_types::base(el_vars::tp(vars, v)) is TyText {
+      // (`classify_text_dep`'s `SkipCaptured`: a captured text is read from the closure record —
+      // its pass-1 placeholder never becomes a hidden `&text` argument, which would shift
+      // `__closure`'s position.)
+      if len([for ec in e.captures if ec.name == nm { 1 }]) > 0 {
+        continue;
+      }
+      // `@FR-L-CapWrite` (`classify_text_dep`, loft#2297): a text LOCAL a closure writes is boxed
+      // into a cell, the one place both the frame and the closure write; as the hidden `&text`
+      // buffer it would stay unboxed, so it stays a local, delivered by copy (`SkipOwnedLocal`).
+      if !vars.vars[v].argument && len([for sb in el::def(e, d).scalars_to_box if sb.name == nm { 1 }]) > 0 {
+        continue;
+      }
+      // `@FR-R-TextBorrow` (`classify_text_dep`'s loop arm): a `for` loop's own variable stays a
+      // local, delivered by copy — promoted to the caller's buffer it would be copied into on
+      // every turn, where left a local it borrows each element of the walked vector.
+      if el_vars::was_loop_var(vars, v) && !vars.vars[v].argument {
+        continue;
+      }
+      if !e.first_pass && !starts_with(el_vars::label(vars, v), "_") {
+        continue;
+      }
+      // (loft#2286, loft#1616: on the second pass a pooled `__work_N` is promoted only where the
+      // first pass promoted it — its number follows the pool, not the role — and another
+      // compiler temp only where the first pass published no hidden text buffer.)
+      if !e.first_pass && !starts_with(el::def(e, d).name, "i_") && (starts_with(el_vars::label(vars, v), "__work_") || len([for pa in el::def(e, d).attributes if pa.hidden && match pa.typedef[0] ?? ir::TyVoid { TyRefVar { inner: pti } => el_types::base(pti) is TyText, _ => false } { pa }]) > 0) {
+        continue;
+      }
+      // (…and a lambda's compiler temp on the first pass too, once the lambda holds a hidden text
+      // buffer — its `__work_ret`, or a local a `return` promoted: the temp is copied into it.)
+      if e.first_pass && starts_with(ir::def_label(el::def(e, d)), "n___lambda_") && starts_with(el_vars::label(vars, v), "_") && len([for pa2 in el::def(e, d).attributes if pa2.hidden && match pa2.typedef[0] ?? ir::TyVoid { TyRefVar { inner: pti2 } => el_types::base(pti2) is TyText, _ => false } { pa2 }]) > 0 {
+        continue;
+      }
+      na = el::attribute(nm, stack);
+      na.hidden = true;
+      na.name_made = el_vars::made(vars, v);
+      e.b.data.definitions[d].attributes += [na];
+      el_vars::become_argument(vars, v);
+      dep += [len(el::def(e, d).attributes) - 1];
+      if el_vars::tp(vars, v) is TyOptional && len([for ntb0 in e.nullable_text_bufs if ntb0.d == d && ntb0.name == nm { 1 }]) == 0 {
+        e.nullable_text_bufs += [el::StepOver { d: d, name: nm, site: 0 }];
+      }
+      el_vars::set_var_type(vars, v, stack);
+    }
+  }
+  // @P227: every text-returning LAMBDA carries one hidden `&text` work buffer, `__work_ret`, so
+  // the fn-ref dispatch hands every such lambda exactly one — made on the first pass where the
+  // body promoted none, found again on the second.  One per lambda: a second text promotion in
+  // the same body takes none (loft#1113).
+  if starts_with(ir::def_label(el::def(e, d)), "n___lambda_") {
+    held = false;
+    for ha in el::def(e, d).attributes {
+      if ha.hidden && (match ha.typedef[0] ?? ir::TyVoid { TyRefVar { inner: hti } => el_types::base(hti) is TyText, _ => false }) && own::attr_label(ha) != "__work_ret" {
+        held = true;
+      }
+    }
+    wa = attr_nr(el::def(e, d), "__work_ret");
+    if e.first_pass && !held && wa < 0 {
+      na = el::attribute("__work_ret", stack);
+      na.hidden = true;
+      na.name_made = true;
+      e.b.data.definitions[d].attributes += [na];
+      wa = len(el::def(e, d).attributes) - 1;
+      // (The result names the buffer from the pass that made it: a spelled lambda keeps that
+      // on the second pass; a short one, whose result is reset to its hint's, does not.)
+      if !dep.contains(wa) {
+        dep += [wa];
+      }
+    }
+    if wa >= 0 {
+      wv = el_vars::add_variable(vars, "__work_ret", stack, el_vars::Made);
+      el_vars::become_argument(vars, wv);
+      el_vars::set_var_type(vars, wv, stack);
+    }
+  }
+  nt = ir::TyText { dep: dep };
+  e.b.data.definitions[d].returned = [if opt { ir::TyOptional { inner: nt } } else { nt }];
+}
+
+// Has this definition an attribute whose name starts with `prefix` (`def_has_acc_attr`)?
+pub fn def_has_attr_prefix(def: ir::Definition, prefix: text) -> boolean {
+  for a in def.attributes {
+    if starts_with(own::attr_label(a), prefix) {
+      return true;
+    }
+  }
+  false
+}
+
+// `callee_forwards_foreign_store`: a function with no body (a native), or one whose body ends
+// in a call of such a function, answers a store of its own making.
+pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean {
+  if depth > 8 || d < 0 {
+    return false;
+  }
+  def = el::def(e, d);
+  if !starts_with(def.name, "n_") && !starts_with(def.name, "t_") {
+    return false;
+  }
+  code = def.code[0] ?? ir::NdNull;
+  if code is NdNull {
+    return true;
+  }
+  t = match code { NdBlock { block } => if len(block[0].operators) > 0 { el_ir::unspan(el_ir::last(block[0].operators)) } else { ir::NdNull }, _ => ir::NdNull };
+  match t {
+    NdCall { def_nr } => forwards_foreign_store(e, def_nr, depth + 1),
+    _ => false
+  }
+}
+
+// `is_match_wrapper` (control.rs): the names a `match` lowers its block under — the one list
+// `if_tail_yields_text` and `text_branch_into` look through.
+pub fn is_match_wrapper(name: text) -> boolean {
+  name == "match" || name == "scalar_match" || name == "vector_match" || name == "struct_match" || name == "tuple_match" || name == "stream match" || name == "cursor match"
+}
+
+// `if_tail_yields_text`: an `if` (through a `return`, a `??` block or a match wrapper) whose
+// every arm answers a value.  A `match` tail is seen through its wrapper as a bare `if` is; the
+// guard `tests/oracle/27-native-tailcall-return-heap.loft` returns text from such tails.
+pub fn if_tail_yields_text(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => if_tail_yields_text(inner),
+    NdReturn { inner } => if_tail_yields_text(inner),
+    NdDrop { inner } => if_tail_yields_text(inner),
+    NdIf { cond: _, t, f } => arm_yields_text(t) && arm_yields_text(f),
+    NdBlock { block } => {
+      nm = block[0].name;
+      wrapper = nm == "ncc" || nm == "ncr" || is_match_wrapper(nm);
+      wrapper && len(block[0].operators) > 0 && if_tail_yields_text(block[0].operators[-1]!)
+    },
+    _ => false
+  }
+}
+
+// `arm_yields_text`: an arm that answers a value — not an exit, not a missing `else`.
+pub fn arm_yields_text(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => arm_yields_text(inner),
+    NdReturn { inner: _ } => false,
+    NdBreak { n: _ } => false,
+    NdContinue { n: _ } => false,
+    NdNull => false,
+    NdBlock { block } => block[0].name == "forward_call" || (len(block[0].operators) > 0 && arm_yields_text(block[0].operators[-1]!)),
+    NdInsert { items } => len(items) > 0 && arm_yields_text(items[-1]!),
+    NdIf { cond: _, t, f } => arm_yields_text(t) && arm_yields_text(f),
+    _ => true
+  }
+}
+
+// `def_has_tret_attr`: did pass 1 bind this function's tail to a `___tret` buffer?  Pass 2 binds
+// only where it did: the buffer is a hidden parameter, a signature pass 1 already published to
+// every caller (loft#1099).
+pub fn def_has_tret_attr(def: ir::Definition) -> boolean {
+  for a in def.attributes {
+    if starts_with(own::attr_label(a), "___tret") {
+      return true;
+    }
+  }
+  false
+}
+
+fn backward_ref_defnr(e: el::El, op: integer) -> integer {
+  if op >= 0 && op < len(e.b.data.definitions) {
+    cd = el::def(e, op);
+    if cd.def_type == el::DT_FUNCTION {
+      if binds::split_key_kind(cd.name) == 3 {
+        tmpl = el_ex_substitute::instance_key_target(e, op);
+        if tmpl >= 0 && el::def(e, tmpl).def_type == el::DT_GENERIC {
+          return tmpl;
+        }
+      }
+      if cd.name.starts_with("t_") {
+        rest = el_ex_substitute::key_rest(cd.name);
+        tmpl = if rest == "" { -1 } else { el::def_nr(e, "n_{rest}") };
+        if tmpl >= 0 && el::def(e, tmpl).def_type == el::DT_GENERIC {
+          return tmpl;
+        }
+      }
+    }
+  }
+  op
+}
+
+// `tret_bind_ok`: the tail's verdict wants the bind (`wants_tret_bind`); a user function's
+// answer only from a function declared above this one, whose signature is settled.
+pub fn tret_bind_ok(e: el::El, vars: el_vars::Vars, tail: ir::Node, block: vector<ir::Node>) -> boolean {
+  v = text_verdict(e, vars, tail, block);
+  if v == "UserCall" || v == "ViewOfLocalCall" {
+    op = tail_call_op(tail);
+    return op >= 0 && el_rows::row_of(e, backward_ref_defnr(e, op)) == el_rows::FINAL;
+  }
+  v == "NativeCall" || v == "ViewOfLocal" || v == "FnRefCall"
+}
+
+pub fn tail_call_op(n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => tail_call_op(inner),
+    NdBlock { block } => if len(block[0].operators) > 0 { tail_call_op(block[0].operators[-1]!) } else { -1 },
+    NdInsert { items } => if len(items) > 0 { tail_call_op(items[-1]!) } else { -1 },
+    NdReturn { inner } => tail_call_op(inner),
+    NdDrop { inner } => tail_call_op(inner),
+    NdCall { def_nr } => def_nr,
+    _ => -1
+  }
+}
+
+// `add_defaults`' `&text` arm: a hidden text buffer handed in as a fresh `__work_cN` of the
+// caller's, set empty and passed as a stack reference ("default ref").
+pub fn default_text_ref(e: el::El, vars: el_vars::Vars) -> ir::Node {
+  wv = el_vars::caller_text_buf(vars);
+  el_ir::v_block([el_ir::v_set(wv, ir::NdText { s: "" }), el::cl(e, "OpCreateStack", [ir::NdVar { n: wv }])], ir::TyReference { n: el::def_nr(e, "reference"), dep: [wv] }, "default ref")
+}
+
+// `@PLN85 D-own-2`'s prune once the tail was copied whole into the buffer (`tail_copied`): a
+// visible parameter among the result's deps justifies nothing then — the answer is the copy, for
+// the candidates the copy reaches without being the one bound as well (loft#2467) — and is dropped, unless a mid-body `return` may borrow it (`body_return_borrows`; any `return`
+// in the body keeps every one, a coarser test than Rust's).
+pub fn prune_copied_tail_params(e: el::El, ops: vector<ir::Node>) {
+  for op in ops[..-1] {
+    if el_ex_instance::has_return(op) {
+      return;
+    }
+  }
+  d = e.context;
+  ret = el::def(e, d).returned[0];
+  kept = [for a in el_types::deps(ret) if el::def(e, d).attributes[a].hidden { a }];
+  e.b.data.definitions[d].returned = [el_types::with_deps(ret, kept)];
+}
+
+// `RetPromotion::Rename`: the `__retbuf` attribute takes the returned variable's name, the
+// placeholder `__retbuf` stops being an argument, the variable becomes one, and the result's deps
+// name the attribute.  Taken for a tail that is a plain local struct record bound once by a
+// literal outside any loop, or a call's hidden `__ref_N` buffer; the rest stays a literal
+// build (`BuildIntoBuffer`) or is refused there.
+#long "inherited"
+pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) {
+  if attr_nr(el::def(e, e.context), "__retbuf") < 0 || el_expressions::buffer_bound(e) {
+    return;
+  }
+  tail = el_expressions::body_tail(code);
+  // (A match or a call the program wrapped in a plain block, `{ match … }`, `{ mk(n) }`, is the
+  // tail all the same: Rust's `tail` reads a block's last statement recursively, and a call's
+  // hidden `__ref_N` is renamed as at the bare tail.  A block ending in a local of its own stays:
+  // `nested_block_local_tail`.)
+  inner_tail = el_expressions::user_block_tail(tail);
+  if inner_tail is NdIf || inner_tail is NdCall || match inner_tail { NdBlock { block: ib } => ib[0].name == "scalar_match" || ib[0].name == "match", _ => false } {
+    tail = inner_tail;
+  }
+  // The first pass keeps a record match's arms in a `scalar_match` block around the chain.
+  was_match = false;
+  match_deps: vector<integer> = [];
+  if e.first_pass {
+    match tail {
+      NdBlock { block: mb } => if mb[0].name == "scalar_match" && len(mb[0].operators) > 0 && el_ir::unspan(mb[0].operators[-1]!) is NdIf { tail = el_ir::unspan(mb[0].operators[-1]!); was_match = true; match_deps = el_types::deps(mb[0].result[0] ?? ir::TyVoid); },
+      _ => {}
+    }
+    // A match over a struct enum answers `null` on the first pass: its arms, kept by the match,
+    // are what Rust's `ls` reads (a call arm's hidden `__ref_N`).
+    if tail is NdNull {
+      ts = el_ex_deliver::tail_syntax(e, vars.body);
+      if ts >= 0 {
+        match e.p.nodes[ts] {
+          SMatch { at: ma } => {
+            for k in 0..len(vars.p1_match_at) {
+              if vars.p1_match_at[k] == ma {
+                tail = vars.p1_match_chain[k]!;
+                was_match = true;
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    }
+  }
+  vars.match_tail = was_match;
+  v = if tail is NdIf { el_expressions::arms_rename_candidate(e, vars, code, tail) } else { el_expressions::rename_candidate(e, vars, code, tail) };
+  vars.match_tail = false;
+  // (A match whose arms all stand aside — a call of this function itself, `null`, a fresh
+  // literal — names the self-call's buffer: Rust's `ls` is `["__ref_1"]` there, and only a local
+  // answered by another arm takes the buffer from it.)
+  if was_match && e.first_pass && v == -2 && tail is NdIf {
+    sb = el_expressions::self_call_buffer(e, vars, tail);
+    if sb >= 0 {
+      v = sb;
+    }
+  }
+  // (Arms that hand back several locals — a `??` over two value-struct parameters' shadows,
+  // `__tp_o ?? __tp_self` — leave `ref_return`'s `ls` to the tail's own type: the one local it
+  // names is renamed, as Rust's `classify_ret_promotion` does.)
+  if (v == -1 || (e.first_pass && el_expressions::work_ref(vars, v))) && tail is NdIf && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 1 {
+    tdv = el_types::deps(vars.tail_tp[0]!)[0]!;
+    if tdv >= 0 && tdv < len(vars.vars) {
+      if e.first_pass && !vars.vars[tdv].argument && starts_with(el_vars::label(vars, tdv), "__ncc_") && len(el_types::deps(el_vars::tp(vars, tdv))) == 0 && !el_ex_if::made_in_loop(e, vars, tdv) {
+        v = tdv;
+      } else if v == -1 {
+        v = el_expressions::rename_candidate(e, vars, code, ir::NdVar { n: tdv });
+      }
+    }
+  }
+  // (`@FR-P-Rule`: a cursor rule answering its sub-rule's capture, `[LP, x: num, RP] => x`, has
+  // the cursor match as its tail.  Rust's arms are typed as borrowing that capture, so
+  // `ref_return`'s `ls` is `[x#1]` and the capture takes the buffer, `Rename(ls)`; the port finds
+  // the capture by the match's shape instead, as for a slice match's rest (`match_tail_capture`).)
+  if v == -1 && el_expressions::cursor_tail(tail) {
+    cvm = match el_ir::unspan(tail) { NdBlock { block: ctb } => if len(ctb[0].operators) > 0 { el_ir::unspan(el_ir::last(ctb[0].operators)) } else { ir::NdNull }, _ => ir::NdNull };
+    ccap = el_ex_copy::match_tail_capture(vars, cvm);
+    if ccap >= 0 {
+      v = el_expressions::rename_candidate(e, vars, code, ir::NdVar { n: ccap });
+    }
+  }
+  // An owned `??` tail (`alt(x) ?? x`) holds its call's answer in `__ncc_N` (`deps == []`): on the
+  // first pass `ls` is `[__ncc_N]`, which `classify_ret_promotion` renames onto the return buffer.
+  if e.first_pass && v == -1 && (tail is NdNull) && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) == 1 {
+    nd0 = el_types::deps(vars.tail_tp[0]!)[0]!;
+    if nd0 >= 0 && nd0 < len(vars.vars) && !vars.vars[nd0].argument && starts_with(el_vars::label(vars, nd0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, nd0))) == 0 && !el_ex_if::made_in_loop(e, vars, nd0) {
+      v = nd0;
+    }
+  }
+  // (`ref_return`'s `ls` for a match tail is the match's own type deps: a literal arm's minted
+  // store and a call's fresh answer add none to the join, so a block arm ending in a local of
+  // the result's record is renamed whatever literal or call arms stand beside it.)
+  mps: vector<integer> = [];
+  if was_match && tail is NdIf {
+    _ = el_ex_into::branch_params(vars, tail, mps);
+  }
+  if was_match && (v == -1 || (e.first_pass && el_expressions::work_ref(vars, v))) && len(match_deps) == 1 && match_deps[0]! < len(vars.vars) && (len(mps) == 0 || !el_expressions::work_ref(vars, match_deps[0]!)) {
+    md0 = match_deps[0]!;
+    if !vars.vars[md0].argument && starts_with(el_vars::label(vars, md0), "__ncc_") && len(el_types::deps(el_vars::tp(vars, md0))) == 0 && !el_ex_if::made_in_loop(e, vars, md0) {
+      v = md0;
+    } else if v == -1 {
+      v = el_expressions::rename_candidate(e, vars, code, ir::NdVar { n: md0 });
+    }
+  }
+  if was_match && v < 0 && len(mps) > 0 && len(match_deps) > 1 {
+    mnon: vector<integer> = [for md in match_deps if md >= 0 && md < len(vars.vars) && !vars.vars[md].argument && len(el_types::deps(el_vars::tp(vars, md))) == 0 && !el_ex_if::made_in_loop(e, vars, md) { md }];
+    if len(mnon) == 1 {
+      if starts_with(el_vars::label(vars, mnon[0]!), "__ncc_") {
+        v = mnon[0]!;
+      } else if !el_expressions::work_ref(vars, mnon[0]!) {
+        v = el_expressions::rename_candidate(e, vars, code, ir::NdVar { n: mnon[0]! });
+      }
+    }
+  }
+  // (Several, every one a call's work ref (`["__ref_1", "__ref_2"]`): the first, ascending, is
+  // renamed onto the buffer and the others stay their own — the buffer is bound by then
+  // (`SkipJoinArm`).)
+  if was_match && v == -1 && len(mps) == 0 && len(match_deps) > 1 && len([for md in match_deps if md >= len(vars.vars) || !starts_with(el_vars::label(vars, md), "__ref_") { 1 }]) == 0 {
+    v = match_deps[0]!;
+    for md in match_deps {
+      if md < v {
+        v = md;
+      }
+    }
+  }
+  // (Renamed only where the local's store type is the result's: a VARIANT local under its
+  // enum's result — `o = Box { … }; o` answering `Shape` — is built in its own store and copied
+  // into the buffer at the tail; and `@FR-N-Shape` / loft#1515 declines any candidate whose base
+  // type is not the return's.)
+  if v >= 0 && match el_types::base(el_vars::tp(vars, v)) { TyReference { n: vd } => el::def(e, vd).def_type == el::DT_ENUM_VALUE && el_types::struct_enum_def(el::def(e, e.context).returned[0] ?? ir::TyVoid) >= 0, _ => false } {
+    v = -1;
+  }
+  if v >= 0 && !starts_with(el_vars::label(vars, v), "__vdb_") && !el_types::is_unknown(el_types::base(el_vars::tp(vars, v))) && !el_types::is_equal(e, el_types::base(el_vars::tp(vars, v)), el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid)) {
+    v = -1;
+  }
+  // (`ref_return`'s `ls` is the tail's own type deps: where every one is a parameter the caller
+  // sees, the classifier answers `MergeAttr` before any placement rung, and no arm's store is
+  // renamed onto the buffer — a call arm's answer is bound by the scope pass, copied where it
+  // is a store of this frame (`@FR-F-Ret`).)
+  if tail is NdIf && el_expressions::visible_params_only(e, vars, el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) {
+    v = -1;
+  }
+  if v >= 0 {
+    // Each parameter an arm hands back beside the renamed local is `MergeAttr`: the result
+    // borrows it too.
+    if tail is NdIf {
+      ps: vector<integer> = [];
+      if el_ex_into::branch_params(vars, tail, ps) || len(ps) > 0 {
+        d = e.context;
+        ret = el::def(e, d).returned[0];
+        dep = el_types::deps(ret);
+        for p in ps {
+          a = attr_nr(el::def(e, d), el_vars::name_of(vars, p));
+          if a >= 0 && !el::def(e, d).attributes[a].hidden && !dep.contains(a) {
+            dep += [a];
+          }
+        }
+        e.b.data.definitions[d].returned = [el_types::with_deps(ret, dep)];
+      }
+    }
+    rename_onto(e, vars, rb, v);
+  }
+}

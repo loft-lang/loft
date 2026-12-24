@@ -21,6 +21,7 @@ use el_ex_generic;
 use el_ex_call;
 use el_ex_object::(CLEAR_KEYED_VIEW);
 use el_ex_frame_release;
+use el_ex_substitute;
 
 // `sort_is_special` / `sorts_itself`: one vector argument whose (non-nullable) elements the
 // runtime compares itself — an integer of any width, a float, a single, a text.  Any other
@@ -60,7 +61,7 @@ pub fn has_method_slot(e: el::El, recv: ir::TypeT, name: text) -> boolean {
   if el_types::type_var(e, rb) >= 0 {
     return true;
   }
-  tn = type_def_nr(e, el_types::peel_link(recv));
+  tn = el_ex_substitute::type_def_nr(e, el_types::peel_link(recv));
   if tn < 0 {
     return false;
   }
@@ -302,7 +303,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
   if el_types::holds_generator(e, inner, []) {
     rm_at = el_vars::create_unique(vars, "rm_at", count_type(e));
     el_vars::set_defined(vars, rm_at);
-    elem_node = if linked_record(e, inner) {
+    elem_node = if el_ex_substitute::linked_record(e, inner) {
       el::cl(e, "OpVectorRef", [x.code, ir::NdVar { n: rm_at }])
     } else {
       el::cl(e, "OpGetVector", [x.code, ir::NdInt { n: e.b.types[et]!.size }, ir::NdVar { n: rm_at }])

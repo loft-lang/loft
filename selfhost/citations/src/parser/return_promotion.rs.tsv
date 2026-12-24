@@ -4,11 +4,14 @@ port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_dispatch.loft
 port	selfhost/src/el_ex_assign.loft
 port	selfhost/src/el_ex_base.loft
+port	selfhost/src/el_ex_substitute.loft
 port	selfhost/src/el_ex_copy.loft
 port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_deliver_exit.loft
 port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_tuple.loft
 port	selfhost/src/el_expressions.loft
+port	selfhost/src/el_ex_text_return.loft
 port	selfhost/src/el_retpromo.loft
 port	selfhost/src/el_trace.loft
 port	selfhost/src/scope_free_vars.loft

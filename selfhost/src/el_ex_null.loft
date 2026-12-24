@@ -47,6 +47,7 @@ use el_ex_if;
 use el_head_cells;
 use el_diag;
 use el_ex_tuple;
+use el_ex_substitute;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
 // enum or text link is typed as its referent, a struct link as the referent borrowing the
@@ -1703,7 +1704,7 @@ pub fn cursor_step(e: el::El, tp: ir::TypeT) -> integer {
     if len(el::def(e, tv).bounds) == 0 {
       return -1;
     }
-    return el::def_nr(e, el_ex_base::bound_stub_name(el::def(e, tv).name, "#next", 1));
+    return el::def_nr(e, el_ex_substitute::bound_stub_name(el::def(e, tv).name, "#next", 1));
   }
   d = el_ex_operator::find_op_method(e, "next", pt);
   if d >= 0 && el::def(e, d).operator_form { d } else { -1 }

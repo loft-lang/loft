@@ -43,6 +43,7 @@ use el_ex_member;
 use el_ex_object;
 use el_ex_vector;
 use el_ex_tuple;
+use el_ex_substitute;
 
 // `Parser::call`'s `size(x)` fallback, where no definition of `size` takes the argument: the
 // bytes `x` occupies — a vector's or a sorted collection's elements times their stride
@@ -232,7 +233,7 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, vec: ir::Node, index: ir::N
   val0 = stored(e, vars, xel, inner);
   stride = el_ex_member::elem_stride(e, inner);
   db = el_schema::content_type(e, ib);
-  ed = type_def_nr(e, ib);
+  ed = el_ex_substitute::type_def_nr(e, ib);
   if val0 == null || stride < 0 || db < 0 || ed < 0 {
     return null;
   }
