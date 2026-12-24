@@ -109,6 +109,31 @@ ledger says so, not at a date".  For the goal above it lacks:
 | **P6 — the build without cargo** | The PR gate, the nightlies and the release build from the seed; `library-ci-reusable.yml`, which every library repository calls at `@main`, and `loft-libs-graphics`'s `browser.yml` and `sanitize.yml`, which build loft with cargo themselves, switched before the cut (R7); `make` targets and scripts call the loft binary; the 388 `#rust` bodies and their parser line go. | One full release cycle in which no job installed a Rust toolchain. | Open |
 | **P7 — the cut** | The Rust project is this repository mirrored whole at the cut tag, history included, nothing filtered (R4).  Then one commit here deletes the Rust paths (`src/**/*.rs`, `tests/**/*.rs`, the crates, `fuzz`, the Cargo files) and moves `src/c/` to a path that no longer says `src`. | G1 and G6 together: every path the deleting commit removes exists in the mirror at the tag, and both builds are green at their tags. | Open |
 
+## What the wrapper tests need first
+
+The 26 files that only run `.loft` files were read test by test, as the cheap end of the
+ledger ([test-ledger-closed.tsv](test-ledger-closed.tsv)).  Of their 66 tests 12 close as
+they stand, 31 need something the `.loft` file or its runner does not have, 11 read the
+compiler's output and belong with that class, 9 test a host tool and 3 leave.  A closed row
+here says the `.loft` file carries every assertion the Rust test makes and passes on the port;
+that it fails on the defect is shown on a build with the defect, on a local checkout.
+
+What the 31 wait on is a short list, and each item is a feature of the test runner or of the
+port, built once:
+
+| Needed | Tests | Note |
+|---|---|---|
+| A run under a switch or with an environment, named in the file's header | 14 | `@ARMED` says it; the port's interpreter does not read most of the switches (`LOFT_STRICT_STORES`, `LOFT_HEADROOM_VERIFY`, the strict-index pair), so such a run passes without being armed.  Four of the 14 are the two lint corpora, which are not in a test directory |
+| A run that must FAIL under a switch | 2 | The control that shows a guard bites; no annotation says it |
+| An expected-output companion, or asserts in the program | 3 | The programs only print: the Rust wrapper is their whole oracle.  Two also want the `--ship` tier, where alone the value-record defect showed |
+| Warnings denied for the file | 1 | The defect is a warning that must not fire |
+| A fresh-process run | 1 | One process per file |
+| A leak guard that counts text buffers | 5 | The store leak guard does not; the port does not read `LOFT_TEXT_TIMELINE` |
+| The same file run several ways | 5 | As built, with a rewrite off, under a verifier |
+
+Two corpora the wrappers run sit under `doc/claude/plans/`, where no runner looks, and
+`tests/c_tail/exits.loft` is refused by the port probed here.
+
 ## What the scripts need first
 
 Read from the 44 gate-level scripts; each line is work that precedes a retarget, or a hazard
