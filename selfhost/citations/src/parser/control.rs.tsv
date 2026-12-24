@@ -48,12 +48,7 @@ registered	@PLN130	the copy manifest the line records into is host tooling the p
 registered	@C182	a call through a function value steps a link-slot return to its record in el_ex_link.loft's wrap_place_call_ref, which cites it	selfhost/src/el_ex_link.loft
 registered	@PLN196	the types a store call hands over are recorded only for the layout baseline (`Data::surviving`, `loft layout`), host tooling the port does not replace
 registered	STORE_RECORDS.md	both sites document cure-off switches of the store-records checker, which the port does not have
-registered	@C67	the port owes it: a missing named refusal (`try`/`catch`, with both blocks skipped); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1094	the port owes it: a missing error wording (`expected A, got B on else` for `if` arms that disagree, telling same-named definitions apart); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1828	the port owes it: a missing named refusal (`{ … }` after `is V` is the field-capture list, not the body); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1919	the port owes it: a missing warning (`constant-condition`, with its vector-slice exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1922	the port owes it: a missing warning (`constant-condition`, with its untyped-`[]` exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#757	the port owes it: a missing advice (`persist-through-field`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#989	the port owes it: a missing error recovery (a capture list that took the body cascades into `Expect token` errors); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#2850	the port answers as Rust on a `for` over a user `next` answering `boolean?` or `vector<integer>?` (measured); no single function carries the rule
 registered	loft#1888	the port owes it: the declared deps of a function whose mid-body `return` hands back one parameter beside a store it made (the buffer alone declared); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91

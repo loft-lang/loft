@@ -103,6 +103,7 @@ fn collect_declared_defs(t: ir::TypeT, out: &vector<integer>) {
 // loft#2435 / @C101 (`@FR-G-Key`): report two different declared types that `want_tp` and
 // `have_tp` hold at the same position under one display name.
 // loft#2435: the pair may sit inside a former (`vector<Fill>`); the message names both declarations.
+// loft#1094: two definitions that render one name are told apart by where each is declared.
 pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT, ctx_s: text, sn_tok: integer) -> boolean {
   if display_type_name(e, want_tp) != display_type_name(e, have_tp) {
     return false;
@@ -113,6 +114,7 @@ pub fn report_same_named_pair(e: el::El, want_tp: ir::TypeT, have_tp: ir::TypeT,
   }
   if !e.first_pass {
     want_nr = snp[0]!;
+    // `@C101`: where one of the pair is the standard library's, the error adds the cure, write `std::X`.
     have_nr = snp[1]!;
     want_s = display_type_name(e, want_tp);
     named_s = if want_nr == type_def_nr(e, want_tp) { want_s } else { el::def(e, want_nr).name };
@@ -1103,6 +1105,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     list = copied;
   }
+  // loft#757: `store_persist_copy` of a collection reached through a field gets `persist-through-field`.
   if !e.first_pass && !callback && def.name == "n_store_persist_copy" && len(list) > 0 && !(el_ir::unspan(list[0]!) is NdVar) {
     arg0_at = if len(vars.arg_syntax) > 0 { el_ex_null::node_start(e, vars.arg_syntax[0]!) } else { call_site_tok };
     el::diag_advice(e, "persist-through-field", if arg0_at > 0 { arg0_at } else { call_site_tok }, "store_persist_copy writes the whole store this collection lives in, and a collection reached through a field shares its container's store — so the file is written for the container (with every sibling collection in it) and will not load back into a bare collection of this type");

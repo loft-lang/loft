@@ -49,9 +49,6 @@ registered	loft#2527	The port builds a literal into a field or an element only f
 registered	@FR-N-Road	A struct literal written into a nullable declared local is built in place by the port's declared-local assignment, read through its base.	selfhost/src/el_ex_place.loft
 registered	loft#900	The decline of an in-place build into a grouped vector element is the port's `builds_into_element`.	selfhost/src/el_ex_place.loft
 registered	DIAGNOSTICS.md	the port owes it: a missing advice (`omitted-field-zero`); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1805	the port owes it: a missing error wording (a radix letter in the wrong case, `{42:B}`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#926	the port owes it: a missing advice (one literal filling two members of a linked collection group); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#2085	the port refuses a short lambda whose position types nothing for it (el_ex_closure: "a short lambda (`|…|`) with no `fn(…)` its position expects"), so no read of an untyped lambda parameter reaches a report
 registered	loft#2497	the port does not refuse a bare variant for want of a context type on either pass (it resolves the name by its enum, el_ex_name::global_name), so it has no first-pass report to defer
-registered	@C138	the port owes it: a struct read from a file with no size (`f#read as S`) reads the record's padded store size (`el_ex_base::record_size`), not its wire width, so every read after the first is misplaced
-registered	@FR-L-Align	the port owes it: a struct read from a file with no size reads the padding `@FR-L-Align` puts in the record's store size as file bytes (`el_ex_base::record_size`), where the wire width has none

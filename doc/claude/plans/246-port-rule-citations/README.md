@@ -8,11 +8,13 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 ## Status
 
 Built — every phase: 317 registers with no citation left to judge, and no comment in the port
-names a `.rs` file (`rs_names.pin` 0).  What stays is the count that only falls: 148 register
+names a `.rs` file (`rs_names.pin` 0).  What stays is the count that only falls: 110 register
 lines say `the port owes it:` (`owed.pin`), each a difference between the port and the Rust that
 @PLN91's parity work and @PLN254 close.  `probes/owed_worklist.py` writes them, classed, to
 `owed-worklist.tsv`, with the 7 of `owed-displaced.tsv`: gaps whose citation a port file of the
-register cites for another site, which a register cannot hold beside the carry.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
+register cites for another site, which a register cannot hold beside the carry.  `owed-probes.tsv` holds what a program on both toolchains showed for 111 of them, each gap
+with its probe under `probes/owed-probes/`; the builds probed are those of ab954c5, which is
+not this tree, so a gap there is measured again on a fresh build before it is built.  Tracked as [@PLN246](https://github.com/loft-lang/plans/issues/246).
 
 ## Goal
 

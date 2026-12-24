@@ -51,10 +51,6 @@ registered	@FR-O-Borrow-Scalar	The port stretches a link's place over the link i
 registered	@PLN101	The port runs the value-struct copy in its own pass, which lifts the never-free mark where it makes a local an owner.	selfhost/src/scope_value_struct.loft
 registered	loft#1472	The port runs the value-struct copy in its own pass, which lifts the never-free mark where it makes a local an owner.	selfhost/src/scope_value_struct.loft
 registered	@FR-R-ElemFirst	The port asks which variables may view a store where it pairs the element-first rewrite's temps with their append.	selfhost/src/ir_elem_pairs.loft
-registered	@PLN125	the port owes it: a missing warning (`never-read`, with its scope-end-hook exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#1837	the port owes it: a missing warning (`lost-write`, whose write-through test reads a promoted text shadow's declared type); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#661	the port owes it: a missing warning (`never-read`, with its pass-1 leftover peel); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	loft#921	the port owes it: a missing advice (`upper-case-local`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1333	the port asks whether a binding has a borrow arm in `has_borrow_arm`, which keeps it	selfhost/src/scope_scan_set.loft
 registered	loft#663	the port owes it: it refuses the shape first ("a `return` with a value of this type: TyVector"; from a borrowing tail, "a function returning a vector from this tail: a borrowing local")
 registered	loft#1543	The port's view walk asks only whether a view is used after its container is disturbed and keeps no link-versus-view fact; a `&` link to a whole container stays live as Rust keeps it on every shape of the attic script a-link-to-a-whole-container-survives-that-containers-growth (p3/settle/mc/p1543.loft), both halves.

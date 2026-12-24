@@ -138,6 +138,7 @@ fn unfilled_cast(e: el::El, rt: ir::TypeT, coalesced: boolean) {
 }
 
 #long "inherited"
+// `@FR-Op-Mark`: an `as` cast finding only an unmarked `fn to_<t>` names it and the `operator` form.
 pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> Ex {
   if ae == null || tn == null {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

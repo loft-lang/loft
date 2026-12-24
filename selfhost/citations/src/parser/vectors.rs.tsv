@@ -23,6 +23,7 @@ port	selfhost/src/scope_fn.loft
 port	selfhost/src/scope_free_vars.loft
 port	selfhost/src/el_definitions.loft
 port	selfhost/src/el_head_cells.loft
+port	selfhost/src/el_ex_append.loft
 registered	@FR-B-Ref-AnnotationOnly	The port's syntax tree reads `!&a` as a unary `&` under the prefix, and `walk_fn_syn_diags` refuses every `&` that is a sub-expression.	selfhost/src/el_diag.loft
 registered	@PLN53	The port reports an undefined prefix operand as it reports any undefined name (`el_diag::unknown_variable`); no pass-1 placeholder reaches its code generator.	selfhost/src/el_ex_name.loft
 registered	LOFT_DECLARATIONS.md	The port reads a `&` scalar link as the scalar it names at every name read (`@FR-B-Ref-Uniform`), so a tuple member is never the link.	selfhost/src/el_ex_name.loft
@@ -48,12 +49,9 @@ registered	@FR-Col-Trie	The keyed-kind question is answered by the port's `keyed
 registered	formal/IMPLEMENTATIONS.md	Its keyed-family note belongs to `is_keyed`, whose port twin `keyed_kind` is kept in the base module.	selfhost/src/el_ex_base.loft
 registered	loft#1070	The port refuses a record member with no store type ("a tuple member copy of a record of this kind") where the Rust keeps a generic's type-variable member uncopied.
 registered	loft#2678	read as missing in the port (`field_append`'s plain branch), but its cell 2678-a-call-reads-the-field-a-literal-replaces-before-it-is-cleared.loft passes on both: no difference measured
-registered	loft#1146	the port owes it: a missing error cure (the `1.0f` suffix for a float item in a `vector<single>`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1170	a deferral counter for an operand pass 1 could not type; the port elaborates such an operand again on the second pass, so it needs no twin
 registered	tests/ownership_drop_gate.baseline	The port refuses a copy of a droppable member out of a live container in its post-scope lints (`copy-of-droppable`), so no tuple member copy of one is built.	selfhost/src/post_scope_lints.loft
 registered	loft#923	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
 registered	@C114	the port owes it: it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
-registered	loft#2563	the port owes it: a missing error wording (a whole keyed collection appended to another: the port says `No matching operator '+='`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@FR-L-Narrow-Enc	the port owes it: the element write asking the one encoding home (`narrow.loft`'s `slot_of`) rather than its own width test; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#1962	the port owes it: a vector literal nested past the parse-depth limit is refused (the port parses no depth limit)
-registered	loft#1196	the port owes it: a comprehension appended (`+=`) to the vector local it reads is built into that local in place (`comprehension_into`), so its loop reads the vector it grows and never ends (`v += [for x in v { x }]`: a timeout in the runner, a capacity overflow in C)

@@ -1413,6 +1413,7 @@ fn derive_monomorph_deps(e: el::El, d: integer, g: integer) {
   f = el::def(e, d).variables;
   code = el::def(e, d).code[0] ?? ir::NdNull;
   whole = !(rb is TyReference || el_types::struct_enum_def(rb) >= 0);
+  // `@FR-O-Oracle`: an instance's return borrow is read off the return-ownership oracle, before any leaf walk.
   own_res = own::return_ownership_now(e.b, d);
   base = match own_res { Borrowed { base: x } => x, Join { base: x } => x, _ => -1 };
   if base >= 0 && base < len(el::def(e, d).attributes) && !el::def(e, d).attributes[base]!.hidden {

@@ -2595,6 +2595,7 @@ fn match_expr(p: Syntax) -> integer? {
 fn match_arm(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    // `@FR-M-Sep` — the comma after an arm is optional here, so a block-bodied arm needs none.
     [first: top_pat, (more: more_top_pat)*, (_c: trailing_comma)?, (g: guard)?, FatArrow, b: arm_body, (_s: trailing_comma)?] => {
       pats = [first];
       pats += more;

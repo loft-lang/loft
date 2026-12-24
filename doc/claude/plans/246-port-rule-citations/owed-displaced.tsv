@@ -1,8 +1,8 @@
 rust	citation	owed
 src/parser/members.rs	@C182	probed, a wrong answer with nothing said: a write to an out-of-line tuple member of a struct field that is not first (`h.p.1 = Tree {…}`) clears a neighbouring field (probes/owed7/c182.loft: `b` reads 0, not 22); `tuple_field_set` reaches `set_field` without the tuple's base
 src/parser/mod.rs	@FR-P-Rule	probed: a left-recursive cursor sub-rule is accepted and runs (probes/owed7/lrec_int.loft), where the rule refuses it; with a record answer the port stops earlier for another reason (`a function returning a record from something other than a literal`)
-src/parser/convert.rs	@C101	a missing error cure (`write std::X` where a program type shadows the standard library's); the program's answer is the same
 src/parser/definitions.rs	@C155	a missing warning (`tail-call-not-jumped`); the program's answer is the same
-src/parser/match_captures.rs	loft#1410	a nullable element's pattern named by `S`'s enum, not the wrapper (`struct_enum_of`); the program's answer and diagnostics are the same
 src/parser/match_fields.rs	loft#1410	a missing error wording (the near-cursor struct refusal names the field that disqualified it); the program's answer is the same
 src/scopes/drops.rs	@FR-O-Owner	the by-name release of a producer-owned vector local (it takes the store-identity release); the program's answer and diagnostics are the same
+src/parser/control.rs	loft#1094	a missing error wording (`expected A, got B on else` for `if` arms that disagree, telling same-named definitions apart); the program's answer is the same
+src/variables/mod.rs	loft#1837	a missing warning (`lost-write`, whose write-through test reads a promoted text shadow's declared type); the program's answer is the same

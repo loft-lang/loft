@@ -16,6 +16,7 @@ port	selfhost/src/scope_use_analysis.loft
 port	selfhost/src/scope_value_struct.loft
 port	selfhost/src/el_diag.loft
 port	selfhost/src/el_ex_match.loft
+port	lib/loft_syntax/src/syntax.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@FR-F-Bound	the port reads, type-checks and builds the #bound check in el_ex_assign (loop_marker, bound_check)	selfhost/src/el_ex_assign.loft
@@ -30,13 +31,11 @@ registered	loft#1621	The port refuses a `limit(…)` bound it cannot carry (`typ
 registered	@PLN11	The whole-program startup cache and a library's compile to native are the Rust driver's; the port's front end keeps no list for either.
 registered	loft#1648	The port reads each source once into a syntax tree both passes walk, so no file can change between them.
 registered	@PLN196	The types a store call hands over and the running world are kept for the layout baseline and the editor (`loft layout`, `loft --serve`), host tooling the port does not replace.
-registered	loft#986	The port's syntax parser opens a block after a control-flow head, beside the issue.	lib/loft_syntax/src/syntax.loft
 registered	loft#1304	A literal handed to a postfix is built apart in the port's assignment, beside the issue; a prefix operand is a node of its own in the tree and never receives the destination.	selfhost/src/el_ex_assign.loft
 registered	@FR-E-Asgn	The port's rebuild watch builds a literal apart when a collection field reads the local it re-initialises.	selfhost/src/el_ex_into.loft
 registered	@FR-R-InPlaceLiteral	The port's rebuild watch builds a literal apart when a collection field reads the local it re-initialises.	selfhost/src/el_ex_into.loft
 registered	loft#756	The port mints a variable for a name in a tuple destructuring's left side, beside the issue.	selfhost/src/el_ex_object.loft
 registered	@FR-T-Destr	The port's tuple destructuring is `destructure_assign`.	selfhost/src/el_ex_object.loft
-registered	@PLN86	The sandbox policy and its admission walk are ported in the port's sandbox module.	selfhost/src/sandbox.loft
 registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound where the assignment is read (`el_vars::LenLocal`).	selfhost/src/el_ex_assign.loft
 registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	loft#2188	A plain local's right-hand side bound as an owned copy on the first pass is the port's assignment, beside the issue.	selfhost/src/el_ex_assign.loft
@@ -68,7 +67,6 @@ registered	@PLN233	Cited on the snapshot only the `LOFT_RETURN_DRIFT` switch rea
 registered	loft#1883	The port reads a tuple field's place under a link in `stored_tuple_dest_node` (`tuple_field_place`).	selfhost/src/el_ex_link.loft
 registered	loft#1923	A vector literal that receives a chain or a subscript is never built into the bound local in the port's assignment, beside the issue.	selfhost/src/el_ex_assign.loft
 registered	@FR-G-Companion	An associated type's bound names resolve in the port's type resolution.	selfhost/src/el_types.loft
-registered	@FR-E-Record	An anonymous record's fields are read by the port's syntax parser (`anon_struct`), which admits no shorthand.	lib/loft_syntax/src/syntax.loft
 registered	loft#1301	The port refuses two bounds requiring one method at two arities (`bound_stubs`) on the first pass, where it makes the stubs, so it keeps no origin for pass 2.
 registered	@FR-Col-Unordered	An `unordered(c)` walk skips the key sort in the port's loop module.	selfhost/src/el_ex_loop.loft
 registered	@FR-I-Last	A loop's `#last` is answered by the port's iterator attributes.	selfhost/src/el_ex_iter_attr.loft
@@ -91,13 +89,8 @@ registered	loft#931	The implicit-narrowing warning stands down for an explicit c
 registered	@PLN116	The postfix `x?` default is the port's null module, which cites the plan.	selfhost/src/el_ex_null.loft
 registered	@C118	A null collection local handed by `&` is given its slot in the port's `link_argument`.	selfhost/src/el_ex_link.loft
 registered	loft#2261	A tuple rebound from its own members reads them from a snapshot in the port's `snapshot_tuple_self_read`, beside the issue.	selfhost/src/el_ex_tuple.loft
-registered	loft#1003	The port's diagnostics carry no fix edits: the deletion span of a redundant coalesce is host tooling it does not replace.
 registered	@FR-E-Asgn-Discharge	The assignment dispatcher peels a postfix `x?` place and refuses `a ?? d` in the port's assignment.	selfhost/src/el_ex_assign.loft
-registered	@FR-G-Prec	The operator levels are the port's syntax parser's productions, one per level.	lib/loft_syntax/src/syntax.loft
-registered	@FR-G-Assoc	Each operator level's fold is the port's syntax parser's productions.	lib/loft_syntax/src/syntax.loft
-registered	@FR-G-Post-Default	`??` is the loosest level of the port's syntax parser (`coalesce_expr`).	lib/loft_syntax/src/syntax.loft
 registered	@FR-G-Lex-Coal	The port lexes through the shared C runtime's lexer (`crt::lex`), which coalesces `??`.
-registered	@FR-P-Alt	A pattern's bound is read above the `|` level in the port's syntax parser (`bound_pat`).	lib/loft_syntax/src/syntax.loft
 registered	@FR-F-Spec	A spec's radix and width are read in the port's format module.	selfhost/src/el_ex_format.loft
 registered	@C167	The advisory feed a registry parse is held against is host tooling the port does not replace.
 registered	@PLN229	A call site's file named from the program's root is the port's `site_file`, which cites the plan; the parameter-write facts kept final across a pass (A3) are a memo the port does not keep.	selfhost/src/el.loft
@@ -123,6 +116,5 @@ registered	@FR-Disp-Trigger	the port owes it: no trigger map — a method, type 
 registered	loft#2912	The port keeps the pass-1 binds it could not lower on the elaborator (`El`), and never renames one onto the return buffer.	selfhost/src/el.loft
 registered	@FR-R-Rebind	The pairs pass 1 proved bound once by a whole parameter copy are the port's `El::param_copy_binds`, read where the copy into the return buffer is lowered.	selfhost/src/el_ex_assign.loft
 registered	loft#2922	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
-registered	@FR-M-Sep	the port owes it: the comma after a block-bodied match arm is optional
 registered	loft#2008	The port counts the staged reads of a keyed destination, which takes no snapshot, in its variable table (`keyed_stage_len`), set by the keyed append and read where the `=` puts its clear.	selfhost/src/el_vars.loft
 registered	@FR-L-CapSelf	the port keeps the rule beside `El`: `el::lambda_self_use` (the refusal) and `el_ex_assign::assignment` (the targets)	selfhost/src/el.loft

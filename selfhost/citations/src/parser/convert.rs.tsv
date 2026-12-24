@@ -31,4 +31,3 @@ registered	loft#1382	The port reads a branch's arms knowing whether it stands as
 registered	loft#1656	The store-text dispatch of a text place handed through a function value is the port bytecode writer's store mask.	lib/loft_bgen/src/bgen.loft
 registered	loft#808	The port's `convert_store` stores a tuple only when every member is already the slot's type, and answers null — refused by name by its caller — for one with a member to convert, a bare `null` among them.
 registered	loft#848	The port's `el_vars` keeps a second-pass mint from taking a name another site holds on the first.	selfhost/src/el_vars.loft
-registered	loft#1094	the port owes it: a missing error wording (`expected X, got Y` does not tell same-named definitions apart); the program's answer is the same — loft-in-loft parity, @PLN91

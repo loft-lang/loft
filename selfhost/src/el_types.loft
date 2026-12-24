@@ -678,6 +678,7 @@ pub fn without_deps(t: ir::TypeT) -> ir::TypeT {
 // `Type::depend`: the variables a type borrows — through a `&` and a `τ?`, a tuple's the union of
 // its elements', without the share marker.  Which index space an entry lives in, frame variables
 // or a callee's attributes, and what the markers mean: DEPS_INVENTORY.md.
+// loft#2369: a type's borrowed variables exclude the marker, so a temporary's reference field borrows none.
 pub fn deps(t: ir::TypeT) -> vector<integer> {
   r: vector<integer> = match t {
     TyText { dep } => dep,

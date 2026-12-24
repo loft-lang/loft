@@ -1221,6 +1221,7 @@ fn classify_append_source(e: el::El, vars: el_vars::Vars, dest_in: ir::TypeT, x:
     _ => x.tp
   };
   is_whole = el_types::is_equal(e, s_tp, dest);
+  // loft#2563 — a whole keyed collection appended to another is refused, a call's result too.
   if is_whole && keyed_kind(dest) && !(dest is TyVector) && source_names_a_collection(e, x.code) {
     dest_nm = el_convert::source_type_name(e, el_types::without_deps(dest));
     content_nm = el_convert::source_type_name(e, el_types::without_deps(content));

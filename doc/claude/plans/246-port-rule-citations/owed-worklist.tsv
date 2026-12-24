@@ -1,9 +1,6 @@
 class	rust	citation	owed
 refuses	src/lexer.rs	@FR-N-Present	the postfix `!` is read with a space before it too (`b = a !;` answers where Rust refuses it), the syntax table having no test that the token starts where the one before ended — loft-in-loft parity, @PLN91
 refuses	src/main.rs	@C67	it refuses a library with natives of its own first (`a library found only by a manifest or the registry`; a glob import, `Unknown function`)
-refuses	src/parser/collections.rs	@FR-I-LoopWord	a missing error recovery (`x#first = e` is refused with a cascade, not one error); the program's answer is the same — loft-in-loft parity, @PLN91
-refuses	src/parser/collections.rs	INCONSISTENCIES.md	it refuses a formatted vector of tuples first (`a formatted vector with no rows yet: no store type`)
-refuses	src/parser/collections.rs	tests/docs/24-json.loft	it refuses a formatted vector of tuples first (`a formatted vector with no rows yet: no store type`)
 refuses	src/parser/definitions.rs	loft#923	it refuses a keyed collection as a vector element first (`a struct field of this type: TyVector` for a field, `a vector of this element type: TyHash` for a local)
 refuses	src/parser/expressions.rs	loft#1961	a body deeper than half the tree-depth limit is refused
 refuses	src/parser/mod.rs	@FR-P-Rule	probed: a left-recursive cursor sub-rule is accepted and runs (probes/owed7/lrec_int.loft), where the rule refuses it; with a record answer the port stops earlier for another reason (`a function returning a record from something other than a literal`) (displaced)
@@ -11,7 +8,6 @@ refuses	src/parser/store_else.rs	@C213	a loop followed by `else` stops the port 
 refuses	src/parser/vectors.rs	@C114	it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
 refuses	src/parser/vectors.rs	loft#1962	a vector literal nested past the parse-depth limit is refused (the port parses no depth limit)
 refuses	src/parser/vectors.rs	loft#923	it refuses a vector of a keyed collection first (`a vector of this element type: TyHash`)
-refuses	src/spent.rs	loft#1585	it refuses a generator stored in a struct field first (refused: a pointer field set to this value: TyIterator)
 refuses	src/variables/mod.rs	loft#663	it refuses the shape first ("a `return` with a value of this type: TyVector"; from a borrowing tail, "a function returning a vector from this tail: a borrowing local")
 other	src/c/mod.rs	@C153	a C generator that names no sibling writer (`cgen_bind` reads the bytecode writer's `re_bind_of`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/c/mod.rs	loft#2620	a unit-wide memo of callee facts (compile speed on a deep call chain); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
@@ -23,23 +19,14 @@ other	src/data.rs	tests/scripts/850	an arity refusal names a method without its 
 other	src/database/types.rs	@FR-R-KeyList	the key content list derived once per type, not per keyed op; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/fill.rs	@FR-R-FastTable	a second operator table with the direct stack path compiled in, for a run whose stack access is fixed; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/lower/decode_structure.rs	@FR-R-SliceInto	the `slice into` arm of a producer's return, a byte-string field read as a built slot (the port declines the root and keeps the built value); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-other	src/ops.rs	@FR-F-Spec-Block	a multi-line text padded as a block (C27)
 other	src/opt/hoist.rs	@FR-O-ViewField	the exit-copies clause of the element pairing (asked with its views); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/opt/hoist.rs	@FR-R-ValueLocal	a tuple parameter excluded from the record input roots (`tuple_param_vars`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/opt/hoist.rs	@FR-R-ValueRecord	the put-ref bind of a view declared null (`view_bind`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-other	src/parser/closures.rs	@FR-O-Oracle	an instance's return borrow read off the return-ownership oracle rather than its own leaf walk (`answer_borrows`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/parser/control.rs	loft#1888	the declared deps of a function whose mid-body `return` hands back one parameter beside a store it made (the buffer alone declared); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-other	src/parser/fields.rs	loft#2369	the pointer marker filtered out of a temporary receiver's deps (`receiver_frame_deps`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-other	src/parser/match_captures.rs	@FR-L-Null-Tag	the tagged `__nullable<S>` excluded from the enums a pattern asks a variant of (`struct_enum_of`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-other	src/parser/match_captures.rs	loft#1410	a nullable element's pattern named by `S`'s enum, not the wrapper (`struct_enum_of`); the program's answer and diagnostics are the same (displaced)
 other	src/parser/members.rs	@C182	probed, a wrong answer with nothing said: a write to an out-of-line tuple member of a struct field that is not first (`h.p.1 = Tree {…}`) clears a neighbouring field (probes/owed7/c182.loft: `b` reads 0, not 22); `tuple_field_set` reaches `set_field` without the tuple's base (displaced)
-other	src/parser/mod.rs	@FR-M-Sep	the comma after a block-bodied match arm is optional
 other	src/parser/mod.rs	loft#2832	the skip of the variant place reset on an enum field the literal just primed; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-other	src/parser/objects.rs	@C138	a struct read from a file with no size (`f#read as S`) reads the record's padded store size (`el_ex_base::record_size`), not its wire width, so every read after the first is misplaced
-other	src/parser/objects.rs	@FR-L-Align	a struct read from a file with no size reads the padding `@FR-L-Align` puts in the record's store size as file bytes (`el_ex_base::record_size`), where the wire width has none
 other	src/parser/operators.rs	loft#953	the test that declines the give-away bit for a call answering the caller's hidden buffer (`answers_caller_buffer`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/parser/vectors.rs	@FR-L-Narrow-Enc	the element write asking the one encoding home (`narrow.loft`'s `slot_of`) rather than its own width test; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-other	src/parser/vectors.rs	loft#1196	a comprehension appended (`+=`) to the vector local it reads is built into that local in place (`comprehension_into`), so its loop reads the vector it grows and never ends (`v += [for x in v { x }]`: a timeout in the runner, a capacity overflow in C)
 other	src/parser/walk_replace.rs	@FR-I-For	a cursor made in a `for` header is recorded in that `for`'s own loop (`current_loop`), where Rust records it in the loop around it; read, not probed — loft-in-loft parity, @PLN91
 other	src/rebind_place.rs	@FR-I-Replace	the walk-replace ranges that admit an in-place rebind; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/rebind_place.rs	@FR-O-Buffer	the composition `x = g(f(x))`, the inner result written into the caller's buffer; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
@@ -48,9 +35,7 @@ other	src/scopes/closure_keep.rs	@FR-F-Ret	leaving `v` out of the holders asked 
 other	src/scopes/drops.rs	@FR-O-Owner	the by-name release of a producer-owned vector local (it takes the store-identity release); the program's answer and diagnostics are the same (displaced)
 other	src/scopes/view_walk.rs	@FR-R-WriteBack	the write-back sparing of a bind whose copy waits for its write-back; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/state/codegen.rs	@FR-H-FreeNull	the kept free against the null sentinel written as a plain free and its reset; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-other	src/state/io.rs	@FR-F-Spec	the runner's text formatting by a type's own spec (C27)
 other	src/state/io.rs	@FR-H-KeepRoom	the room a vector wrapper reached, kept when its store is minted again; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
-other	src/use_analysis.rs	loft#670	a whole-element `OpCopyRecord` counted as a write in the work-buffer dead-store decline; the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 other	src/variables/slots_v2.rs	loft#2620	the offset index over the placed slots (it scans every placed slot instead, which finds the same first blocker); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 emission	src/c/body.rs	@FR-R-GenFrame	its C writer has no scratch set and no `LOFT_NO_GEN_FRAME` switch, so a generator's frame holds every local and temporary; the answers are the same — loft-in-loft parity, @PLN91
 emission	src/c/body.rs	@FR-R-GenStep	its C writer has no step pairs and no `LOFT_NO_GEN_STEP` switch, so a `for` over a cursor steps and tests in two calls; the answers are the same — loft-in-loft parity, @PLN91
@@ -58,21 +43,14 @@ emission	src/c/body/generator.rs	@FR-R-GenFrame	lib/loft_cgen has no frame minim
 emission	src/c/body/generator.rs	@FR-R-GenStep	lib/loft_cgen has no single-call cursor step (no step pairs, no `LOFT_NO_GEN_STEP`); the answers are the same — loft-in-loft parity, @PLN91
 emission	src/compile.rs	@FR-R-GenInline	the port has no generator inliner (src/gen_inline.rs is not ported), so its pass list has no such step; the answers are the same — loft-in-loft parity, @PLN91
 emission	src/copy_view.rs	@C182	the choice operand of a linked tagged child's read (`if tag { payload } else { sentinel }`) in the copy-view operand walk; the port's layout keeps no tagged link and the IR of p3/late/l2c.loft holds no such choice on either side, and the nine probes p3/late/l2c*.loft answer as Rust; the program's answer is the same — loft-in-loft parity, @PLN91
-emission	src/data.rs	loft#1786	a missing error wording (a keyed collection named with its keys, `hash<Elm[name]>`, in the refusal of a local that changes type); the program's answer is the same — loft-in-loft parity, @PLN91
 emission	src/parser/calls.rs	loft#850	a missing error hint (`did you mean the method x.name(…)`, naming who declares it); the program's answer is the same — loft-in-loft parity, @PLN91
-emission	src/parser/control.rs	@C67	a missing named refusal (`try`/`catch`, with both blocks skipped); the program's answer is the same — loft-in-loft parity, @PLN91
-emission	src/parser/control.rs	loft#1094	a missing error wording (`expected A, got B on else` for `if` arms that disagree, telling same-named definitions apart); the program's answer is the same — loft-in-loft parity, @PLN91
+emission	src/parser/control.rs	loft#1094	a missing error wording (`expected A, got B on else` for `if` arms that disagree, telling same-named definitions apart); the program's answer is the same (displaced)
 emission	src/parser/control.rs	loft#1828	a missing named refusal (`{ … }` after `is V` is the field-capture list, not the body); the program's answer is the same — loft-in-loft parity, @PLN91
 emission	src/parser/control.rs	loft#989	a missing error recovery (a capture list that took the body cascades into `Expect token` errors); the program's answer is the same — loft-in-loft parity, @PLN91
-emission	src/parser/convert.rs	loft#1094	a missing error wording (`expected X, got Y` does not tell same-named definitions apart); the program's answer is the same — loft-in-loft parity, @PLN91
-emission	src/parser/definitions.rs	@C119	a missing named refusal (`(a, b)?`, a nullable tuple); the program's answer is the same — loft-in-loft parity, @PLN91
-emission	src/parser/definitions.rs	@FR-Op-Mark	a missing error wording (an `as` cast naming an unmarked `fn to_<t>`); the program's answer is the same — loft-in-loft parity, @PLN91
 emission	src/parser/fields.rs	@FR-N-Coal	a missing error wording (a dense-only method on a nullable receiver names the `?` as the cause); the program's answer is the same — loft-in-loft parity, @PLN91
 emission	src/parser/fields.rs	loft#689	a missing error wording (a scalar range over a hash or a spatial: a range needs an ordered collection); the program's answer is the same — loft-in-loft parity, @PLN91
 emission	src/parser/generics.rs	loft#850	a missing error hint (the receivers a method of that name is declared on); the program's answer is the same — loft-in-loft parity, @PLN91
 emission	src/parser/match_fields.rs	loft#1410	a missing error wording (the near-cursor struct refusal names the field that disqualified it); the program's answer is the same (displaced)
-emission	src/parser/objects.rs	loft#1805	a missing error wording (a radix letter in the wrong case, `{42:B}`); the program's answer is the same — loft-in-loft parity, @PLN91
-emission	src/parser/vectors.rs	loft#2563	a missing error wording (a whole keyed collection appended to another: the port says `No matching operator '+='`); the program's answer is the same — loft-in-loft parity, @PLN91
 emission	src/state/mod.rs	@FR-E-Report	a missing log position (a recoverable fault is recorded without where it stands); the program's answer is the same — loft-in-loft parity, @PLN91
 emission	src/test_runner.rs	@FR-R-InlineLeaf	a missing coverage count (a leaf the inliner replaced reads as never entered); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/data.rs	@FR-E-Truthy-1	a missing warning (the never-null lints — `redundant-coalesce`, `redundant-null-negation`, `constant-condition` and the two beside them — that ask whether a non-null slot can read null); the program's answer is the same — loft-in-loft parity, @PLN91
@@ -82,39 +60,23 @@ diagnostic-extra	src/diagnostics.rs	loft#1003	a missing advice (the fix whose ed
 diagnostic-extra	src/lexer.rs	@PLN131	a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/lexer.rs	loft#1003	a missing fix (a diagnostic carries no edit, so the unescaped-brace fix is not offered); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/calls.rs	@PLN131	a missing advice (a call of a `#superseded` function); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/control.rs	loft#1919	a missing warning (`constant-condition`, with its vector-slice exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/control.rs	loft#1922	a missing warning (`constant-condition`, with its untyped-`[]` exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/control.rs	loft#757	a missing advice (`persist-through-field`); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/convert.rs	@C101	a missing error cure (`write std::X` where a program type shadows the standard library's); the program's answer is the same (displaced)
 diagnostic-extra	src/parser/definitions.rs	@C155	a missing warning (`tail-call-not-jumped`); the program's answer is the same (displaced)
 diagnostic-extra	src/parser/definitions.rs	@FR-R-Escape	a missing advice (`api-copies-collection` / `api-redoes-per-field`); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/definitions.rs	@FR-R-Rebind	a missing advice (`api-copies-collection` / `api-redoes-per-field`); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/definitions.rs	@FR-R-ValueRecord	a missing advice (`api-copies-collection` / `api-redoes-per-field`); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/definitions.rs	@PLN87	a missing advice (`slow-reference-parameter` on a `&` heap struct parameter never reassigned); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/definitions.rs	loft#1003	a missing advice and warnings (`not-null-deprecated`, `needless-reference-parameter`, `needless-const-parameter`, with their fixes); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/expressions.rs	loft#1837	a missing warning (`dead-assignment` / `never-read`, with its `&text` shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/fields.rs	@FR-T-Paren	a missing error cure (`.<number>` on a non-tuple: `(e)` is grouping, index a vector); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/fields.rs	loft#1003	a missing warning (the text-slice `..len(s)` and char-versus-byte units lint); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/fields.rs	loft#1461	a missing error cure (`.<number>` on a non-tuple: `(e)` is grouping, index a vector); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/fields.rs	loft#1733	a missing error cure (`Sh.Dot { r: 1 }` names the `Sh::Dot {…}` constructor); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/imports.rs	tests/fixtures/libs/graphics	a missing warning and advice (`module-name-shadowed`, which this fixture exercises); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/objects.rs	DIAGNOSTICS.md	a missing advice (`omitted-field-zero`); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/objects.rs	loft#926	a missing advice (one literal filling two members of a linked collection group); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/operators.rs	loft#1003	a missing warning (`redundant-coalesce`, with its deletion edit); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/parser/operators.rs	loft#1593	a missing warning (`redundant-coalesce`); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/parser/vectors.rs	loft#1146	a missing error cure (the `1.0f` suffix for a float item in a `vector<single>`); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/scopes/disturbance.rs	@FR-H-Materialise	a missing advice (`view-copied`, for a view the port does materialise); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/use_analysis.rs	@C182	a missing warning (`lost-write`, the dead-after-write half); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/use_analysis.rs	@F126	a missing warning (`lost-write`, the dead-store half); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/use_analysis.rs	@FR-F-ParamTuple	a missing warning (`double-move`, with its tuple-shadow exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/use_analysis.rs	loft#1227	a missing warning (`linked-group-double-fill`); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/use_analysis.rs	loft#1397	a missing warning (`variant-overwritten-binding`); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/use_analysis.rs	loft#2026	a missing warning (`lost-write`, with its bound-only-to-null exemption); the program's answer is the same — loft-in-loft parity, @PLN91
 diagnostic-extra	src/use_analysis.rs	tests/frontend_counts.rs	a missing warning (`lost-write`, the dead-after-write half this test counts); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/variables/mod.rs	@PLN125	a missing warning (`never-read`, with its scope-end-hook exemption); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/variables/mod.rs	loft#1837	a missing warning (`lost-write`, whose write-through test reads a promoted text shadow's declared type); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/variables/mod.rs	loft#661	a missing warning (`never-read`, with its pass-1 leftover peel); the program's answer is the same — loft-in-loft parity, @PLN91
-diagnostic-extra	src/variables/mod.rs	loft#921	a missing advice (`upper-case-local`); the program's answer is the same — loft-in-loft parity, @PLN91
+diagnostic-extra	src/variables/mod.rs	loft#1837	a missing warning (`lost-write`, whose write-through test reads a promoted text shadow's declared type); the program's answer is the same (displaced)
 instrument	src/native.rs	loft#1806	a frame's parameters in the stack trace's `arguments`
 instrument	src/parser/dispatch.rs	@FR-Disp-World	the open dispatch profile (per-spelling stubs and their rebuild for a live-reload host); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 instrument	src/parser/sandbox.rs	@FR-F-Order	its admission report lists the capability errors per designated function in definition order, where Rust sorts them by the position of the reference — the same lines, in another order when a lambda reaches a symbol (loft-in-loft parity, @PLN91)

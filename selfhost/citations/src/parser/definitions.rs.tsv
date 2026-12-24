@@ -14,6 +14,8 @@ port	selfhost/src/el_types.loft
 port	selfhost/src/el_upgrade.loft
 port	selfhost/src/el_diag.loft
 port	selfhost/src/sandbox.loft
+port	selfhost/src/el_ex_cast.loft
+port	selfhost/src/el_amp_advice.loft
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built
 registered	@PLN204	no plan file in the repo (R2): the port cites WIDTH32.md, the 32-bit regime's doc
 registered	@FR-B-View-Base	A struct constant's element is copied where a bind reads it, at the use site, not at the constant's declaration.	selfhost/src/el_vars.loft
@@ -30,14 +32,10 @@ registered	@FR-L-Upgrade-Source	The port records no default sources: their one r
 registered	@FR-L-Upgrade-Routine	The port refuses a store load in a program with `upgrade` routines by name (`synth_upgrade_drain`), so it makes no routine.
 registered	loft#703	A keyed collection field default builds a value, and the port refuses it by name (`field_default_value`: "a field default of this kind").
 registered	@FR-H-Copy-Refuse	The refusal of a copy that reaches a generator handle is the port's post-scope lint, so the copy cascade has no iterator arm to skip.	selfhost/src/post_scope_lints.loft
-registered	@C119	the port owes it: a missing named refusal (`(a, b)?`, a nullable tuple); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	@FR-Op-Mark	the port owes it: a missing error wording (an `as` cast naming an unmarked `fn to_<t>`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@FR-R-Escape	the port owes it: a missing advice (`api-copies-collection` / `api-redoes-per-field`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@FR-R-Rebind	the port owes it: a missing advice (`api-copies-collection` / `api-redoes-per-field`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	@FR-R-ValueRecord	the port owes it: a missing advice (`api-copies-collection` / `api-redoes-per-field`); the program's answer is the same — loft-in-loft parity, @PLN91
-registered	@PLN87	the port owes it: a missing advice (`slow-reference-parameter` on a `&` heap struct parameter never reassigned); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1003	the port owes it: a missing advice and warnings (`not-null-deprecated`, `needless-reference-parameter`, `needless-const-parameter`, with their fixes); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#923	the port owes it: it refuses a keyed collection as a vector element first (`a struct field of this type: TyVector` for a field, `a vector of this element type: TyHash` for a local)
 registered	loft#2227	the port owes it: it loads no `#native` library of its own (the VM holds the standard library's natives only, `lib/loft_vm/src/native_table.loft`), so a native answering a heap value never reaches this check
 registered	tests/fixtures/c_abi	The fixture is the Rust tree's ABI probe, which showed a run-time caller cannot detect a wrong arity; the port checks a `#c` binding's signature against its declaration where it is declared, as the Rust does (the plan 246 cells w29 and x07 pass both halves).
-registered	@FR-F-Spec	the port keeps the format spec in its format elaboration	selfhost/src/el_ex_format.loft

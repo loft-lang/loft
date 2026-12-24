@@ -7,6 +7,5 @@ registered	@PLN165	the port marks a type variable's slice element read with its 
 registered	@FR-P-Cap-Fresh	the port materialises a rest or a run into a fresh vector in the elaborator's pattern file (`slice_vector`)	selfhost/src/el_ex_pattern.loft
 registered	@FR-H-Alloc	the port refuses a projected repetition field of a heap type (`slice_vector`: "a projected repetition field of this type"), so it makes no field view
 registered	loft#2544	the port reads an `is` capture list in the syntax library (`is_cap_next`)	lib/loft_syntax/src/syntax.loft
-registered	@FR-L-Null-Tag	the port owes it: the tagged `__nullable<S>` excluded from the enums a pattern asks a variant of (`struct_enum_of`); the program's answer and diagnostics are the same — loft-in-loft parity, @PLN91
 registered	loft#1870	A `reference<E>` field to a struct enum is matched as the enum it points at by the port's `struct_enum_of`; the suite cell P-Point/a-field-sub-pattern-asks-the-record-a-reference-field-points-at passes loft-in-loft.	selfhost/src/el_ex_match.loft
 registered	loft#1579	The recursive `reference<E>` shape the cycle refusal asks for is matched as the enum it points at by the port's `struct_enum_of`; the suite cell P-Point/a-field-sub-pattern-asks-the-record-a-reference-field-points-at passes loft-in-loft.	selfhost/src/el_ex_match.loft

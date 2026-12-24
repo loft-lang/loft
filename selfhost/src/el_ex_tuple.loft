@@ -1423,6 +1423,8 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, a
 // with its `?` on — `v[i]` by a variable index, `h[k]` by a key (`@FR-Col-Lookup`) — still
 // answers its members.
 #long "inherited"
+// `@FR-T-Paren`: `.<n>` on a scalar is refused with the cure that `(e)` is grouping, not a 1-tuple.
+// loft#1461: `.<n>` on a non-tuple is refused by the receiver's type, with its kind's cure (`[n]`).
 fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer) -> Ex {
   if te == null {
     el::refuse(e, "a tuple member with no subject");

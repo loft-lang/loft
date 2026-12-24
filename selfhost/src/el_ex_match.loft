@@ -1951,6 +1951,7 @@ pub fn sibling_variants(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
 // The struct-enum whose variants a pattern names when it is written against a slot of type `t`
 // (`@FR-M-Unit`, `@FR-M-Variant` asked of a slot type): a value typed as one variant names its
 // enum.
+// loft#1410: a nullable element's pattern names the element's own enum (`[Id { x }]` on `vector<Tok?>`).
 pub fn struct_enum_of(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
@@ -2130,6 +2131,7 @@ fn cursor_defect(e: el::El, d_nr: integer) -> text {
   "it has no integer `pos` field, so nothing says where the pattern starts"
 }
 
+// `@FR-L-Null-Tag`: a `__nullable<S>` element is named `S?`, never an enum a pattern asks a variant of.
 fn slice_element_name(e: el::El, elm: ir::TypeT) -> text {
   if is_nullable_wrapper(e, elm) {
     sd = el_ex_into::nullable_payload(e, el_types::struct_enum_def(elm));

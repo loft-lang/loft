@@ -8,11 +8,9 @@ lib/loft_ir/src/loft_ir.loft	port only: the package entry
 lib/loft_opt/src/loft_opt.loft	port only: the package entry
 lib/loft_syntax/src/loft_syntax.loft	port only: the package entry
 lib/loft_vm/src/fill.loft	generated from the #loft operator templates in default/*.loft
-lib/loft_vm/src/fill_run.loft	port only: one run-image definition called through the generated operator table
 lib/loft_vm/src/loft_vm.loft	port only: the package entry
 lib/loft_vm/src/native_names.loft	port only: the standard library's native symbol table
 lib/loft_vm/src/native_table.loft	port only: a plain program's natives by OpStaticCall number
-selfhost/src/el_ex_append.loft	an elaborator part split out of el_ex_place.loft; its sources are linked when P3 reads it
 selfhost/src/el_ex_builtin.loft	an elaborator part: the built-in calls the elaborator writes; its sources are linked when P3 reads it
 selfhost/src/el_ex_parallel.loft	an elaborator part: the parallel expression; its sources are linked when P3 reads it
 selfhost/src/el_ex_proof.loft	an elaborator part: narrowing proofs; its sources are linked when P3 reads it

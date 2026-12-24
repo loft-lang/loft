@@ -1,0 +1,23 @@
+struct Node { v: integer, next: Node? }
+struct Hold { a: integer, p: (integer, Node?), z: integer }
+fn main() {
+  h: Node? = null;
+  for i in 1..5 { h = Node { v: i, next: h }; }
+  s = 0;
+  cur = h;
+  #ends "the list ends"
+  while cur != null {
+    s = s * 10 + cur.v;
+    cur = cur.next;
+  }
+  println("{s}");
+  w = Hold { a: 1, p: (7, Node { v: 5, next: Node { v: 6 } }), z: 9 };
+  t = 0;
+  q = w.p.1;
+  #ends "the list ends"
+  while q != null {
+    t = t * 10 + q.v;
+    q = q.next;
+  }
+  println("{t} {w.a} {w.p.0} {w.z}");
+}

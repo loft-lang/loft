@@ -421,6 +421,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     // loft#2302: only this `??`'s own left operand, a not-null field read, makes the coalesce redundant.
     nn_fld = el_ex_null::not_null_field_name(e, l, x.tp);
     if nn_fld != "" {
+      // loft#1003 — a `??` after a not-null field read is warned as `redundant-coalesce`.
       el::diag_warn(e, "redundant-coalesce", e.p.nodes[l].at, "Redundant null coalescing — '{nn_fld}' is 'not null', default is never used");
     }
   }

@@ -37,7 +37,6 @@ registered	loft#1297	The port raises no `redundant-null-check` warning and its d
 registered	loft#1791	The port's `??` marks only its own left operand as a coalesced cast (`vars.dn4_coalesce`, set in `el_ex_binary::coalesce` and cleared at the head of `cast_expr`), so no narrowing target outlives its cast.
 registered	loft#1804	The port refuses a bare narrowing cast that no constant answers (`cast_expr_to`'s refusal "a narrowing cast no constant answers"), so it names no cures.
 registered	loft#2209	The port builds a record's default from its definition number (`el_ex_object::object_fresh` in `el_ex_null::postfix`), with no source sub-parse that a module could misname.
-registered	loft#1003	the port owes it: a missing warning (`redundant-coalesce`, with its deletion edit); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1593	the port owes it: a missing warning (`redundant-coalesce`); the program's answer is the same — loft-in-loft parity, @PLN91
 registered	loft#1615	the write-back arm of `OpGetShortSpare`, which nothing emits since @C127; the port needs no twin
 registered	@FR-Const-Bind	The port refuses the rebind of a `const` binding and lets its contents be written in its assignment elaborator.	selfhost/src/el_ex_assign.loft
