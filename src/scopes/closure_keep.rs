@@ -17,7 +17,13 @@ impl Scopes<'_> {
     /// The holders a store-identity test may read at this point: those with a DOMINATING
     /// bind (`fnref_bound`), so none is read out of a slot nothing has written (SLOTS.md § the
     /// reserve does not initialise).  A record is pre-initialised at the function's head.
+    ///
+    /// None in a frame whose binds all move ([`ClosureKeep::one_name`]): no other name can hold
+    /// the store, so nothing is asked.
     pub(super) fn closure_keep_live(&self, except: &[u16]) -> Vec<u16> {
+        if self.closure_keep.one_name {
+            return Vec::new();
+        }
         self.closure_keep
             .holders
             .iter()
@@ -869,6 +875,13 @@ impl Scopes<'_> {
         post.extend(link_post);
         post.push(v_set(tmp, Value::Null));
         post.extend(track);
+        // The move: `v` owns the closure from here on, and the name it came from holds nothing.
+        if self.closure_keep.one_name
+            && let Value::Var(from) = rhs.unspan()
+        {
+            let from = *self.var_mapping.get(from).unwrap_or(from);
+            post.push(v_set(from, Value::Null));
+        }
         Some((pre, post))
     }
 
@@ -1046,6 +1059,9 @@ impl Scopes<'_> {
 #[derive(Default)]
 pub(crate) struct ClosureKeep {
     pub(super) gated: bool,
+    /// @PLN239 P5 S5 — every bind of one holder to another moves the closure, so each closure has
+    /// one name at every point and every release is a plain one ([`binds_all_move`]).
+    pub(super) one_name: bool,
     pub(super) records: Vec<u16>,
     /// Gated because a fn-ref bound to a record build is re-bound to a lambda that captures
     /// nothing: the frame's records are then released even where the return may hold one,
@@ -1428,10 +1444,12 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         .copied()
         .filter(|h| !foreign.contains(h))
         .collect();
+    out.one_name = !mirrored && binds_all_move(&out, data, function, code);
     if crate::env_once!(std::env::var_os("LOFT_TRACE_CLOSURE_KEEP").is_some()) {
         eprintln!(
-            "[closure-keep] {}: records {:?} holders {:?} owning {:?}",
+            "[closure-keep] {}: one-name {} records {:?} holders {:?} owning {:?}",
             function.name,
+            out.one_name,
             out.records
                 .iter()
                 .map(|&v| function.name(v).to_string())
@@ -1447,6 +1465,121 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         );
     }
     out
+}
+
+/// @PLN239 P5 S5, `@FR-L-CapKeep` — does every bind `f = g` in the frame leave `g` unread, so that
+/// the bind is a move and no two names ever hold one closure?
+///
+/// Taken only where the whole frame is decided: it builds no closure record itself, has no
+/// `&fn(…)` parameter, and each holder is an uncaptured local set from null, a plain function, a
+/// call that is handed no closure (its answer is a value of its own), or another holder.  Beside
+/// those binds a holder is called or returned, nothing else.  Any other mention answers no, which
+/// leaves the frame to the store tests it has today.  `LOFT_NO_KEEP_MOVE=1` always answers no.
+fn binds_all_move(keep: &ClosureKeep, data: &Data, function: &Function, code: &Value) -> bool {
+    if crate::env_once!(std::env::var_os("LOFT_NO_KEEP_MOVE").is_some())
+        || !keep.records.is_empty()
+        || !keep.confined_records.is_empty()
+        || !keep.links.is_empty()
+        || keep
+            .holders
+            .iter()
+            .any(|h| !keep.owning.contains(h) || function.is_captured(*h))
+    {
+        return false;
+    }
+    let holder = |n: &Value| match n.unspan() {
+        Value::Var(x) if keep.holders.contains(x) => Some(*x),
+        _ => None,
+    };
+    let mut known = true;
+    // Every read of a holder as a value, and those that are a bind or a return.
+    let (mut reads, mut placed) = (0usize, 0usize);
+    let mut sources: Vec<u16> = Vec::new();
+    code.walk(&mut |n| {
+        if holder(n).is_some() {
+            reads += 1;
+        }
+        match n.unspan() {
+            Value::Set(h, rhs) if keep.holders.contains(h) => match rhs.unspan() {
+                Value::Var(g) if g != h && keep.holders.contains(g) => {
+                    placed += 1;
+                    sources.push(*g);
+                }
+                _ => known &= Scopes::rhs_is_another_closure(rhs, *h, function, data),
+            },
+            Value::Return(v) if holder(v).is_some() => placed += 1,
+            _ => {}
+        }
+    });
+    if let Value::Block(b) = code.unspan()
+        && b.operators.last().is_some_and(|l| holder(l).is_some())
+    {
+        placed += 1;
+    }
+    sources.sort_unstable();
+    sources.dedup();
+    known && reads == placed && sources.iter().all(|&g| dead_after_each_bind(code, g))
+}
+
+/// Is holder `g` read by nothing after any bind `f = g`?  Yes where one statement list holds every
+/// mention of `g` and sets it before it reads it, so no pass and no jump brings an old value
+/// back, and no statement after the bind, up to the end of that list, mentions `g`.  A bind in a
+/// loop inside that list may be reached again without the set, and answers no.
+fn dead_after_each_bind(code: &Value, g: u16) -> bool {
+    fn mentions(n: &Value, g: u16) -> bool {
+        var_mentions_in(n).contains_key(&g)
+    }
+    /// The innermost statement list that holds every mention of `g`.
+    fn home(n: &Value, g: u16) -> Option<&[Value]> {
+        let inner = |parts: &[&'_ Value]| parts.iter().filter(|p| mentions(p, g)).count() == 1;
+        match n.unspan() {
+            Value::Block(b) | Value::Loop(b) => list_home(&b.operators, g),
+            Value::Insert(ops) => list_home(ops, g),
+            Value::If(c, t, e) if inner(&[c, t, e]) => [c, t, e]
+                .into_iter()
+                .find(|p| mentions(p, g))
+                .and_then(|p| home(p, g)),
+            _ => None,
+        }
+    }
+    fn list_home(ops: &[Value], g: u16) -> Option<&[Value]> {
+        let mut at = ops.iter().filter(|op| mentions(op, g));
+        match (at.next(), at.next()) {
+            (Some(one), None) => home(one, g),
+            _ => Some(ops),
+        }
+    }
+    /// No statement after a bind of `g` in `ops` mentions it.
+    fn unread(ops: &[Value], g: u16) -> bool {
+        ops.iter().enumerate().all(|(i, op)| {
+            !binds(op, g) || (within(op, g) && !ops[i + 1..].iter().any(|o| mentions(o, g)))
+        })
+    }
+    fn binds(n: &Value, g: u16) -> bool {
+        n.any_node(&mut |m| {
+            matches!(m.unspan(), Value::Set(_, v) if matches!(v.unspan(), Value::Var(x) if *x == g))
+        })
+    }
+    fn within(n: &Value, g: u16) -> bool {
+        match n.unspan() {
+            Value::Set(_, v) => matches!(v.unspan(), Value::Var(x) if *x == g),
+            Value::Block(b) => unread(&b.operators, g),
+            Value::Insert(ops) => unread(ops, g),
+            Value::If(c, t, e) => {
+                !binds(c, g)
+                    && [t, e]
+                        .into_iter()
+                        .all(|arm| !binds(arm, g) || within(arm, g))
+            }
+            _ => false,
+        }
+    }
+    let Some(ops) = home(code, g) else {
+        return false;
+    };
+    let first = ops.iter().find(|op| mentions(op, g));
+    matches!(first.map(Value::unspan), Some(Value::Set(x, v)) if *x == g && !mentions(v, g))
+        && unread(ops, g)
 }
 
 /// loft#1610, `@FR-L-CapOwn` — the closure record types whose every value is confined to one
