@@ -384,6 +384,26 @@ impl Parser {
         let mut promoted = 0;
         let trace = crate::keys::trace_work_buffer();
         let ops = Ops::new(&self.data);
+        // A variable's number follows what the build parsed before it, and the promoted locals
+        // become parameters in that order.  Under `LOFT_RENUMBER_VARS` they are put in the
+        // order the body first names them, once all are promoted (`order_promoted`).
+        let by_use: Vec<String> = if crate::keys::renumber_vars_enabled() {
+            let mut seen: Vec<u16> = Vec::new();
+            code.walk(&mut |n| {
+                if let Some(w) = n.var_named_here()
+                    && w < self.vars.count()
+                    && !seen.contains(&w)
+                {
+                    seen.push(w);
+                }
+            });
+            seen.iter()
+                .map(|&w| self.vars.name(w).to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut taken: Vec<String> = Vec::new();
         for v in 0..self.vars.count() {
             let Some(db) = self.work_buffer_candidate(v) else {
                 continue;
@@ -415,6 +435,7 @@ impl Parser {
                         }
                         continue;
                     };
+                    taken.push(self.vars.name(v).to_string());
                     self.promote_one(&mut code, v, db, &ops);
                     crate::rewrite_census::fired("R-WorkBuffer", 1);
                     promoted += 1;
@@ -443,6 +464,9 @@ impl Parser {
                 }
             }
         }
+        if taken.len() > 1 && !by_use.is_empty() {
+            self.order_promoted(&mut code, d, &taken, &by_use);
+        }
         self.data.definitions[d as usize].code = code;
         std::mem::swap(
             &mut self.vars,
@@ -450,6 +474,55 @@ impl Parser {
         );
         self.context = saved_ctx;
         promoted
+    }
+
+    /// Put the locals this pass promoted (`taken`) in the order the body first names them
+    /// (`by_use`): the variable numbers and the hidden attributes they hold are permuted
+    /// together, so attribute order stays variable order (`move_after_arguments`).  @PLN253.
+    fn order_promoted(&mut self, code: &mut Value, d: u32, taken: &[String], by_use: &[String]) {
+        let var_of = |vars: &Function, name: &str| {
+            (0..vars.count()).find(|&u| vars.is_argument(u) && vars.name(u) == name)
+        };
+        let attr_of = |data: &Data, name: &str| {
+            data.def(d)
+                .attributes
+                .iter()
+                .position(|a| a.work_buffer && a.name == name)
+        };
+        let mut slots: Vec<u16> = Vec::new();
+        let mut attrs: Vec<usize> = Vec::new();
+        for name in taken {
+            let (Some(v), Some(a)) = (var_of(&self.vars, name), attr_of(&self.data, name)) else {
+                return;
+            };
+            slots.push(v);
+            attrs.push(a);
+        }
+        slots.sort_unstable();
+        attrs.sort_unstable();
+        let mut wanted: Vec<&String> = taken.iter().collect();
+        wanted.sort_by_key(|n| by_use.iter().position(|b| b == *n).unwrap_or(usize::MAX));
+        for (i, name) in wanted.iter().enumerate() {
+            let (Some(v), Some(a)) = (var_of(&self.vars, name), attr_of(&self.data, name)) else {
+                return;
+            };
+            if v != slots[i] {
+                let (x, y) = (slots[i], v);
+                let tmp = self.vars.count();
+                Self::renumber_frame_var(code, y, tmp);
+                Self::renumber_frame_var(code, x, y);
+                Self::renumber_frame_var(code, tmp, x);
+                self.vars.renumber_frame_in_types(y, tmp);
+                self.vars.renumber_frame_in_types(x, y);
+                self.vars.renumber_frame_in_types(tmp, x);
+                self.vars.swap_variables(x, y);
+            }
+            if a != attrs[i] {
+                self.data.definitions[d as usize]
+                    .attributes
+                    .swap(a, attrs[i]);
+            }
+        }
     }
 
     /// The shape test on the variable table alone: a plain local `v: vector<τ> = []` with a

@@ -142,9 +142,9 @@ past what its row says.
 
 | file | lines | function | what differs |
 |---|---|---|---|
-| `el_ex_if` | 116 | `if_expr_inner` | a pooled work-buffer parameter is named after another local (`deps` in the cut, `ds` alone): B1b's kind |
-| `el_ex_into` | 136 | `staged_self_update` | one `__ref` more in the cut; `R-Reuse` 8 against 6 |
-| `el_ex_loop` | 145 | `format_for`, `comprehension_into` | who owns `value` and `fss`: a move in one, a free in the other |
+| `el_ex_if` | 8 | `if_expr_inner` | the null-inits of two work buffers and their backings stand in another order; the claim trace reads the same in both builds as far as it was read |
+| `el_ex_into` | 136 | `staged_self_update` | `assignment`'s return class: owned where the cut's scan asks, a join of unknown base in the header (B12) |
+| `el_ex_loop` | 145 | `format_for`, `comprehension_into` | a local bound from a call carries one dep more alone (`lt`: `[42, 69, 65]` against `[69, 65]`), the callee's return deps equal |
 | `el_ex_pattern` | 323 | `struct_alternative` | the place `rtag` is released |
 | `el_ex_base` | 3343 | `mid_deliver` | `R-Rebind` fires twice in the cut, never alone: a form B10's fact does not reach |
 | `el_ex_tuple` | 4393 | `rewrite_tail_tuple_with_w` | `__retbuf` is parameter 5 alone, later in the cut; `H-SwapRebind` 2 against 1 |
@@ -221,6 +221,19 @@ What the 57 units and the 2 refusals hold, by blocker:
   whole build (`el_walk_replace`).  And `literal_moves_in` counted a bind from a call as an
   owning one only where the callee's code was read: a callee bodied elsewhere counts too, so
   the literal's buffer hands its store on and no witness is paired (`el_ex_store`).
+- **B12 — the promoted locals' order, fixed; a return class that depends on when it is
+  asked, open.**  Phase A promoted a function's work-buffer locals in variable-number order,
+  and the numbers follow what the build parsed before: under the switch
+  `order_promoted` puts them, variables and hidden attributes together, in the order the
+  body first names them (`el_ex_if`: 116 lines to 8).
+  Open: the scope pass asks a callee's return class (`use_analysis::return_ownership`) of
+  the body as it stands at that moment, and the pass goes file by file, so the answer
+  follows how many of the callee's own callees the pass has reached.  Measured on the whole
+  build of the elaborator, over the 1782 uniquely named callees a bind asks about: 42 were
+  answered other than the class the header records at the end of the build, 124 have a class
+  as parsed that is not the final one, and about 25 were answered two ways by two callers
+  (`compound`: owned 4 times, a join of unknown base 9 times).  One value in a header
+  cannot give a file built alone both answers.  `el_ex_into` is this.
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
   `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced
