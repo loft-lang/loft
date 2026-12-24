@@ -291,6 +291,15 @@ impl FnWriter<'_> {
                 self.line(ind, &step);
                 Ok(Some(E::new(t, super::kind_of(c))))
             }
+            // `@FR-G-Closure` — the closure moves into the frame that reads it.
+            ("OpCoroutineAdopt", [g, Value::Var(f)]) if self.shapes[*f as usize] == CType::Fn => {
+                let g = as_ref(self.expr(g, ind)?)?;
+                let f = self.var(*f);
+                Ok(Some(E::new(
+                    format!("loft_gen_adopt(cx, {g}, &{f}, loft_drop_closure)"),
+                    K::Ref,
+                )))
+            }
             ("OpCoroutineRetain", [g]) => {
                 let g = self.expr(g, ind)?;
                 Ok(Some(E::new(

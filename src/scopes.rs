@@ -82,6 +82,7 @@ mod branches;
 mod buffer_detach;
 mod buffers;
 mod by_index;
+mod called_closures;
 pub(crate) use buffers::{body_block_mut, free_ops};
 pub(crate) use by_index::{
     rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index,
@@ -1022,6 +1023,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         write_out_joined_copies(&mut orig_code, &orig_vars, data);
         reassociate_coalesce_chains(&mut orig_code, &mut orig_vars, data);
         retain_shared_handles(d_nr, &mut orig_code, &orig_vars, data, database);
+        called_closures::closures_outlive_their_frames(&mut orig_code, &mut orig_vars, data);
         tuple_fn_mirror::mirror_tuple_fn_members(&mut orig_code, &mut orig_vars);
         crate::data::checkpoint_def("scopes/scan", data, d_nr);
         // Phase 1: the normal scan → apply → set-scope pass.

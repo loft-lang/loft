@@ -4651,6 +4651,17 @@ impl State {
             self.code_add(var_pos);
             return Type::Void;
         }
+        // `@FR-G-Closure` — `OpCoroutineAdopt(gen, f)` names the fn-ref VARIABLE: the handle is
+        // pushed, and the op nulls the slot's closure half in place.
+        if stack.data.def(op).name() == "OpCoroutineAdopt"
+            && let [handle, Value::Var(v)] = parameters
+        {
+            self.generate(handle, stack, false);
+            let var_pos = stack.var_pos(*v);
+            stack.add_op("OpCoroutineAdopt", self);
+            self.code_add(var_pos);
+            return stack.data.def(op).returned().clone();
+        }
         // loft#1636 — `OpFnRefClosure(f)` names the fn-ref VARIABLE; the op pushes its
         // closure half, read in place.
         if stack.data.def(op).name() == "OpFnRefClosure"

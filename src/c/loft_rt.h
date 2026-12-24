@@ -3161,7 +3161,10 @@ typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *fr
      * (`taken_idx`, `taken_nxt`, `taken_rem`): the next step has them to replace. */
     uint8_t track;
     loft_int pending_idx; loft_int pending_nxt; loft_int taken_idx; loft_int taken_nxt;
-    loft_gen_rem pending_rem; loft_gen_rem taken_rem; } loft_gen_slot;
+    loft_gen_rem pending_rem; loft_gen_rem taken_rem;
+    /* `@FR-G-Closure` — the closures moved into this frame (`loft_gen_adopt`), released with it. */
+    struct loft_gen_own *own; } loft_gen_slot;
+typedef struct loft_gen_own { loft_fn f; void (*drop)(loft_cx *cx, loft_fn f); struct loft_gen_own *next; } loft_gen_own;
 
 static loft_gen_slot *loft_active_gen(loft_cx *cx) {
     if (!cx->active_gen_uid) return 0;
@@ -3187,6 +3190,7 @@ static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *,
     cx->gens[i].release = release;
     cx->gens[i].holds = 1;
     cx->gens[i].counted = 0;
+    cx->gens[i].own = 0;
     cx->gens[i].taken = 0;
     cx->gens[i].uid = ++cx->next_gen_uid;
     cx->gens[i].stash = 0;
@@ -3446,7 +3450,31 @@ static void loft_gen_free(loft_cx *cx, loft_ref g) {
      * elsewhere — the self-hosted interpreter's (`loft_crt_coro_op`), whose state releases it
      * — so a reset ends the slot and leaves that frame to its owner. */
     if (s->release) s->release(cx, s->frame);
+    loft_gen_own *own = s->own;
+    s->own = 0;
     s->frame = 0;
+    while (own) {
+        loft_gen_own *next = own->next;
+        own->drop(cx, own->f);
+        loft_free_ref(cx, own->f.clos);
+        free(own);
+        own = next;
+    }
+}
+
+/* OpCoroutineAdopt (`State::coroutine_adopt`, `@FR-G-Closure`): the closure `f` holds moves into
+ * the frame `g` names, which reads it; `f` holds none from here on. */
+static loft_ref loft_gen_adopt(loft_cx *cx, loft_ref g, loft_fn *f, void (*drop)(loft_cx *cx, loft_fn f)) {
+    loft_gen_slot *s = loft_gen_of(cx, g);
+    if (!s || f->clos.rec == 0) return g;
+    loft_gen_own *own = (loft_gen_own *) malloc(sizeof *own);
+    if (!own) { fputs("loft: out of memory\n", stderr); abort(); }
+    own->f = *f;
+    own->drop = drop;
+    own->next = s->own;
+    s->own = own;
+    f->clos = loft_ref_null(cx);
+    return g;
 }
 
 static void loft_gen_reset_all(loft_cx *cx) {
